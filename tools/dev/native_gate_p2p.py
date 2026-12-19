@@ -232,34 +232,49 @@ class PairProxy(threading.Thread):
     def cut(self):
         self.cut_at = time.monotonic()
 
+    def restore(self):
+        self.cut_at = None
+
+    def stop(self):
+        self.running = False
+        if self.is_alive():
+            self.join(timeout=1.0)
+
     def run(self):
         by_socket = {sock: key for key, sock in self.stand.items()}
-        while self.running:
-            now = time.monotonic()
-            wait = 0.05 if not self.queue else max(0.0, min(0.05, self.queue[0][0]-now))
-            readable, _, _ = select.select(list(by_socket), [], [], wait)
-            now = time.monotonic()
-            for sock in readable:
+        try:
+            while self.running:
+                now = time.monotonic()
+                wait = 0.05 if not self.queue else max(0.0, min(0.05, self.queue[0][0]-now))
+                readable, _, _ = select.select(list(by_socket), [], [], wait)
+                now = time.monotonic()
+                for sock in readable:
+                    try:
+                        data, source = sock.recvfrom(2048)
+                    except OSError:
+                        continue
+                    pair, slot = by_socket[sock]
+                    other = pair[1] if slot == pair[0] else pair[0]
+                    with self.lock:
+                        from_end, to_end = self.ends.get(other), self.ends.get(slot)
+                    if self.cut_at is not None or from_end is None or to_end is None or source != from_end:
+                        self.dropped += 1
+                        continue
+                    self.seq += 1
+                    heapq.heappush(self.queue, (now+self.pairs[pair]/2000.0, self.seq, self.stand[(pair, other)], data, to_end))
+                while self.queue and self.queue[0][0] <= now:
+                    _, _, sock, data, to = heapq.heappop(self.queue)
+                    if self.cut_at is not None:
+                        self.dropped += 1
+                        continue
+                    try:
+                        sock.sendto(data, to)
+                        self.moved += 1
+                    except OSError:
+                        self.dropped += 1
+        finally:
+            for sock in self.stand.values():
                 try:
-                    data, source = sock.recvfrom(2048)
+                    sock.close()
                 except OSError:
-                    continue
-                pair, slot = by_socket[sock]
-                other = pair[1] if slot == pair[0] else pair[0]
-                with self.lock:
-                    from_end, to_end = self.ends.get(other), self.ends.get(slot)
-                if self.cut_at is not None or from_end is None or to_end is None or source != from_end:
-                    self.dropped += 1
-                    continue
-                self.seq += 1
-                heapq.heappush(self.queue, (now+self.pairs[pair]/2000.0, self.seq, self.stand[(pair, other)], data, to_end))
-            while self.queue and self.queue[0][0] <= now:
-                _, _, sock, data, to = heapq.heappop(self.queue)
-                if self.cut_at is not None:
-                    self.dropped += 1
-                    continue
-                try:
-                    sock.sendto(data, to)
-                    self.moved += 1
-                except OSError:
-                    self.dropped += 1
+                    pass

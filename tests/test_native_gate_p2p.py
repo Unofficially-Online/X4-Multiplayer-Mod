@@ -256,9 +256,13 @@ class Proxy(unittest.TestCase):
             ends[3].settimeout(0.3)
             with self.assertRaises(socket.timeout):
                 ends[3].recvfrom(100)
+            proxy.restore()
+            ends[2].sendto(b'back', stand_for_3)
+            ends[3].settimeout(2.0)
+            self.assertEqual(ends[3].recvfrom(100), (b'back', stand_for_2))
             other.close()
         finally:
-            proxy.running = False
+            proxy.stop()
             for sock in ends.values():
                 sock.close()
 
