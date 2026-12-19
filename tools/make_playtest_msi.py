@@ -88,12 +88,16 @@ def version_now(now=None):
 
 
 def release_version(text):
-    """A release's version number MAJOR.MINOR.PATCH ('0.23.0'; a leading 'v' is dropped), checked against the installer's
-    limits (255.255.65535). X4 Online counts 0.<release line>.<patch>: the release line rk23 is 0.23.0."""
-    m = re.fullmatch(r'v?(\d{1,3})\.(\d{1,3})\.(\d{1,5})', str(text).strip())
-    if not m or int(m[1]) > 255 or int(m[2]) > 255 or int(m[3]) > 65535:
-        raise SystemExit(f'{text!r} is no version number MAJOR.MINOR.PATCH (at most 255.255.65535), e.g. 0.23.0')
-    return '.'.join(str(int(part)) for part in m.groups())
+    """A release's version number MAJOR.MINOR.PATCH ('0.23.0'), or a hotfix's MAJOR.MINOR.PATCH.HOTFIX ('0.26.5.1'); a
+    leading 'v' is dropped; checked against the installer's limits (255.255.65535.65535). X4 Online counts
+    0.<release line>.<patch>: the release line rk23 is 0.23.0. A hotfix's fourth field is shown (Apps, the installed
+    window) but Windows Installer compares only three: 0.26.5.1 is 0.26.5 to it. That is safe because the Upgrade row
+    has no upper bound (add_properties): every install replaces any other X4 Online, the same three fields included."""
+    m = re.fullmatch(r'v?(\d{1,3})\.(\d{1,3})\.(\d{1,5})(?:\.(\d{1,5}))?', str(text).strip())
+    if not m or int(m[1]) > 255 or int(m[2]) > 255 or int(m[3]) > 65535 or int(m[4] or 0) > 65535:
+        raise SystemExit(f'{text!r} is no version number MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH.HOTFIX '
+                         '(at most 255.255.65535.65535), e.g. 0.23.0 or 0.26.5.1')
+    return '.'.join(str(int(part)) for part in m.groups() if part is not None)
 
 
 def version_of_release(built):
@@ -296,7 +300,9 @@ def add_properties(msilib, db, product):
         ('MSIRESTARTMANAGERCONTROL', 'Disable'),
         ('ARPCOMMENTS', product.comments),
     ])
-    # any other installer of this product goes
+    # any other installer of this product goes: VersionMin 0.0.0 inclusive (256) and NO VersionMax, so FindRelatedProducts
+    # finds every installed one, older, newer and of the same three fields (a hotfix 0.26.5.1 over 0.26.5, which Windows
+    # Installer compares as equal); each build has a new ProductCode, so it is always a replacement, never a repair
     msilib.add_data(db, 'Upgrade', [(product.upgrade_code, '0.0.0', None, None, 256, None, 'OLDPRODUCTS')])
     summary = db.GetSummaryInformation(20)
     summary.SetProperty(msilib.PID_WORDCOUNT, 2 | 8)   # compressed; 8: no administrator rights needed
@@ -443,9 +449,10 @@ def main(argv=None):
                    help='a kit folder: make_playtest_kit.py (best with --server and --python-embed) or make_release_kit.py')
     p.add_argument('--out', required=True, metavar='FILE.msi')
     p.add_argument('--name', help=f'the folder and shortcut name (default "{NAME}", a release kit "{RELEASE_NAME}")')
-    p.add_argument('--version', metavar='X.Y.Z',
+    p.add_argument('--version', metavar='X.Y.Z[.W]',
                    help='the version number of a release, shown in Apps (X4 Online counts 0.<release line>.<patch>, '
-                        'the GitHub tag is v<version>); default: the build time of the kit')
+                        'a hotfix 0.<release line>.<patch>.<hotfix>; the GitHub tag is v<version>); default: the build '
+                        'time of the kit')
     args = p.parse_args(argv)
     made = build(args.kit, args.out, args.name, args.version)
     print(f'{made["msi"]}: {made["files"]} files, {made["size"] // (1024 * 1024)} MiB, version {made["version"]}, product {made["product"]}')

@@ -1325,6 +1325,7 @@ static void test_actor_registry_roles(void) {
 #include "determinism/creation/tests/test_guidance_local.h"
 #include "determinism/random/tests/test_swarm_seed.h"
 #include "x4/tests/loading/test_slot_walk.h"
+#include "determinism/random/tests/test_frame_word.h"
 #include "x4/tests/test_fpc_seat.h"
 #include "x4/ui/tests/test_ui_plan_events.h"
 #include "presentation/ui/replay/tests/test_ui_codes.h"
@@ -2086,6 +2087,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_load_steer();
     test_load_keys();
     test_slot_walk();
+    test_frame_word();
     test_motion_digest();
     test_physics_trace();
     test_shape_order();
@@ -2117,6 +2119,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_pilot_room_attention();
     test_pilot_player_attention();
     test_pilot_slots_post();
+    test_pilot_slots_mine();
     test_pilot_join_players();
     test_pilot_join_tables();
     test_pilot_join_modules();

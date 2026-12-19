@@ -20,7 +20,7 @@ from pathlib import Path
 import shutil
 
 from . import game as x4game   # "game" is the joined game in this module
-from . import customstarts, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan, netplay, netprep, session
+from . import customstarts, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan, netplay, netprep, resyncline, session
 
 ANSWER_WAIT_S = 10            # the host's lobby answers a hello within this
 ONE_ADDRESS_TIMEOUT_S = 8     # a typed address or an invite code may be across the internet or a VPN
@@ -338,8 +338,10 @@ class JoinJob(netplay.Job):
             if waiting and code and (info is None or (old and str((info or {}).get('game_id')) == old)):
                 # the round after a restart: the host is still preparing the continued game (or the old one is not gone)
                 every = self.poll_every(began, HOST_OPEN_EVERY_S)
-                self.show('joining', 'Restarting after the desync: waiting for the host to open the continued game...',
-                          f'Asking again every {every} s, for at most {int(waiting[1] - time.monotonic())} s more.')
+                self.show('joining', *resyncline.with_line(
+                    resyncline.HOST_MAKING, 'Restarting after the desync: waiting for the host to open the continued game...',
+                    f'Asking again every {every} s, for at most {int(waiting[1] - time.monotonic())} s more.',
+                    on=resyncline.round_after(self.config)))
                 self.sleep(every)
                 continue
             break
@@ -422,9 +424,12 @@ class JoinJob(netplay.Job):
                                         'minutes.', 'Press Try again once the host says its game is ready, or ask the host '
                                         'whether its upload failed.')
             left = max(1, int((UPLOAD_WAIT_S - waited) // 60) + 1)
-            self.show('joining', 'Waiting for the host\'s save: the host is still uploading the game...',
-                      f'Asking again every {every} s, for at most {left} more minute{"s" if left != 1 else ""}. '
-                      'Cancel stops waiting.')
+            there = 0 if stale else sum(isinstance(files.get(name), dict) for name in netkit.SESSION_FILES)
+            self.show('joining', *resyncline.with_line(
+                resyncline.sending(files=there, of=len(netkit.SESSION_FILES)),
+                'Waiting for the host\'s save: the host is still uploading the game...',
+                f'Asking again every {every} s, for at most {left} more minute{"s" if left != 1 else ""}. '
+                'Cancel stops waiting.', on=self.rejoining() is not None))
             self.sleep(every)
 
     def kept_slot(self):

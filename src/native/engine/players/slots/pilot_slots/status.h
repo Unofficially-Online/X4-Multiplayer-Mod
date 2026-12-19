@@ -106,6 +106,8 @@ static int pslot_hook_install(void) {
     }
     /* A slot's player's room at inroom (players/slots/pilot_room_attention.h): with its option, pinned. */
     prat_install();
+    /* The mines' pilot test for a seated slot's ship (mine_pilot.h): this image's call site only. */
+    pmine_install();
     return 1;
 }
 static int pslot_hook_uninstall(void) {
@@ -113,6 +115,9 @@ static int pslot_hook_uninstall(void) {
         return 1;
     }
     if (!prat_restore()) {
+        return 0;
+    }
+    if (!pmine_uninstall()) {
         return 0;
     }
     if (!pslot_ctl_end_restore()) {
@@ -729,6 +734,7 @@ static int pslot_status(char *out, size_t capacity) {
         }
     }
     n = prat_status(out, capacity, n);
+    n = pmine_status(out, capacity, n);
     n = ppat_status(out, capacity, n);
     for (unsigned i = 0, first = 1; n > 0 && (size_t)n < capacity && i < PSLOT_VT_SLOTS; i++) {
         if (!pslot_getter_out[i]) {

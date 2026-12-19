@@ -2165,8 +2165,12 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         loadview.begin(start.slot, start.clients, arm_at)
         play.client_hook = both(play.client_hook, loadview.client_line)
         play.relay_hook = both(play.relay_hook, loadview.relay_line)
+    if getattr(o, 'rejoin', None) and callable(getattr(flow, 'arm_resync_hold', None)):   # its first steps watched
+        flow.arm_resync_hold(int(start.slot) == 1, rejoin.ROUNDS[0], flow.session_info.get('tick'))
+    elif callable(getattr(flow, 'arm_resync_hold', None)):
+        flow.resync_hold = None   # a new game, not a resync's: no watch
     if getattr(o, 'rejoin', None):   # this round restarted the game after a desync: back in sync
-        news = 'Back in sync: the game was restarted after the desync, everyone where they were.'
+        news ='Back in sync: the game was restarted after the desync, everyone where they were.'
         dlss = lost_device_news(lobby_game)   # a kept X4's lost graphics device: said once (hand_over)
         flow.state.stick(resync={'phase': 'back', 'text': rejoin.TEXT['back'], 'running': False,
                                  'news': f'{news} {dlss}' if dlss else news})
@@ -2589,7 +2593,7 @@ def late_join(o, flow, lobby_game, start, log):
     recipe. The join files come from the relay's file service (the master's relay keeps them for the joiner); X4 starts
     early, while the session saves. This lane's X4, when it runs with a session of the release (the page in the
     multiplayer profile), plays the slot itself, no restart (InPlaceJoin, session.join_running); else it closes and the
-    hot join starts its own X4 (lane, view and profile c<slot>)."""
+    hot join starts its own X4 (view hj<slot>) in this lane's profile: the player's window, size and settings."""
     from . import hotjoin
     if getattr(lobby_game, 'again', False) and lobby_game.open() and not again_join_on():
         # a kept X4 (hand_over): no drop-in join in it unless AGAIN_JOIN_SWITCH=1 (the join resync's player, sync-4)
@@ -2619,6 +2623,7 @@ def late_join(o, flow, lobby_game, start, log):
                                       player_closes=getattr(o, 'player_closes', False),
                                       same_pc=same_pc, running=running if in_place else None,
                                       client_hook=flow.client_line, own_settings=lobby.own_settings(o),
+                                      profile_id=lobby_game.profile_id,   # its settings' profile, not slot k's
                                       config_extra=inplace_lines(0))   # the in-place switches, as the host's session
     try:
         if running is not None:

@@ -186,6 +186,7 @@ pub fn hook_install() -> bool {
         ctl_end_install(); // a slot's docking ship: this image only, pinned
     }
     c_api::room_attention_install(); // a slot's player's room at inroom: with its option, pinned
+    c_api::mine_pilot_install(); // a mine's pilot test sees a slot at its ship's controls
     true
 }
 
@@ -194,7 +195,11 @@ pub fn hook_uninstall() -> bool {
     if c_api::hook_installed() == 0 {
         return true;
     }
-    if c_api::room_attention_restore() == 0 || !ctl_end_restore() || !hud_events::uninstall() {
+    if c_api::room_attention_restore() == 0
+        || c_api::mine_pilot_restore() == 0
+        || !ctl_end_restore()
+        || !hud_events::uninstall()
+    {
         return false;
     }
     if c_api::flag_installed() != 0 {

@@ -256,8 +256,12 @@ const char **x4uimis_state_uimis_why(void);
 #define uimis_why (*x4uimis_state_uimis_why())
 #endif
 #ifndef X4MP_RUST_UI_REPLAY /* Rust: passes_run.rs */
-/* Lua found a problem (a refused section, a reference): the next pass stops, on the frame thread. */
+/* Lua found a problem (a refused section, a reference): the next pass stops, on the frame thread. A
+ * reference that differs in a game known out of sync is refused instead (apply.h's uirep_split). */
 static void uirep_async_fail(const char *why) {
+    if (uirep_ref_refuse(why)) {
+        return;
+    }
     uirep_fail(why);
     pnat_async_fail(why);
 }
@@ -356,6 +360,7 @@ static int uirep_arm_using(unsigned families) {
     }
     uirep_families = families;
     uirep_failed = 0;
+    InterlockedExchange(&uirep_split.apart, 0); /* a new session starts in sync */
     uirep_stopped = 0;
     uirep_stage_name = "armed";
     uirep_why = "-";

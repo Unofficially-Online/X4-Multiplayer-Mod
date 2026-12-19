@@ -7923,6 +7923,12 @@ void x4gate_c_fpred_restore_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_fpres_tick_c(void);
+void x4gate_c_fpres_tick_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
 void x4gate_c_frames_drawn(void);
 void x4gate_c_frames_drawn(void) {
     __builtin_trap();
@@ -40653,6 +40659,18 @@ void x4ophud_c_follow_leave(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT_HUD
+void x4ophud_c_frame_word_enter(void);
+void x4ophud_c_frame_word_enter(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT_HUD
+void x4ophud_c_frame_word_leave(void);
+void x4ophud_c_frame_word_leave(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT_HUD
 void x4ophud_c_hud_exact(void);
 void x4ophud_c_hud_exact(void) {
     __builtin_trap();
@@ -59973,6 +59991,18 @@ void x4pslot_c_mask_set(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_mine_pilot_install(void);
+void x4pslot_c_mine_pilot_install(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_mine_pilot_restore(void);
+void x4pslot_c_mine_pilot_restore(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_mission_active_enter(void);
 void x4pslot_c_mission_active_enter(void) {
     __builtin_trap();
@@ -60179,6 +60209,12 @@ void x4pslot_c_player_attention_reset(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_player_resume_set(void);
 void x4pslot_c_player_resume_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_pmine_status_c(void);
+void x4pslot_c_pmine_status_c(void) {
     __builtin_trap();
 }
 #endif
@@ -80499,6 +80535,12 @@ void x4ubld_c_slot_faction(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
+void x4ubld_c_task_mark(void);
+void x4ubld_c_task_mark(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
 void x4ubld_c_tick(void);
 void x4ubld_c_tick(void) {
     __builtin_trap();
@@ -84111,6 +84153,12 @@ void x4uitrade_c_check_of(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_UI_TRADE
+void x4uitrade_c_company_named(void);
+void x4uitrade_c_company_named(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_TRADE
 void x4uitrade_c_component_of(void);
 void x4uitrade_c_component_of(void) {
     __builtin_trap();
@@ -84137,6 +84185,12 @@ void x4uitrade_c_export_entry(void) {
 #ifndef X4_RUST_OWN_IMPORTS_UI_TRADE
 void x4uitrade_c_export_name(void);
 void x4uitrade_c_export_name(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_TRADE
+void x4uitrade_c_faction_held(void);
+void x4uitrade_c_faction_held(void) {
     __builtin_trap();
 }
 #endif

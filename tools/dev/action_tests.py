@@ -18,6 +18,8 @@ Scenarios (the snapshot is the two-player one: both ships side by side in a sect
           the remaining crew member to captain (the crew page's calls); then docks at a wharf and hires a person of
           the station for that ship (the comm, the 'Hire' choice, the map's Hire button).
   shipbuy each player buys a scout at the wharf as the ship configuration's Confirm does and waits for it to be built.
+  shipyard_cancel each player orders a scout at the wharf and cancels it by the interact menu's "Cancel construction",
+          then orders two and cancels the grouped row by "Cancel all": the orders gone on both clients, the money back.
   refit   each player docks at the wharf and has its own ship refitted with the wharf's high preset, then undocks.
           The player who asks second is sent to the wharf's second dock, which X4's autopilot does not reach.
   refitorder each player orders that refit for a fleet fighter out in space (the map's "Upgrade" at the wharf, the
@@ -33,6 +35,7 @@ Scenarios (the snapshot is the two-player one: both ships side by side in a sect
           sell it there.
   deploy  each player renames its own ship, launches a satellite, a nav beacon, a resource probe, a mine and a laser
           tower from it, drops cargo, switches its satellite off and on and has it destroy itself.
+  mines   each player's tracker mine goes for its own ship, its friend-or-foe mine for a Xenon (players apart).
   systems each player sets its own ship's weapon groups, flight assist and travel mode, then a fleet warship's turret
           modes, armed state and drones (the docked menu and the map's loadout page).
   settings each player changes settings of the player information menu (standing orders, waiting ships, resupply
@@ -269,6 +272,13 @@ def parse(log):
         if m:          # scenario give: MD's answer to a transfer between players (native_gate_transfer.lua), on every client
             out.setdefault('transfers', []).append((m.group(1), int(m.group(2)), int(m.group(3)), m.group(4), int(m.group(5))))
             continue
+        m = re.search(r'UI_SEAT_HINT tick=(\d+)', line)
+        if m:          # the chair info line of ours (test switch native_gate_ui_seat_banner only): must never show
+            out.setdefault('seat_banners', []).append(int(m.group(1)))
+            continue
+        m = re.search(r'UI_REPLAY_STATUS tick=\d+ .* seat_banner=(\d+)', line)
+        if m:          # the core's own count of those lines, the last status row wins
+            out['seat_banner_count'] = int(m.group(1))
         m = re.search(r'UI_REPLAY_SLOTS tick=(\d+) (\S+)', line)
         if m:          # scenario apxtalk: every slot's activity/target/autopilot as the receipt's column changes
             out.setdefault('slot_rows', []).append((int(m.group(1)), m.group(2)))
@@ -1164,6 +1174,113 @@ class ShipBuy:
                   'the ship was not built in time (the wharf: %s; the fleet: %s)' % (rows[-1]['text'][:150] if rows else 'no row', fleet['text'][:150] if fleet else 'no row')))
 
 
+# ---- a ship order cancelled at the yard -----------------------------------------------------------------------------
+class ShipyardCancel:
+    """Each player orders a ship at the wharf and cancels it with the interact menu's "Cancel construction", then orders
+    two and cancels the grouped row with "Cancel all" (the owner's report of 18 Dec on 0.27.2)."""
+    name = 'shipyard_cancel'
+    minutes = 12
+    marks = ('ordered', 'cancelled', 'refund', 'ordered_two', 'cancelled_all', 'refund_all', 'yard_goes_on', 'same')
+    WHARF, MACRO, PRICE = ShipBuy.WHARF, ShipBuy.MACRO, ShipBuy.PRICE
+    sets = ()
+    LIMIT = 6000
+    GAP = 2400          # player 2 starts when player 1's chain is over (in coop both order as the one player faction)
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--station', default=ShipyardCancel.WHARF, help='saved ID of the wharf or shipyard')
+        s.add_argument('--macro', default=ShipyardCancel.MACRO, help='the ship to order and cancel')
+        s.add_argument('--price', type=int, default=ShipyardCancel.PRICE, help='credits paid for each ship')
+        s.add_argument('--credits', type=int, default=2000000, help='money the fixture adds to the account before the run')
+
+    @staticmethod
+    def chain(k, a):
+        name = 'X4LAN_Cancel_%d' % k
+        # player 1 comes first to an idle wharf, which starts every order at once (X4 lets no started order go): four
+        # orders that stay fill its build places, so its own test orders wait in the queue as player 2's do
+        fill = [('fill_%d' % f, 'op', 'build', 'buy', a.station, a.macro, a.price, name + 'f%d' % f) for f in (1, 2, 3, 4)]
+        return (fill + [('fill_wait', 'wait', 60)] if k == 1 else []) + [
+            ('money_start', 'op', 'account'),
+            ('queue_start', 'op', 'build_look', a.station),
+            ('order', 'op', 'build', 'buy', a.station, a.macro, a.price, name),
+            ('ordered', 'poll', a.macro, 10, 600, 'build_look', a.station),
+            ('order_wait', 'wait', 30),
+            ('money_ordered', 'op', 'account'),
+            # the map's right click on the queue row -> "Cancel construction" (the row's first task)
+            ('cancel', 'op', 'build', 'yard_cancel', a.station, a.macro, 'one'),
+            ('cancelled', 'try', 'queued=0', 10, 600, 'build_look', a.station),
+            ('cancel_wait', 'wait', 30),
+            ('money_cancelled', 'op', 'account'),
+            # two of the same: one grouped row; "Cancel all"
+            ('order_a', 'op', 'build', 'buy', a.station, a.macro, a.price, name + 'a'),
+            ('order_b', 'op', 'build', 'buy', a.station, a.macro, a.price, name + 'b'),
+            ('ordered_two', 'poll', a.macro + '.*' + a.macro, 10, 600, 'build_look', a.station),
+            ('two_wait', 'wait', 30),
+            ('money_two', 'op', 'account'),
+            ('cancel_all', 'op', 'build', 'yard_cancel', a.station, a.macro, 'all'),
+            ('cancelled_all', 'try', 'queued=0', 10, 600, 'build_look', a.station),
+            ('all_wait', 'wait', 30),
+            ('money_end', 'op', 'account'),
+            ('queue_end', 'op', 'build_look', a.station),
+        ]
+
+    @staticmethod
+    def watch(a):
+        return [('build_look', a.station)]
+
+    @staticmethod
+    def plan(a):
+        return [[(40, 'wallet', a.credits), (90 + ShipyardCancel.GAP * (k - 1), 'chain', ShipyardCancel.LIMIT, ShipyardCancel.chain(k, a))]
+                for k in PLAYERS]
+
+    @staticmethod
+    def money(c, name):
+        row = last_answer(c, name)
+        m = re.search(r'-?\d+', row['text']) if row else None
+        return int(m.group(0)) if m else None
+
+    @staticmethod
+    def report(check, clients, a):
+        for k in PLAYERS:
+            c = clients[k]
+
+            def shown(name):
+                rows = answers(c, name)
+                return rows[-1]['text'][:200] if rows else 'no row'
+
+            mine = [[x for x in clients[n]['built'] if x[1] == k] for n in PLAYERS]
+            orders = [[x for x in m if x[2].startswith('AddBuildTask6=')] for m in mine]
+            cancels = [[x for x in m if x[2].startswith('CancelConstruction')] for m in mine]
+            ok = len(orders[0]) >= 1 and orders[0][:1] == orders[1][:1] and orders[0][0][2] != 'AddBuildTask6=0'
+            check('ordered', ok, 'player %d: %s' % (k, 'ordered on both clients at tick %d' % orders[0][0][0] if ok else
+                  'no order on both clients (%s / %s; the wharf: %s)' % (orders[0][:1], orders[1][:1], shown('ordered'))))
+            first = [x for x in cancels[0] if not orders[0][1:] or x[0] < orders[0][1][0]]
+            ok = bool(first) and all(x[2] == 'CancelConstruction=1' for x in first) and first == [x for x in cancels[1] if x in first or x[0] <= first[-1][0]]
+            check('cancelled', ok and re.search(r'queued=0\b', shown('cancelled') or ''),
+                  'player %d: the button %s; replayed %s on client 1, %s on client 2; the wharf after: %s' %
+                  (k, shown('cancel'), first, [x for x in cancels[1] if not first or x[0] <= first[-1][0]], shown('cancelled')))
+            m = [ShipyardCancel.money(c, n) for n in ('money_start', 'money_ordered', 'money_cancelled', 'money_two', 'money_end')]
+            # the price off at the order and back at the cancel (within a tenth of it: the account has other income)
+            ok = None not in m[:3] and m[0] - m[1] >= a.price * 0.9 and m[2] - m[1] >= a.price * 0.9
+            check('refund', ok, 'player %d: the account %s before, %s ordered, %s after the cancel' % (k, m[0], m[1], m[2]))
+            ok = len(orders[0]) >= 3 and orders[0][:3] == orders[1][:3]
+            check('ordered_two', ok, 'player %d: %s' % (k, 'two more ordered on both clients' if ok else 'orders %s / %s' % (orders[0], orders[1])))
+            rest = [x for x in cancels[0] if x not in first]
+            ok = len(rest) >= 2 and all(x[2] == 'CancelConstruction=1' for x in rest) and cancels[0] == cancels[1]
+            check('cancelled_all', ok and re.search(r'queued=0\b', shown('cancelled_all') or ''),
+                  'player %d: the button %s; replayed %s on client 1, %s on client 2; the wharf after: %s' %
+                  (k, shown('cancel_all'), rest, [x for x in cancels[1] if x not in first], shown('cancelled_all')))
+            ok = None not in m and m[2] - m[3] >= 2 * a.price * 0.9 and m[4] - m[3] >= 2 * a.price * 0.9
+            check('refund_all', ok, 'player %d: the account %s before the two, %s ordered, %s after "Cancel all"' % (k, m[2], m[3], m[4]))
+        ends = [last_answer(clients[n], 'queue_end') for n in PLAYERS]
+        check('same', all(ends) and all(re.search(r'queued=0\b', e['text']) for e in ends),
+              'the wharf as each client saw it last: %s' % [e['text'][:120] if e else 'no row' for e in ends])
+        # the yard's own work goes on: every replayed record of the two clients the same (no foreign task cancelled)
+        other = [[x for x in clients[n]['built'] if x[2].startswith('CancelConstruction')] for n in PLAYERS]
+        check('yard_goes_on', other[0] == other[1] and not any('skipped' in x[2] for x in other[0]),
+              'cancels replayed: client 1 %s, client 2 %s' % (other[0], other[1]))
+
+
 # ---- refit ---------------------------------------------------------------------------------------------------------
 class Refit:
     """Each player docks at a wharf and has its ship refitted with the wharf's high preset."""
@@ -1971,6 +2088,117 @@ class ShipSell:
             check('paid', abs(last - first - due) < 1.5, 'the account went from %.0f to %.0f Cr: %+.0f, the ships sold were offered %.0f' % (first, last, last - first, due))
 
 
+# ---- a player sells its own ship -----------------------------------------------------------------------------------
+class SellShip:
+    """A player docks its OWN ship at the wharf by X4's own AI, stands up and sells that ship there (the map's "Sell ships"
+    Confirm), as the owner did on 19 Dec as player 2 of own companies (bug-sellship). With --spare, player 1 first gives
+    player 2 a fleet ship (own companies) and player 2 sells that one instead, the ship it is not using. Every second
+    both clients read their own company as their menus do (transfer_look: money, ships, stations) and the wharf's owner
+    (ship_look): the seller's company must stay its own (in vanilla the yard's stations never become the seller's), and
+    the sale must be paid to it."""
+    name = 'sellship'
+    minutes = 10
+    marks = ('docked', 'stood', 'sold', 'after30', 'after120')      # pictures of both windows
+    WHARF = '000000000001b5af'      # AVK-777: builds S and M ships
+    SPARE = '00000000000a5722'      # an Argon police fighter of the sector, slot 1's company's by the fleet fixture
+    sets = ("native_gate_ui_replay_fleet={'%s'}" % SPARE,)
+    LIMIT = 16000
+    GET_UP = 0x115
+    LOOK_EVERY = 30                 # ticks: one look a second
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--station', default=SellShip.WHARF, help='saved ID of the wharf or shipyard that buys the ship')
+        s.add_argument('--seller', type=int, choices=(1, 2), default=2, help='the player that sells its ship')
+        s.add_argument('--spare', action='store_true',
+                       help='own companies: player 1 gives player 2 a fleet ship first and player 2 sells that one (the ship it '
+                            'does not fly); needs --seller 2 --mode factions')
+        s.add_argument('--room', default='Ship Dealership',
+                       help="the station's room the seller rides to before the sale ('': it stays standing in its docked ship)")
+
+    @staticmethod
+    def chain(k, a):
+        looks = [('company_%s', 'op', 'transfer_look'), ('wharf_%s', 'op', 'ship_look', a.station),
+                 ('own_%s', 'op', 'ship_owned', k), ('money_%s', 'op', 'account')]
+        look = lambda tag: [(x[0] % tag,) + x[1:] for x in looks]
+        if k != a.seller:
+            give = [('give', 'op', 'give_ship', SellShip.SPARE, a.seller),
+                    ('given', 'poll', 'owner=x4lan_player%d' % a.seller, 10, 900, 'ship_look', SellShip.SPARE)] if a.spare else []
+            return look('start') + give + [('watch_wait', 'wait', 600)] + look('mid')
+        ship = SellShip.SPARE if a.spare else k
+        spare = [('spare_got', 'poll', 'owner=player', 10, 1500, 'ship_look', SellShip.SPARE),
+                 ('spare_dock', 'op', 'dock', SellShip.SPARE, a.station),
+                 ('spare_docked', 'poll', 'docked=true', 60, 10000, 'ship_look', SellShip.SPARE)] if a.spare else []
+        return look('start') + spare + [
+            ('dock', 'until', '^docked', 'ai_dock_station', a.station, 9000),
+            ('docked', 'op', 'ship_look', k),
+            ('settle', 'wait', 120),
+            ('stand_up', 'op', 'input', 'action', SellShip.GET_UP, 0),
+            ('stand_wait', 'wait', 90),
+            ('stood', 'op', 'ship_look', k),
+        ] + SellShip.walk(k, a) + look('before') + [
+            ('value', 'op', 'ship_value', ship, a.station),
+            ('sell', 'op', 'build', 'sell', a.station, ship),                   # the map's "Sell ships": Confirm
+            ('sold', 'try', '^mine=false', 10, 600, 'ship_owned', ship),
+        ] + look('at') + [('wait30', 'wait', 900)] + look('after30') + [('wait120', 'wait', 2700)] + look('after120')
+
+    WALK = ('back_on', 'back', 'back_off', 'out', 'found', 'guide', 'walk', 'unguide', 'at_pad', 'mark', 'targets', 'travel',
+            'arrive', 'travel_wait', 'room')
+
+    @staticmethod
+    def walk(k, a):
+        """--room: out of the ship onto the station on foot (the dock's transporter to that room, as onfoottalk), so the
+        seller stands on the station when it sells, as a person does (X4's map does not offer the ship its player is in)."""
+        if not a.room:
+            return []
+        talk = OnFootTalk.chain(k, argparse.Namespace(station=a.station, room=a.room, metres=10.0, aim_only=True))
+        return [st for st in talk if st[0] in SellShip.WALK]
+
+    @staticmethod
+    def watch(a):
+        return []
+
+    @staticmethod
+    def plan(a):
+        every = [(300, 'every', SellShip.LOOK_EVERY, SellShip.LIMIT - 1, [('transfer_look',), ('ship_look', a.station)])]
+        return [[(60, 'chain', SellShip.LIMIT, SellShip.chain(k, a))] + every for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        k = a.seller
+        c = clients[k]
+        check('docked', bool(held(c, 'dock', r'^docked')), 'player %d: %s' % (k, shown(c, 'dock')))
+        sold = held(c, 'sold', r'^mine=false')
+        check('sold', bool(sold), 'player %d: the sale %s; the ship then: %s' % (k, shown(c, 'sell'), shown(c, 'sold')))
+        for n in PLAYERS:
+            for tag in ('start', 'before', 'at', 'after30', 'after120', 'mid'):
+                row = last_answer(clients[n], 'company_' + tag)
+                if row:
+                    check.note('company', 'player %d %s: %s; the wharf: %s; own ship: %s' % (
+                        n, tag, row['text'], shown(clients[n], 'wharf_' + tag, 90), shown(clients[n], 'own_' + tag, 60)))
+        # the seller's company after the sale: never the yard's: the wharf never 'owner=player' as each player's own window
+        # reads it (the chain's wharf_* rows, scoped); the per-second ship_look rows are the simulation's (unscoped) owner
+        for n in PLAYERS:
+            own = [t for t in ('start', 'before', 'at', 'after30', 'after120', 'mid')
+                   if ' owner=player' in ((last_answer(clients[n], 'wharf_' + t) or {'text': ''})['text'])]
+            sim = sorted({rig.field(str(x[-1]), 'owner') for x in clients[n]['ops'].get('ship_look', [])} - {None})
+            check('wharf_not_own', not own, 'player %d: the wharf read as its own company\'s at %s; the simulation\'s owner: %s' % (
+                n, ', '.join(own) or 'no read', ', '.join(sim) or 'no row'))
+        before, after = (last_answer(c, 'company_' + t) for t in ('before', 'after120'))
+        if before and after:
+            same = rig.field(before['text'], 'stations') == rig.field(after['text'], 'stations')
+            check('stations_kept', same, 'player %d: its company\'s stations %s before the sale, %s two minutes after' % (
+                k, rig.field(before['text'], 'stations'), rig.field(after['text'], 'stations')))
+            value = rig.field((last_answer(c, 'value') or {'text': ''})['text'], 'price')
+            m0, m1 = rig.field(before['text'], 'money'), rig.field(after['text'], 'money')
+            check.note('paid', 'player %d: the wharf offered %s Cr; its own money %s before, %s two minutes after' % (k, value, m0, m1))
+        money = [x for x in clients[k]['ops'].get('transfer_look', [])]
+        values = [rig.field(str(x[-1]), 'money') for x in money]
+        changes = sum(1 for i in range(1, len(values)) if values[i] != values[i - 1])
+        check.note('money_series', 'player %d: its own money read %d times, changed %d times: %s' % (
+            k, len(values), changes, ' '.join(sorted(set(v for v in values if v))[:12])))
+
+
 # ---- crew from ship to ship ----------------------------------------------------------------------------------------
 class CrewMove:
     """Each player transfers a crew member from one fleet ship to another."""
@@ -2301,6 +2529,91 @@ class FleetTrade:
         due_check(check, clients, a, ('buy', 'sell'), strict=True)
 
 
+class TradeOrder:
+    """The owner's 0.27.2 report (19 Dec, player 2, own companies): 'I can't give orders to trade to my ships'. His game:
+    player 2 on foot, the map's trade Confirm for its own ship (the ship it came in) skipped 'slot_ship' on every client.
+    Each player docks its own ship at the selling station and buys there by the trade computer (docked, immediate: the
+    control), then, still SEATED, gives that ship a trade order (not immediate, as the map's Confirm gives one: X4 would
+    queue it; the session refuses it, a ship a player flies takes no orders), gets up (on foot in its docked ship, no post
+    held) and gives the same order again: X4 queues it for player 1 alone, so must the session for every slot. Checked on
+    both clients: the seated order refused, the on-foot order applied and in the ship's queue (TradePerform), the cargo
+    of the docked buy. --mode factions (own companies) and coop alike."""
+    name = 'tradeorder'
+    minutes = 7
+    sets = ()
+    marks = ('bought', 'seated', 'standing', 'queued')
+    LIMIT = 9000
+    GET_UP = 0x115                # the get-up key (pfslot_get_up; X4's own for player 1)
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--buy-station', default=Trade.BUY, help='saved ID of the station that sells the ware')
+        s.add_argument('--ware', default=Trade.WARE)
+        s.add_argument('--amount', type=int, default=Trade.AMOUNT)
+        s.add_argument('--credits', type=int, default=Trade.CREDITS, help='money the fixture adds to the account before the run')
+
+    @staticmethod
+    def chain(k, a):
+        S, station, ware, n = TradeOrder, a.buy_station, a.ware, a.amount
+        return [
+            ('dock_buy', 'until', '^docked', 'dock_station', station, 9000),
+            ('settle_buy', 'wait', 60),
+            ('entry_trade', 'op', 'menu_entry', 'MapMenu', 'buttonConfirmTrade'),
+            ('offer_buy', 'op', 'trade_look', station, ware),
+            ('buy', 'op', 'trade_buy', station, ware, n, k, 1),                   # the docked trade computer (control)
+            ('bought', 'poll', '^amount=%d ' % n, 10, 600, 'cargo', ware),
+            ('look_seated', 'op', 'ship_look', k),
+            ('seated', 'op', 'trade_buy', station, ware, n, k, 0),               # a trade ORDER while seated: refused
+            ('seated_wait', 'wait', 60),
+            ('seated_look', 'op', 'ship_look', k),
+            ('stand', 'op', 'input', 'action', S.GET_UP, 0),
+            ('stand_wait', 'wait', 240),
+            ('up', 'op', 'foot_where'),
+            ('standing', 'op', 'trade_buy', station, ware, n, k, 0),             # the same order on foot: X4 queues it
+            ('queued', 'try', 'TradePerform/', 10, 300, 'ship_look', k),
+            ('settle_end', 'wait', 60),
+            ('look_end', 'op', 'ship_look', k),
+        ]
+
+    @staticmethod
+    def watch(a):
+        return [('cargo', a.ware, 1), ('cargo', a.ware, 2), ('ship_look', 1), ('ship_look', 2)]
+
+    @staticmethod
+    def plan(a):
+        kit = [(30, 'dock_kit', 1), (30, 'dock_kit', 2), (40, 'wallet', a.credits)]
+        return [kit + [(60 + 30 * (k - 1), 'chain', TradeOrder.LIMIT, TradeOrder.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        for k in PLAYERS:
+            for n in PLAYERS:
+                c = clients[n]
+                who = 'player %d on client %d' % (k, n)
+                calls = sorted(x for x in c['applied'] if x[1] == k and x[2] == 'AddTradeToShipQueue')
+                no = sorted(x for x in c.get('unapplied', []) if x[1] == k and x[2] == 'AddTradeToShipQueue')
+                for name, want in (('seated', False), ('standing', True)):
+                    click = last_answer(clients[k], name)
+                    t = click['tick'] if click else None
+                    ok = [x for x in calls if t is not None and x[0] >= t]
+                    refused = [x for x in no if t is not None and x[0] >= t]
+                    if want:
+                        check(name, bool(ok), '%s: the on-foot trade order %s' % (who, 'applied at tick %d' % ok[0][0] if ok else
+                              'NOT applied (click tick %s; refused: %s)' % (t, refused[0] if refused else 'no row')))
+                    else:
+                        first = min([x[0] for x in ok] + [x[0] for x in refused]) if ok or refused else None
+                        seated_refused = bool(refused) and (not ok or refused[0][0] <= ok[0][0])
+                        check(name, seated_refused, '%s: the seated trade order %s (first row at tick %s)' % (
+                            who, 'refused %s' % (refused[0][3],) if seated_refused else 'NOT refused', first))
+            c = clients[k]
+            entry_checks(check, c, k, (('trade', 'MapMenu', 'buttonConfirmTrade'),))
+            bought, up, queued = held(c, 'bought', r'^amount='), last_answer(c, 'up'), held(c, 'queued', r'TradePerform/')
+            check('bought', bool(bought), 'player %d: the docked buy (trade computer): %s' % (k, shown(c, 'bought', 80)))
+            check('up', bool(up) and rig.field(up['text'], 'occupied') == '0', 'player %d on foot after the get-up (X4: occupied ship 0): %s' % (k, shown(c, 'up', 120)))
+            check('queued', bool(queued), "player %d's own ship: %s" % (k, 'the trade order in its queue at tick %d' % queued['tick'] if queued
+                  else 'no trade order in its queue (%s)' % rig.field(shown(c, 'queued', 400), 'orders')))
+
+
 # ---- a ship's own actions ------------------------------------------------------------------------------------------
 class Deploy:
     """Each player renames its ship, launches a satellite, a nav beacon, a resource probe, a mine and a laser tower, and drops cargo."""
@@ -2396,6 +2709,113 @@ class Deploy:
             out = int(rig.field(text, 'deployed') or 0)
             check('in space', out >= 2 * len(Deploy.KINDS) - 4, "the player faction's deployables at tick %d: %s" % (rows[-1][0], text.split(' holds=')[0][:260]))
 
+
+class Mines:
+    """Mines go off for every player (the owner's live report on 0.27.2, 19 Dec: 'mines don't seem to be triggering';
+    he played as player 2). X4's mine takes a target from its sensor only when the ship has a pilot (GetPilot: the pilot
+    post, then the hull's NPC pilot); X4's own player sits in its ship's pilot post. Each player, apart (player 2 in
+    another cluster), launches a tracker mine (friend or foe off: it goes for any piloted ship), flies 3 km away from it
+    (the mine arms once its launcher is away), comes back to 500 m: the mine must chase the player's own ship and go off
+    (the mine gone, the hull lower; the hull floor keeps the ship). Then a friend-or-foe mine with one Xenon fighter 500 m
+    from it (X4's Wait): the mine must go for the Xenon (the owner's company against an enemy). Every row on both
+    clients; the clients stay in sync."""
+    name = 'mines'
+    minutes = 5
+    marks = ('boom_tracker', 'boom_fof')
+    TRACKER, FOF = 'weapon_gen_mine_02_macro', 'weapon_gen_mine_03_macro'
+    MACRO = 'ship_xen_s_fighter_02_a_macro'
+    NAME = 'MN %d'
+    FAR = '07_sector001'         # player 2's ship goes here first (another cluster than the snapshot's Argon Prime)
+    sets = ('native_gate_ui_replay_min_hull=40',)
+    LIMIT = 9000
+    START = 150
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--far', default=Mines.FAR, help="the sector macro player 2's ship is put in first ('': together)")
+
+    @staticmethod
+    def chain(k, a):
+        name = Mines.NAME % k
+        apart = [('warp', 'op', 'hostile', k, '', 'xenon', Mines.MACRO, 3000, 0, 0, a.far, 40),
+                 ('apart', 'wait', 150)] if k >= 2 and a.far else []
+        return apart + [
+            ('where', 'op', 'place'),
+            ('ship_start', 'op', 'ship_look', k),
+            ('held_start', 'op', 'deploy_count', 'Mines'),
+            # the tracker mine against the player's own ship
+            ('launch_tracker', 'op', 'launch', 'mine', Mines.TRACKER),
+            ('launched_tracker', 'try', 'launched=1', 5, 300, 'deploy_count', 'Mines'),
+            ('mark_tracker', 'op', 'deploy_mark', Mines.TRACKER),
+            ('arm_tracker', 'op', 'deploy_goto', Mines.TRACKER, [0, 0, 3000]),
+            ('arming_tracker', 'wait', 300),
+            ('armed_tracker', 'op', 'deployable_look', Mines.TRACKER),
+            ('hull_tracker0', 'op', 'ship_look', k),
+            ('near_tracker', 'op', 'deploy_goto', Mines.TRACKER, [0, 0, 500]),
+            ('boom_tracker', 'try', 'state=gone', 10, 900, 'deployable_look', Mines.TRACKER),
+            ('hull_tracker1', 'op', 'ship_look', k),
+            # the friend-or-foe mine against a Xenon fighter (never against the player's own ship); a pause first:
+            # a mine launched into the tracker blast's last moments ends there (measured: 2 ticks after launch)
+            ('settle_fof', 'wait', 300),
+            ('hull_fof0', 'op', 'ship_look', k),
+            ('launch_fof', 'op', 'launch', 'mine', Mines.FOF),
+            ('launched_fof', 'try', 'launched=2', 5, 300, 'deploy_count', 'Mines'),
+            ('mark_fof', 'op', 'deploy_mark', Mines.FOF),
+            ('arm_fof', 'op', 'deploy_goto', Mines.FOF, [0, 0, 3000]),
+            ('arming_fof', 'wait', 300),
+            ('armed_fof', 'op', 'deployable_look', Mines.FOF),
+            ('back_fof', 'op', 'deploy_goto', Mines.FOF, [0, 0, 1500]),
+            ('enemy_fof', 'op', 'hostile', k, name, 'xenon', Mines.MACRO, 1000, 1, 0, '', 40, 'wait'),
+            ('xenon_fof0', 'try', 'hull=', 10, 150, 'friendly_look', name + ' 1', 'xenon'),
+            ('boom_fof', 'try', 'state=gone', 10, 900, 'deployable_look', Mines.FOF),
+            ('xenon_fof1', 'op', 'friendly_look', name + ' 1', 'xenon'),
+            ('hull_fof1', 'op', 'ship_look', k),
+            ('end_fof', 'op', 'destroy_named', name + ' 1', 'xenon'),
+            ('rest', 'wait', 90),
+        ]
+
+    @staticmethod
+    def watch(a):
+        return [('ship_look', 1), ('ship_look', 2)]
+
+    @staticmethod
+    def plan(a):
+        kit = [(30 + i, 'launch_stock', k, macro, 1) for k in PLAYERS for i, macro in enumerate((Mines.TRACKER, Mines.FOF))]
+        return [kit + [(Mines.START + 30 * (k - 1), 'chain', Mines.LIMIT, Mines.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        for k in PLAYERS:
+            c = clients[k]
+            for kind in ('tracker', 'fof'):
+                row = held(c, 'launched_' + kind, 'launched=')
+                check('launched', bool(row), 'player %d: the %s mine %s' % (k, kind, 'left the ship at tick %d' % row['tick'] if row else
+                      'was not launched (%s; %s)' % (shown(c, 'launch_' + kind, 40), shown(c, 'launched_' + kind, 80))))
+            row = held(c, 'boom_tracker', 'state=gone')
+            # hull and shield are shown, not required: the look after can come before the blast, shields regrow
+            before, after = Mines.hull(shown(c, 'hull_tracker0', 400)), Mines.hull(shown(c, 'hull_tracker1', 400))
+            check('tracker', bool(row), 'player %d: %s (armed: %s; hull+shield before %s, after %s)' % (
+                k, 'the tracker mine went off at tick %d' % row['tick'] if row else 'the tracker mine never went off near its own ship',
+                shown(c, 'armed_tracker', 40).strip(), before, after))
+            # the friend-or-foe mine: armed (not gone at launch), the Xenon's hull dropped (or the Xenon gone), the
+            # player's own hull + shield not lower
+            row = held(c, 'boom_fof', 'state=gone')
+            armed = shown(c, 'armed_fof', 40)
+            x0, x1 = Mines.hull(shown(c, 'xenon_fof0', 400)), Mines.hull(shown(c, 'xenon_fof1', 400))
+            xenon_gone = x1 is None and shown(c, 'xenon_fof1', 400) != 'no row'
+            own0, own1 = Mines.hull(shown(c, 'hull_fof0', 400)), Mines.hull(shown(c, 'hull_fof1', 400))
+            ok = (bool(row) and 'state=gone' not in armed and x0 is not None and (xenon_gone or (x1 is not None and x1 < x0))
+                  and own0 is not None and own1 is not None and own1 >= own0)
+            check('fof', ok, 'player %d: %s (armed: %s; the Xenon before: %s, after: %s; own hull+shield before %s, after %s)' % (
+                k, 'the friend-or-foe mine went off at tick %d' % row['tick'] if row else 'the friend-or-foe mine never went for the Xenon',
+                armed.strip(), x0, 'gone (%s)' % shown(c, 'xenon_fof1', 60) if xenon_gone else x1, own0, own1))
+
+    @staticmethod
+    def hull(text):
+        """hull= plus shield= (0 when absent) of a look row, or None without a hull."""
+        m = re.search(r'(?:^| )hull=(-?[0-9.]+)', text)
+        s = re.search(r'(?:^| )shield=(-?[0-9.]+)', text)
+        return float(m.group(1)) + (float(s.group(1)) if s else 0.0) if m else None
 
 
 class Pickup:
@@ -3867,6 +4287,9 @@ class Claim:
                                                              'frigate 2 claim the second ship by order when the questions are over')
         s.add_argument('--answer-by', type=int, choices=(1, 2), default=1, help='with --answer: the player who answers (2: a player 2..N answers, with '
                                                                                 'conversation owners; the conversation is its own)')
+        s.add_argument('--target-wreck', action='store_true', help="each player first makes the OTHER player's abandoned ship its soft target: after a forced "
+                                                                    "desync whose decoy is the same scout, its runtime ID names the player's own abandoned ship on the "
+                                                                    "other client (a reference that differs: the out-of-sync refusal of a UI reference, bug-uiref 19 Dec)")
 
     @staticmethod
     def wreck(k):
@@ -3906,7 +4329,7 @@ class Claim:
             ('behaviour_set', 'try', 'default=Wait', 10, 300, 'ship_look', ship),
             ('clear', 'op', 'clear', ship),
             ('wreck', 'poll', 'state=ok', 30, 2400, 'wreck_look', name),          # the fixture's abandoned ship is there
-        ] + ours + [
+        ] + ([('target_wreck', 'op', 'target_named', Claim.wreck(3 - k), 'ownerless'), ('target_wait', 'wait', 90)] if a.target_wreck else []) + ours + [
             ('claimed', 'poll', 'owner=player', 60, 7200, 'wreck_look', name),
             ('settle', 'wait', 120),
             ('wreck_end', 'op', 'wreck_look', name),
@@ -13134,6 +13557,12 @@ class GetUpKey:
             ship = w['up'].get('container') if w['up'] else None
             check('home', bool(w['back']) and w['back'].get('container') == ship and ship not in (None, '0'),
                   'player %d: home aboard its ship %s: %s' % (k, ship, text('back')))
+            # owner 18 Dec (0.27.2 live): back at the chair a player 2..N gets X4's own label and click, as player 1;
+            # never the info line of ours "Click the captain's chair to take control." (UI_SEAT_HINT rows, seat_banner=)
+            banners = c.get('seat_banners') or []
+            check('no_banner', not banners and (c.get('seat_banner_count') or 0) == 0,
+                  'player %d: no chair info line of ours (%d UI_SEAT_HINT rows%s; status seat_banner=%s)' % (
+                      k, len(banners), ' from tick %d' % banners[0] if banners else '', c.get('seat_banner_count')))
 
     @staticmethod
     def logs_report(check, logs, a):
@@ -14500,7 +14929,7 @@ class MapSway:
               "C: player 1's own head sways with its own flight (head %s, up to %.0f um / %.0f urad, changed in %d frames)" % (
                   ','.join(f['heads']), f['max_um'], f['max_urad'], f['moved']))
 
-SCENARIOS = {s.name: s for s in (SuitFloor, Alerts, Personnel, CommCancel, AttackAlert, ApXTalk, ApSteer, ApTargets, Bounty, Scene, Gates, GatesNear, Trade, Orders, Orders2, Crew, ShipBuy, Refit, RefitOrder, Repair, Wing, ShipSell, CrewMove, FleetTrade, Deploy, Pickup, Encounter, Rules, Systems, Settings, Storage, Exchange, Hostile, TradeLoop, LoopCollect, Claim, Board, BoardMission, BoardOwn, Mining, WingSet, Routines, DockPair, MapOpen, MapBudget, ConvMenu, MapDrag, Guidance, CourseOffers, CoursePos, AimTarget, AimSource, Interact, Reps, ItemTrader, Hack, Rooms, Apart, Accelerator, Modes, OtherShipMenus, Highway, LocalHighway, HudBoxes, GetsuFields, EffectViews, ZoneHop, NearTurn, NearCap, OwnSolver, MapTravel, Explore, MapVis, Provoke, Seta, Leave, HostLeft, Kick, Close, Radar, SeatSplit, SuitHud, SuitKit, BombThrow, SuitRepair, Research, EmpBomb, GetUpKey, ViewRead, Empire, Magnet, MagnetPair, DockFeed, HighwayLaps, Triggers, PerfFar, PerfHighway, SceneSplit, ScanMenu, LrsFull, MenuLat, StationBuild, BigPlan, BulkAssign, MapSlew, MapSway, PerfWharf, HostSlot, CommReply, AskWay, MissionVoice, PerfChat)}
+SCENARIOS = {s.name: s for s in (SuitFloor, Alerts, Personnel, CommCancel, AttackAlert, ApXTalk, ApSteer, ApTargets, Bounty, Scene, Gates, GatesNear, Trade, Orders, Orders2, Crew, ShipBuy, ShipyardCancel, Refit, RefitOrder, Repair, Wing, ShipSell, SellShip, CrewMove, FleetTrade, TradeOrder, Deploy, Pickup, Encounter, Rules, Systems, Settings, Storage, Exchange, Hostile, TradeLoop, LoopCollect, Claim, Board, BoardMission, BoardOwn, Mining, WingSet, Routines, DockPair, MapOpen, MapBudget, ConvMenu, MapDrag, Guidance, CourseOffers, CoursePos, AimTarget, AimSource, Interact, Reps, ItemTrader, Hack, Rooms, Apart, Accelerator, Modes, OtherShipMenus, Highway, LocalHighway, HudBoxes, GetsuFields, EffectViews, ZoneHop, NearTurn, NearCap, OwnSolver, MapTravel, Explore, MapVis, Provoke, Seta, Leave, HostLeft, Kick, Close, Radar, SeatSplit, SuitHud, SuitKit, BombThrow, SuitRepair, Research, EmpBomb, GetUpKey, ViewRead, Empire, Magnet, MagnetPair, DockFeed, HighwayLaps, Triggers, PerfFar, PerfHighway, SceneSplit, ScanMenu, LrsFull, MenuLat, StationBuild, BigPlan, BulkAssign, MapSlew, MapSway, PerfWharf, HostSlot, CommReply, AskWay, MissionVoice, PerfChat)}
 
 
 def ai_docks(plan):
@@ -15315,6 +15744,7 @@ class GiveStation:
 
 
 SCENARIOS[Give.name] = Give
+SCENARIOS[Mines.name] = Mines   # mines go off for every player (bug-mines-1, 19 Dec)
 SCENARIOS[GiveCrew.name] = GiveCrew
 SCENARIOS[GiveStation.name] = GiveStation
 SCENARIOS[OrderPage.name] = OrderPage
@@ -16084,16 +16514,71 @@ class SuitDeath:
     LIMIT = 24000
     MARK_AT = 150
     KILL_AT = {'aboard': 600, 'suit': 1200}
+    KILL_BAILED = 7200    # --target bailed: the actor's guns make the Katana's crew bail first (provoke's way), then it dies
+    # --kill weapons: a lost fight: the actor fires at an armed Katana that fights back (provoke --armed, response 'attack',
+    # its hull floor 75 %: it never bails nor dies) and shoots the actor's ship down, its hull first set low; X4's damage path
+    # (and its emergency eject, if it fires); the test's kill only as a backstop. (sd4w0: Xenon fighters on X4's Patrol
+    # order never took the ship as their target in 97 s.)
+    WEAPONS_AT = 600
+    WEAPONS_HULL = 10
+    ATTACKER = 'SDX %d'
+    ATTACKER_FLOOR = 75
+    KILL_BACKSTOP = 3600
+    SUIT = 'ship_arg_xs_spacesuit_01_a_macro'
     REWARPS = 40
     REPAIR = 'weapon_gen_spacesuit_repairlaser_01_mk1'
     LASER = 'spacesuit_gen_repairweapon_01_macro'
 
     @staticmethod
+    def bailed(a):
+        return getattr(a, 'target', 'abandon') == 'bailed'
+
+    @staticmethod
+    def weapons(a):
+        return getattr(a, 'kill', 'test') == 'weapons'
+
+    @staticmethod
+    def kill_at(a):
+        """The plan's slot_kill tick (--kill weapons: the backstop; the report reads the death's own tick)."""
+        if SuitDeath.weapons(a):
+            return SuitDeath.KILL_BACKSTOP
+        return SuitDeath.KILL_BAILED if SuitDeath.bailed(a) else SuitDeath.KILL_AT[a.way]
+
+    @staticmethod
+    def moved(before, after):
+        """Metres between two where_look places in the same zone (the target may drift away: sd3pb's Katana, 3 km); else inf."""
+        try:
+            if before.get('zone') != after.get('zone') or before.get('sector') != after.get('sector'):
+                return float('inf')
+            p, q = ([float(x) for x in row['at'].split('/')] for row in (before, after))
+            return sum((x - y) ** 2 for x, y in zip(p, q)) ** 0.5
+        except (KeyError, ValueError):
+            return float('inf')
+
+    @staticmethod
+    def length(a):
+        return 11 if SuitDeath.bailed(a) else 10 if SuitDeath.weapons(a) else SuitDeath.minutes
+
+    @staticmethod
+    def macro(a):
+        return Provoke.MACRO if SuitDeath.bailed(a) else SuitDeath.MACRO
+
+    @staticmethod
     def options(s):
+        s.add_argument('--target', choices=('abandon', 'bailed'), default='abandon',
+                       help="the ship claimed from the suit: 'abandon' (the fixture's ownerless scout) or 'bailed' (provoke's "
+                            "Katana, its crew bailed under the actor's guns before its own ship dies: the claim proven live on "
+                            "24 Nov and 2 Dec; only with --way aboard)")
         s.add_argument('--actor', type=int, default=2, help='the player whose ship dies (1 or 2)')
+        s.add_argument('--kill', choices=('test', 'weapons'), default='test',
+                       help="how its ship dies: 'test' (the test's hull-0 kill at a fixed tick) or 'weapons' (Xenon fighters "
+                            "shoot it down, its hull set to 10 %% first: the damage path, X4's emergency eject may fire; the "
+                            "test's kill at %d only as a backstop; only with --way aboard --target abandon)" % 3600)
         s.add_argument('--way', choices=('aboard', 'suit'), default='aboard', help="'aboard': its ship dies with it in the seat; "
                                                                                "'suit': it is out in its spacesuit when its empty ship dies")
         s.add_argument('--metres', type=int, default=300, help='how far from its ship the abandoned scout appears')
+        s.add_argument('--leak-metres', type=int, default=4, help="the suit's distance to the scout's claim signal while the "
+                                                                  "beam is on it (provoke's 4 m; suitrepair's leak 8 m; the beam reaches 25 m)")
 
     @staticmethod
     def owner(k, a):
@@ -16105,35 +16590,92 @@ class SuitDeath:
         name, own = SuitDeath.NAME % k, SuitDeath.owner(k, a)
         out = [('stand', 'wait', 60), ('stand_up', 'op', 'input', 'action', 0x115, 0), ('stand_wait', 'wait', 240),
                ('suit', 'op', 'suit_out'), ('suit_wait', 'wait', 300), ('suited', 'op', 'where_look', k, name, own)] if a.way == 'suit' else []
-        kill = SuitDeath.KILL_AT[a.way]
+        kill = SuitDeath.kill_at(a)
         start = 120 + sum(step[2] for step in out if step[1] == 'wait')
-        claim = [('settle', 'wait', kill + 480 - start),
-                 ('leak', 'op', 'leak_goto', name, 'ownerless', 4), ('leak_wait', 'wait', 30),
+        m = getattr(a, 'leak_metres', 4)
+        # --target bailed: the bail's steps before these end at the suit + 480 (they have no fixed length)
+        claim = [('settle', 'wait', 1 if SuitDeath.bailed(a) or SuitDeath.weapons(a) else kill + 480 - start),
+                 ('leak', 'op', 'leak_goto', name, 'ownerless', m), ('leak_wait', 'wait', 30),
                  ('untarget', 'op', 'target_none'), ('untarget_wait', 'wait', 30),
                  # the repair laser in hand, as a person picks it in the suit's weapon menu (suitrepair's step; sd3b: the
                  # death suit held it, but the active group was another: no beam, no claim)
                  ('weapon', 'op', 'suit_weapon', SuitDeath.LASER, 1), ('weapon_wait', 'wait', 30),
-                 ('repair', 'op', 'aim_fire', 1, 0, 0, 4),
+                 ('repair', 'op', 'aim_fire', 1, 0, 0, m),
                  ] + [step for i in range(SuitDeath.REWARPS) for step in (
-                     ('hold%d' % i, 'wait', 45), ('leak%d' % i, 'op', 'leak_goto', name, 'ownerless', 4))] + [
-                 ('claimed', 'poll', r'owner=(player|x4lan_player\d)', 30, 3600, 'friendly_look', name, own),
+                     ('hold%d' % i, 'wait', 45), ('leak%d' % i, 'op', 'leak_goto', name, 'ownerless', m))] + [
+                 # a bailed Katana at its 15 % floor takes ~5,500 ticks of the beam (sd3pb: claimed at 13311, death at 7242)
+                 ('claimed', 'poll', r'owner=(player|x4lan_player\d)', 30, 7200 if SuitDeath.bailed(a) else 3600, 'friendly_look', name, own),
                  ('repair_off', 'op', 'aim_fire', 0), ('repair_wait', 'wait', 30),
                  ('near', 'op', 'suit_dock', name, own, 3), ('near_wait', 'wait', 30), ('ask', 'op', 'dock_named', name, own),
-                 ('boarded', 'try', 'vehicle=' + SuitDeath.MACRO, 30, 1800, 'where_look', k, name, own),
+                 ('boarded', 'try', 'vehicle=' + SuitDeath.macro(a), 30, 1800, 'where_look', k, name, own),
                  ('done_wait', 'wait', 300)]
         return out + claim
 
     @staticmethod
+    def bail(k, a):
+        """--target bailed: provoke's fixture (a Terran Katana ahead: its pilot, shield down, hull 70 % with a floor, unarmed,
+        a pilot of no skill) under the actor's guns from its own seat until the crew bails (ownerless), then the guns
+        off; the actor stays aboard for its ship's death at KILL_BAILED."""
+        name = SuitDeath.NAME % k
+        return [('fixture', 'op', 'friendly', k, name, 'terran', Provoke.MACRO, a.metres, 1, 0, 70, 1, Provoke.FLOOR, 0, 'auto', 1, 0),
+                ('fixture_wait', 'wait', 60),
+                ('look_start', 'op', 'friendly_look', name, 'terran'),
+                ('target', 'op', 'target_named', name, 'terran'),
+                ('fire', 'op', 'aim_fire', 1),
+                ('bailed', 'try', 'owner=ownerless', 60, SuitDeath.KILL_BAILED - 900, 'friendly_look', name, 'terran'),
+                ('cease', 'op', 'aim_fire', 0), ('untarget', 'op', 'target_none'),
+                ('look_end', 'op', 'friendly_look', name, 'terran'),
+                # one chain (a second one ends the run early, sd3p 21:04): the death (a canonical plan op at KILL_BAILED)
+                # is awaited by the suit it leaves, then the claim (chain(k, a)) follows
+                ('insuit', 'try', 'vehicle=' + SuitDeath.SUIT, 30, SuitDeath.KILL_BAILED + 300, 'where_look', k, name, SuitDeath.owner(k, a)),
+                ('insuit_wait', 'wait', 480)]
+
+    @staticmethod
+    def shot_down(k, a):
+        """--kill weapons: an armed Katana 400 m ahead (its pilot, X4's own skill, answer 'attack': it fights back and never
+        flees; shield up, hull floor 75 %), the actor's guns on it: it turns hostile and shoots the actor's ship down. The
+        death is awaited by the suit it leaves (X4's eject or ours); then the guns off and the Katana leaves the world before
+        it finds the suit."""
+        name, own, foe = SuitDeath.NAME % k, SuitDeath.owner(k, a), SuitDeath.ATTACKER % k
+        return [('arm_wait', 'wait', SuitDeath.WEAPONS_AT - 180),
+                ('fixture', 'op', 'friendly', k, foe, 'terran', Provoke.MACRO, 400, 1, 1, 100, 1, SuitDeath.ATTACKER_FLOOR, 0, 'attack'),
+                ('fixture_wait', 'wait', 60),
+                ('look_start', 'op', 'friendly_look', foe, 'terran'),
+                ('target', 'op', 'target_named', foe, 'terran'),
+                ('fight', 'op', 'aim_fire', 1),
+                ('insuit', 'try', 'vehicle=' + SuitDeath.SUIT, 10, SuitDeath.KILL_BACKSTOP + 300 - SuitDeath.WEAPONS_AT,
+                 'where_look', k, name, own),
+                ('cease', 'op', 'aim_fire', 0), ('untarget', 'op', 'target_none'),
+                ('look_end', 'op', 'friendly_look', foe, 'terran'),
+                ('end1', 'op', 'destroy_named', foe, 'terran'),
+                ('insuit_wait', 'wait', 480)]
+
+    @staticmethod
     def plan(a):
-        k, kill = a.actor, SuitDeath.KILL_AT[a.way]
+        if SuitDeath.bailed(a) and a.way != 'aboard':
+            raise SystemExit('suitdeath: --target bailed needs --way aboard')
+        if SuitDeath.weapons(a) and (a.way != 'aboard' or SuitDeath.bailed(a)):
+            raise SystemExit('suitdeath: --kill weapons needs --way aboard --target abandon')
+        k, kill = a.actor, SuitDeath.kill_at(a)
         name, own = SuitDeath.NAME % k, SuitDeath.owner(k, a)
         # canonical, in every plan at the same tick: the scout, the actor's ship noted (before it leaves), its death
-        kit = [(60, 'abandon', k, name, a.metres), (SuitDeath.MARK_AT, 'slot_mark', k), (kill, 'slot_kill', k, 'marked')]
+        kit = [(SuitDeath.MARK_AT, 'slot_mark', k), (kill, 'slot_kill', k, 'marked')]
+        kit += [] if SuitDeath.bailed(a) else [(60, 'abandon', k, name, a.metres)]
         # A real session's start inventory (KIT_INVENTORY) gives players 2..N the repair laser; this test session has no
         # kits, so the actor's comes by inv_seed (player 1's is the save's). Without it the death suit had no laser (sd3).
-        kit += [(45, 'inv_seed', k, SuitDeath.REPAIR, 1)] if k != 1 else []
+        # kits, so the actor's comes by inv_seed (the save gives player 1 none either: seeded for it too). Without it the
+        # death suit had no laser (sd3).
+        kit += [(45, 'inv_seed', k, SuitDeath.REPAIR, 1)]
         looks = [(t, 'where_look', k, name, own) for t in (kill - 30, kill + 60, kill + 450, kill + 900)]
         idle = [('idle', 'wait', 60)]   # the other player stays where it is (one chain per client)
+        if SuitDeath.weapons(a):   # the death's tick is X4's: a look every 60 ticks on every client, the hull low first
+            kit += [(SuitDeath.WEAPONS_AT - 150, 'hull_set', k, SuitDeath.WEAPONS_HULL)]
+            looks = [(t, 'where_look', k, name, own) for t in range(SuitDeath.WEAPONS_AT - 60, kill + 961, 60)]
+            return [kit + looks + [(120, 'chain', SuitDeath.LIMIT, SuitDeath.shot_down(k, a) + SuitDeath.chain(k, a) if n == k else idle)]
+                    for n in PLAYERS]
+        if SuitDeath.bailed(a):   # the bail under the guns, then (after the death) the claim from the death suit
+            return [kit + looks + [(120, 'chain', SuitDeath.LIMIT, SuitDeath.bail(k, a) + SuitDeath.chain(k, a) if n == k else idle)]
+                    for n in PLAYERS]
         return [kit + looks + [(120, 'chain', SuitDeath.LIMIT, SuitDeath.chain(k, a) if n == k else idle)] for n in PLAYERS]
 
     @staticmethod
@@ -16142,7 +16684,12 @@ class SuitDeath:
 
     @staticmethod
     def report(check, clients, a):
-        k, kill = a.actor, SuitDeath.KILL_AT[a.way]
+        k, kill = a.actor, SuitDeath.kill_at(a)
+        if SuitDeath.weapons(a):   # the death's own tick (the death module's 'die' row for the actor's slot on client 1)
+            dies = [t for t, slot, kind in clients[1].get('death_kinds', []) if slot == k and kind == 'die']
+            kill = dies[0] if dies else kill
+            check('weapons', bool(dies) and kill < SuitDeath.KILL_BACKSTOP, 'player %d: %s' % (k, 'its ship shot down at tick %d' % kill if dies and kill < SuitDeath.KILL_BACKSTOP
+                  else 'not shot down before the backstop kill (deaths %s)' % (dies or 'none')))
 
         def at(n, tick):   # a plan's tick runs a little later in the game (the script's start, 40 ticks live)
             rows = [text for t, ok, text in clients[n]['ops'].get('where_look', []) if 0 <= t - tick < 60 and ok]
@@ -16156,7 +16703,7 @@ class SuitDeath:
         for mark, row, d in (('stay60', after60, 60), ('stay450', after450, 450)):
             suit = 'spacesuit' in row.get('vehicle', '')
             same = row.get('sector') == before.get('sector') and row.get('sector') not in (None, 'none')
-            near = row.get('dist', 'none').isdigit() and int(row['dist']) < 3000
+            near = row.get('dist', 'none').isdigit() and int(row['dist']) < 3000 or SuitDeath.moved(before, row) < 1000
             check(mark, suit and same and near, 'player %d %d ticks after its ship died: %s (%s)' % (
                 k, d, at(k, kill + d), 'in its suit where it died' if suit and same and near else
                 'MOVED: ' + ('not in a suit' if not suit else 'another sector' if not same else 'far from the scout')))
@@ -16180,10 +16727,14 @@ class SuitDeath:
                                                                   for rows in equips)))
         c = clients[k]
         check.note('weapon', 'player %d: the repair laser picked: %s' % (k, shown(c, 'weapon', 120).strip()))
+        if SuitDeath.bailed(a):
+            row = held(c, 'bailed', 'owner=ownerless')
+            check('bailed', bool(row), 'player %d: %s' % (k, "the Katana's crew bailed by tick %d" % row['tick'] if row else
+                                                          'no bail before the death (%s)' % shown(c, 'bailed', 160).strip()))
         row = held(c, 'claimed', r'owner=(player|x4lan_player\d)')
-        check('claimed', bool(row), 'player %d: %s' % (k, 'the scout claimed by tick %d (%s)' % (row['tick'], row['text'].strip()) if row
+        check('claimed', bool(row), 'player %d: %s' % (k, 'the target claimed by tick %d (%s)' % (row['tick'], row['text'].strip()) if row
                                                        else 'not claimed (%s)' % shown(c, 'claimed', 160).strip()))
-        row = held(c, 'boarded', 'vehicle=' + SuitDeath.MACRO)
+        row = held(c, 'boarded', 'vehicle=' + SuitDeath.macro(a))
         check('boarded', bool(row), 'player %d: %s' % (k, 'aboard the scout by tick %d' % row['tick'] if row else
                                                        'not aboard (%s; suit_dock %s; ask %s)' % (shown(c, 'boarded', 160), shown(c, 'near', 80), shown(c, 'ask', 80))))
         check.note('after', 'player %d at the last look: %s' % (k, at(k, kill + 900)))
@@ -16354,6 +16905,9 @@ class OnFootTalk:
                        help='the players who do not talk stay where they start (default: they go to another cluster first)')
         s.add_argument('--end', choices=('cancel', 'dialog'), default='cancel',
                        help="how the talk ends: X4's CancelConversation (a menu out of it) or its dialog's goodbye (option 6)")
+        s.add_argument('--company', action='store_true',
+                       help="the station belongs to the first talking player's company before the dock (test op station_owner; with "
+                       "--mode factions: a company's station, whose Traders' Corner X4 fills as a player-owned one's)")
         s.add_argument('--ext', type=int, default=0,
                        help='the talking player toggles its OWN external view (INPUT_ACTION_EXTERNAL_VIEW, this client\'s own '
                        'input path, then COCKPIT_VIEW back) this many times for ~150 ticks each while it walks and turns (in the '
@@ -16385,7 +16939,9 @@ class OnFootTalk:
 
     @staticmethod
     def chain(k, a):
-        return [
+        owner = [('company', 'op', 'station_owner', a.station, k), ('company_wait', 'wait', 30)] \
+            if getattr(a, 'company', False) and k == OnFootTalk.who(a)[0] else []
+        return owner + [
             ('dock', 'until', '^docked', 'dock_station', a.station, 9000),
             ('settle', 'wait', 240),
             ('up', 'op', 'input', 'action', OnFootTalk.GET_UP, 0),

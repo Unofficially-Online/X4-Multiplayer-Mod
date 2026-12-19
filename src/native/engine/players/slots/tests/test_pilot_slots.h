@@ -1950,6 +1950,57 @@ static void test_pslot_seat_settle(void) {
          "(slots 2, 3, 8: a reader's earlier refresh "
          "and none give the same stamp, cursor and pose before the take) PASS");
 }
+/* A mine's pilot test (mine_pilot/mine_pilot.h): X4's answer, or yes for a ship whose slot 2..N sits at its
+ * controls. X4's test and slot 2's seat are stand-ins: X4 sees a pilot only in test_pmine_ships(0); slot 2
+ * sits in test_pmine_ships(1). */
+static unsigned char *test_pmine_ships(unsigned i) {
+    _Alignas(16) static unsigned char ships[3][64];
+    return ships[i];
+}
+static char test_pmine_x4(x4_ship ship) {
+    return x4_ship_pointer(ship) == test_pmine_ships(0);
+}
+static char test_pmine_ask(unsigned i) {
+    return pmine_has_pilot(x4_ship_from_pointer(i < 3 ? test_pmine_ships(i) : NULL), x4_mine_none());
+}
+static void test_pilot_slots_mine(void) {
+    static unsigned char controller[64];
+    pmine_state *m = pmine();
+    const LONG64 asked = m->asked, seated = m->seated;
+    m->test = test_pmine_x4;
+    m->fof_test = 1;
+    m->slot_test = 1;
+    m->test_ship = test_pmine_ships(1);
+    m->test_controller = controller;
+    /* player 1's ship (X4 sees its pilot): X4's; an empty ship: none; slot 2 at its controls: a pilot */
+    assert(test_pmine_ask(0) == 1);
+    assert(test_pmine_ask(2) == 0);
+    assert(test_pmine_ask(1) == 1);
+    assert(test_pmine_ask(3) == 0);
+    /* a friend-or-foe mine (or one whose defaults are unreadable): X4's answer */
+    m->fof_test = 2;
+    assert(test_pmine_ask(1) == 0);
+    assert(test_pmine_ask(0) == 1);
+    m->fof_test = 0;
+    assert(test_pmine_ask(1) == 0);
+    m->fof_test = 1;
+    /* slot 2 on foot or out of its seat (no controller): X4's answer */
+    m->test_controller = NULL;
+    assert(test_pmine_ask(1) == 0);
+    assert(test_pmine_ask(0) == 1);
+    assert(m->asked - asked == 9 && m->seated - seated == 1);
+    {
+        char row[256] = "PILOT_SLOTS";
+        const int n = pmine_status(row, sizeof(row), (int)strlen(row));
+        assert(n > 11 && strstr(row, " mine=0:") && strstr(row, " mine_why="));
+        assert(pmine_status(row, 12, (int)strlen(row)) == n);
+    }
+    m->test = NULL;
+    m->fof_test = 0;
+    m->slot_test = 0;
+    m->test_ship = NULL;
+}
+
 static void test_pilot_slots(void) {
     test_pslot_seat_settle();
     pstk_focus_forced = 1;

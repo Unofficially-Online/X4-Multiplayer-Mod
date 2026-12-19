@@ -707,7 +707,9 @@ class MdScriptTests(unittest.TestCase):
         # The fifth: one AI script, the wharf's refit start of a queued upgrade: the stock condition with one more way in
         # (a ship any player controls), nothing else.
         refit = ET.fromstring((DEV / defaults.MD_PATCHES['aiscripts/build.shiptrader.xml']).read_text(encoding='utf-8'))
-        self.assertEqual([(e.tag, e.get('sel')) for e in refit], [('replace', "//do_elseif[set_value/@name='$buildaborted']/@value")])
+        # (The replaces after the first are the refit settlement of a company's build: test_native_gate_player_refit_settle.)
+        self.assertEqual([(e.tag, e.get('sel')) for e in refit][:1], [('replace', "//do_elseif[set_value/@name='$buildaborted']/@value")])
+        self.assertTrue(all("/do_if[set_value/@name='$buildprice']" in e.get('sel') for e in refit[1:]))
         clause = ' or @player.entity.$X4LAN_Controlled.indexof.{$build.buildobject}'
         self.assertEqual(refit[0].text.count(clause), 1)
         self.assertIn('($build.buildobject.order.state == orderstate.started or $build.buildobject == player.controlled' + clause + ')', refit[0].text)

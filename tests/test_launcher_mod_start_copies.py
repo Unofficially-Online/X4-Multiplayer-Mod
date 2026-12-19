@@ -159,6 +159,12 @@ class SpecTests(unittest.TestCase):
                 self.assertEqual(stations[0].get('owner'), owner2)
                 self.assertEqual(stations[0].get('state'), 'componentstate.operational')
                 self.assertEqual(stations[1].find('position').get('x'), f'{1000 + gamestarts.COPY_OFFSET}m')
+                # each copied station gets a manager of its company (live sm3: a copy without one does not trade)
+                posts = root.findall(".//assign_control_entity[@post='controlpost.manager']")
+                self.assertEqual([p.get('object') for p in posts], ['$copy', '$copy'])
+                actors = root.findall(".//create_cue_actor[@name='$copymanager']")
+                self.assertEqual([a.find('owner').get('exact') for a in actors], [s.get('owner') for s in stations])
+                self.assertEqual(actors[0].find('select').get('tags'), 'controlpost.manager.tag')
                 ships = [s for s in root.findall('.//create_ship') if s.get('name') == '$copy']
                 self.assertEqual(len(ships), 6)   # lead + wing (count 2 by do_all) + free per player
                 self.assertIsNotNone(root.find(".//set_value[@exact='$ship.sector']"))

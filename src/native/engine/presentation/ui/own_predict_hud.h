@@ -83,6 +83,7 @@ static void ophud_leave(void) {
 static void ophud_ui_move(void *self) {
     void (*const original)(void *) = (void (*)(void *))(X4P(PRES_UI_MOVE));
     ++ophud_ui_calls;
+    const int fw_entered = fw_ui_enter(); /* determinism/random/frame_word.h: client 1's whole UI */
     ophud_in_ui = 1;
     ophud_enter();
     __try {
@@ -90,6 +91,7 @@ static void ophud_ui_move(void *self) {
     } __finally {
         ophud_leave();
         ophud_in_ui = 0;
+        fw_ui_leave(fw_entered);
     }
 }
 

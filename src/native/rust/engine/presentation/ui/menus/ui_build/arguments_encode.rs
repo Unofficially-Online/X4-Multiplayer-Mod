@@ -111,8 +111,23 @@ pub fn encode(claim: &Claim, frame: Address, w: &mut Writer) -> bool {
             b'K' => {
                 let container = c_api::component_of(c_api::arg(frame, 0));
                 if let Some((list, index)) = super::tasks_find::find(container, a) {
-                    u8(w, list);
+                    // the task's mark (its macro and faction): the place alone without it
+                    // a factions slot 2+ sees its own faction as "player": the mark names it by its ID
+                    let slot = c_api::capture_slot() as usize;
+                    let own = STATE.factions.get() != 0
+                        && (2..=SLOTS).contains(&slot)
+                        && !c_api::faction_id_text(slot - 1).is_empty();
+                    let player_as = if own {
+                        c_api::faction_id_address(slot - 1).value() as *const u8
+                    } else {
+                        core::ptr::null()
+                    };
+                    let mark = c_api::task_mark(a, player_as);
+                    u8(w, if mark != 0 { list | super::x4_needs::TASK_MARKED } else { list });
                     u32(w, index);
+                    if mark != 0 {
+                        u32(w, mark);
+                    }
                 } else {
                     w.why = CText::of(c"task");
                 }

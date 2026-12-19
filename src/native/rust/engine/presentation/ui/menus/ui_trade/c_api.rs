@@ -332,6 +332,9 @@ x4::c_api! {
         fn slot_count() -> c_uint = "(unsigned)pilot_slot_count";
         fn slot_runtime(slot: c_uint) -> u64 = "pilot_slots[slot - 1].runtime";
         fn component_of(runtime: u64) -> Address = "uirep_component(runtime)";
+        fn company_named(faction: Address) -> c_int =
+            "fpres_named(faction, \"player\") || fpres_pool_faction(faction)";
+        fn faction_held(faction: Address) -> c_int = "fpres_holds(faction)";
         fn check_of(runtime: u64) -> u32 = "uirep_check_of(runtime)";
         fn put_ref(out: *mut u8, runtime: u64) = "uirep_put_ref(out, runtime)";
         fn resolve_ref(data: *const u8, runtime: *mut u64) -> c_int = "uirep_resolve(data, runtime, &(unsigned char *){NULL})";

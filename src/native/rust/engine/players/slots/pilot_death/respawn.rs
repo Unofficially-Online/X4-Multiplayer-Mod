@@ -111,17 +111,34 @@ fn eject_suit(controller: Address) -> Option<Address> {
     (!suit.is_null() && suit.read::<Address>() == Some(table)).then_some(suit)
 }
 
-/// The stay of slot 1: once X4's eject put its player in a spacesuit, that suit is its vehicle through the
-/// respawn's own seat (no new ship); until then, or without a suit, it waits as before. False: refused.
+/// Ticks past SUIT_LAG that slot 1 waits for X4's own eject suit before it asks for one of its own.
+pub const EJECT_WAIT: u64 = 10;
+
+// X4 ejects its player only from the damage path; a death off it (a hull set to zero) left slot 1 without a suit
+// until the delayed new ship. The probe hands `suit:1` to MD's Suit cue: the suit where the ship last flew, X4's
+// player moved into it by X4's own teleport; stay_first then adopts it as it adopts the eject's.
+/// Slot 1 asks for its own suit at the death spot once, after X4's eject had its ticks.
+pub fn ask_due(tick: u64, dead_tick: u64, asked: bool, ejected: bool) -> bool {
+    !asked && !ejected && tick >= dead_tick.wrapping_add(dying::SUIT_LAG + EJECT_WAIT)
+}
+
+// X4's eject suit, or the one slot 1 asked for (ask_due), becomes its vehicle through the respawn's own seat.
+/// The stay of slot 1: its spacesuit is its vehicle (no new ship); without one it waits. False: refused.
 pub fn stay_first(tick: u64, controller: Address) -> bool {
     if c_api::slot_state(1) != super::types::DEAD
         || tick < c_api::slot_dead_tick(1).wrapping_add(dying::SUIT_LAG)
     {
         return true;
     }
+    let ejected = eject_suit(controller).is_some();
+    if c_api::suit() != 0 && ask_due(tick, c_api::slot_dead_tick(1), c_api::suit_tick(1) != 0, ejected) {
+        c_api::request_suit(1, tick);
+        event(CText::of(c"suit"), 1);
+    }
     let Some(suit) = eject_suit(controller) else {
         return true;
     };
+    c_api::suit_due_clear(1);
     let Some(id) = suit.offset(component::RUNTIME_ID.offset).read::<u64>().filter(|&id| id != 0) else {
         return true;
     };
@@ -192,6 +209,9 @@ pub fn seat(k: u32, controller: Address) -> bool {
             return false;
         }
     }
+    if k == 1 {
+        c_api::suit_due_clear(1); // its own suit's ask (stay_first): a living slot 1 waits for none
+    }
     c_api::fire_clear(k);
     if c_api::capturing() != 0 && c_api::capture_slot() == k && c_api::local_active() == 1 {
         c_api::record_space();
@@ -200,4 +220,22 @@ pub fn seat(k: u32, controller: Address) -> bool {
     c_api::mark_live(k);
     event(CText::of(c"live"), k);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dying::SUIT_LAG;
+    use super::{EJECT_WAIT, ask_due};
+
+    /// Slot 1 asks once, only after X4's eject had its ticks, and never when X4's eject suit is there.
+    #[test]
+    fn slot_one_asks_once_after_the_eject_wait() {
+        let dead = 642;
+        let due = dead + SUIT_LAG + EJECT_WAIT;
+        assert!(!ask_due(due - 1, dead, false, false));
+        assert!(ask_due(due, dead, false, false));
+        assert!(ask_due(due + 300, dead, false, false));
+        assert!(!ask_due(due, dead, true, false));
+        assert!(!ask_due(due, dead, false, true));
+    }
 }

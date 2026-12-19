@@ -616,6 +616,7 @@ D.FAMILY_NEEDS={missiles='native_gate_pilot_fire',missions='guard:missions',conv
  inventory='guard'}
 -- Diagnostics and measurement: off by default (they only log, capture, trace, profile, watch or measure). {'key','why'}.
 D.DIAGNOSTIC={
+ {'native_gate_ui_seat_banner','test only: the old chair info line of ours (Click the captain-s chair to take control) for players 2..N; off: the chair label and click of X4 itself, as player 1 (owner 18 Dec)'},
  {'native_gate_test_ui_speeds','GetDefensibleSpeeds calls on one client (test: UI queries that run the equipment walk)'},
  {'native_gate_slot_walk_rows','SLOT_WALK_ROW rows: per equipment walk of a built module its key, ordinal, macro, draws and elements made'},
  {'native_gate_map_fresh_rows','MAP_FRESH_ROW every N ticks: how far the drawn positions in the sectors the maps show are from the simulated ones'},
@@ -964,6 +965,7 @@ D.DIAGNOSTIC={
 }
 -- Neither a feature default nor a diagnostic: fixtures, experiments, alternatives and cross-platform keys. {'key','why'}.
 D.EXCLUDED={
+ {'native_gate_frame_word','the step word keyed by (step, 7) when the UI move leaves, the camera refill held, + per-boundary digests (FRAME_WORD rows): off until proven live (18 Dec: the live splits of 0.27.2 suspected from per-PC draws of the UI on the simulation word); observe = the digests only; Windows only'},
  {'native_gate_move_samples','weapon Move scans only the occupied fixture slots (cut 5a): the Rust weapon module only; the release builds determinism/physics/weapon as C (modules.txt), whose gate.weapon has no move_samples command: off until that module is Rust'},
  {'native_gate_company_vision','own companies: each company sees by its own assets (needs native_gate_faction_discover): off until proven live (mv3L 18 Dec on X4 build 634655: a scout does not reveal the sector for its own company; the per-company view never arms for slot 1)'},
  {'native_gate_transfer_more','transfers v2 and v3 (crew to another players ship, stations): off until proven live; native_gate_transfer gives credits and ships'},

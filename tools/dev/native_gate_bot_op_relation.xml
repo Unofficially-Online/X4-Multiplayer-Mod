@@ -21,6 +21,11 @@
     <set_value name="$Mode" exact="@event.param3.{3}"/>
     <set_value name="$Ship" exact="@event.param3.{4}"/>
     <set_value name="$Own" exact="faction.player"/>
+    <!-- own companies: slot k's company is x4lan_player<k>, its ship's owner (simulation state, the same on every
+         client); faction.player in slot k's frame is still the faction named player (diplo-e 18 Dec: scope_faction) -->
+    <do_if value="@$Ship.exists and $Slot != 1 and $Ship.owner.id == 'x4lan_player' + $Slot">
+     <set_value name="$Own" exact="$Ship.owner"/>
+    </do_if>
     <set_value name="$Result" exact="'refused'"/>
     <set_value name="$Why" exact="'-'"/>
     <set_value name="$Want" exact="null"/>

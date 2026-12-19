@@ -177,6 +177,25 @@ static int lua_ui_replay_fail(lua_State *L) {
     }
     return 0;
 }
+/* gate.ui_replay_split('apart'|'in_sync'|nil): Lua's split verdict (the probe, every frame); in a game
+ * known apart a reference that differs refuses its action instead of stopping (apply.h's uirep_split).
+ * Answers the state:
+ * "apart=<0|1> sections=<n> refs=<n> last=<tick>:<slot>:<kind>". */
+static int lua_ui_replay_split(lua_State *L) {
+    size_t length = 0;
+    const char *text = p_lua_tolstring(L, 1, &length);
+    char out[160];
+    if (accept_ui() && text && (!strcmp(text, "apart") || !strcmp(text, "in_sync"))) {
+        InterlockedExchange(&uirep_split.apart, text[0] == 'a');
+    }
+    int n = snprintf(out, sizeof(out), "apart=%ld sections=%lld refs=%lld last=%llu:%u:%s",
+                     (long)InterlockedCompareExchange(&uirep_split.apart, 0, 0),
+                     (long long)InterlockedCompareExchange64(&uirep_split.sections, 0, 0),
+                     (long long)InterlockedCompareExchange64(&uirep_split.refs, 0, 0),
+                     (unsigned long long)uirep_split.tick, uirep_split.slot, uirep_split.kind);
+    p_lua_pushlstring(L, out, n > 0 && (size_t)n < sizeof(out) ? (size_t)n : 0);
+    return 1;
+}
 
 /* ---- References ---- */
 

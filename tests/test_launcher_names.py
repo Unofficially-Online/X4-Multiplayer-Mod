@@ -198,16 +198,53 @@ class Factions(unittest.TestCase):
         players = [{'slot': 1, 'host': True}, {'slot': 2, 'ready': True}]
         self.assertEqual(nethost.HostJob.takeovers(host, {}, players), [])
 
-    def test_after_a_resync_someone_else_in_a_slot_still_asks(self):
+    def test_after_a_resync_a_seat_swap_still_asks(self):
         names = {1: 'InGame1', 2: 'InGame2', 3: 'InGame3'}
         nethost, host = self.resync_host(names, {'2': 'Lobby2', '3': 'Lobby3'})
         players = [{'slot': 1, 'host': True, 'name': 'Lobby1'}, {'slot': 2, 'name': 'Lobby3'},   # 3's player in slot 2
-                   {'slot': 3, 'name': 'Stranger'}]
+                   {'slot': 3, 'name': 'Lobby2'}]                                               # and 2's in slot 3
         rows = nethost.HostJob.takeovers(host, {}, players)
         self.assertEqual([row['slot'] for row in rows], [2, 3])
+
+    def test_after_a_resync_the_seat_decides_whatever_the_name(self):
+        # The owner's game of 18 Dec night (0.27.2, own companies, a mod's start per player row, the real master):
+        # player 2 sat in slot 2 in both rounds, but its shown lobby name had another key in the continued round
+        # (playername.resolve: page / the profile's /name / Steam); the host had to Allow it into its own company.
+        names = {1: 'InGame1', 2: 'InGame2', 3: 'InGame3'}
+        for now in ('Lobby2 renamed', '', 'InGame2', 'Stranger'):
+            nethost, host = self.resync_host(names, {'2': 'Lobby2', '3': 'Lobby3'})
+            players = [{'slot': 1, 'host': True, 'name': 'Lobby1'}, {'slot': 2, 'name': now, 'ready': True},
+                       {'slot': 3, 'name': 'Lobby3', 'ready': True}]
+            self.assertEqual(nethost.HostJob.takeovers(host, {}, players), [], now)
+        nethost, host = self.resync_host(names, {'2': ''})   # nameless before, named now: its seat
+        self.assertEqual(nethost.HostJob.takeovers(host, {}, [{'slot': 2, 'name': 'Lobby2'}]), [])
+
+    def test_after_a_resync_a_player_who_came_in_while_it_ran_keeps_its_company(self):
+        # A player who came into the ended round while it ran (not in the lobby's seats taken before its start): every
+        # slot the ended round played (the desync save's players, not parked) is its returning player's own.
+        names = {1: 'InGame1', 2: 'InGame2'}
+        for seated in ({}, {'3': 'Lobby3'}):   # nobody seated at the start; another player seated, 2 came in later
+            nethost, host = self.resync_host(names, seated)
+            players = [{'slot': 1, 'host': True, 'name': 'Lobby1'}, {'slot': 2, 'name': 'Lobby2', 'ready': True}]
+            self.assertEqual(nethost.HostJob.takeovers(host, {}, players), [])
+            self.assertIn('no Allow needed', host.flow.log.call_args[0][0])
+
+    def test_after_a_resync_a_parked_slot_still_asks(self):
+        # a slot the ended round played without (its ships parked): not that round's player, the host's Allow decides
+        names = {1: 'InGame1', 2: 'InGame2'}
+        nethost, host = self.resync_host(names, {})
+        host.config.rejoin['parked'] = [2]
+        players = [{'slot': 1, 'host': True}, {'slot': 2, 'name': 'Someone'}]
+        self.assertEqual([row['slot'] for row in nethost.HostJob.takeovers(host, {}, players)], [2])
+
+    def test_a_new_player_in_a_continued_game_still_asks(self):
+        # a slot the save names nobody in (a new player's slot): no takeover row at all, as before; a continue from the
+        # page (no rejoin info) with someone else in a saved slot: the host's Allow
+        names = {1: 'InGame1', 2: 'InGame2'}
         nethost, host = self.resync_host(names, {'2': 'Lobby2'})
-        rows = nethost.HostJob.takeovers(host, {}, [{'slot': 2, 'name': ''}])   # named before, nameless now: asks
-        self.assertEqual([row['slot'] for row in rows], [2])
+        players = [{'slot': 1, 'host': True}, {'slot': 2, 'name': 'Lobby2'}, {'slot': 3, 'name': 'NewOne'}]
+        self.assertEqual(nethost.HostJob.takeovers(host, {}, players), [])
+        self.assertEqual(nethost.resync_back(players, {}, None), [])
 
     def test_no_resync_round_no_change(self):
         from lockstep.launcher import nethost

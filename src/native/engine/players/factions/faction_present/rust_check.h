@@ -31,6 +31,18 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_target_test), uint8
 _Static_assert(_Generic(&(fpres_target_test), uint8_t *(*volatile (*))(uint8_t *, uint64_t, const char *): 1, default: 0) == 0, "c_api.rs state fpres_target_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_info_own), volatile int64_t), "c_api.rs state fpres_info_own: not the C type");
 _Static_assert(_Generic(&(fpres_info_own), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_info_own: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_kept), volatile int64_t), "c_api.rs state fpres_kept: not the C type");
+_Static_assert(_Generic(&(fpres_kept), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_kept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_left), volatile int64_t), "c_api.rs state fpres_left: not the C type");
+_Static_assert(_Generic(&(fpres_left), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_left: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_moved), unsigned), "c_api.rs state fpres_moved: not the C type");
+_Static_assert(_Generic(&(fpres_moved), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state fpres_moved: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_moves), volatile int64_t), "c_api.rs state fpres_moves: not the C type");
+_Static_assert(_Generic(&(fpres_moves), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_moves: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_restored), volatile int64_t), "c_api.rs state fpres_restored: not the C type");
+_Static_assert(_Generic(&(fpres_restored), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_restored: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_tick_moved), volatile int64_t), "c_api.rs state fpres_tick_moved: not the C type");
+_Static_assert(_Generic(&(fpres_tick_moved), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state fpres_tick_moved: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_info_test), uint8_t (*)(void *, int, uint8_t *)), "c_api.rs state fpres_info_test: not the C type");
 _Static_assert(_Generic(&(fpres_info_test), uint8_t (*volatile (*))(void *, int, uint8_t *): 1, default: 0) == 0, "c_api.rs state fpres_info_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_known_shared), volatile int64_t), "c_api.rs state fpres_known_shared: not the C type");
@@ -88,6 +100,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_arm), int (void)), 
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_restore), void (void)), "c_api.rs function fpres_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_enter), int (unsigned slot)), "c_api.rs function fpres_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_leave), void (void)), "c_api.rs function fpres_leave: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_tick), void (void)), "c_api.rs function fpres_tick: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_sim_enter), int (void *container)), "c_api.rs function fpres_sim_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_sim_leave), void (void)), "c_api.rs function fpres_sim_leave: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_pool_faction), int (const uint8_t *faction)), "c_api.rs function fpres_pool_faction: not the C prototype");
@@ -101,6 +114,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_hash), uint64_t (co
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_find), unsigned char *(const uint8_t *anchor, uint64_t key)), "c_api.rs function fpres_find: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_listed), int (const uint8_t *anchor, const uint8_t *faction)), "c_api.rs function fpres_listed: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_named), int (const uint8_t *faction, const char *id)), "c_api.rs function fpres_named: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_holds), int (const uint8_t *faction)), "c_api.rs function fpres_holds: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_exchange), void (uint8_t *anchor, uint8_t *a, uint8_t *b)), "c_api.rs function fpres_exchange: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_pins), int (void)), "c_api.rs function fpres_pins: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_faction_discover), int(lua_State *)), "c_api.rs lua lua_faction_discover: not a Lua method");

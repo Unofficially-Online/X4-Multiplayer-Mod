@@ -379,6 +379,8 @@ static int world_nav_live_prefixes(void) {
 #include "players/slots/pilot_fire.h"
 #include "players/slots/virtual_players.h"
 #include "players/slots/pilot_slots.h"
+#include "determinism/random/frame_word.h" /* the step's word at slot boundaries: pilot_present and frame.h */
+#include "players/slots/mine_pilot/mine_pilot.h" /* a mine's pilot test sees slots 2..N at the controls */
 #include "players/slots/pilot_present.h"
 #include "presentation/ui/ship_open.h" /* slot k's hull muffles no sound around its pilot */
 #include "presentation/ui/speech_local.h" /* spoken lines per client, none in a join's catch-up */
@@ -989,6 +991,7 @@ static int lua_unowned(lua_State *L) {
 #include "determinism/random/lua/load_steer_lua.h"
 #include "determinism/random/lua/load_keys_lua.h"
 #include "determinism/random/lua/slot_walk_lua.h"
+#include "determinism/random/lua/frame_word_lua.h"
 #include "determinism/flight/lua/flight_lua.h"
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (methods_answer) */
 /* What the row tables lost, from any module: never a reason to stop, always worth seeing. */

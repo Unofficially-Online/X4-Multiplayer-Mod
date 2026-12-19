@@ -76,6 +76,11 @@ static int fpres_status(char *out, size_t capacity) {
     status_i64(&row, "hostile_scoped", fpres_hostile_scoped);
     status_int(&row, "ui_target", fpres_entries.target_on);
     status_i64(&row, "target", fpres_target_answers);
+    status_i64(&row, "left", fpres_left);
+    status_i64(&row, "moves", fpres_moves);
+    status_i64(&row, "restored", fpres_restored);
+    status_i64(&row, "kept", fpres_kept);
+    status_i64(&row, "tick_moved", fpres_tick_moved);
     status_text(&row, "why", fpres_why);
     return status_end(&row);
 }

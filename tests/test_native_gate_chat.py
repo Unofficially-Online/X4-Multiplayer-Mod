@@ -969,6 +969,27 @@ class HudTests(unittest.TestCase):
         kinds = x.lua.eval("(function() local o={} for _,p in ipairs(section.pending) do o[#o+1]=p.kind end return table.concat(o,',') end)()")
         self.assertEqual(kinds, '')                              # no chat line goes out
 
+    def test_the_resync_hold_verdict_is_said_once_per_round(self):
+        """(19 Dec, rh5: the verdict was on the page only) the launcher's state.resync_hold: 'held' is one chat line per
+        round; 'did not hold' only a log row (12 Dec rule: after going out of sync one chat line, the probe's)."""
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        state = './extensions/x4_lan_lab/lobby/state.lua'
+        held = 'Resync held: the game is in sync again.'
+        split = 'Out of sync again after the Resync (step 200): the host decides what to do.'
+        for stamp, hold in ((1, "{state='watching', round=1, step=300}"),
+                            (2, f"{{state='held', round=1, step=600, text='{held}'}}"),
+                            (3, f"{{state='held', round=1, step=600, text='{held}'}}"),
+                            (4, "{state='watching', round=2, step=10}"),
+                            (5, f"{{state='split', round=2, step=200, tick=200, text='{split}'}}"),
+                            (6, f"{{state='split', round=2, step=200, tick=200, text='{split}'}}")):
+            x.g.files[state] = f"return {{stamp={stamp}, players={{{{slot=1}},{{slot=2}}}}, resync_hold={hold}}}"
+            x.run('X4LAN_CHAT.poll_lobby()')
+        self.assertEqual([t for t in chat_texts(x) if 'Resync' in t], [held])
+        rows = [str(r) for r in x.logs()]
+        self.assertEqual(sum('CHAT_LOCAL kind=resync' in r for r in rows), 1)
+        self.assertEqual([r.split('text=')[1] for r in rows if 'CHAT_QUIET kind=resync' in r],
+                         ['Out%20of%20sync%20again%20after%20the%20Resync%20%28step%20200%29%3A%20the%20host%20decides%20what%20to%20do.'])
+
     def test_a_desync_and_the_others_reports_are_said_once(self):
         x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
         state = './extensions/x4_lan_lab/lobby/state.lua'

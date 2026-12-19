@@ -223,7 +223,9 @@ pub fn pilot_death_out(lua: &mut Lua) -> i32 {
 /// gate.pilot_suit_wares(slot): the suit macro of slot 2..N's own player and "ware:count,..." (what X4's
 /// eject would build its spacesuit from), or nil and why.
 pub fn pilot_suit_wares(lua: &mut Lua) -> i32 {
-    let Some(slot) = suited_slot(lua.number(1)) else {
+    // slot 1 too: the suit it asks for when X4 made no eject suit (respawn::stay_first) carries its own wares
+    let any = (c_api::accept_ui() != 0 && c_api::armed() != 0).then(|| slot_of(lua.number(1), 1.0)).flatten();
+    let Some(slot) = any else {
         lua.push_nil();
         lua.push_text(b"slot");
         return 2;

@@ -1064,7 +1064,10 @@ class Job:
                 return
             left = load_in(local_arm(start)) if isinstance(start.arm_at, (int, float)) else 0
             extra = {'load_in': left} if left > 0 else {}   # the page counts the last seconds 3, 2, 1 from it
-            self.show('loading', loading_line(start.slot, start.clients), **extra, **fields)
+            from . import resyncline
+            self.show('loading', *resyncline.with_line(resyncline.LOADING, loading_line(start.slot, start.clients),
+                                                                on=resyncline.round_after(self.config)),
+                      **extra, **fields)
             self.sleep(LOADING_POLL_S)
 
     def page_up(self, wait_s=0.0):
@@ -1645,6 +1648,7 @@ class Flow:
         self.others_reported = {}         # slot -> why, of the game_now
         self.desync_tick = None
         self.desync_verdict, self.desync_split = '', None   # the split rule's word on this game (split_seen)
+        self.resync_hold = None           # a resync's next round: its first steps watched (resynchold.Hold)
         self.local_desync_at = 0.0
         self.desync_job = None            # the automatic desync report of the game running now (DesyncJob)
         self.report_watching = None       # the game id the master is asked about now (report_watch)
@@ -2503,6 +2507,10 @@ class Flow:
     def client_line(self, k, line):
         """Every line of this PC's X4 log while the session runs (session.monitor_play's client_hook): the sync view's
         SYNCVIEW_OUT row is the relay's first differing step, seen by this client; SYNCVIEW_SPLIT the split rule's verdict."""
+        hold = self.resync_hold
+        if hold is not None and not hold.done():
+            hold.line(line)
+            hold.poll()
         if 'SYNCVIEW_SPLIT ' in line:
             found = SYNCVIEW_SPLIT.search(line)
             if found:
@@ -2541,6 +2549,9 @@ class Flow:
     def split_seen(self, kind, start, steps=None, why=None):
         """The split rule's verdict (SYNCVIEW_SPLIT): the page and the chat say a healed split quietly (trouble verdict
         'healed', split {start, steps}); 'apart' (a real desync) stays. The desync report's part 2 waits for 'apart'."""
+        hold = self.resync_hold
+        if hold is not None:
+            hold.verdict(kind, start)
         with self.lock:
             if getattr(self, 'desync_verdict', '') == 'apart' or kind == 'checking' and getattr(self, 'desync_verdict', ''):
                 return
@@ -2572,10 +2583,26 @@ class Flow:
             out['split'] = dict(getattr(self, 'desync_split', None) or {})
         return out
 
+    def arm_resync_hold(self, host, round_no, tick_reader=None):
+        """A resync's next round starts (netlobby): its first steps are watched (resynchold.py)."""
+        from . import resynchold
+        self.state.stick(resync_hold=None)
+        self.resync_hold = resynchold.Hold(host, round_no, self.resync_hold_said, self.log, tick_reader)
+        self.log(f'netplay: resync hold: round {round_no}: the first {resynchold.HOLD_STEPS} steps are watched')
+
+    def resync_hold_said(self, verdict, text):
+        """The hold check's verdict: state field resync_hold and one line under the page's lines."""
+        hold = self.resync_hold
+        self.state.stick(resync_hold={**(hold.fields() if hold is not None else {'state': verdict}), 'text': text})
+        self.note(text)
+
     def trouble_desync(self, tick, source='master', row=None):
         """The game went out of step at `tick` (seen by this client's sync view, this PC's relay or the master's): the
         page and the chat say so (state field trouble), and while the game runs the automatic desync report is made and
         sent at once (start_desync_report; without it the page and the chat offer Send report)."""
+        hold = self.resync_hold
+        if hold is not None:
+            hold.desync(tick)
         with self.lock:
             if self.desync_tick is not None:
                 return

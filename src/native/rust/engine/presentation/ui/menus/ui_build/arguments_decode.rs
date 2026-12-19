@@ -63,14 +63,21 @@ pub fn decode(spec: &[u8], r: &mut RecordReader, record: u32, a: &mut [u64], mar
                 }
             }
             b'K' => {
-                let list = u8(r);
+                let byte = u8(r);
+                let marked = byte & super::x4_needs::TASK_MARKED != 0;
+                let list = byte & !super::x4_needs::TASK_MARKED;
                 let index = u32(r);
-                if r.why.is_null() && list >= super::x4_needs::TASK_LISTS {
+                let mark = if marked { u32(r) } else { 0 };
+                if r.why.is_null() && (list >= super::x4_needs::TASK_LISTS || (marked && mark == 0)) {
                     r.why = CText::of(c"task");
                 }
                 if r.why.is_null() && r.run != 0 {
+                    // a marked record: only a task with its mark, never the place's other task (gone instead)
+                    let mark_of = |id: u64| c_api::task_mark(id, core::ptr::null());
                     a[i] = if a[0] == 0 {
                         0
+                    } else if marked {
+                        super::tasks_find::pick(c_api::component_of(a[0]), list, index, mark, mark_of)
                     } else {
                         super::tasks_find::at(c_api::component_of(a[0]), list, index)
                     };

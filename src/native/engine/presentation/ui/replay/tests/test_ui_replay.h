@@ -1034,6 +1034,35 @@ static void test_ui_replay(void) {
         uirep_failed = 0;
         uirep_why = "-";
     }
+#ifndef X4MP_RUST_UI_REPLAY /* the refusal is the C build's (apply.h's uirep_split) */
+    /* Known out of sync (gate.ui_replay_split('apart')): the same section is refused whole and counted, the
+     * replay runs on, its Lua-run events of the tick are dropped; a Lua-run event's reference is refused too.
+     * In sync again the same reference stops. */
+    {
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        assert(uirep_stage(2, section, length, 201, &why));
+        test_uirep_portable_salt = 1;
+        LONG64 sections = uirep_split.sections, refs = uirep_split.refs;
+        uirep_split.apart = 1;
+        test_uirep_call_count = 0;
+        assert(uirep_frame(203, &why) && !uirep_failed && !test_uirep_call_count);
+        assert(uirep_split.sections == sections + 1 && uirep_split.refs == refs + 1);
+        assert(uirep_split.slot == 2 && uirep_split.tick == 203 && strcmp(uirep_split.kind, "-"));
+        assert(uirep_section_dropped(203, 2) && !uirep_section_dropped(203, 1));
+        assert(!uirep_section_dropped(204, 2));
+        uirep_async_fail("ui_ref_mismatch");
+        assert(!uirep_failed && uirep_split.refs == refs + 2 && !strcmp(uirep_why, "-"));
+        uirep_split.apart = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        assert(uirep_stage(2, section, length, 201, &why));
+        assert(!uirep_frame(203, &why) && !strcmp(why, "ui_ref_mismatch") && uirep_failed);
+        assert(uirep_split.sections == sections + 1);
+        test_uirep_portable_salt = 0;
+        uirep_failed = 0;
+        uirep_why = "-";
+        uirep_split.drop_mask = 0;
+    }
+#endif
     /* Order hooks: captured in the UI for Lua to run, forwarded otherwise. Guards refuse with the failure value. */
     test_uirep_call_count = 0;
     uirep_queue_head = uirep_queue_count = 0;

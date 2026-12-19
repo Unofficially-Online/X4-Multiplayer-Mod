@@ -1,13 +1,13 @@
 //! The scopes: client k's presentation scope (the faction tree exchange at its entry and exit) and the build scope
 //! around the simulation's update of a container a player's own faction owns (SIMULATION-AFFECTING).
 use x4::c::Opaque;
-use x4::data::faction_table;
+use x4::data::{entity, faction_table};
 use x4::{Address, CText, Ordering, image};
 
 use super::answers_resolve::pool_faction;
 use super::c_api;
 use super::state::STATE;
-use super::tree_read::{listed, named};
+use super::tree_read::{holds as tree_holds, listed, named};
 use super::tree_write::exchange;
 use super::types::{LAST_SLOT, PLAYER_ID};
 
@@ -28,11 +28,77 @@ fn anchor() -> Address {
     }
 }
 
+/// Whether X4's faction tree still holds `faction_at` (its node found by a walk, the faction itself never read): a
+/// faction kept from an earlier read is used only while it is X4's (fpres_holds; ui_trade's slot faction).
+pub fn holds(faction_at: Address) -> bool {
+    !faction_at.is_null() && tree_holds(anchor(), c_api::node_of(faction_at))
+}
+
 /// One refusal of the scope's entry: its reason, counted; always false.
 fn refuse(why: &'static core::ffi::CStr) -> bool {
     STATE.why.set(CText::of(why));
     STATE.refused.fetch_add(1, Ordering::SeqCst);
     false
+}
+
+/// The universe's player character's owner and cover fields (bit 0, bit 1 of the moved mask).
+fn player_fields(player: Address) -> [Address; 2] {
+    [player.offset(entity::OWNER), player.offset(entity::COVER)]
+}
+
+/// At the scope's entry: the player character's owner and cover that hold the simulation's player faction
+/// hold the slot's own (X4's UI reads relations from that owner directly) (fpres_player_move).
+fn player_move(own: Address) {
+    let player = c_api::target_player();
+    let canonical = c_api::canonical().value();
+    STATE.player_open.set(player);
+    let mut moved = 0u32;
+    if !player.is_null() {
+        for (i, field) in player_fields(player).iter().enumerate() {
+            let was = field.load_plain::<usize>();
+            if was != 0 && was == canonical {
+                field.store_plain::<usize>(own.value());
+                moved |= 1 << i;
+            }
+        }
+    }
+    STATE.moved.set(moved);
+    if moved != 0 {
+        STATE.moves.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// At the scope's exit (or a step's start): each moved field that still holds the slot's own back to the
+/// simulation's player faction; one X4 changed meanwhile stays as X4 wrote it, counted (fpres_player_back).
+fn player_back() {
+    let (player, moved) = (STATE.player_open.get(), STATE.moved.get());
+    if !player.is_null() {
+        let (own, canonical) = (STATE.own.get().value(), c_api::canonical().value());
+        for (i, field) in player_fields(player).iter().enumerate() {
+            if moved & (1 << i) == 0 {
+                continue;
+            }
+            if field.load_plain::<usize>() == own {
+                field.store_plain::<usize>(canonical);
+                STATE.restored.fetch_add(1, Ordering::SeqCst);
+            } else {
+                STATE.kept.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+    STATE.moved.set(0);
+    STATE.player_open.set(Address::NULL);
+}
+
+/// At every step's start: the player character's owner and cover are simulation state (the slot's own only in
+/// a presentation scope); a moved field found here is counted and put back (fpres_tick).
+pub fn tick() {
+    if STATE.moved.get() == 0 {
+        return;
+    }
+    STATE.tick_moved.fetch_add(1, Ordering::SeqCst);
+    STATE.why.set(CText::of(c"tick_moved"));
+    player_back();
 }
 
 /// In pres_enter, last: the slot's faction in the player faction's place; true when it is (fpres_enter).
@@ -68,18 +134,21 @@ pub fn enter(slot: u32) -> bool {
     STATE.anchor_open.set(anchor);
     STATE.cell_open.set(cell);
     cell.store_plain::<usize>(own.value());
+    player_move(own);
     c_api::set_open(1);
     STATE.slot_last.set(slot);
     STATE.swaps.fetch_add(1, Ordering::SeqCst);
     true
 }
 
-/// In pres_leave, first: every byte back (fpres_leave).
+/// In pres_leave, first: every byte back, the player character's fields first (fpres_leave).
 pub fn leave() {
     STATE.view_slot.set(0);
     if c_api::open() == 0 {
         return;
     }
+    player_back();
+    STATE.left.fetch_add(1, Ordering::SeqCst);
     let (cell, own, anchor) = (STATE.cell_open.get(), STATE.own.get(), STATE.anchor_open.get());
     if cell.load_plain::<usize>() != own.value() {
         STATE.changed.fetch_add(1, Ordering::SeqCst);

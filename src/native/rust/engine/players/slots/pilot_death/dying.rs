@@ -127,6 +127,7 @@ pub fn die(k: u32, tick: u64) -> bool {
         if !leave_first(tick) {
             return false;
         }
+        c_api::suit_due_clear(1); // a new death of slot 1 may ask for its own suit again (respawn::stay_first)
     } else {
         if !end_seat(k, slot) {
             return false;

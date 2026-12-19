@@ -17,3 +17,8 @@ static void ofd_pass(uint64_t tick); /* players/missions/offer_discovery.h */
 static void eev_pass(uint64_t tick, uint64_t take); /* determinism/scripts/engine_event.h */
 static int prat_status(char *out, size_t capacity, int n);
 static int ppat_status(char *out, size_t capacity, int n);
+
+/* A mine's pilot test (players/slots/mine_pilot/mine_pilot.h): in and out with the slots' hooks. */
+static void pmine_install(void);
+static int pmine_uninstall(void);
+static int pmine_status(char *out, size_t capacity, int n);

@@ -1,4 +1,5 @@
-/* Key a built module's equipment draws by owner, group kind, tick and walk number. Restore
+/* Key a built module's equipment draws by owner, group kind, tick and walk number (owners with a key of
+ * their own; a shared owner walks as 0, so the walk order cannot matter). Restore
  * the calling thread's RNG word even on an unwind. Menu walks have their own stream and
  * consume neither a simulation ordinal nor a place in the simulation sums.
  * Turn on with native_gate_slot_walk (session default). Stop 266 on a changed site or failed walk. */
@@ -83,7 +84,13 @@ static void slotw_entry(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint
     const uint64_t owner = slotw_owner_of(a1, macro, sizeof(macro), &klass);
     const uint64_t tick = stats.issued, kind = (uint32_t)a9;
     const int ui = slotw_from_lua();
-    const uint32_t ordinal = ui ? 0 : slotw_ordinal(tick, owner, kind), before = slotw_count(a5);
+    /* Only an owner of its own (a saved or created key) numbers its walks in the tick. A module made
+     * this frame has no key yet: its owner (station key or none, with the macro id) is shared by every
+     * module of that macro there, and the order X4 walks those in can differ between PCs, which moved
+     * a partly filled group's turret and shield onto another mount on one PC. Shared owners all walk
+     * as ordinal 0: the same streams whatever the order. */
+    const int own = klass == SLOTW_OWNER_SAVED || klass == SLOTW_OWNER_CREATED;
+    const uint32_t ordinal = ui || !own ? 0 : slotw_ordinal(tick, owner, kind), before = slotw_count(a5);
     uint64_t key = lockstep_seed(SLOTW_DOMAIN, tick, owner, kind, ordinal, klass | (ui ? SLOTW_UI_MARK : 0)),
              natural = *rng, exit = key;
     DWORD error = GetLastError();

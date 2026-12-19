@@ -53,6 +53,7 @@ static void gate_step(tick_fn original, void *frame, unsigned char loading, LARG
         }
     }
     gsw_tick(); /* gate_sweep.h: crossings no step touched, handed to X4 at the step's start */
+    fpres_tick(); /* faction_present.h: the player character's owner is X4's at every step (checked) */
     InterlockedExchange64(&scw_frame_qpc, ft_permit.QuadPart);
     InterlockedExchange(&scw_frame_open, 1); /* determinism/flight/spline_phase.h */
     if (stats.active) {

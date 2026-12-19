@@ -94,9 +94,9 @@ static void test_slotw_checks(void) {
     char row[320];
     assert(slotw_row_text(0, row, sizeof(row)) > 0 && strstr(row, "tick=11175 kind=1 owner=parent ") &&
            strstr(row, " ordinal=0 macro=storage_l_01 draws=5 made=5 "));
-    assert(slotw_row_text(1, row, sizeof(row)) > 0 && strstr(row, " ordinal=1 ") && strstr(row, " made=0 "));
+    assert(slotw_row_text(1, row, sizeof(row)) > 0 && strstr(row, " ordinal=0 ") && strstr(row, " made=0 "));
     assert(slotw_row_text(4, row, sizeof(row)) > 0 && strstr(row, " ui=1 ") && strstr(row, " ordinal=0 "));
-    assert(slotw_row_text(5, row, sizeof(row)) > 0 && strstr(row, " ui=0 ") && strstr(row, " ordinal=1 "));
+    assert(slotw_row_text(5, row, sizeof(row)) > 0 && strstr(row, " ui=0 ") && strstr(row, " ordinal=0 "));
     assert(slotw_row_text(7, row, sizeof(row)) > 0 && strstr(row, "owner=saved key=0000000000043cda "));
     assert(slotw_row_text(8, row, sizeof(row)) > 0 && strstr(row, "owner=none ") &&
            !slotw_row_text(9, row, sizeof(row)));
@@ -146,9 +146,9 @@ static void test_slotw_other(test_slotw_component *module, test_slotw_component 
     assert(test_slotw_seen[0] == want && slotw.unkeyed == 1 && slotw.calls == 9 && !slotw.failures);
 }
 static void test_slotw_query(test_slotw_component *module, uint64_t owner) {
-    /* A UI query of the same module in the same tick: its own stream, ordinal 0, the ordinals and
-     * the sums untouched, the word put back: the next simulation walk takes the ordinal it would
-     * have taken without the query. */
+    /* A UI query of the same module in the same tick: its own stream, ordinal 0, the sums untouched,
+     * the word put back: the next simulation walk takes the stream it would have taken without the
+     * query (a shared owner: ordinal 0). */
     {
         int64_t keyset = slotw.keyset, drawset = slotw.drawset;
         test_slotw_ui = 1;
@@ -161,7 +161,7 @@ static void test_slotw_query(test_slotw_component *module, uint64_t owner) {
                slotw.keyset == keyset && slotw.drawset == drawset);
         test_slotw_ui = 0;
         slotw_entry((uint64_t)(uintptr_t)module, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
-        uint64_t second = lockstep_seed(SLOTW_DOMAIN, 11176, owner, 1, 1, SLOTW_OWNER_PARENT);
+        uint64_t second = lockstep_seed(SLOTW_DOMAIN, 11176, owner, 1, 0, SLOTW_OWNER_PARENT);
         uint64_t second_want = second * 0x5851f42d4c957f2dULL + 0x14057b7ef767814fULL;
         second_want = (second_want >> 30) | (second_want << 34);
         assert(test_slotw_seen[0] == second_want);
@@ -190,11 +190,11 @@ static void test_slotw_sequences(test_slotw_component *module, uint64_t *out) {
     uint64_t first[5];
     memcpy(first, test_slotw_seen, sizeof(first));
     /* Planted thread words (another count of earlier draws on the frame's word, another thread):
-     * the same draws, but the second walk of the same (tick, owner, kind) takes the next ordinal. */
+     * the same draws; a second walk of a shared owner (no key of its own) in the same tick walks
+     * as ordinal 0 again: the same stream, whatever order X4 walks such modules in. */
     *test_slotw_word() = 0xdeadbeef;
     slotw_entry((uint64_t)(uintptr_t)module, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
-    assert(*test_slotw_word() == 0xdeadbeef && memcmp(first, test_slotw_seen, sizeof(first)));
-    assert(test_slotw_seen[0] != first[0]);
+    assert(*test_slotw_word() == 0xdeadbeef && !memcmp(first, test_slotw_seen, sizeof(first)));
     stats.issued = 11176;
     *test_slotw_word() = 0x7777;
     slotw_entry((uint64_t)(uintptr_t)module, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
@@ -210,6 +210,68 @@ static void test_slotw_sequences(test_slotw_component *module, uint64_t *out) {
     slotw.ordinal_tick = UINT64_MAX;
     slotw_entry((uint64_t)(uintptr_t)module, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0);
     assert(memcmp(again, test_slotw_seen, sizeof(again)));
+}
+/* X4's pick of 5 of a group's 6 mounts from a walk's draws: each draw takes r % (free mounts) of the
+ * free list, which then loses it; the mask of the taken mounts. */
+static unsigned test_slotw_mounts(const uint64_t *draws) {
+    unsigned char free_list[6] = {0, 1, 2, 3, 4, 5};
+    unsigned n = 6, mask = 0;
+    for (unsigned i = 0; i < 5; i++) {
+        unsigned at = (unsigned)(draws[i] % n);
+        mask |= 1u << free_list[at];
+        free_list[at] = free_list[--n];
+    }
+    return mask;
+}
+/* Two modules of one macro made in the same frame (no keys yet), on one keyed station or on none,
+ * each with a group of 6 mounts for 5 parts: two PCs walk them in the other order on other frame
+ * words, and each module gets the same 5 mounts on both. */
+static void test_slotw_order(test_slotw_component *station) {
+    static unsigned char macro[0x40];
+    static test_slotw_component one, two;
+    test_slotw_macro(macro, "prod_gen_01");
+    /* Off the books: no rows, and the counters the later status test reads are put back. */
+    int rows = slotw.rows_on;
+    LONG64 calls = slotw.calls, keyed = slotw.keyed, created = slotw.created, parent = slotw.parent,
+           unkeyed = slotw.unkeyed, threads = slotw.threads, ui = slotw.ui, draws = slotw.draws,
+           keyset = slotw.keyset, drawset = slotw.drawset, made = slotw.made;
+    slotw.rows_on = 0;
+    test_slotw_draws = 5;
+    for (unsigned parented = 0; parented < 2; parented++) {
+        unsigned mounts[2][2];
+        for (unsigned pc = 0; pc < 2; pc++) {
+            memset(&one, 0, sizeof(one));
+            memset(&two, 0, sizeof(two));
+            one.runtime = 0x9101;
+            two.runtime = 0x9102;
+            one.macro = two.macro = macro;
+            one.parent = two.parent = parented ? station : NULL;
+            slotw.ordinal_tick = UINT64_MAX;
+            stats.issued = 300;
+            *test_slotw_word() = pc ? 0xabcdef12345ULL : 0x77;
+            test_slotw_component *order[2] = {pc ? &two : &one, pc ? &one : &two};
+            for (unsigned i = 0; i < 2; i++) {
+                slotw_entry((uint64_t)(uintptr_t)order[i], 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0);
+                mounts[pc][order[i] == &two] = test_slotw_mounts(test_slotw_seen);
+            }
+            assert(*test_slotw_word() == (pc ? 0xabcdef12345ULL : 0x77));
+        }
+        assert(mounts[0][0] == mounts[1][0] && mounts[0][1] == mounts[1][1]);
+    }
+    assert(!slotw.failures && slotw.calls == calls + 8 && slotw.parent == parent + 4 &&
+           slotw.unkeyed == unkeyed + 4);
+    slotw.rows_on = rows;
+    slotw.calls = calls;
+    slotw.keyed = keyed;
+    slotw.created = created;
+    slotw.parent = parent;
+    slotw.unkeyed = unkeyed;
+    slotw.threads = threads;
+    slotw.ui = ui;
+    slotw.draws = draws;
+    slotw.keyset = keyset;
+    slotw.drawset = drawset;
+    slotw.made = made;
 }
 static void test_slotw_start(void) {
     slotw.native = test_slotw_walk;
@@ -257,6 +319,7 @@ static void test_slot_walk(void) {
     test_slotw_start();
     test_slotw_sequences(&module, out);
     test_slotw_other(&module, &orphan);
+    test_slotw_order(&station);
     test_slotw_checks();
     test_slotw_sites();
     slotw.native = NULL;
@@ -279,7 +342,7 @@ static void test_slot_walk(void) {
     stats.active = saved_active;
     boot_mode = saved_boot;
     boot_phase = saved_phase;
-    printf("slot walk keyed word/planted words/owners/rows/stub/arm/sites tests PASS\n");
+    printf("slot walk keyed word/planted words/owners/walk order/rows/stub/arm/sites tests PASS\n");
 }
 /* The pinned build (9.00 or a mapped build): both calls of 0x4fae20 with the group kind in
  * the 9th argument (the stack slot +0x40) and the module in rcx (r12), the walk's TLS word

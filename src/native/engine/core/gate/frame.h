@@ -200,8 +200,10 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         }
         /* Test only: the MoveWorker's thread RNG word per admitted frame, no other thread's. */
         uint64_t seed = lockstep_seed(0x4e41544956454741ULL, stats.issued, 0, 0, 0, 0);
+        fw_step_word(); /* determinism/random/frame_word.h: the word the last step ended with */
         *(uint64_t *)((unsigned char *)slots[0] + 0x318) = seed;
         ++rng_seeds;
+        fw_step_seeded(stats.issued);
     }
     if (!(path_options & 1)) {
         gravidar_hold_end();

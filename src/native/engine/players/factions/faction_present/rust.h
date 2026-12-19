@@ -51,6 +51,18 @@ uint8_t *(*(*x4fpres_state_fpres_target_test(void)))(uint8_t *, uint64_t, const 
 #define fpres_target_test (*x4fpres_state_fpres_target_test())
 volatile int64_t *x4fpres_state_fpres_info_own(void);
 #define fpres_info_own (*x4fpres_state_fpres_info_own())
+volatile int64_t *x4fpres_state_fpres_kept(void);
+#define fpres_kept (*x4fpres_state_fpres_kept())
+volatile int64_t *x4fpres_state_fpres_left(void);
+#define fpres_left (*x4fpres_state_fpres_left())
+unsigned *x4fpres_state_fpres_moved(void);
+#define fpres_moved (*x4fpres_state_fpres_moved())
+volatile int64_t *x4fpres_state_fpres_moves(void);
+#define fpres_moves (*x4fpres_state_fpres_moves())
+volatile int64_t *x4fpres_state_fpres_restored(void);
+#define fpres_restored (*x4fpres_state_fpres_restored())
+volatile int64_t *x4fpres_state_fpres_tick_moved(void);
+#define fpres_tick_moved (*x4fpres_state_fpres_tick_moved())
 uint8_t (*(*x4fpres_state_fpres_info_test(void)))(void *, int, uint8_t *);
 #define fpres_info_test (*x4fpres_state_fpres_info_test())
 volatile int64_t *x4fpres_state_fpres_known_shared(void);
@@ -150,6 +162,10 @@ void x4fpres_fpres_leave(void);
 static inline void fpres_leave(void) {
     x4fpres_fpres_leave();
 }
+void x4fpres_fpres_tick(void);
+static inline void fpres_tick(void) {
+    x4fpres_fpres_tick();
+}
 int x4fpres_fpres_sim_enter(void *container);
 static inline int fpres_sim_enter(void *container) {
     return x4fpres_fpres_sim_enter(container);
@@ -201,6 +217,10 @@ static inline int fpres_listed(const uint8_t *anchor, const uint8_t *faction) {
 int x4fpres_fpres_named(const uint8_t *faction, const char *id);
 static inline int fpres_named(const uint8_t *faction, const char *id) {
     return x4fpres_fpres_named(faction, id);
+}
+int x4fpres_fpres_holds(const uint8_t *faction);
+static inline int fpres_holds(const uint8_t *faction) {
+    return x4fpres_fpres_holds(faction);
 }
 void x4fpres_fpres_exchange(uint8_t *anchor, uint8_t *a, uint8_t *b);
 static inline void fpres_exchange(uint8_t *anchor, uint8_t *a, uint8_t *b) {

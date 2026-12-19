@@ -98,8 +98,16 @@ static int uibuild_encode(const uibuild_claim *c, const uint64_t *frame, uibuild
                 if (!uibuild_task_find(uirep_component(uiguard_arg(frame, 0)), a, &list, &index)) {
                     w->why = "task";
                 } else {
-                    uibuild_u8(w, list);
+                    const unsigned k = pstk_capture_slot;
+                    const int own =
+                            uibuild_factions && k >= 2 && k <= PILOT_SLOTS && uibuild_faction_id[k - 1][0];
+                    const char *as = own ? uibuild_faction_id[k - 1] : NULL;
+                    const uint32_t mark = uibuild_task_mark(a, as); /* without a mark: the place alone */
+                    uibuild_u8(w, mark ? list | UIBUILD_TASK_MARKED : list);
                     uibuild_u32(w, index);
+                    if (mark) {
+                        uibuild_u32(w, mark);
+                    }
                 }
                 break;
             }

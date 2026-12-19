@@ -46,6 +46,43 @@ pub fn find(anchor: Address, key: u64) -> Address {
     Address::NULL
 }
 
+/// The most nodes a walk of the tree visits, and its stack's depth (a few hundred factions at most).
+const WALK_NODES: usize = 4096;
+/// The walk's stack depth: a link found while the stack is full is not followed.
+const WALK_STACK: usize = 256;
+
+/// Whether the tree under `anchor` holds the node at `target`: a walk of the tree's links from its root that never
+/// reads `target` itself, so a faction kept from an earlier read that is no longer X4's is never touched (fpres_holds).
+pub fn holds(anchor: Address, target: Address) -> bool {
+    if anchor.is_null() || target.is_null() {
+        return false;
+    }
+    let mut stack = [Address::NULL; WALK_STACK];
+    let mut top = 0;
+    let root = link(anchor.offset(node::proposed::LEFT));
+    if !root.is_null() {
+        stack[0] = root;
+        top = 1;
+    }
+    let mut seen = 0;
+    while top > 0 && seen < WALK_NODES {
+        top -= 1;
+        let n = stack[top];
+        if n == target {
+            return true;
+        }
+        seen += 1;
+        for side in [node::proposed::LEFT, node::proposed::RIGHT] {
+            let next = link(n.offset(side));
+            if !next.is_null() && top < WALK_STACK {
+                stack[top] = next;
+                top += 1;
+            }
+        }
+    }
+    false
+}
+
 /// A faction whose node the tree finds under the hash the faction itself holds (fpres_listed).
 pub fn listed(anchor: Address, faction_at: Address) -> bool {
     let n = c_api::node_of(faction_at);

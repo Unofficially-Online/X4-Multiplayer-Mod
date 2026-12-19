@@ -6,7 +6,18 @@
 static int ophud_enter(void);
 static void ophud_leave(void);
 static int ophud_in_ui; /* presentation/ui/own_predict_hud.h: the HUD on the displayed camera */
+static void pres_ui_move_scoped(void *self);
+/* The step's word around the whole UI move (determinism/random/frame_word.h: the guard keys the word slot 7 and
+ * later see, so no draw of this PC's UI reaches them). */
 static void pres_ui_move(void *self) {
+    const int fw_entered = fw_ui_enter();
+    __try {
+        pres_ui_move_scoped(self);
+    } __finally {
+        fw_ui_leave(fw_entered);
+    }
+}
+static void pres_ui_move_scoped(void *self) {
     ophud_in_ui = 1;
     /* before the scope, as slot 10 orders them: the poses, the camera bank, then the presentation */
     ophud_enter();
@@ -80,7 +91,14 @@ static void pres_local_leave(int entered) {
 
 /* ---- The camera's view-bank refill and pick ---- */
 
+static void pres_refill_call_scoped(void *camera);
+/* Each camera's refill draws per PC: under the frame word's guard the step's word is held around it. */
 static void pres_refill_call(void *camera) {
+    uint64_t word = 0, *rng = fw_hold(&word);
+    pres_refill_call_scoped(camera);
+    fw_back(rng, word);
+}
+static void pres_refill_call_scoped(void *camera) {
     if (camera != (void *)pres_camera || !pres_enter()) {
         pres_fn.refill(camera);
         return;

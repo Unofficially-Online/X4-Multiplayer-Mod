@@ -2,7 +2,7 @@
 //! faction, its hostility test and the relation answer of an object; whose player faction the simulation has; a
 //! session's pool factions.
 use x4::c::{Opaque, c_int};
-use x4::data::{character_faction_list as list, faction, object};
+use x4::data::{character_faction_list as list, faction};
 use x4::{Address, Ordering};
 
 use super::c_api;
@@ -92,8 +92,8 @@ pub fn ui_owner(player: Address) -> Address {
     owner
 }
 
-/// X4's UI hostility test toward the player object (relation colours): on the UI thread in client k's scope (opened
-/// for the call), an owner or cover that is the true player faction reads as the slot's own (fpres_hostile).
+/// X4's UI hostility test (relation colours): on the UI thread inside client k's scope (opened for the call);
+/// counted: calls on the player character while its owner is moved (fpres_hostile).
 pub fn hostile(faction_at: Address, object_at: Address, flag: u8) -> u8 {
     let original = c_api::hostile_original();
     if object_at.is_null() || !STATE.armed.is_set() || x4::os::thread_id() != c_api::ui_thread() {
@@ -105,32 +105,16 @@ pub fn hostile(faction_at: Address, object_at: Address, flag: u8) -> u8 {
         entered = c_api::local_enter();
         STATE.hostile_scoped.fetch_add(i64::from(entered), Ordering::SeqCst);
     }
-    let fields = [object_at.offset(object::TRUE_OWNER), object_at.offset(object::COVER)];
-    let canonical = c_api::canonical().value();
-    let own = STATE.own.get();
-    let was = fields.map(|field| field.load_plain::<usize>());
-    let swap = was.map(|value| c_api::open() != 0 && !own.is_null() && value != 0 && value == canonical);
-    for (field, on) in fields.iter().zip(swap) {
-        if on {
-            field.store_plain::<usize>(own.value());
-        }
-    }
-    let swapped = swap.contains(&true);
-    STATE.hostile_answers.fetch_add(i64::from(swapped), Ordering::SeqCst);
+    let answered = c_api::open() != 0 && STATE.moved.get() != 0 && object_at == STATE.player_open.get();
+    STATE.hostile_answers.fetch_add(i64::from(answered), Ordering::SeqCst);
     let answer = c_api::hostile_call(original, faction_at, object_at, flag);
-    for ((field, on), value) in fields.iter().zip(swap).zip(was) {
-        if on {
-            field.store_plain::<usize>(value);
-        }
-    }
     c_api::local_leave(entered);
     answer
 }
 
-/// X4's relation answer of an object (the target monitor's value, LED, boost): it reads the universe's player
-/// object's owner through its slot directly; on the UI thread in client k's scope (opened for the call), that
+/// X4's relation answer of an object (the target monitor): on the UI thread inside client k's scope (opened
+/// for the call); counted: calls while the player character's owner is moved (fpres_target).
 pub fn target(out: Opaque, component: u64, connection: Opaque) -> Opaque {
-    // object's owner or cover that is the true player faction reads as the slot's own for the call (fpres_target).
     let original = c_api::target_original();
     if !STATE.armed.is_set() || x4::os::thread_id() != c_api::ui_thread() {
         return c_api::target_call(original, out, component, connection);
@@ -140,24 +124,9 @@ pub fn target(out: Opaque, component: u64, connection: Opaque) -> Opaque {
     if c_api::open() == 0 && STATE.target_test.get().is_none() {
         entered = c_api::local_enter();
     }
-    let player = c_api::target_player();
-    let canonical = c_api::canonical().value();
-    let own = STATE.own.get();
-    let fields = [player.offset(object::TRUE_OWNER), player.offset(object::COVER)];
-    let was = fields.map(|field| if player.is_null() { 0 } else { field.load_plain::<usize>() });
-    let swap = was.map(|value| c_api::open() != 0 && !own.is_null() && value != 0 && value == canonical);
-    for (field, on) in fields.iter().zip(swap) {
-        if on {
-            field.store_plain::<usize>(own.value());
-        }
-    }
-    STATE.target_answers.fetch_add(i64::from(swap.contains(&true)), Ordering::SeqCst);
+    let answered = c_api::open() != 0 && STATE.moved.get() != 0;
+    STATE.target_answers.fetch_add(i64::from(answered), Ordering::SeqCst);
     let answer = c_api::target_call(original, out, component, connection);
-    for ((field, on), value) in fields.iter().zip(swap).zip(was) {
-        if on {
-            field.store_plain::<usize>(value);
-        }
-    }
     c_api::local_leave(entered);
     answer
 }

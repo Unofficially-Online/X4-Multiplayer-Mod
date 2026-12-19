@@ -592,6 +592,12 @@ crate::handle!(
     X4Map
 );
 crate::handle!(
+    Mine
+);
+crate::handle!(
+    MineDefaults
+);
+crate::handle!(
     /// U::Cluster: a group of sectors
     Cluster, base = Component
 );
@@ -1725,9 +1731,6 @@ crate::handle!(
 );
 crate::handle!(
     MessageManager
-);
-crate::handle!(
-    Mine
 );
 crate::handle!(
     Mining
@@ -9671,6 +9674,9 @@ pub mod ship {
         /// its slot 703
         pub const COMPUTE_ATTENTION: Function =
             Function::new(0x7d5110, 0x15e, c"f77821b926165edbf624dd73550b7b5aad739efda149f619fc75b9e19ea852be", c"ship.compute_attention");
+        /// bool (ship): whether an entity sits at its pilot post, else at its aipilot post
+        pub const HAS_PILOT: Function =
+            Function::new(0x44f8c0, 0x72, c"f79ca07de6bcc29a37ea987ac8de091da3ef0db16604b082be3b3dce3a40040a", c"ship.has_pilot");
         /// audited: U::Ship::Move (slot 674 of the S, M, L, XL classes)
         pub const MOVE: Function =
             Function::new(0x7cc810, 0x0, c"", c"ship.move");
@@ -20619,6 +20625,55 @@ pub mod x4_map {
         use super::*;
         /// unverified: the root node: 0x4db410, the macro DB's find 0xa2f0d0 and Value_Import 0xcce9a0 descend from header+8
         pub const ROOT: usize = 0x8;
+    }
+}
+
+pub mod mine {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// what its target check asks mine.defaults for its defaults block
+    pub const DEFAULTS_SOURCE: Field<*mut u8> = Field::at(0x60);
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// (defaults source): the defaults block a mine's target check reads (friend-or-foe flag at +0xbcc)
+        pub const DEFAULTS: Function =
+            Function::new(0x67f980, 0xbb, c"058fefc247e3858e4f09ee6f93f765d60273d600e4cf485975fe9490a660ae97", c"mine.defaults");
+        /// its slot 205: a sensor's candidate becomes its target only if it is a ship that has a pilot
+        pub const SENSOR_TARGET: Function =
+            Function::new(0x64e6a0, 0x257, c"660b8c77a1fb630a26155e94248508e817747dc4c7c1b12d2f3a215b0617baa6", c"mine.sensor_target");
+    }
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// call has_pilot(candidate ship)
+        pub const SENSOR_TARGET_PILOT_CALL: Site = Site::new(
+            0x64e723,
+            &[],
+            Some(&crate::generated::mine::function::SENSOR_TARGET),
+            0x44f8c0,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::Mine
+        pub const VTABLE: Global = Global { rva: 0x2af9e88 };
+    }
+}
+
+pub mod mine_defaults {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// nonzero: the mine's target check asks the relation (or its faction list) before it goes
+    pub const FRIEND_OR_FOE: Field<u8> = Field::at(0xbcc);
+}
+impl MineDefaults {
+    /// nonzero: the mine's target check asks the relation (or its faction list) before it goes
+    #[inline]
+    pub fn friend_or_foe(self) -> Option<u8> {
+        self.get(mine_defaults::FRIEND_OR_FOE)
     }
 }
 
@@ -38314,17 +38369,6 @@ pub mod message_manager {
             pub const UI_MESSAGE_MANAGER_SET_PLAYER: Function =
                 Function::new(0xaea500, 0x151, c"9b71ed71191fdc44740aeda13c9378871b317e07fca72bdcccba4fd738a9557d", c"message_manager.ui_message_manager_set_player");
         }
-    }
-}
-
-pub mod mine {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::Mine
-        pub const VTABLE: Global = Global { rva: 0x2af9e88 };
     }
 }
 

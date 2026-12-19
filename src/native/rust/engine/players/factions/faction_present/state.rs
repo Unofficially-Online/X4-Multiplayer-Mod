@@ -88,6 +88,20 @@ pub struct State {
     pub sim_scopes: AtomicI64,
     /// The slot of the last exchange.
     pub slot_last: Cell<u32>,
+    /// While a scope holds it: the universe's player character whose fields moved (null: none).
+    pub player_open: Cell<Address>,
+    /// While a scope holds it: the player character's owner (bit 0) and cover (bit 1) moved to the slot's.
+    pub moved: Cell<u32>,
+    /// Scopes closed (interlocked).
+    pub left: AtomicI64,
+    /// Scopes that moved the player character's owner or cover (interlocked).
+    pub moves: AtomicI64,
+    /// Moved fields put back (interlocked).
+    pub restored: AtomicI64,
+    /// Moved fields X4 changed inside the scope, left as X4 wrote them (interlocked).
+    pub kept: AtomicI64,
+    /// Moved fields found at a step's start, put back there (interlocked; must stay 0).
+    pub tick_moved: AtomicI64,
     /// A C test's tree anchor, None: X4's faction table.
     pub anchor_test: Cell<Option<AnchorFn>>,
     /// A C test's faction of a slot, None: ui_trade's.
@@ -166,6 +180,13 @@ pub static STATE: State = State {
     broken: AtomicI64::new(0),
     sim_scopes: AtomicI64::new(0),
     slot_last: Cell::new(0),
+    player_open: Cell::new(Address::NULL),
+    moved: Cell::new(0),
+    left: AtomicI64::new(0),
+    moves: AtomicI64::new(0),
+    restored: AtomicI64::new(0),
+    kept: AtomicI64::new(0),
+    tick_moved: AtomicI64::new(0),
     anchor_test: Cell::new(None),
     slot_faction_test: Cell::new(None),
     discovered: AtomicI64::new(0),

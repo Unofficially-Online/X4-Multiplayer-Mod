@@ -245,9 +245,14 @@ fn gather(player: Address, list: &mut SuitList, map: &mut SuitMap) -> bool {
     list.going()
 }
 
-/// Slots above one have their own inventory when a player exists.
+/// Slots above one have their own inventory when a player exists; slot 1's is X4's own player's (its own suit
+/// when X4 made no eject suit: respawn::stay_first).
 pub fn owner(k: u32) -> Address {
-    if (2..=PLAYER_SLOTS).contains(&k) { c_api::slot_player(k) } else { Address::NULL }
+    match k {
+        1 => c_api::first_player(),
+        2..=PLAYER_SLOTS => c_api::slot_player(k),
+        _ => Address::NULL,
+    }
 }
 
 /// Compare the identifiers of two adjacent wares.

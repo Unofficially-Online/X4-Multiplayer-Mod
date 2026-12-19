@@ -95,6 +95,7 @@ K.SEND_LOST='Multiplayer: the station plan did not reach the other players whole
 -- Long transfers keep bounds for memory only (lockstep_ui_build.h UIBUILD_BATCH_CAP, UIBUILD_STRINGS_CAP, UIBUILD_RECORDS_CAP;
 -- lockstep_ui_construct.h UICONS_ENTRIES_CAP), far above any station: a change over them says the numbers.
 K.LONG_TOO_LARGE='Multiplayer: that station change is larger than multiplayer can send (at most 8192 modules, 16384 names, 255 calls and 512 KiB in one go) - nothing happened.'
+K.CANCEL_GONE='Multiplayer: the order is no longer in the queue - nothing was cancelled.'
 -- Another player's ship (a slot ship of a slot other than `slot`; p.slot_ships() -> {decimal=slot}): the native half's
 -- uibuild_other_ship for the Lua records. A value that is no component is no ship.
 function K.other_ship(p,id,slot)
@@ -726,6 +727,10 @@ function K.session(p)
    local kind,a,b,scope=gate.ui_build_step(slot,tick)
    if kind=='ran' then
     log('UI_BUILD_APPLIED tick='..tick..' slot='..slot..' what='..tostring(a))
+    -- a cancel whose order left the yard's queue before its step: nothing ran; the acting player is told
+    if slot==own_slot and p.notify and tostring(a):find('CancelConstruction',1,true) and tostring(a):find('skipped=gone',1,true) then
+     pcall(p.notify,K.CANCEL_GONE)
+    end
     local plot=tostring(a):match('^ReserveBuildPlot=(%d+)$')   -- the slot's newest plot (every client the same)
     if plot and plot~='0' then S.plots[slot]=plot end
     seen[#seen+1]=tostring(a)
@@ -881,7 +886,8 @@ function K.script(plan,start,tools)
     return S.with_scope('script.sell',function()
      pcall(tools.ffi.cdef,'void SellPlayerShip(UniverseID shipid, UniverseID shipyardid);')
      local station=tools.saved_id(e[3])
-     local ship=type(e[4])=='number' and tools.slot_id(e[4]) or tools.saved_id(e[4])
+     -- a slot's ship as the 64-bit ID the Lua calls take (slot_id's FFI value gives GetTotalValue nothing: no payment)
+     local ship=type(e[4])=='number' and tools.env.ConvertStringTo64Bit(string.format('%.0f',tonumber(tools.slot_id(e[4])))) or tools.saved_id(e[4])
      local price=tools.env.GetTotalValue(ship,true,station)
      tools.env.TransferMoneyToPlayer(price,station,'sellship')
      tools.C.SellPlayerShip(ship,station)
@@ -949,6 +955,41 @@ function K.script(plan,start,tools)
      end
      return 'no_task'
     end) end
+  -- A shipyard's or wharf's queue row of this player's ships of one macro, cancelled by the interact menu's own buttons
+  -- (the map's right click on the row): {t,'yard_cancel',station,macro,'one'|'all'[,building]}. 'one' is "Cancel
+  -- construction" (buttonCancelConstruction: the row's first task), 'all' the grouped row's "Cancel all"
+  -- (buttonCancelAllConstruction: every task of the row X4 lets go). The row as the map builds it: the player's tasks of
+  -- that macro, the queued ones, else the ones in progress (or only those: 'building'). No scope: a plain click.
+  elseif op=='yard_cancel' then call=function()
+    for _,line in ipairs({'uint32_t GetNumBuildTasks(UniverseID,UniverseID,bool,bool);','uint32_t GetBuildTasks(BuildTaskInfo*,uint32_t,UniverseID,UniverseID,bool,bool);',
+      'bool CanCancelConstruction(UniverseID containerid, BuildTaskID id);'}) do pcall(tools.ffi.cdef,line) end
+    local station=tools.saved_id(e[3])
+    local ids,where={},'-'
+    for _,progress in ipairs(e[6]=='building' and {true} or {false,true}) do
+     local n=tonumber(tools.C.GetNumBuildTasks(station,0,progress,false))
+     if n and n>0 then
+      local tasks=tools.ffi.new('BuildTaskInfo[?]',n)
+      n=tonumber(tools.C.GetBuildTasks(tasks,n,station,0,progress,false))
+      for i=0,n-1 do
+       if tools.ffi.string(tasks[i].factionid)=='player' and tools.ffi.string(tasks[i].macro)==e[4] then ids[#ids+1]=tasks[i].id end
+      end
+     end
+     if #ids>0 then where=progress and 'building' or 'queued';break end
+    end
+    if #ids==0 then return 'no_task' end
+    local can=0
+    for _,id in ipairs(ids) do if tools.C.CanCancelConstruction(station,id) then can=can+1 end end
+    local menu
+    for _,m in ipairs(type(tools.env.Menus)=='table' and tools.env.Menus or {}) do
+     if type(m)=='table' and m.name=='InteractMenu' then menu=m end
+    end
+    if not menu then return 'no_menu' end
+    local saved={menu.componentSlot,menu.construction,menu.shown}
+    menu.componentSlot={component=station};menu.construction={id=ids[1],ids=ids,factionid='player',macro=e[4]};menu.shown=nil
+    local ok,err=pcall(e[5]=='all' and menu.buttonCancelAllConstruction or menu.buttonCancelConstruction)
+    menu.componentSlot,menu.construction,menu.shown=saved[1],saved[2],saved[3]
+    return string.format('row=%d %s can=%d button=%s%s',#ids,where,can,e[5]=='all' and 'all' or 'one',ok and '' or ' err='..tostring(err):sub(1,80))
+   end
   else error('unknown ui build script op '..tostring(op)) end
   by[at]=by[at] or {};by[at][#by[at]+1]={op=op,call=call}
  end

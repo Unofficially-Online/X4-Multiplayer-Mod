@@ -14,6 +14,17 @@ static int uirep_has_native(const uirep_staged *e) {
     }
     return 0;
 }
+/* Out of sync (apply.h's uirep_split): slot k's section with a reference that differs is refused whole,
+ * before any of it applies. In sync nothing is checked here: a differing reference stops at its event. */
+static int uirep_refused_whole(uint64_t tick, unsigned slot, const uirep_staged *e) {
+    int apart = InterlockedCompareExchange(&uirep_split.apart, 0, 0) != 0;
+    const char *differs = apart ? uirep_section_refs_differ(e) : NULL;
+    if (differs) {
+        InterlockedIncrement64(&uirep_split.refs);
+        uirep_section_refused(tick, slot, differs);
+    }
+    return differs != NULL;
+}
 static int uirep_frame_run(uint64_t tick, const char **why) {
     uirep_frame_tick = tick;
     uirep_frame_events = 0;
@@ -32,6 +43,9 @@ static int uirep_frame_run(uint64_t tick, const char **why) {
             InterlockedIncrement64(&uirep_stale);
             continue;
         } /* no ship: the hash stays, nothing applies */
+        if (uirep_refused_whole(tick, k, e)) {
+            continue;
+        } /* out of sync, a reference differs: the hash stays, nothing applies */
         int scoped = k >= 2, ok = 0, left = 1, fault = 0;
         if (scoped && !uirep_fn.enter(k)) {
             *why = "ui_scope";
@@ -56,6 +70,10 @@ static int uirep_frame_run(uint64_t tick, const char **why) {
             *why = "ui_scope_leave";
             return 0;
         }
+        if (!ok && uirep_ref_refuse(*why)) {
+            uirep_section_refused(tick, k, "ui_event"); /* a family's own reference (plan events, slots) */
+            continue;
+        }
         if (!ok) {
             return 0;
         }
@@ -74,9 +92,10 @@ static int uirep_lua_events(uint64_t tick, char *out, size_t capacity) {
             continue;
         }
         unsigned count = e->bytes[3], at = UIREP_HEAD;
+        int dropped = uirep_section_dropped(tick, k); /* its native part refused: none of it runs */
         for (unsigned i = 0; i < count; i++) {
             unsigned op = e->bytes[at], length = e->bytes[at + 1];
-            if (op >= UIREP_OP_LUA_FIRST) {
+            if (op >= UIREP_OP_LUA_FIRST && !dropped) {
                 char hex[2 * UIREP_EVENT_MAX + 1];
                 pilot_hex(e->bytes + at + 2, length, hex);
                 int more = snprintf(out + n, capacity - (size_t)n, "%s%u:%u:%s", n ? ";" : "", k, op, hex);

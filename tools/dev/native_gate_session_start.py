@@ -829,6 +829,20 @@ def _people(ship, hull):
         ET.SubElement(people, 'fillpercent', {'exact': '%g' % hull['people_fill']})
 
 
+def _station_manager(actions, owner):
+    """A copied station's manager (live sm3, 18 Dec: the start's own station has one, its copy had none and would not
+    trade): an NPC of the manager post, owned by the slot's company, put on the station's manager post. The start's
+    manager skills are not read; the copy's manager has a middling skill."""
+    found = ET.SubElement(actions, 'do_if', {'value': '@$copy.isoperational'})
+    actor = ET.SubElement(found, 'create_cue_actor', {'cue': 'this', 'name': '$copymanager'})
+    ET.SubElement(actor, 'select', {'faction': 'faction.argon', 'tags': 'controlpost.manager.tag'})
+    ET.SubElement(actor, 'owner', {'exact': owner})
+    ET.SubElement(ET.SubElement(actor, 'skills'), 'skill', {'type': 'management', 'exact': '6'})
+    ET.SubElement(found, 'assign_control_entity', {'object': '$copy', 'actor': '$copymanager', 'post': 'controlpost.manager',
+                                                   'transfer': 'true'})
+    ET.SubElement(found, 'remove_cue_actor', {'actor': '$copymanager', 'cue': 'this'})
+
+
 def _copies_md(actions, key, slot, owner):
     """The capture's own copy of slot k's start property (stations, then ships in the start's order, then commanders),
     each made in its sector at the start's position shifted by the slot's copy offset (build_spec), a ship without a
@@ -844,6 +858,7 @@ def _copies_md(actions, key, slot, owner):
         made = ET.SubElement(found, 'create_station', {'name': '$copy', 'macro': f"macro.{s['macro']}", 'constructionplan': f"'{s['plan']}'",
                                                        'owner': owner, 'sector': '$csector', 'state': 'componentstate.operational'})
         ET.SubElement(made, 'position', {'x': f'{x}m', 'y': f'{y}m', 'z': f'{z}m'})
+        _station_manager(found, owner)
         _copy_made(actions, key, s, 'station')
     for s in copies.get('ships', ()):
         _hull_loadout(actions, s, result='$copyloadout')

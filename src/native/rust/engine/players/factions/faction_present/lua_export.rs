@@ -20,10 +20,9 @@ pub fn faction_discover(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.faction_ui_owner(1): the UI player faction, hostility test and relation answer of an object (relation words,
-/// colours, the target monitor's value) answer as the slot's own faction in its scope; after gate.faction_present(1).
+/// gate.faction_ui_owner(1): the UI player faction, hostility test and relation answer in the slot's scope
+/// (after gate.faction_present(1)); 1 all three installed (lua_faction_ui_owner).
 pub fn faction_ui_owner(lua: &mut Lua) -> i32 {
-    // 1 all three installed (lua_faction_ui_owner).
     let on = lua.number(1) == 1.0
         && c_api::accept_ui() != 0
         && STATE.armed.is_set()

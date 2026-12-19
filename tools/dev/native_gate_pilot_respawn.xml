@@ -152,6 +152,13 @@
       <set_value name="$names" exact="$names + (if $i gt 1 then ',' else '') + $weapons.{$i}.macro.id"/>
      </do_all>
      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_EQUIP slot=%s wares=%s/%s loadout=%s weapons=%s macros=%s engine=%s range=%s time=%s'.[$a.$slotname, $wares.keys.count, @$a.$wares, typeof $loadout, $weapons.count, $names, @$engines.{1}.macro.id, @$suit.maxcombatrange.all, player.age]"/>
+     <!-- Slot 1 (the gate asks only when X4's own eject made no suit: a death off the damage path, e.g. a hull set to
+          zero): X4's own player goes into it with X4's own move, the one the eject ends in and slot 1's respawn uses
+          for its new ship; the gate then adopts the suit as it adopts the eject's (PILOT_DEATH suit1, stay). -->
+     <do_if value="$a.$slotname == '1'">
+      <teleport_player object="$suit" control="true" instant="true" force="true"/>
+      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_FIRST suit=%s occupied=%s time=%s'.[$suit.macro.id, @player.occupiedship.macro.id, player.age]"/>
+     </do_if>
     </do_if>
     <do_else>
      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT slot=%s refused=create_failed'.[$a.$slotname]"/>

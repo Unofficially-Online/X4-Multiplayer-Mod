@@ -1001,6 +1001,7 @@ x4::c_api! {
             "trate_load_report(out, cap, now, freq, secret, stats.slot, stats.issued, frame_us)";
         fn gate_wire_send_c(data: *const c_char, n: usize) = "gate_wire_send(data, n)";
         fn gsw_tick_c() = "gsw_tick()";
+        fn fpres_tick_c() = "fpres_tick()";
         fn wlay_pending_c() -> c_long = "InterlockedCompareExchange(&wlay_pending, 0, 0)";
         fn wlay_apply_c(manager: Address) = "(void)wlay_apply(manager)";
         fn path_boot_pass_c(phase: c_int) = "++path_boot_passes[phase]";

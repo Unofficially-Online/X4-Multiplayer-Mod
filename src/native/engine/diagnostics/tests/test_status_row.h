@@ -41,6 +41,8 @@
     X(ui_codes_status)                \
     X(render_radar_bars_status)       \
     X(slot_walk_status)               \
+    X(frame_word_status)              \
+    X(frame_word_draws_status)        \
     X(swarm_seed_status)              \
     X(zone_pending_status)            \
     X(anim_listeners_status)          \

@@ -2199,6 +2199,10 @@ end
 -- degraded counter). Here and not in the frame function, which is at LuaJIT's size limit ("function too long for return
 -- fixup", 4 Dec: two more lines there and the probe no longer loaded).
 function ticklog.unwind(tick)
+ if cfg.native_gate_frame_word then
+  ticklog.status('FRAME_WORD',tick,gate.frame_word_status,'frame word status unavailable')
+  ticklog.status('FRAME_WORD_DRAWS',tick,gate.frame_word_draws_status,'frame word draws status unavailable')
+ end
  if cfg.native_gate_slot_walk then
   ticklog.status('SLOT_WALK',tick,gate.slot_walk_status,'slot walk status unavailable')
   if cfg.native_gate_slot_walk_rows then ticklog.slot_walk_cursor=ticklog.rows_drain('SLOT_WALK_ROW',gate.slot_walk_row,ticklog.slot_walk_cursor or 0) end
@@ -6323,6 +6327,8 @@ function pilot_view.arm_ui_replay(slot,window)
   bulk_orders=cfg.native_gate_ui_bulk_orders and true or nil,
   fleet=cfg.native_gate_ui_replay_fleet,fleet_tick=window[1]-4,saved_lua=tools.saved_lua,queue_of=queue_of,
   compslot=cfg.native_gate_ui_compslot and cfg.native_gate_pilot_foot,
+  -- the chair info line of ours: a test switch only, OFF (players 2..N get X4's own chair label and click, as player 1)
+  seat_banner=cfg.native_gate_ui_seat_banner==true or nil,
   local_mark=(cfg.native_gate_runtime_ids_local or guard or math.floor(mask/core.FAMILY.events)%2==1 or math.floor(mask/core.FAMILY.trade)%2==1) and gate.runtime_ids_probe or nil,present=present,
   min_hull=min_hull,slots=#cfg.native_gate_pilot_slots,slot_lua=tools.slot_lua,own_slot=slot,guard=guard,pss=pss,pss_spawn=pss_spawn,
   -- a slot 2..N's own playerUndocked (presentation/ui/undock_screen.h: X4 raises it for player 1's ship only), read and raised in
@@ -11716,6 +11722,15 @@ stages.arm_rows=function()
    if cfg.native_gate_slot_walk_rows then assert(gate.slot_walk_rows and gate.slot_walk_row and gate.slot_walk_rows()==1,'slot walk rows refused') end
    log('SLOT_WALK_ARMED')
   end
+  -- The step's random word at slot boundaries (determinism/random/frame_word.h): per-PC draws of X4's UI move and camera
+  -- refills ran on the simulation word that the job engine (ship spawns, loadouts) draws later in the step. true = the
+  -- guard (the word keyed by (step, 7) when the UI move leaves, the refill held) + the digests; 'observe' = digests only.
+  if cfg.native_gate_frame_word then
+   local mode=({[true]=1,observe=0})[cfg.native_gate_frame_word]
+   assert(mode and cfg.native_gate_seed_rng and gate.frame_word and gate.frame_word_status and gate.frame_word_draws_status and
+    gate.frame_word(mode)==1,'frame word refused')
+   log('FRAME_WORD_ARMED mode='..tostring(cfg.native_gate_frame_word))
+  end
   -- find_* candidate lists (FindComponentAction): 'observe' records saved-ID
   -- set/order rows; 'sort' also drops repeated entries and orders the list by
   -- saved ID before the native store. Needs the saved-ID map. Default off.
@@ -12801,6 +12816,7 @@ stages.step_stop=function(s)
   if cfg.native_gate_load_steer then log('LOAD_STEER_STOP '..tostring(gate.load_steer_status())) end
   if cfg.native_gate_load_keys then log('LOAD_KEYS_STOP '..tostring(gate.load_keys_status())) end
   if cfg.native_gate_slot_walk then log('SLOT_WALK_STOP '..tostring(gate.slot_walk_status())) end
+  if cfg.native_gate_frame_word then log('FRAME_WORD_STOP '..tostring(gate.frame_word_status())..' '..tostring(gate.frame_word_draws_status())) end
   if gate.read_cost then log('READ_COST '..tostring(gate.read_cost())) end
   if cfg.native_gate_find_order then drain_find_order();log('FIND_ORDER_STOP '..tostring(gate.find_order_status())) end
   if cfg.native_gate_region_rng~=nil then drain_region();log('REGION_RNG_STOP '..tostring(gate.region_rng_status())) end
@@ -14096,7 +14112,12 @@ local function mp_menu_end_words(cause,reason)
  if reason==155 then   -- the pilot stock (lockstep_pilot_stock.h): who flies the ship changed in a way it cannot follow
   return MP_END_TITLE,'This game stopped taking part: a check of who flies the ship failed (a seat or pilot change it could not follow).'
  end
- return MP_END_TITLE,'This game stopped taking part: one of the multiplayer checks failed'..mp_menu_end_check(reason)..'.'
+ local check=mp_menu_end_check(reason)
+ if reason==164 and check:find('ui_ref_mismatch',1,true) then   -- (19 Dec) a menu action's object differs on this PC
+  return MP_END_TITLE,'This game stopped taking part: a player\'s menu action named an object that is not the same on this PC'..
+   (mp_menu.split_now()=='apart' and ' (the game was out of sync)' or '')..'. It did not crash: the host can restart everyone from the last save.'
+ end
+ return MP_END_TITLE,'This game stopped taking part: one of the multiplayer checks failed'..check..'.'
 end
 local function mp_menu_ffi()
  if mp_menu.ffi_lib==nil then
@@ -14436,6 +14457,21 @@ function mp_menu.split_now()
  local ok,kind=pcall(X4LAN_SPLIT_JUDGE,r.split,mp_menu.sync_now(),cfg.native_gate_world_hash_stride)
  if not ok then r.split.kind='apart';r.split.apart=r.split.apart or {} return 'apart',r.split end
  return kind,r.split
+end
+-- (19 Dec: the owner's session stopped with 164 ui_ref_mismatch while out of sync) The UI replay follows the split verdict:
+-- in a game known apart a reference that differs refuses its action instead of stopping the session (gate.ui_replay_split;
+-- native_gate_ui_replay_core.lua writes UI_REF_REFUSED and the acting player's line). In sync such a reference stops.
+function mp_menu.split_gate()
+ if not gate.ui_replay_split then return end
+ -- test only (the control of a forced desync, native_gate_test_desync={...,refuse=false}): the gate is never told, a
+ -- differing reference stops the session as on 0.27.2
+ if type(cfg.native_gate_test_desync)=='table' and cfg.native_gate_test_desync.refuse==false then return end
+ local state=mp_menu.split_now()=='apart' and 'apart' or 'in_sync'
+ pcall(gate.ui_replay_split,state)
+ if state~=mp_menu.split_gated then
+  mp_menu.split_gated=state
+  log('UI_REF_SPLIT state='..state)
+ end
 end
 function mp_menu.split_words(s)   -- 'One step differed at step 577 and matched again'
  if type(s)~='table' then return 'A difference matched again' end
@@ -14971,6 +15007,7 @@ local function mp_menu_session_watch()
   end
   if w.desync_asked and ticklog.desync_save then pcall(ticklog.desync_save,w.desync_asked,tick) end
  end
+ mp_menu.split_gate()   -- the split verdict for the UI replay's references
  mp_menu.oos_watch(now,tick)   -- out of sync and not restarted: every player is told, once
  mp_menu.ids_watch(now,tick)   -- a long session: every player is told well before the runtime IDs run out
  if cfg.native_gate_host_left==false then

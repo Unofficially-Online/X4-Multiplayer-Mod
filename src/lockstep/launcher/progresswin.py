@@ -432,6 +432,9 @@ def paint_large(c, snap, anim, shown_fraction, width=WIDTH):
     y += c.text(PAD, y, inner - 30, title, 27, TEXT, bold=True)
     y += 8
     y += c.text(PAD, y, inner, snap.get('sub') or '', 16, DIM)
+    if snap.get('resync') and not snap.get('failure'):   # a resync's phase and its seconds (progress.Feed.resync_line)
+        y += 6
+        y += c.text(PAD, y, inner, snap['resync'], 16, ACCENT_LIGHT, bold=True)
     if snap.get('starts'):
         y += 6
         y += c.text(PAD, y, inner, snap['starts'], 16, ACCENT_LIGHT, bold=True)
@@ -651,6 +654,8 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
     count = draw_controls(c, snap, width, True)
     y = 14
     y += c.text(24, y, inner - 10 - 40 * count, short_title(snap), 20, TEXT, bold=True, wrap=False, h=30)
+    if snap.get('resync') and not snap.get('failure'):   # a resync's phase and its seconds (progress.Feed.resync_line)
+        y += c.text(24, y, inner, snap['resync'], 15, ACCENT_LIGHT, bold=True, wrap=False, h=24)
     y += 8
     loads = snap.get('loads') if not snap.get('failure') else None
     if loads:   # every player's load: no bar (X4 says nothing inside a pass), a tick per finished phase per player

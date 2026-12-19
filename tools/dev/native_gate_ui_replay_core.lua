@@ -1874,6 +1874,7 @@ function K.session(p)
  -- An order of this client's player that did nothing: its info line, at most every K.GUARD_NOTICE_TICKS ticks.
  local order_told
  function S.tell_order(why)
+  if why=='mismatch' and S.split_apart then return end   -- out of sync: S.tell_ref_refused's line instead
   local tick=S.tick or 0
   if not p.notify or (order_told and tick-order_told<K.GUARD_NOTICE_TICKS) then return end
   order_told=tick
@@ -1896,6 +1897,42 @@ function K.session(p)
   local out={}
   for _,family in ipairs(K.LENGTH_FAMILIES) do out[#out+1]=family..':'..S.length_refused[family] end
   return table.concat(out,',')
+ end
+ -- (19 Dec, the owner's session ended by a stop 164 ui_ref_mismatch while out of sync) A reference that differs in a game
+ -- known out of sync (the probe's split verdict 'apart' in gate.ui_replay_split) refuses its action on this PC and the
+ -- session runs on: one UI_REF_REFUSED row per action, the acting player's line once per action (another player's at
+ -- most every K.GUARD_NOTICE_TICKS ticks). In sync nothing changes: such a reference stops the session.
+ S.ref_refused=0
+ S.REF_REFUSED_LINE='This action could not be matched: the game is out of sync. Ask the host to resync.'
+ local other_refused_told
+ function S.split_state()   -- gate.ui_replay_split's answer, nil without the method
+  if not gate.ui_replay_split then return nil end
+  local ok,text=pcall(gate.ui_replay_split)
+  text=ok and tostring(text or '') or ''
+  local t,k,kind=text:match('last=(%d+):(%d+):(%S+)')
+  return {apart=text:match('apart=1')~=nil,sections=tonumber(text:match('sections=(%d+)')) or 0,
+   refs=tonumber(text:match('refs=(%d+)')) or 0,tick=tonumber(t),slot=tonumber(k),kind=kind}
+ end
+ function S.tell_ref_refused(tick,slot,kind)
+  S.ref_refused=S.ref_refused+1
+  slot=tonumber(slot) or 0
+  log(string.format('UI_REF_REFUSED tick=%d slot=%d kind=%s n=%d',tonumber(tick) or 0,slot,tostring(kind),S.ref_refused))
+  if not p.notify then return end
+  if slot==(p.own_slot or 1) then pcall(p.notify,S.REF_REFUSED_LINE) return end
+  tick=tonumber(tick) or 0
+  if other_refused_told and tick-other_refused_told<K.GUARD_NOTICE_TICKS then return end
+  other_refused_told=tick
+  pcall(p.notify,'An action of player '..slot..' could not be matched here: the game is out of sync. Ask the host to resync.')
+ end
+ -- The native part of a slot's action refused in the gate's frame (gate.ui_replay_split's sections rose): told here.
+ function S.split_seen(tick)
+  local split=S.split_state()
+  if not split then return nil end
+  if split.sections>(S.split_sections or 0) then
+   S.split_sections=split.sections
+   S.tell_ref_refused(split.tick or tick,split.slot,split.kind)
+  end
+  return split
  end
  local function refuse(what,why,args)
   S.refused=S.refused+1
@@ -2888,12 +2925,25 @@ function K.session(p)
    local swept=gate.ui_bulk_sweep(tick)
    if swept and swept~=0 then log('UI_BULK_DROPPED tick='..tick..' mask='..swept..' why=stall') end
   end
+  local split=S.split_seen(tick)
+  S.split_apart=split and split.apart
   local list=gate.ui_replay_lua(tick)
   if not list then return end
   S.replaying=true;gate.ui_replay_bypass(1)
+  local refused={}   -- out of sync: a slot whose event had a reference refused runs none of its later events of the tick
   for slot,op,hex in list:gmatch('(%d+):(%d+):(%x*)') do
-   if tonumber(op)==K.OP_BULK and gate.ui_bulk_part then apply_bulk(tick,tonumber(slot),hex)
-   else apply_one(tick,slot,op,hex) end
+   if refused[slot] then
+    log(string.format('UI_REPLAY_APPLIED tick=%d slot=%s op=%s result=refused what=ref_refused',tick,slot,op))
+   else
+    local refs=split and split.apart and split.refs
+    if tonumber(op)==K.OP_BULK and gate.ui_bulk_part then apply_bulk(tick,tonumber(slot),hex)
+    else apply_one(tick,slot,op,hex) end
+    split=refs and S.split_state() or split
+    if refs and split and split.refs>refs then
+     refused[slot]=true
+     S.tell_ref_refused(tick,slot,'lua_op'..op)
+    end
+   end
   end
   gate.ui_replay_bypass(0);S.replaying=false
  end
@@ -3271,8 +3321,14 @@ function K.session(p)
  -- The chair click can succeed with no target label. The native hint is local to the
  -- latest camera pick and validates the same pilot position, owner, occupant and reach.
  -- Give X4's own displayed action priority. A sustained aim gets one short info line.
+ -- OFF by default (owner 18 Dec, 0.27.2 live report): a player 2..N back at the captain's chair gets exactly what
+ -- player 1 gets, X4's own soft target and 'Take Command of Ship' label and its click, never an info line of ours
+ -- (the hint fired where X4 shows nothing: aimed from beyond X4's own reach, or an own NPC pilot in the chair).
+ -- Kept only behind the test switch native_gate_ui_seat_banner=true; S.seat_banners counts the lines shown
+ -- (UI_REPLAY_STATUS seat_banner=, 0 in every game).
+ S.seat_banners=0
  local hint_seen,hint_shown
- if gate.ui_compslot_seat_hint then
+ if gate.ui_compslot_seat_hint and p.seat_banner then
   pcall(ffi.cdef,'typedef struct { uint32_t messageID; bool obstructed; } CrosshairMessage;')
   pcall(ffi.cdef,'CrosshairMessage GetCurrentCrosshairMessage();')
  end
@@ -3287,6 +3343,7 @@ function K.session(p)
    if m.obstructed or (possible and displayed~=false and displayed~=0) then return end
   end
   C.ShowInfoLine("Click the captain's chair to take control.",2)
+  S.seat_banners=S.seat_banners+1
   hint_shown=tick
   log('UI_SEAT_HINT tick='..tick..' slot='..p.own_slot)
  end
@@ -3350,7 +3407,7 @@ function K.session(p)
   if ok then
    if ship=='0' then seat_due=nil
    elseif ship~=seat_was then seat_due,seat_first=tick+SEAT_SETTLE,seat_was==nil end
-   if ship=='0' and gate.ui_compslot_seat_hint then pcall(seat_hint,tick) end
+   if ship=='0' and gate.ui_compslot_seat_hint and p.seat_banner then pcall(seat_hint,tick) end
    seat_was=ship
    if seat_due and tick>=seat_due then
     seat_due=nil
@@ -3724,7 +3781,7 @@ function K.session(p)
    end
   end
   S.spread_settle()
-  if tick%120==0 then log('UI_REPLAY_STATUS tick='..tick..' '..tostring(gate.ui_replay_status())..' length_refused='..S.length_status()) end
+  if tick%120==0 then log('UI_REPLAY_STATUS tick='..tick..' '..tostring(gate.ui_replay_status())..' length_refused='..S.length_status()..' seat_banner='..tostring(S.seat_banners or 0)) end
   local receipt=assert(gate.ui_replay_frame(),'ui replay receipt unavailable')
   -- Every slot's activity and soft target as they change: what the receipt hashes, readable.
   local slots=receipt:match('|(.*)$')
@@ -7256,6 +7313,10 @@ function K.script(plan,start,tools)
   --  {tick,'station_ready',SLOT[,EAST]}: a standing, producing station of the player faction with a manager and an
   --    account below that slot's ship (EAST metres aside), an Argon construction vessel to hire and a freighter of
   --    the player's near it (cue StationReady).
+  --  {tick,'station_owner',SAVED_STATION,SLOT}: test only: that station belongs to SLOT's ship's owner from now on (the player
+  --    faction in coop, the slot's company in factions mode; cue StationOwner), relayed as the UI event it is.
+  elseif op=='station_owner' then call=function()
+    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','StationOwner',{station=tools.saved_lua(e[3]),ship=tools.slot_lua(e[4])});return 'lua' end
   elseif op=='station_ready' then call=function()
     tools.env.AddUITriggeredEvent('X4LAN_UiReplay','StationReady',{ship=tools.slot_lua(e[3]),east=e[4] or 0});return 'lua' end
   -- Player Information's Account Management (menu_playerinfo mode 'accounts'; 4 Dec, action test empire), in the open
@@ -9616,6 +9677,11 @@ function K.script(plan,start,tools)
       out[#out+1]=t..':'..name('player',t)..'/back='..(name(t,'player'):match('^[^/]*'))..'/'..
         (C.IsFactionEnemyToFaction('player',t) and 'en>' or '-')..'/'..(C.IsFactionEnemyToFaction(t,'player') and 'en<' or '-')..'/'..
         (C.IsFactionAllyToFaction('player',t) and 'al' or '-')..'/'..(okv and tostring(v) or 'err')
+      -- bug-diplo-8: the colour the row draws (the menu's relation colour: GetFactionData's ishostile first, then
+      -- isenemy): col=hostile|enemy|normal, and the two reads as h=/e=
+      local okc,hostile,enemy=pcall(tools.env.GetFactionData,t,'ishostile','isenemy')
+      out[#out]=out[#out]..'/col='..(not okc and 'err' or hostile and 'hostile' or enemy and 'enemy' or 'normal')..
+        '/h='..tostring(okc and hostile)..'/e='..tostring(okc and enemy)
     end
     -- bug-diplo-5: the target monitor's reads of this client's selected object (softtarget), each frame's call of
     -- monitors.lua: GetRelationStatus3 (status/value/LED/boost), the HUD's GetRelationStatus4, the map's isenemy /
@@ -11385,8 +11451,18 @@ function T.attach(S,p,refuse)
   if not mine then return 'no_ship' end
   local faction=faction_of(mine)
   if not faction or faction_of(id)~=faction then return 'not_owner' end
-  -- The slot's own ship trades through the trade computer only (docked, immediate): a person flies it, it takes no trade order.
-  if id==mine and name=='AddTradeToShipQueue' and args[4]~=true then return 'slot_ship' end
+  -- A ship a player holds a post on (flies it) trades through the trade computer only (docked, immediate): it takes no
+  -- trade order. The slot's own ship it holds no post on (on foot, docked out of the seat, in its spacesuit) is a fleet
+  -- ship as X4 has it then and takes one, as the orders family's ships do (is_slot_ship, uirep_slot_ship_for). Until
+  -- 19 Dec every trade order for the slot's own ship was refused here, the player on foot too (the owner's 0.27.2 game:
+  -- player 2's map trade order for its own ship skipped 'slot_ship' on every client, no line shown).
+  if name=='AddTradeToShipQueue' and args[4]~=true and R.ship_held(id,slot,mine) then return 'slot_ship' end
+ end
+ -- The subject ship takes no trade order of slot `slot`: the gate's post rule (presentation/ui/replay/ui_replay/queue.h
+ -- uirep_slot_ship_for, the same on every client: posts are world state); without it, the slot's own ship (the rule before).
+ function R.ship_held(id,slot,mine)
+  if gate.ui_replay_ship_refused then return gate.ui_replay_ship_refused(id,slot)~=0 end
+  return id==mine
  end
  -- Capture: this client's UI (a local phase, not the probe's frame, not an apply); nothing runs here, the menus do not use
  -- the answers. The SignalObject wrapper sits on the events family's (or the stock function) and takes the trade signal only.

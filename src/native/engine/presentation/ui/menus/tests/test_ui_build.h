@@ -198,6 +198,8 @@ static void tub_describe(const uibuild_claim *c, const uint64_t a[UIBUILD_ARGS],
     }
 }
 static const char tub_ok_reason[] = "", tub_no_reason[] = "NotPossible";
+/* A cancel that takes the task out of the yard's queue, as X4 does (test_ui_construct's marked tasks). */
+static void (*tub_cancel_hook)(uint64_t container, uint64_t task);
 static uint64_t tub_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                            uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10,
                            uint64_t a11) {
@@ -212,6 +214,9 @@ static uint64_t tub_record(unsigned claim, uint64_t a0, uint64_t a1, uint64_t a2
     }
     if (!query) {
         tub_describe(c, a, tub_seen[claim], sizeof(tub_seen[claim]));
+        if (tub_cancel_hook && !strcmp(c->name, "CancelConstruction")) {
+            tub_cancel_hook(a0, a1);
+        }
     }
     if (!strcmp(c->name, "AddBuildTask6")) {
         return tub_bt6_answer;

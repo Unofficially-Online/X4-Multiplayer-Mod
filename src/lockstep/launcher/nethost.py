@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hoststarts, loadview, lobby, mods, netdropin, netfiles, netkit, netlan, netplay, netprep, session
+from . import hoststarts, loadview, lobby, mods, netdropin, netfiles, netkit, netlan, netplay, netprep, resyncline, session
 
 MAPPING_LEASE_S = 3600
 VLAN_HOLD_S = 8                # the start waits at most this long for joiners' virtual-LAN check-ins (vlan_hold)
@@ -357,6 +357,8 @@ class HostJob(netplay.Job):
                 else 'once they are back; one not heard from is left out after 90 s')
         text = (f'Restarting after the desync: waiting for {", ".join(missing)} (the game starts by itself {when}).'
                 if missing else 'Restarting after the desync: everyone is back.')
+        first = resyncline.line(resyncline.waiting_for(missing), on=bool(missing))
+        text = f'{first} {text}' if first else text
         self.flow.state.stick(resync={'phase': 'waiting', 'text': text, 'running': True})
 
     # the session
@@ -525,7 +527,11 @@ class HostJob(netplay.Job):
         # The round after the host's Resync continues the SAME game: a player back in the slot it sat in when the
         # resync began keeps that slot's company with no Allow (the owner, 18 Dec); someone else still asks.
         again = getattr(getattr(self, 'config', None), 'rejoin', None)
-        for slot, key in resync_back(players, (again or {}).get('seated') if isinstance(again, dict) else None):
+        seated, played = None, None
+        if isinstance(again, dict):   # the ended round's seats, and the slots it played (its save's players, not parked)
+            seated, parked = again.get('seated'), {str(k) for k in again.get('parked') or ()}
+            played = {k: v for k, v in (saved.get('names') or {}).items() if str(k) not in parked}
+        for slot, key in resync_back(players, seated, played):
             if (slot, key) not in allowed:
                 allowed.add((slot, key))
                 self.flow.log(f'netplay: player {slot} is back in its own company after the resync (the slot it sat in '
@@ -1004,13 +1010,19 @@ class HostJob(netplay.Job):
         saved = Path(paths[netkit.SESSION_SAVE]).stat().st_size
         paths[netkit.SESSION_SAVE] = self.save_for_upload(paths[netkit.SESSION_SAVE], saved, cap, folder)
         size = sum(Path(path).stat().st_size for path in paths.values())
-        self.show('preparing', f'Uploading the session for the other players ({size >> 20} MB)...')
+        plain = f'Uploading the session for the other players ({size >> 20} MB)...'
+        self.show('preparing', plain)
+        sent = 0
         try:
             for name, path in paths.items():
                 self.check()
                 try:
                     began = time.monotonic()
-                    master.upload(game['game_id'], game['secret'], name, path)
+                    words = resyncline.sending(sent, size, host=False)
+                    with resyncline.Ticker(lambda text: self.show('preparing', text, plain), words,
+                                           on=resyncline.round_after(self.config)):
+                        master.upload(game['game_id'], game['secret'], name, path)
+                    sent += Path(path).stat().st_size
                     if name == netkit.SESSION_SAVE:
                         note_uplink(Path(path).stat().st_size, time.monotonic() - began)
                 except errors as error:
@@ -1056,11 +1068,16 @@ class HostJob(netplay.Job):
             self.on_end(job.stop)
             self.pack_job = job
         if not job.finished.is_set():
-            self.show('preparing', f'Packing the saved game for upload ({mib(size)})...',
+            self.show('preparing', *resyncline.with_line(resyncline.YOU_PACKING,
+                                                         f'Packing the saved game for upload ({mib(size)})...',
+                                                         on=resyncline.round_after(self.config)),
                       progress={'what': 'pack', 'done': job.done})
         resync_row(self.flow.log, 'pack_wait' if not job.finished.is_set() else 'pack_ready')
         try:
-            packed, _ = job.wait(self.check, lambda done: self.progress('pack', done))
+            with resyncline.Ticker(lambda text: self.show('preparing', text, f'Packing the saved game for upload '
+                                                          f'({mib(size)})...', progress={'what': 'pack', 'done': job.done}),
+                                   resyncline.YOU_PACKING, on=resyncline.round_after(self.config)):
+                packed, _ = job.wait(self.check, lambda done: self.progress('pack', done))
             resync_row(self.flow.log, 'packed')
         except savepack.PackError as error:
             if size <= cap:
@@ -1787,23 +1804,34 @@ def seated_names(players):
             for row in players or () if not row.get('host') and isinstance(row.get('slot'), int)}
 
 
-def resync_back(players, seated):
-    """[(slot, name key)]: the joiners of the round after a resync who sit in the slot they sat in when it began, by the
-    same shown name (the lobby's name, not the save's in-game chat name: the two may differ in form), or nameless in
-    both rounds (such a joiner came back by its old slot's key, rejoin.slot_key). seated: the ended round's
-    seated_names (str or int slots); None or {}: no resync round, nobody."""
-    if not isinstance(seated, dict) or not seated:
-        return []
+def resync_back(players, seated, played=None):
+    """[(slot, name key)]: the joiners of the round after a resync who are back in a slot the ended round played: each
+    keeps that slot's company with no Allow (the owner's rule: a resync keeps every player's company, no host action).
+    The SEAT decides, not the name: a joiner's shown name may change form between two rounds (the lobby's name comes
+    from the page, the profile's /name, Steam: playername.resolve; the owner's game of 18 Dec night, 0.27.2: the same
+    player, the same slot 2, another name key -> the host's Allow; earlier the lobby name against the save's in-game
+    chat name, c7fa180ca). Only a seat swap still asks: a joiner whose name is the one another slot's player had when the
+    resync began. seated: the ended round's seated_names (str or int slots), taken in its lobby before its start.
+    played: the desync save's players by slot without the parked ones, given in a resync round only: a slot the ended
+    round played but its lobby did not seat (the player came in while it ran) is its returning player's too.
+    None or {} for both: no resync round, nobody."""
+    if not isinstance(seated, dict):
+        seated = {}
     before = {int(k): v if isinstance(v, str) else '' for k, v in seated.items() if str(k).isdigit()}
+    late = {int(k) for k, v in (played or {}).items() if str(k).isdigit() and v} - set(before)
+    if not before and not late:
+        return []
+    keys = {slot: savedgames_key(name) for slot, name in before.items() if name}
     out = []
     for row in players or ():
         slot = row.get('slot')
-        if row.get('host') or slot not in before:
+        if row.get('host') or not isinstance(slot, int) or (slot not in before and slot not in late):
             continue
         name = row.get('name') if isinstance(row.get('name'), str) else ''
         key = savedgames_key(name)
-        if key == savedgames_key(before[slot]):
-            out.append((slot, key))
+        if name and keys.get(slot) != key and key in {k for s, k in keys.items() if s != slot}:
+            continue   # another slot's player of the ended round sits here: a seat swap, the host decides
+        out.append((slot, key))
     return out
 
 

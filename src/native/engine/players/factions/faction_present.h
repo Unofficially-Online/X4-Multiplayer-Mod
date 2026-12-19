@@ -22,6 +22,8 @@
  *                                     gate.faction_ui_owner(1): after faction_present armed
  *   fpres_restore()                   players/input/pilot_native.h: the restore at the session's end
  *   fpres_enter(slot), fpres_leave()  players/slots/pilot_present.h: last in pres_enter, first in pres_leave
+ *   fpres_tick()                      core/gate/step.h: at every step's start, a moved field of the player
+ *                                     character found there is counted and put back
  *   fpres_sim_enter(c), fpres_sim_leave()
  *                                     presentation/ui/replay/ui_lazy.h: around the simulation's build update
  *   fpres_pool_faction(faction)       players/factions/company_accounts.h: is it a player's own faction
@@ -52,8 +54,11 @@
  *   owner counts its answers as the slot's own faction, hostile the hostility tests (relation colours) asked
  *   with the slot's own faction as the player object's owner, hostile_scoped those that opened the scope for
  *   the call; ui_target says the relation answer's entry is ours, target counts the answers (the target
- *   monitor's value) asked with the slot's own faction as the player object's owner; why says the last
- *   refusal. */
+ *   monitor's value) asked with the slot's own faction as the player object's owner; left counts the scopes
+ *   closed, moves those that moved the player character's owner or cover to the slot's own faction,
+ *   restored the fields put back, kept those X4 changed inside the scope, tick_moved the moved fields
+ *   found at a step's start (must stay 0: simulation state differs from X4's only inside a scope); why
+ *   says the last refusal. */
 
 /* Parts, in include order (each needs only the ones above it):
  *   players/factions/faction_present/answers.h   the entries' answers: knowledge, info, builds, people
@@ -77,6 +82,14 @@ static struct {
     unsigned char *page;              /* our own near page: the relation answer's stub and trampoline */
     fpres_target_fn target_test;      /* tests: X4's relation answer of an object */
     unsigned char *(*target_player_test)(void); /* tests: the universe's player object */
+    /* The universe's player character while a scope holds it (frame thread): its owner (bit 0) and cover
+     * (bit 1) fields that held the simulation's player faction hold the slot's own (presentation only: put
+     * back at the scope's exit, checked at every step's start). Interlocked: scopes closed, scopes that
+     * moved a field, fields put back, fields X4 changed inside the scope (left as X4 wrote them), moved
+     * fields found at a step's start (put back there). */
+    unsigned char *player_open;
+    unsigned moved;
+    volatile LONG64 left, moves, restored, kept, tick_moved;
 } fpres_entries;
 #define fpres_ui_owner_answers (fpres_entries.ui_owner_answers)
 #define fpres_hostile_answers (fpres_entries.hostile_answers)
@@ -86,6 +99,13 @@ static fpres_hostile_fn fpres_hostile_test; /* tests: X4's hostility test */
 #define fpres_page (fpres_entries.page)
 #define fpres_target_test (fpres_entries.target_test)
 #define fpres_target_player_test (fpres_entries.target_player_test)
+#define fpres_player_open (fpres_entries.player_open)
+#define fpres_moved (fpres_entries.moved)
+#define fpres_left (fpres_entries.left)
+#define fpres_moves (fpres_entries.moves)
+#define fpres_restored (fpres_entries.restored)
+#define fpres_kept (fpres_entries.kept)
+#define fpres_tick_moved (fpres_entries.tick_moved)
 
 /* ---- X4's "known to" entry ---- */
 

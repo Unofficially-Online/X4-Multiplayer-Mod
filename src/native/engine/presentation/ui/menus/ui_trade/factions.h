@@ -10,13 +10,29 @@ static void *uitrade_owner(void *object) {
     }
     return ((void *(*)(void *))(*(void ***)object)[UITRADE_OWNER_SLOT])(object);
 }
-/* Slot k's faction: the owner of its ship now (the same on every client); NULL without a ship. */
+static int fpres_named(const unsigned char *faction, const char *id);
+static int fpres_pool_faction(const unsigned char *faction);
+static int fpres_holds(const uint8_t *faction);
+/* Each slot's company as last read from its ship (slot k at k - 1). */
+static void *uitrade_slot_company[PILOT_SLOTS];
+/* Slot k's faction: the owner of its ship now (the same on every client) while that is a player's company (X4's
+ * player faction or a pool faction x4lan_player<k>); once the ship is no longer one (sold at a yard: the yard's
+ * faction owns it; captured; destroyed and gone), the company it last had, while X4 still holds that faction; the
+ * owner as it is when the slot never had a company's ship (NULL without a ship). A sold ship never makes the yard's
+ * faction the slot's own (the owner's report of 19 Dec: every station of the yard's faction shown as his, his money
+ * the yard faction's). */
 static void *uitrade_slot_faction(unsigned slot) {
-    if (slot < 1 || slot > pilot_slot_count || slot > PILOT_SLOTS || !pilot_slots[slot - 1].runtime) {
+    if (slot < 1 || slot > pilot_slot_count || slot > PILOT_SLOTS) {
         return NULL;
     }
-    unsigned char *ship = uirep_component(pilot_slots[slot - 1].runtime);
-    return ship ? uitrade_owner(ship) : NULL;
+    unsigned char *ship = pilot_slots[slot - 1].runtime ? uirep_component(pilot_slots[slot - 1].runtime) : NULL;
+    unsigned char *owner = ship ? uitrade_owner(ship) : NULL;
+    if (owner && (fpres_named(owner, "player") || fpres_pool_faction(owner))) {
+        uitrade_slot_company[slot - 1] = owner;
+        return owner;
+    }
+    void *kept = uitrade_slot_company[slot - 1];
+    return kept && fpres_holds((const uint8_t *)kept) ? kept : owner;
 }
 /* A faction's balance in cents, as GetPlayerMoney reads the player's: 1, or 0 without a faction, -1 without
  * an account. The dummy account counts as none: its balance getter draws from the thread's RNG, and a read

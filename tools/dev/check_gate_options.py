@@ -155,6 +155,7 @@ PROBE_OPTIONS = {
     'native_gate_fpc_seat': (('true', 'observe'), (), None),   # players/camera/fpc_seat.h, stop 264
     'native_gate_slot_walk': (('true',), ('native_gate_world_identities',), None),   # determinism/random/slot_walk.h, stop reason 266
     'native_gate_slot_walk_rows': (('true',), ('native_gate_slot_walk',), None),
+    'native_gate_frame_word': (('true', 'observe'), ('native_gate_seed_rng',), None),   # determinism/random/frame_word.h
     'native_gate_ui_codes': (('true',), (), None),   # presentation/ui/replay/ui_codes.h
     'native_gate_zone_pending': (('true',), (), None),
     'native_gate_anark_watch': (('true',), (), None),

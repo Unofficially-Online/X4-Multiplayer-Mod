@@ -9,7 +9,8 @@ docs = Path(sys.argv[1]); logs = [docs / 'client1/engine-output.log', docs / 'cl
 if not logs[0].exists():
     logs = [docs / '45850/x4ls-c1.log', docs / '45851/x4ls-c2.log']
 LOCAL = {'VIEW_POINTS', 'REGION_CAMERA', 'MASS_TRAFFIC', 'RNG', 'FRAME_TIMING', 'PROBE_PROFILE', 'RENDER_RNG_SPLIT',
-         'PILOT_INPUTS', 'PLAYER_TIMER', 'BULLET_CADENCE', 'CREATED_IDENTITIES', 'RUNTIME_IDS'}
+         'PILOT_INPUTS', 'PLAYER_TIMER', 'BULLET_CADENCE', 'CREATED_IDENTITIES', 'RUNTIME_IDS',
+         'FRAME_WORD_DRAWS'}
 TIMING = re.compile(r'\b\w*(_us|_ns|ms|wait|busy|time|max_\w+)=\S+')
 def rows(path):
     out = {}

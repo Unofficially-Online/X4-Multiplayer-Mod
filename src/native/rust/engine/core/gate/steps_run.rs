@@ -124,6 +124,7 @@ pub fn step(original: TickFn, frame: Opaque, loading: u8, begin: i64) {
         load_report(permit);
     }
     c_api::gsw_tick_c(); // crossings no step touched, handed to X4 at the step's start
+    c_api::fpres_tick_c(); // the player character's owner is X4's at every step (checked)
     c_api::spline_frame_open_c(permit);
     if c_api::stats_active_c() != 0 {
         c_api::seta_step_c(c_api::issued()); // the speed of this step, before its FrameTick

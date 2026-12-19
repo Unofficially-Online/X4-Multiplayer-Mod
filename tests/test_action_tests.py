@@ -2030,12 +2030,15 @@ class ReportTests(unittest.TestCase):
                     ('seated', where(k, ship)), ('up2', where(k, 0)), ('suit', 'zone=1'), ('in_suit', where(k, suit)),
                     ('back', where(k, ship))]
 
-        def run(toggled=(), keys=4):
+        def run(toggled=(), keys=4, banner=()):
             with tempfile.TemporaryDirectory() as tmp:
                 paths = []
                 for k in (1, 2, 3):
                     lines = rows_of(steps(k, k in toggled), k)
                     lines.append('[X4LAN] NATIVE_GATE PILOT_STOCK_STATUS stock=replay foot_slots=walking stand_seed=1/0/0/1/1 seat_clicks=2 walk_keys=%d' % keys)
+                    lines.append('[X4LAN] NATIVE_GATE UI_REPLAY_STATUS tick=2400 ui_replay=live length_refused=orders:0 seat_banner=%d' % (k in banner))
+                    if k in banner:
+                        lines.append('[X4LAN] NATIVE_GATE UI_SEAT_HINT tick=2310 slot=%d' % k)
                     path = Path(tmp)/('c%d.log' % k)
                     path.write_text('\n'.join(lines), encoding='utf-8')
                     paths.append(path)
@@ -2062,6 +2065,10 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(n, 3, text)
         self.assertIn('key_on_foot FAIL player 2: the key again while standing, still on foot: occupied=502', text)
         self.assertIn('key_on_foot ok   player 1:', text)
+        n, text = run(banner=(2,))      # 0.27.2 live (owner 18 Dec): our chair info line instead of X4's own label
+        self.assertEqual(n, 1, text)
+        self.assertIn('no_banner FAIL player 2: no chair info line of ours (1 UI_SEAT_HINT rows from tick 2310; status seat_banner=1)', text)
+        self.assertIn('no_banner ok   player 3:', text)
 
     def test_suit_floor_checks_both_fighters_even_when_only_the_host_leaves(self):
         scenario = action_tests.SCENARIOS['suitfloor']
@@ -3585,10 +3592,10 @@ class SuitRepairTests(unittest.TestCase):
 class SuitDeathTests(unittest.TestCase):
     """action_tests.py suitdeath: the actor's repair laser in every plan (slot 2..N only) and the death suit's kit row."""
 
-    def test_the_actor_2_gets_the_repair_laser_in_every_plan_and_player_1_keeps_the_saves(self):
+    def test_the_actor_gets_the_repair_laser_in_every_plan_player_1_too(self):
         action_tests.set_players(2)
         S = action_tests.SuitDeath
-        for k, want in ((2, [(45, 'inv_seed', 2, S.REPAIR, 1)]), (1, [])):
+        for k, want in ((2, [(45, 'inv_seed', 2, S.REPAIR, 1)]), (1, [(45, 'inv_seed', 1, S.REPAIR, 1)])):
             plans = S.plan(SimpleNamespace(actor=k, way='aboard', metres=300, mode='coop'))
             seeds = [[e for e in plan if e[1] == 'inv_seed'] for plan in plans]
             self.assertEqual(seeds, [want, want])
@@ -3597,6 +3604,65 @@ class SuitDeathTests(unittest.TestCase):
             names = [step[0] for step in chain]
             self.assertLess(names.index('weapon'), names.index('repair'))     # the repair laser in hand before the beam
             self.assertEqual(chain[names.index('weapon')][2:], ('suit_weapon', S.LASER, 1))
+
+    def test_a_death_by_weapons_waits_for_the_suit_and_sends_the_attackers_away(self):
+        action_tests.set_players(2)
+        S = action_tests.SuitDeath
+        a = SimpleNamespace(actor=1, way='aboard', metres=300, mode='coop', kill='weapons')
+        plans = S.plan(a)
+        for plan in plans:   # canonical: the same fixtures and looks in every plan
+            self.assertIn((S.WEAPONS_AT - 150, 'hull_set', 1, S.WEAPONS_HULL), plan)
+            self.assertIn((S.KILL_BACKSTOP, 'slot_kill', 1, 'marked'), plan)
+            looks = [e[0] for e in plan if e[1] == 'where_look']
+            self.assertEqual(looks[1] - looks[0], 60)
+            self.assertGreaterEqual(looks[-1], S.KILL_BACKSTOP + 900)
+        steps = [e for e in plans[0] if e[1] == 'chain'][0][3]
+        names = [step[0] for step in steps]
+        fixture = steps[names.index('fixture')]
+        self.assertEqual(fixture[2:5], ('friendly', 1, S.ATTACKER % 1))
+        self.assertEqual(fixture[-1], 'attack')                                # armed (no UNARMED flag): it fights back
+        self.assertLess(names.index('target'), names.index('fight'))
+        self.assertLess(names.index('fight'), names.index('insuit'))
+        self.assertLess(names.index('insuit'), names.index('cease'))          # the guns stay on until the suit is there
+        self.assertLess(names.index('cease'), names.index('end1'))            # then the attacker leaves the world
+        self.assertLess(names.index('end1'), names.index('leak'))
+        self.assertEqual(steps[names.index('end1')][2:], ('destroy_named', S.ATTACKER % 1, 'terran'))
+        self.assertEqual(steps[names.index('settle')][2], 1)
+        self.assertEqual(S.length(a), 10)
+        with self.assertRaises(SystemExit):
+            S.plan(SimpleNamespace(actor=1, way='suit', metres=300, mode='coop', kill='weapons'))
+
+        def run(die):
+            rows = []
+            clients = {n: {'death_kinds': [(die, 1, 'die'), (die + 25, 1, 'suit')], 'ops': {}, 'steps': {}} for n in action_tests.PLAYERS}
+            check = lambda mark, ok, text: rows.append((mark, ok))
+            check.note = lambda *x: None
+            S.report(check, clients, a)
+            return dict(rows)
+        self.assertTrue(run(1500)['weapons'])
+        self.assertFalse(run(S.KILL_BACKSTOP)['weapons'])
+
+    def test_the_bailed_target_bails_before_the_death_and_claims_after_it(self):
+        action_tests.set_players(2)
+        S = action_tests.SuitDeath
+        plans = S.plan(SimpleNamespace(actor=2, way='aboard', metres=300, mode='coop', target='bailed'))
+        self.assertFalse([e for plan in plans for e in plan if e[1] == 'abandon'])
+        self.assertEqual([e for e in plans[0] if e[1] == 'slot_kill'], [(S.KILL_BAILED, 'slot_kill', 2, 'marked')])
+        chains = [e for e in plans[1] if e[1] == 'chain']
+        self.assertEqual(len(chains), 1)                                      # one chain: a second one ends the run early
+        steps = chains[0][3]
+        names = [step[0] for step in steps]
+        self.assertEqual(steps[0][2:5], ('friendly', 2, S.NAME % 2))
+        self.assertLess(names.index('bailed'), names.index('insuit'))
+        self.assertLess(names.index('insuit'), names.index('leak'))          # the claim waits for the death suit
+        self.assertLess(steps[names.index('bailed')][4], S.KILL_BAILED - 120) # the guns stop before the death
+        self.assertIn(('boarded', 'try', 'vehicle=' + action_tests.Provoke.MACRO), [step[:3] for step in steps])
+        self.assertEqual(S.length(SimpleNamespace(target='bailed')), 11)
+        f = lambda at, zone='tempzone': {'sector': 's', 'zone': zone, 'at': at}
+        self.assertLess(S.moved(f('0/100122/-1434'), f('0/100222/-1451')), 120)  # sd3pb: the suit ~100 m from the spot
+        self.assertEqual(S.moved(f('0/0/0'), f('0/0/0', 'other')), float('inf'))
+        with self.assertRaises(SystemExit):
+            S.plan(SimpleNamespace(actor=2, way='suit', metres=300, mode='coop', target='bailed'))
 
     def test_the_kit_row_is_read_and_counts_the_death_suits_weapons(self):
         rows = ['[X4LAN] PILOT_RESPAWN_SUIT_EQUIP slot=2 wares=1/1 loadout=loadout weapons=0 macros= engine=e range=0 time=1',

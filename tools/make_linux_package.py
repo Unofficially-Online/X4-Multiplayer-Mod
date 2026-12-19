@@ -36,7 +36,7 @@ import make_release_kit as release_kit  # noqa: E402
 SCRIPTS = ('install.sh', 'uninstall.sh', 'x4-online')
 NEEDED = ('release.json', 'native/x4lan_gate_64.dll', 'repo/src/lockstep/launcher/linuxplat.py',
           'repo/docs/LINUX-PROTON.md', *(f'repo/tools/linux/{name}' for name in SCRIPTS))
-VERSION = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,5}(-pre\d{1,3})?$')
+VERSION = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-pre\d{1,3})?$')
 
 
 def package_name(version):
@@ -218,7 +218,7 @@ def main(argv=None):
     if not (args.kit and args.version and args.out):
         parser.error('--kit, --version and --out are needed to make a package (or --check PACKAGE)')
     if not VERSION.match(args.version):
-        parser.error(f'--version: X.Y.Z or X.Y.Z-preN, not {args.version!r}')
+        parser.error(f'--version: X.Y.Z[.W] or X.Y.Z-preN, not {args.version!r}')
     release = check_kit(args.kit, args.expect_release)
     Path(args.out).mkdir(parents=True, exist_ok=True)
     data = build_tar(args.kit, args.version, release)

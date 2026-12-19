@@ -123,9 +123,94 @@ static unsigned char *fpres_anchor(void) {
     }
     return table + FPRES_ANCHOR;
 }
+/* Whether X4's faction tree still holds faction: its node found by a walk of the tree's links from the root, the
+ * faction itself never read, so a faction kept from an earlier read that is no longer X4's is never touched (the
+ * slot faction of ui_trade). At most 4096 nodes, a stack of 256. */
+static int fpres_holds(const uint8_t *faction) {
+    const unsigned char *anchor = faction ? fpres_anchor() : NULL;
+    if (!anchor) {
+        return 0;
+    }
+    const unsigned char *target = faction - FPRES_N_FACTION, *stack[256];
+    unsigned top = 0, seen = 0;
+    unsigned char *root = fpres_get(anchor + FPRES_N_LEFT);
+    if (root) {
+        stack[top++] = root;
+    }
+    while (top > 0 && seen < 4096u) {
+        const unsigned char *n = stack[--top];
+        if (n == target) {
+            return 1;
+        }
+        seen++;
+        unsigned char *left = fpres_get(n + FPRES_N_LEFT), *right = fpres_get(n + FPRES_N_RIGHT);
+        if (left && top < 256u) {
+            stack[top++] = left;
+        }
+        if (right && top < 256u) {
+            stack[top++] = right;
+        }
+    }
+    return 0;
+}
 /* The cell of g_PlayerFaction. */
 static void *volatile *fpres_cell(void) {
     return fpres_cell_test ? fpres_cell_test() : uitrade_player_faction();
+}
+/* The universe's player character (a test's, else X4's; none: NULL), and its owner and cover fields. */
+static unsigned char *fpres_player(void) {
+    return fpres_target_player_test ? fpres_target_player_test()
+                                    : (unsigned char *)x4_universe_player(x4_universe_get()).raw;
+}
+static const unsigned fpres_player_fields[2] = {X4_OFF_ENTITY_OWNER, X4_OFF_ENTITY_COVER};
+/* At the scope's entry, after the exchange: the player character's owner and cover that hold the simulation's
+ * player faction hold the slot's own for the scope. X4's UI reads the relation word, value, LED, boost, the
+ * hostility flag and the target system's colour from that owner directly, not from g_PlayerFaction. */
+static void fpres_player_move(void) {
+    unsigned char *const player = fpres_player();
+    fpres_player_open = player;
+    fpres_moved = 0;
+    for (unsigned i = 0; i < 2u && player; i++) {
+        unsigned char *was = NULL;
+        memcpy(&was, player + fpres_player_fields[i], sizeof(was));
+        if (was && was == fpres_canonical) {
+            memcpy(player + fpres_player_fields[i], &fpres_own, sizeof(fpres_own));
+            fpres_moved |= 1u << i;
+        }
+    }
+    if (fpres_moved) {
+        InterlockedIncrement64(&fpres_moves);
+    }
+}
+/* At the scope's exit (or a step's start): each moved field that still holds the slot's own back to the
+ * simulation's player faction; one X4 changed meanwhile stays as X4 wrote it (counted). */
+static void fpres_player_back(void) {
+    unsigned char *const player = fpres_player_open;
+    for (unsigned i = 0; i < 2u && player; i++) {
+        unsigned char *now = NULL;
+        if (!(fpres_moved & (1u << i))) {
+            continue;
+        }
+        memcpy(&now, player + fpres_player_fields[i], sizeof(now));
+        if (now == fpres_own) {
+            memcpy(player + fpres_player_fields[i], &fpres_canonical, sizeof(fpres_canonical));
+            InterlockedIncrement64(&fpres_restored);
+        } else {
+            InterlockedIncrement64(&fpres_kept);
+        }
+    }
+    fpres_moved = 0;
+    fpres_player_open = NULL;
+}
+/* At every step's start (frame thread): the player character's owner and cover are simulation state, the
+ * slot's own there only inside a presentation scope. A moved field found here is counted and put back. */
+static void fpres_tick(void) {
+    if (!fpres_moved) {
+        return;
+    }
+    InterlockedIncrement64(&fpres_tick_moved);
+    fpres_why = "tick_moved";
+    fpres_player_back();
 }
 /* In pres_enter, last: the slot's faction in the player faction's place. 1 when it is (fpres_open). */
 static int fpres_enter(unsigned slot) {
@@ -165,16 +250,19 @@ static int fpres_enter(unsigned slot) {
     fpres_anchor_open = anchor;
     fpres_cell_open = cell;
     *cell = own;
+    fpres_player_move();
     fpres_open = 1;
     fpres_slot_last = slot;
     InterlockedIncrement64(&fpres_swaps);
     return 1;
 }
-/* In pres_leave, first: every byte back. */
+/* In pres_leave, first: every byte back (the player character's fields first). */
 static void fpres_leave(void) {
     if (!fpres_open) {
         return;
     }
+    fpres_player_back();
+    InterlockedIncrement64(&fpres_left);
     if (*fpres_cell_open != fpres_own) {
         InterlockedIncrement64(&fpres_changed);
     }

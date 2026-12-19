@@ -347,6 +347,12 @@ x4::c_api! {
         fpres_target_player_test: Option<extern "C" fn() -> *mut u8> = STATE.target_player_test;
         fpres_target_test: Option<extern "C" fn(*mut u8, u64, *const c_char) -> *mut u8> = STATE.target_test;
         fpres_info_own: Volatile<i64> = STATE.info_own;
+        fpres_kept: Volatile<i64> = STATE.kept;
+        fpres_left: Volatile<i64> = STATE.left;
+        fpres_moved: c_uint = STATE.moved;
+        fpres_moves: Volatile<i64> = STATE.moves;
+        fpres_restored: Volatile<i64> = STATE.restored;
+        fpres_tick_moved: Volatile<i64> = STATE.tick_moved;
         fpres_info_test: Option<extern "C" fn(*mut void, c_int, *mut u8) -> u8> = STATE.info_test;
         fpres_known_shared: Volatile<i64> = STATE.known_shared;
         fpres_known_test: Option<extern "C" fn(*mut void, *mut void) -> u8> = STATE.known_test;
@@ -397,6 +403,7 @@ x4::c_api! {
         fn fpres_restore() = presence_arm::restore();
         fn fpres_enter(slot: c_uint) -> c_int = flag(scope_apply::enter(slot));
         fn fpres_leave() = scope_apply::leave();
+        fn fpres_tick() = scope_apply::tick();
         fn fpres_sim_enter(container: *mut void) -> c_int = flag(scope_apply::sim_enter(Opaque::of_value(container as usize)));
         fn fpres_sim_leave() = scope_apply::sim_leave();
         fn fpres_pool_faction(faction: *const u8) -> c_int = flag(answers_resolve::pool_faction(at(faction)));
@@ -412,6 +419,7 @@ x4::c_api! {
             flag(tree_read::listed(at(anchor), at(faction)));
         fn fpres_named(faction: *const u8, id: *const c_char) -> c_int =
             flag(tree_read::named(at(faction), id_of(id)));
+        fn fpres_holds(faction: *const u8) -> c_int = flag(scope_apply::holds(at(faction)));
         fn fpres_exchange(anchor: *mut u8, a: *mut u8, b: *mut u8) = tree_write::exchange(at(anchor), at(a), at(b));
         fn fpres_pins() -> c_int = flag(entries_install::pins());
     }

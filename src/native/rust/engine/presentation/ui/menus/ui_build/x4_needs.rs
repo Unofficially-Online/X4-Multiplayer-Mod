@@ -8,3 +8,5 @@ pub const TASK_STRIDE: usize = 0x18;
 pub const TASK_LISTS: u32 = 2;
 /// Largest accepted vector.
 pub const TASK_MAX: u32 = 4096;
+/// The list byte of a record that carries the task's mark (old records: the place alone).
+pub const TASK_MARKED: u32 = 0x80;

@@ -37,6 +37,8 @@ x4::c_api! {
         fn ophud_status(out: *mut c_char, cap: usize) -> c_int = row_length(out, cap, status_write::status);
     }
     imports {
+        fn frame_word_enter() -> c_int = "fw_ui_enter()";
+        fn frame_word_leave(entered: c_int) = "fw_ui_leave(entered)";
         fn in_ui() -> c_int = "ophud_in_ui";
         fn set_in_ui(value: c_int) = "(ophud_in_ui = value)";
         fn present_enter_as(hud: c_int) -> c_int = "opred_present_enter_as(hud)";

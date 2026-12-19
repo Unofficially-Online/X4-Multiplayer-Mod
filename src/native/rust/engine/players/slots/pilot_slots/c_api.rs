@@ -46,6 +46,7 @@ pub fn room_attention_part(rest: &mut [u8]) -> c_int {
     let base = rest.as_mut_ptr().wrapping_sub(1);
     let n = prat_status_c(base.cast(), rest.len() + 1, 1);
     let n = ppat_status_c(base.cast(), rest.len() + 1, n);
+    let n = pmine_status_c(base.cast(), rest.len() + 1, n);
     if n == 0 { -1 } else { n - 1 }
 }
 
@@ -539,6 +540,8 @@ x4::c_api! {
             "prat_status(out, capacity, n)";
         fn ppat_status_c(out: *mut c_char, capacity: usize, n: c_int) -> c_int =
             "ppat_status(out, capacity, n)";
+        fn pmine_status_c(out: *mut c_char, capacity: usize, n: c_int) -> c_int =
+            "pmine_status(out, capacity, n)";
         fn getter_out(i: c_uint) -> i64 = "pslot_getter_out[i]";
         fn getter_render(i: c_uint) -> i64 = "pslot_getter_render[i]";
         fn accept_ui() -> c_int = "accept_ui()";
@@ -868,6 +871,8 @@ x4::c_api! {
         fn room_attention_install() = "prat_install()";
         fn room_attention_restore() -> c_int = "prat_restore()";
         fn room_attention_intact() -> c_int = "prat_intact()";
+        fn mine_pilot_install() = "pmine_install()";
+        fn mine_pilot_restore() -> c_int = "pmine_uninstall()";
         fn first_absent_add() = "(void)++pslot_first_absent";
     }
     constants {

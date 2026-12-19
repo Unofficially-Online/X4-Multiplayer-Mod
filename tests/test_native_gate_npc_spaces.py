@@ -22,6 +22,7 @@ REMOVES = (('PlaceManager', 'ReturnManager'), ('SecurityOffice', 'SecurityOffice
            ('InfrastructureOffice', 'InfrastructureOffice_Remove'), ('GamblingDen', 'GamblingDen_Remove'),
            ('Casino', 'Casino_Remove'), ('CrewquartersInterior', 'CrewquartersInterior_Remove'),
            ('BrigInterior', 'BrigInterior_Remove'))
+TRADER = INST + "/cue[@name='PlaceItemTrader']/actions/do_if[2]/do_if/do_if[2]/do_all/do_if[1]"
 HELD = "player.container != event.param and player.entity.commoncontext.{event.param}.isclass.space"
 
 
@@ -42,8 +43,9 @@ class FormTests(unittest.TestCase):
             self.assertEqual(sels[4 + i][1], INST + "/cue[@name='%s']/conditions/check_any/check_all/check_value[@value='%s']/@value" % (cue, HELD))
         for i, (owner, cue) in enumerate(REMOVES):
             self.assertEqual(sels[6 + i][1], INST + "/cue[@name='%s']/cues/cue[@name='%s']/conditions/check_any/check_all/check_any/check_value/@value" % (owner, cue))
-        self.assertTrue(sels[-1][1].startswith("/mdscript/cues/cue[@name='PlaceNPC']/cues/library[@name='PlaceNPC_CheckNPC']/"))
-        self.assertEqual(len(sels), 6 + len(REMOVES) + 1)
+        self.assertTrue(sels[-3][1].startswith("/mdscript/cues/cue[@name='PlaceNPC']/cues/library[@name='PlaceNPC_CheckNPC']/"))
+        self.assertEqual(sels[-2:], [('replace', TRADER + '/@value', None), ('replace', TRADER + '/sort_list/@sortbyvalue', None)])
+        self.assertEqual(len(sels), 6 + len(REMOVES) + 3)
 
     def test_every_line_waits_for_the_players_naming(self):
         # without the probe's naming (no global.$X4LAN_NPCNamed) every changed expression keeps the stock answer
@@ -55,7 +57,16 @@ class FormTests(unittest.TestCase):
         for e in self.diff[6:6 + len(REMOVES)]:
             self.assertTrue(e.text.startswith('not player.entity.hascontext.{parent.$Interior} and '))
             self.assertEqual(e.text.count('@global.$X4LAN_NPCNamed.{'), 8)
-        self.assertTrue(self.diff[-1].text.startswith('player.sector != $BestEntry.$location.sector and not @global.'))
+        self.assertTrue(self.diff[-3].text.startswith('player.sector != $BestEntry.$location.sector and not @global.'))
+
+    def test_a_companys_station_gets_traders_as_the_player_factions(self):
+        # PlaceItemTrader: the stock test of faction.player keeps its answer; a company x4lan_player<k> takes the same branch
+        # (the economic faction it stands best with sends the trader), sorted by the owner's own relations
+        test, order = self.diff[-2].text, self.diff[-1].text
+        self.assertTrue(test.startswith('this.$Owner == faction.player or ['))
+        self.assertEqual(["'x4lan_player%d'" % k in test for k in range(1, 17)], [True] * 16)
+        self.assertTrue(test.endswith('].indexof.{@this.$Owner.id}'))
+        self.assertEqual(order, 'this.$Owner.relationto.{loop.element}')
 
     def test_the_spaces_skip_the_server_and_keep_slot_order(self):
         lib = self.diff[0].find("library[@name='X4LAN_NPCSpaces']")
@@ -85,6 +96,9 @@ class FormTests(unittest.TestCase):
         self.assertEqual([c.tag for c in find][:5], ['add_to_group', 'do_if', 'debug_text', 'find_object', 'do_all'])
         self.assertEqual(sum(1 for e in root.iter('check_value') if 'X4LAN_NPCNamed.{8}' in (e.get('value') or '')), len(REMOVES))
         self.assertEqual(sum(1 for e in root.iter('check_value') if 'X4LAN_NPCHolders' in (e.get('value') or '')), 2)
+        branch = root.find(".//cue[@name='PlaceItemTrader']/actions/do_if[2]/do_if/do_if[2]/do_all/do_if[1]")
+        self.assertIn('x4lan_player16', branch.get('value'))
+        self.assertEqual(branch.find('sort_list').get('sortbyvalue'), 'this.$Owner.relationto.{loop.element}')
         self.assertEqual([c.get('name') for c in root.find(".//cue[@name='Instantiation']/cues")][-3:],
                          ['X4LAN_NPCSpaces', 'X4LAN_NPCServer', 'X4LAN_NPCNamed'])
 

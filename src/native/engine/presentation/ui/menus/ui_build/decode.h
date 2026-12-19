@@ -38,13 +38,17 @@ static int uibuild_decode(const uibuild_claim *c, uibuild_reader *r, unsigned re
                 a[i] = uibuild_g64(r);
                 break;
             case 'K': {
-                const unsigned list = uibuild_g8(r);
-                const uint32_t index = uibuild_g32(r);
-                if (!r->why && list >= UIBUILD_TASK_LISTS) {
+                const unsigned byte = uibuild_g8(r), list = byte & ~UIBUILD_TASK_MARKED;
+                const uint32_t index = uibuild_g32(r),
+                               mark = (byte & UIBUILD_TASK_MARKED) ? uibuild_g32(r) : 0;
+                if (!r->why && (list >= UIBUILD_TASK_LISTS || ((byte & UIBUILD_TASK_MARKED) && !mark))) {
                     r->why = "task";
                 }
                 if (!r->why && r->run) {
-                    a[i] = a[0] ? uibuild_task_at(uirep_component(a[0]), list, index) : 0;
+                    /* marked: only a task with its mark, never the place's other task (gone) */
+                    a[i] = !a[0]  ? 0
+                           : mark ? uibuild_task_pick(uirep_component(a[0]), list, index, mark)
+                                  : uibuild_task_at(uirep_component(a[0]), list, index);
                     if (!a[i] && !*gone) {
                         *gone = 1;
                     }

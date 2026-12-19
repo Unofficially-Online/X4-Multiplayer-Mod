@@ -6,8 +6,8 @@ use super::state::STATE;
 use super::types::COMPANIES;
 use super::vision_apply::{CREDITED, SEEN, SOURCES};
 
-/// "armed= open= slot= swaps= refused= changed= broken= known= info= sim= cast= discovered= ui_owner= owner=
-/// ui_hostile= hostile= hostile_scoped= ui_target= target= why=" (fpres_status).
+/// The FACTION_PRESENT row: "armed= .. target=" as before, then "left= moves= restored= kept= tick_moved=
+/// why=" (fpres_status).
 pub fn status(row: &mut Row) {
     row.int("armed", STATE.armed.raw());
     row.int("open", c_api::open());
@@ -28,6 +28,11 @@ pub fn status(row: &mut Row) {
     row.i64("hostile_scoped", STATE.hostile_scoped.load(Ordering::SeqCst));
     row.int("ui_target", STATE.target_installed.raw());
     row.i64("target", STATE.target_answers.load(Ordering::SeqCst));
+    row.i64("left", STATE.left.load(Ordering::SeqCst));
+    row.i64("moves", STATE.moves.load(Ordering::SeqCst));
+    row.i64("restored", STATE.restored.load(Ordering::SeqCst));
+    row.i64("kept", STATE.kept.load(Ordering::SeqCst));
+    row.i64("tick_moved", STATE.tick_moved.load(Ordering::SeqCst));
     row.ctext("why", STATE.why.get());
 }
 

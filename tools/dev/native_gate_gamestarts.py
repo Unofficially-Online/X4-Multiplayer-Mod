@@ -639,7 +639,7 @@ def _property(node):
     """A start's <player><property> (the custom game start editor's form): {'stations': [...], 'ships': [...]} with
     each entry's own parts, or CatalogError naming what this reader does not know. A station: macro, its construction
     plan by name, its place; a ship: macro, count, commander (another entry's id), place, loadout (as the player
-    ship's), crew (people ref and fill). A station's manager skills are not read (no manager is made)."""
+    ship's), crew (people ref and fill). A station's manager skills are not read (the capture gives each copied station a manager of its own)."""
     stations, ships = [], []
     for entry in node:
         if not isinstance(entry.tag, str):

@@ -739,5 +739,25 @@ class RelayTests(unittest.TestCase):
         self.assertNotIn('--arm-at', session.join_command(local, '127.0.0.1', 47000, TOKEN, 2, None))
 
 
+class JoinProfileTests(unittest.TestCase):
+    """A player's drop-in join that its page X4 cannot take runs its own X4: in the page lane's profile, where the
+    player's window, size and multiplayer settings live (a players' report, 0.27.2: "ignoring window settings again ie
+    window size"); a test join without one keeps slot k's profile."""
+
+    def options(self, slot, profile_id=None):
+        return session.JoinOptions(relay='127.0.0.1:47000', token=TOKEN, slot=slot, clients=3, arm_at=None,
+                                   overlay=Path('overlay'), snapshot=None, profile_id=profile_id)
+
+    def test_the_lanes_profile_when_given_else_the_slots(self):
+        self.assertEqual(session.join_profile(self.options(3)), profile.PROFILES[2])
+        self.assertEqual(session.join_profile(self.options(3, profile.PROFILES[0])), profile.PROFILES[0])
+        with self.assertRaises(SystemExit):
+            session.join_profile(self.options(3, 12345))   # never a profile that is not the launcher's
+
+    def test_hot_join_hands_the_profile_to_the_join(self):
+        self.assertIn('profile_id', hotjoin.HotJoinOptions.__dataclass_fields__)
+        self.assertIsNone(hotjoin.HotJoinOptions.__dataclass_fields__['profile_id'].default)
+
+
 if __name__ == '__main__':
     unittest.main()

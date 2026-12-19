@@ -2,3 +2,13 @@
 
 class ship  base=controllable -- U::Ship
 function compute_attention  0x7d5110  -- its slot 703
+function has_pilot  0x44f8c0  -- bool (ship): whether an entity sits at its pilot post, else at its aipilot post
+
+class mine
+field defaults_source  0x60  type=address  -- what its target check asks mine.defaults for its defaults block
+function defaults  0x67f980  -- (defaults source): the defaults block a mine's target check reads (friend-or-foe flag at +0xbcc)
+function sensor_target  0x64e6a0  -- its slot 205: a sensor's candidate becomes its target only if it is a ship that has a pilot
+site sensor_target_pilot_call  0x64e723  in=sensor_target  kind=call  target=ship.has_pilot  -- call has_pilot(candidate ship)
+
+class mine_defaults
+field friend_or_foe  0xbcc  type=u8  -- nonzero: the mine's target check asks the relation (or its faction list) before it goes

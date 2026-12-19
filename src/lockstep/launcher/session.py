@@ -205,6 +205,10 @@ class JoinOptions:
     display: int | None = None   # the client window on this monitor only (as Options.display)
     own_settings: object = None  # prepare()'s own= for this X4 (profile.FIND_OWN: a player's own settings; then its window
                                  # is his, Options.own_window); None: test clients (X4LS_TEST_OWN_PROFILE)
+    profile_id: int | None = None   # the launcher profile this X4 runs in; None: the slot's (PROFILES[slot - 1]). A
+                                 # player's drop-in join from the page passes its lane's (netlobby.late_join): the window,
+                                 # size and settings changed in multiplayer live there (ownsettings STAMP / OVERRIDES); in
+                                 # the slot's profile they were missing (0.27.2 report: "ignoring window settings again")
     config_extra: str = ''       # more lines of the config (a lobby game's in-place switches, netlobby.inplace_lines: every
                                  # session of the release has them, the host's too; J2 14 Dec: a joiner without them)
     focus: bool = True           # False: the window gives the keyboard focus back while the client starts
@@ -1621,7 +1625,7 @@ def join(o: JoinOptions, log=print):
     # a hot join's view is hj<slot>, never a lobby lane's c<lane>: a second player's lobby on this PC takes lane views
     # (5 Dec: lobby lane 2 and the first joiner's slot 2 shared c2); a slot that loads with the others keeps c<slot>
     view = join_view(lanes, o.slot, o.arm_at)
-    profile_id, proc, result = profile.PROFILES[o.slot - 1], None, {'outcome': 'failed'}
+    profile_id, proc, result = join_profile(o), None, {'outcome': 'failed'}
     play = Options(clients=o.clients, overlay=o.overlay, snapshot=o.snapshot, tick_hz=o.tick_hz, width=o.width,
                    height=o.height, timeout=o.timeout, play=True, close_when_over=o.close_when_over,
                    ended_waits=o.player_closes,
@@ -1692,6 +1696,16 @@ def join(o: JoinOptions, log=print):
     (run_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     log(f"{result['outcome']}: {run_dir}")
     return result
+
+
+def join_profile(o):
+    """The launcher profile x4ls join's X4 runs in: JoinOptions.profile_id (a player's drop-in join: its lobby lane's
+    profile, where its settings live), else slot k's PROFILES[k - 1]."""
+    if o.profile_id is not None:
+        if o.profile_id not in profile.PROFILES:
+            raise SystemExit(f'profile {o.profile_id} is not a launcher profile')
+        return o.profile_id
+    return profile.PROFILES[o.slot - 1]
 
 
 def join_view(lanes, slot, arm_at=None):

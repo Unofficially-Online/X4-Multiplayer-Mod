@@ -162,3 +162,19 @@ station's relation to player 1's company, which its own company's change never m
 fpres_target: on the UI thread inside client k's scope (opened for the call), the player object's owner and cover
 fields that hold the simulation's player faction hold the slot's own faction for the call (as fpres_hostile). Same
 switch. Status: ui_target= (ours) and target= (answers asked with the slot's own) in the FACTION_PRESENT row.
+
+
+## The player character's owner inside the scope (18 Dec 2026)
+
+Both 0.27.2 entries (fpres_hostile, fpres_target) never answered live (hostile=0, target=0 in every row of the own
+companies run): they looked for the player faction in the owner and cover fields of a ship or station, but the object
+X4's UI reads is the universe's player character, whose owner and cover sit at the entity's own offsets
+(X4_OFF_ENTITY_OWNER / X4_OFF_ENTITY_COVER). The scope swapped g_PlayerFaction and the faction tree but never that
+owner, and the relation word, value, LED and boost, the hostility flag of the diplomacy row's colour and the target
+system's colour read it directly. Now fpres_enter, after the exchange, puts the slot's own faction in the character's
+owner and cover fields that hold the simulation's player faction (a moved mask) for the whole scope; fpres_leave
+first puts back the moved fields that still hold the slot's own (one X4 changed meanwhile stays X4's and is counted).
+The two entries keep one job: opening the scope for calls made outside it; they count the calls answered with a moved
+owner. Those fields are simulation state: fpres_tick, at every step's start (C step.h, Rust steps_run), counts and
+puts back a moved field found there (tick_moved= must stay 0). Status: left= moves= restored= kept= tick_moved=.
+Slot 1 and coop: nothing moves (fpres_enter returns before).

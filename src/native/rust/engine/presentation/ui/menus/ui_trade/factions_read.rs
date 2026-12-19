@@ -1,20 +1,35 @@
 //! A slot's faction (the owner of its ship now, the same on every client) and a faction's balance, read as X4's
 //! GetPlayerMoney reads the player's: the faction's data, its account handle, the account, its balance getter.
-use x4::{Address, data, image};
+use x4::{Address, AtomicU64, Ordering, data, image};
 
 use super::c_api;
 use super::types::{Balance, PLAYER_SLOTS};
 
-/// Slot `slot`'s faction: the owner of its ship now; None without a ship (uitrade_slot_faction).
+/// No company kept for a slot.
+#[allow(clippy::declare_interior_mutable_const)]
+const NO_COMPANY: AtomicU64 = AtomicU64::new(0);
+/// Each slot's company as last read from its ship (slot k at k - 1; uitrade_slot_company).
+static SLOT_COMPANY: [AtomicU64; PLAYER_SLOTS as usize] = [NO_COMPANY; PLAYER_SLOTS as usize];
+
+/// Slot `slot`'s faction: its ship's owner while that is a player's company, else the company the slot last had while
+/// X4 still holds it, else the owner (None without one) (uitrade_slot_faction).
 pub fn slot_faction(slot: u32) -> Option<Address> {
-    if slot < 1 || slot > c_api::slot_count() || slot > PLAYER_SLOTS || c_api::slot_runtime(slot) == 0 {
+    if slot < 1 || slot > c_api::slot_count() || slot > PLAYER_SLOTS {
         return None;
     }
-    let ship = c_api::component_of(c_api::slot_runtime(slot));
-    if ship.is_null() {
-        return None;
+    let runtime = c_api::slot_runtime(slot);
+    let ship = if runtime == 0 { Address::NULL } else { c_api::component_of(runtime) };
+    let owner = if ship.is_null() { Address::NULL } else { c_api::owner(ship) };
+    // A sold ship (the yard's faction owns it), a captured or a destroyed one never makes another faction the slot's
+    // own: the owner's report of 19 Dec (every station of the yard's faction shown as his, his money that faction's).
+    let kept = &SLOT_COMPANY[slot as usize - 1];
+    if !owner.is_null() && c_api::company_named(owner) != 0 {
+        kept.store(owner.value() as u64, Ordering::SeqCst);
+        return Some(owner);
     }
-    Some(c_api::owner(ship)).filter(|owner| !owner.is_null())
+    let company = Address::new(kept.load(Ordering::SeqCst) as usize);
+    let faction = if !company.is_null() && c_api::faction_held(company) != 0 { company } else { owner };
+    Some(faction).filter(|f| !f.is_null())
 }
 
 /// `faction`'s balance in cents (uitrade_balance). X4's dummy account counts as none: its balance getter draws

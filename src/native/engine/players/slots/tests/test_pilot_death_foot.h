@@ -2132,14 +2132,15 @@ static void test_pdeath_lua_causes(void) {
         assert(test_pdlua_is(lua_pilot_death_ship, slots[i], 0, "5", 1, "n0;"));
     }
 }
-/* A suit's calls take slots 2..N only; only the argument 1 arms (a refused kinds call also answers why); a
- * death delay that is no whole number of ticks or a suit not 0 / 1 is refused; nothing is asked off the UI
- * thread. */
+/* A suit's calls take slots 2..N only (the suit wares: slot 1 too in the Rust image, its own suit when
+ * X4 made no eject suit; slot 0 and a fraction are refused in both); only the argument 1 arms (a refused
+ * kinds call also answers why); a death delay that is no whole number of ticks or a suit not 0 / 1 is
+ * refused; nothing is asked off the UI thread. */
 static void test_pdeath_lua_calls(void) {
     assert(test_pdlua_is(lua_pilot_death_home, 1, 0, NULL, 1, "nil;"));
     assert(test_pdlua_is(lua_pilot_death_range, 1, 5, NULL, 1, "n0;"));
     assert(test_pdlua_is(lua_pilot_death_out, 9, 0, NULL, 1, "n0;"));
-    assert(test_pdlua_is(lua_pilot_suit_wares, 1, 0, NULL, 2, "nil;s4:slot;"));
+    assert(test_pdlua_is(lua_pilot_suit_wares, 0, 0, NULL, 2, "nil;s4:slot;"));
     assert(test_pdlua_is(lua_pilot_suit_wares, 2.5, 0, NULL, 2, "nil;s4:slot;"));
     assert(test_pdlua_is(lua_shared_listeners, 2, 0, NULL, 1, "n0;"));
     assert(test_pdlua_is(lua_shared_chains, 0, 0, NULL, 1, "n0;"));

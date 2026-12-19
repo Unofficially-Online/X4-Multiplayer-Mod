@@ -43,6 +43,7 @@ LATE_TICK = 300            # ... even when the load's rows were not seen (a log 
 FAILED_KEEP_S = 900        # the window shows a failure this long at most (the player can close it at once)
 KEEP_UNTIL_CLOSED = 0      # keep_s: X4 Online's own start (the icon) ended short of X4: shown until the player closes it
 
+RESYNC_PAGE_LINE = re.compile(r'Resync: (.+) \(\d+ s since the Resync\)\.$')   # resyncline.line's form
 TITLE_RESTART = 'The game went out of sync. It has been saved and is restarting for everyone.'
 SUB_RESTART = 'X4 closes and comes back by itself, straight into the game where you were. There is nothing to click.'
 
@@ -736,6 +737,7 @@ class Feed:
         self.stopped = threading.Event()
         self.learned = None      # step -> {'s', 'mb', 'players', 'at'}: this PC's last loads (learned_path), read once
         self.save_mb = None      # the save's size the last log row said (a later round of the session: the same save)
+        self.resync_words = None  # a resync's round: the page's last 'Resync: <words> (...)' line's words (resync_line)
 
     # ---- beginning and ending ----
     def begin(self, kind, info=None):
@@ -759,6 +761,7 @@ class Feed:
                 self.tracker.enter(info['step'], info.get('detail'))
             self.arm_at = None
             self.seen_phase = False
+            self.resync_words = None
             self.dismissed = False
             self.launches = 0
             self.screen = self.x4_screen() or self.screen
@@ -863,6 +866,11 @@ class Feed:
             progress = fields.get('progress') if isinstance(fields.get('progress'), dict) else {}
             what, done = progress.get('what'), progress.get('done')
             first = lines[0] if lines else ''
+            if t.spec['restart']:
+                said = RESYNC_PAGE_LINE.match(first)
+                if said:
+                    self.resync_words = said.group(1)
+                    first = lines[1] if len(lines) > 1 else ''   # the step's own words, not the line said above them
             if phase == 'preparing':
                 if t.has('preparing') and t.index(t.step) <= t.index('preparing'):
                     if what == 'session' and isinstance(done, (int, float)):
@@ -1013,6 +1021,9 @@ class Feed:
         if loads:
             t.board(loads.get('rows'))   # who still loads, as every player's board says (the joiners' only word of it)
         out = t.snapshot()
+        resync = self.resync_line(t)
+        if resync:
+            out['resync'] = resync
         out.update(v=VERSION, owner=os.getpid(), lane=self.lane, x4_pid=self.x4_pid, screen=self.screen,
                    updated=round(self.clock(), 1), wait=self.wait_id)
         if loads:   # every player's load (loadview): the window stays up as the banner over X4 until the first steps
@@ -1070,6 +1081,23 @@ class Feed:
             pass
         self.log('progress: measured ' + ', '.join(f'{step} {value["s"]:g} s' for step, value in measured.items())
                  + (f' ({t.save_mb:.1f} MB, {t.players_now()} players)' if t.save_mb else ''))
+
+    def resync_line(self, t):
+        """(19 Dec, rh5: the page's resync line never reached the players: in flight they see only this window) the
+        page's 'Resync: <words> (<n> s since the Resync).' in the window during a resync's restart, its seconds new at
+        every write (TICK_S); its words the page's last ones, else this PC's own phase (resyncline.py). None otherwise."""
+        if t.state != 'active' or not t.spec['restart']:
+            return None
+        try:
+            from . import resyncline
+            if t.step == 'loading':
+                words = resyncline.LOADING
+            else:
+                words = self.resync_words or (resyncline.HOST_SAVING if t.kind == 'restart_host'
+                                              else resyncline.HOST_MAKING)
+            return resyncline.line(words)
+        except Exception:   # noqa: BLE001 - the display never ends a session
+            return None
 
     def loads(self, t):
         """Every player's load while this wait is at its load (loadview.view: two players or more, until the first steps)."""

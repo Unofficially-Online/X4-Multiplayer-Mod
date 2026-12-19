@@ -628,6 +628,30 @@ class ApplyTests(unittest.TestCase):
                     self.assertEqual(len(calls), 1)
                     self.assertEqual(results, ['50:1'])
 
+    def test_the_own_ship_takes_a_trade_order_while_its_player_holds_no_post_on_it(self):
+        # The owner's 0.27.2 game (19 Dec): player 2 on foot gave its own ship (its pilot ship, kept while it walks) a
+        # trade order on the map; every client skipped it 'slot_ship'. The gate's post rule (uirep_slot_ship_for) decides
+        # now, as for the orders family: no post held -> the order runs in the slot's scope; a post held -> refused;
+        # another slot's ship -> refused. Both modes, every client alike.
+        order = "env.AddTradeToShipQueue(make_id('9001'),env.ConvertStringTo64Bit('200'),10,false)"
+        rule = "gate.ui_replay_ship_refused=function(id,slot) refused_asked=(refused_asked or 0)+1;return (HELD or {})[id] or 0 end;"
+        for coop in (False, True):
+            for held, why in ((None, None), ("HELD={['200']=1};", 'slot_ship')):
+                with self.subTest(coop=coop, held=bool(held)):
+                    calls, results, logs, h = self.capture_and_apply(order, coop=coop, at_apply=rule + (held or ''))
+                    if why:
+                        self.assertEqual((calls, results), ([], ['50:0']))
+                        self.assertIn(why, logs[0])
+                    else:
+                        self.assertEqual(calls, ['AddTradeToShipQueue(id:9001;id:200;10;false)@' + ('player' if coop else 'x4lan_player2')])
+                        self.assertEqual(results, ['50:1'])
+                    self.assertGreaterEqual(h.refused_asked or 0, 1)
+            with self.subTest(coop=coop, other_slot=True):
+                calls, results, logs, _ = self.capture_and_apply(
+                    "env.AddTradeToShipQueue(make_id('9001'),env.ConvertStringTo64Bit('100'),10,false)", coop=coop, at_apply=rule)
+                self.assertEqual((calls, results), ([], ['50:0']))
+                self.assertIn('slot_ship', logs[0])
+
     def test_factions_players_2_to_8_order_their_own_fleet_ships_and_never_player_1s(self):
         # Run ftr2 (10 Dec): player 2's fleet freighter was `player`'s (the fleet fixture's hand-over), slot 1's company in
         # factions mode: refused not_owner on both clients, rightly. Slot k's own company's freighter (x4lan_player<k>)

@@ -1180,6 +1180,18 @@ function M.resync_news(state)
   M.resync_told[news]=true
   M.notice(news,r.phase=='back' and 'text_positive' or 'text_warning','resync')
  end
+ -- (19 Dec) the hold check's verdict after a resync (resynchold.py: state.resync_hold, its words in .text), once per
+ -- round: 'held' in the chat; 'split' in the log only (12 Dec rule: after going out of sync ONE chat line, the probe's)
+ local h=type(state.resync_hold)=='table' and state.resync_hold or nil
+ local verdict=h and (h.state=='held' or h.state=='split') and h.state or nil
+ if verdict and type(h.text)=='string' and h.text~='' then
+  local key='hold:'..tostring(h.round)..':'..verdict
+  if not M.resync_told[key] then
+   M.resync_told[key]=true
+   if verdict=='held' then M.notice(h.text,'text_positive','resync')
+   else log('CHAT_QUIET kind=resync text='..K.pct(h.text)) end
+  end
+ end
 end
 -- Problem reports (docs/NETPLAY.md): the launcher's state says the game went out of step, or another player sent a
 -- report: one line each in this client's chat, pointing at the in-session page's Send report.

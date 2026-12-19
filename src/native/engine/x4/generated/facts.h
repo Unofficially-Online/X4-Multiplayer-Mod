@@ -206,6 +206,8 @@ typedef struct { uintptr_t raw; } x4_event_source; /*  */
 /* X4's own tree node with a 16-byte pair key (+0x20, +0x28) */
 typedef struct { uintptr_t raw; } x4_x4_pair_tree_node;
 typedef struct { uintptr_t raw; } x4_x4_map; /* X4's own map header (its tree's sentinel and root) */
+typedef struct { uintptr_t raw; } x4_mine; /*  */
+typedef struct { uintptr_t raw; } x4_mine_defaults; /*  */
 typedef struct { uintptr_t raw; } x4_cluster; /* U::Cluster: a group of sectors */
 typedef struct { uintptr_t raw; } x4_component_checker; /*  */
 typedef struct { uintptr_t raw; } x4_component_container; /*  */
@@ -584,7 +586,6 @@ typedef struct { uintptr_t raw; } x4_main_loop; /*  */
 typedef struct { uintptr_t raw; } x4_main_message_loop; /*  */
 typedef struct { uintptr_t raw; } x4_matrix; /*  */
 typedef struct { uintptr_t raw; } x4_message_manager; /*  */
-typedef struct { uintptr_t raw; } x4_mine; /*  */
 typedef struct { uintptr_t raw; } x4_mining; /*  */
 typedef struct { uintptr_t raw; } x4_mining_node; /*  */
 typedef struct { uintptr_t raw; } x4_moon; /*  */
@@ -4222,6 +4223,9 @@ static const x4_function x4_pin_ship_is_player_ship_and_controller_bit32_set_who
 static const x4_function x4_pin_ship_release_control_whole = {0x7e1f10u, 0x64u, "d82afe88fdea028b34c229f6c44cb3903cdf909d3257bd803318b4b7f9321cb6", "ship.release_control_whole"};
 #define X4_RVA_SHIP_COMPUTE_ATTENTION 0x7d5110u /* its slot 703 */
 static const x4_function x4_fn_ship_compute_attention = {0x7d5110u, 0x15eu, "f77821b926165edbf624dd73550b7b5aad739efda149f619fc75b9e19ea852be", "ship.compute_attention"};
+/* bool (ship): whether an entity sits at its pilot post, else at its aipilot post */
+#define X4_RVA_SHIP_HAS_PILOT 0x44f8c0u
+static const x4_function x4_fn_ship_has_pilot = {0x44f8c0u, 0x72u, "f79ca07de6bcc29a37ea987ac8de091da3ef0db16604b082be3b3dce3a40040a", "ship.has_pilot"};
 #define X4_RVA_SHIP_CONNECTION_RECORD 0x455f20u /* unverified: pin 0x6b bytes sha 1e6b432c3a126d02... */
 static const x4_function x4_fn_ship_connection_record = {0x455f20u, 0x6bu, "1e6b432c3a126d022e34fee5d94b2c42a7f5bc3d060850101f47443879f3a654", "ship.connection_record"};
 #define X4_RVA_SHIP_STAND_UP_CONNECTION 0x455f90u /* unverified: pin 0x8a bytes sha c8e8ac2a8a45a682... */
@@ -8888,6 +8892,23 @@ static const x4_function x4_fn_event_source_deliver_event = {0x99c470u, 0x0u, ""
 #define X4_OFF_X4_MAP_FIRST 0x20u /* audited: first node (header) */
 #define X4_OFF_X4_MAP_SIZE 0x28u /* audited: map size (header) */
 
+/* ---- mine ---- */
+
+/* what its target check asks mine.defaults for its defaults block */
+#define X4_OFF_MINE_DEFAULTS_SOURCE 0x60u
+/* (defaults source): the defaults block a mine's target check reads (friend-or-foe flag at +0xbcc) */
+#define X4_RVA_MINE_DEFAULTS 0x67f980u
+static const x4_function x4_fn_mine_defaults = {0x67f980u, 0xbbu, "058fefc247e3858e4f09ee6f93f765d60273d600e4cf485975fe9490a660ae97", "mine.defaults"};
+/* its slot 205: a sensor's candidate becomes its target only if it is a ship that has a pilot */
+#define X4_RVA_MINE_SENSOR_TARGET 0x64e6a0u
+static const x4_function x4_fn_mine_sensor_target = {0x64e6a0u, 0x257u, "660b8c77a1fb630a26155e94248508e817747dc4c7c1b12d2f3a215b0617baa6", "mine.sensor_target"};
+#define X4_RVA_MINE_VTABLE 0x2af9e88u /* checked: vtable of U::Mine */
+
+/* ---- mine_defaults ---- */
+
+/* nonzero: the mine's target check asks the relation (or its faction list) before it goes */
+#define X4_OFF_MINE_DEFAULTS_FRIEND_OR_FOE 0xbccu
+
 /* ---- cluster ---- */
 
 /* U::Cluster: a group of sectors */
@@ -12836,10 +12857,6 @@ static const x4_function x4_fn_message_manager_ui_message_manager_set_player = {
 #define X4_OFF_MESSAGE_MANAGER_PLAYER 0x60u /* unverified: the manager's player */
 /* unverified: the message config listener (route view) */
 #define X4_MESSAGE_MANAGER_CONFIG_LISTENER_ASSIGN_RETURN 0xae885au
-
-/* ---- mine ---- */
-
-#define X4_RVA_MINE_VTABLE 0x2af9e88u /* checked: vtable of U::Mine */
 
 /* ---- mining ---- */
 
@@ -26000,6 +26017,62 @@ static inline int x4_x4_map_is_handle(x4_x4_map handle) {
 #define x4_x4_map_read_size(handle, out, size) ((void)sizeof(x4_x4_map_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_X4_MAP_SIZE), (out), (size)))
 #define x4_x4_map_read_size_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_X4_MAP_SIZE, (out), (size))
 
+/* ---- mine: sites, tables and accessors ---- */
+
+#define X4_RVA_MINE_SENSOR_TARGET_PILOT_CALL 0x64e723u /* call has_pilot(candidate ship) */
+static const x4_site x4_site_mine_sensor_target_pilot_call = {0x64e723u, 0u, NULL, &x4_fn_mine_sensor_target, 0x44f8c0u, X4_SITE_CALL, 0x00};
+static inline x4_mine x4_mine_none(void) {
+    x4_mine none = {0};
+    return none;
+}
+/* x4/ only: the handle of an address read from X4. */
+static inline x4_mine x4_mine_from_raw(uintptr_t raw) {
+    x4_mine handle = {raw};
+    return handle;
+}
+/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
+static inline x4_mine x4_mine_from_pointer(const void *pointer) {
+    x4_mine handle = {(uintptr_t)pointer};
+    return handle;
+}
+static inline void *x4_mine_pointer(x4_mine mine) {
+    return (void *)mine.raw;
+}
+static inline int x4_mine_is_handle(x4_mine handle) {
+    return handle.raw != 0;
+}
+#define x4_mine_read_defaults_source(handle, out, size) ((void)sizeof(x4_mine_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MINE_DEFAULTS_SOURCE), (out), (size)))
+#define x4_mine_read_defaults_source_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MINE_DEFAULTS_SOURCE, (out), (size))
+
+/* ---- mine_defaults: sites, tables and accessors ---- */
+
+static inline x4_mine_defaults x4_mine_defaults_none(void) {
+    x4_mine_defaults none = {0};
+    return none;
+}
+/* x4/ only: the handle of an address read from X4. */
+static inline x4_mine_defaults x4_mine_defaults_from_raw(uintptr_t raw) {
+    x4_mine_defaults handle = {raw};
+    return handle;
+}
+/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
+static inline x4_mine_defaults x4_mine_defaults_from_pointer(const void *pointer) {
+    x4_mine_defaults handle = {(uintptr_t)pointer};
+    return handle;
+}
+static inline void *x4_mine_defaults_pointer(x4_mine_defaults mine_defaults) {
+    return (void *)mine_defaults.raw;
+}
+static inline int x4_mine_defaults_is_handle(x4_mine_defaults handle) {
+    return handle.raw != 0;
+}
+#define x4_mine_defaults_read_friend_or_foe(handle, out) ((void)sizeof(x4_mine_defaults_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MINE_DEFAULTS_FRIEND_OR_FOE), (out), sizeof *(out)))
+#define x4_mine_defaults_read_friend_or_foe_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MINE_DEFAULTS_FRIEND_OR_FOE, (out), (size))
+/* nonzero: the mine's target check asks the relation (or its faction list) before it goes */
+static inline x4_u8 x4_mine_defaults_friend_or_foe(x4_mine_defaults mine_defaults) {
+    return x4_read_u8(mine_defaults.raw + X4_OFF_MINE_DEFAULTS_FRIEND_OR_FOE);
+}
+
 /* ---- cluster: sites, tables and accessors ---- */
 
 /* unverified: rsqrtss + copy in U::Cluster::vfunc268 +0x1e2 */
@@ -38580,29 +38653,6 @@ static inline int x4_message_manager_is_handle(x4_message_manager handle) {
 }
 #define x4_message_manager_read_player(handle, out, size) ((void)sizeof(x4_message_manager_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MESSAGE_MANAGER_PLAYER), (out), (size)))
 #define x4_message_manager_read_player_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MESSAGE_MANAGER_PLAYER, (out), (size))
-
-/* ---- mine: sites, tables and accessors ---- */
-
-static inline x4_mine x4_mine_none(void) {
-    x4_mine none = {0};
-    return none;
-}
-/* x4/ only: the handle of an address read from X4. */
-static inline x4_mine x4_mine_from_raw(uintptr_t raw) {
-    x4_mine handle = {raw};
-    return handle;
-}
-/* The bridge for code not converted yet: a raw pointer as a handle and back (the ratchet counts the uses). */
-static inline x4_mine x4_mine_from_pointer(const void *pointer) {
-    x4_mine handle = {(uintptr_t)pointer};
-    return handle;
-}
-static inline void *x4_mine_pointer(x4_mine mine) {
-    return (void *)mine.raw;
-}
-static inline int x4_mine_is_handle(x4_mine handle) {
-    return handle.raw != 0;
-}
 
 /* ---- mining: sites, tables and accessors ---- */
 

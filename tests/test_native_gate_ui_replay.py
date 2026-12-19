@@ -100,7 +100,7 @@ HARNESS = r'''
     local p={gate=gate,C=C,env=env,log=log,mask=(extra and extra.mask) or 7,slot_ships=function() return SLOT_SHIPS end,script=extra and extra.script,
       fleet=extra and extra.fleet,fleet_tick=extra and extra.fleet_tick,saved_lua=extra and extra.saved_lua,queue_of=extra and extra.queue_of,
       local_mark=extra and extra.local_mark,present=extra and extra.present,min_hull=extra and extra.min_hull,slots=extra and extra.slots,
-      slot_lua=extra and extra.slot_lua,own_slot=extra and extra.own_slot}
+      slot_lua=extra and extra.slot_lua,own_slot=extra and extra.own_slot,notify=extra and extra.notify}
     return X4LAN_UI_REPLAY_CORE.session(p)
   end
 '''
@@ -272,6 +272,49 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(g.FAILED)
         lua.execute(f"KNOWN['200']='deadbeef';DUE={{[51]='1:67:{hex_}'}};S.apply(51)")
         self.assertEqual(g.FAILED, 'ui_ref_mismatch')
+
+    # (19 Dec) the owner's session stopped with 164 ui_ref_mismatch while it was out of sync: in a game known apart the
+    # gate refuses a reference that differs (gate.ui_replay_split): the action applies nothing, the session runs on.
+    SPLIT_GATE = '''
+      SPLIT={apart=1,sections=0,refs=0,last='0:0:-'};told={}
+      local resolve=gate.ui_replay_resolve
+      gate.ui_replay_resolve=function(h) local d,why=resolve(h);if why=='mismatch' and SPLIT.apart==1 then SPLIT.refs=SPLIT.refs+1 end;return d,why end
+      gate.ui_replay_fail=function(why) if why=='ui_ref_mismatch' and SPLIT.apart==1 then SPLIT.refs=SPLIT.refs+1 else FAILED=why end end
+      gate.ui_replay_split=function() return 'apart='..SPLIT.apart..' sections='..SPLIT.sections..' refs='..SPLIT.refs..' last='..SPLIT.last end
+      S=new_session({own_slot=2,notify=function(s) told[#told+1]=s end})
+    '''
+
+    def test_out_of_sync_a_reference_that_differs_refuses_the_action_and_the_session_goes_on(self):
+        lua, g = client()
+        lua.execute(self.SPLIT_GATE)
+        lua.execute("env.CreateOrder(make_id('100'),'Attack',{primarytarget=make_id('200')},false)")
+        hex_ = g.pushed[1][2]
+        lua.execute(f"KNOWN['200']='deadbeef';DUE={{[50]='2:67:{hex_};2:67:{hex_};1:67:{hex_}'}};S.apply(50)")
+        self.assertIsNone(g.FAILED)
+        self.assertEqual(values(g.stock_calls), [])
+        refused = [row for row in values(g.logs) if row.startswith('UI_REF_REFUSED')]
+        self.assertEqual(refused, ['UI_REF_REFUSED tick=50 slot=2 kind=lua_op67 n=1',
+                                   'UI_REF_REFUSED tick=50 slot=1 kind=lua_op67 n=2'])
+        self.assertTrue(any('slot=2 op=67 result=refused what=ref_refused' in row for row in values(g.logs)))
+        # the acting player's own line once per action; another player's at most every guard notice interval
+        self.assertEqual(values(g.told)[0], 'This action could not be matched: the game is out of sync. Ask the host to resync.')
+        self.assertEqual(len(values(g.told)), 2)
+        self.assertIn('An action of player 1 could not be matched here', values(g.told)[1])
+        # a native section refused in the gate's frame: told at the next apply, once
+        lua.execute("SPLIT.sections=1;SPLIT.last='60:2:target_set';DUE={};S.apply(61);S.apply(62)")
+        self.assertEqual([row for row in values(g.logs) if row.startswith('UI_REF_REFUSED')][-1],
+                         'UI_REF_REFUSED tick=60 slot=2 kind=target_set n=3')
+        self.assertEqual(len(values(g.told)), 3)
+
+    def test_in_sync_a_reference_that_differs_still_stops(self):
+        lua, g = client()
+        lua.execute(self.SPLIT_GATE)
+        lua.execute("SPLIT.apart=0;env.CreateOrder(make_id('100'),'Attack',{primarytarget=make_id('200')},false)")
+        hex_ = g.pushed[1][2]
+        lua.execute(f"KNOWN['200']='deadbeef';DUE={{[50]='2:67:{hex_}'}};S.apply(50)")
+        self.assertEqual(g.FAILED, 'ui_ref_mismatch')
+        self.assertFalse(any(row.startswith('UI_REF_REFUSED') for row in values(g.logs)))
+        self.assertNotIn('This action could not be matched: the game is out of sync. Ask the host to resync.', values(g.told))
 
     def test_the_stock_function_errors_on_every_client_alike_and_the_session_goes_on(self):
         lua, g = client()
@@ -2902,7 +2945,7 @@ class SeatWatchTests(unittest.TestCase):
     none for the dock menu) or undocking; slot 1 and a session without the read do nothing. Mocked exports: the calls and
     the rows, not the game (what comes on the screen is a live question)."""
 
-    def session(self, own_slot=2, read=True):
+    def session(self, own_slot=2, read=True, banner=False):
         lua, g = client()
         lua.execute('''
           calls={};SHIP='100';DOCKED=false;POST=''
@@ -2914,9 +2957,10 @@ class SeatWatchTests(unittest.TestCase):
               present=function(on) calls[#calls+1]='present:'..tostring(on);return true end,
               local_mark=function(on) calls[#calls+1]='mark:'..on end,
               own_docked=function() return DOCKED end,own_post=function() return POST end,
-              own_ship=read and function() if SHIP=='bad' then error('no read') end return SHIP end or nil})
+              own_ship=read and function() if SHIP=='bad' then error('no read') end return SHIP end or nil,seat_banner=BANNER})
           end
         ''')
+        lua.execute('BANNER=%s' % ('true' if banner else 'nil'))
         lua.execute('S=make(%d,%s)' % (own_slot, 'true' if read else 'false'))
         return lua, g
 
@@ -2931,8 +2975,26 @@ class SeatWatchTests(unittest.TestCase):
     def rows(self, g):
         return [l for l in values(g.logs) if l.startswith('UI_REPLAY_SEAT')]
 
+    def test_no_chair_banner_of_ours_by_default(self):
+        """Owner 18 Dec (0.27.2 live): a player 2..N back at the captain's chair gets X4's own label and click, as
+        player 1; the info line of ours never shows, whatever the pick, and the status row says seat_banner=0."""
+        for slot in (2, 3, 8):
+            lua, g = self.session(slot)
+            lua.execute("""
+              hints=0;gate.ui_compslot_seat_hint=function() return 1 end
+              C.GetCurrentCrosshairMessage=function() return {messageID=0,obstructed=false} end
+              env.GetActionInfo=function() return 'Sit',true,nil,nil,nil,nil,1 end
+              C.ShowInfoLine=function(text,seconds) hints=hints+1 end
+            """)
+            self.run_ticks(lua, g, 1, 400, '0')        # walking, aimed at a valid own chair, no X4 label: the old trigger
+            self.run_ticks(lua, g, 401, 440, '100')    # seated again
+            self.run_ticks(lua, g, 441, 800, '0')      # up again
+            self.assertEqual((g.hints, g.S.seat_banners), (0, 0))
+            self.assertFalse([l for l in values(g.logs) if l.startswith('UI_SEAT_HINT')])
+
     def test_local_chair_hint_needs_a_fresh_valid_pick_and_no_visible_action(self):
-        lua, g = self.session()
+        """Only behind the test switch native_gate_ui_seat_banner=true."""
+        lua, g = self.session(banner=True)
         lua.execute("""
           hints=0;pick=1;msg=0;active=true;displayed=1
           gate.ui_compslot_seat_hint=function() return pick end
@@ -2946,7 +3008,7 @@ class SeatWatchTests(unittest.TestCase):
         lua.execute("displayed=0;MAP.shown=true;S.seat_watch(180);MAP.shown=false;blocked=true;S.seat_watch(200)")
         self.assertEqual(g.hints, 1)
         lua.execute('blocked=false;S.seat_watch(220)')
-        self.assertEqual(g.hints, 2)
+        self.assertEqual((g.hints, g.S.seat_banners), (2, 2))
         self.assertEqual(self.opens(g), [])
         self.assertEqual(values(g.pushed), [])
 

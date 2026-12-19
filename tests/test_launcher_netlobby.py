@@ -588,6 +588,10 @@ class SessionStart(unittest.TestCase):
         self.assertTrue(beside.same_pc)
         self.assertNotEqual(beside.state, self.options.state)   # its own state file beside the other X4's session
         self.assertEqual(game.held, 2)                            # this lane's X4 closed each time
+        # the hot join's X4 runs in this lane's multiplayer profile (its window, size and the settings changed in
+        # multiplayer: ownsettings STAMP / OVERRIDES), not in slot 2's (a players' report, 0.27.2: "ignoring window
+        # settings again ie window size")
+        self.assertEqual((alone.profile_id, beside.profile_id), (45850, 45850))
         self.assertTrue(flow.session_started.is_set())
 
         def refused(options, log):

@@ -59,10 +59,10 @@ static void *tfp_cast(void *definitions, void *tags, void *a3, unsigned char *fa
     return tfp_cast_asked;
 }
 static unsigned char *tfp_hostile_owner, *tfp_hostile_cover, *tfp_hostile_faction;
-/* What the stand-ins of X4's relation answer and hostility test saw: the universe's player object of the
- * test, its true owner and cover, the component and the connection name the answer ran with; the calls. */
+/* What the stand-ins of X4's relation answer and hostility test saw: the universe's player character of the
+ * test, its owner and cover, the component and the connection name the answer ran with; the calls. */
 static struct {
-    unsigned char object[X4_OFF_OBJECT_COVER + 8u];
+    unsigned char object[X4_OFF_ENTITY_COVER + 8u];
     unsigned char *owner, *cover;
     uint64_t component;
     const char *connection;
@@ -75,8 +75,8 @@ static unsigned char tfp_hostile(unsigned char *faction, unsigned char *object, 
     tfp_hostile_faction = faction;
     tfp_hostile_owner = tfp_hostile_cover = NULL;
     if (object) {
-        memcpy(&tfp_hostile_owner, object + X4_OFF_OBJECT_TRUE_OWNER, sizeof(tfp_hostile_owner));
-        memcpy(&tfp_hostile_cover, object + X4_OFF_OBJECT_COVER, sizeof(tfp_hostile_cover));
+        memcpy(&tfp_hostile_owner, object + X4_OFF_ENTITY_OWNER, sizeof(tfp_hostile_owner));
+        memcpy(&tfp_hostile_cover, object + X4_OFF_ENTITY_COVER, sizeof(tfp_hostile_cover));
     }
     return (unsigned char)(flag + 1u);
 }
@@ -86,9 +86,18 @@ static unsigned char *tfp_target(unsigned char *out, uint64_t component, const c
     ++tfp_seen.calls;
     tfp_seen.component = component;
     tfp_seen.connection = connection;
-    memcpy(&tfp_seen.owner, tfp_seen.object + X4_OFF_OBJECT_TRUE_OWNER, sizeof(tfp_seen.owner));
-    memcpy(&tfp_seen.cover, tfp_seen.object + X4_OFF_OBJECT_COVER, sizeof(tfp_seen.cover));
+    memcpy(&tfp_seen.owner, tfp_seen.object + X4_OFF_ENTITY_OWNER, sizeof(tfp_seen.owner));
+    memcpy(&tfp_seen.cover, tfp_seen.object + X4_OFF_ENTITY_COVER, sizeof(tfp_seen.cover));
     return out;
+}
+/* An object's faction field: written, read. */
+static void tfp_put(unsigned char *object, unsigned at, unsigned char *faction) {
+    memcpy(object + at, &faction, sizeof(faction));
+}
+static unsigned char *tfp_get(const unsigned char *object, unsigned at) {
+    unsigned char *faction = NULL;
+    memcpy(&faction, object + at, sizeof(faction));
+    return faction;
 }
 /* The universe's player object in the test: ours, or none. */
 static unsigned char *tfp_target_player(void) {
@@ -321,6 +330,7 @@ static void test_faction_present(void) {
     fpres_anchor_test = tfp_anchor;
     fpres_cell_test = tfp_cell_of;
     fpres_slot_faction_test = tfp_faction_of;
+    fpres_target_player_test = tfp_target_none; /* no player character until the case of its own */
     tfp_cell = tfp_faction(0);
     tfp_slot_faction[1] = tfp_faction(0);
     tfp_slot_faction[2] = tfp_faction(1);
@@ -339,6 +349,15 @@ static void test_faction_present(void) {
     assert(fpres_find(anchor, fpres_hash("player")) == tfp_node(1) && fpres_named(tfp_faction(1), "player") &&
            fpres_named(tfp_faction(0), "x4lan_player2"));
     assert(!fpres_enter(2) && fpres_swaps == 1); /* open already */
+    /* A kept faction (ui_trade's slot company): every faction of the tree is held, inside the exchange too; an
+     * address outside it is not, and is never read (a faction gone with an earlier game). */
+    for (unsigned i = 0; i < TFP_NODES; i++) {
+        assert(fpres_holds(tfp_faction(i)));
+    }
+    {
+        static unsigned char gone[TFP_NODE];
+        assert(!fpres_holds(gone + FPRES_N_FACTION) && !fpres_holds(NULL));
+    }
     /* The shared map: inside the scope the slot's own faction knows what the simulation's player faction knows and
      * what it knows itself; another faction's knowledge stays its own, and so does an unknown thing. */
     {
@@ -392,117 +411,6 @@ static void test_faction_present(void) {
         tfp_owner = NULL;
         fpres_ui_owner_answers = 0;
     }
-    /* The UI hostility test (the relation colours): inside the scope on the UI thread an object whose true
-     * owner or cover is the simulation's player faction is tested with the slot's own there and X4's back
-     * after; another owner or cover, no owner, no object, a closed scope (a stand-in opens none) or another
-     * thread: X4's test as it is. The arguments and the answer pass through. */
-    {
-        unsigned char object[X4_OFF_OBJECT_COVER + 8u] = {0};
-        unsigned char *owner = tfp_faction(0), *seen = NULL;
-        const DWORD thread_was = ui_thread;
-        fpres_hostile_test = tfp_hostile;
-        fpres_hostile_answers = 0;
-        tfp_seen.hostile_calls = 0;
-        ui_thread = GetCurrentThreadId();
-        memcpy(object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        assert(fpres_hostile(tfp_faction(2), object, 1) == 2 && tfp_hostile_faction == tfp_faction(2) &&
-               tfp_hostile_owner == tfp_faction(1) && fpres_hostile_answers == 1);
-        memcpy(&seen, object + X4_OFF_OBJECT_TRUE_OWNER, sizeof(seen));
-        assert(seen == tfp_faction(0));
-        owner = tfp_faction(2);
-        memcpy(object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        assert(fpres_hostile(tfp_faction(0), object, 0) == 1 && tfp_hostile_owner == tfp_faction(2) &&
-               fpres_hostile_answers == 1);
-        owner = NULL;
-        memcpy(object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        assert(fpres_hostile(tfp_faction(2), object, 0) == 1 && tfp_hostile_owner == NULL &&
-               fpres_hostile_answers == 1);
-        assert(fpres_hostile(tfp_faction(2), NULL, 0) == 1 && fpres_hostile_answers == 1);
-        /* a cover of the player faction (the cover-aware owner): the slot's own for the call; others stay */
-        owner = tfp_faction(2);
-        memcpy(object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        owner = tfp_faction(0);
-        memcpy(object + X4_OFF_OBJECT_COVER, &owner, sizeof(owner));
-        assert(fpres_hostile(tfp_faction(3), object, 1) == 2 && tfp_hostile_owner == tfp_faction(2) &&
-               tfp_hostile_cover == tfp_faction(1) && fpres_hostile_answers == 2);
-        memcpy(&seen, object + X4_OFF_OBJECT_COVER, sizeof(seen));
-        assert(seen == tfp_faction(0));
-        owner = tfp_faction(2);
-        memcpy(object + X4_OFF_OBJECT_COVER, &owner, sizeof(owner));
-        assert(fpres_hostile(tfp_faction(3), object, 1) == 2 && tfp_hostile_cover == tfp_faction(2) &&
-               fpres_hostile_answers == 2);
-        owner = NULL;
-        memcpy(object + X4_OFF_OBJECT_COVER, &owner, sizeof(owner));
-        owner = tfp_faction(0);
-        memcpy(object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        fpres_open = 0;
-        assert(fpres_hostile(tfp_faction(2), object, 0) == 1 && tfp_hostile_owner == tfp_faction(0) &&
-               fpres_hostile_answers == 2);
-        fpres_open = 1;
-        ui_thread = 0;
-        assert(fpres_hostile(tfp_faction(2), object, 0) == 1 && tfp_hostile_owner == tfp_faction(0) &&
-               fpres_hostile_answers == 2);
-        ui_thread = thread_was;
-        assert(tfp_seen.hostile_calls == 8 && fpres_hostile_scoped == 0);
-        fpres_hostile_test = NULL;
-        fpres_hostile_answers = 0;
-    }
-    /* The relation answer of an object (the target monitor's value, LED, boost): inside the scope on the
-     * UI thread the universe's player object's true owner or cover that is the simulation's player faction
-     * is the slot's own for the call and X4's after; another faction there, no player object, a closed
-     * scope (a stand-in opens none) or another thread: X4's answer as it is. The record, the component and
-     * the connection name pass through. */
-    {
-        unsigned char record[16] = {0};
-        unsigned char *owner = tfp_faction(0), *seen = NULL;
-        const char *const name = "";
-        const DWORD thread_was = ui_thread;
-        fpres_target_test = tfp_target;
-        fpres_target_player_test = tfp_target_player;
-        fpres_target_answers = 0;
-        tfp_seen.calls = 0;
-        ui_thread = GetCurrentThreadId();
-        memset(tfp_seen.object, 0, sizeof(tfp_seen.object));
-        memcpy(tfp_seen.object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        assert(fpres_target(record, 77u, name) == record && tfp_seen.component == 77u &&
-               tfp_seen.connection == name && tfp_seen.owner == tfp_faction(1) &&
-               tfp_seen.cover == NULL && fpres_target_answers == 1);
-        memcpy(&seen, tfp_seen.object + X4_OFF_OBJECT_TRUE_OWNER, sizeof(seen));
-        assert(seen == tfp_faction(0));
-        /* a cover of the player faction: the slot's own for the call; another owner stays */
-        owner = tfp_faction(2);
-        memcpy(tfp_seen.object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        owner = tfp_faction(0);
-        memcpy(tfp_seen.object + X4_OFF_OBJECT_COVER, &owner, sizeof(owner));
-        assert(fpres_target(record, 78u, name) == record && tfp_seen.owner == tfp_faction(2) &&
-               tfp_seen.cover == tfp_faction(1) && fpres_target_answers == 2);
-        memcpy(&seen, tfp_seen.object + X4_OFF_OBJECT_COVER, sizeof(seen));
-        assert(seen == tfp_faction(0));
-        owner = tfp_faction(2);
-        memcpy(tfp_seen.object + X4_OFF_OBJECT_COVER, &owner, sizeof(owner));
-        assert(fpres_target(record, 79u, name) == record && tfp_seen.owner == tfp_faction(2) &&
-               tfp_seen.cover == tfp_faction(2) && fpres_target_answers == 2);
-        fpres_target_player_test = tfp_target_none;
-        assert(fpres_target(record, 80u, name) == record && tfp_seen.component == 80u &&
-               fpres_target_answers == 2);
-        fpres_target_player_test = tfp_target_player;
-        owner = tfp_faction(0);
-        memcpy(tfp_seen.object + X4_OFF_OBJECT_TRUE_OWNER, &owner, sizeof(owner));
-        owner = NULL;
-        memcpy(tfp_seen.object + X4_OFF_OBJECT_COVER, &owner, sizeof(owner));
-        fpres_open = 0;
-        assert(fpres_target(record, 81u, name) == record && tfp_seen.owner == tfp_faction(0) &&
-               fpres_target_answers == 2);
-        fpres_open = 1;
-        ui_thread = 0;
-        assert(fpres_target(record, 82u, name) == record && tfp_seen.owner == tfp_faction(0) &&
-               tfp_seen.component == 82u && fpres_target_answers == 2);
-        ui_thread = thread_was;
-        assert(tfp_seen.calls == 6);
-        fpres_target_test = NULL;
-        fpres_target_player_test = NULL;
-        fpres_target_answers = 0;
-    }
     /* A player's own property is unlocked for every kind: the slot's own faction inside the scope (its id is
      * "player" there), and the faction named x4lan_player<k> (player 1's, by the exchanged id, inside the scope).
      * Another faction's is X4's answer. */
@@ -554,6 +462,126 @@ static void test_faction_present(void) {
     tfp_cell = tfp_faction(2);
     fpres_leave();
     assert(fpres_changed == 1 && tfp_cell == tfp_faction(0) && !memcmp(before, tfp_arena, sizeof(before)));
+    /* The player character (X4's UI reads the relation word, value, LED, boost, the hostility flag and
+     * the target system's colour from its owner directly): inside slot k's scope its owner and cover that
+     * hold the simulation's player faction hold slot k's own company (three companies: slot 2's and slot
+     * 3's each their own); every other byte, another company's owner or cover, slot 1 and coop stay; at
+     * the exit the moved fields are back and the character is byte-equal; one X4 changed inside the scope
+     * stays X4's (counted); a moved field found at a step's start is counted and put back. The hostility
+     * test and the relation answer run inside the scope on the UI thread and count the calls answered
+     * with a moved owner. */
+    {
+        unsigned char *const player = tfp_seen.object;
+        unsigned char was[sizeof(tfp_seen.object)], other[X4_OFF_ENTITY_COVER + 8u] = {0}, record[16] = {0};
+        const char *const name = "";
+        const DWORD thread_was = ui_thread;
+        const LONG64 swaps_was = fpres_swaps;
+        memset(player, 90, sizeof(tfp_seen.object)); /* every other byte: a mark */
+        tfp_put(player, X4_OFF_ENTITY_OWNER, tfp_faction(0));
+        tfp_put(player, X4_OFF_ENTITY_COVER, NULL);
+        tfp_put(other, X4_OFF_ENTITY_OWNER, tfp_faction(0));
+        memcpy(was, player, sizeof(was));
+        fpres_target_player_test = tfp_target_player;
+        fpres_hostile_test = tfp_hostile;
+        fpres_target_test = tfp_target;
+        fpres_left = fpres_moves = fpres_restored = fpres_kept = fpres_tick_moved = 0;
+        fpres_hostile_answers = fpres_target_answers = 0;
+        tfp_seen.calls = tfp_seen.hostile_calls = 0;
+        ui_thread = GetCurrentThreadId();
+        /* slot 2: its own company */
+        assert(fpres_enter(2) == 1 && fpres_moved == 1u && fpres_moves == 1 &&
+               tfp_get(player, X4_OFF_ENTITY_OWNER) == tfp_faction(1) &&
+               !tfp_get(player, X4_OFF_ENTITY_COVER));
+        assert(fpres_hostile(tfp_faction(2), player, 1) == 2 && tfp_hostile_faction == tfp_faction(2) &&
+               tfp_hostile_owner == tfp_faction(1) && fpres_hostile_answers == 1);
+        assert(fpres_hostile(tfp_faction(2), other, 0) == 1 && tfp_hostile_owner == tfp_faction(0) &&
+               fpres_hostile_answers == 1); /* another object: as it is, not counted */
+        assert(fpres_hostile(tfp_faction(2), NULL, 0) == 1 && fpres_hostile_answers == 1);
+        assert(fpres_target(record, 77u, name) == record && tfp_seen.component == 77u &&
+               tfp_seen.connection == name && tfp_seen.owner == tfp_faction(1) && !tfp_seen.cover &&
+               fpres_target_answers == 1);
+        ui_thread = 0;
+        assert(fpres_target(record, 78u, name) == record && tfp_seen.component == 78u &&
+               fpres_target_answers == 1); /* another thread: X4's answer, not counted */
+        assert(fpres_hostile(tfp_faction(2), player, 0) == 1 && fpres_hostile_answers == 1);
+        ui_thread = GetCurrentThreadId();
+        fpres_leave();
+        assert(!memcmp(was, player, sizeof(was)) && !fpres_moved && fpres_restored == 1 && fpres_left == 1 &&
+               !fpres_kept && !memcmp(before, tfp_arena, sizeof(before)));
+        /* a closed scope (a stand-in opens none): X4's owner, not counted */
+        assert(fpres_target(record, 79u, name) == record && tfp_seen.owner == tfp_faction(0) &&
+               fpres_target_answers == 1);
+        assert(fpres_hostile(tfp_faction(2), player, 0) == 1 && tfp_hostile_owner == tfp_faction(0) &&
+               fpres_hostile_answers == 1);
+        /* slot 3: its own company, not slot 2's */
+        tfp_slot_faction[3] = tfp_faction(2);
+        assert(fpres_enter(3) == 1 && fpres_moved == 1u &&
+               tfp_get(player, X4_OFF_ENTITY_OWNER) == tfp_faction(2));
+        assert(fpres_target(record, 80u, name) == record && tfp_seen.owner == tfp_faction(2) &&
+               fpres_target_answers == 2);
+        assert(fpres_hostile(tfp_faction(1), player, 0) == 1 && tfp_hostile_owner == tfp_faction(2) &&
+               fpres_hostile_answers == 2);
+        fpres_leave();
+        assert(!memcmp(was, player, sizeof(was)) && fpres_restored == 2 &&
+               !memcmp(before, tfp_arena, sizeof(before)));
+        tfp_slot_faction[3] = NULL;
+        /* player 1's company as the cover too: both moved, both back */
+        tfp_put(player, X4_OFF_ENTITY_COVER, tfp_faction(0));
+        memcpy(was, player, sizeof(was));
+        assert(fpres_enter(2) == 1 && fpres_moved == 3u &&
+               tfp_get(player, X4_OFF_ENTITY_OWNER) == tfp_faction(1) &&
+               tfp_get(player, X4_OFF_ENTITY_COVER) == tfp_faction(1));
+        assert(fpres_target(record, 81u, name) == record && tfp_seen.cover == tfp_faction(1) &&
+               fpres_target_answers == 3);
+        fpres_leave();
+        assert(!memcmp(was, player, sizeof(was)) && fpres_restored == 4 && fpres_moves == 3);
+        /* another company's owner and cover stay; nothing counted */
+        tfp_put(player, X4_OFF_ENTITY_OWNER, tfp_faction(2));
+        tfp_put(player, X4_OFF_ENTITY_COVER, tfp_faction(3));
+        memcpy(was, player, sizeof(was));
+        assert(fpres_enter(2) == 1 && !fpres_moved && !memcmp(was, player, sizeof(was)) && fpres_moves == 3);
+        assert(fpres_target(record, 82u, name) == record && tfp_seen.owner == tfp_faction(2) &&
+               fpres_target_answers == 3);
+        fpres_leave();
+        assert(!memcmp(was, player, sizeof(was)) && fpres_restored == 4 && fpres_left == 4);
+        /* X4 changes the owner inside the scope: it stays as X4 wrote it, counted */
+        tfp_put(player, X4_OFF_ENTITY_OWNER, tfp_faction(0));
+        tfp_put(player, X4_OFF_ENTITY_COVER, NULL);
+        assert(fpres_enter(2) == 1 && fpres_moved == 1u);
+        tfp_put(player, X4_OFF_ENTITY_OWNER, tfp_faction(3));
+        fpres_leave();
+        assert(tfp_get(player, X4_OFF_ENTITY_OWNER) == tfp_faction(3) && fpres_kept == 1 &&
+               fpres_restored == 4 &&
+               !fpres_moved);
+        /* the step check: nothing moved, nothing; a moved field at a step's start: counted and put back,
+         * the scope's exit then has nothing to put back */
+        tfp_put(player, X4_OFF_ENTITY_OWNER, tfp_faction(0));
+        memcpy(was, player, sizeof(was));
+        fpres_tick();
+        assert(!fpres_tick_moved && !memcmp(was, player, sizeof(was)));
+        assert(fpres_enter(2) == 1 && fpres_moved == 1u);
+        fpres_tick();
+        assert(fpres_tick_moved == 1 && !fpres_moved && !memcmp(was, player, sizeof(was)) &&
+               !strcmp(fpres_why, "tick_moved") && fpres_restored == 5);
+        fpres_leave();
+        fpres_tick();
+        assert(fpres_tick_moved == 1 && !memcmp(was, player, sizeof(was)) && fpres_restored == 5 &&
+               fpres_left == 6 &&
+               !memcmp(before, tfp_arena, sizeof(before)));
+        /* slot 1 and coop (slot 2's company is the player faction): nothing moves */
+        assert(!fpres_enter(1) && !fpres_moved && !memcmp(was, player, sizeof(was)));
+        tfp_slot_faction[2] = tfp_faction(0);
+        assert(!fpres_enter(2) && !fpres_open && !fpres_moved && !memcmp(was, player, sizeof(was)));
+        tfp_slot_faction[2] = tfp_faction(1);
+        ui_thread = thread_was;
+        fpres_target_player_test = tfp_target_none;
+        fpres_hostile_test = NULL;
+        fpres_target_test = NULL;
+        fpres_left = fpres_moves = fpres_restored = fpres_kept = fpres_tick_moved = 0;
+        fpres_hostile_answers = fpres_target_answers = 0;
+        fpres_swaps = swaps_was;
+        fpres_why = "-";
+    }
     /* The simulation's update of a container: its owner as the player faction when that is a slot's own faction
      * (x4lan_player<k> and some slot's), and back; nothing for the player faction's own, another faction's, a pool
      * faction no slot has, inside the presentation scope or a scope already open. */
@@ -645,12 +673,14 @@ static void test_faction_present(void) {
     assert(!fpres_enter(2) && fpres_refused == 3 && !strcmp(fpres_why, "not_listed"));
     tfp_faction(1)[FPRES_F_HASH] ^= 1;
     assert(!fpres_open && !memcmp(before, tfp_arena, sizeof(before)));
+    fpres_target_player_test = NULL;
     {
-        char status[240];
+        char status[320];
         assert(fpres_status(status, sizeof(status)) > 0 &&
                !strcmp(status,
                        "armed=1 open=0 slot=2 swaps=4 refused=3 changed=1 broken=0 known=0 info=0 sim=0 cast=0 discovered=0 ui_owner=0 owner=0 "
-                       "ui_hostile=0 hostile=0 hostile_scoped=0 ui_target=0 target=0 why=not_listed"));
+                       "ui_hostile=0 hostile=0 hostile_scoped=0 ui_target=0 target=0 left=2 moves=0 "
+                       "restored=0 kept=0 tick_moved=0 why=not_listed"));
     }
     /* A player's own faction discovers where its ship goes: a ship of x4lan_player2 (and of x4lan_player3) has its
      * zone, sector and cluster made known to that faction, in that order, nothing else; a ship of the player faction (X4

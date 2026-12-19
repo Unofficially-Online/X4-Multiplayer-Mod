@@ -48,10 +48,12 @@ pub fn enter() -> bool {
 }
 
 /// Our UI move: X4's own, inside the display scope; the scope closes also when X4's move faults (C: ophud_ui_move).
+/// The step's word around it (determinism/random/frame_word.h): client 1's whole UI runs here.
 pub extern "C" fn ui_move(controller: Option<Component>) {
     let original =
         image::address(ui_controller::function::MOVE.rva).as_c_fn::<UiMove>().expect("ui_controller move");
     STATE.ui_calls.bump();
+    let word = c_api::frame_word_enter();
     c_api::set_in_ui(1);
     enter();
     guard::finally(
@@ -59,6 +61,7 @@ pub extern "C" fn ui_move(controller: Option<Component>) {
         || {
             leave();
             c_api::set_in_ui(0);
+            c_api::frame_word_leave(word);
         },
     );
 }

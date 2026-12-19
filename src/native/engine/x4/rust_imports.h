@@ -9421,6 +9421,15 @@ X4_API unsigned char *x4opred_c_block_at(unsigned i) {
 /* ---- presentation/ui/own_predict_hud ---- */
 
 #if defined(X4_GATE_UNIT) || defined(X4_RUST_OWN_IMPORTS_OWN_PREDICT_HUD)
+X4_API int x4ophud_c_frame_word_enter(void);
+X4_API int x4ophud_c_frame_word_enter(void) {
+    return fw_ui_enter();
+}
+X4_API void x4ophud_c_frame_word_leave(int entered);
+X4_API void x4ophud_c_frame_word_leave(int entered) {
+    (void)entered;
+    fw_ui_leave(entered);
+}
 X4_API int x4ophud_c_in_ui(void);
 X4_API int x4ophud_c_in_ui(void) {
     return ophud_in_ui;
@@ -11875,6 +11884,12 @@ X4_API unsigned char *x4ubld_c_component_of(uint64_t runtime) {
     (void)runtime;
     return (unsigned char *)uirep_component(runtime);
 }
+X4_API uint32_t x4ubld_c_task_mark(uint64_t id, const uint8_t *player_as);
+X4_API uint32_t x4ubld_c_task_mark(uint64_t id, const uint8_t *player_as) {
+    (void)id;
+    (void)player_as;
+    return uibuild_task_mark(id, (const char *)player_as);
+}
 X4_API uint64_t x4ubld_c_check_of(uint64_t runtime);
 X4_API uint64_t x4ubld_c_check_of(uint64_t runtime) {
     (void)runtime;
@@ -12211,6 +12226,16 @@ X4_API unsigned char *x4uitrade_c_component_of(uint64_t runtime);
 X4_API unsigned char *x4uitrade_c_component_of(uint64_t runtime) {
     (void)runtime;
     return uirep_component(runtime);
+}
+X4_API int x4uitrade_c_company_named(unsigned char *faction);
+X4_API int x4uitrade_c_company_named(unsigned char *faction) {
+    (void)faction;
+    return fpres_named(faction, "player") || fpres_pool_faction(faction);
+}
+X4_API int x4uitrade_c_faction_held(unsigned char *faction);
+X4_API int x4uitrade_c_faction_held(unsigned char *faction) {
+    (void)faction;
+    return fpres_holds(faction);
 }
 X4_API uint32_t x4uitrade_c_check_of(uint64_t runtime);
 X4_API uint32_t x4uitrade_c_check_of(uint64_t runtime) {
@@ -43430,6 +43455,13 @@ X4_API int x4pslot_c_ppat_status_c(char *out, size_t capacity, int n) {
     (void)n;
     return ppat_status(out, capacity, n);
 }
+X4_API int x4pslot_c_pmine_status_c(char *out, size_t capacity, int n);
+X4_API int x4pslot_c_pmine_status_c(char *out, size_t capacity, int n) {
+    (void)out;
+    (void)capacity;
+    (void)n;
+    return pmine_status(out, capacity, n);
+}
 X4_API int64_t x4pslot_c_getter_out(unsigned i);
 X4_API int64_t x4pslot_c_getter_out(unsigned i) {
     (void)i;
@@ -44743,6 +44775,14 @@ X4_API int x4pslot_c_room_attention_restore(void) {
 X4_API int x4pslot_c_room_attention_intact(void);
 X4_API int x4pslot_c_room_attention_intact(void) {
     return prat_intact();
+}
+X4_API void x4pslot_c_mine_pilot_install(void);
+X4_API void x4pslot_c_mine_pilot_install(void) {
+    pmine_install();
+}
+X4_API int x4pslot_c_mine_pilot_restore(void);
+X4_API int x4pslot_c_mine_pilot_restore(void) {
+    return pmine_uninstall();
 }
 X4_API void x4pslot_c_first_absent_add(void);
 X4_API void x4pslot_c_first_absent_add(void) {
@@ -48969,6 +49009,10 @@ X4_API void x4gate_c_gate_wire_send_c(const char *data, size_t n) {
 X4_API void x4gate_c_gsw_tick_c(void);
 X4_API void x4gate_c_gsw_tick_c(void) {
     gsw_tick();
+}
+X4_API void x4gate_c_fpres_tick_c(void);
+X4_API void x4gate_c_fpres_tick_c(void) {
+    fpres_tick();
 }
 X4_API long x4gate_c_wlay_pending_c(void);
 X4_API long x4gate_c_wlay_pending_c(void) {

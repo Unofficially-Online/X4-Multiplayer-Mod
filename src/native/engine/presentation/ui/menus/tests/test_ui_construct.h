@@ -19,6 +19,34 @@ static struct {
 } tco_cleanup;
 static unsigned char tco_db_marker[16];
 static unsigned char *tco_task_block;
+/* Marked tasks (GetBuildTaskInfo's stand-in): IDs 0x500..0x5ff are x4lan_player2's scouts, every other the
+ * player's; a cancel takes the task out of the queued list (tco_queue, its end in tco_task_block). */
+static uint64_t tco_queue[8];
+static uibuild_task_info_t tco_task_info(uint64_t id) {
+    uibuild_task_info_t t = {0};
+    t.id = id;
+    t.macro = "ship_arg_s_scout_01_a_macro";
+    t.faction = id >= 0x500 && id < 0x600 ? "x4lan_player2" : "player";
+    return t;
+}
+static void tco_task_cancel(uint64_t container, uint64_t task) {
+    (void)container;
+    uint64_t *range[2];
+    memcpy(range, tco_task_block, sizeof(range));
+    for (uint64_t *p = range[0]; p < range[1]; p++) {
+        if (*p == task) {
+            memmove(p, p + 1, (size_t)(range[1] - p - 1) * 8);
+            range[1]--;
+            memcpy(tco_task_block + 8, &range[1], 8);
+            return;
+        }
+    }
+}
+static void tco_queue_set(const uint64_t *ids, unsigned n) {
+    uint64_t *range[2] = {tco_queue, tco_queue + n};
+    memcpy(tco_queue, ids, n * 8u);
+    memcpy(tco_task_block, range, sizeof(range));
+}
 static unsigned tco_index(const void *o) {
     return (unsigned)(((const unsigned char *)o - tco_obj[0]) / sizeof(tco_obj[0]));
 }
@@ -957,6 +985,45 @@ static void test_ui_construct(void) {
         tub_calls[cancel_claim] = 0;
         assert(tco_apply(1, 607) == 1 && !tub_calls[cancel_claim]);
         assert(strstr(tub_rows, "CancelConstruction skipped=gone"));
+        /* Marked records (the owner's 18 Dec report): every PC has its own task IDs. "Cancel all" on two orders of
+         * x4lan_player2 in one batch: the second record's place holds the player's order once the first ran; it
+         * still takes its own company's order. Old records (place alone) took the player's order there. */
+        uibuild_task_info = tco_task_info;
+        tub_cancel_hook = tco_task_cancel;
+        /* a factions slot 2+'s menus see its own faction as "player": its capture's mark names the faction's ID */
+        assert(uibuild_task_mark(0x31, "x4lan_player2") == uibuild_task_mark(0x531, NULL) &&
+               uibuild_task_mark(0x31, NULL) != uibuild_task_mark(0x531, NULL));
+        memcpy(tasks + UIBUILD_TASK_STRIDE + 8, &v[2], 8); /* no running tasks */
+        static const uint64_t clicked[3] = {0x511, 0x512, 0x30}, here[3] = {0x521, 0x522, 0x40};
+        tco_queue_set(clicked, 3);
+        tub_capture_phase(1);
+        assert(cancel(station, 0x511) == 1 && cancel(station, 0x512) == 1);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        tco_queue_set(here, 3);
+        tub_calls[cancel_claim] = 0;
+        assert(tco_apply(1, 608) == 1 && tub_calls[cancel_claim] == 2);
+        assert(!strcmp(tub_seen[cancel_claim], "9001;522;"));
+        memcpy(&v[1], tasks + 8, 8);
+        assert(v[1] == tco_queue + 1 && tco_queue[0] == 0x40);
+        /* A stale place never cancels another company's order: x4lan_player2's order is gone, the player's two
+         * orders stay. */
+        static const uint64_t clicked2[2] = {0x31, 0x513}, here2[2] = {0x41, 0x42};
+        tco_queue_set(clicked2, 2);
+        tub_capture_phase(1);
+        assert(cancel(station, 0x513) == 1);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        tco_queue_set(here2, 2);
+        tub_calls[cancel_claim] = 0;
+        assert(tco_apply(1, 609) == 1 && !tub_calls[cancel_claim]);
+        assert(strstr(tub_rows, "CancelConstruction skipped=gone"));
+        memcpy(&v[1], tasks + 8, 8);
+        assert(v[1] == tco_queue + 2 && tco_queue[0] == 0x41 && tco_queue[1] == 0x42);
+        uibuild_task_info = NULL;
+        tub_cancel_hook = NULL;
         tco_task_block = NULL;
         memcpy(tco_obj[0] + UIBUILD_TASKS, &tco_task_block, sizeof(tco_task_block));
     }

@@ -1649,6 +1649,19 @@
     </do_if>
    </actions>
   </cue>
+  <!-- Test only (script op station_owner): the given station belongs to the given ship's owner from now on (a company's
+       station for the Traders' Corner test: action_tests.py onfoottalk, its company option). -->
+  <cue name="StationOwner" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'StationOwner'"/></conditions>
+   <actions>
+    <set_value name="$Station" exact="event.param3.$station"/>
+    <set_value name="$Ship" exact="event.param3.$ship"/>
+    <do_if value="@$Station.isclass.station and @$Ship.exists">
+     <set_owner object="$Station" faction="$Ship.owner"/>
+    </do_if>
+    <debug_text text="'[X4LAN] UI_REPLAY_STATION_OWNER station=%s owner=%s time=%s'.[@$Station.idcode, @$Station.owner.id, player.age]" filter="error"/>
+   </actions>
+  </cue>
   <!-- Test only (script op ships_ready, relayed once per player for the bulkassign action test): $count fighters
        of the given ship's faction with pilots, 2-4 km from that ship in its sector: a selection to assign at once. -->
   <cue name="ShipsReady" instantiate="true">

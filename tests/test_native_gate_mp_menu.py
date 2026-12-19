@@ -456,6 +456,18 @@ class SessionEnd(unittest.TestCase):
         self.assertTrue(any('makes no saves' in t and '/restart -1' in t for t in notices), notices)
         self.assertFalse(g.X4LAN_RESYNC_UI.state().running)   # a press refused does not count as one under way
 
+    def test_a_ui_reference_stop_is_named_in_plain_words_not_as_a_crash(self):
+        """19 Dec, the owner (player 2, out of sync): 'seems the mp session crashed / or rather ended / it showed an
+        error'. A stop 164 for ui_ref_mismatch says what happened in plain words and that it was not a crash."""
+        lua, install, mp, end_tick = self.run_block(
+            "; gate.pilot_why = function() return 'PILOT_STOP_WHY replay_why=ui_ref_mismatch fail=ui_ref_mismatch' end")
+        g = lua.globals()
+        install()
+        g.ticklog.session_ended('stop', 164)
+        self.assertIn("a player's menu action named an object that is not the same on this PC", mp.ended.text)
+        self.assertIn('It did not crash', mp.ended.text)
+        self.assertNotIn('one of the multiplayer checks failed', mp.ended.text)
+
     def test_a_player_and_a_launch_that_cannot_restart(self):
         lua, install, mp, end_tick = self.run_block("; cfg.native_gate_play_resync = true; cfg.native_gate_play_restart = 'R'")
         g = lua.globals()
