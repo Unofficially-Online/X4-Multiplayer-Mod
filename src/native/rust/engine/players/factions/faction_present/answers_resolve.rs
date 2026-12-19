@@ -15,17 +15,29 @@ const LIST_BYTES: usize = list::proposed::SIZE + 8;
 /// The smallest id size of a pool faction (the prefix and at least one digit).
 const POOL_ID_MIN: u64 = POOL_PREFIX.len() as u64;
 
+/// Whether `known_to` should fall back to Player 1's faction when the slot's own faction does not know a set.
+fn fallback_allowed(
+    known: u8,
+    scope_open: bool,
+    own_faction: bool,
+    on_ui_thread: bool,
+    either: bool,
+) -> bool {
+    known == 0 && scope_open && own_faction && on_ui_thread && either
+}
+
 /// The "known to" entry: X4's own test; inside the scope the slot's own faction also knows what the simulation's
-/// player faction knows (with company vision on: of spaces only) (fpres_known_to).
+/// player faction knows unless company vision is active (fpres_known_to).
 pub fn known_to(set: Opaque, faction_at: Opaque) -> u8 {
     let original = c_api::known_original();
     let mut known = c_api::known_call(original, set, faction_at);
-    if known == 0
-        && c_api::open() != 0
-        && faction_at.value() == STATE.own.get().value()
-        && x4::os::thread_id() == c_api::ui_thread()
-        && super::vision_apply::either_allowed(set)
-        && c_api::known_call(original, set, c_api::canonical()) != 0
+    if fallback_allowed(
+        known,
+        c_api::open() != 0,
+        faction_at.value() == STATE.own.get().value(),
+        x4::os::thread_id() == c_api::ui_thread(),
+        super::vision_apply::either_allowed(set),
+    ) && c_api::known_call(original, set, c_api::canonical()) != 0
     {
         STATE.known_shared.fetch_add(1, Ordering::SeqCst);
         known = 1;
@@ -170,4 +182,21 @@ pub fn cast(
         }
     }
     c_api::cast_call(original, [definitions, tags, a3], factions, flag, a6)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fallback_allowed;
+    use crate::players::factions::faction_present::vision_apply::either_allowed_when;
+
+    /// Known-to fallback fires only when unknown, in the UI presentation scope for the own faction, and company vision is off.
+    #[test]
+    fn known_to_fallback_respects_company_vision_gate() {
+        assert!(fallback_allowed(0, true, true, true, either_allowed_when(false)));
+        assert!(!fallback_allowed(0, true, true, true, either_allowed_when(true)));
+        assert!(!fallback_allowed(1, true, true, true, either_allowed_when(false)));
+        assert!(!fallback_allowed(0, false, true, true, either_allowed_when(false)));
+        assert!(!fallback_allowed(0, true, false, true, either_allowed_when(false)));
+        assert!(!fallback_allowed(0, true, true, false, either_allowed_when(false)));
+    }
 }

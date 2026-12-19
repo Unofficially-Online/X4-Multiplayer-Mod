@@ -5,7 +5,7 @@
 //! answers by the local company's stamps only on the UI thread inside a presentation frame, outside any simulation
 //! scope (presentation only). Coop: no asset of a pool faction, no stamp of a company 2+, X4's answers.
 use x4::c::Opaque;
-use x4::data::{class_id, component, faction, zone};
+use x4::data::{component, faction};
 use x4::{Address, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use super::answers_resolve::{pool_faction, true_player};
@@ -31,9 +31,6 @@ pub static SOURCES: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPA
 pub static SEEN: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
 /// Live-view discoveries credited per company (k - 1; interlocked; the status row).
 pub static CREDITED: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
-
-/// The spaces whose knowledge stays shared by the "either" rule: zone, sector, cluster.
-const SPACES: [u32; 3] = [zone::CLASS_ZONE, component::CLASS_SECTOR, class_id::proposed::CLUSTER];
 
 /// Company vision is installed and on (fpres_vision_all; view points ask it).
 pub fn on() -> bool {
@@ -250,21 +247,15 @@ pub fn live(object: Opaque) -> u8 {
     }
 }
 
-/// With company vision on, the "either" rule of "known to" holds for spaces only: a set whose component is a
-/// zone, sector or cluster (an object's knowledge stays its own company's).
-pub fn either_allowed(set: Opaque) -> bool {
-    if !on() {
-        return true;
-    }
-    let Some(space) = Address::new(set.value()).offset(KNOWN_SET_COMPONENT).read::<u64>() else {
-        return false;
-    };
-    let space = Address::new(space as usize);
-    if space.is_null() {
-        return false;
-    }
-    let vtable = Address::new(space.load_plain::<usize>());
-    SPACES.iter().any(|&class| c_api::is_class(vtable, space, class) != 0)
+/// Pure rule for the "either" fallback of "known to": allowed only when company vision is off.
+pub(super) fn either_allowed_when(vision_on: bool) -> bool {
+    !vision_on
+}
+
+/// With company vision on, the "either" rule of "known to" is disabled for spaces (zones, sectors, clusters)
+/// and objects alike so Player 1's explored map does not leak to other companies.
+pub fn either_allowed(_set: Opaque) -> bool {
+    either_allowed_when(on())
 }
 
 /// Counter `company` (1..COMPANIES) of a per-company table, 0 outside (the C tests).
@@ -286,5 +277,38 @@ pub fn clear() {
     }
     for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()) {
         t.store(0, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::c::Opaque;
+
+    use super::{STATE, either_allowed, either_allowed_when};
+
+    /// Company vision blocks the Player 1 knowledge fallback for spaces and objects alike, only when active.
+    #[test]
+    fn company_vision_disables_player1_knowledge_fallback() {
+        assert!(either_allowed_when(false));
+        assert!(!either_allowed_when(true));
+
+        let armed = STATE.armed.is_set();
+        let discover = STATE.discover_on.is_set();
+        let vision = STATE.vision_on.is_set();
+
+        STATE.armed.set(true);
+        STATE.discover_on.set(true);
+        STATE.vision_on.set(false);
+        assert!(either_allowed(Opaque::NULL));
+
+        STATE.vision_on.set(true);
+        assert!(!either_allowed(Opaque::NULL));
+
+        STATE.discover_on.set(false);
+        assert!(either_allowed(Opaque::NULL));
+
+        STATE.armed.set(armed);
+        STATE.discover_on.set(discover);
+        STATE.vision_on.set(vision);
     }
 }

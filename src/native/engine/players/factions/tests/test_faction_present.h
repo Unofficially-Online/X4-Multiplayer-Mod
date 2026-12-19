@@ -830,24 +830,41 @@ static void test_faction_present(void) {
         assert(fpres_live(tcv_obj[3]) == 1 && tcv_live_asked == 6);
         fpres_view_slot = 0;
         fpres_sim_scopes = 0;
-        /* The "either" rule inside client 2's scope holds for spaces only: a sector player 1 knows is known
-         * to x4lan_player2's map, a ship player 1 knows is not. */
+        /* With company vision on, the "either" rule is disabled for spaces (zone, sector, cluster) and
+         * objects alike so player 1's explored sectors do not leak onto x4lan_player2's map; with company
+         * vision off, the fallback still shares player 1's knowledge. */
         {
-            static _Alignas(16) unsigned char sector_set[FPRES_KNOWN_SET_COMPONENT + 8],
+            static _Alignas(16) unsigned char zone_set[FPRES_KNOWN_SET_COMPONENT + 8],
+                    sector_set[FPRES_KNOWN_SET_COMPONENT + 8], cluster_set[FPRES_KNOWN_SET_COMPONENT + 8],
                     ship_set[FPRES_KNOWN_SET_COMPONENT + 8];
-            unsigned char *sector = tfd_parts[2], *ship = tfd_parts[0];
+            unsigned char *ship = tfd_parts[0], *zone = tfd_parts[1], *sector = tfd_parts[2],
+                          *cluster = tfd_parts[3];
             tfd_build();
+            memcpy(zone_set + FPRES_KNOWN_SET_COMPONENT, &zone, 8);
             memcpy(sector_set + FPRES_KNOWN_SET_COMPONENT, &sector, 8);
+            memcpy(cluster_set + FPRES_KNOWN_SET_COMPONENT, &cluster, 8);
             memcpy(ship_set + FPRES_KNOWN_SET_COMPONENT, &ship, 8);
             ui_thread = GetCurrentThreadId();
             fpres_known_test = tfp_known;
+            fpres_known_shared = 0;
             tfp_known_by[0] = tfp_faction(0);
             tfp_known_by[1] = NULL;
             assert(fpres_enter(2) == 1);
+            tfp_known_set = zone_set;
+            assert(fpres_known_to(zone_set, tfp_faction(1)) == 0);
             tfp_known_set = sector_set;
-            assert(fpres_known_to(sector_set, tfp_faction(1)) == 1);
+            assert(fpres_known_to(sector_set, tfp_faction(1)) == 0);
+            tfp_known_set = cluster_set;
+            assert(fpres_known_to(cluster_set, tfp_faction(1)) == 0);
             tfp_known_set = ship_set;
             assert(fpres_known_to(ship_set, tfp_faction(1)) == 0);
+            assert(fpres_known_shared == 0);
+            fpres_vision_on = 0;
+            tfp_known_set = sector_set;
+            assert(fpres_known_to(sector_set, tfp_faction(1)) == 1 && fpres_known_shared == 1);
+            tfp_known_set = ship_set;
+            assert(fpres_known_to(ship_set, tfp_faction(1)) == 1 && fpres_known_shared == 2);
+            fpres_vision_on = 1;
             fpres_leave();
             fpres_known_test = NULL;
             fpres_known_shared = 0;

@@ -9,6 +9,8 @@
  * a factions session: what X4 tells the player faction about a zone, told to the ship's own player faction).
  * NULL: nothing. */
 static void (*view_after_connect)(void *object);
+/* faction_present.h (C module or Rust shell) comes after view_points.h in core/gate.c. */
+static int fpres_vision_all(void);
 
 /* The rewritten call in ConnectTo (view_connect_call): ConnectTo's SetAttention(object, level), after the
  * re-parent. */
@@ -30,7 +32,7 @@ static void view_connect_attention(x4_component object, int level) {
     }
     if (level == 1 && view_after_connect && view_points_sites.connect_on && view_mode == VIEW_PLAYERS &&
         InterlockedCompareExchange(&view_active, 0, 0) && !x4_is_null(object) &&
-        view_point_chain_has(object)) {
+        (view_point_chain_has(object) || fpres_vision_all())) {
         view_after_connect(x4_component_pointer(object));
     }
 }
