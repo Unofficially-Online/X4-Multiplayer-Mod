@@ -183,6 +183,18 @@ mod perf_bridges {
         u32::from(perf_engine::satt_in_local_bubble(local_slot, other_slot))
     }
 
+    /// Bridge `x4::perf_hooks::satt_is_split` to `perf_engine::satt_is_split`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_is_split() -> u32 {
+        u32::from(perf_engine::satt_is_split())
+    }
+
+    /// Bridge `x4::perf_hooks::satt_merges_this_tick` to `perf_engine::satt_merges_this_tick`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_merges_this_tick() -> u32 {
+        perf_engine::satt_merges_this_tick()
+    }
+
     /// Bridge `x4::perf_hooks::oos_stride_mode` to `perf_engine::oos_stride_mode`.
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_oos_stride_mode() -> u32 {

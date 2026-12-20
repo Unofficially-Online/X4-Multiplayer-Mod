@@ -84,10 +84,44 @@ pub fn ui_element_route(frames: &[u32]) -> u32 {
             };
         }
     }
+    // Split-attention isolation: while disjoint high-attention bubbles are active, any SetAttention
+    // allocation for an object inside a player's split-owned sector takes the view local list so
+    // high/low attention transitions never shift the shared lockstep AutoIDMap FIFO.
+    if route == 0 && crate::perf::bubble_remerge::split_routing_active() && in_split_player_sector(object) {
+        route = ROUTE_VIEW;
+    }
     if route != 0 {
         STATE.ui_element_allocs.fetch_add(1, Ordering::SeqCst);
     }
     route
+}
+
+/// Return `true` when `object` (or an ancestor within 10 `component::PARENT` hops) is a latched player `U::Sector`.
+fn in_split_player_sector(object: Address) -> bool {
+    if !x4::image::mapped(x4::data::sector::global::VTABLE.rva) {
+        return false;
+    }
+    let sector_vt = x4::image::address(x4::data::sector::global::VTABLE.rva).value();
+    let mut cur = object;
+    for _ in 0..10 {
+        if cur.is_null() {
+            return false;
+        }
+        if cur.read::<usize>() == Some(sector_vt) {
+            return cur
+                .offset(component::RUNTIME_ID.offset)
+                .read::<u64>()
+                .is_some_and(crate::determinism::attention::view_points::is_player_sector_rid);
+        }
+        let Some(parent) = cur.offset(component::PARENT.offset).read::<usize>() else {
+            return false;
+        };
+        if parent == 0 {
+            return false;
+        }
+        cur = Address::new(parent);
+    }
+    false
 }
 
 /// Name `object` a joiner's object whose bodies take the view list (C's rid_body_add); false when full.

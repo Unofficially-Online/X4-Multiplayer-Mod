@@ -11,6 +11,17 @@ static int pfoot_check(uint64_t tick, unsigned char *controller, unsigned char *
         return 0;
     }
     if (pfoot_state == PFOOT_SEATED) {
+        /* Re-entering TakeControl on the same ship (e.g. double-clicking the pilot chair across
+         * input delay while flight_control == 0) allocates a fresh PlayerController on pnat_ship_now.
+         * Adopt it instead of aborting the session with reason=155 (stock_controller_changed). */
+        if (controller && *pnat_controller_io && controller != *pnat_controller_io) {
+            if (read_local(controller + 0x28, &ship, 8) && ship == pnat_ship_now) {
+                *pnat_controller_io = controller;
+                pfoot_transition_tick = tick;
+                InterlockedIncrement64(&pfoot_adopted);
+                return 0;
+            }
+        }
         /* Its ship docks: X4 replaced the PlayerController the pass held with its docking controller. */
         if (controller || !*pnat_controller_io || !pfoot_ship_docks(pnat_ship_now)) {
             return 0;

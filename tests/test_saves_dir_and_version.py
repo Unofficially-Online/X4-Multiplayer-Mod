@@ -388,6 +388,19 @@ class BugfixRegressionTests(unittest.TestCase):
             self.assertEqual(session.sink_windows({1234}), 0)
             self.assertEqual(session.tile([1234], 960, 540), 0)
 
+    def test_resync_parks_dropped_slots_for_auto_start(self):
+        from lockstep.launcher import rejoin
+        with tempfile.TemporaryDirectory() as tmp:
+            watch = rejoin.Watch('host', Path(tmp), 1000, log=lambda *a: None)
+            watch.relay_line('NATIVE_GATE DROP slot=3 reason=stall')
+            res = {'rejoin': watch.result()}
+            self.assertEqual(res['rejoin']['dropped'], [3])
+            info = rejoin.next_info(res, {'role': 'host', 'parked': []}, log=lambda *a: None)
+            self.assertEqual(info['parked'], [3])
+            # If slot 3 later rejoined via hotjoin, it is no longer dropped:
+            watch.relay_line('NATIVE_GATE JOIN slot=3 joined')
+            self.assertNotIn('dropped', watch.result())
+
 
 if __name__ == '__main__':
     unittest.main()

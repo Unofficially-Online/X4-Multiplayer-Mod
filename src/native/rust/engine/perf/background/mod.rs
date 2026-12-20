@@ -298,7 +298,11 @@ pub(crate) fn release(parked_us: u64) {
         }
         if crate::perf::bubble_remerge::requested() {
             let _ = crate::perf::bubble_remerge::ensure_installed();
-            crate::perf::bubble_remerge::on_step(tick, x4::perf_hooks::satt_mode() == 2, 0);
+            crate::perf::bubble_remerge::on_step(
+                tick,
+                x4::perf_hooks::satt_is_split(),
+                x4::perf_hooks::satt_merges_this_tick(),
+            );
         }
     }
     if !ARMED.load(Ordering::Acquire) {

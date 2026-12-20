@@ -708,6 +708,7 @@ class Watch:
         self.joined_at = None    # the clock of the last slot's 'joined' (JOIN_CHECK_S counts from it)
         self.join_splits = 0     # self.splits when the last slot joined: a newer DESYNC row is a split after the join
         self.join_count = 0      # join resyncs that brought the game back (the report)
+        self.dropped_slots = set()   # slots dropped by the relay during this round (parked on next resync)
         # the press's own save (PRESSED): the host's client's rows name it; the request's mark only without its row
         self.press_tick = None   # host: the step of the newest press (its RESYNC_PRESSED row)
         self.press_seen = None   # host: the clock when that row was seen here
@@ -796,6 +797,12 @@ class Watch:
         if RELAY_END.match(line):
             self.relay_over = True
             self.mark('relay_end')
+        dropped = RELAY_DROP.match(line)
+        if dropped:
+            self.dropped_slots.add(int(dropped.group(1)))
+        joined_back = RELAY_JOIN.match(line)
+        if joined_back and joined_back.group(2) == 'joined':
+            self.dropped_slots.discard(int(joined_back.group(1)))
         if self.phase in ('joining', 'joincheck'):
             found = RELAY_JOIN.match(line) or RELAY_DROP.match(line) or RELAY_REJOIN.match(line)
             slot = int(found.group(1)) if found else None
@@ -1408,6 +1415,8 @@ class Watch:
             out['where'] = self.seen_where
         if self.join_count or self.join_failed:
             out['join_resync'] = {'back': self.join_count, 'fallback': self.join_failed}
+        if self.dropped_slots:
+            out['dropped'] = sorted(self.dropped_slots)
         return out
 
 
@@ -1436,13 +1445,24 @@ def next_round(result, info):
 
 
 def next_info(result, info, log=print):
-    """The joiner's session_info['rejoin'] for its next round (netlobby.next_round_options). After a join resync (the
-    where word kept: kept_word) the host's game runs on: the same game id and session save are joined again, so the
-    'never the game or session of the round before' guards (netjoin look_up, master_join) are left out, and its own
-    slot is asked back (kept_slot)."""
+    """The session_info['rejoin'] for the next round (netlobby.next_round_options).
+    - Host: any slot dropped by the relay during the ended round is merged into 'parked' so the resync lobby
+      auto-starts once every player still playing is back and ready, instead of waiting for dropped slots.
+    - Joiner: after a join resync (the where word kept: kept_word) the host's game runs on: the same game id and
+      session save are joined again, so the 'never the game or session of the round before' guards (netjoin look_up,
+      master_join) are left out, and its own slot is asked back (kept_slot)."""
     r = (result or {}).get('rejoin') if isinstance(result, dict) else None
+    if not isinstance(info, dict):
+        return info
+    if isinstance(r, dict) and r.get('role') == 'host':
+        dropped = [int(k) for k in r.get('dropped') or () if str(k).isdigit()]
+        if dropped:
+            parked = sorted({int(k) for k in info.get('parked') or () if str(k).isdigit()} | set(dropped))
+            info = dict(info, parked=parked)
+            log(f"rejoin: slot(s) {', '.join(map(str, dropped))} left the ended round: parked for the resync auto-start")
+        return info
     where = (r or {}).get('where') if isinstance(r, dict) else None
-    if not isinstance(info, dict) or (r or {}).get('role') == 'host' or not isinstance(where, dict) or not where.get('kept'):
+    if not isinstance(where, dict) or not where.get('kept'):
         return info
     info = dict(info, game_id='', save_sha256='', save_listed_sha256='', kept=True, kept_slot=int(info.get('slot') or 0))
     log(f"rejoin: join resync: the host's game was kept: this PC joins it again as player {info['kept_slot']} while it runs")

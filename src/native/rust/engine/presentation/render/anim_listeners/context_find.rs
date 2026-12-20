@@ -28,6 +28,9 @@ pub fn local_context() -> u32 {
     if scope != c_api::SCOPE_NONE || STATE.cache_rule.get() == 0 {
         return 0;
     }
+    if crate::perf::bank_writer::in_walk() {
+        return SCOPES as u32;
+    }
     let quick = if STATE.capture_test.get().is_some() { 0 } else { c_api::scope_flags_quick() };
     if quick == QUICK_NONE {
         return 0;

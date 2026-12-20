@@ -43,6 +43,10 @@ fn matches(text: &[u8], kind: &str, value: &mut u64) -> bool {
 /// One datagram of `count` bytes in `reply`, read `held_us` after it may have arrived (C's adapt_datagram): 0 to go
 /// on, else the stop reason. `reply[count]` becomes 0; a datagram with a 0 inside is ignored.
 pub fn read_datagram(reply: &mut [u8], count: usize, held_us: u64) -> u32 {
+    if count >= 24 && &reply[..4] == b"X4SA" {
+        crate::perf::bubble_remerge::on_x4sa_datagram(&reply[..count]);
+        return 0;
+    }
     let mut value = 0;
     reply[count] = 0;
     if reply.iter().position(|&c| c == 0) != Some(count) {

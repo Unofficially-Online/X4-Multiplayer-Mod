@@ -596,5 +596,56 @@ class Scripts(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stdout)
 
 
+class NumaPinning(unittest.TestCase):
+    """Threadripper WX memoryless-die NUMA auto-pinning in linuxplat.proton_command."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _make_nodes(self, spec):
+        root = self.tmp / 'node'
+        for nid, (cpus, mem_kb) in spec.items():
+            d = root / f'node{nid}'
+            d.mkdir(parents=True, exist_ok=True)
+            (d / 'cpulist').write_text(cpus + '\n', encoding='utf-8')
+            (d / 'meminfo').write_text(f'Node {nid} MemTotal:       {mem_kb} kB\n', encoding='utf-8')
+        return root
+
+    def test_threadripper_wx_pins_dram_local_nodes_with_numactl_and_taskset_fallback(self):
+        # Threadripper 2970WX: nodes 0 & 2 have DRAM, nodes 1 & 3 are memoryless compute dies (0 kB)
+        nodes_dir = self._make_nodes({
+            0: ('0-5,24-29', 32948224),
+            1: ('6-11,30-35', 0),
+            2: ('12-17,36-41', 32948224),
+            3: ('18-23,42-47', 0),
+        })
+        self.assertEqual(
+            linuxplat.dram_local_numa_nodes(nodes_dir),
+            ((0, 2), '0-5,24-29,12-17,36-41'),
+        )
+        self.assertEqual(
+            linuxplat.numa_prefix(environ={}, sys_node=nodes_dir, which=lambda n: '/usr/bin/numactl' if n == 'numactl' else None),
+            ['/usr/bin/numactl', '--cpunodebind=0,2', '--membind=0,2'],
+        )
+        # Fallback to taskset when numactl is absent
+        self.assertEqual(
+            linuxplat.numa_prefix(environ={}, sys_node=nodes_dir, which=lambda n: '/usr/bin/taskset' if n == 'taskset' else None),
+            ['/usr/bin/taskset', '-c', '0-5,24-29,12-17,36-41'],
+        )
+        # Escape hatch disables auto-pinning
+        self.assertEqual(
+            linuxplat.numa_prefix(environ={'X4LS_NUMA_PIN': '0'}, sys_node=nodes_dir, which=lambda n: '/usr/bin/numactl'),
+            [],
+        )
+
+    def test_symmetric_or_single_node_untouched(self):
+        sym = self._make_nodes({0: ('0-7', 16384000), 1: ('8-15', 16384000)})
+        self.assertEqual(linuxplat.dram_local_numa_nodes(sym), ((), ''))
+        self.assertEqual(linuxplat.numa_prefix(environ={}, sys_node=sym, which=lambda n: '/usr/bin/numactl'), [])
+        single = self._make_nodes({0: ('0-15', 32768000)})
+        self.assertEqual(linuxplat.dram_local_numa_nodes(single), ((), ''))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -152,6 +152,18 @@ mod perf_hooks_stubs {
         1
     }
 
+    /// Stand-in for `x4perf_satt_is_split`: reports unsplit (`0`) in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_is_split() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_satt_merges_this_tick`: reports `0` in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_merges_this_tick() -> u32 {
+        0
+    }
+
     /// Stand-in for `x4perf_oos_stride_mode`: reports `X4MP_OOS_STRIDE=0` (off).
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_oos_stride_mode() -> u32 {

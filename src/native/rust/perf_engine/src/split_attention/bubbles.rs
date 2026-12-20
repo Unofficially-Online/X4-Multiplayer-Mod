@@ -340,7 +340,11 @@ impl BubblePlanner {
 
     /// Evaluate `(merge_trigger, split_trigger)` for two active players under `self.config`.
     fn pair_triggers(&self, a: PlayerPresence, b: PlayerPresence) -> (bool, bool) {
-        let same_sec = a.sector_id == b.sector_id && a.sector_id != 0;
+        // Never split while either player's sector is unresolved (`0` during boot or gate/highway transit).
+        if a.sector_id == 0 || b.sector_id == 0 {
+            return (true, false);
+        }
+        let same_sec = a.sector_id == b.sector_id;
         let same_zone = same_sec && a.zone_id == b.zone_id && a.zone_id != 0;
         let merge_r_sq = self.config.merge_radius_m * self.config.merge_radius_m;
         let split_r_sq = self.config.split_radius_m * self.config.split_radius_m;

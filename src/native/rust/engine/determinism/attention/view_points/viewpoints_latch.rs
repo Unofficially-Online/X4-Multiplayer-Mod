@@ -3,9 +3,9 @@
 //! slots left out (masked, nobody at it); without pilot slots X4's local player
 //! object or the ship it sits in. When the set or a view point's zone changed, the chains of the old and new
 //! view points are recomputed.
-use core::sync::atomic::AtomicU64;
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 
-use x4::{CText, Cell, Component, Ordering};
+use x4::{Address, CText, Cell, Component, Ordering};
 
 use super::c_api;
 use super::chains_refresh::{chain_refresh, class_find, sector_find, zone_find};
@@ -20,6 +20,16 @@ static SATT_WOULD_SPLIT: AtomicU64 = AtomicU64::new(0);
 static ZONE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 /// Portable sector keys of the currently latched players (`0` = unused slot; readable on frame thread).
 static PLAYER_SECTOR_KEYS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
+/// Raw `U::Sector` runtime IDs of the currently latched players (`0` = unused; fast-path for `runtime_ids`).
+static PLAYER_SECTOR_RIDS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
+/// Live ship/viewpoint addresses indexed by 1-based slot (`slot - 1`; `0` = absent).
+static PLAYER_SHIP_ADDRS: [AtomicUsize; POINTS_MAX] = [const { AtomicUsize::new(0) }; POINTS_MAX];
+/// Live ship/viewpoint runtime IDs indexed by 1-based slot (`slot - 1`; `0` = absent).
+static PLAYER_SHIP_RIDS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
+/// Cached local player slot (`1..=POINTS_MAX`, `0` before first latch).
+static LOCAL_SLOT_CACHED: AtomicU32 = AtomicU32::new(0);
+/// Minimum simulation tick before split-attention drops remote viewpoints (keeps boot/tick-1 census symmetric).
+const SPLIT_SETTLE_TICK: u64 = 10;
 
 /// Return `true` when `sector_key` matches any latched player's current portable sector key.
 pub(crate) fn is_player_sector_key(sector_key: u64) -> bool {
@@ -27,6 +37,44 @@ pub(crate) fn is_player_sector_key(sector_key: u64) -> bool {
         return false;
     }
     PLAYER_SECTOR_KEYS.iter().any(|slot| slot.load(Ordering::Relaxed) == sector_key)
+}
+
+/// Return `true` when `sector_rid` matches any latched player's current `U::Sector` runtime ID.
+pub(crate) fn is_player_sector_rid(sector_rid: u64) -> bool {
+    if sector_rid == 0 {
+        return false;
+    }
+    PLAYER_SECTOR_RIDS.iter().any(|slot| slot.load(Ordering::Relaxed) == sector_rid)
+}
+
+/// Return the cached local player slot (`1..=POINTS_MAX`, or `0` if not yet latched).
+pub(crate) fn local_slot_now() -> u32 {
+    LOCAL_SLOT_CACHED.load(Ordering::Relaxed)
+}
+
+/// Return the live `Address` of 1-based player `slot`'s latched ship/viewpoint, if present.
+pub(crate) fn player_ship_addr(slot: u32) -> Option<Address> {
+    if slot == 0 || (slot as usize) > POINTS_MAX {
+        return None;
+    }
+    let addr = PLAYER_SHIP_ADDRS[(slot - 1) as usize].load(Ordering::Relaxed);
+    (addr != 0).then_some(Address::new(addr))
+}
+
+/// Return the live `Address` of the latched player ship matching runtime ID `rid`, if any.
+pub(crate) fn player_ship_addr_by_rid(rid: u64) -> Option<Address> {
+    if rid == 0 {
+        return None;
+    }
+    for idx in 0..POINTS_MAX {
+        if PLAYER_SHIP_RIDS[idx].load(Ordering::Relaxed) == rid {
+            let addr = PLAYER_SHIP_ADDRS[idx].load(Ordering::Relaxed);
+            if addr != 0 {
+                return Some(Address::new(addr));
+            }
+        }
+    }
+    None
 }
 
 /// Per-index direct-parent zone & sector fast-path cache entry (100% bit-exact equivalent to `zone_find`).
@@ -121,9 +169,9 @@ fn portable_sector_key(sec_rid: u64) -> u64 {
     if key == 0 || klass == c_api::world_key_none() { 0 } else { key }
 }
 
-/// Resolve `point`'s portable sector key (`0` when unmapped) using the direct-parent cache before `sector_find`.
-fn cached_point_sector_key(index: usize, point: Option<Component>, point_id: u64) -> u64 {
-    let Some(comp) = point else { return 0 };
+/// Resolve `point`'s `(portable_sector_key, raw_sector_rid)` using the direct-parent cache before `sector_find`.
+fn cached_point_sector_info(index: usize, point: Option<Component>, point_id: u64) -> (u64, u64) {
+    let Some(comp) = point else { return (0, 0) };
     let entry = ZONE_CACHE.with_mut(|c| c[index]);
     if let (Some(zone), Some(sec)) = (entry.zone, entry.sector)
         && zone_cache_valid(
@@ -141,7 +189,7 @@ fn cached_point_sector_key(index: usize, point: Option<Component>, point_id: u64
         && sec.runtime_id() == Some(entry.sector_id)
     {
         ZONE_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
-        return entry.sector_key;
+        return (entry.sector_key, entry.sector_id);
     }
     let sec = sector_find(point);
     let sec_rid = sec.and_then(Component::runtime_id).unwrap_or(0);
@@ -159,7 +207,7 @@ fn cached_point_sector_key(index: usize, point: Option<Component>, point_id: u64
             c[index].sector_key = sec_key;
         });
     }
-    sec_key
+    (sec_key, sec_rid)
 }
 
 /// Return cumulative remote viewpoints outside the local bubble (`satt_would_split`).
@@ -245,18 +293,31 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
         return;
     }
     let local_slot = c_api::local_slot();
+    LOCAL_SLOT_CACHED.store(local_slot, Ordering::Relaxed);
     let mut local_sector = 0u32;
     let mut remote_sector = 0u32;
     let total = (set.count as usize).min(POINTS_MAX);
+    for idx in 0..POINTS_MAX {
+        PLAYER_SHIP_ADDRS[idx].store(0, Ordering::Relaxed);
+        PLAYER_SHIP_RIDS[idx].store(0, Ordering::Relaxed);
+    }
     for (index, slot_key) in PLAYER_SECTOR_KEYS.iter().enumerate() {
         if index >= total {
             slot_key.store(0, Ordering::Relaxed);
+            PLAYER_SECTOR_RIDS[index].store(0, Ordering::Relaxed);
             continue;
         }
         let slot = u32::from(set.slots[index]);
         if slot != 0 {
-            let sec_key = cached_point_sector_key(index, set.points[index], set.ids[index]);
+            let (sec_key, sec_rid) = cached_point_sector_info(index, set.points[index], set.ids[index]);
             slot_key.store(sec_key, Ordering::Relaxed);
+            PLAYER_SECTOR_RIDS[index].store(sec_rid, Ordering::Relaxed);
+            if (slot as usize) <= POINTS_MAX {
+                let sidx = (slot - 1) as usize;
+                let addr = set.points[index].map_or(0, |c| Address::of(c).value());
+                PLAYER_SHIP_ADDRS[sidx].store(addr, Ordering::Relaxed);
+                PLAYER_SHIP_RIDS[sidx].store(set.ids[index], Ordering::Relaxed);
+            }
             let sector_id = fold_sector_id(sec_key);
             let [x, y, z] = if mode != 0 { point_pos(set.points[index]) } else { [0.0; 3] };
             x4::perf_hooks::satt_update_player(slot, sector_id, x, y, z, tick);
@@ -267,12 +328,17 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
             }
         } else {
             slot_key.store(0, Ordering::Relaxed);
+            PLAYER_SECTOR_RIDS[index].store(0, Ordering::Relaxed);
         }
     }
     if mode == 0 {
         return;
     }
     crate::perf::bubble_remerge::note_live_sectors(local_sector, remote_sector);
+    // Keep boot/tick-1 census and initial SetAttention settle symmetric across all peers before splitting.
+    if tick < SPLIT_SETTLE_TICK {
+        return;
+    }
     let (_, would_split) =
         split_attention_filter(mode, local_slot, set, x4::perf_hooks::satt_in_local_bubble);
     if would_split != 0 {
@@ -542,6 +608,15 @@ pub fn viewpoints_latch(tick: u64, refresh: bool) -> bool {
         ZONE_CACHE.with_mut(|c| c.fill(ZoneCacheEntry::EMPTY));
         for slot_key in &PLAYER_SECTOR_KEYS {
             slot_key.store(0, Ordering::Relaxed);
+        }
+        for slot_rid in &PLAYER_SECTOR_RIDS {
+            slot_rid.store(0, Ordering::Relaxed);
+        }
+        for addr in &PLAYER_SHIP_ADDRS {
+            addr.store(0, Ordering::Relaxed);
+        }
+        for rid in &PLAYER_SHIP_RIDS {
+            rid.store(0, Ordering::Relaxed);
         }
     }
     if c_api::pilot_slot_count() != 0 {

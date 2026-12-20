@@ -1333,6 +1333,7 @@ static int lua_again_values(lua_State *L) {
 int x4gate_luaopen_x4lan_gate(lua_State *L, LPVOID callbacks, size_t count);
 int x4gate_dll_main(uint32_t reason, LPVOID reserved);
 #endif
+#include "core/virtual_desktop.h"
 
 GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     gate_pin_module();
@@ -1392,6 +1393,9 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     extern int x4step_lua_step_driver(lua_State * L);
     p_lua_pushcclosure(L, x4step_lua_step_driver, 0);
     p_lua_setfield(L, -2, "step_driver");
+#endif
+#ifdef _WIN32
+    x4mp_virtual_desktop_maybe_start();
 #endif
     return 1;
 }

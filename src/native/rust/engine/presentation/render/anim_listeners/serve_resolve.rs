@@ -47,6 +47,11 @@ pub fn serve(original: ServeFn, controller: Address, state: Address) -> bool {
             note_hold(scope, state);
             return false;
         }
+        if STATE.cache_rule.get() != 0 && crate::perf::bank_writer::in_walk() {
+            STATE.held_cache.fetch_add(1, Ordering::SeqCst);
+            note_hold(SCOPES as u32, state);
+            return false;
+        }
         let mut frames = [0usize; FRAMES];
         let got = match STATE.capture_test.get() {
             Some(test) => c_api::capture_of_test(test, &mut frames),

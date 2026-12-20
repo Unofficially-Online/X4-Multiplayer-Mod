@@ -40,6 +40,8 @@ unsafe extern "C" {
     fn x4perf_satt_mode() -> u32;
     fn x4perf_satt_update_player(slot: u32, sector_id: u32, x: f32, y: f32, z: f32, tick: u64);
     fn x4perf_satt_in_local_bubble(local_slot: u32, other_slot: u32) -> u32;
+    fn x4perf_satt_is_split() -> u32;
+    fn x4perf_satt_merges_this_tick() -> u32;
     fn x4perf_oos_stride_mode() -> u32;
     fn x4perf_oos_stagger_wake(
         orig_wake_s: f64,
@@ -190,6 +192,18 @@ pub fn satt_update_player(slot: u32, sector_id: u32, x: f32, y: f32, z: f32, tic
 pub fn satt_in_local_bubble(local_slot: u32, other_slot: u32) -> bool {
     // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_satt_in_local_bubble` with matching C ABI.
     unsafe { x4perf_satt_in_local_bubble(local_slot, other_slot) != 0 }
+}
+
+/// Return `true` when `X4MP_SPLIT_ATTENTION=2` is active and peers currently occupy `> 1` disjoint bubbles.
+pub fn satt_is_split() -> bool {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_satt_is_split` with matching C ABI.
+    unsafe { x4perf_satt_is_split() != 0 }
+}
+
+/// Return the number of pairwise bubble merges observed on the latest planned step.
+pub fn satt_merges_this_tick() -> u32 {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_satt_merges_this_tick` with matching C ABI.
+    unsafe { x4perf_satt_merges_this_tick() }
 }
 
 /// Read the cached `X4MP_OOS_STRIDE` switch mode (`0` off default, `1` observe, `2` active).

@@ -1656,6 +1656,17 @@ class HostJob(netplay.Job):
                 lobby_host.checkin_slots = {row['slot'] for row in players if not row['host']}
                 self.flow.lobby_news(answer)
                 game['beat'] = 'session'   # what the heartbeat tells the master from now on
+                if (self.flow.session_started.is_set() and isinstance(answer, dict)
+                        and isinstance(answer.get('players'), list)):
+                    present_slots = {row['slot'] for row in players}
+                    if start.slot in present_slots:
+                        rejoin_data = self.flow.session_info.get('rejoin')
+                        if isinstance(rejoin_data, dict):
+                            open_set = set(game.get('open') or ())
+                            base_parked = {int(k) for k in getattr(start, 'stand_in', ()) or ()}
+                            absent = {k for k in range(1, start.clients + 1)
+                                      if k != start.slot and k not in open_set and k not in present_slots}
+                            rejoin_data['parked'] = sorted(base_parked | absent)
             elif game.get('open') or game.get('joinable'):   # drop-in / join game: players come while it runs
                 players = lobby_host.rows()
             else:

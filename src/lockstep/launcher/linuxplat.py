@@ -400,12 +400,70 @@ def data_home(setup=None, home=None, environ=None):
 
 # ---- how X4 is started ----
 
-def proton_command(setup, exe, args=()):
+NUMA_PIN_ENV = 'X4LS_NUMA_PIN'  # '0' disables automatic DRAM-local NUMA pinning on memoryless-die CPUs (Threadripper WX)
+
+
+def dram_local_numa_nodes(sys_node=Path('/sys/devices/system/node')):
+    """Detect asymmetric NUMA topologies that have both DRAM-backed nodes and memoryless compute-only dies
+    (e.g. AMD Threadripper 2970WX / 2990WX where nodes 0 & 2 have RAM and nodes 1 & 3 have 0 kB MemTotal).
+    Returns (local_node_ids, combined_cpulist) when memoryless compute dies exist, else ((), '')."""
+    root = Path(sys_node)
+    if not root.is_dir():
+        return (), ''
+    local_nodes, local_cpus, memoryless_compute = [], [], []
+    try:
+        entries = sorted(
+            (int(p.name[4:]), p) for p in root.iterdir()
+            if p.is_dir() and p.name.startswith('node') and p.name[4:].isdigit()
+        )
+    except OSError:
+        return (), ''
+    if len(entries) < 2:
+        return (), ''
+    for node_id, path in entries:
+        try:
+            cpulist = (path / 'cpulist').read_text(encoding='utf-8', errors='replace').strip()
+            meminfo = (path / 'meminfo').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        if not cpulist:
+            continue
+        match = re.search(r'MemTotal:\s*(\d+)\s*kB', meminfo)
+        if not match:
+            continue
+        if int(match.group(1)) > 0:
+            local_nodes.append(node_id)
+            local_cpus.append(cpulist)
+        else:
+            memoryless_compute.append(node_id)
+    if not local_nodes or not memoryless_compute:
+        return (), ''
+    return tuple(local_nodes), ','.join(local_cpus)
+
+
+def numa_prefix(environ=None, sys_node=Path('/sys/devices/system/node'), which=shutil.which):
+    """Return a numactl (or taskset fallback) argv prefix pinning X4 to DRAM-local dies on asymmetric NUMA CPUs."""
+    env = os.environ if environ is None else environ
+    if str(env.get(NUMA_PIN_ENV, '')).strip().lower() in ('0', 'false', 'off', 'no'):
+        return []
+    nodes, cpulist = dram_local_numa_nodes(sys_node)
+    if not nodes:
+        return []
+    nodes_csv = ','.join(str(n) for n in nodes)
+    numactl = which('numactl')
+    if numactl:
+        return [numactl, f'--cpunodebind={nodes_csv}', f'--membind={nodes_csv}']
+    taskset = which('taskset')
+    if taskset and cpulist:
+        return [taskset, '-c', cpulist]
+    return []
+
+
+def proton_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/devices/system/node'), which=shutil.which):
     """The command that runs a Windows exe in X4's prefix the way Steam does."""
     run = [str(setup.proton / 'proton'), 'waitforexitandrun', str(exe), *map(str, args)]
-    if setup.runtime is None:
-        return run
-    return [str(setup.runtime), '--verb=waitforexitandrun', '--', *run]
+    cmd = run if setup.runtime is None else [str(setup.runtime), '--verb=waitforexitandrun', '--', *run]
+    return [*numa_prefix(environ=environ, sys_node=sys_node, which=which), *cmd]
 
 
 def proton_environment(setup, base=None, environ=None):

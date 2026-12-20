@@ -320,6 +320,16 @@ pub fn satt_in_local_bubble(local_slot: u32, other_slot: u32) -> bool {
     split_attention::in_local_bubble(local_slot, other_slot)
 }
 
+/// Return `true` when `X4MP_SPLIT_ATTENTION=2` is active and peers currently span `> 1` disjoint bubbles.
+pub fn satt_is_split() -> bool {
+    split_attention::is_split_active()
+}
+
+/// Return the number of pairwise bubble merge transitions recorded on the latest planned step.
+pub fn satt_merges_this_tick() -> u32 {
+    split_attention::last_merges_this_tick()
+}
+
 /// Return cached `X4MP_OOS_STRIDE` mode (`0` off default, `1` observe, `2` active).
 pub fn oos_stride_mode() -> u32 {
     u32::from(split_attention::oos_stride::mode())

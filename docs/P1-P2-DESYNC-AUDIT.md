@@ -1,7 +1,7 @@
 # Player 1 vs. Player 2 Desync & Parity Audit (`contrib/ferrite-60hz`)
 
 > **Date:** 2026-12-19  
-> **Target tree:** `C:\Users\james\Documents\X4Mods\X4-Multiplayer-60hz` (branch `contrib/ferrite-60hz`, HEAD `af79ea3e0` + active Wave-1/2 M1/M2 working-tree changes)  
+> **Target tree:** `<repo>` (branch `contrib/ferrite-60hz`, HEAD `af79ea3e0` + active Wave-1/2 M1/M2 working-tree changes)  
 > **Evidence sources:** `RESHAPE/KNOWN-ISSUES.md`, `RESHAPE/state/{desync-motion,desync-live,desync-replay,bug-plotcourse,bug-joinerui,bug-dockstore,bug-research,bug-mapvision,bug-stationaudio,bug-doorblock,copy-audit,owncompany-ledger,p1-scope,rel-p6,parity}.md`, `X4-Multiplayer-60hz/.local/runs/*`, and direct source audit of C/Rust/Lua/Python lockstep & 60 Hz subsystems.
 
 ---

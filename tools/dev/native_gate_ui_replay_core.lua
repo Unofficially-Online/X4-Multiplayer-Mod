@@ -2354,6 +2354,25 @@ function K.session(p)
      menu.x4lan_comm_perform=orig
      menu.buttonPerformPlayerAction=function(id,actiontype,...)
       if actiontype==K.COMM_ACTION and not S.replaying and gate.ui_replay_local()==1 then
+       -- On-foot NPC entities (e.g. Trader's Corner item traders) have no control entity, so menu.buttonComm()
+       -- does nothing; start the 'default' conversation directly with the NPC entity instead.
+       local comp=menu.component or (type(menu.componentSlot)=='table' and menu.componentSlot.component)
+       local is_npc=false
+       if comp and comp~=0 and env.C and type(env.C.IsComponentClass)=='function' then
+        local okc,res=pcall(env.C.IsComponentClass,comp,'entity')
+        is_npc=okc and res==true
+       end
+       if is_npc then
+        local okd,text=pcall(decimal,comp)
+        local actor=okd and text and env.ConvertStringToLuaID(text) or comp
+        log('UI_MISSIONS_COMM tick='..tostring(S.tick)..' via=npc_entity actor='..tostring(okd and text or '?'))
+        if env.Helper and type(env.Helper.closeMenuForNewConversation)=='function' then
+         return env.Helper.closeMenuForNewConversation(menu,'default',actor)
+        end
+        if type(env.StartConversationFromMenu)=='function' then
+         return env.StartConversationFromMenu('default',actor)
+        end
+       end
        log('UI_MISSIONS_COMM tick='..tostring(S.tick)..' via=buttonComm')
        return menu.buttonComm()
       end
@@ -2562,10 +2581,17 @@ function K.session(p)
      local allowed=conv=='default' or conv=='gTrade_offerselect' or conv=='gMain_propertyResult' or conv=='X4LAN_Talk'
      local param,pform=args[3],type(args[3])
      if conv=='default' then
-      -- a parameter: the component Comm names (the ship whose pilot answers, buttonComm's convparam), as a Lua ID
+      -- a parameter: the component Comm names (the ship whose pilot answers, buttonComm's convparam), as a Lua ID;
+      -- treat empty/boolean/zero sentinel params from stock UI wrappers as nil (matching Slot 1) instead of refusing.
       if pform=='cdata' or pform=='number' then
-       local okp,ptext=pcall(decimal,param)
-       param=okp and env.ConvertStringToLuaID(ptext) or nil
+       if param==0 then
+        param=nil; pform='nil'
+       else
+        local okp,ptext=pcall(decimal,param)
+        param=okp and env.ConvertStringToLuaID(ptext) or nil
+       end
+      elseif param=='' or param==false then
+       param=nil; pform='nil'
       elseif pform~='nil' and pform~='userdata' then param=nil end   -- userdata: already a Lua ID
      elseif conv=='gTrade_offerselect' or conv=='gMain_propertyResult' then
       -- menu conversations may carry an arbitrary convparam (nil, string, number, table, or component ID);

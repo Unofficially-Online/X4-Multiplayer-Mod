@@ -12,12 +12,16 @@ mod tests;
 
 use core::ffi::CStr;
 use core::sync::atomic::{
-    AtomicU32, AtomicU64,
+    AtomicBool, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
 
 use x4::{Cell, Row, gate, net, perf_hooks};
 
+use crate::determinism::attention::view_points;
+use puppet_sync::{
+    FRAME_OVERHEAD, MAX_DELTAS_PER_FRAME, PuppetEntityDelta, DELTA_WIRE_BYTES,
+};
 use sector_heal::{DEFAULT_ORPHAN_MAP_CAP, MergeOutcome, OrphanRidMap};
 
 /// Environment variable controlling the seamless bubble re-merge bridge (`0` off, `1` observe, `2` active).
@@ -56,6 +60,172 @@ static LIVE_LOCAL_SECTOR: AtomicU32 = AtomicU32::new(0);
 static LIVE_REMOTE_SECTOR: AtomicU32 = AtomicU32::new(0);
 /// Process-wide fixed-capacity `.bss` orphan RID translation map (`authority_rid <-> local_rid`).
 static ORPHAN_MAP: Cell<[OrphanRidMap<DEFAULT_ORPHAN_MAP_CAP>; 1]> = Cell::new([OrphanRidMap::new()]);
+/// Capacity of the `.bss` lock-free `X4SA` puppet receive inbox and remote-bubble snapshot cache.
+const PUPPET_INBOX_CAP: usize = 16;
+/// Spinlock guarding `PUPPET_INBOX` between UDP datagram receive (main thread) and step apply (frame thread).
+static INBOX_LOCK: AtomicBool = AtomicBool::new(false);
+/// Number of staged `PuppetEntityDelta` records waiting in `PUPPET_INBOX`.
+static INBOX_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Staged incoming `X4SA` puppet deltas awaiting frame-thread apply.
+static PUPPET_INBOX: Cell<[PuppetEntityDelta; PUPPET_INBOX_CAP]> =
+    Cell::new([PuppetEntityDelta::EMPTY; PUPPET_INBOX_CAP]);
+/// Latest received remote `PuppetEntityDelta` snapshots cached for in-place merge reconciliation.
+static LAST_REMOTE_DELTAS: Cell<[PuppetEntityDelta; PUPPET_INBOX_CAP]> =
+    Cell::new([PuppetEntityDelta::EMPTY; PUPPET_INBOX_CAP]);
+/// Number of valid entries in `LAST_REMOTE_DELTAS`.
+static LAST_REMOTE_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Remaining grace ticks after a split->merge transition so re-elevation `SetAttention` stays isolated.
+static MERGE_GRACE_TICKS: AtomicU32 = AtomicU32::new(0);
+/// Previous step's active split flag to detect `true -> false` bubble merges automatically.
+static PREV_SPLIT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Acquire `INBOX_LOCK` with bounded spin (non-blocking fail-closed if contended).
+fn try_lock_inbox() -> bool {
+    for _ in 0..64 {
+        if INBOX_LOCK.compare_exchange(false, true, Acquire, Relaxed).is_ok() {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
+/// Return `true` when `X4MP_BUBBLE_REMERGE=2` and disjoint split-attention bubbles are currently active.
+pub(crate) fn split_routing_active() -> bool {
+    mode_now() == MODE_ACTIVE && autoid_lane::split_active()
+}
+
+/// Decode one incoming binary `X4SA` datagram from the relay socket and stage remote deltas for step apply.
+pub(crate) fn on_x4sa_datagram(data: &[u8]) {
+    if mode_now() == MODE_OFF || data.len() < FRAME_OVERHEAD {
+        return;
+    }
+    let local_slot = view_points::local_slot_now();
+    if local_slot != 0 && u32::from(data[16]) == local_slot {
+        return;
+    }
+    let mut decoded = [PuppetEntityDelta::EMPTY; MAX_DELTAS_PER_FRAME];
+    let Some((_tick, _bubble_id, count)) = puppet_sync::decode_x4sa_frame(data, &mut decoded) else {
+        return;
+    };
+    if count == 0 || !try_lock_inbox() {
+        return;
+    }
+    PUPPET_INBOX.with_mut(|inbox| {
+        let mut cur = (INBOX_COUNT.load(Relaxed) as usize).min(PUPPET_INBOX_CAP);
+        for d in decoded.iter().take(count) {
+            if d.rid == 0 {
+                continue;
+            }
+            if let Some(slot) = inbox[..cur].iter_mut().find(|e| e.rid == d.rid) {
+                *slot = *d;
+            } else if cur < PUPPET_INBOX_CAP {
+                inbox[cur] = *d;
+                cur += 1;
+            }
+        }
+        INBOX_COUNT.store(cur as u32, Release);
+    });
+    INBOX_LOCK.store(false, Release);
+}
+
+/// Capture local player ship state and transmit one MTU-safe `X4SA` puppet datagram over the relay socket.
+fn publish_local_puppet(tick: u64, local_sector_id: u32) {
+    let local_slot = view_points::local_slot_now();
+    if local_slot == 0 {
+        return;
+    }
+    let Some(ship_addr) = view_points::player_ship_addr(local_slot) else {
+        return;
+    };
+    let Some(delta) = puppet_sync::capture_entity(ship_addr, local_sector_id, 0.0) else {
+        return;
+    };
+    let mut wire = [0u8; FRAME_OVERHEAD + DELTA_WIRE_BYTES];
+    if let Some(len) = puppet_sync::encode_x4sa_frame(
+        tick,
+        local_slot as u8,
+        local_slot as u8,
+        0,
+        &[delta],
+        &mut wire,
+    ) {
+        crate::core::net::adaptive::wire_send(&wire[..len]);
+    }
+}
+
+/// Drain staged incoming `X4SA` puppet deltas on the frame thread, apply them safely, and cache for merge heal.
+fn drain_and_apply_puppets(write_live: bool) {
+    if INBOX_COUNT.load(Acquire) == 0 || !try_lock_inbox() {
+        return;
+    }
+    let mut batch = [PuppetEntityDelta::EMPTY; PUPPET_INBOX_CAP];
+    let count = PUPPET_INBOX.with_mut(|inbox| {
+        let n = (INBOX_COUNT.load(Relaxed) as usize).min(PUPPET_INBOX_CAP);
+        batch[..n].copy_from_slice(&inbox[..n]);
+        INBOX_COUNT.store(0, Release);
+        n
+    });
+    INBOX_LOCK.store(false, Release);
+
+    for d in batch.iter().take(count) {
+        LAST_REMOTE_DELTAS.with_mut(|cache| {
+            let mut n = (LAST_REMOTE_COUNT.load(Relaxed) as usize).min(PUPPET_INBOX_CAP);
+            if let Some(existing) = cache[..n].iter_mut().find(|e| e.rid == d.rid) {
+                *existing = *d;
+            } else if n < PUPPET_INBOX_CAP {
+                cache[n] = *d;
+                n += 1;
+                LAST_REMOTE_COUNT.store(n as u32, Release);
+            }
+        });
+        if let Some(remote_addr) = view_points::player_ship_addr_by_rid(d.rid) {
+            let _ = puppet_sync::apply_puppet_to_entity_banks(remote_addr, d, 0.0, write_live);
+        }
+    }
+}
+
+/// Run in-place 2-round Merkle reconciliation on cached remote bubble deltas when two bubbles merge.
+fn heal_pending_merge(local_sector_id: u32, write_live: bool) {
+    let n = (LAST_REMOTE_COUNT.load(Acquire) as usize).min(PUPPET_INBOX_CAP);
+    if n == 0 {
+        return;
+    }
+    let mut auth = [PuppetEntityDelta::EMPTY; PUPPET_INBOX_CAP];
+    let mut local = [PuppetEntityDelta::EMPTY; PUPPET_INBOX_CAP];
+    let mut count = 0usize;
+    LAST_REMOTE_DELTAS.with_mut(|cache| {
+        for d in cache.iter().take(n) {
+            if d.rid == 0 {
+                continue;
+            }
+            if let Some(addr) = view_points::player_ship_addr_by_rid(d.rid)
+                && let Some(cur) = puppet_sync::capture_entity(addr, local_sector_id, 0.0)
+            {
+                auth[count] = *d;
+                local[count] = cur;
+                count += 1;
+            }
+        }
+    });
+    if count == 0 {
+        return;
+    }
+    let _ = reconcile_sector_on_merge(
+        local_sector_id,
+        &auth[..count],
+        &mut local[..count],
+        |rid, target| {
+            view_points::player_ship_addr_by_rid(rid).is_some_and(|addr| {
+                let outcome = puppet_sync::apply_puppet_to_entity_banks(addr, target, 0.0, write_live);
+                matches!(
+                    outcome,
+                    puppet_sync::ApplyOutcome::Applied | puppet_sync::ApplyOutcome::ObservedOnly
+                )
+            })
+        },
+    );
+}
 
 /// Parse a single-digit switch value (`0..=2`), failing closed to `0` when unset or invalid.
 pub(super) const fn parse_mode(len: u32, first: u8) -> u32 {
@@ -64,12 +234,17 @@ pub(super) const fn parse_mode(len: u32, first: u8) -> u32 {
 }
 
 /// Read and cache `X4MP_BUBBLE_REMERGE` on first use (`0` off default, `1` observe, `2` active).
+/// Automatically couples to `MODE_ACTIVE` when `X4MP_SPLIT_ATTENTION=2` is enabled and `X4MP_BUBBLE_REMERGE` is unset.
 pub(crate) fn mode() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => {
             let mut text = [0u8; 4];
             let len = net::environment_variable(SWITCH_KEY, &mut text);
-            let parsed = parse_mode(len, text[0]);
+            let parsed = if len == 0 && perf_hooks::satt_mode() == MODE_ACTIVE {
+                MODE_ACTIVE
+            } else {
+                parse_mode(len, text[0])
+            };
             MODE.store(parsed, Release);
             parsed
         }
@@ -141,9 +316,29 @@ pub(crate) fn on_step_sectors(
     if is_settled_sector(local_sector_id) {
         autoid_lane::set_sector_bucket((local_sector_id & 0xff) as u8);
     }
-    autoid_lane::set_split_active(split_active && satt_on && settled);
-    if settled && merges_this_tick != 0 {
-        PENDING_MERGES.fetch_add(merges_this_tick, Relaxed);
+    let active_split = split_active && satt_on && settled;
+    let was_split = PREV_SPLIT_ACTIVE.swap(active_split, Release);
+    let merged_now = settled && (merges_this_tick != 0 || (was_split && !active_split));
+    if merged_now {
+        MERGE_GRACE_TICKS.store(3, Release);
+    }
+    let grace = MERGE_GRACE_TICKS.load(Acquire);
+    let routing_on = active_split || (satt_on && settled && grace > 0);
+    if !merged_now && grace > 0 {
+        MERGE_GRACE_TICKS.store(grace - 1, Release);
+    }
+    autoid_lane::set_split_active(routing_on);
+    if active_split {
+        // Publish local player's authoritative X4SA puppet frame at 30 Hz (every 2 steps) and apply incoming frames.
+        if tick & 1 == 0 {
+            publish_local_puppet(tick, local_sector_id);
+        }
+        drain_and_apply_puppets(m == MODE_ACTIVE);
+    }
+    if merged_now {
+        PENDING_MERGES.fetch_add(merges_this_tick.max(1), Relaxed);
+        drain_and_apply_puppets(m == MODE_ACTIVE);
+        heal_pending_merge(local_sector_id, m == MODE_ACTIVE);
     }
 }
 
@@ -205,6 +400,11 @@ pub(crate) fn restore() -> bool {
     puppet_sync::reset_stats();
     sector_heal::reset_stats();
     ORPHAN_MAP.with_mut(|m| m[0].clear());
+    INBOX_COUNT.store(0, Release);
+    LAST_REMOTE_COUNT.store(0, Release);
+    INBOX_LOCK.store(false, Release);
+    MERGE_GRACE_TICKS.store(0, Release);
+    PREV_SPLIT_ACTIVE.store(false, Release);
     LAST_TICK.store(0, Relaxed);
     PENDING_MERGES.store(0, Relaxed);
     LIVE_LOCAL_SECTOR.store(0, Relaxed);

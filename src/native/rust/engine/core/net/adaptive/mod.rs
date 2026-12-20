@@ -30,6 +30,7 @@ mod types;
 use x4::CText;
 
 use c_api::{completed_tick, mark_send_time, seal_report, send_new_report, set_source_set};
+pub(crate) use c_api::wire_send;
 use state::STATE;
 use types::{Copies, Entry, FWD_TOP_FIRST, Permit, Run, STOP_OWN_PROPOSAL};
 

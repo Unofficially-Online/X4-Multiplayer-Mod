@@ -25,7 +25,9 @@ pub fn scope() -> c_int {
         UI_PRESENT => BY_PRESENT,
         UI_VIEW => BY_VIEW,
         UI_NONE => {
-            if os::thread_id() == c_api::ui_thread() && c_api::animl_local_context() != 0 {
+            if crate::perf::bank_writer::in_walk()
+                || (os::thread_id() == c_api::ui_thread() && c_api::animl_local_context() != 0)
+            {
                 BY_CACHE
             } else {
                 BY_SIMULATION

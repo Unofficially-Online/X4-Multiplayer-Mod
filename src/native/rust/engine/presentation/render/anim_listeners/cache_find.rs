@@ -4,8 +4,12 @@ use x4::image;
 
 use super::c_api::{self, Frames};
 
-/// A frame lies in (BuildCache's start, its end] in the image at pnat_base (C: animl_under_cache).
+/// A frame lies in (BuildCache's start, its end] in the image at pnat_base (C: animl_under_cache),
+/// or the calling thread is inside a deferred `bank_writer` cache-build walk.
 pub fn under_cache(frames: &Frames) -> bool {
+    if crate::perf::bank_writer::in_walk() {
+        return true;
+    }
     for frame in frames.iter() {
         let base = c_api::native_base();
         if !base.is_null()

@@ -35,7 +35,11 @@ pub(crate) fn step_begin(tick: u64) {
     }
     if bubble_remerge::requested() {
         let _ = bubble_remerge::ensure_installed();
-        bubble_remerge::on_step(tick, x4::perf_hooks::satt_mode() == 2, 0);
+        bubble_remerge::on_step(
+            tick,
+            x4::perf_hooks::satt_is_split(),
+            x4::perf_hooks::satt_merges_this_tick(),
+        );
     }
 }
 

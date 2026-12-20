@@ -259,6 +259,16 @@ pub fn would_split_count() -> u64 {
     STATE.would_split.load(Relaxed)
 }
 
+/// Return `true` when `X4MP_SPLIT_ATTENTION=2` is active and players currently occupy `> 1` disjoint bubbles.
+pub fn is_split_active() -> bool {
+    mode() == MODE_ACTIVE && STATE.bubbles.load(Relaxed) > 1
+}
+
+/// Return the number of pairwise bubble merge transitions recorded on the most recent planned step.
+pub fn last_merges_this_tick() -> u32 {
+    STATE.last_plan.with_mut(|plan| plan[0].merges_this_tick)
+}
+
 /// Return `true` when any live player currently occupies folded `sector_id` (never sharded or strided).
 pub(super) fn is_player_sector(sector_id: u32) -> bool {
     let tick = STATE.live_tick.get();

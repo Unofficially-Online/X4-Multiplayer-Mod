@@ -553,9 +553,12 @@ extern "C" fn wake_insert_hook(
     sites::original_wake_insert()(tree, out_iter, wake_time_ptr, ctx_slot_ptr)
 }
 
-/// Detour for `U::Sector::Move` (`0x784230`): skips off-stride OOS sectors using portable keys (fail closed on `0`).
+/// Detour for `U::Sector::Move` (`0x784230`): skips off-stride OOS sectors using portable keys (fail closed on `0`),
+/// and saves/restores the sim thread's natural RNG word around split-owned player sectors so high-attention
+/// local impulses never shift the natural RNG stream seen by outside sectors.
 extern "C" fn sector_move_hook(sector_ptr: usize) {
     let mut is_oos = false;
+    let mut isolate_rng = false;
     if gate::active() && gate::boot_phase() == 3 && gate::on_frame_thread() && sector_ptr != 0 {
         let base = Address::new(sector_ptr);
         if let (Some(attention), Some(sector_rid)) = (
@@ -569,8 +572,23 @@ extern "C" fn sector_move_hook(sector_ptr: usize) {
                 OOSH_S_SKIP.fetch_add(1, Relaxed);
                 return;
             }
+            if crate::perf::bubble_remerge::split_routing_active()
+                && crate::determinism::attention::view_points::is_player_sector_rid(sector_rid)
+            {
+                isolate_rng = true;
+            }
         }
     }
+    let saved_rng = if isolate_rng {
+        let block = tls::x4_block();
+        if !block.is_null() {
+            Some((block, block.offset(x4::data::thread_state::RNG_STATE).load_plain::<u64>()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     if is_oos {
         let t0 = os::now_ns();
         sites::original_unary(IDX_SECTOR_MOVE)(sector_ptr);
@@ -578,6 +596,9 @@ extern "C" fn sector_move_hook(sector_ptr: usize) {
         OOS_SECTOR_CALLS.fetch_add(1, Relaxed);
     } else {
         sites::original_unary(IDX_SECTOR_MOVE)(sector_ptr);
+    }
+    if let Some((block, word)) = saved_rng {
+        block.offset(x4::data::thread_state::RNG_STATE).store_plain::<u64>(word);
     }
 }
 

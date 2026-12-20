@@ -345,21 +345,63 @@ fn forks(count: u32, serial: bool) -> bool {
     !serial && count >= MIN_FORK
 }
 
+/// Active thread-ID slots currently inside `bank_writer::drain()` (`Walk::build`).
+/// Lets `anim_listeners` and `timed_sweep` recognize deferred `PropagateCacheFlags` work on both
+/// `bw_owner` (frame thread) and `bw_worker` (`JobThread` helpers) even when X4's outer `BuildCache`
+/// frame is not on the call stack.
+const WALK_TID_SLOTS: usize = 32;
+static WALK_TIDS: [AtomicU32; WALK_TID_SLOTS] = [const { AtomicU32::new(0) }; WALK_TID_SLOTS];
+
+/// Return `true` if the calling thread is currently executing a `bank_writer` cache-build walk.
+pub(crate) fn in_walk() -> bool {
+    let tid = os::thread_id();
+    if tid == 0 {
+        return false;
+    }
+    WALK_TIDS.iter().any(|slot| slot.load(Acquire) == tid)
+}
+
+/// Claim a slot in `WALK_TIDS` for the calling thread while running `drain()`.
+fn walk_tid_enter(tid: u32) -> Option<usize> {
+    if tid == 0 {
+        return None;
+    }
+    for (idx, slot) in WALK_TIDS.iter().enumerate() {
+        if slot.compare_exchange(0, tid, Acquire, Relaxed).is_ok() {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Release a previously claimed `WALK_TIDS` slot on `drain()` exit.
+fn walk_tid_leave(slot: Option<usize>) {
+    if let Some(idx) = slot {
+        WALK_TIDS[idx].store(0, Release);
+    }
+}
+
 /// Run claimed jobs until none is left.
 fn drain() -> u64 {
     let (bank, now) = PASS.get();
     let count = COUNT.get();
     let mut done = 0;
-    while let Some(i) = WORK.take(count) {
-        let (component, s) = JOBS.at(i);
-        let (start, len, total, tcount) = SNAPS.at(s as usize);
-        let mut snap = [SnapEntry::EMPTY; SNAP_MAX];
-        for (j, e) in snap.iter_mut().enumerate().take(len as usize) {
-            *e = ARENA_E.at(start as usize + j);
-        }
-        Walk::new(bank, now, &snap[..len as usize], total, tcount, i as u32).build(component);
-        done += 1;
-    }
+    let tid_slot = walk_tid_enter(os::thread_id());
+    guard::finally(
+        || {
+            while let Some(i) = WORK.take(count) {
+                let (component, s) = JOBS.at(i);
+                let (start, len, total, tcount) = SNAPS.at(s as usize);
+                let mut snap = [SnapEntry::EMPTY; SNAP_MAX];
+                for (j, e) in snap.iter_mut().enumerate().take(len as usize) {
+                    *e = ARENA_E.at(start as usize + j);
+                }
+                Walk::new(bank, now, &snap[..len as usize], total, tcount, i as u32).build(component);
+                done += 1;
+            }
+        },
+        || walk_tid_leave(tid_slot),
+    );
     done
 }
 

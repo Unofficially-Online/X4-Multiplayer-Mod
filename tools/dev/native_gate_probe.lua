@@ -989,12 +989,12 @@ end
 if cfg.native_gate_nav_mesh=='async' and cfg.native_gate_nav_mesh_release=='agreed' then
  input_section('navmesh','navmesh',{
   apply=function(tick,inputs,n) return assert(gate.nav_mesh_agree(tick,n,table.concat(inputs,',')),'nav mesh agreement refused') end,
-  proposal=function() return gate.nav_mesh_report() end})
+  proposal=function(_,budget) if budget and budget<8 then return '' end return gate.nav_mesh_report() end})
 end
 if cfg.native_gate_nav_octree=='agreed' then
  input_section('octree','octree',{
   apply=function(tick,inputs,n) return assert(gate.nav_octree_agree(tick,n,table.concat(inputs,',')),'nav octree agreement refused') end,
-  proposal=function() return gate.nav_octree_report() end})
+  proposal=function(_,budget) if budget and budget<40 then return '' end return gate.nav_octree_report() end})
 end
 -- Relayed UI FFI calls (presentation/ui/replay/ui_exports.h, section 'ffi'): with native_gate_ui_exports = 'block', a UI call
 -- to an export in native_gate_ui_relay = {Name='kinds'} is refused and captured; this client sends it, and every
