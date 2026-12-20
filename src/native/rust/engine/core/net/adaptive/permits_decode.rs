@@ -13,8 +13,8 @@ use super::heads_encode::{encode_head, usable};
 use super::schedule_resolve::entry;
 use super::state::STATE;
 use super::types::{
-    ENTRIES, EPOCH_MAX, Entry, HEAD_BYTES, PILOT_MAX, PREFIX_BYTES, RING, RateEntry, STOP_DROPPED,
-    STOP_FORWARD, STOP_OWN_PROPOSAL, STOP_PLAN,
+    ENTRIES, EPOCH_MAX, Entry, HEAD_BYTES, KMAX_MAX, PILOT_MAX, PREFIX_BYTES, RING, RateEntry,
+    STOP_DROPPED, STOP_FORWARD, STOP_OWN_PROPOSAL, STOP_PLAN,
 };
 
 /// The own proposal a permit's own slot is checked against.
@@ -102,15 +102,15 @@ fn decode_fields(reply: &[u8], mut at: usize) -> Option<Fields> {
     let mut rate = RateEntry::default();
     let rate_n = usize::try_from(rate_field(&reply[at..], &mut rate)).ok()?; // ~E.N.H after the mask
     at += rate_n;
-    if at >= length
-        || reply[at] != b'|'
-        || lag > 13
-        || pilot > u64::from(PILOT_MAX)
-        || epoch > u64::from(EPOCH_MAX)
-    {
+    if at >= length || reply[at] != b'|' || !fields_in_bounds(lag, pilot, epoch) {
         return None;
     }
     Some(Fields { tick, source, epoch, start, lag, pilot, mask, gap, rate, at })
+}
+
+/// Permit numeric bounds: lag up to KMAX_MAX + 1 (25 for 120 Hz WAN), pilot <= PILOT_MAX, epoch <= EPOCH_MAX.
+fn fields_in_bounds(lag: u64, pilot: u64, epoch: u64) -> bool {
+    lag <= u64::from(KMAX_MAX) + 1 && pilot <= u64::from(PILOT_MAX) && epoch <= u64::from(EPOCH_MAX)
 }
 
 /// The position after the separator `c` at `at` (C's `at >= length || reply[at++] != c` refusal).
@@ -323,4 +323,20 @@ fn hold(f: &Fields, e: &Entry, completed: u64, clients: u32) -> u32 {
 /// C's 0/1 of a condition, kept strictly 0/1 (take compares it with a bool).
 fn c_int_of(condition: bool) -> core::ffi::c_int {
     core::ffi::c_int::from(condition)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EPOCH_MAX, KMAX_MAX, PILOT_MAX, fields_in_bounds};
+
+    /// Protocol 5 permits with 70–120 Hz lag (14..=KMAX_MAX+1) pass bounds while lag > KMAX_MAX+1 is rejected.
+    #[test]
+    fn high_hz_lag_decodes_up_to_kmax_plus_one() {
+        assert!(fields_in_bounds(13, 13, 6));
+        assert!(fields_in_bounds(14, 14, 7));
+        assert!(fields_in_bounds(u64::from(KMAX_MAX) + 1, u64::from(PILOT_MAX), u64::from(EPOCH_MAX)));
+        assert!(!fields_in_bounds(u64::from(KMAX_MAX) + 2, 14, 7));
+        assert!(!fields_in_bounds(14, u64::from(PILOT_MAX) + 1, 7));
+        assert!(!fields_in_bounds(14, 14, u64::from(EPOCH_MAX) + 1));
+    }
 }

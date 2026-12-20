@@ -14,6 +14,7 @@ typedef struct lua_State lua_State;
 #define ADAPT_STOP_DROPPED 193u
 #define ADAPT_STOP_PILOT 194u
 #define ADAPT_PILOT_MAX 30u /* PILOT_DELAY_MAX */
+#define ADAPT_KMAX_MAX 24u /* protocol 5 kmax ceiling (120 Hz WAN); permit lag up to ADAPT_KMAX_MAX + 1 */
 #define ADAPT_STOP_FORWARD 114u /* a tick run on forwarded copies: its permit names other inputs */
 #define ADAPT_STOP_FORWARD_TWICE 115u /* two different forwarded copies of one proposal */
 #define ADAPT_FWD_RING 64u

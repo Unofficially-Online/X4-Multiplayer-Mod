@@ -22,6 +22,8 @@ pub const STOP_DROPPED: u32 = 193;
 pub const STOP_PILOT: u32 = 194;
 /// The largest pilot delay an entry may carry, = PILOT_DELAY_MAX (ADAPT_PILOT_MAX).
 pub const PILOT_MAX: u32 = 30;
+/// Largest protocol 5 adaptive lookahead kmax accepted at arming (ADAPT_KMAX_MAX; lag up to KMAX_MAX + 1).
+pub const KMAX_MAX: u32 = 24;
 /// Stop: a tick run on forwarded copies whose permit names other inputs (ADAPT_STOP_FORWARD).
 pub const STOP_FORWARD: u32 = 114;
 /// Stop: two different forwarded copies of one proposal (ADAPT_STOP_FORWARD_TWICE).

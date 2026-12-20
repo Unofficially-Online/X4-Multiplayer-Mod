@@ -9,6 +9,7 @@ use super::protocol_arm::{arm, arm_forward};
 use super::schedule_resolve::{entry, is_quiet, lag_of};
 use super::state::STATE;
 use super::status_write::write_status;
+use super::types::KMAX_MAX;
 
 /// Bytes of the status method's buffer.
 const STATUS_BYTES: usize = 768;
@@ -24,12 +25,12 @@ pub fn first_wait(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.lookahead_adaptive(kmax) (C's lua_lookahead_adaptive): 1 when protocol 5 is armed with kmax 1..24.
+/// gate.lookahead_adaptive(kmax) (C's lua_lookahead_adaptive): 1 when protocol 5 is armed with 1..=KMAX_MAX.
 pub fn lookahead_adaptive(lua: &mut Lua) -> i32 {
     let k = lua.number(1);
     let ok = math::isfinite(k)
         && float::floor(k) == k
-        && (1.0..=24.0).contains(&k)
+        && (1.0..=f64::from(KMAX_MAX)).contains(&k)
         && Lua::has_set_index()
         && arm(float::to_u32_c(k));
     lua.push_flag(ok);
