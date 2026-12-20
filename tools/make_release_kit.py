@@ -502,9 +502,12 @@ def copy_dll(source, target):
     return playtest_kit.sha256(target)
 
 
-def release_of(commit, gate_sha, built):
+def release_of(commit, gate_sha, built, version=None):
     """release.json (docs/NETPLAY.md, "Releases and compatibility")."""
-    return {'release': f'{commit[:12]}-{gate_sha[:12]}', 'commit': commit, 'gate_dll_sha256': gate_sha, 'built': built}
+    out = {'release': f'{commit[:12]}-{gate_sha[:12]}', 'commit': commit, 'gate_dll_sha256': gate_sha, 'built': built}
+    if version:
+        out['version'] = str(version).strip()
+    return out
 
 
 def write_json(path, data):
@@ -605,7 +608,7 @@ def kit_text(release, master, python, crypto, sessions=()):
 
 # --- building and checking -----------------------------------------------------------------------------------------
 
-def assemble(gate_dll, out, master, python_embed, crypto_dll, root, built):
+def assemble(gate_dll, out, master, python_embed, crypto_dll, root, built, version=None):
     """Every file but the manifest; returns (release.json's data, python embed sha256 or None)."""
     commit = playtest_kit.export_repo(out / 'repo', root)
     for name in REPO_LEFT_OUT:
@@ -619,7 +622,7 @@ def assemble(gate_dll, out, master, python_embed, crypto_dll, root, built):
         python_sha = playtest_kit.sha256(python_embed)
     write_steam_menu(out)
     write_starters(out)
-    release = release_of(commit, gate_sha, built or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+    release = release_of(commit, gate_sha, built or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), version=version)
     write_json(out / 'release.json', release)
     if master:
         write_json(out / 'master.json', {'url': master})
@@ -643,7 +646,7 @@ def remove_made(out, existed):
 
 
 def build(gate_dll, out, master=None, python_embed=None, crypto_dll=None, root=ROOT, built=None, sessions=None,
-          prebuild=(), session_options=None, make=None, clean=None, starts=(), table=None):
+          prebuild=(), session_options=None, make=None, clean=None, starts=(), table=None, version=None):
     """The release kit in out (new or empty); its manifest. master is a URL or HOST[:PORT]. sessions, prebuild, starts:
     the ready-made host sessions (add_sessions)."""
     out = Path(out).resolve()   # absolute: the steam-menu step runs a child Python whose cwd is the kit
@@ -654,7 +657,7 @@ def build(gate_dll, out, master=None, python_embed=None, crypto_dll=None, root=R
     out.mkdir(parents=True, exist_ok=True)
     shipped = []
     try:
-        release, python_sha = assemble(gate_dll, out, master, python_embed, crypto_dll, root, built)
+        release, python_sha = assemble(gate_dll, out, master, python_embed, crypto_dll, root, built, version=version)
         if sessions or prebuild:
             shipped = add_sessions(out, sessions, prebuild, session_options, make=make, clean=clean, starts=starts,
                                    table=table)
@@ -726,6 +729,7 @@ def main(argv=None):
     parser.add_argument('--lanes', metavar='DIR', help='with --prebuild-sessions: the folder for the capture\'s game view')
     parser.add_argument('--steam-fix', action='store_true', help='with --prebuild-sessions: x4ls new-session --steam-fix')
     parser.add_argument('--display', type=int, metavar='N', help='with --prebuild-sessions: the monitor of the capture window (it never takes the focus)')
+    parser.add_argument('--version', metavar='X.Y.Z', help='human-readable release version stored in release.json (e.g. 0.28.6)')
     parser.add_argument('--verify', metavar='KIT', help='compare a kit folder with its kit-manifest.json')
     args = parser.parse_args(argv)
     if args.verify:
@@ -751,7 +755,7 @@ def main(argv=None):
     starts = start_names(args.prebuild_starts) if args.prebuild_starts else ()
     options = {'game': args.game, 'lanes': args.lanes, 'steam_fix': args.steam_fix, 'display': args.display}
     manifest = build(args.gate_dll, args.out, args.master, args.python_embed, args.crypto_dll, sessions=args.sessions,
-                     prebuild=prebuild, session_options=options, starts=starts)
+                     prebuild=prebuild, session_options=options, starts=starts, version=args.version)
     shipped = manifest.get('sessions') or []
     print(f'release {manifest["release"]}: {len(manifest["files"])} files in {args.out}'
           + (f'; ready-made sessions: {", ".join(shipped)}' if shipped else ''))

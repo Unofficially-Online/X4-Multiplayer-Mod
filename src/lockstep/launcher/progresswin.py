@@ -1085,7 +1085,7 @@ CHOOSE_TITLE = ('Choose the folder where X4: Foundations is installed: the folde
                 '(usually called "X4 Foundations").')
 
 
-def choose_folder(owner=None):
+def choose_folder(owner=None, title=None, allow_new_folder=False):
     """Windows' folder dialog (owned by the window, so on top of it); the folder chosen, or None."""
     class BROWSEINFOW(ctypes.Structure):
         _fields_ = [('hwndOwner', W.HWND), ('pidlRoot', ctypes.c_void_p), ('pszDisplayName', W.LPWSTR),
@@ -1098,8 +1098,9 @@ def choose_folder(owner=None):
     ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
     ole32.OleInitialize(None)   # the new dialog style needs OLE on this thread
     name = ctypes.create_unicode_buffer(260)
-    info = BROWSEINFOW(owner, None, ctypes.cast(name, W.LPWSTR), CHOOSE_TITLE,
-                       BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON, None, 0, 0)
+    flags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | (0 if allow_new_folder else BIF_NONEWFOLDERBUTTON)
+    info = BROWSEINFOW(owner, None, ctypes.cast(name, W.LPWSTR), title or CHOOSE_TITLE,
+                       flags, None, 0, 0)
     pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
     if not pidl:
         return None

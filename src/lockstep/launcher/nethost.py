@@ -134,9 +134,11 @@ class HostJob(netplay.Job):
                 own = customstarts.my_card()
             except (customstarts.CardError, OSError, ValueError) as error:
                 self.flow.log(f'netplay: the host\'s own custom start is not used: {error}')
+            if customstarts.is_pick(own):
+                own = None   # a game start pick (start:<id>) is for joiners; slot 1 uses the Host form's Start
         try:
             netkit.set_player_cards({1: own} if own else {}, self.flow.backend.work_folder() / 'cards')
-        except (netkit.KitError, OSError) as error:
+        except (netkit.KitError, customstarts.CardError, OSError) as error:
             self.flow.log(f'netplay: the host\'s own custom start is not used: {error}')
             netkit.set_player_cards({}, None)
             own = None
@@ -167,9 +169,62 @@ class HostJob(netplay.Job):
         from . import customstarts
         rows = (answer or {}).get('players')
         picked = any(customstarts.is_pick(row.get('card')) for row in rows or () if isinstance(row, dict))
-        if ((not customstarts.switch_on() and not picked and not game.get('cards_made')) or not getattr(self, 'cards_here', False)
-                or game.get('continued')):
-            return False   # a kit's own session, a continued game, a legacy one: the session stays as it is
+        if game.get('continued'):
+            new_slots = set(getattr(self, 'continue_new_slots', ()) or ())
+            if not new_slots or (not picked and not game.get('cards_made')):
+                return False
+            picks, refused = customstarts.lobby_picks(rows, self.own_slot(), self.pick_allowed())
+            picks = {k: sid for k, sid in picks.items() if k in new_slots}
+            failed = game.setdefault('cards_failed', set())
+            picks = {k: sid for k, sid in picks.items() if (k, customstarts.PICK_PREFIX + sid) not in failed}
+            notes = refused + [n for n in game.get('card_fail_notes', []) if n not in refused]
+            if notes != game.get('card_notes', []):
+                game['card_notes'] = notes
+                for note in notes:
+                    self.flow.log('netplay: ' + note + ': that player plays the default start')
+            want = {k: customstarts.PICK_PREFIX + sid for k, sid in picks.items()}
+            if want == game.get('cards_made', {}):
+                stamp = (answer or {}).get('stamp')
+                return isinstance(stamp, int) and stamp < game.get('remade_stamp', 0)
+            names = ', '.join(f'player {k}: {self.pick_label(picks[k])}' for k in sorted(picks))
+            self.flow.log(f'netplay: the continued game is made again with the new players\' chosen starts ({names or "default"})')
+            self.show('preparing', 'Updating the continued game with the new players\' starts' + (f' ({names})' if names else '') + '...',
+                      'The other players fetch it again; the game starts once everyone is ready with it.',
+                      progress={'what': 'session', 'done': 0.0})
+            master = game['master']
+            base_starts = getattr(self, 'continue_starts', {}) or {}
+            merged = {k: picks.get(k) or base_starts.get(k) for k in sorted(new_slots)}
+            merged_clean = {k: v for k, v in merged.items() if v}
+            opened = tuple(getattr(self, 'continue_open', ()) or ())
+            extra = {'open_slots': opened} if opened else {}
+            try:
+                files = self.flow.backend.continue_session(
+                    self.saved, self.session_progress, self.cancelled,
+                    players=getattr(self, 'continue_players', int(self.saved['players'])),
+                    new_start=merged_clean or None, **extra)
+            except (netkit.KitError, OSError, netplay.JobFailed) as error:
+                why = ' '.join(getattr(error, 'lines', ()) or [str(error)])[:400]
+                made = dict(want)
+                blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
+                for k in blamed or made:
+                    failed.add((k, made[k]))
+                game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the chosen starts could not be made: {why}']
+                self.flow.log(f'netplay: continued session remake with new players\' starts failed: {why}')
+                return True
+            self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
+            self.check()
+            self.prepared = self.fingerprint(files)
+            lobby_host.prepared = self.prepared
+            self.upload(master, game, files)
+            try:
+                game['remade_stamp'] = int(master.lobby(game['game_id'], game['host_ticket'], since=0, wait=0).get('stamp') or 0)
+            except netplay.master_error_types(self.net) as error:
+                self.flow.log(f'netplay: the lobby after the remade continued session was not read: {netplay.error_why(error)}')
+            game['files'] = files
+            game['cards_made'] = want
+            return True
+        if (not customstarts.switch_on() and not picked and not game.get('cards_made')) or not getattr(self, 'cards_here', False):
+            return False   # a kit's own session, a legacy one: the session stays as it is
         rules = customstarts.host_rules()
         taken, refused = customstarts.lobby_cards(rows, self.own_slot(), rules) if customstarts.switch_on() else ({}, [])
         picks, refused_picks = customstarts.lobby_picks(rows, self.own_slot(), self.pick_allowed())
@@ -191,6 +246,8 @@ class HostJob(netplay.Job):
             except (customstarts.CardError, OSError, ValueError) as error:
                 own = None
                 self.flow.log(f'netplay: the host\'s own custom start is not used: {error}')
+            if customstarts.is_pick(own):
+                own = None
             if own is not None and (1, own['sha256']) not in failed:
                 taken[1] = own
         want = {k: card['sha256'] for k, card in taken.items()}
@@ -462,6 +519,12 @@ class HostJob(netplay.Job):
             self.open_note = plan['note']
             back = [k for k in plan['open'] if k <= int(saved['players'])]
         if more or (getattr(self.request, 'open_slots', ()) and plan['open']):
+            if more:
+                self.base_start = saved.get('start') or ''
+                self.continue_players = players
+                self.continue_open = tuple(plan['open'])
+                self.continue_starts = dict(plan['starts'])
+                self.continue_new_slots = tuple(sorted(plan['starts']))
             self.flow.log(f"netplay: CONTINUE: {players - saved['players']} new player(s): "
                           + ', '.join(f"player {k} starts with {plan['starts'][k] or 'the game' + chr(39) + 's own start'}"
                                       + (' and joins while the game runs' if k in plan['open'] else '')

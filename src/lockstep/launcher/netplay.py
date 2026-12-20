@@ -47,8 +47,8 @@ RETRY_KINDS = ('HOST', 'JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')   # a failed o
 # Requests without fields. JOIN takes the code from the clipboard; HOST alone is the older page's Host (the kit's own
 # session, an invite code); JOIN<k> is a kit server's start picker (lobby.py, steamplay.py).
 SIMPLE_REQUESTS = ('BROWSE', 'START', 'READY', 'CANCEL', 'COPY', 'LEAVE', 'JOIN', 'HOST', 'FIREWALL', 'SINGLEPLAYER',
-                   'STEAMRESTART', 'OPENLOG', 'OPENSAVES', 'COPYREPORT', 'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS',
-                   'GETMODS', 'MPPROFILE')
+                   'STEAMRESTART', 'OPENLOG', 'OPENSAVES', 'CHANGESAVESDIR', 'RESETSAVESDIR', 'COPYREPORT',
+                   'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS', 'MPPROFILE')
 # MPPROFILE: the Steam-started X4's 'Restart in the multiplayer profile' (host-norestart): X4 starts again once, on the
 # Multiplayer page of its multiplayer profile, with no request: hosting and joining need no restart from there.
 # MODS|<folder>,<folder>: the Host form's mods (mods.py): the ones ticked, kept for the next games; MODS| none.
@@ -355,7 +355,10 @@ def parse_request(text):
     if text.startswith('CHATKEY|'):   # the page's "Chat key" (chatkeys.py): the keys kept for this install; empty: / and \
         return Request('CHATKEY', text=text[8:])
     if text.startswith('CARD|'):   # the page's "My custom starts": the start this player brings (customstarts.py); empty: none
-        return Request('CARD', text=clean_name(text[5:]))
+        raw = text[5:].strip()
+        if raw.startswith('start:') and START_ID.fullmatch(raw[6:]):
+            return Request('CARD', text=raw)
+        return Request('CARD', text=clean_name(raw))
     # the Host form's custom start rules; |on / |off: a player's own faction relations (own companies) allowed or not
     rules = re.fullmatch(r'CARDRULES\|(off|budget|creative)\|(\d{0,12})(?:\|(on|off))?', text)
     if rules:
@@ -420,6 +423,11 @@ def parse_request(text):
         if SAVE_ID.fullmatch(save_id):
             return Request('OPENSAVES', save=save_id)
         return None
+    if kind == 'CHANGESAVESDIR':
+        chosen = fields.strip()
+        if len(chosen) > 512 or any(ord(c) < 32 for c in chosen):
+            return None
+        return Request('CHANGESAVESDIR', text=chosen)
     if kind == 'JOINLAN':
         index_text = fields.strip()
         if not index_text.isdigit() or not 1 <= int(index_text) <= LAN_SHOWN_MAX:
@@ -1634,6 +1642,12 @@ class Flow:
         self.state = State()
         if drop_in_on():   # the page's drop-in choices (native_gate_lobby.lua drop_in_on); none while off (0.27.0)
             self.state.stick(drop_in=True)
+        from . import netkit
+        version_text = netkit.version_label(getattr(config, 'kit', None), getattr(config, 'release', ''))
+        if version_text:
+            self.state.stick(mod_version=version_text)
+        if getattr(config, 'release', ''):
+            self.state.stick(release=str(config.release))
         self.lock = threading.RLock()
         self.job = None
         self.starts = queue.Queue()
@@ -1665,9 +1679,6 @@ class Flow:
         self.load_recent_game()
         self.start_auto_reports()
         self.refresh_steam()
-        # The starts a game hosted here may have (the Host form's Start), read from this PC's game data in a thread.
-        self.host_starts = hoststarts.Starts(self.read_host_starts, log)   # assigned before it runs: show_host_starts reads it
-        self.host_starts.start(self.show_host_starts)
         # The game's mods (mods.py): the Host form's Mods rows; a joiner's missing Workshop items (GETMODS)
         self.mods_wanted = []
         self.mods_busy = False
@@ -1675,6 +1686,9 @@ class Flow:
         self._mods_gen = 0
         self._mods_pending = None
         self._mods_worker = None
+        # The starts a game hosted here may have (the Host form's Start), read from this PC's game data in a thread.
+        # Guarded by source identity so an earlier no-mods read can never overwrite a later modded read.
+        self.host_starts = hoststarts.Starts(self.read_host_starts, log)   # assigned before it runs: show_host_starts reads it
         threading.Thread(target=self.first_host_mods, name='netplay-host-mods', daemon=True).start()
         self.idle()
         self.show_player_name()
@@ -1792,7 +1806,8 @@ class Flow:
 
     def first_host_mods(self):
         """At the launcher's start: the Host form's rows, and the mods the host chose before made active (the Start list
-        then has their game starts)."""
+        then has their game starts). Only starts one host_starts read (with chosen mods active, or vanilla when none
+        are chosen) so a stale vanilla scan can never race and overwrite modded starts."""
         from . import mods
         self.show_host_mods()
         try:
@@ -1801,6 +1816,9 @@ class Flow:
             chosen = []
         if chosen:
             self.set_host_mods(chosen)
+        else:
+            initial = self.host_starts
+            initial.start(lambda rows, src=initial: self.show_host_starts(rows, expected=src))
 
     def activate_saved_mods(self, saved):
         """CONTINUE: the mods a saved game was made with, active for the game that goes on from it: the game's record (its
@@ -1821,6 +1839,7 @@ class Flow:
                                   for p in problems][:4])
             record = mods.activate(entries)
             self.log('netplay: the saved game\'s mods: ' + ', '.join(f"{m['folder']} {m['version']}" for m in record))
+            self.refresh_host_starts()
             return record
         used = mods.save_mods(game_save_head(saved.get('save'))) or {}
         if not used:
@@ -1842,7 +1861,29 @@ class Flow:
         cache.save()
         record = mods.activate(entries)
         self.log('netplay: the saved game\'s mods: ' + ', '.join(f"{m['folder']} {m['version']}" for m in record))
+        self.refresh_host_starts()
         return record
+
+    def refresh_host_starts(self):
+        """Re-read the Start table for whatever mods are currently active (e.g. after joining or continuing a modded game)
+        without touching saved host-form mod preferences."""
+        self._ensure_mods_sync()
+        with self._mods_lock:
+            pending = hoststarts.Starts(self.read_host_starts, self.log)
+            previous = self.host_starts
+            self.host_starts = pending
+            if previous is not None and previous is not pending:
+                previous.done.set()
+            self._mods_gen += 1
+            gen = self._mods_gen
+
+        def publish(rows, expected_gen=gen, expected_src=pending):
+            with self._mods_lock:
+                if self._mods_gen != expected_gen:
+                    return
+            self.show_host_starts(rows, expected=expected_src)
+
+        pending.start(publish)
 
     def chosen_mods(self):
         from . import mods
@@ -1880,7 +1921,10 @@ class Flow:
             self.show_host_mods()
 
             pending = hoststarts.Starts(self.read_host_starts, self.log)
+            previous = self.host_starts
             self.host_starts = pending   # a HOST from now on waits for the table read WITH these mods (not the old one)
+            if previous is not None and previous is not pending:
+                previous.done.set()   # unblock any waiter that was watching an unstarted/superseded Starts
             replaced = self._mods_pending
             if replaced is not None:
                 replaced[1].done.set()   # superseded before starting: unblock any waiter cleanly
@@ -1909,11 +1953,11 @@ class Flow:
                 pending.done.set()
                 continue
 
-            def publish(rows, expected_gen=gen):
+            def publish(rows, expected_gen=gen, expected_src=pending):
                 with self._mods_lock:
                     if self._mods_gen != expected_gen:
                         return
-                self.show_host_starts(rows)
+                self.show_host_starts(rows, expected=expected_src)
 
             pending.start(publish)
             pending.done.wait()
@@ -2054,10 +2098,12 @@ class Flow:
 
     def show_saved_games(self):
         """The state's saved_games (sticky): this PC's saved games, newest first; also after every session."""
-        from . import savedgames
+        from . import game, savedgames
         folder = self.saved_games_folder()
         if folder is None:
             return
+        custom = game.chosen_saves_folder() is not None
+        self.state.stick(saves_folder=str(folder), saves_folder_custom=custom)
         try:
             savedgames.tidy(folder, log=self.log)
             rows = savedgames.page_rows(folder, self.chat_name())
@@ -2104,12 +2150,14 @@ class Flow:
         read = getattr(self.backend, 'host_starts', None)
         return read(self.config.mode or 'coop') if callable(read) else None
 
-    def show_host_starts(self, rows):
+    def show_host_starts(self, rows, expected=None):
         """The page's Start choices (state field host_starts, in every phase): {id, label, page, line, story, default};
         and the starts it lists greyed (host_starts_greyed: {id, label, why}: every other start of this PC's game, the
         reason it cannot be hosted yet beside it)."""
-        default = self.default_start()
         starts = getattr(self, 'host_starts', None)
+        if expected is not None and starts is not expected:
+            return
+        default = self.default_start()
         greyed = starts.greyed() if isinstance(starts, hoststarts.Starts) else []
         self.state.stick(host_starts=[dict(row, default=True) if row['id'] == default else dict(row) for row in rows],
                          host_starts_greyed=greyed)
@@ -2212,6 +2260,15 @@ class Flow:
             return
         if request.kind == 'OPENSAVES':
             self.open_saves(request.save)
+            return
+        if request.kind == 'CHANGESAVESDIR':
+            if request.text:
+                self.change_saves_folder(request.text)
+            else:
+                threading.Thread(target=self.change_saves_folder, name='netplay-saves-dir', daemon=True).start()
+            return
+        if request.kind == 'RESETSAVESDIR':
+            self.reset_saves_folder()
             return
         if request.kind == 'REPORT':
             self.send_report(request)
@@ -2538,6 +2595,91 @@ class Flow:
         except Exception as error:   # noqa: BLE001 - a line for the page, never a failed request
             self.log(f'netplay: the saves folder did not open: {error}')
             self.note(f'The saves folder did not open. Folder: {target}')
+
+    @staticmethod
+    def _pick_saves_folder():
+        """Open a native folder picker for the user's multiplayer saves folder; returns path string or None."""
+        title = 'Choose where X4 Online keeps your multiplayer saves'
+        if os.name == 'nt':
+            from . import progresswin
+            return progresswin.choose_folder(title=title, allow_new_folder=True)
+        if sys.platform == 'darwin':
+            res = subprocess.run(['osascript', '-e', f'POSIX path of (choose folder with prompt "{title}")'],
+                                 capture_output=True, text=True)
+            return res.stdout.strip() or None if res.returncode == 0 else None
+        for cmd in (['zenity', '--file-selection', '--directory', f'--title={title}'],
+                    ['kdialog', '--getexistingdirectory', str(Path.home()), '--title', title]):
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                if res.returncode == 0 and res.stdout.strip():
+                    return res.stdout.strip()
+                return None
+            except FileNotFoundError:
+                continue
+        return None
+
+    def change_saves_folder(self, chosen_path=''):
+        """CHANGESAVESDIR[|<path>]: let the player pick a folder (e.g. on a secondary drive) for multiplayer saves,
+        relocate existing saves off a full boot drive, persist the setting, and refresh the saved games list."""
+        from . import game, saves as _saves
+        picker = getattr(self.backend, 'pick_saves_folder', None)
+        if not chosen_path:
+            try:
+                chosen_path = (picker() if callable(picker) else self._pick_saves_folder()) or ''
+            except Exception as error:   # noqa: BLE001
+                self.log(f'netplay: folder picker failed: {error}')
+                self.note('Could not open the folder picker.')
+                return
+        chosen_path = str(chosen_path).strip()
+        if not chosen_path:
+            return
+        try:
+            target = Path(chosen_path).expanduser().resolve()
+            target.mkdir(parents=True, exist_ok=True)
+            probe = target / f'.x4online-write-test-{os.getpid()}'
+            probe.write_text('ok', encoding='utf-8')
+            probe.unlink(missing_ok=True)
+        except OSError as error:
+            self.log(f'netplay: saves folder not writable ({chosen_path}): {error}')
+            self.note(f'That folder cannot be used ({error.strerror or error}). Pick another folder.')
+            return
+        old_folder = self.saved_games_folder()
+        moved = 0
+        if old_folder is not None:
+            try:
+                moved = _saves.relocate_saves(old_folder, target, log=self.log)
+            except OSError as error:
+                self.log(f'netplay: moving saves to {target} failed: {error}')
+        setter = getattr(self.backend, 'set_saves_folder', None)
+        try:
+            if callable(setter):
+                setter(target)
+            else:
+                game.save_saves_folder(target)
+        except OSError as error:
+            self.log(f'netplay: could not save saves_dir setting: {error}')
+            self.note(f'Could not save the folder setting ({error.strerror or error}).')
+            return
+        self.log(f'netplay: saves folder set to {target} (moved {moved} save group(s))')
+        self.show_saved_games()
+        extra = f' (moved {moved} save folder(s) from the previous drive)' if moved else ''
+        self.note(f'Saves folder set to {target}{extra}.')
+
+    def reset_saves_folder(self):
+        """RESETSAVESDIR: clear custom saves_dir back to the default .local/runs folder."""
+        from . import game
+        setter = getattr(self.backend, 'set_saves_folder', None)
+        try:
+            if callable(setter):
+                setter(None)
+            else:
+                game.save_saves_folder(None)
+        except OSError as error:
+            self.log(f'netplay: could not reset saves_dir setting: {error}')
+            self.note(f'Could not reset the saves folder ({error.strerror or error}).')
+            return
+        self.show_saved_games()
+        self.note('Saves folder reset to the default location.')
 
     def help_lines(self):
         """What to try after a host or join that stood still, and where the log is."""

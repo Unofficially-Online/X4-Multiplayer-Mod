@@ -1195,6 +1195,11 @@ class LobbyBackend(netplay.Backend):
     def saved_games_folder(self):
         return Path(self.o.runs)
 
+    def set_saves_folder(self, folder):
+        chosen = game.save_saves_folder(folder)
+        self.o.runs = chosen if chosen is not None else (session.ROOT / '.local/runs')
+        return self.o.runs
+
     def chat_name(self):
         """This player's name (playername.resolve): --chat-name, the page's, a /name of its profile, its Steam name."""
         return self.player_name()[0]
@@ -1822,6 +1827,8 @@ def run_once(o, log=print, kept=None):
     elif lobby.lane_in_use(o.state, o.lane, log):
         raise SystemExit(f'lane {o.lane} is in use: its X4 window is still open')
     o.master_url = master_url(o, kit)
+    if Path(o.runs) == session.ROOT / '.local/runs':
+        o.runs = game.default_runs(session.ROOT)
     run_dir = o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-lobby{o.lane}')
     run_dir.mkdir(parents=True)
     log = run_log(run_dir, log)

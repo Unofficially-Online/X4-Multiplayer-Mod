@@ -1335,10 +1335,15 @@ class HelperBackend(netplay.Backend):
         """The starts the Host form offers: this PC's game data (the X4 Steam starts), read in the flow's thread."""
         return self.helper.host_starts(mode)
 
-    # saved games (savedgames.py): the runs folder x4ls lobby --request writes (the kit's .local/runs)
+    # saved games (savedgames.py): the runs folder x4ls lobby --request writes (user's chosen saves_dir or .local/runs)
     def saved_games_folder(self):
-        from . import session
-        return session.ROOT / '.local/runs'
+        from . import game, session
+        return game.default_runs(session.ROOT)
+
+    def set_saves_folder(self, folder):
+        from . import game, session
+        chosen = game.save_saves_folder(folder)
+        return chosen if chosen is not None else (session.ROOT / '.local/runs')
 
     def chat_name(self):
         """This player's name (playername.resolve): the page's, a /name kept in the multiplayer profile (the first

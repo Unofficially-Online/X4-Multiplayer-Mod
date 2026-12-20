@@ -470,11 +470,11 @@ def host_entries(install, names, cache=None, workshop=None):
 
 
 def page_rows(install, names, workshop=None):
-    """The Host form's mod rows: {folder, label, on, workshop} of every installed mod, by name."""
+    """The Host form's mod rows: {folder, label, version, on, workshop} of every installed mod, by name."""
     local = installed(install, workshop)
     names = set(names)
-    rows = [{'folder': name, 'label': label(entry)[:TEXT_MAX], 'on': bool(picked(name, entry, names)),
-             'workshop': entry['workshop']}
+    rows = [{'folder': name, 'label': label(entry)[:TEXT_MAX], 'version': str(entry.get('version') or '')[:TEXT_MAX],
+             'on': bool(picked(name, entry, names)), 'workshop': entry['workshop']}
             for name, entry in local.items()]
     return sorted(rows, key=lambda row: row['label'].lower())
 

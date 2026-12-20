@@ -60,13 +60,26 @@ def name_key(name):
 
 
 def save_files(runs):
-    """Every sidecar of a session save under the runs folder (RUN/saves/*.json, player/*.json, milestones/*.json)."""
+    """Every sidecar of a session save under the runs folder (RUN/saves/*.json, player/*.json, milestones/*.json),
+    plus direct saves placed in the chosen saves folder itself (*.json, saves/*.json, player/*.json, milestones/*.json)."""
     runs = Path(runs)
     if not runs.is_dir():
         return []
-    found = []
-    for pattern in ('*/saves/*.json', '*/saves/player/*.json', '*/saves/milestones/*.json'):
-        found += runs.glob(pattern)
+    found, seen = [], set()
+    patterns = (
+        '*/saves/*.json', '*/saves/player/*.json', '*/saves/milestones/*.json',
+        'saves/*.json', 'saves/player/*.json', 'saves/milestones/*.json',
+        'player/*.json', 'milestones/*.json', '*.json',
+    )
+    for pattern in patterns:
+        for path in runs.glob(pattern):
+            try:
+                key = str(path.resolve())
+            except OSError:
+                key = str(path)
+            if key not in seen:
+                seen.add(key)
+                found.append(path)
     return found
 
 

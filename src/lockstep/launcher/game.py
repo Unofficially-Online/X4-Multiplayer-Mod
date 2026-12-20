@@ -93,6 +93,32 @@ def chosen_folder(local=None):
     return Path(folder) if isinstance(folder, str) and folder.strip() else None
 
 
+def chosen_saves_folder(local=None):
+    """Custom folder where the player chose to store multiplayer saves/runs, or None for default (.local/runs)."""
+    folder = read_settings(local).get('saves_dir')
+    return Path(folder) if isinstance(folder, str) and folder.strip() else None
+
+
+def save_saves_folder(folder, local=None):
+    """Persist a custom multiplayer saves folder in launcher-settings.json (None clears back to default)."""
+    data = read_settings(local)
+    if folder is None or not str(folder).strip():
+        data.pop('saves_dir', None)
+    else:
+        data['saves_dir'] = str(Path(folder).expanduser().resolve())
+    write_settings(data, local=local)
+    return chosen_saves_folder(local=local)
+
+
+def default_runs(root=None, local=None):
+    """Effective runs/saves root: the user's chosen saves_dir if configured, else <root>/.local/runs."""
+    chosen = chosen_saves_folder(local=local)
+    if chosen is not None:
+        return chosen
+    base = Path(root) if root is not None else LOCAL.parent
+    return base / '.local/runs'
+
+
 def steam_install(steam=None):
     """X4 in one of the Steam libraries this PC's Steam knows, or None (no Steam, no X4 there)."""
     try:

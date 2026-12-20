@@ -148,6 +148,46 @@ def kit_root_of_checkout(root=None):
     return None
 
 
+def kit_version(kit=None):
+    """Best-effort human-readable X4 Online version ('0.28.6') from release.json, VERSION file, Windows registry, or
+    installed-version.txt; '' when running from an unversioned dev checkout."""
+    info = getattr(kit, 'release_info', None)
+    if isinstance(info, dict):
+        ver = str(info.get('version') or '').strip()
+        if ver:
+            return ver
+    root = getattr(kit, 'root', None)
+    if root:
+        root = Path(root)
+        for cand in (root / 'VERSION', root.parent / 'VERSION', root / 'repo' / '.local' / 'installed-version.txt'):
+            try:
+                if cand.is_file():
+                    ver = cand.read_text(encoding='utf-8', errors='replace').strip().splitlines()[0].strip()
+                    if ver:
+                        return ver
+            except OSError:
+                pass
+    try:
+        from . import progresswin
+        ver = str(progresswin.kit_version() or '').strip()
+        if ver:
+            return ver
+    except Exception:   # noqa: BLE001
+        pass
+    return ''
+
+
+def version_label(kit=None, release=''):
+    """Short version label for the Hosting/Multiplayer menu (e.g. 'X4 Online v0.28.6', or 'X4 Online (<hash>)')."""
+    ver = kit_version(kit)
+    if ver:
+        return f'X4 Online v{ver.lstrip("v")}'
+    rel = str(release or (getattr(kit, 'release', '') if kit is not None else '') or '').strip()
+    if rel:
+        return f'X4 Online ({rel[:12]})'
+    return ''
+
+
 class Kit:
     """What this launcher plays with (see the module text). root: the kit folder (None: this checkout alone)."""
 
@@ -182,6 +222,11 @@ class Kit:
         if not isinstance(data, dict) or not RELEASE.fullmatch(str(data.get('release', ''))):
             raise KitError(f'{path} names no release')
         return data
+
+    @property
+    def version(self):
+        """Human-readable release version (e.g. '0.28.6'), or '' when unknown (dev tree)."""
+        return kit_version(self)
 
     @property
     def server_file(self):

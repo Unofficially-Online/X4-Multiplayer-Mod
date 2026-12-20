@@ -1327,10 +1327,26 @@ function lobby.my_card_choices()
   -- the game's own starts a player may take (starts-mod: a base game start, a game mod's start with its own copy;
   -- CARD|start:<id>): the host's game checks the pick against its own start's list (customstarts.lobby_picks)
   local starts = type(lobby.state.host_starts) == 'table' and lobby.state.host_starts or {}
+  local host_universe = nil
+  local gstart = type(lobby.state) == 'table' and type(lobby.state.game) == 'table' and lobby.state.game.start or nil
+  if type(gstart) == 'string' and gstart ~= '' then
+    for _, entry in ipairs(starts) do
+      if type(entry) == 'table' and entry.id == gstart and type(entry.universe) == 'string' then
+        host_universe = entry.universe
+        break
+      end
+    end
+  end
   for i = 1, math.min(#starts, 64) do
     local entry = starts[i]
     local id = type(entry) == 'table' and type(entry.id) == 'string' and entry.id or ''
-    if #id <= 34 and id:match('^[a-z0-9_]+$') and (entry.galaxy ~= true or entry.players == true) and entry.universe == nil then
+    local fits
+    if host_universe then
+      fits = entry.universe == host_universe and entry.others == true
+    else
+      fits = (entry.galaxy ~= true or entry.players == true) and entry.universe == nil
+    end
+    if #id <= 64 and id:match('^[a-z0-9_]+$') and fits then
       local label = (type(entry.label) == 'string' and entry.label ~= '' and entry.label or id):gsub('[%c|]', '')
       choices[#choices + 1] = {id = 'start' .. i, text = label .. (entry.galaxy == true and ' (a copy for you)' or ' (game start)'),
         icon = '', displayremoveoption = false, card = 'start:' .. id}
@@ -2386,13 +2402,45 @@ function lobby.mods_list()
           on = pending.on == true
         end
       end
-      out[#out + 1] = {folder = entry.folder, label = entry.label, on = on, workshop = entry.workshop}
+      out[#out + 1] = {folder = entry.folder, label = entry.label, version = entry.version, on = on, workshop = entry.workshop}
     end
   end
   return out
 end
+function lobby.version_text()
+  local st = type(lobby.state) == 'table' and lobby.state or nil
+  local mv = st and type(st.mod_version) == 'string' and st.mod_version or ''
+  if mv ~= '' then
+    return mv
+  end
+  local rel = st and type(st.release) == 'string' and st.release or ''
+  if rel ~= '' then
+    return 'X4 Online (' .. rel:sub(1, 12) .. ')'
+  end
+  return nil
+end
+function lobby.saves_folder_text()
+  local st = type(lobby.state) == 'table' and lobby.state or nil
+  local path = st and type(st.saves_folder) == 'string' and st.saves_folder or ''
+  if path == '' then
+    return '', ''
+  end
+  local short = path
+  if #short > 52 then
+    short = short:sub(1, 18) .. '...' .. short:sub(-31)
+  end
+  return short, path
+end
 function lobby.mod_label(entry)
-  return field(entry.label or entry.folder, MAX_NAME_BYTES * 2)
+  local base = field(entry.label or entry.folder, MAX_NAME_BYTES * 2)
+  local ver = type(entry.version) == 'string' and entry.version:match('^%s*(.-)%s*$') or ''
+  if ver ~= '' then
+    ver = ver:gsub('^[vV]', '')
+    if not string.find(string.lower(base), string.lower(ver), 1, true) then
+      return base .. ' (v' .. ver .. ')'
+    end
+  end
+  return base
 end
 function lobby.mods_send(folder, on)
   local want = on == true
@@ -2999,10 +3047,19 @@ local function continue_rows(rows)
   rows[#rows + 1] = button('x4lan_lobby_opensaves', 'Saved games', 'Open saves folder', function()
     request('OPENSAVES')
   end, true, 'Open the folder where X4 Online keeps your multiplayer saves')
+  rows[#rows + 1] = button('x4lan_lobby_changesaves', 'Save location', 'Change saves folder ...', function()
+    request('CHANGESAVESDIR')
+  end, free, 'Choose a folder on another drive for X4 Online multiplayer saves (moves existing saves automatically)')
+  if type(lobby.state) == 'table' and lobby.state.saves_folder_custom == true then
+    rows[#rows + 1] = button('x4lan_lobby_resetsaves', 'Save location', 'Reset to default folder', function()
+      request('RESETSAVESDIR')
+    end, free, 'Switch back to the default X4 Online saves folder')
+  end
 end
 
 local function host_rows(rows)
-  rows[#rows + 1] = header('Host a game')
+  local ver = lobby.version_text()
+  rows[#rows + 1] = header(ver and ('Host a game  (' .. ver .. ')') or 'Host a game')
   local function visibility()
     return form.public and 'Public' or 'Private'
   end
@@ -4174,7 +4231,7 @@ local function forms_table(form_table, width)
   UI.button(row, 4, 1, lobby.taken_label('Join', 'JOINCODE'), join_typed, free(), 'Join the game of the code typed above', action_error('x4lan_lobby_joincode'))
   form_table:addEmptyRow(UI.SECTION / 2)
   UI.line(form_table, cols, 1)
-  UI.section(form_table, cols, 'Host a game')
+  UI.section(form_table, cols, 'Host a game', lobby.version_text(), 1, 2)
   row = form_table:addRow({id = 'x4lan_lobby_name'}, {})
   UI.text(row, 1, 1, 'Game name', free() and 'label' or 'inactive')
   native.edit(UI.cell(row, 2, 3), 'x4lan_lobby_name', {name = 'Game name', hint = DEFAULT_GAME_NAME, max = MAX_NAME_BYTES,
@@ -4382,9 +4439,45 @@ local function forms_table(form_table, width)
       end
     end
     row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
+    UI.button(row, 1, 2, 'Change saves folder', function()
+      request('CHANGESAVESDIR')
+    end, free(), 'Choose a folder on another drive for X4 Online multiplayer saves (moves existing saves automatically)',
+      action_error('x4lan_lobby_changesaves'))
     UI.button(row, 3, 2, 'Open saves folder', function()
       request('OPENSAVES')
     end, true, 'Open the folder where X4 Online keeps your multiplayer saves', action_error('x4lan_lobby_opensaves'))
+    local short_dir, full_dir = lobby.saves_folder_text()
+    if short_dir ~= '' then
+      row = form_table:addRow(state.saves_folder_custom == true and {id = 'x4lan_lobby_resetsaves'} or false, {})
+      UI.text(row, 1, state.saves_folder_custom == true and 3 or cols, 'Saves folder: ' .. short_dir, 'info', nil, full_dir)
+      if state.saves_folder_custom == true then
+        UI.button(row, 4, 1, 'Reset', function()
+          request('RESETSAVESDIR')
+        end, free(), 'Switch back to the default X4 Online saves folder', action_error('x4lan_lobby_resetsaves'))
+      end
+    end
+  else
+    local short_dir, full_dir = lobby.saves_folder_text()
+    if short_dir ~= '' then
+      form_table:addEmptyRow(UI.SECTION / 2)
+      UI.line(form_table, cols, 1)
+      UI.section(form_table, cols, 'Saves folder')
+      row = form_table:addRow(false, {})
+      UI.text(row, 1, cols, short_dir, 'info', nil, full_dir)
+      row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
+      UI.button(row, 1, 2, 'Change saves folder', function()
+        request('CHANGESAVESDIR')
+      end, free(), 'Choose a folder on another drive for X4 Online multiplayer saves (moves existing saves automatically)',
+        action_error('x4lan_lobby_changesaves'))
+      UI.button(row, 3, state.saves_folder_custom == true and 1 or 2, 'Open folder', function()
+        request('OPENSAVES')
+      end, true, 'Open the folder where X4 Online keeps your multiplayer saves', action_error('x4lan_lobby_opensaves'))
+      if state.saves_folder_custom == true then
+        UI.button(row, 4, 1, 'Reset', function()
+          request('RESETSAVESDIR')
+        end, free(), 'Switch back to the default X4 Online saves folder', action_error('x4lan_lobby_resetsaves'))
+      end
+    end
   end
   local steam = type(state.steam_play) == 'table' and state.steam_play or nil
   if steam then
@@ -5054,6 +5147,24 @@ function native.game_view(options, frame, head)
       UI.section(head, 5, 'Game', nil, 2)
       local row = head:addRow(false, {interactive = false})
       UI.text(row, 2, 4, table.concat(parts, ' · '), 'label')
+    end
+  end
+  if not state.host and (state.phase == 'waiting' or state.phase == 'joined') and lobby.my_cards() then
+    local info = native.slot_info_of(state)
+    local own_info = info[tonumber(state.slot) or 0]
+    local is_saved_slot = type(own_info) == 'table' and own_info.new ~= true and (own_info.last ~= '' or own_info.yours == true)
+    if not is_saved_slot then
+      local choices, current = lobby.my_card_choices()
+      if #choices > 1 then
+        UI.spacer(head, 8)
+        UI.section(head, 5, 'Your start', nil, 2)
+        local pick_row = head_row(head, {id = 'x4lan_lobby_joinstart'}, {})
+        UI.text(pick_row, 2, 1, 'Start', 'label', nil, 'Choose which game start (or modded start) you begin in before the host presses Start')
+        UI.dropdown(pick_row, 3, 3, choices, current, function(id)
+          local text = lobby.choose_card(choices, id)
+          if text then request(text) end
+        end, true, 'Pick your own start for this game; the host builds the session with everyone\'s chosen starts when pressing Start', 'joinstart')
+      end
     end
   end
   UI.spacer(head, 6)

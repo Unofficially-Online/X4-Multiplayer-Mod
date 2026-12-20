@@ -1450,7 +1450,7 @@ def is_late_hull(saved):
 def pool_factions(save):
     """The pool factions (x4lan_player<k>) a save has: {k}."""
     found = set()
-    pattern = re.compile(rb'<faction id="x4lan_player([1-8])"')
+    pattern = re.compile(rb'<faction\b[^>]*\bid="x4lan_player([1-8])"')
     with gz_lines(save) as source:
         for line in source:
             if b'x4lan_player' in line:

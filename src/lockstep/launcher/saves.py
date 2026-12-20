@@ -267,6 +267,7 @@ def _move_replace(source, target):
     """Move `source` to `target`, falling back to atomic copy-and-unlink on EXDEV (cross-device mounts, e.g. Linux
     SteamLibrary on a secondary drive -> ~/.local/share/x4-online, R-FWA6)."""
     source, target = Path(source), Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
     try:
         source.replace(target)
     except OSError as error:
@@ -280,6 +281,82 @@ def _move_replace(source, target):
             part.unlink(missing_ok=True)
             raise
         source.unlink()
+
+
+def _copy_tree_move(src_dir, dst_dir):
+    """Move every file under `src_dir` into `dst_dir` (cross-drive safe) without overwriting existing targets."""
+    src_dir, dst_dir = Path(src_dir), Path(dst_dir)
+    moved_files = 0
+    for root, _dirs, files in os.walk(src_dir):
+        rel = Path(root).relative_to(src_dir)
+        out_dir = dst_dir / rel
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            src_file = Path(root) / name
+            dst_file = out_dir / name
+            if dst_file.exists():
+                continue
+            _move_replace(src_file, dst_file)
+            moved_files += 1
+    for root, _dirs, _files in os.walk(src_dir, topdown=False):
+        try:
+            Path(root).rmdir()
+        except OSError:
+            pass
+    return moved_files
+
+
+def relocate_saves(old_dir, new_dir, log=print):
+    """Move existing multiplayer save folders and loose save/sidecar pairs from `old_dir` to `new_dir`.
+    Cross-drive safe (frees space on a full boot drive immediately). Returns the count of save groups/files moved."""
+    old_dir = Path(old_dir).expanduser().resolve()
+    new_dir = Path(new_dir).expanduser().resolve()
+    new_dir.mkdir(parents=True, exist_ok=True)
+    if old_dir == new_dir or not old_dir.is_dir():
+        return 0
+    try:
+        if new_dir.is_relative_to(old_dir) or old_dir.is_relative_to(new_dir):
+            return 0
+    except ValueError:
+        pass
+    moved = 0
+    for child in sorted(old_dir.iterdir()):
+        if child.is_dir() and (child / 'saves').is_dir():
+            target = new_dir / child.name
+            try:
+                if _copy_tree_move(child / 'saves', target / 'saves') > 0:
+                    moved += 1
+                for meta in ('desync-status.json', 'summary.json'):
+                    src_meta = child / meta
+                    if src_meta.is_file() and not (target / meta).exists():
+                        _move_replace(src_meta, target / meta)
+            except OSError as error:
+                log(f'saves: could not move {child.name} to {new_dir}: {error}')
+    for sub in ('saves', 'player', 'milestones'):
+        src_sub = old_dir / sub
+        if src_sub.is_dir():
+            try:
+                if _copy_tree_move(src_sub, new_dir / sub) > 0:
+                    moved += 1
+            except OSError as error:
+                log(f'saves: could not move {sub} to {new_dir}: {error}')
+    for sidecar in sorted(old_dir.glob('*.json')):
+        try:
+            data = json.loads(sidecar.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get('format') != SIDECAR_FORMAT:
+            continue
+        save_name = Path(str(data.get('file') or '')).name
+        if save_name and (old_dir / save_name).is_file() and not (new_dir / save_name).exists():
+            try:
+                _move_replace(old_dir / save_name, new_dir / save_name)
+                if not (new_dir / sidecar.name).exists():
+                    _move_replace(sidecar, new_dir / sidecar.name)
+                moved += 1
+            except OSError as error:
+                log(f'saves: could not move {save_name} to {new_dir}: {error}')
+    return moved
 
 
 def _needs_xml_name_patch(path, description):

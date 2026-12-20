@@ -783,6 +783,8 @@ class JoinJob(netplay.Job):
             raise netplay.JobFailed(problems[0]['line'], *[p['line'] for p in problems[1:]][:3])
         mods.activate(entries)
         self.flow.log('netplay: this PC runs the game\'s mods: ' + ', '.join(f"{e['folder']} ({e['path']})" for e in entries))
+        if hasattr(self.flow, 'refresh_host_starts'):
+            self.flow.refresh_host_starts()
 
     def install(self, files):
         """X4 with the session, then its Multiplayer page: this player is ready only once the page is up (or the wait
