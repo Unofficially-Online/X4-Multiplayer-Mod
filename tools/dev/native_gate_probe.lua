@@ -14810,12 +14810,13 @@ function mp_menu.split_gate()
  -- test only (the control of a forced desync, native_gate_test_desync={...,refuse=false}): the gate is never told, a
  -- differing reference stops the session as on 0.27.2
  if type(cfg.native_gate_test_desync)=='table' and cfg.native_gate_test_desync.refuse==false then return end
- local state=mp_menu.split_now()=='apart' and 'apart' or 'in_sync'
+ local satt_on=gate.split_attention_state and select(1,gate.split_attention_state())==2
+ local state=(mp_menu.split_now()=='apart' or satt_on) and 'apart' or 'in_sync'
  pcall(gate.ui_replay_split,state)
  if state~=mp_menu.split_gated then
   mp_menu.split_gated=state
   local held=gate.stop_held and select(2,pcall(gate.stop_held))
-  log('UI_REF_SPLIT state='..state..(type(held)=='string' and (' '..(held:match('held=%d+') or '')) or ''))
+  log('UI_REF_SPLIT state='..state..(satt_on and ' satt=2' or '')..(type(held)=='string' and (' '..(held:match('held=%d+') or '')) or ''))
  end
  mp_menu.stop_held_rows()
 end
