@@ -516,7 +516,7 @@ class RatePolicy:
                 elif share > self.keep and steady_share <= self.keep:
                     transient_freeze = True
                 self.prev_within_budget = share <= self.keep
-                heavy = (not transient_freeze) and steady_share > self.keep
+                heavy = (not transient_freeze) and share > self.keep and steady_share > self.keep
             else:
                 steady_share = share
                 heavy = False
