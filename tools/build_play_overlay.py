@@ -507,7 +507,7 @@ def main(argv=None):
         if session_data.get('players') != args.players or session_data.get('mode') != args.mode:
             raise SystemExit(f"--session: {session_data.get('players')} players in {session_data.get('mode')} mode, not "
                              f'{args.players} in {args.mode}')
-        if not args.join_package and not args.join_early and sha256(args.snapshot) != session_data.get('snapshot', {}).get('sha256'):
+        if not args.join_package and not args.join_early and (args.snapshot_sha or sha256(args.snapshot)) != session_data.get('snapshot', {}).get('sha256'):
             raise SystemExit('--session: --snapshot is not its session save')
     opened = open_slots(args.open, args.players)
     rejoined = rejoin_slots(args.rejoin, args.players, opened)
