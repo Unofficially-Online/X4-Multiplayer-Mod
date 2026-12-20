@@ -41,6 +41,7 @@ X4_FOLDER = 'X4 Foundations'
 PLATFORM_ENV = 'X4ONLINE_PLATFORM'
 PLATFORM = 'linux-proton'
 HOME_ENV = 'X4ONLINE_HOME'          # the install's data folder (~/.local/share/x4-online); the run script sets it
+GAME_ENV = 'X4ONLINE_GAME'          # an X4 Foundations folder the player chose (overrides Steam library search)
 PROTON_ENV = 'X4ONLINE_PROTON'      # a Proton folder the player chose (overrides the discovery)
 PROTON_LOG_ENV = 'X4ONLINE_PROTON_LOG'   # 1: Proton's own log (PROTON_LOG) into <data>/logs
 FLATPAK_ID = 'com.valvesoftware.Steam'
@@ -173,21 +174,64 @@ class Setup:
             'documents': str(self.documents), 'x4_profiles': str(self.documents / 'Egosoft/X4')}
 
 
-def find_x4(roots):
-    """(Steam folder, library, X4's folder) of the first Steam that has X4, or Problem."""
+def _x4_exe(folder):
+    """True when folder holds X4's Windows executable (X4.exe, case-insensitive fallback for unusual mounts)."""
+    folder = Path(folder)
+    if (folder / 'X4.exe').is_file():
+        return True
+    try:
+        return any(p.name.lower() == 'x4.exe' and p.is_file() for p in folder.iterdir())
+    except OSError:
+        return False
+
+
+def _app_folders(libs, app_id, fallback=None):
+    """Yield every (library, folder) where app_id has a manifest or fallback common folder across all libraries."""
+    seen = set()
+    for library in libs:
+        manifest = Path(library) / f'steamapps/appmanifest_{app_id}.acf'
+        if manifest.is_file():
+            installdir = vdf_get(read_vdf(manifest), 'AppState', 'installdir') or fallback
+            if installdir:
+                folder = Path(library) / 'steamapps/common' / installdir
+                key = str(folder)
+                if key not in seen:
+                    seen.add(key)
+                    yield Path(library), folder
+    if fallback:
+        for library in libs:
+            folder = Path(library) / 'steamapps/common' / fallback
+            key = str(folder)
+            if folder.is_dir() and key not in seen:
+                seen.add(key)
+                yield Path(library), folder
+
+
+def find_x4(roots, environ=None):
+    """(Steam folder, library, X4's folder) of the first Steam + library that actually holds X4.exe, or Problem.
+    Scans every library of every Steam root so a stale appmanifest_392160.acf or old native folder in one library
+    never shadows a real Proton install with X4.exe in another library. Honors X4ONLINE_GAME if set."""
+    environ = os.environ if environ is None else environ
     if not roots:
         raise Problem('no-steam', ['X4 Online found no Steam in your home folder (native, Flatpak or snap Steam).',
                                    'Install Steam, sign in, install X4: Foundations, then run this again.'])
-    native = None
+    chosen = environ.get(GAME_ENV, '').strip()
+    if chosen:
+        game = Path(chosen)
+        if not _x4_exe(game):
+            raise Problem('native-build', [*FORCE_PROTON_STEPS, f'({GAME_ENV}={game}, without X4.exe.)'])
+        library = game.parent.parent.parent if game.parent.name == 'common' and game.parent.parent.name == 'steamapps' else roots[0]
+        return roots[0], library, game
+    native = []
     for root in roots:
-        library, game = app_folder(libraries(root), APP_ID, X4_FOLDER)
-        if game is None:
-            continue
-        if (game / 'X4.exe').is_file():
-            return root, library, game
-        native = native or game
-    if native is not None:
-        raise Problem('native-build', [*FORCE_PROTON_STEPS, f'(X4 found in {native}, without X4.exe.)'])
+        for library, game in _app_folders(libraries(root), APP_ID, X4_FOLDER):
+            if _x4_exe(game):
+                return root, library, game
+            if game.is_dir():
+                native.append(game)
+    if native:
+        listed = ', '.join(str(p) for p in native)
+        raise Problem('native-build', [*FORCE_PROTON_STEPS, f'(X4 found in {listed}, without X4.exe.)'])
     raise Problem('no-x4', ['X4: Foundations is not installed in this Steam (' + ', '.join(map(str, roots)) + ').',
                             'Install it in Steam, set it to Proton (Properties..., Compatibility), start it once, then '
                             'run this again.'])
@@ -324,12 +368,18 @@ def discover(home=None, environ=None):
     """This PC's Setup, or Problem (what is missing, in the player's words)."""
     environ = os.environ if environ is None else environ
     roots = steam_roots(home)
-    root, library, game = find_x4(roots)
+    root, library, game = find_x4(roots, environ=environ)
+    libs = libraries(root)
     compatdata = library / 'steamapps/compatdata' / APP_ID
+    if not (compatdata / 'pfx').is_dir():
+        for other in [root, *libs]:
+            cand = Path(other) / 'steamapps/compatdata' / APP_ID
+            if (cand / 'pfx').is_dir():
+                compatdata = cand
+                break
     if not (compatdata / 'pfx').is_dir():
         raise Problem('no-prefix', ['X4 has not run under Proton on this PC yet (no ' + str(compatdata / 'pfx') + ').',
                                     'Start X4 once from Steam (to the main menu, then quit), then run this again.'])
-    libs = libraries(root)
     proton, how = choose_proton(roots, libs, compatdata, environ)
     entry = runtime_entry(proton, libs)
     return Setup(steam=root, library=library, game=game, compatdata=compatdata, proton=proton, proton_name=how,

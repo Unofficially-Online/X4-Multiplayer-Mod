@@ -1053,6 +1053,8 @@ def kill(pid, recorded_at=None, log=None):
 
 def display_rect(number):
     """(left, top, right, bottom) of the monitor Windows numbers `number` (its device name ends with DISPLAY<number>), or None."""
+    if os.name != 'nt':
+        return None
     import ctypes
     from ctypes import wintypes
 
@@ -1174,7 +1176,7 @@ def yield_focus(pids):
     last window that held the foreground steadily; before one is known, the window below that is no client's), and the cursor goes back to where it was before X4 took it (X4 centres and keeps the
     cursor of a window that has the focus). True when the focus moved. Nothing while a test holds the focus
     (focus_held)."""
-    if focus_held():
+    if os.name != 'nt' or focus_held():
         return False
     import ctypes
     from ctypes import wintypes
@@ -1224,7 +1226,7 @@ def bring_to_front(pid):
     """A person's session, at its first tick: this PC's first client window gets the keyboard focus (7 Dec hand test: the
     load ended with another window in front; X4 sets up its cursor capture only for an active window, so the mouse did
     nothing until a stand-up and sit-down). Nothing while a test holds the focus (focus_held). True when it moved."""
-    if focus_held():
+    if os.name != 'nt' or focus_held():
         return False
     import ctypes
     from ctypes import wintypes
@@ -1260,6 +1262,8 @@ def bring_to_front(pid):
 def sink_windows(pids):
     """The visible top-level windows of these processes go to the bottom of the z-order without being activated (a
     session made in the background: its capture window covers no other window). Returns how many were moved."""
+    if os.name != 'nt':
+        return 0
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
@@ -1281,6 +1285,8 @@ def sink_windows(pids):
 def tile(pids, width, height, columns=2, display=None, skip=0):
     """Best effort: place each client's main window on a grid; with `display`, on that monitor only (a window that
     would reach past its edge is moved back onto it, over its neighbour)."""
+    if os.name != 'nt':
+        return 0
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32

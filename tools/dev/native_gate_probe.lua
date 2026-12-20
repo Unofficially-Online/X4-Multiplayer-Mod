@@ -11564,7 +11564,7 @@ stages.arm_rows=function()
   end
   -- Speech lines complete on the game clock (determinism/scripts/npc/npc_deadline.h), stop reason 120.
   if cfg.native_gate_speech_game_time then
-   assert(snapshot and gate.speech_time and gate.speech_time()==1,'speech game time refused')
+   assert(snapshot and gate.speech_time and gate.speech_time()==1,'speech game time refused '..tostring(gate.unwind_status and gate.unwind_status()))
    log('SPEECH_TIME_ARMED')
   end
   -- A cutscene (a comm monitor's talking head) is ready 2.0 s of game time after it starts, whatever the local

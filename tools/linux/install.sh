@@ -55,7 +55,10 @@ py -m lockstep.launcher.linuxplat check || status=$?
 say 'Checking the files of this package against its manifest:'
 py "$kit/repo/tools/make_release_kit.py" --verify "$kit" || fail 1 'the files of this package are not complete or not the released ones: download it again.'
 
-if [ -z "$data" ]; then
+custom_data=0
+if [ -n "$data" ]; then
+  custom_data=1
+else
   data=$(py -c 'from lockstep.launcher import linuxplat as m; print(m.data_home(m.discover()))')
 fi
 flavour=$(py -c 'from lockstep.launcher import linuxplat as m; print(m.discover().flavour)')
@@ -77,15 +80,60 @@ cp -R "$kit" "$tmp/kit"
 if [ -d "$data/current/kit/repo/.local" ] && [ ! -e "$tmp/kit/repo/.local" ]; then
   mv "$data/current/kit/repo/.local" "$tmp/kit/repo/.local"
 fi
+# If a previous release was installed under another standard data folder (e.g. native vs Flatpak/snap Steam),
+# migrate its .local saves/settings (when we do not already have one) and clean up its stale release folders
+# so launching X4 Online can never accidentally pick up an older version.
+if [ "$custom_data" -eq 0 ]; then
+  for alt in \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/x4-online" \
+    "$HOME/.var/app/com.valvesoftware.Steam/.local/share/x4-online" \
+    "$HOME/snap/steam/common/.local/share/x4-online"; do
+    [ -d "$alt" ] || continue
+    alt_real=$(CDPATH='' cd -- "$alt" && pwd)
+    [ "$alt_real" != "$data" ] || continue
+    if [ -d "$alt_real/current/kit/repo/.local" ] && [ ! -e "$tmp/kit/repo/.local" ]; then
+      mv "$alt_real/current/kit/repo/.local" "$tmp/kit/repo/.local"
+    fi
+    for stale in "$alt_real"/*; do
+      if [ -d "$stale" ] && [ ! -L "$stale" ] && { [ -f "$stale/kit/release.json" ] || [ -d "$stale/kit" ]; }; then
+        chmod -R u+w "$stale" 2>/dev/null || true
+        rm -rf "$stale"
+      fi
+    done
+    rm -f "$alt_real/current"
+    if [ -f "$alt_real/x4-online" ] || [ -L "$alt_real/x4-online" ]; then
+      ln -sfn "$data/x4-online" "$alt_real/x4-online"
+    fi
+  done
+fi
 for script in x4-online uninstall.sh; do
   cp "$here/$script" "$data/$script.new"
   chmod 755 "$data/$script.new"
   mv -f "$data/$script.new" "$data/$script"
 done
-for old in "$data"/*; do   # older versions (folders holding kit/release.json)
-  [ -d "$old" ] && [ ! -L "$old" ] && [ -f "$old/kit/release.json" ] && [ "$old" != "$data/$version" ] && rm -rf "$old"
+for old in "$data"/* "$data"/.installing-*; do
+  [ -e "$old" ] || continue
+  [ "$old" != "$tmp" ] || continue
+  [ "$old" != "$data/$version" ] || continue
+  if [ -d "$old" ] && [ ! -L "$old" ]; then
+    case "$(basename -- "$old")" in
+      .installing-*)
+        chmod -R u+w "$old" 2>/dev/null || true
+        rm -rf "$old"
+        ;;
+      *)
+        if [ -f "$old/kit/release.json" ] || [ -d "$old/kit" ]; then
+          chmod -R u+w "$old" 2>/dev/null || true
+          rm -rf "$old"
+        fi
+        ;;
+    esac
+  fi
 done
-rm -rf "${data:?}/$version"
+if [ -e "$data/$version" ]; then
+  chmod -R u+w "$data/$version" 2>/dev/null || true
+  rm -rf "${data:?}/$version"
+fi
 mv "$tmp" "$data/$version"
 trap - EXIT
 ln -sfn "$version" "$data/current"

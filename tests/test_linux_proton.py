@@ -181,6 +181,19 @@ class Discovery(unittest.TestCase):
         self.assertEqual(linuxplat.vdf_get(entries, 'appstate', 'installdir'), 'X4 Foundations')
         self.assertIsNone(linuxplat.vdf_get(entries, 'AppState', 'nothing'))
 
+    def test_stale_native_manifest_in_first_library_finds_proton_in_second(self):
+        lib2 = self.home / 'drive2'
+        steam = fake_steam(self.home, library=lib2)
+        # Put a stale appmanifest_392160.acf + native X4 (no X4.exe) in the primary Steam root
+        write(steam / 'steamapps/appmanifest_392160.acf', '"AppState"\n{\n  "installdir" "X4 Foundations"\n}\n')
+        write(steam / 'steamapps/common/X4 Foundations/X4', 'elf')
+        found = self.discover()
+        self.assertEqual(found.library, lib2)
+        self.assertEqual(found.game, lib2 / 'steamapps/common/X4 Foundations')
+        # X4ONLINE_GAME override also picks an explicit folder
+        found_ov = self.discover(X4ONLINE_GAME=str(found.game))
+        self.assertEqual(found_ov.game, found.game)
+
 
 @unittest.skipUnless(POSIX, 'Linux paths (linuxplat runs on Linux only)')
 class Running(unittest.TestCase):

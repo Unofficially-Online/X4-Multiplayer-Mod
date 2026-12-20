@@ -357,6 +357,37 @@ class BugfixRegressionTests(unittest.TestCase):
         self.assertEqual(calls[0], ('continue', 3, {3: 'eod_lostfish'}))
         self.assertFalse(job.card_round(game, lobby_host, dict(answer, stamp=8)))
 
+    def test_lobby_session_config_unlocks_kmax_24_for_120hz_dynamic_overlay(self):
+        from lockstep.launcher import lobby
+        with tempfile.TemporaryDirectory() as tmp:
+            overlay = Path(tmp) / 'overlay'
+            (overlay / 'ui').mkdir(parents=True)
+            (overlay / 'ui/config.lua.append').write_text(
+                'X4LAN_CONFIG.native_gate_test = true\n'
+                'X4LAN_CONFIG.native_gate_hash = "battle"\n'
+                'X4LAN_CONFIG.native_gate_clients = @X4LANE_CLIENTS@\n'
+                'X4LAN_CONFIG.port = @X4LANE_PORT@\n'
+                'X4LAN_CONFIG.token = "@X4LANE_TOKEN@"\n'
+                'X4LAN_CONFIG.slot = "@X4LANE_SLOT@"\n'
+                'X4LAN_CONFIG.native_gate_pilot_window = {40, 1000}\n',
+                encoding='utf-8',
+            )
+            text = lobby.session_config(overlay, ['ui/native_gate_probe.lua'], 2, 47000, '0' * 32, 3,
+                                        45850, 1797791000, '1.2.3.4', adaptive=True)
+            self.assertIn("X4LAN_CONFIG.native_gate_lookahead = 'adaptive'", text)
+            self.assertIn('X4LAN_CONFIG.native_gate_lookahead_max = 24', text)
+
+    def test_session_window_helpers_noop_on_posix(self):
+        import os
+        from unittest import mock
+        from lockstep.launcher import session
+        with mock.patch.object(os, 'name', 'posix'):
+            self.assertIsNone(session.display_rect(1))
+            self.assertFalse(session.yield_focus({1234}))
+            self.assertFalse(session.bring_to_front(1234))
+            self.assertEqual(session.sink_windows({1234}), 0)
+            self.assertEqual(session.tile([1234], 960, 540), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -172,9 +172,15 @@ def session_config(overlay, files, slot, port, token, clients, profile_id, arm_a
     name += chat_keys or ''
     if type(host_slot) is int and 2 <= host_slot <= clients:
         name += f'X4LAN_CONFIG.native_gate_host_slot = {host_slot}\n'
+    dynamic = None
+    if adaptive:
+        try:
+            dynamic = session.overlay_tick_dynamic(overlay, session.overlay_tick_hz(overlay))
+        except OSError:
+            dynamic = None
     return (extension.config_text(overlay, slot, port, token, clients, profile_id=profile_id,
                                   config_tail=session.client_tail(arm_at, relay_host=relay_host, adaptive=adaptive,
-                                                                  window=window))
+                                                                  window=window, tick_dynamic=dynamic))
             + f'X4LAN_CONFIG.lobby = {{files = {lua_list(files)}, session = true}}\n' + name + (timelines or '')
             + (session.log_rows_line(overlay) if hosted_rows else ''))
 
