@@ -103,7 +103,7 @@ fn prepare() {
 
 /// Slot k walking: its own first-person controller's pose, keyed by both ships and rooms (part of peye_update).
 fn update_walk(s: Slot, walker: Address, p1: Address, ship1: Address) -> bool {
-    if !s.seated() || s.ship().is_null() || s.room().is_null() || p1.is_null() {
+    if !s.seated() || s.at().is_null() || p1.is_null() {
         return set(c"skip:parent", false);
     }
     let Some(room1) = parent_of(p1) else {

@@ -1081,7 +1081,8 @@ end
 -- (slot 1) or the gate's board (slots 2..N) ends the suit as X4 does at a dock-in.
 -- With native_gate_friendly_passenger_teleport (opt-in, off by default) in own-companies mode,
 -- a non-hostile teammate's walkable M/L/XL ship bypasses X4's +27 Allied check using force=true
--- while still enforcing hard X4 denials, refusing S/XS ships, and locking allowcontrolling=false.
+-- while still enforcing teleportation research, hard/forced X4 denials, refusing S/XS ships,
+-- and locking allowcontrolling=false.
 K.TELEPORT_HARD_DENY={instorage=true,malfunction=true,research=true,range=true,size=true,slot=true}
 K.WALKABLE_SHIP_CLASSES={'ship_m','ship_l','ship_xl'}
 K.FRIENDLY_TELEPORT_TEXT='Teleport'
@@ -1100,21 +1101,32 @@ function K.friendly_passenger_check(p,S,id,why)
   end
  end
  if not walkable then return false,'size' end
+ if p.C then
+  local ok_r,has_r=pcall(function() return p.C.HasResearched('research_teleportation') end)
+  if not ok_r or not has_r then return false,'research' end
+  local ok_f,fwhy=pcall(function() return ffi.string(p.C.CanTeleportPlayerTo(id,false,true)) end)
+  if not ok_f then return false,why end
+  if fwhy~='granted' then return false,fwhy end
+ end
  if p.env and type(p.env.GetComponentData)=='function' then
   local lua_id=id
   if type(p.env.ConvertStringToLuaID)=='function' then
    local ok_l,lid=pcall(p.env.ConvertStringToLuaID,dec)
    if ok_l and lid~=nil then lua_id=lid end
   end
-  local ok_e,enemy=pcall(p.env.GetComponentData,lua_id,'isenemy')
-  if ok_e and enemy then return false,'hostile' end
+  local ok_e,hostile,enemy,owner=pcall(p.env.GetComponentData,lua_id,'ishostile','isenemy','owner')
+  if ok_e and (hostile or enemy) then return false,'hostile' end
+  if ok_e and type(owner)=='string' and owner~='' and type(p.env.GetUIRelation)=='function' then
+   local ok_u,rel=pcall(p.env.GetUIRelation,owner)
+   if ok_u and type(rel)=='number' and rel<0 then return false,'hostile' end
+  end
  end
  return true,nil
 end
 function K.map_teleport(p,S)
  for _,decl in ipairs({'const char* CanTeleportPlayerTo(UniverseID,bool,bool);',
    'bool TeleportPlayerTo(UniverseID,bool,bool,bool);','bool CanPlayerStandUp(void);','bool GetUp(void);',
-   'bool IsComponentClass(UniverseID,const char*);'}) do
+   'bool IsComponentClass(UniverseID,const char*);','bool HasResearched(const char*);'}) do
   pcall(ffi.cdef,decl)
  end
  local C,gate,slot=p.C,p.gate,p.own_slot
@@ -1221,7 +1233,16 @@ function K.other_ship_menus(p)
    -- Leave X4's eligibility and tooltip intact only for our passenger button on the target.
    local aboard=c and c.case=='target' and can_transfer and menu.mode~='shipconsole' and
     section=='interaction' and type(entry)=='table' and entry.type=='teleport' and entry.script==menu.buttonTeleport
-   if aboard and current then current.seen_teleport=true end
+   if aboard then
+    if current then current.seen_teleport=true end
+    if not entry.active and p.teleport.friendly_check then
+     local cs=menu.componentSlot
+     local ok_id,comp=pcall(function() return cs~=nil and cs.component or nil end)
+     if ok_id and comp and p.teleport.friendly_check(comp) then
+      entry.active=true;entry.mouseOverText=K.FRIENDLY_TELEPORT_HINT
+     end
+    end
+   end
    if c and not aboard and K.other_ship_verdict(c.case,section,entry,c.hints,menu.buttonInfo) then
     entry.active=false;entry.mouseOverText=K.OTHER_SHIP_TEXT
     O.greyed=O.greyed+1;if current then current.greyed=current.greyed+1 end

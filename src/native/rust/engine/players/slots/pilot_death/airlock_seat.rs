@@ -1,11 +1,10 @@
 //! Common seat transitions for a voluntary exit, a room arrival and X4's dock action.
-use x4::c::{c_int, flag};
+use x4::c::flag;
 use x4::data::component;
 use x4::{Address, CText};
 
 use super::pins_verify::{event, fail};
-use super::types::PLAYER_SLOTS;
-use super::{c_api, suit_entry, x4_needs};
+use super::{c_api, x4_needs};
 
 /// A standing pilot changes ships without recording a flight control press.
 pub fn seat(k: u32, runtime: u64, kind: CText, standing: bool) -> bool {
@@ -29,54 +28,14 @@ pub fn seat(k: u32, runtime: u64, kind: CText, standing: bool) -> bool {
     true
 }
 
-/// Anchor ship for a suited board: the home ship while alive, else the destination room's live walkable ship.
-pub fn board_ship(k: u32, room: Address, runtime: *mut u64, passenger: *mut c_int) -> Address {
-    let runtime_out = Address::new(runtime as usize);
-    let passenger_out = Address::new(passenger as usize);
-    if !runtime_out.is_null() {
-        runtime_out.store_plain(0u64);
-    }
-    if !passenger_out.is_null() {
-        passenger_out.store_plain(0 as c_int);
-    }
-    let home = suit_entry::home(k);
-    if !home.is_null() {
-        if !runtime_out.is_null() {
-            runtime_out.store_plain(c_api::air_home(k));
-        }
-        return home;
-    }
-    if !(2..=PLAYER_SLOTS).contains(&k) || room.is_null() {
-        return Address::NULL;
-    }
-    let dest = c_api::air_ship_from(room);
-    let suit = c_api::air_ship(k);
-    if dest.is_null() || dest == suit {
-        return Address::NULL;
-    }
-    let Some(id) = dest.offset(component::RUNTIME_ID.offset).read::<u64>().filter(|&id| id != 0) else {
-        return Address::NULL;
-    };
-    if dest.offset(component::LIFECYCLE).read::<u8>() != Some(0) {
-        return Address::NULL;
-    }
-    if !runtime_out.is_null() {
-        runtime_out.store_plain(id);
-    }
-    if !passenger_out.is_null() {
-        passenger_out.store_plain(1 as c_int);
-    }
-    dest
-}
-
-/// Seat slot k untaken onto a walkable ship without claiming pilot_slots[k - 1] (no-home passenger board).
-pub fn seat_passenger(k: u32, ship: Address, kind: CText) -> bool {
+/// Place slot k on foot in `room` without claiming pilot_slots[k - 1] or assigning pslots[k].ship.
+pub fn seat_room(k: u32, room: Address, kind: CText) -> bool {
     if c_api::air_firing() != 0 {
         c_api::air_end_fire(k);
     }
     c_api::air_clear_slot(k);
     c_api::air_frame_off(k);
-    if c_api::air_seat_ship(k, ship) == 0 {
+    if c_api::air_seat_room(k, room) == 0 {
         c_api::why_set(c_api::air_seat_why());
         return false;
     }

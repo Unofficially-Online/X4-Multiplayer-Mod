@@ -133,6 +133,11 @@ X4_API x4_component x4view_c_seat_ship(unsigned slot) {
     (void)slot;
     return pslots[slot].seated && pslots[slot].ship ? x4_component_from_pointer(pslots[slot].ship) : x4_component_none();
 }
+X4_API int x4view_c_seat_shipless_walking(unsigned slot);
+X4_API int x4view_c_seat_shipless_walking(unsigned slot) {
+    (void)slot;
+    return pslots[slot].seated && pslots[slot].walking && !pslots[slot].ship;
+}
 X4_API uint64_t x4view_c_seat_runtime(unsigned slot);
 X4_API uint64_t x4view_c_seat_runtime(unsigned slot) {
     (void)slot;
@@ -18404,13 +18409,21 @@ X4_API void x4ptele_c_set_death_why(const char *why) {
     (void)why;
     (void)(pdeath_why = why);
 }
-X4_API unsigned char *x4ptele_c_board_ship(unsigned k, unsigned char *room, uint64_t *runtime, int *passenger);
-X4_API unsigned char *x4ptele_c_board_ship(unsigned k, unsigned char *room, uint64_t *runtime, int *passenger) {
+X4_API uint64_t x4ptele_c_death_home(unsigned k);
+X4_API uint64_t x4ptele_c_death_home(unsigned k) {
     (void)k;
-    (void)room;
-    (void)runtime;
-    (void)passenger;
-    return pvehk_board_ship(k, room, runtime, passenger);
+    return pdeath_slots[k - 1].home;
+}
+X4_API unsigned char *x4ptele_c_home_ship(unsigned k);
+X4_API unsigned char *x4ptele_c_home_ship(unsigned k) {
+    (void)k;
+    return pvehk_home_ship(k);
+}
+X4_API int x4ptele_c_under(unsigned char *component, unsigned char *ship);
+X4_API int x4ptele_c_under(unsigned char *component, unsigned char *ship) {
+    (void)component;
+    (void)ship;
+    return uics_under(component, ship);
 }
 X4_API int x4ptele_c_seat_as(unsigned k, uint64_t runtime, const char *event, int standing);
 X4_API int x4ptele_c_seat_as(unsigned k, uint64_t runtime, const char *event, int standing) {
@@ -18420,12 +18433,12 @@ X4_API int x4ptele_c_seat_as(unsigned k, uint64_t runtime, const char *event, in
     (void)standing;
     return pvehk_seat_as(k, runtime, event, standing);
 }
-X4_API int x4ptele_c_seat_passenger(unsigned k, unsigned char *ship, const char *event);
-X4_API int x4ptele_c_seat_passenger(unsigned k, unsigned char *ship, const char *event) {
+X4_API int x4ptele_c_seat_room(unsigned k, unsigned char *room, const char *event);
+X4_API int x4ptele_c_seat_room(unsigned k, unsigned char *room, const char *event) {
     (void)k;
-    (void)ship;
+    (void)room;
     (void)event;
-    return pvehk_seat_passenger(k, ship, event);
+    return pvehk_seat_room(k, room, event);
 }
 X4_API void x4ptele_c_vehicle_where(unsigned k, uint64_t *object, uint64_t *room);
 X4_API void x4ptele_c_vehicle_where(unsigned k, uint64_t *object, uint64_t *room) {
@@ -55067,6 +55080,16 @@ X4_API int x4pdeath_c_entry_dead(unsigned k) {
     (void)k;
     return pilot_slots[k - 1].dead;
 }
+X4_API int x4pdeath_c_entry_resolved(unsigned k);
+X4_API int x4pdeath_c_entry_resolved(unsigned k) {
+    (void)k;
+    return pilot_slots[k - 1].resolved;
+}
+X4_API int x4pdeath_c_slot_ship_dying(unsigned k);
+X4_API int x4pdeath_c_slot_ship_dying(unsigned k) {
+    (void)k;
+    return pslot_ship_dying(&pslots[k]);
+}
 X4_API int x4pdeath_c_entry_board(void);
 X4_API int x4pdeath_c_entry_board(void) {
     return ptele_board_on();
@@ -56131,11 +56154,11 @@ X4_API int x4pdeath_c_air_seat(unsigned k) {
     (void)k;
     return pslot_seat(k);
 }
-X4_API int x4pdeath_c_air_seat_ship(unsigned k, unsigned char *ship);
-X4_API int x4pdeath_c_air_seat_ship(unsigned k, unsigned char *ship) {
+X4_API int x4pdeath_c_air_seat_room(unsigned k, unsigned char *room);
+X4_API int x4pdeath_c_air_seat_room(unsigned k, unsigned char *room) {
     (void)k;
-    (void)ship;
-    return pslot_seat_ship(k, ship);
+    (void)room;
+    return pslot_seat_room(k, room);
 }
 X4_API const char *x4pdeath_c_air_seat_why(void);
 X4_API const char *x4pdeath_c_air_seat_why(void) {

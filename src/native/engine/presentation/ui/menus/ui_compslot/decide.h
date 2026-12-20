@@ -172,7 +172,7 @@ static int uics_canon_seated(void) {
  * gate.ui_compslot's second argument). X4 grants it to its own player there and its TeleportEvent handler ends the
  * suit as at the suit's dock-in. Slot 1: X4's own handler on every client. Slot k: its event goes to the teleport
  * module's board (players/slots/pilot_teleport.h), so the board's way must be live and no board already due; the
- * board anchors to the ship the slot left when alive or directly to the walkable destination ship. Simulation state
+ * board seats into the ship the slot left when alive or shipless in the destination room. Simulation state
  * only: the same answer on every client. Status: goto=...:<applied from a spacesuit>:<on>. */
 static int uics_goto_suit_on = 1;
 static volatile LONG64 uics_goto_suits;

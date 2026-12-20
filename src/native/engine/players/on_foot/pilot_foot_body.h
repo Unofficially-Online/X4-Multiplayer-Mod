@@ -99,9 +99,10 @@ static void pfbody_unplace(unsigned char *player) {
  * body comes only PFBODY_SETTLE ticks later; a script asking in between must find the player. */
 static void pfbody_place_seat(unsigned k) {
     pslot_slot *s = k >= 2 && k <= PILOT_SLOTS ? &pslots[k] : NULL;
+    const unsigned char *anchor = s ? (s->ship ? s->ship : pslot_at(s)) : NULL;
     unsigned char in = 0, has = 0;
-    if (!s || !pfbody_mark || !s->seated || !s->player || !s->ship ||
-        !read_local(s->ship + PFBODY_PLACED, &in, 1) || !in) {
+    if (!s || !pfbody_mark || !s->seated || !s->player || !anchor ||
+        !read_local(anchor + PFBODY_PLACED, &in, 1) || !in) {
         return;
     }
     if (read_local(s->player + PFBODY_PLACED, &has, 1) && has) {

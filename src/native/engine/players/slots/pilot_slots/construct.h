@@ -65,12 +65,13 @@ static int pslot_construct_all(uint64_t take) {
 
 /* ---- Seat pointers ---- */
 
-/* P_k's seat: its parent and controlled-object vector while it holds the ship. */
+/* P_k's seat: its parent and controlled-object vector while it holds the ship (empty when shipless). */
 static void pslot_seat_player(pslot_slot *s) {
+    const unsigned held = s->ship ? s->post + 1 : 0;
     memcpy(s->saved_vector, s->player + 0x308, sizeof(s->saved_vector));
-    void *vector[3] = {&s->vector[0], &s->vector[s->post + 1], &s->vector[s->post + 1]};
+    void *vector[3] = {&s->vector[0], &s->vector[held], &s->vector[held]};
     memcpy(s->player + 0x308, vector, sizeof(vector));
-    *(unsigned char *volatile *)(s->player + 0x70) = s->room;
+    *(unsigned char *volatile *)(s->player + 0x70) = pslot_at(s);
 }
 /* X4 holds this component in its parent's child table (+0xa8, buckets of 0x20 bytes of child pointers): it is
  * in the world tree, not seated by an upward pointer of ours. Bounded reads; 0 also when nothing can be
@@ -175,6 +176,74 @@ static int pslot_post_index(const char *name) {
 
 /* ---- The seat (C twin of seat.rs) ---- */
 
+/* Player fields, store and seat pointers common to ship seats and shipless room seats. */
+static int pslot_seat_init(pslot_slot *s, unsigned char *ship, unsigned char *room,
+                           unsigned char *walk_room, unsigned post, int position) {
+    /* The player side of 716670's seat without the connection, Gravidar, HUD and menus. */
+    memcpy(s->player + 0x6ab8, &position, 4);
+    memcpy(s->player + 0x6aac, pslot_p1 + 0x6aac, 4);
+    memset(s->player + 0x6ab4, 0, 4);
+    memset(s->player + 0x6dd0, 0, 8);
+    s->player[0x6e20] = 0;
+    memset(s->vector, 0, sizeof(s->vector));
+    s->post = post;
+    s->vector[s->post] = ship;
+    s->ship = ship;
+    s->room = room;
+    s->walk_room = walk_room;
+    s->controller = NULL;
+    s->runtime = 0;
+    if (ship) {
+        read_local(ship + 8, &s->runtime, 8);
+    }
+    /* The first seat's store: canonical SIM at the start; a later seat (after a death) starts from it. */
+    if (s->first_length) {
+        memcpy(s->store, s->first, s->first_length);
+        s->length = s->first_length;
+    } else {
+        if (!(s->length = pslot_store_init(s->store))) {
+            return pslot_fail("store");
+        }
+        memcpy(s->first, s->store, s->length);
+        s->first_length = s->length;
+    }
+    pslot_seat_player(s);
+    return 1;
+}
+/* Slot k seated on foot in `room` with no ship of its own (a shipless suited passenger teleport). */
+static int pslot_seat_room(unsigned k, unsigned char *room) {
+    pslot_slot *s = &pslots[k];
+    unsigned char *parent = NULL;
+    pslot_seat_untaken = 0;
+    if (!s->player || !room) {
+        return pslot_fail("no_player");
+    }
+    if (!x4_component_read_parent_at(s->player, &parent, 8) || parent) {
+        return pslot_fail("player_parented");
+    }
+    s->roomless = 0;
+    if (!pslot_seat_init(s, NULL, NULL, room, 0, 0)) {
+        return 0;
+    }
+    if (!pslot_enter(k)) {
+        pslot_unseat_player(s);
+        return pslot_fail("seat_scope");
+    }
+    if (k == stats.slot) {
+        pview_slot_player = s->player;
+    }
+    if (!pslot_leave(k)) {
+        pslot_unseat_player(s);
+        return pslot_fail("seat_leave");
+    }
+    s->seated = 1;
+    s->released = 0;
+    s->docked = 0;
+    s->dock_checked = 0;
+    s->at_post = 0;
+    s->aboard = NULL;
+    return 1;
+}
 static int pslot_seat_ship(unsigned k, unsigned char *ship) {
     pslot_slot *s = &pslots[k];
     unsigned char *room = NULL, *parent = (unsigned char *)1, *post = NULL;
@@ -211,34 +280,10 @@ static int pslot_seat_ship(unsigned k, unsigned char *ship) {
     if (!read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), &position, 4) || !position) {
         return pslot_fail("pilot_position");
     }
-    /* The player side of 716670's seat without the connection, Gravidar, HUD and menus. */
-    memcpy(s->player + 0x6ab8, &position, 4);
-    memcpy(s->player + 0x6aac, pslot_p1 + 0x6aac, 4);
-    memset(s->player + 0x6ab4, 0, 4);
-    memset(s->player + 0x6dd0, 0, 8);
-    s->player[0x6e20] = 0;
-    memset(s->vector, 0, sizeof(s->vector));
-    s->post = (unsigned)index;
-    s->vector[s->post] = ship;
-    s->ship = ship;
-    s->room = room;
-    s->walk_room = NULL;
-    s->controller = NULL;
-    s->runtime = 0;
-    read_local(ship + 8, &s->runtime, 8);
-    /* The first seat's store: canonical SIM at the start; a later seat (after a death) starts from it. */
     const int again = s->first_length != 0; /* a seat after the first: a suit, the way home, a respawn */
-    if (s->first_length) {
-        memcpy(s->store, s->first, s->first_length);
-        s->length = s->first_length;
-    } else {
-        if (!(s->length = pslot_store_init(s->store))) {
-            return pslot_fail("store");
-        }
-        memcpy(s->first, s->store, s->length);
-        s->first_length = s->length;
+    if (!pslot_seat_init(s, ship, room, NULL, (unsigned)index, position)) {
+        return 0;
     }
-    pslot_seat_player(s);
     if (!pslot_enter(k)) {
         pslot_unseat_player(s);
         return pslot_fail("seat_scope");

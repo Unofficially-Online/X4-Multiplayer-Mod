@@ -44101,8 +44101,8 @@ void x4pdeath_c_air_seat(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
-void x4pdeath_c_air_seat_ship(void);
-void x4pdeath_c_air_seat_ship(void) {
+void x4pdeath_c_air_seat_room(void);
+void x4pdeath_c_air_seat_room(void) {
     __builtin_trap();
 }
 #endif
@@ -45441,6 +45441,12 @@ void x4pdeath_c_entry_original(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_entry_others(void);
 void x4pdeath_c_entry_others(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_entry_resolved(void);
+void x4pdeath_c_entry_resolved(void) {
     __builtin_trap();
 }
 #endif
@@ -47745,6 +47751,12 @@ void x4pdeath_c_slot_respawns(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_slot_runtime(void);
 void x4pdeath_c_slot_runtime(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_slot_ship_dying(void);
+void x4pdeath_c_slot_ship_dying(void) {
     __builtin_trap();
 }
 #endif
@@ -63271,12 +63283,6 @@ void x4ptele_c_async_fail(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
-void x4ptele_c_board_ship(void);
-void x4ptele_c_board_ship(void) {
-    __builtin_trap();
-}
-#endif
-#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_body_armed(void);
 void x4ptele_c_body_armed(void) {
     __builtin_trap();
@@ -63379,6 +63385,12 @@ void x4ptele_c_death_armed(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
+void x4ptele_c_death_home(void);
+void x4ptele_c_death_home(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_death_home_done(void);
 void x4ptele_c_death_home_done(void) {
     __builtin_trap();
@@ -63469,6 +63481,12 @@ void x4ptele_c_fpc_rescene_at(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
+void x4ptele_c_home_ship(void);
+void x4ptele_c_home_ship(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_image_base(void);
 void x4ptele_c_image_base(void) {
     __builtin_trap();
@@ -63535,8 +63553,8 @@ void x4ptele_c_seat_as(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
-void x4ptele_c_seat_passenger(void);
-void x4ptele_c_seat_passenger(void) {
+void x4ptele_c_seat_room(void);
+void x4ptele_c_seat_room(void) {
     __builtin_trap();
 }
 #endif
@@ -63699,6 +63717,12 @@ void x4ptele_c_time_set(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_ui_thread(void);
 void x4ptele_c_ui_thread(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
+void x4ptele_c_under(void);
+void x4ptele_c_under(void) {
     __builtin_trap();
 }
 #endif
@@ -85725,6 +85749,12 @@ void x4view_c_seat_runtime(void) {
 #ifndef X4_RUST_OWN_IMPORTS_VIEW_POINTS
 void x4view_c_seat_ship(void);
 void x4view_c_seat_ship(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_VIEW_POINTS
+void x4view_c_seat_shipless_walking(void);
+void x4view_c_seat_shipless_walking(void) {
     __builtin_trap();
 }
 #endif

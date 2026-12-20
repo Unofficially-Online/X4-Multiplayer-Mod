@@ -213,8 +213,8 @@ static int pslot_release(unsigned k) {
     if (!s->seated) {
         return 1;
     }
-    /* On foot (pilot_foot_slots): its controller went at the stand-up; only the seat's pointers go back. */
-    if (s->walking || s->docked) {
+    /* On foot (pilot_foot_slots), docked, or shipless: no controller; only the seat's pointers go back. */
+    if (s->walking || s->docked || !s->ship) {
         pslot_unseat_player(s);
         s->seated = 0;
         s->released = 1;

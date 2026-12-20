@@ -345,6 +345,17 @@ fn dead_suit_find(slot: u32) -> Option<(Component, u64)> {
     Some((suit, runtime))
 }
 
+/// A shipless walking passenger (no ship in pilot_slots/pslots) keeps attention around its current container.
+fn walk_container_find(slot: u32) -> Option<(Component, u64)> {
+    if !(2..=c_api::PILOT_SLOTS).contains(&slot) || c_api::seat_shipless_walking(slot) == 0 {
+        return None;
+    }
+    let class = x4::data::class_id::proposed::CONTAINER as i32;
+    let container = class_find(c_api::slot_parent(slot), class)?;
+    let id = container.runtime_id().filter(|&id| id != 0)?;
+    Some((container, id))
+}
+
 /// Only a known destination outside the ship's zone needs a new point.
 fn different_zone<T: Eq>(destination: Option<T>, ship_zone: impl FnOnce() -> Option<T>) -> bool {
     destination.is_some() && destination != ship_zone()
@@ -376,10 +387,16 @@ fn slots_latch(tick: u64, set: &mut LatchSet) {
             continue;
         }
         if object.is_none() {
-            let Some((dead_suit, runtime)) = dead_suit_find(slot) else { continue };
-            object = Some(dead_suit);
-            wanted = runtime;
-            suit = true;
+            if let Some((dead_suit, runtime)) = dead_suit_find(slot) {
+                object = Some(dead_suit);
+                wanted = runtime;
+                suit = true;
+            } else if let Some((container, runtime)) = walk_container_find(slot) {
+                object = Some(container);
+                wanted = runtime;
+            } else {
+                continue;
+            }
         }
         if (STATE.source.slot_mask.get() >> index) & 1 == 0 {
             STATE.source.masked.bump();
