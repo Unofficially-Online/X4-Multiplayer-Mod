@@ -311,8 +311,19 @@ class SyncView(unittest.TestCase):
         self.M.update()
         self.assertTrue(self.M.shown)
 
+    def test_stall_feedback_is_off_by_default_no_banners(self):
+        # NO BANNERS (owner 19 Dec 2026 12:10): the wait line and the press echo are HUD notices of ours: without a
+        # test's explicit true nothing is drawn, whatever the gate's stall view says.
+        self.lua.execute('gate.stall_view = function() return 2400, 1, 7, 0.5, 0.5, 12, 1200 end')
+        self.g.sync_text = TOKEN_FREE + '1194|0|-|0|||5|7|||a|||b,1195,2'
+        self.M.update()
+        self.assertFalse(self.M.shown)
+        self.assertIsNone(self.M.stall)
+        self.assertFalse(any('STALL_UI_SHOWN' in s for s in lua_list(self.g.logs)))
+
     def test_stall_feedback_draws_on_a_frozen_clock_and_clears_on_admission(self):
         self.lua.execute('''
+          X4LAN_SYNCVIEW.cfg.native_gate_stall_notice = true; X4LAN_SYNCVIEW.cfg.native_gate_stall_echo = true
           X4LAN_CHAT = {section = {name_of = function(slot) return 'Pilot ' .. slot end}}
           gate.stall_view = function() if picture then return unpack(picture) end end
           picture = {2100, 0, 0, 0, 0, 0, 1200}
@@ -339,6 +350,7 @@ class SyncView(unittest.TestCase):
 
     def test_stall_ignores_unknown_stale_or_own_slot_and_restores_an_open_box(self):
         self.on()
+        self.M.cfg.native_gate_stall_notice = True   # a test's opt-in (NO BANNERS: off by default)
         self.lua.execute('gate.stall_view = function() return 2400, 0, 0, 0, 0, 0, 1200 end')
         for bad in ('', '|b,1194,2', '|b,1194,1,2', '|b,1194,3', '|b,1194,1,', '|b,1100,1', '|b,1201,1'):
             self.g.sync_text = TOKEN_FREE + '1194|0|-|0|||5|7' + bad
@@ -354,7 +366,7 @@ class SyncView(unittest.TestCase):
 
     def test_stall_menu_echo_is_independent_of_the_notice_and_the_sync_toggle(self):
         self.lua.execute('''
-          X4LAN_SYNCVIEW.start{cfg = {native_gate_sync_view = false, native_gate_stall_notice = false},
+          X4LAN_SYNCVIEW.start{cfg = {native_gate_sync_view = false, native_gate_stall_notice = false, native_gate_stall_echo = true},
             gate = gate, slot = 1, clients = 2}
           gate.stall_view = function() return 2300, 4, 1, -1, -1, 9, 1200 end
         ''')
@@ -677,6 +689,62 @@ class Defaults(unittest.TestCase):
         self.assertIn('ui/native_gate_syncview.lua', defaults.UI_FILES)
         rows = (DEV / 'native_gate_defaults.lua').read_text(encoding='utf-8')
         self.assertIn("{'native_gate_sync_view',true,'@wire3'", rows)
+
+
+class LivePresenceContext(unittest.TestCase):
+    """Priority-ordered live activity & sector detection (presentation-only)."""
+
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute(FakeX4.SETUP)
+        self.lua.execute(REPLAY)
+        self.lua.execute(SYNCVIEW)
+        self.M = self.lua.globals().X4LAN_SYNCVIEW
+
+    def classify(self, **kwargs):
+        tbl = self.lua.table_from(kwargs)
+        return str(self.M.classify_activity(tbl))
+
+    def test_activity_priority_order(self):
+        # 1. In Combat beats everything (spacesuit, trading, scanning, highway, docked, speed)
+        self.assertEqual(
+            self.classify(in_combat=True, spacesuit=True, trading_menu=True, mode='scan', in_highway=True, docked=True, speed=500),
+            'In Combat',
+        )
+        self.assertEqual(self.classify(shield_pct=80, has_shield=True, trading_menu=True), 'In Combat')
+        # Zero-shield ship without shields does NOT falsely report combat
+        self.assertEqual(self.classify(shield_pct=0, has_shield=False, speed=0), 'Idling')
+        # 2. Spacesuit EVA beats Trading/Scanning/Highway/Station
+        self.assertEqual(self.classify(macro='ship_gen_xs_spacesuit_01_a_macro', trading_menu=True, speed=12), 'Spacesuit EVA')
+        self.assertEqual(self.classify(spacesuit=True, mode='scan_longrange'), 'Spacesuit EVA')
+        # 3. Trading beats Scanning/Highway/On Station/Cruising
+        self.assertEqual(self.classify(trading_menu=True, mode='scan', docked=True), 'Trading')
+        # 4. Scanning beats Highway/Travel/Station
+        self.assertEqual(self.classify(mode='scan_longrange', in_highway=True, docked=True), 'Scanning')
+        self.assertEqual(self.classify(mode='scan', speed=120), 'Scanning')
+        # 5. Riding Highway & Travel Drive
+        self.assertEqual(self.classify(in_highway=True, mode='travel', speed=4000), 'Riding Highway')
+        self.assertEqual(self.classify(mode='travel', speed=2800), 'Travel Drive')
+        # 6. On Station (docked or walking on foot)
+        self.assertEqual(self.classify(docked=True, speed=0), 'On Station')
+        self.assertEqual(self.classify(on_foot=True), 'On Station')
+        # 7. Cruising vs Idling
+        self.assertEqual(self.classify(speed=140), 'Cruising')
+        self.assertEqual(self.classify(speed=0), 'Idling')
+        self.assertEqual(self.classify(), 'Idling')
+
+    def test_live_context_resolves_sector_via_sectorid_and_scrubs_secrets(self):
+        self.lua.execute('''
+          function GetPlayerOccupiedShipID() return 0 end
+          function GetPlayerContainerID() return 555 end
+          function GetComponentData(id, prop)
+            if id == 555 and prop == 'sectorid' then return 777 end
+            if id == 777 and prop == 'name' then return 'Grand Exchange I 192.168.0.1' end
+          end
+        ''')
+        act, sec = self.M.live_context()
+        self.assertEqual(act, 'On Station')
+        self.assertEqual(sec, 'Grand Exchange I')
 
 
 if __name__ == '__main__':

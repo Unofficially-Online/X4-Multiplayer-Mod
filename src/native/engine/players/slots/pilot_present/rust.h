@@ -217,4 +217,8 @@ void x4pres_pres_plan_canon(void);
 static inline void pres_plan_canon(void) {
     x4pres_pres_plan_canon();
 }
+void x4pres_pres_before_sound(void);
+static inline void pres_before_sound(void) {
+    x4pres_pres_before_sound();
+}
 #endif /* X4_RUST_SHELL_PILOT_PRESENT_H */

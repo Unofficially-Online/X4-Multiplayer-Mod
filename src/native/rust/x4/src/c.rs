@@ -299,8 +299,16 @@ unsafe impl CField<c_int> for Flag {
     }
 }
 // SAFETY: an AtomicI32 has an i32's layout (C's `volatile LONG` is a 32-bit long on Windows).
+#[cfg(windows)]
 unsafe impl CField<c_long> for core::sync::atomic::AtomicI32 {
     fn c_pointer(&self) -> *mut c_long {
+        self.as_ptr()
+    }
+}
+// SAFETY: an AtomicI32 has an i32's layout (Linux `LONG` is `int32_t`).
+#[cfg(not(windows))]
+unsafe impl CField<i32> for core::sync::atomic::AtomicI32 {
+    fn c_pointer(&self) -> *mut i32 {
         self.as_ptr()
     }
 }
@@ -335,8 +343,16 @@ unsafe impl<const N: usize> CField<[u64; N]> for [core::sync::atomic::AtomicU64;
     }
 }
 // SAFETY: as above (C's `volatile LONG counts[N]`: a 32-bit long).
+#[cfg(windows)]
 unsafe impl<const N: usize> CField<[c_long; N]> for [core::sync::atomic::AtomicI32; N] {
     fn c_pointer(&self) -> *mut [c_long; N] {
+        self.as_ptr().cast_mut().cast()
+    }
+}
+// SAFETY: as above (Linux `LONG` is `int32_t`).
+#[cfg(not(windows))]
+unsafe impl<const N: usize> CField<[i32; N]> for [core::sync::atomic::AtomicI32; N] {
+    fn c_pointer(&self) -> *mut [i32; N] {
         self.as_ptr().cast_mut().cast()
     }
 }

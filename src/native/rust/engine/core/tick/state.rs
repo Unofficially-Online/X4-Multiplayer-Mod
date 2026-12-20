@@ -3,9 +3,26 @@
 use core::ffi::{c_int, c_uint};
 
 use x4::thread::Handle;
-use x4::{Address, Cell, ThreadLocal};
+use x4::{Address, AtomicI64, Cell, Ordering, ThreadLocal, os};
 
 use super::types::{PaceState, TICK_HZ_DEFAULT};
+
+/// Cached QueryPerformanceFrequency result (constant per Windows boot; 0 until first queried).
+static QPF_CACHED: AtomicI64 = AtomicI64::new(0);
+
+/// Performance counter frequency in counts per second, cached after the first query.
+#[inline]
+pub fn frequency() -> i64 {
+    let cached = QPF_CACHED.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let freq = os::performance_frequency();
+    if freq != 0 {
+        QPF_CACHED.store(freq, Ordering::Relaxed);
+    }
+    freq
+}
 
 x4::hub! {
     /// The rate of the step that runs now (tick_rate may change it at a step); set by gate.tick_rate.

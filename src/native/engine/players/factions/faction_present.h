@@ -24,6 +24,8 @@
  *   fpres_enter(slot), fpres_leave()  players/slots/pilot_present.h: last in pres_enter, first in pres_leave
  *   fpres_tick()                      core/gate/step.h: at every step's start, a moved field of the player
  *                                     character found there is counted and put back
+ *   fpres_view_mark(slot)             a frame without a scope (pilot_present.h's UI move and render,
+ *                                     own_predict_hud.h's UI move): the local slot, 0 after
  *   fpres_sim_enter(c), fpres_sim_leave()
  *                                     presentation/ui/replay/ui_lazy.h: around the simulation's build update
  *   fpres_pool_faction(faction)       players/factions/company_accounts.h: is it a player's own faction
@@ -31,7 +33,7 @@
  *   fpres_status(out, capacity)       gate.faction_present_status(): the FACTION_PRESENT row
  *   fpres_vision_stamp(id, ids, n)    gravidar's unit apply: a radar source's contacts (company vision, Rust)
  *   fpres_vision_all()                view points' after-connect rule: every re-parented object (Rust)
- *   fpres_source, fpres_credit, fpres_live
+ *   fpres_source, fpres_space, fpres_credit, fpres_live
  *                                     called by X4 through company vision's own near page (Rust only)
  *   fpres_known_to, fpres_info, fpres_cast
  *                                     called by X4: the three function entries, through the near page
@@ -161,6 +163,7 @@ __attribute__((unused)) static struct {
     volatile int64_t view_shared;
     uint8_t (*source_test)(void *);
     uint8_t (*live_test)(void *);
+    uint8_t *(*component_test)(uint64_t);
 } fpres_vision_c;
 #define fpres_vision_on (fpres_vision_c.on)
 #define fpres_vision_installed (fpres_vision_c.installed)
@@ -169,7 +172,12 @@ __attribute__((unused)) static struct {
 #define fpres_view_shared (fpres_vision_c.view_shared)
 #define fpres_source_test (fpres_vision_c.source_test)
 #define fpres_live_test (fpres_vision_c.live_test)
+#define fpres_component_test (fpres_vision_c.component_test)
 __attribute__((unused)) static uint8_t fpres_source(void *object) {
+    (void)object;
+    return 0;
+}
+__attribute__((unused)) static uint8_t fpres_space(void *object) {
     (void)object;
     return 0;
 }
@@ -183,6 +191,10 @@ __attribute__((unused)) static uint8_t fpres_live(void *object) {
     return 0;
 }
 __attribute__((unused)) static void fpres_vision_clear(void) {
+}
+/* A frame without a scope: the C module keeps no company view (pilot_present.h, own_predict_hud.h). */
+static void fpres_view_mark(unsigned slot) {
+    (void)slot;
 }
 __attribute__((unused)) static int64_t fpres_vision_seen(unsigned company) {
     (void)company;

@@ -154,6 +154,11 @@ pub fn status_write(row: &mut Row<'_>) {
     row.hex("nobody", STATE.source.nobody_mask.get()).append_text("/").append_u64(STATE.source.nobody.get());
     if row.end() > 0 {
         location_write(row);
+        if x4::perf_hooks::satt_mode() != 0 {
+            let mark = row.mark();
+            row.u64("satt_would_split", super::viewpoints_latch::satt_would_split());
+            row.keep_whole_or_clear(mark, 0);
+        }
     }
 }
 

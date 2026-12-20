@@ -559,6 +559,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_may), int (unsigned
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_ask), int (unsigned k, uint64_t tick)), "c_api.rs function pvehk_ask: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_seat_as), int (unsigned k, uint64_t runtime, const char *event, int standing)), "c_api.rs function pvehk_seat_as: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_seat), int (unsigned k, uint64_t runtime, const char *event)), "c_api.rs function pvehk_seat: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_board_ship), unsigned char *(unsigned k, unsigned char *room, uint64_t *runtime, int *passenger)), "c_api.rs function pvehk_board_ship: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_seat_passenger), int (unsigned k, unsigned char *ship, const char *event)), "c_api.rs function pvehk_seat_passenger: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_others_ship), int (unsigned k, unsigned char *ship)), "c_api.rs function pvehk_others_ship: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_aboard_of), unsigned char *(unsigned k, unsigned char *ship, const uint8_t *home)), "c_api.rs function pvehk_aboard_of: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_aboard), unsigned char *(unsigned k, unsigned char *room, const uint8_t *home)), "c_api.rs function pvehk_aboard: not the C prototype");

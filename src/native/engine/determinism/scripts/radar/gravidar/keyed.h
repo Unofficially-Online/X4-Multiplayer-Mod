@@ -29,6 +29,7 @@ static void gravidar_key_unit(gravidar_unit_fn original, void *unit, void *queue
         !(saved = gravidar_unit_key(runtime, &klass)) || !tls || !tls[0]) {
         InterlockedIncrement64(&gravidar_unkeyed);
         original(unit, queue, result);
+        gravidar_vision_stamp(unit, runtime); /* a company's radar sees on both paths (0: nothing) */
         return;
     }
     if (klass == WORLD_KEY_CREATED) {
@@ -101,6 +102,13 @@ static int gravidar_key_status(char *out, size_t capacity) {
     status_i64(&row, "failures", gravidar_key_failures);
     status_i64(&row, "created", gravidar_key_created);
     status_u64(&row, "time_again", gravidar_time_again);
+    status_int(&row, "again_armed", gravidar_again_armed);
+    status_u64(&row, "again_zeroed", gravidar_again_zeroed);
+    status_u64(&row, "again_busy", gravidar_again_busy);
+    status_u64(&row, "again_clock_ms", gravidar_again_clock_ms);
+    status_u64(&row, "early_clamped", gravidar_early_clamped);
+    status_u64(&row, "threads_ahead", gravidar_threads_ahead);
+    status_u64(&row, "threads_lead_ms", gravidar_threads_lead_ms);
     return status_end(&row);
 }
 

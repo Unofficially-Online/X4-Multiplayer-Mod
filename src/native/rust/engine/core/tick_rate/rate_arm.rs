@@ -1,9 +1,15 @@
 //! Arming (the UI thread, before the start): the rate limits, the test load and the reset at the gate's start.
-use x4::{CText, float};
+use x4::{CText, float, net};
 
 use super::c_api::{tick_base, tick_hz, tick_hz_valid};
 use super::state::STATE;
 use super::types::{Entry, TEST_MS_MAX};
+
+/// True when `X4MP_RATE_120HZ=1` is set in the process environment.
+fn rate_120hz_env() -> bool {
+    let mut buf = [0u8; 4];
+    net::environment_variable(c"X4MP_RATE_120HZ", &mut buf) == 1 && buf[0] == b'1'
+}
 
 /// gate.tick_dynamic(lo, hi): both valid whole rates, lo <= hi, the configured rate within them (C's trate_configure).
 /// After the start only the values already armed pass (a reloaded UI state).
@@ -16,7 +22,10 @@ pub fn configure(lo: f64, hi: f64, started: bool) -> bool {
         return false;
     }
     let a = float::to_u32_c(lo);
-    let b = float::to_u32_c(hi);
+    let mut b = float::to_u32_c(hi);
+    if b == 60 && rate_120hz_env() {
+        b = 120;
+    }
     if !tick_hz_valid(a) || !tick_hz_valid(b) || a > b || tick_base() < a || tick_base() > b {
         return false;
     }

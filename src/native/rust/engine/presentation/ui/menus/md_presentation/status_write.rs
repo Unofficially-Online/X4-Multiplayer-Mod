@@ -44,6 +44,7 @@ pub fn status(row: &mut Row) {
     row.append_i64(c_api::signal_noted());
     row.append_text("/");
     row.append_i64(c_api::signal_shown());
+    row.i64("notify", STATE.notify_held.load(Ordering::SeqCst));
 }
 
 /// armed= site= why= (C: mdm_status; the site's bytes 0 before the gate's start finds the image).

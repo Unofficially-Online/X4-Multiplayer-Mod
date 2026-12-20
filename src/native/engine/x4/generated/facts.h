@@ -20985,6 +20985,11 @@ static inline int x4_gravidar_is_handle(x4_gravidar handle) {
 /* unverified: the 8-byte entry of slot 674 (Component Move) in the U::Sector vtable 0x2b1ea48 (+0x1510), holding U::Sector::Move 0x784230 */
 #define X4_RVA_SECTOR_MOVE_VTABLE_ENTRY 0x2b1ff58u
 static const x4_site x4_site_sector_move_vtable_entry = {0x2b1ff58u, 0u, NULL, NULL, 0x784230u, X4_SITE_SLOT, 0x00};
+/* unverified: call owned_by_player_faction(object) before the sector's SetKnown for an object that entered it */
+#define X4_RVA_SECTOR_ON_OBJECT_ENTERED_OWNER_TEST_CALL 0x785092u
+#define X4_SECTOR_ON_OBJECT_ENTERED_OWNER_TEST_CALL_LENGTH 5u
+static const unsigned char x4_sector_on_object_entered_owner_test_call_original[X4_SECTOR_ON_OBJECT_ENTERED_OWNER_TEST_CALL_LENGTH] = {0xe8, 0x09, 0x9f, 0xf5, 0xff};
+static const x4_site x4_site_sector_on_object_entered_owner_test_call = {0x785092u, 5u, x4_sector_on_object_entered_owner_test_call_original, &x4_fn_sector_on_object_entered, 0x6defa0u, X4_SITE_CALL, 0x00};
 /* checked: the area body only post (the sector event); call detoured through our page */
 #define X4_RVA_SECTOR_SPATIAL_QUERY_JOB_POST_CALL 0x77e693u
 static const x4_site x4_site_sector_spatial_query_job_post_call = {0x77e693u, 0u, NULL, &x4_fn_sector_spatial_query_job_body, 0x99a720u, X4_SITE_CALL, 0x00};
@@ -21268,6 +21273,11 @@ static inline int x4_weapon_is_handle(x4_weapon handle) {
 /* audited: name audit (blind slots S-44): the call of 0x83e960 (a pass over pending physics bodies, among other work) inside the static teardown 0x841b70 */
 #define X4_RVA_ZONE_STATIC_TEARDOWN_CALL_PENDING_BODY_PASS 0x842030u
 static const x4_site x4_site_zone_static_teardown_call_pending_body_pass = {0x842030u, 0u, NULL, NULL, 0x83e960u, X4_SITE_CALL, 0x00};
+/* unverified: call owned_by_player_faction(object) before the zone's SetKnown for an object that entered it (in on_object_entered 0x83a4b0, past its first .pdata range) */
+#define X4_RVA_ZONE_ON_OBJECT_ENTERED_OWNER_TEST_CALL 0x83a5c8u
+#define X4_ZONE_ON_OBJECT_ENTERED_OWNER_TEST_CALL_LENGTH 5u
+static const unsigned char x4_zone_on_object_entered_owner_test_call_original[X4_ZONE_ON_OBJECT_ENTERED_OWNER_TEST_CALL_LENGTH] = {0xe8, 0xd3, 0x49, 0xea, 0xff};
+static const x4_site x4_site_zone_on_object_entered_owner_test_call = {0x83a5c8u, 5u, x4_zone_on_object_entered_owner_test_call_original, NULL, 0x6defa0u, X4_SITE_CALL, 0x00};
 /* unverified: U::Zone::Move: call [TryEnterCriticalSection] (g_MassTrafficLock) */
 #define X4_RVA_ZONE_MOVE_TRAFFIC_TRY_ENTER_CALL 0x834c6eu
 static const x4_site x4_site_zone_move_traffic_try_enter_call = {0x834c6eu, 0u, NULL, &x4_fn_zone_move, 0x0u, X4_SITE_OTHER, 0x00};

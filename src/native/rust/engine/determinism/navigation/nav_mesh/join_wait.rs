@@ -2,7 +2,9 @@
 use x4::data::nav_mesh_cache;
 use x4::{Address, image, os, thread};
 
-use super::types::{ASYNC, BACKGROUND, DEFERRED, FORCED, NATIVE, PARKED, RELEASE_MS, RELEASE_WAIT, SNAPSHOT};
+use super::types::{
+    ASYNC, BACKGROUND, DEFERRED, FORCED, IDLE, NATIVE, PARKED, RELEASE_MS, RELEASE_WAIT, SNAPSHOT,
+};
 use super::{c_api as c, cache_read, gather_pass, receipt_update, release_wait, timing, worker_gate};
 
 /// A due background build with a nonzero delay consumes the extra stall allowance.
@@ -48,19 +50,31 @@ fn progress(cache: Address, tick: u64, pending: i64) -> Result<Progress, &'stati
     Ok(if idle { Progress::Idle } else { Progress::Running })
 }
 
-/// Publish the entire join under the lock before signalling the worker.
-fn open(tick: u64, now: f64, start: i64) {
+/// Publish the join under the lock. Returns `true` when already idle so the worker event stays closed.
+fn open_or_idle(cache: Address, tick: u64, now: f64, start: i64) -> bool {
     worker_gate::close(FORCED);
     c::game_time.set(now);
     c::join_tick.set(tick);
     c::join_count.set(0);
     c::join_sequence.set(c::join_sequence.get().wrapping_add(1));
+    c::set_join_opened(start);
+    if c::closed.get() != 0
+        && c::held.get() == 0
+        && c::queue_state() == IDLE
+        && let Some(0) = cache_read::pending(cache)
+    {
+        c::last_pending.set(0);
+        if matches!(progress(cache, tick, 0), Ok(Progress::Idle)) {
+            c::joining.set(0);
+            return true;
+        }
+    }
     c::joining.set(1);
     c::closed.set(0);
-    c::set_join_opened(start);
     if let Some(event) = c::open_event() {
         event.set();
     }
+    false
 }
 
 /// A successful idle check closes the gate. Error paths deliberately leave it open.
@@ -191,9 +205,13 @@ pub fn join_with(cache: Address, tick: u64, now: f64, timeout: u32) -> bool {
     let start = os::performance_counter();
     let frequency = os::performance_frequency();
     c::join_thread.set(os::thread_id());
-    c::locked(|| open(tick, now, start));
     let mut wait = Wait::default();
-    match wait.run(cache, tick, start, frequency, timeout) {
+    let result = if c::locked(|| open_or_idle(cache, tick, now, start)) {
+        Ok(timing::micros(start, os::performance_counter(), frequency))
+    } else {
+        wait.run(cache, tick, start, frequency, timeout)
+    };
+    match result {
         Ok(elapsed) => wait.finish(tick, elapsed),
         Err(why) => {
             c::fail(why);

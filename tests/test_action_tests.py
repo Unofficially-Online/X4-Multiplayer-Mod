@@ -3701,6 +3701,34 @@ class SyncVerdictTests(unittest.TestCase):
         self.assertEqual([(m, ok) for m, ok, _ in self.readings('2:49')], [('readings', True)])
         self.assertEqual([(m, ok) for m, ok, _ in self.readings(None)], [('readings', False)])
 
+    def test_own_companies_compare_a_map_reading_without_what_is_live(self):
+        # mv5b: player 2's map has IZ4 live (its own ship there), player 1's not: company vision, not a desync
+        action_tests.set_players(2)
+        row = 'slot=0 sector=cluster_15_sector001_macro known=true stations=14/1/%s ships=117/21/%s other2_live=%s live_by=%s'
+        clients = {1: {'ops': {'mapvis_secsim': [(340, True, row % ('0/0', '0/0', 'false', ''))]}},
+                   2: {'ops': {'mapvis_secsim': [(340, True, row % ('1/1', '20/20', 'true', 'teladi:20'))]}}}
+        for mode, ok in (('factions', True), ('coop', False)):
+            check = self.Check()
+            action_tests.watch_check(check, clients, [('mapvis_secsim',)], mode)
+            self.assertEqual([(m, o) for m, o, _ in check.results], [('readings', ok)])
+        known = {k: {'ops': {'mapvis_secsim': [(340, True, row.replace('known=true', 'known=%s' % ('true' if k == 1 else 'false'))
+                                                         % ('0/0', '0/0', 'false', ''))]}} for k in (1, 2)}
+        check = self.Check()
+        action_tests.watch_check(check, known, [('mapvis_secsim',)], 'factions')
+        self.assertEqual([(m, o) for m, o, _ in check.results], [('readings', False)])   # what is known stays compared
+
+    def test_mapvis_the_player_factions_scout_has_its_way_known_before_its_order(self):
+        # mv5b: player 1's company is X4's player faction (autopilot over known gates only): the scout never left
+        action_tests.set_players(2)
+        for mode, made in (('coop', (1, 2)), ('factions', (1,))):   # coop: player 2's scout is the player faction's too
+            for k in (1, 2):
+                chain = action_tests.MapVis.chain(k, mock.Mock(mode=mode))
+                names = [s[0] for s in chain]
+                way = [s for s in chain if s[0] == 'scout_way']
+                self.assertEqual(way, [('scout_way', 'op', 'known_obj', action_tests.MapVis.GATES[k])] if k in made else [])
+                if way:
+                    self.assertEqual(names.index('scout_way') + 1, names.index('scout'))
+
     def sync(self, tmp, relay_row, rid_apart=()):
         logs = []
         for k in (1, 2):
@@ -4803,6 +4831,118 @@ class OfferAcceptTest(unittest.TestCase):
 
 
 PLAYERS_OF_TEST = (1, 2)
+
+
+class ShiftDRoundsTests(unittest.TestCase):
+    """shiftd --rounds (bug-getup-2, 19 Dec g33 'fast travel gets a player stuck in the ship'): both players dock seated
+    and press the docked menu's Get Up (the control), then N fast travels into the own docked ship, each followed by the
+    docked menu's Get Up (getup_menu: claimed or refused by the UI guard), every Nth round also sitting down again."""
+
+    class Check:
+        def __init__(self):
+            self.results, self.notes = [], []
+
+        def __call__(self, mark, ok, text):
+            self.results.append((mark, ok, text))
+
+        def note(self, mark, text):
+            self.notes.append((mark, text))
+
+    def args(self, *more):
+        s = argparse.ArgumentParser()
+        action_tests.ShiftD.options(s)
+        return s.parse_args(list(more))
+
+    def test_chain_and_plan(self):
+        a = self.args('--rounds', '4', '--resit-every', '2')
+        for k in (1, 2):
+            chain = action_tests.ShiftD.chain(k, a)
+            names = [step[0] for step in chain]
+            self.assertEqual(len(names), len(set(names)))
+            self.assertIn(('gu0', 'op', 'getup_menu', k), chain)
+            for before, after in (('dock', 'gu0'), ('gu0', 'out'), ('out', 'r01key'), ('r01key', 'r01post'), ('r01post', 'r01gu'),
+                                  ('r01gu', 'r01out'), ('r02gu', 'r02sat'), ('r02sat', 'r02gu2'), ('r02gu2', 'r02out'), ('r04out', 'end')):
+                self.assertLess(names.index(before), names.index(after))
+            self.assertNotIn('r01gu2', names)
+            self.assertNotIn('r01gu_fk', names)
+            self.assertIn(('r03key', 'op', 'input', 'action', action_tests.ShiftD.UNDOCK, 0), chain)
+        menu = action_tests.ShiftD.chain(1, self.args('--rounds', '1', '--way', 'menu', '--fallback', 'on'))
+        self.assertIn(('r01key', 'op', 'goto_ship', 1), menu)
+        self.assertIn('r01gu_fk', [step[0] for step in menu])
+        plan = action_tests.ShiftD.plan(self.args('--rounds', '20'))
+        self.assertEqual([e[2] for e in plan[0] if e[1] == 'chain'], [34000])
+        self.assertIn('sat', [step[0] for step in action_tests.ShiftD.chain(2, self.args())])
+
+    def clients(self, results):
+        def row(text):
+            return [{'ok': True, 'text': text, 'tick': 1}]
+        seated, standing = 'player=9 container=500 occupied=500', 'player=9 container=500 occupied=0'
+        out = {}
+        for k in (1, 2):
+            steps = {'own_a': row('state=ok ship=500'), 'gu0': row('getup_menu result=claimed dock=shown ' + seated),
+                     'gu0_at': row(standing)}
+            for r, result in enumerate(results[k], 1):
+                steps['r%02dgu' % r] = row('getup_menu result=%s dock=shown %s' % (result, seated))
+                steps['r%02dgu_at' % r] = row(standing if result == 'claimed' else seated)
+            out[k] = {'steps': steps}
+        return out
+
+    def test_report(self):
+        a = self.args('--rounds', '3')
+        check = self.Check()
+        action_tests.ShiftD.report(check, self.clients({1: ['claimed', 'refused', 'refused'], 2: ['claimed'] * 3}), a)
+        by = {(m, t.split(':')[0]): ok for m, ok, t in check.results}
+        self.assertEqual(by[('control', "player 1 docked seated, the docked menu's Get Up")], True)
+        self.assertEqual(by[('travels', 'player 1')], True)
+        self.assertEqual(by[('getup', 'player 1')], False)
+        self.assertEqual(by[('getup', 'player 2')], True)
+        self.assertIn('stood up 1 of 3 (refused 2)', [t for m, ok, t in check.results if m == 'getup'][0])
+        self.assertNotIn('gap', [m for m, ok, t in check.results])
+
+    def test_gap(self):
+        a = self.args('--rounds', '1', '--gap', '2')
+        g = action_tests.ShiftD.GAP_SHIP
+        self.assertEqual(action_tests.ShiftD.more_sets(a), ["native_gate_ui_replay_fleet={'%s'}" % g])
+        self.assertEqual(action_tests.ShiftD.more_sets(self.args()), [])
+        one, two = action_tests.ShiftD.chain(1, a), action_tests.ShiftD.chain(2, a)
+        self.assertIn(('gdock', 'op', 'dock', g, action_tests.ShiftD.STATION), one)
+        self.assertIn(('g02key', 'op', 'goto_ship', g), one)
+        self.assertNotIn('gdock', [s[0] for s in two])
+        clients = self.clients({1: ['claimed'], 2: ['claimed']})
+        steps = clients[1]['steps']
+        steps['gdocked'] = [{'ok': True, 'text': 'state=ok ship=700 docked=true', 'tick': 1}]
+        steps['g01gu'] = [{'ok': True, 'text': 'getup_menu result=refused player=9 container=700 occupied=700', 'tick': 1}]
+        steps['g01gu_at'] = [{'ok': True, 'text': 'player=9 container=700 occupied=700', 'tick': 1}]
+        check = self.Check()
+        action_tests.ShiftD.report(check, clients, a)
+        gap = [(ok, t) for m, ok, t in check.results if m == 'gap']
+        self.assertEqual(gap[0][0], False)
+        self.assertIn('ship 700', gap[0][1])
+        self.assertIn('aboard/refused/seated', gap[0][1])
+
+    def test_getup_menu_op(self):
+        from lupa.luajit21 import LuaRuntime
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute(uirep.CORE)
+        lua.execute(r'''
+          ffi=require('ffi')
+          local K=X4LAN_UI_REPLAY_CORE
+          ANSWER=false
+          local tools={env={},menu=function(name) return name=='DockedMenu' and {shown=true} or nil end,
+            foot_where=function() return 'player=9 occupied=500' end,
+            C={GetUp=function() return ANSWER end,CanPlayerStandUp=function() return true end},
+            gate={pilot_foot_walking=function(slot) return slot==1 and 1 or 0 end}}
+          local by=K.script({{0,'getup_menu',1},{1,'getup_menu',2}},0,tools)
+          A=by[0][1].call({})
+          ANSWER=true
+          B=by[1][1].call({})
+          SCOPED=K.SCOPED.getup_menu
+          SAVED=K.ship_digits({saved_id=function(id) return id=='00000000000a5722' and 678 or 0 end},'00000000000a5722')''')
+        g = lua.globals()
+        self.assertEqual(g.A, 'getup_menu result=refused dock=shown can=true walking=1 player=9 occupied=500')
+        self.assertEqual(g.B, 'getup_menu result=claimed dock=shown can=true walking=0 player=9 occupied=500')
+        self.assertTrue(g.SCOPED)
+        self.assertEqual(g.SAVED, '678')
 
 
 class ShiftDTransporterTests(unittest.TestCase):

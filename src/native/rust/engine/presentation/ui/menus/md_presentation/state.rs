@@ -36,6 +36,8 @@ pub struct State {
     pub menu_talk_held: AtomicI64,
     /// Help of a frame nobody owns held on this client.
     pub help_held: AtomicI64,
+    /// Lower-left notifications held on this client by the unowned notification filter.
+    pub notify_held: AtomicI64,
     /// Short-lived presentation targets for delayed script signals.
     pub signals: Pending,
     /// The menu state's site answers "no full-screen menu".
@@ -58,6 +60,7 @@ pub static STATE: State = State {
     menu_cancelled: AtomicI64::new(0),
     menu_talk_held: AtomicI64::new(0),
     help_held: AtomicI64::new(0),
+    notify_held: AtomicI64::new(0),
     signals: Pending::new(),
     menu_state_armed: Cell::new(0),
     menu_state_why: Cell::new(CText::of(c"-")),

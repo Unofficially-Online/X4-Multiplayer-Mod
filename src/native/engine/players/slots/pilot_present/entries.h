@@ -22,9 +22,11 @@ static void pres_ui_move_scoped(void *self) {
     /* before the scope, as slot 10 orders them: the poses, the camera bank, then the presentation */
     ophud_enter();
     if (!pres_enter()) {
+        fpres_view_mark(stats.slot); /* this client's company view in a frame without the scope */
         __try {
             pres_fn.ui_move(self);
         } __finally {
+            fpres_view_mark(0);
             ophud_leave();
             ophud_in_ui = 0;
         }
@@ -63,16 +65,24 @@ static void pres_render_call(render_rng_fn original, void *self) {
     if (!pres_enter()) {
         hbox_frame();
         rsm_frame();
-        original(self);
+        fpres_view_mark(stats.slot); /* this client's company view in a frame without the scope */
+        __try {
+            original(self);
+        } __finally {
+            fpres_view_mark(0);
+        }
         return;
     }
     InterlockedIncrement64(&pres_render);
     __try {
         hbox_frame();
         rsm_frame();
+        pcen_arm(); /* census.h: a test switch, off unless set */
         original(self);
+        pcen_disarm();
         pres_leave();
     } __except (pres_fault_filter(GetExceptionInformation(), "render")) {
+        pcen_disarm();
         pres_fault_stop();
     }
 }

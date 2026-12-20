@@ -1,0 +1,191 @@
+//! CCD / P-core thread isolation and 2 MB large-page planner (Section 6 #3).
+//! Switch `X4MP_CORE_ISOLATION`: `0` off (default), `1` plan-only / log, `2` active.
+//! Pure `#![no_std]`, `#![forbid(unsafe_code)]` core; fields `aff_*` in the perf status row.
+
+pub mod large_pages;
+pub mod topology;
+
+#[cfg(test)]
+mod tests;
+
+use core::ffi::CStr;
+use core::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
+
+use x4::Row;
+
+pub use large_pages::{LARGE_PAGE_BYTES, LargePageBudget, RegionAlloc, RegionRequest, SMALL_PAGE_BYTES};
+pub use topology::{CoreInfo, CpuTopology, MAX_LOGICAL_CPUS, PlacementPlan, TopologyKind};
+
+/// Environment switch for core isolation and large-page planning: 0 off (default), 1 plan-only, 2 active.
+const CORE_ISOLATION: &CStr = c"X4MP_CORE_ISOLATION";
+/// Unread sentinel for cached switch state.
+const UNREAD: u32 = u32::MAX;
+/// Maximum distinct group-0 L3 cache masks captured from the host OS.
+const MAX_L3_GROUPS: usize = 16;
+
+/// Cached `X4MP_CORE_ISOLATION` mode (0 off, 1 plan-only, 2 active, or `UNREAD`).
+static MODE: AtomicU32 = AtomicU32::new(UNREAD);
+/// True while planned thread affinities are actively applied.
+static APPLIED: AtomicBool = AtomicBool::new(false);
+/// Detected topology archetype encoded via `TopologyKind::as_u32`.
+static KIND: AtomicU32 = AtomicU32::new(0);
+/// Active or planned `MoveWorker` affinity mask.
+static MOVE_MASK: AtomicU64 = AtomicU64::new(0);
+/// Active or planned simulation workers affinity mask.
+static SIM_MASK: AtomicU64 = AtomicU64::new(0);
+/// Active or planned Presentation / UI thread affinity mask.
+static PRES_MASK: AtomicU64 = AtomicU64::new(0);
+/// Active or planned background housekeeping affinity mask.
+static BG_MASK: AtomicU64 = AtomicU64::new(0);
+/// Large-page regions requested (`aff_lp_requested`).
+static LP_REQUESTED: AtomicU64 = AtomicU64::new(0);
+/// Large-page regions granted (`aff_lp_granted`).
+static LP_GRANTED: AtomicU64 = AtomicU64::new(0);
+/// Large-page regions fallen back to 4 KB pages (`aff_lp_fallback`).
+static LP_FALLBACK: AtomicU64 = AtomicU64::new(0);
+/// Total 2 MB large-page bytes granted (`aff_lp_bytes`).
+static LP_BYTES: AtomicU64 = AtomicU64::new(0);
+/// Successful simulation-lane thread affinity pins (`aff_pinned_sim`).
+static PINNED_SIM: AtomicU64 = AtomicU64::new(0);
+/// Successful presentation-lane thread affinity pins (`aff_pinned_pres`).
+static PINNED_PRES: AtomicU64 = AtomicU64::new(0);
+
+/// Decode a one-digit switch setting from length `k` and first byte `first`; invalid text fails closed to 0.
+fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
+    let digit = first.wrapping_sub(b'0');
+    match k {
+        0 => unset,
+        1 if digit <= max => u32::from(digit),
+        _ => 0,
+    }
+}
+
+/// Read and cache `X4MP_CORE_ISOLATION`: 0 off (default), 1 plan-only / log, 2 active.
+pub fn mode() -> u32 {
+    match MODE.load(Acquire) {
+        UNREAD => {
+            let mut text = [0u8; 4];
+            let k = crate::switches::setting(CORE_ISOLATION, &mut text);
+            let parsed = mode_of(k, text[0], 2, 0);
+            MODE.store(parsed, Release);
+            parsed
+        }
+        m => m,
+    }
+}
+
+/// Publish the computed `PlacementPlan` and topology archetype for status-row reporting.
+pub fn record_plan(plan: PlacementPlan, kind: TopologyKind, applied: bool) {
+    KIND.store(kind.as_u32(), Relaxed);
+    MOVE_MASK.store(plan.move_worker_mask, Relaxed);
+    SIM_MASK.store(plan.sim_workers_mask, Relaxed);
+    PRES_MASK.store(plan.presentation_mask, Relaxed);
+    BG_MASK.store(plan.background_mask, Relaxed);
+    APPLIED.store(applied, Release);
+}
+
+/// Publish `LargePageBudget` counters for status-row reporting.
+pub fn record_large_page_budget(budget: &LargePageBudget) {
+    LP_REQUESTED.store(budget.lp_requested(), Relaxed);
+    LP_GRANTED.store(budget.lp_granted(), Relaxed);
+    LP_FALLBACK.store(budget.lp_fallback(), Relaxed);
+    LP_BYTES.store(budget.granted_large_bytes() as u64, Relaxed);
+}
+
+/// Build a fallback process affinity mask for `logical_count` CPUs when Win32 does not report one.
+fn fallback_process_mask(logical_count: u32) -> u64 {
+    match logical_count {
+        0 => 0,
+        n if n >= 64 => u64::MAX,
+        n => (1u64 << n) - 1,
+    }
+}
+
+/// Apply an affinity mask to one lane when `current_mode >= 1`, incrementing `counter` on success.
+fn pin_lane_with(current_mode: u32, mask: u64, counter: &AtomicU64, apply: impl FnOnce(u64) -> bool) -> bool {
+    if current_mode == 0 || mask == 0 {
+        return false;
+    }
+    if apply(mask) {
+        counter.fetch_add(1, Relaxed);
+        APPLIED.store(true, Release);
+        true
+    } else {
+        false
+    }
+}
+
+/// Query host L3 topology and logical processors, compute `PlacementPlan`, and cache lane masks.
+pub(crate) fn init_from_host() -> PlacementPlan {
+    let current_mode = mode();
+    let logical_count = x4::thread::logical_processor_count();
+    let mut l3_masks = [0u64; MAX_L3_GROUPS];
+    let l3_count = x4::thread::query_l3_cache_masks(&mut l3_masks);
+    let process_mask = x4::os::process_affinity_mask(x4::os::current_process())
+        .map_or_else(|| fallback_process_mask(logical_count), |(proc_mask, _)| proc_mask as u64);
+    let topo = CpuTopology::from_l3_masks(logical_count, &l3_masks[..l3_count]);
+    let kind = topo.classify(process_mask);
+    let plan = topo.plan(process_mask);
+    record_plan(plan, kind, current_mode >= 1 && plan.is_assigned());
+    plan
+}
+
+/// Pin the calling thread to the cached simulation lane; no-op returning `false` when isolation is off.
+pub(crate) fn pin_sim_thread() -> bool {
+    let current_mode = mode();
+    if current_mode == 0 {
+        return false;
+    }
+    let mut mask = SIM_MASK.load(Acquire);
+    if mask == 0 {
+        let plan = init_from_host();
+        mask = if plan.sim_workers_mask != 0 { plan.sim_workers_mask } else { plan.move_worker_mask };
+    }
+    pin_lane_with(current_mode, mask, &PINNED_SIM, x4::thread::set_current_thread_affinity)
+}
+
+/// Pin the calling thread to the cached presentation lane; no-op returning `false` when isolation is off.
+pub(crate) fn pin_pres_thread() -> bool {
+    let current_mode = mode();
+    if current_mode == 0 {
+        return false;
+    }
+    let mut mask = PRES_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().presentation_mask;
+    }
+    pin_lane_with(current_mode, mask, &PINNED_PRES, x4::thread::set_current_thread_affinity)
+}
+
+/// Count of successful simulation-lane thread pins recorded so far.
+pub(crate) fn pinned_sim_count() -> u64 {
+    PINNED_SIM.load(Relaxed)
+}
+
+/// Count of successful presentation-lane thread pins recorded so far.
+pub(crate) fn pinned_pres_count() -> u64 {
+    PINNED_PRES.load(Relaxed)
+}
+
+/// Clear active isolation state at gate stop; returns true when clean.
+pub fn restore() -> bool {
+    APPLIED.store(false, Release);
+    true
+}
+
+/// Append compact `aff*` telemetry fields (<= 80 bytes) when `X4MP_CORE_ISOLATION` is active.
+pub fn fields(row: &mut Row<'_>) {
+    let current = MODE.load(Relaxed);
+    if current == UNREAD || current == 0 {
+        return;
+    }
+    row.u64("aff", u64::from(current));
+    row.flag("aff_on", APPLIED.load(Acquire));
+    row.u64("aff_sim", PINNED_SIM.load(Relaxed));
+    row.u64("aff_pre", PINNED_PRES.load(Relaxed));
+    row.hex_u64("aff_sm", SIM_MASK.load(Relaxed));
+    row.hex_u64("aff_pm", PRES_MASK.load(Relaxed));
+}

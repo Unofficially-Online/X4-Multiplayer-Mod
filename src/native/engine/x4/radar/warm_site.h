@@ -72,6 +72,7 @@ static int rwarm_arm(void) {
     rwarm_failures = 0;
     rwarm_restored = 0;
     rwarm_next = rwarm_last = rwarm_to = 0;
+    rwarm_cache_len = 0;
     rwarm_vector = rwarm_vector_at();
     InterlockedExchange(&rwarm_mode, 1);
     InterlockedExchange(&rwarm_any, 1);

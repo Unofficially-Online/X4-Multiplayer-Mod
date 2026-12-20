@@ -187,6 +187,7 @@ static int lua_ui_replay_split(lua_State *L) {
     char out[160];
     if (accept_ui() && text && (!strcmp(text, "apart") || !strcmp(text, "in_sync"))) {
         InterlockedExchange(&uirep_split.apart, text[0] == 'a');
+        gate_split_set(text[0] == 'a'); /* every stop of the split class (core/gate/split_hold.h) */
     }
     int n = snprintf(out, sizeof(out), "apart=%ld sections=%lld refs=%lld last=%llu:%u:%s",
                      (long)InterlockedCompareExchange(&uirep_split.apart, 0, 0),
@@ -194,6 +195,22 @@ static int lua_ui_replay_split(lua_State *L) {
                      (long long)InterlockedCompareExchange64(&uirep_split.refs, 0, 0),
                      (unsigned long long)uirep_split.tick, uirep_split.slot, uirep_split.kind);
     p_lua_pushlstring(L, out, n > 0 && (size_t)n < sizeof(out) ? (size_t)n : 0);
+    return 1;
+}
+/* gate.stop_held(): the stops held out of sync (core/gate/split_hold.h):
+ * "apart=<0|1> held=<n> reasons=<k> last=<reason>:<why>:<tick>"; gate.stop_held('row'): the next pending
+ * STOP_HELD row ("reason= why= tick= count= held="), nil when none (the probe drains them every frame). */
+static int lua_stop_held(lua_State *L) {
+    size_t length = 0;
+    const char *text = p_lua_tolstring(L, 1, &length);
+    char out[SPLIT_HOLD_ROW_BYTES];
+    int n = text && !strcmp(text, "row") ? gate_split_next_row(out, sizeof(out))
+                                          : gate_split_status(out, sizeof(out));
+    if (n <= 0) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    p_lua_pushlstring(L, out, (size_t)n);
     return 1;
 }
 

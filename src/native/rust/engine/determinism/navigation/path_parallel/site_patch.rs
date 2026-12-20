@@ -122,7 +122,8 @@ pub fn restore() {
         return;
     }
     STATE.active.swap(0, Ordering::SeqCst);
-    let drained = crate::perf::background::restore();
+    // The perf modules' own sites (the bank writer's pose guard) go back with the stage (also from a Rust gate's stop).
+    let drained = crate::perf::background::restore() & crate::perf::restore();
     if STATE.wait_installed.is_set() && swap8(WAIT_WORD, STATE.wait_patched.get(), STATE.wait_original.get())
     {
         STATE.wait_installed.set(false);

@@ -151,6 +151,7 @@ D.ON={
  {'native_gate_gravidar_key_all',true,'','Gravidar units keyed'},
  {'native_gate_gravidar_time_sync',true,'','Gravidar times on game time'},
  {'native_gate_gravidar_load_pass',true,'','Gravidar load pass fixed'},
+ {'native_gate_gravidar_again_zero',true,'','Gravidar clock of an in-place reload zeroed at the start menu'},
  {'native_gate_gravidar_sector_order',true,'','Gravidar sectors in a fixed order'},
  {'native_gate_gravidar_deadlines',true,'native_gate_world_identities native_gate_gravidar_time_sync','Gravidar deadlines keyed'},
  {'native_gate_gravidar_wide','sort','native_gate_radar_serial native_gate_world_identities','stations radar in a deterministic zone order'},
@@ -603,6 +604,7 @@ D.ON={
  {'native_gate_save_level',1,'','periodic, milestone and player saves compressed by X4 at deflate level 1 for that save (X4 compresses on one thread the step waits for: 45% of a 13.4 s hold on a 136 MB save); the file stays a standard .xml.gz. The hot-join save keeps X4s own level'},
  {'native_gate_save_adapt',true,'','the periodic saves keep their holds under 2% of the play time: after each save the next is the first multiple of the interval from T + hold/0.02 on, at most 6 intervals (each client sends its X4 save time in the save input section; PERIODIC_SAVE_NEXT rows); the players own X4 autosave settings are untouched'},
  {'native_gate_save_notice',true,'native_gate_chat','a timed save said in the chat box 5 s before it (Autosaving in 5 s) and after it with its stop (Autosaved in 2.8 s), on every client'},
+ {'native_gate_company_vision',true,'native_gate_faction_discover','own companies: each company sees by its own assets: a scout reveals the sector for its own company (ON for 0.27.2.2 by main 19 Dec 10:59: mv5c + mv5d fix the owner reports; known issue: a sector explored by one company can also appear on the map of the other)'},
 }
 -- Why a '!' conflict won (added to the skip reason).
 D.CONFLICTS={
@@ -967,9 +969,9 @@ D.DIAGNOSTIC={
 D.EXCLUDED={
  {'native_gate_frame_word','the step word keyed by (step, 7) when the UI move leaves, the camera refill held, + per-boundary digests (FRAME_WORD rows): off until proven live (18 Dec: the live splits of 0.27.2 suspected from per-PC draws of the UI on the simulation word); observe = the digests only; Windows only'},
  {'native_gate_move_samples','weapon Move scans only the occupied fixture slots (cut 5a): the Rust weapon module only; the release builds determinism/physics/weapon as C (modules.txt), whose gate.weapon has no move_samples command: off until that module is Rust'},
- {'native_gate_company_vision','own companies: each company sees by its own assets (needs native_gate_faction_discover): off until proven live (mv3L 18 Dec on X4 build 634655: a scout does not reveal the sector for its own company; the per-company view never arms for slot 1)'},
  {'native_gate_transfer_more','transfers v2 and v3 (crew to another players ship, stations): off until proven live; native_gate_transfer gives credits and ships'},
  {'native_gate_teleport_arrival_scene','eager scene creation at teleport for comparisons, off by default'},
+ {'native_gate_friendly_passenger_teleport','own-companies passenger teleport onto another non-hostile player ship (walkable M/L/XL) without +27 Allied standing (off by default; refuses S-size ships and keeps pilot-seat control locked)'},
  {'native_gate_step_driver','UI Move step driver experiment (shadow or drive), off by default'},
  {'native_gate_ui_cap','cap full UI Moves with the step driver (1..120 Hz, at most one adjacent skip), off by default'},
  {'native_gate_cutscene_keep','load speed-up (cutscene video lengths kept for the process, ~1.4 s per load): off until the combined batch run proves it'},
@@ -1083,7 +1085,9 @@ D.TUNING={
  {'native_gate_path_parallel_order','the parallel pathing batches schedule: size (probe: largest first), forward or reverse (order tests)'},
  {'native_gate_nav_search_rate','nav search budget: steps a second of a search limit (gate: the built-in rate)'},
  {'native_gate_own_predict_horizon','own-ship prediction cap in ticks (probe: 10)'},
+ {'native_gate_world_hash_spread_alternate','a second spread K in ticks: the census cycles published at odd multiples of the stride read over native_gate_world_hash_spread (the control, first), the even ones over this K; every client alike (a one-game measurement of the spread; probe: off)'},
  {'native_gate_row_detail','log detail (probe: release in play mode, full in test runs): release writes the rows of a frame in few calls and counts the PRESENT_RNG rows without shared IDs (the last 256 written before a stop); full writes every row at once'},
+ {'native_gate_probe_lazy_parts','lazy DIGEST_PARTS hashing in the desync ring (probe: off; fast defers per-part SHA-256 until a desync record or explicit emit; verify compares lazy against eager and counts mismatches)'},
  {'native_gate_hud_marker','the HUD flight direction marker between two steps (probe: lead, carried on along its last step motion; glide: towards the step place, a step behind; step: as 0.26.5; false: X4 place once a step)'},
  {'native_gate_own_predict_tau','own-ship correction time constant (probe: 150 ms)'},
  {'native_gate_own_predict_stop','own-ship prediction: a ship that stops dead is drawn standing, no shaking view (probe: on; false: as before 6 Dec)'},
@@ -1331,42 +1335,25 @@ function D.apply(cfg)
  return R
 end
 
--- Loud output. D.log(text): one NATIVE_GATE row; D.notice(text): the in-game info line (X4's ShowInfoLine, the UI guard's
--- path), shown at once and again from the probe's frame once X4 is out of the start menu (D.flush_notices).
+-- Loud output. D.log(text): one NATIVE_GATE row; D.notice(text): the same, as a NOTICE_LOG row (no screen: below).
 D.pending={}
 function D.log(text) DebugError('[X4LAN] NATIVE_GATE '..text) end
--- LuaJIT's FFI for the info line: required and declared ONCE, not per notice. X4 9.00's UI does not survive ~8,000
--- require('ffi') calls of one UI state (a stack overflow, 2 Dec: ui/native_gate_syncview.lua M.ffi_lib), and every
--- ffi.cdef of a function takes an entry of LuaJIT's ctype table again; refusals in play notice again and again.
-local notice_ffi
-local function ffi_lib()
- if notice_ffi==nil then
-  local ok,f=pcall(require,'ffi')
-  notice_ffi=ok and type(f)=='table' and f or false
-  if notice_ffi then pcall(notice_ffi.cdef,'void ShowInfoLine(const char*,uint32_t);') end
- end
- return notice_ffi or nil
-end
-local function show(text)
- local ok,why=pcall(function() ffi_lib().C.ShowInfoLine(text,4) end)
- return ok,why
-end
-local function in_menu()
- local ok,menu=pcall(function() return ffi_lib().C.IsStartmenu() end)
- return not ok or menu==true
-end
+-- NO BANNERS (owner 19 Dec 2026 12:10: 'no banners none at all going forward regardless of game status we have a log
+-- for a reason'): THE single choke point of the mod's screen notices is LOG-ONLY. D.notice writes the text as a
+-- NOTICE_LOG row and puts nothing on the screen; nothing is pending. A player hears of something only when it is
+-- ABSOLUTELY URGENT, by ONE chat line: X4LAN_CHAT.urgent(kind,text) (native_gate_chat.lua, one line per kind per 60 s).
+-- tests/test_no_banners.py fails on any screen-notice call of ours outside this file's log-only path.
 function D.notice(text)
- text='Multiplayer: '..text
- local ok,why=show(text)
- if not ok then D.log('NOTICE_UNSHOWN why='..tostring(why)) end
- if not ok or in_menu() then D.pending[#D.pending+1]=text end
- return ok
+ D.log('NOTICE_LOG text='..tostring(text))
+ return false
 end
--- From the probe's onUpdate: pending notices again once a game is on screen (a start-menu info line is not drawn).
-function D.flush_notices(in_game)
- if #D.pending==0 or not in_game then return end
- local pending=D.pending;D.pending={}
- for _,text in ipairs(pending) do show(text) end
+function D.flush_notices() D.pending={} end
+-- ABSOLUTELY URGENT only (the session ending or not starting, a save the player asked for that failed): the NOTICE_LOG row
+-- and ONE chat line per kind per 60 s when the chat runs (X4LAN_CHAT.urgent); else the row alone.
+function D.urgent(kind,text)
+ D.notice(text)
+ local chat=X4LAN_CHAT
+ if type(chat)=='table' and type(chat.urgent)=='function' then pcall(chat.urgent,kind,text) end
 end
 -- An ERROR row and an info line: the shared form of every refusal, skipped default and degraded path.
 function D.loud(kind,text,notice)
@@ -1489,10 +1476,10 @@ function D.stop_notice(reason,why,rows_only)
  local name=D.STOP_REASONS[reason] or 'reason '..reason
  if reason<=1 then
   D.log('STOP_NOTICE reason=1 the relay ended the session (its tick limit or a mismatch: see the relay report)')
-  if not rows_only then D.notice('the session ended (the relay stopped it)') end
+  if not rows_only then D.urgent('session_end','the session ended (the relay stopped it)') end
  else
-  D.loud('SESSION_STOPPED','reason='..reason..' ('..name..')'..(why and ' why='..why or ''),
-   not rows_only and ('the session stopped - '..name..(why and ' ('..why..')' or '')..' - see the log') or false)
+  D.loud('SESSION_STOPPED','reason='..reason..' ('..name..')'..(why and ' why='..why or ''),false)
+  if not rows_only then D.urgent('session_end','the session stopped - '..name..(why and ' ('..why..')' or '')..' - see the log') end
  end
 end
 

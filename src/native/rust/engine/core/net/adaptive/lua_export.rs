@@ -24,13 +24,12 @@ pub fn first_wait(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.lookahead_adaptive(kmax) (C's lua_lookahead_adaptive): 1 when protocol 5 is armed with kmax 1..8.
+/// gate.lookahead_adaptive(kmax) (C's lua_lookahead_adaptive): 1 when protocol 5 is armed with kmax 1..12.
 pub fn lookahead_adaptive(lua: &mut Lua) -> i32 {
     let k = lua.number(1);
     let ok = math::isfinite(k)
         && float::floor(k) == k
-        && k >= 1.0
-        && k <= f64::from(crate::core::net::wire::LOOKAHEAD_MAX)
+        && (1.0..=12.0).contains(&k)
         && Lua::has_set_index()
         && arm(float::to_u32_c(k));
     lua.push_flag(ok);

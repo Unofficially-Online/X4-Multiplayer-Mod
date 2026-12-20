@@ -1107,6 +1107,10 @@ x4::c_api! {
         fn pending_ptr(index: c_uint) -> *mut Pending = "&rpace_queue[index]";
         fn clear_window() = "(void)memset(&rpace_win, 0, sizeof(rpace_win))";
         fn capture_slot() -> c_uint = "pstk_capture_slot";
+        fn path_pass_open() -> c_long = "InterlockedCompareExchange(&path_pass_open, 0, 0)";
+        fn synced_pass_running() -> c_int = "rf_pass_running()";
+        fn scope_slot() -> c_uint = "pstk_scope_slot";
+        fn presenting() -> c_long = "InterlockedCompareExchange(&pres_open, 0, 0)";
         fn slots_armed() -> c_int = "pfslot_armed";
         fn slot_walking(i: c_uint) -> c_int = "pfslots[i].walking";
         fn foot_armed() -> c_int = "pfoot_armed";

@@ -1884,7 +1884,14 @@ later moment when no X4 window is up (exactly one window: the old message boxes 
   uninstall"): "X4 Online 0.26.5 is installed" or "X4 Online is updated: 0.26.4 to 0.26.5", where the icon is (an update
   writes the desktop icon again, so it may move), and a "Start X4 Online now" button that opens the desktop's "X4 Online"
   icon (else the Start menu's "X4 Online (play)"; the Start menu's "X4 Online" is the helper alone) through Explorer, as
-  a click on the icon. The version shown last is kept in `repo\.local\installed-version.txt`.
+  a click on the icon. The version shown last is kept in `repo\.local\installed-version.txt`, with a mark
+  (`steamplay.INSTALLED_MARK`): a note without it (the 0.26.5 line's, stale over the 0.27 installers that showed
+  nothing) names no "from" ("X4 Online is updated to 0.27.2.3").
+- **The version** (owner 19 Dec): every state of the window shows the installed version in small print, beside
+  "X4 ONLINE" (the large window) or at the title row's right end (the banner): never a line of its own. The installer
+  writes it for its install folder (`HKCU\Software\X4 Online\Kits`, the value named by the folder holds the version;
+  `make_playtest_msi.py` `KIT_VERSION_KEY`, `progresswin.kit_version`); a dev tree, a kit no installer put there and an
+  install by an older installer show none.
 
 ## Restart after a desync (master) (7 Dec, 0.26.3)
 

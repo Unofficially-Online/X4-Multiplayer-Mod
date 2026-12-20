@@ -1,20 +1,233 @@
 //! x4mp_gate.lib: the one static library build_native_gate.py links into x4lan_gate_64.dll (docs/NATIVE-RUST.md).
 //! It holds the core and every Rust module; each module crate is named here so its exports are linked.
-#![no_std]
+#![cfg_attr(not(test), no_std)]
+#![deny(missing_docs)]
 
+#[cfg(test)]
+extern crate cstubs;
+#[cfg(not(test))]
 extern crate engine;
+#[cfg(not(test))]
+extern crate perf_engine;
 extern crate x4;
 
+pub mod steam_presence;
+
+#[cfg(not(test))]
+mod perf_bridges {
+    use core::ffi::c_void;
+    use x4::perf_hooks::PresLease;
+
+    /// Bridge `x4::perf_hooks::restore_all` to `perf_engine::restore_all`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_restore_all() -> u32 {
+        u32::from(perf_engine::restore_all())
+    }
+
+    /// Bridge `x4::perf_hooks::write_rows` to `perf_engine::write_rows`.
+    ///
+    /// # Safety
+    /// `row` must be null or point to a valid, exclusively borrowed `x4::Row` for this call.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_write_rows(row: *mut c_void) {
+        if !row.is_null() {
+            // SAFETY: Caller (`x4::perf_hooks::write_rows`) passes an exclusively borrowed `x4::Row`.
+            let row = unsafe { &mut *row.cast::<x4::Row<'_>>() };
+            perf_engine::write_rows(row);
+        }
+    }
+
+    /// Bridge `x4::perf_hooks::pres_mode_raw` to `perf_engine::pres_mode_raw`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_mode_raw() -> u32 {
+        perf_engine::pres_mode_raw()
+    }
+
+    /// Bridge `x4::perf_hooks::pres_begin_present` to `perf_engine::pres_begin_present`.
+    ///
+    /// # Safety
+    /// `out` must be null or point to valid writable storage for a `PresLease`.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_pres_begin_present(out: *mut PresLease) -> u32 {
+        if out.is_null() {
+            return 0;
+        }
+        match perf_engine::pres_begin_present() {
+            Some(lease) => {
+                // SAFETY: Caller (`x4::perf_hooks::pres_begin_present`) passes a valid aligned `&mut PresLease`.
+                unsafe { out.write(lease) };
+                1
+            }
+            None => 0,
+        }
+    }
+
+    /// Bridge `x4::perf_hooks::pres_end_present` to `perf_engine::pres_end_present`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_end_present(bank: u32, tick: u64, extra_frame: u32) {
+        perf_engine::pres_end_present(PresLease { bank, extra_frame, tick });
+    }
+
+    /// Bridge `x4::perf_hooks::pres_publish_now` to `perf_engine::pres_publish_now`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_publish_now(bank: u32, tick: u64) -> u32 {
+        u32::from(perf_engine::pres_publish_now(bank, tick))
+    }
+
+    /// Bridge `x4::perf_hooks::pres_record_ui_frame` to `perf_engine::pres_record_ui_frame`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_record_ui_frame() {
+        perf_engine::pres_record_ui_frame();
+    }
+
+    /// Bridge `x4::perf_hooks::init_from_host` to `perf_engine::affinity_init_from_host`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_init_from_host() -> u32 {
+        u32::from(perf_engine::affinity_init_from_host())
+    }
+
+    /// Bridge `x4::perf_hooks::pin_sim_thread` to `perf_engine::affinity_pin_sim_thread`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_sim_thread() -> u32 {
+        u32::from(perf_engine::affinity_pin_sim_thread())
+    }
+
+    /// Bridge `x4::perf_hooks::pin_pres_thread` to `perf_engine::affinity_pin_pres_thread`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_pres_thread() -> u32 {
+        u32::from(perf_engine::affinity_pin_pres_thread())
+    }
+
+    /// Bridge `x4::perf_hooks::m2_own_path_mode` to `perf_engine::m2_own_path_mode`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_mode() -> u32 {
+        perf_engine::m2_own_path_mode()
+    }
+
+    /// Bridge `x4::perf_hooks::m2_own_path_begin` to `perf_engine::m2_own_path_begin`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_begin(tick: u64, dt_us: u32) -> u32 {
+        perf_engine::m2_own_path_begin(tick, dt_us)
+    }
+
+    /// Bridge `x4::perf_hooks::m2_own_path_push_agent` to `perf_engine::m2_own_path_push_agent`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_push_agent(rid: u64, sector_id: u32, group_id: u32, cheap: u32) {
+        perf_engine::m2_own_path_push_agent(rid, sector_id, group_id, cheap);
+    }
+
+    /// Bridge `x4::perf_hooks::m2_own_path_on_pass` to `perf_engine::m2_own_path_on_pass`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_on_pass(tick: u64, agent_count: u32, pass_us: u64) -> u64 {
+        perf_engine::m2_own_path_on_pass(tick, agent_count, pass_us)
+    }
+
+    /// Bridge `x4::perf_hooks::m2_sim_store_mode` to `perf_engine::m2_sim_store_mode`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_sim_store_mode() -> u32 {
+        perf_engine::m2_sim_store_mode()
+    }
+
+    /// Bridge `x4::perf_hooks::m2_sim_store_on_step` to `perf_engine::m2_sim_store_on_step`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_sim_store_on_step(tick: u64, dt_us: u32) -> u32 {
+        perf_engine::m2_sim_store_on_step(tick, dt_us)
+    }
+
+    /// Bridge `x4::perf_hooks::m3_any_enabled` to `perf_engine::m3_any_enabled`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m3_any_enabled() -> u32 {
+        u32::from(perf_engine::m3_any_enabled())
+    }
+
+    /// Bridge `x4::perf_hooks::m3_on_step` to `perf_engine::m3_on_step`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m3_on_step(tick: u64, dt_us: u32) -> u32 {
+        perf_engine::m3_on_step(tick, dt_us)
+    }
+
+    /// Bridge `x4::perf_hooks::m56_any_enabled` to `perf_engine::m56_any_enabled`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m56_any_enabled() -> u32 {
+        u32::from(perf_engine::m56_any_enabled())
+    }
+
+    /// Bridge `x4::perf_hooks::m56_on_step` to `perf_engine::m56_on_step`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m56_on_step(tick: u64, dt_us: u32, busy_us: u64) -> u32 {
+        perf_engine::m56_on_step(tick, dt_us, busy_us)
+    }
+
+    /// Bridge `x4::perf_hooks::satt_mode` to `perf_engine::satt_mode`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_mode() -> u32 {
+        perf_engine::satt_mode()
+    }
+
+    /// Bridge `x4::perf_hooks::satt_update_player` to `perf_engine::satt_update_player`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_update_player(
+        slot: u32,
+        sector_id: u32,
+        x: f32,
+        y: f32,
+        z: f32,
+        tick: u64,
+    ) {
+        perf_engine::satt_update_player(slot, sector_id, x, y, z, tick);
+    }
+
+    /// Bridge `x4::perf_hooks::satt_in_local_bubble` to `perf_engine::satt_in_local_bubble`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_in_local_bubble(local_slot: u32, other_slot: u32) -> u32 {
+        u32::from(perf_engine::satt_in_local_bubble(local_slot, other_slot))
+    }
+
+    /// Bridge `x4::perf_hooks::oos_stride_mode` to `perf_engine::oos_stride_mode`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_oos_stride_mode() -> u32 {
+        perf_engine::oos_stride_mode()
+    }
+
+    /// Bridge `x4::perf_hooks::oos_stagger_wake` to `perf_engine::oos_stagger_wake`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_oos_stagger_wake(
+        orig_wake_s: f64,
+        step_dt_s: f64,
+        sector_rid: u64,
+        entity_rid: u64,
+        attention: i32,
+    ) -> f64 {
+        perf_engine::oos_stagger_wake(orig_wake_s, step_dt_s, sector_rid, entity_rid, attention)
+    }
+
+    /// Bridge `x4::perf_hooks::oos_should_tick_sector` to `perf_engine::oos_should_tick_sector`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_oos_should_tick_sector(tick: u64, sector_rid: u64, attention: i32) -> u32 {
+        u32::from(perf_engine::oos_should_tick_sector(tick, sector_rid, attention))
+    }
+}
+
 /// A panic ends the process at once, as a failed C assert does: no unwinding into X4's frames. __fastfail
-/// (int 0x29) with FAST_FAIL_FATAL_APP_EXIT: the crash report names the gate's Rust as the place.
+/// (int 0x29) with FAST_FAIL_FATAL_APP_EXIT on Windows; `ud2` trap on non-Windows targets.
+#[cfg(not(test))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    const FAST_FAIL_FATAL_APP_EXIT: u32 = 7;
-    // SAFETY: int 0x29 never returns.
-    unsafe { core::arch::asm!("int 0x29", in("ecx") FAST_FAIL_FATAL_APP_EXIT, options(noreturn)) }
+    #[cfg(windows)]
+    {
+        const FAST_FAIL_FATAL_APP_EXIT: u32 = 7;
+        // SAFETY: int 0x29 never returns.
+        unsafe { core::arch::asm!("int 0x29", in("ecx") FAST_FAIL_FATAL_APP_EXIT, options(noreturn)) }
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: ud2 traps unconditionally and never returns.
+        unsafe { core::arch::asm!("ud2", options(noreturn)) }
+    }
 }
 
 /// LLVM's MSVC target references this marker whenever floating point is used; the MSVC CRT defines it, MinGW does not.
+#[cfg(all(windows, not(test)))]
 #[unsafe(no_mangle)]
 #[used]
 pub static _fltused: i32 = 0;

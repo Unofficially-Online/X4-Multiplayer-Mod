@@ -195,32 +195,97 @@ fn canon_seated() -> bool {
     }
 }
 
-/// May slot k take the map's Teleport from its own spacesuit (native_gate_suit_teleport): slot 1 in X4's suit, slot k
-/// out with the board live, its ship known, no board due. Simulation state: every client alike (uics_goto_suited).
-pub fn goto_suited(k: u32) -> bool {
-    if !STATE.arming.goto_suit_on.is_set() {
+/// Pure suited-teleport gate: slot 1 in X4's suit, or slot 2..N in a live suit with the board ready and idle.
+fn suited_allowed(suit_on: bool, k: u32, suited_one: bool, suited_slot: bool) -> bool {
+    if !suit_on {
         return false;
     }
     if k == 1 {
-        return c_api::suited_one() != 0;
+        return suited_one;
     }
-    (2..=SLOTS).contains(&k) && c_api::suited_slot(k) != 0
+    (2..=SLOTS).contains(&k) && suited_slot
+}
+
+/// Pure arguments check for TeleportPlayerTo(ship, allowcontrolling, instant, force): passenger instant only.
+fn teleport_args_ok(ship: u64, allow: u8, instant: u8) -> bool {
+    ship != 0 && allow == 0 && instant != 0
+}
+
+/// Inputs to the go-to gate across slot 1 and slots 2..N.
+struct GotoInput {
+    /// Player slot index (1..=SLOTS).
+    slot: u32,
+    /// True during capture, false during apply.
+    capture: bool,
+    /// Whether slot 1's canonical player entity exists.
+    p1_ready: bool,
+    /// Whether slot 1 currently holds a control position.
+    canon_seated: bool,
+    /// Whether the pilot teleport module is armed, installed, and unfailed.
+    teleport_live: bool,
+    /// Whether the slot is currently walking on foot.
+    walking: bool,
+    /// Whether capture is active for this slot.
+    capture_match: bool,
+    /// Whether suited teleport is currently allowed for this slot.
+    suited: bool,
+}
+
+/// Pure go-to gate across slot 1 and slots 2..N for both capture and apply.
+fn goto_allowed(input: GotoInput) -> bool {
+    if input.slot == 1 {
+        return input.p1_ready && (!input.canon_seated || input.suited);
+    }
+    if !(2..=SLOTS).contains(&input.slot) || !input.teleport_live {
+        return false;
+    }
+    if input.capture {
+        input.walking || (input.capture_match && input.suited)
+    } else {
+        input.walking || input.suited
+    }
+}
+
+/// May slot k take the map's Teleport from its spacesuit (native_gate_suit_teleport): no home ship required.
+pub fn goto_suited(k: u32) -> bool {
+    suited_allowed(
+        STATE.arming.goto_suit_on.is_set(),
+        k,
+        if k == 1 { c_api::suited_one() != 0 } else { false },
+        if (2..=SLOTS).contains(&k) { c_api::suited_slot(k) != 0 } else { false },
+    )
 }
 
 /// May slot k's player go to another ship this way now: on foot, or in its own spacesuit. The capture asks it of
 /// this client's slot, the apply of the event's slot: the same simulation state on every client (uics_goto_may).
 pub fn goto_may(k: u32, capture: bool) -> bool {
     if k == 1 {
-        return !c_api::player_one().is_null() && (!canon_seated() || goto_suited(1));
+        return goto_allowed(GotoInput {
+            slot: 1,
+            capture,
+            p1_ready: !c_api::player_one().is_null(),
+            canon_seated: canon_seated(),
+            teleport_live: false,
+            walking: false,
+            capture_match: false,
+            suited: goto_suited(1),
+        });
     }
     if !(2..=SLOTS).contains(&k) || c_api::teleport_live() == 0 {
         return false;
     }
-    if capture {
-        c_api::own_walking() != 0 || (c_api::capturing() != 0 && c_api::capture_slot() == k && goto_suited(k))
-    } else {
-        !c_api::walking_fpc(k).is_null() || goto_suited(k)
-    }
+    let walking = if capture { c_api::own_walking() != 0 } else { !c_api::walking_fpc(k).is_null() };
+    let capture_match = capture && c_api::capturing() != 0 && c_api::capture_slot() == k;
+    goto_allowed(GotoInput {
+        slot: k,
+        capture,
+        p1_ready: false,
+        canon_seated: false,
+        teleport_live: true,
+        walking,
+        capture_match,
+        suited: goto_suited(k),
+    })
 }
 
 /// "Go to Ship": the export's TeleportPlayerTo(ship, allowcontrolling, instant, force).
@@ -236,9 +301,7 @@ pub fn teleport_decide(index: u32, frame: Address, ret: Word<u64>) -> i32 {
     STATE.call.last.set(CLASS_TELEPORT);
     if c_api::capture_now() == 0
         || c_api::capturing() == 0
-        || ship == 0
-        || allow != 0
-        || instant == 0
+        || !teleport_args_ok(ship, allow, instant)
         || !goto_may(c_api::capture_slot(), true)
     {
         bump(&STATE.counts.goto_refused);
@@ -431,4 +494,69 @@ pub fn hack_decide(index: u32, frame: Address, ret: Word<u64>) -> i32 {
     bump(&STATE.counts.captured);
     bump(&STATE.counts.hack_captured);
     1
+}
+
+#[cfg(test)]
+/// Spacesuit and passenger teleport gates for slot 1 and slots 2..N.
+mod tests {
+    use super::*;
+
+    /// Slot 1 and slots 2..N allow suited teleport whenever the suit switch is on, regardless of home ship.
+    #[test]
+    fn suited_gate_allows_slot1_and_slots_without_home() {
+        assert!(suited_allowed(true, 1, true, false));
+        assert!(!suited_allowed(false, 1, true, false));
+        assert!(suited_allowed(true, 2, false, true));
+        assert!(suited_allowed(true, SLOTS, false, true));
+        assert!(!suited_allowed(true, 2, false, false));
+        assert!(!suited_allowed(false, 2, false, true));
+        assert!(!suited_allowed(true, 0, true, true));
+        assert!(!suited_allowed(true, SLOTS + 1, true, true));
+    }
+
+    /// Capture and apply admit walking or suited slots (including P2+ with no home ship) and reject seated ones.
+    #[test]
+    fn goto_gate_admits_walking_and_suited_across_slots() {
+        let base = GotoInput {
+            slot: 1,
+            capture: true,
+            p1_ready: true,
+            canon_seated: true,
+            teleport_live: false,
+            walking: false,
+            capture_match: false,
+            suited: true,
+        };
+        // Slot 1: seated in spacesuit allowed when suited, blocked when seated in a ship.
+        assert!(goto_allowed(GotoInput { ..base }));
+        assert!(!goto_allowed(GotoInput { suited: false, ..base }));
+        assert!(goto_allowed(GotoInput { capture: false, canon_seated: false, suited: false, ..base }));
+        assert!(!goto_allowed(GotoInput { p1_ready: false, ..base }));
+        // Slot 2+: suited capture needs matching capture slot; apply needs suited or walking with teleport live.
+        let p2 = GotoInput {
+            slot: 2,
+            capture: true,
+            p1_ready: false,
+            canon_seated: false,
+            teleport_live: true,
+            walking: false,
+            capture_match: true,
+            suited: true,
+        };
+        assert!(goto_allowed(GotoInput { ..p2 }));
+        assert!(!goto_allowed(GotoInput { capture_match: false, ..p2 }));
+        assert!(goto_allowed(GotoInput { capture: false, capture_match: false, ..p2 }));
+        assert!(!goto_allowed(GotoInput { capture: false, teleport_live: false, ..p2 }));
+        assert!(goto_allowed(GotoInput { slot: 3, capture: false, walking: true, suited: false, ..p2 }));
+        assert!(!goto_allowed(GotoInput { slot: 3, capture: false, walking: false, suited: false, ..p2 }));
+    }
+
+    /// TeleportPlayerTo accepts passenger instant teleports (force=0 or force=1) and refuses pilot-control takes.
+    #[test]
+    fn teleport_args_lock_pilot_control() {
+        assert!(teleport_args_ok(0x1234, 0, 1));
+        assert!(!teleport_args_ok(0x1234, 1, 1));
+        assert!(!teleport_args_ok(0x1234, 0, 0));
+        assert!(!teleport_args_ok(0, 0, 1));
+    }
 }

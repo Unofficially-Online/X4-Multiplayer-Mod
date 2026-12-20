@@ -236,3 +236,17 @@ the same.
 zone's children of the last step sample lies within its class's reach (12 km, 6 km, 2.5 km, 1.5 km: generous bounds of
 the class's extent around its origin, not shapes) plus the lead; -1 when the sample is not of that zone, partial or
 missing (the caller caps then). Reads only.
+
+## 16 Dec: the step sample ring and the picture tripwire (pic-redesign)
+X4MP_PICTURE_RING=1 (default off until its two-client sync pair and the frame captures pass): the step's sample is
+taken once a step at one fixed point, slot 10's entry on the MoveWorker for a step frame (render_rng, before the
+stage's early picture may consume the call), with no other client's slot scope and no foreign presenting scope
+open. rdisp_sample never samples with the ring on; it shifts the frame's offsets by the lag behind the newest
+sample's step, so a picture drawn before its step's sample (the stage's helper call) shows its present time, and
+holds a backward step of the shown time (ring_held). Rows: PIC-PREP ring_*. The tripwire (X4MP_PICTURE_TRIPWIRE,
+on unless '0'): PIC-PREP trip_window / trip_swapped (pathing calls of a joined pass that found the display window
+open / read a chain holding one of our private blocks), trip_open_paths / trip_open_synced (display windows opened
+while the pathing pass or a synced traffic / region pass ran). All 0 when sound.
+With the ring on and extra frames on, the stage's picture does not run in the path wait (perf/picture/wait:
+park_ring_defer): the path wait is no presentation window (its overlays would sit in the published bank the pathing
+jobs read); the picture stays slot 10's until the presentation window (slice 1c).

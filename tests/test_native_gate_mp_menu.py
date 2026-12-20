@@ -456,6 +456,31 @@ class SessionEnd(unittest.TestCase):
         self.assertTrue(any('makes no saves' in t and '/restart -1' in t for t in notices), notices)
         self.assertFalse(g.X4LAN_RESYNC_UI.state().running)   # a press refused does not count as one under way
 
+    def test_stops_held_out_of_sync_are_rows_not_a_new_line(self):
+        """19 Dec, the owner (0.27.2.1): the session ended by stop 155 stock_controller_changed 28,305 steps after it went
+        out of sync. The probe hands the gate its split verdict every frame; every stop the gate held (core/gate/
+        split_hold.h) is one STOP_HELD row, the verdict's row carries held=; nothing new on the screen."""
+        stub = ("; split = 'apart'; told = {}; held_rows = {'reason=155 why=stock_controller_changed tick=37068 count=1 held=1'}"
+                "; gate.ui_replay_split = function(s) told[#told+1] = s; return 'apart=1' end"
+                "; gate.stop_held = function(what) if what == 'row' then return table.remove(held_rows, 1) end"
+                " return 'apart=1 held=1 reasons=1 last=155:stock_controller_changed:37068' end")
+        lua, install, mp, end_tick = self.run_block(stub)
+        g = lua.globals()
+        mp.split_now = lua.eval("function() return split end")
+        mp.split_gate()
+        logs = self.logs(g)
+        self.assertEqual(g.told[1], 'apart')
+        self.assertIn('STOP_HELD reason=155 why=stock_controller_changed tick=37068 count=1 held=1', logs)
+        self.assertTrue(any(t.startswith('UI_REF_SPLIT state=apart held=1') for t in logs), logs)
+        self.assertFalse(any('STOP slot=' in t for t in logs), logs)
+        drawn = len(logs)
+        mp.split_gate()   # no row pending: nothing more
+        self.assertEqual(len(self.logs(g)), drawn)
+        # the control (native_gate_test_desync refuse=false): the gate is never told, a stop fires as on 0.27.2
+        lua.execute("cfg.native_gate_test_desync = {refuse = false}; told = {}")
+        mp.split_gate()
+        self.assertEqual(len(g.told), 0)
+
     def test_a_ui_reference_stop_is_named_in_plain_words_not_as_a_crash(self):
         """19 Dec, the owner (player 2, out of sync): 'seems the mp session crashed / or rather ended / it showed an
         error'. A stop 164 for ui_ref_mismatch says what happened in plain words and that it was not a crash."""

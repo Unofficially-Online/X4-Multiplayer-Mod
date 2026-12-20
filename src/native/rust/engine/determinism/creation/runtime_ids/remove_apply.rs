@@ -77,6 +77,9 @@ pub fn remove(map: Opaque, id: u64) -> u64 {
     let result = remove_call(original, map, id);
     if removed_any(result) {
         crate::presentation::render::cache_prefetch::cache_verify::removed(id);
+        if is_ours(map) {
+            crate::determinism::creation::world_created::note_remove(id);
+        }
     }
     result
 }

@@ -89,12 +89,20 @@ MEMORY_RESTART_TEXT = 'X4 restarts once on this PC to free memory.'
 # its start menu (native_gate_snapshot_menu_after). Refused (the capture X4 of before): what a take refuses, other mods.
 # Off by default until the live proof (the save's census equal to a second X4's capture of the same start).
 SAME_X4_ENV = 'X4MP_HOST_SAME_X4'
+# X4MP_ZERO_RESTART=1: umbrella opt-in enabling full zero-restart hosting, capture-keep, and drop-in join-resync in
+# place (leaves every individual switch's default untouched when unset so existing tests stay 100% compatible).
+ZERO_RESTART_SWITCH = 'X4MP_ZERO_RESTART'
 MODS_RESTART_S = 45           # X4's restart at Host (host-fast-1, the reports' median: 43 s)
 CAPTURE_AUTOSTART = 'ui/x4ls_autostart.lua'
 SAME_X4_TIMEOUT_S = 900       # the capture's own bound (session.capture_snapshot's)
 SAME_X4_MENU_S = 120          # X4 back in its start menu after the save within this, else it is closed and started again
 SAME_X4_LINES = ('This X4 makes the new game itself now: you see it start, then it comes back to this page by itself.',
                  'No second X4 and no restart.')
+
+
+def zero_restart_on(environ=None):
+    """Whether the X4MP_ZERO_RESTART=1 umbrella opt-in is enabled (default off)."""
+    return str((os.environ if environ is None else environ).get(ZERO_RESTART_SWITCH, '0')).strip() == '1'
 
 
 def page_trimmable(game_):
@@ -104,8 +112,12 @@ def page_trimmable(game_):
 
 
 def same_x4_on(environ=None):
-    """Whether a new session's capture is made by the page's own X4 (SAME_X4_ENV; default off until proven)."""
-    return (os.environ if environ is None else environ).get(SAME_X4_ENV, '0').strip() == '1'
+    """Whether a new session's capture is made by the page's own X4 (SAME_X4_ENV or X4MP_ZERO_RESTART=1)."""
+    env = os.environ if environ is None else environ
+    raw = str(env.get(SAME_X4_ENV, '')).strip()
+    if raw:
+        return raw == '1'
+    return zero_restart_on(env)
 
 
 # X4MP_HOST_SAME_X4_KEEP (host-norestart-2, 18 Dec): the X4 that made the capture also plays the session. Off: it starts
@@ -132,8 +144,12 @@ def foreign_lines(lobby_game, environ=None):
 
 
 def same_x4_keep(environ=None):
-    """Whether the X4 that made the capture takes the session in place (SAME_X4_KEEP_ENV; default off)."""
-    return (os.environ if environ is None else environ).get(SAME_X4_KEEP_ENV, '0').strip() == '1'
+    """Whether the X4 that made the capture takes the session in place (SAME_X4_KEEP_ENV or X4MP_ZERO_RESTART=1)."""
+    env = os.environ if environ is None else environ
+    raw = str(env.get(SAME_X4_KEEP_ENV, '')).strip()
+    if raw:
+        return raw == '1'
+    return zero_restart_on(env)
 INPLACE_MENU_WAIT_S = 120     # from the menu word to X4's start menu
 INPLACE_ROUND_WAIT_S = 900    # a kept X4's round: its start within this, else the restart of before (InPlaceGuard)
 INPLACE_GONE_S = 3            # a kept X4's round without a live host or join job this long: the restart of before
@@ -176,7 +192,12 @@ AGAIN_JOIN_SWITCH = 'X4MP_INPLACE_JOIN'   # '1': an X4 kept from the last round 
 
 
 def again_join_on(environ=None):
-    return str((os.environ if environ is None else environ).get(AGAIN_JOIN_SWITCH, '')).strip() == '1'
+    """Whether a kept X4 plays a drop-in join / join-resync in place (X4MP_INPLACE_JOIN=1 or X4MP_ZERO_RESTART=1)."""
+    env = os.environ if environ is None else environ
+    raw = str(env.get(AGAIN_JOIN_SWITCH, '')).strip()
+    if raw:
+        return raw == '1'
+    return zero_restart_on(env)
 
 
 def inplace_on(environ=None):
@@ -248,6 +269,35 @@ def log_find(path, text, start=0):
         return None
     at = data.find(text.encode())
     return None if at < 0 else start + at + len(text.encode())
+
+
+class LogScan:
+    """log_find for a wait that asks again and again: each call reads only the bytes the log gained since the last one
+    (19 Dec: host_end_seen read the round's whole log, 100+ MB, every 0.5 s). find() -> the byte offset just after the
+    first `text` after `start`, or None."""
+    def __init__(self, path, text, start=0):
+        self.path, self.text, self.pos, self.found = path, text.encode(), int(start or 0), None
+        self.keep = b''
+
+    def find(self):
+        if self.found is not None:
+            return self.found
+        try:
+            with open(self.path, 'rb') as f:
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            return None
+        if not data:
+            return None
+        window = self.keep + data
+        at = window.find(self.text)
+        if at >= 0:
+            self.found = self.pos - len(self.keep) + at + len(self.text)
+            return self.found
+        self.pos += len(data)
+        self.keep = window[-(len(self.text) - 1):] if len(self.text) > 1 else b''
+        return None
 
 
 def read_from(path, start=0):
@@ -2239,6 +2289,11 @@ def hand_over(o, flow, lobby_game, result, log):
             else:
                 lost_device_seen(lobby_game, log)
         after_menu = free_after_menu_on()
+        if why is None and lobby_game.target is not None:
+            try:   # self-heal missing gate DLL copies before preflight refusal (never overwrites loaded copies)
+                make_copies(lobby_game.target, log)
+            except OSError:
+                pass
         if why is None:
             why = inplace_refusal(lobby_game, free=not after_menu)
         # A host's Watch can finish on timeouts alone. Only the ended page reads MENU_NOW_FILE.
@@ -2297,8 +2352,9 @@ def host_end_seen(lobby_game, start, log, wait_s=None, poll_s=0.5):
     it runs. The Watch ends at the relay's end; X4 writes the row when its gate stops, which can be seconds later."""
     wait_s = HOST_END_WAIT_S if wait_s is None else wait_s
     end = time.time() + wait_s
+    scan = LogScan(lobby_game.log_path, SESSION_ENDED_ROW, start)   # only the new bytes each turn
     while True:
-        if log_find(lobby_game.log_path, SESSION_ENDED_ROW, start) is not None:
+        if scan.find() is not None:
             log('resync in place: X4 confirmed the end of the saved session (its row came after the round ended)')
             return True
         if lobby_game.proc.poll() is not None or time.time() > end:
@@ -2336,6 +2392,8 @@ def inplace_refusal(lobby_game, free=True):
         return f'{INPLACE_SWITCH}=0'
     if not lobby_game.open() or lobby_game.target is None:
         return 'X4 is not running'
+    if getattr(lobby_game, 'ids_spent', False):
+        return IDS_SPENT
     left = INPLACE_COPIES + 1 - int(getattr(lobby_game, 'played', 0) or 0)
     if left < 1:
         return f'all {INPLACE_COPIES} gate DLL copies of this X4 are used: a new X4 has {INPLACE_COPIES} again'
@@ -2345,6 +2403,26 @@ def inplace_refusal(lobby_game, free=True):
     if free and not netkit.beside_fits(INPLACE_FREE_GIB):
         return f'less than {INPLACE_FREE_GIB} GB of memory free'
     return inplace_memory_refusal(getattr(getattr(lobby_game, 'proc', None), 'pid', None))
+
+
+def zero_restart_status(lobby_game=None, environ=None):
+    """Structured diagnostic summary of zero-restart hosting & resync readiness for a lobby X4."""
+    env = os.environ if environ is None else environ
+    played = int(getattr(lobby_game, 'played', 0) or 0) if lobby_game is not None else 0
+    copies_left = max(0, INPLACE_COPIES + 1 - played) if lobby_game is not None else INPLACE_COPIES
+    refusal = inplace_refusal(lobby_game, free=False) if lobby_game is not None else None
+    return {
+        'zero_restart_umbrella': zero_restart_on(env),
+        'inplace_resync': inplace_on(env),
+        'same_x4_capture': same_x4_on(env),
+        'same_x4_keep': same_x4_keep(env),
+        'inplace_join': again_join_on(env),
+        'played_sessions': played,
+        'copies_left': copies_left,
+        'ids_spent': bool(getattr(lobby_game, 'ids_spent', False)) if lobby_game is not None else False,
+        'foreign_universe': bool(getattr(lobby_game, 'foreign', False)) if lobby_game is not None else False,
+        'refusal': refusal,
+    }
 
 
 def inplace_memory_refusal(pid, status=None, x4=None):

@@ -14,20 +14,24 @@ pub fn frame_count(tick: u64) {
     if !armed() {
         return;
     }
-    let mut total = STATE.total.get();
-    let mut delta = STATE.frame_delta.get();
-    for p in 0..PATHS {
-        for f in 0..FIELDS {
-            let mut sum = 0u64;
-            for shard in &STATE.shards {
-                sum = sum.wrapping_add(shard.v[p][f].load(Ordering::SeqCst));
+    core::sync::atomic::fence(Ordering::SeqCst);
+    let mut sums = [[0u64; FIELDS]; PATHS];
+    for shard in &STATE.shards {
+        for (p, row) in sums.iter_mut().enumerate() {
+            for (f, sum) in row.iter_mut().enumerate() {
+                *sum = sum.wrapping_add(shard.v[p][f].load(Ordering::Relaxed));
             }
-            delta[p][f] = sum.wrapping_sub(total[p][f]);
-            STATE.frame_delta.set(delta);
-            total[p][f] = sum;
-            STATE.total.set(total);
         }
     }
+    let total = STATE.total.get();
+    let mut delta = [[0u64; FIELDS]; PATHS];
+    for p in 0..PATHS {
+        for f in 0..FIELDS {
+            delta[p][f] = sums[p][f].wrapping_sub(total[p][f]);
+        }
+    }
+    STATE.frame_delta.set(delta);
+    STATE.total.set(sums);
     STATE.frame_tick.set(tick);
     STATE.frames.bump();
 }

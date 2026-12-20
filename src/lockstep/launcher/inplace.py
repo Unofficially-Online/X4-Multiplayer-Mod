@@ -1,15 +1,17 @@
-"""The host's resync IN PLACE for x4ls play (test only: X4LS_PLAY_INPLACE=1, an overlay with native_gate_again and its
-gate DLL copies native/x4lan_gate_64_<n>.dll): the save of the press is continued as today (rejoin.play_continue), but
-the X4s stay open. Each client's extension files are brought to the continued session's (every file X4 reads at a
-load: md, aiscripts, libraries, ui; the in-place study of 26 Nov measured that X4 reads them again at every load) and
-its snapshot slot gets the continued save; then x4lan-menu-now.txt tells each probe to leave for X4's start menu as
-Exit to main menu does (QuitModule). There the next gate DLL copy takes over (native_gate_again: the read-only sections
-put back, the ID table, the extra players, the speech clock, the Gravidar time) and logs 'AGAIN arm_at=inf' while it
-waits; once every client did, x4lan-arm-again.txt names the common second at which they all load. The relay
-(--sessions) serves the continued game as its next session on the same port.
+"""The host's resync IN PLACE for x4ls play (on by default when the overlay carries gate DLL copies
+native/x4lan_gate_64_<n>.dll; set X4LS_PLAY_INPLACE=0 to force X4 restarts): the save of the press is continued as
+today (rejoin.play_continue), but the X4s stay open. Each client's extension files are brought to the continued
+session's (every file X4 reads at a load: md, aiscripts, libraries, ui; the in-place study of 26 Nov measured that X4
+reads them again at every load), the running X4's seed is updated in-process when needed (x4mem.force_seed), and its
+snapshot slot gets the continued save; then x4lan-menu-now.txt tells each probe to leave for X4's start menu as Exit to
+main menu does (QuitModule). There the next gate DLL copy takes over (native_gate_again: the read-only sections put
+back, the ID table, the extra players, the speech clock, the Gravidar time) and logs 'AGAIN arm_at=inf' while it waits;
+once every client did, x4lan-arm-again.txt names the common second at which they all load. The relay (--sessions) serves
+the continued game as its next session on the same port.
 
-Refused (the caller falls back to closing X4): no copy left, a file that X4 reads only at its start would change
-(content.xml: the extension's load order), a gate DLL that differs from the running one."""
+Falls back gracefully to restarting X4 only on an unrecoverable engine state: no DLL copy left, an exited X4 process,
+insufficient host RAM/commit for an in-place reload, a changed content.xml (load order), a different gate DLL binary, or
+a seed that cannot be written to this X4 build."""
 import os
 import re
 import shutil
@@ -20,6 +22,8 @@ from pathlib import Path
 from . import extension, profile
 
 SWITCH = 'X4LS_PLAY_INPLACE'
+DEFAULT_COPIES = 8
+FREE_GIB = 3
 AGAIN_ROW = 'NATIVE_GATE AGAIN arm_at=inf'
 MENU_FILE, ARM_FILE = 'x4lan-menu-now.txt', 'x4lan-arm-again.txt'
 FAR = 4000000000          # the files' second field: the probe's "arm second" of these files (gate.arm_early)
@@ -29,12 +33,78 @@ ARM_KEEP_S = 30           # the load second's file stays this long after it
 
 
 def on(environ=None):
-    return str((os.environ if environ is None else environ).get(SWITCH, '0')).strip() == '1'
+    """True unless X4LS_PLAY_INPLACE=0 (matches netlobby.inplace_on: in-place resync whenever copies exist)."""
+    return str((os.environ if environ is None else environ).get(SWITCH, '1')).strip() != '0'
 
 
 def copies(live):
     """The gate DLL copies beside the extension's first one (x4lan_gate_64_2.dll, ...)."""
     return sorted((Path(live) / 'native').glob('x4lan_gate_64_*.dll'))
+
+
+def ensure_copies(live, count=DEFAULT_COPIES, log=None):
+    """Provision missing byte-identical gate DLL copies beside x4lan_gate_64.dll for in-place resyncs.
+
+    Returns the list of available copy paths (never overwrites an already-present copy that X4 may have mapped).
+    """
+    native = Path(live) / 'native'
+    dll = native / 'x4lan_gate_64.dll'
+    if not dll.is_file():
+        return []
+    made = 0
+    for n in range(2, int(count) + 2):
+        copy = native / f'x4lan_gate_64_{n}.dll'
+        if copy.is_file() and copy.stat().st_size == dll.stat().st_size:
+            continue
+        part = copy.with_name(copy.name + '.part')
+        shutil.copyfile(dll, part)
+        part.replace(copy)
+        made += 1
+    if made and log is not None:
+        log(f'resync in place: provisioned {made} gate DLL copy/copies in {native} ({count} total)')
+    return copies(live)
+
+
+def preflight_refusal(clients, views, free_gib=FREE_GIB, memory_check=True):
+    """Check whether all running client X4s can safely reload in place; returns a plain reason or None."""
+    if not on():
+        return f'{SWITCH}=0'
+    if not clients:
+        return 'no running client X4 processes'
+    for k, _, proc in clients:
+        if proc is None or proc.poll() is not None:
+            return f'client {k}: X4 exited before in-place resync'
+        live = Path(views[k]) / 'extensions' / extension.EXTENSION_ID
+        if not copies(live) and not (live / 'native' / 'x4lan_gate_64.dll').is_file():
+            return f'client {k}: no gate DLL or copy available for in-place reload'
+    if memory_check:
+        try:
+            from . import netkit
+            if not netkit.beside_fits(free_gib):
+                return f'less than {free_gib} GB of host memory free for in-place reload'
+        except Exception:   # noqa: BLE001 - unknown memory state: attempt reload rather than hard-failing
+            pass
+    return None
+
+
+def sync_seeds(clients, views, save, log=None):
+    """Update each running client X4's forced seed in memory if the continued save carries a different seed.
+
+    Raises SystemExit if the save seed cannot be read or x4mem.force_seed refuses this X4 build.
+    """
+    if not save:
+        return None
+    from . import session, x4mem
+    seed = session.snapshot_seed(save)
+    for k, _, proc in clients:
+        exe = Path(views[k]) / 'X4.exe'
+        if not exe.is_file():
+            continue
+        try:
+            x4mem.force_seed(proc.pid, exe, seed, log=log)
+        except x4mem.Refused as error:
+            raise SystemExit(f'client {k}: seed {seed} cannot be applied in place ({error})') from None
+    return seed
 
 
 def rows(path, text=AGAIN_ROW):
@@ -72,7 +142,7 @@ def stage(overlay, save, clients, views, port, token, n_clients, tails, log):
     for k, profile_id, _ in clients:
         view = Path(views[k])
         live = view / 'extensions' / extension.EXTENSION_ID
-        if not copies(live):
+        if not copies(live) and not ensure_copies(live, log=log):
             raise SystemExit(f'client {k}: no gate DLL copy left')
         temp = view / '.x4ls-next'
         if temp.exists():
@@ -202,12 +272,16 @@ def expect_s(save, last=LAST_PREPARE):
 
 
 def next_game(result, gate_dll, clients, views, port, token, n_clients, tails, log, prepare=None, step=None,
-              clock=time.time):
+              clock=time.time, sync_seed=False):
     """The continued game of a resync in place: (overlay, snapshot), or None (refused: the caller ends the session as
     before, X4 closes and the continued game starts in new X4s from the same save). step(name, **fields): each step
     for the players' pages (preparing, menu, loading)."""
     from . import rejoin
     step = step or (lambda *_a, **_k: None)
+    why = preflight_refusal(clients, views)
+    if why is not None:
+        log(f'resync in place fallback (restart required): {why}')
+        return None
     saved = (result.get('rejoin') or {}) if isinstance(result, dict) else {}
     since = int(clock())
     step('preparing', since=since, expect=expect_s(saved.get('save')), tick=saved.get('tick'))
@@ -220,6 +294,8 @@ def next_game(result, gate_dll, clients, views, port, token, n_clients, tails, l
         return None
     try:
         stage(made[0], made[1], clients, views, port, token, n_clients, tails, log)
+        if sync_seed:
+            sync_seeds(clients, views, made[1], log=log)
     except (SystemExit, OSError) as error:
         log(f'resync in place refused: {error}')
         return None

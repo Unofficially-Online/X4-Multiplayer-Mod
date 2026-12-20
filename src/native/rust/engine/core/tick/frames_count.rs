@@ -2,7 +2,7 @@
 //! gate_sim_end): is the simulation the limit?
 use x4::os;
 
-use super::state::{SIM_STARTED, SIM_US};
+use super::state::{SIM_STARTED, SIM_US, frequency};
 
 /// The microseconds in `ticks` counter ticks at `frequency` (0 without a frequency), as C's integer math.
 fn ticks_to_us(ticks: i64, frequency: i64) -> u64 {
@@ -23,7 +23,7 @@ pub fn end() {
         return;
     }
     let now = os::performance_counter();
-    let frequency = os::performance_frequency();
+    let frequency = frequency();
     SIM_US.set(ticks_to_us(now.wrapping_sub(SIM_STARTED.get()), frequency));
     SIM_STARTED.set(0);
 }

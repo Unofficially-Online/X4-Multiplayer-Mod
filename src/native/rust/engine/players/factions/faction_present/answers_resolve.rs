@@ -55,8 +55,12 @@ pub fn true_player() -> Opaque {
     if cell.is_null() { Opaque::NULL } else { Opaque::of_value(cell.load_plain::<usize>()) }
 }
 
-/// A player's own faction of this session, by its id x4lan_player<k> (fpres_pool_faction).
+/// A player's own faction of this session, by its id x4lan_player<k> (fpres_pool_faction); none: false
+/// (a slot's faction before the session made it: a frame's view mark at the start).
 pub fn pool_faction(faction_at: Address) -> bool {
+    if faction_at.is_null() {
+        return false;
+    }
     let size = word(faction_at.offset(faction::proposed::NAME_SIZE));
     let capacity = word(faction_at.offset(faction::proposed::ID_CAPACITY));
     capacity < SHORT_TEXT

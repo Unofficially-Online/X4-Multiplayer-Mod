@@ -18,7 +18,17 @@ dependencies = [
 name = "gate"
 version = "0.1.0"
 dependencies = [
+ "cstubs",
  "engine",
+ "perf_engine",
+ "x4",
+]
+
+[[package]]
+name = "perf_engine"
+version = "0.1.0"
+dependencies = [
+ "cstubs",
  "x4",
 ]
 

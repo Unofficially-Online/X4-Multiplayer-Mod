@@ -29,6 +29,9 @@
  *   ppar_owned()                      the gate's checks of every patched site
  *   ppar_overlaps, ppar_unpatch_copy  fp_patch_view: other modules' pins see X4's bytes
  *   ppar_restore()                    at the stop
+ *   ppar_picture_wait()               core/gate's C path release, before the join wait (X4MP_PICTURE=4; C: none)
+ *   ppar_picture_presented()          render_midstep's C present mark, after every present (C: none)
+ *   ppar_ui_thread_*                  ui_replay's C install/uninstall/pass/ui_move bridge (X4MP_UI_THREAD/OWN_UI)
  *   ppar_status(out, capacity)        gate.path_parallel_status: the PATH_PARALLEL row
  *   ppar_installed                    the gate's restore check; path_pass.h, path_stamp.h, join/join.h
  * Defined here because this file comes first: path_budget's pbud_n and pbud_installed, path_pass's

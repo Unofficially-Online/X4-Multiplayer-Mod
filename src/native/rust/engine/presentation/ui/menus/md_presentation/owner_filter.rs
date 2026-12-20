@@ -6,8 +6,9 @@ use x4::data::script_node;
 use x4::{Address, gate};
 
 use super::c_api;
+use super::notify_filter::{NotificationContext, keep_notification, same_company};
 use super::state::STATE;
-use super::types::{FADE, HELP_LAST, OPEN_MENU};
+use super::types::{FADE, HELP_LAST, OPEN_MENU, PLAYER_SLOTS, SHOW_NOTIFICATION};
 
 /// The rules may decide now: armed, a session runs, on the frame thread.
 fn deciding() -> bool {
@@ -27,7 +28,31 @@ pub fn foreign() -> bool {
 /// mdp_help_owner).
 fn help_owner() -> u32 {
     let scope = c_api::scope_slot();
-    if (1..=c_api::PLAYER_SLOTS).contains(&scope) { scope } else { 1 }
+    if (1..=PLAYER_SLOTS).contains(&scope) { scope } else { 1 }
+}
+
+/// Evaluate the lower-left notification filter for an unowned `show_notification` frame.
+fn notification_allowed() -> bool {
+    let own = c_api::own_slot();
+    let scope = c_api::scope_slot();
+    let own_faction =
+        if (1..=PLAYER_SLOTS).contains(&own) { c_api::slot_faction(own) } else { Address::NULL };
+    let f1 = if own != 1 { c_api::slot_faction(1) } else { own_faction };
+    let f_scope = if (1..=PLAYER_SLOTS).contains(&scope) && scope != own {
+        c_api::slot_faction(scope)
+    } else {
+        own_faction
+    };
+    let name = c_api::frame_name();
+    keep_notification(NotificationContext {
+        own,
+        present: c_api::present_slot(),
+        scope,
+        frame_kind: c_api::frame_kind(),
+        frame_name: name.bytes().unwrap_or(b""),
+        same_company_slot1: same_company(1, own, f1, own_faction),
+        same_company_scope: same_company(scope, own, f_scope, own_faction),
+    })
 }
 
 /// Only named menus can belong to an event. The conversation menu updates the manager on every client.
@@ -82,6 +107,10 @@ pub fn keep(i: usize, node: Address) -> bool {
         if owner_may_skip(i, kind) {
             return skip(i);
         }
+    }
+    if i == SHOW_NOTIFICATION && deciding() && c_api::show_slot() == 0 && !notification_allowed() {
+        STATE.notify_held.fetch_add(1, Ordering::SeqCst);
+        return skip(i);
     }
     if (i <= HELP_LAST || i == FADE)
         && STATE.help_on.get() != 0

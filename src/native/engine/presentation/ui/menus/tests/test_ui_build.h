@@ -968,7 +968,27 @@ static void test_ui_build(void) {
     {
         const char *why = "";
         static const unsigned char name[2] = {4, 5};
-        assert(!uibuild_add_lua(3, name, 2, 0, &why) && !strcmp(why, "factions"));
+        /* Unscoped repair signal (id=4) is refused in factions mode; rename (id=3) is allowed unconditionally
+         * for slot 2+ (ownership enforced via K.other_ship) and runs with scope=0 at apply. */
+        assert(!uibuild_add_lua(4, name, 2, 0, &why) && !strcmp(why, "factions"));
+        assert(!uibuild_add_lua(4, name, 2, 1, &why) && !strcmp(why, "factions")); /* needs trade family */
+        assert(uibuild_add_lua(3, name, 2, 0, &why) && uibuild_open_records == 1);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        assert(tub_apply(2, 509, NULL, NULL) == 1 && strstr(tub_rows, "lua3:0405|done|"));
+        /* With the trade family armed, scoped repair signal (id=4) is accepted and runs in slot 2's faction scope. */
+        uirep_families |= UIREP_FAMILY_TRADE;
+        tub_capture_phase(1);
+        assert(uibuild_add_lua(4, name, 2, 1, &why) && uibuild_open_records == 1);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        assert(tub_apply(2, 509, NULL, NULL) == 1 && strstr(tub_rows, "lua4:0405|done|"));
+        uirep_families &= ~UIREP_FAMILY_TRADE;
+        tub_capture_phase(1);
     }
     pstk_capture_slot = 1;
     ((tub_dismantle_fn)tub_entry("RemoveBuildStorage"))(0x7001);
@@ -980,12 +1000,27 @@ static void test_ui_build(void) {
     tub_reset_counts();
     assert(tub_apply(2, 509, NULL, NULL) == 1 && strstr(tub_rows, "RemoveBuildStorage skipped=factions"));
     uibuild_factions = 0;
-    /* own companies: a ship's purchase, upgrade, repair and sale and its crew run in the slot's faction scope, as station
-     * construction does; storage and the claim of a ship stay slot 1's in factions mode */
+    /* own companies: station construction, ship purchase/upgrade/repair/sale, ship claim/storage,
+     * equipment/paint mods, crew, and boarding all run in the slot's faction scope. */
     {
         static const char *const scoped[] = {"AddBuildTask6",
                                              "SetBuildTaskTransferredMoney",
+                                             "ClaimShip",
                                              "SellPlayerShip",
+                                             "PutShipIntoStorage",
+                                             "TakeShipFromInternalStorage",
+                                             "RequestShipFromInternalStorage2",
+                                             "InstallWeaponMod",
+                                             "InstallEngineMod",
+                                             "InstallShieldMod",
+                                             "InstallGroupedWeaponMod",
+                                             "InstallShipMod",
+                                             "InstallPaintMod",
+                                             "DismantleWeaponMod",
+                                             "DismantleEngineMod",
+                                             "DismantleShieldMod",
+                                             "DismantleGroupedWeaponMod",
+                                             "DismantleShipMod",
                                              "PerformCrewExchange2",
                                              "AssignHiredActor",
                                              "ReassignPeople",
@@ -997,7 +1032,6 @@ static void test_ui_build(void) {
                                              "AddAttackerToBoardingOperation",
                                              "StartBoardingOperation",
                                              "AbortBoardingOperation"};
-        static const char *const not_scoped[] = {"ClaimShip", "PutShipIntoStorage", "InstallShipMod"};
         for (unsigned i = 0; i < sizeof(scoped) / sizeof(*scoped); i++) {
             int found = 0;
             for (unsigned c = 0; c < UIBUILD_CLAIMS; c++) {
@@ -1007,13 +1041,6 @@ static void test_ui_build(void) {
                 }
             }
             assert(found);
-        }
-        for (unsigned i = 0; i < sizeof(not_scoped) / sizeof(*not_scoped); i++) {
-            for (unsigned c = 0; c < UIBUILD_CLAIMS; c++) {
-                if (!strcmp(uibuild_claims[c].name, not_scoped[i])) {
-                    assert(!uibuild_claim_scoped(&uibuild_claims[c]));
-                }
-            }
         }
     }
     /* ---- refusals: unmapped components, a batch too long, a full queue ---- */

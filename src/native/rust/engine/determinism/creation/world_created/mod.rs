@@ -18,4 +18,5 @@ mod state;
 mod status_write;
 mod types;
 
+pub(crate) use frame_resolve::note_remove;
 pub use state::STATE;

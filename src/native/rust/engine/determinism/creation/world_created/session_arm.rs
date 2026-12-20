@@ -186,6 +186,7 @@ pub fn begin_with(finder: Option<&Finder>) -> bool {
         load_stacks_flush();
     }
     if armed() {
+        super::frame_resolve::removed_arm();
         STATE.recording.store(1, Ordering::SeqCst);
         if ok {
             STATE.stage.set(CText::of(c"recording"));
@@ -207,11 +208,12 @@ pub fn begin() -> bool {
 /// The gate boundary with X4's find and map (C's created_frame).
 pub fn frame(tick: u64) -> bool {
     let map = image::load_global(&universe_id::global::MAP);
-    super::frame_resolve::frame_with(tick, Finder::x4(map).as_ref())
+    super::frame_resolve::frame_live(tick, Finder::x4(map).as_ref())
 }
 
 /// Stop noting (C's created_stop).
 pub fn stop() {
+    super::frame_resolve::removed_disarm();
     STATE.recording.store(0, Ordering::SeqCst);
     STATE.load_recording.store(0, Ordering::SeqCst);
 }

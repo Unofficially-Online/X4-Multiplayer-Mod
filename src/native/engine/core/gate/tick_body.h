@@ -48,10 +48,15 @@ static void gate_tick_body(void *frame, unsigned char loading) {
     QueryPerformanceCounter(&ft_entry);
     chome_tick(); /* core/cpu_home.h */
     /* Measurement only (native_gate_overhead_off): the modules' per-tick checks on every Nth tick. */
-    const int checks_due =
+    const int stride_due =
             gate_check_stride == 1 || (gate_check_stride && stats.issued % gate_check_stride == 0);
+    /* Cut 4 (check_split.h, X4MP_CHECK_STRIDE): off its turn a step runs only the blocks' working rows. */
+    const int split_full = !stride_due || check_split_open(stats.issued);
+    const int checks_due = stride_due && split_full, checks_work = stride_due && !split_full;
     ++gate_check_calls;
+    pin_stride_close(); /* a frame that left the checks early (a deferred stop) */
     if (checks_due) {
+        pin_stride_open(); /* cut 3 (pins.h): the pins in turns, the failure flags every frame */
         if (radar_installed && radar_failures) {
             finish(60);
             gate_original_once(original, frame, loading);
@@ -202,7 +207,8 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             gate_original_once(original, frame, loading);
             return;
         }
-        if (pilot_armed && pilot_failures) {
+        /* Found outside the pass, out of sync and a world-state mismatch: held, the tick runs. */
+        if (pilot_armed && pilot_failures && !pilot_split_held()) {
             if (!pslot_stop_deferred()) {
                 finish(pilot_stop_reason());
             }
@@ -382,6 +388,7 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             gate_original_once(original, frame, loading);
             return;
         }
+        brk_tick(); /* determinism/random/breakup_rng.h: installs at the first admitted step */
         if (erng_installed && !erng_check()) {
             finish(ERNG_STOP_REASON);
             gate_original_once(original, frame, loading);
@@ -462,6 +469,21 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             gate_original_once(original, frame, loading);
             return;
         }
+    } else if (checks_work) { /* cut 4: the block's working rows, in its order */
+        if (sclock_armed && !sclock_tick()) {
+            finish(SCLOCK_STOP);
+            gate_original_once(original, frame, loading);
+            return;
+        }
+        laud_frame();
+        if (fpcs.installed && GetCurrentThreadId() == ui_thread) {
+            fpcx_cut_guard();
+        }
+        if (hown_installed && GetCurrentThreadId() == ui_thread) {
+            hown_judge_refresh();
+            hown_sweep();
+        }
+        brk_tick();
     }
     if (checks_due) {
         if (pmath_installed && !pmath_check()) {
@@ -677,7 +699,30 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             gate_original_once(original, frame, loading);
             return;
         }
+        pin_stride_close();
+    } else if (checks_work) { /* cut 4: the block's working rows, in its order */
+        if (fpenv_installed && !fpenv_tick(stats.issued)) {
+            finish(FPENV_STOP_REASON);
+            gate_original_once(original, frame, loading);
+            return;
+        }
+        scf_check();
+        phyc_check();
+        dring_check();
+        tsig_check();
+        rwalk_check();
+        txf_check();
+        arng_check();
+        if (cplay_installed) {
+            cplay_keep_frame(stats.issued);
+        }
+        if ((areaj_defer_on || areaj_in_flight()) && !areaj_release(stats.issued, AREAJ_JOIN_MS)) {
+            finish(AREAJ_STOP_REASON);
+            gate_original_once(original, frame, loading);
+            return;
+        }
     }
+    check_split_close();
     DWORD thread = GetCurrentThreadId();
     if (!main_thread) {
         main_thread = thread;

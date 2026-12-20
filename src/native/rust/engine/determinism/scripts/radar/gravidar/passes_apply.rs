@@ -8,7 +8,7 @@ use x4::{Address, Ordering, gate, image, os};
 
 use super::c_api;
 use super::state::STATE;
-use super::thread_set::thread_prepare;
+use super::thread_set::{self, thread_prepare};
 use super::types::{BOOT_DRAIN_WAIT_MS, PublishFn};
 
 /// One more failure (C's InterlockedIncrement64(&gravidar_failures)).
@@ -136,5 +136,6 @@ pub fn defer(worker: Opaque, reset: u8) {
         }
         STATE.boot.resets.bump();
     }
+    let _ = thread_set::early_clamp();
     gravidar::function::PUBLISH_RESULTS.as_c_fn::<PublishFn>()(worker, reset);
 }

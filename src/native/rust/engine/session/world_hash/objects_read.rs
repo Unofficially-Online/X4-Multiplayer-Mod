@@ -99,6 +99,20 @@ fn only_runtime_made_objects_without_a_parent_skip_motion() {
     assert!(!unplaced(false, SAVED));
 }
 
+/// Append absence, class and reference fields (16 bytes) to every domain buffer.
+fn append_tail(item: &Item, data: &mut [Data; DOMAINS]) -> bool {
+    let mut tail = [0u8; 16];
+    tail[0..4].copy_from_slice(&item.r#type.to_le_bytes());
+    tail[4..8].copy_from_slice(&item.flags.to_le_bytes());
+    tail[8..16].copy_from_slice(&item.parent.to_le_bytes());
+    for domain in data.iter_mut() {
+        if !add(domain, &tail) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Fill `item`'s row and the four domains' inputs from `object` (NULL: absent); false fails the capture
 /// (C: world_hash_record).
 pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> bool {
@@ -113,50 +127,57 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
     item.raw_hull = 0;
     item.raw_shield = 0;
     item.raw_shield_changed = 0;
-    let mut object = object;
-    if !object.is_null()
-        && let Some(vt) = reader.read::<usize>(object)
-        && in_image(vt)
-        && let Some(up) = reader.read::<usize>(object.offset(component::PARENT.offset))
-        && dead_zone(image::rva900_of(Address::new(vt)) as u32, up == 0, item.saved)
-    {
-        STATE.census.dead_zones.set(STATE.census.dead_zones.get() + 1);
-        object = Address::NULL;
-    }
-    if !object.is_null() && !present(item, data, object) {
-        return false;
-    }
-    // Absence, class and reference coverage are part of every domain.
-    for domain in data.iter_mut() {
-        if !add(domain, &item.r#type.to_le_bytes())
-            || !add(domain, &item.flags.to_le_bytes())
-            || !add(domain, &item.parent.to_le_bytes())
+    if !object.is_null() {
+        let Some(vtable) = reader.read::<usize>(object) else {
+            return false;
+        };
+        if !in_image(vtable) {
+            return false;
+        }
+        let kind = image::rva900_of(Address::new(vtable)) as u32;
+        let mut prefetched_parent = None;
+        if (item.saved >> 63) != 0
+            && kind == zone::global::VTABLE.rva
+            && let Some(up) = reader.read::<usize>(object.offset(component::PARENT.offset))
         {
+            if dead_zone(kind, up == 0, item.saved) {
+                STATE.census.dead_zones.set(STATE.census.dead_zones.get() + 1);
+                return append_tail(item, data);
+            }
+            prefetched_parent = Some(up);
+        }
+        if !present(item, data, object, vtable, kind, prefetched_parent) {
             return false;
         }
     }
-    true
+    // Absence, class and reference coverage are part of every domain.
+    append_tail(item, data)
 }
 
 /// A present object's topology, health and motion, its identity checked before and after.
-fn present(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> bool {
+fn present(
+    item: &mut Item,
+    data: &mut [Data; DOMAINS],
+    object: Address,
+    vtable: usize,
+    kind: u32,
+    prefetched_parent: Option<usize>,
+) -> bool {
     let reader = reader();
-    let Some(vtable) = reader.read::<usize>(object) else {
-        return false;
-    };
-    if !in_image(vtable) {
-        return false;
-    }
     if reader.read::<u64>(object.offset(component::RUNTIME_ID.offset)) != Some(item.runtime) {
         return false;
     }
-    let Some(parent) = reader.read::<usize>(object.offset(component::PARENT.offset)) else {
-        return false;
+    let parent = match prefetched_parent {
+        Some(up) => up,
+        None => match reader.read::<usize>(object.offset(component::PARENT.offset)) {
+            Some(up) => up,
+            None => return false,
+        },
     };
     let Some(mode) = reader.read::<u32>(object.offset(component::CREATION_MODE)) else {
         return false;
     };
-    item.r#type = image::rva900_of(Address::new(vtable)) as u32;
+    item.r#type = kind;
     item.flags = FLAG_PRESENT;
     let classes = class_flags(vtable);
     if classes & CLASS_UNKNOWN != 0 {

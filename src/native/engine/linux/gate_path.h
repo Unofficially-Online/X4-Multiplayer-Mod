@@ -76,7 +76,10 @@ static int path_det_pins(void) {
 } /* lx_sites, verified before anything is patched */
 static int path_installed;
 static unsigned path_options;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "determinism/navigation/path_determinism.h"
+#pragma GCC diagnostic pop
 #undef __try
 #undef __except
 #undef __finally

@@ -128,13 +128,14 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         finish(89);
         return ReleaseSemaphore(semaphore, count, previous);
     }
-    if (valid && stats.active && pilot_armed && !pilot_before_release()) {
+    /* Out of sync, a world-state mismatch is held (core/gate/split_hold.h): this tick's pass dropped here. */
+    if (valid && stats.active && pilot_armed && !pilot_before_release() && !pilot_split_held()) {
         InterlockedIncrement64(&pilot_failures);
         finish(pilot_stop_reason());
         return ReleaseSemaphore(semaphore, count, previous);
     }
     /* Pilot firing: this tick's triggers, after the pilot frame table, before slot 3. */
-    if (valid && stats.active && pfire_armed && !pfire_before_release()) {
+    if (valid && stats.active && pfire_armed && !pilot_split_skip() && !pfire_before_release()) {
         InterlockedIncrement64(&pfire_failures);
         finish(PFIRE_STOP_REASON);
         return ReleaseSemaphore(semaphore, count, previous);
@@ -209,6 +210,7 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         gravidar_hold_end();
         return result;
     }
+    ppar_picture_wait(); /* X4MP_PICTURE=4: the picture's job on the background pool, inside this wait (as Rust's) */
     HANDLE done = *(HANDLE *)(manager + 0x10);
     DWORD waited = pstamp_wait(manager, X4P(PATH_DET_NAV_VTABLE), done,
                                STEP_WAIT_MS(5000)); /* the stamps' list is made in the wait */

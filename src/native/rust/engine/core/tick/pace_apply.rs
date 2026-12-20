@@ -3,7 +3,7 @@ use x4::os;
 
 use super::deadlines_compute::{deadline, slip};
 use super::pauses_apply::nap;
-use super::state::{PACE, PACE_INPUTS_AT, PACE_SUM_US, PACE_US, TICK_HZ, TICK_PACE};
+use super::state::{PACE, PACE_INPUTS_AT, PACE_SUM_US, PACE_US, TICK_HZ, TICK_PACE, frequency};
 
 /// Holds a step that came early until its deadline; late inputs move the origin first.
 pub fn wait() {
@@ -11,7 +11,7 @@ pub fn wait() {
     if TICK_PACE.get() == 0 {
         return;
     }
-    let frequency = os::performance_frequency();
+    let frequency = frequency();
     let mut now = os::performance_counter();
     let start = now;
     if PACE_INPUTS_AT.get() != 0 {

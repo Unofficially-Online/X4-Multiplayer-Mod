@@ -24,12 +24,9 @@ fn address(value: Opaque) -> Address {
     Address::new(value.value())
 }
 
-/// The fixture actor (1-based) whose ship owns `unit`; 0 none. A slot whose component no longer carries its ID
-/// is a failure (C's gravidar_actor).
-pub fn actor_of(unit: Address) -> u32 {
-    let Some(id) = unit.offset(gravidar_unit::OWNER_ID).read::<u64>() else {
-        return 0;
-    };
+/// The fixture actor (1-based) whose ship owns runtime ID `id`; 0 none. A slot whose component no longer
+/// carries its ID is a failure (C's gravidar_actor).
+fn actor_of_id(id: u64) -> u32 {
     if id == 0 {
         return 0;
     }
@@ -93,13 +90,11 @@ pub fn unit_key(runtime: u64, klass: &mut u32) -> u64 {
     c_api::world_identity_key(runtime, klass)
 }
 
-/// A gated pass's unit apply on a word keyed by tick and portable ID (none: natural stream): a watched unit's
-/// sets recorded, post rows noted, contacts stamped for faction present (C's gravidar_key_unit).
-pub fn key_unit(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque) {
+/// A gated pass's unit apply on a word keyed by tick and portable ID using a pre-read owner runtime ID.
+fn key_unit_with(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque, runtime: Option<u64>) {
     let keys = &STATE.keys;
     let mut klass = world_key::NONE;
     let slots = tls::slot_array();
-    let runtime = address(unit).offset(gravidar_unit::OWNER_ID).read::<u64>();
     let saved = match runtime {
         Some(runtime) => unit_key(runtime, &mut klass),
         None => 0,
@@ -107,12 +102,15 @@ pub fn key_unit(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque) {
     let block =
         if runtime.is_none() || saved == 0 || slots.is_null() { 0 } else { slots.load_plain::<usize>() };
     if block == 0 {
-        keys.unkeyed.fetch_add(1, Ordering::SeqCst);
+        let prev = keys.unkeyed.load(Ordering::Relaxed);
+        keys.unkeyed.store(prev.wrapping_add(1), Ordering::Relaxed);
         original(unit, queue, result);
+        vision_stamp(address(unit), runtime.unwrap_or(0)); // a company's radar sees on both paths
         return;
     }
     if klass == world_key::CREATED {
-        keys.created.fetch_add(1, Ordering::SeqCst);
+        let prev = keys.created.load(Ordering::Relaxed);
+        keys.created.store(prev.wrapping_add(1), Ordering::Relaxed);
     }
     let rng_at = Address::new(block).offset(thread_state::RNG_STATE);
     let prior = rng_at.load_plain::<u64>();
@@ -133,7 +131,8 @@ pub fn key_unit(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque) {
         || {
             rng_at.store_plain::<u64>(c_api::lockstep_seed(UNIT_DOMAIN, gate::tick(), saved, 0, 0, 0));
             original(unit, queue, result);
-            keys.keyed.fetch_add(1, Ordering::SeqCst);
+            let prev = keys.keyed.load(Ordering::Relaxed);
+            keys.keyed.store(prev.wrapping_add(1), Ordering::Relaxed);
             Flow::Done(())
         },
         |abnormal| {
@@ -157,13 +156,20 @@ pub fn key_unit(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque) {
     }
 }
 
-/// The unit's contacts after its apply, read in place under its lock (left on a throw too), told to faction
-/// present as what `observer` (runtime ID; 0: none) sees; read-only (C's gravidar_vision_stamp).
+/// A gated pass's unit apply on a word keyed by tick and portable ID (none: natural stream): a watched unit's
+/// sets recorded, post rows noted, contacts stamped for faction present (C's gravidar_key_unit).
+pub fn key_unit(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque) {
+    let runtime = address(unit).offset(gravidar_unit::OWNER_ID).read::<u64>();
+    key_unit_with(original, unit, queue, result, runtime);
+}
+
+/// The unit's contacts after its apply, read in place under its lock, told to faction present as what
+/// `observer` (runtime ID; 0: none) sees; read-only (C's gravidar_vision_stamp).
 fn vision_stamp(unit: Address, observer: u64) {
     if observer == 0 {
         return;
     }
-    X4Lock::at(unit.offset(gravidar_unit::LOCK)).with(|| {
+    X4Lock::at(unit.offset(gravidar_unit::LOCK)).plain(|| {
         if let Some((first, count)) = contact_span(unit.offset(active_gravidar_unit::CONTACTS)) {
             c_api::vision_stamp(observer, first, count);
         }
@@ -176,14 +182,19 @@ pub fn unit_apply(unit: Opaque, queue: Opaque, result: Opaque) {
     // 'shadow': the unit's state copied before the pass writes it (gravidar_shadow).
     c_api::shadow_cow(unit);
     let original = x4_apply();
-    let actor = if STATE.in_frame.load(Ordering::Relaxed) != 0 { actor_of(address(unit)) } else { 0 };
+    let in_frame = STATE.in_frame.load(Ordering::Relaxed) != 0;
+    let runtime = if in_frame { address(unit).offset(gravidar_unit::OWNER_ID).read::<u64>() } else { None };
+    let actor = match runtime {
+        Some(id) => actor_of_id(id),
+        None => 0,
+    };
     if actor == 0 {
-        if STATE.thread.key_all.load(Ordering::Relaxed) != 0
-            && STATE.in_frame.load(Ordering::Relaxed) != 0
+        if in_frame
+            && STATE.thread.key_all.load(Ordering::Relaxed) != 0
             && gate::active()
             && gate::boot_phase() == 3
         {
-            key_unit(original, unit, queue, result);
+            key_unit_with(original, unit, queue, result, runtime);
         } else {
             original(unit, queue, result);
         }

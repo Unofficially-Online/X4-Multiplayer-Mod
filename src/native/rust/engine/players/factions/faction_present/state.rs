@@ -4,8 +4,8 @@
 use x4::{Address, AtomicI64, CText, Cell, Flag};
 
 use super::c_api::{
-    AnchorFn, CastFn, HostileFn, InfoFn, KnownFn, LiveFn, OwnerFn, PlayerFn, SetKnownFn, SlotFactionFn,
-    TargetFn,
+    AnchorFn, CastFn, ComponentFn, HostileFn, InfoFn, KnownFn, LiveFn, OwnerFn, PlayerFn, SetKnownFn,
+    SlotFactionFn, TargetFn,
 };
 use super::types::{CREDIT_CALL_BYTES, JUMP_BYTES};
 
@@ -138,6 +138,8 @@ pub struct State {
     pub source_test: Cell<Option<LiveFn>>,
     /// A C test's live-view test, None: X4's through the trampoline.
     pub live_test: Cell<Option<LiveFn>>,
+    /// A C test's component of a runtime ID, None: X4's (ui_replay's lookup).
+    pub component_test: Cell<Option<ComponentFn>>,
 }
 
 /// The one state.
@@ -205,4 +207,5 @@ pub static STATE: State = State {
     vision_why: Cell::new(CText::of(c"-")),
     source_test: Cell::new(None),
     live_test: Cell::new(None),
+    component_test: Cell::new(None),
 };

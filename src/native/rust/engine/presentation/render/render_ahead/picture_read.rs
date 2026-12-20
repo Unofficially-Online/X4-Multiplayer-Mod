@@ -84,12 +84,18 @@ fn child(object: Address, zone: Address, bank: u32) -> Option<(u64, [f32; 16])> 
     (id != 0).then_some((id, pose(block)?))
 }
 
-/// The one-picture experiment is incompatible with extra frames.
-pub(crate) fn published() -> Option<u32> {
-    if c_api::picture_extra() != 0 {
+/// The picture stage's read (perf/picture): `with_frames` (X4MP_PICTURE_WITH_FRAMES=1) allows running with
+/// extra frames on; slot 10 draws the preceding bank while render-only frames after it draw the current one.
+pub(crate) fn published_for(with_frames: bool) -> Option<u32> {
+    if !allowed(c_api::picture_extra(), with_frames) {
         return None;
     }
     engine::view_index().read::<u32>().filter(|&b| b <= 1)
+}
+
+/// Without extra frames always; with them (`extra`: the gate's frame cap) only by the switch.
+fn allowed(extra: u32, with_frames: bool) -> bool {
+    extra == 0 || with_frames
 }
 
 /// The move worker owns this read bank until the pre-swap join. No address goes into the HUD data.
@@ -131,6 +137,10 @@ pub(crate) fn selftest() -> bool {
         && extent(width, width - 1, 3).is_none()
         && extent(width, 2 * width + 1, 3).is_none()
         && extent(0, width, 3).is_none()
+        && allowed(0, false)
+        && allowed(0, true)
+        && !allowed(240, false)
+        && allowed(240, true)
 }
 
 /// Independent serial oracle using the display module's existing inverse and composition.

@@ -1,7 +1,7 @@
 //! Lua calls that hand a finished session over to a fresh gate copy at the start menu.
 use core::ffi::CStr;
 
-use x4::c::{c_char, c_uint};
+use x4::c::{c_char, c_int, c_uint};
 use x4::lua::Lua;
 use x4::{CText, Row};
 
@@ -75,17 +75,20 @@ pub fn again_state(lua: &mut Lua) -> i32 {
     1
 }
 
-/// Supply the executable base just for the clock reset before a new copy starts.
+/// Supply the executable base just for the clock reset before a new copy starts; argument 1 = 1
+/// (native_gate_gravidar_again_zero) also zeroes the radar clock kept from the finished session.
 pub fn again_clock_reset(lua: &mut Lua) -> i32 {
     let original = c::image_base();
+    let zero = lua.number(1) == 1.0;
     if original.is_null() {
         c::image.set(c::running_image_c());
     }
     let previous = if c::reuse_on_ui_c() != 0 || c::used_c() == 0 { c::reset_speech_c() } else { -1.0 };
-    c::image.set(original);
     if previous >= 0.0 {
         c::mark_radar_reused_c();
+        let _ = c::zero_radar_clock_c(c_int::from(zero));
     }
+    c::image.set(original);
     lua.push_number(previous);
     1
 }

@@ -108,6 +108,27 @@ static int created_macro(const unsigned char *object, char name[96], uint64_t *h
     *hash = created_text_hash(name);
     return 1;
 }
+/* Parent connection name hash (libstdc++ SSO/heap std::string at record + 0x10: {ptr, len}). */
+static uint64_t created_connection(const unsigned char *object) {
+    unsigned char *record = NULL;
+    const unsigned char *data = NULL;
+    uint64_t length = 0;
+    char name[96];
+    if (!created_read(object + X4_OFF_COMPONENT_PARENT_CONNECTION, &record, 8) || !record ||
+        !created_read(record + X4_OFF_CONNECTION_NAME, &data, 8) || !data ||
+        !created_read(record + X4_OFF_CONNECTION_NAME + 8, &length, 8) || !length || length >= sizeof(name) ||
+        !created_read(data, name, (size_t)length)) {
+        return 0;
+    }
+    name[length] = 0;
+    for (uint64_t i = 0; i < length; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return 0;
+        }
+    }
+    return created_text_hash(name);
+}
 static void *lxc_map(void) {
     return *(world_component_map ? world_component_map : (void **)LX(LX_COMPONENT_MAP_VA));
 }

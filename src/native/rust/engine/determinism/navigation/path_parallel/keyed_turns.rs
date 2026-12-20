@@ -37,10 +37,29 @@ pub fn period() -> u32 {
     if STATE.alts.get() != 0 { STATE.alt.at(alt_now() as usize) } else { STATE.keyed.get() }
 }
 
+/// Fast remainder `val % period`, specializing hot session periods to avoid slow hardware `div`.
+#[inline]
+fn rem_period(val: u64, period: u64) -> u64 {
+    match period {
+        2 => val & 1,
+        3 => val % 3,
+        4 => val & 3,
+        5 => val % 5,
+        8 => val & 7,
+        _ => val % period,
+    }
+}
+
+/// 1: this step is not the agent's turn (it stays cheap); caller hoists `now` and `tick_turn = tick % now`.
+#[inline]
+pub fn keyed_cheap_fast(id: u64, flag: u8, now: u64, tick_turn: u64) -> u8 {
+    u8::from(flag != 0 && id != 0 && rem_period(lockstep::mix(id), now) != tick_turn)
+}
+
 /// 1: this step is not the agent's turn (it stays cheap); `flag`: X4 made it cheap.
 pub fn keyed_cheap(id: u64, flag: u8) -> u8 {
     let now = u64::from(STATE.now.get());
-    u8::from(flag != 0 && id != 0 && lockstep::mix(id) % now != gate::tick() % now)
+    keyed_cheap_fast(id, flag, now, rem_period(gate::tick(), now))
 }
 
 /// Task `a`'s key sorts before task `b`'s (no key last): C's `ppar_ids[a] - 1 < ppar_ids[b] - 1`.
@@ -89,5 +108,29 @@ pub fn by_key(mut head: u32) -> u32 {
         }
         head = out;
         run = run.wrapping_mul(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::lockstep;
+
+    use super::keyed_cheap_fast;
+
+    /// Fast constant-period specialization matches `% period` bit-for-bit across all periods `1..=16`.
+    #[test]
+    fn keyed_cheap_fast_matches_generic_modulo() {
+        for period in 1u64..=16 {
+            for tick in 0u64..32 {
+                let tick_turn = tick % period;
+                for id in [0u64, 1, 7, 42, 0x1234_5678_9abc_def0, u64::MAX] {
+                    for flag in [0u8, 1] {
+                        let expected =
+                            u8::from(flag != 0 && id != 0 && lockstep::mix(id) % period != tick % period);
+                        assert_eq!(keyed_cheap_fast(id, flag, period, tick_turn), expected);
+                    }
+                }
+            }
+        }
     }
 }

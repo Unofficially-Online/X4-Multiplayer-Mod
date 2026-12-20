@@ -6,6 +6,7 @@ import importlib.util
 import heapq
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
@@ -15,6 +16,7 @@ import struct
 import sys
 import time
 import traceback
+import zlib
 
 # Protocol 3 (docs/LOCKSTEP-NSLOT-WIRE.txt): N=2..8 clients, one opaque input
 # blob of 0..480 lowercase hex characters (whole bytes) per client and tick.
@@ -26,6 +28,10 @@ STATE_MAX = {1: 512, 2: 512, 3: 1024}   # matches GATE_STATE_MAX in core/net/wir
 # needs every client's report of tick T-1-k (of tick 0 for T <= k+1) and
 # carries the blobs sealed with tick T-1-k (empty for T <= k).
 LOOKAHEAD_MAX = 8
+# Opt-in 60 Hz / 120 Hz Cadence Modes (X4LS_RATE_60HZ=1 / X4MP_RATE_120HZ=1, protocol 5 --adaptive):
+# scales kmax cleanly up to 12 when tick_hz > 40.
+LOOKAHEAD_MAX_60HZ = 12
+LOOKAHEAD_MAX_120HZ = 12
 # Peer links, extension 1 over protocol 4 (--peer-window M; tools/dev/native_gate_peer.py,
 # src/native/engine/core/net/peer.h): clients also send each sealed proposal straight to the
 # other players and may run up to M ticks past the newest permit they hold on those copies.
@@ -34,9 +40,473 @@ LOOKAHEAD_MAX = 8
 PEER_VERSION = 1
 # native_gate_tick_hz (src/native/engine/core/tick.h).
 TICK_RATES = tuple(range(20, 61))   # any whole rate 20..60 (core/tick.h)
+TICK_RATES_120HZ = tuple(range(20, 121))   # opt-in X4MP_RATE_120HZ=1: any whole rate 20..120
 # SETA (src/native/engine/session/seta.h, docs/SETA.md): a step advances the game time by dt * speed, speed 1 .. 6 (X4's
 # own SETA factor); the real time always by dt. Every client's game time stays equal (the clock check below).
 SETA_FACTOR_MAX = 6.0
+# Opt-in M4 Zero-Pause Merkle Resync wire forwarder (X4LS_MERKLE_RESYNC=1, default OFF): routes binary `X4MR` frames
+# (src/native/rust/perf_engine/src/merkle_resync/wire.rs) between host (host_slot) and clients (2..N) without pausing
+# the lockstep barrier (host_pause_ticks == 0).
+MERKLE_RESYNC_SWITCH = 'X4LS_MERKLE_RESYNC'
+X4MR_MAGIC = b'X4MR'
+X4MR_VERSION = 1
+X4MR_HEADER = struct.Struct('<4sBBHI')
+X4MR_HEADER_LEN = 12
+X4MR_TRAILER_LEN = 4
+X4MR_OVERHEAD = X4MR_HEADER_LEN + X4MR_TRAILER_LEN
+X4MR_MAX_PAYLOAD = 2048
+X4MR_TAG_ROOT_ANNOUNCE = 1
+X4MR_TAG_SUBTREE_REQUEST = 2
+X4MR_TAG_SECTOR_PATCH_CHUNK = 3
+X4MR_TAG_WAKE_PATCH_BATCH = 4
+X4MR_TAG_APPLY_BARRIER_ACK = 5
+X4MR_TAG_NAMES = {
+    X4MR_TAG_ROOT_ANNOUNCE: 'RootAnnounce',
+    X4MR_TAG_SUBTREE_REQUEST: 'SubtreeRequest',
+    X4MR_TAG_SECTOR_PATCH_CHUNK: 'SectorPatchChunk',
+    X4MR_TAG_WAKE_PATCH_BATCH: 'WakePatchBatch',
+    X4MR_TAG_APPLY_BARRIER_ACK: 'ApplyBarrierAck',
+}
+
+
+def merkle_resync_enabled(environ=None):
+    """Whether opt-in X4LS_MERKLE_RESYNC is enabled (default OFF for zero impact on existing relay sessions)."""
+    environ = os.environ if environ is None else environ
+    return str(environ.get(MERKLE_RESYNC_SWITCH, '')).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def parse_x4mr_frame(data):
+    """Validate one binary `X4MR` frame (magic, version, tag, exact payload size, IEEE CRC32).
+
+    Returns `(tag, flags, payload_view)` on success, or `None` when malformed or corrupted.
+    """
+    if not isinstance(data, (bytes, bytearray, memoryview)) or len(data) < X4MR_OVERHEAD:
+        return None
+    magic, version, tag, flags, payload_len = X4MR_HEADER.unpack_from(data, 0)
+    if magic != X4MR_MAGIC or version != X4MR_VERSION or tag not in X4MR_TAG_NAMES:
+        return None
+    if payload_len > X4MR_MAX_PAYLOAD or len(data) != X4MR_OVERHEAD + payload_len:
+        return None
+    payload_end = X4MR_HEADER_LEN + payload_len
+    (expected_crc,) = struct.unpack_from('<I', data, payload_end)
+    if (zlib.crc32(memoryview(data)[:payload_end]) & 0xFFFFFFFF) != expected_crc:
+        return None
+    if tag == X4MR_TAG_ROOT_ANNOUNCE and payload_len != 24:
+        return None
+    if tag == X4MR_TAG_SUBTREE_REQUEST and payload_len != 52:
+        return None
+    if tag == X4MR_TAG_SECTOR_PATCH_CHUNK:
+        if payload_len < 24 or (payload_len - 24) % 60 != 0 or (payload_len - 24) // 60 > 16:
+            return None
+    if tag == X4MR_TAG_WAKE_PATCH_BATCH:
+        if payload_len < 16 or (payload_len - 16) % 24 != 0 or (payload_len - 16) // 24 > 32:
+            return None
+    if tag == X4MR_TAG_APPLY_BARRIER_ACK and payload_len != 24:
+        return None
+    return tag, flags, memoryview(data)[X4MR_HEADER_LEN:payload_end]
+
+
+class MerkleResyncForwarder:
+    """Opt-in zero-pause `X4MR` binary frame router between host (`host_slot`) and active client slots.
+
+    Never pauses or mutates the lockstep barrier (`host_pause_ticks == 0`); only forwards authenticated
+    and CRC-verified `X4MR` datagrams among already-pinned session peers.
+    """
+
+    def __init__(self, barrier):
+        self.barrier = barrier
+        self.forwarded = 0
+        self.by_tag = {name: 0 for name in X4MR_TAG_NAMES.values()}
+        self.dropped_invalid = 0
+        self.dropped_unauth = 0
+        self.dropped_role = 0
+        self.dropped_slot_mismatch = 0
+        self.host_pause_ticks = 0
+        self.acks = []
+
+    def _active_peers(self):
+        gone = getattr(self.barrier, 'dropped', {}) or {}
+        left = getattr(self.barrier, 'left', {}) or {}
+        return {s: addr for s, addr in self.barrier.peers.items() if s not in gone and s not in left}
+
+    def _client_targets(self, active, host_slot, flags):
+        target_slot = flags & 0xFF
+        if 1 <= target_slot <= CLIENTS_MAX and target_slot != host_slot and target_slot in active:
+            return [active[target_slot]]
+        return [active[s] for s in sorted(active) if s != host_slot]
+
+    def receive(self, data, address):
+        if self.barrier.failed or self.barrier.done or (address[0] != '127.0.0.1' and not self.barrier.remote):
+            return []
+        parsed = parse_x4mr_frame(data)
+        if parsed is None:
+            self.dropped_invalid += 1
+            return []
+        tag, flags, payload = parsed
+        active = self._active_peers()
+        src_slot = next((s for s, addr in active.items() if addr == address), None)
+        if src_slot is None:
+            self.dropped_unauth += 1
+            return []
+        # Verify embedded sender/client slot when present so no peer can spoof another slot.
+        if tag == X4MR_TAG_ROOT_ANNOUNCE:
+            declared = payload[18]
+            if declared and declared != src_slot:
+                self.dropped_slot_mismatch += 1
+                return []
+        elif tag == X4MR_TAG_SUBTREE_REQUEST:
+            declared = payload[48]
+            if declared and declared != src_slot:
+                self.dropped_slot_mismatch += 1
+                return []
+        elif tag == X4MR_TAG_APPLY_BARRIER_ACK:
+            declared = payload[16]
+            if declared and declared != src_slot:
+                self.dropped_slot_mismatch += 1
+                return []
+
+        host_slot = getattr(self.barrier, 'host_slot', 1)
+        is_host = src_slot == host_slot
+        if tag in (X4MR_TAG_SECTOR_PATCH_CHUNK, X4MR_TAG_WAKE_PATCH_BATCH):
+            if not is_host:
+                self.dropped_role += 1
+                return []
+            targets = self._client_targets(active, host_slot, flags)
+        elif tag in (X4MR_TAG_ROOT_ANNOUNCE, X4MR_TAG_SUBTREE_REQUEST, X4MR_TAG_APPLY_BARRIER_ACK):
+            if is_host:
+                targets = self._client_targets(active, host_slot, flags)
+            else:
+                host_addr = active.get(host_slot)
+                targets = [host_addr] if host_addr is not None else []
+        else:
+            return []
+
+        if tag == X4MR_TAG_APPLY_BARRIER_ACK and not is_host:
+            apply_tick, post_root, client_slot, rnd, stage, status, applied_count = struct.unpack('<QQBBBBI', payload)
+            self.acks.append({
+                'apply_tick': apply_tick,
+                'post_root': f'{post_root:016x}',
+                'slot': client_slot or src_slot,
+                'round': rnd,
+                'stage': stage,
+                'status': status,
+                'applied_count': applied_count,
+            })
+            if stage in (1, 2):
+                label = 'APPLIED_OK' if stage == 1 else 'ESCALATE'
+                self.barrier.notices.append(
+                    f'NATIVE_GATE MERKLE_RESYNC {label} slot={client_slot or src_slot} '
+                    f'apply_tick={apply_tick} round={rnd} applied={applied_count} status={status}'
+                )
+
+        if not targets:
+            return []
+        raw = bytes(data)
+        self.forwarded += len(targets)
+        self.by_tag[X4MR_TAG_NAMES[tag]] += len(targets)
+        return [(dest, raw) for dest in targets]
+
+    def summary(self):
+        return {
+            'enabled': True,
+            'forwarded': self.forwarded,
+            'by_tag': dict(self.by_tag),
+            'dropped_invalid': self.dropped_invalid,
+            'dropped_unauth': self.dropped_unauth,
+            'dropped_role': self.dropped_role,
+            'dropped_slot_mismatch': self.dropped_slot_mismatch,
+            'host_pause_ticks': self.host_pause_ticks,
+        }
+
+
+# Opt-in Split-Attention & Multi-Shard wire forwarder (X4LS_SPLIT_ATTENTION=1, default OFF): routes binary `X4SA`
+# puppet deltas, `X4GT`/`X4GA` 2PC jump-gate shard handoffs, and `X4EC` economy digests between active slots with
+# zero lockstep pause (`host_pause_ticks == 0`). Matches `perf_engine/src/split_attention/{puppet,sharding}.rs`.
+SPLIT_ATTENTION_SWITCH = 'X4LS_SPLIT_ATTENTION'
+CPU_WEIGHTS_SWITCH = 'X4LS_CPU_WEIGHTS'
+X4SA_MAGIC = b'X4SA'
+X4GT_MAGIC = b'X4GT'
+X4GA_MAGIC = b'X4GA'
+X4EC_MAGIC = b'X4EC'
+X4OW_MAGIC = b'X4OW'
+X4SA_MAGICS = (X4SA_MAGIC, X4GT_MAGIC, X4GA_MAGIC, X4EC_MAGIC, X4OW_MAGIC)
+X4SA_VERSION = 1
+X4SA_HEADER = struct.Struct('<4sBBHQBBH')
+X4OW_BODY = struct.Struct('<4sBBBBQII')
+X4OW_WIRE_LEN = 28
+X4SA_HEADER_LEN = 20
+X4SA_TRAILER_LEN = 4
+X4SA_OVERHEAD = X4SA_HEADER_LEN + X4SA_TRAILER_LEN
+X4SA_DELTA_BYTES = 44
+X4SA_MAX_DELTAS = 24
+X4GT_FIXED_LEN = 104
+X4GT_CHILD_BYTES = 16
+X4GT_MAX_CHILDREN = 8
+X4GA_WIRE_LEN = 36
+X4EC_HEADER_LEN = 20
+X4EC_WARE_BYTES = 12
+X4EC_MAX_WARES = 32
+X4SA_MAX_SHARDS = 16
+
+
+def split_attention_enabled(environ=None):
+    """Whether opt-in X4LS_SPLIT_ATTENTION is enabled (default OFF for zero impact on existing relay sessions)."""
+    environ = os.environ if environ is None else environ
+    return str(environ.get(SPLIT_ATTENTION_SWITCH, '')).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def parse_cpu_weights_env(text):
+    """Parse deterministic per-slot CPU weights (`16,12`, `1:16,2:12`, `1:80D,2:10`) into `{slot: dict}`."""
+    result = {}
+    if not text:
+        return result
+    implicit_slot = 1
+    for raw in str(text).replace(';', ',').split(','):
+        token = raw.strip()
+        if not token:
+            continue
+        if ':' in token:
+            slot_str, weight_str = token.split(':', 1)
+            slot_str = slot_str.strip()
+            weight_str = weight_str.strip()
+            if not slot_str.isdigit():
+                continue
+            slot = int(slot_str)
+        else:
+            slot = implicit_slot
+            implicit_slot += 1
+            weight_str = token
+        if slot < 0 or slot > CLIENTS_MAX:
+            continue
+        dedicated = weight_str.endswith(('d', 'D'))
+        digits = weight_str[:-1] if dedicated else weight_str
+        if not digits.isdigit():
+            continue
+        weight = int(digits)
+        result[slot] = {
+            'weight': weight,
+            'dedicated': dedicated,
+            'opt_out': weight == 0,
+        }
+    return result
+
+
+def parse_split_attention_frame(data):
+    """Validate one binary `X4SA`, `X4GT`, `X4GA`, or `X4EC` frame (magic, version, exact length, IEEE CRC32).
+
+    Returns `(kind, meta)` on success, or `None` when malformed or corrupted.
+    """
+    if not isinstance(data, (bytes, bytearray, memoryview)) or len(data) < X4SA_OVERHEAD:
+        return None
+    magic = bytes(data[:4])
+    if magic not in X4SA_MAGICS:
+        return None
+    if data[4] != X4SA_VERSION:
+        return None
+
+    if magic == X4SA_MAGIC:
+        _, _, frame_flags, entry_count, tick, authority_slot, bubble_id, reserved = X4SA_HEADER.unpack_from(data, 0)
+        if entry_count > X4SA_MAX_DELTAS or len(data) != X4SA_OVERHEAD + entry_count * X4SA_DELTA_BYTES:
+            return None
+        meta = {
+            'tick': tick,
+            'frame_flags': frame_flags,
+            'entry_count': entry_count,
+            'authority_slot': authority_slot,
+            'bubble_id': bubble_id,
+            'target_slot': reserved & 0xFF,
+        }
+    elif magic == X4GT_MAGIC:
+        if len(data) < X4GT_FIXED_LEN + X4SA_TRAILER_LEN:
+            return None
+        child_count, src_shard, dst_shard = data[5], data[6], data[7]
+        if (child_count > X4GT_MAX_CHILDREN or src_shard >= X4SA_MAX_SHARDS or dst_shard >= X4SA_MAX_SHARDS
+                or src_shard == dst_shard):
+            return None
+        if len(data) != X4GT_FIXED_LEN + child_count * X4GT_CHILD_BYTES + X4SA_TRAILER_LEN:
+            return None
+        handoff_id, tick = struct.unpack_from('<QQ', data, 8)
+        meta = {
+            'handoff_id': handoff_id,
+            'tick': tick,
+            'src_shard': src_shard,
+            'dst_shard': dst_shard,
+            'child_count': child_count,
+        }
+    elif magic == X4GA_MAGIC:
+        if len(data) != X4GA_WIRE_LEN:
+            return None
+        src_shard, dst_shard, bits = data[5], data[6], data[7]
+        if src_shard >= X4SA_MAX_SHARDS or dst_shard >= X4SA_MAX_SHARDS or src_shard == dst_shard:
+            return None
+        handoff_id, entity_rid, commit_tick = struct.unpack_from('<QQQ', data, 8)
+        meta = {
+            'handoff_id': handoff_id,
+            'entity_rid': entity_rid,
+            'commit_tick': commit_tick,
+            'src_shard': src_shard,
+            'dst_shard': dst_shard,
+            'accepted': bool(bits & 1),
+            'already_committed': bool(bits & 2),
+        }
+    elif magic == X4OW_MAGIC:
+        if len(data) != X4OW_WIRE_LEN:
+            return None
+        _, _, flags, slot_id, core_count, tick, explicit_weight, busy_us = X4OW_BODY.unpack_from(data, 0)
+        if slot_id > CLIENTS_MAX:
+            return None
+        meta = {
+            'tick': tick,
+            'slot_id': slot_id,
+            'core_count': core_count,
+            'explicit_weight': explicit_weight,
+            'busy_us': busy_us,
+            'dedicated': bool(flags & 1),
+            'opt_out': bool(flags & 2) or explicit_weight == 0,
+        }
+    else:  # X4EC_MAGIC
+        shard_id, ware_count = data[5], data[6]
+        if shard_id >= X4SA_MAX_SHARDS or ware_count > X4EC_MAX_WARES:
+            return None
+        if len(data) != X4EC_HEADER_LEN + ware_count * X4EC_WARE_BYTES + X4SA_TRAILER_LEN:
+            return None
+        (tick,) = struct.unpack_from('<Q', data, 8)
+        meta = {
+            'tick': tick,
+            'shard_id': shard_id,
+            'ware_count': ware_count,
+        }
+
+    payload_end = len(data) - X4SA_TRAILER_LEN
+    (expected_crc,) = struct.unpack_from('<I', data, payload_end)
+    if (zlib.crc32(memoryview(data)[:payload_end]) & 0xFFFFFFFF) != expected_crc:
+        return None
+    return magic.decode('ascii'), meta
+
+
+class SplitAttentionForwarder:
+    """Opt-in zero-pause router for `X4SA`, `X4GT`, `X4GA`, and `X4EC` binary frames among session peers.
+
+    Never pauses or mutates the lockstep barrier (`host_pause_ticks == 0`); only forwards authenticated,
+    CRC-verified datagrams between pinned active session slots.
+    """
+
+    def __init__(self, barrier, environ=None):
+        self.barrier = barrier
+        self.forwarded = 0
+        self.by_kind = {'X4SA': 0, 'X4GT': 0, 'X4GA': 0, 'X4EC': 0, 'X4OW': 0}
+        self.dropped_invalid = 0
+        self.dropped_unauth = 0
+        self.dropped_role = 0
+        self.dropped_slot_mismatch = 0
+        self.host_pause_ticks = 0
+        self.handoff_acks = []
+        env = os.environ if environ is None else environ
+        self.cpu_weights = parse_cpu_weights_env(env.get(CPU_WEIGHTS_SWITCH, ''))
+
+    def _active_peers(self):
+        gone = getattr(self.barrier, 'dropped', {}) or {}
+        left = getattr(self.barrier, 'left', {}) or {}
+        return {s: addr for s, addr in self.barrier.peers.items() if s not in gone and s not in left}
+
+    def _other_peers(self, active, src_slot):
+        return [active[s] for s in sorted(active) if s != src_slot]
+
+    def _shard_targets(self, active, src_slot, sender_shard, target_shard):
+        # Support both 0-based shards (slot = shard + 1, matching sharding.rs) and 1-based shards, else fan out.
+        if sender_shard + 1 == src_slot:
+            dst_slot = target_shard + 1
+            if dst_slot != src_slot and dst_slot in active:
+                return [active[dst_slot]]
+        if sender_shard == src_slot:
+            dst_slot = target_shard
+            if dst_slot != src_slot and dst_slot in active:
+                return [active[dst_slot]]
+        return self._other_peers(active, src_slot)
+
+    def receive(self, data, address):
+        if self.barrier.failed or self.barrier.done or (address[0] != '127.0.0.1' and not self.barrier.remote):
+            return []
+        parsed = parse_split_attention_frame(data)
+        if parsed is None:
+            self.dropped_invalid += 1
+            return []
+        kind, meta = parsed
+        active = self._active_peers()
+        src_slot = next((s for s, addr in active.items() if addr == address), None)
+        if src_slot is None:
+            self.dropped_unauth += 1
+            return []
+
+        host_slot = getattr(self.barrier, 'host_slot', 1)
+        if kind == 'X4SA':
+            authority_slot = meta['authority_slot']
+            if authority_slot == 0:
+                if src_slot != host_slot:
+                    self.dropped_role += 1
+                    return []
+            elif authority_slot != src_slot:
+                self.dropped_slot_mismatch += 1
+                return []
+            target_slot = meta['target_slot']
+            if 1 <= target_slot <= CLIENTS_MAX and target_slot != src_slot and target_slot in active:
+                targets = [active[target_slot]]
+            else:
+                targets = self._other_peers(active, src_slot)
+        elif kind == 'X4GT':
+            targets = self._shard_targets(active, src_slot, meta['src_shard'], meta['dst_shard'])
+        elif kind == 'X4GA':
+            targets = self._shard_targets(active, src_slot, meta['dst_shard'], meta['src_shard'])
+            self.handoff_acks.append({
+                'handoff_id': meta['handoff_id'],
+                'entity_rid': meta['entity_rid'],
+                'commit_tick': meta['commit_tick'],
+                'src_shard': meta['src_shard'],
+                'dst_shard': meta['dst_shard'],
+                'accepted': meta['accepted'],
+                'already_committed': meta['already_committed'],
+                'from_slot': src_slot,
+            })
+        elif kind == 'X4OW':
+            slot_id = meta['slot_id']
+            if slot_id == 0:
+                if src_slot != host_slot:
+                    self.dropped_role += 1
+                    return []
+            elif slot_id != src_slot:
+                self.dropped_slot_mismatch += 1
+                return []
+            self.cpu_weights[slot_id] = {
+                'weight': meta['explicit_weight'],
+                'core_count': meta['core_count'],
+                'busy_us': meta['busy_us'],
+                'dedicated': meta['dedicated'],
+                'opt_out': meta['opt_out'],
+                'tick': meta['tick'],
+            }
+            targets = self._other_peers(active, src_slot)
+        else:  # X4EC
+            targets = self._other_peers(active, src_slot)
+
+        if not targets:
+            return []
+        raw = bytes(data)
+        self.forwarded += len(targets)
+        self.by_kind[kind] += len(targets)
+        return [(dest, raw) for dest in targets]
+
+    def summary(self):
+        return {
+            'enabled': True,
+            'forwarded': self.forwarded,
+            'by_kind': dict(self.by_kind),
+            'dropped_invalid': self.dropped_invalid,
+            'dropped_unauth': self.dropped_unauth,
+            'dropped_role': self.dropped_role,
+            'dropped_slot_mismatch': self.dropped_slot_mismatch,
+            'host_pause_ticks': self.host_pause_ticks,
+            'cpu_weights': {str(k): dict(v) for k, v in sorted(self.cpu_weights.items())},
+        }
 
 
 def _tick_rate():
@@ -338,20 +808,23 @@ class Barrier:
         return wall_text(self.wall())
 
     def __init__(self, token, ticks=120, hold_tick=10, hold_seconds=3, compare=True, relative_real=False, live_inputs=False,
-                 observe=False, clients=2, remote=False, lookahead=0, tick_hz=60, peer_window=None):
+                 observe=False, clients=2, remote=False, lookahead=0, tick_hz=60, peer_window=None,
+                 lookahead_max=LOOKAHEAD_MAX, merkle_resync=None, split_attention=None, rate_120hz=None):
         # remote: the caller already restricts sources (--allow-from); state reports may then
         # come from non-loopback addresses. Peers are still pinned per slot and authenticated.
         self.remote = remote
+        self.rate_120hz = _tick_rate().rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
+        valid_rates = TICK_RATES_120HZ if self.rate_120hz else TICK_RATES
         if len(token) != 32 or any(c not in '0123456789abcdef' for c in token):
             raise ValueError('invalid token')
         if type(clients) is not int or not 2 <= clients <= CLIENTS_MAX:
             raise ValueError('clients must be 2..8')
-        if type(lookahead) is not int or not 0 <= lookahead <= LOOKAHEAD_MAX:
-            raise ValueError('lookahead must be 0..8')
+        if type(lookahead) is not int or not 0 <= lookahead <= lookahead_max:
+            raise ValueError(f'lookahead must be 0..{lookahead_max}')
         if lookahead and live_inputs:
             raise ValueError('live inputs carry protocol 2 commands; lookahead needs protocol 4')
-        if tick_hz not in TICK_RATES:
-            raise ValueError('tick rate must be a whole number from 20 to 60')
+        if tick_hz not in valid_rates:
+            raise ValueError(f'tick rate must be a whole number from 20 to {valid_rates[-1]}')
         if peer_window is not None and (type(peer_window) is not int or not lookahead or not 0 <= peer_window <= LOOKAHEAD_MAX-lookahead):
             raise ValueError('peer window needs lookahead k >= 1 and 0 <= window <= 8-k')
         # native_gate_tick_hz of every client: each tick advances game and real time by 1/hz.
@@ -422,6 +895,12 @@ class Barrier:
         # The restart after a desync (--control-file 'resync W', protocol 5): {'word', 'at', 'wall'} while the host's word
         # is '1' or '2:...' (SYNC_RESYNC); after '2' the session ends once every client left, or RESYNC_END_S after it.
         self.resync = None
+        # Opt-in M4 Zero-Pause Merkle Resync frame router (X4LS_MERKLE_RESYNC=1; default None/OFF).
+        use_merkle = merkle_resync_enabled() if merkle_resync is None else bool(merkle_resync)
+        self.merkle_resync = MerkleResyncForwarder(self) if use_merkle else None
+        # Opt-in Split-Attention & Multi-Shard frame router (X4LS_SPLIT_ATTENTION=1; default None/OFF).
+        use_satt = split_attention_enabled() if split_attention is None else bool(split_attention)
+        self.split_attention = SplitAttentionForwarder(self) if use_satt else None
 
     # ---- the dynamic step rate (native_gate_tick_rate.py) ----
     def enable_tick_dynamic(self, lo, hi, **policy):
@@ -429,8 +908,14 @@ class Barrier:
         tick_rate = _tick_rate()
         if not self.lookahead or self.peer_window is not None or self.live_inputs:
             raise ValueError('--tick-dynamic needs protocol 4 or 5 (--lookahead K) without --peer-window or --live-inputs')
-        if lo not in TICK_RATES or hi not in TICK_RATES or not lo <= self.tick_hz_base <= hi:
+        if 'rate_120hz' not in policy and getattr(self, 'rate_120hz', False):
+            policy['rate_120hz'] = True
+        use_120 = bool(policy.get('rate_120hz', tick_rate.rate_120hz_enabled()))
+        valid_rates = TICK_RATES_120HZ if use_120 else TICK_RATES
+        if lo not in valid_rates or hi not in valid_rates or not lo <= self.tick_hz_base <= hi:
             raise ValueError('--tick-dynamic MIN:MAX must hold the start rate (--tick-hz) within two valid rates')
+        if 'rate_60hz' not in policy and getattr(self, 'rate_60hz', None) is not None:
+            policy['rate_60hz'] = self.rate_60hz
         self.rate = tick_rate.RateSchedule(self.tick_hz_base)
         self.rate_policy = tick_rate.RatePolicy(lo, hi, **policy)
 
@@ -558,7 +1043,8 @@ class Barrier:
         hz = self.rate_at(self.released)
         before = self.rate_policy.next_at
         target = self.rate_policy.decide(now, hz, self.rate_slots(), measured_hz=measured, net_max_hz=self.rate_net_max(),
-                                         rates=TICK_RATES, blocked=self.rate_blocked())
+                                         rates=TICK_RATES_120HZ if self.rate_policy.rate_120hz else TICK_RATES,
+                                         blocked=self.rate_blocked())
         if self.rate_policy.next_at != before:
             self.rate_marks.append((now, self.released))
         if target is None or target == hz:
@@ -610,6 +1096,10 @@ class Barrier:
                               'changes': self.rate_changes, 'policy': self.rate_policy.summary()}}
 
     def receive(self, data, address, now):
+        if self.merkle_resync and data.startswith(X4MR_MAGIC):
+            return self.merkle_resync.receive(data, address)
+        if self.split_attention and data[:4] in X4SA_MAGICS:
+            return self.split_attention.receive(data, address)
         if data.startswith(b'NGLOAD|'):
             return self.rate_load(data, address, now)
         if data.startswith(b'NGLEAVE|'):
@@ -1077,6 +1567,8 @@ class Barrier:
                 **({'lookahead': self.lookahead} if self.lookahead else {}),
                 'common_tick_count': len(common)+self.pruned_common,
                 **({'history_from': self.kept_from} if self.kept_from else {}),   # earlier ticks: the journal's parts (prune)
+                **({'merkle_resync': self.merkle_resync.summary()} if getattr(self, 'merkle_resync', None) else {}),
+                **({'split_attention': self.split_attention.summary()} if getattr(self, 'split_attention', None) else {}),
                 **self.peer_summary()}
 
     def light_summary(self):
@@ -1106,6 +1598,8 @@ class Barrier:
                                'left_out': 'common_ticks, released_at, arrived, the other states, the mismatch ticks after '
                                            f'the first {CHECKPOINT_MISMATCHES} (the input journal holds every released tick; '
                                            'the full report is written at the end)'},
+                **({'merkle_resync': self.merkle_resync.summary()} if getattr(self, 'merkle_resync', None) else {}),
+                **({'split_attention': self.split_attention.summary()} if getattr(self, 'split_attention', None) else {}),
                 **self.peer_summary()}
 
     def peer_summary(self):
@@ -1739,8 +2233,9 @@ def main():
                    help='peer links extension 1 (default off): accept reports up to M ticks past the newest permit and, once '
                         'every client opted in, give each client the peer socket addresses of all (players then learn each '
                         "other's IP addresses). Needs --lookahead K >= 1 and K+M <= 8")
-    p.add_argument('--tick-hz', type=int, default=60, choices=TICK_RATES, metavar='20..60',
-                   help="the clients' native_gate_tick_hz; the timestep and relative-real checks use 1/hz")
+    p.add_argument('--tick-hz', type=int, default=60, metavar='20..60',
+                   help="the clients' native_gate_tick_hz; the timestep and relative-real checks use 1/hz "
+                        '(up to 120 with X4MP_RATE_120HZ=1 or --tick-hz 120)')
     rate = p.add_argument_group('dynamic step rate (tools/dev/native_gate_tick_rate.py, src/native/engine/core/tick_rate.h)')
     rate.add_argument('--tick-dynamic', default='', metavar='MIN:MAX',
                       help="the step rate follows the slowest client's load within MIN..MAX Hz (--tick-hz is the start rate); "
@@ -1903,6 +2398,10 @@ def main():
     p.add_argument('--wire-crypto', type=Path, metavar='KEYFILE',
                    help='opt-in wire crypto (protocols 3 and 4): handshake, sealed datagrams, signed input records and permits '
                         '(tools/dev/native_gate_crypto.py keygen/credential); every unsealed datagram is then dropped')
+    p.add_argument('--merkle-resync', action='store_true',
+                   help='opt-in M4 Zero-Pause Merkle Resync binary X4MR frame forwarder (also enabled by X4LS_MERKLE_RESYNC=1; default off)')
+    p.add_argument('--split-attention', action='store_true',
+                   help='opt-in Split-Attention & Multi-Shard binary X4SA/X4GT/X4GA/X4EC forwarder (also enabled by X4LS_SPLIT_ATTENTION=1; default off)')
     p.add_argument('--wire-crypto-lib', type=Path, metavar='PATH', help='the x4mp_wire_crypto library (default: the build output)')
     join = p.add_argument_group('hot join (tools/dev/native_gate_join.py, reports/LOCKSTEP-HOTJOIN-20261101.txt)')
     join.add_argument('--join', action='store_true',
@@ -1974,7 +2473,13 @@ def main():
                     print(f'NATIVE_GATE RELAY ALLOW address={line}', flush=True)
         except OSError: return
     if not 2 <= args.clients <= CLIENTS_MAX: p.error('--clients must be 2..8')
-    if not 0 <= args.lookahead <= LOOKAHEAD_MAX: p.error('--lookahead must be 0..8')
+    rate_120hz = _tick_rate().rate_120hz_enabled() or args.tick_hz == 120
+    active_rates = TICK_RATES_120HZ if rate_120hz else TICK_RATES
+    if args.tick_hz not in active_rates:
+        p.error(f'--tick-hz must be 20..{active_rates[-1]}')
+    lookahead_max = (LOOKAHEAD_MAX_120HZ if args.adaptive and (rate_120hz or _tick_rate().rate_60hz_enabled())
+                     else LOOKAHEAD_MAX)
+    if not 0 <= args.lookahead <= lookahead_max: p.error(f'--lookahead must be 0..{lookahead_max}')
     if args.lookahead and args.live_inputs: p.error('--live-inputs needs protocol 2; --lookahead needs protocol 4')
     if args.peer_window is not None and (not args.lookahead or not 0 <= args.peer_window <= LOOKAHEAD_MAX-args.lookahead):
         p.error('--peer-window needs --lookahead K >= 1 and 0 <= M <= 8-K')
@@ -2105,6 +2610,7 @@ def main():
                                       **({'load_alive_drop_ms': args.load_alive_drop_ms}
                                          if args.load_alive_drop_ms is not None else {}),
                                       **({'stand_in': stand_in} if stand_in else {}),
+                                      **({'rate_120hz': True} if rate_120hz else {}),
                                       **({'p2p': True, 'p2p_pairs': p2p_pairs} if args.adaptive_p2p and not replay else {}))
         except ValueError as error: p.error(f'--adaptive: {error}')
         if args.adaptive_p2p and replay:
@@ -2154,15 +2660,17 @@ def main():
     else:
         barrier = Barrier(args.token, args.ticks, args.hold_tick, args.hold_seconds, relative_real=args.relative_real, live_inputs=args.live_inputs,
                           observe=args.observe, clients=args.clients, remote=bool(allowed), lookahead=args.lookahead, tick_hz=args.tick_hz,
-                          peer_window=args.peer_window)
+                          peer_window=args.peer_window, **({'rate_120hz': True} if rate_120hz else {}))
     if args.tick_dynamic:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         tick_rate = _tick_rate()
         if args.wire_crypto: p.error('--tick-dynamic with --wire-crypto: not built')
         if args.replay_journal: p.error('--tick-dynamic with --replay-journal: a replay keeps the recorded fixed rate')
         try:
-            lo, hi = tick_rate.parse_range(args.tick_dynamic, TICK_RATES)
+            lo, hi = tick_rate.parse_range(args.tick_dynamic, active_rates)
             policy = {'floor': args.tick_floor or None}
+            if rate_120hz:
+                policy['rate_120hz'] = True
             if args.tick_dynamic_gentle is not None:
                 policy['gentle'] = bool(args.tick_dynamic_gentle)
             if args.tick_dynamic_frames is not None:
@@ -2178,7 +2686,9 @@ def main():
         print(f'NATIVE_GATE RELAY TICK_DYNAMIC min={lo} max={hi} start={args.tick_hz} lead={tick_rate.LEAD} '
               f'busy={barrier.rate_policy.keep:g}:{barrier.rate_policy.up:g} plan={barrier.rate_plan_hz} '
               f'settle={barrier.rate_policy.down_settle}:{barrier.rate_policy.up_settle}:{barrier.rate_policy.settle_s:g} floor={barrier.rate_policy.floor or lo} '
-              f'frames={barrier.rate_policy.frames:g} gentle={int(barrier.rate_policy.gentle)}', flush=True)
+              f'frames={barrier.rate_policy.frames:g} gentle={int(barrier.rate_policy.gentle)}'
+              + (' rate_60hz=1' if barrier.rate_policy.rate_60hz else '')
+              + (' rate_120hz=1' if barrier.rate_policy.rate_120hz else ''), flush=True)
     elif (args.tick_dynamic_busy or args.tick_dynamic_settle or args.tick_dynamic_plan or args.tick_dynamic_gentle is not None
           or args.tick_dynamic_frames is not None):
         p.error('--tick-dynamic-busy, --tick-dynamic-settle, --tick-dynamic-plan, --tick-dynamic-frames and --tick-dynamic-gentle need --tick-dynamic')
@@ -2280,6 +2790,14 @@ def main():
         print(f'NATIVE_GATE RELAY JITTER jitter_ms={args.latency_jitter_ms:g} spike={args.latency_spike or "none"}', flush=True)
     if args.latency_loss: print(f'NATIVE_GATE RELAY LOSS percent={args.latency_loss:g}', flush=True)
     if args.permit_copies > 1: print(f'NATIVE_GATE RELAY PERMIT_COPIES copies={args.permit_copies}', flush=True)
+    if args.merkle_resync or merkle_resync_enabled():
+        if not getattr(barrier, 'merkle_resync', None):
+            barrier.merkle_resync = MerkleResyncForwarder(barrier)
+        print(f'NATIVE_GATE RELAY MERKLE_RESYNC on host_slot={getattr(barrier, "host_slot", 1)}', flush=True)
+    if args.split_attention or split_attention_enabled():
+        if not getattr(barrier, 'split_attention', None):
+            barrier.split_attention = SplitAttentionForwarder(barrier)
+        print('NATIVE_GATE RELAY SPLIT_ATTENTION on', flush=True)
 
     control = {'next': 0.0, 'mtime': None, 'done': CONTROL_DONE[0]}
 
@@ -2404,7 +2922,12 @@ def main():
                 pace.step_s = 1/barrier.tick_hz
             if data is not None:
                 try:
-                    replies += barrier.receive(data, address, time.perf_counter())
+                    if getattr(barrier, 'merkle_resync', None) and data.startswith(X4MR_MAGIC):
+                        replies += barrier.merkle_resync.receive(data, address)
+                    elif getattr(barrier, 'split_attention', None) and data[:4] in X4SA_MAGICS:
+                        replies += barrier.split_attention.receive(data, address)
+                    else:
+                        replies += barrier.receive(data, address, time.perf_counter())
                 except Exception as error:   # noqa: BLE001 - one datagram's fault: dropped and logged, the others served
                     packet_errors.note(error, barrier.released)
             elif not replies and not direct and not barrier.notices and (barrier.released, barrier.failed, barrier.done) == last:

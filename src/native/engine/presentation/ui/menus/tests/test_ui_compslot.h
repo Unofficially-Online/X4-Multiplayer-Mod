@@ -215,7 +215,7 @@ static void test_ui_compslot_goto(void) {
             assert(!uics_goto_may(k, 1) && !uics_goto_may(k, 0)); /* docked: a board due */
             ptele_slots[k].board = 0;
             d->home = 0;
-            assert(!uics_goto_may(k, 1) && !uics_goto_may(k, 0)); /* no ship it left */
+            assert(uics_goto_suited(k) && uics_goto_may(k, 1) && uics_goto_may(k, 0)); /* no home ship still allowed */
             d->home = 0x2005;
             pilot_slots[k - 1].dead = 1;
             assert(!uics_goto_may(k, 1) && !uics_goto_may(k, 0)); /* dead */
@@ -240,7 +240,7 @@ static void test_ui_compslot_goto(void) {
             assert(uics_goto_may(k, 1) && uics_goto_may(k, 0) && !uics_goto_suited(k)); /* walking */
             pfslots[k].walking = 0;
             assert(!uics_goto_may(k, 1) && !uics_goto_may(k, 0)); /* seated */
-            /* the apply from the suit: X4's export in the slot's scope, counted as a suit's */
+            /* the apply from the suit: X4's export in the slot's scope, counted as a suit's (with and without home) */
             d->out = 2;
             {
                 const unsigned before = teleport_test.calls;
@@ -249,9 +249,15 @@ static void test_ui_compslot_goto(void) {
                 pstk_scope_slot = k;
                 assert(uics_goto_run(k, 0x99, 0, &why) && teleport_test.calls == before + 1 &&
                        teleport_test.scope == k && teleport_test.ship == 0x99 && uics_goto_suits == su + 1);
+                d->home = 0;
+                assert(uics_goto_run(k, 0x9a, 1, &why) && teleport_test.calls == before + 2 &&
+                       teleport_test.scope == k && teleport_test.ship == 0x9a && !teleport_test.flags[0] &&
+                       teleport_test.flags[1] == 1 && teleport_test.flags[2] == 1 &&
+                       uics_goto_suits == su + 2);
+                d->home = 0x2005;
                 pstk_scope_slot = 0;
-                assert(uics_goto_run(k, 0x99, 0, &why) && teleport_test.calls == before + 1 &&
-                       uics_goto_suits == su + 1); /* outside its scope: stale */
+                assert(uics_goto_run(k, 0x99, 0, &why) && teleport_test.calls == before + 2 &&
+                       uics_goto_suits == su + 2); /* outside its scope: stale */
             }
             *d = dwas;
             pilot_slots[k - 1].dead = deadk;

@@ -2,7 +2,7 @@
 use x4::{os, thread};
 
 use super::c_api::{timer_of, timer_word};
-use super::state::{STATE, WAIT_TIMER, WAIT_TIMER_TRIED};
+use super::state::{STATE, WAIT_TIMER, WAIT_TIMER_TRIED, frequency};
 use super::types::{PACE_SPIN_US, WAIT_NAP_US, WAIT_SPIN_US, WAIT_YIELD_US};
 
 /// Pause instructions before a short pause yields.
@@ -45,7 +45,7 @@ pub fn nap(left_us: i64) {
 /// on this thread's high-resolution timer, then Sleep(1).
 pub fn pause(since: i64) {
     let now = os::performance_counter();
-    let frequency = os::performance_frequency();
+    let frequency = frequency();
     let us = if frequency != 0 {
         now.wrapping_sub(since).wrapping_mul(1_000_000) / frequency
     } else {

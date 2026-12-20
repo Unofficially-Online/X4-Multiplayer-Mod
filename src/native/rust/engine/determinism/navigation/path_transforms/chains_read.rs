@@ -182,6 +182,24 @@ pub fn published_differs(x: Address) -> bool {
     false
 }
 
+/// A link of x's live chain (x included, DEPTH links at most) holds one of render_display's private pose blocks in
+/// a view cache now: X4's transform walk would read a display pose (the picture tripwire).
+pub fn overlaid(x: Address) -> bool {
+    let mut link = x;
+    let mut depth = 0;
+    while !link.is_null() && depth <= DEPTH {
+        if crate::presentation::render::render_display::overlaid(link) {
+            return true;
+        }
+        let Some(parent) = parent_of(link) else {
+            return false;
+        };
+        link = parent;
+        depth += 1;
+    }
+    false
+}
+
 /// The ship whose update this thread runs: the Agent update's, else the Steering update's (C's
 /// ptf_stepping_ship); NULL none.
 pub fn stepping_ship() -> Address {

@@ -40,6 +40,7 @@ mod targets_stub;
 mod types;
 mod ui_half;
 pub(crate) mod ui_scope;
+pub(crate) mod ui_thread;
 
 pub use state::STATE;
 

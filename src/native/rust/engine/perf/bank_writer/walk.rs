@@ -1,0 +1,742 @@
+//! Our walk of X4's view cache build below the deferral depth: U::Component::BuildCache (9.00 0x3d4a80) in Rust,
+//! instruction for instruction (prologue, due flags, truncation, child loop with PropagateCacheFlags, attachments,
+//! epilogue of the component's own specification timers), with X4's global stacks replaced by a per-walk state: the
+//! inherited part is a SNAPSHOT taken where X4 would have called the subtree (values: flags, class, truncated, due),
+//! the part pushed inside the subtree is read live (those lists belong to components of this subtree only).
+//! Truncation marks are kept in the walk (X4's +0xc byte is never written by us). Shared writes of the epilogue
+//! (SubCacheSpecCountUp on the ancestors, freeing an emptied list) are queued for the frame thread after the join.
+//! Card: RESHAPE\inventory\own\bank-writer-card.md.
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+
+use x4::{Address, image, tls};
+
+use super::x4_needs as n;
+
+/// One inherited specification entry, frozen at the deferral.
+#[derive(Clone, Copy)]
+pub(super) struct SnapEntry {
+    /// Its flags (+4).
+    pub flags: u32,
+    /// Its class (+8).
+    pub class: u32,
+    /// Truncated at the deferral.
+    pub trunc: bool,
+    /// Due at the deferral (time + interval <= now).
+    pub due: bool,
+}
+
+impl SnapEntry {
+    /// An empty slot.
+    pub const EMPTY: Self = Self { flags: 0, class: 0, trunc: false, due: false };
+}
+
+/// Inherited entries a single job can hold (a deferral with more runs X4's call in place).
+pub(super) const SNAP_MAX: usize = 64;
+/// Truncation marks a walk can hold.
+const MARKS: usize = 128;
+/// X4's MAX_CACHE_SPECIFICATIONS.
+const LISTS: usize = 99;
+
+/// Entries both after-join queues hold (ancestor count-downs, emptied lists). A pass defers a subtree only while the
+/// specifications below the deferred subtrees fit (`admit`): a removal queues at most one count-down and empties at
+/// most one list, so neither queue can fill; a subtree past the budget runs X4's own body in place.
+pub(super) const CAPACITY: usize = 1 << 20;
+/// Ancestor chains to count down after the join (SubCacheSpecCountUp(parent, 1) of a removal).
+const QUEUE: usize = CAPACITY;
+/// The queued parents.
+static SUB_QUEUE: [AtomicUsize; QUEUE] = [const { AtomicUsize::new(0) }; QUEUE];
+/// Next free queue slot.
+static SUB_N: AtomicUsize = AtomicUsize::new(0);
+/// Removals that found the queue full (the ancestors' counts stay one too high).
+pub(super) static SUB_LOST: AtomicU64 = AtomicU64::new(0);
+/// Lists emptied in a pass that the frame thread frees after the join, in X4's serial order.
+const FREES: usize = CAPACITY;
+/// The queued lists' order keys: the job's index (X4's walk order of the deferred calls) high, the walk's own count low.
+static FREE_KEY: [AtomicU64; FREES] = [const { AtomicU64::new(0) }; FREES];
+/// The queued lists.
+static FREE_LIST: [AtomicUsize; FREES] = [const { AtomicUsize::new(0) }; FREES];
+/// Next free slot of the free queue.
+static FREE_N: AtomicUsize = AtomicUsize::new(0);
+/// Lists emptied in a job and left allocated (the free queue was full, or the frame thread's allocator was not set up):
+/// 0 by construction (`admit`); a non-zero value is a broken bound.
+pub(super) static LEAKED: AtomicU64 = AtomicU64::new(0);
+/// Lists emptied in a job and freed after the join as X4 frees them.
+pub(super) static FREED: AtomicU64 = AtomicU64::new(0);
+/// Walk limits hit (marks, lists): the result may differ from X4's.
+pub(super) static LIMITS: AtomicU64 = AtomicU64::new(0);
+/// PropagateCacheFlags calls made by walks (both sites).
+pub(super) static CALLS: AtomicU64 = AtomicU64::new(0);
+/// BuildCache bodies walked (entries past the gate).
+pub(super) static BODIES: AtomicU64 = AtomicU64::new(0);
+
+/// A plain read of X4 memory at `at`.
+#[inline(always)]
+fn ld<T: x4::mem::Plain>(at: usize) -> T {
+    Address::new(at).load_plain::<T>()
+}
+
+/// A plain write of X4 memory at `at`.
+#[inline(always)]
+fn st<T: x4::mem::Plain>(at: usize, value: T) {
+    Address::new(at).store_plain::<T>(value)
+}
+
+/// A specification list's entries (begin, count): inline when the capacity is 4, else behind the first word.
+#[inline(always)]
+fn entries(list: usize) -> (usize, usize) {
+    let data = if ld::<u64>(list + n::LIST_CAPACITY) == 4 { list } else { ld::<usize>(list) };
+    (data, ld::<u64>(list + n::LIST_COUNT) as usize)
+}
+
+/// X4's IsClass (vtable slot 573) of a component.
+#[inline(always)]
+fn is_class(component: usize, class: u32) -> bool {
+    type IsClass = extern "C" fn(usize, u32) -> u8;
+    let vtable = ld::<usize>(component);
+    let f = ld::<usize>(vtable + n::IS_CLASS_SLOT * 8);
+    match Address::new(f).as_c_fn::<IsClass>() {
+        Some(call) => call(component, class) != 0,
+        None => false,
+    }
+}
+
+/// X4's PropagateCacheFlags(component, bank, &flags).
+#[inline(always)]
+fn pcf(component: usize, bank: u32, flags: usize) {
+    type Pcf = extern "C" fn(usize, u32, usize);
+    if let Some(call) = image::address(n::PROPAGATE_CACHE_FLAGS).as_c_fn::<Pcf>() {
+        call(component, bank, flags);
+    }
+}
+
+/// One job thread at a time where a player's pose map can be reached: X4's pose at a time of the player's controller
+/// inserts into the controller's own map and clears it without a lock, so two job threads asking at once broke its
+/// node pool (u3bwv44s: access violation inside it, first writer pass; a component whose controller looks at the
+/// player asked the player's pose). With pose_guard's entry hook in place, only the pose function itself is locked
+/// (pose_guard's asks) and a whole PropagateCacheFlags call only for a component whose own controller is a player's
+/// (`player_owned`: its other pose readers touch the same map); without the hook, every call that MAY reach it
+/// (`pose_risk`, own-9's guard). PropagateCacheFlags calls made under the lock:
+pub(super) static POSE_LOCKED: AtomicU64 = AtomicU64::new(0);
+
+/// The functions `pose_risk` and `player_owned` tell apart (absolute addresses in this X4).
+#[derive(Clone, Copy)]
+pub(super) struct PoseKnown {
+    /// Component::GetLocalTransform.
+    pub component: usize,
+    /// Positional::GetLocalTransform.
+    pub positional: usize,
+    /// Controller transforms that read only their own controller.
+    pub safe: [usize; 2],
+    /// PlayerController's slot 34 (a pose-map reader; never routed, so slot k's vtable copies keep it).
+    pub player34: usize,
+    /// pose_guard's entry hook is in place.
+    pub hooked: bool,
+}
+
+impl PoseKnown {
+    /// The pose facts as they are now (read once per walk).
+    fn now() -> Self {
+        let a = |rva: u32| image::address(rva).value();
+        Self {
+            component: a(n::COMPONENT_LOCAL_TRANSFORM),
+            positional: a(n::POSITIONAL_LOCAL_TRANSFORM),
+            safe: n::POSE_SAFE_CONTROLLERS.map(a),
+            player34: a(n::PLAYER_CONTROLLER_SLOT34),
+            hooked: crate::perf::pose_guard::installed(),
+        }
+    }
+}
+
+/// With the hook: is the component's own movement controller a player's? `local` = its slot 648, `slot34` = its
+/// controller's slot 34 (0 = no controller, or not asked because `local` is not Positional's).
+pub(super) fn player_owned(local: usize, slot34: usize, k: &PoseKnown) -> bool {
+    local == k.positional && slot34 != 0 && slot34 == k.player34
+}
+
+/// The guard of a live component's call: `player_owned` with the hook, else `pose_risk`.
+fn guard_of(component: usize, k: &PoseKnown) -> bool {
+    if !k.hooked {
+        return pose_risk_of(component, k);
+    }
+    let local = ld::<usize>(ld::<usize>(component) + n::LOCAL_TRANSFORM_SLOT * 8);
+    let mut slot34 = 0;
+    if local == k.positional {
+        let c = ld::<usize>(component + n::MOVEMENT_CONTROLLER);
+        if c != 0 {
+            slot34 = ld::<usize>(ld::<usize>(c) + n::CONTROLLER_SLOT34 * 8);
+        }
+    }
+    player_owned(local, slot34, k)
+}
+
+/// May X4's PropagateCacheFlags of a component reach another object's pose? Unknown functions count as a risk.
+/// `local`: its local transform function (slot 648); `controller`: its movement controller's (slot 6; 0 = none).
+pub(super) fn pose_risk(local: usize, controller: usize, k: &PoseKnown) -> bool {
+    // (the doc, continued) `controller` is also 0 when not asked because `local` is not Positional's.
+    if local == k.component {
+        return false;
+    }
+    if local != k.positional {
+        return true;
+    }
+    controller != 0 && !k.safe.contains(&controller)
+}
+
+/// `pose_risk` of a live component.
+fn pose_risk_of(component: usize, k: &PoseKnown) -> bool {
+    let local = ld::<usize>(ld::<usize>(component) + n::LOCAL_TRANSFORM_SLOT * 8);
+    let mut controller = 0;
+    if local == k.positional {
+        let c = ld::<usize>(component + n::MOVEMENT_CONTROLLER);
+        if c != 0 {
+            controller = ld::<usize>(ld::<usize>(c) + n::CONTROLLER_TRANSFORM_SLOT * 8);
+        }
+    }
+    pose_risk(local, controller, k)
+}
+
+/// A truncation mark of the walk.
+#[derive(Clone, Copy)]
+enum Mark {
+    /// An inherited entry (index into the snapshot copy).
+    Snap(usize),
+    /// A live entry of a list pushed inside the subtree.
+    Live(usize),
+}
+
+/// One walk: a deferred subtree.
+pub(super) struct Walk {
+    /// The view bank the walk builds (X4's `bank` argument).
+    bank: u32,
+    /// The game time the entries are due against (X4's `now` argument).
+    now: f64,
+    /// A copy of the spec entries inherited from above the deferral depth.
+    snap: [SnapEntry; SNAP_MAX],
+    /// Used length of `snap`.
+    nsnap: usize,
+    /// The spec lists pushed inside the subtree (the walk's own stack).
+    lists: [usize; LISTS],
+    /// Used length of `lists`.
+    nlists: usize,
+    /// The truncation marks set inside the subtree, in order.
+    marks: [Mark; MARKS],
+    /// Used length of `marks`.
+    nmarks: usize,
+    /// Entries on the stack (X4's g_BuildCacheSpecEntryTotal).
+    total: u64,
+    /// Truncation marks set (X4's g_BuildCacheTruncStackDepth).
+    tcount: u64,
+    /// For `pose_risk` (the walk's calls).
+    known: PoseKnown,
+    /// The job's index in the pass (X4's order of the deferred calls).
+    job: u32,
+    /// Lists this walk emptied so far (their order inside the job).
+    emptied: u32,
+}
+
+impl Walk {
+    /// A walk of a deferred subtree from its snapshot (inherited entries, total entries, marks set); `job` is the
+    /// deferred call's index in the pass.
+    pub(super) fn new(bank: u32, now: f64, snap: &[SnapEntry], total: u64, tcount: u64, job: u32) -> Self {
+        let mut w = Self {
+            bank,
+            now,
+            snap: [SnapEntry::EMPTY; SNAP_MAX],
+            nsnap: snap.len().min(SNAP_MAX),
+            lists: [0; LISTS],
+            nlists: 0,
+            marks: [Mark::Snap(0); MARKS],
+            nmarks: 0,
+            total,
+            tcount,
+            known: PoseKnown::now(),
+            job,
+            emptied: 0,
+        };
+        w.snap[..w.nsnap].copy_from_slice(&snap[..w.nsnap]);
+        w
+    }
+
+    /// The live entry is truncated (X4's byte or our mark).
+    fn marked(&self, entry: usize) -> bool {
+        ld::<u8>(entry + n::ENTRY_TRUNC) != 0
+            || self.marks[..self.nmarks].iter().any(|m| matches!(m, Mark::Live(e) if *e == entry))
+    }
+
+    /// Record a truncation mark (counted in `tcount`; a full table is a limit hit).
+    fn mark(&mut self, m: Mark) {
+        if self.nmarks < MARKS {
+            self.marks[self.nmarks] = m;
+            self.nmarks += 1;
+        } else {
+            LIMITS.fetch_add(1, Relaxed);
+        }
+        self.tcount += 1;
+    }
+
+    /// X4's PropagateCacheFlags(component) from site 1 (children, `flags`) or 2 (attachments, all flags), under the
+    /// pose lock when the component may reach a player's pose.
+    fn call(&mut self, component: usize, flags: u32, site: u8) {
+        CALLS.fetch_add(1, Relaxed);
+        let bank = self.bank;
+        let run = || {
+            if site == 1 {
+                let mut word = u64::from(flags);
+                pcf(component, bank, &mut word as *mut u64 as usize);
+            } else {
+                pcf(component, bank, image::address(n::CACHE_FLAGS_ALL).value());
+            }
+        };
+        if guard_of(component, &self.known) {
+            POSE_LOCKED.fetch_add(1, Relaxed);
+            crate::perf::pose_guard::locked(run);
+        } else {
+            run();
+        }
+    }
+
+    /// X4's BuildCache(component, bank, now) for `c` and its subtree.
+    pub(super) fn build(&mut self, c: usize) {
+        if self.total == self.tcount && ld::<i32>(c + n::SPECS_BELOW) == 0 {
+            return;
+        }
+        BODIES.fetch_add(1, Relaxed);
+        let list = ld::<usize>(c + n::SPEC_LIST);
+        if list != 0 {
+            if self.nsnap / 4 + self.nlists >= LISTS {
+                LIMITS.fetch_add(1, Relaxed);
+                return;
+            }
+            self.lists[self.nlists] = list;
+            self.nlists += 1;
+            self.total += entries(list).1 as u64;
+        }
+        let marks0 = self.nmarks;
+        let tcount0 = self.tcount;
+        let mut acc = ld::<u32>(image::address(n::CACHE_FLAGS_NONE).value());
+        for i in 0..self.nsnap {
+            let e = self.snap[i];
+            if e.trunc {
+                continue;
+            }
+            if e.class != n::CLASS_NEVER_TRUNCATES && is_class(c, e.class) {
+                self.snap[i].trunc = true;
+                self.mark(Mark::Snap(i));
+            }
+            if acc | e.flags != acc && e.due {
+                acc |= e.flags;
+            }
+        }
+        for li in 0..self.nlists {
+            let (data, count) = entries(self.lists[li]);
+            for i in 0..count {
+                let e = data + i * n::ENTRY_SIZE;
+                if self.marked(e) {
+                    continue;
+                }
+                let class = ld::<u32>(e + n::ENTRY_CLASS);
+                if class != n::CLASS_NEVER_TRUNCATES && is_class(c, class) {
+                    self.mark(Mark::Live(e));
+                }
+                let flags = ld::<u32>(e + n::ENTRY_FLAGS);
+                if acc | flags != acc
+                    && self.now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST)
+                {
+                    acc |= flags;
+                }
+            }
+        }
+        let vector = c + n::VIEW_CHILDREN + self.bank as usize * n::VIEW_BANK_STRIDE;
+        let (begin, end) = (ld::<usize>(vector), ld::<usize>(vector + 8));
+        let mut p = begin;
+        while p != end {
+            if p + 4 * 8 < end {
+                let ahead = ld::<usize>(p + 4 * 8);
+                x4::mem::prefetch(Address::new(ahead + n::PENDING_FLAGS));
+            }
+            let child = ld::<usize>(p);
+            let flags = acc | ld::<u32>(child + n::PENDING_FLAGS);
+            if flags != 0 {
+                self.call(child, flags, 1);
+            }
+            self.build(child);
+            p += 8;
+        }
+        for m in &self.marks[marks0..self.nmarks] {
+            if let Mark::Snap(i) = *m {
+                self.snap[i].trunc = false;
+            }
+        }
+        self.nmarks = marks0;
+        self.tcount = tcount0;
+        self.attachments(c);
+        if list != 0 {
+            self.total -= entries(list).1 as u64;
+            self.nlists -= 1;
+            self.epilogue(c, list);
+        }
+    }
+
+    /// The attachments (+0xa0) each get PropagateCacheFlags(all flags), in X4's bucket order.
+    fn attachments(&mut self, c: usize) {
+        type Begin = extern "C" fn(usize, usize) -> usize;
+        let container = ld::<usize>(c + n::ATTACHMENTS);
+        if container == 0 {
+            return;
+        }
+        let Some(begin) = image::address(n::CHILD_BLOCK_ITER_BEGIN).as_c_fn::<Begin>() else { return };
+        let mut out = [0u64; 3];
+        let it = begin(container, out.as_mut_ptr() as usize);
+        let (mut bucket, last, mut idx) = (ld::<usize>(it), ld::<usize>(it + 8), ld::<u32>(it + 16) as usize);
+        let len = |b: usize| (ld::<usize>(b + 8).wrapping_sub(ld::<usize>(b))) >> 3;
+        while bucket != 0 {
+            let element = if idx < len(bucket) { ld::<usize>(ld::<usize>(bucket) + idx * 8) } else { 0 };
+            if element != 0 {
+                self.call(element, 0, 2);
+            }
+            loop {
+                idx += 1;
+                if idx >= len(bucket) {
+                    loop {
+                        if bucket >= last {
+                            bucket = 0;
+                            break;
+                        }
+                        bucket += 0x20;
+                        if ld::<usize>(bucket) != ld::<usize>(bucket + 8) {
+                            break;
+                        }
+                    }
+                    idx = 0;
+                }
+                if bucket == 0 || ld::<usize>(ld::<usize>(bucket) + idx * 8) != 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The component's own entries after its subtree: timer restart, countdown, one-shot removal.
+    fn epilogue(&mut self, c: usize, list: usize) {
+        let mut i = 0;
+        loop {
+            let (data, count) = entries(list);
+            if i >= count {
+                return;
+            }
+            let e = data + i * n::ENTRY_SIZE;
+            let interval = ld::<f64>(e + n::ENTRY_INTERVAL);
+            let mut last = ld::<f64>(e + n::ENTRY_LAST);
+            // Not later than now, or not comparable (NaN): restart from now, as X4 does.
+            if (interval + last).partial_cmp(&self.now) != Some(core::cmp::Ordering::Greater) {
+                last = self.now;
+            }
+            if interval >= 0.0 {
+                self.write_entry(e, last, interval);
+                i += 1;
+                continue;
+            }
+            if interval < -0.5 || interval.is_nan() {
+                self.write_entry(e, last, interval + 0.5);
+                i += 1;
+                continue;
+            }
+            // One-shot entry: removed (X4 erases it and counts it off the ancestors).
+            st::<f64>(e + n::ENTRY_LAST, last);
+            st::<i32>(c + n::SPECS_BELOW, ld::<i32>(c + n::SPECS_BELOW).wrapping_sub(1));
+            let parent = ld::<usize>(c + n::PARENT);
+            if parent != 0 {
+                let k = SUB_N.fetch_add(1, Relaxed);
+                if k < QUEUE {
+                    SUB_QUEUE[k].store(parent, Relaxed);
+                } else {
+                    SUB_LOST.fetch_add(1, Relaxed);
+                }
+            }
+            if ld::<i32>(e) == n::KIND_CLEARS_PENDING {
+                st::<u32>(c + n::PENDING_FLAGS, ld::<u32>(image::address(n::CACHE_FLAGS_NONE).value()));
+            }
+            for j in i..count - 1 {
+                let to = data + j * n::ENTRY_SIZE;
+                st::<[u64; 4]>(to, ld::<[u64; 4]>(to + n::ENTRY_SIZE));
+            }
+            st::<u64>(list + n::LIST_COUNT, (count - 1) as u64);
+            if count == 1 {
+                // X4 frees the list here; the walk queues it and the frame thread frees it after the join, in
+                // X4's order (the component no longer names it, so nothing reads it until then).
+                let k = FREE_N.fetch_add(1, Relaxed);
+                if k < FREES {
+                    FREE_KEY[k].store((u64::from(self.job) << 32) | u64::from(self.emptied), Relaxed);
+                    FREE_LIST[k].store(list, Relaxed);
+                } else {
+                    LEAKED.fetch_add(1, Relaxed);
+                }
+                self.emptied = self.emptied.wrapping_add(1);
+                st::<usize>(c + n::SPEC_LIST, 0);
+                return;
+            }
+        }
+    }
+
+    /// The entry's timer as X4's epilogue writes it.
+    fn write_entry(&mut self, e: usize, last: f64, interval: f64) {
+        st::<f64>(e + n::ENTRY_LAST, last);
+        st::<f64>(e + n::ENTRY_INTERVAL, interval);
+    }
+}
+
+/// Frame thread, after the join: free the emptied lists as X4's epilogue does (grown storage, then the list), in X4's
+/// serial order (job, then walk order): the same frees in the same order on every client.
+pub(super) fn free_queued() {
+    // SMem's free takes the size rounded up to 0x40 and alignment 0x40; without the frame thread's allocator set up
+    // nothing is freed.
+    let k = FREE_N.swap(0, Relaxed).min(FREES);
+    if k == 0 {
+        return;
+    }
+    sort_pairs(&FREE_KEY[..k], &FREE_LIST[..k]);
+    let block = tls::x4_block();
+    let ready = !block.is_null() && block.offset(n::TLS_ALLOCATOR_READY).load_plain::<u8>() != 0;
+    type SizedFree = extern "C" fn(usize, usize, u32);
+    type Free = extern "C" fn(usize);
+    let sized = image::address(n::SMEM_FREE).as_c_fn::<SizedFree>();
+    let free = image::address(n::NATIVE_FREE).as_c_fn::<Free>();
+    let (Some(sized), Some(free), true) = (sized, free, ready) else {
+        LEAKED.fetch_add(k as u64, Relaxed);
+        return;
+    };
+    for slot in &FREE_LIST[..k] {
+        let list = slot.load(Relaxed);
+        let capacity = ld::<u64>(list + n::LIST_CAPACITY) as usize;
+        if capacity != 4 {
+            sized(ld::<usize>(list), (capacity * n::ENTRY_SIZE + 0x3f) & !0x3f, 0x40);
+        }
+        free(list);
+    }
+    FREED.fetch_add(k as u64, Relaxed);
+}
+
+/// The deferral's budget: Some(used + below) while the subtree's removals (at most `below`, one count-down and one
+/// emptied list each) still fit the queues' `capacity`; None: X4's body runs it in place (a negative count too).
+pub(super) fn admit(used: u64, below: i32, capacity: u64) -> Option<u64> {
+    let below = u64::try_from(below).ok()?;
+    let total = used.checked_add(below)?;
+    (total <= capacity).then_some(total)
+}
+
+/// Sorts the first queue's keys ascending and moves the second's values with them, in place (a heap sort: the queues
+/// are statics too large for a copy on the frame thread's stack; equal keys never occur, so stability is moot).
+fn sort_pairs(keys: &[AtomicU64], values: &[AtomicUsize]) {
+    let swap = |a: usize, b: usize| {
+        let (ka, kb) = (keys[a].load(Relaxed), keys[b].load(Relaxed));
+        keys[a].store(kb, Relaxed);
+        keys[b].store(ka, Relaxed);
+        let (va, vb) = (values[a].load(Relaxed), values[b].load(Relaxed));
+        values[a].store(vb, Relaxed);
+        values[b].store(va, Relaxed);
+    };
+    let sift = |mut root: usize, end: usize| loop {
+        let mut child = 2 * root + 1;
+        if child >= end {
+            break;
+        }
+        if child + 1 < end && keys[child + 1].load(Relaxed) > keys[child].load(Relaxed) {
+            child += 1;
+        }
+        if keys[root].load(Relaxed) >= keys[child].load(Relaxed) {
+            break;
+        }
+        swap(root, child);
+        root = child;
+    };
+    let n = keys.len().min(values.len());
+    for root in (0..n / 2).rev() {
+        sift(root, n);
+    }
+    for end in (1..n).rev() {
+        swap(0, end);
+        sift(0, end);
+    }
+}
+
+/// Frame thread, after the join: the queued ancestor count-downs (X4's SubCacheSpecCountUp(parent, 1)).
+pub(super) fn apply_queued() {
+    let k = SUB_N.swap(0, Relaxed).min(QUEUE);
+    for slot in &SUB_QUEUE[..k] {
+        let mut c = slot.load(Relaxed);
+        while c != 0 {
+            st::<i32>(c + n::SPECS_BELOW, ld::<i32>(c + n::SPECS_BELOW).wrapping_sub(1));
+            c = ld::<usize>(c + n::PARENT);
+        }
+    }
+}
+
+/// Mode 1's deferral: the snapshot of X4's global stacks at this call (None: too many entries).
+pub(super) fn from_globals(now: f64, out: &mut [SnapEntry; SNAP_MAX]) -> Option<(usize, u64, u64)> {
+    let depth = ld::<u64>(image::address(n::SPEC_STACK_DEPTH).value()) as usize;
+    let stack = image::address(n::SPEC_STACK).value();
+    let mut k = 0;
+    for level in 0..depth.min(LISTS) {
+        let (data, count) = entries(ld::<usize>(stack + level * 8));
+        for i in 0..count {
+            let e = data + i * n::ENTRY_SIZE;
+            *out.get_mut(k)? = SnapEntry {
+                flags: ld::<u32>(e + n::ENTRY_FLAGS),
+                class: ld::<u32>(e + n::ENTRY_CLASS),
+                trunc: ld::<u8>(e + n::ENTRY_TRUNC) != 0,
+                due: now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST),
+            };
+            k += 1;
+        }
+    }
+    let total = ld::<u64>(image::address(n::SPEC_ENTRY_TOTAL).value());
+    let tcount = ld::<u64>(image::address(n::TRUNC_STACK_DEPTH).value());
+    Some((k, total, tcount))
+}
+
+/// X4's gate of a BuildCache body from the global counters (false: X4 returns at once).
+pub(super) fn gate_open(c: usize) -> bool {
+    ld::<u64>(image::address(n::SPEC_ENTRY_TOTAL).value())
+        != ld::<u64>(image::address(n::TRUNC_STACK_DEPTH).value())
+        || ld::<i32>(c + n::SPECS_BELOW) != 0
+}
+
+/// X4's count of the specifications in the subtree of `c` (its own lists and every descendant's).
+pub(super) fn specs_below(c: usize) -> i32 {
+    ld::<i32>(c + n::SPECS_BELOW)
+}
+
+/// A key of X4's stacks at a deferral (siblings share one snapshot).
+pub(super) fn stack_key() -> u64 {
+    let depth = ld::<u64>(image::address(n::SPEC_STACK_DEPTH).value()) as usize;
+    let tdepth = ld::<u64>(image::address(n::TRUNC_STACK_DEPTH).value()) as usize;
+    let stack = image::address(n::SPEC_STACK).value();
+    let tstack = image::address(n::TRUNC_STACK).value();
+    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ (depth as u64) ^ ((tdepth as u64) << 32);
+    for i in 0..depth.min(LISTS) {
+        h = (h ^ ld::<u64>(stack + i * 8)).wrapping_mul(0x100_0000_01b3);
+    }
+    for i in 0..tdepth.min(LISTS) {
+        h = (h ^ ld::<u64>(tstack + i * 8)).wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Known pose facts of the tests.
+    const K: PoseKnown =
+        PoseKnown { component: 0x10, positional: 0x20, safe: [0x30, 0x40], player34: 0x70, hooked: true };
+
+    /// Only a player's controller (slot 34 = PlayerController's) counts as player-owned.
+    #[test]
+    fn player_owned_only_a_players_controller() {
+        // A positional whose controller's slot 34 is PlayerController's: a player's ship.
+        assert!(player_owned(0x20, 0x70, &K));
+        // Any other controller (a NavigationController, one looking at the player, a shoot controller): the hook
+        // guards their pose asks, the call itself runs free.
+        assert!(!player_owned(0x20, 0x30, &K));
+        assert!(!player_owned(0x20, 0x50, &K));
+        // No controller, the base transform, or another class's local transform (slot 34 not read).
+        assert!(!player_owned(0x20, 0, &K));
+        assert!(!player_owned(0x10, 0, &K));
+        assert!(!player_owned(0x60, 0x70, &K));
+    }
+
+    /// The known transform functions are no risk unless they lead to a player's controller.
+    #[test]
+    fn pose_risk_known_paths() {
+        // The base transform asks no controller.
+        assert!(!pose_risk(0x10, 0, &K));
+        // A positional without a controller, or with a controller that reads only itself.
+        assert!(!pose_risk(0x20, 0, &K));
+        assert!(!pose_risk(0x20, 0x30, &K));
+        assert!(!pose_risk(0x20, 0x40, &K));
+    }
+
+    /// An unknown transform function is a risk.
+    #[test]
+    fn pose_risk_unknown_is_a_risk() {
+        // The player's controller, one looking at the player, a routed copy: any other slot 6.
+        assert!(pose_risk(0x20, 0x50, &K));
+        // A class with its own local transform (a highway, ...).
+        assert!(pose_risk(0x60, 0, &K));
+        assert!(pose_risk(0x60, 0x30, &K));
+    }
+
+    /// 5,000 one-shot lists through a 1024 queue (bkL's after-load pass in small): the queue never overflows and
+    /// every list is freed, by the queue or by X4's own body in place.
+    #[test]
+    fn overflow_hands_back_and_loses_none() {
+        // The budget defers subtrees while their specifications fit; every other subtree runs X4's own body in place
+        // (X4 frees its lists at once).
+        let q: u64 = 1024;
+        // Subtrees of 1..=9 one-shot lists each (each list holds one specification), 5,000 lists in all.
+        let (mut used, mut queued, mut in_place, mut handed) = (0u64, 0u64, 0u64, 0u64);
+        let (mut left, mut s) = (5000i32, 0i32);
+        while left > 0 {
+            let size = (s % 9 + 1).min(left);
+            left -= size;
+            s += 1;
+            match admit(used, size, q) {
+                Some(total) => {
+                    used = total;
+                    // The walk empties `size` lists: each takes one queue slot.
+                    queued += size as u64;
+                    assert!(queued <= q, "the queue overflowed");
+                }
+                None => {
+                    in_place += size as u64;
+                    handed += 1;
+                }
+            }
+        }
+        assert_eq!(queued + in_place, 5000);
+        assert!(queued <= q && queued > q - 9);
+        assert!(handed > 0);
+        // A negative count is never trusted; an exact fit is admitted; one past is not.
+        assert_eq!(admit(0, -1, q), None);
+        assert_eq!(admit(1000, 24, q), Some(q));
+        assert_eq!(admit(1000, 25, q), None);
+        assert_eq!(admit(u64::MAX, 1, u64::MAX), None);
+    }
+
+    /// The queued lists are freed in key order (job high, walk count low) whatever order the job threads queued
+    /// them in, the lists moving with their keys.
+    #[test]
+    fn queued_lists_sort_by_key() {
+        let n = 5000usize;
+        let keys = [const { AtomicU64::new(0) }; 5000];
+        let lists = [const { AtomicUsize::new(0) }; 5000];
+        // A scrambled order: job j = i % 37, walk count = i / 37; the list's value encodes its key.
+        let mut perm = [0usize; 5000];
+        for (i, p) in perm.iter_mut().enumerate() {
+            *p = i;
+        }
+        let mut x = 0x2545_f491u64;
+        for i in (1..n).rev() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            perm.swap(i, (x % (i as u64 + 1)) as usize);
+        }
+        for (slot, &i) in perm.iter().enumerate() {
+            let key = (((i % 37) as u64) << 32) | (i / 37) as u64;
+            keys[slot].store(key, Relaxed);
+            lists[slot].store(key as usize ^ 0x5a5a, Relaxed);
+        }
+        sort_pairs(&keys, &lists);
+        let mut previous = None;
+        for (k, l) in keys.iter().zip(lists.iter()) {
+            let key = k.load(Relaxed);
+            assert_eq!(l.load(Relaxed), key as usize ^ 0x5a5a);
+            assert!(previous < Some(key));
+            previous = Some(key);
+        }
+        assert_eq!(previous, Some((36u64 << 32) | ((n as u64 - 1 - 36) / 37)));
+        sort_pairs(&keys[..0], &lists[..0]);
+        sort_pairs(&keys[..1], &lists[..1]);
+    }
+}

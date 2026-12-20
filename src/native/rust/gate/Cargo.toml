@@ -10,12 +10,15 @@ rust-version.workspace = true
 name = "x4mp_gate"
 path = "src/lib.rs"
 crate-type = ["staticlib"]
-test = false
 doctest = false
 
 [dependencies]
 x4 = { path = "../x4" }
 engine = { path = "../engine" }
+perf_engine = { path = "../perf_engine" }
+
+[dev-dependencies]
+cstubs = { path = "../cstubs", features = ["engine-stubs"] }
 
 [lints]
 workspace = true

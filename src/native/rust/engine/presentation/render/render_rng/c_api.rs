@@ -9,6 +9,8 @@ use x4::data::{camera, game_client, game_render, universe_id};
 use x4::hook::Code;
 use x4::{Address, CText};
 
+use crate::presentation::ui::replay::ui_replay::ui_thread;
+
 use super::state::{IN_SLOT, STATE};
 use super::types::{DOMAIN, Mode, STEP_BOUND};
 use super::{
@@ -23,9 +25,19 @@ pub fn move_wrapped_code() -> Address {
     Code::of::<MoveFn>(c_functions::render_rng_move).address()
 }
 
+/// The ordinary slot is the last possible rendezvous for this step's UI helper.
+fn picture(object: Opaque) {
+    if ui_thread::enabled() {
+        let ready = STATE.active.load(x4::Ordering::Acquire) != 0 && STATE.installed.get() != 0;
+        ui_thread::picture(object.value(), move_wrapped_code(), ready, || renders_set::move_wrapped(object));
+    } else {
+        renders_set::move_wrapped(object);
+    }
+}
+
 /// Slot 10 inside the presentation scope (pilot_present's pres_render_call; the original alone when off).
 pub fn present_render_call(original: Option<MoveFn>, object: Opaque) {
-    present_render_call_c(original, object);
+    ui_thread::present(object.value(), || present_render_call_c(original, object));
 }
 
 /// The map and the fullscreen menus in an extra frame, and the measurement of every call (ui_frames' uif_frame).
@@ -83,7 +95,7 @@ x4::c_api! {
         fn render_rng_check() -> c_int = flag(entry_verify::check());
         fn render_rng_restore() = entry_install::restore();
         fn render_rng_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
-        #[hook] fn render_rng_move(object: Opaque) = renders_set::move_wrapped(object);
+        #[hook] fn render_rng_move(object: Opaque) = picture(object);
     }
     lua {
         lua_render_rng_split = lua_export::render_rng_split;
@@ -95,6 +107,7 @@ x4::c_api! {
         fn shots_sample() = "rshot_sample()";
         fn foot_sample() = "rfoot_sample()";
         fn presenting_other() -> c_int = "(int)(pres_active && pres_slot >= 2)";
+        fn presented_slot() -> c_int = "(int)(pres_active ? pres_slot : 0)";
         fn present_enter() -> c_int = "predict_present_enter()";
         fn present_leave(entered: c_int) = "predict_present_leave(entered)";
         fn display_enter() -> c_int = "rdisp_enter()";

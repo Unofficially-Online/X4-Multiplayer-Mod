@@ -5,7 +5,7 @@
 //! answers by the local company's stamps only on the UI thread inside a presentation frame, outside any simulation
 //! scope (presentation only). Coop: no asset of a pool faction, no stamp of a company 2+, X4's answers.
 use x4::c::Opaque;
-use x4::data::{class_id, component, faction, zone};
+use x4::data::{class_id, component, faction};
 use x4::{Address, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use super::answers_resolve::{pool_faction, true_player};
@@ -31,9 +31,6 @@ pub static SOURCES: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPA
 pub static SEEN: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
 /// Live-view discoveries credited per company (k - 1; interlocked; the status row).
 pub static CREDITED: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
-
-/// The spaces whose knowledge stays shared by the "either" rule: zone, sector, cluster.
-const SPACES: [u32; 3] = [zone::CLASS_ZONE, component::CLASS_SECTOR, class_id::proposed::CLUSTER];
 
 /// Company vision is installed and on (fpres_vision_all; view points ask it).
 pub fn on() -> bool {
@@ -145,6 +142,16 @@ pub fn source(object: Opaque) -> u8 {
     x4 | u8::from(company > 1)
 }
 
+/// X4's owner test in Zone and Sector slot 129 (an object entered), X4's answer kept; a company 2..N asset makes its
+/// zone, sector and cluster known to its own company, as X4 does for player 1 (fpres_space; SIMULATION-AFFECTING).
+pub fn space(object: Opaque) -> u8 {
+    let x4 = c_api::source_call(object);
+    if x4 == 0 && on() && !object.is_null() {
+        super::discover_apply::discover(object);
+    }
+    x4
+}
+
 /// After a source's radar update: each of its contacts seen now by the source's company (fpres_vision_stamp;
 /// gravidar's unit apply, radar thread).
 pub fn stamp(observer: u64, contacts: Address, count: usize) {
@@ -177,30 +184,104 @@ pub fn stamp(observer: u64, contacts: Address, count: usize) {
 pub fn credit(object: Opaque, faction_at: Opaque, flag: u8) {
     let at = Address::new(object.value());
     let player = true_player();
-    if on()
-        && !at.is_null()
-        && !player.is_null()
-        && faction_at.value() == player.value()
-        && let Some(j) = place(&SEEN_IDS, runtime_id(object), false)
-    {
+    if on() && !at.is_null() && !player.is_null() && faction_at.value() == player.value() {
         let mut any = false;
-        for company in 1..=COMPANIES {
-            let to = if company == 1 {
-                faction_at.value()
-            } else {
-                COMPANY_FACTION[company - 1].load(Ordering::Acquire) as usize
-            };
-            if to != 0 && fresh(j, company) {
-                c_api::set_known_flag(at, Address::new(to), flag);
-                CREDITED[company - 1].fetch_add(1, Ordering::SeqCst);
-                any = true;
+        if let Some(j) = place(&SEEN_IDS, runtime_id(object), false) {
+            for company in 1..=COMPANIES {
+                let to = if company == 1 {
+                    faction_at.value()
+                } else {
+                    COMPANY_FACTION[company - 1].load(Ordering::Acquire) as usize
+                };
+                if to != 0 && fresh(j, company) {
+                    c_api::set_known_flag(at, Address::new(to), flag);
+                    CREDITED[company - 1].fetch_add(1, Ordering::SeqCst);
+                    any = true;
+                }
             }
         }
-        if any {
-            return;
+        if any || own_companies() {
+            return; // own companies: a find no company's radar reported is nobody's (never player 1's alone)
         }
     }
     c_api::set_known_flag(at, Address::new(faction_at.value()), flag);
+}
+
+/// Own companies: some company 2..N asset has met the owner update (coop: none).
+fn own_companies() -> bool {
+    COMPANY_FACTION.iter().any(|f| f.load(Ordering::Acquire) != 0)
+}
+
+/// The sector and cluster `object` is in or is (NULL each when none), walking up from the object itself.
+fn spaces_of(object: Address) -> (Address, Address) {
+    let (mut sector, mut a) = (Address::NULL, object);
+    for _ in 0..DISCOVER_DEPTH {
+        let Some(vtable) = a.read::<usize>().filter(|&v| v != 0).map(Address::new) else {
+            break;
+        };
+        if sector.is_null() && c_api::is_class(vtable, a, component::CLASS_SECTOR) != 0 {
+            sector = a;
+        } else if c_api::is_class(vtable, a, class_id::proposed::CLUSTER) != 0 {
+            return (sector, a);
+        }
+        match a.offset(component::PARENT.offset).read::<u64>() {
+            Some(next) if next != 0 => a = Address::new(next as usize),
+            _ => break,
+        }
+    }
+    (sector, Address::NULL)
+}
+
+/// The live test's cache (UI thread): the company and tick it holds, the sectors and clusters its sources are in.
+static COVER_KEY: AtomicU64 = AtomicU64::new(0);
+/// How many entries of `COVER_SPACES` the cache holds.
+static COVER_COUNT: AtomicU32 = AtomicU32::new(0);
+/// The cached sectors and clusters (addresses) where the company's sources are.
+static COVER_SPACES: [AtomicU64; COVER_MAX] = [const { AtomicU64::new(0) }; COVER_MAX];
+
+/// The spaces where `company` has a live radar source now: rebuilt once per tick (each source by X4's own lookup
+/// of its runtime ID, so a destroyed asset counts nowhere).
+fn cover(company: usize) -> usize {
+    let key = (u64::from(stamp_now()) << 8) | company as u64;
+    if COVER_KEY.load(Ordering::Relaxed) == key {
+        return COVER_COUNT.load(Ordering::Relaxed) as usize;
+    }
+    let mut n = 0usize;
+    let mut add = |space: Address| {
+        let v = space.value() as u64;
+        if v != 0 && n < COVER_MAX && !COVER_SPACES[..n].iter().any(|s| s.load(Ordering::Relaxed) == v) {
+            COVER_SPACES[n].store(v, Ordering::Relaxed);
+            n += 1;
+        }
+    };
+    for s in 0..SOURCE_SLOTS {
+        let id = SOURCE_IDS[s].load(Ordering::Acquire);
+        if id == 0 || usize::from(SOURCE_COMPANY[s].load(Ordering::Acquire)) != company {
+            continue;
+        }
+        let asset = c_api::component_by_id(id);
+        if asset.is_null() {
+            continue;
+        }
+        let (sector, cluster) = spaces_of(asset);
+        add(sector);
+        add(cluster);
+    }
+    COVER_COUNT.store(n as u32, Ordering::Relaxed);
+    COVER_KEY.store(key, Ordering::Relaxed);
+    n
+}
+
+/// A source of `company` is in the object's sector (an object above the sectors: its cluster; above that: any).
+/// The first rule of radar coverage: the same sector, not yet the radar's range.
+fn covered(company: usize, object: Opaque) -> bool {
+    let n = cover(company);
+    let (sector, cluster) = spaces_of(Address::new(object.value()));
+    let space = if sector.is_null() { cluster } else { sector };
+    if space.is_null() {
+        return n != 0;
+    }
+    COVER_SPACES[..n].iter().any(|s| s.load(Ordering::Relaxed) == space.value() as u64)
 }
 
 /// The local company of a presentation frame: its slot, 0 none (outside a frame, off the UI thread, in a
@@ -210,61 +291,39 @@ fn view_company() -> usize {
     if slot == 0 || slot > COMPANIES || c_api::sim_slot() != 0 || x4::os::thread_id() != c_api::ui_thread() {
         return 0;
     }
-    let own_companies = if slot == 1 {
-        COMPANY_FACTION.iter().any(|f| f.load(Ordering::Acquire) != 0)
+    let own = if slot == 1 {
+        own_companies()
     } else {
         // An open scope is the slot's own faction in place (ids swapped); else ask the slot's faction's id.
         c_api::open() != 0 || pool_faction(c_api::slot_faction(slot as u32))
     };
-    if own_companies { slot } else { 0 }
+    if own { slot } else { 0 }
 }
 
 /// The live-view test (fpres_live; presentation only): own companies' frames: live = the local company's
-/// assets and what its sources see now, not what only others see; elsewhere X4's shared answer.
+/// assets, what its sources saw now, or what X4 sees where it has a source; elsewhere X4's shared answer.
 pub fn live(object: Opaque) -> u8 {
     let company = if on() && !object.is_null() { view_company() } else { 0 };
     if company == 0 {
         STATE.view_shared.fetch_add(1, Ordering::SeqCst);
         return c_api::live_call(object);
     }
-    let owner = c_api::owner_of(object);
-    let owner_company = company_of(owner);
-    if owner_company == company {
-        STATE.view_company.fetch_add(1, Ordering::SeqCst);
+    STATE.view_company.fetch_add(1, Ordering::SeqCst);
+    if company_of(c_api::owner_of(object)) == company {
         return 1;
     }
-    match place(&SEEN_IDS, runtime_id(object), false) {
-        Some(j) => {
-            STATE.view_company.fetch_add(1, Ordering::SeqCst);
-            u8::from(fresh(j, company))
-        }
-        // Another player company's asset that none of ours has seen: not live (X4 counts it as the player's).
-        None if owner_company != 0 => {
-            STATE.view_company.fetch_add(1, Ordering::SeqCst);
-            0
-        }
-        None => {
-            STATE.view_shared.fetch_add(1, Ordering::SeqCst);
-            c_api::live_call(object)
-        }
+    if place(&SEEN_IDS, runtime_id(object), false).is_some_and(|j| fresh(j, company)) {
+        return 1;
     }
+    // No stamp of ours: live only where X4's radars see it AND an asset of ours is in its sector; never X4's
+    // shared answer alone (every company's radar sets it).
+    u8::from(c_api::live_call(object) != 0 && covered(company, object))
 }
 
-/// With company vision on, the "either" rule of "known to" holds for spaces only: a set whose component is a
-/// zone, sector or cluster (an object's knowledge stays its own company's).
-pub fn either_allowed(set: Opaque) -> bool {
-    if !on() {
-        return true;
-    }
-    let Some(space) = Address::new(set.value()).offset(KNOWN_SET_COMPONENT).read::<u64>() else {
-        return false;
-    };
-    let space = Address::new(space as usize);
-    if space.is_null() {
-        return false;
-    }
-    let vtable = Address::new(space.load_plain::<usize>());
-    SPACES.iter().any(|&class| c_api::is_class(vtable, space, class) != 0)
+/// With company vision on, the "either" rule of "known to" is off: explored spaces stay per company so
+/// sectors do not leak onto another company's map; when company vision is off, shared knowledge stays on.
+pub fn either_allowed(_set: Opaque) -> bool {
+    !on()
 }
 
 /// Counter `company` (1..COMPANIES) of a per-company table, 0 outside (the C tests).
@@ -286,5 +345,40 @@ pub fn clear() {
     }
     for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()) {
         t.store(0, Ordering::SeqCst);
+    }
+    COVER_KEY.store(0, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::c::Opaque;
+
+    use super::{either_allowed, on};
+    use crate::players::factions::faction_present::state::STATE;
+
+    /// Check that the "either" fallback closes completely when company vision is active and reopens when off.
+    #[test]
+    fn either_allowed_disabled_when_company_vision_on() {
+        let was_vision = STATE.vision_on.is_set();
+        let was_armed = STATE.armed.is_set();
+        let was_discover = STATE.discover_on.is_set();
+
+        STATE.vision_on.set(false);
+        STATE.armed.set(true);
+        STATE.discover_on.set(true);
+        assert!(!on());
+        assert!(either_allowed(Opaque::NULL));
+
+        STATE.vision_on.set(true);
+        assert!(on());
+        assert!(!either_allowed(Opaque::NULL));
+
+        STATE.discover_on.set(false);
+        assert!(!on());
+        assert!(either_allowed(Opaque::NULL));
+
+        STATE.vision_on.set(was_vision);
+        STATE.armed.set(was_armed);
+        STATE.discover_on.set(was_discover);
     }
 }

@@ -4,7 +4,10 @@ static int psave_quit(int held, uint64_t completed); /* session/periodic_save.h 
 /* X4's bytes back, module by module in a fixed order; stats.restored is 0 when any did not come back.
  * With the portable wire or the GetUp transport a second stop returns at once: the first owns the restore. */
 static void finish(unsigned reason) {
+    pin_stride_close(); /* a stop inside the frame's checks: every later pin call is full */
+    check_split_stop(); /* cut 4's verify: a stop on a step whose checks N would have strided out */
     leave_tell(reason); /* first: the connection and the active flag are still there */
+    gate_split_reset(); /* the next session starts in sync (core/gate/split_hold.h) */
     if (reason == 6u && GetCurrentThreadId() == main_thread) {
         /* X4's window closed in a gate wait (the MoveWorker parked): an armed save is made now, its jobs
          * waited for */
@@ -137,6 +140,7 @@ static void finish(unsigned reason) {
     join_ids_restore();
     attention_restore();
     death_restore();
+    brk_restore();
     spl_restore();
     mfs_restore(); /* its sites first: its owner hook sits in md media's action */
     mdv_restore();

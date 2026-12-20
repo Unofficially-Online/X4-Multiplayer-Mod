@@ -43,6 +43,7 @@ pub mod net;
 pub mod os;
 pub mod own;
 pub mod patch;
+pub mod perf_hooks;
 #[cfg(not(windows))]
 pub(crate) mod platform;
 pub mod register;

@@ -63,7 +63,109 @@ static void hash_kept_add(const void *where, const void *bytes, ULONG length, co
         InterlockedIncrement64(&hash_kept_full);
     }
 }
+/* ---- Cut 3: the frame's pin checks in turns (X4MP_PIN_STRIDE=<N> or alt<N>, N 2..64; unset: off) ----
+ * X4's code bytes do not change in a game. Inside the frame's checks (pin_stride_open .. pin_stride_close, the
+ * main thread only) a pin that passed a full check answers 1 again for its next N-1 calls, then is checked in full.
+ * Each pin counts its own calls, so whichever turn its module checks on, every pin is checked in full at least once
+ * in any N of its calls; its first full pass is offset by its slot, which spreads one frame's full checks over N
+ * frames. A failed pin is checked in full at every call; outside the frame's checks every call is full. The
+ * modules' failure flags are not pins: they stay checked every frame. 'alt<N>' takes blocks of PIN_STRIDE_BLOCK
+ * checked frames off and on in turn, off first (the control). */
+#define PIN_STRIDE_SLOTS 1024u
+#define PIN_STRIDE_PROBES 32u
+#define PIN_STRIDE_BLOCK 300u
+#define PIN_STRIDE_MAX 64u
+typedef struct {
+    const void *data;
+    const char *expected; /* the caller's text (its address) */
+    ULONG length;
+    unsigned left;  /* calls still answered from the last full pass */
+    unsigned since; /* calls answered since the last full check */
+    int passed;     /* the last full check passed */
+} pin_turn_t;
+static pin_turn_t pin_turns[PIN_STRIDE_SLOTS];
+static unsigned pin_stride_setting; /* N; 0 off */
+static int pin_stride_alternate, pin_stride_read;
+static DWORD pin_stride_thread; /* the thread inside the frame's checks; 0 outside */
+/* N from "8" or "alt8" (2..PIN_STRIDE_MAX), else 0; *alternate 1 for alt. */
+static unsigned pin_stride_parse(const char *text, int *alternate) {
+    *alternate = !strncmp(text, "alt", 3);
+    const char *digits = text + (*alternate ? 3 : 0);
+    unsigned n = 0, k = 0;
+    for (; *digits >= '0' && *digits <= '9' && k < 3; digits++, k++) {
+        n = n * 10u + (unsigned)(*digits - '0');
+    }
+    if (*digits || n < 2 || n > PIN_STRIDE_MAX) { /* at most 3 digits, as the Rust twin */
+        *alternate = 0;
+        return 0;
+    }
+    return n;
+}
+/* The frame's checks begin: the stride of this checked frame (the setting read at the first one). */
+static void pin_stride_open(void) {
+    if (!pin_stride_read) {
+        char value[16];
+        const DWORD got = GetEnvironmentVariableA("X4MP_PIN_STRIDE", value, sizeof(value));
+        pin_stride_setting = got && got < sizeof(value) ? pin_stride_parse(value, &pin_stride_alternate) : 0;
+        pin_stride_read = 1;
+    }
+    pin_stride = pin_stride_alternate && !((gate_check_calls / PIN_STRIDE_BLOCK) & 1u) ? 0 : pin_stride_setting;
+    pin_stride_thread = pin_stride ? GetCurrentThreadId() : 0;
+}
+static void pin_stride_close(void) {
+    pin_stride_thread = 0;
+}
+/* The pin's turn record inside the frame's checks; NULL outside them, with the stride off, or with no free slot. */
+static pin_turn_t *pin_turn_of(const void *data, ULONG length, const char *expected) {
+    if (!pin_stride_thread || GetCurrentThreadId() != pin_stride_thread) {
+        return NULL;
+    }
+    /* The address is mixed before the XOR: an address and its expected text's address that share low bits would
+       otherwise cancel them, and many pins would meet in one probe run. */
+    const uint64_t x = ((uint64_t)(uintptr_t)data * 0xff51afd7ed558ccdULL ^ ((uint64_t)length << 48) ^
+                        (uint64_t)(uintptr_t)expected) * 0x9e3779b97f4a7c15ULL;
+    for (unsigned n = 0, h = (unsigned)(x >> 54) & (PIN_STRIDE_SLOTS - 1u); n < PIN_STRIDE_PROBES;
+         n++, h = (h + 1u) & (PIN_STRIDE_SLOTS - 1u)) {
+        pin_turn_t *t = &pin_turns[h];
+        if (!t->data) {
+            t->data = data;
+            t->length = length;
+            t->expected = expected;
+            return t;
+        }
+        if (t->data == data && t->length == length && t->expected == expected) {
+            return t;
+        }
+    }
+    return NULL;
+}
+/* A full check of the pin ended with ok: its gap is counted, its next full check is due in N calls (the first one's
+ * offset by its slot). */
+static void pin_turn_checked(pin_turn_t *t, int ok) {
+    InterlockedIncrement64(&pin_stride_full);
+    if (t->passed && (LONG64)t->since + 1 > pin_stride_gap) {
+        pin_stride_gap = (LONG64)t->since + 1;
+    }
+    t->left = !ok ? 0 : t->passed ? pin_stride - 1u : (unsigned)(t - pin_turns) % pin_stride;
+    t->passed = ok;
+    t->since = 0;
+}
+static int hash_ok_full(const void *data, ULONG length, const char *expected);
 static int hash_ok(const void *data, ULONG length, const char *expected) {
+    pin_turn_t *turn = pin_turn_of(data, length, expected);
+    if (turn && turn->passed && turn->left) {
+        turn->left--;
+        turn->since++;
+        InterlockedIncrement64(&pin_stride_skipped);
+        return 1;
+    }
+    const int ok = hash_ok_full(data, length, expected);
+    if (turn) {
+        pin_turn_checked(turn, ok);
+    }
+    return ok;
+}
+static int hash_ok_full(const void *data, ULONG length, const char *expected) {
     BCRYPT_ALG_HANDLE a = NULL;
     BCRYPT_HASH_HANDLE h = NULL;
     unsigned char raw[32];

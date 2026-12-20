@@ -29,5 +29,6 @@ static void gravidar_defer(void *worker, unsigned char reset) {
         }
         ++gravidar_boot_resets;
     }
+    gravidar_early_clamp();
     ((gravidar_publish_fn)(X4P(GRAVIDAR_PUBLISH)))(worker, reset);
 }

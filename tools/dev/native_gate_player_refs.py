@@ -474,6 +474,17 @@ def mission_owners(s, scripts, first=()):
     return [owner(s, cue, table, names)[0] or boarding_owner(s, cue) or 0 for cue in s.accepted]
 
 
+# The scripts whose accepted mission X4 does not list after a load: md.Guidance's (a player's course is its own client's).
+# The probe matches the saved owners with the load's list by position, so one left in shifts every later mission by one:
+# a nobody's mission given to the wrong player and CONTINUE_MISSIONS_FAILED on screen (the owner's continued game, 19 Dec).
+UNLISTED_SCRIPTS = frozenset({'Guidance'})
+
+
+def listed_owners(s, owners):
+    """mission_owners' list (by s.accepted) without the missions a load does not list (UNLISTED_SCRIPTS)."""
+    return [k for k, cue in zip(owners, s.accepted) if s.script_of.get(cue) not in UNLISTED_SCRIPTS]
+
+
 def cue_path(s, cue):
     parts, at = [], cue
     while at:

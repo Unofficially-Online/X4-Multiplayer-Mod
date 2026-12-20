@@ -42,6 +42,9 @@ static void *fpres_true_player(void) {
 /* A player's own faction of this session, by its id (x4lan_player<k>: the session's pool factions). */
 static int fpres_pool_faction(const unsigned char *faction) {
     uint64_t size = 0, capacity = 0;
+    if (!faction) {
+        return 0; /* a slot's faction before the session made it */
+    }
     memcpy(&size, faction + FPRES_F_ID + 0x10, 8);
     memcpy(&capacity, faction + FPRES_F_ID + 0x18, 8);
     return capacity < 16 && size > 12 && size < 16 && !memcmp(faction + FPRES_F_ID, "x4lan_player", 12);

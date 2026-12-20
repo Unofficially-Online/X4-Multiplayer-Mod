@@ -2,7 +2,7 @@
 //! four domains into per-row SHA-256 digests, the digests with their saved keys into the roots in chunks.
 use x4::c::Opaque;
 use x4::data::universe_id;
-use x4::{Address, Cell, Row, image};
+use x4::{Address, Cell, Row, image, os};
 
 use super::super::world_nav::RAW_BYTES;
 use super::banks_read;
@@ -12,6 +12,7 @@ use super::index_build::{build_publish, rebuild};
 use super::items_read::{changed_set, item_at, item_set};
 use super::objects_find::view_anchor_read;
 use super::objects_read::record;
+use super::rows_skip;
 use super::state::{STATE, stage};
 use super::texts_write::{text_bytes, text_write};
 use super::types::{AGGREGATE_BYTES, BankPhase, DOMAINS, Data, Item, TIMING_BYTES};
@@ -33,10 +34,14 @@ struct Part {
     find: FindFn,
     /// The next watch to fill.
     watch: u32,
+    /// The next watch's saved key (0: none left), looked up once per watch (rows_skip's lean paths).
+    watch_saved: u64,
     /// Bytes used in each domain's aggregate.
     used: usize,
     /// Per domain: the saved key and digest of each row since the last chunk went into the root.
     aggregate: [[u8; AGGREGATE_BYTES]; DOMAINS],
+    /// Reusable scratch copy of the current row's previous navigation bytes (copied only when non-empty).
+    prev_nav: [u8; RAW_BYTES],
 }
 
 /// Read `phase` from X4 into the cell, keeping what was read even when a check fails.
@@ -59,9 +64,20 @@ fn hex_text(raw: &[u8; 32]) -> [u8; 65] {
 }
 
 impl Part {
-    /// The watch of this row, when the next watched key is this row's: its inputs kept as hashed.
+    /// The saved key of watch `watch`, 0 past the last.
+    fn watch_key(watch: u32) -> u64 {
+        if watch < STATE.watch_count.get() { STATE.watches.at(watch as usize).saved } else { 0 }
+    }
+
+    /// Whether this row is the next watched key's (the lean paths ask the kept key, not a copy of the watch).
+    fn watched(&self, item: &Item) -> bool {
+        self.watch < STATE.watch_count.get() && self.watch_saved == item.saved
+    }
+
+    /// The watch of this row, when the next watched key is this row's: its inputs kept as hashed (the used bytes;
+    /// the rest zero, as a fresh buffer leaves them).
     fn watch_note(&mut self, item: &Item, data: &[Data; DOMAINS], object: Address) {
-        if self.watch >= STATE.watch_count.get() {
+        if !self.watched(item) {
             return;
         }
         let mut watch = STATE.watches.at(self.watch as usize);
@@ -70,9 +86,15 @@ impl Part {
         }
         watch.runtime = item.runtime;
         watch.object = Opaque::of_value(object.value());
-        watch.data = *data;
+        for (kept, read) in watch.data.iter_mut().zip(data) {
+            let used = read.length as usize;
+            *kept = Data::EMPTY;
+            kept.data[..used].copy_from_slice(&read.data[..used]);
+            kept.length = read.length;
+        }
         STATE.watches.set_at(self.watch as usize, watch);
         self.watch += 1;
+        self.watch_saved = Part::watch_key(self.watch);
     }
 
     /// Hash the row's domains into its digests and the aggregates; false when a stream fails.
@@ -91,27 +113,72 @@ impl Part {
         true
     }
 
-    /// Whether the row's digests or navigation bytes differ from `previous`.
-    fn changed(item: &Item, previous: &Item) -> bool {
-        let raw = item.nav_raw_length as usize;
-        STATE.census.scans.get() == 0
-            || previous.hash != item.hash
-            || previous.nav_raw_length != item.nav_raw_length
-            || previous.nav_raw[..raw] != item.nav_raw[..raw]
+    /// Whether the row's digests or navigation bytes differ from its previous values.
+    fn changed(&self, item: &Item, prev_hash: &[[u8; 32]; DOMAINS], prev_nav_len: u8, scans: u64) -> bool {
+        let raw = (item.nav_raw_length as usize).min(RAW_BYTES);
+        scans == 0
+            || *prev_hash != item.hash
+            || prev_nav_len != item.nav_raw_length
+            || (raw != 0 && self.prev_nav[..raw] != item.nav_raw[..raw])
     }
 
-    /// Read, hash and note row `i` held in `item` (a copy of the table's row, stored back by the caller).
-    fn row_hash(&mut self, item: &mut Item, i: u32) -> bool {
-        let previous = *item;
+    /// A row known gone (rows_skip, FAST): its kept digests into the aggregates, as its read would put them.
+    fn row_kept(&mut self, item: &Item) {
         STATE.census.failure_id.set(item.saved);
-        let mut data = [Data::EMPTY; DOMAINS];
+        for (hash, aggregate) in item.hash.iter().zip(self.aggregate.iter_mut()) {
+            aggregate[self.used..self.used + 8].copy_from_slice(&item.saved.to_le_bytes());
+            aggregate[self.used + 8..self.used + AGGREGATE_ROW].copy_from_slice(hash);
+        }
+        self.used += AGGREGATE_ROW;
+    }
+
+    /// Read, hash and note row `i` held in `item` through the part's input buffers `data`, resetting only their
+    /// lengths (only used bytes are ever hashed).
+    fn row_hash(
+        &mut self,
+        item: &mut Item,
+        i: u32,
+        data: &mut [Data; DOMAINS],
+        saved_count: u32,
+        scans: u64,
+        marks: Option<&mut [u64]>,
+    ) -> bool {
+        let timed = rows_skip::SKIP.timing.get() && i.is_multiple_of(rows_skip::SAMPLE);
+        let t0 = if timed { os::performance_counter() } else { 0 };
+        let prev_hash = item.hash;
+        let prev_nav_len = item.nav_raw_length;
+        if prev_nav_len != 0 {
+            let n = (prev_nav_len as usize).min(RAW_BYTES);
+            self.prev_nav[..n].copy_from_slice(&item.nav_raw[..n]);
+        }
+        STATE.census.failure_id.set(item.saved);
+        for domain in data.iter_mut() {
+            domain.length = 0;
+        }
         // runtime 0: a joiner's row of a gone object
+        rows_skip::SKIP.find.set(rows_skip::FIND_OTHER);
         let object = if item.runtime != 0 {
             find_call(self.find, self.map, item.runtime, FIND_MODE)
         } else {
             Address::NULL
         };
-        if !record(item, &mut data, object) {
+        let t1 = if timed { os::performance_counter() } else { 0 };
+        if !self.row_read(item, data, object) {
+            return false;
+        }
+        let t2 = if timed { os::performance_counter() } else { 0 };
+        if !self.digests_make(item, data) {
+            return false;
+        }
+        if timed {
+            rows_skip::sample_add(t1 - t0, t2 - t1, os::performance_counter() - t2);
+        }
+        self.row_end(item, &prev_hash, prev_nav_len, i, saved_count, scans, marks)
+    }
+
+    /// The row's read into `data` and its kept timing fields; the watch filled when it is this row's.
+    fn row_read(&mut self, item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> bool {
+        if !record(item, data, object) {
             return false;
         }
         note_call(STATE.hooks.member_note.get(), self.tick, item, object);
@@ -124,20 +191,84 @@ impl Part {
         let kept = item.timing_length as usize;
         item.timing[..kept].copy_from_slice(&timing.data[..kept]);
         // the exact canonical bytes of this scan, never a later reread
-        self.watch_note(item, &data, object);
-        if !self.digests_make(item, &data) {
-            return false;
-        }
+        self.watch_note(item, data, object);
+        true
+    }
+
+    /// After the row's digests: the navigation index, the aggregate's room, the changed list and the cut's mark.
+    #[allow(clippy::too_many_arguments)]
+    fn row_end(
+        &mut self,
+        item: &Item,
+        prev_hash: &[[u8; 32]; DOMAINS],
+        prev_nav_len: u8,
+        i: u32,
+        saved_count: u32,
+        scans: u64,
+        marks: Option<&mut [u64]>,
+    ) -> bool {
         let nav = &STATE.nav;
         if nav.build_ok.get() != 0 && item.nav_raw_length as usize == RAW_BYTES {
             nav.build.get().expect("world_nav_build").set_at(nav.build_count.get() as usize, i);
             nav.build_count.set(nav.build_count.get() + 1);
         }
         self.used += AGGREGATE_ROW;
-        if Part::changed(item, &previous) {
+        if self.changed(item, prev_hash, prev_nav_len, scans) {
             let census = &STATE.census;
             changed_set(census.changes.get(), i);
             census.changes.set(census.changes.get() + 1);
+        }
+        if rows_skip::SKIP.part.get() == rows_skip::VERIFY {
+            let was_gone = match marks.as_deref() {
+                Some(marks) => {
+                    i < saved_count
+                        && rows_skip::would_skip(i, saved_count, item.runtime, marks[i as usize], scans)
+                }
+                None => rows_skip::known_gone(i, item),
+            };
+            if was_gone {
+                rows_skip::verify(item, prev_hash);
+            }
+        }
+        if i < saved_count {
+            match marks {
+                Some(marks) => rows_skip::note_in(marks, i, item),
+                None => rows_skip::note(i, item),
+            }
+        }
+        true
+    }
+
+    /// Process one row `i` in place: skip when known gone under FAST, else hash, note and feed roots when full.
+    #[allow(clippy::too_many_arguments)]
+    fn row_step(
+        &mut self,
+        item: &mut Item,
+        i: u32,
+        data: &mut [Data; DOMAINS],
+        fast: bool,
+        end: u32,
+        saved_count: u32,
+        scans: u64,
+        mut marks: Option<&mut [u64]>,
+    ) -> bool {
+        let gone_fast = fast
+            && !self.watched(item)
+            && match marks.as_deref() {
+                Some(marks) => {
+                    i < saved_count
+                        && rows_skip::would_skip(i, saved_count, item.runtime, marks[i as usize], scans)
+                }
+                None => rows_skip::known_gone(i, item),
+            };
+        if gone_fast {
+            self.row_kept(item);
+            rows_skip::SKIP.skipped.set(rows_skip::SKIP.skipped.get() + 1);
+        } else if !self.row_hash(item, i, data, saved_count, scans, marks.as_deref_mut()) {
+            return false;
+        }
+        if (self.used == AGGREGATE_BYTES || i + 1 == end) && !self.roots_feed() {
+            return false;
         }
         true
     }
@@ -203,18 +334,113 @@ pub fn run(tick: u64, end: u32) -> bool {
         map,
         find,
         watch: capture.watch.get(),
+        watch_saved: Part::watch_key(capture.watch.get()),
         used: 0,
         aggregate: [[0; AGGREGATE_BYTES]; DOMAINS],
+        prev_nav: [0; RAW_BYTES],
     };
-    for i in capture.next.get()..end {
-        let mut item = item_at(i);
-        let ok = part.row_hash(&mut item, i);
-        item_set(i, item);
-        if !ok {
-            return false;
+    let fast = rows_skip::SKIP.part.get() == rows_skip::FAST;
+    let start = capture.next.get();
+    let saved_count = STATE.census.count.get();
+    let created_count = STATE.census.created_count.get();
+    let scans = STATE.census.scans.get();
+    let use_slices = STATE.hooks.member_note.get().is_none();
+    let mut data = [Data::EMPTY; DOMAINS];
+    let saved_end = end.min(saved_count);
+    if start < saved_end {
+        if use_slices && let Some(items) = STATE.tables.items.get() {
+            let marks_table = if rows_skip::SKIP.setting.get() != rows_skip::OFF {
+                rows_skip::marks_ready(saved_count)
+            } else {
+                None
+            };
+            let ok = items.with_rows_mut(saved_end as usize, |items| {
+                if let Some(marks_table) = marks_table {
+                    marks_table.with_rows_mut(saved_count as usize, |marks| {
+                        for i in start..saved_end {
+                            if !part.row_step(
+                                &mut items[i as usize],
+                                i,
+                                &mut data,
+                                fast,
+                                end,
+                                saved_count,
+                                scans,
+                                Some(marks),
+                            ) {
+                                return false;
+                            }
+                        }
+                        true
+                    })
+                } else {
+                    for i in start..saved_end {
+                        if !part.row_step(
+                            &mut items[i as usize],
+                            i,
+                            &mut data,
+                            fast,
+                            end,
+                            saved_count,
+                            scans,
+                            None,
+                        ) {
+                            return false;
+                        }
+                    }
+                    true
+                }
+            });
+            if !ok {
+                return false;
+            }
+        } else {
+            for i in start..saved_end {
+                let mut item = item_at(i);
+                let ok = part.row_step(&mut item, i, &mut data, fast, end, saved_count, scans, None);
+                item_set(i, item);
+                if !ok {
+                    return false;
+                }
+            }
         }
-        if (part.used == AGGREGATE_BYTES || i + 1 == end) && !part.roots_feed() {
-            return false;
+    }
+    let created_start = start.max(saved_count);
+    if created_start < end {
+        if use_slices
+            && created_count != 0
+            && let Some(created) = STATE.tables.created.get()
+        {
+            let created_len = (end - saved_count) as usize;
+            let ok = created.with_rows_mut(created_len, |rows| {
+                for i in created_start..end {
+                    if !part.row_step(
+                        &mut rows[(i - saved_count) as usize],
+                        i,
+                        &mut data,
+                        false,
+                        end,
+                        saved_count,
+                        scans,
+                        None,
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            });
+            if !ok {
+                return false;
+            }
+        } else {
+            for i in created_start..end {
+                let mut item = item_at(i);
+                let ok = part.row_step(&mut item, i, &mut data, false, end, saved_count, scans, None);
+                item_set(i, item);
+                if !ok {
+                    return false;
+                }
+            }
         }
     }
     capture.watch.set(part.watch);

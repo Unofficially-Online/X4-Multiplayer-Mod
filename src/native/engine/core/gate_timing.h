@@ -50,6 +50,22 @@ static int frame_timing_status(char *out, size_t capacity) {
             (unsigned long long)ft_checks, (unsigned long long)ft_capture, (unsigned long long)ft_sum_checks,
             (unsigned long long)ft_sum_capture, (long long)hash_calls, (long long)hash_kept_hits,
             (long long)hash_hashed, (long long)hash_kept_full);
+    if (n > 0 && (size_t)n < capacity && (pin_stride_full || pin_stride)) { /* cut 3's tail, once it ran */
+        const int tail = snprintf(out + n, capacity - (size_t)n,
+                                  " pin_stride=%u pin_full=%lld pin_skipped=%lld pin_gap=%lld", pin_stride,
+                                  (long long)pin_stride_full, (long long)pin_stride_skipped,
+                                  (long long)pin_stride_gap);
+        n = tail > 0 ? n + tail : -1;
+    }
+    if (n > 0 && (size_t)n < capacity && check_split.setting) { /* cut 4's tail (check_split.h), once set */
+        const int tail = snprintf(out + n, capacity - (size_t)n,
+                                  " check_stride=%u check_mode=%d check_full=%lld check_work=%lld"
+                                  " check_skippable=%lld check_late=%lld",
+                                  check_split.setting, check_split.mode, (long long)check_split.full,
+                                  (long long)check_split.work, (long long)check_split.skippable,
+                                  (long long)check_split.late);
+        n = tail > 0 ? n + tail : -1;
+    }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
 #ifdef X4MP_RUST_SHELL_CHECK

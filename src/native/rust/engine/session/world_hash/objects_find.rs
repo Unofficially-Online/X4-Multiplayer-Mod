@@ -4,6 +4,7 @@ use x4::data::{component, component_lifecycle, universe};
 use x4::{Address, image};
 
 use super::c_api::{find_call, reader};
+use super::rows_skip::{FIND_NULL, FIND_OBJECT, FIND_OTHER, SKIP};
 use super::state::STATE;
 use super::types::VIEW_DEPTH;
 
@@ -42,10 +43,11 @@ pub fn view_local(object: Address) -> bool {
     false
 }
 
-/// The raw find's object unless it is dead (lifecycle 2) or the camera anchor's; counts each (C:
-/// world_hash_find_live).
+/// The raw find's object unless it is dead (lifecycle 2) or the camera anchor's; counts each, and notes why for
+/// the spread cut (rows_skip: FIND_*; C: world_hash_find_live).
 pub fn find_live(map: Address, id: u64, mode: u32) -> Address {
     let object = find_call(STATE.hooks.find_raw.get(), map, id, mode);
+    SKIP.find.set(if object.is_null() { FIND_NULL } else { FIND_OTHER });
     if !object.is_null()
         && reader().read::<u8>(object.offset(component::LIFECYCLE))
             == Some(component_lifecycle::proposed::DEAD as u8)
@@ -56,6 +58,9 @@ pub fn find_live(map: Address, id: u64, mode: u32) -> Address {
     if !object.is_null() && !STATE.capture.view_anchor.get().is_null() && view_local(object) {
         STATE.capture.view_left.set(STATE.capture.view_left.get() + 1);
         return Address::NULL;
+    }
+    if !object.is_null() {
+        SKIP.find.set(FIND_OBJECT);
     }
     object
 }

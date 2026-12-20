@@ -576,7 +576,7 @@ x4::c_api! {
             "pftr_after(slot, &pftr_pressing, (pftr_wait *)(void *)wait)";
         fn teleport_live() -> c_int = "(ptele_armed && ptele_installed && !ptele_failed)";
         fn suited_one() -> c_int = "(pdeath_armed && pveh_in_suit && !pilot_slots[0].dead)";
-        fn suited_slot(k: c_uint) -> c_int = "(pvehk_suited(k) && ptele_board_on() && pvehk_home(k) && !ptele_slots[k].board)";
+        fn suited_slot(k: c_uint) -> c_int = "(pvehk_suited(k) && ptele_board_on() && !ptele_slots[k].board)";
         fn death_armed() -> c_int = "pdeath_armed";
         fn image_base() -> Address = "pnat_base";
         fn native_live() -> c_int = "pnat_is_live()";

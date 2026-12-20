@@ -233,6 +233,7 @@ x4::c_api! {
         fn pres_plan_set(firstperson: c_int, scoped: c_int) = plan_set::set(firstperson != 0, scoped != 0);
         fn pres_plan_home() = plan_restore::plan_home();
         fn pres_plan_canon() = plan_set::canon();
+        fn pres_before_sound() = crate::perf::background::window::before_sound();
     }
     imports {
         fn rng_word() -> *mut u64 = "(vps_rng_word ? vps_rng_word() : NULL)";

@@ -189,8 +189,8 @@ def mod_choice(names, folder, on):
 
 def clean_name(text):
     """A game name as the master and the LAN announcement may carry it: printable, no field separator, at most 40 bytes
-    of UTF-8 (cut at a character boundary)."""
-    kept = ''.join(ch for ch in str(text) if ch.isprintable() and ch != '|').strip()
+    of UTF-8 (cut at a character boundary); no braces, backslash or double quote (as player names)."""
+    kept = ''.join(ch for ch in str(text) if ch.isprintable() and ch not in '|{}\\"').strip()
     data = kept.encode('utf-8')[:GAME_NAME_MAX_BYTES]
     return data.decode('utf-8', 'ignore').strip()
 
@@ -2511,6 +2511,14 @@ class Flow:
         if hold is not None and not hold.done():
             hold.line(line)
             hold.poll()
+        if 'PRESENCE_STATE ' in line:
+            try:
+                from . import discord_rpc, progress
+                if progress.FEED is not None and progress.FEED.launch:
+                    discord_rpc.on_client_line(line)
+            except Exception:   # noqa: BLE001
+                pass
+            return
         if 'SYNCVIEW_SPLIT ' in line:
             found = SYNCVIEW_SPLIT.search(line)
             if found:
@@ -3355,6 +3363,18 @@ class Flow:
             self.host_session(start)
         except Exception as error:   # noqa: BLE001 - the records to the host never hold the game
             self.log(f'netplay: host reports: {type(error).__name__}: {error}')
+        try:
+            from . import discord_rpc, progress
+            if progress.FEED is not None and progress.FEED.launch:
+                discord_rpc.notify(
+                    'loading',
+                    role='host' if start.slot == start.host_slot else 'join',
+                    connected=start.clients,
+                    max_players=start.clients,
+                    session_id=start.token,
+                )
+        except Exception:   # noqa: BLE001 - presence never interrupts a session start
+            pass
         self.starts.put(start)
 
     def take_start(self, timeout=0.0):
@@ -3374,6 +3394,12 @@ class Flow:
         """The backend: the session is over (its X4 closed); the job ends its game."""
         self.session_info['result'] = result
         self.session_over.set()
+        try:
+            from . import discord_rpc, progress
+            if progress.FEED is not None and progress.FEED.launch:
+                discord_rpc.clear()
+        except Exception:   # noqa: BLE001
+            pass
         threading.Thread(target=self.show_saved_games, name='netplay-saved-games', daemon=True).start()
         job = self.job
         if job is not None:

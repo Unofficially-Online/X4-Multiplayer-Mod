@@ -1,8 +1,21 @@
 //! Keep all dock paths in the same ordered group, after the formation unions.
-use x4::Address;
+use core::sync::atomic::AtomicU32;
+
+use x4::{Address, Ordering};
 
 use super::c_api;
 use super::map_find::{find, union};
+
+/// Whether the current pass's key stage populated `PASS_FLAGGED` (0 when `walk_finish` runs standalone).
+static PASS_TRACKED: AtomicU32 = AtomicU32::new(0);
+/// Count of tasks classified non-zero by `key_with_mode` during the current pass (0 in the common case).
+static PASS_FLAGGED: AtomicU32 = AtomicU32::new(0);
+
+/// Reset per-pass dock flag tracking on the pathing thread before `PHASE_KEYS` begins.
+pub fn reset_pass_tracking() {
+    PASS_FLAGGED.store(0, Ordering::Relaxed);
+    PASS_TRACKED.store(1, Ordering::Release);
+}
 
 /// An active behaviour wins over a waypoint request. Only steering models can start one.
 fn classify(active: bool, asked: impl FnOnce() -> bool) -> u8 {
@@ -15,9 +28,9 @@ fn classify(active: bool, asked: impl FnOnce() -> bool) -> u8 {
     }
 }
 
-/// Classify one task in the key stage. A pending waypoint can claim a slot in this very pass.
-pub fn key(i: u32, agent: Address) {
-    if c_api::dock_mode() == 0 {
+/// Classify one task in the key stage using pre-fetched `mode`, skipping FFI mode queries per task.
+pub fn key_with_mode(i: u32, agent: Address, mode: i32) {
+    if mode == 0 {
         c_api::dock_set(i, 0);
         c_api::dock_steer(i, 0);
         return;
@@ -30,6 +43,15 @@ pub fn key(i: u32, agent: Address) {
         classify(c_api::dock_active(model) != 0, || c_api::dock_asked(agent) != 0)
     };
     c_api::dock_set(i, value);
+    if value != 0 {
+        PASS_FLAGGED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Classify one task in the key stage. A pending waypoint can claim a slot in this very pass.
+#[allow(dead_code)]
+pub fn key(i: u32, agent: Address) {
+    key_with_mode(i, agent, c_api::dock_mode());
 }
 
 /// Merge into the first flagged task in visit order. Observe mode counts the same risks without a union.
@@ -62,10 +84,20 @@ fn group(
     (count, risk, merged)
 }
 
+/// Return true when key-stage tracking proved zero tasks were flagged in the current pass.
+fn fast_skip_empty_merge() -> bool {
+    PASS_TRACKED.swap(0, Ordering::Acquire) != 0 && PASS_FLAGGED.load(Ordering::Relaxed) == 0
+}
+
 /// The pathing thread owns the union table and the pass counters at this point.
 pub fn merge(t: u32) {
     let mode = c_api::dock_mode();
+    let skip = fast_skip_empty_merge();
     if mode == 0 {
+        return;
+    }
+    if skip {
+        c_api::dock_counts(0, 0, 0);
         return;
     }
     let flagged = |i| {
@@ -81,7 +113,8 @@ pub fn merge(t: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::group;
+    use super::{PASS_FLAGGED, fast_skip_empty_merge, group, reset_pass_tracking};
+    use x4::Ordering;
 
     /// An active dock behaviour is sufficient even without any pending waypoints.
     #[test]
@@ -102,5 +135,18 @@ mod tests {
         assert_eq!(counts, (3, 1, 1));
         assert_eq!(joined, Some((1, 4)));
         assert_eq!(group(5, false, flagged, root, |_, _| panic!()), (3, 1, 0));
+    }
+
+    /// Pass tracking fast-skips merge only when key stage ran and recorded zero flagged tasks.
+    #[test]
+    fn pass_tracking_skips_only_when_tracked_and_empty() {
+        reset_pass_tracking();
+        assert!(fast_skip_empty_merge());
+        // Consumed after one merge; standalone callers without reset never fast-skip.
+        assert!(!fast_skip_empty_merge());
+
+        reset_pass_tracking();
+        PASS_FLAGGED.fetch_add(1, Ordering::Relaxed);
+        assert!(!fast_skip_empty_merge());
     }
 }

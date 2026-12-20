@@ -98,5 +98,9 @@ static int pres_status(char *out, size_t capacity) {
     n += walk_cam;
     int more = snprintf(out + n, capacity - (size_t)n, " present_restored=%d%s%s", pres_restored,
                         pres_fault_detail[0] ? " present_fault=" : "", pres_fault_detail);
-    return more > 0 && (size_t)(n + more) < capacity ? n + more : 0;
+    if (more <= 0 || (size_t)(n + more) >= capacity) {
+        return 0;
+    }
+    n += more;
+    return n + pcen_text(out + n, capacity - (size_t)n); /* census.h: nothing when off, never fails the row */
 }

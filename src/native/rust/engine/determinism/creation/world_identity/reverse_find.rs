@@ -153,7 +153,10 @@ pub fn runtime_of(saved: u64) -> u64 {
         return 0;
     }
     if SEALED.load(Ordering::SeqCst) != 0 {
-        let found = STATE.rev_lock.with_exclusive(|| (valid() || build_locked()).then(|| search(saved)));
+        let mut found = STATE.rev_lock.with_shared(|| valid().then(|| search(saved)));
+        if found.is_none() {
+            found = STATE.rev_lock.with_exclusive(|| (valid() || build_locked()).then(|| search(saved)));
+        }
         match found {
             Some(Found::Nothing) => {
                 REV_HITS.fetch_add(1, Ordering::SeqCst);

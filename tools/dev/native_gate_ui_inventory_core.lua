@@ -153,9 +153,12 @@ K.RESEARCH_HOLD=5
 K.DEFER_REDRAW={PlayerInfoMenu=true}
 -- The same for functions of the stock Helper table (the station overview and the map call its Cancel).
 K.HELPER_SCOPES={buttonCancelTrade='cancel_deal'}
--- These change what X4 keeps for the player faction alone (the blueprint library, licences, research, terraforming): in
--- factions mode slots 2+ are refused before the click runs.
+-- These change a faction's own state (the blueprint library, licences, research, terraforming, station ware reservations):
+-- in factions mode slots 2+ need the trade family's faction scope (p.trade). The library/research kinds (K.RESEARCH)
+-- additionally require per-faction libraries (p.research_own); cancel_deal and terraforming work in the slot's own
+-- faction scope directly (K.OWN_FACTION).
 K.PLAYER_FACTION={purchase=true,research=true,research_cancel=true,terraform=true,terraform_abort=true,cancel_deal=true}
+K.OWN_FACTION={cancel_deal=true,terraform=true,terraform_abort=true}
 -- ...except these when research belongs to a faction (p.research_own): each player faction has its own library (its
 -- research and blueprints: players/factions/research_owner.h) and its own account, and holds its own licences. So in factions mode
 -- a slot buys blueprints and licences for its own company (the purchase runs in its faction scope, the licences are
@@ -494,7 +497,7 @@ function K.session(p)
    if why then return refuse(what,why) end
   end
   if K.PLAYER_FACTION[kind] and p.factions and own_slot~=1 then
-   if not (p.research_own and K.RESEARCH[kind]) then return refuse(what,'factions') end
+   if not (K.OWN_FACTION[kind] or (p.research_own and K.RESEARCH[kind])) then return refuse(what,'factions') end
    if not p.trade then return refuse(what,'needs_trade_family') end   -- the faction scope is the trade family's
   end
   scope={kind=kind,calls={}}
@@ -1042,6 +1045,13 @@ function K.session(p)
   local ok,own=pcall(env.GetComponentData,id,'isplayerowned')
   return ok and own==true
  end
+ -- The slot's ship or station: factions mode, slots 2+: its own company's (owner x4lan_playerN; X4's isplayerowned names
+ -- only the player faction there: cap2, 18 Dec, player 2's promote on its own ship was skipped not_owner); else the player's.
+ local function slot_owned(slot,id)
+  if not (p.factions and slot~=1) then return owned(id) end
+  local ok,owner=pcall(env.GetComponentData,id,'owner')
+  return ok and owner=='x4lan_player'..slot
+ end
  local purchase_staged={}   -- slot -> {mode=, items...}: the parts of a purchase ahead of its final event
  local function run_purchase(slot,args,n)
   local part=args[1]=='blueprint_part' and 'blueprint' or args[1]=='licence_part' and 'licence' or nil
@@ -1111,7 +1121,7 @@ function K.session(p)
    if not C.CanStartTerraformingProject(args[1],args[2]) then return false,'cannot_start' end
    C.StartTerraformingProject(args[1],args[2])
    return true,args[2]
-  end)
+  end,true)
  end
  local function run_terraform_abort(slot,args,n)
   if n~=1 or args[1]==nil then return false,'arguments' end
@@ -1119,7 +1129,7 @@ function K.session(p)
    if not C.CanAbortActiveTerraformingProject(args[1]) then return false,'cannot_abort' end
    C.AbortActiveTerraformingProject(args[1])
    return true,'aborted'
-  end)
+  end,true)
  end
  -- An encyclopedia entry: the one library, whoever saw it.
  local function run_known(slot,args,n)
@@ -1135,7 +1145,7 @@ function K.session(p)
    return false,'arguments'
   end
   return player_faction(slot,function()
-   if not owned(container) then return false,'not_owner' end
+   if not slot_owned(slot,container) then return false,'not_owner' end
    local who=decimal(type(reserver)=='cdata' and reserver or env.ConvertIDTo64Bit(reserver))
    for _,r in ipairs(reservations(container)) do
     if r.reserver==who and r.ware==ware and r.amount==amount and r.buy==buy then
@@ -1144,7 +1154,7 @@ function K.session(p)
     end
    end
    return false,'deal_gone'
-  end)
+  end,true)
  end
  -- ---- player alerts and personnel: the apply (every client, canonical: X4's own player's list) ----
  local function owners_changed()
@@ -1241,13 +1251,6 @@ function K.session(p)
   local v=p.ffi.new('uint64_t',0)
   for digit in text:gmatch('%d') do v=v*10+tonumber(digit) end
   return v
- end
- -- The slot's ship: factions mode, slots 2+: its own company's (owner x4lan_playerN; X4's isplayerowned names only the
- -- player faction there: cap2, 18 Dec, player 2's promote on its own ship was skipped not_owner); else the player's.
- local function slot_owned(slot,id)
-  if not (p.factions and slot~=1) then return owned(id) end
-  local ok,owner=pcall(env.GetComponentData,id,'owner')
-  return ok and owner=='x4lan_player'..slot
  end
  -- A crew member made the pilot of a ship of the slot's faction (coop: the player faction; factions: its own company).
  local function run_assign(slot,args,n)

@@ -20,8 +20,23 @@ pub fn plain(index: usize, args: c::PlainArgs) -> u64 {
     within(index, || args.call(next.expect("scope original")))
 }
 
-/// BuildCache takes a floating-point argument in the third position.
+/// BuildCache takes a floating-point argument in the third position. On the frame thread perf/bank_writer sees
+/// every entry with its depth: it may take a call below the zones for its jobs, and it runs around the outer pass.
 pub fn cache(args: c::CacheArgs) -> u64 {
     let next = c::original(CACHE).as_c_fn::<c::BuildCache>();
-    within(CACHE, || args.call(next.expect("cache original")))
+    if c::thread_id() != c::ui_thread() {
+        return args.call(next.expect("cache original"));
+    }
+    let depth = i64::from(c::depth(CACHE));
+    if crate::perf::bank_writer::defer(args.component(), depth) {
+        return 0;
+    }
+    let (bank, time) = (args.bank(), args.time());
+    within(CACHE, || {
+        if depth == 0 {
+            crate::perf::bank_writer::outer(bank, time, || args.call(next.expect("cache original")))
+        } else {
+            args.call(next.expect("cache original"))
+        }
+    })
 }

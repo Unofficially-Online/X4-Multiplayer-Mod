@@ -94,7 +94,10 @@ pub fn launch(k: u32, suit: Address, ship: Address) -> bool {
     if suit.is_null() || ship.is_null() || suit == ship {
         return skip(CText::of(c"objects"));
     }
-    let Some(zone) = zone_of(ship) else {
+    // The linear controller's pose is interpreted in the suit's own parent zone; prefer the suit's zone
+    // (falling back to the ship's zone when the suit has no zone parent yet) so inter-zone differences
+    // between ship and suit never offset the suit by the zone origin delta (Known-Issue #35).
+    let Some(zone) = zone_of(suit).or_else(|| zone_of(ship)) else {
         return skip(CText::of(c"zone"));
     };
     let Some(now) = time() else {

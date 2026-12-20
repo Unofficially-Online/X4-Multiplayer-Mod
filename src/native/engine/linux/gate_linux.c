@@ -989,12 +989,30 @@ static int closed_window(void) {
 } /* no cheap SDL quit check from this thread yet; the timeout bounds the wait */
 /* The per-frame reads of the timing rows: every guarded read, also those not through read_local. */
 #define read_local_calls gate_read_count
+/* Windows-only gate_timing.h counters (core/gate.c & check_split.h); zero on the frozen Linux C gate. */
+static int64_t hash_calls, hash_kept_hits, hash_hashed, hash_kept_full;
+static unsigned pin_stride;
+static int64_t pin_stride_full, pin_stride_skipped, pin_stride_gap;
+static struct {
+    unsigned setting;
+    int mode;
+    int64_t full, work, skippable, late;
+} check_split;
+static int lean_mode;
+static volatile LONG64 lean_hint_bad;
+#include "diagnostics/status_builder.h"
 #include "core/gate_timing.h"
 #include "core/net/wire_crypto_gate.h"
 /* ReadProcessMemory on Windows; module ports call it under this name. */
 static __attribute__((unused)) int read_local(const void *source, void *dest, size_t bytes) {
     return gate_read_local(source, dest, bytes);
 }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "x4/core.h"
+#include "x4/generated/facts.h"
+#pragma GCC diagnostic pop
 /* The step watch's relay-wait marks (diagnostics/watches/step_watch.h, Windows only so far): nothing here. */
 static inline void swatch_wait(void) {
 }

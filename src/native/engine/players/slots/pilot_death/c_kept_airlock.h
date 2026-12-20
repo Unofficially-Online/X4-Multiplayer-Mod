@@ -126,6 +126,66 @@ static int pvehk_seat_as(unsigned k, uint64_t runtime, const char *event, int st
 static int pvehk_seat(unsigned k, uint64_t runtime, const char *event) {
     return pvehk_seat_as(k, runtime, event, 0);
 }
+/* Anchor ship for a suited board: the ship slot k left while alive, else the destination room's live walkable
+ * ship (passenger = 1: seated untaken without claiming pilot_slots[k - 1]). NULL: no ship to board. */
+static unsigned char *pvehk_board_ship(unsigned k, unsigned char *room, uint64_t *runtime, int *passenger) {
+    if (runtime) {
+        *runtime = 0;
+    }
+    if (passenger) {
+        *passenger = 0;
+    }
+    unsigned char *home = pvehk_home_ship(k);
+    if (home) {
+        if (runtime) {
+            *runtime = pdeath_slots[k - 1].home;
+        }
+        return home;
+    }
+    if (k < 2 || k > PILOT_SLOTS || !room) {
+        return NULL;
+    }
+    unsigned char *dest = pveh_ship_from(room), *suit = pslots[k].ship;
+    unsigned char life = 1;
+    uint64_t id = 0;
+    if (!dest || dest == suit || !read_local(dest + 8, &id, 8) || !id ||
+        !read_local(dest + PDEATH_LIFECYCLE, &life, 1) || life) {
+        return NULL;
+    }
+    if (runtime) {
+        *runtime = id;
+    }
+    if (passenger) {
+        *passenger = 1;
+    }
+    return dest;
+}
+/* Slot k, alive and off any seat, untaken onto a walkable ship without claiming pilot_slots[k - 1]. */
+static int pvehk_seat_passenger(unsigned k, unsigned char *ship, const char *event) {
+    pilot_slot *s = &pilot_slots[k - 1];
+    if (pfire_armed) {
+        (void)pfire_end(s, &pfire_slots[k - 1], k);
+        memset(&pfire_slots[k - 1], 0, sizeof(pfire_slots[k - 1]));
+    }
+    s->runtime = 0;
+    s->object = NULL;
+    s->found = NULL;
+    s->agent = NULL;
+    s->solver = NULL;
+    s->resolved = 0;
+    s->player = 0;
+    s->dead = 0;
+    s->seen = 0;
+    pstk_slot_frames[k - 1].flight = 0;
+    pstk_slot_frames[k - 1].flight_known = 1;
+    if (!pslot_seat_ship(k, ship)) {
+        pdeath_why = pslot_why;
+        return 0;
+    }
+    pfbody_place_seat(k);
+    pdeath_event(event, k);
+    return 1;
+}
 #endif
 /* C users before its owner: this module and players/on_foot/pilot_foot_slots (take.h, posts.h) */
 #if !defined(X4MP_RUST_PILOT_DEATH) || !defined(X4MP_RUST_PILOT_FOOT_SLOTS)

@@ -28,6 +28,20 @@ pub fn find_slot() -> Address {
     find_slot_c()
 }
 
+/// The kept C check: no radar worker, one not running, or one ready within `timeout_ms` (C's
+/// gravidar_worker_idle).
+pub fn worker_idle(timeout_ms: u32) -> bool {
+    worker_idle_c(timeout_ms) != 0
+}
+
+/// The kept C scan (diagnostic, read only): X4's named threads whose clock is ahead of `now`, and the largest
+/// lead in ms (C's gravidar_threads_ahead_scan).
+pub fn threads_ahead(now: f64) -> (u64, u64) {
+    let mut lead = 0u64;
+    let ahead = threads_ahead_c(now, &raw mut lead);
+    (u64::from(ahead), lead)
+}
+
 /// The address X4 calls through slot 7: the C shell's `gravidar_unit` (gate.c compares the entry with
 /// `(void *)gravidar_unit`, so it is that one address in every use; declared in the card).
 pub fn hook_code() -> Address {
@@ -205,6 +219,14 @@ x4::c_api! {
         gravidar_restored: c_int = STATE.restored;
         gravidar_seeded: c_int = STATE.seeded;
         gravidar_again_reused: c_int = STATE.thread.again_reused;
+        gravidar_again_armed: c_int = STATE.thread.again_armed;
+        gravidar_again_slot: Address = STATE.thread.again_slot;
+        gravidar_again_zeroed: u64 = STATE.thread.again_zeroed;
+        gravidar_again_busy: u64 = STATE.thread.again_busy;
+        gravidar_again_clock_ms: u64 = STATE.thread.again_clock_ms;
+        gravidar_early_clamped: u64 = STATE.thread.early_clamped;
+        gravidar_threads_ahead: u64 = STATE.thread.threads_ahead;
+        gravidar_threads_lead_ms: u64 = STATE.thread.threads_lead_ms;
         gravidar_time_again: u64 = STATE.thread.time_again;
         gravidar_time_syncs: u64 = STATE.thread.time_syncs;
         gravidar_time_stale: u64 = STATE.thread.time_stale;
@@ -237,6 +259,10 @@ x4::c_api! {
         fn gravidar_join(worker: Opaque, timeout: c_uint) -> c_int =
             flag(passes_apply::join(address(worker), timeout));
         fn gravidar_thread_prepare() -> c_int = flag(thread_set::thread_prepare());
+        fn gravidar_again_zero_at(slot: Opaque, idle: c_int, armed: c_int) -> c_int =
+            flag(thread_set::again_zero_at(address(slot), idle != 0, armed != 0));
+        fn gravidar_again_zero(armed: c_int) -> c_int = flag(thread_set::again_zero(armed != 0));
+        fn gravidar_early_clamp() -> c_int = flag(thread_set::early_clamp());
         fn gravidar_key_status(out: *mut c_char, capacity: usize) -> c_int =
             rows_write::key_status(&mut Row::begin_c(out, capacity));
         fn gravidar_key_unit(original: Option<extern "C" fn(Opaque, Opaque, Opaque)>, unit: Opaque, queue: Opaque,
@@ -291,6 +317,8 @@ x4::c_api! {
     imports {
         fn wait_c(worker: Address, timeout: c_uint) -> c_int = "gravidar_wait(worker, timeout)";
         fn find_slot_c() -> Address = "gravidar_find_slot()";
+        fn worker_idle_c(timeout: c_uint) -> c_int = "gravidar_worker_idle(timeout)";
+        fn threads_ahead_c(now: f64, lead: *mut u64) -> c_uint = "gravidar_threads_ahead_scan(now, lead)";
         fn hook_code_c() -> Address = "(void *)gravidar_unit";
         fn actor_component_c(slot: c_uint) -> Address = "actor_components[slot]";
         fn actor_id_c(slot: c_uint) -> u64 = "actor_ids[slot]";

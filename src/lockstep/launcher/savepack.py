@@ -26,6 +26,7 @@ HEADER_FORMAT = 'x4mp-save-pack-2'
 HEADER_FORMATS = ('x4mp-save-pack-1', HEADER_FORMAT)   # read: one xz stream (1) or several in a row (2)
 SEGMENT = 16 << 20                   # XML bytes per xz stream (format 2): preset 2's dictionary is 1 MiB, so cuts cost ~0
 HEADER_MAX = 64 * 1024
+SIZE_MAX = 16 * 1024 ** 3   # the largest save (its gzip and its XML) a packed save's header may declare
 CHUNK = 1 << 20                      # the XML goes to the deflater in blocks of this size, on both sides
 XZ_PRESET = 2                        # 453 MB of XML: 26.7 MB in about 8 s of one core (preset 6: 22 MB, 54 s)
 XZ_SLOW_PRESET = 6                   # a slow uplink's (nethost.pack_preset): 18 Dec, a 71.6 MB save: preset 2 33.9 MB in
@@ -403,6 +404,8 @@ def read_header(handle):
     except (KeyError, TypeError, ValueError):
         raise PackError('the packed session save\'s header is damaged') from None
     if not 1 <= level <= 9 or chunk != CHUNK or len(tail) != 8 or len(sha) != 64:
+        raise PackError('the session save is packed in a way this launcher does not know (another release?)')
+    if not (0 <= size <= SIZE_MAX and 0 <= xml_size <= SIZE_MAX):
         raise PackError('the session save is packed in a way this launcher does not know (another release?)')
     return {'level': level, 'head': head, 'tail': tail, 'size': size, 'xml_size': xml_size, 'sha256': sha,
             'zlib': str(header.get('zlib') or ''), 'format': header['format'], 'streams': stream_lengths(header)}

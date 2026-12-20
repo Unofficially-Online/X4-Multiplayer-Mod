@@ -1,7 +1,8 @@
 //! AI frames of a slot's own entities (native_gate_missions_per_player_ai_frames): an AI frame whose entity is
 //! slot k's player, a child of it, or aboard the ship slot k is seated in (k >= 2) runs in slot k's scope with
 //! slot k's faction; slot 1's own only show for slot 1. A scope that cannot open now is not asked for.
-use x4::data::{ai_script_context, component};
+use x4::c::Opaque;
+use x4::data::{ai_script_context, component, object};
 use x4::{Address, CText};
 
 use super::c_api::{self, script_u64};
@@ -106,7 +107,8 @@ pub fn show_leave(code: u32) {
     }
 }
 
-/// This AI script context's entity is X4's own player or a child of it (its ship computer) (mpp_ai_slot1_of).
+/// This AI script context's entity is X4's own player, a child of it (its ship computer), or aboard player 1's
+/// piloted ship (mpp_ai_slot1_of).
 fn slot1_of(context: Address) -> bool {
     let p1 = c_api::slot_p1();
     if p1.is_null() || context.is_null() || script_u64(context) != Some(context_vtable()) {
@@ -119,7 +121,106 @@ fn slot1_of(context: Address) -> bool {
     if entity == p1.value() as u64 {
         return true;
     }
-    script_u64(Address::new(entity as usize).offset(component::PARENT.offset)) == Some(p1.value() as u64)
+    let parent_at = |obj: u64| script_u64(Address::new(obj as usize).offset(component::PARENT.offset));
+    let mut parent = match parent_at(entity) {
+        Some(parent) if parent != 0 => parent,
+        _ => return false,
+    };
+    if parent == p1.value() as u64 {
+        return true;
+    }
+    if c_api::pilot_resolved(0) == 0 {
+        return false;
+    }
+    let ship1 = c_api::command_component(c_api::pilot_runtime(0));
+    if ship1.is_null() {
+        return false;
+    }
+    let ship1 = ship1.value() as u64;
+    let mut depth = 1;
+    while parent != 0 && depth <= AI_ABOARD_DEPTH {
+        if parent == ship1 {
+            return true;
+        }
+        match parent_at(parent) {
+            Some(up) if up != parent => parent = up,
+            _ => break,
+        }
+        depth += 1;
+    }
+    false
+}
+
+/// Choose the unique active slot owning `owner` when another active slot holds a distinct company faction.
+fn unique_company_slot(owner: usize, active_factions: &[usize]) -> u32 {
+    if owner == 0 {
+        return 0;
+    }
+    let mut matched = 0u32;
+    let mut matches = 0u32;
+    let mut has_other_company = false;
+    for (idx, &faction) in active_factions.iter().enumerate() {
+        if faction == 0 {
+            continue;
+        }
+        if faction == owner {
+            matched = idx as u32 + 1;
+            matches += 1;
+        } else {
+            has_other_company = true;
+        }
+    }
+    if matches == 1 && has_other_company { matched } else { 0 }
+}
+
+/// Presentation-only company slot for an autonomous fleet ship/station in own-companies mode; 0 in coop or NPCs.
+fn company_present_of(context: Address) -> u32 {
+    if !(2..=SLOTS_U32).any(|k| !c_api::slot_player(k).is_null())
+        || context.is_null()
+        || script_u64(context) != Some(context_vtable())
+    {
+        return 0;
+    }
+    let Some(mut cur) = script_u64(context.offset(ai_script_context::ENTITY)) else {
+        return 0;
+    };
+    let mut owner = 0usize;
+    for _ in 0..=AI_ABOARD_DEPTH {
+        if cur == 0 {
+            break;
+        }
+        let obj = Address::new(cur as usize);
+        if c_api::command_ship(obj) != 0 {
+            owner = script_u64(obj.offset(object::TRUE_OWNER)).unwrap_or(0) as usize;
+            break;
+        }
+        let Some(parent) = script_u64(obj.offset(component::PARENT.offset)) else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    if owner == 0 {
+        return 0;
+    }
+    let faction_fn = match STATE.faction_of.get() {
+        Some(f) => f,
+        None => return 0,
+    };
+    let mut factions = [0usize; SLOTS_U32 as usize];
+    if !c_api::slot_p1().is_null() {
+        let f: Opaque = faction_fn(1);
+        factions[0] = f.value();
+    }
+    for k in 2..=SLOTS_U32 {
+        if !c_api::slot_player(k).is_null() {
+            let f: Opaque = faction_fn(k);
+            factions[k as usize - 1] = f.value();
+        }
+    }
+    unique_company_slot(owner, &factions)
 }
 
 /// Walk an AI entity's parents, bounded exactly like the seated-ship check.
@@ -170,7 +271,10 @@ fn enter_slot(context: Address) -> u32 {
         if slot1_of(context) {
             return show_enter(1);
         }
-        let slot = if c_api::slot_frame_thread() != 0 { command_of(context) } else { 0 };
+        let mut slot = if c_api::slot_frame_thread() != 0 { command_of(context) } else { 0 };
+        if slot == 0 && c_api::slot_frame_thread() != 0 {
+            slot = company_present_of(context);
+        }
         if slot == 0 {
             return 0;
         }
@@ -200,4 +304,29 @@ fn enter_slot(context: Address) -> u32 {
     count(&STATE.counts.ai_entered);
     let faction = if faction_enter(k) { FRAME_FACTION } else { 0 };
     k | faction | show_enter(k)
+}
+
+#[cfg(test)]
+mod company_present_tests {
+    use super::unique_company_slot;
+
+    /// Own-companies mode isolates P1 and P2 autonomous fleet ships; coop and NPCs remain shared/unowned.
+    #[test]
+    fn unique_company_slot_separates_own_companies_and_shares_coop() {
+        let f1 = 0x1000;
+        let f2 = 0x2000;
+        let npc = 0x9000;
+        // Own companies: P1=f1, P2=f2.
+        let own = [f1, f2, 0, 0, 0, 0, 0, 0];
+        assert_eq!(unique_company_slot(f1, &own), 1);
+        assert_eq!(unique_company_slot(f2, &own), 2);
+        assert_eq!(unique_company_slot(npc, &own), 0);
+        // Coop: P1=f1, P2=f1 (shared company).
+        let coop = [f1, f1, 0, 0, 0, 0, 0, 0];
+        assert_eq!(unique_company_slot(f1, &coop), 0);
+        // Single resolved company (P2 not resolved yet): stay shared/safe.
+        let partial = [f1, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(unique_company_slot(f1, &partial), 0);
+        assert_eq!(unique_company_slot(0, &own), 0);
+    }
 }

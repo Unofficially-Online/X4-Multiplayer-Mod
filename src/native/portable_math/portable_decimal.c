@@ -4,6 +4,7 @@
 #ifndef X4MP_RUST_PORTABLE_MATH
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "portable_decimal.h"
 
@@ -403,6 +404,34 @@ static uint64_t pd_round(const pd_big *m, int64_t x, int sticky, unsigned p, int
     return q; /* subnormal or zero: lsb == emin - p + 1 */
 }
 
+/* X4MP_DECIMAL_FAST=1 (perf switch, default off): mantissas of up to 19 digits with |e10| <= 19 take 128-bit
+ * integers instead of the limb arithmetic. They hand pd_round the same product, or the same quotient and sticky
+ * remainder, as the long path below, so the bits are the same. -1: not read yet; tests may set 0 or 1. */
+int x4pd_fast = -1;
+#ifdef __SIZEOF_INT128__
+static int pd_fast_on(void) {
+    if (x4pd_fast < 0) {
+        const char *v = getenv("X4MP_DECIMAL_FAST");
+        x4pd_fast = v && v[0] == '1' && !v[1];
+    }
+    return x4pd_fast;
+}
+static void pd_from128(pd_big *r, unsigned __int128 v) {
+    r->n = 0;
+    while (v) {
+        r->w[r->n++] = (uint32_t)v;
+        v >>= 32;
+    }
+}
+static unsigned pd_bits128(unsigned __int128 v) {
+    unsigned b = 0;
+    for (; v; v >>= 1) {
+        ++b;
+    }
+    return b;
+}
+#endif
+
 /* Correctly rounded magnitude bits of digits * 10^e10 for (p, emin, emax); values of
  * 10^max10 and more overflow, values below 10^min10 round to zero. About 2 KB of stack. */
 static uint64_t pd_value(const pd_number *n, unsigned p, int emin, int emax, int max10, int min10) {
@@ -417,6 +446,29 @@ static uint64_t pd_value(const pd_number *n, unsigned p, int emin, int emax, int
     if (magnitude < min10) {
         return 0;
     }
+#ifdef __SIZEOF_INT128__
+    if (!n->sticky && n->ndigits <= 19 && n->e10 >= -19 && n->e10 <= 19 && pd_fast_on()) {
+        uint64_t m = 0, t = 1;
+        for (unsigned i = 0; i < n->ndigits; i++) {
+            m = m * 10 + n->digit[i];
+        }
+        for (int64_t i = n->e10 < 0 ? -n->e10 : n->e10; i > 0; i--) {
+            t *= 10;
+        }
+        if (n->e10 >= 0) { /* below 10^38 < 2^128 */
+            pd_from128(&r, (unsigned __int128)m * t);
+            return pd_round(&r, 0, 0, p, emin, emax);
+        }
+        /* the long path's shift: at least p + 3 quotient bits; bits(m) + k <= 64 + p + 3 < 128 */
+        int64_t k = (int64_t)pd_bits128(t) - (int64_t)pd_bits128(m) + p + 3;
+        if (k < 0) {
+            k = 0;
+        }
+        unsigned __int128 num = (unsigned __int128)m << k;
+        pd_from128(&r, num / t);
+        return pd_round(&r, -k, num % t != 0, p, emin, emax);
+    }
+#endif
     a.n = 0;
     for (unsigned i = 0; i < n->ndigits; i++) {
         pd_mul_add(&a, 10, n->digit[i]);

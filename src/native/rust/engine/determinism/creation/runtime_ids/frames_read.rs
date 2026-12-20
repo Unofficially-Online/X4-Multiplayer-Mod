@@ -5,11 +5,11 @@ use x4::Address;
 use super::c_api;
 use super::state::STATE;
 use super::types::STACK;
-use super::x4_needs::{JUNCTION, LOAD_STACK};
+use super::x4_needs::{ACTION_ID, JUNCTION, LOAD_STACK};
 
 /// Keep the direct caller when the load stack has no frames inside the image.
 fn load_frames(rva: u32, frames: &mut [u32; STACK], walk: impl FnOnce(&mut [u32]) -> usize) -> usize {
-    if matches!(rva, LOAD_STACK | JUNCTION) {
+    if matches!(rva, LOAD_STACK | JUNCTION | ACTION_ID) {
         let n = walk(frames);
         if n != 0 {
             return n;
@@ -29,6 +29,9 @@ fn component_construction_unwinds_and_falls_back_to_the_direct_caller() {
     assert_eq!(load_frames(JUNCTION, &mut f, |_| 0), 1);
     assert_eq!(f[0], JUNCTION);
     assert_eq!(load_frames(JUNCTION, &mut f, |_| 2), 2);
+    assert_eq!(load_frames(ACTION_ID, &mut f, |_| 4), 4);
+    assert_eq!(load_frames(ACTION_ID, &mut f, |_| 0), 1);
+    assert_eq!(f[0], ACTION_ID);
     assert_eq!(load_frames(1, &mut f, |_| 9), 1);
     assert_eq!(f[0], 1);
 }

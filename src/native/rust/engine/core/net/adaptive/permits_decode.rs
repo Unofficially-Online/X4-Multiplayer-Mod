@@ -104,7 +104,7 @@ fn decode_fields(reply: &[u8], mut at: usize) -> Option<Fields> {
     at += rate_n;
     if at >= length
         || reply[at] != b'|'
-        || lag > u64::from(crate::core::net::wire::LOOKAHEAD_MAX) + 1
+        || lag > 13
         || pilot > u64::from(PILOT_MAX)
         || epoch > u64::from(EPOCH_MAX)
     {

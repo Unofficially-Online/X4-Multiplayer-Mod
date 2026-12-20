@@ -101,6 +101,7 @@ def main(argv=None):
     s.add_argument('--fast', action='store_true', help='minimum render settings, no frame cap, no sound (soaks)')
     s.add_argument('--startup', type=int, default=70, help='seconds budgeted per client to reach the start menu (snapshot clients then arm together)')
     s.add_argument('--steam-fix', action='store_true', help='register the Steam pid before each client and restore it afterwards')
+    s.add_argument('--parallel-boot', action='store_true', help='release EGOSOFT_X4_INSTANCE early so local clients boot to the start menu in parallel')
     s.add_argument('--checkpoint-at', type=int, metavar='TICK',
                    help='every client saves the world after this tick (save_001) and the session ends there; '
                         'a save is a --snapshot for later runs')
@@ -146,6 +147,7 @@ def main(argv=None):
     pl.add_argument('--lanes', type=Path, help='where client views go (default <game drive>:\\x4ls-lanes)')
     pl.add_argument('--startup', type=int, default=70, help='seconds budgeted per client to reach the start menu')
     pl.add_argument('--steam-fix', action='store_true', help='register the Steam pid before each client and restore it afterwards')
+    pl.add_argument('--parallel-boot', action='store_true', help='release EGOSOFT_X4_INSTANCE early so local clients boot to the start menu in parallel')
     pl.add_argument('--remote-slots', default='', metavar='K[,K...]',
                     help='slots that play on other PCs (x4ls join there); needs --port, --bind and --allow-from')
     pl.add_argument('--bind', default='127.0.0.1', help='with --remote-slots: the address of this PC the other PCs reach')
@@ -639,7 +641,7 @@ def main(argv=None):
             print('note: a protocol 3 overlay (no lookahead): the relay cannot drop a stopped client, the others would wait')
         options = session.Options(clients=args.clients, overlay=args.overlay, snapshot=args.snapshot, ticks=ticks, tick_hz=tick_hz,
                                   lookahead=lookahead, timeout=args.timeout, width=width, height=height, game=args.game,
-                                  lanes=args.lanes, startup=args.startup, steam_fix=args.steam_fix, play=True,
+                                  lanes=args.lanes, startup=args.startup, steam_fix=args.steam_fix, parallel_boot=args.parallel_boot, play=True,
                                   stall_drop_ms=1000 * args.stall_drop if lookahead else 0, relay_args=args.relay_args,
                                   close_when_over=args.close_when_over, borderless=args.borderless, display=args.display, focus=not (args.no_focus or args.never_focus), never_focus=args.never_focus, tile_skip=args.tile_skip,
                                   keep_saves=args.keep_saves,
@@ -688,7 +690,7 @@ def main(argv=None):
     options = session.Options(clients=args.clients, overlay=args.overlay, snapshot=args.snapshot, ticks=args.ticks,
                               tick_hz=args.tick_hz, observe=args.observe, lookahead=args.lookahead,
                               timeout=args.timeout, width=width, height=height, game=args.game, lanes=args.lanes,
-                              keep_views=args.keep_views, fast=args.fast, startup=args.startup, steam_fix=args.steam_fix,
+                              keep_views=args.keep_views, fast=args.fast, startup=args.startup, steam_fix=args.steam_fix, parallel_boot=args.parallel_boot,
                               checkpoint_at=args.checkpoint_at,
                               stop_after_desync=args.stop_after_desync, relay_args=args.relay_args, net_delay_ms=args.net_delay)
     result = session.run(options)

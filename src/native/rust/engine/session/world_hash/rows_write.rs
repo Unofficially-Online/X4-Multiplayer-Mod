@@ -34,6 +34,7 @@ pub fn spread_status(row: &mut Row<'_>) {
     row.append_text(" publish=").append_u64(s.publish.get());
     row.append_text(" next=").append_uint(c.next.get()).append_text("/").append_uint(c.total.get());
     row.append_text(" view_left=").append_u64(c.view_left.get());
+    super::rows_skip::status(row);
 }
 
 /// The nav-only status: hashes, index size, gone and moved rows, times and the stage.

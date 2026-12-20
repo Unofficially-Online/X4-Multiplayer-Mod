@@ -1,0 +1,418 @@
+//! Pure safe CPU topology and CCD / P-core thread-isolation planner (Section 6 #3).
+//! Handles dual-CCD AMD, Intel hybrid P+E, and homogeneous single-CCD topologies while staying strictly inside
+//! the caller's process affinity mask (fail-closed).
+
+/// Maximum logical processors representable in a single 64-bit Windows affinity mask.
+pub const MAX_LOGICAL_CPUS: usize = 64;
+
+/// Hardware placement attributes for one logical processor within a 64-bit affinity group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CoreInfo {
+    /// Logical processor index within the 64-bit affinity mask (`0..64`).
+    pub logical_id: u8,
+    /// Physical core identifier shared by SMT siblings.
+    pub physical_core: u8,
+    /// Shared L3 cache / CCD group identifier (lowest is preferred, e.g. V-Cache CCD 0).
+    pub l3_group: u8,
+    /// Performance tier (higher = P-core, lower = E-core, matching Windows `EfficiencyClass`).
+    pub efficiency_class: u8,
+}
+
+/// Detected processor topology archetype among the allowed logical CPUs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TopologyKind {
+    /// Single L3 cache group and uniform core efficiency class (or empty topology).
+    #[default]
+    Homogeneous,
+    /// Multiple shared L3 / CCD groups (e.g. AMD Ryzen dual-CCD / X3D).
+    MultiCcd,
+    /// Multiple efficiency tiers (e.g. Intel hybrid P-cores and E-cores).
+    Hybrid,
+}
+
+impl TopologyKind {
+    /// Short lowercase telemetry tag for status rows (`aff_kind`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Homogeneous => "homog",
+            Self::MultiCcd => "multi_ccd",
+            Self::Hybrid => "hybrid",
+        }
+    }
+
+    /// Numeric discriminant for compact atomic storage (`0` homog, `1` multi_ccd, `2` hybrid).
+    pub const fn as_u32(self) -> u32 {
+        match self {
+            Self::Homogeneous => 0,
+            Self::MultiCcd => 1,
+            Self::Hybrid => 2,
+        }
+    }
+
+    /// Decode a numeric discriminant back into a `TopologyKind`.
+    pub const fn from_u32(code: u32) -> Self {
+        match code {
+            1 => Self::MultiCcd,
+            2 => Self::Hybrid,
+            _ => Self::Homogeneous,
+        }
+    }
+}
+
+/// Planned affinity masks for the gate's thread roles, strictly bounded by `process_mask`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlacementPlan {
+    /// Single logical CPU bit pinned to `MoveWorker` (the lockstep frame thread).
+    pub move_worker_mask: u64,
+    /// Logical CPUs pinned to parallel simulation workers (same CCD / P-cores as `MoveWorker`).
+    pub sim_workers_mask: u64,
+    /// Logical CPUs pinned to the Presentation / UI thread (isolated CCD / E-cores / dedicated core).
+    pub presentation_mask: u64,
+    /// Logical CPUs pinned to background housekeeping and telemetry tasks.
+    pub background_mask: u64,
+}
+
+impl PlacementPlan {
+    /// Bitwise union of all assigned role masks.
+    pub const fn all_mask(&self) -> u64 {
+        self.move_worker_mask | self.sim_workers_mask | self.presentation_mask | self.background_mask
+    }
+
+    /// True when every assigned logical CPU bit lies inside `process_mask`.
+    pub const fn is_subset_of(&self, process_mask: u64) -> bool {
+        (self.all_mask() & !process_mask) == 0
+    }
+
+    /// True when all four thread roles received at least one logical CPU.
+    pub const fn is_assigned(&self) -> bool {
+        self.move_worker_mask != 0
+            && self.sim_workers_mask != 0
+            && self.presentation_mask != 0
+            && self.background_mask != 0
+    }
+}
+
+/// Fixed-capacity logical CPU table for zero-heap topology classification and affinity planning.
+#[derive(Clone, Copy, Debug)]
+pub struct CpuTopology {
+    /// Registered logical processor descriptors in `0..count`.
+    cores: [CoreInfo; MAX_LOGICAL_CPUS],
+    /// Number of valid descriptors in `cores`.
+    count: usize,
+}
+
+impl Default for CpuTopology {
+    /// An empty topology with zero registered logical CPUs.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CpuTopology {
+    /// Create an empty CPU topology table.
+    pub const fn new() -> Self {
+        Self {
+            cores: [CoreInfo { logical_id: 0, physical_core: 0, l3_group: 0, efficiency_class: 0 };
+                MAX_LOGICAL_CPUS],
+            count: 0,
+        }
+    }
+
+    /// Build a topology table from a slice of `CoreInfo`, ignoring out-of-range (`>= 64`) or duplicate IDs.
+    pub fn from_slice(infos: &[CoreInfo]) -> Self {
+        let mut topo = Self::new();
+        for &info in infos {
+            topo.push(info);
+        }
+        topo
+    }
+
+    /// Build a topology table from a host logical CPU count and group-0 L3 cache bitmasks.
+    pub fn from_l3_masks(logical_count: u32, l3_masks: &[u64]) -> Self {
+        let mut topo = Self::new();
+        let count = (logical_count as usize).min(MAX_LOGICAL_CPUS);
+        for id in 0..count {
+            let logical_id = id as u8;
+            let cpu_bit = bit(logical_id);
+            let mut l3_group = 0u8;
+            for (group_idx, &mask) in l3_masks.iter().enumerate() {
+                if (mask & cpu_bit) != 0 {
+                    l3_group = group_idx.min(u8::MAX as usize) as u8;
+                    break;
+                }
+            }
+            topo.push(CoreInfo { logical_id, physical_core: logical_id, l3_group, efficiency_class: 0 });
+        }
+        topo
+    }
+
+    /// Register one logical processor; returns false if full, `logical_id >= 64`, or duplicate.
+    pub fn push(&mut self, info: CoreInfo) -> bool {
+        if self.count >= MAX_LOGICAL_CPUS || usize::from(info.logical_id) >= MAX_LOGICAL_CPUS {
+            return false;
+        }
+        if self.cores[..self.count].iter().any(|c| c.logical_id == info.logical_id) {
+            return false;
+        }
+        self.cores[self.count] = info;
+        self.count += 1;
+        true
+    }
+
+    /// Number of registered logical processors.
+    pub const fn len(&self) -> usize {
+        self.count
+    }
+
+    /// True when no logical processors have been registered.
+    pub const fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// Slice of all registered logical processor descriptors.
+    pub fn as_slice(&self) -> &[CoreInfo] {
+        &self.cores[..self.count]
+    }
+
+    /// Mask of all SMT siblings sharing the same `(l3_group, physical_core)` as `logical_id` (excluding itself).
+    pub fn smt_siblings_of(&self, logical_id: u8) -> u64 {
+        let Some(&target) = self.as_slice().iter().find(|c| c.logical_id == logical_id) else {
+            return 0;
+        };
+        smt_siblings_in(self.as_slice(), target)
+    }
+
+    /// Classify the effective topology restricted to logical CPUs enabled in `process_mask`.
+    pub fn classify(&self, process_mask: u64) -> TopologyKind {
+        let (allowed, len) = self.filter_allowed(process_mask);
+        classify_slice(&allowed[..len])
+    }
+
+    /// Compute a fail-closed `PlacementPlan` strictly within `process_mask`.
+    pub fn plan(&self, process_mask: u64) -> PlacementPlan {
+        let (allowed, len) = self.filter_allowed(process_mask);
+        let slice = &allowed[..len];
+        if slice.is_empty() {
+            return PlacementPlan::default();
+        }
+        let plan = match classify_slice(slice) {
+            TopologyKind::Hybrid => plan_hybrid(slice),
+            TopologyKind::MultiCcd => plan_multi_ccd(slice),
+            TopologyKind::Homogeneous => plan_homogeneous(slice),
+        };
+        // Defense-in-depth fail-closed clamp: never emit any bit outside `process_mask`.
+        PlacementPlan {
+            move_worker_mask: plan.move_worker_mask & process_mask,
+            sim_workers_mask: plan.sim_workers_mask & process_mask,
+            presentation_mask: plan.presentation_mask & process_mask,
+            background_mask: plan.background_mask & process_mask,
+        }
+    }
+
+    /// Filter registered cores to `process_mask` and sort ascending by `logical_id`.
+    fn filter_allowed(&self, process_mask: u64) -> ([CoreInfo; MAX_LOGICAL_CPUS], usize) {
+        let mut out = [CoreInfo::default(); MAX_LOGICAL_CPUS];
+        let mut len = 0usize;
+        for &core in self.as_slice() {
+            if usize::from(core.logical_id) < MAX_LOGICAL_CPUS && (process_mask & bit(core.logical_id)) != 0 {
+                out[len] = core;
+                len += 1;
+            }
+        }
+        // Insertion sort by logical_id keeps planning deterministic regardless of OS enumeration order.
+        let mut i = 1;
+        while i < len {
+            let key = out[i];
+            let mut j = i;
+            while j > 0 && out[j - 1].logical_id > key.logical_id {
+                out[j] = out[j - 1];
+                j -= 1;
+            }
+            out[j] = key;
+            i += 1;
+        }
+        (out, len)
+    }
+}
+
+/// Bitmask for one logical CPU index (`0..64`).
+const fn bit(logical_id: u8) -> u64 {
+    1u64 << (logical_id as u32)
+}
+
+/// Classify a sorted slice of allowed logical processors into Hybrid, MultiCcd, or Homogeneous.
+fn classify_slice(allowed: &[CoreInfo]) -> TopologyKind {
+    if allowed.is_empty() {
+        return TopologyKind::Homogeneous;
+    }
+    let mut min_eff = allowed[0].efficiency_class;
+    let mut max_eff = allowed[0].efficiency_class;
+    let mut min_l3 = allowed[0].l3_group;
+    let mut max_l3 = allowed[0].l3_group;
+    for core in &allowed[1..] {
+        min_eff = min_eff.min(core.efficiency_class);
+        max_eff = max_eff.max(core.efficiency_class);
+        min_l3 = min_l3.min(core.l3_group);
+        max_l3 = max_l3.max(core.l3_group);
+    }
+    if max_eff > min_eff {
+        TopologyKind::Hybrid
+    } else if max_l3 > min_l3 {
+        TopologyKind::MultiCcd
+    } else {
+        TopologyKind::Homogeneous
+    }
+}
+
+/// Bitmask of SMT siblings sharing `(l3_group, physical_core)` with `target` inside `allowed`.
+fn smt_siblings_in(allowed: &[CoreInfo], target: CoreInfo) -> u64 {
+    let mut mask = 0u64;
+    for &core in allowed {
+        if core.l3_group == target.l3_group
+            && core.physical_core == target.physical_core
+            && core.logical_id != target.logical_id
+        {
+            mask |= bit(core.logical_id);
+        }
+    }
+    mask
+}
+
+/// Collect one primary (lowest `logical_id`) entry per distinct `(l3_group, physical_core)` matching `pred`.
+fn collect_primaries(
+    allowed: &[CoreInfo],
+    pred: impl Fn(&CoreInfo) -> bool,
+) -> ([CoreInfo; MAX_LOGICAL_CPUS], usize) {
+    let mut out = [CoreInfo::default(); MAX_LOGICAL_CPUS];
+    let mut len = 0usize;
+    for &core in allowed {
+        if !pred(&core) {
+            continue;
+        }
+        let seen =
+            out[..len].iter().any(|p| p.l3_group == core.l3_group && p.physical_core == core.physical_core);
+        if !seen {
+            out[len] = core;
+            len += 1;
+        }
+    }
+    (out, len)
+}
+
+/// Bitwise OR of all `logical_id` bits in `cores`.
+fn mask_of(cores: &[CoreInfo]) -> u64 {
+    let mut mask = 0u64;
+    for core in cores {
+        mask |= bit(core.logical_id);
+    }
+    mask
+}
+
+/// Plan `MoveWorker` + sim workers on primary cores of the simulation domain, sparing `MoveWorker`'s SMT sibling.
+fn assign_sim_domain(allowed: &[CoreInfo], primaries: &[CoreInfo]) -> (u64, u64) {
+    let move_core = primaries[0];
+    let move_mask = bit(move_core.logical_id);
+    let sim_mask = if primaries.len() > 1 {
+        mask_of(&primaries[1..])
+    } else {
+        let sib = smt_siblings_in(allowed, move_core);
+        if sib != 0 { sib } else { move_mask }
+    };
+    (move_mask, sim_mask)
+}
+
+/// Split secondary physical cores between Presentation and Background, falling back to SMT sibling when only one exists.
+fn assign_secondary_domain(allowed: &[CoreInfo], primaries: &[CoreInfo]) -> (u64, u64) {
+    if primaries.len() >= 2 {
+        let split = primaries.len() / 2;
+        (mask_of(&primaries[..split]), mask_of(&primaries[split..]))
+    } else {
+        let primary = primaries[0];
+        let pres_mask = bit(primary.logical_id);
+        let sib = smt_siblings_in(allowed, primary);
+        let bg_mask = if sib != 0 { sib } else { pres_mask };
+        (pres_mask, bg_mask)
+    }
+}
+
+/// Multi-CCD planner (e.g. Ryzen 7950X / 7950X3D): sim stays on the first/V-Cache CCD, Presentation on the second CCD.
+fn plan_multi_ccd(allowed: &[CoreInfo]) -> PlacementPlan {
+    let mut sim_l3 = u8::MAX;
+    for core in allowed {
+        sim_l3 = sim_l3.min(core.l3_group);
+    }
+    let (sim_buf, sim_len) = collect_primaries(allowed, |c| c.l3_group == sim_l3);
+    let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, &sim_buf[..sim_len]);
+
+    let mut pres_l3 = u8::MAX;
+    for core in allowed {
+        if core.l3_group != sim_l3 {
+            pres_l3 = pres_l3.min(core.l3_group);
+        }
+    }
+    let (pres_buf, pres_len) = collect_primaries(allowed, |c| c.l3_group == pres_l3);
+    let (extra_buf, extra_len) =
+        collect_primaries(allowed, |c| c.l3_group != sim_l3 && c.l3_group != pres_l3);
+    let (presentation_mask, background_mask) = if extra_len > 0 {
+        (mask_of(&pres_buf[..pres_len]), mask_of(&extra_buf[..extra_len]))
+    } else {
+        assign_secondary_domain(allowed, &pres_buf[..pres_len])
+    };
+
+    PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+}
+
+/// Intel hybrid planner: `MoveWorker` + sim workers on P-cores (1 thread/core), Presentation + background on E-cores.
+fn plan_hybrid(allowed: &[CoreInfo]) -> PlacementPlan {
+    let mut max_eff = 0u8;
+    for core in allowed {
+        max_eff = max_eff.max(core.efficiency_class);
+    }
+    let (p_buf, p_len) = collect_primaries(allowed, |c| c.efficiency_class == max_eff);
+    let (e_buf, e_len) = collect_primaries(allowed, |c| c.efficiency_class < max_eff);
+    let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, &p_buf[..p_len]);
+    let (presentation_mask, background_mask) = assign_secondary_domain(allowed, &e_buf[..e_len]);
+
+    PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+}
+
+/// Single-CCD homogeneous planner: core 0 for `MoveWorker` (SMT spared), last core for Presentation, middle for sim.
+fn plan_homogeneous(allowed: &[CoreInfo]) -> PlacementPlan {
+    let (prim_buf, prim_len) = collect_primaries(allowed, |_| true);
+    let primaries = &prim_buf[..prim_len];
+    let move_core = primaries[0];
+    let move_worker_mask = bit(move_core.logical_id);
+
+    match primaries.len() {
+        n if n >= 3 => {
+            let pres_core = primaries[n - 1];
+            let presentation_mask = bit(pres_core.logical_id);
+            let sim_workers_mask = mask_of(&primaries[1..n - 1]);
+            let pres_sib = smt_siblings_in(allowed, pres_core);
+            let background_mask = if pres_sib != 0 { pres_sib } else { presentation_mask };
+            PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+        }
+        2 => {
+            let other = primaries[1];
+            let sim_workers_mask = bit(other.logical_id);
+            let sib = smt_siblings_in(allowed, other);
+            let presentation_mask = if sib != 0 { sib } else { sim_workers_mask };
+            PlacementPlan {
+                move_worker_mask,
+                sim_workers_mask,
+                presentation_mask,
+                background_mask: presentation_mask,
+            }
+        }
+        _ => {
+            let sib = smt_siblings_in(allowed, move_core);
+            let fallback = if sib != 0 { sib } else { move_worker_mask };
+            PlacementPlan {
+                move_worker_mask,
+                sim_workers_mask: fallback,
+                presentation_mask: fallback,
+                background_mask: fallback,
+            }
+        }
+    }
+}

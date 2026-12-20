@@ -12,5 +12,9 @@ path = "lib.rs"
 test = false
 doctest = false
 
+[features]
+# Stub `engine`'s `c_api!` exports too, so sibling crates (`perf_engine`) link `#[test]` binaries without `engine`.
+engine-stubs = []
+
 [lints]
 workspace = true

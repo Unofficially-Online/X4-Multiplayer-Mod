@@ -333,6 +333,14 @@ static int lua_poll(lua_State *L) {
     p_lua_setfield(L, -2, "death_calls");
     p_lua_pushnumber(L, (double)death_failures);
     p_lua_setfield(L, -2, "death_failures");
+    p_lua_pushnumber(L, (double)brk_installed);
+    p_lua_setfield(L, -2, "breakup_installed");
+    p_lua_pushnumber(L, (double)brk_keyed);
+    p_lua_setfield(L, -2, "breakup_keyed");
+    p_lua_pushnumber(L, (double)brk_other);
+    p_lua_setfield(L, -2, "breakup_other");
+    p_lua_pushnumber(L, (double)brk_lost);
+    p_lua_setfield(L, -2, "breakup_lost");
     p_lua_pushnumber(L, bullet_restored);
     p_lua_setfield(L, -2, "bullet_restored");
     p_lua_pushnumber(L, (double)bullet_calls);

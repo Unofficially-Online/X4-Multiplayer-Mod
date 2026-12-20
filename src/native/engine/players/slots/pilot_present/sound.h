@@ -13,6 +13,7 @@ static int pres_sound_pins(void) {
 }
 static void pres_sound_move(void *self) {
     void (*const original)(void *) = pres_sound_original;
+    pres_before_sound();
     if (!pres_enter()) {
         InterlockedIncrement64(&pres_sound_plain);
         original(self);

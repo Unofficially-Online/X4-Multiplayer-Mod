@@ -156,7 +156,7 @@ pub fn own_predict_hud(lua: &mut Lua) -> i32 {
         ok = c_api::hud_enter_as(c_int::from(on == 2.0));
     } else if c_api::accept_ui() != 0 && on == 0.0 {
         if c_api::hud_open() != 0 {
-            c_api::hud_leave();
+            crate::presentation::ui::own_predict_hud::lua_leave(|| c_api::hud_leave());
         } else {
             c_api::hud_unbalanced_count();
         }

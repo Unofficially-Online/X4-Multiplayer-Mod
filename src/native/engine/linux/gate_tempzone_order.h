@@ -83,7 +83,10 @@ static void lxtz_mutex(void *m, int lock) {
 #define SetLastError(e) (errno = (int)(e))
 #define __try if (1)
 #define __finally
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "determinism/navigation/tempzone_order.h"
+#pragma GCC diagnostic pop
 #undef CRITICAL_SECTION
 #undef EnterCriticalSection
 #undef LeaveCriticalSection

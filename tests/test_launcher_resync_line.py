@@ -151,6 +151,56 @@ class WindowLineTest(unittest.TestCase):
         self.assertEqual(self.written(f)['resync'],
                          'Resync: The host is sending the game: 3 of 19 files there (12 s since the Resync).')
 
+    def test_the_hosts_continuing_window_says_it_after_the_round(self):
+        # the release pictures (19 Dec): the host's restart_host wait ends with its round; the continued game then loads
+        # in a new 'Continuing your saved game' wait, which must say the line as well
+        rejoin.RESYNC_T0[0] = self.mono[0]
+        f = self.feed()
+        f.rejoin('host', {'phase': 'saving'}, {'slot': 1, 'players': 2})
+        f.rejoin('host', {'phase': 'restarting', 'text': 'stays open'}, {'slot': 1})
+        self.mono[0] += 27
+        f.tracker.close()                     # the round's run is over: its wait with it
+        f.event('round', host=True)
+        f.begin('continue', {})
+        self.assertEqual(f.tracker.kind, 'continue')
+        self.assertEqual(self.written(f)['title'], 'Continuing your saved game')
+        self.assertEqual(self.written(f)['resync'], 'Resync: The host is saving the game (27 s since the Resync).')
+        f.phase('preparing', list(resyncline.with_line(resyncline.sending(5 << 20, 43 << 20, host=False),
+                                                       'Uploading the saved game')), {})
+        self.mono[0] += 6
+        f.tick()
+        written = self.written(f)
+        self.assertEqual(written['resync'],
+                         'Resync: Sending the game to the other players: 5 of 43 MB (33 s since the Resync).')
+        self.assertFalse(str(written.get('detail') or '').startswith('Resync:'))
+        f.phase('waiting', list(resyncline.with_line(resyncline.waiting_for(1), 'Waiting')), {'slot': 1})
+        f.phase('loading', list(resyncline.with_line(resyncline.LOADING, 'Loading')), {'load_in': 5})
+        self.mono[0] += 40
+        f.tick()
+        self.assertEqual(self.written(f)['resync'], 'Resync: Your game is loading (73 s since the Resync).')
+
+    def test_an_ordinary_continue_has_no_line(self):
+        rejoin.RESYNC_T0[0] = self.mono[0] - 30   # a clock left over from a resync that never reached its first step
+        f = self.feed()
+        f.begin('continue', {})
+        f.phase('preparing', ['Preparing the saved game'], {})
+        f.phase('loading', ['Loading'], {'load_in': 5})
+        self.mono[0] += 40
+        f.tick()
+        self.assertEqual(self.written(f)['title'], 'Continuing your saved game')
+        self.assertNotIn('resync', self.written(f))
+
+    def test_a_joiners_round_mark_never_reaches_a_later_wait(self):
+        rejoin.RESYNC_T0[0] = self.mono[0]
+        f = self.feed()
+        f.rejoin('join', {'phase': 'saving'}, {'slot': 2})
+        f.event('round', host=False)
+        f.begin('join', {})                   # the restart's own wait goes on: the mark is used up
+        f.tracker.close()
+        f.begin('continue', {})               # a later Continue on the page
+        f.tick()
+        self.assertNotIn('resync', self.written(f))
+
     def test_an_ordinary_load_has_no_line(self):
         rejoin.RESYNC_T0[0] = self.mono[0] - 5   # a clock left over: still no line outside a resync's restart
         f = self.feed()

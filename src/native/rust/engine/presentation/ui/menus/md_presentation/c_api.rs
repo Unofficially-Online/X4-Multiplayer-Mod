@@ -9,14 +9,11 @@ use x4::data::script_node;
 use x4::{Address, CText};
 
 use super::state::STATE;
-use super::types::{ACTIONS, FADE, HELP_LAST, OPEN_MENU};
+use super::types::{ACTIONS, FADE, HELP_LAST, OPEN_MENU, PLAYER_SLOTS, SHOW_NOTIFICATION};
 use super::{help_set, hook_install, hook_restore, lua_export, owner_filter, signals, status_write};
 
 /// An MD action's execute (node, execution, frame) (C: mdp_fn).
 pub type ActionFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
-
-/// The player slots (pilot_slots' PILOT_SLOTS).
-pub const PLAYER_SLOTS: u32 = 8;
 
 /// One wrapped action's call: the rules, then X4's own execute (C: mdp_run).
 fn run(i: usize, node: *mut c_void, execution: *mut c_void, frame: *mut c_void) {
@@ -39,6 +36,26 @@ pub fn own_slot() -> u32 {
 /// The slot owning the MD cue whose frame runs now, 0 none (mission_owners' mpp_show_slot()).
 pub fn show_slot() -> u32 {
     show_slot_c()
+}
+
+/// Fleet-ship presentation slot, 0 none (mission_owners' mpp_present_slot()).
+pub fn present_slot() -> u32 {
+    present_slot_c()
+}
+
+/// Current script frame kind (SCRIPT_RNG_MD = 2, SCRIPT_RNG_AI = 1, 0 none).
+pub fn frame_kind() -> u32 {
+    frame_kind_c()
+}
+
+/// Current script frame path (`<script>.<root>.<...>.<cue>`), empty when unavailable.
+pub fn frame_name() -> CText {
+    frame_name_c()
+}
+
+/// Company faction pointer of slot `k`, null when unavailable (mission_owners' mpp_faction_of).
+pub fn slot_faction(k: u32) -> Address {
+    slot_faction_c(k)
 }
 
 /// Owner of the conversation event being delivered on the frame thread.
@@ -136,6 +153,7 @@ x4::c_api! {
         mdp_menu_cancelled: Volatile<i64> = STATE.menu_cancelled;
         mdp_menu_talk_held: Volatile<i64> = STATE.menu_talk_held;
         mdp_help_held: Volatile<i64> = STATE.help_held;
+        mdp_notify_held: Volatile<i64> = STATE.notify_held;
         mdp_signal_count: c_uint = STATE.signals.count;
         mdm_armed: c_int = STATE.menu_state_armed;
         mdm_why: CText = STATE.menu_state_why;
@@ -181,6 +199,10 @@ x4::c_api! {
         fn accept_ui_c() -> c_int = "accept_ui()";
         fn own_slot_c() -> c_uint = "stats.slot";
         fn show_slot_c() -> c_uint = "mpp_show_slot()";
+        fn present_slot_c() -> c_uint = "mpp_present_slot()";
+        fn frame_kind_c() -> c_uint = "script_rng_current ? script_rng_current->id.kind : 0u";
+        fn frame_name_c() -> CText = "script_rng_current ? script_rng_current->id.name : \"\"";
+        fn slot_faction_c(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
         fn conversation_owner_c() -> c_uint = "cvo_owner_now()";
         fn event_slot_c() -> c_uint = "cvo_event_slot_now()";
         fn scope_slot_c() -> c_uint = "pstk_scope_slot";
@@ -202,6 +224,7 @@ x4::c_api! {
         MDP_SIGNALS = signals::LIMIT;
         MDP_SIGNAL_TICKS = signals::TICKS;
         MDP_ACTIONS = ACTIONS;
+        MDP_SHOW_NOTIFICATION = SHOW_NOTIFICATION;
         MDP_OPEN_MENU = OPEN_MENU;
         MDP_HELP_LAST = HELP_LAST;
         MDP_FADE = FADE;

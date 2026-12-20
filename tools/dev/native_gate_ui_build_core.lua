@@ -24,10 +24,10 @@ K.SCOPES={
  InteractMenu={'buttonDeployToStation'},                                              -- hiring a builder (or sending the own one)
 }
 -- Station construction (reports/LOCKSTEP-UI-CONSTRUCT-20261101.txt) and, for own companies, a ship's purchase, upgrade,
--- repair and sale: these scopes are open to every slot in factions mode too (the native half runs their records in the
--- slot's faction scope, the trade family's; without it they are refused); every other scope stays slot 1's there and
--- refuses the click for slots 2+ before anything runs.
-K.CONSTRUCTION={['ShipConfigurationMenu.buttonConfirm']=true,['MapMenu.buttonSellShips']=true,['script.buy']=true,['script.sell']=true,['script.repair']=true,['StationConfigurationMenu.buttonConfirmMoney']=true,['StationConfigurationMenu.buttonSetMoneyToEstimate']=true,
+-- repair, sale and equipment/paint mods: these scopes are open to every slot in factions mode too (the native half runs
+-- their records in the slot's faction scope, the trade family's; without it they are refused); every other scope stays
+-- slot 1's there and refuses the click for slots 2+ before anything runs.
+K.CONSTRUCTION={['ShipConfigurationMenu.buttonConfirm']=true,['ShipConfigurationMenu.buttonInstallMod']=true,['MapMenu.buttonSellShips']=true,['script.buy']=true,['script.sell']=true,['script.repair']=true,['StationConfigurationMenu.buttonConfirmMoney']=true,['StationConfigurationMenu.buttonSetMoneyToEstimate']=true,
  ['StationConfigurationMenu.buttonBuyPlot']=true,['StationConfigurationMenu.buttonConfirm']=true,['MapMenu.buttonBuyPlot']=true,
  ['MapMenu.selectCV']=true,['InteractMenu.buttonDeployToStation']=true,
  ['script.plan']=true,['script.budget']=true,['script.hire']=true,['script.cancel']=true}
@@ -82,6 +82,11 @@ K.OTHER_SHIP_REFUSED="Multiplayer: that ship is another player's, or another pla
 -- parts (a large station plan: one part a step) tells its sender that it is being sent, at the start and every
 -- K.SEND_NOTICE_TICKS steps with the parts arrived; a batch dropped on the way (the check, the stall sweep) tells it that
 -- nothing happened. The plan's menu wait (K.plan_wait) is kept one second longer for every K.SEND_STEPS_PER_S parts.
+-- The owner's report of 19 Dec (player 2): 'there shouldn't be a banner when i send a station plan it should just work':
+-- X4 shows nothing while a plan is sent for player 1, so a plan on its way is silent for every player (rows only:
+-- UI_BUILD_SENDING / UI_BUILD_SENDING_PART / UI_BUILD_SENT); K.SEND_NOTICES (tests only) brings the old lines back. Only a
+-- plan that truly did not arrive (K.SEND_LOST) or that cannot be sent at all (K.LONG_TOO_LARGE) is told.
+K.SEND_NOTICES=false
 K.SEND_NOTICE_PARTS=8
 K.SEND_NOTICE_TICKS=150
 K.SEND_STEPS_PER_S=5
@@ -117,6 +122,92 @@ K.AFTER={
  -- Confirm module changes: the menu's timed reload of the station's plan waits for the apply
  ['StationConfigurationMenu.buttonConfirm']=function(menu,S) menu.updatePlan=nil;S.plan_pending=true;K.plan_wait(S,menu) end,
 }
+-- Confirm presses while this player's own long batch is still on its way (S.sending: a large station plan, one part a
+-- step): the owner's game of 19 Dec, player 2: 13 presses of the same 129-module plan = 13 whole sends of 118 parts
+-- each, one after another (about 70 s of queue). Now a press whose menu plan equals the one on its way sends nothing
+-- (UI_BUILD_CONFIRM_SAME); a press with another plan is held, the latest wins, and goes out as this player's click once
+-- the one on its way has landed or was lost (UI_BUILD_CONFIRM_HELD / _SENT), or at once when the menu closes. Only the
+-- sender decides; what goes out is the stock Confirm's batch as before, applied at the same step on every client.
+K.HOLD={['StationConfigurationMenu.buttonConfirm']=true}
+K.HOLD_CLOSE={StationConfigurationMenu='cleanup'}
+K.PLAN_TEXT_MAX=200000
+K.CONFIRM_LOST='Multiplayer: your last change to the station plan was not sent (the station menu was closed before the plan sent before it had arrived) - open the station and press Confirm again.'
+-- The menu's plan (menu.constructionplan, with its loadouts) as one canonical text; nil and why when it holds a value
+-- that has no canonical text (a function, a userdata): then a press is never taken for the same plan.
+function K.plan_text(menu)
+ local plan=type(menu)=='table' and menu.constructionplan
+ if type(plan)~='table' then return nil,'no_plan' end
+ local out,n,open={},0,{}
+ local function put(s) n=n+1;out[n]=s;if n>K.PLAN_TEXT_MAX then error('size',0) end end
+ local function less(a,b) local ta,tb=type(a),type(b);if ta~=tb then return ta<tb end;return a<b end
+ local function walk(v,depth)
+  local t=type(v)
+  if t=='number' then put(string.format('%.17g',v))
+  elseif t=='string' then put('s'..#v..':'..v)
+  elseif t=='boolean' then put(v and 'T' or 'F')
+  elseif t=='table' then
+   if depth>10 or open[v] then error('shape',0) end
+   open[v]=true
+   local keys={}
+   for k in pairs(v) do
+    local kt=type(k)
+    if kt~='string' and kt~='number' then error('key',0) end
+    keys[#keys+1]=k
+   end
+   table.sort(keys,less)
+   put('{')
+   for _,k in ipairs(keys) do walk(k,depth+1);walk(v[k],depth+1) end
+   put('}')
+   open[v]=nil
+  else error(t,0) end
+ end
+ local ok,why=pcall(walk,plan,0)
+ if not ok then return nil,tostring(why) end
+ return table.concat(out,'|',1,n)
+end
+-- At a press of a held function (the wrapper, a local phase): true when the press is taken here (held or the same).
+function K.confirm_hold(S,menu,scope,args)
+ local p=S.p
+ local station=K.menu_station(p,menu)
+ local text=K.plan_text(menu)
+ if S.confirm_release or not S.sending then
+  S.last_plan={station=station,text=text}
+  return false
+ end
+ local log=p.log or function() end
+ if text and S.last_plan and S.last_plan.station==station and S.last_plan.text==text then
+  if S.confirm_held then log('UI_BUILD_CONFIRM_UNHELD tick='..tostring(S.tick or '-')..' station='..tostring(station)) end
+  S.confirm_held=nil   -- the latest press wins: the plan on its way
+  log('UI_BUILD_CONFIRM_SAME tick='..tostring(S.tick or '-')..' station='..tostring(station)..' seq='..tostring(S.sending.seq))
+  return true
+ end
+ S.confirm_held={menu=menu,scope=scope,station=station,args=args,at=S.tick}
+ log('UI_BUILD_CONFIRM_HELD tick='..tostring(S.tick or '-')..' station='..tostring(station)..' seq='..tostring(S.sending.seq)..
+  ' same='..(text and 'no' or 'unknown'))
+ return true
+end
+-- The held press goes out (how: 'landed' from the frame, 'close' from the menu's close): as this player's click.
+function K.confirm_release(S,how)
+ local p=S.p
+ local h=S.confirm_held
+ S.confirm_held=nil
+ if not h then return end
+ local log=p.log or function() end
+ local m=h.menu
+ if how~='close' and (K.shown_menu(p,m.name)~=m or K.menu_station(p,m)~=h.station) then
+  log('UI_BUILD_CONFIRM_DROPPED tick='..tostring(S.tick or '-')..' station='..tostring(h.station)..' why=menu_gone')
+  if p.notify then pcall(p.notify,K.CONFIRM_LOST) end
+  return
+ end
+ local fn=m[h.scope:match('%.(.+)$')]
+ S.confirm_release=true
+ local ok,a,b
+ if how=='close' and p.gate.ui_replay_local()==1 then ok,a=pcall(fn,unpack(h.args,1,h.args.n))
+ else ok,a,b=pcall(K.as_click,p,fn,unpack(h.args,1,h.args.n)) end
+ S.confirm_release=nil
+ log('UI_BUILD_CONFIRM_SENT tick='..tostring(S.tick or '-')..' station='..tostring(h.station)..' how='..how..
+  ' ok='..tostring(ok)..(ok and a==false and (' why='..tostring(b)) or '')..(not ok and (' why='..tostring(a)) or ''))
+end
 -- The stock struct layouts the native half reads and builds: size and the offsets it relies on (the menus' ffi.cdef;
 -- a difference refuses the arming, a type no menu declared yet is only reported).
 K.LAYOUTS={
@@ -344,6 +435,12 @@ end
 -- commit of this station lands, then the planned sequence is no longer the base read at the click), another player's
 -- commit of the station this menu shows from its apply (K.plan_settle_begin, while this player has no changes).
 K.PLAN_SETTLE_LIMIT=20
+K.PLAN_LANDED_SETTLE=3   -- seconds after this client's own commit landed: the menu is drawn again even if the planned sequence kept its base
+function K.now(p)
+ local env=p and p.env
+ if env and env.getElapsedTime then local ok,t=pcall(env.getElapsedTime);if ok and type(t)=='number' then return t end end
+ return os.clock()
+end
 K.PLAN_WHAT='^SetConstructionSequenceFromConstructionMap task=(%d) plan=(%x+) base=(%x+) station=(%d+)'
 -- The station of the batch's plan commit (its apply's row), or nil; the open station menu's station as decimal digits.
 function K.plan_station(seen)
@@ -363,7 +460,9 @@ function K.plan_wait(S,menu)
  local base=id and planned and planned(id)
  if S.plan_waiting then S.plan_waiting.cancel();S.plan_waiting=nil end
  if not (U and U.wait and base) then return end
- local task
+ -- the menu had unconfirmed changes at the click (the wrapper reads it before the stock Confirm; unknown: as changed)
+ local changed=S.click_changes~=false
+ local task,landed_at,why
  local w
  -- a plan in many parts (S.sending: the session's sent()) arrives part by part: the wait is kept that much longer
  local keep=K.PLAN_SETTLE_LIMIT+(S.sending and math.ceil(S.sending.parts/K.SEND_STEPS_PER_S) or 0)
@@ -374,21 +473,68 @@ function K.plan_wait(S,menu)
    local t1,_,_,s=what:match(K.PLAN_WHAT)
    if t1 and s~=id then return false end
    task=t1 or 'skipped'
+   why=not t1 and what:match('skipped=(%S+)') or nil
+   landed_at=K.now(p)
    return true
   end,
-  -- X4's build storage took the task over: the planned sequence is no longer the one the plan was made against
+  -- X4's build storage took the task over: the planned sequence is no longer the one the plan was made against; or
+  -- K.PLAN_LANDED_SETTLE seconds after the landing anyway (a plan equal to the station's planned one never changes it:
+  -- the owner's game of 19 Dec, player 2, nine Confirms in a row each waited the whole keep and the menu never redrew)
   after=function()
    if task~='1' or K.PLAN_SETTLE_OFF then return true end
    local fp=planned(id)
-   return fp==nil or fp~=base
+   if fp==nil or fp~=base then return true end
+   return landed_at~=nil and K.now(p)-landed_at>=K.PLAN_LANDED_SETTLE
   end,
   redraw=function()
    if S.plan_waiting==w then S.plan_waiting=nil end
-   local m=K.shown_menu(p,'StationConfigurationMenu')
-   if m and K.menu_station(p,m)==id then m.updatePlan=p.env.getElapsedTime and p.env.getElapsedTime() or 0 end
+   local fp=planned(id)
+   local taken=fp~=nil and fp~=base
+   -- the stock reload (the station's planned sequence into the editor) only when it shows what the player confirmed:
+   -- X4 took the plan, or the player had no changes. Else the editor keeps the player's changes and one line says why
+   -- (the owner's game of 19 Dec 2026, player 2: the reload drew the station's old plan over his edits, 'reset the plan')
+   if taken or not changed or K.PLAN_SETTLE_OFF then
+    local m=K.shown_menu(p,'StationConfigurationMenu')
+    if m and K.menu_station(p,m)==id then m.updatePlan=p.env.getElapsedTime and p.env.getElapsedTime() or 0 end
+   else
+    K.plan_kept(S,id,task,why)
+   end
+   -- X4 had not yet taken the plan over: drawn once more when it has (display only)
+   if task=='1' and not taken and not K.PLAN_SETTLE_OFF then K.plan_late(p,U,id,base,planned) end
   end}
  S.plan_waiting=w
  return w
+end
+-- One line for an own Confirm whose plan is not the station's plan (K.plan_wait): by what its commit did on every client.
+K.PLAN_SKIPPED={plan_changed='the station\'s plan changed before yours arrived',plot_changed='the plot changed before your plan arrived',
+ owner='the station is not your company\'s',gone='the station is gone',plan_off='station plans are not shared in this session',
+ macro='a module of it is unknown to another player\'s game',connection='a module connection of it is unknown to another player\'s game'}
+function K.plan_kept_text(task,why)
+ if task=='1' then
+  return 'Multiplayer: your station plan reached every player, but the station has not switched to it yet. Your changes stay in the editor.'
+ elseif task=='0' then
+  return 'Multiplayer: your station plan was not taken - X4 made no build task from it. Your changes stay in the editor.'
+ elseif task=='skipped' then
+  return 'Multiplayer: your station plan was not applied - '..(K.PLAN_SKIPPED[why or ''] or tostring(why or 'refused'))..'. Your changes stay in the editor.'
+ end
+ return 'Multiplayer: your station plan has not arrived yet. Your changes stay in the editor; press Confirm again if it does not.'
+end
+function K.plan_kept(S,id,task,why)
+ local p=S.p
+ p.log(string.format('UI_BUILD_PLAN_KEPT tick=%s station=%s task=%s why=%s',tostring(S.tick or '-'),tostring(id),tostring(task or '-'),tostring(why or '-')))
+ if p.notify then pcall(p.notify,K.plan_kept_text(task,why)) end
+end
+-- The second drawing of K.plan_wait: the planned sequence leaves the commit's base later than K.PLAN_LANDED_SETTLE (only
+-- then: at the end of its keep without that, the editor keeps what it shows).
+function K.plan_late(p,U,id,base,planned)
+ U.wait{name='station_plan_late',landed=false,keep=K.PLAN_SETTLE_LIMIT,local_call=false,
+  after=function() local fp=planned(id);return fp==nil or fp~=base end,
+  redraw=function()
+   local fp=planned(id)
+   if fp~=nil and fp==base then return end
+   local m=K.shown_menu(p,'StationConfigurationMenu')
+   if m and K.menu_station(p,m)==id then m.updatePlan=p.env.getElapsedTime and p.env.getElapsedTime() or 0 end
+  end}
 end
 -- The measurement at every plan apply this menu sees: its station's planned sequence then, the plan the map shows.
 function K.plan_row(S,p,station,slot,seen)
@@ -550,6 +696,12 @@ function K.session(p)
  local S={applying=false,captured=0,refused=0,scopes=0,batches=0,wrapped={},guarded={},build=build,assets=assets,plots={},p=p}
  local function on(id) local f=K.LUA_FAMILY[id];return (f=='build' and build) or (f=='assets' and assets) end
  local own_slot=p.own_slot or 1
+ -- every line this family puts on the screen is also a row (UI_BUILD_NOTICE): a proof counts them
+ if p.notify and not p.notify_rows then
+  local shown=p.notify
+  p.notify=function(text) log('UI_BUILD_NOTICE tick='..tostring(S.tick or '-')..' text='..tostring(text));return shown(text) end
+  p.notify_rows=true
+ end
  local trade=math.floor(p.mask/K.ORDER_FAMILY.trade)%2==1
  -- The order entries a hire needs, opened in the order block when their calls are all captured.
  if build and R and R.unblocked then
@@ -573,7 +725,7 @@ function K.session(p)
   if parts<K.SEND_NOTICE_PARTS then return end   -- a short batch: no notice (an earlier long one keeps its own)
   S.sending={parts=parts,seq=seq,at=S.tick or 0}
   log('UI_BUILD_SENDING tick='..tostring(S.tick or '-')..' parts='..parts..' seq='..tostring(seq))
-  if p.notify then pcall(p.notify,K.sending_text(0,parts)) end
+  if K.SEND_NOTICES and p.notify then pcall(p.notify,K.sending_text(0,parts)) end
  end
  S.sent=sent
  local function lost(tick,why)
@@ -595,8 +747,8 @@ function K.session(p)
    pcall(p.notify,tostring(why)=='other_slot_ship' and K.OTHER_SHIP_REFUSED or 'Multiplayer: '..what..' is not shared for your slot yet - nothing happened.')
   end
  end
- -- A Lua record into this client's open batch (the native half orders it with the claimed calls); inside a station
- -- construction scope it is marked as such (factions mode: the slot's own faction pays at the apply).
+ -- A Lua record into this client's open batch (the native half orders it with the claimed calls); inside a construction
+ -- or ship-config scope it is marked as such (factions mode: the slot's own faction pays or signals hull repairs at apply).
  local function add(id,...)
   local hex,why=core.encode_call({...},select('#',...),R.ctx)
   if not hex then return refuse(K.LUA[id],why) end
@@ -667,12 +819,27 @@ function K.session(p)
      if type(orig)=='function' then
       local scope=menu.name..'.'..name
       local after=K.AFTER[scope]
+      local hold=K.HOLD[scope]
       menu[name]=function(...)
+       if hold and gate.ui_replay_local()==1 and K.confirm_hold(S,menu,scope,pack(...)) then return end
+       if after then S.click_changes=menu.haschanges and true or false end
        local results=pack(S.with_scope(scope,orig,...))
        if after and gate.ui_replay_local()==1 then pcall(after,menu,S) end
        return unpack(results,1,results.n)
       end
       count=count+1
+     end
+    end
+    -- the menu closes with a held Confirm: it goes out now (queued behind the plan on its way), before the stock close
+    local close=K.HOLD_CLOSE[menu.name]
+    local close_orig=close and menu[close]
+    if type(close_orig)=='function' then
+     menu[close]=function(...)
+      if S.confirm_held and S.confirm_held.menu==menu then
+       local ok,why=pcall(K.confirm_release,S,'close')
+       if not ok then log('UI_BUILD_MENU_ERROR tick='..tostring(S.tick or '-')..' confirm why='..tostring(why)) end
+      end
+      return close_orig(...)
      end
     end
     log('UI_BUILD_SCOPES menu='..menu.name..' functions='..count)
@@ -805,6 +972,11 @@ function K.session(p)
   local drawn,why=pcall(K.overview_frame,S,p,R,env.getElapsedTime and env.getElapsedTime() or 0)
   if not drawn then log('UI_BUILD_MENU_ERROR tick='..tick..' overview why='..tostring(why)) end
   run_script(tick)
+  -- a Confirm held while this player's plan was on its way: that one landed or was lost, the held one goes out now
+  if S.confirm_held and not S.sending then
+   local ok,cwhy=pcall(K.confirm_release,S,'landed')
+   if not ok then log('UI_BUILD_MENU_ERROR tick='..tick..' confirm why='..tostring(cwhy)) end
+  end
   gate.ui_build_flush()
   sent()
   -- a partial batch with no part for a long time (its player left): dropped on every client at this step
@@ -814,10 +986,11 @@ function K.session(p)
    if S.sending and math.floor(swept/2^(own_slot-1))%2==1 then lost(tick,'stall') end
   end
   -- this player's own plan on the way: how much of it has arrived
-  if S.sending and tick-S.sending.at>=K.SEND_NOTICE_TICKS and tick%K.SEND_NOTICE_TICKS==0 and p.notify then
+  if S.sending and tick-S.sending.at>=K.SEND_NOTICE_TICKS and tick%K.SEND_NOTICE_TICKS==0 then
    local arrived,parts=nil,nil
    if gate.ui_build_transfer then arrived,parts=gate.ui_build_transfer(own_slot) end
-   pcall(p.notify,K.sending_text(arrived or 0,parts or S.sending.parts))
+   log('UI_BUILD_SENDING_PART tick='..tick..' arrived='..tostring(arrived or 0)..' parts='..tostring(parts or S.sending.parts))
+   if K.SEND_NOTICES and p.notify then pcall(p.notify,K.sending_text(arrived or 0,parts or S.sending.parts)) end
   end
   local rows=gate.ui_build_refusals()
   if rows then for at,what,why in rows:gmatch('(%d+):([%w_]+):([%w_]+)') do

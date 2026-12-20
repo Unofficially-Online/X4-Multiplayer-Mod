@@ -58,8 +58,10 @@ pub const CREDIT_STUB: u32 = 0x20;
 pub const VIEW_STUB: u32 = 0x40;
 /// The live-view test's trampoline: its first two instructions, then on.
 pub const VIEW_TRAMPOLINE: u32 = 0x60;
+/// Company vision's stub for X4's owner test in Zone and Sector slot 129 (an object entered the space).
+pub const SPACE_STUB: u32 = 0x80;
 /// The bytes of company vision's page written (the rest stays int3).
-pub const VISION_WRITTEN: u32 = 0x80;
+pub const VISION_WRITTEN: u32 = 0xa0;
 /// The bytes of the SetKnown call through the vtable at the live-view entry (`call [rax+disp32]`).
 pub const CREDIT_CALL_BYTES: usize = 6;
 /// `nop`, after our 5-byte call in the 6 bytes of the SetKnown call.
@@ -70,6 +72,8 @@ pub const COMPANIES: usize = LAST_SLOT as usize;
 pub const SEEN_SLOTS: usize = 1 << 17;
 /// The source table's places (assets that are a company's radar source; a power of two).
 pub const SOURCE_SLOTS: usize = 1 << 14;
+/// The live test's cache: the most sectors and clusters one company's sources are counted in.
+pub const COVER_MAX: usize = 256;
 /// The most places one lookup probes before it gives up (the table counts it as full).
 pub const PROBE_LIMIT: usize = 64;
 /// Fibonacci hashing's multiplier for a runtime ID.

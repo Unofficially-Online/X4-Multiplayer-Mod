@@ -48,6 +48,8 @@ static void pstk_space(unsigned char active) {
         }
         input[0x9064] = 0;
         input[0x9062] = 0;
+        memset(pnat_fire.held, 0, sizeof(pnat_fire.held));
+        pnat_fire.primary = 0;
     }
     pstk_local_active = active ? 1 : 0;
     InterlockedIncrement64(&pstk_space_local);

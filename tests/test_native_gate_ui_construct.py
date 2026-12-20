@@ -82,15 +82,20 @@ class ClaimTests(unittest.TestCase):
         scoped = {'SetConstructionSequenceFromConstructionMap' if b else a for a, b in scoped}
         construction = {'SetConstructionSequenceFromConstructionMap', 'CancelConstruction', 'SetStationModuleLoadoutLevel',
                         'ReserveBuildPlot', 'ExtendBuildPlot', 'PayBuildPlotSize', 'RemoveBuildPlot2', 'RemoveBuildStorage'}
-        ships = {'AddBuildTask6', 'SetBuildTaskTransferredMoney', 'SellPlayerShip'}   # own companies: buy, upgrade, repair, sell
+        ships = {'AddBuildTask6', 'SetBuildTaskTransferredMoney', 'ClaimShip', 'SellPlayerShip',
+                 'PutShipIntoStorage', 'TakeShipFromInternalStorage', 'RequestShipFromInternalStorage2'}
+        mods = {'InstallWeaponMod', 'InstallEngineMod', 'InstallShieldMod', 'InstallGroupedWeaponMod',
+                'InstallShipMod', 'InstallPaintMod', 'DismantleWeaponMod', 'DismantleEngineMod',
+                'DismantleShieldMod', 'DismantleGroupedWeaponMod', 'DismantleShipMod'}
         boarding = {'CreateBoardingOperation', 'UpdateBoardingOperation', 'AddAttackerToBoardingOperation', 'UpdateAttackerOfBoardingOperation',
                     'RemoveAttackerFromBoardingOperation', 'StartBoardingOperation', 'AbortBoardingOperation'}   # the slot's own faction boards
         crew = {'PerformCrewExchange2', 'AssignHiredActor', 'ReassignPeople', 'RemovePerson', 'ReleasePersonFromCrewTransfer'}   # its own people
-        self.assertEqual(scoped, construction | ships | boarding | crew)
+        self.assertEqual(scoped, construction | ships | mods | boarding | crew)
         claims = {c['name']: c for c in uib.claims()}
         self.assertTrue(scoped <= set(claims))
         self.assertTrue(all(claims[n]['family'] == 'build' and claims[n]['slots'] == 'ANY' for n in construction))
         self.assertTrue(all(claims[n]['slots'] == 'ANY' for n in ships | crew))
+        self.assertTrue(all(claims[n]['slots'] in ('INVENTORY', 'INVENTORY_ARG') for n in mods))
 
     def test_the_pins_cover_every_function_the_commit_calls_or_mirrors(self):
         pins = set(int(m, 16) for m in re.findall(r'\{(?:0x([0-9a-f]+)u|UICONS_\w+),0x[0-9a-f]+,"[0-9a-f]{64}"\}', code(CONSTRUCT_H, True)) if m)
@@ -179,18 +184,19 @@ class CoreTests(unittest.TestCase):
             B.with_scope('StationConfigurationMenu.buttonConfirmMoney',function() ran[#ran+1]='budget';env.TransferPlayerMoneyTo(5,storage) end)
             B.with_scope('ShipConfigurationMenu.buttonConfirm',function() ran[#ran+1]='ship' end)
             B.with_scope('ShipConfigurationMenu.buttonInstallMod',function() ran[#ran+1]='mod' end)
+            B.with_scope('OtherMenu.buttonOther',function() ran[#ran+1]='other' end)
             return table.concat(ran,',')
           end
           B=new_cons({factions=true,slot=2});without=scopes(B)
           B=new_cons({factions=true,slot=2,mask=4096+8192+4+128+1024});with=scopes(B)
           B=new_cons({factions=true,slot=1});slot1=scopes(B)
         ''')
-        # own companies: a ship's purchase is slot 2's own too (its faction scope); a mod install stays slot 1's
-        self.assertEqual((g.without, g['with'], g.slot1), ('', 'budget,ship', 'budget,ship,mod'))
+        # own companies: ship purchase/mod install run in slot 2's faction scope; unlisted scopes stay slot 1's
+        self.assertEqual((g.without, g['with'], g.slot1), ('', 'budget,ship,mod', 'budget,ship,mod,other'))
         logs = uirep.values(g.logs)
         self.assertTrue(any('op=StationConfigurationMenu.buttonConfirmMoney why=needs_trade' in line for line in logs))
-        self.assertTrue(any('op=ShipConfigurationMenu.buttonInstallMod why=factions' in line for line in logs))
-        self.assertTrue(any('ShipConfigurationMenu.buttonInstallMod is not shared for your slot yet' in t for t in uirep.values(g.notices)))
+        self.assertTrue(any('op=OtherMenu.buttonOther why=factions' in line for line in logs))
+        self.assertTrue(any('OtherMenu.buttonOther is not shared for your slot yet' in t for t in uirep.values(g.notices)))
         self.assertEqual(added(g), ['1:1', '1:1'])
 
     def test_a_hire_needs_the_order_families_and_opens_the_deploy_entries(self):
@@ -277,6 +283,111 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(any('UI_BUILD_PLAN_APPLIED' in x and 'slot=2 station=777 task=1 base=00000000000000aa planned=00000000000000aa/0 map=3 shown=true' in x for x in logs), logs)
         self.assertTrue(any('UI_MENUS_WAIT' in x and 'name=station_plan_other state=done' in x for x in logs), logs)
         self.assertTrue(any('UI_MENUS_WAIT' in x and 'name=station_plan_other state=gone' in x for x in logs), logs)
+
+    def test_an_own_confirm_x4_has_not_taken_keeps_the_edits(self):
+        # the owner's game of 19 Dec (player 2, own companies): 'i keep confirming plan but nothing happens': nine
+        # Confirms landed (task=1) while the station's planned sequence kept the commit's base; each wait held the
+        # menu back for its whole keep (44 s) and was cancelled by the next click. Now the menu is drawn
+        # K.PLAN_LANDED_SETTLE seconds after the landing, and once more when X4 takes the plan over later.
+        lua, g = lua_client()
+        lua.execute(r"""
+          PLANNED={fp='00000000000000aa',n=129}
+          gate.ui_build_planned=function(id) return PLANNED.fp,PLANNED.n end
+          NOW=10
+          env.getElapsedTime=function() return NOW end
+          env.GetCurRealTime=function() return NOW end
+          STATION={name='StationConfigurationMenu',shown=true,container=make_id('777'),haschanges=true,constructionplan={1,2,3}}
+          MENUS={STATION}
+          local mask=4096+8192+4+128
+          R=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=mask,slot_ships=function() return SLOT_SHIPS end,own_slot=1,
+            menus=function() return MENUS end})
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=mask,replay=R,own_slot=1,menus=function() return MENUS end,
+            notify=function(text) notices[#notices+1]=text end}
+          R.frame(49)
+          w=X4LAN_UI_BUILD_CORE.plan_wait(B,STATION);opened=w~=nil
+          PARTS={aa=1}
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab base=00000000000000aa station=777'},{'done','batch seq=0 records=1'}}
+          DUE={[50]='1:80:aa'};R.frame(50);at_apply=STATION.updatePlan
+          DUE=nil;NOW=11;R.frame(51);waiting=STATION.updatePlan
+          NOW=10+X4LAN_UI_BUILD_CORE.PLAN_LANDED_SETTLE+0.1;R.frame(52);settled=STATION.updatePlan
+          STATION.updatePlan=nil
+          NOW=NOW+1;R.frame(53);still=STATION.updatePlan
+          PLANNED.fp='00000000000000cc'
+          NOW=NOW+1;R.frame(54);late=STATION.updatePlan;late_at=NOW
+        """)
+        self.assertTrue(g.opened)
+        self.assertIsNone(g.at_apply)
+        self.assertIsNone(g.waiting)
+        # the owner's game of 19 Dec (player 2): the reload at the settle drew the station's old plan over his edits
+        # ('reset the plan'). A plan X4 has not taken leaves the editor as it is, with one line why.
+        self.assertIsNone(g.settled)
+        self.assertIsNone(g.still)
+        self.assertAlmostEqual(g.late, g.late_at)       # drawn once X4 took the plan over
+        logs = uirep.values(g.logs)
+        self.assertTrue(any('UI_MENUS_WAIT' in x and 'name=station_plan state=done' in x for x in logs), logs)
+        self.assertTrue(any('UI_MENUS_WAIT' in x and 'name=station_plan_late state=done' in x for x in logs), logs)
+        self.assertTrue(any('UI_BUILD_PLAN_KEPT' in x and 'station=777 task=1' in x for x in logs), logs)
+        self.assertEqual(len(g.notices), 1)
+        self.assertIn('has not switched to it yet', g.notices[1])
+        self.assertIn('Your changes stay in the editor', g.notices[1])
+
+    def test_an_own_confirm_keeps_the_edits_unless_the_station_took_them(self):
+        # a Confirm without changes reloads at the settle as before (nothing to lose); a plan skipped on every client
+        # or one X4 made no task from keeps the edits with its reason; the second wait ending without X4 taking the
+        # plan leaves the editor alone too
+        lua, g = lua_client()
+        lua.execute(r"""
+          PLANNED={fp='00000000000000aa',n=129}
+          gate.ui_build_planned=function(id) return PLANNED.fp,PLANNED.n end
+          NOW=10
+          env.getElapsedTime=function() return NOW end
+          env.GetCurRealTime=function() return NOW end
+          STATION={name='StationConfigurationMenu',shown=true,container=make_id('777'),haschanges=false,constructionplan={1,2,3}}
+          MENUS={STATION}
+          local mask=4096+8192+4+128
+          R=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=mask,slot_ships=function() return SLOT_SHIPS end,own_slot=1,
+            menus=function() return MENUS end})
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=mask,replay=R,own_slot=1,menus=function() return MENUS end,
+            notify=function(text) notices[#notices+1]=text end}
+          R.frame(49)
+          -- no changes at the click: the reload at the settle
+          B.click_changes=false
+          X4LAN_UI_BUILD_CORE.plan_wait(B,STATION)
+          PARTS={aa=1,bb=1,cc=1,dd=1}
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000ab base=00000000000000aa station=777'},{'done','batch seq=0 records=1'}}
+          DUE={[50]='1:80:aa'};R.frame(50)
+          DUE=nil;NOW=10+X4LAN_UI_BUILD_CORE.PLAN_LANDED_SETTLE+0.1;R.frame(51);same=STATION.updatePlan;same_notices=#notices
+          -- the second wait ends without X4 taking it: no reload
+          STATION.updatePlan=nil;NOW=NOW+X4LAN_UI_BUILD_CORE.PLAN_SETTLE_LIMIT+1;R.frame(52);late_gone=STATION.updatePlan
+          -- skipped on every client (the station's plan changed meanwhile): the edits stay, the reason said
+          B.click_changes=true
+          X4LAN_UI_BUILD_CORE.plan_wait(B,STATION)
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap skipped=plan_changed'},{'done','batch seq=1 records=1'}}
+          DUE={[60]='1:80:bb'};NOW=NOW+1;R.frame(60);skipped=STATION.updatePlan;skipped_notices=#notices
+          -- X4 made no task from it
+          B.click_changes=true
+          X4LAN_UI_BUILD_CORE.plan_wait(B,STATION)
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=0 plan=0000000000000000 base=00000000000000aa station=777'},{'done','batch seq=2 records=1'}}
+          DUE={[70]='1:80:cc'};NOW=NOW+1;R.frame(70);refused=STATION.updatePlan
+          -- taken at once: the reload
+          B.click_changes=true
+          X4LAN_UI_BUILD_CORE.plan_wait(B,STATION)
+          STEPS={{'ran','SetConstructionSequenceFromConstructionMap task=1 plan=00000000000000dd base=00000000000000aa station=777'},{'done','batch seq=3 records=1'}}
+          PLANNED.fp='00000000000000dd'
+          DUE={[80]='1:80:dd'};NOW=NOW+1;R.frame(80);DUE=nil;NOW=NOW+0.1;R.frame(81);taken=STATION.updatePlan;taken_at=NOW
+        """)
+        self.assertIsNotNone(g.same)
+        self.assertEqual(g.same_notices, 0)
+        self.assertIsNone(g.late_gone)
+        self.assertIsNone(g.skipped)
+        self.assertIsNone(g.refused)
+        self.assertIsNotNone(g.taken)
+        notices = [g.notices[i] for i in range(1, len(g.notices) + 1)]
+        self.assertEqual(len(notices), 2, notices)
+        self.assertIn("the station's plan changed before yours arrived", notices[0])
+        self.assertIn('X4 made no build task from it', notices[1])
+        logs = uirep.values(g.logs)
+        self.assertTrue(any('UI_BUILD_PLAN_KEPT' in x and 'task=skipped why=plan_changed' in x for x in logs), logs)
 
     def test_an_own_confirm_reloads_through_the_shared_menu_wait(self):
         # the replay core's X4LAN_UI_MENUS wait, opened at the click: the commit of this station lands, then X4 takes it

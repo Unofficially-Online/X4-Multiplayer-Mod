@@ -25,6 +25,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mdp_menu_talk_held), vola
 _Static_assert(_Generic(&(mdp_menu_talk_held), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdp_menu_talk_held: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdp_help_held), volatile int64_t), "c_api.rs state mdp_help_held: not the C type");
 _Static_assert(_Generic(&(mdp_help_held), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdp_help_held: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mdp_notify_held), volatile int64_t), "c_api.rs state mdp_notify_held: not the C type");
+_Static_assert(_Generic(&(mdp_notify_held), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdp_notify_held: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdp_signal_count), unsigned), "c_api.rs state mdp_signal_count: not the C type");
 _Static_assert(_Generic(&(mdp_signal_count), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state mdp_signal_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdm_armed), int), "c_api.rs state mdm_armed: not the C type");

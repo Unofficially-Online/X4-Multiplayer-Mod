@@ -15,6 +15,7 @@ pub mod map_fresh;
 pub mod map_specs;
 pub mod mode_tint;
 pub mod own_predict_hud;
+pub mod p2_sensory;
 pub mod scan_long;
 pub mod scan_mode;
 pub mod ship_open;

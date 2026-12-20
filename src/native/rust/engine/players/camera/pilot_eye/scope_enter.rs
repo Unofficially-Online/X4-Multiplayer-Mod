@@ -8,7 +8,7 @@ use super::state::STATE;
 use super::types::{MOVEMENT, Pose, VIEW_BLOCK};
 
 /// The pose a bank's published entry holds now: X4's block, or the identity for NULL (C's memcpy).
-fn published_pose(published: Address) -> Pose {
+pub(super) fn published_pose(published: Address) -> Pose {
     if published.is_null() { identity() } else { published.load_plain::<Pose>() }
 }
 
@@ -23,11 +23,10 @@ fn block_fill(bank: u32, pose: &Pose) {
     }
 }
 
-/// Whether this scope presents this tick's pose: on, the copy built, a bank, the same ship; a walker still
-/// walking (a room move counted), a seat in the same rooms (the start of peye_enter).
-fn scope_matches(bank: u32, s: Slot, room1: Address) -> bool {
+/// Whether this scope presents this tick's pose: on, the copy built, a bank, the same ship and room.
+pub(super) fn scope_matches_parts(bank: u32, ship: Address, at: Address, room1: Address) -> bool {
     let key = STATE.key.get();
-    if !STATE.on.is_set() || !STATE.vt_ready.is_set() || bank > 1 || key[2] != s.ship() {
+    if !STATE.on.is_set() || !STATE.vt_ready.is_set() || bank > 1 || key[2] != ship {
         return false;
     }
     let walker = STATE.walk_fpc.get();
@@ -36,12 +35,35 @@ fn scope_matches(bank: u32, s: Slot, room1: Address) -> bool {
             STATE.walk_stale.fetch_add(1, Ordering::SeqCst);
             return false;
         }
-        if key[1] != room1 || key[3] != s.at() {
+        if key[1] != room1 || key[3] != at {
             STATE.walk_rooms.fetch_add(1, Ordering::SeqCst);
         }
         return true;
     }
-    key[1] == room1 && key[3] == s.at()
+    key[1] == room1 && key[3] == at
+}
+
+/// Enter `pilot_eye` for a single published `bank` using pre-captured `(ship, at, room1)` addresses.
+pub fn enter_parts(p1: Address, view: Address, bank: u32, ship: Address, at: Address, room1: Address) {
+    STATE.live.set(false);
+    STATE.published.set(false);
+    if !scope_matches_parts(bank, ship, at, room1) {
+        return;
+    }
+    controller_swap(p1);
+    // Both poses or neither: the camera (live) and the HUD's anchor (published) must agree.
+    if !STATE.live.is_set() {
+        return;
+    }
+    let at_block = view.offset(VIEW_BLOCK);
+    let published = at_block.load_plain::<Address>();
+    block_fill(bank, &published_pose(published));
+    STATE.block_at.set(at_block);
+    STATE.block_saved.set(published);
+    STATE.bank.set(bank);
+    at_block.store_plain(c_api::block_address(bank));
+    STATE.published.set(true);
+    STATE.scopes.fetch_add(1, Ordering::SeqCst);
 }
 
 /// The canonical player's controller takes the copy when it wears the stock vtable; another class is counted
@@ -69,32 +91,19 @@ fn controller_swap(p1: Address) {
 /// In pres_enter, after the identity: both poses of the canonical player p1 (view = its cache entry of this bank;
 /// a walker's own pose in its room now, none for a walker that stopped since the update) (peye_enter).
 pub fn enter(p1: Address, view: Address, bank: u32, s: Slot, room1: Address) {
-    STATE.live.set(false);
-    STATE.published.set(false);
-    if !scope_matches(bank, s, room1) {
-        return;
-    }
-    controller_swap(p1);
-    // Both poses or neither: the camera (live) and the HUD's anchor (published) must agree.
-    if !STATE.live.is_set() {
-        return;
-    }
-    let at = view.offset(VIEW_BLOCK);
-    let published = at.load_plain::<Address>();
-    block_fill(bank, &published_pose(published));
-    STATE.block_at.set(at);
-    STATE.block_saved.set(published);
-    STATE.bank.set(bank);
-    at.store_plain(c_api::block_address(bank));
-    STATE.published.set(true);
-    STATE.scopes.fetch_add(1, Ordering::SeqCst);
+    enter_parts(p1, view, bank, s.ship(), s.at(), room1);
 }
 
 /// In pres_enter, right after `enter`: the published pose of the OTHER view bank, which the frame thread's readers
 /// use between two swaps (the HUD's camera rotation); its pointer goes back at the exit (peye_enter_main).
 pub fn enter_main(view: Address, bank: u32) {
     STATE.main_published.set(false);
-    if !STATE.published.is_set() || view.is_null() || bank > 1 || bank == STATE.bank.get() {
+    if crate::perf::pres_hooks::active_for_client2()
+        || !STATE.published.is_set()
+        || view.is_null()
+        || bank > 1
+        || bank == STATE.bank.get()
+    {
         return;
     }
     let at = view.offset(VIEW_BLOCK);

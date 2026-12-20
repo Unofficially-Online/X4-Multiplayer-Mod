@@ -136,6 +136,13 @@ def tools_lines():
     return native_gate_save_lines
 
 
+def tools_fast_pack():
+    if str(DEV) not in sys.path:
+        sys.path.insert(0, str(DEV))
+    import resync_fast_pack
+    return resync_fast_pack
+
+
 def tools():
     sys.path.insert(0, str(DEV))
     sys.path.insert(0, str(ROOT / 'tools'))
@@ -272,6 +279,16 @@ def gz_lines(path):
 # unpacked (2.5x the upload) for ~1 s saved here.
 GZ_THREADS_SWITCH = 'X4MP_GZ_THREADS'
 GZ_PIECE = 4 << 20
+# Opt-in parallel deterministic single-member RFC-1952 deflate packing (_ParallelGzip), overlapped with copy /
+# copy-beside-scan. Single-member is required by X4's CheckGzipHeader() (multi-member ISIZE fails save load).
+# OFF by default so savepack's single-thread gzip expectations stay 100% bit-identical.
+FAST_RESYNC_PACK_SWITCH = 'X4LS_FAST_RESYNC_PACK'
+
+
+def fast_resync_pack_on(environ=None):
+    """Whether X4LS_FAST_RESYNC_PACK is enabled (default OFF to keep savepack single-thread parity)."""
+    environ = os.environ if environ is None else environ
+    return str(environ.get(FAST_RESYNC_PACK_SWITCH, '')).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def gz_threads(environ=None):
@@ -281,6 +298,61 @@ def gz_threads(environ=None):
     if value.isdigit():
         return max(1, min(16, int(value)))
     return max(1, min(4, (os.cpu_count() or 1) - 1)) if value == 'auto' else 1
+
+
+class _FastResyncPackWriter:
+    """File-like context manager backed by resync_fast_pack.OverlappedPreparePacker.
+
+    Writes deterministic RFC-1952 concatenated gzip members across worker threads (MTIME=0, OS=0xff)
+    so output bytes are identical across worker counts and decompress identically to gzip.GzipFile.
+    """
+
+    def __init__(self, path, level=1, workers=None, block_size=None):
+        rfp = tools_fast_pack()
+        self._file = open(path, 'wb')
+        self._packer = rfp.OverlappedPreparePacker(
+            self._file,
+            workers=workers,
+            level=level,
+            block_size=block_size or rfp.DEFAULT_BLOCK_SIZE,
+        )
+        self._raw_bytes = 0
+        self._closed = False
+        self.result = None
+
+    def write(self, data):
+        n = self._packer.write(data)
+        self._raw_bytes += n
+        return n
+
+    def flush(self):
+        self._file.flush()
+
+    def tell(self):
+        return self._raw_bytes
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.result = self._packer.finish()
+        finally:
+            self._file.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.close()
+        elif not self._closed:
+            self._closed = True
+            try:
+                self._packer._close_pool()
+            finally:
+                self._file.close()
+        return False
 
 
 import io as _io
@@ -340,11 +412,21 @@ class _ParallelGzip(_io.RawIOBase):
             super().close()
 
 
-def gz_writer(path, level=1, threads=None):
+def gz_writer(path, level=1, threads=None, *, fast_pack=None, block_size=None):
     """The copy, written through one buffer (GzipFile.write is Python per call) at a fast level: a continued session's own file
     (rf1, 7 Dec: level 5 and a write per line were a quarter of the copy's time). X4 loads any level. threads: gz_threads()
-    when None; more than one: _ParallelGzip (resync-time-6: ~2.5 s of a 330 MB text on one core)."""
+    when None; more than one: _ParallelGzip (resync-time-6: ~2.5 s of a 330 MB text on one core). When opt-in
+    X4LS_FAST_RESYNC_PACK=1 (or fast_pack=True) is set, streams a deterministic single-member parallel RFC-1952 gzip
+    (_ParallelGzip) so X4's CheckGzipHeader() validates the full uncompressed ISIZE while scaling across cores."""
     import io
+    use_fast = fast_resync_pack_on() if fast_pack is None else bool(fast_pack)
+    if use_fast:
+        if threads is not None:
+            workers = max(1, int(threads))
+        else:
+            env_threads = gz_threads()
+            workers = env_threads if str(os.environ.get(GZ_THREADS_SWITCH, '')).strip() else max(1, min(os.cpu_count() or 1, 8))
+        return io.BufferedWriter(_ParallelGzip(path, level, workers, piece=block_size or GZ_PIECE), 1 << 20)
     threads = gz_threads() if threads is None else threads
     if threads > 1:
         return io.BufferedWriter(_ParallelGzip(path, level, threads), 1 << 20)
@@ -1565,7 +1647,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         wanted = s.players[0] if len(s.players) == 1 else None
     if wanted is None:
         log("player references: X4's own player object is not named by the sidecar; not repointed")
-        return {'keep': None, 'edits': dict(active), 'block': None, 'missions': missions}
+        return {'keep': None, 'edits': dict(active), 'block': None, 'missions': refs.listed_owners(s, missions)}
     removed = {o for o in s.players if o != wanted}
     findings, counts = refs.judge(s, objects, removed, scripts, wanted)
     try:
@@ -1589,7 +1671,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         else:
             edits[line] = edit
     return {'keep': f'{wanted:016x}', 'edits': edits, 'block': refs.block(p) if p and (p.entries or p.ships) else None,
-            'missions': missions}
+            'missions': refs.listed_owners(s, missions)}   # as the load lists them (refs.UNLISTED_SCRIPTS)
 
 
 def saved_game_of(sidecar):
@@ -1781,8 +1863,9 @@ def prepare(o, log=print):
                                build_play_overlay.PLAY_LUA_BLOCK)
     sessioned = time.monotonic()
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    fast_note = ', fast-resync-pack on' if fast_resync_pack_on() else ''
     log(f'continue: stages after the copy: header + places + components {looked - copied:.1f} s, session {sessioned - looked:.1f} s, '
-        f'overlay {time.monotonic() - sessioned:.1f} s (deflate threads {gz_threads()})')
+        f'overlay {time.monotonic() - sessioned:.1f} s (deflate threads {gz_threads()}{fast_note})')
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])
         sys.stderr.write(result.stderr[-3000:])

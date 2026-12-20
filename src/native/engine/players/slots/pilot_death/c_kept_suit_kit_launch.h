@@ -563,9 +563,15 @@ static int pvehk_launch(unsigned k, unsigned char *suit, unsigned char *ship) {
         pvehk_launch_skip("objects");
         return 0;
     }
-    unsigned char *zone = pvehk_zone_of(ship);
+    /* The linear controller's pose is interpreted in the suit's own parent zone; prefer the suit's zone
+     * (falling back to the ship's zone when the suit has no zone parent yet) so inter-zone differences
+     * between ship and suit never offset the suit by the zone origin delta (Known-Issue #35). */
+    unsigned char *zone = pvehk_zone_of(suit);
+    if (!zone) {
+        zone = pvehk_zone_of(ship);
+    }
     double now = 0;
-    void **vtable = NULL; /* the eject's: the zone of the ship */
+    void **vtable = NULL;
     if (!zone) {
         pvehk_launch_skip("zone");
         return 0;

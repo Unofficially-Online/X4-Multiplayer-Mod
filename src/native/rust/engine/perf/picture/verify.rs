@@ -65,4 +65,6 @@ pub(crate) fn selftest() -> bool {
         && super::wait::selftest()
         && picture_read::selftest()
         && crate::presentation::render::render_rng::early::selftest()
+        && super::tripwire::selftest()
+        && crate::presentation::render::render_display::ring_selftest()
 }

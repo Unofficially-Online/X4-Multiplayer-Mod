@@ -141,6 +141,7 @@ unsafe extern "C" {
     pub(crate) fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> c_int;
     pub(crate) fn sched_yield() -> c_int;
     pub(crate) fn sched_getaffinity(pid: c_int, size: usize, mask: *mut u64) -> c_int;
+    pub(crate) fn sched_setaffinity(pid: c_int, size: usize, mask: *const u64) -> c_int;
     pub(crate) fn sysconf(name: c_int) -> i64;
     pub(crate) fn getpid() -> c_int;
     pub(crate) fn kill(pid: c_int, signal: c_int) -> c_int;

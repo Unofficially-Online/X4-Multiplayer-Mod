@@ -20,6 +20,29 @@ fn dispatch(run: fn(usize, usize)) -> Option<(u64, u64)> {
     Some((costs[FRAME].cpu, costs[FRAME].missed))
 }
 
+/// The presentation window's job (window.rs): launched at the bank swap, not joined here.
+pub(super) fn window_submit(run: fn(usize, usize)) -> bool {
+    let mut batch = Batch::EMPTY;
+    batch.tick = gate::tick();
+    batch.jobs[FRAME] = Some(Job { width: 1, run, items: 1 });
+    pool::submit(batch)
+}
+
+/// The window's fence: the job's generation joined and checked against the tick it was launched in.
+pub(super) fn window_join(tick: u64, run: fn(usize, usize)) -> Option<(u64, u64)> {
+    if !pool::join() {
+        return None;
+    }
+    let mut batch = Batch::EMPTY;
+    batch.tick = tick;
+    batch.jobs[FRAME] = Some(Job { width: 1, run, items: 1 });
+    let costs = pool::costs();
+    if !batch.complete(tick, &costs) {
+        return None;
+    }
+    Some((costs[FRAME].cpu, costs[FRAME].missed))
+}
+
 /// Only the ordinary joined path may borrow, with no generation in flight.
 pub(crate) fn before_wait() {
     if picture::wait::enabled()

@@ -67,6 +67,18 @@ fn install_pose(view: Address, engine: Address, pose: &RawPose) -> bool {
     install(view, engine, |i| core::array::from_fn(|j| pose[i * 4 + j]))
 }
 
+/// One of our private blocks (the address test of the picture tripwire).
+pub fn private(block: Address) -> bool {
+    let first = c::private_block(0).value();
+    let end = c::private_block(ITEMS + OVERRIDES - 1).value().wrapping_add(x::BLOCK_BYTES);
+    (first..end).contains(&block.value())
+}
+
+/// `object`'s view cache holds one of our private blocks now, in either bank (guarded reads).
+pub fn overlaid(object: Address) -> bool {
+    (0..2).any(|bank| x::cache(object, bank).offset(x::BLOCK).read::<Address>().is_some_and(private))
+}
+
 /// Leave a foreign replacement alone and continue restoring the remaining blocks.
 pub fn restore() {
     for i in (0..c::swap_count.get()).rev() {

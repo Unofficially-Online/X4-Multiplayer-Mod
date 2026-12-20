@@ -55,6 +55,8 @@ x4::c_api! {
         fn display_pins() -> c_int = "rdisp_pins()";
         fn present_pins() -> c_int = "pres_pins()";
         fn present_slot() -> u32 = "pres_slot";
+        fn local_slot() -> u32 = "stats.slot";
+        fn view_mark(slot: u32) = "fpres_view_mark(slot)";
         fn pnat_base() -> Address = "(unsigned char *)pnat_base";
         fn swap8(slot: Address, expected: Address, value: Address, protect: c_int) -> c_int = "pnat_swap8((void *)slot, (void *)expected, (void *)value, protect)";
         fn hud_exact() -> u64 = "opred_hud_exact";

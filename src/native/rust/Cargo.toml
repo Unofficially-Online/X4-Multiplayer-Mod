@@ -1,10 +1,11 @@
 # The gate's Rust: linked into x4lan_gate_64.dll next to the C unit (docs/NATIVE-RUST.md).
 #   x4           the audited core: every unsafe line of the gate's Rust lives here
 #   engine       every ported module at its purpose path: safe Rust on top of x4 (docs/NATIVE-RUST.md)
+#   perf_engine  60 Hz native performance modules: safe Rust sibling of engine on top of x4
 #   gate         the one static library build_native_gate.py links (x4mp_gate.lib)
-#   cstubs       unit tests only: stand-ins for the core's C imports, so engine's #[test] binary links
+#   cstubs       unit tests only: stand-ins for the core's C imports, so engine/perf_engine #[test] binaries link
 [workspace]
-members = ["x4", "engine", "gate", "cstubs"]
+members = ["x4", "engine", "perf_engine", "gate", "cstubs"]
 resolver = "3"
 
 [workspace.package]
@@ -28,6 +29,17 @@ lto = "fat"
 codegen-units = 1
 debug = false
 incremental = false
+
+# Rapid iteration profile for `build_native_gate.py --fast`: opt-level 2 without LTO, parallel CGUs, incremental.
+[profile.fast]
+inherits = "release"
+opt-level = 2
+panic = "abort"
+lto = false
+codegen-units = 16
+debug = false
+incremental = true
+overflow-checks = false
 
 [profile.dev]
 panic = "abort"

@@ -34,19 +34,22 @@ fn deadline(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) ->
 
 /// Synchronize each mode, flushing the lookup frame first for modes that hide results.
 fn synchronize(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) -> bool {
-    if c::mode() >= DEADLINE {
-        c::locked(|| lookups_count::flush(tick));
-    }
     if c::mode() == SYNC {
-        builds_drain::drain(cache, timeout, true).is_some()
-    } else if c::mode() == DEADLINE {
-        deadline(cache, build, tick, timeout)
-    } else {
-        if c::adapt_replay() != 0 || tick < c::replay_until() {
-            inline_build::replay(cache, build);
-        }
-        c::locked(|| results_publish::agreed(cache, tick)) && c::read_failures() == 0
+        return builds_drain::drain(cache, timeout, true).is_some();
     }
+    if c::mode() == DEADLINE {
+        c::locked(|| lookups_count::flush(tick));
+        return deadline(cache, build, tick, timeout);
+    }
+    if c::adapt_replay() != 0 || tick < c::replay_until() {
+        c::locked(|| lookups_count::flush(tick));
+        inline_build::replay(cache, build);
+        return c::locked(|| results_publish::agreed(cache, tick)) && c::read_failures() == 0;
+    }
+    c::locked(|| {
+        lookups_count::flush(tick);
+        results_publish::agreed(cache, tick)
+    }) && c::read_failures() == 0
 }
 
 /// The one-time deadline drain contributes to total time but never to the largest frame hitch.

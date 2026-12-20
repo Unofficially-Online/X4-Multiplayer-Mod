@@ -14,18 +14,24 @@ static unsigned char *mdg_find_native(uint64_t runtime) {
     unsigned char *object = ((world_hash_find_fn)(X4P(MDG_FIND)))(map, runtime, 4);
     return object;
 }
-/* A live object of this runtime ID (not dead: +0xd3 = 2 is absent for the census too), its 9.00 class. */
-static unsigned char *mdg_live(unsigned char *object, uint64_t *runtime, uint32_t *type) {
-    uintptr_t vtable = 0;
+/* Live check when the caller already read and validated `vtable` in X4's image. */
+static unsigned char *mdg_live_known(unsigned char *object, uint64_t *runtime) {
     uint64_t id = 0;
     unsigned char life = 0;
-    if (!object || !mdg_read(object, &vtable, 8) || vtable < (uintptr_t)image ||
-        vtable >= (uintptr_t)X4P(0x6fa9000u) || !mdg_read(object + 8, &id, 8) || !id ||
-        !mdg_read(object + 0xd3, &life, 1) || life == 2) {
+    if (!object || !mdg_read(object + 8, &id, 8) || !id || !mdg_read(object + 0xd3, &life, 1) || life == 2) {
         return NULL;
     }
     if (runtime) {
         *runtime = id;
+    }
+    return object;
+}
+/* A live object of this runtime ID (not dead: +0xd3 = 2 is absent for the census too), its 9.00 class. */
+static unsigned char *mdg_live(unsigned char *object, uint64_t *runtime, uint32_t *type) {
+    uintptr_t vtable = 0;
+    if (!object || !mdg_read(object, &vtable, 8) || vtable < (uintptr_t)image ||
+        vtable >= (uintptr_t)X4P(0x6fa9000u) || !mdg_live_known(object, runtime)) {
+        return NULL;
     }
     if (type) {
         *type = (uint32_t)(X4R(vtable));
@@ -74,11 +80,28 @@ static int mdg_children(const unsigned char *component, mdg_visit_fn visit, void
                 !mdg_read((const void *)(uintptr_t)(at + 8), &ve, 8) || ve < vb || ve - vb > 0x100000u) {
                 return -1;
             }
-            for (uint64_t e = vb; e < ve; e += 8) {
+            for (uint64_t e = vb; e < ve;) {
+                uint64_t chunk[64];
+                const size_t avail = (size_t)((ve - e) / 8u);
+                const size_t batch = avail > 64u ? 64u : avail;
+                if (batch > 1u && mdg_read((const void *)(uintptr_t)e, chunk, batch * 8u)) {
+                    for (size_t k = 0; k < batch; k++) {
+                        if (!chunk[k]) {
+                            continue;
+                        }
+                        ++n;
+                        if (!visit((unsigned char *)(uintptr_t)chunk[k], context)) {
+                            return n;
+                        }
+                    }
+                    e += (uint64_t)batch * 8u;
+                    continue;
+                }
                 uint64_t c = 0;
                 if (!mdg_read((const void *)(uintptr_t)e, &c, 8)) {
                     return -1;
                 }
+                e += 8u;
                 if (!c) {
                     continue;
                 }

@@ -7,6 +7,7 @@ use x4::{Cell, Row, gate, os};
 
 use super::events_lock as events;
 use super::{early, picture_read, stats};
+use crate::presentation::render::render_display;
 
 /// The parked experimental placement. Never run GameRender again in the ordinary batch.
 pub(super) const MODE: u32 = 3;
@@ -34,6 +35,10 @@ static MISSES: AtomicU64 = AtomicU64::new(0);
 static REPEATS: AtomicU64 = AtomicU64::new(0);
 /// Failed fences (the stage stops).
 static FAULTS: AtomicU64 = AtomicU64::new(0);
+/// Steps left to slot 10 because the ring is on with extra frames (no window in the path wait).
+static DEFERRED: AtomicU64 = AtomicU64::new(0);
+/// Steps whose picture the presentation window takes instead of the path wait.
+static WINDOWED: AtomicU64 = AtomicU64::new(0);
 
 /// Avoid probing the pool or the radar owner in all other modes.
 pub fn enabled() -> bool {
@@ -68,25 +73,35 @@ pub fn prepare(dispatch: impl FnOnce(fn(usize, usize)) -> Option<(u64, u64)>) ->
     if tick <= 1 || !stats::healthy() {
         return true;
     }
+    // X4MP_PICTURE_RING with extra frames on: the path wait is no presentation window (its display overlays
+    // would sit in the published bank the pathing jobs read). The picture is the window's
+    // (X4MP_PICTURE_WINDOW: after slot 3's bank swap, perf/background/window.rs) or else slot 10's own.
+    if render_display::ring_defers() {
+        let counter = if crate::perf::background::window_installed() { &WINDOWED } else { &DEFERRED };
+        counter.fetch_add(1, Ordering::Relaxed);
+        return true;
+    }
     if !claim(&LAST, tick) {
         REPEATS.fetch_add(1, Ordering::Relaxed);
         return true;
     }
-    let Some(call) = picture_read::published().and_then(|bank| early::freeze(tick, bank)) else {
+    let Some(call) =
+        picture_read::published_for(super::with_frames()).and_then(|bank| early::freeze(tick, bank))
+    else {
         MISSES.fetch_add(1, Ordering::Relaxed);
         return true;
     };
     let guarded = scoped();
-    if guarded && !events::ready() {
+    if guarded && !events::ready_picture() {
         MISSES.fetch_add(1, Ordering::Relaxed);
         return true;
     }
     INPUT.set(Some(call));
     OUTPUT.set(None);
     let start = os::now_ns();
-    events::arm(guarded);
+    events::arm_picture(guarded);
     let dispatched = dispatch(run);
-    events::arm(false);
+    events::arm_picture(false);
     let Some((cpu, missed)) = dispatched else {
         // Do not touch either cell after a failed fence.
         FAULTS.fetch_add(1, Ordering::Relaxed);
@@ -118,6 +133,70 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("park_miss", MISSES.load(Ordering::Relaxed));
     row.u64("park_dup", REPEATS.load(Ordering::Relaxed));
     row.u64("park_fault", FAULTS.load(Ordering::Relaxed));
+    row.u64("park_frames", u64::from(super::with_frames()));
+    row.u64("park_ring_defer", DEFERRED.load(Ordering::Relaxed));
+    row.u64("park_windowed", WINDOWED.load(Ordering::Relaxed));
+    crate::perf::background::window_fields(row);
+}
+
+/// The presentation window's input (frame thread, right after the bank swap at slot 3's end): the step's
+/// call, frozen as the path wait froze it. False: no job this step (the window stays shut).
+pub(crate) fn window_input() -> bool {
+    if !enabled() || !gate::active() || gate::boot_phase() != 3 || !gate::on_frame_thread() {
+        return false;
+    }
+    let tick = gate::tick();
+    if tick <= 1 || !stats::healthy() || !render_display::ring_defers() {
+        return false;
+    }
+    if !claim(&LAST, tick) {
+        REPEATS.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+    let Some(call) =
+        picture_read::published_for(super::with_frames()).and_then(|bank| early::freeze(tick, bank))
+    else {
+        MISSES.fetch_add(1, Ordering::Relaxed);
+        return false;
+    };
+    let guarded = scoped();
+    if guarded && !events::ready_picture() {
+        MISSES.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
+    INPUT.set(Some(call));
+    OUTPUT.set(None);
+    events::arm_picture(guarded);
+    true
+}
+
+/// The window's job (the helper): the same single-ordinal run as the path wait's.
+pub(crate) fn window_run(first: usize, end: usize) {
+    run(first, end);
+}
+
+/// The window closed (frame thread, after join): `keep` passes the receipt to slot 10, else drops it.
+/// `cost` is the join's (cpu, missed) or None after a failed fence.
+pub(crate) fn window_output(keep: bool, cost: Option<(u64, u64)>, wall: u64) -> bool {
+    events::arm_picture(false);
+    let Some((cpu, missed)) = cost else {
+        FAULTS.fetch_add(1, Ordering::Relaxed);
+        return false;
+    };
+    WALL.fetch_add(wall, Ordering::Relaxed);
+    PASSES.fetch_add(1, Ordering::Relaxed);
+    CPU.fetch_add(cpu, Ordering::Relaxed);
+    CPU_MISSED.fetch_add(missed, Ordering::Relaxed);
+    INPUT.set(None);
+    let done = OUTPUT.get();
+    OUTPUT.set(None);
+    match done {
+        Some(done) if keep => early::join(done),
+        _ => {
+            MISSES.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    true
 }
 
 /// Exercise the phase mapping and duplicate protection without touching a session.
@@ -128,4 +207,8 @@ pub(super) fn selftest() -> bool {
         && claim(&last, 2)
         && !claim(&last, 2)
         && claim(&last, 3)
+        && super::frames_switch(1, b'1')
+        && !super::frames_switch(0, 0)
+        && !super::frames_switch(1, b'0')
+        && !super::frames_switch(2, b'1')
 }

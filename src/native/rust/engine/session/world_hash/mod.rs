@@ -19,6 +19,7 @@ mod objects_read;
 mod records_write;
 mod roots_hash;
 mod rows_compare;
+mod rows_skip;
 mod rows_write;
 mod state;
 mod statics_write;

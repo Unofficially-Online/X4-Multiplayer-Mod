@@ -851,6 +851,7 @@ pub(super) static NAMES: &[&CStr] = &[
     c"ui_replay_ship_refused",
     c"ui_replay_local",
     c"ui_replay_split",
+    c"stop_held",
     c"ui_guard",
     c"ui_compslot",
     c"ui_compslot_talk",

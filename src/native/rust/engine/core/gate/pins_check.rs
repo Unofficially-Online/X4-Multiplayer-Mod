@@ -7,9 +7,12 @@ use x4::CText;
 use x4::c::c_char;
 use x4::crt::CBlock;
 
-use super::c_api;
 use super::digest_compute::{hex32, pin_digest};
 use super::types::{HASH_KEPT_BYTES, HASH_KEPT_PROBES, HASH_KEPT_SLOTS, HASH_KEPT_TOTAL, HashKept};
+use super::{c_api, originals_restore, pins_turn};
+
+/// Largest overlapping pin copied on the stack to avoid per-check C heap traffic.
+const STACK_VIEW_BYTES: usize = 2048;
 
 /// The slot mask (HASH_KEPT_SLOTS - 1).
 const SLOT_MASK: u32 = HASH_KEPT_SLOTS as u32 - 1;
@@ -22,9 +25,9 @@ fn kept_slot(at: Address, length: u32) -> u32 {
 
 /// A kept record's expected hash up to its 0 equals `expected` (C's strcmp).
 fn kept_text_is(record: &HashKept, expected: &[u8]) -> bool {
-    let text = record.expected.map(|c| c as u8);
-    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-    text[..end] == *expected
+    expected.len() < record.expected.len()
+        && record.expected[expected.len()] == 0
+        && record.expected[..expected.len()].iter().zip(expected).all(|(&a, &b)| a as u8 == b)
 }
 
 /// C's hash_kept_match: the bytes equal a kept copy that hashed to `expected` at `at` (shared lock).
@@ -111,44 +114,56 @@ fn expected_here(data: Address, length: u32, expected: CText) -> CText {
     }
 }
 
-/// C's hash_ok: the `length` bytes at `data` (as X4's original bytes where another module's patch sits) hash
-/// to `expected` on the running build. A NULL expected fails (C would fault comparing it).
+/// C's hash_ok: checks `length` bytes at `data` against `expected` (fails on NULL).
+/// Inside frame checks with cut 3 (`pins_turn`), passing pins answer from their last full pass in turns.
 pub fn hash_ok(data: Address, length: u32, expected: CText) -> bool {
-    c_api::count(&c_api::hash_calls);
-    let expected = c_api::text(expected_here(data, length, expected));
-    let view = if c_api::patch_overlaps(data, length) {
-        let Some(view) = CBlock::<u8>::allocate(length as usize) else {
-            return false;
-        };
-        c_api::patch_view(data, view, length);
-        Some(view)
-    } else {
-        None
-    };
-    let bytes = match view {
-        Some(view) => c_api::block_bytes(view, length),
-        None => c_api::bytes_at(data, length),
-    };
+    let turn = pins_turn::turn_of(data, length, expected.as_ptr() as usize);
+    if turn.is_some_and(pins_turn::answered) {
+        return true;
+    }
+    let ok = hash_ok_full(data, length, expected);
+    if let Some(turn) = turn {
+        pins_turn::checked(turn, ok);
+    }
+    ok
+}
+
+/// Check `bytes` against the kept-pass cache first, falling back to SHA-256 on miss.
+fn check_bytes(data: Address, bytes: &[u8], expected: Option<&[u8]>) -> bool {
     if expected.is_some_and(|text| kept_match(data, bytes, text)) {
         c_api::count(&c_api::hash_kept_hits);
-        view_free(view);
         return true;
     }
     c_api::count(&c_api::hash_hashed);
-    let ok = match (pin_digest(bytes), expected) {
+    match (pin_digest(bytes), expected) {
         (Some(raw), Some(text)) if hex32(&raw)[..64] == *text => {
             kept_add(data, bytes, text);
             true
         }
         _ => false,
-    };
-    view_free(view);
-    ok
+    }
 }
 
-/// C's free(view): the original-byte copy, when there was one.
-fn view_free(view: Option<CBlock<u8>>) {
-    if let Some(view) = view {
-        view.free();
+/// hash_ok's full check.
+fn hash_ok_full(data: Address, length: u32, expected: CText) -> bool {
+    c_api::count(&c_api::hash_calls);
+    let expected = c_api::text(expected_here(data, length, expected));
+    if !c_api::patch_overlaps(data, length) {
+        return check_bytes(data, c_api::bytes_at(data, length), expected);
     }
+    let len = length as usize;
+    if len <= STACK_VIEW_BYTES {
+        let mut stack = [0u8; STACK_VIEW_BYTES];
+        let slice = &mut stack[..len];
+        slice.copy_from_slice(c_api::bytes_at(data, length));
+        originals_restore::patch_view(data, slice);
+        return check_bytes(data, slice, expected);
+    }
+    let Some(view) = CBlock::<u8>::allocate(len) else {
+        return false;
+    };
+    c_api::patch_view(data, view, length);
+    let ok = check_bytes(data, c_api::block_bytes(view, length), expected);
+    view.free();
+    ok
 }

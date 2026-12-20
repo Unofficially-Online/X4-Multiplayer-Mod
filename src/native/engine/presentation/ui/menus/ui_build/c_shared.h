@@ -108,11 +108,10 @@ static const uibuild_claim uibuild_claims[] = {
         {"AbortBoardingOperation", UIREP_FAMILY_ASSETS, "Is", UIBUILD_RET_BOOL, UIBUILD_PRED_TRUE,
          UIBUILD_SLOTS_ANY, 0, NULL},
 };
-/* Factions mode, slots 2+: the station construction claims run in the slot's faction scope, the trade
- * family's, so the station, the plot and the money are that faction's. So do a ship's purchase, upgrade,
- * repair and sale: X4 builds the ship for the slot's faction from its account, and sells only a ship that
- * faction owns. So do the crew claims (hire, "Work somewhere else", promote to captain, crew transfer, role
- * changes, fire): X4 moves only people of the slot's faction's ships. Every other claim stays slot 1's there. */
+/* Factions mode, slots 2+: station construction, ship purchase/upgrade/repair/sale, ship claiming and
+ * internal storage, ship equipment/paint mods (also entering the slot's own inventory scope), crew claims,
+ * and boarding all run in the slot's faction scope (the trade family's) so ownership, storage, money, and
+ * people belong to that slot's company. */
 static const char *const uibuild_scoped_names[] = {UIBUILD_PLAN_CLAIM,
                                                    "CancelConstruction",
                                                    "SetStationModuleLoadoutLevel",
@@ -123,7 +122,22 @@ static const char *const uibuild_scoped_names[] = {UIBUILD_PLAN_CLAIM,
                                                    "RemoveBuildStorage",
                                                    "AddBuildTask6",
                                                    "SetBuildTaskTransferredMoney",
+                                                   "ClaimShip",
                                                    "SellPlayerShip",
+                                                   "PutShipIntoStorage",
+                                                   "TakeShipFromInternalStorage",
+                                                   "RequestShipFromInternalStorage2",
+                                                   "InstallWeaponMod",
+                                                   "InstallEngineMod",
+                                                   "InstallShieldMod",
+                                                   "InstallGroupedWeaponMod",
+                                                   "InstallShipMod",
+                                                   "InstallPaintMod",
+                                                   "DismantleWeaponMod",
+                                                   "DismantleEngineMod",
+                                                   "DismantleShieldMod",
+                                                   "DismantleGroupedWeaponMod",
+                                                   "DismantleShipMod",
                                                    "PerformCrewExchange2",
                                                    "AssignHiredActor",
                                                    "ReassignPeople",

@@ -129,7 +129,7 @@ def overlay_files(overlay):
 
 
 def lua_list(names):
-    return '{' + ','.join("'" + n.replace('\\', '/').replace("'", '') + "'" for n in names) + '}'
+    return '{' + ','.join("'" + n.replace('\\', '/').replace("'", '').replace('\r', '').replace('\n', '') + "'" for n in names) + '}'
 
 
 def lobby_config(files, show=False, server=False, netplay=False, single=False, pipe=None):
@@ -318,17 +318,24 @@ class Request:
                 return False
         return True
 
+    HEAD = 4096   # the first line's bytes the check reads (19 Dec: the whole log, every 0.2 s, while the check failed)
+
     def poll(self):
+        if not self.checked:
+            try:
+                with self.path.open('rb') as f:
+                    head = f.read(self.HEAD)
+            except OSError:
+                head = b''
+            if not self.fresh(head):
+                return None           # another X4's log, or this one's first line still unwritten: nothing read
+            self.checked = True
         try:
             with self.path.open('rb') as f:
                 f.seek(self.offset)
                 data = f.read()
         except OSError:
             data = b''
-        if not self.checked:
-            if not self.fresh(data):
-                return None           # another X4's log, or this one's first line still unwritten: nothing read
-            self.checked = True
         self.offset += len(data)
         *rows, self.tail = (self.tail + data).split(b'\n')   # a row counts once its line is complete
         for row in rows:

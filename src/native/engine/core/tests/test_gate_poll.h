@@ -34,122 +34,128 @@
     X(spline_all_waits)           \
     X(spline_all_timeouts)        \
     X(spline_all_failures)
-#define TEST_GATE_POLL_MODULES(X)  \
-    X(ai_restored)                 \
-    X(ai_calls)                    \
-    X(ai_failures)                 \
-    X(radar_restored)              \
-    X(radar_calls)                 \
-    X(radar_failures)              \
-    X(gravidar_restored)           \
-    X(gravidar_frames)             \
-    X(gravidar_waits)              \
-    X(gravidar_timeouts)           \
-    X(gravidar_calls)              \
-    X(gravidar_failures)           \
-    X(gravidar_inits)              \
-    X(interrupt_seeds)             \
-    X(interrupt_restored)          \
-    X(interrupt_calls)             \
-    X(interrupt_failures)          \
-    X(interrupt_step_calls)        \
-    X(nested_action_calls)         \
-    X(npc_action_calls)            \
-    X(npc_trigger_calls)           \
-    X(npc_cause_calls)             \
-    X(npc_trigger_seen)            \
-    X(npc_trigger_foreign_thread)  \
-    X(npc_trigger_unsupported)     \
-    X(npc_provenance_calls)        \
-    X(npc_provenance_unresolved)   \
-    X(npc_provenance_unowned)      \
-    X(npc_provenance_failures)     \
-    X(npc_provenance_overflows)    \
-    X(npc_pilot_calls)             \
-    X(npc_pilot_failures)          \
-    X(npc_pilot_overflows)         \
-    X(npc_pilot_foreign)           \
-    X(npc_pilot_unmapped)          \
-    X(npc_pilot_unreadable)        \
-    X(npc_pilot_retired)           \
-    X(npc_pilot_after_unresolved)  \
-    X(npc_exec_calls)              \
-    X(npc_exec_restored)           \
-    X(npc_speak_calls)             \
-    X(npc_speak_restored)          \
-    X(npc_speak_seen)              \
-    X(npc_speak_foreign_thread)    \
-    X(npc_speak_unowned)           \
-    X(npc_enqueue_calls)           \
-    X(npc_enqueue_restored)        \
-    X(npc_finish_calls)            \
-    X(npc_finish_restored)         \
-    X(npc_finish_seen)             \
-    X(npc_finish_foreign_thread)   \
-    X(npc_finish_unowned)          \
-    X(npc_ready_calls)             \
-    X(npc_ready_seen)              \
-    X(npc_ready_foreign)           \
-    X(npc_ready_foreign_thread)    \
-    X(npc_ready_restored)          \
-    X(npc_deadline_calls)          \
-    X(npc_deadline_seen)           \
-    X(npc_deadline_foreign)        \
-    X(npc_deadline_foreign_thread) \
-    X(npc_deadline_restored)       \
-    X(nested_action_restored)      \
-    X(world_identity_calls)        \
-    X(world_hash_scans)            \
-    X(world_hash_failures)         \
-    X(world_identity_count)        \
-    X(world_identity_rev_builds)   \
-    X(world_identity_rev_build_us) \
-    X(world_identity_rev_hits)     \
-    X(world_identity_rev_walks)    \
-    X(world_identity_late)         \
-    X(world_identity_failures)     \
-    X(world_identity_restored)     \
-    X(interrupt_step_restored)     \
-    X(shape_lifetime_calls)        \
-    X(agent_restored)              \
-    X(agent_calls)                 \
-    X(agent_failures)              \
-    X(ship_restored)               \
-    X(ship_calls)                  \
-    X(ship_failures)               \
-    X(params_calls)                \
-    X(weapon_restored)             \
-    X(weapon_calls)                \
-    X(weapon_failures)             \
-    X(weapon_registered)           \
-    X(params_restored)             \
-    X(params_trace_calls)          \
-    X(params_trace_failures)       \
-    X(nav_restored)                \
-    X(nav_calls)                   \
-    X(nav_failures)                \
-    X(nav_inits)                   \
-    X(velocity_restored)           \
-    X(velocity_calls)              \
-    X(velocity_failures)           \
-    X(attention_restored)          \
-    X(attention_calls)             \
-    X(attention_failures)          \
-    X(attention_inits)             \
-    X(death_restored)              \
-    X(death_calls)                 \
-    X(death_failures)              \
-    X(bullet_restored)             \
-    X(bullet_calls)                \
-    X(bullet_created)              \
-    X(bullet_failures)             \
-    X(bullet_unknown)              \
-    X(bullet_outside)              \
-    X(bullet_unsupported)          \
-    X(shape_restored)              \
-    X(shape_calls)                 \
-    X(shape_failures)              \
+#define TEST_GATE_POLL_MODULES_A(X) \
+    X(ai_restored)                  \
+    X(ai_calls)                     \
+    X(ai_failures)                  \
+    X(radar_restored)               \
+    X(radar_calls)                  \
+    X(radar_failures)               \
+    X(gravidar_restored)            \
+    X(gravidar_frames)              \
+    X(gravidar_waits)               \
+    X(gravidar_timeouts)            \
+    X(gravidar_calls)               \
+    X(gravidar_failures)            \
+    X(gravidar_inits)               \
+    X(interrupt_seeds)              \
+    X(interrupt_restored)           \
+    X(interrupt_calls)              \
+    X(interrupt_failures)           \
+    X(interrupt_step_calls)         \
+    X(nested_action_calls)          \
+    X(npc_action_calls)             \
+    X(npc_trigger_calls)            \
+    X(npc_cause_calls)              \
+    X(npc_trigger_seen)             \
+    X(npc_trigger_foreign_thread)   \
+    X(npc_trigger_unsupported)      \
+    X(npc_provenance_calls)         \
+    X(npc_provenance_unresolved)    \
+    X(npc_provenance_unowned)       \
+    X(npc_provenance_failures)      \
+    X(npc_provenance_overflows)     \
+    X(npc_pilot_calls)              \
+    X(npc_pilot_failures)           \
+    X(npc_pilot_overflows)          \
+    X(npc_pilot_foreign)            \
+    X(npc_pilot_unmapped)           \
+    X(npc_pilot_unreadable)         \
+    X(npc_pilot_retired)            \
+    X(npc_pilot_after_unresolved)   \
+    X(npc_exec_calls)               \
+    X(npc_exec_restored)            \
+    X(npc_speak_calls)              \
+    X(npc_speak_restored)           \
+    X(npc_speak_seen)               \
+    X(npc_speak_foreign_thread)     \
+    X(npc_speak_unowned)            \
+    X(npc_enqueue_calls)            \
+    X(npc_enqueue_restored)         \
+    X(npc_finish_calls)             \
+    X(npc_finish_restored)          \
+    X(npc_finish_seen)              \
+    X(npc_finish_foreign_thread)    \
+    X(npc_finish_unowned)           \
+    X(npc_ready_calls)              \
+    X(npc_ready_seen)               \
+    X(npc_ready_foreign)            \
+    X(npc_ready_foreign_thread)     \
+    X(npc_ready_restored)           \
+    X(npc_deadline_calls)           \
+    X(npc_deadline_seen)            \
+    X(npc_deadline_foreign)         \
+    X(npc_deadline_foreign_thread)  \
+    X(npc_deadline_restored)        \
+    X(nested_action_restored)       \
+    X(world_identity_calls)         \
+    X(world_hash_scans)             \
+    X(world_hash_failures)          \
+    X(world_identity_count)         \
+    X(world_identity_rev_builds)    \
+    X(world_identity_rev_build_us)  \
+    X(world_identity_rev_hits)      \
+    X(world_identity_rev_walks)     \
+    X(world_identity_late)          \
+    X(world_identity_failures)      \
+    X(world_identity_restored)      \
+    X(interrupt_step_restored)      \
+    X(shape_lifetime_calls)         \
+    X(agent_restored)               \
+    X(agent_calls)                  \
+    X(agent_failures)               \
+    X(ship_restored)                \
+    X(ship_calls)                   \
+    X(ship_failures)                \
+    X(params_calls)                 \
+    X(weapon_restored)              \
+    X(weapon_calls)                 \
+    X(weapon_failures)              \
+    X(weapon_registered)            \
+    X(params_restored)              \
+    X(params_trace_calls)           \
+    X(params_trace_failures)        \
+    X(nav_restored)                 \
+    X(nav_calls)                    \
+    X(nav_failures)                 \
+    X(nav_inits)                    \
+    X(velocity_restored)            \
+    X(velocity_calls)               \
+    X(velocity_failures)            \
+    X(attention_restored)           \
+    X(attention_calls)              \
+    X(attention_failures)           \
+    X(attention_inits)              \
+    X(death_restored)               \
+    X(death_calls)                  \
+    X(death_failures)
+#define TEST_GATE_POLL_MODULES_B(X) \
+    X(bullet_restored)              \
+    X(bullet_calls)                 \
+    X(bullet_created)               \
+    X(bullet_failures)              \
+    X(bullet_unknown)               \
+    X(bullet_outside)               \
+    X(bullet_unsupported)           \
+    X(shape_restored)               \
+    X(shape_calls)                  \
+    X(shape_failures)               \
     X(shape_inits)
+/* The break-up counters sit between the two halves; their keys are not their C names. */
+#define TEST_GATE_POLL_BREAKUP(X)                                                           \
+    X("breakup_installed", brk_installed)                                                   \
+    X("breakup_keyed", brk_keyed) X("breakup_other", brk_other) X("breakup_lost", brk_lost)
+#define TEST_GATE_POLL_MODULES(X) TEST_GATE_POLL_MODULES_A(X) TEST_GATE_POLL_MODULES_B(X)
 #define TEST_GATE_POLL_SHAPES(X) \
     X(shape_dock_registered)     \
     X(shape_extra_registered)    \
@@ -293,6 +299,7 @@ static void test_gate_poll_shapes(uint64_t *extra_calls, uint64_t *dock_calls) {
 #define TEST_GATE_POLL_SAVE(v) __typeof__(v) test_gate_poll_saved_##v = v;
 #define TEST_GATE_POLL_SET(v) v = (__typeof__(v))(1000 + 7 * value++);
 #define TEST_GATE_POLL_EXPECT(v) test_gate_poll_expect(#v, (double)v);
+#define TEST_GATE_POLL_EXPECT_AS(key, v) test_gate_poll_expect(key, (double)v);
 #define TEST_GATE_POLL_RESTORE(v) v = test_gate_poll_saved_##v;
 static void test_gate_poll(void) {
     const DWORD saved_ui = ui_thread, self = GetCurrentThreadId();
@@ -390,7 +397,9 @@ static void test_gate_poll(void) {
     TEST_GATE_POLL_PATHS_B(TEST_GATE_POLL_EXPECT)
     test_gate_poll_totals();
     test_gate_poll_expect("rng_schema", 2);
-    TEST_GATE_POLL_MODULES(TEST_GATE_POLL_EXPECT)
+    TEST_GATE_POLL_MODULES_A(TEST_GATE_POLL_EXPECT)
+    TEST_GATE_POLL_BREAKUP(TEST_GATE_POLL_EXPECT_AS)
+    TEST_GATE_POLL_MODULES_B(TEST_GATE_POLL_EXPECT)
     uint64_t extra_calls = 0, dock_calls = 0;
     test_gate_poll_shapes(&extra_calls, &dock_calls);
     TEST_GATE_POLL_SHAPES(TEST_GATE_POLL_EXPECT)

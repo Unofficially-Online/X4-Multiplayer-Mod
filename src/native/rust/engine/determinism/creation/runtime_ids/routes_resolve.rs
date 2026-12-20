@@ -207,8 +207,27 @@ fn load_view(frames: &[u32]) -> bool {
     if c_api::rid_load_effect_depth() != 0 && scan_sites(frames, false) == ROUTE_VIEW {
         return true;
     }
+    if action_view(frames) {
+        return true;
+    }
     let &[caller] = frames else { return false };
     STATE.sites.load().iter().any(|s| view_call(caller, s.lo, s.hi, s.target, u32::from(s.route)))
+}
+
+/// In the load, an action container asked from a view body (a client's own message manager, its mission objective
+/// scanner) takes the view's list, as it does in play; asked by anything else it stays shared.
+fn action_view(frames: &[u32]) -> bool {
+    use super::x4_needs::ACTION_ID;
+
+    frames.len() > 1 && frames[0] == ACTION_ID && in_view_site(frames)
+}
+
+/// Whether a frame lies in one of the table's view sites. A UI site further out does not decide it.
+fn in_view_site(frames: &[u32]) -> bool {
+    // The walk is the whole stack (STACK), and the load and its messages run under the UI's own calls (P4 on the
+    // owner's save: the scan's UI answer kept the container shared).
+    let sites = STATE.sites.load();
+    frames.iter().any(|&f| sites.iter().any(|s| u32::from(s.route) == ROUTE_VIEW && f >= s.lo && f <= s.hi))
 }
 
 /// Highways and AI also allocate junctions. Only the map and the course search make local ones.
@@ -317,6 +336,26 @@ mod tests {
             assert!(!load_element(&stack));
             stack[i] -= 1;
         }
+    }
+
+    /// A load's action container: the view's list only when the walk passes a view body (the message manager's
+    /// point-of-interest listener: the host's stack of a step-1 split); a lone caller or a simulation ask stays shared.
+    #[test]
+    fn load_action_container_from_a_view_body() {
+        use super::super::x4_needs::ACTION_ID;
+
+        let listener = [ACTION_ID, 0x7c7f9e, 0x7da1c1, 0xadaf22, 0x99c5b0, 0x99a4ed, 0xa38ead, 0xa38525];
+        assert!(action_view(&listener));
+        // P4's host-only load row (the mission objective scanner under CreateSource), with a UI site further out
+        // (the UI's Move body): still the view's.
+        let scanner =
+            [ACTION_ID, 0x7c7f9e, 0x7da1c1, 0xad9aab, 0xad9f68, 0xae944a, 0xb0e938, 0x13a3596, 0xb3bb00];
+        assert_eq!(scan_sites(&scanner, false), ROUTE_UI);
+        assert!(action_view(&scanner));
+        assert!(!action_view(&[ACTION_ID, 0x7c7f9e, 0x7da1c1, 0x99c5b0, 0xb3bb00]));
+        assert!(!action_view(&[ACTION_ID]));
+        assert!(!action_view(&[ACTION_ID, 0x7c7f9e, 0x7da1c1, 0x99c5b0, 0x99a4ed]));
+        assert!(!action_view(&[ACTION_ID + 1, 0x7c7f9e, 0x7da1c1, 0xadaf22]));
     }
 
     /// An interval, an unpinned return or a UI target stays on the shared list.

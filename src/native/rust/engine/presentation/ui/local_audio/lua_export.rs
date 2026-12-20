@@ -11,6 +11,9 @@ pub fn local_audio(lua: &mut Lua) -> i32 {
         STATE.alert_on.set(i32::from(lua.number(2) == 1.0));
     }
     let armed = lua.number(1) == 1.0 && c_api::accept_ui() && c_api::arm();
+    if armed {
+        let _ = super::super::p2_sensory::install();
+    }
     lua.push_flag(armed);
     1
 }

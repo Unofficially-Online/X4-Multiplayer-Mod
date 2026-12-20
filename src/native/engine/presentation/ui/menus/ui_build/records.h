@@ -65,12 +65,15 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         *length = n;
         x->state = UIBUILD_RX_LUA;
         if (uibuild_factions && slot >= 2) {
-            if ((flags & UIBUILD_FLAG_SCOPED) && id <= 2 && uitrade_wanted()) {
+            if (id == 3) {
+                return 2;
+            } /* SetComponentName enforces ownership via K.other_ship and needs no faction swap */
+            if ((flags & UIBUILD_FLAG_SCOPED) && (id <= 2 || id == 4) && uitrade_wanted()) {
                 if (scope) {
                     *scope = 1;
                 }
                 return 2;
-            } /* the slot's faction pays */
+            } /* the slot's faction pays, or signals shipyard hull repairs in its faction scope */
             /* refused at capture; a client that sent one anyway: skipped everywhere */
             x->state = UIBUILD_RX_READY;
             x->ran[record] = 2;
@@ -187,6 +190,9 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         mpp_expect_cancel(expected);
     }
     if (own && !(uibuild_own_leave ? uibuild_own_leave : mpp_call_leave)(slot) && !fault) {
+        if (scoped) {
+            uitrade_scope_leave();
+        }
         *why = "ui_build_inventory_scope";
         return -1;
     }

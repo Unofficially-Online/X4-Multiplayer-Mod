@@ -26,6 +26,14 @@ pub fn rva(rva900: u32) -> usize {
     unsafe { bridge::x4c_rva(rva900 as usize) }
 }
 
+/// Whether the running build's table maps a 9.00 RVA (always on 9.00): `rva` answers an unmapped one with itself,
+/// so a module checks its RVAs here and refuses to arm instead of reading another build's memory there.
+#[inline]
+pub fn mapped(rva900: u32) -> bool {
+    // SAFETY: a pure function of the build table.
+    unsafe { bridge::x4c_rva_mapped(rva900 as usize) != 0 }
+}
+
 /// The 9.00 RVA of a running build's RVA (X4_NO_RVA when the 9.00 image has no counterpart).
 #[inline]
 pub fn rva900(rva_now: usize) -> usize {

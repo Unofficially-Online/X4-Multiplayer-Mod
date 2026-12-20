@@ -641,8 +641,24 @@ class LongTransferTests(unittest.TestCase):
         ''' + extra)
         return lua, g
 
-    def test_the_sender_sees_its_plan_on_the_way_and_its_end(self):
+    def test_a_plan_on_its_way_is_silent(self):
+        # the owner's report of 19 Dec (player 2): 'there shouldn't be a banner when i send a station plan it should
+        # just work': no line on the screen while a plan of any size is sent; rows only
         lua, g = self.session()
+        lua.execute("SENT={420,7};B.frame(100)")
+        lua.execute("TRANSFER={150,420};B.frame(300)")
+        self.assertEqual(lua.eval('#notices'), 0)
+        logs = uirep.values(g.logs)
+        self.assertTrue(any('UI_BUILD_SENDING tick=' in x and 'parts=420' in x for x in logs), logs)
+        self.assertTrue(any('UI_BUILD_SENDING_PART tick=300 arrived=150 parts=420' in x for x in logs), logs)
+        lua.execute("PARTS={aa=1};STEPS={{'done','batch seq=7 records=1'}};B.apply_part(1,'aa',540)")
+        self.assertIsNone(lua.eval('B.sending'))
+        self.assertEqual(lua.eval('#notices'), 0)
+
+    def test_the_sender_sees_its_plan_on_the_way_and_its_end(self):
+        # the old lines, kept behind K.SEND_NOTICES (tests only)
+        lua, g = self.session()
+        lua.execute("X4LAN_UI_BUILD_CORE.SEND_NOTICES=true")
         lua.execute("SENT={420,7};B.frame(100)")
         self.assertEqual(lua.eval('notices[#notices]'), lua.eval("X4LAN_UI_BUILD_CORE.sending_text(0,420)"))
         self.assertIn('420 parts', lua.eval('notices[#notices]'))
@@ -669,6 +685,105 @@ class LongTransferTests(unittest.TestCase):
                 self.assertIsNone(lua.eval('B.sending'))
                 lua.execute("SENT={300,3};B.frame(1300);SWEPT=2;B.frame(1301)")   # another slot's batch swept: not this sender's
                 self.assertIsNotNone(lua.eval('B.sending'))
+
+    def confirm_session(self):
+        # player 2 at its station menu; every press of Confirm is the stock function (counted with its plan's size)
+        lua, g = lua_client()
+        lua.execute(r'''
+          SENT=nil;SWEPT=0;confirms={};MARKS={}
+          gate.ui_build_sent=function() local s=SENT;SENT=nil;if s then return s[1],s[2] end;return nil end
+          gate.ui_build_sweep=function(t) local s=SWEPT;SWEPT=0;return s end
+          station=make_id('5001')
+          SM={name='StationConfigurationMenu',shown=true,container=station,constructionplan={}}
+          function SM.buttonConfirm() confirms[#confirms+1]=#SM.constructionplan end
+          closed=0
+          function SM.cleanup() closed=closed+1;SM.shown=false end
+          function module(i,macro,yaw)
+            return {idx=i,macro=macro,connection='connectionsnap001',predecessoridx=i-1,predecessorconnection='connectionsnap002',
+              offset={x=i*100,y=0,z=-i*50.5,yaw=yaw or 0,pitch=0,roll=0},isfixed=false,
+              loadout={turrets={{macro='turret_arg_m_laser_01_mk1_macro',count=2}}}}
+          end
+          function plan(n) local t={};for i=1,n do t[i]=module(i,i%3==0 and 'struct_arg_cross_01_macro' or 'prod_gen_energycells_macro') end;return t end
+          MENUS={SM}
+          R=new_session({mask=4096+8192+4})
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=4096+8192+4,replay=R,own_slot=2,
+            notify=function(text) notices[#notices+1]=text end,menus=function() return MENUS end,
+            local_mark=function(on) MARKS[#MARKS+1]=on end,present=function(on) return true end}
+          B.frame(10)
+        ''')
+        return lua, g
+
+    def test_confirm_presses_while_a_plan_is_on_its_way_are_coalesced(self):
+        # the owner's game of 19 Dec (player 2): 13 presses of the same 129-module plan were 13 whole sends of 118
+        # parts, one after another; the published build sends every press (5 here), this one 2: the first and the latest
+        lua, g = self.confirm_session()
+        lua.execute("SM.constructionplan=plan(129);SENT={118,5};SM.buttonConfirm();B.frame(11)")
+        self.assertEqual(list(uirep.values(g.confirms)), [129])
+        self.assertIsNotNone(lua.eval('B.sending'))
+        lua.execute("SM.buttonConfirm();SM.buttonConfirm()")                 # the same plan: nothing goes out
+        lua.execute("SM.constructionplan=plan(130);SM.buttonConfirm()")       # another plan: held
+        lua.execute("SM.constructionplan=plan(132);SM.buttonConfirm()")       # and another: the latest wins
+        lua.execute("B.frame(60);B.frame(61)")                                # still on its way: still held
+        self.assertEqual(list(uirep.values(g.confirms)), [129])
+        logs = uirep.values(g.logs)
+        self.assertEqual(sum('UI_BUILD_CONFIRM_SAME' in x for x in logs), 2, logs)
+        self.assertEqual(sum('UI_BUILD_CONFIRM_HELD' in x for x in logs), 2, logs)
+        lua.execute("PARTS={aa=1};STEPS={{'done','batch seq=5 records=1'}};B.apply_part(2,'aa',130)")
+        self.assertIsNone(lua.eval('B.sending'))
+        lua.execute("B.frame(130)")                                           # landed: the held press goes out now
+        self.assertEqual(list(uirep.values(g.confirms)), [129, 132])
+        self.assertTrue(any('UI_BUILD_CONFIRM_SENT' in x and 'how=landed ok=true' in x for x in uirep.values(g.logs)))
+        self.assertEqual(list(uirep.values(g.MARKS)), [0, 1])                 # as this player's click
+        self.assertEqual(lua.eval('#notices'), 0)                              # no line on the screen
+        lua.execute("B.frame(131)")
+        self.assertEqual(list(uirep.values(g.confirms)), [129, 132])          # once
+
+    def test_a_press_back_to_the_plan_on_its_way_drops_the_held_one(self):
+        lua, g = self.confirm_session()
+        lua.execute("SM.constructionplan=plan(20);SENT={9,3};SM.buttonConfirm()")
+        lua.execute("SM.constructionplan=plan(23);SM.buttonConfirm()")
+        lua.execute("SM.constructionplan=plan(20);SM.buttonConfirm()")        # undone: the one on its way is the latest
+        lua.execute("PARTS={aa=1};STEPS={{'done','batch seq=3 records=1'}};B.apply_part(2,'aa',40);B.frame(40)")
+        self.assertEqual(list(uirep.values(g.confirms)), [20])
+
+    def test_a_held_press_goes_out_when_the_menu_closes_or_is_told_lost(self):
+        lua, g = self.confirm_session()
+        lua.execute("SM.constructionplan=plan(20);SENT={9,3};SM.buttonConfirm();SM.constructionplan=plan(23);SM.buttonConfirm()")
+        lua.execute("SM.cleanup()")
+        self.assertEqual(list(uirep.values(g.confirms)), [20, 23])            # before the stock close, behind the first
+        self.assertEqual(g.closed, 1)
+        lua.execute("PARTS={aa=1};STEPS={{'done','batch seq=3 records=1'}};B.apply_part(2,'aa',40);B.frame(40)")
+        self.assertEqual(list(uirep.values(g.confirms)), [20, 23])
+        # the menu gone another way (no close seen): the held press cannot go out; the player is told
+        lua, g = self.confirm_session()
+        lua.execute("SM.constructionplan=plan(20);SENT={9,3};SM.buttonConfirm();SM.constructionplan=plan(23);SM.buttonConfirm()")
+        lua.execute("SM.shown=false;PARTS={aa=1};STEPS={{'done','batch seq=3 records=1'}};B.apply_part(2,'aa',40);B.frame(40)")
+        self.assertEqual(list(uirep.values(g.confirms)), [20])
+        self.assertEqual(lua.eval('notices[#notices]'), lua.eval('X4LAN_UI_BUILD_CORE.CONFIRM_LOST'))
+
+    def test_a_short_plan_and_a_lost_plan(self):
+        # a plan of a few parts is never held (nothing long on its way); a lost one lets the held press out
+        lua, g = self.confirm_session()
+        lua.execute("SM.constructionplan=plan(3);SENT={2,1};SM.buttonConfirm();SM.buttonConfirm()")
+        self.assertEqual(list(uirep.values(g.confirms)), [3, 3])
+        lua.execute("SM.constructionplan=plan(40);SENT={30,2};SM.buttonConfirm();SM.constructionplan=plan(41);SM.buttonConfirm()")
+        lua.execute("PARTS={bb='drop'};B.apply_part(2,'bb',90);B.frame(90)")
+        self.assertEqual(list(uirep.values(g.confirms)), [3, 3, 40, 41])
+
+    def test_the_plan_text_is_canonical(self):
+        lua, g = lua_client()
+        K = 'X4LAN_UI_BUILD_CORE'
+        lua.execute(r'''
+          a={constructionplan={{macro='m',offset={x=1,y=2.5}},{macro='n',isfixed=true}}}
+          b={constructionplan={{offset={y=2.5,x=1},macro='m'},{isfixed=true,macro='n'}}}
+          c={constructionplan={{macro='m',offset={x=1,y=2.5000001}},{macro='n',isfixed=true}}}
+          d={constructionplan={{macro='m',f=function() end}}}
+          e={}
+        ''')
+        self.assertEqual(lua.eval(K + '.plan_text(a)'), lua.eval(K + '.plan_text(b)'))
+        self.assertNotEqual(lua.eval(K + '.plan_text(a)'), lua.eval(K + '.plan_text(c)'))
+        self.assertIsNone(lua.eval(K + '.plan_text(d)')[0])
+        self.assertIsNone(lua.eval(K + '.plan_text(e)')[0])
 
     def test_long_mode_names_its_bounds_and_short_mode_the_old_line(self):
         for long_mode in (True, False):

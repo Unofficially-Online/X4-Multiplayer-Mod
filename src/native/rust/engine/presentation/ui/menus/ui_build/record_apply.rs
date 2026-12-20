@@ -124,8 +124,12 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
             Step { lua: id, payload: c_api::buf_address(rx, data), length: n, lua_set: true, ..Step::new(2) };
         x.state = RX_LUA;
         if STATE.factions.get() != 0 && slot >= 2 {
-            if flags & FLAG_SCOPED != 0 && id <= 2 && c_api::trade_wanted() != 0 {
-                // the slot's faction pays
+            if id == 3 {
+                // SetComponentName enforces ownership via K.other_ship and needs no faction swap
+                return step;
+            }
+            if flags & FLAG_SCOPED != 0 && (id <= 2 || id == 4) && c_api::trade_wanted() != 0 {
+                // the slot's faction pays, or signals shipyard hull repairs in its faction scope
                 step.scope = 1;
                 return step;
             }
@@ -258,6 +262,9 @@ fn call_run(
             None => c_api::call_leave(slot),
         };
         if left == 0 && !fault {
+            if scoped {
+                let _ = c_api::scope_leave();
+            }
             return Step::stop(c"ui_build_inventory_scope");
         }
     }

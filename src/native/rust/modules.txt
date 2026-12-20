@@ -287,7 +287,7 @@ determinism/physics/hit_native c
 determinism/physics/mass_traffic c
 determinism/attention/traffic_rows c
 session/snapshot_fixture c
-core/scope_flags c
+core/scope_flags rust
 players/input/pilot_inputs c
 core/net/portable_wire c
 core/net/portable_state c

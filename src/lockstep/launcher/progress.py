@@ -738,6 +738,10 @@ class Feed:
         self.learned = None      # step -> {'s', 'mb', 'players', 'at'}: this PC's last loads (learned_path), read once
         self.save_mb = None      # the save's size the last log row said (a later round of the session: the same save)
         self.resync_words = None  # a resync's round: the page's last 'Resync: <words> (...)' line's words (resync_line)
+        # (19 Dec) the host's round after a resync waits in a new 'continue' wait (its restart_host wait ended with the
+        # round): event('round') marks the next wait as the resync's own, begin() takes the mark (resync_wait)
+        self.round_next = False
+        self.resync_round = False
 
     # ---- beginning and ending ----
     def begin(self, kind, info=None):
@@ -746,6 +750,7 @@ class Feed:
             restart = KINDS[kind]['restart']
             if t is not None and t.state == 'active' and not t.spec.get('until_menu'):   # X4 Online's start gives way
                 if t.kind == kind or (t.spec['restart'] and not restart):
+                    self.round_next = False
                     return t      # the restart's round asks CONTINUE/JOIN itself: the same wait goes on
                 if not restart:
                     return t
@@ -762,10 +767,20 @@ class Feed:
             self.arm_at = None
             self.seen_phase = False
             self.resync_words = None
+            self.resync_round, self.round_next = self.round_next, False
             self.dismissed = False
             self.launches = 0
             self.screen = self.x4_screen() or self.screen
             self.log(f'progress: {kind} begins (window {"on" if self.launch else "off"})')
+            if self.launch:
+                try:
+                    from . import discord_rpc
+                    rpc_phase = ('resyncing' if restart else 'lobby' if kind in ('launch', 'page')
+                                 else 'joining' if kind == 'join' else 'preparing')
+                    rpc_role = 'join' if kind in ('join', 'restart_join') else 'host'
+                    discord_rpc.notify(rpc_phase, role=rpc_role, max_players=info.get('players') or 0)
+                except Exception:   # noqa: BLE001 - presence never interrupts the launcher
+                    pass
             self.write_now()
             self.start_ticker()
             return self.tracker
@@ -794,6 +809,12 @@ class Feed:
                 t.fail([plain_reason(ended) if ended else 'X4 Online stopped before X4 was ready.'])
             else:   # a first game's wait: the player closed X4 or left the page (the page said any failure)
                 t.close()
+            if self.launch:
+                try:
+                    from . import discord_rpc
+                    discord_rpc.clear()
+                except Exception:   # noqa: BLE001
+                    pass
             self.write_now()
 
     # ---- events ----
@@ -801,6 +822,8 @@ class Feed:
         with self.lock:
             if name == 'x4_started':
                 self.x4_pid = data.get('pid') or self.x4_pid
+            if name == 'round':           # the next wait (a new one: the host's 'continue') is a resync's round
+                self.round_next = True
             t = self.tracker
             if t is None or t.state != 'active':
                 return
@@ -826,6 +849,13 @@ class Feed:
             elif name == 'in_game':
                 t.enter('back')
                 self.learn(t)
+                if self.launch:
+                    try:
+                        from . import discord_rpc
+                        discord_rpc.notify('playing', connected=t.players_now(), max_players=t.players_max or t.players_now(),
+                                           in_sync=True, resyncing=False)
+                    except Exception:   # noqa: BLE001
+                        pass
             self.write_now()
 
     def rejoin(self, role, value, info=None):
@@ -846,6 +876,13 @@ class Feed:
             elif phase in ('failed', 'cancelled') and self.active() and self.tracker.spec['restart']:
                 # no restart: the game goes on out of sync in X4, which still runs it: nothing to show over it
                 self.tracker.close()
+            if self.launch and phase in ('saving', 'restarting'):
+                try:
+                    from . import discord_rpc
+                    discord_rpc.notify('resyncing', role='host' if role == 'host' else 'join',
+                                       max_players=(info or {}).get('players') or 0)
+                except Exception:   # noqa: BLE001
+                    pass
             self.write_now()
 
     def phase(self, phase, lines, fields):
@@ -866,7 +903,7 @@ class Feed:
             progress = fields.get('progress') if isinstance(fields.get('progress'), dict) else {}
             what, done = progress.get('what'), progress.get('done')
             first = lines[0] if lines else ''
-            if t.spec['restart']:
+            if self.resync_wait(t):
                 said = RESYNC_PAGE_LINE.match(first)
                 if said:
                     self.resync_words = said.group(1)
@@ -922,6 +959,12 @@ class Feed:
                 load_in = fields.get('load_in')   # the 'session' state has it too until the load (9 Dec)
                 if isinstance(load_in, (int, float)) and not isinstance(load_in, bool) and self.arm_at is None:
                     self.arm_at = self.clock() + float(load_in)
+            if self.launch:
+                try:
+                    from . import discord_rpc
+                    discord_rpc.on_progress_phase(phase, fields, kind=t.kind)
+                except Exception:   # noqa: BLE001
+                    pass
             self.write_now()
 
     def log_line(self, text):
@@ -1082,18 +1125,23 @@ class Feed:
         self.log('progress: measured ' + ', '.join(f'{step} {value["s"]:g} s' for step, value in measured.items())
                  + (f' ({t.save_mb:.1f} MB, {t.players_now()} players)' if t.save_mb else ''))
 
+    def resync_wait(self, t):
+        """A wait of a resync's round: a restart's, or the host's 'continue' after it (19 Dec: the release pictures; the
+        host's restart_host wait ends with its round, the continued game then loads in a new 'continue' wait)."""
+        return bool(t.spec['restart'] or (t.kind == 'continue' and self.resync_round))
+
     def resync_line(self, t):
         """(19 Dec, rh5: the page's resync line never reached the players: in flight they see only this window) the
         page's 'Resync: <words> (<n> s since the Resync).' in the window during a resync's restart, its seconds new at
         every write (TICK_S); its words the page's last ones, else this PC's own phase (resyncline.py). None otherwise."""
-        if t.state != 'active' or not t.spec['restart']:
+        if t.state != 'active' or not self.resync_wait(t):
             return None
         try:
             from . import resyncline
             if t.step == 'loading':
                 words = resyncline.LOADING
             else:
-                words = self.resync_words or (resyncline.HOST_SAVING if t.kind == 'restart_host'
+                words = self.resync_words or (resyncline.HOST_SAVING if t.kind in ('restart_host', 'continue')
                                               else resyncline.HOST_MAKING)
             return resyncline.line(words)
         except Exception:   # noqa: BLE001 - the display never ends a session

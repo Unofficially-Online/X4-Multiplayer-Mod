@@ -14,6 +14,7 @@ use super::slot::Slot;
 use super::state::STATE;
 use super::types::{BLOCK_BYTES, BLOCK_MIN, MODE_PRESENT, MODE_SWAP, SPEED_RESUME};
 use super::{poses_compute, views_read};
+use crate::perf::background::window::{self, Refusal};
 
 /// What slot 10 reads of a slot before it swaps (C reads them through `p` as it goes; nothing writes them on
 /// this thread meanwhile).
@@ -62,6 +63,13 @@ fn same(now: &[f32; 16], floats: &[f32; 12]) -> bool {
 /// C's `++*(hud ? &hud_counter : &present_counter)`.
 fn count(hud: bool, hud_counter: &Cell<u64>, present_counter: &Cell<u64>) {
     if hud { hud_counter.bump() } else { present_counter.bump() }
+}
+
+/// Slot 10's present (not the HUD's) refused a slot: counted by reason (X4MP_PICTURE_WINDOW's rows).
+fn refusal(hud: bool, why: Refusal) {
+    if !hud {
+        window::refused(why);
+    }
 }
 
 /// Copies X4's pose block into our block of slot `i` (0x60 bytes, else PosRot with the rest zeroed); false when
@@ -166,11 +174,13 @@ fn slot_enter(i: usize, hud: bool, offset: f64) -> bool {
     let mut now = [0.0f32; 16];
     let Some(view) = views_read::read(p.object, &mut now).filter(|view| view.parent == p.parent) else {
         count(hud, &counts.refused, &present.refused);
+        refusal(hud, Refusal::OwnView);
         return false;
     };
     if !provisional && !same(&now, &p.sim_floats) {
         if hud || !p.prev_valid || !same(&now, &p.prev_floats) {
             count(hud, &counts.refused, &present.refused);
+            refusal(hud, Refusal::OwnPose);
             return false;
         }
         // A render-only frame on the other bank.
@@ -178,6 +188,7 @@ fn slot_enter(i: usize, hud: bool, offset: f64) -> bool {
     }
     if !block_copy(i, view.block) {
         present.refused.bump();
+        refusal(hud, Refusal::OwnSwap);
         return false;
     }
     let mut shown = [0.0f32; 12];
@@ -210,6 +221,7 @@ fn slot_enter(i: usize, hud: bool, offset: f64) -> bool {
     }
     if !swap_in(view.at, view.block, c_api::block_at(i as c_uint)) {
         present.refused.bump();
+        refusal(hud, Refusal::OwnSwap);
         return false;
     }
     c_api::open_at_set(i as c_uint, view.at);

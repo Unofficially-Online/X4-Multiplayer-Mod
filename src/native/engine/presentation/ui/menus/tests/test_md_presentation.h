@@ -115,11 +115,18 @@ static void test_md_presentation(void) {
     stats.slot = 3;
     mdp_wrappers[5](NULL, NULL, NULL);
     assert(tmdp.ran[5] == 1 && mdp_skips[5] == 1);
-    /* Slot 2's scope without an owned frame (a replayed call, the pilot's update): not a cue's presentation, runs. */
+    /* Slot 2's scope without an owned frame: non-notification actions still run (not a cue's presentation),
+     * while show_notification (row 5) is isolated to slot 2's client. */
     mpp_depth = 0;
     stats.slot = 1;
+    mdp_wrappers[7](NULL, NULL, NULL);
+    assert(tmdp.ran[7] == 2 && !mdp_skips[7]);
     mdp_wrappers[5](NULL, NULL, NULL);
-    assert(tmdp.ran[5] == 2 && mdp_skips[5] == 1);
+    assert(tmdp.ran[5] == 1 && mdp_skips[5] == 2 && mdp_notify_held == 1);
+    stats.slot = 2;
+    mdp_wrappers[5](NULL, NULL, NULL);
+    assert(tmdp.ran[5] == 2 && mdp_skips[5] == 2);
+    stats.slot = 1;
     /* Another thread, a stopped session: the stock function. */
     mpp_depth = 1;
     ui_thread = GetCurrentThreadId() + 1;
@@ -149,7 +156,7 @@ static void test_md_presentation(void) {
     {
         char status[512];
         assert(mdp_status(status, sizeof(status)) > 0 && strstr(status, "armed=1 installed=13/13 ") &&
-               strstr(status, "skipped=4 menu=0:0:0 "));
+               strstr(status, "skipped=5 menu=0:0:0 ") && strstr(status, " notify=1"));
     }
     /* open_menu and a running conversation (the menu rule; the zero image has no pins, so it is switched on by hand): the
      * cancel X4's open_menu makes is decided alike on every client from the conversation's owner and the cue's slot. */
@@ -375,6 +382,44 @@ static void test_md_presentation(void) {
         char row[256];
         assert(mdp_status(row, sizeof(row)) > 0 && strstr(row, " help=0:8 "));
         stats.slot = 1;
+        /* Lower-left notification isolation: personal P1 notifications suppressed on P2, fleet ship AI via
+         * mpp_cmd_show_depth isolated both ways, and global galaxy news displayed on both clients. */
+        {
+            script_rng_frame *const cur_was = script_rng_current;
+            script_rng_frame nf;
+            memset(&nf, 0, sizeof(nf));
+            nf.id.kind = SCRIPT_RNG_MD;
+            script_rng_current = &nf;
+            mdp_notify_held = 0;
+            tmdp.ran[MDP_SHOW_NOTIFICATION] = 0;
+            /* Personal P1 cue (TravelModeStarted): shown on client 1 only. */
+            strcpy(nf.id.name, "Notifications.Init.TravelModeStarted");
+            stats.slot = 1;
+            mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+            stats.slot = 2;
+            mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+            assert(tmdp.ran[MDP_SHOW_NOTIFICATION] == 1 && mdp_notify_held == 1);
+            /* Global galaxy news: shown on both clients. */
+            strcpy(nf.id.name, "GenericMissions.GenericNewsLogbookEntry");
+            stats.slot = 1;
+            mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+            stats.slot = 2;
+            mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+            assert(tmdp.ran[MDP_SHOW_NOTIFICATION] == 3 && mdp_notify_held == 1);
+            /* Fleet ship AI notification attributed via mpp_cmd_show_depth[2]: shown on client 2 only. */
+            nf.id.kind = SCRIPT_RNG_AI;
+            strcpy(nf.id.name, "player.interaction.traderesult");
+            mpp_cmd_show_depth[2] = 1;
+            stats.slot = 1;
+            mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+            stats.slot = 2;
+            mdp_wrappers[MDP_SHOW_NOTIFICATION](NULL, NULL, NULL);
+            assert(tmdp.ran[MDP_SHOW_NOTIFICATION] == 4 && mdp_notify_held == 2);
+            mpp_cmd_show_depth[2] = 0;
+            script_rng_current = cur_was;
+            mdp_notify_held = 0;
+            stats.slot = 1;
+        }
         for (unsigned i = 0; i < MDP_ACTIONS; i++) {
             mdp_original[i] = (mdp_fn)(X4P(mdp_actions[i].execute));
         }

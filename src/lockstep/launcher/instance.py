@@ -7,6 +7,7 @@ the next client can create it. Only processes the launcher started are touched; 
 file and no other handle changes.
 """
 import ctypes
+import time
 from ctypes import wintypes
 
 MUTEX_NAME = 'EGOSOFT_X4_INSTANCE'
@@ -90,3 +91,21 @@ def release_instance_mutex(pid):
     finally:
         kernel32.CloseHandle(process)
     return closed
+
+
+def wait_and_release_instance_mutex(pid, proc=None, timeout=15.0, poll=0.03, release_fn=None):
+    """Poll until `pid` creates EGOSOFT_X4_INSTANCE and close it early for parallel client boot."""
+    release = release_instance_mutex if release_fn is None else release_fn
+    deadline = time.monotonic() + timeout
+    while True:
+        if proc is not None and proc.poll() is not None:
+            return 0
+        try:
+            closed = release(pid)
+        except OSError:
+            closed = 0
+        if closed > 0:
+            return closed
+        if time.monotonic() >= deadline:
+            return 0
+        time.sleep(poll)

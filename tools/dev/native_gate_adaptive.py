@@ -21,6 +21,7 @@ import struct
 
 from native_gate_p2p import P2pBook
 from native_gate_relay import Barrier, blob_valid, canonical, LOOKAHEAD_MAX, settled_count, STATE_MAX, step_mismatch, elapsed_real_equal, SYNC_KICKED
+from native_gate_tick_rate import KMAX_60HZ, LOOKAHEAD_MAX_120HZ, compute_k_60hz, kmax_for_hz, rate_120hz_enabled, rate_60hz_enabled
 
 VERSION = 5
 PILOT_DELAY_MAX = 30     # PILOT_DELAY_MAX in src/native/engine/players/input/pilot_inputs.h
@@ -215,9 +216,13 @@ class AdaptiveBarrier(Barrier):
                  headroom=0, interval_seconds=2.0, settle=3, stall_report_ms=1000.0, stall_drop_ms=0.0, slack=0,
                  pilot_max=PILOT_DELAY_MAX, raise_settle=1, forward=False, forward_max=FORWARD_MAX, early=False, delay=False,
                  stand_in=(), delay_pace_loss=None, busy_drop_ms=0.0, grace_ms=0.0,
-                 load_alive_drop_ms=LOAD_ALIVE_DROP_S*1000.0, p2p=False, p2p_pairs=None):
-        if type(kmax) is not int or not 1 <= kmax <= LOOKAHEAD_MAX:
-            raise ValueError('adaptive window maximum must be 1..8')
+                 load_alive_drop_ms=LOAD_ALIVE_DROP_S*1000.0, p2p=False, p2p_pairs=None, rate_60hz=None,
+                 rate_120hz=None):
+        self.rate_120hz = rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
+        self.rate_60hz = True if self.rate_120hz else (rate_60hz_enabled() if rate_60hz is None else bool(rate_60hz))
+        kmax_limit = LOOKAHEAD_MAX_120HZ if self.rate_120hz else (KMAX_60HZ if self.rate_60hz else LOOKAHEAD_MAX)
+        if type(kmax) is not int or not 1 <= kmax <= kmax_limit:
+            raise ValueError(f'adaptive window maximum must be 1..{kmax_limit}')
         if type(kmin) is not int or not 1 <= kmin <= kmax:
             raise ValueError('adaptive window minimum must be 1..maximum')
         if type(headroom) is not int or headroom < 0 or kmax+2+headroom > PILOT_DELAY_MAX:
@@ -238,7 +243,8 @@ class AdaptiveBarrier(Barrier):
         if stall_drop_ms and stall_drop_ms < stall_report_ms:
             raise ValueError('the stall drop bound must not be below the stall report bound')
         super().__init__(token, ticks, hold_tick, hold_seconds, compare=compare, relative_real=relative_real, observe=observe,
-                         clients=clients, remote=remote, lookahead=kmax, tick_hz=tick_hz)
+                         clients=clients, remote=remote, lookahead=kmax, tick_hz=tick_hz, lookahead_max=kmax_limit,
+                         rate_120hz=self.rate_120hz)
         self.kmin, self.kmax = kmin, kmax
         self.report_latest_split = os.environ.get('X4LS_SYNC_NEWEST_SPLIT') != '0'
         self.frame_ms = 1000.0/tick_hz
@@ -609,17 +615,34 @@ class AdaptiveBarrier(Barrier):
     def rate_slots(self):
         return self.active()
 
+    def effective_kmax(self, hz=None):
+        """Maximum input-delay window k for step rate `hz`: strictly bounded by `self.lookahead` (`self.kmax`)
+        so the relay can never announce `k > lookahead` and deadlock the client barrier."""
+        cap = min(self.kmax, self.lookahead)
+        if not self.rate_60hz:
+            return cap
+        return min(cap, kmax_for_hz(self.tick_hz if hz is None else hz, base_kmax=cap, rate_60hz=True, ceiling=cap))
+
     def rate_net_max(self):
         """The highest rate whose steps window k still covers: (rtt + margin) <= k steps, rtt the slowest p90 at the upper end
         of its samples (forwarding: the slowest pair's path). None before the plan or without samples."""
         if not self.schedule.entries:
             return None
-        k = self.kmax if self.schedule.follow else self.schedule.entries[-1][1]-1
+        if self.rate_60hz:
+            hi = self.rate_policy.hi if self.rate_policy else self.tick_hz
+            k = self.effective_kmax(max(self.tick_hz, hi)) if self.schedule.follow else min(self.lookahead, self.schedule.entries[-1][1]-1)
+        else:
+            k = self.kmax if self.schedule.follow else self.schedule.entries[-1][1]-1
         pair = self.pair_trip() if self.forward_window() else None
         rtt = pair if pair is not None else self.round_trip(which='upper')
         if rtt is None or rtt+self.margin_ms <= 0:
             return None
-        return 1000.0*k/(rtt+self.margin_ms)
+        max_hz = 1000.0*k/(rtt+self.margin_ms)
+        if self.rate_60hz and k > 1 and rtt > 0:
+            # compute_k_60hz needs ceil(rtt_s * hz) + 1 <= k, i.e. hz <= 1000 * (k - 1) / rtt;
+            # keep rate_net_max within what `k` (<= self.lookahead) can actually schedule.
+            max_hz = min(max_hz, 1000.0*(k-1)/rtt+1e-6)
+        return max_hz
 
     # ---- measurement and plan ---------------------------------------------------------------------
     def measured(self, now):
@@ -640,6 +663,9 @@ class AdaptiveBarrier(Barrier):
         return max(values) if values else None
 
     def wanted_k(self, rtt):
+        if self.rate_60hz:
+            cap = self.effective_kmax(self.target_hz)
+            return compute_k_60hz(rtt, self.target_hz, kmin=self.kmin, base_kmax=cap, rate_60hz=True, ceiling=cap)
         # A target below the tick rate accepts a longer step: (r+f)/(k+1) <= 1/target.
         target_ms = 1000.0/self.target_hz
         need = max(0.0, (rtt+self.margin_ms+self.frame_ms)/target_ms-1)
@@ -710,6 +736,9 @@ class AdaptiveBarrier(Barrier):
         (k <= 4) one step longer when the range's top needs it. Every step of it is input delay at every rate."""
         if not self.rate or self.target_explicit or self.schedule.follow:   # follow: the window moves with the rate
             return self.wanted_k(rtt)
+        if self.rate_60hz:
+            cap = self.effective_kmax(self.rate_policy.hi)
+            return compute_k_60hz(rtt, self.rate_policy.hi, kmin=self.kmin, base_kmax=cap, rate_60hz=True, ceiling=cap)
         kept = self.frame_ms, self.target_hz
 
         def at(hz):
@@ -729,7 +758,8 @@ class AdaptiveBarrier(Barrier):
         if pair is not None:
             self.fwd_total = max(LOOKAHEAD_MAX, min([self.forward_max]+[self.fwd_can.get(s, LOOKAHEAD_MAX) for s in self.active()]))
         pilot = self.plan_pilot(k, self.round_trip(which='upper'))
-        self.schedule.add(0, k+1, pilot, self.kmax)
+        plan_cap = self.effective_kmax(max(self.tick_hz, self.rate_policy.hi) if self.rate_policy else self.tick_hz)
+        self.schedule.add(0, k+1, pilot, plan_cap)
         self.plan_at = now
         self.next_policy = now+self.interval
         self.announced.append({'epoch': 1, 'at': round(now, 6), 'released': -1, 'permitted': 0, 'start': 0, 'lag': k+1,
@@ -784,9 +814,10 @@ class AdaptiveBarrier(Barrier):
         # Ahead of every tick it changes: no client has sealed a tick after the highest permit issued.
         first = self.next_permit
         new_start = first+max(0, current-k)
-        if not self.schedule.valid(new_start, k+1, pilot, self.kmax):
+        cap = self.effective_kmax(self.tick_hz)
+        if not self.schedule.valid(new_start, k+1, pilot, cap):
             return
-        self.schedule.add(new_start, k+1, pilot, self.kmax)
+        self.schedule.add(new_start, k+1, pilot, cap)
         self.announced.append({'epoch': epoch+1, 'at': round(now, 6), 'released': self.released, 'permitted': self.next_permit-1,
                                'start': new_start, 'lag': k+1, 'k': k, 'pilot': pilot, 'rtt_ms': round(rtt, 3)})
         self.notices.append(f'NATIVE_GATE SCHEDULE epoch={epoch+1} from={new_start} k={current}->{k} lag={k+1} '
@@ -837,9 +868,10 @@ class AdaptiveBarrier(Barrier):
             return
         self.delay_hz, self.delay_runs = hz, 0
         new_start = self.next_permit+_lead()+max(0, current-k)
-        if not self.schedule.valid(new_start, k+1, k+1, self.kmax):
+        cap = self.effective_kmax(hz)
+        if not self.schedule.valid(new_start, k+1, k+1, cap):
             return
-        self.schedule.add(new_start, k+1, k+1, self.kmax)
+        self.schedule.add(new_start, k+1, k+1, cap)
         self.announced.append({'epoch': len(self.schedule), 'at': round(now, 6), 'released': self.released, 'permitted': self.next_permit-1,
                                'start': new_start, 'lag': k+1, 'k': k, 'pilot': k+1, 'rtt_ms': round(self.delay_trip, 3), 'hz': hz})
         self.notices.append(f'NATIVE_GATE DELAY epoch={len(self.schedule)} from={new_start} steps={lag}->{k+1} hz={hz} '
@@ -858,9 +890,13 @@ class AdaptiveBarrier(Barrier):
         self.delay_trip, self.delay_typical, self.delay_short = trip, 0.0, False
         if trip is None:
             return None
-        steps = hz*(trip+self.margin_ms)/1000.0
-        # About a tenth of a step apart: no change back and forth on a connection that lies between two windows.
-        k = max(math.ceil(steps-0.05), min(current, math.ceil(steps+0.1)))
+        cap = self.effective_kmax(hz)
+        if self.rate_60hz:
+            k = compute_k_60hz(trip, hz, kmin=self.kmin, base_kmax=cap, rate_60hz=True, ceiling=cap)
+        else:
+            steps = hz*(trip+self.margin_ms)/1000.0
+            # About a tenth of a step apart: no change back and forth on a connection that lies between two windows.
+            k = max(math.ceil(steps-0.05), min(current, math.ceil(steps+0.1)))
         if self.delay_pace_loss is not None:
             typical = self.pair_trip(since, 'net', .5) if far else self.round_trip(since, 'net', .5)
             self.delay_typical = typical or 0.0
@@ -868,7 +904,7 @@ class AdaptiveBarrier(Barrier):
             loss = self.delay_pace_loss+(self.delay_pace_loss/2 if current == k-1 else 0.0)
             if typical and k-1 >= self.kmin and 1000.0*(k-1)/typical >= hz*(1-loss):
                 k, self.delay_short = k-1, True
-        return max(self.kmin, min(self.kmax, k))
+        return max(self.kmin, min(cap, k))
 
     # ---- stalls -----------------------------------------------------------------------------------
     def stalled(self, now):
@@ -1122,6 +1158,7 @@ class AdaptiveBarrier(Barrier):
         gaps = (settled_count(self, '_gap_counted', self.meta, lambda m: m[0] is None, self.released) if light else
                 self.pruned_gaps+sum(1 for source, _, _ in self.meta.values() if source is None))
         return {'protocol': VERSION, 'kmin': self.kmin, 'kmax': self.kmax, 'target_hz': self.target_hz, 'margin_ms': self.margin_ms,
+                **({'rate_60hz': True, 'kmax_effective': self.effective_kmax(self.tick_hz)} if self.rate_60hz else {}),
                 'headroom': self.headroom, 'slack': self.slack, 'pilot_max': self.pilot_max, 'changes': self.changes,
             'decrease': self.decrease,
                 'schedule': [{'start': s, 'lag': l, 'k': l-1, 'pilot': p} for s, l, p in self.schedule.entries],

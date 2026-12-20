@@ -201,6 +201,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_pins), int (void)), 
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_owned), int (void)), "c_api.rs function ppar_owned: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_check), int (void)), "c_api.rs function ppar_check: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_restore), void (void)), "c_api.rs function ppar_restore: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_picture_wait), void (void)), "c_api.rs function ppar_picture_wait: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_picture_presented), void (void)), "c_api.rs function ppar_picture_presented: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_install), void (void)), "c_api.rs function ppar_ui_thread_install: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_restore), void (void)), "c_api.rs function ppar_ui_thread_restore: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_pass), void (uint64_t tick)), "c_api.rs function ppar_ui_thread_pass: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ppar_ui_thread_move), int (void *self_)), "c_api.rs function ppar_ui_thread_move: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_prepare), int (uint8_t *page)), "c_api.rs function ppar_prepare: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_keyed_status), size_t (char *out, size_t capacity)), "c_api.rs function ppar_keyed_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppar_status), int (char *out, size_t capacity)), "c_api.rs function ppar_status: not the C prototype");

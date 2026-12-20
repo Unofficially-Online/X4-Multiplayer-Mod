@@ -210,6 +210,24 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(probe_fixture.LuaError):
                 run_probe([1], 'X4LAN_CONFIG.native_gate_world_hash_stride=10 X4LAN_CONFIG.native_gate_world_hash_spread=4 ' + extra)
 
+    def test_alternate_spread_reads_odd_cycles_over_k_and_even_ones_over_the_second_k(self):
+        """native_gate_world_hash_spread_alternate (a one-game measurement): the control K first, then K2, by tick."""
+        lua, logs = run_probe(range(1, 42), 'X4LAN_CONFIG.native_gate_world_hash_stride=10 '
+                              'X4LAN_CONFIG.native_gate_world_hash_spread=4 X4LAN_CONFIG.native_gate_world_hash_spread_alternate=8')
+        calls = list(lua.globals().spread_calls.values())
+        cycles = [(7, 10), (13, 20), (27, 30), (33, 40)]
+        self.assertEqual(calls, [f'{t},{first},{publish},0,2' for first, publish in cycles for t in range(first, publish + 1)])
+        rows = [re.search(r'WORLD_HASH_SPREAD tick=(\d+) spread=(\d+)', line).groups() for line in logs
+                if 'NATIVE_GATE WORLD_HASH_SPREAD tick=' in line]
+        self.assertEqual(rows, [('10', '4'), ('20', '8'), ('30', '4'), ('40', '8')])
+
+    def test_alternate_spread_needs_a_spread_and_a_tick_count(self):
+        for extra in ('X4LAN_CONFIG.native_gate_world_hash_spread=nil', 'X4LAN_CONFIG.native_gate_world_hash_spread_alternate=1',
+                      "X4LAN_CONFIG.native_gate_world_hash_spread_alternate='8'"):
+            with self.subTest(extra=extra), self.assertRaises(probe_fixture.LuaError):
+                run_probe([1], 'X4LAN_CONFIG.native_gate_world_hash_stride=10 X4LAN_CONFIG.native_gate_world_hash_spread=4 '
+                          'X4LAN_CONFIG.native_gate_world_hash_spread_alternate=8 ' + extra)
+
 
 if __name__ == '__main__':
     unittest.main()

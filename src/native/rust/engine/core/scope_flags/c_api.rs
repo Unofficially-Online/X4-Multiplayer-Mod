@@ -36,6 +36,21 @@ impl CacheArgs {
     pub fn call(self, next: BuildCache) -> u64 {
         next(self.0, self.1, self.2, self.3)
     }
+
+    /// The component the build is for, as a number.
+    pub fn component(&self) -> usize {
+        self.0.value()
+    }
+
+    /// The bank being written.
+    pub fn bank(&self) -> u64 {
+        self.1
+    }
+
+    /// The pass's game time.
+    pub fn time(&self) -> f64 {
+        self.2
+    }
 }
 
 /// Use the same entry for the installed wrapper and the native test's address check.

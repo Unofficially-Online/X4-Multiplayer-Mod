@@ -18,7 +18,7 @@ use super::gates_start::TABLE_LOADING;
 use super::sites_swap::boot_next;
 use super::steps_run::{self, TickFn};
 use super::types::TABLE_RVA;
-use super::{c_api, stops_finish, terms_check};
+use super::{c_api, checks_split, pins_turn, stops_finish, terms_check};
 use crate::core::net::wire::{PERMIT_MAX, STATE_MAX};
 
 /// The relay's answers (NGGO / NGSTOP) are written into buffers of this size (C's).
@@ -207,9 +207,21 @@ fn body(frame: Opaque, loading: u8) {
     c_api::chome_tick_c(); // core/cpu_home.h
     // Measurement only (native_gate_overhead_off): the modules' per-tick checks on every Nth tick.
     let stride = u64::from(c_api::gate_check_stride.get());
-    let checks_due = stride == 1 || (stride != 0 && c_api::issued().is_multiple_of(stride));
+    let stride_due = stride == 1 || (stride != 0 && c_api::issued().is_multiple_of(stride));
+    // Cut 4 (checks_split, X4MP_CHECK_STRIDE): off its turn a step runs only the blocks' working rows.
+    let split_full = !stride_due || checks_split::open(c_api::issued());
+    let checks_due = stride_due && split_full;
     c_api::gate_check_calls.set(c_api::gate_check_calls.get().wrapping_add(1));
-    if checks_due && (checks_tick::stopped(checks_tick::FIRST) || checks_tick::stopped(checks_tick::SECOND)) {
+    // Cut 3 (pins_turn): the pins in turns while the checks run, the failure flags every frame.
+    let stopped = if checks_due {
+        let _pins = pins_turn::Scope::open(c_api::gate_check_calls.get());
+        checks_tick::stopped(checks_tick::FIRST) || checks_tick::stopped(checks_tick::SECOND)
+    } else {
+        stride_due
+            && (checks_tick::work_only(checks_tick::FIRST) || checks_tick::work_only(checks_tick::SECOND))
+    };
+    checks_split::close();
+    if stopped {
         steps_run::original_once(original, frame, loading);
         return;
     }

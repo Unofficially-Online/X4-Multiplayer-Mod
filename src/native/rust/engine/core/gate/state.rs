@@ -180,6 +180,14 @@ hubs! {
     HASH_KEPT_FULL: AtomicI64 = AtomicI64::new(0) => "hash_kept_full";
     /// Bytes kept (under hash_kept_lock).
     HASH_KEPT_BYTES: Cell<u64> = Cell::new(0) => "hash_kept_bytes";
+    /// Cut 3 (X4MP_PIN_STRIDE, pins_stride): the pin stride of the frame's checks now (0: every pin in full).
+    PIN_STRIDE: Cell<c_uint> = Cell::new(0) => "pin_stride";
+    /// Full pin checks under the stride.
+    PIN_STRIDE_FULL: AtomicI64 = AtomicI64::new(0) => "pin_stride_full";
+    /// Pin calls answered from an earlier full pass.
+    PIN_STRIDE_SKIPPED: AtomicI64 = AtomicI64::new(0) => "pin_stride_skipped";
+    /// The most calls of one pin from one of its full checks to the next (never above the stride).
+    PIN_STRIDE_GAP: AtomicI64 = AtomicI64::new(0) => "pin_stride_gap";
 
     // ---- reads and play mode ----
     /// gate.read_local_fast.

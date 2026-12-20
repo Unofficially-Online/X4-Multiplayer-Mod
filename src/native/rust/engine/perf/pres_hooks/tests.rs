@@ -1,0 +1,263 @@
+//! Unit tests for `perf/pres_hooks`: entry & mid-function spec validation, stub building, TLS, and dispatch.
+use x4::Address;
+
+use super::dispatch::{
+    BindingTable, MAX_BINDING_THREADS, PresBinding, eval_mid_parent_or, eval_mid_player_or,
+    eval_mid_standing_cmp, eval_out_ptr, eval_predicate, eval_show_own, record_verify, redirect_player_rcx,
+    reset, verify_checked, verify_diffs,
+};
+use super::mid::{MID_ALL_MASK, MID_SITES, MID_SPECS, build_stub};
+use super::parse_mode;
+use super::sites::{
+    ALL_MASK, IDX_ANCESTOR_TRANSFORM_CHECK, IDX_COMP_ANCESTOR_58, IDX_COMP_ANCESTOR_75,
+    IDX_COMP_PARENT_CHECK, IDX_ENTITY_CONTROLLED_OR_PARENT, IDX_ENTITY_FORWARD_CONTROLLED,
+    IDX_GET_LOCAL_TRANSFORM, IDX_GET_PLAYER_ANCESTOR_6D33, IDX_GET_PLAYER_ANCESTOR_58,
+    IDX_GET_PLAYER_CONTROLLED_SHIP, IDX_GET_PLAYER_SOFT_TARGET, IDX_GET_PLAYER_SOFT_TARGET_OBJ,
+    IDX_IS_CAM_OR_PLAYER_SHIP, IDX_OWNED_BY_PLAYER_OR_SHIP, IDX_PLAYER_IS_SEATED,
+    IDX_SHOULD_RENDER_FOR_PLAYER, IDX_WALKABLE_ROOM, IDX_WEAPON_AIM_INDICATOR, SET1, SET2, SET3, SITES,
+    SPECS, wrapper,
+};
+
+/// Build a synthetic Client-2 `PresBinding` distinct from `slot 1` for dispatch unit tests.
+fn sample_client2_binding() -> PresBinding {
+    PresBinding {
+        slot_id: 2,
+        p1_ptr: 0x1000_1000,
+        pk_ptr: 0x2000_2000,
+        parent_ptr: 0x2070_0000,
+        p1_room_ptr: 0x1070_0000,
+        ship_ptr: 0x2200_0000,
+        camera_ptr: 0x4000_0000,
+        room_is: true,
+        slot_walking: false,
+        control_position: 7,
+        p1_control_position: 3,
+        standing_position: 3,
+        p1_occupied_ship_ptr: 0x1100_0000,
+        p1_ship_player_owned: false,
+        occupied_ship_ptr: 0x2200_0000,
+        controlled_ship_ptr: 0x2200_0000,
+        soft_target_ptr: 0x3300_0000,
+        soft_target_obj_ptr: 0x3300_0100,
+        p1_ancestor_54_ptr: 0x1400_0000,
+        ancestor_54_ptr: 0x2400_0000,
+        ancestor_58_ptr: 0x2580_0000,
+        ancestor_6d33_ptr: 0x26d0_0000,
+        is_seated: true,
+        show_own_exterior: false,
+        show_own_interior: true,
+        input_flight_control: 0,
+        guidance_record_ptr: 0x5500_0420,
+    }
+}
+
+/// Validate a 64-character lowercase hexadecimal SHA-256 CStr digest.
+fn is_sha256_hex(s: &core::ffi::CStr) -> bool {
+    let bytes = s.to_bytes();
+    bytes.len() == 64 && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Every entry spec is 16-byte aligned, unique, fits one CAS block, has valid digests, and has a wrapper.
+#[test]
+fn specs_are_aligned_valid_and_unique() {
+    assert_eq!(SITES, 19);
+    assert_eq!(ALL_MASK, 0x7_ffff);
+    let mut set_union = 0u8;
+    let mut total_hits = 0u64;
+    for (i, spec) in SPECS.iter().enumerate() {
+        assert_eq!(spec.rva & 15, 0, "spec {i} ({}) must be 16-byte aligned", spec.name);
+        assert!(spec.len >= 5 && spec.len <= 8, "spec {i} stolen len out of range");
+        assert!(matches!(spec.arity, 4..=6), "spec {i} invalid arity");
+        assert!(is_sha256_hex(spec.digest_900), "spec {i} invalid 900 digest");
+        assert!(is_sha256_hex(spec.digest_634), "spec {i} invalid 634 digest");
+        assert!(wrapper(i).is_some(), "spec {i} missing wrapper");
+        for (j, other) in SPECS.iter().enumerate() {
+            if i != j {
+                assert_ne!(spec.rva, other.rva, "duplicate RVA between {i} and {j}");
+            }
+        }
+        set_union |= spec.set_mask;
+        total_hits += u64::from(spec.cs1_hits);
+    }
+    assert!(wrapper(SITES).is_none());
+    assert_eq!(set_union, SET1 | SET2 | SET3);
+    assert_eq!(total_hits, 1_171_718);
+}
+
+/// Every mid-function spec fits one 16-byte CAS block, has valid dual digests, and emits a valid saving stub.
+#[test]
+fn mid_specs_fit_single_block_and_build_stubs() {
+    assert_eq!(MID_SITES, 13);
+    assert_eq!(MID_ALL_MASK, 0x1fff);
+    let mut mid_hits = 0u64;
+    for (i, spec) in MID_SPECS.iter().enumerate() {
+        let off = (spec.rva & 15) as usize;
+        assert!(spec.len >= 5 && spec.len <= 15, "mid {i} ({}) len out of range", spec.name);
+        assert!(off + spec.len <= 16, "mid {i} ({}) crosses 16-byte CAS block", spec.name);
+        assert!(spec.load.len() <= 16 && spec.tail.len() <= 16, "mid {i} stub load/tail too long");
+        assert!(is_sha256_hex(spec.digest_900), "mid {i} invalid 900 digest");
+        assert!(is_sha256_hex(spec.digest_634), "mid {i} invalid 634 digest");
+        let resume = Address::new(0x0001_4000_0000 + spec.rva as usize + super::mid::resume_offset(spec));
+        let stub = build_stub(spec, resume).expect("saving stub builds");
+        assert!(!stub.bytes().is_empty() && stub.bytes().len() <= 192);
+        for (j, other) in MID_SPECS.iter().enumerate() {
+            if i != j {
+                assert_ne!(spec.rva & !15, other.rva & !15, "mid {i} and {j} share a 16-byte block");
+            }
+        }
+        mid_hits += u64::from(spec.cs1_hits);
+    }
+    assert_eq!(mid_hits, 1_192_120);
+    // Combined 31 hooks (18 entry + 13 mid) cover 2,363,838 / 2,396,999 cs1 hits (98.62%) + guidance record.
+    let entry_hits: u64 = SPECS.iter().map(|s| u64::from(s.cs1_hits)).sum();
+    assert_eq!(entry_hits + mid_hits, 2_363_838);
+    assert_eq!(super::mid::resume_offset(&MID_SPECS[MID_SITES - 1]), 0x36);
+}
+
+/// `X4MP_PRES_HOOKS` defaults OFF (`0`), accepts `0..=2`, and fails closed on invalid values.
+#[test]
+fn switch_parsing_defaults_off_and_rejects_invalid() {
+    assert_eq!(parse_mode(0, 0), 0);
+    assert_eq!(parse_mode(1, b'0'), 0);
+    assert_eq!(parse_mode(1, b'1'), 1);
+    assert_eq!(parse_mode(1, b'2'), 2);
+    assert_eq!(parse_mode(1, b'3'), 0);
+    assert_eq!(parse_mode(2, b'2'), 0);
+}
+
+/// Lock-free `BindingTable` isolates concurrent TIDs, enforces the 16-thread cap, and fast-paths when empty.
+#[test]
+fn binding_table_isolates_threads_and_caps_at_16() {
+    let table = BindingTable::<MAX_BINDING_THREADS>::new();
+    let b1 = PresBinding { slot_id: 1, pk_ptr: 0x1111, ..PresBinding::EMPTY };
+    let b2 = sample_client2_binding();
+
+    assert!(!table.any_active());
+    assert!(!table.enter_for_tid(0, b2));
+    assert!(table.current_for_tid(101).is_none());
+
+    assert!(table.enter_for_tid(101, b1));
+    assert!(table.enter_for_tid(202, b2));
+    assert!(table.any_active());
+    assert_eq!(table.current_for_tid(101), Some(b1));
+    assert_eq!(table.current_for_tid(202), Some(b2));
+
+    assert!(table.exit_for_tid(101));
+    assert!(table.current_for_tid(101).is_none());
+    assert_eq!(table.current_for_tid(202), Some(b2));
+    assert!(table.exit_for_tid(202));
+    assert!(!table.any_active());
+
+    for i in 0..MAX_BINDING_THREADS {
+        let tid = 500 + i as u32;
+        assert!(table.enter_for_tid(tid, PresBinding { slot_id: i as u32 + 1, ..b2 }));
+    }
+    assert!(!table.enter_for_tid(999, b2));
+    assert!(table.exit_for_tid(500));
+    assert!(table.enter_for_tid(999, b2));
+    assert_eq!(table.current_for_tid(999), Some(b2));
+}
+
+/// Mode 2 dispatch serves Client 2's entry getters, predicates, redirects, and mid-function evaluators.
+#[test]
+fn dispatch_evaluates_client2_getters_predicates_and_redirects() {
+    let b2 = sample_client2_binding();
+
+    assert_eq!(eval_out_ptr(IDX_GET_PLAYER_CONTROLLED_SHIP, &b2, 0), Some(b2.controlled_ship_ptr));
+    assert_eq!(eval_out_ptr(IDX_GET_PLAYER_SOFT_TARGET, &b2, 0), Some(b2.soft_target_ptr));
+    assert_eq!(eval_out_ptr(IDX_GET_PLAYER_SOFT_TARGET_OBJ, &b2, 0), Some(b2.soft_target_obj_ptr));
+    assert_eq!(eval_out_ptr(IDX_GET_PLAYER_ANCESTOR_58, &b2, 0), Some(b2.ancestor_58_ptr));
+    assert_eq!(eval_out_ptr(IDX_GET_PLAYER_ANCESTOR_6D33, &b2, 0), Some(b2.ancestor_6d33_ptr));
+
+    assert_eq!(eval_out_ptr(IDX_COMP_ANCESTOR_75, &b2, b2.p1_ptr as usize), Some(b2.occupied_ship_ptr));
+    assert_eq!(eval_out_ptr(IDX_COMP_ANCESTOR_75, &b2, 0x9999), None);
+    assert_eq!(eval_out_ptr(IDX_COMP_ANCESTOR_58, &b2, b2.p1_ptr as usize), Some(b2.ancestor_58_ptr));
+    assert_eq!(eval_out_ptr(IDX_COMP_ANCESTOR_58, &b2, 0x9999), None);
+
+    assert_eq!(eval_predicate(IDX_PLAYER_IS_SEATED, &b2, 0, None), Some(1));
+    assert_eq!(
+        eval_predicate(IDX_IS_CAM_OR_PLAYER_SHIP, &b2, b2.occupied_ship_ptr as usize, Some(false)),
+        Some(0)
+    );
+    assert_eq!(
+        eval_predicate(IDX_IS_CAM_OR_PLAYER_SHIP, &b2, b2.occupied_ship_ptr as usize, Some(true)),
+        Some(0)
+    );
+    assert_eq!(
+        eval_predicate(IDX_IS_CAM_OR_PLAYER_SHIP, &b2, b2.p1_occupied_ship_ptr as usize, Some(true)),
+        Some(1)
+    );
+    assert_eq!(
+        eval_predicate(IDX_OWNED_BY_PLAYER_OR_SHIP, &b2, b2.occupied_ship_ptr as usize, None),
+        Some(1)
+    );
+    assert_eq!(
+        eval_predicate(IDX_OWNED_BY_PLAYER_OR_SHIP, &b2, b2.p1_occupied_ship_ptr as usize, None),
+        Some(0)
+    );
+    // Co-op shared faction: p1's ship owned by g_PlayerFaction must still return 1 for 0x6defa0.
+    let coop_b2 = PresBinding { p1_ship_player_owned: true, ..b2 };
+    assert_eq!(
+        eval_predicate(IDX_OWNED_BY_PLAYER_OR_SHIP, &coop_b2, coop_b2.p1_occupied_ship_ptr as usize, None),
+        Some(1)
+    );
+    assert_eq!(eval_predicate(IDX_OWNED_BY_PLAYER_OR_SHIP, &b2, 0x7777, None), None);
+    assert_eq!(eval_predicate(IDX_SHOULD_RENDER_FOR_PLAYER, &b2, b2.ancestor_54_ptr as usize, None), Some(1));
+    assert_eq!(eval_predicate(IDX_WEAPON_AIM_INDICATOR, &b2, 0x8888, None), Some(0));
+    // Active per-slot flight control lets 0x81bb50 run normally instead of suppressing aim indicator.
+    let fc_b2 = PresBinding { input_flight_control: 1, ..b2 };
+    assert_eq!(eval_predicate(IDX_WEAPON_AIM_INDICATOR, &fc_b2, 0x8888, None), None);
+
+    // Own-ship visibility respects override flags, F2/F3 external camera mode, and app state flag 0x400.
+    assert!(!eval_show_own(false, 0, 0, true));
+    assert!(eval_show_own(false, 0, 0, false));
+    assert!(!eval_show_own(false, 0, 0x400, false));
+    assert!(eval_show_own(false, 1, 0x400, true));
+    assert!(eval_show_own(true, 0, 0x400, true));
+
+    for site in [
+        IDX_ENTITY_FORWARD_CONTROLLED,
+        IDX_ENTITY_CONTROLLED_OR_PARENT,
+        IDX_WALKABLE_ROOM,
+        IDX_COMP_PARENT_CHECK,
+        IDX_GET_LOCAL_TRANSFORM,
+        IDX_ANCESTOR_TRANSFORM_CHECK,
+    ] {
+        assert_eq!(redirect_player_rcx(site, &b2, b2.p1_ptr as usize), Some(b2.pk_ptr as usize));
+        assert_eq!(redirect_player_rcx(site, &b2, 0x5555), None);
+    }
+
+    // Mid-function evaluators redirect only exact p1_ptr matches and preserve null/non-player values.
+    assert_eq!(eval_mid_player_or(&b2, b2.p1_ptr as usize), b2.pk_ptr as usize);
+    assert_eq!(eval_mid_player_or(&b2, 0), 0);
+    assert_eq!(eval_mid_player_or(&b2, 0x5555), 0x5555);
+    assert_eq!(eval_mid_parent_or(&b2, b2.p1_ptr as usize), Some(b2.parent_ptr as usize));
+    assert_eq!(eval_mid_parent_or(&b2, 0x5555), None);
+    // Seated Client 2 (control_position=7 != standing_pos=3) forces mismatch against frozen p1_pos=3 -> 2.
+    assert_eq!(
+        eval_mid_standing_cmp(&b2, b2.p1_ptr as usize, b2.standing_position, b2.p1_control_position),
+        2
+    );
+    // Standing Client 2 (control_position=7 == standing_pos=7) forces equality against frozen p1_pos=9 -> 9.
+    assert_eq!(eval_mid_standing_cmp(&b2, b2.p1_ptr as usize, 7, 9), 9);
+    // Non-player pointer passes standing_pos through untouched.
+    assert_eq!(eval_mid_standing_cmp(&b2, 0x5555, 7, 9), 7);
+}
+
+/// Mode 1 shadow-verify counters accurately accumulate checks and disagreements and reset cleanly.
+#[test]
+fn verify_counters_track_matches_and_diffs() {
+    reset();
+    assert_eq!(verify_checked(), 0);
+    assert_eq!(verify_diffs(), 0);
+
+    record_verify(IDX_GET_PLAYER_SOFT_TARGET, true);
+    record_verify(IDX_GET_PLAYER_SOFT_TARGET, true);
+    record_verify(IDX_PLAYER_IS_SEATED, false);
+    assert_eq!(verify_checked(), 3);
+    assert_eq!(verify_diffs(), 1);
+
+    reset();
+    assert_eq!(verify_checked(), 0);
+    assert_eq!(verify_diffs(), 0);
+}

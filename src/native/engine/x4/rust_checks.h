@@ -1786,6 +1786,7 @@ uint64_t x4mdv_layout_mdv_fns(uint32_t index);
 int64_t x4mdp_const_MDP_SIGNALS(void);
 int64_t x4mdp_const_MDP_SIGNAL_TICKS(void);
 int64_t x4mdp_const_MDP_ACTIONS(void);
+int64_t x4mdp_const_MDP_SHOW_NOTIFICATION(void);
 int64_t x4mdp_const_MDP_OPEN_MENU(void);
 int64_t x4mdp_const_MDP_HELP_LAST(void);
 int64_t x4mdp_const_MDP_FADE(void);
@@ -22896,6 +22897,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4mdp_const_MDP_ACTIONS() != X4_RUST_CONST_BITS(MDP_ACTIONS)) {
         printf("rust shells: presentation/ui/menus/md_presentation: MDP_ACTIONS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mdp_const_MDP_SHOW_NOTIFICATION() != X4_RUST_CONST_BITS(MDP_SHOW_NOTIFICATION)) {
+        printf("rust shells: presentation/ui/menus/md_presentation: MDP_SHOW_NOTIFICATION differs from C's\n");
         abort();
     }
     ++checked;
@@ -55871,6 +55877,10 @@ static unsigned x4_rust_shell_checks(void) {
     X4_RUST_CHECK_HUB(hash_hashed);
     X4_RUST_CHECK_HUB(hash_kept_full);
     X4_RUST_CHECK_HUB(hash_kept_bytes);
+    X4_RUST_CHECK_HUB(pin_stride);
+    X4_RUST_CHECK_HUB(pin_stride_full);
+    X4_RUST_CHECK_HUB(pin_stride_skipped);
+    X4_RUST_CHECK_HUB(pin_stride_gap);
     X4_RUST_CHECK_HUB(read_local_fast);
     X4_RUST_CHECK_HUB(gate_play_mode);
     X4_RUST_CHECK_HUB(fp_view_image);

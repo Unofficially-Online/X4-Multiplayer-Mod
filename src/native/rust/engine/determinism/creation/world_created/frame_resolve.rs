@@ -1,10 +1,11 @@
 //! The gate boundary: classify the frame's creations, retire the gone, resolve parents first and give IDs (C's
 //! world_created/resolve.h).
-use x4::{Address, Ordering, image, mem};
+use x4::sync::SrwLock;
+use x4::{Address, AtomicI32, Cell, Ordering, image, mem};
 
 use super::c_api::{self, Finder};
 use super::ids_compute::{fold, key_at, make_id};
-use super::live_find::{find_id, find_runtime, live_add, live_remove, map_slot};
+use super::live_find::{find_id, find_runtime, find_runtime_position, live_add, live_remove, map_slot};
 use super::reads_guard::{connection_of, macro_of, read_address, read_u64};
 use super::state::STATE;
 use super::types::{
@@ -39,6 +40,7 @@ pub fn classify(vtable: usize) -> u32 {
         for class in c_api::excluded_classes() {
             if c_api::class_has(&words, class) {
                 kind = KIND_EXCLUDED;
+                break;
             }
         }
     }
@@ -94,24 +96,126 @@ pub fn row(
     STATE.row_cursor.store(index + 1, Ordering::SeqCst);
 }
 
-/// Retire the live identities whose objects are gone; the live objects are looked up a batch at a time, judged one
-/// by one in the table's order (C's created_sweep).
+/// Capacity of each bank in the per-frame removed runtime-ID queue.
+const REMOVED_CAP: usize = 8192;
+/// Maximum distinct live creations retired per frame before falling back to a full sweep.
+const REMOVED_DEAD_MAX: usize = 64;
+
+/// Double-buffered queue of runtime IDs removed from X4's UniverseIDMap since the last gate boundary.
+struct RemovedQueue {
+    /// Guards appends from any thread and O(1) bank swaps at the gate boundary.
+    lock: SrwLock,
+    /// 1 while live frame recording is active and removals are tracked.
+    armed: AtomicI32,
+    /// 1 when the next live boundary must run a full sweep (after seal, external live_add, or fallback).
+    full_sweep: AtomicI32,
+    /// Bank index (0 or 1) currently accepting removals.
+    active: Cell<usize>,
+    /// Entries stored in `banks[active]`.
+    count: Cell<u32>,
+    /// True when `banks[active]` ran out of room before the boundary drained it.
+    overflow: Cell<bool>,
+    /// The two fixed-size banks (swapped under `lock`, drained lock-free on the main thread).
+    banks: [Cell<[u64; REMOVED_CAP]>; 2],
+}
+
+/// The one per-frame removal queue fed by `runtime_ids::remove_apply`.
+static REMOVED: RemovedQueue = RemovedQueue {
+    lock: SrwLock::new(),
+    armed: AtomicI32::new(0),
+    full_sweep: AtomicI32::new(1),
+    active: Cell::new(0),
+    count: Cell::new(0),
+    overflow: Cell::new(false),
+    banks: [Cell::new([0; REMOVED_CAP]), Cell::new([0; REMOVED_CAP])],
+};
+
+/// Note a runtime ID removed from X4's UniverseIDMap so the next boundary retires it in O(1).
+#[inline]
+pub fn note_remove(runtime: u64) {
+    if REMOVED.armed.load(Ordering::Acquire) == 0 || runtime == 0 {
+        return;
+    }
+    REMOVED.lock.with_exclusive(|| {
+        if REMOVED.armed.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let count = REMOVED.count.get() as usize;
+        if count < REMOVED_CAP {
+            REMOVED.banks[REMOVED.active.get()].set_at(count, runtime);
+            REMOVED.count.set(count as u32 + 1);
+        } else {
+            REMOVED.overflow.set(true);
+        }
+    });
+}
+
+/// Clear and arm removal tracking at session begin; the first boundary still runs one full sweep.
+pub fn removed_arm() {
+    REMOVED.lock.with_exclusive(|| {
+        REMOVED.count.set(0);
+        REMOVED.overflow.set(false);
+        REMOVED.full_sweep.store(1, Ordering::SeqCst);
+        REMOVED.armed.store(1, Ordering::SeqCst);
+    });
+}
+
+/// Stop tracking removals when a session ends.
+pub fn removed_disarm() {
+    REMOVED.armed.store(0, Ordering::SeqCst);
+}
+
+/// Force the next live boundary to run one full sweep (e.g. after hot-join `created_live_add`).
+pub fn request_full_sweep() {
+    REMOVED.full_sweep.store(1, Ordering::SeqCst);
+}
+
+/// Swap the active removal bank under `REMOVED.lock` and return `(bank, count, overflow)`.
+fn drain_removed() -> (usize, usize, bool) {
+    REMOVED.lock.with_exclusive(|| {
+        let bank = REMOVED.active.get();
+        let count = REMOVED.count.get() as usize;
+        let overflow = REMOVED.overflow.get();
+        REMOVED.active.set(1 - bank);
+        REMOVED.count.set(0);
+        REMOVED.overflow.set(false);
+        (bank, count, overflow)
+    })
+}
+
+/// Retire the live entry at `position`: fold digest, log row, bump counter and swap-remove.
+fn retire_at(tick: u64, position: u32) {
+    let live = STATE.live.get().expect("created_live");
+    let created = live.at(position as usize).created;
+    fold(tick, created, 2);
+    row(ROW_RETIRE, tick as u32, created, 0, 0, 0, 0, Address::new(0));
+    STATE.retired.set(STATE.retired.get() + 1);
+    live_remove(position);
+}
+
+/// Retire the live identities whose objects are gone; looked up a batch at a time, judged in table order.
 fn sweep(tick: u64, finder: &Finder) {
+    let mut live_count = STATE.live_count.get();
+    if live_count == 0 {
+        return;
+    }
+    let live = STATE.live.get().expect("created_live");
     let mut i = 0u32;
-    while i < STATE.live_count.get() {
-        let live = STATE.live.get().expect("created_live");
-        let n = ((STATE.live_count.get() - i) as usize).min(SWEEP_BATCH);
+    while i < live_count {
+        let n = ((live_count - i) as usize).min(SWEEP_BATCH);
         let mut objects = [Address::new(0); SWEEP_BATCH];
-        for (j, object) in objects.iter_mut().enumerate().take(n) {
-            *object = finder.find(live.at(i as usize + j).runtime);
+        let mut runtimes = [0u64; SWEEP_BATCH];
+        for (j, (runtime_slot, object)) in runtimes.iter_mut().zip(objects.iter_mut()).enumerate().take(n) {
+            let runtime = live.at(i as usize + j).runtime;
+            *runtime_slot = runtime;
+            *object = finder.find(runtime);
             if !object.is_null() {
                 mem::prefetch(object.offset(8));
             }
         }
         let mut k = 0;
         while k < n {
-            let runtime = live.at(i as usize + k).runtime;
-            if objects[k].is_null() || read_u64(objects[k].offset(8)) != Some(runtime) {
+            if objects[k].is_null() || read_u64(objects[k].offset(8)) != Some(runtimes[k]) {
                 break;
             }
             k += 1;
@@ -120,11 +224,62 @@ fn sweep(tick: u64, finder: &Finder) {
         if k == n {
             continue;
         }
-        let created = live.at(i as usize).created;
-        fold(tick, created, 2);
-        row(ROW_RETIRE, tick as u32, created, 0, 0, 0, 0, Address::new(0));
-        STATE.retired.set(STATE.retired.get() + 1);
-        live_remove(i);
+        retire_at(tick, i);
+        live_count -= 1;
+    }
+}
+
+/// Retire the `dead` live runtime IDs in the exact same order as `sweep` (minimum current index first).
+fn retire_in_sweep_order(tick: u64, dead: &mut [u64], mut count: usize) {
+    while count > 0 {
+        let mut best_idx = 0usize;
+        let mut best_pos = u32::MAX;
+        for (j, &runtime) in dead[..count].iter().enumerate() {
+            if let Some(pos) = find_runtime_position(runtime)
+                && pos < best_pos
+            {
+                best_pos = pos;
+                best_idx = j;
+            }
+        }
+        if best_pos == u32::MAX {
+            break;
+        }
+        retire_at(tick, best_pos);
+        count -= 1;
+        dead[best_idx] = dead[count];
+    }
+}
+
+/// Event-driven O(1) sweep using runtime IDs recorded by `runtime_ids::remove_apply`, bit-identical to `sweep`.
+fn sweep_removed(tick: u64, finder: &Finder, bank: usize, removed_count: usize) {
+    if removed_count == 0 || STATE.live_count.get() == 0 {
+        return;
+    }
+    let ids = &REMOVED.banks[bank];
+    let mut dead = [0u64; REMOVED_DEAD_MAX];
+    let mut dead_n = 0usize;
+    for k in 0..removed_count {
+        let runtime = ids.at(k);
+        if find_runtime_position(runtime).is_none() || dead[..dead_n].contains(&runtime) {
+            continue;
+        }
+        if present(finder, runtime).0 {
+            continue;
+        }
+        if dead_n == REMOVED_DEAD_MAX {
+            sweep(tick, finder);
+            return;
+        }
+        dead[dead_n] = runtime;
+        dead_n += 1;
+    }
+    if dead_n == 1
+        && let Some(pos) = find_runtime_position(dead[0])
+    {
+        retire_at(tick, pos);
+    } else if dead_n > 1 {
+        retire_in_sweep_order(tick, &mut dead, dead_n);
     }
 }
 
@@ -263,18 +418,21 @@ fn candidate_of(tick: u64, runtime: u64, thread: u32, finder: &Finder) -> Option
 /// Resolve a batch of notes: candidates in note order, then IDs parents first, then the orphans of parent cycles;
 /// false on a failure (C's created_resolve).
 pub fn resolve(tick: u64, count: usize, note: impl Fn(usize) -> (u64, u32), finder: &Finder) -> bool {
-    let stamp = STATE.stamp.get().wrapping_add(1);
-    STATE.stamp.set(stamp);
+    STATE.last_assigned.set(0);
+    if count == 0 {
+        return true;
+    }
+    let mut stamp = STATE.stamp.get().wrapping_add(1);
     if stamp == 0 {
         let empty = MapSlot { key: 0, value: 0, stamp: 0 };
         STATE.parents.get().expect("created_parents").with_mut(|map| map.fill(empty));
         STATE.ordinals.get().expect("created_ordinals").with_mut(|map| map.fill(empty));
-        STATE.stamp.set(1);
+        stamp = 1;
     }
+    STATE.stamp.set(stamp);
     let candidates = STATE.candidates.get().expect("created_candidates");
     let parents = STATE.parents.get().expect("created_parents");
     let mut n = 0usize;
-    STATE.last_assigned.set(0);
     for i in 0..count {
         let (runtime, thread) = note(i);
         let Some(c) = candidate_of(tick, runtime, thread, finder) else {
@@ -282,46 +440,64 @@ pub fn resolve(tick: u64, count: usize, note: impl Fn(usize) -> (u64, u32), find
         };
         candidates.set_at(n, c);
         let at = map_slot(parents, runtime);
-        if parents.at(at).stamp == STATE.stamp.get() {
+        if parents.at(at).stamp == stamp {
             STATE.duplicate.set(STATE.duplicate.get() + 1);
             continue;
         }
-        parents.set_at(at, MapSlot { key: runtime, value: n as u32, stamp: STATE.stamp.get() });
+        parents.set_at(at, MapSlot { key: runtime, value: n as u32, stamp });
         n += 1;
     }
+    if n == 0 {
+        return true;
+    }
     // Parents first, then creation order: every ordinal depends on the MoveWorker's order and the parent links only.
+    let mut remaining = n;
+    let mut first = 0usize;
     let mut progress = true;
-    while progress {
+    while progress && remaining != 0 {
         progress = false;
-        for i in 0..n {
+        let mut next_first = n;
+        for i in first..n {
             let c = candidates.at(i);
             if c.assigned != 0 {
                 continue;
             }
             let Some(parent) = parent_of(&c) else {
+                if next_first == n {
+                    next_first = i;
+                }
                 continue;
             };
             if !give(tick, i, parent) {
                 return false;
             }
+            remaining -= 1;
             progress = true;
         }
+        first = next_first;
     }
-    for i in 0..n {
-        if candidates.at(i).assigned == 0 {
-            // A parent cycle: not a tree.
-            STATE.orphans.set(STATE.orphans.get() + 1);
-            if !give(tick, i, ORPHAN) {
-                return false;
+    if remaining != 0 {
+        for i in first..n {
+            if candidates.at(i).assigned == 0 {
+                // A parent cycle: not a tree.
+                STATE.orphans.set(STATE.orphans.get() + 1);
+                if !give(tick, i, ORPHAN) {
+                    return false;
+                }
             }
         }
     }
     true
 }
 
-/// The gate boundary (main thread, MoveWorker joined; `tick` = the frame just run): take the pending notes, sweep,
-/// resolve; false stops the gate (C's created_frame_with).
-pub fn frame_with(tick: u64, finder: Option<&Finder>) -> bool {
+/// Whether X4's UniverseIDMap::Remove hook is active on the real map so event-driven sweeping is complete.
+fn remove_tracking_active() -> bool {
+    let rid = &crate::determinism::creation::runtime_ids::STATE;
+    rid.installed.get() != 0 && rid.remove_native.get().is_none()
+}
+
+/// Core gate boundary: take pending notes, run `run_sweep`, resolve new notes, and bump generation on changes.
+fn frame_core(tick: u64, finder: Option<&Finder>, event_driven: bool) -> bool {
     if STATE.recording.load(Ordering::SeqCst) == 0 {
         return true;
     }
@@ -335,8 +511,11 @@ pub fn frame_with(tick: u64, finder: Option<&Finder>) -> bool {
         return fail(x4::CText::of(c"map"));
     };
     let (batch, count) = STATE.pending_lock.with_exclusive(|| {
-        let batch = STATE.pending.get();
         let count = STATE.pending_count.get();
+        if count == 0 {
+            return (None, 0);
+        }
+        let batch = STATE.pending.get();
         STATE.pending.set(STATE.batch.get());
         STATE.batch.set(batch);
         STATE.pending_count.set(0);
@@ -345,23 +524,142 @@ pub fn frame_with(tick: u64, finder: Option<&Finder>) -> bool {
     if STATE.pending_overflow.load(Ordering::SeqCst) != 0 {
         return fail(x4::CText::of(c"pending_overflow"));
     }
-    let rows = batch.as_ref().map(|batch| batch.rows());
-    assert!(rows.is_some() || count == 0, "created_batch");
-    let note = |i: usize| rows.map_or((0, 0), |rows| (rows[i].runtime.get(), rows[i].thread.get()));
-    let ok = STATE.lock.with_exclusive(|| {
-        let changes = STATE.assigned.get() + STATE.retired.get();
-        sweep(tick, finder);
-        let ok = resolve(tick, count as usize, note, finder);
-        // Consumers that cache lookups (world_identity_generation) revalidate.
-        if STATE.assigned.get() + STATE.retired.get() != changes {
-            c_api::generation_bump();
+    let (removed_bank, removed_count, need_full_sweep) = if event_driven {
+        let (bank, rcount, overflow) = drain_removed();
+        let tracked = remove_tracking_active() && REMOVED.armed.load(Ordering::Acquire) != 0;
+        let requested = REMOVED.full_sweep.swap(0, Ordering::SeqCst) != 0;
+        if !tracked {
+            REMOVED.full_sweep.store(1, Ordering::SeqCst);
         }
-        ok
-    });
+        (bank, rcount, !tracked || overflow || requested)
+    } else {
+        (0, 0, true)
+    };
+    let live_empty = STATE.live_count.get() == 0;
+    let skip_sweep = live_empty || (!need_full_sweep && removed_count == 0);
+    let ok = if count == 0 && skip_sweep {
+        STATE.last_assigned.set(0);
+        true
+    } else {
+        let rows = batch.as_ref().map(|batch| batch.rows());
+        assert!(rows.is_some() || count == 0, "created_batch");
+        let note = |i: usize| rows.map_or((0, 0), |rows| (rows[i].runtime.get(), rows[i].thread.get()));
+        STATE.lock.with_exclusive(|| {
+            let changes = STATE.assigned.get() + STATE.retired.get();
+            if !skip_sweep {
+                if need_full_sweep {
+                    sweep(tick, finder);
+                } else {
+                    sweep_removed(tick, finder, removed_bank, removed_count);
+                }
+            }
+            let ok = if count == 0 {
+                STATE.last_assigned.set(0);
+                true
+            } else {
+                resolve(tick, count as usize, note, finder)
+            };
+            // Consumers that cache lookups (world_identity_generation) revalidate.
+            if STATE.assigned.get() + STATE.retired.get() != changes {
+                c_api::generation_bump();
+            }
+            ok
+        })
+    };
     STATE.frames.set(STATE.frames.get() + 1);
     STATE.last_tick.set(tick);
     if ok {
         STATE.stage.set(x4::CText::of(c"frame"));
     }
     ok
+}
+
+/// The gate boundary with a caller-supplied finder (C's created_frame_with; always runs full sweep for tests).
+pub fn frame_with(tick: u64, finder: Option<&Finder>) -> bool {
+    frame_core(tick, finder, false)
+}
+
+/// The gate boundary on X4's live UniverseIDMap (C's created_frame; uses O(1) event-driven sweep when tracked).
+pub fn frame_live(tick: u64, finder: Option<&Finder>) -> bool {
+    frame_core(tick, finder, true)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Simulate full linear `sweep` swap-removal order on `live` given the `dead` runtime IDs.
+    fn simulate_full_sweep(live: &mut [u64], dead: &[u64]) -> ([u64; 16], usize, usize) {
+        let mut count = live.len();
+        let mut retired = [0u64; 16];
+        let mut retired_n = 0usize;
+        let mut i = 0usize;
+        while i < count {
+            if dead.contains(&live[i]) {
+                retired[retired_n] = live[i];
+                retired_n += 1;
+                count -= 1;
+                live[i] = live[count];
+            } else {
+                i += 1;
+            }
+        }
+        (retired, retired_n, count)
+    }
+
+    /// Simulate event-driven minimum-current-index retirement order on `live` given `dead` in arbitrary order.
+    fn simulate_min_index_sweep(live: &mut [u64], dead_in: &[u64]) -> ([u64; 16], usize, usize) {
+        let mut count = live.len();
+        let mut dead = [0u64; 16];
+        let mut dead_n = 0usize;
+        for &rt in dead_in {
+            if live[..count].contains(&rt) && !dead[..dead_n].contains(&rt) {
+                dead[dead_n] = rt;
+                dead_n += 1;
+            }
+        }
+        let mut retired = [0u64; 16];
+        let mut retired_n = 0usize;
+        while dead_n > 0 {
+            let mut best_idx = 0usize;
+            let mut best_pos = usize::MAX;
+            for (j, &rt) in dead[..dead_n].iter().enumerate() {
+                if let Some(pos) = live[..count].iter().position(|&x| x == rt)
+                    && pos < best_pos
+                {
+                    best_pos = pos;
+                    best_idx = j;
+                }
+            }
+            retired[retired_n] = live[best_pos];
+            retired_n += 1;
+            count -= 1;
+            live[best_pos] = live[count];
+            dead_n -= 1;
+            dead[best_idx] = dead[dead_n];
+        }
+        (retired, retired_n, count)
+    }
+
+    /// Verify minimum-current-index retirement matches full swap-remove sweep identically, including tail collisions.
+    #[test]
+    fn event_driven_retirement_matches_full_sweep_order() {
+        let cases: &[(&[u64], &[u64])] = &[
+            (&[10, 20, 30, 40, 50], &[50, 20]),
+            (&[10, 20, 30, 40, 50, 60], &[60, 40, 20, 60]),
+            (&[1, 2, 3, 4, 5, 6, 7], &[7, 6, 1, 2, 5, 999]),
+            (&[1, 2, 3, 4], &[1, 2, 3, 4]),
+            (&[1, 2, 3, 4], &[]),
+        ];
+        for &(initial, dead) in cases {
+            let mut a = [0u64; 16];
+            let mut b = [0u64; 16];
+            let n = initial.len();
+            a[..n].copy_from_slice(initial);
+            b[..n].copy_from_slice(initial);
+            let (ra, rna, la) = simulate_full_sweep(&mut a[..n], dead);
+            let (rb, rnb, lb) = simulate_min_index_sweep(&mut b[..n], dead);
+            assert_eq!((rna, la), (rnb, lb));
+            assert_eq!(&ra[..rna], &rb[..rnb]);
+            assert_eq!(&a[..la], &b[..lb]);
+        }
+    }
 }

@@ -1166,9 +1166,10 @@ static void test_pilot_stock(void) {
                    !pstk_axis_inverted(input, 6));
             memset(&pstk_build, 0, sizeof(pstk_build));
             pnat_dispatch_range(map, 0x15, 0.5f);
+            assert(pstk_build.count == 1 && pstk_build.events[0].id == 1 &&
+                   pstk_build.events[0].value == test_pstk_bits(-0.5f));
             pnat_dispatch_range(map, 0x15, 0.0f);
-            assert(pstk_build.events[0].value == test_pstk_bits(-0.5f) && pstk_build.events[1].id == 1 &&
-                   !pstk_build.events[1].value);
+            assert(pstk_build.count == 1 && pstk_build.events[0].id == 1 && !pstk_build.events[0].value);
             input[0x9129] = 0;
             input[0x912b] = 1;
             region[0x2f4b787] = 0;

@@ -68,7 +68,7 @@ pub fn atan(x: f64) -> f64 {
             return x;
         }
         // 0x1p-120f, a float constant promoted to double in C.
-        let z = ATANHI[3] + f64::from(f32::from_bits(0x0380_0000));
+        let z = ATANHI[3] + f64::from(f32::from_bits(0x0380_0000)); // x4_build_table: not an RVA
         return if sign != 0 { -z } else { z };
     }
     if ix < 0x3fdc_0000 {

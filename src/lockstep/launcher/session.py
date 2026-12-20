@@ -114,6 +114,7 @@ class Options:
     startup: int = 70  # seconds budgeted per client to reach the start menu; snapshot clients then arm together
     own_window: bool = False  # a player's own X4 (his own settings: display, size, mode): the launcher never moves its window
     steam_fix: bool = False  # re-register Steam's pid before each client (see steam.py); restored at the end
+    parallel_boot: bool = False  # release EGOSOFT_X4_INSTANCE early so local clients boot to the start menu in parallel
     checkpoint_at: int | None = None  # every client saves save_001 after this tick; the session ends there
     stop_after_desync: int | None = None  # observe: end the session this many ticks after the first mismatch
     relay_args: list = field(default_factory=list)
@@ -341,8 +342,39 @@ def play_settings(overlay, clients=2):
 # drop-in slots, a solo client or a setting that needs a fixed window gets it (adaptive_window); the relay and every
 # client decide it from the same overlay (the master's relay from the start it announces: relays.recipe_settings).
 ADAPTIVE_KMAX = 8            # the relay's --lookahead: k=8 covers about a 250 ms round trip at 30 Hz
+ADAPTIVE_KMAX_60HZ = 12      # with X4LS_RATE_60HZ=1: k up to 12 covers 150 ms RTT at 60 Hz (k=10) without deadlock
 ADAPTIVE_SLACK = 1           # pilot delay ticks above k+2 for an internet link (plan k > 1): room to raise k mid-session
 ADAPTIVE_PILOT_MAX = 10      # the own-ship prediction's horizon cap (probe: native_gate_own_predict_horizon 10)
+ADAPTIVE_PILOT_MAX_60HZ = 14 # with X4LS_RATE_60HZ=1: kmax + 2 (within PILOT_DELAY_MAX = 30)
+
+
+def adaptive_kmax(environ=None):
+    """Active protocol 5 lookahead ceiling: 12 when X4LS_RATE_60HZ=1, else default ADAPTIVE_KMAX (8)."""
+    env = os.environ if environ is None else environ
+    return ADAPTIVE_KMAX_60HZ if env.get('X4LS_RATE_60HZ') == '1' else ADAPTIVE_KMAX
+
+
+def adaptive_pilot_max(environ=None):
+    """Active protocol 5 pilot delay cap: 14 when X4LS_RATE_60HZ=1, else default ADAPTIVE_PILOT_MAX (10)."""
+    env = os.environ if environ is None else environ
+    return ADAPTIVE_PILOT_MAX_60HZ if env.get('X4LS_RATE_60HZ') == '1' else ADAPTIVE_PILOT_MAX
+
+
+def adaptive_start_hz(environ=None):
+    """Initial tick rate under X4LS_RATE_60HZ=1: X4LS_RATE_START_HZ (20..60) if set, else 60 Hz; None when off."""
+    env = os.environ if environ is None else environ
+    if env.get('X4LS_RATE_60HZ') != '1':
+        return None
+    raw = env.get('X4LS_RATE_START_HZ', '').strip()
+    if not raw:
+        return 60
+    try:
+        hz = int(raw)
+    except ValueError:
+        raise SystemExit(f'X4LS_RATE_START_HZ must be a whole number 20..60, not {raw!r}') from None
+    if not 20 <= hz <= 60:
+        raise SystemExit(f'X4LS_RATE_START_HZ must be 20..60, not {hz}')
+    return hz
 # Relay forwarding (protocol 5 extension 2, docs/LOCKSTEP-NSLOT-WIRE.txt FORWARDING): every proposal goes on to the other
 # players at once and the input lag covers the slowest pair of players through the relay, not each one's round trip.
 # On by default (3 Dec: in sync live with 2 clients at 150 and 200 ms and with 3 players on three PCs); X4LS_ADAPTIVE_FORWARD=0
@@ -481,8 +513,10 @@ def measured_window_ok(overlay):
 
 def adaptive_tail():
     """The client config lines of an adaptive session (after the overlay's own, so they win)."""
+    start_hz = adaptive_start_hz()
     return (f"X4LAN_CONFIG.native_gate_lookahead = 'adaptive'\n"
-            f'X4LAN_CONFIG.native_gate_lookahead_max = {ADAPTIVE_KMAX}\n'
+            f'X4LAN_CONFIG.native_gate_lookahead_max = {adaptive_kmax()}\n'
+            + (f'X4LAN_CONFIG.native_gate_tick_hz = {start_hz}\n' if start_hz is not None else '')
             + ('X4LAN_CONFIG.native_gate_adaptive_forward = true\n' if ADAPTIVE_FORWARD else '')
             + ('X4LAN_CONFIG.native_gate_p2p = true\n' if ADAPTIVE_P2P else '')
             + ('X4LAN_CONFIG.native_gate_pilot_early = true\n' if PILOT_EARLY else ''))
@@ -491,8 +525,8 @@ def adaptive_tail():
 def adaptive_relay_args(overlay=None):
     """The relay's protocol 5 options of an adaptive session: the plan at tick 0, raises during the session (pilot records
     refuse lowering), and the slack only where the link needs more than the LAN window."""
-    return (['--lookahead', str(ADAPTIVE_KMAX), '--adaptive', '--adaptive-changes', '--adaptive-raise-settle', '2',
-             '--adaptive-slack', str(ADAPTIVE_SLACK), '--adaptive-pilot-max', str(ADAPTIVE_PILOT_MAX)]
+    return (['--lookahead', str(adaptive_kmax()), '--adaptive', '--adaptive-changes', '--adaptive-raise-settle', '2',
+             '--adaptive-slack', str(ADAPTIVE_SLACK), '--adaptive-pilot-max', str(adaptive_pilot_max())]
             + (['--adaptive-forward'] if ADAPTIVE_FORWARD else [])
             + p2p_relay_args(os.environ, overlay)
             + (['--adaptive-early'] if PILOT_EARLY else [])
@@ -576,7 +610,9 @@ def relay_command(o, port, token, run):
            '--input-journal', str(run / 'native-inputs.jsonl')]
     if o.snapshot:
         cmd.append('--relative-real')
-    tick_hz = o.tick_hz or overlay_tick_hz(o.overlay)
+    replay = any(str(a).startswith('--replay-journal') for a in o.relay_args)
+    start_hz = adaptive_start_hz() if o.adaptive and not replay else None
+    tick_hz = start_hz or o.tick_hz or overlay_tick_hz(o.overlay)
     if tick_hz != 60:
         cmd += ['--tick-hz', str(tick_hz)]
     # The dynamic step rate (native_gate_tick_dynamic): protocols 4 and 5; not in a journal replay (its rate is the record's).
@@ -1202,7 +1238,7 @@ def wait_for_log(path, text, proc, timeout):
             return
         if proc.poll() is not None:
             raise SystemExit(f'X4 exited ({proc.returncode}) before "{text}" in {path.name}')
-        time.sleep(1)
+        time.sleep(0.1)
     raise SystemExit(f'no "{text}" in {path.name} after {timeout} s (a Steam or startup dialog may be open)')
 
 
@@ -1446,6 +1482,11 @@ def run(o: Options, log=print):
         placed = threading.Event()
         if o.display or not o.focus:
             start_placer(o, clients, placed)
+        parallel = (
+            o.parallel_boot or os.environ.get('X4LS_PARALLEL_BOOT', '').strip().lower() in ('1', 'true', 'yes')
+        ) and not o.steam_fix
+        pending_menu = []
+        staged_local = []
         for k in local:
             view = lanes / f'c{k}'
             game.create_view(install, view, leave_out=leave, log=log)
@@ -1475,6 +1516,8 @@ def run(o: Options, log=print):
                 log(f'client {k}: save texts {profile.save_text}')
             if own:
                 log(f'client {k}: {profile.last_note} (X4LS_TEST_OWN_PROFILE, test)')
+            staged_local.append((k, view, profile_id))
+        for k, view, profile_id in staged_local:
             if o.steam_fix:
                 steam.fix(o.state / 'steam-fix.json')  # Steam can reset it once a client connects
             release_beside(set(state['pids']), log)
@@ -1487,22 +1530,37 @@ def run(o: Options, log=print):
             state['pids'].append(proc.pid)
             save_state(o, state)
             log(f'client {k}: pid {proc.pid}, profile {profile_id}, view {view}')
+            needs_release = k != local[-1] or frees_last_client(remote, opened)
+            if parallel and len(local) > 1:
+                released = instance.wait_and_release_instance_mutex(proc.pid, proc=proc) if needs_release else 0
+                if not needs_release or released > 0:
+                    if released > 0:
+                        log(f'client {k}: released {released} instance mutex handle(s) early (parallel boot)')
+                    pending_menu.append((k, profile_id, proc, False))
+                    continue
+                log(f'client {k}: early mutex wait timed out; falling back to start-menu wait')
             # Start the next client only once this one has reached the start menu.
             wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{k}.log', 'Entering startmenu', proc, 180)
             if arm_at and time.time() > arm_at - 5:
                 raise SystemExit(f'client {k} reached the start menu after the common arm time; raise --startup')
-            if k != local[-1] or frees_last_client(remote, opened):  # X4 refuses to start while another process holds EGOSOFT_X4_INSTANCE
+            if needs_release:  # X4 refuses to start while another process holds EGOSOFT_X4_INSTANCE
+                log(f'client {k}: released {instance.release_instance_mutex(proc.pid)} instance mutex handle(s)')
+        for k, profile_id, proc, still_release in pending_menu:
+            wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{k}.log', 'Entering startmenu', proc, 180)
+            if arm_at and time.time() > arm_at - 5:
+                raise SystemExit(f'client {k} reached the start menu after the common arm time; raise --startup')
+            if still_release:
                 log(f'client {k}: released {instance.release_instance_mutex(proc.pid)} instance mutex handle(s)')
         placed.set()
         # The arm time was budgeted before any client started (--startup a client). With every player on this PC they
         # are all at their start menus now: name an earlier common second in each profile (the probe asks
         # gate.arm_early every frame), so nobody sits out the rest of the budget. Remote players keep the budget.
         if arm_at and clients and not remote:
-            early = int(time.time()) + 3
+            early = int(time.time()) + 1
             if early < arm_at - 2:
                 for _, profile_id, _ in clients:
                     (profile.profile_dir(profile_id) / 'x4lan-arm.txt').write_text(f'{early} {arm_at}\n')
-                log(f'all clients are at the start menu: they load in 3 s ({arm_at - early} s before the budgeted time)')
+                log(f'all clients are at the start menu: they load in 1 s ({arm_at - early} s before the budgeted time)')
         if o.alive_to is None:   # this PC's clients say to the relay while their X4 lives (Alive), as their gates reach it
             o.alive_to = (o.bind if remote else '127.0.0.1', port, token, {k: k for k, _, _ in clients})
         result = (monitor_play if o.play else monitor)(o, run_dir, relay, clients, log)
@@ -1678,6 +1736,8 @@ def join(o: JoinOptions, log=print):
         if o.early:
             o.early(view, profile_id, proc, log)
         play.alive_to = (host, int(port), o.token, {o.slot: o.slot})   # busy is not gone (Alive)
+        if not play.never_focus:
+            placed.set()
         result = monitor_play(play, run_dir, None, [(o.slot, profile_id, proc)], log)
     finally:
         placed.set()
@@ -2307,7 +2367,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     line = progress(run_dir, tick_hz, armed_at)
                     if line:
                         log(line + (f", {counts['error']} error row(s) in errors.log" if counts.get('error') else ''))
-                if not o.focus and time.time() - started < 120:
+                if not o.focus and (o.never_focus or (armed_at is None and time.time() - started < 120)):
                     yield_focus({proc.pid for _, _, proc in clients})
                 move = window_move(o, time.time() - started, tiled)
                 if move == 'display':
@@ -2316,6 +2376,8 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     tiled = tile([proc.pid for _, _, proc in clients], o.width, o.height, 2, o.display, o.tile_skip) == len(clients)
                 for k, _, proc in clients:
                     for line in tails[k].lines():
+                        if armed_at is None and 'NATIVE_GATE WORLD_HASH tick=' in line:
+                            armed_at = time.time()
                         keeper.line(k, line, save_folders[k])
                         chat.line(k, line)
                         if o.client_hook:

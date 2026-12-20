@@ -43,6 +43,8 @@ pub type SetKnownFn = extern "C" fn(*mut void, *mut void);
 pub type LiveFn = extern "C" fn(*mut void) -> u8;
 /// X4's SetKnown at the live-view entry as it calls it: (object, faction, flag) (fpres_credit).
 pub type CreditFn = extern "C" fn(*mut void, *mut void, u8);
+/// A C test's component of a runtime ID, NULL gone (fpres_component_test).
+pub type ComponentFn = extern "C" fn(u64) -> *mut u8;
 /// X4's IsClass through a space's vtable: (space, class) -> byte answer.
 type IsClassFn = extern "C" fn(*mut void, c_int) -> u8;
 /// X4's SetKnown through a space's vtable: (space, faction, 1).
@@ -93,6 +95,14 @@ pub fn owner_of(object: Opaque) -> Address {
     match STATE.owner_test.get() {
         Some(test) => Address::new(test(object.value() as *mut void) as usize),
         None => trade_owner(object),
+    }
+}
+
+/// The live component of a runtime ID, NULL gone or none (a C test's, else ui_replay's lookup of X4's).
+pub fn component_by_id(runtime: u64) -> Address {
+    match STATE.component_test.get() {
+        Some(test) => Address::new(test(runtime) as usize),
+        None => replay_component(runtime),
     }
 }
 
@@ -290,6 +300,11 @@ pub fn source_code() -> Code {
     Code::of::<LiveFn>(c_functions::fpres_source)
 }
 
+/// The space owner test's wrapper the stub reaches (Zone and Sector slot 129).
+pub fn space_code() -> Code {
+    Code::of::<LiveFn>(c_functions::fpres_space)
+}
+
 /// The SetKnown call's wrapper the stub reaches.
 pub fn credit_code() -> Code {
     Code::of::<CreditFn>(c_functions::fpres_credit)
@@ -372,6 +387,7 @@ x4::c_api! {
         fpres_view_shared: Volatile<i64> = STATE.view_shared;
         fpres_source_test: Option<extern "C" fn(*mut void) -> u8> = STATE.source_test;
         fpres_live_test: Option<extern "C" fn(*mut void) -> u8> = STATE.live_test;
+        fpres_component_test: Option<extern "C" fn(u64) -> *mut u8> = STATE.component_test;
     }
     functions {
         #[hook] fn fpres_known_to(set: *mut void, faction: *mut void) -> u8 =
@@ -389,6 +405,7 @@ x4::c_api! {
             answers_resolve::target(Opaque::of_value(out as usize), component,
                 Opaque::of_value(connection as usize)).value() as *mut u8;
         #[hook] fn fpres_source(object: *mut void) -> u8 = vision_apply::source(Opaque::of_value(object as usize));
+        #[hook] fn fpres_space(object: *mut void) -> u8 = vision_apply::space(Opaque::of_value(object as usize));
         #[hook] fn fpres_credit(object: *mut void, faction: *mut void, flag: u8) =
             vision_apply::credit(Opaque::of_value(object as usize), Opaque::of_value(faction as usize), flag);
         #[hook] fn fpres_live(object: *mut void) -> u8 = vision_apply::live(Opaque::of_value(object as usize));
@@ -404,6 +421,7 @@ x4::c_api! {
         fn fpres_enter(slot: c_uint) -> c_int = flag(scope_apply::enter(slot));
         fn fpres_leave() = scope_apply::leave();
         fn fpres_tick() = scope_apply::tick();
+        fn fpres_view_mark(slot: c_uint) = scope_apply::view_mark(slot);
         fn fpres_sim_enter(container: *mut void) -> c_int = flag(scope_apply::sim_enter(Opaque::of_value(container as usize)));
         fn fpres_sim_leave() = scope_apply::sim_leave();
         fn fpres_pool_faction(faction: *const u8) -> c_int = flag(answers_resolve::pool_faction(at(faction)));
@@ -458,6 +476,7 @@ x4::c_api! {
         fn player_faction_cell() -> Address = "(unsigned char *)uitrade_player_faction()";
         fn trade_slot_faction(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
         fn trade_owner(object: Opaque) -> Address = "(unsigned char *)uitrade_owner(object)";
+        fn replay_component(runtime: u64) -> Address = "(unsigned char *)uirep_component(runtime)";
         fn research_view_enter(k: c_uint) = "rsch_view_enter(k)";
         fn research_view_leave(k: c_uint) = "rsch_view_leave(k)";
         fn after_connect_is_discover() -> c_int = "view_after_connect == fpres_discover";

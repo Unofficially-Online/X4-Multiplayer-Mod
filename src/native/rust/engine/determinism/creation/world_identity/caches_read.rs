@@ -12,42 +12,69 @@ const SLAB_UNTAKEN: i32 = -1;
 const SLAB_NONE: i32 = -2;
 
 /// The table's address as the slabs and the reverse index remember it (0: none).
+#[inline]
 pub fn table_address() -> Address {
     TABLE.get().map_or(Address::new(0), |table| Address::new(table.as_ptr() as usize))
 }
 
+/// Claim the calling thread's permanent slab index once.
+#[cold]
+#[inline(never)]
+fn claim_slab() -> i32 {
+    let next = STATE.slab_next.fetch_add(1, Ordering::SeqCst);
+    let slab = if next < CACHE_SLABS as i32 { next } else { SLAB_NONE };
+    SLAB_HERE.set(slab);
+    slab
+}
+
+/// Allocate or clear a slab whose cached epoch, table or count no longer matches the live table.
+#[cold]
+#[inline(never)]
+fn refresh_slab(
+    slot: usize,
+    slab: &'static CacheSlab,
+    epoch: i64,
+    table: Address,
+    count: i64,
+) -> Option<(&'static CacheSlab, CacheTable)> {
+    if slab.entries.get().is_none() {
+        slab.entries.set(CacheTable::allocate());
+        crate::diagnostics::mem_count::buffer(&slab.entries);
+    }
+    let entries = slab.entries.get()?;
+    entries.with_mut(|all| all.fill(Entry::default()));
+    STATE.memo[slot].invalidate();
+    slab.epoch.set(epoch);
+    slab.table.set(table);
+    slab.count.set(count);
+    Some((slab, entries))
+}
+
 /// The calling thread's slab and its entries, valid for the table as it is now; None while the caches are
 /// off, for a thread without a slab, and when its entries cannot be allocated (C's world_id_cache_here).
+#[inline]
 pub fn cache_here() -> Option<(&'static CacheSlab, CacheTable)> {
     let mut s = SLAB_HERE.get();
-    if s == SLAB_UNTAKEN {
-        let next = STATE.slab_next.fetch_add(1, Ordering::SeqCst);
-        s = if next < CACHE_SLABS as i32 { next } else { SLAB_NONE };
-        SLAB_HERE.set(s);
-    }
     if s < 0 {
-        return None;
+        if s != SLAB_UNTAKEN {
+            return None;
+        }
+        s = claim_slab();
+        if s < 0 {
+            return None;
+        }
     }
-    let slab = &STATE.slabs[s as usize];
-    let epoch = EPOCH.load(Ordering::SeqCst);
-    let count = COUNT.load(Ordering::SeqCst);
+    let epoch = EPOCH.load(Ordering::Acquire);
     if epoch == 0 {
         return None;
     }
+    let slab = &STATE.slabs[s as usize];
+    let count = COUNT.load(Ordering::Acquire);
     let table = table_address();
-    if slab.epoch.get() != epoch || slab.table.get() != table || slab.count.get() != count {
-        if slab.entries.get().is_none() {
-            slab.entries.set(CacheTable::allocate());
-            crate::diagnostics::mem_count::buffer(&slab.entries);
-        }
-        let entries = slab.entries.get()?;
-        entries.with_mut(|all| all.fill(Entry::default()));
-        STATE.memo[s as usize].invalidate();
-        slab.epoch.set(epoch);
-        slab.table.set(table);
-        slab.count.set(count);
+    if slab.epoch.get() == epoch && slab.table.get() == table && slab.count.get() == count {
+        return slab.entries.get().map(|entries| (slab, entries));
     }
-    slab.entries.get().map(|entries| (slab, entries))
+    refresh_slab(s as usize, slab, epoch, table, count)
 }
 
 /// Cache hits, misses and slabs in use over every slab, for status rows; each slab's counters are read

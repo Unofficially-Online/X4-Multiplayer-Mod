@@ -37,8 +37,10 @@ STALE_GONE_S = 10       # the file missing this long: the launcher removed it, n
 
 # colours (0xRRGGBB)
 BG = 0x10151B
+CARD_BG = 0x151C24
 PANEL = 0x18202A
 BORDER = 0x2E3B4A
+BAR_BORDER = 0x344354
 ACCENT = 0x2F9BE0
 ACCENT_LIGHT = 0x7CC4F2
 TEXT = 0xF2F5F8
@@ -48,7 +50,7 @@ GOOD = 0x3ECF8E
 WARN = 0xF0B429
 BAD = 0xE5484D
 BAD_BG = 0x3A1D21
-BAR_BG = 0x26303B
+BAR_BG = 0x222C37
 
 WIDTH = 900             # logical pixels (96 dpi) of the large window
 COMPACT_WIDTH = 1000
@@ -210,6 +212,46 @@ def mix(a, b, t):
     return out
 
 
+# ---- the installed version (owner 19 Dec: shown quietly beside the name, never a line of its own) ----
+# HKCU: one value per installed kit, its install folder = its version (tools/make_playtest_msi.py KIT_VERSION_KEY)
+VERSION_KEY = 'Software' + chr(92) + 'X4 Online' + chr(92) + 'Kits'
+
+
+def registry_values(key):
+    """The (name, data) pairs of an HKCU key; OSError when it is not there."""
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+        out = []
+        while True:
+            try:
+                name, data, _kind = winreg.EnumValue(handle, len(out))
+            except OSError:
+                return out
+            out.append((name, data))
+
+
+def kit_version(script=None, values=None):
+    """The version the installer put into the kit this window runs from ('0.27.2.2'): its value under VERSION_KEY, named
+    by the install folder (<kit>/repo/src/lockstep/launcher/progresswin.py). None for a dev tree, a kit no installer put
+    there, or no registry. script, values: a test's stand-ins for this file and the key's (name, data) pairs."""
+    here = Path(script or __file__).resolve()
+    if len(here.parents) < 5 or here.parents[3].name != 'repo':
+        return None
+    want = os.path.normcase(os.path.normpath(str(here.parents[4])))
+    try:
+        pairs = list(registry_values(VERSION_KEY) if values is None else values)
+    except (OSError, ImportError):
+        return None
+    for name, data in pairs:
+        if not (isinstance(name, str) and isinstance(data, str) and name.strip()):
+            continue
+        version = data.strip()
+        if (os.path.normcase(os.path.normpath(name)) == want and 0 < len(version) <= 23
+                and all(part.isdigit() for part in version.split('.'))):
+            return version
+    return None
+
+
 # ---- what a state says (pure: tests read it without a window) ----
 def short_title(snap):
     if snap.get('failure'):
@@ -366,8 +408,7 @@ def hit_control(snap, width, compact, x, y, scale):
 
 def draw_close(c, width, compact, hover=False):
     x, y, w, h = close_box(width, compact)
-    if hover:
-        c.round_rect(x, y, w, h, 6, PANEL)
+    c.round_rect(x, y, w, h, 6, PANEL if hover else CARD_BG, BORDER)
     m = 11
     c.lines([(x + m, y + m), (x + w - m, y + h - m)], DIM, 2)
     c.lines([(x + w - m, y + m), (x + m, y + h - m)], DIM, 2)
@@ -378,28 +419,33 @@ def draw_controls(c, snap, width, compact):
         if name == 'close':
             draw_close(c, width, compact)
         else:
+            c.round_rect(x, y, w, h, 6, CARD_BG, BORDER)
             m = 11
-            c.lines([(x + m, y + h - m), (x + w - m, y + h - m)], DIM, 2)
+            c.lines([(x + m, y + h - m + 1), (x + w - m, y + h - m + 1)], DIM, 2)
     return len(controls(snap, width, compact))
 
 
 def draw_bar(c, x, y, w, h, fraction, anim, failed=False):
-    c.round_rect(x, y, w, h, h / 2.0 if h < 20 else 8, BAR_BG)
+    radius = h / 2.0 if h <= 22 else 8
+    c.round_rect(x, y, w, h, radius, BAR_BG, BAR_BORDER)
     filled = max(0.0, min(1.0, fraction)) * w
     if filled >= 2:
         colour = BAD if failed else ACCENT
-        c.round_rect(x, y, max(filled, h * 0.8), h, h / 2.0 if h < 20 else 8, colour)
-        if not failed and filled > 40:   # a light band runs along the filled part: the launcher is at work
-            band = 70.0
-            pos = (anim * 9.0) % (filled + band) - band
-            left, right = max(x + 2, x + pos), min(x + filled - 2, x + pos + band)
-            steps = 10
-            for i in range(steps):
-                a = left + (right - left) * i / steps
-                b = left + (right - left) * (i + 1) / steps
-                if b > a:
-                    t = 1.0 - abs((i + 0.5) / steps - 0.5) * 2.0
-                    c.fill(a, y + 3, b - a + 0.5, h - 6, mix(colour, ACCENT_LIGHT, 0.55 * t))
+        fill_w = max(filled, h * 0.85)
+        c.round_rect(x, y, fill_w, h, radius, colour)
+        inset = max(radius, 5.0)
+        if not failed and fill_w > inset * 2 + 6:   # subtle top-edge sheen strictly inside rounded ends
+            c.fill(x + inset, y + 2, fill_w - inset * 2, 2, mix(colour, ACCENT_LIGHT, 0.35))
+        if not failed and fill_w > inset * 2 + 24:   # smooth inset shimmer pill clamped inside the filled track
+            band = min(68.0, (fill_w - inset * 2) * 0.45)
+            span = fill_w - inset * 2
+            pos = (anim * 7.5) % (span + band) - band
+            left = max(x + inset, x + inset + pos)
+            right = min(x + fill_w - inset, x + inset + pos + band)
+            if right - left >= 6:
+                shimmer_h = max(4, h - 8)
+                c.round_rect(left, y + (h - shimmer_h) / 2.0, right - left, shimmer_h, shimmer_h / 2.0,
+                             mix(colour, ACCENT_LIGHT, 0.42))
 
 
 def draw_marker(c, cx, cy, state, anim):
@@ -408,7 +454,7 @@ def draw_marker(c, cx, cy, state, anim):
         c.circle(cx, cy, r, GOOD)
         c.lines([(cx - 5, cy), (cx - 1.5, cy + 4), (cx + 5.5, cy - 4)], BG, 2.4)
     elif state == 'now':
-        c.circle(cx, cy, r, BG, ACCENT, 2.4)
+        c.circle(cx, cy, r, CARD_BG, ACCENT, 2.4)
         pulse = 3.5 + 1.8 * abs(((anim % 20) / 10.0) - 1.0)
         c.circle(cx, cy, pulse, ACCENT)
     elif state == 'failed':
@@ -416,82 +462,124 @@ def draw_marker(c, cx, cy, state, anim):
         c.lines([(cx - 4.5, cy - 4.5), (cx + 4.5, cy + 4.5)], BG, 2.4)
         c.lines([(cx + 4.5, cy - 4.5), (cx - 4.5, cy + 4.5)], BG, 2.4)
     else:
-        c.circle(cx, cy, r - 1, None, FAINT, 2)
+        c.circle(cx, cy, r - 1, CARD_BG, FAINT, 1.8)
+
+
+def draw_resync_strip(c, x, y, w, text, compact=False):
+    """Compact tinted callout strip for the live resync phase line."""
+    size = 14 if compact else 15
+    pad_y = 5 if compact else 7
+    text_h = measure(c, w - 26, text, size, bold=True)
+    h = max(24 if compact else 30, text_h + pad_y * 2)
+    c.round_rect(x, y, w, h, 6, CARD_BG, BORDER)
+    c.fill(x + 1, y + 4, 3, h - 8, ACCENT)
+    c.text(x + 14, y + pad_y, w - 26, text, size, ACCENT_LIGHT, bold=True, wrap=not compact, h=None if not compact else h - pad_y * 2)
+    return h
 
 
 def paint_large(c, snap, anim, shown_fraction, width=WIDTH):
     """The window in the middle of the screen; returns its height (logical pixels)."""
     failed = bad(snap)
     inner = width - 2 * PAD
-    c.fill(0, 0, width, 5, BAD if failed else ACCENT)
-    y = 22
-    c.text(PAD, y, inner, 'X4 ONLINE', 13, ACCENT_LIGHT if not failed else BAD, bold=True, wrap=False)
+    c.fill(0, 0, width, 4, BAD if failed else ACCENT)
+    y = 20
+    c.text(PAD, y, inner, 'X4 ONLINE', 12, ACCENT_LIGHT if not failed else BAD, bold=True, wrap=False)
+    if snap.get('version'):   # the installed version, small, beside the name (not a line of its own)
+        c.text(PAD + measure_line(c, 'X4 ONLINE', 12, True) + 8, y, 160, str(snap['version']), 12, DIM, wrap=False)
     draw_controls(c, snap, width, False)
-    y += 26
+    y += 24
     title = snap.get('title') or 'X4 Online'
-    y += c.text(PAD, y, inner - 30, title, 27, TEXT, bold=True)
-    y += 8
-    y += c.text(PAD, y, inner, snap.get('sub') or '', 16, DIM)
-    if snap.get('resync') and not snap.get('failure'):   # a resync's phase and its seconds (progress.Feed.resync_line)
+    y += c.text(PAD, y, inner - 84, title, 25, TEXT, bold=True)
+    if snap.get('sub'):
         y += 6
-        y += c.text(PAD, y, inner, snap['resync'], 16, ACCENT_LIGHT, bold=True)
+        y += c.text(PAD, y, inner, snap['sub'], 15, DIM)
+    if snap.get('resync') and not snap.get('failure'):   # a resync's phase and its seconds (progress.Feed.resync_line)
+        y += 10
+        y += draw_resync_strip(c, PAD, y, inner, snap['resync'], compact=False)
     if snap.get('starts'):
         y += 6
-        y += c.text(PAD, y, inner, snap['starts'], 16, ACCENT_LIGHT, bold=True)
+        y += c.text(PAD, y, inner, snap['starts'], 14, DIM, bold=False)
     if snap.get('state') == 'info':
         return paint_info(c, snap, y, width, inner)
-    y += 22
+    y += 18
     bar_w = inner - 74
-    draw_bar(c, PAD, y, bar_w, 26, shown_fraction, anim, failed)
-    c.text(PAD + bar_w + 10, y, 64, percent(shown_fraction), 17, TEXT, bold=True, wrap=False, align=DT_RIGHT, h=26)
-    y += 26 + 16
+    bar_h = 20
+    draw_bar(c, PAD, y, bar_w, bar_h, shown_fraction, anim, failed)
+    c.text(PAD + bar_w + 10, y - 2, 64, percent(shown_fraction), 16, TEXT, bold=True, wrap=False, align=DT_RIGHT, h=bar_h + 4)
+    y += bar_h + 14
     failure = snap.get('failure')
     if failure:
         y = paint_failure(c, PAD, y, inner, failure)
         if snap.get('state') == 'failed':
             y = paint_buttons(c, snap, y + 14, inner)
     else:
-        y += c.text(PAD, y, inner, snap.get('step_label') or '', 21, TEXT, bold=True)
+        step_label = snap.get('step_label') or ''
+        right_status = status_line(snap)
+        status_w = min(inner * 0.44, measure_line(c, right_status, 14) + 12) if right_status else 0
+        if right_status:
+            c.text(PAD + inner - status_w, y + 3, status_w, right_status, 14, DIM, wrap=False, align=DT_RIGHT, h=24)
+        y += c.text(PAD, y, inner - (status_w + 12 if status_w else 0), step_label, 20, TEXT, bold=True)
         if snap.get('detail'):
-            y += 2
-            y += c.text(PAD, y, inner, snap['detail'], 16, DIM)
-        y += 8
-        y += c.text(PAD, y, inner, status_line(snap), 16, TEXT)
+            y += 3
+            y += c.text(PAD, y, inner, snap['detail'], 15, DIM)
         if snap.get('note'):
-            y += 4
-            y += c.text(PAD, y, inner, snap['note'], 16, WARN, bold=True)
-    y += 20
-    c.fill(PAD, y, inner, 1, BORDER)
+            y += 6
+            y += c.text(PAD, y, inner, snap['note'], 15, WARN, bold=True)
     y += 16
     loads = snap.get('loads') if not failure else None
-    left_w = inner * 0.52 if snap.get('players') and not loads else inner
-    c.text(PAD, y, left_w, 'STEPS', 12, FAINT, bold=True, wrap=False)
-    top = y + 24
-    row = top
-    for step in snap.get('steps') or ():
-        state = step.get('state')
-        draw_marker(c, PAD + 11, row + 12, state, anim)
-        colour = TEXT if state in ('now', 'failed') else (DIM if state == 'done' else FAINT)
-        c.text(PAD + 32, row, left_w - 36, step.get('label') or '', 17, colour, bold=state == 'now', wrap=False, h=24)
-        row += 32
-    players = snap.get('players') if not loads else ()
-    prow = top
+    steps = list(snap.get('steps') or ())
+    players = list(snap.get('players') or ()) if not loads else []
+    if steps or players:
+        card_pad_x, card_pad_y = 18, 14
+        card_inner = inner - 2 * card_pad_x
+        left_w = card_inner * 0.54 if players else card_inner
+        steps_h = (22 + len(steps) * 30) if steps else 0
+        players_h = (22 + len(players) * 44) if players else 0
+        card_h = max(steps_h, players_h) + card_pad_y * 2 - 4
+        c.round_rect(PAD, y, inner, card_h, 8, CARD_BG, BORDER)
+        cy = y + card_pad_y
+        if steps:
+            c.text(PAD + card_pad_x, cy, left_w, 'STEPS', 11, FAINT, bold=True, wrap=False)
+            row_y = cy + 22
+            # vertical connector rails between step circles
+            for idx in range(len(steps) - 1):
+                rail_col = GOOD if steps[idx].get('state') == 'done' else BORDER
+                rx = PAD + card_pad_x + 11
+                c.lines([(rx, row_y + idx * 30 + 21), (rx, row_y + (idx + 1) * 30 + 2)], rail_col, 2)
+            for step in steps:
+                state = step.get('state')
+                draw_marker(c, PAD + card_pad_x + 11, row_y + 11, state, anim)
+                colour = TEXT if state in ('now', 'failed') else (DIM if state == 'done' else FAINT)
+                c.text(PAD + card_pad_x + 32, row_y, left_w - 36, step.get('label') or '', 16, colour,
+                       bold=state == 'now', wrap=False, h=22)
+                row_y += 30
+        if players:
+            div_x = PAD + card_pad_x + left_w + 8
+            c.fill(div_x, y + 12, 1, card_h - 24, BORDER)
+            px = div_x + 16
+            pw = PAD + inner - card_pad_x - px
+            c.text(px, cy, pw, 'PLAYERS', 11, FAINT, bold=True, wrap=False)
+            prow = cy + 22
+            for player in players:
+                word, colour = PLAYER_STATES.get(player.get('state'), (player.get('state') or '', DIM))
+                c.circle(px + 7, prow + 11, 5, colour)
+                c.text(px + 20, prow, pw - 20, player.get('name') or '', 16, TEXT, bold=bool(player.get('you')),
+                       wrap=False, h=22)
+                c.text(px + 20, prow + 20, pw - 20, word, 13, colour, wrap=False, h=18)
+                prow += 44
+        y += card_h + 12
     if loads:
-        row += 6
-        c.text(PAD, row, inner, 'EVERY PLAYER\'S LOAD', 12, FAINT, bold=True, wrap=False)
-        row = paint_loads(c, loads, PAD, row + 24, inner, 16)
-    if players:
-        px = PAD + left_w + 18
-        pw = inner - left_w - 18
-        c.text(px, y, pw, 'PLAYERS', 12, FAINT, bold=True, wrap=False)
-        for player in players:
-            word, colour = PLAYER_STATES.get(player.get('state'), (player.get('state') or '', DIM))
-            c.circle(px + 7, prow + 12, 6, colour)
-            c.text(px + 22, prow, pw - 22, player.get('name') or '', 17, TEXT, bold=bool(player.get('you')), wrap=False, h=24)
-            c.text(px + 22, prow + 22, pw - 22, word, 14, colour, wrap=False, h=20)
-            prow += 48
-    y = max(row, prow) + 4
-    return paint_details(c, snap, y, inner) + 18
+        card_pad_x, card_pad_y = 18, 14
+        card_inner = inner - 2 * card_pad_x
+        head_text = loads.get('head') or ''
+        head_h = (measure(c, card_inner, head_text, 16, bold=True) + 8) if head_text else 0
+        rows_h = len(loads.get('rows') or ()) * 28
+        load_card_h = card_pad_y * 2 + 20 + head_h + rows_h
+        c.round_rect(PAD, y, inner, load_card_h, 8, CARD_BG, BORDER)
+        c.text(PAD + card_pad_x, y + card_pad_y, card_inner, "EVERY PLAYER'S LOAD", 11, FAINT, bold=True, wrap=False)
+        paint_loads(c, loads, PAD + card_pad_x, y + card_pad_y + 20, card_inner, 15)
+        y += load_card_h + 8
+    return paint_details(c, snap, y, inner) + 16
 
 
 CHOOSE_LABEL = 'Choose the X4 folder...'
@@ -540,7 +628,8 @@ def paint_details(c, snap, y, inner):
     text = details_text(snap)
     if not text:
         return y
-    return y + 6 + c.text(PAD, y + 6, inner, text, 13, FAINT)
+    c.fill(PAD, y + 2, inner, 1, BORDER)
+    return y + 10 + c.text(PAD, y + 10, inner, text, 12, FAINT)
 
 
 BUTTON_H = 44
@@ -622,27 +711,32 @@ def paint_loads(c, loads, x, y, w, size=15):
     if head:
         warn = any(row.get('state') == 'silent' for row in loads.get('rows') or ())
         y += c.text(x, y, w, head, size + 1, WARN if warn else TEXT, bold=True)
-        y += 6
-    name_w, time_w = w * 0.30, w * 0.27
-    ticks_w = 16 * 5 + 10
+        y += 8
+    name_w, time_w = w * 0.27, w * 0.25
+    dot_step = 18
+    ticks_w = dot_step * 5 + 8
     for row in loads.get('rows') or ():
         state = row.get('state') or 'unknown'
         colour = LOAD_STATES.get(state, DIM)
         total, done = int(row.get('ticks') or 5), int(row.get('done') or 0)
+        for i in range(total - 1):
+            x1, x2 = x + 7 + i * dot_step + 5, x + 7 + (i + 1) * dot_step - 5
+            rail_col = (GOOD if state != 'silent' else DIM) if i + 1 < done else BORDER
+            c.lines([(x1, y + 11), (x2, y + 11)], rail_col, 2)
         for i in range(total):
-            cx = x + 7 + i * 16
+            cx = x + 7 + i * dot_step
             if i < done:
                 c.circle(cx, y + 11, 5, GOOD if state != 'silent' else DIM)
             elif i == done and state == 'loading':
-                c.circle(cx, y + 11, 5, None, colour, 2)
+                c.circle(cx, y + 11, 5, CARD_BG, colour, 2)
             else:
-                c.circle(cx, y + 11, 5, None, FAINT, 1)
+                c.circle(cx, y + 11, 5, CARD_BG, FAINT, 1.4)
         tx = x + ticks_w
         c.text(tx, y, name_w, load_who(row), size, TEXT, bold=bool(row.get('you')), wrap=False, h=22)
-        c.text(tx + name_w + 8, y, w - ticks_w - name_w - time_w - 16, row.get('label') or '', size, colour, wrap=False, h=22)
+        c.text(tx + name_w + 10, y, w - ticks_w - name_w - time_w - 20, row.get('label') or '', size, colour, wrap=False, h=22)
         c.text(x + w - time_w, y, time_w, row.get('time') or '', size - 1, WARN if state == 'silent' else DIM, wrap=False,
                align=DT_RIGHT, h=22)
-        y += 26
+        y += 28
     return y
 
 
@@ -650,24 +744,34 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
     """The banner at the top of X4's screen; returns its height."""
     failed = bad(snap)
     inner = width - 2 * 24
-    c.fill(0, 0, 5, 400, BAD if failed else ACCENT)
     count = draw_controls(c, snap, width, True)
     y = 14
-    y += c.text(24, y, inner - 10 - 40 * count, short_title(snap), 20, TEXT, bold=True, wrap=False, h=30)
+    title_w = inner - 14 - 40 * count
+    if snap.get('version'):   # the installed version, small, at the title row's right end (not a line of its own)
+        version = 'X4 Online ' + str(snap['version'])
+        version_w = measure_line(c, version, 12) + 2
+        c.text(24 + title_w - version_w, y + 1, version_w, version, 12, DIM, wrap=False, align=DT_RIGHT, h=28)
+        title_w -= version_w + 12
+    y += c.text(24, y, title_w, short_title(snap), 19, TEXT, bold=True, wrap=False, h=28)
     if snap.get('resync') and not snap.get('failure'):   # a resync's phase and its seconds (progress.Feed.resync_line)
-        y += c.text(24, y, inner, snap['resync'], 15, ACCENT_LIGHT, bold=True, wrap=False, h=24)
-    y += 8
+        y += 6
+        y += draw_resync_strip(c, 24, y, inner, snap['resync'], compact=True)
+    y += 10
     loads = snap.get('loads') if not snap.get('failure') else None
-    if loads:   # every player's load: no bar (X4 says nothing inside a pass), a tick per finished phase per player
-        y = paint_loads(c, loads, 24, y, inner)
+    if loads:   # every player's load: connected phase-dot rails in a tidy inner panel
+        c.fill(24, y - 4, inner, 1, BORDER)
+        y += 4
+        y = paint_loads(c, loads, 24, y, inner, 15)
         if snap.get('note'):
             y += 4
-            y += c.text(24, y, inner, snap['note'], 15, WARN, bold=True)
-        return y + 12
+            y += c.text(24, y, inner, snap['note'], 14, WARN, bold=True)
+        total_h = y + 12
+        c.fill(0, 0, 4, total_h, BAD if failed else ACCENT)
+        return total_h
     bar_w = inner - 64
-    draw_bar(c, 24, y, bar_w, 14, shown_fraction, anim, failed)
-    c.text(24 + bar_w + 8, y - 5, 56, percent(shown_fraction), 15, TEXT, bold=True, wrap=False, align=DT_RIGHT, h=24)
-    y += 14 + 10
+    draw_bar(c, 24, y, bar_w, 12, shown_fraction, anim, failed)
+    c.text(24 + bar_w + 8, y - 6, 56, percent(shown_fraction), 15, TEXT, bold=True, wrap=False, align=DT_RIGHT, h=24)
+    y += 12 + 10
     failure = snap.get('failure')
     if failure:
         text = ' '.join([*(failure.get('lines') or ()), *(failure.get('help') or ())])
@@ -676,8 +780,8 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
         step = snap.get('step_label') or ''
         detail = snap.get('detail') or ''
         right = status_line(snap)
-        c.text(24 + inner - 330, y, 330, right, 15, DIM, wrap=False, align=DT_RIGHT, h=24)
-        c.text(24, y, inner - 340, step + (f': {detail}' if detail else ''), 16, TEXT, bold=False, wrap=False, h=24)
+        c.text(24 + inner - 330, y, 330, right, 14, DIM, wrap=False, align=DT_RIGHT, h=22)
+        c.text(24, y, inner - 340, step + (f': {detail}' if detail else ''), 15, TEXT, bold=False, wrap=False, h=22)
         y += 26
         players = snap.get('players') or ()
         if players:
@@ -686,13 +790,15 @@ def paint_compact(c, snap, anim, shown_fraction, width=COMPACT_WIDTH):
                 word, colour = PLAYER_STATES.get(player.get('state'), (player.get('state') or '', DIM))
                 label = f"{player.get('name')}: {word}"
                 c.circle(x + 6, y + 11, 5, colour)
-                width_used = min(measure_line(c, label, 15), inner / max(1, len(players)) - 24)
-                c.text(x + 18, y, width_used + 4, label, 15, TEXT, wrap=False, h=22)
+                width_used = min(measure_line(c, label, 14), inner / max(1, len(players)) - 24)
+                c.text(x + 18, y, width_used + 4, label, 14, TEXT, wrap=False, h=22)
                 x += 18 + width_used + 24
             y += 24
         if snap.get('note'):
-            y += c.text(24, y, inner, snap['note'], 15, WARN, bold=True)
-    return y + 14
+            y += c.text(24, y, inner, snap['note'], 14, WARN, bold=True)
+    total_h = y + 12
+    c.fill(0, 0, 4, total_h, BAD if failed else ACCENT)
+    return total_h
 
 
 def measure_line(c, text, size, bold=False):
@@ -743,6 +849,11 @@ def render(snap, scale=1.0, compact=False, anim=0, fraction=None):
         c.fill(0, 0, width, height, BG)
         (paint_compact if compact else paint_large)(c, snap, anim, fraction, width)
         c.fill(0, height - 1, width, 1, BORDER)
+        c.fill(width - 1, 0, 1, height, BORDER)
+        if not compact:
+            c.fill(0, 0, 1, height, BORDER)
+        else:
+            c.fill(0, 0, width, 1, BORDER)
         c.close()
         return surface.width, surface.height, surface.pixels()
     finally:
@@ -1183,6 +1294,7 @@ class App:
         self.offscreen = offscreen
         self.shots = Path(shots) if shots else None
         self.clock = clock
+        self.version = kit_version()   # the installed kit's version, drawn small beside the name (None: a dev tree)
         self.snap = None
         self.mtime = None
         self.missing_since = None
@@ -1216,6 +1328,8 @@ class App:
             return
         self.mtime = mtime
         if isinstance(snap, dict):
+            if self.version and not snap.get('version'):
+                snap['version'] = self.version
             self.snap = snap
 
     def owner_alive(self, snap):
@@ -1442,10 +1556,16 @@ class App:
             return
         surface = Surface(w, h)
         try:
+            lw, lh = w / self.scale, h / self.scale
             c = Canvas(surface.dc, self.scale)
-            c.fill(0, 0, w / self.scale + 1, h / self.scale + 1, BG)
+            c.fill(0, 0, lw + 1, lh + 1, BG)
             (paint_compact if self.compact else paint_large)(c, self.snap, self.anim, self.shown)
-            c.fill(0, h / self.scale - 1, w / self.scale + 1, 1, BORDER)
+            c.fill(0, lh - 1, lw + 1, 1, BORDER)
+            c.fill(lw - 1, 0, 1, lh + 1, BORDER)
+            if not self.compact:
+                c.fill(0, 0, 1, lh + 1, BORDER)
+            else:
+                c.fill(0, 0, lw + 1, 1, BORDER)
             c.close()
             gdi32.BitBlt(hdc, 0, 0, w, h, surface.dc, 0, 0, SRCCOPY)
         finally:
@@ -1678,6 +1798,7 @@ def main(argv=None):
         return 2
     if o.shot:
         snap = json.loads(Path(o.file).read_text(encoding='utf-8'))
+        snap.setdefault('version', kit_version())
         width, height, pixels = render(snap, o.scale, o.compact)
         write_png(o.shot, width, height, pixels)
         return 0

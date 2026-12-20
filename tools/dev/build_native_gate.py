@@ -1,7 +1,9 @@
 """Build the opt-in Windows gate experiment, separately from playable packages."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -156,13 +158,154 @@ def gate_dll_flags(selected, ported):
     return ['-DX4MP_ALL_RUST_DLL'] if selected and selected == ported else []
 
 
-def build_rust():
+def depfile_deps(dep_path):
+    """Parse a Clang/Zig -MD -MF depfile into prerequisite Paths, or None if unreadable."""
+    try:
+        text = dep_path.read_text(encoding='utf-8')
+    except OSError:
+        return None
+    text = text.replace('\\\r\n', ' ').replace('\\\n', ' ')
+    idx = text.find(': ')
+    if idx < 0:
+        return None
+    body = text[idx + 2:]
+    paths, cur, i = [], [], 0
+    while i < len(body):
+        ch = body[i]
+        if ch == '\\' and i + 1 < len(body) and body[i + 1] in (' ', '\t', '#'):
+            cur.append(body[i + 1])
+            i += 2
+            continue
+        if ch in (' ', '\t', '\r', '\n'):
+            if cur:
+                paths.append(Path(''.join(cur)))
+                cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    if cur:
+        paths.append(Path(''.join(cur)))
+    return paths or None
+
+
+def is_obj_fresh(obj_path, dep_path, src_path):
+    """True when cached object `obj_path` is at least as new as `src_path` and every header in `dep_path`."""
+    try:
+        obj_mtime = obj_path.stat().st_mtime
+        if src_path.stat().st_mtime > obj_mtime:
+            return False
+    except OSError:
+        return False
+    deps = depfile_deps(dep_path)
+    if not deps:
+        return False
+    for dep in deps:
+        try:
+            if dep.stat().st_mtime > obj_mtime:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def compile_obj(cc_flags, src_path, obj_dir, label_prefix=None):
+    """Compile one C translation unit to a flag-keyed cached .o file using -MD -MF dependency tracking."""
+    src_path = Path(src_path)
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    sig = hashlib.sha256('\0'.join(str(a) for a in cc_flags).encode('utf-8')).hexdigest()[:10]
+    stem = label_prefix or src_path.stem
+    obj = obj_dir / f'{stem}_{sig}.o'
+    dep = obj_dir / f'{stem}_{sig}.d'
+    if is_obj_fresh(obj, dep, src_path):
+        return str(obj)
+    compile_(cc_flags + ['-c', '-MD', '-MF', str(dep), str(src_path), '-o', str(obj)], check=True)
+    return str(obj)
+
+
+def build_rust(fast=False, jobs=None):
     """cargo build of src/native/rust; the library's path. CARGO_TARGET_DIR is the caller's, else .local/cargo-target."""
     env = dict(os.environ)
     env.setdefault('CARGO_TARGET_DIR', str(ROOT/'.local/cargo-target'))
-    subprocess.run(['cargo', 'build', '--release', '--locked', '--target', RUST_TARGET,
-                    '--manifest-path', str(RUST/'Cargo.toml')], check=True, env=env, cwd=RUST)   # cwd: rustup reads rust-toolchain.toml
-    return Path(env['CARGO_TARGET_DIR'])/RUST_TARGET/'release'/'x4mp_gate.lib'
+    if jobs is not None:
+        env.setdefault('CARGO_BUILD_JOBS', str(jobs))
+    profile = 'fast' if fast else 'release'
+    cmd = ['cargo', 'build', '--locked', '-p', 'gate', '--target', RUST_TARGET,
+           '--manifest-path', str(RUST/'Cargo.toml')]
+    cmd += ['--profile', 'fast'] if fast else ['--release']
+    subprocess.run(cmd, check=True, env=env, cwd=RUST)   # cwd: rustup reads rust-toolchain.toml
+    return Path(env['CARGO_TARGET_DIR'])/RUST_TARGET/profile/'x4mp_gate.lib'
+
+
+# Minimal MSVC /GS runtime shim for linking rustc's MSVC profiler_builtins (-C profile-generate)
+# into zig cc (x86_64-windows-gnu / MinGW CRT) binaries. profiler_builtins emits /DEFAULTLIB:uuid.lib
+# (from <windows.h>, referencing zero COM/GUID symbols) plus MSVC /GS __security_cookie and
+# __security_check_cookie references that Zig's MinGW CRT does not provide.
+# Preserves rax/xmm0 and all non-volatile registers on the fast path (matching MSVC amdsecgs.asm).
+_PGO_MSVC_SHIM_ASM = """\
+\t.data
+\t.balign 8
+\t.globl __security_cookie
+__security_cookie:
+\t.quad 0x00002B992DDFA232
+
+\t.text
+\t.balign 16
+\t.globl __security_check_cookie
+\t.def __security_check_cookie; .scl 2; .type 32; .endef
+__security_check_cookie:
+\tcmpq __security_cookie(%rip), %rcx
+\tjne 1f
+\tret
+1:
+\tmovl $2, %ecx
+\tint $0x29
+"""
+_PGO_SHIM_MARKERS = (
+    b'/DEFAULTLIB:uuid.lib',
+    b'/defaultlib:uuid.lib',
+    b'__llvm_profile_runtime',
+    b'__security_check_cookie',
+)
+
+
+def rust_lib_needs_pgo_shim(rust_lib):
+    """True when x4mp_gate.lib embeds MSVC profiler_builtins directives or /GS cookie refs."""
+    path = Path(rust_lib)
+    if not path.is_file():
+        return False
+    overlap = b''
+    with path.open('rb') as fh:
+        while True:
+            chunk = fh.read(4 * 1024 * 1024)
+            if not chunk:
+                return False
+            buf = overlap + chunk
+            for marker in _PGO_SHIM_MARKERS:
+                if marker in buf:
+                    return True
+            overlap = buf[-64:]
+
+
+def build_pgo_msvc_shim(compiler, out):
+    """Build out/pgo-shim/libuuid.a (+ uuid.lib) providing MSVC /GS shim for PGO-instrumented Rust."""
+    shim_dir = out / 'pgo-shim'
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    src = shim_dir / 'pgo_msvc_shim.S'
+    obj = shim_dir / 'pgo_msvc_shim.o'
+    libuuid = shim_dir / 'libuuid.a'
+    uuid_lib = shim_dir / 'uuid.lib'
+    if not src.is_file() or src.read_text(encoding='utf-8') != _PGO_MSVC_SHIM_ASM:
+        src.write_text(_PGO_MSVC_SHIM_ASM, encoding='utf-8')
+    src_mtime = src.stat().st_mtime
+    if not obj.is_file() or obj.stat().st_mtime < src_mtime:
+        subprocess.run([compiler, 'cc', '-target', 'x86_64-windows-gnu', '-c', str(src), '-o', str(obj)], check=True)
+    obj_mtime = obj.stat().st_mtime
+    if not libuuid.is_file() or libuuid.stat().st_mtime < obj_mtime:
+        libuuid.unlink(missing_ok=True)
+        subprocess.run([compiler, 'ar', 'rcs', str(libuuid), str(obj)], check=True)
+    if not uuid_lib.is_file() or uuid_lib.stat().st_mtime < libuuid.stat().st_mtime:
+        shutil.copyfile(libuuid, uuid_lib)
+    return shim_dir, libuuid
 
 
 def main():
@@ -172,6 +315,9 @@ def main():
     p.add_argument('--native-image', type=Path, help='with --test, verify hook emission against the pinned image read-only')
     p.add_argument('--jobs', type=int, default=min(12, max(1, (os.cpu_count() or 2)//2)),
                    help='compiles run at once (default: half the logical processors, at most 12; 1 = serial)')
+    p.add_argument('--fast', action='store_true',
+                   help='rapid iteration build: Cargo [profile.fast] (opt-level=2, no LTO, incremental), '
+                        'cached C .o files, and -g0 -s link without PDB')
     p.add_argument('--rust', action='store_true',
                    help="link the gate's Rust (src/native/rust, docs/NATIVE-RUST.md) into the DLL and every test program")
     p.add_argument('--rust-view-points', action='store_true',
@@ -181,6 +327,10 @@ def main():
                         'beside those whose default is rust; implies --rust')
     p.add_argument('--c-modules', default='',
                    help='comma-separated modules to build from C although their default is rust')
+    p.add_argument('--c-x86-64-v3', action='store_true',
+                   help='compile C translation units with -march=x86-64-v3 -mno-fma (FMA strictly disabled)')
+    p.add_argument('--pgo-shim', action='store_true',
+                   help='link generated MSVC /GS + libuuid.a shim for PGO-instrumented Rust (also auto-detected)')
     args = p.parse_args()
     global POOL
     if args.jobs > 1:
@@ -200,42 +350,66 @@ def build(args, p):
     if args.native_image:   # the evidence checkers map 9.00 RVAs to this image's build (tools/dev/x4_rva_map.py)
         os.environ['X4LAN_NATIVE_IMAGE'] = str(args.native_image.resolve())
     compiler = compiler_path(args.zig)
+    os.environ.setdefault('ZIG_LOCAL_CACHE_DIR', str(ROOT/'.local/zig-cache/local'))
+    os.environ.setdefault('ZIG_GLOBAL_CACHE_DIR', str(ROOT/'.local/zig-cache/global'))
+    Path(os.environ['ZIG_LOCAL_CACHE_DIR']).mkdir(parents=True, exist_ok=True)
+    Path(os.environ['ZIG_GLOBAL_CACHE_DIR']).mkdir(parents=True, exist_ok=True)
     out = ROOT/'.local/native-lockstep/build'
     out.mkdir(parents=True, exist_ok=True)
-    common = [compiler, 'cc', '-target', 'x86_64-windows-gnu', '-mcx16', '-std=c11',
-              '-O2', '-Wall', '-Wextra', '-Werror', '-fms-extensions', '-ffp-contract=off']
+    obj_dir = out/'obj'
+    cc_base = [compiler, 'cc', '-target', 'x86_64-windows-gnu', '-mcx16', '-std=c11',
+               '-O2', '-Wall', '-Wextra', '-Werror', '-fms-extensions', '-ffp-contract=off']
+    if args.c_x86_64_v3:
+        cc_base += ['-mcpu=x86_64_v3-fma']
+    if args.fast:
+        cc_base.append('-g0')
     source = ROOT/'src/native/engine'
-    common += ['-I', str(source)]   # the modules name each other by their paths from here
-    common += [str(ROOT/'src/native/portable_math/portable_math.c'),
-               str(ROOT/'src/native/portable_math/portable_decimal.c')]
-    common += MONOCYPHER_INCLUDES+MONOCYPHER_SOURCES
-    common_c = list(common)   # the C module's flags, for the comparisons with a Rust module
+    cc_base += ['-I', str(source)]   # the modules name each other by their paths from here
+    cc_base += MONOCYPHER_INCLUDES
+    support_sources = [ROOT/'src/native/portable_math/portable_math.c',
+                       ROOT/'src/native/portable_math/portable_decimal.c'] + [Path(s) for s in MONOCYPHER_SOURCES]
+    support_objs = [compile_obj(cc_base, src, obj_dir) for src in support_sources]
+    common_c = list(cc_base) + list(support_objs)   # the C module's flags, for the comparisons with a Rust module
     if args.rust_view_points:   # an alias of --rust-modules view_points
         args.rust_modules = ','.join(n for n in (args.rust_modules, 'view_points') if n)
     selected, ported = rust_modules(args)
     view_points_rust = any(Path(m).name == 'view_points' for m in selected)   # its C vs Rust text dump runs
     args.rust = args.rust or bool(selected)
+    rust_lib = None
+    rust_defines = []
     if args.rust:
-        common += ['-DX4_RUST_BRIDGE', str(build_rust())]
-        if ported:   # every ported module's C names have the C module's types (tools/dev/rust_shell.py)
+        rust_lib = str(build_rust(fast=args.fast, jobs=args.jobs))
+        rust_defines.append('-DX4_RUST_BRIDGE')
+        if ported and not args.fast:   # every ported module's C names have the C module's types (tools/dev/rust_shell.py)
             # zig cc answers -fsyntax-only with FileNotFound: compile to a scratch object at -O0 and drop it.
-            flags = [str(a) for a in common_c if not str(a).endswith('.c')]
+            flags = [str(a) for a in cc_base if not str(a).endswith(('.c', '.o'))]
             check = out/'rust-shell-check.o'
             subprocess.run(flags + ['-O0', '-DX4_RUST_BRIDGE', '-DX4MP_RUST_SHELL_CHECK', '-c', str(source/'core/gate.c'),
                                     '-o', str(check)], check=True)
             check.unlink(missing_ok=True)
-    common += ['-DX4MP_RUST_' + Path(m).name.upper() for m in selected]
+    rust_defines += ['-DX4MP_RUST_' + Path(m).name.upper() for m in selected]
     if selected:
         print('rust modules:', ' '.join(selected), flush=True)
-    dll = common + gate_dll_flags(selected, ported)
-    compile_(dll + ['-shared', str(source/'core/gate.c'), '-lbcrypt', '-lws2_32',
-                    '-o', str(out/'x4lan_gate_64.dll')], check=True)
+    cc_rust = list(cc_base) + list(rust_defines)
+    dll_cc = list(cc_rust) + gate_dll_flags(selected, ported)
+    gate_obj = compile_obj(dll_cc, source/'core/gate.c', obj_dir, label_prefix='gate')
+    wire_obj = compile_obj(cc_rust, source/'core/net/wire_crypto_lib.c', obj_dir, label_prefix='wire_crypto_lib')
+    for obj in support_objs + [gate_obj, wire_obj]:
+        wait_for(obj)
+    link_base = [compiler, 'cc', '-target', 'x86_64-windows-gnu', '-shared'] + (['-s'] if args.fast else [])
+    rust_link = [rust_lib] if rust_lib else []
+    if rust_lib and (args.pgo_shim or os.environ.get('X4MP_PGO_SHIM') == '1' or rust_lib_needs_pgo_shim(rust_lib)):
+        shim_dir, shim_lib = build_pgo_msvc_shim(compiler, out)
+        rust_link += ['-L', str(shim_dir), str(shim_lib)]
+    compile_(link_base + [gate_obj] + support_objs + rust_link + ['-lbcrypt', '-lws2_32',
+                          '-o', str(out/'x4lan_gate_64.dll')], check=True)
     # The relay's wire crypto (tools/dev/native_gate_crypto.py loads it through ctypes).
-    compile_(common+['-shared', str(source/'core/net/wire_crypto_lib.c'), '-o', str(out/'x4mp_wire_crypto.dll')], check=True)
+    compile_(link_base + [wire_obj] + support_objs + rust_link + ['-o', str(out/'x4mp_wire_crypto.dll')], check=True)
+    common = list(cc_rust) + list(support_objs) + rust_link
     if args.test:
         # Every compile is started here, the longest first; a run below waits for the programs it names.
         luaopen = out/'luaopen'
-        stubs = luaopen_fixtures(source, luaopen, [a for a in common_c if not str(a).endswith('.c')])
+        stubs = luaopen_fixtures(source, luaopen, [a for a in cc_base if not str(a).endswith(('.c', '.o'))])
         compile_(common+['-DX4MP_TEST_LUAOPEN', '-I', str(luaopen), str(source/'core/tests/test_gate.c'),
                          '-lbcrypt', '-lws2_32', '-o', str(out/'test_gate.exe')], check=True)
         compile_(common+[str(MONOCYPHER/'tests/test.c'), str(MONOCYPHER/'tests/utils.c'),

@@ -77,10 +77,10 @@ class AdaptiveProbeTests(unittest.TestCase):
         self.lua.execute(SOURCE);self.lua.execute('update()')
         self.assertEqual(self.values('calls'), ['wire 3/2', 'adaptive 2', 'boot'])
         bad = {"slot='p1',native_gate_lookahead='adaptive'": 'needs the protocol 3 input wire',
-               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max=0": 'maximum must be 1..8',
-               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max=9": 'maximum must be 1..8',
-               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max=1.5": 'maximum must be 1..8',
-               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max='2'": 'maximum must be 1..8',
+               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max=0": 'maximum must be 1..12',
+               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max=13": 'maximum must be 1..12',
+               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max=1.5": 'maximum must be 1..12',
+               "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_lookahead_max='2'": 'maximum must be 1..12',
                "slot='p1',native_gate_clients=2,native_gate_lookahead='Adaptive'": 'must be 0..8 or adaptive',
                "slot='p1',native_gate_clients=2,native_gate_lookahead=2,native_gate_lookahead_max=2": 'needs native_gate_lookahead adaptive',
                "slot='p1',native_gate_clients=2,native_gate_lookahead='adaptive',native_gate_pilot_inputs=true,"

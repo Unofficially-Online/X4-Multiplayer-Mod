@@ -22,9 +22,10 @@ Two kinds of kit, two products (a newer installer replaces an older one of the s
   ready-made host sessions (make_release_kit.py --sessions, --prebuild-sessions: the manifest's files under sessions/)
   are installed; sessions the kit folder made or downloaded while playing are not. Start menu: "X4 Online" (the
   helper), "X4 Online (play)" (X4 in its multiplayer profile on the Multiplayer page: no restart to host or join) and
-  "X4 Online (second window)"; on the desktop "X4 Online" (as "(play)"). When the install ends, X4 opens on the
-  Multiplayer page in its multiplayer profile (through Explorer and the installed shortcut "X4 Online (first start)",
-  helper.pyw --play --first: nothing opens when an X4 runs already). An uninstall (not an upgrade) also takes out what
+  "X4 Online (second window)"; on the desktop "X4 Online" (as "(play)"). When an install with a window ends, a window
+  of the launcher's own says the version (updated from which), where the X4 Online icon is, and offers "Start X4 Online
+  now" (through Explorer and the installed shortcut "X4 Online (installed)", helper.pyw --installed; a silent install
+  shows nothing, and nothing starts X4 by itself). An uninstall (not an upgrade) also takes out what
   X4 Online put into Steam (its library entry, X4's launch options put back; Steam is closed and started again for it)
   and the game views (helper.pyw --remove --uninstall). Start menu: "Remove X4 Online" and "X4 Online (repair Steam
   Play)" (helper.pyw --fix-steam). An upgrade first sets the kept host sessions of the installed release aside
@@ -60,6 +61,8 @@ RELEASE_UPGRADE_CODE = '{8D3B6E2A-41C7-4F95-A0E8-6B19C2D74F31}'   # the same for
 RELEASE_NAME = 'X4 Online'
 BS = chr(92)
 RUN_KEY = 'Software' + BS + 'Microsoft' + BS + 'Windows' + BS + 'CurrentVersion' + BS + 'Run'
+# HKCU: one value per installed kit, its install folder = its version (progresswin.VERSION_KEY reads it back)
+KIT_VERSION_KEY = 'Software' + BS + 'X4 Online' + BS + 'Kits'
 NOT_INSTALLED = ('__pycache__', '.local')            # folders a PC makes while playing: caches, run folders
 NOT_INSTALLED_RELEASE = NOT_INSTALLED + ('sessions',)   # ... and a release kit's session cache
 MISSING_DIALOGS = ('ExitDialog', 'FatalError', 'UserExit')   # named by msilib's sequences but not defined
@@ -249,18 +252,23 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
                 # ready-made ones it installed; the new helper takes back those of its gate DLL)
                 rows += [('KeepSessions', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE)]
                 # an upgrade's removal only stops the old helper; a real uninstall also takes X4 Online out of Steam and
-                # removes the game views. The last step of an install opens X4 on the Multiplayer page, but only when
-                # someone watches the install (full or reduced UI): a silent or scripted install (msiexec /qn, /qb)
-                # must not start X4 on its own.
+                # removes the game views. The last step of an install shows the launcher's own window "X4 Online is
+                # installed" (the version, where the icon is, a "Start X4 Online now" button): whenever the install
+                # has a UI at all (UILevel 3 and up: LIMITUI makes a double-clicked install the basic UI, level 3, so
+                # the older condition "UILevel > 3" never held and the install ended without a word). A silent install
+                # (msiexec /qn: UILevel 2) shows nothing, and nothing starts X4 by itself.
                 rows += [('StopHelper', 'REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 1600),
                          ('UninstallHelper', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 1601),
-                         ('StartHelper', 'NOT REMOVE', 6650), ('StartPlay', 'NOT REMOVE AND UILevel > 3', 6660)]
+                         ('StartHelper', 'NOT REMOVE', 6650), ('ShowInstalled', SHOW_INSTALLED_CONDITION, 6660)]
             elif helper:
                 rows += [('StopHelper', 'REMOVE="ALL"', 1600), ('StartHelper', 'NOT REMOVE', 6650)]
         msilib.add_data(db, table, rows)
 
 
-FIRST_START = 'X4 Online (first start)'   # the installed shortcut the last step of an install opens (helper.pyw --play --first)
+INSTALLED_WINDOW = 'X4 Online (installed)'   # the installed shortcut the last step of an install opens (helper.pyw --installed)
+SHOW_INSTALLED_CONDITION = 'NOT REMOVE AND UILevel > 2'   # any install with a window (basic UI is 3), never a silent one
+# helper.pyw --installed's arguments: this version and the older product an upgrade replaced (empty for a first install)
+INSTALLED_ARGUMENTS = '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'
 KEEP_SESSIONS_SEQUENCE = 1440   # before RemoveExistingProducts (1510, inside the transaction): the older release's files are still there
 # KeepSessions' Python, run by the installed (older) release's own pythonw.exe: every sessions\host-* folder renamed
 # host-*.kept (netkit.KEPT_SUFFIX). An MSI formatted string: no [ ] { } but the property. A missing Python, folder or
@@ -284,9 +292,10 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False):
              '"[INSTALLDIR]python' + BS + 'pythonw.exe" -c "' + KEEP_SESSIONS_CODE + '"'),
             # --ui: a silent removal (msiexec /qn) shows no message box when Steam cannot be closed
             ('UninstallHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove --uninstall --ui [UILevel]'),
-            # X4 on the Multiplayer page, as the installer's last step: through Explorer and an installed shortcut, so
-            # that neither X4 nor its launcher is a child of the installer (the redirection guard, as StartHelper)
-            ('StartPlay', 34 | 0xC0, 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]' + FIRST_START + '.lnk"'),
+            # the window "X4 Online is installed", as the installer's last step: through Explorer and an installed
+            # shortcut, so that neither the window nor the X4 its button starts is a child of the installer (the
+            # redirection guard, as StartHelper)
+            ('ShowInstalled', 34 | 0xC0, 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]' + INSTALLED_WINDOW + '.lnk"'),
         ])
 
 
@@ -325,6 +334,10 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
              "X4's Play in Steam starts X4 again; X4 Online leaves the Steam library", None, None, None, 1, 'INSTALLDIR')])
     if helper:   # the player presses Play in Steam; the helper starts with Windows, and from the Start menu when it was ended
         msilib.add_data(db, 'Registry', [('HelperRun', 1, RUN_KEY, product.run_value, run_helper + ' --quiet',
+                                          install.component),
+                                         # the installed version, for the launcher's window (progresswin.kit_version):
+                                         # the install folder is the value's name, so a dev tree finds none
+                                         ('KitVersion', 1, KIT_VERSION_KEY, '[INSTALLDIR]', '[ProductVersion]',
                                           install.component)])
         msilib.add_data(db, 'Shortcut', [
             ('HelperMenu', 'ProgramMenuFolder', short, install.component, pythonw,
@@ -337,8 +350,9 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
                  None, 1, 'INSTALLDIR'),
                 ('PlayOnlineDesktop', 'DesktopFolder', short, install.component, pythonw, play,
                  'X4 in its multiplayer profile, on the Multiplayer page', None, None, None, 1, 'INSTALLDIR'),
-                ('FirstStart', 'INSTALLDIR', 'X4FIRST|' + FIRST_START, install.component, pythonw, play + ' --first',
-                 'X4 on the Multiplayer page when the installer finishes', None, None, None, 1, 'INSTALLDIR')])
+                ('InstalledWindow', 'INSTALLDIR', 'X4INST|' + INSTALLED_WINDOW, install.component, pythonw,
+                 INSTALLED_ARGUMENTS, 'The window that says X4 Online is installed, when the installer finishes',
+                 None, None, None, 1, 'INSTALLDIR')])
         if (kit / 'second.pyw').is_file():   # a second player on the same PC (Steam starts only one X4)
             msilib.add_data(db, 'Shortcut', [
                 ('SecondMenu', 'ProgramMenuFolder', product.second_short_name + '|' + product.name + ' (second window)',

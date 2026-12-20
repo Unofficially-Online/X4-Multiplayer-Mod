@@ -28,13 +28,37 @@ M.MENU_NAME = 'X4LanSyncView'
 M.VIEW_TYPE = 'syncview'
 M.FONT = 'Zekton bold fixed'   -- one width per character: digits stay in place from one frame to the next
 M.FONTSIZE = 9
-M.ROW_HEIGHT = 15
-M.WIDTH = 530                  -- 1080p pixels (Helper.scaleX scales them with X4's UI scale): about 73 characters
-M.MARGIN = 12
+M.ROW_HEIGHT = 16
+M.WIDTH = 544                  -- 1080p pixels (Helper.scaleX scales them with X4's UI scale): ~73 characters + inner pad
+M.MARGIN = 16
 M.REFRESH_S = 0.25             -- the view's numbers are read again this often
 M.STATUS_S = 60                -- a SYNCVIEW_STATUS row this often (real seconds)
 M.STALE_S = 5                  -- a sync view older than this: "no word from the relay"
 M.VK_SHIFT, M.VK_CONTROL, M.VK_S = 0x10, 0x11, 0x53
+
+-- Corner network-health status icon (hidden when healthy; appears only on sustained bad ping, packet loss, or wait stall).
+-- Controlled by cfg.native_gate_net_icon (default ON; set false to disable). Yields to the full Ctrl+Shift+S sync box.
+M.NET_PING_WARN = 160          -- ms RTT -> amber warning
+M.NET_PING_BAD = 280           -- ms RTT -> red critical
+M.NET_LOSS_WARN = 5.0          -- % resend rate in rolling window -> amber warning
+M.NET_LOSS_BAD = 12.0          -- % resend rate in rolling window -> red critical
+M.NET_RESENDS_WARN = 10        -- minimum resends in window to trigger warn (ignores brief CPU/step hiccups)
+M.NET_RESENDS_BAD = 20         -- minimum resends in window to trigger bad
+M.NET_LOSS_WINDOW_S = 6.0      -- rolling window (seconds) for resend/loss rate
+M.NET_LOCAL_RTT_MS = 20        -- RTT <= this (localhost / LAN) requires >= NET_LOCAL_RESENDS_MIN to flag Loss
+M.NET_LOCAL_RESENDS_MIN = 20   -- minimum resends in window before flagging Loss on localhost / LAN
+M.NET_WAIT_BAD_MS = 1500       -- ms waiting on network permit -> red critical Wait
+M.NET_SHOW_S = 3.0             -- sustained unhealthy seconds before showing (anti-flicker)
+M.NET_HIDE_S = 3.0             -- sustained healthy seconds before hiding (anti-flicker)
+M.NET_ESCALATE_S = 1.0         -- sustained critical seconds to escalate warn -> bad
+M.NET_DEESCALATE_S = 2.0       -- sustained warn seconds to de-escalate bad -> warn
+M.NET_WIDTH = 92               -- compact 1080p px width (icon + short metric pill)
+M.NET_ICON_SIZE = 16           -- icon px (1080p, scaled with Helper.scaleY)
+M.NET_ROW_HEIGHT = 20          -- row px (1080p)
+M.MOD_NAME = "Silver's X4 MP Mod"
+M.PRESENCE_POLL_S = 5.0        -- seconds between read-only live sector/activity UI queries
+M.PRESENCE_LOG_S = 5.0         -- minimum seconds between PRESENCE_STATE bridge log rows
+M.STEAM_REFRESH_S = 15.0       -- minimum seconds between identical Steam Rich Presence refreshes
 
 local function log(text)
   if type(DebugError) == 'function' then
@@ -840,6 +864,533 @@ function M.address()
   return tostring(host) .. ':' .. tostring(cfg.port or '?')
 end
 
+-- ---- corner network-health icon -----------------------------------------------------------------------------------
+-- Subtle Battlefield/Overwatch-style corner status indicator: completely hidden (zero widget frames) while healthy,
+-- appearing in the top-right corner only after sustained elevated ping, packet loss/resends, or a network wait stall.
+function M.net_enabled()
+  return not (M.cfg and M.cfg.native_gate_net_icon == false)
+end
+
+function M.net_reset()
+  M.net = {state = 'ok', cause = nil, label = '', tip = '', samples = {},
+    ping = nil, loss = 0, d_resends = 0, wait_ms = 0, pending = nil, pending_since = nil}
+end
+
+function M.net_resends()
+  local text = gate_text('lookahead_status')
+  return text and tonumber((' ' .. text):match(' resends=(%d+)')) or nil
+end
+
+-- Rolling-window resend rate: returns (loss_pct, d_resends) over the last M.NET_LOSS_WINDOW_S seconds.
+function M.net_loss_sample(t, resends, step)
+  if type(resends) ~= 'number' then
+    return 0, 0
+  end
+  if not M.net then
+    M.net_reset()
+  end
+  local samples = M.net.samples
+  if #samples > 0 and (resends < samples[#samples].resends or t < samples[#samples].t) then
+    samples = {}
+    M.net.samples = samples
+  end
+  samples[#samples + 1] = {t = t, resends = resends, step = tonumber(step) or 0}
+  local cutoff = t - M.NET_LOSS_WINDOW_S
+  while #samples > 2 and samples[1].t < cutoff do
+    table.remove(samples, 1)
+  end
+  local oldest = samples[1]
+  local d_resends = resends - oldest.resends
+  if d_resends <= 0 then
+    return 0, 0
+  end
+  local d_steps = math.max(1, (tonumber(step) or 0) - oldest.step)
+  return 100 * d_resends / math.max(d_steps, d_resends), d_resends
+end
+
+-- Pure 3-state classifier: returns (severity, cause, compact_label, tooltip).
+-- Suppresses false Loss alerts when a peer is CPU-busy or when low-volume resends happen on localhost/LAN (RTT <= 20 ms).
+function M.net_classify(ping_ms, loss_pct, d_resends, wait_ms, stale_s, peer_busy)
+  if stale_s and stale_s > M.STALE_S then
+    return 'bad', 'wait', 'Wait',
+      string.format('No relay update for %ds  (Ctrl+Shift+S for details)', math.floor(stale_s))
+  end
+  if wait_ms and wait_ms >= M.NET_WAIT_BAD_MS then
+    return 'bad', 'wait', 'Wait',
+      string.format('Waiting on network (%.1fs)  (Ctrl+Shift+S for details)', wait_ms / 1000)
+  end
+  local local_jitter = ping_ms ~= nil and ping_ms <= M.NET_LOCAL_RTT_MS and (d_resends or 0) < M.NET_LOCAL_RESENDS_MIN
+  local check_loss = not peer_busy and not local_jitter
+  if check_loss and loss_pct and loss_pct >= M.NET_LOSS_BAD and d_resends and d_resends >= M.NET_RESENDS_BAD then
+    return 'bad', 'loss', 'Loss',
+      string.format('High packet loss (%.0f%%, %d resends)  (Ctrl+Shift+S for details)', loss_pct, d_resends)
+  end
+  if ping_ms and ping_ms >= M.NET_PING_BAD then
+    local ms = math.floor(ping_ms + 0.5)
+    return 'bad', 'ping', string.format('%dms', ms),
+      string.format('Very high ping (%d ms)  (Ctrl+Shift+S for details)', ms)
+  end
+  if check_loss and loss_pct and loss_pct >= M.NET_LOSS_WARN and d_resends and d_resends >= M.NET_RESENDS_WARN then
+    return 'warn', 'loss', 'Loss',
+      string.format('Packet loss (%.0f%%, %d resends)  (Ctrl+Shift+S for details)', loss_pct, d_resends)
+  end
+  if ping_ms and ping_ms >= M.NET_PING_WARN then
+    local ms = math.floor(ping_ms + 0.5)
+    return 'warn', 'ping', string.format('%dms', ms),
+      string.format('High ping (%d ms)  (Ctrl+Shift+S for details)', ms)
+  end
+  return 'ok', nil, '', ''
+end
+
+-- Hysteresis state machine: avoids flicker on single-tick spikes or boundary oscillation.
+function M.net_step(t, ping_ms, loss_pct, d_resends, wait_ms, stale_s, peer_busy)
+  if not M.net then
+    M.net_reset()
+  end
+  local net = M.net
+  local raw, cause, label, tip = M.net_classify(ping_ms, loss_pct, d_resends, wait_ms, stale_s, peer_busy)
+  net.ping, net.loss, net.d_resends, net.wait_ms = ping_ms, loss_pct or 0, d_resends or 0, wait_ms or 0
+  if raw == net.state then
+    net.pending, net.pending_since = nil, nil
+    if net.state ~= 'ok' then
+      net.cause, net.label, net.tip = cause, label, tip
+    end
+    return net.state
+  end
+  local target = net.state == 'ok' and 'unhealthy' or raw
+  if net.pending ~= target or not net.pending_since or t < net.pending_since then
+    net.pending, net.pending_since = target, t
+  end
+  local hold = net.state == 'ok' and M.NET_SHOW_S
+    or raw == 'ok' and M.NET_HIDE_S
+    or raw == 'bad' and M.NET_ESCALATE_S
+    or M.NET_DEESCALATE_S
+  if t - net.pending_since >= hold then
+    local prev = net.state
+    net.state = raw
+    net.pending, net.pending_since = nil, nil
+    if raw == 'ok' then
+      net.cause, net.label, net.tip = nil, '', ''
+    else
+      net.cause, net.label, net.tip = cause, label, tip
+    end
+    if prev ~= raw then
+      log(string.format('NET_ICON state=%s cause=%s label=%s', raw, tostring(net.cause or '-'), tostring(net.label or '-')))
+    end
+  elseif net.state ~= 'ok' and raw ~= 'ok' then
+    net.cause, net.label, net.tip = cause, label, tip
+  end
+  return net.state
+end
+
+function M.net_poll(t, view, wait_ms)
+  if not M.net then
+    M.net_reset()
+  end
+  local sync = view and view.sync or nil
+  local ping_ms, stale_s
+  if sync then
+    if sync.age and sync.age > M.STALE_S then
+      stale_s = sync.age
+    else
+      local slot = view.slot
+      ping_ms = (sync.net and sync.net[slot]) or (sync.rtt and sync.rtt[slot])
+    end
+  end
+  local resends = M.net_resends()
+  local loss_pct, d_resends = M.net_loss_sample(t, resends, view and view.step)
+  local peer_busy = view ~= nil and M.busy_other(view) ~= nil
+  return M.net_step(t, ping_ms, loss_pct, d_resends, tonumber(wait_ms) or 0, stale_s, peer_busy)
+end
+
+function M.want_net_icon()
+  return not M.on and not M.stall and M.net_enabled() and M.net ~= nil and M.net.state ~= 'ok'
+end
+
+-- ---- Live Sector & Activity Context + Steam Rich Presence (presentation-only, throttled) --------------------------
+-- Read-only UI Lua queries only (zero simulation writes, zero per-frame ffi.cdef). Pushes a privacy-safe status line
+-- + anonymous session group to X4's already-loaded steam_api64.dll via gate.steam_rich_presence and emits throttled
+-- PRESENCE_STATE log rows for the launcher's Discord Rich Presence bridge. Fails silent on GOG / offline / disabled.
+function M.steam_enabled()
+  return not (M.cfg and M.cfg.native_gate_steam_presence == false)
+end
+
+function M.steam_reset()
+  M.steam = {at = nil, key = nil, group_id = nil}
+  M.presence = {at = nil, log_at = nil, log_key = nil, activity = nil, sector = nil}
+end
+
+local function clean_presence_text(text, limit)
+  if type(text) ~= 'string' then
+    return nil
+  end
+  local s = text:gsub('[%c=|]+', ' ')
+  s = s:gsub('%d+%.%d+%.%d+%.%d+[:%d]*', '')
+  s = s:gsub('%s+', ' '):gsub('^%s+', ''):gsub('%s+$', '')
+  if s == '' then
+    return nil
+  end
+  limit = limit or 48
+  if #s > limit then
+    s = s:sub(1, limit):gsub('%s+$', '')
+  end
+  return s ~= '' and s or nil
+end
+
+local TRADING_MENUS = {
+  TradeMenu = true,
+  MapMenu = true,
+  StationConfigurationMenu = true,
+  StationOverviewMenu = true,
+  ShipConfigurationMenu = true,
+  TraderInventoryMenu = true,
+  TransactionLogMenu = true,
+  PropertyMenu = true,
+}
+
+local function is_trading_menu_name(name)
+  if type(name) ~= 'string' or name == '' then
+    return false
+  end
+  if TRADING_MENUS[name] then
+    return true
+  end
+  local lo = name:lower()
+  if lo == 'toplevelmenu' or lo == 'dockedmenu' or lo == 'optionsmenu' or lo == 'startmenu' or lo == 'helptextmenu' then
+    return false
+  end
+  return lo:find('trade', 1, true) ~= nil or lo:find('stationconfig', 1, true) ~= nil
+    or lo:find('shipconfig', 1, true) ~= nil or lo:find('property', 1, true) ~= nil
+end
+
+-- Pure priority-ordered activity classifier:
+-- In Combat > Spacesuit EVA > Trading > Scanning > Riding Highway > Travel Drive > On Station > Cruising > Idling.
+function M.classify_activity(info)
+  info = type(info) == 'table' and info or {}
+  if info.in_combat or info.weapons_firing
+    or (type(info.shield_pct) == 'number' and info.shield_pct < 95 and info.has_shield ~= false) then
+    return 'In Combat'
+  end
+  if info.spacesuit or (type(info.macro) == 'string' and info.macro:lower():find('spacesuit', 1, true) ~= nil) then
+    return 'Spacesuit EVA'
+  end
+  if info.trading_menu then
+    return 'Trading'
+  end
+  if type(info.mode) == 'string' and info.mode:lower():find('scan', 1, true) ~= nil then
+    return 'Scanning'
+  end
+  if info.in_highway then
+    return 'Riding Highway'
+  end
+  if type(info.mode) == 'string' and info.mode:lower():find('travel', 1, true) ~= nil then
+    return 'Travel Drive'
+  end
+  if info.docked or info.on_foot then
+    return 'On Station'
+  end
+  if type(info.speed) == 'number' and info.speed >= 5 then
+    return 'Cruising'
+  end
+  return 'Idling'
+end
+
+local function is_nonzero_id(id)
+  if id == nil or id == false or id == 0 or id == '' or id == '0' then
+    return false
+  end
+  local n = tonumber(id)
+  if n ~= nil then
+    return n ~= 0
+  end
+  local s = tostring(id):gsub('ULL$', ''):gsub('LL$', '')
+  return s ~= '' and s ~= '0' and s ~= '0x0'
+end
+
+local function to_lua_id(raw)
+  if not is_nonzero_id(raw) then
+    return nil
+  end
+  if type(ConvertStringToLuaID) == 'function' then
+    local text = tostring(raw):gsub('ULL$', ''):gsub('LL$', '')
+    local ok, lid = pcall(ConvertStringToLuaID, text)
+    if ok and is_nonzero_id(lid) then
+      return lid
+    end
+  end
+  return raw
+end
+
+local function comp_prop(lua_id, prop)
+  if not lua_id or type(GetComponentData) ~= 'function' then
+    return nil
+  end
+  local ok, val = pcall(GetComponentData, lua_id, prop)
+  return ok and val or nil
+end
+
+local function read_player_id(global_fn, ffi_name)
+  if type(global_fn) == 'function' then
+    local ok, val = pcall(global_fn)
+    if ok and is_nonzero_id(val) then
+      return val
+    end
+  end
+  local f = M.ffi
+  if f and type(f) == 'table' and f.C then
+    local ok, val = pcall(function() return f.C[ffi_name]() end)
+    if ok and is_nonzero_id(val) then
+      return val
+    end
+  end
+  return nil
+end
+
+-- Read-only, pcall-guarded live context snapshot: returns (activity_label, sector_name) or (nil, nil) when unavailable.
+function M.live_context()
+  local info = {}
+  local observed = false
+
+  local ship_raw = read_player_id(GetPlayerOccupiedShipID, 'GetPlayerOccupiedShipID')
+  local container_raw = read_player_id(GetPlayerContainerID, 'GetPlayerContainerID')
+  local ship_lua = to_lua_id(ship_raw)
+  local container_lua = to_lua_id(container_raw)
+  if ship_lua or container_lua then
+    observed = true
+  end
+
+  if type(GetPlayerActivity) == 'function' then
+    local ok, mode = pcall(GetPlayerActivity)
+    if ok and type(mode) == 'string' and mode ~= '' then
+      info.mode = mode
+      observed = true
+    end
+  end
+
+  -- Check open menus for Trading / Station / Map views or DockedMenu.
+  if type(Helper) == 'table' and type(Helper.currentMenu) == 'table' and Helper.currentMenu.name then
+    local mname = Helper.currentMenu.name
+    if is_trading_menu_name(mname) then
+      info.trading_menu = true
+      observed = true
+    elseif mname == 'DockedMenu' then
+      info.docked = true
+      observed = true
+    end
+  end
+  if type(Menus) == 'table' then
+    for _, m in ipairs(Menus) do
+      if type(m) == 'table' and m.shown then
+        if is_trading_menu_name(m.name) then
+          info.trading_menu = true
+          observed = true
+        elseif m.name == 'DockedMenu' then
+          info.docked = true
+          observed = true
+        end
+      end
+    end
+  end
+
+  local target_lua = ship_lua or container_lua
+  local target_raw = ship_raw or container_raw
+  local sector
+  if target_lua then
+    local sname = comp_prop(target_lua, 'sector')
+    if type(sname) == 'string' and sname ~= '' then
+      sector = sname
+    else
+      local sid = comp_prop(target_lua, 'sectorid')
+      if is_nonzero_id(sid) then
+        sector = comp_prop(sid, 'name')
+      end
+    end
+    if not sector and target_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C then
+      local ok, sraw = pcall(function() return M.ffi.C.GetContextByClass(target_raw, 'sector', true) end)
+      if ok and is_nonzero_id(sraw) then
+        sector = comp_prop(to_lua_id(sraw), 'name')
+      end
+    end
+  end
+
+  if ship_lua then
+    info.macro = comp_prop(ship_lua, 'macro')
+    if comp_prop(ship_lua, 'isdocked') == true then
+      info.docked = true
+    end
+    if comp_prop(ship_lua, 'isattacked') == true or comp_prop(ship_lua, 'incombat') == true then
+      info.in_combat = true
+    end
+    if comp_prop(ship_lua, 'isfiring') == true then
+      info.weapons_firing = true
+    end
+    local spct = tonumber(comp_prop(ship_lua, 'shieldpercent'))
+    local smax = tonumber(comp_prop(ship_lua, 'shieldmax'))
+    if spct ~= nil then
+      info.shield_pct = spct
+      info.has_shield = smax == nil or smax > 0
+    end
+    local spd = tonumber(comp_prop(ship_lua, 'speed'))
+    if spd ~= nil then
+      info.speed = spd
+    end
+    if comp_prop(ship_lua, 'ishighway') == true then
+      info.in_highway = true
+    elseif ship_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C then
+      local ok, hw = pcall(function() return M.ffi.C.GetContextByClass(ship_raw, 'highway', false) end)
+      if ok and is_nonzero_id(hw) then
+        info.in_highway = true
+      end
+      local okc, is_suit = pcall(function() return M.ffi.C.IsComponentClass(ship_raw, 'spacesuit') end)
+      if okc and is_suit == true then
+        info.spacesuit = true
+      end
+    end
+  elseif container_lua then
+    info.on_foot = true
+  end
+
+  if not observed then
+    return nil, nil
+  end
+  return M.classify_activity(info), clean_presence_text(sector, 48)
+end
+
+-- Poll live context (throttled to M.PRESENCE_POLL_S) and log PRESENCE_STATE on change for the Discord launcher bridge.
+function M.presence_poll(t, game)
+  if not M.presence then
+    M.steam_reset()
+  end
+  local p = M.presence
+  if not game then
+    p.activity, p.sector = nil, nil
+    return nil, nil
+  end
+  if p.at and t >= p.at and (t - p.at) < M.PRESENCE_POLL_S then
+    return p.activity, p.sector
+  end
+  p.at = t
+  local ok, act, sec = pcall(M.live_context)
+  if not ok then
+    return p.activity, p.sector
+  end
+  p.activity, p.sector = act, sec
+  if act and act ~= '' then
+    local key = act .. '|' .. tostring(sec or '')
+    if key ~= p.log_key and (not p.log_at or t < p.log_at or (t - p.log_at) >= M.PRESENCE_LOG_S) then
+      p.log_key, p.log_at = key, t
+      log('PRESENCE_STATE activity=' .. act .. ' sector=' .. (sec and sec ~= '' and sec or '-'))
+    end
+  end
+  return p.activity, p.sector
+end
+
+local function anon_group_hash(raw)
+  local s = tostring(raw or '')
+  if s == '' then
+    return ''
+  end
+  if M.gate and type(M.gate.sha256) == 'function' then
+    local ok, hex = pcall(M.gate.sha256, 'x4online:steam:' .. s)
+    if ok and type(hex) == 'string' and #hex >= 16 then
+      return 'x4_' .. hex:sub(1, 20)
+    end
+  end
+  -- Deterministic pure-Lua fallback hash (never sends the raw token or join code).
+  local h1, h2 = 2166136261, 3735928559
+  for i = 1, #s do
+    local b = s:byte(i)
+    h1 = ((h1 + b) * 16777619) % 4294967296
+    h2 = ((h2 + b * 31 + i) * 2654435761) % 4294967296
+  end
+  return string.format('x4_%08x%08x', h1, h2)
+end
+
+function M.steam_group_id()
+  if not M.steam then
+    M.steam_reset()
+  end
+  if M.steam.group_id ~= nil then
+    return M.steam.group_id
+  end
+  local cfg = M.cfg or {}
+  local raw = cfg.token or cfg.native_gate_token or ''
+  M.steam.group_id = anon_group_hash(raw)
+  return M.steam.group_id
+end
+
+local function active_player_count(view, max_players)
+  local sync = view and view.sync or nil
+  if sync and (not sync.age or sync.age <= M.STALE_S) and type(sync.digests) == 'table' then
+    local n = 0
+    for _ in pairs(sync.digests) do
+      n = n + 1
+    end
+    if n > 0 then
+      return max_players > 0 and math.min(n, max_players) or n
+    end
+  end
+  return max_players
+end
+
+function M.steam_status(view, game, ctx)
+  local max_p = tonumber(view and view.clients or M.clients) or 0
+  local active = active_player_count(view, max_p)
+  local count_tag = max_p >= 2 and string.format(' (%d/%d)', math.max(1, active), max_p) or ''
+  local p = ctx or M.presence or {}
+  local act = clean_presence_text(p.activity, 48)
+  local sec = clean_presence_text(p.sector, 48)
+  local status
+  if not game then
+    status = M.MOD_NAME .. ' · Loading Shared Universe'
+  elseif M.split_state and M.split_state.kind == 'apart' then
+    status = M.MOD_NAME .. ' · Resyncing' .. count_tag
+  elseif act and sec then
+    status = act .. ' · ' .. sec .. count_tag
+  elseif act then
+    status = act .. count_tag
+  elseif sec then
+    status = M.MOD_NAME .. ' · ' .. sec .. count_tag
+  else
+    local mode = (M.cfg and M.cfg.company == 'own') and 'Own Companies' or 'Co-op'
+    status = M.MOD_NAME .. ' · ' .. mode .. ' · In Sync' .. count_tag
+  end
+  local group_id = max_p >= 2 and M.steam_group_id() or ''
+  return status, group_id, max_p >= 2 and max_p or 0
+end
+
+function M.steam_update(t, view, game)
+  if not M.steam_enabled() then
+    return false
+  end
+  if not (M.gate and type(M.gate.steam_rich_presence) == 'function') then
+    return false
+  end
+  if not M.steam then
+    M.steam_reset()
+  end
+  local status, group_id, group_size = M.steam_status(view, game)
+  local key = status .. '|' .. group_id .. '|' .. tostring(group_size)
+  if key == M.steam.key and M.steam.at and t >= M.steam.at and (t - M.steam.at) < M.STEAM_REFRESH_S then
+    return false
+  end
+  local ok, res = pcall(M.gate.steam_rich_presence, status, group_id, group_size)
+  M.steam.at = t
+  M.steam.key = key
+  return ok and res ~= 0 and res ~= false
+end
+
+function M.steam_clear()
+  if M.steam then
+    M.steam.at, M.steam.key = nil, nil
+  end
+  if M.gate and type(M.gate.steam_rich_presence_clear) == 'function' then
+    local ok, res = pcall(M.gate.steam_rich_presence_clear)
+    return ok and res ~= 0 and res ~= false
+  end
+  return false
+end
+
 -- ---- the overlay --------------------------------------------------------------------------------------------------
 local function menu()
   if M.menu then
@@ -855,7 +1406,7 @@ local function menu()
     if layer ~= nil and layer ~= M.LAYER then
       return
     end
-    M.shown, M.frame = nil, nil
+    M.shown, M.frame, M.shown_mode, M.net_icon_kind = nil, nil, nil, nil
   end
   function m.cleanup() end
   M.menu = m
@@ -959,12 +1510,22 @@ end
 
 -- What the box shows now (every row's text and colour name): a change updates the frame.
 function M.signature()
+  if M.shown_mode == 'net_icon' then
+    local net = M.net or {}
+    return 'net|' .. tostring(net.state) .. '|' .. tostring(net.cause) .. '|' .. tostring(net.label)
+  end
   local parts = {}
   for i = 1, M.ROWS do
     local row = M.rows and M.rows[i]
     parts[i] = M.row_text(i) .. '|' .. tostring(row and (row.slot or row.color) or '')
   end
   return table.concat(parts, '\n')
+end
+
+function M.net_text_color()
+  local bad = M.net and M.net.state == 'bad'
+  return color(bad and 'text_error' or 'text_warning')
+    or (bad and {r = 255, g = 70, b = 70, a = 100} or {r = 255, g = 185, b = 40, a = 100})
 end
 
 function M.row_color(i)
@@ -985,8 +1546,60 @@ local function scaled(value)
   return (type(Helper) == 'table' and type(Helper.scaleX) == 'function') and Helper.scaleX(value) or value
 end
 
+local function build_net_icon(m)
+  local net = M.net or {}
+  local bad = net.state == 'bad'
+  local width = math.floor(scaled(M.NET_WIDTH))
+  local x = math.floor((Helper.viewWidth or 1920) - width - scaled(M.MARGIN))
+  local y = math.floor(scaled(M.MARGIN))
+  if m.frames and m.frames[M.LAYER] then
+    Helper.clearDataForRefresh(m, M.LAYER)
+  end
+  local tall = math.max(40, math.floor((Helper.viewHeight or 1080) - y))
+  local frame = Helper.createFrameHandle(m, {layer = M.LAYER, x = x, y = y, width = width, height = tall, standardButtons = {},
+    startAnimation = false, blurBackground = false, playerControls = true, useMiniWidgetSystem = true, keepHUDVisible = true,
+    keepCrosshairVisible = true, enableDefaultInteractions = false, closeOnUnhandledClick = false, viewHelperType = M.VIEW_TYPE})
+  frame:setBackground('solid', {color = color('optionsmenu_cell_background') or nil})
+  local pad = math.floor(scaled(6))
+  local icon_sz = (type(Helper) == 'table' and type(Helper.scaleY) == 'function') and Helper.scaleY(M.NET_ICON_SIZE) or M.NET_ICON_SIZE
+  local icon_col = math.floor(scaled(M.NET_ICON_SIZE + 4))
+  local tbl = frame:addTable(2, {tabOrder = 0, x = pad, y = 2, width = math.max(20, width - 2 * pad), highlightMode = 'off',
+    reserveScrollBar = false, borderEnabled = false})
+  tbl:setColWidth(1, icon_col, false)
+  local row = tbl:addRow(false, {})
+  local icon_name = net.cause == 'wait' and 'order_wait' or 'workshop_error'
+  local icon_color = color(bad and 'icon_error' or 'icon_warning')
+  local tip = type(net.tip) == 'string' and net.tip ~= '' and net.tip or nil
+  local iprops = {width = icon_sz, height = icon_sz, scaling = false, color = icon_color}
+  if tip then
+    iprops.mouseOverText = tip
+  end
+  row[1]:createIcon(icon_name, iprops)
+  local tprops = {font = M.FONT, fontsize = M.FONTSIZE, minRowHeight = M.NET_ROW_HEIGHT, halign = 'right',
+    color = function() return M.net_text_color() end}
+  if tip then
+    tprops.mouseOverText = tip
+  end
+  row[2]:createText(function() return M.net and M.net.label or '' end, tprops)
+  M.geometry = string.format('net_icon x=%d y=%d w=%d state=%s cause=%s', x, y, width, tostring(net.state), tostring(net.cause or '-'))
+  frame.properties.height = tbl:getVisibleHeight() + 4
+  local minimized = Helper.minimizedMenu
+  Helper.minimizedMenu = nil
+  local ok, why = pcall(frame.display, frame)
+  Helper.minimizedMenu = minimized
+  if not ok then
+    error(why, 0)
+  end
+  M.frame = frame
+  M.shown_mode = 'net_icon'
+  M.net_icon_kind = tostring(net.state) .. ':' .. tostring(net.cause or '')
+end
+
 local function build()
   local m = menu()
+  if not M.stall and not M.on and M.want_net_icon() then
+    return build_net_icon(m)
+  end
   local width = math.floor(scaled(M.WIDTH))
   local x = math.floor((Helper.viewWidth or 1920) - width - scaled(M.MARGIN))
   local y = math.floor(scaled(M.MARGIN))
@@ -1025,8 +1638,8 @@ local function build()
     okw, ten = pcall(function() return f.C.GetTextWidth('0000000000', M.FONT, drawn) end)
   end
   local char = okw and type(ten) == 'number' and ten > 0 and ten / 10 or 0.6 * drawn
-  M.cols = math.max(20, math.floor((width - 8 - 2 * ((type(Helper) == 'table' and Helper.standardTextOffsetx) or 5)) / char))
-  local lines = frame:addTable(1, {tabOrder = 0, x = 4, y = 2, width = width - 8, highlightMode = 'off', reserveScrollBar = false,
+  M.cols = math.max(20, math.floor((width - 16 - 2 * ((type(Helper) == 'table' and Helper.standardTextOffsetx) or 5)) / char))
+  local lines = frame:addTable(1, {tabOrder = 0, x = 8, y = 2, width = width - 16, highlightMode = 'off', reserveScrollBar = false,
     borderEnabled = false})
   for i = 1, M.ROWS do
     local row = lines:addRow(false, {})
@@ -1047,6 +1660,8 @@ local function build()
     error(why, 0)
   end
   M.frame = frame
+  M.shown_mode = M.stall and 'stall' or 'box'
+  M.net_icon_kind = nil
 end
 
 function M.display()
@@ -1067,7 +1682,7 @@ function M.display()
       M.retry_at = (M.frames or 0) + 600
     end
     log('SYNCVIEW_FRAME_ERROR ' .. tostring(why))
-    M.shown, M.frame = nil, nil
+    M.shown, M.frame, M.shown_mode, M.net_icon_kind = nil, nil, nil, nil
     return false
   end
   M.failures = 0
@@ -1084,13 +1699,13 @@ function M.hide()
   if M.shown and M.menu and layer_owner() == 'ours' and type(Helper) == 'table' then
     pcall(Helper.clearFrame, M.menu, M.LAYER)
   end
-  M.shown, M.frame = nil, nil
+  M.shown, M.frame, M.shown_mode, M.net_icon_kind = nil, nil, nil, nil
 end
 
 function M.toggle(by)
   M.on = not M.on
   log('SYNCVIEW_TOGGLE on=' .. tostring(M.on) .. ' by=' .. tostring(by or 'key'))
-  if not M.on then
+  if M.shown then
     M.hide()
   end
 end
@@ -1167,8 +1782,10 @@ local presses = {'Left click', 'Right click', 'Middle click', 'Esc', 'Enter', 'M
 -- Borrow the sync box's layer, its free-frame checks and its menu-yield rule.
 -- No prediction of the action's success. The real press still belongs to X4.
 local function stall_draw(elapsed, kind, serial, x, y, age, step)
-  local wait = elapsed and elapsed > 0 and M.cfg.native_gate_stall_notice ~= false
-  local press = kind and presses[kind] and M.cfg.native_gate_stall_echo ~= false and presses[kind]
+  -- NO BANNERS (owner 19 Dec 2026 12:10): the wait line and the press echo are HUD notices of ours: off unless a test
+  -- sets the key true (the STALL_UI rows of the gate stay).
+  local wait = elapsed and elapsed > 0 and M.cfg.native_gate_stall_notice == true
+  local press = kind and presses[kind] and M.cfg.native_gate_stall_echo == true and presses[kind]
   if not (wait or press) or not in_game() then
     if M.stall then
       M.hide()
@@ -1212,7 +1829,12 @@ function M.update()
     return
   end
   M.frames = (M.frames or 0) + 1
-  if M.gate and M.gate.stall_view and stall_draw(M.gate.stall_view()) then return end
+  M.wait_ms = 0
+  if M.gate and M.gate.stall_view then
+    local elapsed, kind, serial, sx, sy, age, sstep = M.gate.stall_view()
+    M.wait_ms = tonumber(elapsed) or 0
+    if stall_draw(elapsed, kind, serial, sx, sy, age, sstep) then return end
+  end
   if M.cfg.native_gate_sync_view == false then return end
   M.poll_key()
   if not M.on then
@@ -1239,19 +1861,24 @@ function M.fit_rows()
   local rows = math.max(M.MIN_ROWS, M.rows and #M.rows or 0)
   if rows ~= M.ROWS then
     M.ROWS = rows
-    if M.shown then
+    if M.shown and M.shown_mode ~= 'net_icon' then
       M.hide()
     end
   end
 end
 
--- The lines (every REFRESH_S) and the box, every frame.
+-- The lines (every REFRESH_S) and the box (or corner network-health icon), every frame.
 function M.draw()
   local t = M.now()
+  local refreshed = false
   if not M.read_at or t - M.read_at >= M.REFRESH_S then
     M.read_at = t
+    refreshed = true
     pcall(M.read)
     if M.view then
+      if M.net_enabled() then
+        pcall(M.net_poll, t, M.view, M.wait_ms)
+      end
       local ok, rows = pcall(M.box_lines, M.view)
       M.rows = ok and rows or M.lines(M.view)
       if not ok and not M.perf_failed then
@@ -1260,28 +1887,38 @@ function M.draw()
       end
       M.fit_rows()
     end
-    -- X4 reads a function cell when its frame is updated, not by itself: the shown box is updated whenever its lines
-    -- changed (0.24.1 never did: its box kept the numbers of its first frame, live 2 Dec), as the chat does.
-    if M.shown and M.frame then
-      local sig = M.signature()
-      if sig ~= M.sig then
-        M.sig = sig
-        local ok, why = pcall(M.frame.update, M.frame)
-        if not ok then
-          log('SYNCVIEW_FRAME_ERROR update ' .. tostring(why))
-          M.hide()
-        end
+  end
+  local game = in_game()
+  if refreshed and M.view then
+    pcall(M.presence_poll, t, game)
+    if M.steam_enabled() then
+      pcall(M.steam_update, t, M.view, game)
+    end
+  end
+  local want_mode = game and (M.on and 'box' or M.want_net_icon() and 'net_icon' or nil) or nil
+  local icon_kind = want_mode == 'net_icon' and (tostring(M.net.state) .. ':' .. tostring(M.net.cause or '')) or nil
+  local owner = layer_owner()
+  if M.shown and (owner == 'none' or owner == 'other') then
+    M.shown, M.frame, M.shown_mode, M.net_icon_kind = nil, nil, nil, nil   -- cleared by X4 or taken by a context menu
+  end
+  if M.shown and (M.shown_mode ~= want_mode or (want_mode == 'net_icon' and M.net_icon_kind ~= icon_kind)) then
+    M.hide()
+  end
+  if refreshed and M.shown and M.frame then
+    -- X4 reads a function cell when its frame is updated, not by itself: update whenever lines or icon label changed.
+    local sig = M.signature()
+    if sig ~= M.sig then
+      M.sig = sig
+      local ok, why = pcall(M.frame.update, M.frame)
+      if not ok then
+        log('SYNCVIEW_FRAME_ERROR update ' .. tostring(why))
+        M.hide()
       end
     end
   end
-  local want = M.on and in_game()
-  local owner = layer_owner()
-  if M.shown and (owner == 'none' or owner == 'other') then
-    M.shown, M.frame = nil, nil   -- cleared by X4 or taken by a context menu: shown again once the layer is free
-  end
-  if want and not M.shown then
+  if want_mode and not M.shown then
     M.display()
-  elseif not want and M.shown then
+  elseif not want_mode and M.shown then
     M.hide()
   end
   if not M.status_at or (tonumber(t) or 0) - M.status_at >= M.STATUS_S then
@@ -1309,6 +1946,9 @@ function M.start(o)
   M.network = o.network
   M.release = o.release
   M.frames, M.started_at, M.started = 0, M.now(), true
+  M.wait_ms, M.shown_mode, M.net_icon_kind = 0, nil, nil
+  M.net_reset()
+  M.steam_reset()
   log('SYNCVIEW_START overlay=' .. tostring(M.on) .. ' key=Ctrl+Shift+S sync_view=' ..
     tostring(o.gate ~= nil and type(o.gate.sync_view) == 'function'))
   return M

@@ -31,6 +31,26 @@ X4_API size_t x4c_rva900(size_t rva) {
     return x4_rva900(rva);
 }
 
+/* Whether the running build's table maps a 9.00 RVA (x4::image::mapped): x4_rva answers an unmapped RVA with
+ * itself. 9.00, the PE headers and past the image map to themselves; no counter moves. */
+X4_API int x4c_rva_mapped(size_t rva);
+X4_API int x4c_rva_mapped(size_t rva) {
+    const x4_build_info *b = &x4_builds[x4_build];
+    if (!x4_build || rva < 0x1000u || rva >= b->image_size) {
+        return 1;
+    }
+    unsigned lo = 0, hi = b->rows;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (b->forward[mid].end <= rva) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo < b->rows && b->forward[lo].start <= rva;
+}
+
 /* image && image <= pointer < X4B(image, end900) ? (uint32_t)X4RB(image, pointer) : UINT64_MAX, in one call
  * (x4::image::rva900_in: a hot path's vtable RVA, as event_rng_rva computes it inline). */
 X4_API const unsigned char *x4c_expect(size_t rva900, const unsigned char *expected, size_t length);

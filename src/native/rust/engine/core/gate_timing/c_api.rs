@@ -45,5 +45,9 @@ x4::c_api! {
         fn hash_kept() -> i64 = "hash_kept_hits";
         fn hash_hashed() -> i64 = "hash_hashed";
         fn hash_full() -> i64 = "hash_kept_full";
+        fn pin_stride() -> c_uint = "pin_stride";
+        fn pin_full() -> i64 = "pin_stride_full";
+        fn pin_skipped() -> i64 = "pin_stride_skipped";
+        fn pin_gap() -> i64 = "pin_stride_gap";
     }
 }

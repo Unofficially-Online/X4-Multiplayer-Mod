@@ -32,6 +32,17 @@ pub fn due_plan(now: i64) -> bool {
     if step <= 0 || start == 0 {
         return false;
     }
+    // Protect high-Hz cadence (45..120 Hz): skip midstep draws when step busy + draw cost would
+    // exceed 80% of the step budget and push the relay into a down-step feedback spiral.
+    if hz >= 45 {
+        let busy = c_api::busy_mean_us().wrapping_mul(freq) / US_PER_SECOND;
+        let est = STATE.estimate.get();
+        let draw = if est > 0 { est } else { freq / FIRST_ESTIMATE_PER_SECOND };
+        let margin = (RF_MARGIN_US as i64).wrapping_mul(freq) / US_PER_SECOND;
+        if busy > 0 && busy.wrapping_add(draw).wrapping_add(margin) > (step.wrapping_mul(4)) / 5 {
+            return false;
+        }
+    }
     // half way to the next step's picture: the measured period when longer than the tick (this step's phase of
     // the pass stride when kept), never less than one frame interval after the step's
     let own = c_api::period_cur();
@@ -108,7 +119,7 @@ fn walk_shift(due: i64, anchor: i64, half: i64, lag: i64, cap: i64) -> i64 {
 }
 
 #[cfg(test)]
-/// Synthetic timing edges from the walking clock tests.
+/// Synthetic timing edges from the walking clock.
 mod tests {
     use super::walk_shift;
 

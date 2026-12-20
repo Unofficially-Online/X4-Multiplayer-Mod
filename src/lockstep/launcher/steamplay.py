@@ -953,6 +953,7 @@ def shutdown_steam(log=print, wait=60, steam=None, running=None):
 
 
 INSTALLED_VERSION = 'installed-version.txt'   # repo/.local (kept across updates): the version the last install showed
+INSTALLED_MARK = 'shown-by-installer-end-2'   # the note's second word: written by an installer's end that showed its window
 
 
 def argument_after(argv, name):
@@ -1001,13 +1002,16 @@ def installed(kit, argv, start=None, folders=None, locate=None):
     local = kit / 'repo' / '.local'
     note = local / INSTALLED_VERSION
     try:
-        previous = note.read_text(encoding='utf-8').strip()
+        words = note.read_text(encoding='utf-8').split()
     except OSError:
-        previous = ''
+        words = []
+    # the "from" only out of a note this code wrote (INSTALLED_MARK): a 0.26.5 note went stale over the 0.27 installers,
+    # which showed nothing (owner 19 Dec); an update from such a one says "is updated to <version>"
+    previous = words[0] if len(words) == 2 and words[1] == INSTALLED_MARK else ''
     try:
         local.mkdir(parents=True, exist_ok=True)
         if version:
-            note.write_text(version + '\n', encoding='utf-8')
+            note.write_text(version + '\n' + INSTALLED_MARK + '\n', encoding='utf-8')
     except OSError:
         pass
     if not progress.enabled():

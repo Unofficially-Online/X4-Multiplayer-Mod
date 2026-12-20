@@ -31,6 +31,71 @@ static int gwide_before(unsigned a, unsigned b) {
     return gwide_classes[a] != gwide_classes[b] ? gwide_classes[a] < gwide_classes[b]
                                                 : gwide_keys[a] < gwide_keys[b];
 }
+/* Stable sort of perm[0..n) by gwide_before (perm[new] = old): insertion sort for small sectors,
+ * bottom-up iterative merge sort with static scratch for larger ones (O(N log N), zero heap alloc). */
+static void gwide_sort_perm(uint32_t *perm, unsigned n) {
+    static uint32_t tmp[GWIDE_SORT_SCRATCH];
+    if (n <= 24u) {
+        for (unsigned i = 1; i < n; i++) {
+            uint32_t v = perm[i];
+            unsigned j = i;
+            while (j && gwide_before(v, perm[j - 1])) {
+                perm[j] = perm[j - 1];
+                --j;
+            }
+            perm[j] = v;
+        }
+        return;
+    }
+    /* Insertion-sort runs of 16, then iteratively merge runs bottom-up. */
+    const unsigned run = 16u;
+    for (unsigned base = 0; base < n; base += run) {
+        unsigned end = base + run < n ? base + run : n;
+        for (unsigned i = base + 1; i < end; i++) {
+            uint32_t v = perm[i];
+            unsigned j = i;
+            while (j > base && gwide_before(v, perm[j - 1])) {
+                perm[j] = perm[j - 1];
+                --j;
+            }
+            perm[j] = v;
+        }
+    }
+    uint32_t *src = perm, *dst = tmp;
+    for (unsigned width = run; width < n; width <<= 1) {
+        for (unsigned left = 0; left < n; left += width << 1) {
+            unsigned mid = left + width;
+            if (mid >= n) {
+                memcpy(dst + left, src + left, (size_t)(n - left) * sizeof(uint32_t));
+                break;
+            }
+            unsigned right = mid + width < n ? mid + width : n;
+            if (!gwide_before(src[mid], src[mid - 1])) {
+                memcpy(dst + left, src + left, (size_t)(right - left) * sizeof(uint32_t));
+                continue;
+            }
+            unsigned i = left, j = mid, k = left;
+            while (i < mid && j < right) {
+                if (gwide_before(src[j], src[i])) {
+                    dst[k++] = src[j++];
+                } else {
+                    dst[k++] = src[i++];
+                }
+            }
+            if (i < mid) {
+                memcpy(dst + k, src + i, (size_t)(mid - i) * sizeof(uint32_t));
+            } else if (j < right) {
+                memcpy(dst + k, src + j, (size_t)(right - j) * sizeof(uint32_t));
+            }
+        }
+        uint32_t *swap = src;
+        src = dst;
+        dst = swap;
+    }
+    if (src != perm) {
+        memcpy(perm, src, (size_t)n * sizeof(uint32_t));
+    }
+}
 /* Neighbour index lists (+0x38, u64 group indices): every index through map. 0 on a bad list. */
 static int gwide_remap(unsigned char *groups, unsigned n, const uint32_t *map) {
     for (unsigned i = 0; i < n; i++) {

@@ -17,9 +17,9 @@ pub fn bank_entry(controller: Address, bank: u32) -> Address {
     if entries.is_null() { entries } else { entries.offset(bank as usize * ENTRY_BYTES) }
 }
 
-/// The kind of controller `c` at time `now` and read bank `bank`; a NaN takes the branch X4's comisd takes, and a
-/// controller whose pointers are not set up goes to X4's refresh.
-pub fn kind_of(c: Address, now: f64, bank: u32) -> Kind {
+/// The kind of controller `c` at time `now`, read bank `bank` and pre-loaded ETA `limit`.
+#[inline(always)]
+pub fn kind_of_with_limit(c: Address, now: f64, bank: u32, limit: f64) -> Kind {
     if c.offset(navigation_controller::REFRESHED_BANK).load_plain::<u32>() == bank {
         return Kind::Current;
     }
@@ -36,8 +36,14 @@ pub fn kind_of(c: Address, now: f64, bank: u32) -> Kind {
     let pending = entries.offset(bank as usize * ENTRY_BYTES).load_plain::<u64>();
     let eta = state.offset(pathing_state::APPROACHING_WAYPOINT_TIME).load_plain::<f64>();
     let plain = pending == 0
-        && STATE.switches.limit.get() >= eta
+        && limit >= eta
         && !(state.offset(pathing_state::ARRIVED).load_plain::<u8>() != 0
             && state.offset(pathing_state::NOTIFIED.offset).load_plain::<u8>() == 0);
     if plain { Kind::Plain } else { Kind::Event }
+}
+
+/// The kind of controller `c` at time `now` and read bank `bank`; a NaN takes the branch X4's comisd takes, and a
+/// controller whose pointers are not set up goes to X4's refresh.
+pub fn kind_of(c: Address, now: f64, bank: u32) -> Kind {
+    kind_of_with_limit(c, now, bank, STATE.switches.limit.get())
 }

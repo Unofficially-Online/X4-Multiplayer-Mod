@@ -532,6 +532,10 @@ x4::c_api! {
             flag(airlock_seat::seat(k, runtime, event, standing != 0));
         fn pvehk_seat(k: c_uint, runtime: u64, event: CText) -> c_int =
             flag(airlock_seat::seat(k, runtime, event, false));
+        fn pvehk_board_ship(k: c_uint, room: Address, runtime: *mut u64, passenger: *mut c_int) -> Address =
+            airlock_seat::board_ship(k, room, runtime, passenger);
+        fn pvehk_seat_passenger(k: c_uint, ship: Address, event: CText) -> c_int =
+            flag(airlock_seat::seat_passenger(k, ship, event));
         fn pvehk_others_ship(k: c_uint, ship: Address) -> c_int = flag(airlock::others_ship(k, ship));
         fn pvehk_aboard_of(k: c_uint, ship: Address, home: *const u8) -> Address =
             airlock::aboard_of(k, ship, Address::new(home as usize)).unwrap_or(Address::NULL);
@@ -1459,7 +1463,14 @@ x4::c_api! {
             "pilot_resolve(&pilot_slots[k - 1], pdeath_find, pdeath_map, pdeath_player)";
         fn air_frame_off(k: c_uint) =
             "(void)(pstk_slot_frames[k - 1].flight = 0, pstk_slot_frames[k - 1].flight_known = 1)";
+        fn air_clear_slot(k: c_uint) =
+            "(void)(pilot_slots[k - 1].runtime = 0, pilot_slots[k - 1].object = NULL,
+                    pilot_slots[k - 1].found = NULL, pilot_slots[k - 1].agent = NULL,
+                    pilot_slots[k - 1].solver = NULL, pilot_slots[k - 1].resolved = 0,
+                    pilot_slots[k - 1].player = 0, pilot_slots[k - 1].dead = 0,
+                    pilot_slots[k - 1].seen = 0)";
         fn air_seat(k: c_uint) -> c_int = "pslot_seat(k)";
+        fn air_seat_ship(k: c_uint, ship: Address) -> c_int = "pslot_seat_ship(k, ship)";
         fn air_seat_why() -> CText = "pslot_why";
         fn air_place(k: c_uint) = "pfbody_place_seat(k)";
         fn air_capturing() -> c_int = "pstk_capturing";

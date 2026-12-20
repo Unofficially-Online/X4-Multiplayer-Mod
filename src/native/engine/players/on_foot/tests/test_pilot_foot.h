@@ -729,6 +729,51 @@ static void test_pilot_foot(void) {
             pfoot_docked_starts = ds;
             memcpy(player + PFOOT_POSITION, &gunner, 4);
         }
+        /* Fast travel (19 Dec g33: Shift+D / 'Go to Ship' on foot): X4 puts slot 1 walking into the pilot's
+         * seat of its DOCKED ship, no PlayerController: the walking pass makes it docked, from a post too
+         * (the docked menu's Get Up is its GET_UP; before, it stayed walking and the guard refused Get Up:
+         * 'stuck in the ship'); the pilot's seat of a ship that does not dock, or of another ship: walking.
+         * Out of the seat from docked without a GET_UP (a teleport out): walking. Undocked: adopted. */
+        {
+#define TEST_FT_CHECK(t, c, ship) pfoot_check(t, c, &pnat_controller, ship, 0, 0)
+#define TEST_FT_AT(position) memcpy(player + PFOOT_POSITION, &(position), 4)
+            const LONG64 docks = pfoot_docks;
+            pfoot_ship_docks_test = test_pfoot_ship_docks;
+            pfoot_state = PFOOT_WALKING;
+            pfoot_transition_tick = 100;
+            pnat_controller = NULL;
+            TEST_FT_AT(pilot);
+            assert(TEST_FT_CHECK(101, NULL, other) == 1 && pfoot_state == PFOOT_WALKING);
+            pfoot_ship_docks_test = test_pfoot_ship_free;
+            assert(TEST_FT_CHECK(102, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_WALKING);
+            pfoot_ship_docks_test = test_pfoot_ship_docks;
+            assert(TEST_FT_CHECK(103, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_DOCKED &&
+                   !strcmp(pfoot_stage, "docked") && pfoot_transition_tick == 103 &&
+                   pfoot_docks == docks + 1 && pfoot_seated_off_controls() && !pnat_controller);
+            assert(TEST_FT_CHECK(104, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_DOCKED &&
+                   pfoot_docks == docks + 1);
+            pfoot_note_replay(0u, PFOOT_GET_UP, 110); /* the docked menu's Get Up, replayed */
+            assert(pfoot_state == PFOOT_LEAVING && pfoot_leave_tick == 110);
+            TEST_FT_AT(none);
+            assert(TEST_FT_CHECK(111, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_WALKING);
+            TEST_FT_AT(gunner); /* a post first, then the pilot's seat */
+            assert(TEST_FT_CHECK(120, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_POST);
+            TEST_FT_AT(pilot);
+            assert(TEST_FT_CHECK(121, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_DOCKED);
+            TEST_FT_AT(none); /* teleported out of the seat */
+            assert(TEST_FT_CHECK(130, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_WALKING &&
+                   !strcmp(pfoot_stage, "walking") && pfoot_transition_tick == 130);
+            TEST_FT_AT(pilot);
+            assert(TEST_FT_CHECK(131, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_DOCKED);
+            assert(TEST_FT_CHECK(140, controller, pnat_ship) == 0 && pfoot_state == PFOOT_SEATED &&
+                   pnat_controller == controller);
+            pfoot_ship_docks_test = NULL;
+            pfoot_docks = docks;
+            pnat_controller = NULL;
+            TEST_FT_AT(gunner);
+#undef TEST_FT_AT
+#undef TEST_FT_CHECK
+        }
         /* A save made with player 1 on foot (7 Dec): the start walks; a PlayerController, at the pilot's seat or a post, or
          * without a room: not this. A sit-down then is adopted. */
         {

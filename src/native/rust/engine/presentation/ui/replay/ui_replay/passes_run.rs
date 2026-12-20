@@ -68,6 +68,9 @@ pub fn pass(tick: u64) -> bool {
     if !intact() {
         return fail(CText::of(c"ui_hook_lost"));
     }
+    if tick > 0 {
+        super::ui_thread::pass(tick);
+    }
     guard_pass(tick)
 }
 

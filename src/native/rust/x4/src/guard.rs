@@ -147,11 +147,13 @@ pub fn copy(dest: &mut [u8], source: *const u8) -> bool {
             } != 0;
     }
     #[cfg(windows)]
-    if source.is_null() || !install() {
-        return false;
+    {
+        if source.is_null() || !install() {
+            return false;
+        }
+        // SAFETY: dest is a live mutable slice; the source is guarded by the handler above.
+        unsafe { copy_raw(dest.as_mut_ptr(), source, dest.len()) != 0 }
     }
-    // SAFETY: dest is a live mutable slice; the source is guarded by the handler above.
-    unsafe { copy_raw(dest.as_mut_ptr(), source, dest.len()) != 0 }
 }
 
 /// The gate test's entry: the guarded copy (1 copied, 0 a byte faulted).

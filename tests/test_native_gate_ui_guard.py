@@ -369,7 +369,7 @@ class ProbeTests(unittest.TestCase):
             self.assertTrue(any(f'UI_GUARD_ARMED slot={c.slot} groups=16383 entries=280' in line for line in logs))
             self.assertIn('mark:1', calls)                    # the probe's own frame is marked: its calls pass the guard
 
-    def test_a_refusal_reaches_the_log_and_the_info_line(self):
+    def test_a_refusal_reaches_the_log_and_never_the_screen(self):
         prelude = PROBE_GUARD + '''
           infolines={}
           require('ffi').C.ShowInfoLine=function(text,timeout) infolines[#infolines+1]=text..'/'..timeout end
@@ -379,7 +379,10 @@ class ProbeTests(unittest.TestCase):
         self.stock.run(clients, 12)
         self.assertEqual(clients[1].errors(), [], clients[1].values('logs')[-3:])
         self.assertTrue(any('UI_GUARD_REFUSED tick=9 op=AddTradeToShipQueue group=trade' in line for line in clients[1].values('logs')))
-        self.assertEqual(clients[1].values('infolines'), ['Multiplayer: AddTradeToShipQueue is not shared between the players yet - nothing happened./4'])
+        # NO BANNERS (owner 19 Dec 2026 12:10): the notice is a NOTICE_LOG row, nothing on either screen
+        self.assertTrue(any('NOTICE_LOG text=' in line and 'AddTradeToShipQueue is not shared between the players yet' in line
+                            for line in clients[1].values('logs')), clients[1].values('logs')[-5:])
+        self.assertEqual(clients[1].values('infolines'), [])
         self.assertEqual(clients[0].values('infolines'), [])
 
     def test_the_scripted_triggers_run_as_a_persons_click(self):

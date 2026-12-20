@@ -53,20 +53,23 @@ static struct {
         unsigned slot;
     } signals[MDP_SIGNALS];
     unsigned signal_count;
-    volatile LONG64 kept, cancelled, talk_held, help_held;
+    volatile LONG64 kept, cancelled, talk_held, help_held, notify_held;
 } mdp_counts;
 #define mdp_signal_count mdp_counts.signal_count
 #define mdp_menu_kept mdp_counts.kept
 #define mdp_menu_cancelled mdp_counts.cancelled
 #define mdp_menu_talk_held mdp_counts.talk_held
 #define mdp_help_held mdp_counts.help_held
+#define mdp_notify_held mdp_counts.notify_held
 /* The menu state's arming: the frame thread, at arming and the stop. */
 static int mdm_armed;
 static const char *mdm_why = "-";
 
 /* ---- Owner rule ---- */
 
-static unsigned mpp_show_slot(void); /* players/missions/mission_owners.h */
+static unsigned mpp_show_slot(void);    /* players/missions/mission_owners.h */
+static unsigned mpp_present_slot(void); /* players/missions/mission_owners.h */
+static void *uitrade_slot_faction(unsigned slot); /* presentation/ui/menus/ui_trade.h */
 /* This call is inside an MD frame of a cue another player owns. */
 static int mdp_foreign(void) {
     if (!mdp_armed || !stats.active || GetCurrentThreadId() != ui_thread) {
@@ -79,6 +82,86 @@ static int mdp_foreign(void) {
 static unsigned mdp_help_owner(void) {
     const unsigned s = pstk_scope_slot;
     return s >= 1 && s <= PILOT_SLOTS ? s : 1u;
+}
+/* Audience of an unowned MD frame for show_notification: 0 unclassified, 1 personal, 2 company, 3 global. */
+static int mdp_notify_audience(unsigned kind, const char *name) {
+    if (kind != SCRIPT_RNG_MD || !name || !name[0]) {
+        return 0;
+    }
+    if (!strncmp(name, "Notifications.", 14)) {
+        const char *cue = name + 14;
+        if (!strncmp(cue, "Init.", 5)) {
+            cue += 5;
+        }
+        const char *dot = strchr(cue, '.');
+        const size_t len = dot ? (size_t)(dot - cue) : strlen(cue);
+        if (!len || (len == 5 && !memcmp(cue, "Debug", 5))) {
+            return 3;
+        }
+        static const char *const company[] = {"PlayerMoneyTransfer",  "BaseRelationChanged",
+                                              "TempRelationDropped",  "PlayerDiscountCommission",
+                                              "BlueprintUnlocked",    "PlayerOwnedKilled",
+                                              "PlayerOwnedAttacked",  "PlayerAlert",
+                                              "VentureMissionCompleted"};
+        for (unsigned j = 0; j < sizeof(company) / sizeof(company[0]); j++) {
+            if (len == strlen(company[j]) && !memcmp(cue, company[j], len)) {
+                return 2;
+            }
+        }
+        return 1;
+    }
+    if (!strncmp(name, "PlayerReputation.", 17) || !strncmp(name, "Diplomacy.", 10) ||
+        !strncmp(name, "MC_Management.", 14) || !strncmp(name, "Terraforming.", 13)) {
+        return 2;
+    }
+    if (!strncmp(name, "Signal_Leaks.", 13) || !strncmp(name, "PlacedObjects.", 14) ||
+        !strncmp(name, "Modes.", 6) || !strncmp(name, "Tutorial_", 9)) {
+        return 1;
+    }
+    if (!strncmp(name, "GenericMissions.", 16)) {
+        return strstr(name + 16, "GenericNewsLogbookEntry") ? 3 : 1;
+    }
+    return 0;
+}
+/* 1 when slots a and b share a company faction (or either faction cannot be read). */
+static int mdp_same_company(unsigned a, unsigned b) {
+    if (a == b || !a || !b) {
+        return 1;
+    }
+    void *const fa = uitrade_slot_faction(a);
+    void *const fb = uitrade_slot_faction(b);
+    return !fa || !fb || fa == fb;
+}
+/* 1: an unowned show_notification (mpp_show_slot() == 0) displays on this client. */
+static int mdp_notify_keep(void) {
+    const unsigned own = stats.slot;
+    if (!own || own > PILOT_SLOTS) {
+        return 1;
+    }
+    const unsigned present = mpp_present_slot();
+    if (present) {
+        return present == own;
+    }
+    const unsigned kind = script_rng_current ? script_rng_current->id.kind : 0u;
+    const char *const name = script_rng_current ? script_rng_current->id.name : "";
+    const int audience = mdp_notify_audience(kind, name);
+    const unsigned scope = pstk_scope_slot;
+    if (scope >= 1 && scope <= PILOT_SLOTS) {
+        if (audience == 3) {
+            return 1;
+        }
+        if (audience == 2) {
+            return mdp_same_company(scope, own);
+        }
+        return scope == own;
+    }
+    if (audience == 1) {
+        return own == 1;
+    }
+    if (audience == 2) {
+        return mdp_same_company(1, own);
+    }
+    return 1;
 }
 
 /* ---- open_menu and a running conversation ---- */
@@ -128,6 +211,12 @@ static void mdp_run(unsigned i, void *node, void *exec, void *frame) {
      * simulation state), which waits for the menu only where the mark was made; conversation_owner hides
      * the menu itself on the clients that do not own the conversation. */
     if (mdp_foreign() && !(i == MDP_OPEN_MENU && !mdp_named_menu(node))) {
+        InterlockedIncrement64(&mdp_skips[i]);
+        return;
+    }
+    if (i == MDP_SHOW_NOTIFICATION && mdp_armed && stats.active && GetCurrentThreadId() == ui_thread &&
+        !mpp_show_slot() && !mdp_notify_keep()) {
+        InterlockedIncrement64(&mdp_notify_held);
         InterlockedIncrement64(&mdp_skips[i]);
         return;
     }
@@ -213,6 +302,7 @@ static int mdp_arm(void) {
     mdp_menu_kept = mdp_menu_cancelled = 0;
     mdp_menu_talk_held = 0;
     mdp_help_held = 0;
+    mdp_notify_held = 0;
     mdp_signal_install();
     mdp_menu_on = hash_ok(X4P(MDP_MENU_PIN), MDP_MENU_PIN_SIZE, MDP_MENU_PIN_SHA) &&
                   hash_ok(X4P(CONV_CANCEL), CONV_CANCEL_SIZE, CONV_CANCEL_SHA);
@@ -280,6 +370,7 @@ static int mdp_status(char *out, size_t capacity) {
     status_append_i64(&row, mdp_signal_noted);
     status_append_text(&row, "/");
     status_append_i64(&row, mdp_signal_shown);
+    status_i64(&row, "notify", mdp_notify_held);
     return status_end(&row);
 }
 

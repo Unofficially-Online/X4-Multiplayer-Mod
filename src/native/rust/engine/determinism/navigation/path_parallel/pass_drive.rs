@@ -8,22 +8,83 @@ use core::mem::offset_of;
 use core::sync::atomic::fence;
 
 use x4::data::{job_thread_manager, pathing_batch, pathing_manager};
-use x4::{Address, CText, Ordering, gate, image, os};
+use x4::float::to_u32_c;
+use x4::{Address, CText, Ordering, gate, image, os, perf_hooks};
 
 use super::c_api;
 use super::deal_write::deal_write;
+use super::dock_group;
 use super::groups_run::{read, spin, token_at, token_take, work};
 use super::keyed_turns::alt_now;
-use super::keys_stage::{keys_work, tail_work};
+use super::keys_stage::{effective_key_chunk, keys_work, tail_work};
 use super::lists_walk::walk_lists;
+use super::map_find::find;
 use super::state::STATE;
-use super::tables_make::{fail_at, job, tables, us};
-use super::types::{KEYED_MAX, PHASE_GROUPS, PHASE_KEYS, PHASE_TAIL, QueueFn, TOKENS, Token};
-use super::update_replay::{barrier, readers_enter, readers_leave, run_inline, splice_all, walk_check};
-use super::walk_finish::{make_schedule, walk_finish};
+use super::tables_make::{fail_at, id, job, tables, task, us};
+use super::types::{Group, KEYED_MAX, PHASE_GROUPS, PHASE_KEYS, PHASE_TAIL, QueueFn, TOKENS, Token};
+use super::update_replay::{
+    barrier, begin_parallel_walk_check, readers_enter, readers_leave, reset_spliced, run_inline, splice_all,
+    walk_check,
+};
+use super::walk_finish::{begin_parallel_hashes, cancel_parallel_hashes, make_schedule, walk_finish};
 
 /// The manager's read/write lock RunPass holds (path_pass's PPASS_M_LOCK).
 const MANAGER_LOCK: usize = 0x40;
+/// Maximum live agents staged per pass into OwnPath Design A in verify mode (`=1`).
+const M2_OWN_PATH_CAP: u32 = 2048;
+/// Largest union-find group tagged with a shared OwnPath formation group ID.
+const M2_GROUP_MAX: u32 = 32;
+/// Default 60 Hz step duration in microseconds when `PASS_DT` is non-positive or non-finite.
+const M2_DEFAULT_DT_US: u32 = 16_667;
+
+/// Convert `PASS_DT` seconds to clamped positive microseconds via C-exact conversion.
+fn dt_to_us(dt: f32) -> u32 {
+    if !dt.is_finite() || dt <= 0.0 {
+        return M2_DEFAULT_DT_US;
+    }
+    let scaled = f64::from(dt) * 1_000_000.0;
+    if scaled >= 250_000.0 { 250_000 } else { to_u32_c(scaled).max(1) }
+}
+
+/// Stage live X4 pathing agents into OwnPath Design A in shadow-verify mode (`=1`); 0-cost no-op in `0`/`2`.
+fn m2_stage_own_path(tick: u64, ntasks: u32, dt_us: u32) {
+    let m = perf_hooks::m2_own_path_mode();
+    if m != 1 {
+        return;
+    }
+    if perf_hooks::m2_own_path_begin(tick, dt_us) == 0 {
+        return;
+    }
+    let root_group = Address::new(STATE.tables.root_group.get() as usize);
+    let groups = Address::new(STATE.tables.groups.get() as usize);
+    let ngroups = STATE.ngroups.get();
+    let cap = ntasks.min(M2_OWN_PATH_CAP);
+    for i in 0..cap {
+        let k = task(i);
+        let key = id(i);
+        let rid = if key != 0 { key } else { (k.agent as u64) | 1 };
+        let sector_id = u32::from(k.batch).wrapping_add(1);
+        let root = find(i);
+        let g = root_group.offset(root as usize * size_of::<u32>()).load_plain::<u32>();
+        let count = if g < ngroups {
+            groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>().count
+        } else {
+            0
+        };
+        let group_id = if (2..=M2_GROUP_MAX).contains(&count) { g.wrapping_add(1) } else { 0 };
+        perf_hooks::m2_own_path_push_agent(rid, sector_id, group_id, u32::from(k.cheap));
+    }
+}
+
+/// Notify M2 OwnPath and SimStore hooks at the deterministic pass boundary (single-branch no-ops when off).
+fn m2_notify_pass(tick: u64, agent_count: u32, pass_us: u64, dt_us: u32) {
+    if perf_hooks::m2_own_path_mode() != 0 {
+        let _ = perf_hooks::m2_own_path_on_pass(tick, agent_count, pass_us);
+    }
+    if perf_hooks::m2_sim_store_mode() != 0 {
+        let _ = perf_hooks::m2_sim_store_on_step(tick, dt_us);
+    }
+}
 
 /// A token's field set by C's InterlockedExchange.
 fn set(t: Address, field: usize, value: i32) {
@@ -47,19 +108,24 @@ fn publish(t: Address, phase: i32) {
 /// Up to `helpers` helper jobs queued on X4's JobThreadManager with token `t` (each holds a reference); the
 /// jobs queued. A refused job ends the queueing (counted).
 fn queue_helpers(t: Address, helpers: u32) -> u32 {
+    if helpers == 0 {
+        return 0;
+    }
     let mut queued = 0;
     let payload = Address::new(STATE.payload.as_ptr() as usize);
+    let helper_entry = c_api::helper_entry().value();
+    let manager = image::load_value::<usize>(&job_thread_manager::global::INSTANCE) as *mut c_void;
+    let thunk = c_api::job_thunk().as_c().cast::<c_void>();
+    let queue = STATE.tests.queue.get().or_else(|| c_api::queue_entry().as_c_fn::<QueueFn>());
+    let refs = t.offset(offset_of!(Token, refs));
+    STATE.payload.fill(0);
+    payload.store_plain::<usize>(t.value());
+    payload.offset(8).store_plain::<usize>(helper_entry);
     for _ in 0..helpers {
-        STATE.payload.fill(0);
-        payload.store_plain::<usize>(t.value());
-        payload.offset(8).store_plain::<usize>(c_api::helper_entry().value());
-        t.offset(offset_of!(Token, refs)).increment_i32();
-        let manager = image::load_value::<usize>(&job_thread_manager::global::INSTANCE) as *mut c_void;
-        let thunk = c_api::job_thunk().as_c().cast::<c_void>();
-        let queue = STATE.tests.queue.get().or_else(|| c_api::queue_entry().as_c_fn::<QueueFn>());
+        refs.increment_i32();
         let r = queue.map_or(-1, |queue| queue(manager, thunk, payload.as_c().cast(), 1, 0));
         if r < 0 {
-            t.offset(offset_of!(Token, refs)).decrement_i32();
+            refs.decrement_i32();
             STATE.counters.queue_refused.fetch_add(1, Ordering::SeqCst);
             break;
         }
@@ -135,16 +201,20 @@ pub fn pass(manager: Address) -> bool {
     let n = STATE.pass_batches.get();
     let own_pass = !c_api::pass_manager().is_null();
     let t0 = os::performance_counter();
-    STATE.dt.set(manager.offset(pathing_manager::PASS_DT).load_plain::<f32>());
+    let dt = manager.offset(pathing_manager::PASS_DT).load_plain::<f32>();
+    let dt_us = dt_to_us(dt);
+    STATE.dt.set(dt);
     STATE.time.set(manager.offset(pathing_manager::PASS_TIME).load_plain::<f64>());
     if !tables() || !walk_lists() {
         if own_pass {
             return false;
         }
         run_inline(manager, n);
+        m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
         return true;
     }
     // The helpers are queued before the key stage, so they share it; the groups follow once built.
+    // Plain stores are safe here because `t` is exclusively owned (`refs == 1`) until `publish(PHASE_KEYS)`.
     let t = token_take();
     for field in [
         offset_of!(Token, next),
@@ -157,15 +227,17 @@ pub fn pass(manager: Address) -> bool {
         offset_of!(Token, tail_done),
         offset_of!(Token, tail_chunks),
     ] {
-        set(t, field, 0);
+        t.offset(field).store_plain::<i32>(0);
     }
-    set(t, offset_of!(Token, own), i32::from(own_pass));
+    t.offset(offset_of!(Token, own)).store_plain::<i32>(i32::from(own_pass));
     let ntasks = STATE.ntasks.get();
-    let chunk = STATE.key_chunk.get();
+    let fast_mode = perf_hooks::m2_own_path_mode() == 2;
+    let chunk = effective_key_chunk(STATE.key_chunk.get(), ntasks, fast_mode);
     let chunks = (ntasks.wrapping_add(chunk).wrapping_sub(1) / chunk) as i32;
-    set(t, offset_of!(Token, key_chunks), chunks);
-    t.offset(offset_of!(Token, pass)).exchange_u64(STATE.timings.passes.get().wrapping_add(1));
+    t.offset(offset_of!(Token, key_chunks)).store_plain::<i32>(chunks);
+    t.offset(offset_of!(Token, pass)).store_plain::<u64>(STATE.timings.passes.get().wrapping_add(1));
     STATE.counters.job_us_acc.swap(0, Ordering::SeqCst);
+    dock_group::reset_pass_tracking();
     publish(t, PHASE_KEYS);
     let starts = STATE.counters.helper_starts.load(Ordering::SeqCst);
     let want = ntasks.saturating_sub(1);
@@ -182,8 +254,13 @@ pub fn pass(manager: Address) -> bool {
     timings.last_keys_us.set(us(k0, k1));
     timings.sum_keys_us.set(timings.sum_keys_us.get().wrapping_add(timings.last_keys_us.get()));
     let fault = read(t, offset_of!(Token, key_fault)) != 0;
+    if fast_mode && !fault && queued != 0 {
+        // Overlap batch FNV-1a hashes on idle helpers concurrently with `ppass_keyed` and `walk_finish`.
+        begin_parallel_hashes(t, n);
+    }
     // the groups are always built: the last is never an own pass's
     if (own_pass && c_api::pass_keyed(i32::from(fault)) == 0) || fault || !walk_finish() {
+        cancel_parallel_hashes(t);
         // The helpers released with nothing to do, then the pass as the inline mode runs it.
         if fault {
             STATE.stage.set(CText::of(c"keys_fault"));
@@ -195,14 +272,18 @@ pub fn pass(manager: Address) -> bool {
             return false;
         }
         run_inline(manager, n);
+        m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
         return true;
     }
     if own_pass {
         lists_ready(); // no agent moves to another batch any more
     }
+    let tick = gate::tick();
+    m2_stage_own_path(tick, ntasks, dt_us);
     make_schedule(STATE.order.get());
     let t1 = os::performance_counter();
     readers_enter();
+    reset_spliced();
     let ngroups = STATE.ngroups.get();
     set(t, offset_of!(Token, total), ngroups as i32);
     publish(t, PHASE_GROUPS);
@@ -214,12 +295,16 @@ pub fn pass(manager: Address) -> bool {
     wait_for(t, offset_of!(Token, done), ngroups as i32);
     let t3 = os::performance_counter();
     timings.last_joined.set(STATE.counters.helper_starts.load(Ordering::SeqCst).wrapping_sub(starts) as u64);
+    if fast_mode && own_pass && queued != 0 {
+        // Overlap read-only `walk_check` across helpers waiting for `PHASE_TAIL` alongside `splice_all`.
+        begin_parallel_walk_check(t, n);
+    }
     readers_leave();
     c_api::dock_after(STATE.ntasks.get());
+    splice_all();
     if !walk_check() {
         fail_at(c"batch_changed");
     }
-    splice_all();
     deal_write();
     for b in 0..n as usize {
         let j = job(b);
@@ -238,7 +323,8 @@ pub fn pass(manager: Address) -> bool {
     pass_timings(t0, t1, t2, t3, t4);
     timings.passes.bump();
     timings.batches.set(timings.batches.get().wrapping_add(u64::from(n)));
-    timings.last_tick.set(gate::tick());
+    timings.last_tick.set(tick);
+    m2_notify_pass(tick, ntasks, timings.last_pass_us.get(), dt_us);
     if STATE.counters.failures.load(Ordering::SeqCst) == 0 {
         STATE.stage.set(CText::of(c"done"));
     }

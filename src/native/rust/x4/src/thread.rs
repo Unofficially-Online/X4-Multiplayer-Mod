@@ -82,6 +82,7 @@ unsafe extern "system" {
     ) -> i32;
     fn SwitchToThread() -> i32;
     fn SetThreadIdealProcessor(thread: *mut c_void, number: u32) -> u32;
+    fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize;
 }
 #[cfg(not(windows))]
 use crate::platform::win32::{
@@ -167,6 +168,271 @@ pub fn semaphore_create(initial: i32, maximum: i32) -> Option<Handle> {
 
 /// SetThreadPriority's lowest priority (THREAD_PRIORITY_LOWEST).
 pub const PRIORITY_LOWEST: i32 = -2;
+/// SetThreadPriority's above-normal priority (THREAD_PRIORITY_ABOVE_NORMAL).
+pub const PRIORITY_ABOVE_NORMAL: i32 = 1;
+
+/// Logical processor count in this process's processor group (`GetSystemInfo` on Windows, `sysconf` on Unix).
+pub fn logical_processor_count() -> u32 {
+    #[cfg(windows)]
+    {
+        crate::os::processors()
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: `_SC_NPROCESSORS_ONLN` is a read-only POSIX sysconf query with no pointer arguments.
+        let count = unsafe { crate::platform::libc::sysconf(crate::platform::libc::SC_NPROCESSORS_ONLN) };
+        u32::try_from(count).unwrap_or(0)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        crate::os::processors()
+    }
+}
+
+/// Parse a Linux sysfs CPU list (e.g. `"0-7,16-23\n"`) into a group-0 64-bit bitmask; returns `0` on syntax error.
+pub fn parse_linux_cpu_list(text: &[u8]) -> u64 {
+    fn parse_decimal(slice: &[u8]) -> Option<u32> {
+        if slice.is_empty() {
+            return None;
+        }
+        let mut value = 0u32;
+        for &byte in slice {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            value = value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))?;
+        }
+        Some(value)
+    }
+
+    let trimmed = text.trim_ascii();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let mut mask = 0u64;
+    for part in trimmed.split(|&b| b == b',') {
+        let token = part.trim_ascii();
+        if token.is_empty() {
+            return 0;
+        }
+        let (start, end) = match token.iter().position(|&b| b == b'-') {
+            Some(dash) => {
+                let Some(lo) = parse_decimal(&token[..dash]) else {
+                    return 0;
+                };
+                let Some(hi) = parse_decimal(&token[dash + 1..]) else {
+                    return 0;
+                };
+                if lo > hi {
+                    return 0;
+                }
+                (lo, hi)
+            }
+            None => {
+                let Some(id) = parse_decimal(token) else {
+                    return 0;
+                };
+                (id, id)
+            }
+        };
+        if start < 64 {
+            let clamped_end = end.min(63);
+            for cpu in start..=clamped_end {
+                mask |= 1u64 << cpu;
+            }
+        }
+    }
+    mask
+}
+
+/// Format `/sys/devices/system/cpu/cpu{cpu}/cache/index3/shared_cpu_list\0` into `out`, returning its byte length.
+#[cfg(unix)]
+fn format_sysfs_l3_path(cpu: u32, out: &mut [u8; 96]) -> usize {
+    const PREFIX: &[u8] = b"/sys/devices/system/cpu/cpu";
+    const SUFFIX: &[u8] = b"/cache/index3/shared_cpu_list\0";
+    let mut digits = [0u8; 10];
+    let mut at = digits.len();
+    let mut value = cpu;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    let num = &digits[at..];
+    let mut pos = 0usize;
+    out[pos..pos + PREFIX.len()].copy_from_slice(PREFIX);
+    pos += PREFIX.len();
+    out[pos..pos + num.len()].copy_from_slice(num);
+    pos += num.len();
+    out[pos..pos + SUFFIX.len()].copy_from_slice(SUFFIX);
+    pos + SUFFIX.len()
+}
+
+/// Parse `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationCache` bytes into unique group-0 L3 masks.
+pub fn parse_l3_cache_masks(bytes: &[u8], out: &mut [u64]) -> usize {
+    const RELATION_CACHE: u32 = 2;
+    const AT_SIZE: usize = 4;
+    const AT_LEVEL: usize = 8;
+    const AT_MASK: usize = 40;
+    const AT_GROUP: usize = 48;
+    const MIN_RECORD: usize = 50;
+
+    if out.is_empty() {
+        return 0;
+    }
+    let mut offset = 0usize;
+    let mut count = 0usize;
+    while offset + 8 <= bytes.len() && count < out.len() {
+        let record = &bytes[offset..];
+        let relation = u32::from_le_bytes([record[0], record[1], record[2], record[3]]);
+        let length = u32::from_le_bytes([
+            record[AT_SIZE],
+            record[AT_SIZE + 1],
+            record[AT_SIZE + 2],
+            record[AT_SIZE + 3],
+        ]) as usize;
+        if length < 8 || offset.saturating_add(length) > bytes.len() {
+            break;
+        }
+        if relation == RELATION_CACHE && length >= MIN_RECORD && record[AT_LEVEL] == 3 {
+            let group = u16::from_le_bytes([record[AT_GROUP], record[AT_GROUP + 1]]);
+            let mask = u64::from_le_bytes([
+                record[AT_MASK],
+                record[AT_MASK + 1],
+                record[AT_MASK + 2],
+                record[AT_MASK + 3],
+                record[AT_MASK + 4],
+                record[AT_MASK + 5],
+                record[AT_MASK + 6],
+                record[AT_MASK + 7],
+            ]);
+            if group == 0 && mask != 0 && !out[..count].contains(&mask) {
+                out[count] = mask;
+                count += 1;
+            }
+        }
+        offset += length;
+    }
+    count
+}
+
+/// Query unique group-0 L3 cache bitmasks (`GetLogicalProcessorInformationEx` on Windows, sysfs `index3` on Unix).
+pub fn query_l3_cache_masks(out: &mut [u64]) -> usize {
+    #[cfg(windows)]
+    {
+        const RELATION_CACHE: u32 = 2;
+        const MAX_BYTES: u32 = 1 << 20;
+
+        if out.is_empty() {
+            return 0;
+        }
+        let mut size = 0u32;
+        crate::os::logical_processor_information(RELATION_CACHE, None, &mut size);
+        if size == 0 || size > MAX_BYTES {
+            return 0;
+        }
+        let Some(block) = crate::os::heap_alloc(size as usize) else {
+            return 0;
+        };
+        let ptr = block.value() as *mut u8;
+        let len = size as usize;
+        // SAFETY: `block` is a live process-heap allocation of `len` bytes owned exclusively by this call.
+        let buffer = unsafe {
+            core::ptr::write_bytes(ptr, 0, len);
+            core::slice::from_raw_parts_mut(ptr, len)
+        };
+        let ok = crate::os::logical_processor_information(RELATION_CACHE, Some(buffer), &mut size);
+        let found = if ok {
+            let written = (size as usize).min(buffer.len());
+            parse_l3_cache_masks(&buffer[..written], out)
+        } else {
+            0
+        };
+        crate::os::heap_free(block);
+        found
+    }
+    #[cfg(unix)]
+    {
+        use crate::platform::libc;
+
+        if out.is_empty() {
+            return 0;
+        }
+        let limit = logical_processor_count().min(64);
+        let mut count = 0usize;
+        let mut path = [0u8; 96];
+        let mut buf = [0u8; 128];
+        for cpu in 0..limit {
+            if count >= out.len() {
+                break;
+            }
+            let _ = format_sysfs_l3_path(cpu, &mut path);
+            // SAFETY: `path` is NUL-terminated ASCII stack storage; `O_RDONLY | O_CLOEXEC` opens read-only.
+            let fd = unsafe { libc::open(path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC) };
+            if fd < 0 {
+                continue;
+            }
+            // SAFETY: `fd` is a valid open descriptor and `buf` is live writable stack storage.
+            let got = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+            // SAFETY: `fd` was opened above and is closed exactly once here.
+            unsafe { libc::close(fd) };
+            if got <= 0 {
+                continue;
+            }
+            let mask = parse_linux_cpu_list(&buf[..got as usize]);
+            if mask != 0 && !out[..count].contains(&mask) {
+                out[count] = mask;
+                count += 1;
+            }
+        }
+        count
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = out;
+        0
+    }
+}
+
+/// Pin the calling thread to `mask` (`SetThreadAffinityMask` on Windows, `sched_setaffinity` on Unix).
+pub fn set_current_thread_affinity(mask: u64) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(native_mask) = usize::try_from(mask) else {
+            return false;
+        };
+        if native_mask == 0 {
+            return false;
+        }
+        // SAFETY: GetCurrentThread returns the valid current-thread pseudo-handle and `native_mask` is nonzero.
+        unsafe { SetThreadAffinityMask(GetCurrentThread(), native_mask) != 0 }
+    }
+    #[cfg(unix)]
+    {
+        if mask == 0 {
+            return false;
+        }
+        let mut set = [0u64; 16];
+        set[0] = mask;
+        // SAFETY: `pid = 0` targets the calling thread; `set` is a valid 128-byte `cpu_set_t` buffer.
+        unsafe {
+            crate::platform::libc::sched_setaffinity(0, core::mem::size_of_val(&set), set.as_ptr()) == 0
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = mask;
+        false
+    }
+}
+
+/// Raise the calling thread's priority to `THREAD_PRIORITY_ABOVE_NORMAL`; true when Windows accepts it.
+pub fn set_current_thread_priority_above_normal() -> bool {
+    current().set_priority(PRIORITY_ABOVE_NORMAL)
+}
 
 /// C's `GetCurrentThread()`: the calling thread's pseudo-handle (for set_priority and the like; never close it).
 pub fn current() -> Handle {

@@ -177,6 +177,7 @@ fn target_armed() -> bool {
 /// X4's bytes back wherever our jump still is, sites first, last to first; restored when every used entry (and
 /// site) holds X4's bytes again, then not installed (C's uirep_uninstall).
 pub fn uninstall() {
+    super::ui_thread::restore();
     super::handoff::restore();
     super::step_driver::reset();
     super::ui_scope::restore();
@@ -303,6 +304,7 @@ pub fn install() -> bool {
     }
     super::ui_scope::install(c_api::ui_thread());
     super::handoff::install();
+    super::ui_thread::install();
     c_api::codes_installed();
     true
 }

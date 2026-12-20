@@ -48,13 +48,13 @@ class UiFramesProbeTests(unittest.TestCase):
         self.assertEqual(self.lua.globals().loads, 1)
         self.assertEqual(self.order()[:5], ['rate:30', 'render:60', 'midstep:1', 'uiframes:1', 'boot'])
         self.assertTrue(any(line.endswith('UI_FRAMES_ARMED mode=on') for line in self.logs()))
-        self.assertEqual(list(self.lua.globals().stall_flags.values()), [1, 1])
+        self.assertEqual(list(self.lua.globals().stall_flags.values()), [0, 0])   # NO BANNERS (owner 19 Dec 2026): off by default
 
     def test_stall_presentation_switches_are_independent(self):
-        for off, want in [('notice', [0, 1]), ('echo', [1, 0])]:
+        for on, want in [('notice', [1, 0]), ('echo', [0, 1])]:   # a test's opt-in (NO BANNERS: both off by default)
             self.setUp()
             self.start('X4LAN_CONFIG.native_gate_render_fps=60;X4LAN_CONFIG.native_gate_ui_frames=true;'
-                       f'X4LAN_CONFIG.native_gate_stall_{off}=false')
+                       f'X4LAN_CONFIG.native_gate_stall_{on}=true')
             self.assertEqual(list(self.lua.globals().stall_flags.values()), want)
 
     def test_observe_arms_the_measurement_only(self):

@@ -17,9 +17,12 @@ static void gshadow_verify(void *worker) {
         *(volatile LONG *)&gshadow_open) {
         return;
     }
+    ++gshadow_verifies;
+    if (!gshadow_entries) {
+        return;
+    }
     LARGE_INTEGER a, b, f;
     QueryPerformanceCounter(&a);
-    ++gshadow_verifies;
     AcquireSRWLockShared(&gshadow_lock);
     for (unsigned i = 0; i < GSHADOW_BUCKETS; i++) {
         const gshadow_bucket *bucket = &gshadow_table[i];

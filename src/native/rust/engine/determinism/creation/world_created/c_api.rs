@@ -166,7 +166,13 @@ x4::c_api! {
             live_find::index_slot(index_of(index, By::from_c(by_id)), By::from_c(by_id), key);
         fn created_find_runtime(runtime: u64) -> u64 = live_find::find_runtime(runtime);
         fn created_find_id(id: u64) -> u64 = live_find::find_id(id);
-        fn created_live_add(runtime: u64, id: u64, tick: u32) -> c_int = flag(live_find::live_add(runtime, id, tick));
+        fn created_live_add(runtime: u64, id: u64, tick: u32) -> c_int = {
+            let added = live_find::live_add(runtime, id, tick);
+            if added {
+                frame_resolve::request_full_sweep();
+            }
+            flag(added)
+        };
         fn created_live_remove(position: c_uint) = live_find::live_remove(position);
         fn created_lookup(runtime: u64) -> u64 = live_find::lookup(runtime);
         fn created_runtime_of(id: u64) -> u64 = live_find::runtime_of(id);

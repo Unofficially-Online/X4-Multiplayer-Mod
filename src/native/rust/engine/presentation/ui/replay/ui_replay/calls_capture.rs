@@ -263,7 +263,17 @@ fn preview_counters(enter: i32) {
 /// X4's UI move on the frame thread: the outermost one marks the client-local scope; the depth drops however
 /// X4's move ends (C's uirep_ui_move, __finally).
 pub fn ui_move(object: Address) {
+    super::ui_thread::before_move();
     let outer = preview_boundary(c_api::ui_depth_enter(), true, preview_counters);
+    if outer && super::ui_thread::enabled() {
+        super::ui_thread::run(object);
+    } else {
+        move_body(object, outer);
+    }
+}
+
+/// Complete the depth acquired by the entry on whichever thread owns this Move.
+pub(super) fn move_body(object: Address, outer: bool) {
     if outer {
         c_api::frame_top();
         super::handoff::sample();

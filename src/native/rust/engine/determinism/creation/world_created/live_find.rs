@@ -36,9 +36,9 @@ fn live() -> x4::OwnTable<Live, { super::types::LIVE }> {
     STATE.live.get().expect("created_live")
 }
 
-/// The key of the live entry at `position` (C's created_index_key).
-pub fn index_key(position: u32, by: By) -> u64 {
-    let entry = live().at(position as usize);
+/// The key of a live entry for index `by`.
+#[inline]
+fn entry_key(entry: Live, by: By) -> u64 {
     match by {
         By::Runtime => entry.runtime,
         By::Id => entry.created,
@@ -48,50 +48,112 @@ pub fn index_key(position: u32, by: By) -> u64 {
 /// The slot of `key` in `index`: where it is, or the empty slot that ends its probe (C's created_index_slot).
 pub fn index_slot(index: Index, by: By, key: u64) -> u32 {
     let mut slot = home(key, INDEX);
-    while index.at(slot) != 0 && index_key(index.at(slot) - 1, by) != key {
-        slot = (slot + 1) & (INDEX - 1);
+    let mut pos = index.at(slot);
+    if pos == 0 {
+        return slot as u32;
     }
-    slot as u32
+    let live = live();
+    loop {
+        if entry_key(live.at(pos as usize - 1), by) == key {
+            return slot as u32;
+        }
+        slot = (slot + 1) & (INDEX - 1);
+        pos = index.at(slot);
+        if pos == 0 {
+            return slot as u32;
+        }
+    }
+}
+
+/// Probe `index` once and return the matching live entry directly when present.
+#[inline]
+fn find_entry(index: Index, by: By, key: u64) -> Option<Live> {
+    let mut slot = home(key, INDEX);
+    let mut pos = index.at(slot);
+    if pos == 0 {
+        return None;
+    }
+    let live = live();
+    loop {
+        let entry = live.at(pos as usize - 1);
+        if entry_key(entry, by) == key {
+            return Some(entry);
+        }
+        slot = (slot + 1) & (INDEX - 1);
+        pos = index.at(slot);
+        if pos == 0 {
+            return None;
+        }
+    }
 }
 
 /// Empty `hole` and shift the probe chain after it back (C's created_index_erase).
 pub fn index_erase(index: Index, by: By, hole: u32) {
     let mut hole = hole as usize;
     let mut next = (hole + 1) & (INDEX - 1);
-    while index.at(next) != 0 {
-        let entry_home = home(index_key(index.at(next) - 1, by), INDEX);
+    let mut pos = index.at(next);
+    if pos == 0 {
+        index.set_at(hole, 0);
+        return;
+    }
+    let live = live();
+    while pos != 0 {
+        let entry_home = home(entry_key(live.at(pos as usize - 1), by), INDEX);
         // Shift back unless the entry's home lies cyclically in (hole, next].
         if (next.wrapping_sub(entry_home) & (INDEX - 1)) >= (next.wrapping_sub(hole) & (INDEX - 1)) {
-            index.set_at(hole, index.at(next));
+            index.set_at(hole, pos);
             hole = next;
         }
         next = (next + 1) & (INDEX - 1);
+        pos = index.at(next);
     }
     index.set_at(hole, 0);
 }
 
 /// The created ID of a live runtime ID, 0 when none or before the tables exist (C's created_find_runtime).
 pub fn find_runtime(runtime: u64) -> u64 {
+    if runtime == 0 || STATE.live_count.get() == 0 {
+        return 0;
+    }
     let Some(index) = STATE.by_runtime.get() else {
         return 0;
     };
-    if runtime == 0 {
-        return 0;
+    find_entry(index, By::Runtime, runtime).map_or(0, |entry| entry.created)
+}
+
+/// The 0-based position of `runtime` in the live table, or None when absent.
+pub fn find_runtime_position(runtime: u64) -> Option<u32> {
+    if runtime == 0 || STATE.live_count.get() == 0 {
+        return None;
     }
-    let slot = index_slot(index, By::Runtime, runtime) as usize;
-    if index.at(slot) != 0 { live().at(index.at(slot) as usize - 1).created } else { 0 }
+    let index = STATE.by_runtime.get()?;
+    let mut slot = home(runtime, INDEX);
+    let mut pos = index.at(slot);
+    if pos == 0 {
+        return None;
+    }
+    let live = live();
+    loop {
+        if live.at(pos as usize - 1).runtime == runtime {
+            return Some(pos - 1);
+        }
+        slot = (slot + 1) & (INDEX - 1);
+        pos = index.at(slot);
+        if pos == 0 {
+            return None;
+        }
+    }
 }
 
 /// The runtime ID of a live created ID, 0 when none (C's created_find_id).
 pub fn find_id(id: u64) -> u64 {
+    if id == 0 || STATE.live_count.get() == 0 {
+        return 0;
+    }
     let Some(index) = STATE.by_id.get() else {
         return 0;
     };
-    if id == 0 {
-        return 0;
-    }
-    let slot = index_slot(index, By::Id, id) as usize;
-    if index.at(slot) != 0 { live().at(index.at(slot) as usize - 1).runtime } else { 0 }
+    find_entry(index, By::Id, id).map_or(0, |entry| entry.runtime)
 }
 
 /// Add a live identity; false when the table is full or either key is present (C's created_live_add).
@@ -120,9 +182,10 @@ pub fn live_add(runtime: u64, id: u64, tick: u32) -> bool {
 
 /// Remove the live entry at `position`; the last entry moves into its place (C's created_live_remove).
 pub fn live_remove(position: u32) {
+    let live = live();
     let by_runtime = By::Runtime.index();
     let by_id = By::Id.index();
-    let entry = live().at(position as usize);
+    let entry = live.at(position as usize);
     index_erase(by_runtime, By::Runtime, index_slot(by_runtime, By::Runtime, entry.runtime));
     index_erase(by_id, By::Id, index_slot(by_id, By::Id, entry.created));
     let last = STATE.live_count.get() - 1;
@@ -130,20 +193,21 @@ pub fn live_remove(position: u32) {
     if position == last {
         return;
     }
-    let moved = live().at(last as usize);
-    live().set_at(position as usize, moved);
+    let moved = live.at(last as usize);
+    live.set_at(position as usize, moved);
     by_runtime.set_at(index_slot(by_runtime, By::Runtime, moved.runtime) as usize, position + 1);
     by_id.set_at(index_slot(by_id, By::Id, moved.created) as usize, position + 1);
 }
 
 /// Whether the module is armed (C's created_enabled).
+#[inline]
 pub fn enabled() -> bool {
     STATE.armed.load(Ordering::SeqCst) != 0
 }
 
 /// The created ID of a runtime ID, for captures and Lua; 0 when off or unknown (C's created_lookup).
 pub fn lookup(runtime: u64) -> u64 {
-    if !enabled() || runtime == 0 {
+    if runtime == 0 || !enabled() {
         return 0;
     }
     STATE.lock.with_shared(|| find_runtime(runtime))
@@ -151,7 +215,7 @@ pub fn lookup(runtime: u64) -> u64 {
 
 /// The runtime ID of a created ID; 0 when off, not a created ID or unknown (C's created_runtime_of).
 pub fn runtime_of(id: u64) -> u64 {
-    if !enabled() || id & CREATED_BIT == 0 {
+    if id & CREATED_BIT == 0 || !enabled() {
         return 0;
     }
     STATE.lock.with_shared(|| find_id(id))

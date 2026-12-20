@@ -8,6 +8,7 @@ pub(crate) mod parked_picture;
 mod pool;
 mod stats;
 mod tests;
+pub(crate) mod window;
 mod x4_needs;
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -134,6 +135,16 @@ static ON: AtomicBool = AtomicBool::new(false);
 static FAULT: AtomicBool = AtomicBool::new(false);
 /// Refused at the arm (the stage stays off; not a fault).
 static REFUSED: AtomicBool = AtomicBool::new(false);
+/// MoveWorker pinned once to the simulation lane when X4MP_CORE_ISOLATION=2.
+static SIM_PINNED: AtomicBool = AtomicBool::new(false);
+
+/// Query host topology and pin MoveWorker once to the simulation CCD/P-core lane (no-op when isolation is off).
+pub(crate) fn pin_sim_once() {
+    if !SIM_PINNED.swap(true, Ordering::AcqRel) {
+        let _ = x4::perf_hooks::init_from_host();
+        let _ = x4::perf_hooks::pin_sim_thread();
+    }
+}
 /// Detect duplicate launches as well as missed swaps.
 static LAST: AtomicU64 = AtomicU64::new(0);
 /// Frame-thread storage until publication or shutdown.
@@ -180,6 +191,8 @@ pub(crate) fn arm() {
         boundary::restore();
         return;
     }
+    window::install(); // X4MP_PICTURE_WINDOW: a refusal leaves the stage as before (win_refused)
+    let _ = x4::perf_hooks::init_from_host();
     ARMED.store(true, Ordering::Release);
     phase(selected());
 }
@@ -187,12 +200,25 @@ pub(crate) fn arm() {
 /// The pure self-checks (the default worker table; the picture's receipts, packets and phase mapping), before
 /// anything is installed.
 fn checks() -> bool {
-    tests::workers_table() && picture::selftest()
+    tests::workers_table()
+        && picture::selftest()
+        && window::selftest()
+        && crate::presentation::ui::replay::ui_replay::ui_thread::selftest()
 }
 
 /// The installed swap call is still ours (path_parallel's site check); true while it is not installed.
 pub(crate) fn owned() -> bool {
-    !boundary::installed() || boundary::owned()
+    (!boundary::installed() || boundary::owned()) && window::owned()
+}
+
+/// The presentation window's publish call is ours (perf/picture/wait.rs: the path wait leaves the picture to it).
+pub(crate) fn window_installed() -> bool {
+    window::installed()
+}
+
+/// The window's row fields (perf/picture's row).
+pub(crate) fn window_fields(row: &mut x4::Row<'_>) {
+    window::fields(row);
 }
 
 /// Refused at this session's arm.
@@ -246,19 +272,48 @@ pub(crate) fn healthy() -> bool {
     !FAULT.load(Ordering::Acquire)
 }
 
+/// Default 60 Hz step duration in microseconds passed to M3/M5/M6 step-boundary hooks.
+const DEFAULT_STEP_DT_US: u32 = 16_667;
+
 /// The last pre-Move point. The original parked block is measured even in the off phase.
 pub(crate) fn release(parked_us: u64) {
-    if !ARMED.load(Ordering::Acquire)
-        || !gate::active()
-        || gate::boot_phase() != 3
-        || !gate::on_frame_thread()
-    {
+    if !gate::active() || gate::boot_phase() != 3 || !gate::on_frame_thread() {
         return;
     }
     let tick = gate::tick();
+    if tick != 0 {
+        if x4::perf_hooks::m3_any_enabled() {
+            let _ = x4::perf_hooks::m3_on_step(tick, DEFAULT_STEP_DT_US);
+        }
+        if x4::perf_hooks::m56_any_enabled() {
+            let _ = x4::perf_hooks::m56_on_step(tick, DEFAULT_STEP_DT_US, parked_us);
+        }
+        if crate::perf::m3_bypasses::requested() {
+            let _ = crate::perf::m3_bypasses::ensure_installed();
+            crate::perf::m3_bypasses::on_step(tick);
+        }
+        if crate::perf::oos_stride::requested() {
+            let _ = crate::perf::oos_stride::ensure_installed();
+            crate::perf::oos_stride::on_step(tick);
+        }
+        if crate::perf::bubble_remerge::requested() {
+            let _ = crate::perf::bubble_remerge::ensure_installed();
+            crate::perf::bubble_remerge::on_step(tick, x4::perf_hooks::satt_mode() == 2, 0);
+        }
+    }
+    if !ARMED.load(Ordering::Acquire) {
+        return;
+    }
+    window::close_dropping(); // the fence: no window across the stage's next generation
     if tick == 0 || !healthy() {
         return;
     }
+    pin_sim_once();
+    crate::perf::own_ui::ensure_armed();
+    if crate::perf::pres_hooks::requested() {
+        let _ = crate::perf::pres_hooks::install();
+    }
+    crate::perf::m2_bypasses::ensure_installed();
     if PENDING.get().is_some() || LAST.swap(tick, Ordering::Relaxed) == tick {
         fail();
         return;
@@ -306,9 +361,11 @@ pub(crate) fn finish() {
 pub(crate) fn restore() -> bool {
     ARMED.store(false, Ordering::Release);
     ON.store(false, Ordering::Release);
+    SIM_PINNED.store(false, Ordering::Release);
+    let window = window::restore();
     if !pool::stop() {
         return false;
     }
     PENDING.set(None);
-    boundary::restore() && picture::restore()
+    window && boundary::restore() && picture::restore()
 }

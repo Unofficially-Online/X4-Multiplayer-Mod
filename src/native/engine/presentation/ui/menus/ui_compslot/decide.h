@@ -171,9 +171,9 @@ static int uics_canon_seated(void) {
 /* ...or in its own spacesuit (the map's Teleport from a suit, release line ec5a20107; native_gate_suit_teleport,
  * gate.ui_compslot's second argument). X4 grants it to its own player there and its TeleportEvent handler ends the
  * suit as at the suit's dock-in. Slot 1: X4's own handler on every client. Slot k: its event goes to the teleport
- * module's board (players/slots/pilot_teleport.h), so the board's way must be live, the ship the slot left known,
- * and no board already due. Simulation state only: the same answer on every client. Status: goto=...:<applied from
- * a spacesuit>:<on>. */
+ * module's board (players/slots/pilot_teleport.h), so the board's way must be live and no board already due; the
+ * board anchors to the ship the slot left when alive or directly to the walkable destination ship. Simulation state
+ * only: the same answer on every client. Status: goto=...:<applied from a spacesuit>:<on>. */
 static int uics_goto_suit_on = 1;
 static volatile LONG64 uics_goto_suits;
 static int uics_goto_suited(unsigned k) {
@@ -183,8 +183,7 @@ static int uics_goto_suited(unsigned k) {
     if (k == 1) {
         return pdeath_armed && pveh_in_suit && !pilot_slots[0].dead;
     }
-    return k >= 2 && k <= PILOT_SLOTS && pvehk_suited(k) && ptele_board_on() && pvehk_home(k) &&
-           !ptele_slots[k].board;
+    return k >= 2 && k <= PILOT_SLOTS && pvehk_suited(k) && ptele_board_on() && !ptele_slots[k].board;
 }
 static int uics_goto_may(unsigned k, int capture) {
     if (k == 1) {

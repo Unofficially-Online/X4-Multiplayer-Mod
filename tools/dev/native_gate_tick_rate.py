@@ -26,6 +26,7 @@ hot join runs, and none before every played slot sent a load: only a gate that a
 that cannot read the permits' field (an older release, the Linux gate) never gets one and the session keeps its start rate.
 """
 import math
+import os
 
 LEAD = 20                 # TRATE_LEAD in core/tick_rate.h: more than the forwarding window (native_gate_adaptive.FORWARD_MAX, 16)
 LOAD_VERSION = 1
@@ -63,13 +64,17 @@ PLAN_HZ = 25             # protocol 5: the input window is planned for at least 
 START_STEPS = 100        # the session's first steps (the load's end) are no load
 
 
-def keep_frames(hz, scale=1.0):
+def keep_frames(hz, scale=1.0, rate_60hz=False):
+    if rate_60hz and hz >= NO_FRAME_RESERVE_HZ:
+        return 0.0
     return scale*min(1.0, max(0.5, 60/hz-1))
 
 
-def room_frames(hz, scale=1.0):
+def room_frames(hz, scale=1.0, rate_60hz=False):
     """Only the reserve shared with keep_frames is scaled: the gap between the two (what keeps the rate from hunting)
-    stays at any scale."""
+    stays at any scale. In 60 Hz cadence mode, >= 45 Hz needs zero extra render-frame reserve (one picture per step)."""
+    if rate_60hz and hz >= NO_FRAME_RESERVE_HZ:
+        return 0.0
     return min(1.5, max(0.75, 75/hz-1))-(1-scale)*keep_frames(hz)
 
 
@@ -88,6 +93,207 @@ def room_frames(hz, scale=1.0):
 FRAMES = 0.0
 GENTLE_DOWN_SETTLE = 4
 GENTLE_UP_WAIT_MAX_S = 20.0
+
+# Opt-in 60 Hz Cadence Mode (X4LS_RATE_60HZ=1, default OFF): eliminates the kmax <= 8 / 50 Hz ceiling at 150 ms RTT,
+# uses the discrete 60 Hz headroom ladder with asymmetric hysteresis (fast down, smooth up when busy_p90 <= 0.88 * step),
+# drops extra render-frame reserve at >= 45 Hz (one picture per step is smooth), and exposes game-time cadence helpers.
+RATE_60HZ_ENV = 'X4LS_RATE_60HZ'
+RATE_120HZ_SWITCH = 'X4MP_RATE_120HZ'
+RATE_START_HZ_ENV = 'X4LS_RATE_START_HZ'
+RATE_WARMUP_EPOCHS_ENV = 'X4LS_RATE_WARMUP_EPOCHS'
+RATE_DOWN_SETTLE_ENV = 'X4LS_RATE_DOWN_SETTLE'
+DEFAULT_START_HZ_60HZ = 60
+LADDER_60HZ = (20, 25, 30, 35, 40, 45, 50, 55, 60)
+LADDER_120HZ = (20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110, 120)
+HEADROOM_60HZ = 0.88
+KEEP_60HZ = 0.95
+DOWN_SETTLE_60HZ = 4          # sustained overload confirmation (4 consecutive spike-filtered epochs)
+UP_SETTLE_60HZ = 4            # smooth step-up confirmation (2 s of steady headroom; prevents long low-Hz plateaus)
+UP_SETTLE_120HZ = 4           # smooth single-rung step-up confirmation in 120 Hz mode
+UP_WAIT_MAX_60HZ_S = 10.0     # cap step-up backoff in 60/120 Hz mode so brief spikes never trap rate low for 60 s
+WARMUP_EPOCHS_60HZ = 3        # post-load startup grace window (never step down while shaders/UI settle)
+SPIKE_HISTORY_LEN_60HZ = 5    # rolling window length for steady_busy_ms median
+SPIKE_RATIO_60HZ = 1.8        # isolated raw > 1.8 * steady_busy_ms is a transient freeze/hitch
+REBOUND_HEADROOM_60HZ = 0.80  # fast rebound threshold: busy <= 0.80 * (1000 / prev_hz)
+REBOUND_SETTLE_60HZ = 2       # consecutive calm epochs required for immediate fast rebound to prev_hz
+NO_FRAME_RESERVE_HZ = 45
+KMAX_BASE = 8
+KMAX_60HZ = 12
+LOOKAHEAD_MAX_120HZ = 12      # permit window cap in 120 Hz mode (covers 60-90 ms RTT at 120 Hz)
+KMAX_SCALE_AFTER_HZ = 40
+TICK_RATES_120HZ = tuple(range(20, 121))
+DUE_EPS_SEC = 1e-9
+_UNSET = object()
+
+
+def rate_60hz_enabled(environ=None):
+    """True when opt-in 60 Hz Cadence Mode (X4LS_RATE_60HZ=1) is enabled in the environment (default OFF)."""
+    env = os.environ if environ is None else environ
+    return env.get(RATE_60HZ_ENV) == '1'
+
+
+def rate_120hz_enabled(environ=None):
+    """True when opt-in 120 Hz Live Rate Ladder (X4MP_RATE_120HZ=1) is enabled in the environment (default OFF)."""
+    env = os.environ if environ is None else environ
+    return env.get(RATE_120HZ_SWITCH) == '1'
+
+
+def rate_warmup_epochs(environ=None):
+    """Post-load startup grace epochs in 60 Hz mode: X4LS_RATE_WARMUP_EPOCHS (>= 0) if set, else 3."""
+    env = os.environ if environ is None else environ
+    raw = env.get(RATE_WARMUP_EPOCHS_ENV, '').strip()
+    if not raw:
+        return WARMUP_EPOCHS_60HZ
+    try:
+        val = int(raw)
+    except ValueError:
+        raise ValueError(f'{RATE_WARMUP_EPOCHS_ENV} must be a non-negative integer, not {raw!r}') from None
+    if val < 0:
+        raise ValueError(f'{RATE_WARMUP_EPOCHS_ENV} must be >= 0, not {val}')
+    return val
+
+
+def rate_down_settle(environ=None):
+    """Sustained overload confirmation epochs in 60 Hz mode: X4LS_RATE_DOWN_SETTLE (>= 1) if set, else 4."""
+    env = os.environ if environ is None else environ
+    raw = env.get(RATE_DOWN_SETTLE_ENV, '').strip()
+    if not raw:
+        return DOWN_SETTLE_60HZ
+    try:
+        val = int(raw)
+    except ValueError:
+        raise ValueError(f'{RATE_DOWN_SETTLE_ENV} must be a positive integer, not {raw!r}') from None
+    if val < 1:
+        raise ValueError(f'{RATE_DOWN_SETTLE_ENV} must be >= 1, not {val}')
+    return val
+
+
+def rolling_median(samples):
+    """Lower median of a non-empty sequence (rejects 1-2 epoch freeze spikes inside a 5-sample window)."""
+    ordered = sorted(samples)
+    return ordered[(len(ordered)-1)//2]
+
+
+def rate_start_hz(default=None, environ=None, lookahead=None, rtt_ms=None):
+    """Initial tick rate for opt-in 60 Hz Cadence Mode: `default` when X4LS_RATE_60HZ != '1'; otherwise
+    `X4LS_RATE_START_HZ` (20..60) if set, else 60 Hz, optionally capped to what `(lookahead, rtt_ms)` supports."""
+    env = os.environ if environ is None else environ
+    if not rate_60hz_enabled(env):
+        return default
+    raw = env.get(RATE_START_HZ_ENV, '').strip()
+    if raw:
+        try:
+            hz = int(raw)
+        except ValueError:
+            raise ValueError(f'{RATE_START_HZ_ENV} must be an integer 20..60, not {raw!r}') from None
+        if not 20 <= hz <= 60:
+            raise ValueError(f'{RATE_START_HZ_ENV} must be 20..60, not {hz}')
+    else:
+        hz = DEFAULT_START_HZ_60HZ
+    if lookahead is not None and rtt_ms is not None and rtt_ms > 0:
+        cap = int(1000.0*(lookahead-1)/rtt_ms) if lookahead > 1 else 20
+        rungs = [h for h in LADDER_60HZ if h <= cap]
+        hz = min(hz, rungs[-1] if rungs else LADDER_60HZ[0])
+    return hz
+
+
+def kmax_for_hz(tick_hz, base_kmax=KMAX_BASE, rate_60hz=False, ceiling=None):
+    """Maximum input-delay window k for `tick_hz`: stays at `base_kmax` (<= 8) by default; in 60 Hz mode
+    scales cleanly up to 12 when `tick_hz > 40` (45->9, 50->10, 55->11, 60->12), never exceeding `ceiling`."""
+    limit = KMAX_60HZ if ceiling is None else min(KMAX_60HZ, ceiling)
+    if not rate_60hz:
+        return min(base_kmax, limit) if ceiling is not None else base_kmax
+    if tick_hz <= KMAX_SCALE_AFTER_HZ:
+        return min(base_kmax, KMAX_BASE, limit)
+    scaled = math.ceil(KMAX_BASE*tick_hz/KMAX_SCALE_AFTER_HZ)
+    return min(limit, max(min(base_kmax, KMAX_BASE), scaled))
+
+
+def compute_k_60hz(rtt_p90_ms, tick_hz, kmin=1, base_kmax=KMAX_BASE, rate_60hz=True, ceiling=None):
+    """Exact RTT-decoupled input-delay window `k = ceil(rtt_p90_s * tick_hz) + 1`, clamped to `[kmin, kmax_for_hz]`."""
+    cap = kmax_for_hz(tick_hz, base_kmax=base_kmax, rate_60hz=rate_60hz, ceiling=ceiling)
+    lo = max(1, min(kmin, cap))
+    if rtt_p90_ms <= 0 or tick_hz <= 0:
+        return lo
+    raw = max(0, math.ceil((rtt_p90_ms*tick_hz)/1000.0-1e-9))+1
+    return max(lo, min(cap, raw))
+
+
+def ladder_60hz_rates(lo, hi):
+    """Discrete 60 Hz headroom ladder rungs within `lo..hi`."""
+    rungs = [h for h in LADDER_60HZ if lo <= h <= hi]
+    if lo == hi:
+        return [lo]
+    return rungs if rungs and rungs[0] == lo and rungs[-1] == hi else sorted(set(rungs) | {lo, hi})
+
+
+def ladder_120hz_rates(lo, hi):
+    """Discrete 120 Hz headroom ladder rungs within `lo..hi`."""
+    rungs = [h for h in LADDER_120HZ if lo <= h <= hi]
+    if lo == hi:
+        return [lo]
+    return rungs if rungs and rungs[0] == lo and rungs[-1] == hi else sorted(set(rungs) | {lo, hi})
+
+
+def dt_for_hz(hz):
+    """Fixed simulation timestep (seconds) for tick rate `hz`: 1.0 / hz."""
+    if hz <= 0:
+        raise ValueError('tick rate must be positive')
+    return 1.0/hz
+
+
+def accumulated_step_time(steps, hz):
+    """Accumulate `steps` additions of `dt_for_hz(hz)` in IEEE-754 float64 (matching X4's step clock)."""
+    dt = dt_for_hz(hz)
+    total = 0.0
+    for _ in range(steps):
+        total += dt
+    return total
+
+
+def verify_step_time_invariance(hz_a, hz_b, duration_s=1.0, tol=1e-9):
+    """Verify accumulated step-time invariance across two tick rates (e.g. 60 @ 60 Hz == 30 @ 30 Hz == 1.000 s)."""
+    steps_a = round(duration_s*hz_a)
+    steps_b = round(duration_s*hz_b)
+    time_a = accumulated_step_time(steps_a, hz_a)
+    time_b = accumulated_step_time(steps_b, hz_b)
+    drift_a = abs(time_a-duration_s)
+    drift_b = abs(time_b-duration_s)
+    delta = abs(time_a-time_b)
+    return {
+        'hz_a': hz_a, 'hz_b': hz_b, 'duration_s': duration_s,
+        'steps_a': steps_a, 'steps_b': steps_b,
+        'time_a': time_a, 'time_b': time_b,
+        'drift_a': drift_a, 'drift_b': drift_b, 'delta': delta,
+        'ok': drift_a <= tol and drift_b <= tol and delta <= tol,
+    }
+
+
+class GameTimeCadence:
+    """Periodic job scheduler driven by simulated game-time seconds rather than raw step counts (matches Rust pacing.rs)."""
+    def __init__(self, interval_sec, first_due_sec=None):
+        self.interval_sec = float(interval_sec) if interval_sec > 0 else 1.0
+        first = self.interval_sec if first_due_sec is None else max(0.0, float(first_due_sec))
+        self.anchor_sec = first-self.interval_sec
+        self.next_due_sec = first
+        self.fire_count = 0
+
+    def reset(self, elapsed_sim_time):
+        self.anchor_sec = float(elapsed_sim_time)
+        self.next_due_sec = self.anchor_sec+self.interval_sec
+        self.fire_count = 0
+
+    def poll(self, elapsed_sim_time):
+        if elapsed_sim_time+DUE_EPS_SEC < self.next_due_sec:
+            return False
+        self.fire_count += 1
+        nxt = self.anchor_sec+(self.fire_count+1)*self.interval_sec
+        if nxt <= elapsed_sim_time+DUE_EPS_SEC:
+            skipped = int((elapsed_sim_time-self.anchor_sec)/self.interval_sec)
+            nxt = self.anchor_sec+(skipped+1)*self.interval_sec
+            self.anchor_sec = nxt-(self.fire_count+1)*self.interval_sec
+        self.next_due_sec = nxt
+        return True
 
 
 def rate_valid(hz, rates):
@@ -146,12 +352,29 @@ class RateSchedule:
 
 class RatePolicy:
     """When and where the rate moves (module docstring). Pure: fed loads and the session's progress, asked for a decision."""
-    def __init__(self, lo, hi, keep=KEEP, up=UP, interval=INTERVAL_S, down_settle=DOWN_SETTLE, up_settle=UP_SETTLE,
-                 settle_s=SETTLE_S, step_down=STEP_DOWN, step_up=STEP_UP, behind=BEHIND, up_wait=UP_WAIT_S, floor=FLOOR_HZ,
-                 frames=FRAMES, gentle=True):
+    def __init__(self, lo, hi, keep=_UNSET, up=_UNSET, interval=INTERVAL_S, down_settle=_UNSET, up_settle=_UNSET,
+                 settle_s=_UNSET, step_down=STEP_DOWN, step_up=STEP_UP, behind=BEHIND, up_wait=UP_WAIT_S, floor=FLOOR_HZ,
+                 frames=FRAMES, gentle=_UNSET, rate_60hz=None, warmup_epochs=_UNSET, rate_120hz=None):
+        self.rate_120hz = rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
+        # 120 Hz mode reuses the freeze-resistant 60 Hz cadence rules with LADDER_120HZ & UP_SETTLE_120HZ.
+        self.rate_60hz = True if self.rate_120hz else (rate_60hz_enabled() if rate_60hz is None else bool(rate_60hz))
+        if keep is _UNSET:
+            keep = KEEP_60HZ if self.rate_60hz else KEEP
+        if up is _UNSET:
+            up = HEADROOM_60HZ if self.rate_60hz else UP
+        if down_settle is _UNSET:
+            down_settle = rate_down_settle() if self.rate_60hz else DOWN_SETTLE
+        if up_settle is _UNSET:
+            up_settle = UP_SETTLE_120HZ if self.rate_120hz else (UP_SETTLE_60HZ if self.rate_60hz else UP_SETTLE)
+        if settle_s is _UNSET:
+            settle_s = 0.0 if self.rate_60hz else SETTLE_S
+        if gentle is _UNSET:
+            gentle = not self.rate_60hz
+        if warmup_epochs is _UNSET:
+            warmup_epochs = rate_warmup_epochs() if self.rate_60hz else 0
         if not 0 < up <= keep <= 1.5:
             raise ValueError('the step-up share must not lie above the step-down one (0 < up <= keep <= 1.5)')
-        if interval <= 0 or settle_s < 0 or down_settle < 1 or up_settle < 1 or not 0 < step_down < 1 or step_up <= 0 or not 0 < behind <= 1:
+        if interval <= 0 or settle_s < 0 or down_settle < 1 or up_settle < 1 or not 0 < step_down < 1 or step_up <= 0 or not 0 < behind <= 1 or warmup_epochs < 0:
             raise ValueError('rate policy intervals, settles and steps must be positive')
         self.lo, self.hi = lo, hi
         self.set_frames(frames)
@@ -172,6 +395,21 @@ class RatePolicy:
         self.floor = floor if floor and lo < floor <= hi else None   # the soft floor (FLOOR_HZ), None: the range's MIN only
         self.slow_since = None                # since when the session cannot make the floor (FLOOR_SLOW_S)
         self.floor_off_until = float('-inf')  # the floor is off (the range's MIN) until then
+        # Freeze-resistance state (active only when rate_60hz=True).
+        self.warmup_epochs = int(warmup_epochs)
+        self.warmup_remaining = self.warmup_epochs if self.rate_60hz else 0
+        self.busy_history = []                # last SPIKE_HISTORY_LEN_60HZ slowest step_us samples
+        self.prev_within_budget = True
+        self.rebound_hz = None                # pre-dip rate eligible for fast 2-epoch rebound
+        self.rebound_runs = 0
+
+    def reset_warmup(self, epochs=None):
+        """Re-arm the post-load startup grace window (e.g., after a resync or save reload)."""
+        if self.rate_60hz:
+            self.warmup_remaining = self.warmup_epochs if epochs is None else max(0, int(epochs))
+            self.busy_history.clear()
+            self.down_runs = self.behind_runs = self.rebound_runs = 0
+            self.prev_within_budget = True
 
     def set_frames(self, frames):
         """The frame reserve's scale (0..1.5; also at run time: the relay's control line 'rate frames F')."""
@@ -180,10 +418,10 @@ class RatePolicy:
         self.frames = float(frames)
 
     def keep_frames(self, hz):
-        return keep_frames(hz, self.frames)
+        return keep_frames(hz, self.frames, rate_60hz=self.rate_60hz)
 
     def room_frames(self, hz):
-        return room_frames(hz, self.frames)
+        return room_frames(hz, self.frames, rate_60hz=self.rate_60hz)
 
     def load(self, slot, now, tick, busy_us, steps, max_us, hz, frame_us=0):
         step = (busy_us*steps-max_us)/(steps-1) if steps >= 4 and max_us >= busy_us else busy_us
@@ -228,6 +466,14 @@ class RatePolicy:
             self.down_runs = self.up_runs = self.behind_runs = 0
             return None
         rates = [h for h in sorted(rates or range(self.lo, self.hi+1)) if self.lo <= h <= self.hi]
+        if self.rate_120hz:
+            ladder = [h for h in ladder_120hz_rates(self.lo, self.hi) if h in rates]
+            if ladder:
+                rates = ladder
+        elif self.rate_60hz:
+            ladder = [h for h in ladder_60hz_rates(self.lo, self.hi) if h in rates]
+            if ladder:
+                rates = ladder
         rows = self.rows(now, hz, slots)
         slot, share = self.slowest(rows, hz) if rows else (None, None)
         net = math.inf if net_max_hz is None else net_max_hz
@@ -248,23 +494,93 @@ class RatePolicy:
                      'measured_hz': round(measured_hz, 2) if measured_hz is not None else None,
                      'frames': self.frames, 'gentle': int(self.gentle)}
         below = [h for h in rates if h < hz]
-        heavy = bool(rows) and share > self.keep
-        self.down_runs = self.down_runs+1 if heavy else 0
-        self.behind_runs = self.behind_runs+1 if behind else 0
-        settle = max(self.down_settle, GENTLE_DOWN_SETTLE) if self.gentle else self.down_settle
-        if below and (self.down_runs >= settle or self.behind_runs > settle):
-            # Straight to the rate that fits (between the frames to keep and those to rise with), at most step_down of it.
-            if self.gentle:   # the highest rate that fits at KEEP with the frames kept
-                fit = [h for h in below if rows and self.fits(rows, h, self.keep_frames(h), self.keep)]
+        if self.rate_60hz:
+            in_warmup = self.warmup_remaining > 0
+            transient_freeze = False
+            steady_busy_us = None
+            raw_busy_us = rows[slot]['step_us'] if rows else None
+            if rows and not in_warmup:
+                prior_steady = rolling_median(self.busy_history) if self.busy_history else None
+                self.busy_history.append(raw_busy_us)
+                if len(self.busy_history) > SPIKE_HISTORY_LEN_60HZ:
+                    self.busy_history.pop(0)
+                steady_busy_us = rolling_median(self.busy_history)
+                steady_row = dict(rows[slot], step_us=steady_busy_us)
+                steady_share = self.share(steady_row, hz, self.keep_frames(hz))
+                # An isolated spike (> 1.8x steady_busy_ms after a calm epoch, or 1-2 epoch spike whose rolling
+                # median stays within budget) is treated as a transient OS/shader freeze, never a rate drop.
+                spike_ref = prior_steady if prior_steady is not None else steady_busy_us
+                if spike_ref > 0 and raw_busy_us > SPIKE_RATIO_60HZ*spike_ref and (self.prev_within_budget or steady_share <= self.keep):
+                    transient_freeze = True
+                elif share > self.keep and steady_share <= self.keep:
+                    transient_freeze = True
+                self.prev_within_budget = share <= self.keep
+                heavy = (not transient_freeze) and steady_share > self.keep
             else:
-                fit = [h for h in below if rows and self.fits(rows, h, (self.keep_frames(h)+self.room_frames(h))/2, (self.keep+self.up)/2)]
-            if heavy:
-                want = max(fit, default=below[0])
+                steady_share = share
+                heavy = False
+            if in_warmup:
+                self.warmup_remaining -= 1
+                self.down_runs = self.behind_runs = 0
+            elif transient_freeze:
+                self.down_runs = self.behind_runs = 0
             else:
-                want = max((h for h in below if h <= measured_hz), default=below[0])
-            floor = [h for h in below if h >= hz*(1-self.step_down)] or below[-1:]
-            self.last['why'] = 'down' if heavy else 'behind'
-            return self.chosen(now, max(want, floor[0]))
+                self.down_runs = self.down_runs+1 if heavy else 0
+                self.behind_runs = self.behind_runs+1 if (behind and (not rows or steady_share > self.keep)) else 0
+            self.last['steady_busy_ms'] = round(steady_busy_us/1000, 2) if steady_busy_us is not None else None
+            self.last['warmup'] = self.warmup_remaining
+            self.last['transient_freeze'] = int(transient_freeze)
+            self.last['rebound_hz'] = self.rebound_hz
+            settle = self.down_settle
+            if below and not in_warmup and not transient_freeze and (self.down_runs >= settle or self.behind_runs > settle):
+                if heavy:
+                    steady_rows = {s: (dict(r, step_us=min(r['step_us'], steady_busy_us)) if s == slot else r) for s, r in rows.items()}
+                    fit = [h for h in below if self.fits(steady_rows, h, self.keep_frames(h), self.keep)]
+                    want = max(fit, default=below[0])
+                else:
+                    want = max((h for h in below if h <= measured_hz), default=below[0])
+                self.last['why'] = 'down' if heavy else 'behind'
+                self.rebound_hz = max(self.rebound_hz or 0, hz)
+                self.rebound_runs = 0
+                self.busy_history.clear()
+                self.prev_within_budget = True
+                return self.chosen(now, want)
+            # Fast rebound after any brief dip: 2 consecutive epochs cleanly under 0.80 * (1000 / prev_hz).
+            if self.rebound_hz is not None and self.rebound_hz > hz:
+                target_rb = self.rebound_hz
+                if (rows and not behind and target_rb in above and target_rb <= net
+                        and self.fits(rows, target_rb, self.room_frames(target_rb), REBOUND_HEADROOM_60HZ)):
+                    self.rebound_runs += 1
+                    if self.rebound_runs >= REBOUND_SETTLE_60HZ:
+                        self.last['why'] = 'rebound'
+                        self.rebound_hz = None
+                        self.rebound_runs = 0
+                        self.busy_history = [raw_busy_us, raw_busy_us]
+                        self.prev_within_budget = True
+                        return self.chosen(now, target_rb)
+                else:
+                    self.rebound_runs = 0
+            elif self.rebound_hz is not None and hz >= self.rebound_hz:
+                self.rebound_hz = None
+                self.rebound_runs = 0
+        else:
+            heavy = bool(rows) and share > self.keep
+            self.down_runs = self.down_runs+1 if heavy else 0
+            self.behind_runs = self.behind_runs+1 if behind else 0
+            settle = max(self.down_settle, GENTLE_DOWN_SETTLE) if self.gentle else self.down_settle
+            if below and (self.down_runs >= settle or self.behind_runs > settle):
+                # Straight to the rate that fits (between the frames to keep and those to rise with), at most step_down of it.
+                if self.gentle:   # the highest rate that fits at KEEP with the frames kept
+                    fit = [h for h in below if rows and self.fits(rows, h, self.keep_frames(h), self.keep)]
+                else:
+                    fit = [h for h in below if rows and self.fits(rows, h, (self.keep_frames(h)+self.room_frames(h))/2, (self.keep+self.up)/2)]
+                if heavy:
+                    want = max(fit, default=below[0])
+                else:
+                    want = max((h for h in below if h <= measured_hz), default=below[0])
+                self.last['why'] = 'down' if heavy else 'behind'
+                floor = [h for h in below if h >= hz*(1-self.step_down)] or below[-1:]
+                return self.chosen(now, max(want, floor[0]))
         # Up to the floor at once when it is back on (the session made its rate for FLOOR_HOLD_S), room or not: a PC at its limit
         # there makes the game a little slower than real time, and the floor goes off again if it cannot make it.
         if least and hz < least and not behind and least <= net:
@@ -276,21 +592,24 @@ class RatePolicy:
             return None
         self.up_runs += 1
         self.up_target = best if self.up_target is None else min(self.up_target, best)
-        if now-self.last_down > 60:
+        if now-self.last_down > (20.0 if self.rate_60hz else 60.0):
             self.up_wait = self.up_wait_least
         # Fast only after a PC's load took it down ('down'): after 'behind' the limit is not in the loads (the connection, a
-        # PC's frames) and the room they show says nothing.
-        fast = (self.up_target >= FAST_SHARE*hz and measured_hz is not None
+        # PC's frames) and the room they show says nothing. In 60 Hz mode, step up one rung at a time so rate stays smooth.
+        fast = (not self.rate_60hz and self.up_target >= FAST_SHARE*hz and measured_hz is not None
                 and (self.last_down_why != 'behind' or now-self.last_down > 60))
         if (self.up_runs < (FAST_SETTLE if fast else self.up_settle)
                 or now-self.last_down < (FAST_WAIT if fast else 1.0)*self.up_wait):
             return None
-        if fast:
-            most = self.up_target
+        if self.rate_60hz:
+            target = above[0] if above[0] <= self.up_target else None
         else:
-            step = self.step_up*(2 if self.up_target >= 1.25*hz else 1)
-            most = min(hz+max(1, int(hz*step)), self.up_target)
-        target = max((h for h in above if h <= most), default=above[0] if above[0] <= self.up_target else None)
+            if fast:
+                most = self.up_target
+            else:
+                step = self.step_up*(2 if self.up_target >= 1.25*hz else 1)
+                most = min(hz+max(1, int(hz*step)), self.up_target)
+            target = max((h for h in above if h <= most), default=above[0] if above[0] <= self.up_target else None)
         if target is None:
             return None
         self.last['why'] = 'up'
@@ -308,11 +627,12 @@ class RatePolicy:
         return None if now < self.floor_off_until else self.floor
 
     def chosen(self, now, target):
-        if self.last['why'] in ('up', 'floor'):
+        if self.last['why'] in ('up', 'floor', 'rebound'):
             self.last_up = now
         else:
             if now-self.last_up <= FLIP_S:    # the last step up did not hold: the next one waits longer
-                self.up_wait = min(GENTLE_UP_WAIT_MAX_S if self.gentle else UP_WAIT_MAX_S, 2*self.up_wait)
+                cap = UP_WAIT_MAX_60HZ_S if self.rate_60hz else (GENTLE_UP_WAIT_MAX_S if self.gentle else UP_WAIT_MAX_S)
+                self.up_wait = min(cap, 2*self.up_wait)
             self.last_down, self.last_down_why = now, self.last['why']
         self.down_runs = self.up_runs = self.behind_runs = 0
         self.up_target = None
@@ -324,6 +644,8 @@ class RatePolicy:
         return {'min': self.lo, 'max': self.hi, 'keep': self.keep, 'up': self.up, 'interval_s': self.interval,
                 'down_settle': self.down_settle, 'up_settle': self.up_settle, 'settle_s': self.settle_s, 'step_down': self.step_down,
                 'step_up': self.step_up, 'up_wait_s': self.up_wait, 'frames': self.frames, 'gentle': self.gentle,
+                **({'rate_60hz': True, 'warmup_epochs': self.warmup_epochs, 'rebound_hz': self.rebound_hz} if self.rate_60hz else {}),
+                **({'rate_120hz': True} if self.rate_120hz else {}),
                 'loads_seen': self.loads_seen, 'last': self.last,
                 'loads': {s: dict(v, at=round(v['at'], 3)) for s, v in sorted(self.loads.items())}}
 
@@ -339,13 +661,17 @@ def parse_range(text, rates):
     return lo, hi
 
 
-def session_range(text, start_hz):
+def session_range(text, start_hz, rate_120hz=None):
     """The relay's --tick-dynamic of a session: its native_gate_tick_dynamic ('MIN:MAX', quoted or not; None, false, off,
     nil: '' = a fixed rate), widened to hold the start rate (the probe's ticklog.arm_tick_dynamic does the same)."""
     text = str(text if text is not None else '').strip().strip('"').strip("'")
     if text in ('', 'false', 'off', 'nil'):
         return ''
-    lo, hi = parse_range(text, range(20, 61))
+    allow_120 = rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
+    rates = TICK_RATES_120HZ if (allow_120 or start_hz > 60) else range(20, 61)
+    lo, hi = parse_range(text, rates)
+    if allow_120 and hi == 60:
+        hi = 120
     return f'{min(lo, start_hz)}:{max(hi, start_hz)}'
 
 

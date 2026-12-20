@@ -13,8 +13,7 @@ do
   DebugError('[X4LAN] NATIVE_GATE DEFAULTS_OFF native_gate_defaults=false: the bare gate, every feature key as configured (absent = off)')
  else
   local why='ui/native_gate_defaults.lua is not loaded: build the overlay with it first in ui.xml.files, or set native_gate_defaults=false (the bare gate)'
-  DebugError('[X4LAN] NATIVE_GATE ERROR DEFAULTS_MISSING '..why)
-  pcall(function() local ffi=require('ffi');pcall(ffi.cdef,'void ShowInfoLine(const char*,uint32_t);');ffi.C.ShowInfoLine('Multiplayer: the session did not start - '..why,4) end)
+  DebugError('[X4LAN] NATIVE_GATE ERROR DEFAULTS_MISSING '..why)   -- the log only (NO BANNERS, owner 19 Dec)
   error('native gate defaults missing: '..why,0)
  end
 end
@@ -115,7 +114,7 @@ do
  local k=cfg.native_gate_lookahead
  if k=='adaptive' then
   local max=cfg.native_gate_lookahead_max or 4
-  assert(type(max)=='number' and max%1==0 and max>=1 and max<=8,'native gate lookahead maximum must be 1..8')
+  assert(type(max)=='number' and max%1==0 and max>=1 and max<=12,'native gate lookahead maximum must be 1..12')
   assert(wire3,'native gate lookahead needs the protocol 3 input wire (native_gate_clients)')
   assert(cfg.native_gate_pilot_delay==nil,'with native_gate_lookahead adaptive the relay chooses the pilot delay: leave native_gate_pilot_delay unset')
   assert(not cfg.native_gate_pilot_predict,'adaptive lookahead excludes native_gate_pilot_predict (its horizon is the armed pilot delay)')
@@ -328,7 +327,7 @@ if cfg.native_gate_again and gate.spent and gate.spent()==1 then
   -- its session was started at the menu but does not play yet, so spent() answers 1 (or 0) there, as for one that is over.
   local taken=not menu and spent and copy.image_status and tostring(copy.image_status()):match('^image=taken')
   if spent==0 and menu and copy.again_clock_reset then
-   DebugError('[X4LAN] NATIVE_GATE AGAIN clock_reset copy='..n..' was='..tostring(copy.again_clock_reset()))
+   DebugError('[X4LAN] NATIVE_GATE AGAIN clock_reset copy='..n..' was='..tostring(copy.again_clock_reset(cfg.native_gate_gravidar_again_zero and 1 or 0)))
   end
   if spent==2 or (spent==0 and menu) or taken then gate=copy;X4LAN_AGAIN_COPY=n;DebugError('[X4LAN] NATIVE_GATE AGAIN copy='..n..' spent='..spent);break end
   if not spent then DebugError('[X4LAN] NATIVE_GATE AGAIN copy='..n..' missing');break end
@@ -1001,6 +1000,13 @@ end
 -- Lua globals in native_gate_ui_lua_relay = {Name='kinds'} (the Lua guard below; 'c' marks a number that is a
 -- component) are queued by their wrapper in ui_lua_queue and ride the same section as index 0xffff records;
 -- every client calls the global at the apply tick, components as its own IDs in the form the UI passed.
+-- The globals a Lua-global record may name: a constant (tools/build_soak_overlay.py LUA_RELAY_KINDS); the config's
+-- native_gate_ui_lua_relay picks among them and cannot add to it.
+local LUA_RELAY_GLOBALS={AddAmmo=true,AddCargo=true,AddInventory=true,ClearContainerWarePriceOverride=true,
+ CopyDefaultOrderParamsForPlanning=true,RemoveAmmo=true,RemoveCargo=true,RemoveInventory=true,RemoveOrderListParam=true,
+ SetContainerWarePriceOverride=true,SetMaxBudget=true,SetMinBudget=true,SetNPCBlackboard=true,SetOrderParam=true,
+ SetVirtualCargoMode=true,TransferInventoryToPlayer=true,TransferMoneyToPlayer=true,TransferPlayerInventoryTo=true,
+ TransferPlayerMoneyTo=true}
 local ui_lua_queue={}
 if cfg.native_gate_ui_relay or cfg.native_gate_ui_lua_relay then
  assert(wire3,'the UI relay needs the protocol 3 wire (native_gate_clients)')
@@ -1024,8 +1030,8 @@ if cfg.native_gate_ui_relay or cfg.native_gate_ui_lua_relay then
  -- A Lua-global record: the global must be relayed here too; components become this client's IDs.
  local function ui_lua_replay(tick,slot,r)
   local name=r.name
-  if not (cfg.native_gate_ui_lua_relay and cfg.native_gate_ui_lua_relay[name]) then
-   DebugError('[X4LAN] NATIVE_GATE FFI_RELAY tick='..tick..' slot='..slot..' lua='..name..' ok=false why=not_relayed');return name
+  if type(name)~='string' or not LUA_RELAY_GLOBALS[name] or not (cfg.native_gate_ui_lua_relay and cfg.native_gate_ui_lua_relay[name]) then
+   DebugError('[X4LAN] NATIVE_GATE FFI_RELAY tick='..tick..' slot='..slot..' lua='..tostring(name)..' ok=false why=not_relayed');return name
   end
   local args,missing={},nil
   for i=1,r.n do
@@ -1494,12 +1500,20 @@ function ticklog.write(text)
   if status then ticklog.watcher.line(status,tonumber(tick),text) end
  end
 end
--- Loud failures (reports/LOCKSTEP-DEFAULTS-20261101.txt): an ERROR row with the reason, written at once, and an in-game
--- info line (X4's ShowInfoLine, the UI guard's path; again once the start menu is gone). notice=false: the row only.
+-- Loud failures (reports/LOCKSTEP-DEFAULTS-20261101.txt): an ERROR row with the reason, written at once. NO BANNERS (owner
+-- 19 Dec 2026 12:10: 'no banners none at all going forward regardless of game status we have a log for a reason'): the
+-- notice text is a NOTICE_LOG row, never on the screen (D.notice, the one log-only choke point). ticklog.urgent: the
+-- ABSOLUTELY URGENT class only (the session ending / not starting, a save the player asked for that failed): the row
+-- and ONE chat line per kind per 60 s (X4LAN_CHAT.urgent). tests/test_no_banners.py holds this.
 function ticklog.notice(text)
  local D=X4LAN_NATIVE_GATE_DEFAULTS
  if D then D.notice(text)
- else pcall(function() pcall(ffi.cdef,'void ShowInfoLine(const char*,uint32_t);');ffi.C.ShowInfoLine('Multiplayer: '..text,4) end) end
+ else DebugError('[X4LAN] NATIVE_GATE NOTICE_LOG text='..tostring(text)) end
+end
+function ticklog.urgent(kind,text)
+ ticklog.notice(text)
+ local chat=X4LAN_CHAT
+ if type(chat)=='table' and type(chat.urgent)=='function' then pcall(chat.urgent,kind,text) end
 end
 function ticklog.loud(kind,text,notice)
  ticklog.batch_out()   -- the frame's rows so far precede the ERROR row
@@ -1737,6 +1751,14 @@ end
 -- whether its window was in front (RENDER_FRAMES). CHARACTER_PLAY_ROW and the census records are in the log already.
 -- tools/dev/desync_explain.py reads two PCs' logs and names the part, the object and the likely cause.
 ticklog.DESYNC={parts=600,after=120,body_before=150,body_max=25000,first_whole=10}   -- fields, not locals: the chunk's local and upvalue limits
+-- Lazy DIGEST_PARTS hashing (own-code cut 1; default 'off'): 'fast' keeps raw data + part offsets in the desync ring
+-- and hashes parts only when a desync report or explicit DIGEST_PARTS emit runs; 'verify' compares lazy vs eager rows
+-- and counts mismatches.
+ticklog.lazy_parts=cfg.native_gate_probe_lazy_parts or 'off'
+assert(ticklog.lazy_parts=='off' or ticklog.lazy_parts=='fast' or ticklog.lazy_parts=='verify',
+ "native_gate_probe_lazy_parts must be 'off', 'fast' or 'verify'")
+ticklog.lazy_parts_checked=0
+ticklog.lazy_parts_mismatches=0
 -- The motion part of the per-step digest (diagnostics/motion_digest.h; native_gate_motion_digest, a session default, Windows gate):
 -- every step a hash of the exact motion state of every ship in a zone that holds a slot ship, and of the ships of a 64-step slice
 -- of the sectors, so that a ship that parts in motion shows at its first step.
@@ -1872,16 +1894,109 @@ function ticklog.motion_rows(from,to,first)
  ticklog.motion_cursor=to
  return out
 end
+ticklog.PART_NAMES={'sample','pilot','identity','rid','motion','navmesh','input','test','player','world'}
+function ticklog.parts_buf(tick,shown)
+ if shown then
+  local buf=ticklog.shown_lens
+  if not buf then buf={0,0,0,0,0,0,0,0,0,0};ticklog.shown_lens=buf end
+  return buf
+ end
+ local r=ticklog.parts_ring
+ if not r then r={};ticklog.parts_ring=r end
+ local e=r[tick%ticklog.DESYNC.parts]
+ return e and e.lens or {0,0,0,0,0,0,0,0,0,0}
+end
+function ticklog.format_parts(tick,data,parts,hash)
+ local digest=gate.sha256 or X4LAN_SHA256.digest
+ local out,from={},0
+ if type(parts[1])=='number' then
+  local names=ticklog.PART_NAMES
+  for i=1,#parts do
+   local to=parts[i]
+   if to>from then out[#out+1]=names[i]..'='..string.sub(digest(data:sub(from+1,to)),1,16) end
+   from=to
+  end
+ else
+  for _,p in ipairs(parts) do
+   if p[2]>from then out[#out+1]=p[1]..'='..string.sub(digest(data:sub(from+1,p[2])),1,16) end
+   from=p[2]
+  end
+ end
+ return 'DIGEST_PARTS tick='..tick..' '..table.concat(out,' ')..' hash='..string.sub(hash,1,16)
+end
+function ticklog.desync_row(e)
+ if e.row then return e.row end
+ local row=ticklog.format_parts(e.tick,e.data,e.parts,e.hash)
+ e.row=row
+ if e.eager and row~=e.eager then
+  ticklog.lazy_parts_mismatches=ticklog.lazy_parts_mismatches+1
+  ticklog.write('LAZY_PARTS_MISMATCH tick='..e.tick..' stage=record count='..ticklog.lazy_parts_mismatches)
+ end
+ return row
+end
 function ticklog.desync_parts(tick,row,pilot)
  local r=ticklog.parts_ring
  if not r then r={};ticklog.parts_ring=r end
  local slot=tick%ticklog.DESYNC.parts
- r[slot]={tick=tick,row=row,pilot=pilot}
+ local e=r[slot]
+ if e then
+  e.tick,e.row,e.pilot,e.data,e.parts,e.hash,e.eager=tick,row,pilot,nil,nil,nil,nil
+ else
+  r[slot]={tick=tick,row=row,pilot=pilot}
+ end
  local d=ticklog.desync_first
  if d and tick<=ticklog.desync_after then
   ticklog.write(row)
   if pilot and tick>=d then ticklog.write('DIGEST_PILOT tick='..tick..' '..pilot) end
   if ticklog.motion_on and tick>(ticklog.motion_cursor or tick-1) then ticklog.emit(ticklog.motion_rows(tick,tick,d)) end
+ end
+end
+function ticklog.desync_parts_entry(tick,data,parts,hash,pilot)
+ local mode=ticklog.lazy_parts
+ local d=ticklog.desync_first
+ local active_after=d and tick<=ticklog.desync_after
+ if mode=='off' or (mode=='fast' and active_after) then
+  ticklog.desync_parts(tick,ticklog.format_parts(tick,data,parts,hash),pilot)
+  return
+ end
+ local r=ticklog.parts_ring
+ if not r then r={};ticklog.parts_ring=r end
+ local slot=tick%ticklog.DESYNC.parts
+ local lens=type(parts[1])=='number' and parts or nil
+ if mode=='fast' then
+  local e=r[slot]
+  if e then
+   e.tick,e.data,e.parts,e.hash,e.pilot,e.row,e.eager,e.lens=tick,data,parts,hash,pilot,nil,nil,lens or e.lens
+  else
+   r[slot]={tick=tick,data=data,parts=parts,hash=hash,pilot=pilot,lens=lens}
+  end
+  return
+ end
+ local eager=ticklog.format_parts(tick,data,parts,hash)
+ local probe_entry={tick=tick,data=data,parts=parts,hash=hash,pilot=pilot}
+ local lazy=ticklog.desync_row(probe_entry)
+ ticklog.lazy_parts_checked=ticklog.lazy_parts_checked+1
+ if lazy~=eager then
+  ticklog.lazy_parts_mismatches=ticklog.lazy_parts_mismatches+1
+  ticklog.write('LAZY_PARTS_MISMATCH tick='..tick..' count='..ticklog.lazy_parts_mismatches)
+ end
+ if active_after then
+  local e=r[slot]
+  if e then
+   e.tick,e.row,e.pilot,e.data,e.parts,e.hash,e.eager,e.lens=tick,eager,pilot,nil,nil,nil,nil,lens or e.lens
+  else
+   r[slot]={tick=tick,row=eager,pilot=pilot,lens=lens}
+  end
+  ticklog.write(eager)
+  if pilot and tick>=d then ticklog.write('DIGEST_PILOT tick='..tick..' '..pilot) end
+  if ticklog.motion_on and tick>(ticklog.motion_cursor or tick-1) then ticklog.emit(ticklog.motion_rows(tick,tick,d)) end
+ else
+  local e=r[slot]
+  if e then
+   e.tick,e.data,e.parts,e.hash,e.eager,e.pilot,e.row,e.lens=tick,data,parts,hash,eager,pilot,nil,lens or e.lens
+  else
+   r[slot]={tick=tick,data=data,parts=parts,hash=hash,eager=eager,pilot=pilot,lens=lens}
+  end
  end
 end
 -- The end of a gate row ring read by index (row(i) answers while i < the count): an exponential search, then a bisection.
@@ -1971,8 +2086,11 @@ function ticklog.desync_record(first)
  rows[1]='DESYNC_RECORD first='..first..' at='..tostring(ticklog.last)..' parts='..#kept..
   ' from='..(kept[1] and kept[1].tick or '-')..' to='..(kept[#kept] and kept[#kept].tick or '-')
  for _,e in ipairs(kept) do
-  rows[#rows+1]=e.row
+  rows[#rows+1]=ticklog.desync_row(e)
   if e.pilot and e.tick>=first then rows[#rows+1]='DIGEST_PILOT tick='..e.tick..' '..e.pilot end
+ end
+ if ticklog.lazy_parts=='verify' then
+  rows[#rows+1]='LAZY_PARTS_VERIFY checked='..ticklog.lazy_parts_checked..' mismatches='..ticklog.lazy_parts_mismatches
  end
  if gate.render_frames_status then
   local ok,st=pcall(gate.render_frames_status)
@@ -2100,6 +2218,12 @@ function ticklog.background_row()
   end
   return row
  end
+end
+function ticklog.background_status(tick)
+ local current=ticklog.tick
+ if current and not current.status then return end
+ local row=ticklog.background_row()
+ if row then ticklog.status('BACKGROUND',tick,function() return row end) end
 end
 -- The picture-vs-mod phase plan (test only): native_gate_perf_plan={ticks={T1,...},modes={0|4,...}} sets at completed
 -- tick Ti the mode: 0 = the mod as it is (background stage + picture off), 4 = background stage + picture mode 4 (the
@@ -3142,6 +3266,21 @@ do
   k=math.min(k,cfg.native_gate_world_hash_stride)
   if k>=2 then ticklog.spread=k end
  end
+ -- A one-game measurement of the spread (native_gate_world_hash_spread_alternate = K2, test only): the cycles published at
+ -- odd multiples of the stride read over K (the control, first), the even ones over K2; the plan is by tick, so every
+ -- client (and a joiner) reads the same rows at the same tick. ticklog.spread_k: the K of the last part (its row).
+ local alt=cfg.native_gate_world_hash_spread_alternate
+ if alt~=nil and alt~=false then
+  assert(ticklog.spread and type(alt)=='number' and alt%1==0 and alt>=2 and alt<=18000,
+   'native_gate_world_hash_spread_alternate must be a tick count 2..18000, with native_gate_world_hash_spread')
+  ticklog.spread_alt=math.min(alt,cfg.native_gate_world_hash_stride)
+ end
+end
+-- The spread K of the cycle that tick belongs to (native_gate_world_hash_spread_alternate above).
+function X4LAN_WORLD_SPREAD_K(tick,stride,k,alt)
+ if not k or not alt then return k end
+ local publish=tick+(stride-tick%stride)%stride
+ return math.floor(publish/stride)%2==1 and k or alt
 end
 -- The plan of tick (pure; the spread tests in tests/): first, publish and finish (true at a join's save tick) of the
 -- part this client reads at tick, or nil: none before a cycle's first tick, none in a cycle this client did not open (a
@@ -3165,8 +3304,10 @@ function ticklog.join_t1(tick)
 end
 function ticklog.world_spread(tick)
  local full=join_client~=nil and join_client.capture_at~=nil and join_client.capture_at(tick)
- local first,publish,finish=X4LAN_WORLD_SPREAD_PLAN(tick,cfg.native_gate_world_hash_stride,ticklog.spread,ticklog.spread_open,
+ local k=X4LAN_WORLD_SPREAD_K(tick,cfg.native_gate_world_hash_stride,ticklog.spread,ticklog.spread_alt)
+ local first,publish,finish=X4LAN_WORLD_SPREAD_PLAN(tick,cfg.native_gate_world_hash_stride,k,ticklog.spread_open,
   join_client~=nil and join_client.save_ticks~=nil and join_client.save_ticks[tick],full)
+ if first then ticklog.spread_k=k end
  if full then ticklog.spread_open=false end   -- the full capture of this tick drops an open cycle (none in a session)
  if not first then return nil end
  local started=profile and gate.qpc_us()
@@ -3272,6 +3413,14 @@ local function ui_lua_component(v,form)
  if type(id)~='number' or id<=0 then return nil end
  return gate.key_of(string.format('%016x',id))
 end
+local function ui_lua_live()
+ if ui_events.tick>0 then return true end
+ if type(gate)=='table' and type(gate.status)=='function' then
+  local ok,st=pcall(gate.status)
+  if ok and type(st)=='table' and (st.active or 0)~=0 and (st.completed or 0)>0 then return true end
+ end
+ return false
+end
 local function ui_lua_arm()
  local mode=cfg.native_gate_ui_lua
  if not mode or ui_lua.armed then return end
@@ -3279,14 +3428,14 @@ local function ui_lua_arm()
  local relay,core=cfg.native_gate_ui_lua_relay or {},X4LAN_FFI_RELAY_CORE
  local names,seen={},{}
  for _,name in ipairs(cfg.native_gate_ui_lua_names or {}) do if not seen[name] then seen[name]=true;names[#names+1]=name end end
- for name in pairs(relay) do if not seen[name] then seen[name]=true;names[#names+1]=name end end
+ for name in pairs(relay) do if LUA_RELAY_GLOBALS[name] and not seen[name] then seen[name]=true;names[#names+1]=name end end
  table.sort(names)
  local wrapped=0
  for _,name in ipairs(names) do
   local native,kinds=rawget(_G,name),relay[name]
   if type(native)=='function' then
    _G[name]=function(...)
-    if ui_events.tick>0 and not UI_LUA_RELAYING then
+    if ui_lua_live() and not UI_LUA_RELAYING then
      local n=(ui_lua.calls[name] or 0)+1;ui_lua.calls[name]=n
      -- The menu's Save game (to a slot or a new one): a save of the session by every client instead (ticklog.save_request,
      -- native_gate_milestones); X4's own SaveGame would pause and stop this client's gate.
@@ -3441,6 +3590,7 @@ local function ui_guard_tick(tick)
 end
 ticklog.ui_guard=ui_guard_tick
 ticklog.ui_events=ui_events
+if cfg.native_gate_ui_lua and ui_lua_live() then ui_lua_arm() end
 end
 -- Protocol 3: s.inputs[1..clients] are the blobs admitted for this tick, in
 -- slot order and identical on every client. The optional X4LAN_NATIVE_INPUTS
@@ -3993,10 +4143,14 @@ local function drain_gravidar_watch(final)
   end
  end
  if cfg.native_gate_macro_arena then -- macros in id hash order (native_gate_macro_arena); the drain also audits them
-  for _=1,1024 do
-   local row=gate.macro_arena_row(row_cursors.macro_arena)
-   if not row then break end
-   log('MACRO_ARENA_ROW '..row);row_cursors.macro_arena=row_cursors.macro_arena+1
+  if cfg.native_gate_play_mode and ticklog.detail~='full' then
+   gate.macro_arena_row(row_cursors.macro_arena)
+  else
+   for _=1,1024 do
+    local row=gate.macro_arena_row(row_cursors.macro_arena)
+    if not row then break end
+    log('MACRO_ARENA_ROW '..row);row_cursors.macro_arena=row_cursors.macro_arena+1
+   end
   end
  end
  if cfg.native_gate_pick_order then -- weighted picks from the libraries' selection tables (native_gate_pick_order)
@@ -4067,7 +4221,7 @@ local function drain_gravidar_watch(final)
    row_cursors.load_steer=(row_cursors.load_steer or 0)+1
   end
  end
- if cfg.native_gate_load_keys and gate.load_keys_row then -- the load's drawing import and activation scopes (lockstep_load_keys.h)
+ if cfg.native_gate_load_keys and gate.load_keys_row and (not cfg.native_gate_play_mode or ticklog.detail=='full') then -- the load's drawing import and activation scopes (lockstep_load_keys.h)
   for _=1,512 do
    local row=gate.load_keys_row(row_cursors.load_keys or 0)
    if not row then break end
@@ -4442,7 +4596,6 @@ function pilot_view.seta.say(text,tick)
  ticklog.write('SETA_NOTICE tick='..tostring(tick)..' text='..text)   -- at once (a held row of a plain tick is not kept)
  local chat=X4LAN_CHAT
  if chat and chat.started and type(chat.notice)=='function' then pcall(chat.notice,text,'text_normal','seta') end
- pcall(function() pcall(ffi.cdef,'void ShowInfoLine(const char*,uint32_t);');ffi.C.ShowInfoLine(text,4) end)
 end
 -- After gate.seta(1): the map's SETA hotkey is open again (the UI replay captures the activity start it makes).
 function pilot_view.seta.arm(rule)
@@ -4498,6 +4651,11 @@ function pilot_view.seta.frame(tick)
  local speed,engaged,present,requests,veto,last_slot,last_reason,last_tick,game,fast,rule,cause,cause_mask,cause_tick,refused,skip=gate.seta_state()
  if not speed then return end
  rule=rule or V.rule or 1
+ if engaged==0 and requests==0 and V.key=='idle' and cause_tick==V.cause_tick
+  and not (rule==4 and refused and V.refused and refused>V.refused) then
+  V.refused=refused
+  return
+ end
  -- the slots that never vote (a parked host, a server) are no players of the vote
  for k=1,32 do if V.bit(skip or 0,k) and V.bit(present,k) then present=present-2^(k-1) end end
  -- the votes that count: present, asking, not held by a cancel
@@ -4681,8 +4839,7 @@ function orders_blocked.tell(name)
   local now=GetCurRealTime()
   if orders_blocked.at and now-orders_blocked.at<1 then return end
   orders_blocked.at=now
-  pcall(ffi.cdef,'void ShowInfoLine(const char*,uint32_t);')
-  ffi.C.ShowInfoLine('Multiplayer: '..(orders_blocked.names[name] or 'This')..' is not shared between the players yet - nothing happened.',4)
+  ticklog.notice((orders_blocked.names[name] or 'This')..' is not shared between the players yet - nothing happened.')
  end)
 end
 local function block_orders()
@@ -5836,7 +5993,8 @@ function pilot_view.arm_ui_replay(slot,window)
     local parts={tostring(code),'built='..tonumber(ffi.C.GetNumStationModules(id,false,false)),'standing='..tonumber(ffi.C.GetNumStationModules(id,true,false)),
      'planned='..tonumber(ffi.C.GetNumPlannedStationModules(id,true)),
      'tasks='..tonumber(ffi.C.GetNumBuildTasks(id,0,true,false))..'/'..tonumber(ffi.C.GetNumBuildTasks(id,0,false,false)),
-     'builders='..tonumber(ffi.C.GetNumAssignedConstructionVessels(id)),'manager='..tostring(manager and true or false)}
+     'builders='..tonumber(ffi.C.GetNumAssignedConstructionVessels(id)),'manager='..tostring(manager and true or false),
+     'account='..string.format('%.0f',tonumber(GetComponentData(station,'money')) or -1)}   -- the station's budget (bug-budget)
     if storage then
      local money,cargo=GetComponentData(storage,'money','cargo')
      local wares={}
@@ -6327,6 +6485,7 @@ function pilot_view.arm_ui_replay(slot,window)
   bulk_orders=cfg.native_gate_ui_bulk_orders and true or nil,
   fleet=cfg.native_gate_ui_replay_fleet,fleet_tick=window[1]-4,saved_lua=tools.saved_lua,queue_of=queue_of,
   compslot=cfg.native_gate_ui_compslot and cfg.native_gate_pilot_foot,
+  friendly_passenger_teleport=cfg.native_gate_friendly_passenger_teleport==true or nil,
   -- the chair info line of ours: a test switch only, OFF (players 2..N get X4's own chair label and click, as player 1)
   seat_banner=cfg.native_gate_ui_seat_banner==true or nil,
   local_mark=(cfg.native_gate_runtime_ids_local or guard or math.floor(mask/core.FAMILY.events)%2==1 or math.floor(mask/core.FAMILY.trade)%2==1) and gate.runtime_ids_probe or nil,present=present,
@@ -6424,7 +6583,7 @@ function pilot_view.arm_ui_replay(slot,window)
   -- a start's blueprints and research go to a slot's own faction's library (S.slot_library): the gate keeps one per faction
   library=cfg.native_gate_research_per_faction==true and cfg.native_gate_missions_per_player==true and
    (pcall(ffi.cdef,'void LearnBlueprint(const char* wareid);') or true) and (pcall(ffi.cdef,'void AddResearch(const char* wareid);') or true) or nil,
-  notify=function(text) ffi.C.ShowInfoLine(text,4) end,   -- every refusal of the families shows its info line (also without the guard)
+  notify=ticklog.notice,   -- every refusal of the families: a NOTICE_LOG row only (NO BANNERS, owner 19 Dec)
   active_mission=missions_on and function() return (tostring(ffi.C.GetActiveMissionID()):gsub('ULL$','')) end or nil,
   -- this client's open menus draw its own player's calls when they land, and its chosen order parameters at the click
   -- (core X4LAN_UI_MENUS; display only)
@@ -6610,7 +6769,7 @@ function pilot_view.arm_ui_replay(slot,window)
   S.inventory=icore.session{gate=gate,C=ffi.C,ffi=ffi,env=_G,log=ticklog.write,replay=S,own_slot=slot,factions=factions,
    trade=math.floor(mask/core.FAMILY.trade)%2==1,mpp=cfg.native_gate_missions_per_player==true,
    research_own=cfg.native_gate_research_per_faction==true and cfg.native_gate_missions_per_player==true,
-   notify=function(text) ffi.C.ShowInfoLine(text,4) end,menus=function() return type(Menus)=='table' and Menus or {} end,
+   notify=ticklog.notice,menus=function() return type(Menus)=='table' and Menus or {} end,
    loud=function(kind,text) ticklog.loud(kind,text,'another player\'s inventory could not be brought over at the join') end}
   log('UI_INVENTORY_ARMED slot='..slot..' factions='..tostring(factions)..' mpp='..tostring(cfg.native_gate_missions_per_player==true))
   -- Hot join: the gate's own player entities of slots 2..N are in no save; what each holds at T rides the package and
@@ -6665,7 +6824,7 @@ function pilot_view.arm_ui_replay(slot,window)
     ticklog.loud('UI_BUILD_LOADOUT_EMPTY','macro='..tostring(macro)..' why='..tostring(ok and 'no loadout' or l),false)   -- the scripted plan gets an empty loadout
     return ffi.new('UILoadout2')
    end}
-  local B=bcore.session{gate=gate,C=ffi.C,env=_G,log=ticklog.write,mask=mask,replay=S,own_slot=slot,slot_ships=slot_ships,factions=not coop,long=cfg.native_gate_ui_build_long and true or nil,notify=function(text) ffi.C.ShowInfoLine(text,4) end,present=present,
+  local B=bcore.session{gate=gate,C=ffi.C,env=_G,log=ticklog.write,mask=mask,replay=S,own_slot=slot,slot_ships=slot_ships,factions=not coop,long=cfg.native_gate_ui_build_long and true or nil,notify=ticklog.notice,present=present,
    local_mark=gate.runtime_ids_probe,script=bcore.script(bplan,window[1],btools),fund=fund and {tick=window[1]-4,amount=fund} or nil,
    menus=function() return type(Menus)=='table' and Menus or {} end}
   pilot_view.ui_build=B
@@ -6755,7 +6914,9 @@ end
 -- wares would be player 1's: nothing is given and the row says so.
 function pilot_view.kit_library(tick,slot,why)
  local plan=cfg.native_gate_player_identity_plan
- if type(plan)~='table' or plan.mode~='factions' or type(plan.kits)~='table' then return end
+ if type(plan)~='table' or plan.mode~='factions' then return end
+ pilot_view.kit_known(tick,slot,why)
+ if type(plan.kits)~='table' then return end
  local kit
  for _,k in ipairs(plan.kits) do if k.slot==slot then kit=k end end
  local n=kit and (#(type(kit.blueprints)=='table' and kit.blueprints or {})+#(type(kit.research)=='table' and kit.research or {})) or 0
@@ -6767,6 +6928,18 @@ function pilot_view.kit_library(tick,slot,why)
  else
   ticklog.loud('KIT_LIBRARY_REFUSED','KIT_LIBRARY tick='..tick..' slot='..slot..' why='..tostring(why)..' refused='..tostring(done),
    'start blueprints and research of player '..slot..' could not be given ('..tostring(done)..')')
+ end
+end
+-- Called first by kit_library, with or without a kit: the researchables of slot k's own list (S.slot_known: X4's research
+-- menu of slot k's company lists only what that list holds; nothing else fills it), once per slot of the session.
+function pilot_view.kit_known(tick,slot,why)
+ if slot>(tonumber(cfg.native_gate_clients) or 2) or slot_given[slot..':known'] then return end
+ local S=pilot_view.ui_replay
+ local done=S and S.slot_known and S.slot_known(tick,slot,why) or 'no_ui_replay'
+ if done=='given' or done=='off' then slot_given[slot..':known']=true
+ else
+  ticklog.loud('KIT_KNOWN_REFUSED','KIT_KNOWN tick='..tick..' slot='..slot..' why='..tostring(why)..' refused='..tostring(done),
+   'the research list of player '..slot..' could not be given ('..tostring(done)..')')
  end
 end
 -- Session saves (native_gate_milestones = {save=true|false, watch={{story, n, slot}, ...}}, written by every session overlay:
@@ -6956,7 +7129,7 @@ do
    end
   end
   if q.kind=='player' and q.slot==M.own and not again then
-   ticklog.notice('the game could not be saved ('..tostring(why)..')')
+   ticklog.urgent('save_failed','the game could not be saved ('..tostring(why)..')')   -- the player's own save: one chat line
    if M.mine and M.mine.label==q.label then M.mine.state='failed' end
   end
  end
@@ -7148,7 +7321,7 @@ do
   if ok then
    M.asked=tick;M.mine={label=label,asked=tick,state='saving'}
    ticklog.notice('saving the game for every player...')
-  else ticklog.notice(why=='not_local' and 'the game could not be saved at this moment: try again in a few seconds'
+  else ticklog.urgent('save_failed',why=='not_local' and 'the game could not be saved at this moment: try again in a few seconds'
    or 'the game could not be saved now ('..tostring(why)..')') end
   return true
  end
@@ -7253,7 +7426,7 @@ do
    M.refs[#M.refs+1]={tick=last.tick,time=last.time,hz=hz}
    if #M.refs>600 then table.remove(M.refs,1) end
   end
-  M.last={tick=tick,time=now}
+  if last then last.tick=tick;last.time=now else M.last={tick=tick,time=now} end
  end
  function M.autosave_heard(h,tick)
   local minutes=tonumber(h.label:match('^m(%d+)$'))
@@ -8483,9 +8656,12 @@ end
 function cover_view.frame(tick)
  -- this client's slot as the simulation holds it (the probe's frame reads the canonical state): its ship's and its
  -- player's cover, the ship's stance
- local ok,now=pcall(function() return gate.cover_slots_look(cover_view.slot or 1) end)
- if not ok or not now then return end
- now=now:gsub(' can=%d',''):gsub(' notice=%x+','')
+ local look=gate.cover_slots_look
+ if not look then return end
+ local ok,raw=pcall(look,cover_view.slot or 1)
+ if not ok or not raw or raw==cover_view.last_raw then return end
+ cover_view.last_raw=raw
+ local now=raw:gsub(' can=%d',''):gsub(' notice=%x+','')
  if now==cover_view.last then return end
  local changed=cover_view.last~=nil
  cover_view.last=now
@@ -8642,7 +8818,7 @@ function ticklog.tick_rate(tick)
  elseif ticklog.due(tick,600) then
   ticklog.write('TICK_DYNAMIC tick='..tick..' '..tostring(gate.tick_dynamic_status()))
  end
- ticklog.tick_rate_last={hz=hz,switches=switches}
+ if last then last.hz=hz;last.switches=switches else ticklog.tick_rate_last={hz=hz,switches=switches} end
 end
 
 function ticklog.arm_render_pacing()
@@ -9566,8 +9742,8 @@ stages.arm_start=function()
    local v=cfg.native_gate_ui_frames
    assert((v==true or v=='observe') and cfg.native_gate_render_fps,"native_gate_ui_frames must be true or 'observe' and needs native_gate_render_fps")
    -- Display only on late render frames. Each can be disabled independently.
-   local notice=cfg.native_gate_stall_notice~=false and 1 or 0
-   local echo=cfg.native_gate_stall_echo~=false and 1 or 0
+   local notice=cfg.native_gate_stall_notice==true and 1 or 0   -- NO BANNERS (owner 19 Dec): off unless a test sets true
+   local echo=cfg.native_gate_stall_echo==true and 1 or 0
    local answer=gate.ui_frames and gate.ui_frames(v==true and 1 or 2,notice,echo)
    if answer~=1 then ticklog.refuse('ui_frames='..tostring(v)..': '..ticklog.arm_why(gate,'ui_frames',answer));done=true;return end
    ticklog.ui_frames_on=v==true   -- the onUpdate asks the gate whether it runs in an extra frame's UI pass
@@ -12523,6 +12699,16 @@ stages.step_poll=function()
  local s=gate.poll()
  if not s and snapshot then return end -- Loading UI is not the simulation owner.
  assert(s,'gate poll unavailable')
+ -- The asteroid break-ups' keyed words (determinism/random/breakup_rng.h): their counters every 500 steps, so a
+ -- game X4 closes without a stop row still shows whether the module was installed and used.
+ do
+  local issued,installed=tonumber(s.issued) or 0,s.brk_installed or s.breakup_installed
+  if installed~=nil and issued>=(stages.brk_next or 1) then
+   stages.brk_next=(math.floor(issued/500)+1)*500
+   log('BREAKUP_RNG tick='..issued..' installed='..installed..' keyed='..(s.brk_keyed or s.breakup_keyed)..
+    ' other='..(s.brk_other or s.breakup_other)..' lost='..(s.brk_lost or s.breakup_lost))
+  end
+ end
  if profile then profile.begin() end
  -- Wire crypto: once keyed, this client's public key and the roster fingerprint, for players to compare out of band.
  if cfg.native_gate_wire_crypto and not wire_crypto_keyed and (tonumber(s.issued) or 0)>0 then
@@ -12861,6 +13047,8 @@ stages.step_stop=function(s)
   end
   if cfg.native_gate_attention_diag then log('ATTENTION_STOP calls='..s.attention_calls..' restored='..s.attention_restored..' failures='..s.attention_failures..' initial_refreshes='..s.attention_inits) end
   if cfg.native_gate_mass_diag then log('MASS_STOP calls='..s.mass_calls..' restored='..s.mass_restored..' failures='..s.mass_failures) end
+  -- the asteroid break-ups' keyed words (determinism/random/breakup_rng.h): always, when the gate has them
+  if s.breakup_installed~=nil then log('BREAKUP_RNG_STOP installed='..s.breakup_installed..' keyed='..s.breakup_keyed..' other='..s.breakup_other..' lost='..s.breakup_lost) end
   if cfg.native_gate_death_diag then log('DEATH_STOP calls='..s.death_calls..' restored='..s.death_restored..' failures='..s.death_failures) end
   if cfg.native_gate_bullet_diag then log('BULLET_STOP calls='..s.bullet_calls..' created='..s.bullet_created..' restored='..s.bullet_restored..' failures='..s.bullet_failures..' unknown='..s.bullet_unknown..' outside='..s.bullet_outside..' unsupported='..s.bullet_unsupported) end
   if cfg.native_gate_weapon_diag then log('WEAPON_STOP calls='..s.weapon_calls..' restored='..s.weapon_restored..' failures='..s.weapon_failures..' registered='..s.weapon_registered) end
@@ -13402,7 +13590,7 @@ stages.step_rows=function(tick)
  if cfg.native_gate_travel_determinism then ticklog.status('TRAVEL_DETERMINISM',tick,gate.travel_determinism_status,'travel determinism status unavailable') end
  if cfg.native_gate_border_census then ticklog.border(tick) end
  if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then ticklog.status('PATH_PARALLEL',tick,gate.path_parallel_status,'path parallel status unavailable') end
- if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false and ticklog.background_row() then ticklog.status('BACKGROUND',tick,ticklog.background_row) end
+ if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then ticklog.background_status(tick) end
  if cfg.native_gate_travel_snapshot then ticklog.status('TRAVEL_SNAPSHOT',tick,gate.travel_snapshot_status,'travel snapshot status unavailable') end
  if cfg.native_gate_path_transforms then ticklog.path_transforms(tick,row_cursors) end
  if cfg.native_gate_body_pose then
@@ -13616,20 +13804,21 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  -- ticklog.DESYNC.after steps more, so that every PC's report names the part that parted first.
  local parts_shown=((ticklog.window and tick>=ticklog.window[1] and tick<=ticklog.window[2]) or
   (type(parts_only)=='table' and tick>=parts_only[1] and tick<=parts_only[2]))
- local parts=(parts_shown or cfg.native_gate_desync_record) and {{'sample',#data}} or nil
+ local parts=(parts_shown or cfg.native_gate_desync_record) and ticklog.parts_buf(tick,parts_shown) or nil
+ if parts then parts[1]=#data end
  if profile then profile.mark('sample') end
  if pilot_receipt then data=data..'|'..pilot_receipt end
- if parts then parts[#parts+1]={'pilot',#data} end
+ if parts then parts[2]=#data end
  if identity_state then data=data..'|'..identity_state end
- if parts then parts[#parts+1]={'identity',#data} end
+ if parts then parts[3]=#data end
  if cfg.native_gate_runtime_ids_barrier then data=data..'|RUNTIME_IDS_1|'..assert(gate.runtime_ids_word(),'runtime ids word unavailable') end
- if parts then parts[#parts+1]={'rid',#data} end
+ if parts then parts[4]=#data end
  if ticklog.motion_on then data=data..'|'..ticklog.motion_part(tick) end
- if parts then parts[#parts+1]={'motion',#data} end
+ if parts then parts[5]=#data end
  if cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async' then data=data..'|'..assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable') end
- if parts then parts[#parts+1]={'navmesh',#data} end
+ if parts then parts[6]=#data end
  if input_state then data=data..'|'..input_state end
- if parts then parts[#parts+1]={'input',#data} end
+ if parts then parts[7]=#data end
  -- Test only, a forced desync (native_gate_test_desync = {slot=K, tick=T, world=true|nil, once=true|nil}; D.EXCLUDED, never a session
  -- default): from step T on (only T with once=true), client K's digest carries one more field, naming a desync at T on
  -- every client (the automatic desync report's live proof, docs/NETPLAY.md "Problem reports"). world=true also signals
@@ -13652,9 +13841,9 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    ticklog.write('TEST_DESYNC slot='..tostring(forced.slot)..' tick='..tick..' world='..moved)
   end
  end
- if parts then parts[#parts+1]={'test',#data} end
+ if parts then parts[8]=#data end
  ticklog.test_ui_speeds(tick)
- if parts then parts[#parts+1]={'player',#data} end
+ if parts then parts[9]=#data end
  -- These are mandatory diagnostic receipts even when status thinning is enabled.
  -- Do not append them to data: observation must not change the comparison contract.
  if cfg.native_gate_economy_watch then
@@ -13728,7 +13917,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    end
    if profile then profile.part('world_output',output_started) end
    log('WORLD_HASH '..summary)
-   if spread_summary then log('WORLD_HASH_SPREAD tick='..tick..' spread='..ticklog.spread..' '..tostring(gate.world_spread_status and gate.world_spread_status())) end
+   if spread_summary then log('WORLD_HASH_SPREAD tick='..tick..' spread='..(ticklog.spread_k or ticklog.spread)..' '..tostring(gate.world_spread_status and gate.world_spread_status())) end
    if cfg.native_gate_world_record and tick>1 then   -- the census record (armed at load): never a stop, a failure is a row
     local record_started=profile and gate.qpc_us()
     local row,why=gate.world_record_write(tick)
@@ -13766,15 +13955,13 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if profile then profile.mark('capture') end
  local hash=(gate.sha256 or X4LAN_SHA256.digest)(data)
  if parts then
-  parts[#parts+1]={'world',#data}
-  local out,from={},0
-  for _,p in ipairs(parts) do
-   if p[2]>from then out[#out+1]=p[1]..'='..string.sub((gate.sha256 or X4LAN_SHA256.digest)(data:sub(from+1,p[2])),1,16) end
-   from=p[2]
+  parts[10]=#data
+  if parts_shown then
+   local row=ticklog.format_parts(tick,data,parts,hash);
+   (type(parts_only)=='table' and ticklog.write or log)(row)
+  else
+   ticklog.desync_parts_entry(tick,data,parts,hash,pilot_receipt)
   end
-  local row='DIGEST_PARTS tick='..tick..' '..table.concat(out,' ')..' hash='..string.sub(hash,1,16)
-  if parts_shown then (type(parts_only)=='table' and ticklog.write or log)(row)
-  else ticklog.desync_parts(tick,row,pilot_receipt) end
   -- The input mux's receipt itself (INPUTS_1, small): which section a joiner's differs in.
   if parts_shown and input_state then log('DIGEST_INPUT tick='..tick..' '..input_state) end
   -- With the parts alone (a play session): the pilot receipt itself, for a tick whose pilot part differs.
@@ -14187,9 +14374,12 @@ local function mp_menu_refresh_open()
  end
  return false
 end
-local function mp_menu_notice(text)
- if X4LAN_NATIVE_GATE_DEFAULTS then
-  pcall(X4LAN_NATIVE_GATE_DEFAULTS.notice,text)
+local function mp_menu_notice(text,urgent)   -- a NOTICE_LOG row (NO BANNERS); urgent: the kind of ONE chat line too
+ local D=X4LAN_NATIVE_GATE_DEFAULTS
+ if D and urgent and D.urgent then
+  pcall(D.urgent,urgent,text)
+ elseif D then
+  pcall(D.notice,text)
  end
 end
 local function mp_menu_end(cause,reason,resumed)
@@ -14470,7 +14660,21 @@ function mp_menu.split_gate()
  pcall(gate.ui_replay_split,state)
  if state~=mp_menu.split_gated then
   mp_menu.split_gated=state
-  log('UI_REF_SPLIT state='..state)
+  local held=gate.stop_held and select(2,pcall(gate.stop_held))
+  log('UI_REF_SPLIT state='..state..(type(held)=='string' and (' '..(held:match('held=%d+') or '')) or ''))
+ end
+ mp_menu.stop_held_rows()
+end
+-- (19 Dec: the owner's 0.27.2.1 session ended by stop 155 stock_controller_changed 28,305 steps out of sync)
+-- The same verdict holds every consistency stop that can fire from a split alone (core/gate/split_hold.h): no
+-- finish, the check refuses on this PC and the session runs on for the host's Resync. One STOP_HELD row per
+-- reason per 600 steps; no new line on the screen (the OUT OF SYNC line already tells the players).
+function mp_menu.stop_held_rows()
+ if not gate.stop_held then return end
+ for _=1,16 do
+  local ok,row=pcall(gate.stop_held,'row')
+  if not ok or type(row)~='string' then return end
+  log('STOP_HELD '..row)
  end
 end
 function mp_menu.split_words(s)   -- 'One step differed at step 577 and matched again'
@@ -14978,7 +15182,9 @@ local function mp_menu_session_watch()
  if not w then w={};mp_menu.watch=w end
  -- the relay's drop mask as the chat reads it (native_gate_chat.lua poll_drops): the lookahead status's ' dropped=<hex>',
  -- else gate.poll's dropped (the first live run, 7 Dec: the chat said player 1 dropped out, this watch saw no mask)
- local lok,ltext=pcall(function() return gate.lookahead_status and tostring(gate.lookahead_status() or '') or '' end)
+ local lok,lraw=false,''
+ if gate.lookahead_status then lok,lraw=pcall(gate.lookahead_status) end
+ local ltext=lok and tostring(lraw or '') or ''
  local hex=lok and ltext:match('dropped=(%x+)')
  local dropped=hex and tonumber(hex,16) or tonumber(status.dropped) or 0
  if w.seen_mask~=dropped or w.seen_active~=status.active then   -- a row when the mask or the gate's state moves
@@ -15027,7 +15233,7 @@ local function mp_menu_session_watch()
     if k~=host and math.floor(mask/2^(k-1))%2==0 then lowest=k;break end
    end
    log('HOST_LEFT_SEEN slot='..slot..' mask='..mask..' lowest='..tostring(lowest)..' tick='..tick)
-   mp_menu_notice('The host left the game. It is saved for every player still here, then it ends.')
+   mp_menu_notice('The host left the game. It is saved for every player still here, then it ends.','session_end')
    if lowest==slot then
     local ok,why=false,'no_saves'
     if ticklog.host_left_save then ok,why=ticklog.host_left_save(tick) end
@@ -15047,8 +15253,9 @@ local function mp_menu_session_watch()
   return
  end
  -- reconnect (the gate's reconnect_status: 'reconnect=1 catching=0 ...', resync games) waits up to 600 s for its relay
- local rok,recon=pcall(function() return gate.reconnect_status and tostring(gate.reconnect_status() or '') or '' end)
- recon=rok and recon or ''
+ local rok,rraw=false,''
+ if gate.reconnect_status then rok,rraw=pcall(gate.reconnect_status) end
+ local recon=rok and tostring(rraw or '') or ''
  if recon:match('catching=1') then
   return
  end
@@ -15300,6 +15507,8 @@ local function mp_menu_draw_native(ftable)
   sv.network=mp_menu.network
   info.sync={lines=function() return sv.lines(sv.read()) end,overlay=function() return sv.on==true end,
    toggle=function() sv.toggle('page');mp_menu_refresh() end,
+   compact=function() return mp_menu.sync_compact==true end,
+   set_compact=function(on) mp_menu.sync_compact=on==true;mp_menu_refresh() end,
    address=function() return type(sv.address)=='function' and sv.address() or nil end,
    address_shown=function() return mp_menu.address_shown==true end,
    show_address=function(on)
@@ -15660,6 +15869,7 @@ end
 -- The probe's stop paths (the frame's gate stop, the error path) reach the block through ticklog, an upvalue they have.
 if type(ticklog)=='table' then
  ticklog.session_ended=function(cause,reason)
+  if X4LAN_SYNCVIEW and X4LAN_SYNCVIEW.steam_clear then pcall(X4LAN_SYNCVIEW.steam_clear) end
   local ok,why=pcall(mp_menu_end,cause,reason)
   if not ok then
    log('SESSION_ENDED_ERROR '..tostring(why))
@@ -15772,7 +15982,7 @@ function ticklog.step()
   -- In a session (the gate owned): the session's end in plain words, paused, with the ways out (mp_menu's block);
   -- the error itself is the row above. Before that (a refusal in the start menu), the error's info line.
   if not (native_owned and ticklog.session_ended) then
-   ticklog.notice('the session stopped - '..tostring(error):gsub('^[^:]*:%d+: ',''):sub(1,200)..' (see the log)')
+   ticklog.urgent('session_end','the session stopped - '..tostring(error):gsub('^[^:]*:%d+: ',''):sub(1,200)..' (see the log)')
   end
   if native_owned then
    local stopped=gate.stop()

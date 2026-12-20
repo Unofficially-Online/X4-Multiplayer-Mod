@@ -8,6 +8,7 @@ mod help_set;
 mod hook_install;
 mod hook_restore;
 mod lua_export;
+mod notify_filter;
 mod owner_filter;
 mod signals;
 mod state;

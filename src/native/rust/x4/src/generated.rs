@@ -11094,6 +11094,15 @@ pub mod sector {
                 SiteKind::Slot,
                 0x00,
             );
+            /// unverified: call owned_by_player_faction(object) before the sector's SetKnown for an object that entered it
+            pub const ON_OBJECT_ENTERED_OWNER_TEST_CALL: Site = Site::new(
+                0x785092,
+                &[0xe8, 0x09, 0x9f, 0xf5, 0xff],
+                Some(&crate::generated::sector::proposed::function::ON_OBJECT_ENTERED),
+                0x6defa0,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: the QueueJob call of the resource area request
             pub const QUEUE_SPATIAL_QUERY_JOB_CALL: Site = Site::new(
                 0x78057a,
@@ -12102,6 +12111,15 @@ pub mod zone {
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: call owned_by_player_faction(object) before the zone's SetKnown for an object that entered it (in on_object_entered 0x83a4b0, past its first .pdata range)
+            pub const ON_OBJECT_ENTERED_OWNER_TEST_CALL: Site = Site::new(
+                0x83a5c8,
+                &[0xe8, 0xd3, 0x49, 0xea, 0xff],
+                None,
+                0x6defa0,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: U::Zone::Move: call [TryEnterCriticalSection] (g_MassTrafficLock)
             pub const MOVE_TRAFFIC_TRY_ENTER_CALL: Site = Site::new(
                 0x834c6e,

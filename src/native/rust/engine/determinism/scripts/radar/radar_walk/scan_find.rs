@@ -38,13 +38,14 @@ fn own_same(out: Address, had: usize, n: usize) -> bool {
 
 /// Find the scan's objects in the module's mode.
 pub fn scan_find(scan: &Scan) {
-    let mode = STATE.mode.load(Ordering::SeqCst);
+    let mode = STATE.mode.load(Ordering::Relaxed);
     let mut counts = (0i64, 0i64);
     if mode == Mode::OFF.value() {
         c_api::walk_native(scan);
         return;
     }
-    STATE.walks.fetch_add(1, Ordering::SeqCst);
+    let walks = STATE.walks.load(Ordering::Relaxed);
+    STATE.walks.store(walks.wrapping_add(1), Ordering::Relaxed);
     let run = |out: &mut Out, counts: &mut (i64, i64)| {
         if mode == Mode::LEAN.value() || mode == Mode::LEAN_CHECK.value() {
             lean::walk(scan, out, bank_read(), counts);
@@ -72,6 +73,12 @@ pub fn scan_find(scan: &Scan) {
             STATE.failures.set(STATE.failures.get() + 1);
         }
     }
-    STATE.children.fetch_add(counts.0, Ordering::SeqCst);
-    STATE.taken.fetch_add(counts.1, Ordering::SeqCst);
+    if counts.0 != 0 {
+        let children = STATE.children.load(Ordering::Relaxed);
+        STATE.children.store(children.wrapping_add(counts.0), Ordering::Relaxed);
+    }
+    if counts.1 != 0 {
+        let taken = STATE.taken.load(Ordering::Relaxed);
+        STATE.taken.store(taken.wrapping_add(counts.1), Ordering::Relaxed);
+    }
 }

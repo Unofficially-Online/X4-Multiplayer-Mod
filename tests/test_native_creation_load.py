@@ -77,7 +77,7 @@ class LoadAcknowledgements(unittest.TestCase):
         setup=source[source.index('  local registry_activate,rng_activate'):source.index('  if rng_activate then rng_activate() end')+len('  if rng_activate then rng_activate() end')]
         start=source.index("SetScript('onUpdate',function()");abort=source[start:source.index('\nend)\nif not x4lan_probe_loaded',start)]
         lua=LuaRuntime();lua.execute('''
-          ticklog={flush=function() end,notice=function() end,try=function(fn,...) return pcall(fn,...) end};pilot_view={}
+          ticklog={flush=function() end,notice=function() end,urgent=function() end,try=function(fn,...) return pcall(fn,...) end};pilot_view={}
           cfg={native_gate_registry_creation_schema=1,native_gate_creation_rng_schema=1}
           logs={};stops=0;done=false;armed=false;native_owned=true
           log=function(s)logs[#logs+1]=s end

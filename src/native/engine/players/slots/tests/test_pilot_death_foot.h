@@ -305,6 +305,23 @@ static void test_pvehk_launch_slots(void) {
         pvehk_watch_row(k, 201); /* the suit gone (another ID) */
         assert(!pdeath_event_length && !pvehk_watch[k - 1].suit);
     }
+    /* When suit and ship live in different zones, place() receives the suit's own zone (Known-Issue #35). */
+    {
+        static _Alignas(16) unsigned char suit_zone[0x90];
+        memset(suit_zone, 0, sizeof(suit_zone));
+        {
+            void *v = zone_vtable;
+            memcpy(suit_zone, &v, 8);
+        }
+        suit_zone[0x82] = 1;
+        {
+            void *z = suit_zone;
+            memcpy(suit + 0x70, &z, 8);
+        }
+        memset(test_plz_calls, 0, sizeof(test_plz_calls));
+        memset(test_plz_seen, 0, sizeof(test_plz_seen));
+        assert(pvehk_launch(2, suit, ship) == 1 && test_plz_seen[0] == ship && test_plz_seen[1] == suit_zone);
+    }
     /* refused, nothing set: the same object, no zone, no memory, no functions */
     {
         const uint64_t given = pvehk_launches;
@@ -313,6 +330,7 @@ static void test_pvehk_launch_slots(void) {
         {
             void *none = NULL;
             memcpy(ship + 0x70, &none, 8);
+            memcpy(suit + 0x70, &none, 8);
         }
         assert(!pvehk_launch(3, suit, ship) && !strcmp(pvehk_launch_why, "zone") && !test_plz_calls[0]);
         {

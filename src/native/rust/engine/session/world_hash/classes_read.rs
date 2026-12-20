@@ -1,13 +1,20 @@
 //! A vtable's class bitmap, read from its pure IsRealClass stub without calling it (C: world_class_words,
 //! world_class_has, world_class_flags).
 use x4::data::{class_id, component, image as image_facts};
-use x4::{Address, image, mem};
+use x4::{Address, Cell, image, mem};
 
 use super::c_api::reader;
 use super::state::STATE;
 use super::types::{
     CLASS_CACHE, CLASS_DESTRUCTIBLE, CLASS_OBJECT, CLASS_POSITIONAL, CLASS_UNKNOWN, ClassCache,
 };
+
+/// Slots in the direct-mapped index hint cache into `STATE.classes.cache` (power of two).
+const CLASS_HINT_SLOTS: usize = 1024;
+/// Fibonacci multiplier used to spread vtable addresses across `CLASS_HINT` slots.
+const CLASS_HINT_MIX: u64 = 0x9e37_79b9_7f4a_7c15;
+/// Direct-mapped index hints into `STATE.classes.cache`; always validated against `STATE.classes`.
+static CLASS_HINT: Cell<[u16; CLASS_HINT_SLOTS]> = Cell::new([0; CLASS_HINT_SLOTS]);
 
 /// Bytes of the stub body the pin covers.
 const STUB_BYTES: usize = component::proposed::IS_REAL_CLASS_STUB_SIZE as usize;
@@ -67,12 +74,21 @@ pub fn has(words: &[u32; 8], klass: u32) -> bool {
 }
 
 /// The census's class flags of `vtable` (destructible, positional, object; CLASS_UNKNOWN when the bitmap does
-/// not read), cached per vtable.
+/// not read), cached per vtable with an O(1) validated direct-mapped index hint.
 pub fn flags(vtable: usize) -> u32 {
     let count = STATE.classes.count.get() as usize;
+    let slot = ((vtable as u64).wrapping_mul(CLASS_HINT_MIX) >> 54) as usize & (CLASS_HINT_SLOTS - 1);
+    let hint = usize::from(CLASS_HINT.at(slot));
+    if hint < count {
+        let cached = STATE.classes.cache.at(hint);
+        if cached.vtable == vtable {
+            return cached.flags;
+        }
+    }
     for i in 0..count {
         let cached = STATE.classes.cache.at(i);
         if cached.vtable == vtable {
+            CLASS_HINT.set_at(slot, i as u16);
             return cached.flags;
         }
     }
@@ -94,6 +110,7 @@ pub fn flags(vtable: usize) -> u32 {
     if count < CLASS_CACHE {
         STATE.classes.cache.set_at(count, ClassCache { vtable, flags });
         STATE.classes.count.set(count as u32 + 1);
+        CLASS_HINT.set_at(slot, count as u16);
     }
     flags
 }

@@ -1,11 +1,75 @@
 //! The tables (allocated once), the timing, the failure and the calling thread's X4 block (C: ppar_on,
 //! ppar_us, ppar_fail, ppar_tls_here, ppar_tables), and the plain reads and writes of the tables' records.
 use core::ffi::CStr;
+use core::sync::atomic::{AtomicU32, AtomicU64};
 
 use x4::{Address, CText, Ordering, os, tls};
 
 use super::state::STATE;
-use super::types::{Group, Job, MAP, MAX_TASKS, Node, Rank, Slot, Task};
+use super::types::{Group, Job, MAP, MAX_BATCHES, MAX_TASKS, Node, Rank, Slot, TOKENS, Task, Token};
+
+/// Per-token lock-free coordination for helper-overlapped batch hashing and `walk_check` (`TOKENS + 1` slots).
+#[repr(align(64))]
+pub struct TokenAux {
+    /// Non-zero while helpers may steal batch hashes for this token.
+    pub hash_ready: AtomicU32,
+    /// Next batch index to hash (`0..hash_total`).
+    pub hash_next: AtomicU32,
+    /// Number of batch hashes completed.
+    pub hash_done: AtomicU32,
+    /// Total batches to hash in this pass.
+    pub hash_total: AtomicU32,
+    /// Non-zero while helpers may steal `walk_check` batches for this token.
+    pub check_ready: AtomicU32,
+    /// Next batch index to verify (`0..check_total`).
+    pub check_next: AtomicU32,
+    /// Number of `walk_check` batches completed.
+    pub check_done: AtomicU32,
+    /// Total batches to verify in this pass.
+    pub check_total: AtomicU32,
+    /// Verification outcome (`1` ok, `0` mismatch/fault).
+    pub check_ok: AtomicU32,
+    /// Per-batch FNV-1a results written disjointly by helpers.
+    pub hash_results: [AtomicU64; MAX_BATCHES],
+}
+
+impl TokenAux {
+    /// Const-initialize one idle per-token coordination slot.
+    const fn new() -> Self {
+        Self {
+            hash_ready: AtomicU32::new(0),
+            hash_next: AtomicU32::new(0),
+            hash_done: AtomicU32::new(0),
+            hash_total: AtomicU32::new(0),
+            check_ready: AtomicU32::new(0),
+            check_next: AtomicU32::new(0),
+            check_done: AtomicU32::new(0),
+            check_total: AtomicU32::new(0),
+            check_ok: AtomicU32::new(1),
+            hash_results: [const { AtomicU64::new(0) }; MAX_BATCHES],
+        }
+    }
+}
+
+/// Per-token auxiliary work-stealing state (never reused while any helper holds `Token.refs > 0`).
+pub static TOKEN_AUX: [TokenAux; TOKENS + 1] = [const { TokenAux::new() }; TOKENS + 1];
+
+/// Return the `0..=TOKENS` slot index for token address `t`, or `None` for out-of-table test tokens.
+#[inline]
+pub fn token_index(t: Address) -> Option<usize> {
+    let base = STATE.tokens.as_ptr() as usize;
+    let addr = t.value();
+    if addr < base {
+        return None;
+    }
+    let off = addr - base;
+    let stride = size_of::<Token>();
+    if !off.is_multiple_of(stride) {
+        return None;
+    }
+    let idx = off / stride;
+    if idx <= TOKENS { Some(idx) } else { None }
+}
 
 /// Armed (an interlocked read, as C's InterlockedCompareExchange(&ppar_active, 0, 0)).
 pub fn on() -> bool {

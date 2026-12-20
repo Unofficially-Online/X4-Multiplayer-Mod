@@ -26,7 +26,14 @@ pub fn key_status(row: &mut Row<'_>) -> c_int {
         .u64("boot_drains", STATE.boot.drains.get())
         .i64("failures", keys.failures.load(Ordering::Relaxed))
         .i64("created", keys.created.load(Ordering::Relaxed))
-        .u64("time_again", thread.time_again.get());
+        .u64("time_again", thread.time_again.get())
+        .int("again_armed", thread.again_armed.get())
+        .u64("again_zeroed", thread.again_zeroed.get())
+        .u64("again_busy", thread.again_busy.get())
+        .u64("again_clock_ms", thread.again_clock_ms.get())
+        .u64("early_clamped", thread.early_clamped.get())
+        .u64("threads_ahead", thread.threads_ahead.get())
+        .u64("threads_lead_ms", thread.threads_lead_ms.get());
     row.end()
 }
 

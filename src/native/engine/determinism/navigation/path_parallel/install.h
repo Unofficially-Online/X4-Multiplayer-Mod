@@ -85,6 +85,22 @@ static int ppar_owned(void) {
     }
     return 1;
 }
+/* The picture preparation (Rust perf/background, perf/picture) has no C form: a C build has nothing to do here. */
+static void ppar_picture_wait(void) {
+}
+static void ppar_picture_presented(void) {
+}
+static void ppar_ui_thread_install(void) {
+}
+static void ppar_ui_thread_restore(void) {
+}
+static void ppar_ui_thread_pass(uint64_t tick) {
+    (void)tick;
+}
+static int ppar_ui_thread_move(void *self) {
+    (void)self;
+    return 0;
+}
 /* Main-thread tick check; any failure stops the gate with reason 242. */
 static int ppar_check(void) {
     if (!ppar_installed) {

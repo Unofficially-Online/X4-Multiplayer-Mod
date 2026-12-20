@@ -36,3 +36,5 @@ mod table_decode;
 mod table_encode;
 mod trees_latch;
 mod types;
+
+pub(crate) use active_apply::{active_guidance_record, display_guidance_record};

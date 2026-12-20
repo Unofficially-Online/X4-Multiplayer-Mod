@@ -198,18 +198,53 @@ impl Format {
         (((exponent + self.bias) as u64) << (self.precision - 1)) | (q - one)
     }
 
-    /// Scale the significant decimal digits, preserving three extra quotient bits and the remainder.
-    pub(super) fn magnitude(&self, digits: &[u8], exponent: i64, sticky: bool) -> u64 {
-        let magnitude = digits.len() as i64 + exponent;
-        if digits.is_empty() {
+    /// Round a 128-bit integer times a power of two to nearest-even, matching `round` bit-for-bit.
+    fn round_u128(&self, m: u128, power: i32, sticky: bool) -> u64 {
+        if m == 0 {
             return 0;
         }
-        if magnitude > self.overflow {
+        let len = 128 - m.leading_zeros() as i32;
+        let leading = len - 1 + power;
+        let mut lsb = leading.max(1 - self.bias) - self.precision + 1;
+        let shift = lsb - power;
+        let mut q = if shift <= 0 {
+            (m as u64) << (-shift)
+        } else if shift >= 128 {
+            0
+        } else {
+            (m >> shift) as u64
+        };
+        if shift > 0 {
+            let half = shift - 1 < 128 && ((m >> (shift - 1)) & 1) != 0;
+            let below = sticky
+                || if shift == 1 {
+                    false
+                } else if shift > 128 {
+                    m != 0
+                } else {
+                    (m & ((1_u128 << (shift - 1)) - 1)) != 0
+                };
+            if half && (below || q & 1 != 0) {
+                q += 1;
+            }
+            if q >> self.precision != 0 {
+                q >>= 1;
+                lsb += 1;
+            }
+        }
+        let one = 1_u64 << (self.precision - 1);
+        if q < one {
+            return q;
+        }
+        let exponent = lsb + self.precision - 1;
+        if exponent > self.bias {
             return self.infinity();
         }
-        if magnitude < self.underflow {
-            return 0;
-        }
+        (((exponent + self.bias) as u64) << (self.precision - 1)) | (q - one)
+    }
+
+    /// Scale using full multi-limb arithmetic (reference path for wide mantissas or exponents).
+    fn magnitude_limbs(&self, digits: &[u8], exponent: i64, sticky: bool) -> u64 {
         let mut value = Integer::zero();
         for &digit in digits {
             value.append(10, u32::from(digit));
@@ -222,5 +257,102 @@ impl Format {
         value.shift(extra);
         let quotient = value.divide(scale);
         self.round(&quotient, -extra, sticky || value.used != 0)
+    }
+
+    /// Scale the significant decimal digits using exact `u128` for <=19 digits with |exponent|<=19.
+    /// Falls back to multi-limb arithmetic otherwise; both paths return bit-identical IEEE magnitudes.
+    pub(super) fn magnitude(&self, digits: &[u8], exponent: i64, sticky: bool) -> u64 {
+        let magnitude = digits.len() as i64 + exponent;
+        if digits.is_empty() {
+            return 0;
+        }
+        if magnitude > self.overflow {
+            return self.infinity();
+        }
+        if magnitude < self.underflow {
+            return 0;
+        }
+        if !sticky && digits.len() <= 19 && (-19..=19).contains(&exponent) {
+            let mut m = 0_u64;
+            for &digit in digits {
+                m = m * 10 + u64::from(digit);
+            }
+            let t = 10_u64.pow(exponent.unsigned_abs() as u32);
+            if exponent >= 0 {
+                return self.round_u128(u128::from(m) * u128::from(t), 0, false);
+            }
+            let m_bits = 64 - m.leading_zeros() as i32;
+            let t_bits = 64 - t.leading_zeros() as i32;
+            let extra = (t_bits - m_bits + self.precision + 3).max(0);
+            let num = u128::from(m) << extra;
+            let den = u128::from(t);
+            return self.round_u128(num / den, -extra, !num.is_multiple_of(den));
+        }
+        self.magnitude_limbs(digits, exponent, sticky)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DOUBLE, SINGLE};
+
+    /// Convert a decimal integer into normalized digit bytes (no leading zeros).
+    fn to_digits(mut v: u64, out: &mut [u8; 20]) -> usize {
+        if v == 0 {
+            return 0;
+        }
+        let mut len = 0;
+        while v != 0 {
+            out[len] = (v % 10) as u8;
+            v /= 10;
+            len += 1;
+        }
+        out[..len].reverse();
+        len
+    }
+
+    /// Verify the 128-bit fast path matches the limb path bit-for-bit on ties, boundaries, and save values.
+    #[test]
+    fn fast_u128_matches_limbs_bit_for_bit() {
+        let seeds: [u64; 14] = [
+            1,
+            5,
+            25,
+            125,
+            999_999,
+            1_000_000_000_000_000_001,
+            9_007_199_254_740_991,
+            9_007_199_254_740_992,
+            9_007_199_254_740_993,
+            9_999_999_999_999_999_999,
+            123_456_789_012_345_678,
+            16_777_215,
+            16_777_216,
+            16_777_217,
+        ];
+        let mut buf = [0_u8; 20];
+        for &val in &seeds {
+            let len = to_digits(val, &mut buf);
+            for exp in -19..=19 {
+                let fast64 = DOUBLE.magnitude(&buf[..len], exp, false);
+                let slow64 = DOUBLE.magnitude_limbs(&buf[..len], exp, false);
+                assert_eq!(fast64, slow64, "f64 mismatch for val={val} exp={exp}");
+                let fast32 = SINGLE.magnitude(&buf[..len], exp, false);
+                let slow32 = SINGLE.magnitude_limbs(&buf[..len], exp, false);
+                assert_eq!(fast32, slow32, "f32 mismatch for val={val} exp={exp}");
+            }
+        }
+        // Deterministic pseudo-random sweep covering saved-value shapes across [-19, 19].
+        let mut state: u64 = 14_695_981_039_346_656_037;
+        for step in 0..4_000_u64 {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let max_digits = ((step % 19) + 1) as u32;
+            let modulus = if max_digits == 19 { 10_000_000_000_000_000_000_u64 } else { 10_u64.pow(max_digits) };
+            let val = (state % modulus).max(1);
+            let exp = ((state >> 40) % 39) as i64 - 19;
+            let len = to_digits(val, &mut buf);
+            assert_eq!(DOUBLE.magnitude(&buf[..len], exp, false), DOUBLE.magnitude_limbs(&buf[..len], exp, false));
+            assert_eq!(SINGLE.magnitude(&buf[..len], exp, false), SINGLE.magnitude_limbs(&buf[..len], exp, false));
+        }
     }
 }

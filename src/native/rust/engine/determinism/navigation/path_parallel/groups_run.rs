@@ -7,18 +7,42 @@ use core::mem::offset_of;
 
 use x4::data::{navigation_agent, thread_state};
 use x4::guard;
+use x4::mem::prefetch;
 use x4::thread::{switch_to_thread, yield_processor};
-use x4::{Address, Ordering, gate, lockstep, os};
+use x4::{Address, Ordering, gate, lockstep, os, perf_hooks};
 
 use super::c_api;
 use super::keyed_turns::by_key;
 use super::keys_stage::{keys_work, tail_work};
 use super::state::STATE;
-use super::tables_make::{fail_at, id, task, task_at, task_next, tls_here, us};
-use super::types::{AgentFn, Group, Job, PHASE_KEYS, PHASE_TAIL, TOKENS, TRAVEL_DOMAIN, Task, Token};
+use super::tables_make::{fail_at, tls_here, us};
+use super::types::{
+    AgentFn, Group, Job, List, MAX_BATCHES, PHASE_KEYS, PHASE_TAIL, TOKENS, TRAVEL_DOMAIN, Task, Token,
+};
+use super::update_replay::{help_walk_check, record_spliced};
+use super::walk_finish::help_hashes;
 
-/// Spins before a waiting worker gives its time slice away.
+/// Spins before a waiting worker gives its time slice away (default mode).
 const SPINS_BEFORE_SWITCH: u32 = 256;
+/// Extended spin window under `X4MP_OWN_PATH=2` so short barrier waits wake without OS syscall latency.
+const SPINS_BEFORE_SWITCH_FAST: u32 = 1024;
+/// Maximum coalesced claim width for full-update singletons under `X4MP_OWN_PATH=2`.
+const FULL_SINGLETON_MAX_CHUNK: i32 = 4;
+/// Maximum coalesced claim width for cheap-update singletons under `X4MP_OWN_PATH=2`.
+const CHEAP_SINGLETON_MAX_CHUNK: i32 = 32;
+/// Number of upcoming groups ahead to prefetch while running a coalesced singleton chunk.
+const PREFETCH_AHEAD: i32 = 2;
+
+/// Current claiming granularity tier for guided work-aware chunking under `X4MP_OWN_PATH=2`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChunkTier {
+    /// Multi-agent formations (claim 1 group at a time for zero straggler imbalance).
+    Multi,
+    /// Full-update singletons (small guided chunks up to `FULL_SINGLETON_MAX_CHUNK`).
+    FullSingleton,
+    /// Cheap-update singletons (guided chunks up to `CHEAP_SINGLETON_MAX_CHUNK`, tapering to 1 at tail).
+    CheapSingleton,
+}
 
 /// The four words of X4's thread block an update reads, as they were before the pass touched them.
 pub struct ThreadContext {
@@ -59,6 +83,85 @@ impl ThreadContext {
     }
 }
 
+/// Pass-invariant pointers, flags, and precomputed per-batch RNG seeds hoisted once per worker `work()`.
+struct WorkCtx {
+    /// Calling thread's X4 TLS block.
+    tls: Address,
+    /// Resolved agent update function pointer.
+    update: AgentFn,
+    /// Pass delta time.
+    dt: f32,
+    /// Pass game time.
+    time: f64,
+    /// Active keyed-turn period (0: X4's cursor deal).
+    now: u32,
+    /// Hoisted `actor_all_on() != 0`.
+    actor_all: bool,
+    /// Hoisted `lean_mode() != 0`.
+    lean: bool,
+    /// Hoisted `dock_mode() != 0`.
+    dock_on: bool,
+    /// Base of `ppar_tasks`.
+    tasks: Address,
+    /// Base of `ppar_ids`.
+    ids: Address,
+    /// Base of `ppar_klass`.
+    klass: Address,
+    /// Precomputed per-batch base RNG seeds for mapped tasks (`lockstep::seed` hoisted out of 9,919 loop).
+    batch_seeds: [u64; MAX_BATCHES],
+}
+
+impl WorkCtx {
+    /// Capture all pass-invariant state once before claiming groups on this worker thread.
+    fn capture(tls: Address, update: AgentFn) -> Self {
+        let actor_all = c_api::actor_all_on() != 0;
+        let mut batch_seeds = [0u64; MAX_BATCHES];
+        if actor_all {
+            let tick = gate::tick();
+            let batches = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
+            for (b, slot) in batch_seeds.iter_mut().enumerate().take(batches) {
+                let ordinal = STATE.jobs.at(b).ordinal;
+                *slot = lockstep::seed(TRAVEL_DOMAIN, tick, u64::from(ordinal), 0, 0, 0);
+            }
+        }
+        let tables = &STATE.tables;
+        Self {
+            tls,
+            update,
+            dt: STATE.dt.get(),
+            time: STATE.time.get(),
+            now: STATE.now.get(),
+            actor_all,
+            lean: c_api::lean_mode() != 0,
+            dock_on: c_api::dock_mode() != 0,
+            tasks: Address::new(tables.tasks.get() as usize),
+            ids: Address::new(tables.ids.get() as usize),
+            klass: Address::new(tables.klass.get() as usize),
+            batch_seeds,
+        }
+    }
+
+    /// Address of task `i` in `ppar_tasks`.
+    #[inline]
+    fn task_at(&self, i: u32) -> Address {
+        self.tasks.offset(i as usize * size_of::<Task>())
+    }
+}
+
+/// Prefetch the hot cache lines of an upcoming `NavigationAgent` (`PATH_FIRST`, `STATE_BANKS`, `COMPONENT`,
+/// `FORMATION`) — 4 lines avoids L1d/L2 pollution across 2-client concurrent passes.
+#[inline]
+fn prefetch_agent(agent: usize) {
+    if agent == 0 {
+        return;
+    }
+    let a = Address::new(agent);
+    prefetch(a.offset(navigation_agent::PATH_FIRST));
+    prefetch(a.offset(navigation_agent::STATE_BANKS));
+    prefetch(a.offset(navigation_agent::COMPONENT));
+    prefetch(a.offset(navigation_agent::FORMATION));
+}
+
 /// Token `i` (the last one, TOKENS, is the pathing thread's own).
 pub fn token_at(i: usize) -> Address {
     Address::new(STATE.tokens.as_ptr() as usize).offset(i * size_of::<Token>())
@@ -71,7 +174,9 @@ pub fn read(t: Address, field: usize) -> i32 {
 
 /// One round of a spin wait: the processor told first, then the time slice given away.
 pub fn spin(spins: &mut u32) {
-    if *spins < SPINS_BEFORE_SWITCH {
+    let limit =
+        if perf_hooks::m2_own_path_mode() == 2 { SPINS_BEFORE_SWITCH_FAST } else { SPINS_BEFORE_SWITCH };
+    if *spins < limit {
         yield_processor();
     } else {
         switch_to_thread();
@@ -81,6 +186,7 @@ pub fn spin(spins: &mut u32) {
 
 /// The chain word of batch `b` (C's `&ppar_jobs[b].chain`): only the group holding the batch's unkeyed agents
 /// writes it.
+#[inline]
 fn chain_at(b: u16) -> Address {
     Address::new(STATE.jobs.as_ptr() as usize)
         .offset(usize::from(b) * size_of::<Job>() + offset_of!(Job, chain))
@@ -97,62 +203,119 @@ fn agent_update() -> Option<AgentFn> {
     })
 }
 
-/// The tasks of one group updated in turn (keyed: in key order) on the thread whose block is `tls`; how many
-/// were handed path_lean's hint.
-fn run_tasks(group: Group, tls: Address, update: AgentFn) -> i64 {
+/// Execute one task `i` using hoisted `ctx`; returns 1 if path_lean hint was issued, else 0.
+#[inline]
+fn run_one_task(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize) -> i64 {
+    let batch = k_addr.offset(offset_of!(Task, batch)).load_plain::<u16>();
+    let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
+    let mapped = k_addr.offset(offset_of!(Task, mapped)).load_plain::<u8>();
+    // Keyed: the agent keys the word itself. Unkeyed: its batch's word, held by this group only.
+    let carries = mapped == 0 || !ctx.actor_all;
+    let word =
+        if carries { chain_at(batch).load_plain::<u64>() } else { ctx.batch_seeds[usize::from(batch)] };
+    ctx.tls.offset(thread_state::RNG_STATE).store_plain::<u64>(word);
     let mut hinted = 0i64;
-    ThreadContext::clear(tls);
-    let mut i = if STATE.now.get() != 0 && group.count > 1 { by_key(group.first) } else { group.first };
-    while i != u32::MAX {
-        let k = task(i);
-        let chain = chain_at(k.batch);
-        let ordinal = STATE.jobs.at(usize::from(k.batch)).ordinal;
-        // Keyed: the agent keys the word itself. Unkeyed: its batch's word, held by this group only.
-        let carries = k.mapped == 0 || c_api::actor_all_on() == 0;
-        let word = if carries {
-            chain.load_plain::<u64>()
-        } else {
-            lockstep::seed(TRAVEL_DOMAIN, gate::tick(), u64::from(ordinal), 0, 0, 0)
-        };
-        tls.offset(thread_state::RNG_STATE).store_plain::<u64>(word);
-        if c_api::lean_mode() != 0 && k.mapped != 0 {
-            let klass = Address::new(STATE.tables.klass.get() as usize).offset(i as usize * size_of::<u32>());
-            let klass = klass.load_plain::<u32>();
-            if klass != u32::MAX {
-                c_api::hint_set(Address::new(k.agent), id(i), klass);
-                hinted += 1;
-            }
+    if ctx.lean && mapped != 0 {
+        let klass = ctx.klass.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
+        if klass != u32::MAX {
+            let id = ctx.ids.offset(i as usize * size_of::<u64>()).load_plain::<u64>();
+            c_api::hint_set(Address::new(agent), id, klass);
+            hinted = 1;
         }
-        let list = task_at(i).offset(offset_of!(Task, list));
-        c_api::dock_enter(i, Address::new(k.agent));
-        update(k.agent as *mut c_void, list.as_c().cast(), STATE.dt.get(), STATE.time.get(), k.cheap);
-        c_api::dock_leave(i, Address::new(k.agent));
+    }
+    let list = k_addr.offset(offset_of!(Task, list));
+    if ctx.dock_on {
+        c_api::dock_enter(i, Address::new(agent));
+    }
+    (ctx.update)(agent as *mut c_void, list.as_c().cast(), ctx.dt, ctx.time, cheap);
+    if ctx.dock_on {
+        c_api::dock_leave(i, Address::new(agent));
+    }
+    if hinted != 0 {
         c_api::hint_clear();
-        if carries {
-            chain.store_plain::<u64>(tls.offset(thread_state::RNG_STATE).load_plain::<u64>());
-        }
-        i = task_next(i);
+    }
+    if list.offset(offset_of!(List, size)).load_plain::<u64>() != 0 {
+        record_spliced(i);
+    }
+    if carries {
+        chain_at(batch).store_plain::<u64>(ctx.tls.offset(thread_state::RNG_STATE).load_plain::<u64>());
     }
     hinted
 }
 
-/// One group run on the thread whose block is `tls`; the block's words and path_lean's hint put back however
-/// the updates end (C's `__finally`).
-fn run_group(group: Group, tls: Address) {
-    let Some(update) = agent_update() else {
-        return;
-    };
-    let saved = ThreadContext::save(tls);
-    let hinted = guard::finally(
-        || run_tasks(group, tls, update),
-        || {
-            c_api::hint_clear();
-            saved.restore(tls);
-        },
-    );
-    if hinted != 0 {
-        // once per group: no shared counter per agent
-        STATE.counters.hints.fetch_add(hinted, Ordering::SeqCst);
+/// The tasks of one group updated in turn (keyed: in key order) using hoisted `ctx`; returns hints issued.
+#[inline]
+fn run_tasks(ctx: &WorkCtx, group: Group) -> i64 {
+    ThreadContext::clear(ctx.tls);
+    if group.count <= 1 {
+        let i = group.first;
+        let k_addr = ctx.task_at(i);
+        return run_one_task(ctx, i, k_addr, k_addr.load_plain::<usize>());
+    }
+    let mut hinted = 0i64;
+    let mut i = if ctx.now != 0 { by_key(group.first) } else { group.first };
+    while i != u32::MAX {
+        let k_addr = ctx.task_at(i);
+        let agent = k_addr.load_plain::<usize>();
+        let next = k_addr.offset(offset_of!(Task, next)).load_plain::<u32>();
+        if next != u32::MAX {
+            let next_task = ctx.task_at(next);
+            prefetch(next_task);
+            prefetch_agent(next_task.load_plain::<usize>());
+        }
+        hinted += run_one_task(ctx, i, k_addr, agent);
+        i = next;
+    }
+    hinted
+}
+
+/// Atomically add `delta` to an aligned `i32` counter via `compare_exchange_i32`; returns previous value.
+#[inline]
+fn add_i32(at: Address, delta: i32) -> i32 {
+    if delta == 1 {
+        return at.increment_i32() - 1;
+    }
+    let mut cur = at.compare_exchange_i32(0, 0);
+    loop {
+        let prev = at.compare_exchange_i32(cur, cur.wrapping_add(delta));
+        if prev == cur {
+            return cur;
+        }
+        cur = prev;
+    }
+}
+
+/// Clamp a coalesced claim `[lo, lo + want)` against `total`, returning `(lo, hi)` when non-empty.
+pub(super) fn clamp_chunk(lo: i32, want: i32, total: i32) -> Option<(i32, i32)> {
+    if lo < 0 || lo >= total || want <= 0 {
+        return None;
+    }
+    Some((lo, lo.saturating_add(want).min(total)))
+}
+
+/// Guided chunk width for `tier` given `remaining` unclaimed groups (tapers cleanly to 1 at the tail).
+pub(super) fn next_chunk_size(tier: ChunkTier, remaining: i32) -> i32 {
+    if remaining <= 1 {
+        return 1;
+    }
+    match tier {
+        ChunkTier::Multi => 1,
+        ChunkTier::FullSingleton => (remaining / 8).clamp(1, FULL_SINGLETON_MAX_CHUNK),
+        ChunkTier::CheapSingleton => (remaining / 16).clamp(1, CHEAP_SINGLETON_MAX_CHUNK),
+    }
+}
+
+/// Advance claiming tier based on the group just executed (`Multi -> FullSingleton -> CheapSingleton`).
+#[inline]
+fn advance_tier(tier: ChunkTier, group: Group) -> ChunkTier {
+    if group.count > 1 {
+        tier
+    } else if group.pad == 0 {
+        ChunkTier::CheapSingleton
+    } else if tier == ChunkTier::Multi {
+        ChunkTier::FullSingleton
+    } else {
+        tier
     }
 }
 
@@ -163,19 +326,74 @@ pub fn work(t: Address) -> u32 {
         fail_at(c"tls");
         return 0;
     }
-    let mut ran = 0u32;
+    let Some(update) = agent_update() else {
+        return 0;
+    };
     let q0 = os::performance_counter();
-    loop {
-        let i = t.offset(offset_of!(Token, next)).increment_i32() - 1;
-        if i >= read(t, offset_of!(Token, total)) {
-            break;
-        }
-        let schedule = Address::new(STATE.tables.schedule.get() as usize);
-        let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
-        let groups = Address::new(STATE.tables.groups.get() as usize);
-        run_group(groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>(), tls);
-        ran += 1;
-        t.offset(offset_of!(Token, done)).increment_i32();
+    let schedule = Address::new(STATE.tables.schedule.get() as usize);
+    let groups = Address::new(STATE.tables.groups.get() as usize);
+    let next_at = t.offset(offset_of!(Token, next));
+    let done_at = t.offset(offset_of!(Token, done));
+    let total = read(t, offset_of!(Token, total));
+    let coalesce = perf_hooks::m2_own_path_mode() == 2;
+    let ctx = WorkCtx::capture(tls, update);
+    let saved = ThreadContext::save(tls);
+    let (ran, hinted) = guard::finally(
+        || {
+            let mut local_ran = 0u32;
+            let mut local_hinted = 0i64;
+            if coalesce {
+                let mut tier = ChunkTier::Multi;
+                let mut chunk = 1i32;
+                loop {
+                    let lo = add_i32(next_at, chunk);
+                    let Some((start, end)) = clamp_chunk(lo, chunk, total) else {
+                        break;
+                    };
+                    for idx in start..end {
+                        let ahead = idx + PREFETCH_AHEAD;
+                        if ahead < end {
+                            let ag = schedule.offset(ahead as usize * size_of::<u32>()).load_plain::<u32>();
+                            let next_first =
+                                groups.offset(ag as usize * size_of::<Group>()).load_plain::<Group>().first;
+                            prefetch_agent(ctx.task_at(next_first).load_plain::<usize>());
+                        }
+                        let g = schedule.offset(idx as usize * size_of::<u32>()).load_plain::<u32>();
+                        let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
+                        tier = advance_tier(tier, group);
+                        local_hinted += run_tasks(&ctx, group);
+                    }
+                    local_ran += (end - start) as u32;
+                    chunk = next_chunk_size(tier, total - end);
+                }
+                if local_ran != 0 {
+                    // Single deferred `done` flush per worker removes ~5,000 shared cache-line bounces.
+                    let _ = add_i32(done_at, local_ran as i32);
+                }
+            } else {
+                loop {
+                    let i = next_at.increment_i32() - 1;
+                    if i >= total {
+                        break;
+                    }
+                    let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
+                    let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
+                    local_hinted += run_tasks(&ctx, group);
+                    local_ran += 1;
+                    done_at.increment_i32();
+                }
+            }
+            (local_ran, local_hinted)
+        },
+        || {
+            if ctx.lean {
+                c_api::hint_clear();
+            }
+            saved.restore(tls);
+        },
+    );
+    if hinted != 0 {
+        STATE.counters.hints.fetch_add(hinted, Ordering::SeqCst);
     }
     let q1 = os::performance_counter();
     if ran != 0 {
@@ -192,12 +410,20 @@ pub fn helper(t: Address) {
     }
     let mut spins = 0u32;
     while read(t, offset_of!(Token, phase)) == PHASE_KEYS {
+        if help_hashes(t) {
+            spins = 0;
+            continue;
+        }
         spin(&mut spins);
     }
     let ran = work(t);
     if read(t, offset_of!(Token, own)) != 0 {
         let mut spins = 0u32;
         while read(t, offset_of!(Token, phase)) != PHASE_TAIL {
+            if help_walk_check(t) {
+                spins = 0;
+                continue;
+            }
             spin(&mut spins);
         }
         tail_work(t);
@@ -222,4 +448,34 @@ pub fn token_take() -> Address {
     let own = token_at(TOKENS);
     own.offset(offset_of!(Token, refs)).store_plain::<i32>(1);
     own
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CHEAP_SINGLETON_MAX_CHUNK, ChunkTier, FULL_SINGLETON_MAX_CHUNK, clamp_chunk, next_chunk_size,
+    };
+
+    /// Coalesced chunk claiming partitions all indices cleanly without overlap or overshoot.
+    #[test]
+    fn clamp_chunk_covers_range_exactly() {
+        assert_eq!(clamp_chunk(0, 1, 35), Some((0, 1)));
+        assert_eq!(clamp_chunk(1, 16, 35), Some((1, 17)));
+        assert_eq!(clamp_chunk(17, 16, 35), Some((17, 33)));
+        assert_eq!(clamp_chunk(33, 16, 35), Some((33, 35)));
+        assert_eq!(clamp_chunk(35, 16, 35), None);
+        assert_eq!(clamp_chunk(-1, 16, 35), None);
+    }
+
+    /// Guided chunking scales up for cheap singletons and tapers smoothly to 1 at the pass tail.
+    #[test]
+    fn next_chunk_size_scales_and_tapers() {
+        assert_eq!(next_chunk_size(ChunkTier::Multi, 4000), 1);
+        assert_eq!(next_chunk_size(ChunkTier::FullSingleton, 1000), FULL_SINGLETON_MAX_CHUNK);
+        assert_eq!(next_chunk_size(ChunkTier::FullSingleton, 12), 1);
+        assert_eq!(next_chunk_size(ChunkTier::CheapSingleton, 3000), CHEAP_SINGLETON_MAX_CHUNK);
+        assert_eq!(next_chunk_size(ChunkTier::CheapSingleton, 64), 4);
+        assert_eq!(next_chunk_size(ChunkTier::CheapSingleton, 15), 1);
+        assert_eq!(next_chunk_size(ChunkTier::CheapSingleton, 0), 1);
+    }
 }

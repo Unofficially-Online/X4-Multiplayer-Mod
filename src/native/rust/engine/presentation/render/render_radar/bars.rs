@@ -1,5 +1,7 @@
 //! Compare the radar's requested camera with the one used for the displayed bank.
 //! The original call, memory protection, diagnostics and late-call lifetime stay in C.
+use core::sync::atomic::{AtomicI32, Ordering};
+
 use x4::math::{acos, sqrt};
 use x4::{Address, CText};
 
@@ -10,6 +12,8 @@ use super::{c_api, frames_compute, pins_verify, x4_needs as fact};
 const OBSERVE: i32 = 1;
 /// Return the displayed bank's pose after measuring the error.
 const DRAWN: i32 = 2;
+/// Requested mode kept across pending startup and restore while `rrbars.mode` stays the live hook mode.
+static ARMED_MODE: AtomicI32 = AtomicI32::new(OFF);
 
 /// Accept the same strings as the Lua switch, including the boolean alias.
 pub fn mode(text: &[u8]) -> i32 {
@@ -26,8 +30,13 @@ pub fn arm(request: i32, started: bool) -> bool {
         return false;
     }
     if started {
-        return c_api::bars_armed() != 0 && c_api::bars_mode() == request;
+        if c_api::bars_armed() == 0 {
+            return false;
+        }
+        let live = c_api::bars_mode();
+        return live == request || (live == OFF && ARMED_MODE.load(Ordering::Acquire) == request);
     }
+    ARMED_MODE.store(request, Ordering::Release);
     c_api::bars_enable();
     c_api::bars_pending(request);
     c_api::bars_stage(CText::of(c"pending"));

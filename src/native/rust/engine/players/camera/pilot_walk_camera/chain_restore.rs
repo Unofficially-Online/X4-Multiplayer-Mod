@@ -12,6 +12,21 @@ const ACCESS_VIOLATION: u32 = 0xc000_0005;
 /// An access violation's first parameter for an instruction fetch (a call through NULL).
 const EXECUTE_FAULT: usize = 8;
 
+/// CAS-restore the camera chain without running frame-thread shake ageing (safe for helper scopes).
+pub fn leave_without_age() {
+    if !STATE.open.is_set() {
+        return;
+    }
+    STATE.open.set(false);
+    super::offset_hold::leave();
+    let camera = STATE.camera.get();
+    let chain = camera.offset(camera::MOVEMENT_CONTROLLER);
+    let put = STATE.put.get().value() as u64;
+    if chain.compare_exchange_u64(put, STATE.saved.get().value() as u64) != put {
+        STATE.lost.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// In pres_leave: X4's chain back on the scope's camera unless X4 wrote it in the scope (then lost and left as
 /// X4's), then the ageing (pwcam_leave).
 pub fn leave() {

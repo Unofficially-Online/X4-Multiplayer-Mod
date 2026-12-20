@@ -1,15 +1,63 @@
-//! The frame's display time (C's dclk_frame_enter / _leave): one slot 10 call on the MoveWorker, before X4's
-//! render. The step's thread time advanced by the display offset, at most one step either way, never back.
+//! The frame's display time (C's dclk_frame_enter / _leave): one slot 10 call on the MoveWorker (or a
+//! presentation helper), before X4's render. The step's thread time advanced by the display offset, at most one
+//! step either way, never back.
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use x4::data::render;
-use x4::image;
+use x4::{image, os};
 
 use super::c_api;
 use super::state::STATE;
+
+/// The OS thread ID currently inside `enter()`..`leave()` (0 when outside slot 10).
+static OWNER_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// The OS thread ID that opened the current slot 10 display-clock frame (0 when closed).
+pub fn owner_thread() -> u32 {
+    OWNER_THREAD.load(Ordering::Acquire)
+}
+
+/// Pure check of whether an active display-clock frame matches the caller's thread and `step_time`.
+fn frame_time_for(
+    mode: i32,
+    valid: i32,
+    owner: u32,
+    caller: u32,
+    frame_t: f64,
+    frame_d: f64,
+    step_time: f64,
+) -> Option<f64> {
+    if mode == 0
+        || valid == 0
+        || owner == 0
+        || owner != caller
+        || frame_t != step_time
+        || !frame_d.is_finite()
+    {
+        return None;
+    }
+    Some(frame_d)
+}
+
+/// This frame's monotonic display time when `display_clock` is active on this thread for `step_time`.
+pub fn frame_time(step_time: f64) -> Option<f64> {
+    let frame = &STATE.frame;
+    frame_time_for(
+        STATE.mode.get(),
+        frame.valid.get(),
+        owner_thread(),
+        os::thread_id(),
+        frame.t.get(),
+        frame.d.get(),
+        step_time,
+    )
+}
 
 /// This frame's display time for the named draws, and the half of the render lists this call writes.
 pub fn enter() {
     let frame = &STATE.frame;
     frame.valid.set(0);
+    OWNER_THREAD.store(0, Ordering::Release);
     if STATE.mode.get() == 0 {
         return;
     }
@@ -69,6 +117,7 @@ pub fn enter() {
     frame.t.set(t);
     frame.d.set(d);
     frame.s.set(s);
+    OWNER_THREAD.store(os::thread_id(), Ordering::Release);
     frame.valid.set(1);
     frame.frames.bump();
     // The half this slot 10 call writes: the main thread draws it after its next flip.
@@ -83,4 +132,22 @@ pub fn enter() {
 /// After X4's render in slot 10: no display time until the next call.
 pub fn leave() {
     STATE.frame.valid.set(0);
+    OWNER_THREAD.store(0, Ordering::Release);
+}
+
+/// Frame display-time sharing checks, independent of X4 memory.
+#[cfg(test)]
+mod tests {
+    use super::frame_time_for;
+
+    /// Active slot 10 frame shares its monotonic display time only on the owning thread for matching step time.
+    #[test]
+    fn frame_time_requires_active_matching_owner() {
+        assert_eq!(frame_time_for(1, 1, 42, 42, 100.0, 100.015, 100.0), Some(100.015));
+        assert_eq!(frame_time_for(0, 1, 42, 42, 100.0, 100.015, 100.0), None);
+        assert_eq!(frame_time_for(1, 0, 42, 42, 100.0, 100.015, 100.0), None);
+        assert_eq!(frame_time_for(1, 1, 42, 99, 100.0, 100.015, 100.0), None);
+        assert_eq!(frame_time_for(1, 1, 42, 42, 100.0, 100.015, 100.033), None);
+        assert_eq!(frame_time_for(1, 1, 42, 42, 100.0, f64::NAN, 100.0), None);
+    }
 }

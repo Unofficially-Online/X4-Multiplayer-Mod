@@ -10,6 +10,7 @@ use super::state::STATE;
 /// The stop: X4's bytes back where the sites are still ours (take, sound, music: C's order); the hook off
 /// (C: laud_restore).
 pub fn restore() {
+    let _ = super::super::p2_sensory::restore();
     if STATE.installed.get() != 0 {
         let mut clean: c_int = c_api::alert_restore();
         if c_api::take_site_ours() {
@@ -51,6 +52,7 @@ pub fn reset() {
         counter.store(0, Ordering::SeqCst);
     }
     c_api::alert_reset();
+    super::super::p2_sensory::reset();
     STATE.last.set(0);
     STATE.walk_off.set(0);
 }

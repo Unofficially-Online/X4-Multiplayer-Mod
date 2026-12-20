@@ -135,6 +135,11 @@ static hash_kept_t hash_kept_table[HASH_KEPT_SLOTS];
 static SRWLOCK hash_kept_lock = SRWLOCK_INIT;
 static volatile LONG64 hash_calls, hash_kept_hits, hash_hashed, hash_kept_full;
 static uint64_t hash_kept_bytes; /* under hash_kept_lock */
+/* Cut 3 (X4MP_PIN_STRIDE, default off; pins.h): the pin stride of the frame's checks now (0: every pin in full),
+ * full checks and calls answered from an earlier full pass under it, and the most calls of one pin from one of its
+ * full checks to the next (never above the stride). Main thread. */
+static unsigned pin_stride;
+static volatile LONG64 pin_stride_full, pin_stride_skipped, pin_stride_gap;
 
 /* ---- the declared state's digest (gate.sha256) ---- */
 

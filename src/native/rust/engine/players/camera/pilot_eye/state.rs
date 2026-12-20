@@ -1,6 +1,8 @@
 //! What the pilot eye keeps. X4's functions and the vtable copy: set at pilot_present's arming (frame thread);
 //! this tick's pose and the scope's blocks and saved pointers: the frame thread; counters interlocked; the status
 //! fragment from any thread. The float blocks come first: 16-byte aligned, as X4's SSE code reads them.
+use core::sync::atomic::{AtomicU32, AtomicUsize};
+
 use x4::c::Opaque;
 use x4::{Address, AtomicI64, CText, Cell, Flag};
 
@@ -137,3 +139,25 @@ pub static STATE: State = State {
     anchor_published: Cell::new(0),
     anchor_scopes: AtomicI64::new(0),
 };
+
+/// Padded 16-byte-aligned 96-byte pose block (64-byte PosRot + 32-byte scale guard) for helper/active scopes.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub struct PaddedBlock(pub [f32; 24]);
+
+/// Default padded block with zero pose and unit trailing scale guard (`1.0f`).
+pub const ZERO_PADDED: PaddedBlock = PaddedBlock([
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    1.0, 1.0, 1.0,
+]);
+
+/// Presentation helper thread ID holding an active vtable-free `pilot_eye` scope (`0` = none).
+pub static HELPER_TID: AtomicU32 = AtomicU32::new(0);
+/// Canonical player's `FirstPersonController` address matched by the `0xd81ec0` helper hook (`0` = none).
+pub static HELPER_CTL: AtomicUsize = AtomicUsize::new(0);
+/// Dedicated 96-byte padded published eye pose block owned exclusively by the presentation helper scope.
+pub static HELPER_BLOCK: Cell<PaddedBlock> = Cell::new(ZERO_PADDED);
+/// Dedicated 96-byte padded resting HUD anchor block owned exclusively by the presentation helper scope.
+pub static HELPER_ANCHOR_BLOCK: Cell<PaddedBlock> = Cell::new(ZERO_PADDED);
+/// Dedicated 96-byte padded per-bank resting anchor blocks isolated from `STATE.fpc_pose` when `pres_hooks` is active.
+pub static SAFE_ANCHOR_BLOCKS: [Cell<PaddedBlock>; 2] = [Cell::new(ZERO_PADDED), Cell::new(ZERO_PADDED)];

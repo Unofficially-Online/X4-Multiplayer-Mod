@@ -12,6 +12,13 @@ static int gravidar_again_reused;
 static uint64_t gravidar_time_again;
 static uint64_t gravidar_time_syncs, gravidar_time_stale;
 static volatile LONG64 gravidar_time_failures;
+/* The in-place reload's radar clock (gravidar_again_zero, gravidar_early_clamp): armed by the start menu's
+ * reset (native_gate_gravidar_again_zero), the thread's block found there, the clocks zeroed / left (worker
+ * busy), the clock found (ms), the clamps before the first gated frame; at the first sync X4's threads ahead. */
+static int gravidar_again_armed;
+static unsigned char *gravidar_again_slot;
+static uint64_t gravidar_again_zeroed, gravidar_again_busy, gravidar_again_clock_ms, gravidar_early_clamped;
+static uint64_t gravidar_threads_ahead, gravidar_threads_lead_ms;
 #define GRAVIDAR_TIME_LOCK X4_RVA_TIMER_BASE_LOCK
 #define GRAVIDAR_TIME_GLOBAL X4_RVA_TIMER_GAME_TIME
 /* The idle worker's thread: its RNG word keyed and its game time synced for the pass (gravidar_frame,
@@ -38,6 +45,9 @@ static int gravidar_thread_prepare(void) {
         now = *(double *)(X4P(GRAVIDAR_TIME_GLOBAL));
         LeaveCriticalSection(lock);
         memcpy(&before, gravidar_thread_slot + 0x300, 8);
+        if (!gravidar_time_syncs) {
+            gravidar_threads_ahead = gravidar_threads_ahead_scan(now, &gravidar_threads_lead_ms);
+        }
         if (isfinite(now) && now < before && gravidar_again_reused && !gravidar_time_syncs &&
             !gravidar_time_again) {
             before = 0.0;
@@ -54,6 +64,67 @@ static int gravidar_thread_prepare(void) {
         memcpy(gravidar_thread_slot + 0x300, &now, 8);
         ++gravidar_time_syncs;
     }
+    return 1;
+}
+
+/* ---- The in-place reload's radar clock ----
+ * The radar thread outlives an in-place reload (the resync) and keeps the finished session's clock, ahead of
+ * the save's time. A pass of the load, before the first gated frame, stamps its events with that clock: due
+ * at a later, per-PC step (a fight script woke on one PC only). At the start menu before the next session
+ * (core/gate.c lua_again_clock_reset, the radar worker idle) the clock goes back to a fresh process's 0;
+ * until the first gated frame a pass never starts on a clock ahead of the world's. A first load is untouched. */
+static int gravidar_again_zero_at(void *block, int idle, int armed) {
+    unsigned char *const slot = block;
+    gravidar_again_armed = armed;
+    gravidar_again_slot = armed ? slot : NULL;
+    if (!armed || !slot) {
+        return 0;
+    }
+    if (!idle) {
+        ++gravidar_again_busy;
+        return 0;
+    }
+    double before;
+    const double zero = 0.0;
+    memcpy(&before, slot + 0x300, 8);
+    if (before == 0.0) {
+        return 0;
+    }
+    const int plain = isfinite(before) && before > 0.0 && before < 1e12;
+    gravidar_again_clock_ms = plain ? (uint64_t)(before * 1000.0) : 0;
+    memcpy(slot + X4_OFF_THREAD_GAME_TIME_PREVIOUS, &zero, 8);
+    memcpy(slot + 0x300, &zero, 8);
+    ++gravidar_again_zeroed;
+    return 1;
+}
+static int gravidar_again_zero(int armed) {
+    if (!armed) {
+        return gravidar_again_zero_at(NULL, 0, 0);
+    }
+    return gravidar_again_zero_at(gravidar_find_slot(), gravidar_worker_idle(2000), 1);
+}
+/* A pass let through before the first gated frame (gravidar_defer): the reused thread's clock no later than the
+ * world's. */
+static int gravidar_early_clamp(void) {
+    unsigned char *const slot = gravidar_again_slot;
+    if (!gravidar_again_armed || !gravidar_again_reused || !slot) {
+        return 0;
+    }
+    double now, before, previous;
+    memcpy(&before, slot + 0x300, 8);
+    CRITICAL_SECTION *lock = (CRITICAL_SECTION *)(X4P(GRAVIDAR_TIME_LOCK));
+    EnterCriticalSection(lock);
+    now = *(double *)(X4P(GRAVIDAR_TIME_GLOBAL));
+    LeaveCriticalSection(lock);
+    if (!isfinite(now) || !(before > now) || !gravidar_worker_idle(0)) {
+        return 0;
+    }
+    memcpy(&previous, slot + X4_OFF_THREAD_GAME_TIME_PREVIOUS, 8);
+    if (!(previous <= now)) {
+        memcpy(slot + X4_OFF_THREAD_GAME_TIME_PREVIOUS, &now, 8);
+    }
+    memcpy(slot + 0x300, &now, 8);
+    ++gravidar_early_clamped;
     return 1;
 }
 

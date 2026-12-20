@@ -30,13 +30,13 @@ static int mdg_visit_docked(unsigned char *child, void *context) {
     }
     type = (uint32_t)(X4R(vtable));
     if (d->bay) {
-        if (!mdg_is_ship(type) || !mdg_live(child, &runtime, &type)) {
+        if (!mdg_is_ship(type) || !mdg_live_known(child, &runtime)) {
             return 1;
         }
         return mdg_ship_row(w, child, runtime, type, d->bay_key, w->flags | MDG_FLAG_DOCKED, d->aux);
     }
     if (d->depth + 1 >= MDG_DOCK_DEPTH || !(type == MDG_BAY || mdg_bay_holder(type)) ||
-        !mdg_live(child, &runtime, NULL)) {
+        !mdg_live_known(child, &runtime)) {
         return 1;
     }
     return mdg_dock_tree(w, child, d->depth + 1, type == MDG_BAY ? child : NULL);
@@ -59,7 +59,6 @@ static int mdg_dock_tree(mdg_space_walk *w, unsigned char *node, unsigned depth,
 static int mdg_visit_ship(unsigned char *child, void *context) {
     mdg_space_walk *w = context;
     uint64_t runtime = 0;
-    uint32_t type = 0;
     uintptr_t vtable = 0;
     if (++w->children > MDG_SPACE_CHILDREN) {
         return 0;
@@ -72,19 +71,19 @@ static int mdg_visit_ship(unsigned char *child, void *context) {
     const uint32_t klass = (uint32_t)(X4R(vtable));
     const int in_near = (w->flags & MDG_FLAG_NEAR) != 0;
     if (!mdg_is_ship(klass)) {
-        if (in_near && klass == MDG_STATION && mdg_live(child, NULL, NULL)) {
+        if (in_near && klass == MDG_STATION && mdg_live_known(child, NULL)) {
             return mdg_dock_tree(w, child, 0, NULL);
         }
         return 1;
     }
-    if (!mdg_live(child, &runtime, &type) || !mdg_is_ship(type)) {
+    if (!mdg_live_known(child, &runtime)) {
         return 1;
     }
-    if (!mdg_ship_row(w, child, runtime, type, w->space, w->flags, 0)) {
+    if (!mdg_ship_row(w, child, runtime, klass, w->space, w->flags, 0)) {
         return 0;
     }
     /* an L/XL ship of a near space: the ships in its bays (a carrier's) */
-    if (in_near && (type == 0x2b9bff8u || type == 0x2b99a88u)) {
+    if (in_near && (klass == 0x2b9bff8u || klass == 0x2b99a88u)) {
         return mdg_dock_tree(w, child, 0, NULL);
     }
     return 1;

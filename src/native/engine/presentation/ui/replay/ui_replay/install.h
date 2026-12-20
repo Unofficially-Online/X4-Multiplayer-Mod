@@ -91,6 +91,7 @@ static int uirep_write(unsigned rva, const unsigned char *expected, const unsign
     return pview_cas(rva, expected, value, 5);
 }
 static void uirep_uninstall(void) {
+    ppar_ui_thread_restore();
     for (unsigned i = UIREP_SITES; i-- > 0;) {
         if (!(uirep_families & UIREP_FAMILY_TARGET) || !uirep_page ||
             memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_site_patched[i], 5)) {
@@ -206,6 +207,7 @@ static int uirep_install(void) {
         }
     }
     uicode_installed();
+    ppar_ui_thread_install();
     return 1;
 }
 static int uirep_intact(void) {
@@ -303,6 +305,7 @@ static int uirep_pass(uint64_t tick) {
     if (!uirep_intact()) {
         return uirep_fail("ui_hook_lost");
     }
+    ppar_ui_thread_pass(tick);
     return uirep_guard_pass(tick);
 }
 #endif /* X4MP_RUST_UI_REPLAY */
@@ -361,6 +364,7 @@ static int uirep_arm_using(unsigned families) {
     uirep_families = families;
     uirep_failed = 0;
     InterlockedExchange(&uirep_split.apart, 0); /* a new session starts in sync */
+    gate_split_reset(); /* and so does every stop's hold (core/gate/split_hold.h) */
     uirep_stopped = 0;
     uirep_stage_name = "armed";
     uirep_why = "-";

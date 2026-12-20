@@ -69,7 +69,7 @@ const PATHS: [Number; 30] = [
 ];
 
 /// Every other module's counters (AI to shapes), in C's order.
-const MODULES: [Number; 115] = [
+const MODULES: [Number; 119] = [
     (c"ai_restored", c_api::ai_restored_c),
     (c"ai_calls", c_api::ai_calls_c),
     (c"ai_failures", c_api::ai_failures_c),
@@ -174,6 +174,10 @@ const MODULES: [Number; 115] = [
     (c"death_restored", c_api::death_restored_c),
     (c"death_calls", c_api::death_calls_c),
     (c"death_failures", c_api::death_failures_c),
+    (c"breakup_installed", c_api::breakup_installed_c),
+    (c"breakup_keyed", c_api::breakup_keyed_c),
+    (c"breakup_other", c_api::breakup_other_c),
+    (c"breakup_lost", c_api::breakup_lost_c),
     (c"bullet_restored", c_api::bullet_restored_c),
     (c"bullet_calls", c_api::bullet_calls_c),
     (c"bullet_created", c_api::bullet_created_c),
@@ -274,10 +278,15 @@ fn snapshot_boundary(lua: &mut Lua) {
 
 /// flight_init_totals: every ship actor's flight init generation (actor/generation).
 fn flight_init_totals(lua: &mut Lua) {
+    let Some(first) = (0..ACTOR_CAPACITY).find(|&i| c_api::actor_is_ship_c(i + 1) != 0) else {
+        lua.push_text(b"");
+        lua.set_field(-2, c"flight_init_totals");
+        return;
+    };
     let mut out = [0u8; FLIGHT_TEXT];
     let n = {
         let mut row = Row::begin(&mut out);
-        for i in 0..ACTOR_CAPACITY {
+        for i in first..ACTOR_CAPACITY {
             if c_api::actor_is_ship_c(i + 1) != 0 {
                 let separator = if !row.is_empty() { "," } else { "" };
                 row.append_text(separator).append_uint(i + 1);
@@ -292,15 +301,32 @@ fn flight_init_totals(lua: &mut Lua) {
 /// shape_init_totals (actor/record/init total: a ship's two records, a dock's used ones); the docks' extra
 /// records' calls and all their records' calls.
 fn shape_init_totals(lua: &mut Lua) -> (u64, u64) {
+    let docking = c_api::shape_docking_c() != 0;
+    let mut enrolled = [0u8; ACTOR_CAPACITY as usize];
+    let mut any = false;
+    for (idx, slot) in enrolled.iter_mut().enumerate() {
+        let i = idx as u32;
+        let dock = c_api::actor_is_dock_c(i + 1) != 0;
+        if c_api::actor_is_ship_c(i + 1) != 0 || (docking && dock) {
+            *slot = if dock { 2 } else { 1 };
+            any = true;
+        }
+    }
+    if !any {
+        lua.push_text(b"");
+        lua.set_field(-2, c"shape_init_totals");
+        return (0, 0);
+    }
     let (mut extra_calls, mut dock_calls) = (0u64, 0u64);
     let mut out = [0u8; SHAPE_TEXT];
     let n = {
         let mut row = Row::begin(&mut out);
-        for i in 0..ACTOR_CAPACITY {
-            let dock = c_api::actor_is_dock_c(i + 1) != 0;
-            if !(c_api::actor_is_ship_c(i + 1) != 0 || (c_api::shape_docking_c() != 0 && dock)) {
+        for (idx, &kind) in enrolled.iter().enumerate() {
+            if kind == 0 {
                 continue;
             }
+            let i = idx as u32;
+            let dock = kind == 2;
             for j in 0..(if dock { SHAPE_RECORDS } else { 2 }) {
                 if j >= 2 && c_api::shape_extra_record_c(i - DOCK_FIRST_INDEX, j - 2) == 0 {
                     continue;
@@ -343,7 +369,7 @@ pub fn poll(lua: &mut Lua) -> i32 {
         lua.push_nil();
         return 1;
     }
-    lua.new_table(0, 12);
+    lua.new_table(0, 256);
     c_api::push_inputs_c(lua.state());
     stats_first(lua, &s);
     numbers(lua, &SNAPSHOTS);

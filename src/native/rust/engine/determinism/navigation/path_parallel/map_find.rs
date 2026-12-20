@@ -5,58 +5,63 @@ use x4::{Address, lockstep};
 use super::state::STATE;
 use super::types::Slot;
 
-/// Entry `x` of the union-find table.
-fn parent(x: u32) -> u32 {
-    Address::new(STATE.tables.parent.get() as usize).offset(x as usize * size_of::<u32>()).load_plain::<u32>()
-}
-
-/// Entry `x` of the union-find table set to `p`.
-fn set_parent(x: u32, p: u32) {
-    let at = Address::new(STATE.tables.parent.get() as usize).offset(x as usize * size_of::<u32>());
-    at.store_plain::<u32>(p);
-}
-
-/// The root of `x`'s set, the path halved on the way.
-pub fn find(mut x: u32) -> u32 {
-    while parent(x) != x {
-        set_parent(x, parent(parent(x)));
-        x = parent(x);
+/// The root of `x`'s set with path halving using a hoisted `parent_base` pointer.
+#[inline]
+pub fn find_at(parent_base: Address, mut x: u32) -> u32 {
+    loop {
+        let p = parent_base.offset(x as usize * size_of::<u32>()).load_plain::<u32>();
+        if p == x {
+            return x;
+        }
+        let gp = parent_base.offset(p as usize * size_of::<u32>()).load_plain::<u32>();
+        parent_base.offset(x as usize * size_of::<u32>()).store_plain::<u32>(gp);
+        x = gp;
     }
-    x
 }
 
-/// The sets of `a` and `b` joined; the smaller index is the root (deterministic).
-pub fn union(a: u32, b: u32) {
-    let a = find(a);
-    let b = find(b);
+/// The sets of `a` and `b` joined using a hoisted `parent_base` pointer; smaller root wins (deterministic).
+#[inline]
+pub fn union_at(parent_base: Address, a: u32, b: u32) {
+    let a = find_at(parent_base, a);
+    let b = find_at(parent_base, b);
     if a == b {
         return;
     }
     if a < b {
-        set_parent(b, a);
+        parent_base.offset(b as usize * size_of::<u32>()).store_plain::<u32>(a);
     } else {
-        set_parent(a, b);
+        parent_base.offset(a as usize * size_of::<u32>()).store_plain::<u32>(b);
     }
 }
 
-/// The agent's first slot.
-pub fn slot_of(agent: usize) -> u32 {
-    (lockstep::mix(agent as u64) as u32) & STATE.map_mask.get()
+/// The root of `x`'s set, the path halved on the way.
+pub fn find(x: u32) -> u32 {
+    find_at(Address::new(STATE.tables.parent.get() as usize), x)
+}
+
+/// The sets of `a` and `b` joined; the smaller index is the root (deterministic).
+pub fn union(a: u32, b: u32) {
+    union_at(Address::new(STATE.tables.parent.get() as usize), a, b);
+}
+
+/// The agent's first slot using a hoisted `mask`.
+#[inline]
+pub fn slot_of_masked(agent: usize, mask: u32) -> u32 {
+    (lockstep::mix(agent as u64) as u32) & mask
 }
 
 /// Slot `s`'s record in the map.
+#[inline]
 pub fn slot_at(s: u32) -> Address {
     Address::new(STATE.tables.map.get() as usize).offset(s as usize * size_of::<Slot>())
 }
 
-/// The agent's task noted; an agent already in the map keeps its first task (the walk check refuses such a
-/// pass).
-pub fn map_put(agent: usize, task: u32) {
-    let mask = STATE.map_mask.get();
-    let epoch = STATE.map_epoch.get();
-    let mut s = slot_of(agent);
+/// Insert `(agent, task)` starting at precomputed `first_slot` with hoisted `map_base`, `mask`, `epoch`.
+#[inline]
+pub fn map_put_at(map_base: Address, mask: u32, epoch: u32, first_slot: u32, agent: usize, task: u32) {
+    let mut s = first_slot;
     for _ in 0..=mask {
-        let at = slot_at(s);
+        let at = map_base.offset(s as usize * size_of::<Slot>());
         let slot = at.load_plain::<Slot>();
         if slot.epoch != epoch {
             at.store_plain(Slot { agent, task, epoch });
@@ -69,13 +74,12 @@ pub fn map_put(agent: usize, task: u32) {
     }
 }
 
-/// The agent's task in this pass's map, or None.
-pub fn map_get(agent: usize) -> Option<u32> {
-    let mask = STATE.map_mask.get();
-    let epoch = STATE.map_epoch.get();
-    let mut s = slot_of(agent);
+/// Lookup `agent` starting at precomputed `first_slot` with hoisted `map_base`, `mask`, `epoch`.
+#[inline]
+pub fn map_get_at(map_base: Address, mask: u32, epoch: u32, first_slot: u32, agent: usize) -> Option<u32> {
+    let mut s = first_slot;
     for _ in 0..=mask {
-        let slot = slot_at(s).load_plain::<Slot>();
+        let slot = map_base.offset(s as usize * size_of::<Slot>()).load_plain::<Slot>();
         if slot.epoch != epoch {
             return None;
         }
@@ -85,4 +89,12 @@ pub fn map_get(agent: usize) -> Option<u32> {
         s = (s + 1) & mask;
     }
     None
+}
+
+/// The agent's task in this pass's map, or None.
+pub fn map_get(agent: usize) -> Option<u32> {
+    let mask = STATE.map_mask.get();
+    let epoch = STATE.map_epoch.get();
+    let map_base = Address::new(STATE.tables.map.get() as usize);
+    map_get_at(map_base, mask, epoch, slot_of_masked(agent, mask), agent)
 }

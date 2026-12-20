@@ -65,14 +65,38 @@ fn modules_enter() -> Entered {
     Entered { presented, displayed, followed, others, shots, foot, radar, aimed, ring }
 }
 
-/// X4MP_PICTURE=4: X4's own call inside every display module's scope, on the thread that runs it.
-pub(super) fn scoped(body: impl FnOnce()) {
+/// X4MP_PICTURE=4: X4's call inside display scopes; modes 3..=6 acquire SCOPE via window::job_scope_take.
+/// For Client 2 (`pres = Some`), skips drawing if SCOPE timed out so we never draw an un-scoped P1 view.
+pub(super) fn scoped(pres: Option<(crate::perf::pres_hooks::PresBinding, u32)>, body: impl FnOnce()) -> bool {
+    use crate::perf::background::window;
+    let owner = window::job_scope_take();
+    if owner == Some(false) {
+        if pres.is_some() {
+            return false;
+        }
+        body();
+        return true;
+    }
     let entered = modules_enter();
     IN_SLOT.swap(1, Ordering::SeqCst);
-    guard::finally(body, || {
-        IN_SLOT.swap(0, Ordering::SeqCst);
-        modules_leave(&entered);
-    });
+    guard::finally(
+        || match pres {
+            Some((binding, bank)) => {
+                crate::perf::pres_hooks::with_helper_scope(binding, bank, body).is_some()
+            }
+            None => {
+                body();
+                true
+            }
+        },
+        || {
+            IN_SLOT.swap(0, Ordering::SeqCst);
+            modules_leave(&entered);
+            if owner == Some(true) {
+                window::job_scope_give();
+            }
+        },
+    )
 }
 
 /// Every display module's leave, in reverse.
@@ -174,6 +198,12 @@ pub fn move_wrapped(object: Opaque) {
     }
     let word = Word::at(block.offset(thread_state::RNG_STATE)).expect("the frame thread's word");
     c_api::ui_frame(word);
+    // X4MP_PICTURE_WINDOW=4..=6: the window's job joined first, so the sample below reads the bank put back.
+    crate::perf::background::window::before_sample();
+    // X4MP_PICTURE_RING: the step's display sample, once a step, before the stage's early picture can consume it.
+    crate::presentation::render::render_display::step_point();
+    // X4MP_PICTURE_WINDOW: the presentation window's fence; its receipt is this frame's only.
+    crate::perf::background::window::slot10();
     if super::early::consume(object, word) {
         return;
     }

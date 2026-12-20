@@ -1,13 +1,12 @@
-//! X4MP_PICTURE=4's event lock (the perf line's ui_thread guard). X4 delivers every event through one
-//! process-wide listener scratch stack and its depth word, with no lock: two threads that post
-//! or deliver at once corrupt it, and a later delivery calls a pointer that is no listener.
-//! While the parked picture job is in flight, every post (with its queue flush) and every delivery takes one
-//! recursive lock, on the helper and on every other thread. Outside a job the hooks only test one flag.
-//! Installed at the first guarded launch and kept to the stage's stop (perf/background's restore), so its
-//! controls pay the same flag test. A refused install leaves the picture on the frame thread (a miss).
+//! Shared event lock for X4MP_PICTURE=4, X4MP_PICTURE_WINDOW=4..=6, X4MP_UI_THREAD=4..=6, and X4MP_OWN_UI=2.
+//! X4 delivers every event through one process-wide listener scratch stack and its depth word, with no lock:
+//! two threads that post or deliver at once corrupt it. While either a picture job or a UI helper job is in
+//! flight, every post, delivery, and hooked listener-table call takes one recursive lock on every thread.
+//! Outside a job the hooks only test one atomic bitmask. Pose-map protection for X4MP_PICTURE_WINDOW=4..=6
+//! routes through perf/pose_guard (the single owner of PlayerController::GetTransform).
 use core::sync::atomic::{
-    AtomicBool, AtomicU32, AtomicU64,
-    Ordering::{Acquire, Relaxed, Release},
+    AtomicU32, AtomicU64,
+    Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 
 use x4::c::Opaque;
@@ -15,7 +14,9 @@ use x4::data::event_source::function::{DELIVER_EVENT, POST_EVENT};
 use x4::hook::Code;
 use x4::patch::{self, CodePage};
 use x4::sync::Lock;
-use x4::{Address, Cell, Row, gate, image, mem, os, pin_ok};
+use x4::{Address, Cell, Row, image, mem, os, pin_ok};
+
+use crate::perf::pose_guard;
 
 /// X4's PostEvent arguments; its return register is preserved.
 type Post = extern "C" fn(*mut u8, *mut u8, f64, u8) -> usize;
@@ -31,6 +32,10 @@ const POST_OFFSET: u32 = 9;
 const POST: usize = 0;
 /// Delivery also runs inside PostEvent, hence the recursive lock.
 const DELIVERY: usize = 1;
+/// Active mask bit for a picture job (parked picture or presentation window).
+const BIT_PICTURE: u32 = 1 << 0;
+/// Active mask bit for a UI helper job (ui_thread).
+const BIT_UI: u32 = 1 << 1;
 /// Spacing between the two pairs of jumps on the page.
 const STRIDE: u32 = 64;
 /// Distance from the wrapper jump to the trampoline.
@@ -40,13 +45,13 @@ const BACK: u32 = 16;
 static HOOKS: Cell<Option<Hooks>> = Cell::new(None);
 /// One bit per completed exchange, including a partial rollback.
 static INSTALLED: AtomicU32 = AtomicU32::new(0);
-/// Set before the helper is woken and cleared after it is joined.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Non-zero while any picture or UI helper job is in flight (BIT_PICTURE | BIT_UI).
+static ACTIVE: AtomicU32 = AtomicU32::new(0);
 /// Initialized during preparation, before either exchange.
 static LOCK: Lock = Lock::new();
 /// Guarded posts and deliveries.
 static CALLS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-/// Guarded calls made off the frame thread (on the helper).
+/// Guarded calls made off the frame thread (on a helper).
 static HELPER: AtomicU64 = AtomicU64::new(0);
 /// Nanoseconds spent entering the lock, over all guarded calls.
 static ENTER_NS: AtomicU64 = AtomicU64::new(0);
@@ -97,6 +102,9 @@ fn jump(at: Address, page: Page, offset: u32) -> Option<Head> {
 
 /// The two verified heads (PostEvent after its null-event test, DeliverEvent's entry) and their page.
 fn prepare() -> Option<Hooks> {
+    if !image::mapped(POST_EVENT.rva) || !image::mapped(DELIVER_EVENT.rva) {
+        return None;
+    }
     let post = POST_EVENT.entry();
     let deliver = DELIVER_EVENT.entry();
     let body = c"b605dc6a10b27c1d26b2ecd6f30d8e7c93641c56162a89c9c995eee83d3447f5";
@@ -175,8 +183,7 @@ fn remove(hooks: Hooks) -> bool {
     exchange(hooks, POST, false) && delivery
 }
 
-/// Both sites ours and intact. Called on the frame thread before a guarded launch, never while a
-/// job is in flight.
+/// Both event sites ours and intact. Called on the frame thread before a guarded launch.
 pub(crate) fn ready() -> bool {
     let mask = INSTALLED.load(Acquire);
     if mask == 3 {
@@ -213,15 +220,44 @@ pub(crate) fn ready() -> bool {
     ok
 }
 
-/// Contention on for exactly the life of one job.
-pub(crate) fn arm(on: bool) {
-    ACTIVE.store(on, Release);
+/// Picture launch readiness: event sites ready, plus pose_guard installed when window modes 4..=6 want it.
+pub(crate) fn ready_picture() -> bool {
+    if !ready() {
+        return false;
+    }
+    if crate::perf::background::window::pose_guard() && !pose_guard::ensure() {
+        REFUSED.fetch_add(1, Relaxed);
+        return false;
+    }
+    true
 }
 
-/// At the experiment's end only (no job in flight).
-pub(super) fn restore() -> bool {
-    ACTIVE.store(false, Release);
-    if INSTALLED.load(Acquire) == 0 {
+/// Set or clear an active bit in the shared mask.
+fn set_bit(bit: u32, on: bool) {
+    if on {
+        ACTIVE.fetch_or(bit, AcqRel);
+    } else {
+        ACTIVE.fetch_and(!bit, AcqRel);
+    }
+}
+
+/// Contention on for the life of one picture job (also opens pose_guard in window modes 4..=6).
+pub(crate) fn arm_picture(on: bool) {
+    set_bit(BIT_PICTURE, on);
+    if crate::perf::background::window::pose_guard() {
+        pose_guard::open(pose_guard::User::PictureWindow, on);
+    }
+}
+
+/// Contention on for the life of one UI helper job.
+pub(crate) fn arm_ui(on: bool) {
+    set_bit(BIT_UI, on);
+}
+
+/// Clear a bit and restore both event hooks once no user remains active.
+fn restore_bit(bit: u32) -> bool {
+    let remaining = ACTIVE.fetch_and(!bit, AcqRel) & !bit;
+    if remaining != 0 || INSTALLED.load(Acquire) == 0 {
         return true;
     }
     let Some(hooks) = HOOKS.get() else { return false };
@@ -231,18 +267,29 @@ pub(super) fn restore() -> bool {
     ok
 }
 
+/// Restore at the picture stage's end.
+pub(super) fn restore() -> bool {
+    pose_guard::open(pose_guard::User::PictureWindow, false);
+    restore_bit(BIT_PICTURE)
+}
+
+/// Restore at the UI helper's end.
+pub(crate) fn restore_ui() -> bool {
+    restore_bit(BIT_UI)
+}
+
 /// The trampoline that runs X4's original code.
 fn original(index: usize) -> Address {
     HOOKS.get().expect("ui event page").page.address_at(index as u32 * STRIDE + BACK).expect("offset")
 }
 
-/// Run a post or delivery under the lock while a job is in flight.
+/// Run a post or delivery under the lock while any job is in flight.
 fn serialize<T: Copy + Default>(index: usize, body: impl FnOnce() -> T) -> T {
-    if !ACTIVE.load(Acquire) {
+    if ACTIVE.load(Acquire) == 0 {
         return body();
     }
     CALLS[index].fetch_add(1, Relaxed);
-    if !gate::on_frame_thread() {
+    if !crate::presentation::ui::replay::ui_replay::ui_thread::on_move_thread() {
         HELPER.fetch_add(1, Relaxed);
     }
     let start = os::now_ns();
@@ -250,6 +297,20 @@ fn serialize<T: Copy + Default>(index: usize, body: impl FnOnce() -> T) -> T {
         ENTER_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
         body()
     })
+}
+
+/// Run one of own_ui's listener-table calls under the same recursive lock while any job is in flight.
+/// Outside a job: one atomic load. Answers the call's return value and whether the lock was taken.
+pub(crate) fn guarded<T: Copy + Default>(body: impl FnOnce() -> T) -> (T, bool) {
+    if ACTIVE.load(Acquire) == 0 {
+        return (body(), false);
+    }
+    let start = os::now_ns();
+    let value = LOCK.with(|| {
+        ENTER_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+        body()
+    });
+    (value, true)
 }
 
 /// X4 still owns the queue, the listener calls and the releases.
@@ -265,7 +326,7 @@ extern "C" fn delivery_hook(source: Opaque, event: Opaque, time: f64) {
 }
 
 /// Appended to the picture's fields once an install was tried.
-pub(super) fn fields(row: &mut Row<'_>) {
+pub(crate) fn fields(row: &mut Row<'_>) {
     if INSTALLED.load(Relaxed) == 0 && REFUSED.load(Relaxed) == 0 && HOOKS.get().is_none() {
         return;
     }
@@ -275,4 +336,22 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("uit_ev_helper", HELPER.load(Relaxed));
     row.u64("uit_ev_enter_ns", ENTER_NS.load(Relaxed));
     row.u64("uit_ev_refused", REFUSED.load(Relaxed));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Independent picture and UI bits never disarm each other prematurely.
+    #[test]
+    fn active_bits_are_independent() {
+        ACTIVE.store(0, Release);
+        set_bit(BIT_PICTURE, true);
+        set_bit(BIT_UI, true);
+        assert_eq!(ACTIVE.load(Acquire), BIT_PICTURE | BIT_UI);
+        set_bit(BIT_PICTURE, false);
+        assert_eq!(ACTIVE.load(Acquire), BIT_UI);
+        set_bit(BIT_UI, false);
+        assert_eq!(ACTIVE.load(Acquire), 0);
+    }
 }

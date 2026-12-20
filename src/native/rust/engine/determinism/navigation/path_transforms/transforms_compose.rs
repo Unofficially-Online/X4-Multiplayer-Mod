@@ -7,10 +7,12 @@ use x4::guard::{self, Filter};
 use x4::{Address, AtomicI64, Ordering, gate};
 
 use super::c_api::{self, GtrFn, HierFn};
-use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, published_differs};
+use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, overlaid, published_differs};
 use super::rows_write::{CallRow, call_row_write};
 use super::state::{STATE, stage_set};
 use super::types::{Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Outcome, SITE_DOCK, SITE_ROUTE};
+use crate::perf::picture::tripwire;
+use crate::presentation::render::render_display;
 
 /// The gate's boot phase of admitted frames (C's `boot_phase != 3`: outside).
 const ADMITTED_PHASE: i32 = 3;
@@ -371,6 +373,9 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
         let view = context.tls.offset(thread_state::VIEW_SELECTOR).read::<u32>();
         let counter = if view == Some(0) { &OUTSIDE_COMPOSED } else { &OUTSIDE_COMPOSED_VIEW };
         counter.fetch_add(1, Ordering::SeqCst);
+    }
+    if tripwire::armed() {
+        tripwire::pass_call(render_display::window_open(), || overlaid(call.a) || overlaid(call.b));
     }
     if call.flag & 0xff != 0 || call.a.is_null() || call.b.is_null() || call.a == call.b || call.out.is_null()
     {

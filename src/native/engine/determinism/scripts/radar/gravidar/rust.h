@@ -67,6 +67,22 @@ int *x4grav_state_gravidar_seeded(void);
 #define gravidar_seeded (*x4grav_state_gravidar_seeded())
 int *x4grav_state_gravidar_again_reused(void);
 #define gravidar_again_reused (*x4grav_state_gravidar_again_reused())
+int *x4grav_state_gravidar_again_armed(void);
+#define gravidar_again_armed (*x4grav_state_gravidar_again_armed())
+unsigned char **x4grav_state_gravidar_again_slot(void);
+#define gravidar_again_slot (*x4grav_state_gravidar_again_slot())
+uint64_t *x4grav_state_gravidar_again_zeroed(void);
+#define gravidar_again_zeroed (*x4grav_state_gravidar_again_zeroed())
+uint64_t *x4grav_state_gravidar_again_busy(void);
+#define gravidar_again_busy (*x4grav_state_gravidar_again_busy())
+uint64_t *x4grav_state_gravidar_again_clock_ms(void);
+#define gravidar_again_clock_ms (*x4grav_state_gravidar_again_clock_ms())
+uint64_t *x4grav_state_gravidar_early_clamped(void);
+#define gravidar_early_clamped (*x4grav_state_gravidar_early_clamped())
+uint64_t *x4grav_state_gravidar_threads_ahead(void);
+#define gravidar_threads_ahead (*x4grav_state_gravidar_threads_ahead())
+uint64_t *x4grav_state_gravidar_threads_lead_ms(void);
+#define gravidar_threads_lead_ms (*x4grav_state_gravidar_threads_lead_ms())
 uint64_t *x4grav_state_gravidar_time_again(void);
 #define gravidar_time_again (*x4grav_state_gravidar_time_again())
 uint64_t *x4grav_state_gravidar_time_syncs(void);
@@ -137,6 +153,18 @@ static inline int gravidar_join(void *worker, unsigned timeout) {
 int x4grav_gravidar_thread_prepare(void);
 static inline int gravidar_thread_prepare(void) {
     return x4grav_gravidar_thread_prepare();
+}
+int x4grav_gravidar_again_zero_at(void *slot, int idle, int armed);
+static inline int gravidar_again_zero_at(void *slot, int idle, int armed) {
+    return x4grav_gravidar_again_zero_at(slot, idle, armed);
+}
+int x4grav_gravidar_again_zero(int armed);
+static inline int gravidar_again_zero(int armed) {
+    return x4grav_gravidar_again_zero(armed);
+}
+int x4grav_gravidar_early_clamp(void);
+static inline int gravidar_early_clamp(void) {
+    return x4grav_gravidar_early_clamp();
 }
 int x4grav_gravidar_key_status(char *out, size_t capacity);
 static inline int gravidar_key_status(char *out, size_t capacity) {

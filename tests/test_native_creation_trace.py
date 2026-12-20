@@ -272,7 +272,7 @@ class CreationTraceTests(unittest.TestCase):
                 lua=LuaRuntime(unpack_returned_tuples=True);lua.execute((ROOT/'tools/dev/native_creation_trace.lua').read_text())
                 lua.globals().failure=failure
                 lua.execute('''logs={};stops=0;native_owned=true;armed=true;done=false;stopped=false
-                  ticklog={flush=function() end,notice=function() end,try=function(fn,...) return pcall(fn,...) end};pilot_view={hits=true}
+                  ticklog={flush=function() end,notice=function() end,urgent=function() end,try=function(fn,...) return pcall(fn,...) end};pilot_view={hits=true}
                   log=function(s)logs[#logs+1]=s end
                   cfg={native_gate_creation_trace_schema=1,native_gate_construction_test=true,native_gate_registry_md_trace=true}
                   gate={poll=function()return {creation_trace_schema=1,active=stopped and 0 or 1,restored=stopped and 1 or 0,issued=5}end,

@@ -79,14 +79,28 @@ pub fn power_at(t: f64, duration: f32, window: f64) -> (f32, bool) {
     (0.0, true)
 }
 
-/// The drawn frame's game time: `now` (the step this frame's picture is of) plus the render's display offset
-/// in steps (C: scl_display_now).
+/// Pure selection of the drawn frame's display time: `display_clock`'s monotonic time when active, else `now`
+/// plus the clamped `offset` in steps of `step_dt`.
+fn display_now_from(now: f64, clock_time: Option<f64>, offset: f64, step_dt: f64) -> f64 {
+    if let Some(d) = clock_time {
+        return d;
+    }
+    now + (if offset.is_finite() { offset.clamp(-1.0, 1.0) } else { 0.0 }) * step_dt
+}
+
+/// The drawn frame's game time: `display_clock`'s monotonic frame time inside slot 10 when active, otherwise
+/// `now` plus the clamped render display offset in steps (C: scl_display_now).
 pub fn display_now(now: f64) -> f64 {
-    let offset = match STATE.offset_test.get() {
-        Some(_) => c_api::offset_test(),
-        None => c_api::display_offset(),
-    };
-    now + (if offset.is_finite() { offset } else { 0.0 }) * c_api::step_dt()
+    if STATE.offset_test.get().is_some() {
+        let offset = c_api::offset_test();
+        return now + (if offset.is_finite() { offset } else { 0.0 }) * c_api::step_dt();
+    }
+    display_now_from(
+        now,
+        crate::presentation::render::display_clock::frame_time(now),
+        c_api::display_offset(),
+        c_api::step_dt(),
+    )
 }
 
 /// X4's charge start global (the canonical player's) at the image or a test's region.
@@ -97,4 +111,31 @@ pub fn start_global() -> Address {
 /// X4's charge duration global.
 pub fn duration_global() -> Address {
     image::address_in(c_api::base(), player::global::LRS_CHARGE_DURATION.rva)
+}
+
+/// Display-time selection and charge-power curve checks, independent of X4 memory.
+#[cfg(test)]
+mod tests {
+    use super::{display_now_from, power_at};
+
+    /// The ring prefers `display_clock`'s monotonic time and clamps fallback offsets to one step.
+    #[test]
+    fn display_now_prefers_monotonic_display_clock_and_clamps_fallback() {
+        let dt = 1.0 / 30.0;
+        assert_eq!(display_now_from(100.0, Some(100.02), 0.0, dt), 100.02);
+        assert!((display_now_from(100.0, None, 0.5, dt) - (100.0 + 0.5 * dt)).abs() < 1e-12);
+        assert!((display_now_from(100.0, None, 2.5, dt) - (100.0 + dt)).abs() < 1e-12);
+        assert!((display_now_from(100.0, None, -2.5, dt) - (100.0 - dt)).abs() < 1e-12);
+        assert_eq!(display_now_from(100.0, None, f64::NAN, dt), 100.0);
+    }
+
+    /// The charge power follows the quadratic curve, holds full across the window, then marks lost.
+    #[test]
+    fn power_curve_is_monotonic_through_charge_and_full_window() {
+        assert_eq!(power_at(0.0, 2.0, 0.2), (0.0, false));
+        let (half, lost_half) = power_at(1.0, 2.0, 0.2);
+        assert!(!lost_half && (half - 0.25).abs() < 1e-6);
+        assert_eq!(power_at(2.1, 2.0, 0.2), (1.0, false));
+        assert_eq!(power_at(2.3, 2.0, 0.2), (0.0, true));
+    }
 }

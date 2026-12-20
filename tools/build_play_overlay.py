@@ -592,10 +592,16 @@ def main(argv=None):
         cmd += ['--ships', args.ships]
     if not args.full_logs:
         cmd += ['--set', 'native_gate_play_mode=true']
-    # Other players' ships drawn between the last two steps (smoke play-sE: 0 desyncs). The defaults' 'extrapolate'
-    # draws them ahead, and the map then shows their icons flicking between the guessed and the true place (user, 8 Nov).
-    if not any(item.startswith('native_gate_render_motion=') for item in args.set):
-        cmd += ['--set', "native_gate_render_motion='interpolate'"]
+    # Extra frames off by default going forward: eliminates turning-camera out-of-order ghosting and
+    # removes 4-12 ms/tick of midstep/render-only drag (pass --set native_gate_render_fps=240 to opt in).
+    render_fps_set = [item.replace(' ', '') for item in sets if item.replace(' ', '').startswith('native_gate_render_fps=')]
+    if not render_fps_set:
+        cmd += ['--set', 'native_gate_render_fps=false']
+        extra_frames_on = False
+    else:
+        extra_frames_on = not render_fps_set[-1].endswith(('=false', '=0', '=off', '=nil'))
+    if not any(item.replace(' ', '').startswith('native_gate_render_motion=') for item in sets):
+        cmd += ['--set', "native_gate_render_motion='interpolate'" if extra_frames_on else 'native_gate_render_motion=false']
     # Each client logs which part of its per-tick digest is what over the first three seconds (DIGEST_PARTS rows, about
     # 200 bytes a tick): two players' logs then name the part of a split at the first step. The relay keeps only the whole
     # digests, so a game apart from tick 1 (live 1 Dec 2026, two PCs) could not be placed from one side.

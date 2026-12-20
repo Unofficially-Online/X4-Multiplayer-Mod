@@ -93,7 +93,7 @@ extern "C" fn cprot_module(address: usize, path: *mut c_char, length: *mut u32) 
     const FROM_ADDRESS: u32 = 4;
     const UNCHANGED_REFCOUNT: u32 = 2;
     const MAX_PATH: u32 = 260;
-    let mut module = core::ptr::null_mut();
+    let mut module: Ptr = core::ptr::null_mut();
     // SAFETY: FROM_ADDRESS treats the address as a code pointer. The engine supplies MAX_PATH bytes.
     unsafe {
         if GetModuleHandleExA(FROM_ADDRESS | UNCHANGED_REFCOUNT, address as *const c_char, &mut module) == 0

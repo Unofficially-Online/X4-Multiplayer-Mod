@@ -101,6 +101,8 @@ uint8_t (*(*x4fpres_state_fpres_source_test(void)))(void *);
 #define fpres_source_test (*x4fpres_state_fpres_source_test())
 uint8_t (*(*x4fpres_state_fpres_live_test(void)))(void *);
 #define fpres_live_test (*x4fpres_state_fpres_live_test())
+uint8_t *(*(*x4fpres_state_fpres_component_test(void)))(uint64_t);
+#define fpres_component_test (*x4fpres_state_fpres_component_test())
 
 /* ---- Functions ---- */
 
@@ -118,6 +120,8 @@ uint8_t *x4fpres_fpres_target(uint8_t *out, uint64_t component, const char *conn
 #define fpres_target x4fpres_fpres_target
 uint8_t x4fpres_fpres_source(void *object);
 #define fpres_source x4fpres_fpres_source
+uint8_t x4fpres_fpres_space(void *object);
+#define fpres_space x4fpres_fpres_space
 void x4fpres_fpres_credit(void *object, void *faction, uint8_t flag);
 #define fpres_credit x4fpres_fpres_credit
 uint8_t x4fpres_fpres_live(void *object);
@@ -165,6 +169,10 @@ static inline void fpres_leave(void) {
 void x4fpres_fpres_tick(void);
 static inline void fpres_tick(void) {
     x4fpres_fpres_tick();
+}
+void x4fpres_fpres_view_mark(unsigned slot);
+static inline void fpres_view_mark(unsigned slot) {
+    x4fpres_fpres_view_mark(slot);
 }
 int x4fpres_fpres_sim_enter(void *container);
 static inline int fpres_sim_enter(void *container) {

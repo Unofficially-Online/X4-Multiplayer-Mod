@@ -184,6 +184,16 @@ x4::c_api! {
         fn ppar_owned() -> c_int = flag(owned());
         fn ppar_check() -> c_int = flag(check());
         fn ppar_restore() = restore();
+        // The picture's two calls from modules still built from C (core/gate's path release, render_midstep's
+        // present mark); the Rust gate and Rust render_midstep call the same functions themselves.
+        fn ppar_picture_wait() = crate::perf::background::parked_picture::before_wait();
+        fn ppar_picture_presented() = crate::perf::picture::presented();
+        // UI helper & own_ui bridge from C ui_replay (modules.txt builds ui_replay from C by default).
+        fn ppar_ui_thread_install() = crate::presentation::ui::replay::ui_replay::ui_thread::install();
+        fn ppar_ui_thread_restore() = crate::presentation::ui::replay::ui_replay::ui_thread::restore();
+        fn ppar_ui_thread_pass(tick: u64) = crate::presentation::ui::replay::ui_replay::ui_thread::pass(tick);
+        fn ppar_ui_thread_move(self_: *mut c_void) -> c_int =
+            flag(crate::presentation::ui::replay::ui_replay::ui_thread::c_move(Address::new(self_ as usize)));
         fn ppar_prepare(page: *mut u8) -> c_int = flag(prepare(OwnPage::from_c(page)));
         fn ppar_keyed_status(out: *mut c_char, capacity: usize) -> usize = keyed_status_c(out, capacity);
         fn ppar_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, write_status);

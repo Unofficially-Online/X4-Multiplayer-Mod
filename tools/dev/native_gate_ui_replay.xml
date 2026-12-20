@@ -1627,10 +1627,13 @@
      </create_cue_actor>
      <assign_control_entity object="$Station" actor="$Manager" post="controlpost.manager" transfer="true"/>
      <remove_cue_actor actor="$Manager" cue="this"/>
-     <set_object_account object="$Station"/>
      <!-- the station's money: through the player's account for the player faction; a slot's own faction has its
-          account from the trade family, a script reaches it by the faction -->
+          account from the trade family, a script reaches it by the faction. The station's own account only for the
+          player faction here, as X4 gives it: a company's station gets one as in a game, from the session
+          (native_gate_player_identity.xml CompanyAccounts; bug-budget, 19 Dec: until then this fixture gave it one
+          and hid that a company's station had none) -->
      <do_if value="$Owner == faction.player">
+      <set_object_account object="$Station"/>
       <reward_player money="2000000Cr"/>
      </do_if>
      <transfer_money from="$Owner" to="$Station" amount="2000000Cr"/>
@@ -4669,11 +4672,11 @@
   </cue>
   <!-- A conversation started by a player in slots 2..N (presentation/ui/replay/conversation_owner.h): the Lua core signals the galaxy
        inside slot k's scope with the generation open, so this instance is slot k's and start_conversation runs as
-       slot k's player. The signal names the conversation (the two MD knows here), its second value is the actor. -->
+       slot k's player. The signal mirrors ConversationStart's four allowed names; its second value is the actor. -->
   <cue name="ConversationStartSlot" instantiate="true">
    <conditions>
     <event_object_signalled object="player.galaxy"/>
-    <check_value value="event.param == 'x4lan_conversation:default' or event.param == 'x4lan_conversation:X4LAN_Talk'"/>
+    <check_value value="event.param == 'x4lan_conversation:default' or event.param == 'x4lan_conversation:gTrade_offerselect' or event.param == 'x4lan_conversation:gMain_propertyResult' or event.param == 'x4lan_conversation:X4LAN_Talk'"/>
    </conditions>
    <actions>
     <set_value name="$Actor" exact="@event.param2"/>
@@ -4688,6 +4691,14 @@
     <do_elseif value="event.param == 'x4lan_conversation:default'">
      <start_conversation actor="$Actor" conversation="default"/>
      <debug_text text="'[X4LAN] UI_CONVERSATION_MD_START name=default actor=%s player=%s time=%s'.[$Actor, player.entity, player.age]"/>
+    </do_elseif>
+    <do_elseif value="event.param == 'x4lan_conversation:gTrade_offerselect'">
+     <start_conversation actor="$Actor" conversation="gTrade_offerselect" convparam="@event.param3"/>
+     <debug_text text="'[X4LAN] UI_CONVERSATION_MD_START name=gTrade_offerselect actor=%s player=%s time=%s'.[$Actor, player.entity, player.age]"/>
+    </do_elseif>
+    <do_elseif value="event.param == 'x4lan_conversation:gMain_propertyResult'">
+     <start_conversation actor="$Actor" conversation="gMain_propertyResult" convparam="@event.param3"/>
+     <debug_text text="'[X4LAN] UI_CONVERSATION_MD_START name=gMain_propertyResult actor=%s player=%s time=%s'.[$Actor, player.entity, player.age]"/>
     </do_elseif>
     <do_else>
      <start_conversation actor="$Actor" conversation="X4LAN_Talk"/>

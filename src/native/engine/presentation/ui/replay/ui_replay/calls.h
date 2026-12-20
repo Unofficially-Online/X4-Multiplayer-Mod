@@ -386,6 +386,9 @@ static unsigned uirep_call_length(const uirep_call_spec *c, const unsigned char 
 static void
 scf_frame_top(void); /* core/scope_flags.h: the frame thread's scope flags count from such an entry */
 static void uirep_ui_move(void *self) {
+    if (ppar_ui_thread_move(self)) {
+        return;
+    }
     if (InterlockedIncrement(&uirep_ui_depth) == 1) {
         uicons_cid_ui(1);
         uicode_ui(1);

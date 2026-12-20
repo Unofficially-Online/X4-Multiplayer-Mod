@@ -11,6 +11,172 @@
 
 include!(concat!(env!("OUT_DIR"), "/stubs.rs"));
 
+/// Safe no-op stand-ins for `gate`'s `x4perf_*` sibling bridge so `cargo test -p engine` links without `perf_engine`.
+mod perf_hooks_stubs {
+    use core::ffi::c_void;
+
+    /// Stand-in for `x4perf_restore_all`: reports clean restore (`1`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_restore_all() -> u32 {
+        1
+    }
+
+    /// Stand-in for `x4perf_write_rows`: no-op in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_write_rows(_row: *mut c_void) {}
+
+    /// Stand-in for `x4perf_pres_mode_raw`: reports `X4MP_PRES_CONTEXT=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_mode_raw() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_pres_begin_present`: reports no active lease (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_begin_present(_out: *mut c_void) -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_pres_end_present`: no-op in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_end_present(_bank: u32, _tick: u64, _extra_frame: u32) {}
+
+    /// Stand-in for `x4perf_pres_publish_now`: reports ready (`1`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_publish_now(_bank: u32, _tick: u64) -> u32 {
+        1
+    }
+
+    /// Stand-in for `x4perf_pres_record_ui_frame`: no-op in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pres_record_ui_frame() {}
+
+    /// Stand-in for `x4perf_affinity_init_from_host`: reports unassigned (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_init_from_host() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_affinity_pin_sim_thread`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_sim_thread() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_affinity_pin_pres_thread`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_pres_thread() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m2_own_path_mode`: reports `X4MP_OWN_PATH=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_mode() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m2_own_path_begin`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_begin(_tick: u64, _dt_us: u32) -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m2_own_path_push_agent`: no-op in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_push_agent(_rid: u64, _sector_id: u32, _group_id: u32, _cheap: u32) {
+    }
+
+    /// Stand-in for `x4perf_m2_own_path_on_pass`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_own_path_on_pass(_tick: u64, _agent_count: u32, _pass_us: u64) -> u64 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m2_sim_store_mode`: reports `X4MP_SIM_STORE=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_sim_store_mode() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m2_sim_store_on_step`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m2_sim_store_on_step(_tick: u64, _dt_us: u32) -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m3_any_enabled`: reports all M3 switches off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m3_any_enabled() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m3_on_step`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m3_on_step(_tick: u64, _dt_us: u32) -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m56_any_enabled`: reports all M5/M6 switches off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m56_any_enabled() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_m56_on_step`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_m56_on_step(_tick: u64, _dt_us: u32, _busy_us: u64) -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_satt_mode`: reports `X4MP_SPLIT_ATTENTION=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_mode() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_satt_update_player`: no-op in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_update_player(
+        _slot: u32,
+        _sector_id: u32,
+        _x: f32,
+        _y: f32,
+        _z: f32,
+        _tick: u64,
+    ) {
+    }
+
+    /// Stand-in for `x4perf_satt_in_local_bubble`: reports same-bubble (`1`) in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_in_local_bubble(_local_slot: u32, _other_slot: u32) -> u32 {
+        1
+    }
+
+    /// Stand-in for `x4perf_oos_stride_mode`: reports `X4MP_OOS_STRIDE=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_oos_stride_mode() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_oos_stagger_wake`: returns `orig_wake_s` unchanged in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_oos_stagger_wake(
+        orig_wake_s: f64,
+        _step_dt_s: f64,
+        _sector_rid: u64,
+        _entity_rid: u64,
+        _attention: i32,
+    ) -> f64 {
+        orig_wake_s
+    }
+
+    /// Stand-in for `x4perf_oos_should_tick_sector`: reports due (`1`) in `engine` unit tests.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_oos_should_tick_sector(_tick: u64, _sector_rid: u64, _attention: i32) -> u32 {
+        1
+    }
+}
+
 /// The real memory calls behind the wrappers' stand-ins (Windows only).
 #[cfg(windows)]
 mod memory {

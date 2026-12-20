@@ -492,6 +492,36 @@ class SessionTests(unittest.TestCase):
         lua.execute("told={};REFUSALS='400:SetOrderParam:slot_ship';S.tick=400;S.frame(400)")
         self.assertEqual(values(g.told), ['Multiplayer: a ship that a player flies takes no orders - nothing happened.'])
 
+    def test_a_ui_event_refused_for_length_shows_no_line_but_an_order_does(self):
+        # 19 Dec, the owner's 'can't assign crew': 'Work somewhere else' opens the map; its open EVENT refused
+        # natively as lua_global:too_long put the length line on his screen and he left the hire mode
+        lua, g = client()
+        lua.execute('''
+          told={}
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7+256,own_slot=1,slot_ships=function() return {} end,
+            notify=function(text) told[#told+1]=text end})
+          gate.ui_replay_local=function() return 1 end
+          PUSH_RESULT=0
+          env.AddUITriggeredEvent('MapMenu','hire_open',{a=1})
+          PUSH_RESULT=nil
+          REFUSALS='120:lua_global:too_long';S.tick=120;S.frame(120)
+          REFUSALS=nil''')
+        self.assertEqual(values(g.told), [])
+        self.assertEqual(g.S.length_refused.other, 1)
+        self.assertTrue(any('what=AddUITriggeredEvent why=native' in l for l in values(g.logs)))
+        self.assertTrue(any('UI_REPLAY_REFUSED_NATIVE tick=120 ' in l for l in values(g.logs)))
+        # the Lua-side length refusal of the event: silent too
+        lua.execute("S.tell_length('other','AddUITriggeredEvent')")
+        self.assertEqual(values(g.told), [])
+        self.assertEqual(g.S.length_refused.other, 2)
+        # an order's length refusal keeps its line
+        lua.execute("REFUSALS='600:queue_param:too_long';S.tick=600;S.frame(600);REFUSALS=nil")
+        self.assertEqual(values(g.told), ['Multiplayer: that order is too large to share in one go - nothing happened. '
+                                          'Select fewer at a time and try again.'])
+        # a lua_global refusal with no events call refused this frame: the line as before (no silence by guess)
+        lua.execute("told={};REFUSALS='900:lua_global:too_long';S.tick=900;S.frame(900);REFUSALS=nil")
+        self.assertEqual(len(values(g.told)), 1)
+
     def test_queue_script_ops_call_the_entries_as_the_map_rows_do(self):
         lua, g = client()
         lua.execute('''
@@ -787,7 +817,7 @@ class SessionTests(unittest.TestCase):
                                                                   # each player's suit and its suit wares (the suitkit scenario)
                                                                   'suit_kit': True, 'inv_kit': True,
                                                                   # a person's sit-down on foot (seat_look: this client's own look and click)
-                                                                  'seat_look': True, 'seat_menu': True, 'transport_aboard': True, 'goto_ship': True,
+                                                                  'seat_look': True, 'seat_menu': True, 'transport_aboard': True, 'goto_ship': True, 'getup_menu': True,
                                                                   # the HUD's top level bar and Back (the Ship Interactions scenario)
                                                                   'toplevel_tab': True, 'menu_back': True,
                                                                   # the wingmate's test: this client's own HUD colours (escort_colour)
@@ -1357,16 +1387,17 @@ class BlockedMenuTests(unittest.TestCase):
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute('''logs={};told={};NOW=10;pilot_view={};function log(s) logs[#logs+1]=s end
           function GetCurRealTime() return NOW end
-          ffi={cdef=function() end,C={ShowInfoLine=function(text) told[#told+1]=text end}}''' + '\n' + source + '''
+          ticklog={notice=function(text) told[#told+1]=text end}   -- the probe's log-only notice (NO BANNERS)
+          ffi={cdef=function() end,C={ShowInfoLine=function(text) error('on the screen: '..text) end}}''' + '\n' + source + '''
           local function entry() return 1 end
           Menus={{name='InteractMenu',buttonFormationShape=entry,orderNew=entry},{name='MapMenu',hotkey=entry}}
           block_orders()
           for _=1,5 do Menus[1].buttonFormationShape() end
           NOW=11.5;Menus[1].orderNew();NOW=20;Menus[2].hotkey('INPUT_ACTION_ADDON_DETAILMONITOR_SETA')
         ''')
-        self.assertEqual(values(lua.globals().told), ['Multiplayer: The formation shape is not shared between the players yet - nothing happened.',
-                                                      'Multiplayer: This is not shared between the players yet - nothing happened.',
-                                                      'Multiplayer: This is not shared between the players yet - nothing happened.'])
+        self.assertEqual(values(lua.globals().told), ['The formation shape is not shared between the players yet - nothing happened.',
+                                                      'This is not shared between the players yet - nothing happened.',
+                                                      'This is not shared between the players yet - nothing happened.'])
         self.assertEqual(sum('PILOT_ORDER_BLOCKED' in l for l in values(lua.globals().logs)), 7)
 
     @unittest.skipUnless((ROOT.parent/'x4-re/gamelua/08/ui/addons/ego_interactmenu/menu_interactmenu.lua').is_file(), 'x4-re stock UI scripts not at hand')
@@ -2174,6 +2205,69 @@ class SlotLibraryTests(unittest.TestCase):
         lua, g = self.session()
         g.BAD = True
         self.assertTrue(lua.eval("S.slot_library(70,2,'window',KIT)").startswith('error:'))
+        self.assertEqual(values(g.calls)[-2:], ['bypass:0', 'unscope:2'])
+
+
+class SlotKnownTests(unittest.TestCase):
+    """The owner's 19 Dec report (joiner, own companies): the research menu did not open. X4's menu lists a research only
+    when it is a known researchable; with native_gate_research_known slot 2's company reads its own list, which nothing
+    filled (measured: player 1's menu 22 techs, player 2's 0, X4's view error 'number of rows is 0'). S.slot_known adds the
+    researchables X4's player knows (read outside the scope) inside slot k's scope. Mocked gate and exports."""
+
+    def session(self, known='on', library=True):
+        lua, g = client()
+        lua.execute('''
+          calls={}
+          NO_SCOPE=false
+          SCOPED=false
+          gate.research_status=function() return 'research=armed why=- sites=10 private=0 known=%s open=0' end
+          gate.mpp_scope=function(k) calls[#calls+1]='scope:'..k;if NO_SCOPE then return 0 end;SCOPED=true;return 1 end
+          gate.mpp_unscope=function(k) calls[#calls+1]='unscope:'..k;SCOPED=false;return 1 end
+          gate.ui_replay_bypass=function(on) calls[#calls+1]='bypass:'..on end
+          WARES={'research_c','research_a','research_b'}
+          KEEP={}
+          C.GetNumWares=function(tags,research,owner,exclusion) calls[#calls+1]='wares:'..exclusion;return #WARES end
+          C.GetWares=function(out,n,tags,research,owner,exclusion)
+            for i,w in ipairs(WARES) do local s=ffi.new('char[?]',#w+1,w);KEEP[#KEEP+1]=s;out[i-1]=s end
+            return #WARES
+          end
+          PLAYER1={research_a=true,research_c=true};SLOT2={research_c=true}
+          env.IsKnownItem=function(library,ware) assert(library=='researchables');return (SCOPED and SLOT2 or PLAYER1)[ware]==true end
+          env.AddKnownItem=function(library,ware)
+            assert(SCOPED,'added outside the scope');calls[#calls+1]='known:'..library..':'..ware;SLOT2[ware]=true
+          end
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7,slot_ships=function() return {} end,mpp=true,library=%s})
+        ''' % (known, 'true' if library else 'nil'))
+        return lua, g
+
+    def test_x4s_players_researchables_go_to_the_slots_own_list(self):
+        lua, g = self.session()
+        self.assertEqual(lua.eval("S.slot_known(70,2,'window')"), 'given')
+        self.assertEqual(values(g.calls), ['wares:hidden', 'scope:2', 'bypass:1', 'known:researchables:research_a', 'bypass:0', 'unscope:2'])
+        self.assertTrue(lua.eval("SLOT2.research_a and SLOT2.research_c and not SLOT2.research_b"))
+        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=70 slot=2 why=window researchables=2 added=1 given')
+        self.assertEqual(lua.eval("S.slot_known(80,2,'handover')"), 'given')   # nothing missing: nothing added again
+        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=80 slot=2 why=handover researchables=2 added=0 given')
+
+    def test_without_the_switch_or_the_library_nothing_happens(self):
+        lua, g = self.session(known='off')
+        self.assertEqual(lua.eval("S.slot_known(70,2,'window')"), 'off')
+        self.assertEqual(values(g.calls), [])
+        lua, g = self.session(library=False)
+        self.assertEqual(lua.eval("S.slot_known(70,2,'window')"), 'no_library_per_faction')
+        self.assertEqual(values(g.calls), [])
+
+    def test_without_the_scope_nothing_is_added(self):
+        lua, g = self.session()
+        g.NO_SCOPE = True
+        self.assertEqual(lua.eval("S.slot_known(70,2,'window')"), 'no_scope')
+        self.assertFalse(any(c.startswith('known:') for c in values(g.calls)))
+        self.assertTrue(lua.eval("SLOT2.research_c and not SLOT2.research_a"))
+
+    def test_an_error_closes_the_scope_and_is_named(self):
+        lua, g = self.session()
+        lua.execute("env.AddKnownItem=function() error('boom') end")
+        self.assertTrue(lua.eval("S.slot_known(70,2,'window')").startswith('error:'))
         self.assertEqual(values(g.calls)[-2:], ['bypass:0', 'unscope:2'])
 
 
@@ -2993,22 +3087,23 @@ class SeatWatchTests(unittest.TestCase):
             self.assertFalse([l for l in values(g.logs) if l.startswith('UI_SEAT_HINT')])
 
     def test_local_chair_hint_needs_a_fresh_valid_pick_and_no_visible_action(self):
-        """Only behind the test switch native_gate_ui_seat_banner=true."""
+        """Only behind the test switch native_gate_ui_seat_banner=true; a UI_SEAT_HINT row only, never on the screen (NO BANNERS)."""
         lua, g = self.session(banner=True)
         lua.execute("""
-          hints=0;pick=1;msg=0;active=true;displayed=1
+          shown=0;pick=1;msg=0;active=true;displayed=1
           gate.ui_compslot_seat_hint=function() return pick end
           C.GetCurrentCrosshairMessage=function() return {messageID=msg,obstructed=blocked} end
           env.GetActionInfo=function() return 'Sit',active,nil,nil,nil,nil,displayed end
-          C.ShowInfoLine=function(text,seconds) assert(seconds==2);hints=hints+1 end
+          C.ShowInfoLine=function() shown=shown+1 end
         """)
         self.run_ticks(lua, g, 1, 120, '0')
-        self.assertEqual(g.hints, 1)
+        self.assertEqual(g.S.seat_banners, 1)
         lua.execute("pick=0;S.seat_watch(130);pick=1;msg=25;S.seat_watch(160)")
         lua.execute("displayed=0;MAP.shown=true;S.seat_watch(180);MAP.shown=false;blocked=true;S.seat_watch(200)")
-        self.assertEqual(g.hints, 1)
+        self.assertEqual(g.S.seat_banners, 1)
         lua.execute('blocked=false;S.seat_watch(220)')
-        self.assertEqual((g.hints, g.S.seat_banners), (2, 2))
+        self.assertEqual(g.S.seat_banners, 2)
+        self.assertEqual(g.shown, 0)
         self.assertEqual(self.opens(g), [])
         self.assertEqual(values(g.pushed), [])
 
@@ -3621,6 +3716,127 @@ class MapTeleportTests(unittest.TestCase):
         self.assertEqual(lua.eval('verdicts()'), 'grey,grey,grey,grey')
         lua.execute("IM.mode='shipconsole';ask(6001);step(41)")
         self.assertEqual((g.stock, values(g.sent)), (1, []))
+
+    def arm_friendly(self, own_slot=2, coop=False, friendly=True):
+        lua, g = client()
+        lua.execute(OTHER_SHIP + f"""
+          MENUS={{IM,MM}};OWN={own_slot};WALK=0;SUIT=1;SCOPED=true;LOCAL=1;GRANT='notowned';CAN=true;SENT=true
+          CLASSES={{['5001']='ship_m',['5002']='ship_l',['5003']='ship_s',['6001']='ship_m'}}
+          ENEMY={{}}
+          checks={{}};sent={{}};forces={{}};allows={{}};notices={{}};stands=0;closed=0;stock=0
+          gate.ui_replay_local=function() return LOCAL end
+          gate.ui_replay_ref=function(id) return id..'a' end
+          gate.pilot_foot_walking=function(slot) assert(slot==OWN);return WALK end
+          gate.pilot_suited=function(slot) assert(slot==OWN);return SUIT end
+          C.CanTeleportPlayerTo=function(id,allow,force)
+            assert(not allow and not force)
+            checks[#checks+1]=tostring(id);return GRANT end
+          C.IsComponentClass=function(id,cls)
+            return CLASSES[tostring(id):gsub('ULL$','')]==cls end
+          C.CanPlayerStandUp=function() return CAN end
+          C.GetUp=function() assert(in_scope);stands=stands+1;return true end
+          C.TeleportPlayerTo=function(id,allow,instant,force)
+            assert(in_scope and (WALK==1 or SUIT==1) and not allow and instant)
+            sent[#sent+1]=tostring(id);forces[#forces+1]=force and true or false;allows[#allows+1]=allow and true or false
+            return SENT end
+          env.ConvertStringToLuaID=function(s) return 'lua:'..tostring(s) end
+          env.GetComponentData=function(id,key)
+            if key=='isenemy' then return ENEMY[tostring(id)]==true end
+            return false end
+          env.ReadText=function(page,id) if page==1001 and id==7808 then return 'Teleport' end return '' end
+          IM.buttonTeleport=function() stock=stock+1 end
+          IM.onCloseElement=function(reason) assert(reason=='close');closed=closed+1;IM.componentSlot.component=0 end
+          S=X4LAN_UI_REPLAY_CORE.session{{gate=gate,C=C,env=env,log=log,mask=7,own_slot=OWN,
+            coop={'true' if coop else 'false'},friendly_passenger_teleport={'true' if friendly else 'nil'},
+            slot_ships=function() return {{['5001']=1,['5002']=2,['5003']=3}} end,compslot=true,
+            notify=function(text) notices[#notices+1]=text end,menus=function() return MENUS end,
+            local_mark=function() end,present=function(on) in_scope=on and SCOPED;return in_scope end}}
+          S.tick=40;S.other_ship.wrap()
+          function ask(id) IM.componentSlot.component=id;IM.buttonTeleport() end
+          function step(tick) S.tick=tick;S.teleport.frame(tick) end
+        """)
+        return lua, g
+
+    def test_probe_wires_friendly_passenger_teleport_as_opt_in(self):
+        start = PROBE.index('local S=core.session{')
+        depth, end = 0, start
+        for end in range(PROBE.index('{', start), len(PROBE)):
+            depth += {'{': 1, '}': -1}.get(PROBE[end], 0)
+            if depth == 0:
+                break
+        call = PROBE[start:end+1]
+        self.assertIn('friendly_passenger_teleport=cfg.native_gate_friendly_passenger_teleport==true or nil,', call)
+
+    def test_slot1_and_slot2_suited_teleport_to_other_player_ship_coop_and_own_companies(self):
+        # Co-op: slot 1 and slot 2 in spacesuit teleport to another player's M/L/XL ship without force.
+        for own, target in ((1, 5002), (2, 5001)):
+            with self.subTest(mode='coop', own=own, target=target):
+                lua, g = self.arm_friendly(own_slot=own, coop=True, friendly=True)
+                lua.execute(f"GRANT='granted';ask({target});step(41)")
+                self.assertEqual((values(g.sent), values(g.forces), values(g.allows)), ([str(target)], [False], [False]))
+                self.assertIn('result=sent_suit', values(g.logs)[-1])
+        # Own-companies with switch OFF: denied.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=False)
+        lua.execute("ask(5001);step(41)")
+        self.assertEqual(values(g.sent), [])
+        self.assertIn('result=denied_notowned', values(g.logs)[-1])
+        # Own-companies with switch ON: slot 1 and slot 2 in spacesuit (and walking) teleport onto M/L/XL with force=true, allow=false.
+        for own, target, cls in ((1, 5002, 'ship_l'), (2, 5001, 'ship_m'), (2, 5001, 'ship_xl')):
+            with self.subTest(mode='own_companies', own=own, target=target, cls=cls):
+                lua, g = self.arm_friendly(own_slot=own, coop=False, friendly=True)
+                lua.execute(f"CLASSES['{target}']='{cls}';ask({target});step(41)")
+                self.assertEqual((values(g.sent), values(g.forces), values(g.allows)), ([str(target)], [True], [False]))
+                self.assertIn('result=sent_suit', values(g.logs)[-1])
+
+    def test_own_companies_passenger_teleport_refuses_small_hostile_npc_and_hard_denials(self):
+        # S-size player ship is refused (no walkable interior).
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("ask(5003);step(41)")
+        self.assertEqual(values(g.sent), [])
+        self.assertIn('result=denied_size', values(g.logs)[-1])
+        # Hostile player ship is refused.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("ENEMY['lua:5001']=true;ask(5001);step(41)")
+        self.assertEqual(values(g.sent), [])
+        self.assertIn('result=denied_hostile', values(g.logs)[-1])
+        # Non-player NPC M-size ship is never overridden.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("ask(6001);step(41)")
+        self.assertEqual(values(g.sent), [])
+        self.assertIn('result=denied_notowned', values(g.logs)[-1])
+        # Hard X4 denials are never overridden even on a friendly player's M-size ship.
+        for hard in ('instorage', 'malfunction', 'research', 'range', 'size', 'slot'):
+            with self.subTest(hard=hard):
+                lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+                lua.execute(f"GRANT='{hard}';ask(5001);step(41)")
+                self.assertEqual(values(g.sent), [])
+                self.assertIn(f'result=denied_{hard}', values(g.logs)[-1])
+
+    def test_own_companies_interact_menu_surfaces_teleport_for_walkable_player_ship_only(self):
+        # Switch OFF: stock InteractMenu omits Teleport on non-owned ship -> still omitted.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=False)
+        lua.execute("fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
+        self.assertEqual(lua.eval('#IM.rows'), 1)
+        # Switch ON + teammate's M-size ship: InteractMenu inserts active Teleport wired to IM.buttonTeleport.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
+        self.assertEqual(lua.eval('#IM.rows'), 2)
+        self.assertEqual(lua.eval('IM.rows[2].section'), 'interaction')
+        self.assertEqual(lua.eval('IM.rows[2].entry.type'), 'teleport')
+        self.assertTrue(lua.eval('IM.rows[2].entry.active'))
+        lua.execute("IM.componentSlot.component=5001;IM.rows[2].entry.script();step(41)")
+        self.assertEqual((values(g.sent), values(g.forces), values(g.allows)), (['5001'], [True], [False]))
+        # Switch ON + teammate's S-size ship: Teleport button is NOT surfaced.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("fill(5003,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
+        self.assertEqual(lua.eval('#IM.rows'), 1)
+        # Switch ON + teammate's M-size ship with hard denial or hostile: Teleport button is NOT surfaced.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("GRANT='research';fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
+        self.assertEqual(lua.eval('#IM.rows'), 1)
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("ENEMY['lua:5001']=true;fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
+        self.assertEqual(lua.eval('#IM.rows'), 1)
 
 
 class OtherShipMenuTests(unittest.TestCase):

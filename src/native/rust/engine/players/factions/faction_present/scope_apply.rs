@@ -141,6 +141,14 @@ pub fn enter(slot: u32) -> bool {
     true
 }
 
+/// A presentation frame without a scope (slot 1's UI move and render, a slot's frame outside its scope): the local
+/// slot before X4's call, 0 after; an open scope keeps its own (fpres_view_mark; UI thread only).
+pub fn view_mark(slot: u32) {
+    if STATE.armed.is_set() && c_api::open() == 0 && x4::os::thread_id() == c_api::ui_thread() {
+        STATE.view_slot.set(slot);
+    }
+}
+
 /// In pres_leave, first: every byte back, the player character's fields first (fpres_leave).
 pub fn leave() {
     STATE.view_slot.set(0);

@@ -70,28 +70,33 @@ fn observe(pass: PassRef, task: Address, tick: u64, parked: bool) -> bool {
 fn wait(pass: PassRef, task: Address, timeout: u32) -> bool {
     let start = LargeInteger(os::performance_counter());
     let frequency = os::performance_frequency();
-    let started = os::tick_count64();
-    let limit = u64::from(timeout.min(pass.fields().timeout_ms.get()));
     let mut busy = false;
-    let mut sampled = false;
-    while !pass.ready(task) {
+    if !pass.ready(task) {
+        let started = os::tick_count64();
+        let limit = u64::from(timeout.min(pass.fields().timeout_ms.get()));
+        let mut sampled = false;
         loop {
-            let elapsed = os::tick_count64().wrapping_sub(started);
-            busy = true;
-            if elapsed >= limit {
-                stalls_sample::sample(pass, elapsed);
-                return c_api::fail(if pass.is_region() { c"region_pass" } else { c"pass" });
+            loop {
+                let elapsed = os::tick_count64().wrapping_sub(started);
+                busy = true;
+                if elapsed >= limit {
+                    stalls_sample::sample(pass, elapsed);
+                    return c_api::fail(if pass.is_region() { c"region_pass" } else { c"pass" });
+                }
+                if !sampled && elapsed >= STALL_MS {
+                    stalls_sample::sample(pass, elapsed);
+                    sampled = true;
+                }
+                c_api::pause(&start);
+                // not in a nowait collection, which runs inside the next step's path release
+                if !join_apply::late_pending() {
+                    c_api::draw_due();
+                }
+                if pass.ready_byte(task).load_plain::<u8>() != 0 {
+                    break;
+                }
             }
-            if !sampled && elapsed >= STALL_MS {
-                stalls_sample::sample(pass, elapsed);
-                sampled = true;
-            }
-            c_api::pause(&start);
-            // not in a nowait collection, which runs inside the next step's path release
-            if !join_apply::late_pending() {
-                c_api::draw_due();
-            }
-            if pass.ready_byte(task).load_plain::<u8>() != 0 {
+            if pass.ready(task) {
                 break;
             }
         }

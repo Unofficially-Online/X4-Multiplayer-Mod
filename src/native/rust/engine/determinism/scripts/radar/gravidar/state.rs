@@ -82,6 +82,22 @@ pub struct ThreadState {
     pub time_again: Cell<u64>,
     /// No thread found or a clock going back (interlocked).
     pub time_failures: AtomicI64,
+    /// 1: the start menu's reset armed the in-place reload's radar clock (native_gate_gravidar_again_zero).
+    pub again_armed: Cell<i32>,
+    /// The radar thread's X4 TLS block found at that reset (the thread outlives the reload).
+    pub again_slot: Cell<Address>,
+    /// Clocks kept from the finished session zeroed at the reset.
+    pub again_zeroed: Cell<u64>,
+    /// Resets that left the clock: the worker still in a pass.
+    pub again_busy: Cell<u64>,
+    /// The clock found at the last zeroing (ms).
+    pub again_clock_ms: Cell<u64>,
+    /// Clocks ahead of the world's clamped before the first gated frame.
+    pub early_clamped: Cell<u64>,
+    /// At the first sync: X4's named threads whose clock is ahead of the world's (diagnostic).
+    pub threads_ahead: Cell<u64>,
+    /// Their largest lead (ms).
+    pub threads_lead_ms: Cell<u64>,
 }
 
 /// The overlap (C's overlap.h statics); MoveWorker.
@@ -191,6 +207,14 @@ pub static STATE: State = State {
         again_reused: Cell::new(0),
         time_again: Cell::new(0),
         time_failures: AtomicI64::new(0),
+        again_armed: Cell::new(0),
+        again_slot: Cell::new(Address::NULL),
+        again_zeroed: Cell::new(0),
+        again_busy: Cell::new(0),
+        again_clock_ms: Cell::new(0),
+        early_clamped: Cell::new(0),
+        threads_ahead: Cell::new(0),
+        threads_lead_ms: Cell::new(0),
     },
     overlap: OverlapState {
         mode: AtomicI32::new(0),

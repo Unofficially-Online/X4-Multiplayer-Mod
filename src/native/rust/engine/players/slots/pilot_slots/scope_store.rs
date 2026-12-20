@@ -228,13 +228,15 @@ pub fn take_answers(s: *const PslotSlot) {
 /// Slots 6/7/10 of the slot's vtable copy: X4's own while live, else the agent's or the player's branch by
 /// the last exit's global part (C's pslot_set_routes).
 pub fn set_routes(s: *const PslotSlot, live: bool) {
+    // (the doc, continued) Slot 6's player branch resumes inside X4's pose function past its entry: once
+    // perf::pose_guard holds that entry, the branch goes through the guard too (the same pose-map lock).
     for i in 0..3 {
         let to = if live {
             c_api::fn_original(i)
         } else if c_api::record_authority(s) != 0 {
             c_api::fn_agent(i)
         } else {
-            c_api::fn_player(i)
+            crate::perf::pose_guard::player_route(i, c_api::fn_player(i))
         };
         c_api::record_route_exchange(s, i, to);
     }

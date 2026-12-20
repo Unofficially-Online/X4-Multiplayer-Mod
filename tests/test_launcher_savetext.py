@@ -143,6 +143,38 @@ class SaveText(unittest.TestCase):
         from lockstep.launcher import machine
         self.assertEqual(machine.x4_facts(self.game)['language'], 44)
 
+    def test_own_language_early_exit_skips_foreign_catalogs_and_caches_copy(self):
+        # 30 distinct English catalog entries + 30 unmatched names (50% match >= STRONG_MATCH_MIN and >= 1/3).
+        entries = ''.join(f'<t id="{i}">Catalog Line {i}</t>' for i in range(1, 35))
+        en_big = f'<?xml version="1.0" encoding="utf-8"?><language id="44"><page id="900">{entries}</page></language>'
+        big_game = Path(self.temp.name) / 'big_game'
+        pack(big_game / '01.cat', [('t/0001-l044.xml', en_big), ('t/0001-l049.xml', DE)])
+        (big_game / 'lang.dat').write_text('44\r\n')
+        offers = ''.join(f'<offer id="{i}" name="Catalog Line {i}"/>' for i in range(1, 31))
+        extra = ''.join(f'<offer id="{100 + i}" name="Custom Ship {i}"/>' for i in range(1, 41))
+        save_xml = f'<?xml version="1.0" encoding="UTF-8"?><savegame><universe>{offers}{extra}</universe></savegame>'
+        src = self.write_save('big.xml.gz', save_xml)
+
+        loaded_langs = []
+        orig_text_files = savetext.gamedata.text_files
+
+        def spy_text_files(game_dir, lang):
+            loaded_langs.append(lang)
+            return orig_text_files(game_dir, lang)
+
+        dest1 = Path(self.temp.name) / 'c1.xml.gz'
+        dest2 = Path(self.temp.name) / 'c2.xml.gz'
+        with mock.patch.object(savetext.gamedata, 'text_files', side_effect=spy_text_files):
+            note1 = savetext.copy(src, dest1, big_game, 44)
+            note2 = savetext.copy(src, dest2, big_game, 44)
+        self.assertEqual(note1['source'], 44)
+        self.assertEqual(note1['changed'], 0)
+        self.assertEqual(note2, note1)
+        # Only own language (44) was ever unpacked — foreign catalog (49) was skipped completely!
+        self.assertEqual(loaded_langs, [44])
+        self.assertEqual(dest1.read_bytes(), src.read_bytes())
+        self.assertEqual(dest2.read_bytes(), src.read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -97,6 +97,20 @@ CENSUS_STRIDE = 1800   # native_gate_world_hash_stride's default
 FLAP_SPLITS = 3
 FLAP_STEPS = 1800
 DESYNC_SAVE = re.compile(r'desync-t(\d+)\.json$')
+# The press's own save (19 Dec, the owner's game: two presses stuck in 'saving' for 104 s): X4 asks it AT the press (the
+# probe's RESYNC_PRESSED row, then DESYNC_SAVE asked, then PLAYER_SAVE saved name=desync-t<T>, T after the press's step:
+# measured 4.0-4.3 s after the press, written in 2.1-2.9 s). The launcher's session loop that collects it can be held
+# (that game: about 70 s, while the desync report was made), so the save can be collected before this launcher enters
+# 'saving': it is named by the press's step (the first desync save at or after it), never by 'newer than the newest one
+# when this launcher got here' (which took the press's own save for the old one and waited for a newer one forever).
+PRESSED = re.compile(r'NATIVE_GATE RESYNC_PRESSED slot=(\d+) .*?\bat=(\d+)')
+SAVE_ASKED = re.compile(r'NATIVE_GATE DESYNC_SAVE asked slot=(\d+) ok=(\w+)(?: why=(\S+))?')
+SAVE_DONE = re.compile(r'NATIVE_GATE PLAYER_SAVE saved name=desync-t(\d+) ')
+SAVE_TROUBLE = re.compile(r'PLAYER_SAVE_(FAILED|RETRY|GAVE_UP|WAITS) name=desync-t(\d+) .*?\bwhy=(\S+)')
+WORD_TELL_S = 5        # a joiner's page: the seconds of the host's save under way, told this often (no chat line: no news)
+SAVE_WORD_S = 30       # the press's row seen and no word of its save from X4 since (no saved row, no refusal row): the
+                       # save is missing; the press is let go (every player told, the next press works at once). Measured
+                       # 19 Dec: the saved row 4.0-4.3 s after the press for a 50 MB save; 30 s is 7 times that
 
 HISTORY = []   # time.time() of each restart this launcher made, across its rounds (allowed())
 ROUNDS = [0]   # the restarts this launcher's rounds went through (the session summary's restarts; netlobby.run)
@@ -107,9 +121,12 @@ TEXT = {
     'cancelled': 'The restart was cancelled: the game goes on out of sync.',
     'fallback': 'Out of sync. X4 could not save the game (a call or cutscene kept playing): it restarts for everyone from '
                 'the last save ({label}, step {tick}) instead; play since then is lost.',
-    'offer': "Resync: X4 has not saved the game yet (a call or cutscene keeps playing; it is tried again every second). "
+    'offer': "Resync: X4 has not saved the game yet ({why}; it is tried again every second). "
              "Wait, or press 'Restart from that save' to restart from the last save ({label}, step {tick}) instead: play "
              "since then is lost.",
+    # the host's line while X4 refuses the press's save (its PLAYER_SAVE_FAILED / _RETRY / _WAITS rows), at once
+    'save_refused': 'Resync: X4 cannot save the game right now ({why}): it is tried again every second and the resync '
+                    'goes on by itself once it saves. {act}',
     'offer_news': "The resync waits for X4's save. You may restart from the last save instead ({label}, step {tick}; play "
                   "since then is lost): type /resync earlier, or Escape, Multiplayer session, Restart from that save.",
     'restarting': 'Restarting after the desync: X4 comes back into the game by itself.',
@@ -155,7 +172,25 @@ WHY = {'manual': 'it restarts only when the host presses Resync', 'recent': 'it 
        'often': 'the game was restarted twice in 30 minutes already', 'master': "the server's relay cannot restart games yet",
        'save': 'the game was not saved in time', 'relay': 'the relay was not told',
        'dropin': 'a game with drop-in slots is not restarted yet', 'cancel': 'the host cancelled it',
-       'server': "the server's relay cannot restart a game with drop-in slots yet (the server needs an update)"}
+       'server': "the server's relay cannot restart a game with drop-in slots yet (the server needs an update)",
+       'save_missing': f"the host's game did not finish its save: no word of it from X4 {SAVE_WORD_S} s after the press",
+       'save_refused': 'X4 refused to save the game'}
+
+
+def save_refusal(why):
+    """X4's refusal of a save (the gate's why=is_saving_possible_<n>, engine_save_pending, ...) in words, and what the
+    host can do: (reason, act)."""
+    code = why[len('is_saving_possible_'):] if why.startswith('is_saving_possible_') else ''
+    if code == '9':
+        return 'a call or cutscene is playing', 'End or skip it to go on.'
+    if code == '10':
+        return 'a conversation is open', 'Leave the conversation to go on.'
+    if code:
+        return (f'X4 says saving is not possible here, its reason {code}',
+                'Get back into a ship in normal flight (no menu, scene, docking or jump under way) to go on.')
+    if why == 'engine_save_pending':
+        return 'another save of X4 is still being written', ''
+    return f'the save failed: {why}', ''
 ECHO_S = 15   # a game with drop-in slots on the master's relay: the host's own client hears the end word back this soon
 
 # ---- the join resync (fastsync-2, 13 Dec; RESHAPE/state/joinresync-design.txt) ----
@@ -637,6 +672,19 @@ class Watch:
         self.joined_at = None    # the clock of the last slot's 'joined' (JOIN_CHECK_S counts from it)
         self.join_splits = 0     # self.splits when the last slot joined: a newer DESYNC row is a split after the join
         self.join_count = 0      # join resyncs that brought the game back (the report)
+        # the press's own save (PRESSED): the host's client's rows name it; the request's mark only without its row
+        self.press_tick = None   # host: the step of the newest press (its RESYNC_PRESSED row)
+        self.press_seen = None   # host: the clock when that row was seen here
+        self.press_used = None   # host: the press_tick a press took as its own (a new press needs a newer row)
+        self.press_prev = None   # host: press_used when this press was requested
+        self.press_mark = -1     # host: the newest desync save's tick when this press was requested (-1: none)
+        self.press_clock = None  # host: the clock of this press's request
+        self.press_polls = 0     # host: 'saving' polls of this press without its row (own_floor)
+        self.save_word = None    # host: the gate's newest word of a desync save: ('asked'|'saved'|kind, tick, why, clock)
+        self.save_said = None    # host: the refusal the page was told (said once a reason)
+        self.refusal = None      # host: X4's refusal of the press's save in words (save_refusal), once its row came
+        self.word_at = None      # join: the clock of the relay's '1' (the host's resync under way: its seconds on the page)
+        self.word_said = None    # join: the seconds the page was last told (every WORD_TELL_S)
 
     # ---- input ----
     def client_line(self, k, line):
@@ -662,6 +710,8 @@ class Watch:
                 self.desync = int(found.group(1))
                 self.split_at = self.clock()
                 self.mark('desync')
+        if self.role == 'host' and ('_SAVE' in line or 'RESYNC_PRESSED' in line):
+            self.save_line(line)
         if 'RESYNC_' not in line and 'SESSION_ENDED' not in line:
             return
         stopped = STOPPED.search(line)
@@ -674,6 +724,7 @@ class Watch:
             if self.role == 'join':
                 if self.seen_word == '1':
                     self.mark('saving')
+                    self.word_at, self.word_said = self.clock(), 0
                     self.show('saving', TEXT['saving'], True)
                 elif self.seen_word is None and self.phase == 'play' and 'saving' in self.times:
                     self.show('cancelled', self.text('cancelled'))
@@ -743,6 +794,12 @@ class Watch:
                 self.phase = 'play'
                 self.before = None   # a desync save from before the press (the split's) is not this restart's
                 self.offer = None
+                # the mark AT the request (not at the first 'saving' visit, which a held session loop can make after the
+                # press's own save was collected); the press's row, when seen, names its save better (own_floor)
+                newest = desync_save(self.run_dir)
+                self.press_mark = newest['tick'] if newest is not None else -1
+                self.press_clock, self.press_prev, self.press_polls = self.clock(), self.press_used, 0
+                self.save_said = self.refusal = None
         elif self.phase in ('joining', 'joincheck'):
             self.log('rejoin: the host cancelled the join resync: the players sent back join on by themselves; nothing more')
             self.phase, self.manual, self.cancel = 'cancelled', False, True
@@ -750,6 +807,74 @@ class Watch:
         elif self.phase == 'saving':
             self.log('rejoin: the host cancelled the restart')
             self.cancel = True
+
+    # ---- the press's own save (PRESSED) ----
+    def save_line(self, line):
+        """The host's client's rows of a press and of its save: the press's step, the gate's newest word of the save."""
+        now = self.clock()
+        found = PRESSED.search(line)
+        if found:
+            self.press_tick, self.press_seen, self.save_word = int(found.group(2)), now, None
+            return
+        found = SAVE_ASKED.search(line)
+        if found:
+            if found.group(2) != 'true':
+                self.save_word = ('not_asked', None, found.group(3) or 'not asked', now)
+            elif self.save_word is None:
+                self.save_word = ('asked', None, '', now)
+            return
+        found = SAVE_DONE.search(line)
+        if found:
+            self.save_word = ('saved', int(found.group(1)), '', now)
+            return
+        found = SAVE_TROUBLE.search(line)
+        if found:
+            self.save_word = ('gave_up' if found.group(1) == 'GAVE_UP' else 'refused', int(found.group(2)), found.group(3), now)
+
+    def own_floor(self, now):
+        """A press in 'saving': its own save is the newest desync save NEWER than this step; None while not known. Its
+        row names it (its step: X4 saves after it). The row comes before the request's row in the same X4 log, so the
+        session loop's next full read of that log has it: a second 'saving' poll still without it is a request made
+        without the row (a test rig's line), whose save is the first one newer than the newest at the request
+        (Watch.request). An automatic restart: as before (self.before)."""
+        if not self.manual:
+            return self.before
+        if self.press_tick is not None and self.press_tick != self.press_prev:
+            self.press_used = self.press_tick
+            return self.press_tick - 1
+        self.press_polls += 1
+        if self.press_polls >= 2:
+            return self.press_mark if self.before is None else max(self.before, self.press_mark)
+        return None
+
+    def save_trouble(self, now, floor):
+        """A press in 'saving' still without its save: 'save_missing' or 'save_refused' when it is let go now, else None.
+        X4's refusal (its retry rows) is said on the host's page at once, with its reason and what to do; a press with no
+        word of its save from X4 SAVE_WORD_S after its row is let go (the next press works at once, a /restart too)."""
+        if not self.manual or self.press_seen is None or self.press_used is None or self.press_used != self.press_tick:
+            return None   # no row of this press here: the waits as before (SAVE_FALLBACK_S, SAVE_WAIT_S)
+        word = self.save_word
+        if word is not None and word[1] is not None and floor is not None and word[1] <= floor:
+            word = None   # a row of an older save (the split's)
+        if word is not None and word[0] in ('refused', 'gave_up', 'not_asked'):
+            reason, act = save_refusal(word[2])
+            self.refusal = reason
+            if word[0] != 'refused':
+                return 'save_refused'
+            if self.save_said != reason:
+                self.save_said = reason
+                self.log(f"rejoin: X4 refused the resync's save ({word[2]}): {reason}; it is tried again every second")
+                self.show('saving', TEXT['save_refused'].format(why=reason, act=act).strip(), True)
+            return None
+        if (word is None or word[0] == 'asked') and now - self.press_seen > SAVE_WORD_S:
+            return 'save_missing'
+        return None
+
+    def why_words(self, why):
+        """WHY's words; X4's refusal with its reason."""
+        text = WHY.get(why, why)
+        refusal = self.refusal
+        return f'{text}: {refusal}' if why == 'save_refused' and refusal else text
 
     def saves(self):
         """The saves of this game, newest first (game_saves): /restart -N takes the N-th."""
@@ -929,8 +1054,8 @@ class Watch:
         if self.desync is None and self.manual:   # the host's resync of a game in sync: it goes on as it was
             if why == 'cancel':
                 return TEXT['cancelled_in_sync']
-            again = ' Press Resync to try again.' if why in ('save', 'relay') else ''
-            return f"The resync did not happen ({WHY.get(why, why)}): the game goes on.{again}"
+            again = ' Press Resync to try again.' if why in ('save', 'relay', 'save_missing', 'save_refused') else ''
+            return f"The resync did not happen ({self.why_words(why)}): the game goes on.{again}"
         saved = desync_save(self.run_dir)
         verdict = self.heal_verdict() if why == 'manual' else 'apart'
         if verdict == 'checking':
@@ -955,7 +1080,7 @@ class Watch:
                     text += (f" It split again soon after the last restart: if it splits again, stop and Continue "
                              f"'{older['label']}' (step {older['tick']}), the newest save from before the split.")
             return text
-        head = f"Out of sync{step}: the players' games differ and stay apart. No restart ({WHY.get(why, why)})."
+        head = f"Out of sync{step}: the players' games differ and stay apart. No restart ({self.why_words(why)})."
         if why in ('recent', 'often'):
             older = None
             if saved is not None:
@@ -992,8 +1117,7 @@ class Watch:
         # the press's own save (X4 makes it at the press, rejoin.lua start) is newer than this: a full resync after a
         # failed join takes it (J1 13 Dec: taken only after the fallback, it counted as an older save and no new one came)
         if self.before is None:
-            newest = desync_save(self.run_dir)
-            self.before = newest['tick'] if newest is not None else -1
+            self.before = self.press_mark   # the newest desync save at the request (own_floor: the press's row first)
         self.joins = {k: 'told' for k in self.join_slots}
         self.join_moved = None
         self.phase, self.since, self.joined_at = 'joining', now, None
@@ -1064,13 +1188,19 @@ class Watch:
         self.told('0')
         # (a press made in sync: the game goes on in sync, there is no desync save; soak 17 Dec said 'out of sync' there)
         goes_on = 'in sync, as it was' if self.desync is None else 'out of sync, the desync save is kept'
-        self.log(f'rejoin: no restart ({WHY.get(why, why)}): the game goes on {goes_on}')
+        self.log(f'rejoin: no restart ({self.why_words(why)}): the game goes on {goes_on}')
         self.advise('failed', why)
         self.advised = desync_save(self.run_dir) is not None
 
     def poll(self, keeper=None):
         now = self.clock()
         if self.role == 'join':
+            if self.phase == 'play' and self.seen_word == '1' and not self.ended and self.word_at is not None:
+                # the host's save under way: its seconds on this page (the chat's 'A resync is under way already' says them)
+                secs = int(now - self.word_at)
+                if secs - (self.word_said or 0) >= WORD_TELL_S:
+                    self.word_said = secs
+                    self.show('saving', f"{TEXT['saving']} (the host's game saves: {secs} s so far)", True)
             if self.ended and self.phase == 'play':
                 self.phase, self.since = 'ending', now
                 self.log('rejoin: the session ended for the restart after the desync: '
@@ -1125,8 +1255,11 @@ class Watch:
                 return
             self.phase, self.since, self.cancel = 'saving', now, False
             if self.before is None:
-                newest = desync_save(self.run_dir)
-                self.before = newest['tick'] if newest is not None else -1
+                if self.manual:   # the press's mark is the request's (own_floor), never this later visit's
+                    self.before = self.press_mark
+                else:
+                    newest = desync_save(self.run_dir)
+                    self.before = newest['tick'] if newest is not None else -1
             self.mark('saving')
             self.log(f'rejoin: out of sync at step {self.desync}: the game is saved and restarted for everyone' if self.desync is not None
                      else 'rejoin: in sync, the host asked a resync: the game is saved and restarted for everyone')
@@ -1146,8 +1279,14 @@ class Watch:
                 self.advised = desync_save(self.run_dir) is not None
                 return
             self.saved = desync_save(self.run_dir)
-            if self.saved is not None and self.before is not None and self.saved['tick'] <= self.before:
-                self.saved = None   # the split's save (or an older restart's): the press waits for its own
+            floor = self.own_floor(now)
+            if self.saved is not None and (floor is None or self.saved['tick'] <= floor):
+                self.saved = None   # the split's save (or an older press's): the press waits for its own
+            if self.saved is None and self.fallback is None:
+                trouble = self.save_trouble(now, floor)
+                if trouble:
+                    self.give_up(trouble)
+                    return
             if self.saved is None and self.fallback is None and not self.manual and now - self.since > SAVE_FALLBACK_S:
                 self.fallback = fallback_save(self.run_dir) or False
                 if self.fallback:
@@ -1155,14 +1294,19 @@ class Watch:
                     self.log(f"rejoin: no desync save after {SAVE_FALLBACK_S} s (X4 refused it): the restart continues the "
                              f"newest earlier save {self.fallback['save'].name} (tick {self.fallback['tick']}) instead")
                     self.show('saving', TEXT['fallback'].format(label=self.fallback['label'], tick=self.fallback['tick']), True)
-            if self.saved is None and self.manual and self.offer is None and now - self.since > SAVE_FALLBACK_S:
-                # after the host's press no earlier save is taken by itself: it is offered to the host
-                self.offer = fallback_save(self.run_dir, upto=self.before) or False
+            if self.saved is None and self.manual and self.offer is None and floor is not None and \
+                    now - self.since > SAVE_FALLBACK_S:
+                # after the host's press no earlier save is taken by itself: it is offered to the host (never the press's
+                # own save: every desync save after the floor is the press's)
+                self.offer = fallback_save(self.run_dir, upto=floor) or False
                 if self.offer:
-                    self.log(f"rejoin: no desync save after {SAVE_FALLBACK_S} s (X4 refused it): the host may restart from "
+                    why = (f'X4 refused it: {self.refusal}' if self.refusal else
+                           'X4 has not finished it')
+                    self.log(f"rejoin: no desync save after {SAVE_FALLBACK_S} s ({why}): the host may restart from "
                              f"the earlier save {self.offer['save'].name} (tick {self.offer['tick']}) instead")
                     words = {'label': self.offer['label'], 'tick': self.offer['tick']}
-                    self.show('saving', TEXT['offer'].format(**words), True, offer=dict(words),
+                    self.show('saving', TEXT['offer'].format(why=self.refusal or 'its save is not done',
+                                                             **words), True, offer=dict(words),
                               news=TEXT['offer_news'].format(**words))
             if self.saved is None and self.fallback:
                 self.saved = self.fallback

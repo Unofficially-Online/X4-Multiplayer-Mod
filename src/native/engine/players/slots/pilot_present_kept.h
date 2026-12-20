@@ -18,6 +18,7 @@
 #ifndef X4MP_RUST_PILOT_PRESENT /* Rust: pilot_present/fault_*.rs */
 #include "players/slots/pilot_present/faults.h"
 #endif
+#include "players/slots/pilot_present/census.h" /* the census probe around the render call (test switch) */
 #include "players/slots/pilot_present/entries.h"
 #include "players/slots/pilot_present/sound.h"
 #include "players/slots/pilot_present/stub.h"

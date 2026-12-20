@@ -49,7 +49,7 @@ fn retire(entry: *mut Entry) {
     // SAFETY: the registry lock protects the added flag and the function record is the first field.
     unsafe {
         if (*entry).added != 0 {
-            RtlDeleteFunctionTable(entry.cast());
+            RtlDeleteFunctionTable(entry.cast::<Function>());
             (*entry).added = 0;
             x4uw_unwind_fast_new_epoch();
         }
@@ -172,7 +172,7 @@ impl Request<'_> {
             };
             (*entry).crossed.swap(0, Ordering::SeqCst);
             (*entry).odd.swap(0, Ordering::SeqCst);
-            if RtlAddFunctionTable(entry.cast(), 1, (*entry).base) == 0 {
+            if RtlAddFunctionTable(entry.cast::<Function>(), 1, (*entry).base) == 0 {
                 return Err(c"add");
             }
             (*entry).added = 1;

@@ -2,9 +2,9 @@
 
 One `///` line above every fn, private ones and methods included, saying what it does; a second line only for
 something a caller must know. The compiler finds a missing one (missing_docs, missing_docs_in_private_items in
-src/native/rust/engine); this tool finds one that runs past two lines.
+src/native/rust/engine and src/native/rust/perf_engine); this tool finds one that runs past two lines.
 
-  python tools/dev/rust_doc_lines.py [paths...]   (default: src/native/rust/engine; c_api.rs is the macro's)
+  python tools/dev/rust_doc_lines.py [paths...]   (default: engine and perf_engine; c_api.rs is the macro's)
 Exit 1 and one line per function when any is missing or longer than two lines.
 """
 import re
@@ -38,7 +38,7 @@ def problems(path):
 
 
 def main(argv):
-    roots = [Path(a) for a in argv] or [ROOT / 'src/native/rust/engine']
+    roots = [Path(a) for a in argv] or [ROOT / 'src/native/rust/engine', ROOT / 'src/native/rust/perf_engine']
     found = []
     for root in roots:
         files = [root] if root.is_file() else sorted(root.rglob('*.rs'))

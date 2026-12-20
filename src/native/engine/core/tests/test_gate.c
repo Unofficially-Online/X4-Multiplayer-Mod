@@ -32,6 +32,7 @@
 #include "core/net/tests/test_relay_host.h"
 #include "core/tests/test_digest.h"
 #include "core/tests/test_pins.h"
+#include "core/tests/test_check_split.h"
 #include "core/tests/test_verify.h"
 #include "core/tests/test_sites.h"
 #include "core/tests/test_gate_answers.h"
@@ -41,6 +42,7 @@
 #include "core/tests/test_gate_step.h"
 #include "core/tests/test_gate_release.h"
 #include "core/tests/test_gate_finish.h"
+#include "core/tests/test_split_hold.h" /* a consistency stop held out of sync */
 #include "core/tests/test_gate_tick.h"
 #include "core/tests/test_gate_start.h"
 #ifdef X4MP_TEST_LUAOPEN
@@ -747,6 +749,18 @@ static void test_shape_deadline_original(void *self, unsigned char flag) {
     test_shape_due_seen = *(double *)((unsigned char *)self + 0x28);
     *(double *)((unsigned char *)self + 0x28) = 1000.0;
     test_rng ^= 12345;
+}
+/* Break-up RNG (determinism/random/breakup_rng.h): a stand-in break-up that draws from the word it finds. */
+static uint64_t test_brk_word_value, test_brk_seen;
+static uint64_t *test_brk_word_at(void) {
+    return &test_brk_word_value;
+}
+static uint64_t test_brk_original(void *self, void *pieces, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
+                                  uint64_t e) {
+    (void)self, (void)pieces, (void)a, (void)b, (void)c, (void)d, (void)e;
+    test_brk_seen = test_brk_word_value;
+    test_brk_word_value = lockstep_mix(test_brk_word_value); /* the draws move the word */
+    return 77;
 }
 static void test_death_original(void *self, void *source, double time, unsigned reason, void *killer) {
     assert(self == source && time == 7.0 && reason == 6 && killer == &test_calls);
@@ -1894,6 +1908,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_again_values();
     test_players_drop();
     test_gravidar_time_again();
+    test_gravidar_again_zero();
     test_join_ids();
     test_guidance_local();
     test_runtime_ids_ui_elements();
@@ -1902,6 +1917,10 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_relay_host();
     test_digest();
     test_pins();
+#ifndef X4MP_RUST_GATE
+    test_pin_turns();
+    test_check_split();
+#endif
     test_verify();
     test_sites();
     test_gate_answers();
@@ -2325,6 +2344,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     assert(*(uint64_t *)(X4P(WORD_RVA)) == value); /* Never overwrite a foreign patch. */
     test_gate_release();
     test_gate_finish();
+    test_split_hold();
     test_gate_tick();
     *(unsigned short *)(X4P(0xfa3302)) = 0x0874;
     assert(swap_dt_branch(0x0874, 0x9066));
@@ -3543,6 +3563,72 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
                *(void **)(X4P(DEATH_ENTRY)) == X4P(DEATH_LISTENER) &&
                *(void **)(X4P(DEATH_XL_ENTRY)) == X4P(DEATH_LISTENER));
         stats.issued = issued;
+        ui_thread = keep;
+    }
+    /* Break-up RNG: in an admitted step on the UI thread an asteroid's break-up draws from a word made of the step
+     * and its runtime ID, whatever the calling thread's word was (two clients' words differ: the miner desync), and
+     * the caller's word is back afterwards; outside admitted steps it runs on the caller's word, as X4. */
+    {
+        const uint64_t issued = stats.issued;
+        const DWORD keep = ui_thread;
+        const int keep_active = stats.active, keep_phase = boot_phase;
+        unsigned char asteroid[16] = {0}, other[16] = {0};
+        const uint64_t runtime = 0x4178b89u, runtime2 = 0x4178b8au;
+        memcpy(asteroid + 8, &runtime, 8);
+        memcpy(other + 8, &runtime2, 8);
+        brk_word_at = test_brk_word_at;
+        stats.active = 1;
+        boot_phase = 3;
+        stats.issued = 10313;
+        ui_thread = GetCurrentThreadId();
+        test_brk_word_value = 0x1111; /* client A's word */
+        assert(brk_run(test_brk_original, asteroid, NULL, 1, 1, 1, 0, 0) == 77);
+        const uint64_t a = test_brk_seen;
+        assert(a == brk_seed(10313, runtime) && test_brk_word_value == 0x1111);
+        test_brk_word_value = 0x2222; /* client B's word */
+        brk_run(test_brk_original, asteroid, NULL, 1, 1, 1, 0, 0);
+        assert(test_brk_seen == a && test_brk_word_value == 0x2222);
+        brk_run(test_brk_original, other, NULL, 1, 1, 1, 0, 0);
+        assert(test_brk_seen != a && test_brk_seen == brk_seed(10313, runtime2));
+        stats.issued = 10314;
+        brk_run(test_brk_original, asteroid, NULL, 1, 1, 1, 0, 0);
+        assert(test_brk_seen != a);
+        const LONG64 keyed = brk_keyed, others = brk_other;
+        boot_phase = 2; /* not an admitted step: X4's own word */
+        test_brk_word_value = 0x3333;
+        brk_run(test_brk_original, asteroid, NULL, 1, 1, 1, 0, 0);
+        assert(test_brk_seen == 0x3333 && test_brk_word_value != 0x3333 && brk_other == others + 1 &&
+               brk_keyed == keyed);
+        boot_phase = 3;
+        ui_thread = keep + 1; /* another thread: X4's own word */
+        test_brk_word_value = 0x4444;
+        brk_run(test_brk_original, asteroid, NULL, 1, 1, 1, 0, 0);
+        assert(test_brk_seen == 0x4444);
+        ui_thread = GetCurrentThreadId();
+        /* Install at the first admitted tick, only over X4's originals; restore puts them back. */
+        *(void **)(X4P(BRK_ASTEROID_ENTRY)) = X4P(BRK_ASTEROID_BREAKUP);
+        *(void **)(X4P(BRK_MINING_NODE_ENTRY)) = X4P(BRK_MINING_NODE_BREAKUP);
+        brk_refused = brk_installed = 0;
+        brk_owned = 0;
+        brk_tick();
+        assert(brk_installed && !brk_refused && brk_owned == 3u &&
+               *(void **)(X4P(BRK_ASTEROID_ENTRY)) == (void *)brk_asteroid &&
+               *(void **)(X4P(BRK_MINING_NODE_ENTRY)) == (void *)brk_mining_node);
+        const uint64_t lost = brk_lost;
+        brk_tick();
+        assert(brk_lost == lost);
+        brk_restore();
+        assert(!brk_installed && !brk_owned && *(void **)(X4P(BRK_ASTEROID_ENTRY)) == X4P(BRK_ASTEROID_BREAKUP) &&
+               *(void **)(X4P(BRK_MINING_NODE_ENTRY)) == X4P(BRK_MINING_NODE_BREAKUP));
+        *(void **)(X4P(BRK_MINING_NODE_ENTRY)) = NULL; /* another build or another hook: refused */
+        brk_tick();
+        assert(brk_refused && !brk_installed && *(void **)(X4P(BRK_ASTEROID_ENTRY)) == X4P(BRK_ASTEROID_BREAKUP));
+        brk_refused = 0;
+        *(void **)(X4P(BRK_MINING_NODE_ENTRY)) = X4P(BRK_MINING_NODE_BREAKUP);
+        brk_word_at = brk_word;
+        stats.issued = issued;
+        stats.active = keep_active;
+        boot_phase = keep_phase;
         ui_thread = keep;
     }
     assert(death_all_seed(75, 0x9fa51, 3) != death_all_seed(76, 0x9fa51, 3) &&

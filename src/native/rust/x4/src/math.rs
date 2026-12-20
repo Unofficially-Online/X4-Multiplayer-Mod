@@ -49,8 +49,6 @@ unsafe extern "C" {
     pub safe fn nearbyint(x: f64) -> f64;
     /// nextafter(x, y)
     pub safe fn nextafter(x: f64, y: f64) -> f64;
-    /// lrint(x) (a C long: 32 bits on Windows)
-    pub safe fn lrint(x: f64) -> i32;
     /// llround(x)
     pub safe fn llround(x: f64) -> i64;
     /// sinf(x)
@@ -61,8 +59,28 @@ unsafe extern "C" {
     pub safe fn sqrtf(x: f32) -> f32;
     /// atan2f(y, x)
     pub safe fn atan2f(y: f32, x: f32) -> f32;
-    /// lrintf(x) (a C long: 32 bits on Windows)
-    pub safe fn lrintf(x: f32) -> i32;
+    #[link_name = "lrint"]
+    safe fn c_lrint(x: f64) -> core::ffi::c_long;
+    #[link_name = "lrintf"]
+    safe fn c_lrintf(x: f32) -> core::ffi::c_long;
+}
+
+/// `lrint(x)` converted from the platform C `long` (`i32` on Windows, `i64` on Linux LP64) to `i32`.
+/// Matches Windows UCRT's `0` sentinel on NaN/out-of-range inputs when narrowing from LP64 `c_long`.
+#[inline(always)]
+pub fn lrint(x: f64) -> i32 {
+    // `core::ffi::c_long` is `i32` on Windows (LLP64) and `i64` on Linux (LP64).
+    #[allow(clippy::useless_conversion)]
+    i32::try_from(c_lrint(x)).unwrap_or(0)
+}
+
+/// `lrintf(x)` converted from the platform C `long` (`i32` on Windows, `i64` on Linux LP64) to `i32`.
+/// Matches Windows UCRT's `0` sentinel on NaN/out-of-range inputs when narrowing from LP64 `c_long`.
+#[inline(always)]
+pub fn lrintf(x: f32) -> i32 {
+    // `core::ffi::c_long` is `i32` on Windows (LLP64) and `i64` on Linux (LP64).
+    #[allow(clippy::useless_conversion)]
+    i32::try_from(c_lrintf(x)).unwrap_or(0)
 }
 
 /// fabs(x): the sign bit cleared (exact, as C's).

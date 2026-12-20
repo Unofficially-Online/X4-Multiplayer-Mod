@@ -50,6 +50,8 @@ impl Context {
 pub(crate) struct Call {
     /// The gate tick it is for.
     tick: u64,
+    /// The picture's player: the presented slot at the freeze (0: the client's own view). With the tick, its tag.
+    player: u32,
     /// The frame thread's ID.
     owner: u32,
     /// The pinned slot instance.
@@ -58,6 +60,8 @@ pub(crate) struct Call {
     bank: u32,
     /// The frame thread's context words.
     context: Context,
+    /// Client `k >= 2` read-only `PresContext` binding captured on the frame thread (`None` for Client 1).
+    pres_binding: Option<crate::perf::pres_hooks::PresBinding>,
 }
 
 /// The helper never writes the frame thread's RNG or accounting.
@@ -89,6 +93,18 @@ static STALE: AtomicU64 = AtomicU64::new(0);
 static NS: AtomicU64 = AtomicU64::new(0);
 /// HUD box projections run on the frame thread for scoped calls.
 static HUD: AtomicU64 = AtomicU64::new(0);
+/// Receipts refused by their tag: drawn for another player than the one presented at slot 10.
+static TAG_REFUSED: AtomicU64 = AtomicU64::new(0);
+
+/// The presented slot now (0: the client's own view).
+fn presented() -> u32 {
+    u32::try_from(c_api::presented_slot()).unwrap_or(u32::MAX)
+}
+
+/// True when `pilot_present` is presenting another client (`pres_active && pres_slot >= 2`).
+pub(crate) fn presenting_other() -> bool {
+    c_api::presenting_other() != 0
+}
 
 /// Check both the slot identity and the installed wrapper before dispatch.
 pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
@@ -121,15 +137,33 @@ pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
     if context.view != 1 {
         return None;
     }
-    // Client k (k >= 2) draws inside pilot_present's scope (slot k as X4's player: cockpit, controlled ship, HUD).
-    // That scope swaps the player's SIM bytes and cannot open on a helper during the path and radar wait, so client
-    // k keeps the ordinary slot (uxpb: its render count stopped and its HUD boxes froze in the early placement).
-    if c_api::presenting_other() != 0 {
-        return None;
-    }
+    // Client k (k >= 2) draws inside pilot_present's scope by default, which swaps SIM bytes in place and
+    // cannot open on a helper during slots 4..9. Behind X4MP_PRES_HOOKS=2 with all 32 verified read hooks
+    // installed (prh_refused == 0), we capture an immutable PresBinding without mutating slot 1 and unlock
+    // the Presentation Window for Client k alongside a published-bank-only pilot_eye/pwcam view scope.
+    let player = presented();
+    let pres_binding = if c_api::presenting_other() != 0 {
+        if !crate::perf::pres_hooks::requested() || !crate::perf::pres_hooks::install() {
+            return None;
+        }
+        if !crate::perf::pres_hooks::active_for_client2() {
+            return None;
+        }
+        Some(crate::perf::pres_hooks::capture_binding(player)?)
+    } else {
+        None
+    };
     context.word = STATE.word.get();
     ISSUED.fetch_add(1, Ordering::Relaxed);
-    Some(Call { tick, owner: os::thread_id(), object: Opaque::of_value(object.value()), bank, context })
+    Some(Call {
+        tick,
+        player,
+        owner: os::thread_id(),
+        object: Opaque::of_value(object.value()),
+        bank,
+        context,
+        pres_binding,
+    })
 }
 
 /// Only the stripe containing ordinal zero enters X4. Restore the helper on unwind.
@@ -153,20 +187,32 @@ fn run_with(call: Call, scoped: bool) -> Option<Done> {
         return None;
     }
     let original = renders_set::x4_move().as_c_fn::<c_api::MoveFn>()?;
+    let pres = call.pres_binding.map(|binding| (binding, call.bank));
     let saved = Context::read(block);
     let started = os::now_ns();
     let after = guard::finally(
         || {
             call.context.install(block);
-            if scoped {
-                renders_set::scoped(|| original(call.object));
+            let ran = if scoped {
+                renders_set::scoped(pres, || original(call.object))
             } else {
-                original(call.object);
-            }
-            block.offset(thread_state::RNG_STATE).load_plain::<u64>()
+                match pres {
+                    Some((binding, bank)) => {
+                        crate::perf::pres_hooks::with_helper_scope(binding, bank, || original(call.object))
+                            .is_some()
+                    }
+                    None => {
+                        original(call.object);
+                        true
+                    }
+                }
+            };
+            ran.then(|| block.offset(thread_state::RNG_STATE).load_plain::<u64>())
         },
-        || saved.install(block),
-    );
+        || {
+            saved.install(block);
+        },
+    )?;
     Some(Done { call, after, scoped, ns: os::now_ns().saturating_sub(started) })
 }
 
@@ -178,14 +224,32 @@ pub(crate) fn join(done: Done) {
     ARMED.store(true, Ordering::Release);
 }
 
-/// An issued job alone cannot suppress an engine callback.
-fn take(slot: &Cell<Option<Done>>, tick: u64, object: Opaque, owner: u32) -> Option<Done> {
-    let done = slot.get()?;
+/// Why a waiting receipt does not replace the ordinary slot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Refused {
+    /// Another tick, object or thread.
+    Stale,
+    /// Its tag names another player than the one presented now (the 'wrong player's view').
+    Tag,
+}
+
+/// An issued job alone cannot suppress an engine callback; its tag (player + tick) must match the slot's.
+fn take(
+    slot: &Cell<Option<Done>>,
+    tick: u64,
+    player: u32,
+    object: Opaque,
+    owner: u32,
+) -> Result<Done, Refused> {
+    let done = slot.get().ok_or(Refused::Stale)?;
     if done.call.owner != owner {
-        return None;
+        return Err(Refused::Stale);
     }
     slot.set(None);
-    (done.call.tick == tick && done.call.object == object).then_some(done)
+    if done.call.player != player {
+        return Err(Refused::Tag);
+    }
+    if done.call.tick == tick && done.call.object == object { Ok(done) } else { Err(Refused::Stale) }
 }
 
 /// Retire exactly one completed call. Leave UI handling and the caller's RNG on the frame thread.
@@ -194,9 +258,13 @@ pub(super) fn consume(object: Opaque, word: Word<u64>) -> bool {
         return false;
     }
     ARMED.store(false, Ordering::Release);
-    let Some(done) = take(&READY, gate::tick(), object, os::thread_id()) else {
-        STALE.fetch_add(1, Ordering::Relaxed);
-        return false;
+    let done = match take(&READY, gate::tick(), presented(), object, os::thread_id()) {
+        Ok(done) => done,
+        Err(why) => {
+            let counter = if why == Refused::Tag { &TAG_REFUSED } else { &STALE };
+            counter.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
     };
     renders_set::frame_note();
     STATE.entry.set(word.get());
@@ -211,7 +279,17 @@ pub(super) fn consume(object: Opaque, word: Word<u64>) -> bool {
     if done.scoped {
         // The HUD boxes need the UI Lua state on the frame thread: project them here, for
         // the next picture (one step later than the ordinary slot, like the picture itself).
-        crate::presentation::ui::hud_boxes::frame();
+        if let Some(binding) = done.call.pres_binding
+            && crate::players::camera::pilot_eye::c_api::present_open() == 0
+        {
+            let bank = image::read_global::<u32>(&component::global::VIEW_CACHE_LATEST_INDEX)
+                .unwrap_or(done.call.bank);
+            let _ = crate::perf::pres_hooks::with_helper_scope(binding, bank, || {
+                crate::presentation::ui::hud_boxes::frame();
+            });
+        } else {
+            crate::presentation::ui::hud_boxes::frame();
+        }
         HUD.fetch_add(1, Ordering::Relaxed);
     }
     true
@@ -225,18 +303,23 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("stale", STALE.load(Ordering::Relaxed));
     row.u64("early_ns", NS.load(Ordering::Relaxed));
     row.u64("early_hud", HUD.load(Ordering::Relaxed));
+    row.u64("early_tag_refused", TAG_REFUSED.load(Ordering::Relaxed));
 }
 
 /// Synthetic receipts, including stale generations and repeated callbacks.
 pub(crate) fn selftest() -> bool {
     let object = Opaque::of_value(1);
     let context = Context { time: 2, previous: 1, word: 3, view: 1 };
-    let call = Call { tick: 7, owner: 2, object, bank: 1, context };
+    let call = Call { tick: 7, player: 0, owner: 2, object, bank: 1, context, pres_binding: None };
     let done = Some(Done { call, after: 4, scoped: false, ns: 1 });
     let slot = Cell::new(done);
-    take(&slot, 7, object, 3).is_none()
-        && take(&slot, 7, object, 2).is_some()
-        && take(&slot, 7, object, 2).is_none()
-        && take(&Cell::new(done), 8, object, 2).is_none()
-        && take(&Cell::new(done), 7, Opaque::NULL, 2).is_none()
+    let tagged = Cell::new(done);
+    take(&slot, 7, 0, object, 3).err() == Some(Refused::Stale)
+        && take(&slot, 7, 0, object, 2).is_ok()
+        && take(&slot, 7, 0, object, 2).err() == Some(Refused::Stale)
+        && take(&Cell::new(done), 8, 0, object, 2).err() == Some(Refused::Stale)
+        && take(&Cell::new(done), 7, 0, Opaque::NULL, 2).err() == Some(Refused::Stale)
+        // The tag: a picture frozen for the own view never answers player 2's slot, and is dropped by it.
+        && take(&tagged, 7, 2, object, 2).err() == Some(Refused::Tag)
+        && tagged.get().is_none()
 }

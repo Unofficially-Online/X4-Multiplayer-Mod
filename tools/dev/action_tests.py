@@ -485,6 +485,14 @@ def watch_rows(ops, minutes):
 VIEW_READS = ('fleet_look', 'build_look', 'account')   # native_gate_ui_replay_core.lua K.SCOPED: each client's own view
 
 
+def view_live(text):
+    """A map reading's live parts as 'own' (own companies): stations=/ships= total/known/live/known-and-live keep the
+    first two, live_by= and otherK_live= go. Each client's map sees live by its own company's assets (company vision;
+    mv5b: IZ4 live 20 ships on player 2's client, 0 on player 1's); what is known stays compared."""
+    text = re.sub(r'(?<![\w])(stations|ships)=(\d+/\d+)/\d+/\d+', r'\1=\2/own/own', text)
+    return re.sub(r'(?<![\w])(live_by|other\d+_live)=\S*', r'\1=own', text)
+
+
 def watch_check(check, clients, ops, mode='coop'):
     # What both clients read at the same tick must be the same text: each reads the same game. Own companies (factions
     # mode): each client's menus read its own company's money, so a reading's money= is its own (the account receipt
@@ -494,6 +502,8 @@ def watch_check(check, clients, ops, mode='coop'):
     if not names:
         return
     own = (lambda text: re.sub(r'(?<![\w])money=\S+', 'money=own', text)) if mode == 'factions' else (lambda text: text)
+    if mode == 'factions':   # company vision: what is LIVE (radar) on a map is its reader's company's (mapvis_sim/secsim)
+        own = (lambda inner: lambda text: view_live(inner(text)))(own)
     if os.environ.get('X4LS_CLIENT_LANGUAGE'):   # clients in two languages (speechlang): a name= reading is each X4's own translation
         own = (lambda inner: lambda text: re.sub(r'(?<![\w])name=\S+', 'name=local', inner(text)))(own)
     rows = [[(tick, name, own(result)) for name in names for tick, ok, result in clients[k]['ops'].get(name, [])] for k in PLAYERS]
@@ -7113,6 +7123,119 @@ class BigPlan:
             n, len(reads), reads[-1][2][:200] if reads else 'none'))
 
 
+class PlanEdit:
+    """A standing station's plan edited and confirmed again (the owner's game of 19 Dec 2026, own companies, as the
+    joiner: 'i keep confirming plan but nothing happens', 'the plan was never applied', the menu 'reset the plan'). Each
+    player: StationBuild's plot, licence and stock plan (3 modules) confirmed and taken; then, in the open station menu,
+    one module removed as the menu's own removal does and Confirm (round 'cut'); the stock plan loaded again (the module
+    back) and Confirm ('add'); the build storage funded and a builder assigned; the same two edits again ('cut2',
+    'add2'). After each Confirm: the station's planned sequence (X4's, read on the player's own client: taken or not),
+    its build tasks in progress and queued (sb_tasks), and the menu (map / construction map / unconfirmed changes). Both
+    clients read every player's planned sequence every 300 ticks (sb_planned_all): the same text. Player 1 is the
+    control: X4's own behaviour for the player faction."""
+    name = 'planedit'
+    minutes = 13
+    marks = ('loaded', 'applied', 'cut_taken', 'add_taken', 'cut2_taken', 'add2_taken')
+    sets = StationBuild.sets
+    LIMIT = 16000
+    TAKE = 1500                          # ticks a Confirm's plan may take to become the station's planned sequence
+
+    @staticmethod
+    def options(s):
+        pass
+
+    @staticmethod
+    def edit(tag, n):
+        """Round `tag`: the menu's removal of its last module, Confirm, then the stock plan again, Confirm."""
+        S, B = PlanEdit, StationBuild
+        steps = []
+        for name, change, want in ((tag[0], ('op', 'sb_edit', 'remove'), n - 1), (tag[1], ('op', 'sb_load', B.PLAN), n)):
+            steps += [(name, ) + change,
+                      (name + '_map', 'try', 'holo=%d ' % want, 10, 300, 'sb_look'),
+                      (name + '_confirm', 'op', 'sb_confirm'),
+                      (name + '_taken', 'try', 'planned=%d ' % want, 10, S.TAKE, 'sb_look'),
+                      (name + '_tasks', 'op', 'sb_tasks'),
+                      (name + '_look', 'op', 'sb_look'),
+                      (name + '_wait', 'wait', 60)]
+        return steps
+
+    @staticmethod
+    def chain(k, a):
+        S, B = PlanEdit, StationBuild
+        n = B.MODULES
+        steps = [
+            ('plot', 'poll', 'plot=%d', 10, 1500, 'sb_plot', 4),
+            ('plot_wait', 'wait', 30),
+            ('licence', 'op', 'sb_licence'),
+            ('paid', 'poll', 'licence=[1-9]', 10, 900, 'sb_look'),
+            ('open', 'op', 'sb_open'),
+            ('shown', 'poll', 'holomap=1', 10, 900, 'sb_look'),
+            ('load', 'op', 'sb_load', B.PLAN),
+            ('loaded', 'poll', 'map=%d changes=true' % n, 10, 600, 'sb_look'),
+            ('confirm', 'op', 'sb_confirm'),
+            ('applied', 'poll', 'planned=%d ' % n, 2, 2400, 'sb_look'),
+            ('tasks', 'op', 'sb_tasks'),
+            ('applied_wait', 'wait', 60),
+        ]
+        steps += S.edit(('cut', 'add'), n)
+        steps += [
+            ('estimate', 'op', 'sb_estimate'),
+            ('funded', 'try', 'budget=[1-9]', 10, 900, 'sb_look'),
+            ('assign', 'op', 'sb_assign'),
+            ('assign_map', 'try', 'mode=selectCV', 10, 600, 'menu_look', 'MapMenu'),
+            ('select', 'op', 'sb_select'),
+            ('back', 'try', 'menu=shown', 10, 600, 'sb_look'),
+            ('hired', 'try', r'builders=\d+/[1-9]', 10, 900, 'sb_look'),
+            ('hired_tasks', 'op', 'sb_tasks'),
+        ]
+        steps += S.edit(('cut2', 'add2'), n)
+        return steps + [('end_look', 'op', 'sb_look'), ('end_tasks', 'op', 'sb_tasks')]
+
+    @staticmethod
+    def watch(a):
+        return [('sb_planned_all',), ('station_look',)]
+
+    @staticmethod
+    def plan(a):
+        S, B = PlanEdit, StationBuild
+        fixtures = [(B.WARP_AT, 'sector_warp', j) + B.APART[j] for j in PLAYERS if j in B.APART]
+        fixtures += [(40, 'wallet', B.WALLET)] + [(B.KIT_AT + j, 'sb_kit', j) for j in PLAYERS]
+        return [fixtures + [(B.START + (k - 1) * B.SECOND, 'chain', S.LIMIT, S.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        B = StationBuild
+        n = B.MODULES
+        for k in PLAYERS:
+            c = clients[k]
+            row = held(c, 'applied', r'planned=%d ' % n)
+            check('applied', bool(row), 'player %d, the first plan taken: %s' % (k, row['text'][:200] if row else shown(c, 'applied', 200)))
+            cut = None
+            for name, want, what in (('cut', n - 1, 'a module removed, task waiting'), ('add', n, 'the module back, task waiting'),
+                                     ('cut2', n - 1, 'a module removed, funded + builder'), ('add2', n, 'the module back, funded + builder')):
+                edit = last_answer(c, name)
+                row = held(c, name + '_taken', r'planned=%d ' % want)
+                # the module back is a change only after the removal was taken (else the plan loaded = the one it has)
+                taken = bool(row) if name.startswith('cut') else bool(row) and bool(cut)
+                if name.startswith('cut'):
+                    cut = row
+                check(name, taken, 'player %d, %s: edit %s; planned now %s; tasks %s' % (
+                    k, what, edit['text'][:120] if edit else 'no row', (row or {}).get('text', shown(c, name + '_taken', 160))[:160],
+                    shown(c, name + '_tasks', 160)))
+            mine = [[x for x in clients[m]['built'] if x[1] == k and
+                     x[2].startswith('SetConstructionSequenceFromConstructionMap')] for m in PLAYERS]
+            check('commit', bool(mine[0]) and all(m == mine[0] for m in mine), 'player %d: the commits on every client at the same ticks: %s' % (
+                k, ', '.join('%d %s' % (x[0], x[2][:90]) for x in mine[0]) or 'none'))
+        reads = [[x[2] for x in clients[m]['ops'].get('sb_planned_all', [])] for m in PLAYERS]
+        check('planned_same', bool(reads[0]) and all(r == reads[0] for r in reads),
+              'every client read every player\'s planned sequence the same: %d readings; last %s' % (
+                  len(reads[0]), reads[0][-1][:200] if reads[0] else 'none'))
+
+    @staticmethod
+    def logs_report(check, logs, a):
+        StationBuild.logs_report(check, logs, a)
+
+
 class BulkAssign:
     """Many ships assigned to a station in one click (the owner's game of 14 Dec 2026: "assigning ships to stations happens
     1 by 1 which is quite slow when a player does a bunch of orders it should be in bulk"). Each player in a sector of its
@@ -8766,24 +8889,36 @@ class MapVis:
     c: player 2 is moved on to IZ7 (a test placement at a plan tick): what is live in IZ4 now comes from the satellite;
     d: each player sends its scout (a fighter of its own company: the fleet fixture, own_slot for player 2) by X4's own
        Fly-to order (MoveWait) into a sector nobody knows (player 1's to Hatikvah's Choice I, player 2's to the
-       sector behind Argon Prime's other gate); after both arrived: the two sectors as each map has them;
+       sector behind Argon Prime's other gate; player 1's order at the start of a: the longer way); after both
+       arrived: the two sectors as each map has them; the sat and near checks count what the reader knows and sees
+       live (ships=total/known/live/known-and-live: the map draws only what its reader knows);
+    f: player 1 flies to player 2 (goto_slot 2, 6 km), launches ITS OWN satellite there and goes on to its scout: player
+       2's surroundings are live on player 1's map now (its own satellite); IZ4 still not (own companies);
     e: player 2 joins player 1 (goto_slot 1, 3 km): both ships near each other.
     Own companies (--mode factions): a sector a company's scout reached is known on that company's map only; IZ4's
     objects are live on player 2's map only; player 2's surroundings are not live on player 1's map and player 1's in
     Argon Prime not on player 2's once player 2's scout has left. Coop: everything shared (X4's answer). The watch reads
-    the simulation's side (mapvis_sim, mapvis_secsim) on both clients at the same ticks: those rows must be equal."""
+    the simulation's side (mapvis_sim, mapvis_secsim) on both clients at the same ticks: those rows must be equal, but
+    for what is live in own companies (each map sees live by its own company's assets: view_live).
+    X4's player faction (player 1's company; every scout in coop) plans its autopilot over known spaces only (save_009
+    knows Argon Prime alone; mv5b: player 1's scout never left; q10: with its gate and the gate beyond known, still
+    not): the way is made known to it before its order (known_obj: the gates, both sectors, their highways), as a
+    player's map has a sector it sends a scout to; its stations stay unknown until the scout sees them (reveals1_stations:
+    player 1's evidence, reveals1 only a note). Company 2..N ships plan as any faction's: nothing made known for them.
+    --swap exchanges the scouts, their targets and gates."""
     name = 'mapvis'
-    minutes = 9
+    minutes = 10
     SCOUTS = {1: '0000000000176a13', 2: '0000000000176a74'}      # Orders.SHIPS: Argon fighters with pilots beside the players
     sets = ("native_gate_ui_replay_fleet={'%s','%s'}" % (SCOUTS[1], SCOUTS[2]), 'native_gate_battle_engage=false')
     ARGON_PRIME, IZ4, IZ4_MACRO, IZ7_MACRO = '0000000000000729', '0000000000000975', 'cluster_15_sector001_macro', 'cluster_15_sector002_macro'
     TARGET_IDS = {1: '0000000000000777', 2: '00000000000006e0'}  # Argon Prime's gates lead there (save_009); unknown to all
     TARGET_MACROS = {1: 'cluster_29_sector001', 2: 'cluster_13_sector001'}
+    GATES = {1: '%016x' % 0x733, 2: '%016x' % 0x72d}   # Argon Prime's gates to those sectors (save_009: 0x783, 0x6e5 beyond)
     P2_STATION, P1_STATION = '00000000000130c9', '0000000000040c06'
     SATELLITE = 'eq_arg_satellite_01_macro'
     LEAVE = 2700          # plan tick: player 2 from IZ4 to IZ7 (after its satellite is out)
-    LIMIT = 16000
-    marks = tuple('%s_%s' % (tag, what) for tag in ('a', 'd', 'e') for what in ('own', 'oth')) + ('a_gal', 'c_sat', 'd_scout', 'd_oscout', 'd_gal', 'd_look1', 'c_secz')
+    LIMIT = 18000
+    marks = tuple('%s_%s' % (tag, what) for tag in ('a', 'd', 'e') for what in ('own', 'oth')) + ('a_gal', 'c_sat', 'd_scout', 'd_oscout', 'd_gal', 'd_look1', 'c_secz', 'f_oth')
 
     @staticmethod
     def options(s):
@@ -8814,7 +8949,11 @@ class MapVis:
     @staticmethod
     def chain(k, a):
         other = 2 if k == 1 else 1
-        steps = [('w0', 'wait', 600)] + MapVis.looks('a', ('scouts', 'targets', 'radar'))
+        # player 1's scout has the longer way (Hatikvah's Choice I, from 100 km above Argon Prime): its order first
+        own = getattr(a, 'mode', 'coop') == 'factions'
+        order = ([('scout_way', 'op', 'known_obj', MapVis.GATES[k])] if k == 1 or not own else []) + [('scout', 'op', 'order', MapVis.SCOUTS[k], 'MoveWait', (('destination', ('pos', MapVis.TARGET_IDS[k], 0, 0, 0)),), True),
+                 ('scout_q', 'poll', 'MoveWait/', 10, 300, 'ship_look', MapVis.SCOUTS[k])]
+        steps = [('w0', 'wait', 600)] + MapVis.looks('a', ('scouts', 'targets', 'radar')) + (order if k == 1 else [])
         if k == 2:      # the ship menu's Deploy of a satellite, from the ship's stock (plan: launch_stock)
             steps += [('sat_held', 'op', 'deploy_count', 'Satellites'), ('sat', 'op', 'launch', 'satellite', MapVis.SATELLITE),
                       ('sat_out', 'try', 'launched=1', 5, 300, 'deploy_count', 'Satellites')]
@@ -8823,14 +8962,21 @@ class MapVis:
         steps += [('left', 'poll', '^slot=2 sector=' + MapVis.IZ7_MACRO, 10, MapVis.LEAVE + 600, 'mapvis_look', 2), ('c_settle', 'wait', 300)]
         steps += MapVis.looks('c', ('iz4',)) + MapVis.pictures('c', (('sat', 30000, MapVis.P2_STATION),))
         # d: the scouts, X4's own Fly-to order (the interact menu's orderMoveWait), into a sector nobody knows
-        steps += [('scout', 'op', 'order', MapVis.SCOUTS[k], 'MoveWait', (('destination', ('pos', MapVis.TARGET_IDS[k], 0, 0, 0)),), True),
-                  ('scout_q', 'poll', 'MoveWait/', 10, 300, 'ship_look', MapVis.SCOUTS[k]),
+        steps += (order if k == 2 else []) + [
                   ('arrived', 'poll', '^sector=' + MapVis.TARGET_MACROS[k], 30, 9000, 'mapvis_obj', MapVis.SCOUTS[k]),
                   ('d_settle', 'wait', 300),
                   ('other_arrived', 'poll', '^sector=' + MapVis.TARGET_MACROS[other], 30, 3000, 'mapvis_obj', MapVis.SCOUTS[other]),
                   ('d_settle2', 'wait', 150)]
         steps += MapVis.looks('d', ('scouts', 'targets')) + MapVis.pictures(
             'd', (('scout', 30000, MapVis.SCOUTS[k]), ('oscout', 30000, MapVis.SCOUTS[other]), ('own', 30000, k), ('oth', 30000, other), ('gal', 3000000, k)))
+        # f: player 1 puts ITS OWN satellite near player 2 (in IZ7), then goes to its scout (Hatikvah's Choice I): what is
+        # live around player 2 on player 1's map now comes from that satellite; IZ4 (player 2's satellite) stays dark there
+        if k == 1:
+            steps += [('f_go', 'op', 'goto_slot', 2, 6000), ('f_gow', 'wait', 300), ('f_sat', 'op', 'launch', 'satellite', MapVis.SATELLITE),
+                      ('f_sat_out', 'try', 'launched=1', 5, 300, 'deploy_count', 'Satellites'),
+                      ('f_back', 'op', 'goto_obj', MapVis.SCOUTS[1], 3000)]
+        steps += [('f_home', 'poll', '^slot=1 sector=' + MapVis.TARGET_MACROS[1], 30, 3000, 'mapvis_look', 1), ('f_settle', 'wait', 450)]
+        steps += MapVis.looks('f', ('iz4',)) + MapVis.pictures('f', (('oth', 30000, other),))
         # e: together
         steps += [('e_meet', 'op', 'goto_slot', 1, 3000), ('e_w', 'wait', 450)] if k == 2 else [('e_w', 'wait', 452)]
         return steps + MapVis.looks('e') + MapVis.pictures('e', (('own', 30000, k), ('oth', 30000, other))) + [('end', 'op', 'place')]
@@ -8841,7 +8987,7 @@ class MapVis:
 
     @staticmethod
     def plan(a):
-        warp = [(15, 'sector_warp', 2, MapVis.IZ4_MACRO, 12000, 2000, 12000), (30, 'launch_stock', 2, MapVis.SATELLITE, 1),
+        warp = [(15, 'sector_warp', 2, MapVis.IZ4_MACRO, 12000, 2000, 12000), (30, 'launch_stock', 2, MapVis.SATELLITE, 1), (31, 'launch_stock', 1, MapVis.SATELLITE, 1),
                 (MapVis.LEAVE, 'sector_warp', 2, MapVis.IZ7_MACRO, 12000, 2000, 12000)]
         return [warp + [(60, 'chain', MapVis.LIMIT, MapVis.chain(k, a))] for k in PLAYERS]
 
@@ -8855,32 +9001,50 @@ class MapVis:
 
         for k in PLAYERS:
             for name in ('a_look1', 'a_look2', 'a_scout1', 'a_scout2', 'a_sec1', 'a_sec2', 'a_radar', 'sat_out', 'c_secz', 'arrived', 'other_arrived',
-                         'd_look1', 'd_look2', 'd_scout1', 'd_scout2', 'd_sec1', 'd_sec2', 'e_look1', 'e_look2'):
+                         'd_look1', 'd_look2', 'd_scout1', 'd_scout2', 'd_sec1', 'd_sec2', 'f_sat_out', 'f_home', 'f_look1', 'f_look2', 'f_secz',
+                         'e_look1', 'e_look2'):
                 check.note('look', 'client%d %s %s' % (k, name, text(k, name) or '-'))
         for k in PLAYERS:
             check('scout%d_arrived' % k, text(k, 'arrived').startswith('sector=' + MapVis.TARGET_MACROS[k]),
                   "player %d's scout reached %s: %s" % (k, MapVis.TARGET_MACROS[k], shown(clients[k], 'arrived')))
-            check('own_sight%d' % k, (mapvis_field(text(k, 'a_look%d' % k), 'ships') or (0, 0, 0))[2] > 0,
+            check('own_sight%d' % k, (mapvis_field(text(k, 'a_look%d' % k), 'ships') or (0, 0, 0, 0))[3] > 0,
                   "player %d's own map: ships live around its own ship: %s" % (k, text(k, 'a_look%d' % k) or '-'))
         check('satellite', text(2, 'sat_out').find('launched=1') >= 0, "player 2's satellite is out: %s" % shown(clients[2], 'sat_out'))
         # (i) the owner's first report: a scout reveals the sector it reached, for its own company (own) or for all (coop)
         for k in PLAYERS:
             other = 2 if k == 1 else 1
             mine, theirs = mapvis_field(text(k, 'd_sec%d' % k), 'known'), mapvis_field(text(other, 'd_sec%d' % k), 'known')
-            check('reveals%d' % k, mine == 'true', "player %d's scout's sector %s on player %d's map: known=%s" % (k, MapVis.TARGET_MACROS[k], k, mine))
+            said = "player %d's scout's sector %s on player %d's map: known=%s" % (k, MapVis.TARGET_MACROS[k], k, mine)
+            if k == 1 or not own:   # the way was made known to X4's player faction before the order: its stations tell
+                check.note('reveals%d' % k, said + ' (made known with the way)')
+            else:
+                check('reveals%d' % k, mine == 'true', said)
             check('reveals%d_other' % k, theirs == ('false' if own else 'true'),
                   "the same sector on player %d's map: known=%s (%s)" % (other, theirs, 'own companies: its own vision' if own else 'coop: shared'))
+            # the roles both ways: that sector's stations known to the scout's company (and to the other only in coop)
+            st_mine = mapvis_field(text(k, 'd_sec%d' % k), 'stations') or (0, 0, 0, 0)
+            st_theirs = mapvis_field(text(other, 'd_sec%d' % k), 'stations') or (0, 0, 0, 0)
+            check('reveals%d_stations' % k, st_mine[1] > 0 and ((st_theirs[1] == 0) if own else (st_theirs[1] > 0)),
+                  "stations of %s known: on player %d's map %s, on player %d's %s" % (MapVis.TARGET_MACROS[k], k, st_mine, other, st_theirs))
         # (ii) the satellite: IZ4 live on player 2's map; on player 1's only in coop
-        z2, z1 = mapvis_field(text(2, 'c_secz'), 'ships') or (0, 0, 0), mapvis_field(text(1, 'c_secz'), 'ships') or (0, 0, 0)
-        s2, s1 = mapvis_field(text(2, 'c_secz'), 'stations') or (0, 0, 0), mapvis_field(text(1, 'c_secz'), 'stations') or (0, 0, 0)
-        check('sat_live', z2[2] + s2[2] > 0, "IZ4 by player 2's satellite on player 2's map: ships %s stations %s" % (z2, s2))
-        check('sat_other', (z1[2] + s1[2] == 0) if own else (z1[2] + s1[2] > 0),
+        none = (0, 0, 0, 0)   # total / known / live / known and live: the map draws what its reader knows
+        z2, z1 = mapvis_field(text(2, 'c_secz'), 'ships') or none, mapvis_field(text(1, 'c_secz'), 'ships') or none
+        s2, s1 = mapvis_field(text(2, 'c_secz'), 'stations') or none, mapvis_field(text(1, 'c_secz'), 'stations') or none
+        check('sat_live', z2[3] + s2[3] > 0, "IZ4 by player 2's satellite on player 2's map: ships %s stations %s" % (z2, s2))
+        check('sat_other', (z1[3] + s1[3] == 0) if own else (z1[3] + s1[3] > 0),
               "IZ4 on player 1's map: ships %s stations %s (%s)" % (z1, s1, 'none live: no asset of player 1 there' if own else 'coop: shared'))
         # (iii) the owner's second report: player 2's surroundings on player 1's map; player 1's on player 2's (scout gone)
-        n1, n2 = mapvis_field(text(1, 'a_look2'), 'ships') or (0, 0, 0), mapvis_field(text(2, 'd_look1'), 'ships') or (0, 0, 0)
-        check('near_p2', (n1[2] == 0) if own else (n1[2] > 0), "ships near player 2 on player 1's map (start): %s live" % (n1,))
-        check('near_p1', (n2[2] == 0 and mapvis_field(text(2, 'd_look1'), 'other1_live') == 'false') if own else True,
+        n1, n2 = mapvis_field(text(1, 'a_look2'), 'ships') or none, mapvis_field(text(2, 'd_look1'), 'ships') or none
+        check('near_p2', (n1[3] == 0) if own else (n1[3] > 0), "ships near player 2 on player 1's map (start): %s live" % (n1,))
+        check('near_p1', (n2[3] == 0 and mapvis_field(text(2, 'd_look1'), 'other1_live') == 'false') if own else True,
               "ships near player 1 on player 2's map (its scout gone): %s live, other1_live=%s" % (n2, mapvis_field(text(2, 'd_look1'), 'other1_live')))
+        # (iv) player 1's own satellite near player 2 (f): player 2's surroundings live on player 1's map now (any mode);
+        # IZ4 (player 2's satellite only) still dark on player 1's map in own companies
+        f1, fz = mapvis_field(text(1, 'f_look2'), 'ships') or none, mapvis_field(text(1, 'f_secz'), 'ships') or none
+        check('p1_satellite', text(1, 'f_sat_out').find('launched=1') >= 0, "player 1's satellite is out near player 2: %s" % shown(clients[1], 'f_sat_out'))
+        check('p1_home', text(1, 'f_home').startswith('slot=1 sector=' + MapVis.TARGET_MACROS[1]), "player 1 left player 2's sector: %s" % shown(clients[1], 'f_home'))
+        check('near_p2_sat', f1[3] > 0, "ships near player 2 on player 1's map with player 1's own satellite there: %s live" % (f1,))
+        check('sat_other_f', (fz[3] == 0) if own else True, "IZ4 on player 1's map after its own satellite went elsewhere: ships %s" % (fz,))
         for k in PLAYERS:
             r = last_answer(clients[k], 'e_look1')
             check('looked%d' % k, bool(r), 'client %d read its map view at the end: %s' % (k, shown(clients[k], 'e_look1')))
@@ -14929,7 +15093,7 @@ class MapSway:
               "C: player 1's own head sways with its own flight (head %s, up to %.0f um / %.0f urad, changed in %d frames)" % (
                   ','.join(f['heads']), f['max_um'], f['max_urad'], f['moved']))
 
-SCENARIOS = {s.name: s for s in (SuitFloor, Alerts, Personnel, CommCancel, AttackAlert, ApXTalk, ApSteer, ApTargets, Bounty, Scene, Gates, GatesNear, Trade, Orders, Orders2, Crew, ShipBuy, ShipyardCancel, Refit, RefitOrder, Repair, Wing, ShipSell, SellShip, CrewMove, FleetTrade, TradeOrder, Deploy, Pickup, Encounter, Rules, Systems, Settings, Storage, Exchange, Hostile, TradeLoop, LoopCollect, Claim, Board, BoardMission, BoardOwn, Mining, WingSet, Routines, DockPair, MapOpen, MapBudget, ConvMenu, MapDrag, Guidance, CourseOffers, CoursePos, AimTarget, AimSource, Interact, Reps, ItemTrader, Hack, Rooms, Apart, Accelerator, Modes, OtherShipMenus, Highway, LocalHighway, HudBoxes, GetsuFields, EffectViews, ZoneHop, NearTurn, NearCap, OwnSolver, MapTravel, Explore, MapVis, Provoke, Seta, Leave, HostLeft, Kick, Close, Radar, SeatSplit, SuitHud, SuitKit, BombThrow, SuitRepair, Research, EmpBomb, GetUpKey, ViewRead, Empire, Magnet, MagnetPair, DockFeed, HighwayLaps, Triggers, PerfFar, PerfHighway, SceneSplit, ScanMenu, LrsFull, MenuLat, StationBuild, BigPlan, BulkAssign, MapSlew, MapSway, PerfWharf, HostSlot, CommReply, AskWay, MissionVoice, PerfChat)}
+SCENARIOS = {s.name: s for s in (SuitFloor, Alerts, Personnel, CommCancel, AttackAlert, ApXTalk, ApSteer, ApTargets, Bounty, Scene, Gates, GatesNear, Trade, Orders, Orders2, Crew, ShipBuy, ShipyardCancel, Refit, RefitOrder, Repair, Wing, ShipSell, SellShip, CrewMove, FleetTrade, TradeOrder, Deploy, Pickup, Encounter, Rules, Systems, Settings, Storage, Exchange, Hostile, TradeLoop, LoopCollect, Claim, Board, BoardMission, BoardOwn, Mining, WingSet, Routines, DockPair, MapOpen, MapBudget, ConvMenu, MapDrag, Guidance, CourseOffers, CoursePos, AimTarget, AimSource, Interact, Reps, ItemTrader, Hack, Rooms, Apart, Accelerator, Modes, OtherShipMenus, Highway, LocalHighway, HudBoxes, GetsuFields, EffectViews, ZoneHop, NearTurn, NearCap, OwnSolver, MapTravel, Explore, MapVis, Provoke, Seta, Leave, HostLeft, Kick, Close, Radar, SeatSplit, SuitHud, SuitKit, BombThrow, SuitRepair, Research, EmpBomb, GetUpKey, ViewRead, Empire, Magnet, MagnetPair, DockFeed, HighwayLaps, Triggers, PerfFar, PerfHighway, SceneSplit, ScanMenu, LrsFull, MenuLat, StationBuild, PlanEdit, BigPlan, BulkAssign, MapSlew, MapSway, PerfWharf, HostSlot, CommReply, AskWay, MissionVoice, PerfChat)}
 
 
 def ai_docks(plan):
@@ -15743,10 +15907,128 @@ class GiveStation:
         check('owner_2', bool(rows[2]) and not any('owner=' in r for r in rows[2]), "player 2 reads the station %s as its own: %s" % (code, rows[2]))
 
 
+class Budget:
+    """A station's budget and its construction budget by X4's own menus, for every player (bug-budget, 19 Dec: the
+    owner's 0.27.2.1 game as player 2 in own companies: 'player 2 in split companies mode can't give or get money from a
+    station budget or station construction budget'). Each player gets a standing station of its own company with a
+    manager and a build storage below its ship (fixture StationReady); player 2 first, then player 1 (the control), each
+    on its own client, through four rows: the Logical Station Overview's account, the map Information's "Station
+    Account", the station configuration's "Available funds" (the build storage) and the map Information's "Funds for
+    Station Construction": each slider IN Cr more and Confirm, then OUT Cr less and Confirm. budget_look reads every
+    company's account and every station's account and build storage account; the same readings on both clients (watch).
+    --neighbours: each player also presses the overview's and the map's Accept Estimate (the manager's estimated budget)."""
+    name = 'budget'
+    minutes = 7
+    marks = ('in', 'mapin', 'bin', 'mapbuildin')     # pictures of both windows with the menu open
+    LIMIT = 3600
+    IN, OUT = 500000, 200000
+    START = {2: 200, 1: 2600}       # player 2 first; player 1 after player 2's chain
+    own_fleet = False
+    sets = ()
+    # (WHERE, the menu, step prefix, the account read: 0 the station's, 1 the build storage's, what it is)
+    ROWS = (('station', 'StationOverviewMenu', '', 0, "the station's budget (Logical Station Overview)"),
+            ('map', 'MapMenu', 'map', 0, "the station's budget (map Information)"),
+            ('build', 'StationConfigurationMenu', 'b', 1, 'the construction budget (station configuration)'),
+            ('mapbuild', 'MapMenu', 'mapbuild', 1, 'the construction budget (map Information)'))
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--credits', type=int, default=4000000,
+                       help="own companies: each player company's fund (the fixture's station takes 2,000,000 of it); coop: the wallet")
+        s.add_argument('--neighbours', action='store_true', help="also the overview's and the map's Accept Estimate")
+
+    @staticmethod
+    def chain(k, a):
+        steps = [('look0', 'op', 'budget_look')]
+        for where, menu, tag, _, _ in Budget.ROWS:
+            # the station of this player's own company (the fixture's, a few seconds after the start), its menu opened
+            steps += [(tag + 'open', 'poll', '^opened', 10, 900, 'budget_open', where), (tag + 'open_wait', 'wait', 90),
+                      (tag + 'in', 'op', 'budget_move', where, Budget.IN), (tag + 'in_wait', 'wait', 90),
+                      ('look_' + tag + 'in', 'op', 'budget_look'),
+                      (tag + 'out', 'op', 'budget_move', where, -Budget.OUT), (tag + 'out_wait', 'wait', 90),
+                      ('look_' + tag + 'out', 'op', 'budget_look')]
+            if where in ('station', 'map') and a.neighbours:
+                steps += [(tag + 'estimate', 'op', 'budget_estimate', where), (tag + 'estimate_wait', 'wait', 90),
+                          ('look_' + tag + 'estimate', 'op', 'budget_look'), (tag + 'estimate_own', 'op', 'own_station')]
+            steps += [(tag + 'close', 'op', 'menu_close', menu), (tag + 'close_wait', 'wait', 30)]
+        return steps + [('settle', 'wait', 60), ('look_end', 'op', 'budget_look')]
+
+    @staticmethod
+    def watch(a):
+        return [('budget_look',)]
+
+    @staticmethod
+    def plan(a):
+        fixtures = [(40, 'wallet', 2000000 if getattr(a, 'mode', 'coop') == 'factions' else a.credits)] + \
+                   [(90, 'station_ready', j, (j - 1) * 9000) for j in PLAYERS]
+        return [fixtures + [(Budget.START.get(k, 5000), 'chain', Budget.LIMIT, Budget.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def reading(text):
+        """A budget_look row: {k: (credits, {code: (account, build storage)})} of each slot's company."""
+        out, k = {}, None
+        for part in text.split():
+            m = re.fullmatch(r'p(\d+)=(-?\d+)', part)
+            if m:
+                k = int(m.group(1))
+                out[k] = (int(m.group(2)), {})
+                continue
+            m = re.fullmatch(r'([^/]+)/acc=(-?\d+)/bud=(-?\d+)', part)
+            if m and k is not None:
+                out[k][1][m.group(1)] = (int(m.group(2)), int(m.group(3)))
+        return out
+
+    @staticmethod
+    def legs(before, after, owner, code, column):
+        """(paid by the owner's company, taken by the account, [other companies whose account moved]) or Nones."""
+        try:
+            paid = before[owner][0] - after[owner][0]
+            took = after[owner][1][code][column] - before[owner][1][code][column]
+        except (KeyError, TypeError):
+            return None, None, []
+        return paid, took, [j for j in before if j != owner and before[j][0] != after.get(j, (None,))[0]]
+
+    @staticmethod
+    def report(check, clients, a):
+        factions = getattr(a, 'mode', 'coop') == 'factions'
+        for k in PLAYERS:
+            c = clients[k]
+            owner = k if factions else 1                          # whose company pays: coop one shared account
+
+            def read(name):
+                row = last_answer(c, name)
+                return Budget.reading(row['text']) if row else {}
+            moved = next((r for r in (last_answer(c, t + 'in') for _, _, t, _, _ in Budget.ROWS) if r and 'station=' in r['text']), None)
+            code = rig.field(moved['text'], 'station') if moved else None
+            before = read('look0')
+            for where, _, tag, column, what in Budget.ROWS:
+                for leg, amount in (('in', Budget.IN), ('out', -Budget.OUT)):
+                    after = read('look_' + tag + leg)
+                    answer = shown(c, tag + leg, 110)
+                    paid, took, others = Budget.legs(before, after, owner, code, column)
+                    near = lambda x: x is not None and abs(x - amount) <= max(2000, abs(amount) * 0.01)
+                    check('budget', answer.startswith('confirmed') and near(paid) and near(took) and not others,
+                          "player %d, %s %+d: the menu answered %s; the company's account %s, the account %s%s" % (
+                              k, what, amount, answer, '?' if paid is None else '%+d' % -paid, '?' if took is None else '%+d' % took,
+                              (", other companies' accounts moved: %s" % others) if others else ''))
+                    if after:
+                        before = after
+                if a.neighbours and where in ('station', 'map'):
+                    after = read('look_' + tag + 'estimate')
+                    paid, took, others = Budget.legs(before, after, owner, code, column)
+                    check.note('estimate', 'player %d, %s Accept Estimate: %s; company %s, station %s%s; %s' % (
+                        k, what, shown(c, tag + 'estimate', 90), '?' if paid is None else '%+d' % -paid, '?' if took is None else '%+d' % took,
+                        (' others moved %s' % others) if others else '', shown(c, tag + 'estimate_own', 120)))
+                    if after:
+                        before = after
+            check.note('end', 'player %d: %s' % (k, shown(c, 'look_end', 200)))
+
+
 SCENARIOS[Give.name] = Give
 SCENARIOS[Mines.name] = Mines   # mines go off for every player (bug-mines-1, 19 Dec)
 SCENARIOS[GiveCrew.name] = GiveCrew
 SCENARIOS[GiveStation.name] = GiveStation
+SCENARIOS[Budget.name] = Budget   # station budget + construction budget for every player (bug-budget-1, 19 Dec)
 SCENARIOS[OrderPage.name] = OrderPage
 SCENARIOS[Odachi.name] = Odachi   # a Timelines reward's research (bug-research-1, 15 Dec)   # the map's orders page and "Remove all orders" (playtest of 7 Dec)
 
@@ -18036,9 +18318,12 @@ class ShiftD:
     LIMIT = 16000
     sets = Hack.sets
 
+    GAP_SHIP = Give.SHIP    # --gap: an Argon police fighter, slot 1's company's by the fleet fixture
+
     @staticmethod
     def more_sets(a):
-        return [] if a.fix == 'on' else ['native_gate_head_own_teleport=false']
+        gap = ["native_gate_ui_replay_fleet={'%s'}" % ShiftD.GAP_SHIP] if getattr(a, 'rounds', 0) and getattr(a, 'gap', 0) else []
+        return gap + ([] if a.fix == 'on' else ['native_gate_head_own_teleport=false'])
 
     @staticmethod
     def options(s):
@@ -18069,6 +18354,19 @@ class ShiftD:
                             "test: 'can't click on the teleporter menu' until F3 then F1) walk out again to the dock's "
                             "transporter, open its menu by a click and travel by MOUSE clicks in the presser's own window "
                             "(window messages, tools/dev/ui_window_input.py), then click a person near the arrival")
+        s.add_argument('--rounds', type=int, default=0,
+                       help="19 Dec g33 ('fast travel gets a player stuck in the ship'): N rounds for BOTH players (--presser, --other, "
+                            "--then ignored): dock seated and stand up by the docked menu's Get Up (the control), then each round on "
+                            "foot on the station: the fast travel into the own DOCKED ship (--way key: the undock key; menu: Go to "
+                            "Ship), the docked menu's Get Up (getup_menu: refused = the fault), walk out")
+        s.add_argument('--resit-every', type=int, default=4,
+                       help='--rounds: every Nth round also sits down again in the docked pilot seat and presses Get Up again (0: never)')
+        s.add_argument('--gap', type=int, default=0,
+                       help="--rounds: after the rounds, player 1's N fast travels (Go to Ship) into ANOTHER of its ships docked "
+                            "at the station (the fleet fixture's GAP_SHIP, ordered to dock there), each with the docked menu's Get Up")
+        s.add_argument('--fallback', choices=('on', 'off'), default='off',
+                       help="--rounds: after each Get Up press, the GET_UP key too (a refused press on the published build "
+                            "would leave the player seated for the next round's undock key)")
         s.add_argument('--room', default='Security', help="--then transporter: the destination row, by a part of its name")
         s.add_argument('--metres', type=float, default=10.0, help='--then transporter: how near a person must be for the talk click')
 
@@ -18149,7 +18447,47 @@ class ShiftD:
             [('late', 'wait', 600), ('end', 'op', 'foot_where')]
 
     @staticmethod
+    def getup(t, k, a):
+        """The docked menu's Get Up as a person presses it, then where (the fallback key with --fallback on)."""
+        key = [(t + '_fk', 'op', 'input', 'action', ShiftD.GET_UP, 0), (t + '_fw', 'wait', 120)] if a.fallback == 'on' else []
+        return [(t, 'op', 'getup_menu', k), (t + '_w', 'wait', 150), (t + '_at', 'op', 'foot_where')] + key
+
+    @staticmethod
+    def out_walk(t):
+        return [(t + '_on', 'op', 'input', 'state', ShiftD.BACK, 1), (t + '_w', 'wait', 200),
+                (t + '_off', 'op', 'input', 'state', ShiftD.BACK, 0), (t, 'op', 'foot_where')]
+
+    @staticmethod
+    def rounds(k, a):
+        """--rounds: player k docks seated, stands up by the docked menu (the control 'fly in, dock, Get Up'), walks out;
+        then a.rounds times: the fast travel into its own docked ship and the docked menu's Get Up (every
+        --resit-every-th round: sit down again, Get Up again), out again. Rows rNN_gu (and rNN_gu2): 'result=claimed|refused'."""
+        steps = ([('dock', 'until', '^docked', 'dock_station', a.station, 9000), ('settle', 'wait', 240),
+                  ('own_a', 'op', 'ship_look', k)] + ShiftD.getup('gu0', k, a) + ShiftD.out_walk('out'))
+        for r in range(1, a.rounds + 1):
+            t = 'r%02d' % r
+            go = ([(t + 'key', 'op', 'input', 'action', ShiftD.UNDOCK, 0),
+                   (t + 'menu', 'try', '^shown=true', 5, 60, 'menu_look', 'PlatformUndockMenu')] if a.way != 'menu' else
+                  [(t + 'key', 'op', 'goto_ship', k), (t + 'key_w', 'wait', 60), (t + 'menu', 'poll', 'result=sent', 10, 300, 'goto_ship', k)])
+            steps += [(t + 'pre', 'op', 'foot_where')] + go + [(t + 'kw', 'wait', 240), (t + 'post', 'op', 'foot_where')]
+            steps += ShiftD.getup(t + 'gu', k, a)
+            if a.resit_every and r % a.resit_every == 0:
+                steps += TeleportMore.sit(t + 'sat') + ShiftD.getup(t + 'gu2', k, a)
+            steps += ShiftD.out_walk(t + 'out')
+        if k == 1 and a.gap:      # the gap: another of player 1's ships, docked at the same station
+            g = ShiftD.GAP_SHIP
+            steps += [('gdock', 'op', 'dock', g, a.station), ('gdocked', 'try', 'docked=true', 60, 6000, 'ship_look', g)]
+            for r in range(1, a.gap + 1):
+                t = 'g%02d' % r
+                steps += [(t + 'pre', 'op', 'foot_where'), (t + 'key', 'op', 'goto_ship', g), (t + 'key_w', 'wait', 60),
+                          (t + 'menu', 'poll', 'result=sent', 10, 300, 'goto_ship', g), (t + 'kw', 'wait', 240),
+                          (t + 'post', 'op', 'foot_where')] + ShiftD.getup(t + 'gu', k, a) + ShiftD.out_walk(t + 'out')
+        return steps + [('own_b', 'op', 'ship_look', k), ('late', 'wait', 300), ('end', 'op', 'foot_where')]
+
+    @staticmethod
     def chain(k, a):
+        if getattr(a, 'rounds', 0):
+            return ShiftD.rounds(k, a)
         if k == a.presser and a.way == 'suit':
             return ShiftD.suit(k, a)
         if k == a.presser:
@@ -18196,10 +18534,13 @@ class ShiftD:
             ShiftD.tm_clicks(a, pids, clients, run_dir)
         steps = clients[a.presser]['steps']
         n = ShiftD.state.get('n', 0)
-        if not pids or n >= (60 if a.way == 'suit' or a.resit == 'on' else 24) or not steps.get('pre'):
+        if getattr(a, 'rounds', 0):      # --rounds: both windows from the first round's Get Up press (the guard's line)
+            if not pids or n >= 8 or not any(clients[k]['steps'].get('r01gu') for k in PLAYERS):
+                return
+        elif not pids or n >= (60 if a.way == 'suit' or a.resit == 'on' else 24) or not steps.get('pre'):
             return
         (run_dir / 'shots').mkdir(exist_ok=True)
-        tick = steps['pre'][-1].get('tick') if steps['pre'] else None
+        tick = steps['pre'][-1].get('tick') if steps.get('pre') else None
         for i, pid in enumerate(pids[:2]):
             try:
                 rig.window_shot(pid, run_dir / 'shots' / ('c%d-%02d.bmp' % (i + 1, n)))
@@ -18356,10 +18697,62 @@ class ShiftD:
             # the transporters around the presser (MD, canonical: in every client's plan at the same ticks), as onfoottalk
             limit = ShiftD.TM_LIMIT
             kit = kit + [(t, 'transporter_find', a.presser) for t in range(1500, limit, Rooms.FIND_EVERY)]
+        if getattr(a, 'rounds', 0):
+            limit = max(limit, 4000 + 1500 * a.rounds)
         return [kit + [(60 + 30 * (k - 1), 'chain', limit, ShiftD.chain(k, a))] for k in PLAYERS]
 
     @staticmethod
+    def rounds_report(check, clients, a):
+        """--rounds: per player the control (docked seated, the docked menu's Get Up claimed, standing after it) and,
+        over every Get Up press made seated aboard the own docked ship after a fast travel (or sitting down again),
+        how many were claimed and stood the player up, and how many the guard refused (the g33 fault)."""
+        def seated(text):
+            return rig.field(text, 'occupied') not in (None, '0', 'err')
+        for k in PLAYERS:
+            c = clients[k]
+            own = last_answer(c, 'own_a', 'state=ok')
+            ship = rig.field(own['text'], 'ship') if own else None
+            g0, s0 = last_answer(c, 'gu0'), last_answer(c, 'gu0_at', 'player=')
+            check('control', bool(g0 and s0) and rig.field(g0['text'], 'result') == 'claimed' and not seated(s0['text']),
+                  "player %d docked seated, the docked menu's Get Up: %s; after it: %s" % (k, shown(c, 'gu0', 160), shown(c, 'gu0_at', 120)))
+            presses, aboard, good, refused, bad = 0, 0, 0, 0, []
+            for r in range(1, a.rounds + 1):
+                for t in ('r%02dgu' % r, 'r%02dgu2' % r):
+                    row, at = last_answer(c, t), last_answer(c, t + '_at', 'player=')
+                    if not row:
+                        continue
+                    presses += 1
+                    if not (seated(row['text']) and ship and rig.field(row['text'], 'container') == ship):
+                        continue
+                    aboard += 1
+                    result = rig.field(row['text'], 'result')
+                    refused += result == 'refused'
+                    if result == 'claimed' and at and not seated(at['text']):
+                        good += 1
+                    elif len(bad) < 3:
+                        bad.append('%s %s / %s' % (t, row['text'][:140], at['text'][:80] if at else '-'))
+            check('travels', aboard >= a.rounds,
+                  'player %d: %d of %d Get Up presses made seated aboard its docked ship %s (rounds %d)' % (k, aboard, presses, ship, a.rounds))
+            check('getup', aboard > 0 and good == aboard,
+                  'player %d: Get Up claimed and stood up %d of %d (refused %d): %s' % (k, good, aboard, refused, '; '.join(bad) or '-'))
+        if not getattr(a, 'gap', 0):
+            return
+        c = clients[1]
+        docked = [x for x in answers(c, 'gdocked') if x['ok'] and 'docked=true' in x['text']]
+        gship = rig.field(docked[-1]['text'], 'ship') if docked else None
+        rows = []
+        for r in range(1, a.gap + 1):
+            row, at = last_answer(c, 'g%02dgu' % r), last_answer(c, 'g%02dgu_at' % r, 'player=')
+            if row:
+                rows.append('%s/%s/%s' % ('aboard' if gship and rig.field(row['text'], 'container') == gship else 'elsewhere',
+                                          rig.field(row['text'], 'result'), 'seated' if at and seated(at['text']) else 'standing'))
+        check('gap', bool(rows) and all(x == 'aboard/claimed/standing' for x in rows),
+              "player 1 into its OTHER docked ship %s (%s): %s" % (gship, shown(c, 'gdocked', 80), ' '.join(rows) or 'no press'))
+
+    @staticmethod
     def report(check, clients, a):
+        if getattr(a, 'rounds', 0):
+            return ShiftD.rounds_report(check, clients, a)
         p = a.presser
         o = 3 - p
         cp, co = clients[p], clients[o]

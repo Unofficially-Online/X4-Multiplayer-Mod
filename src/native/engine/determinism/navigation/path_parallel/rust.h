@@ -278,6 +278,30 @@ void x4ppar_ppar_restore(void);
 static inline void ppar_restore(void) {
     x4ppar_ppar_restore();
 }
+void x4ppar_ppar_picture_wait(void);
+static inline void ppar_picture_wait(void) {
+    x4ppar_ppar_picture_wait();
+}
+void x4ppar_ppar_picture_presented(void);
+static inline void ppar_picture_presented(void) {
+    x4ppar_ppar_picture_presented();
+}
+void x4ppar_ppar_ui_thread_install(void);
+static inline void ppar_ui_thread_install(void) {
+    x4ppar_ppar_ui_thread_install();
+}
+void x4ppar_ppar_ui_thread_restore(void);
+static inline void ppar_ui_thread_restore(void) {
+    x4ppar_ppar_ui_thread_restore();
+}
+void x4ppar_ppar_ui_thread_pass(uint64_t tick);
+static inline void ppar_ui_thread_pass(uint64_t tick) {
+    x4ppar_ppar_ui_thread_pass(tick);
+}
+int x4ppar_ppar_ui_thread_move(void *self_);
+static inline int ppar_ui_thread_move(void *self_) {
+    return x4ppar_ppar_ui_thread_move(self_);
+}
 int x4ppar_ppar_prepare(uint8_t *page);
 static inline int ppar_prepare(uint8_t *page) {
     return x4ppar_ppar_prepare(page);

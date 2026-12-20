@@ -133,6 +133,8 @@ pub const FIRST: &[Step] = &[
     Step::StopBy(c_api::rc_stop_due_c, c_api::rc_stop_reason_c),
     // WFIRE_STOP_REASON
     Step::Stop(c_api::wfire_stop_due_c, 132),
+    // determinism/random/breakup_rng.h: installs at the first admitted step
+    Step::Call(c_api::brk_tick_c),
     // ERNG_STOP_REASON
     Step::Stop(c_api::erng_stop_due_c, 136),
     // BRNG_STOP_REASON
@@ -268,6 +270,37 @@ pub const SECOND: &[Step] = &[
 extern "C" fn refresh_and_sweep() {
     c_api::hown_judge_refresh_c();
     c_api::hown_sweep_c();
+}
+
+/// Stop rows whose condition does the module's per-step work (the step clock, the FP environment, the area
+/// jobs' release), not only a check: cut 4 (checks_split) runs them on every step.
+fn works(due: extern "C" fn() -> i32) -> bool {
+    type Due = extern "C" fn() -> i32;
+    let rows: [Due; 3] = [c_api::sclock_stop_due_c, c_api::fpenv_stop_due_c, c_api::areaj_stop_due_c];
+    rows.iter().any(|&row| core::ptr::fn_addr_eq(due, row))
+}
+
+/// Cut 4 (checks_split): a step whose checks are strided out runs only the block's working rows (the calls,
+/// the conditional calls and the working stop rows), in order; true when one stopped.
+pub fn work_only(steps: &[Step]) -> bool {
+    for step in steps {
+        match *step {
+            Step::Stop(due, reason) if works(due) => {
+                if due() != 0 {
+                    stops_finish::finish(reason);
+                    return true;
+                }
+            }
+            Step::Call(call) => call(),
+            Step::When(due, call) => {
+                if due() != 0 {
+                    call();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Runs one block in order: true when a row stopped the gate (or deferred its stop): the frame hook then

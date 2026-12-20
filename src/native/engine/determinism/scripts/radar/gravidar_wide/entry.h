@@ -30,13 +30,15 @@ static int gwide_sort_record(uintptr_t record, unsigned index, int plans) {
         const uint8_t *classes = gwide_plan_class + plan->first;
         kept = 1;
         if (plan->generation != gwide_plan_generation) {
-            for (unsigned i = 0; i < n && kept; i++) {
-                if (classes[i] != WORLD_KEY_SAVED) {
-                    unsigned klass = WORLD_KEY_NONE;
-                    const uint64_t key = gwide_key_of(gwide_now_runtime[i], &klass);
-                    ++gwide_plan_asks;
-                    if (key != keys[i] || klass != classes[i]) {
-                        kept = 0;
+            if (gwide_plan_unsaved[index]) {
+                for (unsigned i = 0; i < n && kept; i++) {
+                    if (classes[i] != WORLD_KEY_SAVED) {
+                        unsigned klass = WORLD_KEY_NONE;
+                        const uint64_t key = gwide_key_of(gwide_now_runtime[i], &klass);
+                        ++gwide_plan_asks;
+                        if (key != keys[i] || klass != classes[i]) {
+                            kept = 0;
+                        }
                     }
                 }
             }
@@ -45,22 +47,32 @@ static int gwide_sort_record(uintptr_t record, unsigned index, int plans) {
             }
         }
         if (kept) {
-            memcpy(perm, gwide_plan_perm + plan->first, (size_t)n * 4);
-            for (unsigned i = 0; i < n; i++) {
-                if (classes[perm[i]] != WORLD_KEY_NONE) {
-                    gwide_order_hash =
-                            (gwide_order_hash ^ ((uint64_t)classes[perm[i]] << 62 ^ keys[perm[i]])) *
-                            0x100000001b3ULL;
+            moved = plan->moved;
+            if (moved) {
+                memcpy(perm, gwide_plan_perm + plan->first, (size_t)n * 4);
+                for (unsigned i = 0; i < n; i++) {
+                    if (classes[perm[i]] != WORLD_KEY_NONE) {
+                        gwide_order_hash =
+                                (gwide_order_hash ^ ((uint64_t)classes[perm[i]] << 62 ^ keys[perm[i]])) *
+                                0x100000001b3ULL;
+                    }
+                }
+            } else {
+                for (unsigned i = 0; i < n; i++) {
+                    if (classes[i] != WORLD_KEY_NONE) {
+                        gwide_order_hash =
+                                (gwide_order_hash ^ ((uint64_t)classes[i] << 62 ^ keys[i])) * 0x100000001b3ULL;
+                    }
                 }
             }
             gwide_unmapped += plan->unnamed;
             gwide_unnamed_now += plan->unnamed;
-            moved = plan->moved;
             ++gwide_plan_hits;
         }
     }
     if (!kept) {
         unsigned unnamed = 0;
+        uint8_t has_unsaved = 0;
         if (plan) {
             plan->n = 0;
             ++gwide_plan_misses;
@@ -70,22 +82,16 @@ static int gwide_sort_record(uintptr_t record, unsigned index, int plans) {
             gwide_keys[i] = gwide_key_of(gwide_now_runtime[i], &klass);
             gwide_classes[i] = (uint8_t)klass;
             perm[i] = i;
-            if (klass == WORLD_KEY_NONE) {
-                ++unnamed;
+            if (klass != WORLD_KEY_SAVED) {
+                has_unsaved = 1;
+                if (klass == WORLD_KEY_NONE) {
+                    ++unnamed;
+                }
             }
         }
         gwide_unmapped += unnamed;
         gwide_unnamed_now += unnamed;
-        /* Stable insertion sort: perm[new] = old. */
-        for (unsigned i = 1; i < n; i++) {
-            uint32_t v = perm[i];
-            unsigned j = i;
-            while (j && gwide_before(v, perm[j - 1])) {
-                perm[j] = perm[j - 1];
-                --j;
-            }
-            perm[j] = v;
-        }
+        gwide_sort_perm(perm, n);
         for (unsigned i = 0; i < n; i++) {
             if (i && !gwide_before(perm[i - 1], perm[i])) {
                 gwide_stage = "sort_collision";
@@ -116,6 +122,7 @@ static int gwide_sort_record(uintptr_t record, unsigned index, int plans) {
             plan->moved = moved;
             plan->unnamed = unnamed;
             plan->generation = gwide_plan_generation;
+            gwide_plan_unsaved[index] = has_unsaved;
             plan->n = n;
         }
     }

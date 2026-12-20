@@ -49,6 +49,7 @@ static void rmid_present_mark(int kind) {
     }
     rpace_present(kind == RMID_PRESENT_MID,
                   now); /* presentation/render/render_display.h: the drawn time this present shows */
+    ppar_picture_presented(); /* X4MP_PICTURE: the prepared picture's packets received after a present (as Rust's) */
 }
 /* Adaptive: one step's own busy time (us): its period without the idle holds before the next FrameTick and
  * the midstep's MoveWorker cost; the last value and a moving mean (1/4). Main thread. */

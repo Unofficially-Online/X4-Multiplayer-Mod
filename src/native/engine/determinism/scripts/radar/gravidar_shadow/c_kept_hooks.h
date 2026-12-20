@@ -71,6 +71,16 @@ static void gshadow_replacing(void *old, void *worker, void *object) {
  * pathing join) a copy of the unit is only marked written, for the verify. */
 static volatile LONG gshadow_marking; /* from a window's close to the next open: the verify's marks */
 static void gshadow_mark(uint64_t id, void *unit) {
+    if (!gshadow_entries) {
+        return;
+    }
+    if (!*(volatile LONG *)&gshadow_active) {
+        gshadow_entry *e = gshadow_find(id, unit);
+        if (e) {
+            e->written = 1;
+        }
+        return;
+    }
     AcquireSRWLockShared(&gshadow_lock);
     gshadow_entry *e = gshadow_find(id, unit);
     if (e) {

@@ -1482,6 +1482,59 @@ def safe_set_item(item):
     return bool(equals) and bool(SET_KEY.fullmatch(key.strip())) and lua_literal_ok(value)
 
 
+RECIPE_TEST_KEYS_ENV = 'X4LS_RECIPE_TEST_KEYS'   # set to 1 by this PC's own launcher start: every gate key of the recipe
+# The session keys a recipe may carry besides the defaults' own feature and tuning keys (D.SESSION's game-level ones).
+RECIPE_SESSION_KEYS = frozenset((
+    'native_gate_server_slot', 'native_gate_milestones', 'native_gate_story', 'native_gate_plot_first', 'native_gate_plot_ready',
+    'native_gate_plot_owned', 'native_gate_continue', 'native_gate_seta_skip', 'native_gate_late_slots', 'native_gate_play_resync',
+    'native_gate_play_restart', 'native_gate_input_priority', 'native_gate_arm_timeout_ms', 'native_gate_first_wait_ms',
+    'native_gate_arm_at', 'native_gate_p2p', 'native_gate_tick_dynamic', 'native_gate_log_rows'))
+RECIPE_NAME_OFF = re.compile(r'console|test|debug|exec|dump|shell|cmd')   # never from a recipe
+RECIPE_NAME_PLAIN = re.compile(r'script|file|path|load|relay|dir|log|trace|plan|diag|url|host|port|name')   # true/false/number only
+_RECIPE_KEYS = None
+
+
+def recipe_keys():
+    """The gate keys a joiner takes from a host's recipe: the session defaults' feature and tuning keys
+    (tools/dev/native_gate_defaults.lua D.ON + D.TUNING) and RECIPE_SESSION_KEYS, without D.DIAGNOSTIC, D.EXCLUDED and
+    every name RECIPE_NAME_OFF matches."""
+    global _RECIPE_KEYS
+    if _RECIPE_KEYS is None:
+        if str(session.ROOT / 'tools/dev') not in sys.path:
+            sys.path.insert(0, str(session.ROOT / 'tools/dev'))
+        import native_gate_defaults as defaults
+        off = set(defaults.DIAGNOSTIC_KEYS) | set(defaults.EXCLUDED_KEYS)
+        keys = (set(defaults.ON_KEYS) | set(defaults.TUNING_KEYS) | RECIPE_SESSION_KEYS) - off
+        _RECIPE_KEYS = frozenset(k for k in keys if not RECIPE_NAME_OFF.search(k[len('native_gate_'):]))
+    return _RECIPE_KEYS
+
+
+def recipe_item_allowed(key, value, keys=None):
+    """A recipe's key=value that a joiner applies: a listed key; a key whose name RECIPE_NAME_PLAIN matches only with
+    true, false or a number."""
+    if key not in (recipe_keys() if keys is None else keys):
+        return False
+    if RECIPE_NAME_PLAIN.search(key[len('native_gate_'):]) and key not in RECIPE_SESSION_KEYS:
+        return value in ('true', 'false') or bool(LUA_NUMBER.fullmatch(value))
+    return True
+
+
+def joiner_recipe_sets(sets, log=print, environ=None, keys=None):
+    """The recipe's --set items this joiner applies: only listed keys (recipe_item_allowed); every other one is dropped
+    with one row (its key) and this PC's own default stays. X4LS_RECIPE_TEST_KEYS=1 in this launcher's own environment
+    keeps every item (the test rigs)."""
+    if (os.environ if environ is None else environ).get(RECIPE_TEST_KEYS_ENV, '').strip() == '1':
+        return list(sets)
+    kept = []
+    for item in sets:
+        key, _, value = str(item).partition('=')
+        if recipe_item_allowed(key.strip(), value.strip(), keys):
+            kept.append(item)
+        else:
+            log(f'netplay: recipe key {key.strip()[:80]} not applied here (this PC keeps its own default)')
+    return kept
+
+
 def validate_recipe(data):
     """A host's play-recipe.json checked field by field (build_play_overlay.read_recipe's checks, and every value that
     reaches the config as Lua is plain data). Returns it; KitError names the first bad field."""
@@ -1692,7 +1745,7 @@ def session_changed(kit, files, changes, log=print, run=None):
     fresh, old = overlay.with_name(overlay.name + '.changed'), overlay.with_name(overlay.name + '.old')
     for leftover in (fresh, fresh.with_name(fresh.name + '.base'), old):
         shutil.rmtree(leftover, ignore_errors=True)
-    build_overlay(recipe, files.snapshot, kit.gate_dll, fresh, log=log, run=run)
+    build_overlay(recipe, files.snapshot, kit.gate_dll, fresh, log=log, run=run, joiner=False)
     shutil.rmtree(fresh.with_name(fresh.name + '.base'), ignore_errors=True)
     overlay.rename(old)
     try:
@@ -1704,10 +1757,13 @@ def session_changed(kit, files, changes, log=print, run=None):
     return session_of_overlay(overlay, files.snapshot)
 
 
-def build_overlay(recipe, save, gate_dll, out, progress=None, log=print, run=None):
+def build_overlay(recipe, save, gate_dll, out, progress=None, log=print, run=None, joiner=True):
     """The joiner's overlay, built here: this checkout's build_play_overlay.py with the host's recipe (checked), this
-    PC's copy of the save and this kit's own gate DLL. Returns the overlay folder."""
+    PC's copy of the save and this kit's own gate DLL. Returns the overlay folder. joiner: the recipe's settings limited
+    to the listed keys (joiner_recipe_sets); False: this PC's own session, every setting kept."""
     out = Path(out)
+    if joiner:
+        recipe = dict(recipe, set=joiner_recipe_sets(recipe.get('set') or (), log))
     session_json = None
     if recipe.get('session') is not None:
         session_json = out.parent / 'build-session.json'   # as hotjoin.build_joiner_overlay writes it

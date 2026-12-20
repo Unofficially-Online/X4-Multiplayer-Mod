@@ -2,10 +2,11 @@
 //! during Move. Mode 3 confines GameRender to the path wait; 4 adds our display scopes, the HUD
 //! boxes and the event lock (events_lock). The value packet always joins pre-swap (perf/background's source).
 //! Client-local: the picture of the prior step's data, never world state.
-mod events_lock;
+pub(crate) mod events_lock;
 mod geometry;
 mod packets;
 mod stats;
+pub(crate) mod tripwire;
 mod verify;
 pub mod wait;
 
@@ -67,6 +68,28 @@ pub(crate) fn phase(mode: u32) {
     MODE.store(mode, Ordering::Release);
 }
 
+/// X4MP_PICTURE_WITH_FRAMES: '1' runs the stage although the gate's extra frames are on (native_gate_render_fps);
+/// unset or anything else keeps the old refusal (off until proven). Read once.
+static WITH_FRAMES: AtomicU32 = AtomicU32::new(UNREAD);
+
+/// The switch, read from the environment on first use.
+pub(crate) fn with_frames() -> bool {
+    let value = WITH_FRAMES.load(Ordering::Acquire);
+    if value != UNREAD {
+        return value == 1;
+    }
+    let mut text = [0; 4];
+    let n = super::switches::setting(c"X4MP_PICTURE_WITH_FRAMES", &mut text);
+    let on = frames_switch(n, text[0]);
+    WITH_FRAMES.store(u32::from(on), Ordering::Release);
+    on
+}
+
+/// Exactly '1' turns it on.
+fn frames_switch(length: u32, first: u8) -> bool {
+    length == 1 && first == b'1'
+}
+
 /// The picture mode for the status row (0 off, the default; the environment not read yet = 0).
 pub(super) fn mode_now() -> u32 {
     match MODE.load(Ordering::Acquire) {
@@ -118,7 +141,7 @@ fn copy(source: u64, view: u32) -> Option<(usize, usize, usize)> {
 
 /// A missing local zone should not prevent measuring GameRender in another camera mode.
 fn schedule(tick: u64, mode: u32, started: u64) -> Option<usize> {
-    let view = picture_read::published()?;
+    let view = picture_read::published_for(with_frames())?;
     let source = tick.checked_sub(1).filter(|&n| n != 0)?;
     let call = if mode == 1 { early::freeze(tick, view) } else { None };
     let (index, prior, count) = match copy(source, view) {

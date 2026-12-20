@@ -55,7 +55,7 @@ def run_clippy():
     """clippy's JSON messages for the engine crate with the two cast lints turned on."""
     env = dict(os.environ)
     env.setdefault('CARGO_TARGET_DIR', str(ROOT / '.local/cargo-target'))
-    command = ['cargo', 'clippy', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'engine',
+    command = ['cargo', 'clippy', '--release', '--target', 'x86_64-pc-windows-msvc', '-p', 'engine', '-p', 'perf_engine',
                '--message-format=json', '--', *(f'-W{lint}' for lint in LINTS)]
     result = subprocess.run(command, cwd=WORKSPACE, env=env, capture_output=True, text=True)
     if result.returncode != 0 and '"reason":"compiler-message"' not in result.stdout:

@@ -18,6 +18,7 @@ mod pace_measure;
 mod pace_write;
 mod pins_verify;
 mod pose_compute;
+mod samples_ring;
 mod ship_follow;
 mod state;
 mod status_write;
@@ -25,3 +26,27 @@ mod types;
 mod wide_sample;
 mod wide_write;
 mod x4_needs;
+
+pub use frame_sample::step_point;
+pub use samples_ring::{fields as ring_fields, selftest as ring_selftest};
+
+/// The ring is on with extra frames on: the stage's picture must not run in the path wait (perf/picture/wait).
+pub fn ring_defers() -> bool {
+    samples_ring::on() && c_api::fps() != 0
+}
+
+/// The frame running now is a step frame: no extra (render-only) frame and no midstep frame is open (the same
+/// test the ring's fixed point makes at slot 10's entry).
+pub fn step_frame() -> bool {
+    c_api::frame_open() == 0 && c_api::mid_open() == 0
+}
+
+/// The display window is open now (any thread): its overlays are in the view caches (the picture tripwire).
+pub fn window_open() -> bool {
+    c_api::open() != 0
+}
+
+/// `object`'s view cache holds one of our private pose blocks now (the picture tripwire).
+pub fn overlaid(object: x4::Address) -> bool {
+    blocks_apply::overlaid(object)
+}

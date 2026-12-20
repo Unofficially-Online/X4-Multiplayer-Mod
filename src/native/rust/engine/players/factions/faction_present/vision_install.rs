@@ -1,6 +1,7 @@
-//! Company vision's three sites (gate.company_vision(1), UI thread before the first tick): the pins, the stubs and
+//! Company vision's five sites (gate.company_vision(1), UI thread before the first tick): the pins, the stubs and
 //! the live-view test's trampoline on the module's own near page, then each site by one 16-byte compare-and-swap:
-//! the source test's call at the owner update, the SetKnown call at the live-view entry, the live-view test's entry.
+//! the source test's call at the owner update, the SetKnown call at the live-view entry, the live-view test's entry,
+//! the owner test of Zone and Sector slot 129 (an object entered the space).
 //! restore() puts X4's bytes back at every site that still holds ours.
 use core::ffi::CStr;
 
@@ -16,6 +17,11 @@ use super::vision_apply;
 pub const SOURCE_TARGET: u32 = x4::data::object::proposed::function::OWNED_BY_PLAYER_FACTION.rva;
 /// The owner update's call of the source test (9.00 RVA).
 const SOURCE_SITE: u32 = x4::data::object::site::MAKE_SPACES_KNOWN_SOURCE_CALL.rva;
+/// The owner tests before Zone and Sector slot 129's SetKnown for an object that entered (9.00 RVAs).
+const SPACE_SITES: [u32; 2] = [
+    x4::data::zone::proposed::site::ON_OBJECT_ENTERED_OWNER_TEST_CALL.rva,
+    x4::data::sector::proposed::site::ON_OBJECT_ENTERED_OWNER_TEST_CALL.rva,
+];
 /// The live-view entry's SetKnown call through the vtable (9.00 RVA).
 const CREDIT_SITE: u32 = x4::data::object::site::ENTERED_LIVE_VIEW_SET_KNOWN_CALL.rva;
 /// The live-view test's entry (9.00 RVA).
@@ -33,16 +39,22 @@ fn refuse(why: &'static CStr) -> bool {
     false
 }
 
-/// X4's call of the source test as this image has it (`call rel32` to SOURCE_TARGET).
-fn source_call_bytes(base: Address) -> Option<[u8; JUMP_BYTES]> {
-    let call = image::bytes_in::<JUMP_BYTES>(base, SOURCE_SITE);
+/// X4's call of the owner test at `site` as this image has it (`call rel32` to SOURCE_TARGET).
+fn owner_call_bytes(base: Address, site: u32) -> Option<[u8; JUMP_BYTES]> {
+    let call = image::bytes_in::<JUMP_BYTES>(base, site);
     let rel = i32::from_le_bytes([call[1], call[2], call[3], call[4]]);
-    (call[0] == CALL && image::rel(SOURCE_SITE + JUMP_BYTES as u32, rel) == SOURCE_TARGET).then_some(call)
+    (call[0] == CALL && image::rel(site + JUMP_BYTES as u32, rel) == SOURCE_TARGET).then_some(call)
 }
 
-/// The three sites hold X4's bytes (the pins).
+/// X4's call of the source test as this image has it.
+fn source_call_bytes(base: Address) -> Option<[u8; JUMP_BYTES]> {
+    owner_call_bytes(base, SOURCE_SITE)
+}
+
+/// The five sites hold X4's bytes (the pins).
 fn pins(base: Address) -> bool {
     source_call_bytes(base).is_some()
+        && SPACE_SITES.iter().all(|&site| owner_call_bytes(base, site).is_some())
         && image::bytes_are_in(base, CREDIT_SITE, &CREDIT_CALL)
         && image::bytes_are_in(base, VIEW_ENTRY, &VIEW_HEAD)
 }
@@ -55,7 +67,7 @@ fn call_to<const N: usize>(base: Address, rva: u32, target: Address) -> [u8; N] 
     out
 }
 
-/// gate.company_vision(1): the three sites ours; true installed (or already).
+/// gate.company_vision(1): the five sites ours; true installed (or already).
 pub fn arm() -> bool {
     if STATE.vision_installed.is_set() {
         STATE.vision_on.set(true);
@@ -86,6 +98,7 @@ pub fn arm() -> bool {
             && code.jump(SOURCE_STUB, c_api::source_code())
             && code.jump(CREDIT_STUB, c_api::credit_code())
             && code.jump(VIEW_STUB, c_api::live_code())
+            && code.jump(SPACE_STUB, c_api::space_code())
             && code.copy(VIEW_TRAMPOLINE, &VIEW_HEAD)
             && code.jump_back(VIEW_TRAMPOLINE + LONG_HEAD_BYTES as u32, entry.offset(LONG_HEAD_BYTES))
     });
@@ -111,6 +124,13 @@ pub fn arm() -> bool {
         restore();
         return refuse(c"source_site");
     }
+    for site in SPACE_SITES {
+        let x4 = call_to::<JUMP_BYTES>(base, site, image::address_in(base, SOURCE_TARGET));
+        if !patch::swap_block(base, site, &x4, &call_to::<JUMP_BYTES>(base, site, stub(SPACE_STUB))) {
+            restore();
+            return refuse(c"space_site");
+        }
+    }
     STATE.vision_installed.set(true);
     STATE.vision_on.set(true);
     STATE.vision_why.set(CText::of(c"-"));
@@ -129,6 +149,17 @@ pub fn restore() {
         let target = image::address_in(base, SOURCE_TARGET);
         let x4: [u8; JUMP_BYTES] = call_to(base, SOURCE_SITE, target);
         patch::swap_block(base, SOURCE_SITE, &ours, &x4);
+    }
+    if let Some(page) = c_api::vision_page()
+        && let Some(stub) = page.address_at(SPACE_STUB)
+    {
+        for site in SPACE_SITES {
+            let ours: [u8; JUMP_BYTES] = call_to(base, site, stub);
+            if image::bytes_are_in(base, site, &ours) {
+                let x4: [u8; JUMP_BYTES] = call_to(base, site, image::address_in(base, SOURCE_TARGET));
+                patch::swap_block(base, site, &ours, &x4);
+            }
+        }
     }
     let credit = STATE.credit_patched.get();
     if credit[0] == CALL {

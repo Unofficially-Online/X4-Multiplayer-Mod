@@ -81,7 +81,20 @@ pub(crate) static BG_FRAME: Counter = Counter::new("bg_frame");
 /// The picture preparation on the step thread.
 pub(crate) static PIC_PREP: Counter = Counter::new("pic_prep");
 
-/// The status line: the stage's rows, then PIC-PREP with the picture's fields (mode first).
+/// Minimum spare bytes required before appending another optional section to the `BACKGROUND` row.
+const OPTIONAL_ROOM_GUARD: usize = 64;
+
+/// Append an optional telemetry section only when it fits whole within the row buffer (never cuts).
+fn append_whole(row: &mut Row<'_>, min_room: usize, emit: impl FnOnce(&mut Row<'_>)) {
+    if !row.has_room(min_room) {
+        return;
+    }
+    let mark = row.mark();
+    emit(row);
+    let _ = row.keep_whole_or_clear(mark, 0);
+}
+
+/// The status line: the stage's rows, then PIC-PREP with guarded optional sections (never cuts at 2048 B).
 pub(crate) fn write(row: &mut Row<'_>) {
     super::background::fields(row);
     for counter in [&BG_STAGE, &BG_FRAME, &PIC_PREP] {
@@ -92,5 +105,94 @@ pub(crate) fn write(row: &mut Row<'_>) {
             super::background::frame_fields(row);
         }
     }
-    super::picture::fields(row);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::picture::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
+    if super::pres_hooks::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
+    }
+    if super::m2_bypasses::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::m2_bypasses::fields);
+    }
+    if super::m3_bypasses::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::m3_bypasses::fields);
+    }
+    if super::oos_stride::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::oos_stride::fields);
+    }
+    if super::bubble_remerge::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::bubble_remerge::fields);
+    }
+    // Active perf_engine modules (0 bytes when switches are off); each module self-guards its own room.
+    x4::perf_hooks::write_rows(row);
+    if super::own_ui::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
+    }
+    // Only once X4MP_BANK_PAR was read (its first BuildCache pass): before that the line is as before.
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
+}
+
+/// Compact dedicated `PERF_W2` status row emitting Wave-2 bypass, `pres_hooks`, and `perf_engine` counters.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn write_wave2(row: &mut Row<'_>) {
+    row.text("w2", "on");
+    if super::pres_hooks::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
+    }
+    if super::m2_bypasses::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::m2_bypasses::fields);
+    }
+    if super::m3_bypasses::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::m3_bypasses::fields);
+    }
+    if super::oos_stride::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::oos_stride::fields);
+    }
+    if super::bubble_remerge::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::bubble_remerge::fields);
+    }
+    x4::perf_hooks::write_rows(row);
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Row;
+
+    use super::{OPTIONAL_ROOM_GUARD, append_whole, write, write_wave2};
+
+    /// Verify `append_whole` rolls back any overflowing section so `STATUS_ROW_CUT` never fires.
+    #[test]
+    fn append_whole_never_cuts_row() {
+        let mut buf = [0u8; 128];
+        let mut row = Row::begin(&mut buf);
+        row.text("bg", "on");
+        let before = row.len();
+        append_whole(&mut row, OPTIONAL_ROOM_GUARD, |r| {
+            for i in 0..24u64 {
+                r.u64("overflow_field", i);
+            }
+        });
+        assert!(row.fits());
+        assert_eq!(row.len(), before);
+        assert_eq!(row.finish(), before);
+    }
+
+    /// Verify `rows::write` always fits cleanly inside the 2048-byte `BACKGROUND` status buffer.
+    #[test]
+    fn background_row_fits_within_2048_bytes() {
+        let mut buf = [0u8; 2048];
+        let mut row = Row::begin(&mut buf);
+        write(&mut row);
+        assert!(row.fits());
+        assert!(row.len() < buf.len());
+    }
+
+    /// Verify `rows::write_wave2` emits a compact `w2=on` row that never cuts inside 2048 bytes.
+    #[test]
+    fn wave2_row_fits_within_2048_bytes() {
+        let mut buf = [0u8; 2048];
+        let mut row = Row::begin(&mut buf);
+        write_wave2(&mut row);
+        assert!(row.fits());
+        assert!(row.len() < buf.len());
+    }
 }

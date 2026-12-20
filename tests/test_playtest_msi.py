@@ -78,6 +78,32 @@ def fake_release_kit(folder, python=True):
         release_tools.write_steam_menu = saved_menu
 
 
+def msi_condition_holds(condition, properties):
+    """A sequence condition of the plain kind this tool writes (NOT, AND, OR, =, >, <, property names, "strings",
+    integers) evaluated as Windows Installer does for these properties; an unset property is empty (false)."""
+    import re
+    expression = re.sub(r'\bNOT\b', ' not ', re.sub(r'\bAND\b', ' and ', re.sub(r'\bOR\b', ' or ', condition)))
+    expression = re.sub(r'(?<![<>!=])=(?!=)', '==', expression)
+
+    class Unset(dict):
+        def __missing__(self, name):
+            return ''
+    return bool(eval(expression, {'__builtins__': {}}, Unset(properties)))   # noqa: S307 - the test's own table text
+
+
+def numbers_of(db):
+    view = db.OpenView('SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`')
+    view.Execute(None)
+    out = {}
+    while True:
+        record = view.Fetch()
+        if record is None:
+            break
+        out[record.GetString(1)] = record.GetInteger(2)
+    view.Close()
+    return out
+
+
 class KeepSessions(unittest.TestCase):
     def test_the_upgrades_python_sets_the_host_sessions_aside(self):
         """KeepSessions' own code, run as the installer runs it (the property filled in) on a folder of sessions."""
@@ -174,7 +200,8 @@ class Installer(unittest.TestCase):
             db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
             run = '"[INSTALLDIR]python\\pythonw.exe" "[INSTALLDIR]helper.pyw"'
             self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
-                             [('1', 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'X4MultiplayerPlaytest', run + ' --quiet')])
+                             [('1', 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'X4MultiplayerPlaytest', run + ' --quiet'),
+                              ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
             self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning'")),
                              [('StartHelper', '226', 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]' + msi.NAME + '.lnk"'),
                               ('StopHelper', '98', 'INSTALLDIR', run + ' --remove')])
@@ -307,11 +334,14 @@ class Installer(unittest.TestCase):
             self.assertEqual(directories['INSTALLDIR'], ('LocalAppDataFolder', 'X4ONLINE|X4 Online'))
             run = '"[INSTALLDIR]python\\pythonw.exe" "[INSTALLDIR]helper.pyw"'
             self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
-                             [('1', RUN_KEY, 'X4Online', run + ' --quiet')])
+                             [('1', RUN_KEY, 'X4Online', run + ' --quiet'),
+                              # the version on the launcher's window (progresswin.kit_version): this install folder's
+                              ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
             pythonw = '[INSTALLDIR]python\\pythonw.exe'
             self.assertEqual(sorted(self.rows(db, 'SELECT `Directory_`, `Name`, `Target`, `Arguments` FROM `Shortcut`')),
                              [('DesktopFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw" --play'),   # zero restarts
-                              ('INSTALLDIR', 'X4FIRST|X4 Online (first start)', pythonw, '"[INSTALLDIR]helper.pyw" --play --first'),
+                              ('INSTALLDIR', 'X4INST|X4 Online (installed)', pythonw,
+                               '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'),
                               ('ProgramMenuFolder', 'X4ONFIX|X4 Online (repair Steam Play)', pythonw, '"[INSTALLDIR]helper.pyw" --fix-steam'),
                               ('ProgramMenuFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw"'),
                               ('ProgramMenuFolder', 'X4ONPLAY|X4 Online (play)', pythonw, '"[INSTALLDIR]helper.pyw" --play'),
@@ -320,14 +350,38 @@ class Installer(unittest.TestCase):
             keep = '"[INSTALLDIR]python\\pythonw.exe" -c "' + msi.KEEP_SESSIONS_CODE + '"'
             self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning'")),
                              [('KeepSessions', keep),
+                              ('ShowInstalled', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (installed).lnk"'),
                               ('StartHelper', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]X4 Online.lnk"'),
-                              ('StartPlay', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (first start).lnk"'),
                               ('StopHelper', run + ' --remove'),
                               ('UninstallHelper', run + ' --remove --uninstall --ui [UILevel]')])
             sequence = dict((action, condition) for action, condition in
                             self.rows(db, 'SELECT `Action`, `Condition` FROM `InstallExecuteSequence`'))
-            self.assertEqual((sequence['StopHelper'], sequence['UninstallHelper'], sequence['StartPlay']),
-                             ('REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 'NOT REMOVE AND UILevel > 3'))   # no X4 from a silent install
+            self.assertEqual((sequence['StopHelper'], sequence['UninstallHelper'], sequence['ShowInstalled']),
+                             ('REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 'NOT REMOVE AND UILevel > 2'))
+            # the installer's end: its window for every install with a UI (a double-clicked install is the basic UI,
+            # UILevel 3, as LIMITUI makes it: the old "UILevel > 3" never held), none for a silent one (/qn: 2); the
+            # older last step that opened X4 by itself is gone
+            self.assertNotIn('StartPlay', sequence)
+            self.assertGreater(int(numbers_of(db)['ShowInstalled']), int(numbers_of(db)['StartHelper']))
+            self.assertGreater(int(numbers_of(db)['ShowInstalled']), int(numbers_of(db)['InstallFinalize']))
+            types = dict(self.rows(db, "SELECT `Action`, `Type` FROM `CustomAction`"))
+            self.assertEqual(int(types['ShowInstalled']), 34 | 0xC0)   # started and not waited for: the install ends
+            # owner 19 Dec: the window after EVERY install, an upgrade over an older release (0.27.2.1 -> 0.27.2.2) as
+            # much as a first install; never for an uninstall, the older release's removal inside an upgrade or a silent
+            # install. (0.27.0..0.27.2.2 shipped the old StartPlay "UILevel > 3": nothing showed, upgrade or not.)
+            shown = sequence['ShowInstalled']
+            for word in ('Installed', 'OLDPRODUCTS', 'UPGRADINGPRODUCTCODE', 'WIX_UPGRADE_DETECTED', 'PREVIOUSVERSIONSINSTALLED'):
+                self.assertNotIn(word, shown)   # nothing that differs between a first install and an upgrade
+            for properties, expected in (({'UILevel': 3}, True),                          # double-clicked: basic UI (LIMITUI)
+                                         ({'UILevel': 5}, True),                          # full UI
+                                         ({'UILevel': 3, 'OLDPRODUCTS': '{OLD}'}, True),  # an upgrade over an older release
+                                         ({'UILevel': 3, 'REMOVE': 'ALL'}, False),        # an uninstall
+                                         ({'UILevel': 3, 'REMOVE': 'ALL', 'UPGRADINGPRODUCTCODE': '{NEW}'}, False),   # the old one's removal
+                                         ({'UILevel': 2}, False),                         # silent (/qn)
+                                         ({'UILevel': 2, 'OLDPRODUCTS': '{OLD}'}, False)):  # a silent upgrade
+                self.assertIs(msi_condition_holds(shown, properties), expected, properties)
+            self.assertEqual(sequence['RemoveExistingProducts'], '')   # an upgrade replaces the old release in this install
+            # a failed install rolls back inside InstallFinalize and ends there: nothing after it (the window) runs
             # an upgrade sets the installed release's kept host sessions aside before its removal deletes them
             numbers = dict(self.rows(db, 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`'))
             self.assertEqual(sequence['KeepSessions'], 'OLDPRODUCTS AND NOT REMOVE')

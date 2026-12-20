@@ -1,6 +1,7 @@
 """LuaJIT lifecycle checks: loading must not skip the first admitted report."""
 from pathlib import Path
 import random
+import re
 import unittest
 from native_text import code, module  # noqa: E402
 from lupa.luajit21 import LuaRuntime,LuaError
@@ -6537,7 +6538,9 @@ class StatusStrideTests(unittest.TestCase):
 
     @staticmethod
     def ticks(lines, prefix):
-        return [int(line.split(prefix+' tick=')[1].split()[0]) for line in lines if prefix+' tick=' in line]
+        head, _, last = prefix.rpartition(' ')   # the row name (the last word) is whole: BREAKUP_RNG is no RNG row
+        row = re.compile(re.escape(head+' ' if head else '')+r'(?<!\w)'+re.escape(last)+r' tick=(\d+)')
+        return [int(m.group(1)) for m in map(row.search, lines) if m]
 
     HOSTED="X4LAN_CONFIG.native_gate_status_stride=60;X4LAN_CONFIG.native_gate_log_rows='hosted';"
 

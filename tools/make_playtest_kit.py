@@ -254,7 +254,9 @@ def kit_text(commit, recipe, port, opened, snapshot_name, dll_sha):
 HELPER = '''"""The helper behind "Play in Steam, then Multiplayer" (repo/src/lockstep/launcher/steamplay.py).
 
 Run without a window (pythonw). No argument (or --quiet): start the helper; it shows nothing unless there is a problem.
---stop: end a running helper. --remove: end it and take the menu extension out of X4 again."""
+--stop: end a running helper. --remove: end it and take the menu extension out of X4 again. --play: the X4 Online icon
+(X4 on the Multiplayer page, with the launcher's status window from the click on). --installed VERSION: the installer's
+last step (the window that says X4 Online is installed, with "Start X4 Online now")."""
 import sys
 from pathlib import Path
 

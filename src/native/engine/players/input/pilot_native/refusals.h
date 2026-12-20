@@ -103,9 +103,13 @@ static void pnat_fire_input(unsigned kind, int id, int held) {
                      ranges[8] = {-1, -1, 0x11, 0x13, -1, -1, 0x12, 0x14};
     for (unsigned i = 0; i < 8; i++) {
         if (id == (kind == PNAT_STATE ? states[i] : kind == PNAT_RANGE ? ranges[i] : -1)) {
-            pnat_fire.held[i] = (unsigned char)(held != 0);
+            const unsigned char was = pnat_fire.held[i];
+            const unsigned char next = (unsigned char)(held != 0);
+            pnat_fire.held[i] = next;
             if (kind == PNAT_STATE) {
-                pnat_fire_source_note(i, held != 0);
+                pnat_fire_source_note(i, next);
+            } else if (kind == PNAT_RANGE && next != was) {
+                pnat_fire_source_note(i & ~2u, next);
             }
         }
     }

@@ -477,6 +477,19 @@ class ConversationTests(unittest.TestCase):
             lua.execute(f"stock_calls={{}};DUE={{[60]='2:73:{start}'}};S.apply(60)")
             self.assertEqual(uirep.values(g.stock_calls), [])
             self.assertEqual(uirep.values(g.results)[-1], '60:0')
+            # menu conversations gTrade_offerselect and gMain_propertyResult mirror ConversationStart for slot 2+
+            for conv, tick in (('gTrade_offerselect', 70), ('gMain_propertyResult', 80)):
+                start = '01' + self.start_hex(lua, f"'{conv}',make_id('100'),make_id('200')")
+                lua.execute(f"stock_calls={{}};DUE={{[{tick}]='2:73:{start}'}};S.apply({tick})")
+                self.assertEqual(uirep.values(g.stock_calls), ['scope:2', 'generate:2',
+                                                               f'SignalObject:777/x4lan_conversation:{conv}/id:100/id:200',
+                                                               'generate:0', 'unscope:2'])
+                self.assertEqual(uirep.values(g.results)[-1], f'{tick}:1')
+            # arbitrary unlisted conversation names stay refused
+            start = '01' + self.start_hex(lua, "'unlisted_conv',make_id('100')")
+            lua.execute(f"stock_calls={{}};DUE={{[90]='2:73:{start}'}};S.apply(90)")
+            self.assertEqual(uirep.values(g.stock_calls), [])
+            self.assertEqual(uirep.values(g.results)[-1], '90:0')
             self.assertIsNone(g.FAILED)
 
     def test_comm_in_flight_takes_the_menus_own_comm_button(self):
@@ -597,7 +610,7 @@ class ConversationTests(unittest.TestCase):
         lua.execute(f"OWNER_TAKE=0;DUE={{[50]='2:73:{start}'}};S.apply(50)")
         self.assertEqual(uirep.values(g.stock_calls), [])
         self.assertEqual(uirep.values(g.results), ['50:0'])
-        other = '01' + self.start_hex(lua, "'gTrade_offerselect',make_id('100')")
+        other = '01' + self.start_hex(lua, "'gUnknown_conversation',make_id('100')")
         lua.execute(f"OWNER_TAKE=1;DUE={{[60]='2:73:{other}'}};S.apply(60)")           # a conversation MD's slot cue does not know
         self.assertEqual(uirep.values(g.stock_calls), [])
         self.assertEqual(uirep.values(g.results)[-1], '60:0')

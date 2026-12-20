@@ -5,20 +5,33 @@
 //! ppar_keys_range, ppar_keys_work, ppar_tail_work).
 use core::mem::offset_of;
 
-use x4::Address;
 use x4::data::{formation, navigation_agent};
 use x4::guard::{self, Filter};
 use x4::mem::prefetch;
+use x4::{Address, perf_hooks};
 
 use super::c_api;
 use super::state::STATE;
-use super::tables_make::{fail_at, task_at};
-use super::types::{LOOK, List, Node, Task, Token};
+use super::tables_make::fail_at;
+use super::types::{IdentityFn, KEY_CHUNK, LOOK, List, Node, Task, Token};
 
 /// The pipeline's ring of per-task values (four stages of LOOK tasks).
 const RING: usize = 4 * LOOK as usize;
 /// The runtime ID in an object.
 const OBJECT_ID: usize = 8;
+/// Balanced key/tail stage chunk width under `X4MP_OWN_PATH=2` (proven optimal vs 128/512 on live soak3).
+const FAST_KEY_CHUNK: u32 = 256;
+/// Minimum task count before switching from `KEY_CHUNK` to `FAST_KEY_CHUNK` under `X4MP_OWN_PATH=2`.
+const FAST_KEY_CHUNK_MIN_TASKS: u32 = 1024;
+
+/// Effective chunk width for key and tail stages (`FAST_KEY_CHUNK` in active OwnPath mode on large passes).
+pub fn effective_key_chunk(configured: u32, ntasks: u32, fast_mode: bool) -> u32 {
+    if fast_mode && configured == KEY_CHUNK && ntasks >= FAST_KEY_CHUNK_MIN_TASKS {
+        FAST_KEY_CHUNK
+    } else {
+        configured
+    }
+}
 
 /// The values one task carries through the pipeline.
 struct Ring {
@@ -32,24 +45,73 @@ struct Ring {
     begin: [usize; RING],
 }
 
-/// A table entry of `T` at index `i` from the table's base pointer.
-fn entry<T>(base: *mut T, i: u32) -> Address {
-    Address::new(base as usize).offset(i as usize * size_of::<T>())
+/// Chunk-invariant pointers and flags hoisted once per `keys_range` call.
+struct KeyCtx {
+    /// Base of `ppar_tasks`.
+    tasks: Address,
+    /// Base of `ppar_ids`.
+    ids: Address,
+    /// Base of `ppar_klass`.
+    klass: Address,
+    /// Base of `ppar_leaders`.
+    leaders: Address,
+    /// Base of `ppar_task_heads`.
+    heads: Address,
+    /// Optional test identity override.
+    identity: Option<IdentityFn>,
+    /// Hoisted `pdock_mode`.
+    dock_mode: i32,
+    /// Whether `path_pass` owns this pass.
+    own_pass: bool,
+    /// True in `X4MP_OWN_PATH=2` live passes (outer `guard::catch` already guards plain loads).
+    fast_reads: bool,
+}
+
+impl KeyCtx {
+    /// Snapshot chunk-invariant state once before entering the 4-stage pipeline loop.
+    fn capture() -> Self {
+        let tables = &STATE.tables;
+        let identity = STATE.tests.identity.get();
+        let fast_reads = perf_hooks::m2_own_path_mode() == 2 && identity.is_none();
+        Self {
+            tasks: Address::new(tables.tasks.get() as usize),
+            ids: Address::new(tables.ids.get() as usize),
+            klass: Address::new(tables.klass.get() as usize),
+            leaders: Address::new(tables.leaders.get() as usize),
+            heads: Address::new(tables.task_heads.get() as usize),
+            identity,
+            dock_mode: c_api::dock_mode(),
+            own_pass: !c_api::pass_manager().is_null(),
+            fast_reads,
+        }
+    }
+
+    /// Address of task `i` in `ppar_tasks`.
+    #[inline]
+    fn task_at(&self, i: u32) -> Address {
+        self.tasks.offset(i as usize * size_of::<Task>())
+    }
 }
 
 /// Stage 1 of task `s`: its agent's object and formation lines asked for.
-fn stage_lines(s: u32) {
-    let agent = Address::new(task_at(s).load_plain::<usize>());
+#[inline]
+fn stage_lines(ctx: &KeyCtx, s: u32) {
+    let agent = Address::new(ctx.task_at(s).load_plain::<usize>());
     prefetch(agent.offset(navigation_agent::COMPONENT));
     prefetch(agent.offset(navigation_agent::FORMATION));
 }
 
-/// Stage 2 of task `i`: its object (read through actor_all) and formation; their lines asked for.
-fn stage_object(ring: &mut Ring, i: u32) {
+/// Stage 2 of task `i`: its object, flight model prefetch, and formation; their lines asked for.
+#[inline]
+fn stage_object(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     let r = (i as usize) & (RING - 1);
-    let agent = Address::new(task_at(i).load_plain::<usize>());
+    let agent = Address::new(ctx.task_at(i).load_plain::<usize>());
     let formation = agent.offset(navigation_agent::FORMATION).load_plain::<usize>();
-    let object = c_api::actor_word(agent.offset(navigation_agent::COMPONENT)) as usize;
+    let object = if ctx.fast_reads {
+        agent.offset(navigation_agent::COMPONENT).load_plain::<usize>()
+    } else {
+        c_api::actor_word(agent.offset(navigation_agent::COMPONENT)) as usize
+    };
     ring.object[r] = object;
     ring.formation[r] = formation;
     if object != 0 {
@@ -58,15 +120,28 @@ fn stage_object(ring: &mut Ring, i: u32) {
     if formation != 0 {
         prefetch(Address::new(formation).offset(formation::MEMBERS));
     }
+    if ctx.dock_mode != 0 || ctx.own_pass {
+        let model = agent.offset(navigation_agent::FLIGHT_MODEL).load_plain::<usize>();
+        if model != 0 {
+            prefetch(Address::new(model));
+        }
+    }
 }
 
 /// Stage 3 of task `i`: its runtime ID (its identity entry asked for) and its formation's members' vector.
-fn stage_runtime(ring: &mut Ring, i: u32) {
+#[inline]
+fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     let r = (i as usize) & (RING - 1);
     let object = ring.object[r];
-    let runtime = if object != 0 { c_api::actor_word(Address::new(object).offset(OBJECT_ID)) } else { 0 };
+    let runtime = if object == 0 {
+        0
+    } else if ctx.fast_reads {
+        Address::new(object).offset(OBJECT_ID).load_plain::<u64>()
+    } else {
+        c_api::actor_word(Address::new(object).offset(OBJECT_ID))
+    };
     ring.runtime[r] = runtime;
-    if runtime != 0 && STATE.tests.identity.get().is_none() {
+    if runtime != 0 && ctx.identity.is_none() {
         c_api::identity_prefetch(runtime);
     }
     let mut begin = 0;
@@ -84,31 +159,34 @@ fn stage_runtime(ring: &mut Ring, i: u32) {
 
 /// Stage 4 of task `i`: its key, class, leader and empty command list; path_pass's sync of the agent when the
 /// pass is that module's.
-fn stage_key(ring: &Ring, i: u32) {
+#[inline]
+fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
     let r = (i as usize) & (RING - 1);
-    let k = task_at(i);
+    let k = ctx.task_at(i);
     let agent = k.load_plain::<usize>();
-    let tables = &STATE.tables;
-    let identity = STATE.tests.identity.get();
     let mut klass = 0u32;
-    let id = match identity {
+    let id = match ctx.identity {
         Some(identity) => identity(agent as *const u8),
         None if ring.runtime[r] != 0 => c_api::identity_key(ring.runtime[r], &raw mut klass),
         None => 0,
     };
     k.offset(offset_of!(Task, mapped)).store_plain::<u8>(u8::from(id != 0));
-    entry(tables.ids.get(), i).store_plain::<u64>(id);
-    entry(tables.klass.get(), i).store_plain::<u32>(if identity.is_some() { u32::MAX } else { klass });
+    ctx.ids.offset(i as usize * size_of::<u64>()).store_plain::<u64>(id);
+    ctx.klass.offset(i as usize * size_of::<u32>()).store_plain::<u32>(if ctx.identity.is_some() {
+        u32::MAX
+    } else {
+        klass
+    });
     let leader = if ring.begin[r] != 0 { Address::new(ring.begin[r]).load_plain::<usize>() } else { 0 };
-    entry(tables.leaders.get(), i).store_plain::<usize>(leader);
-    let head = entry(tables.task_heads.get(), i);
+    ctx.leaders.offset(i as usize * size_of::<usize>()).store_plain::<usize>(leader);
+    let head = ctx.heads.offset(i as usize * size_of::<Node>());
     head.offset(offset_of!(Node, next)).store_plain::<usize>(head.value());
     head.offset(offset_of!(Node, prev)).store_plain::<usize>(head.value());
     let list = k.offset(offset_of!(Task, list));
     list.offset(offset_of!(List, head)).store_plain::<usize>(head.value());
     list.offset(offset_of!(List, size)).store_plain::<u64>(0);
-    super::dock_group::key(i, Address::new(agent));
-    if !c_api::pass_manager().is_null() {
+    super::dock_group::key_with_mode(i, Address::new(agent), ctx.dock_mode);
+    if ctx.own_pass {
         c_api::pass_agent(k.as_c().cast());
     }
 }
@@ -116,19 +194,20 @@ fn stage_key(ring: &Ring, i: u32) {
 /// Keys of tasks `lo..hi` (any thread of the pass); false: a fault (C's `__try`).
 pub fn keys_range(lo: u32, hi: u32) -> bool {
     guard::catch(Filter::Any, || {
+        let ctx = KeyCtx::capture();
         let mut ring = Ring { object: [0; RING], formation: [0; RING], runtime: [0; RING], begin: [0; RING] };
         for s in lo..hi + 3 * LOOK {
             if s < hi {
-                stage_lines(s);
+                stage_lines(&ctx, s);
             }
             if s >= lo + LOOK && s - LOOK < hi {
-                stage_object(&mut ring, s - LOOK);
+                stage_object(&ctx, &mut ring, s - LOOK);
             }
             if s >= lo + 2 * LOOK && s - 2 * LOOK < hi {
-                stage_runtime(&mut ring, s - 2 * LOOK);
+                stage_runtime(&ctx, &mut ring, s - 2 * LOOK);
             }
             if s >= lo + 3 * LOOK {
-                stage_key(&ring, s - 3 * LOOK);
+                stage_key(&ctx, &ring, s - 3 * LOOK);
             }
         }
     })
@@ -151,9 +230,9 @@ fn claim(t: Address, next: usize, chunks: usize) -> Option<(u32, u32)> {
     if c >= read(field(t, chunks)) {
         return None;
     }
-    let chunk = STATE.key_chunk.get();
-    let lo = (c as u32).wrapping_mul(chunk);
     let n = STATE.ntasks.get();
+    let chunk = effective_key_chunk(STATE.key_chunk.get(), n, perf_hooks::m2_own_path_mode() == 2);
+    let lo = (c as u32).wrapping_mul(chunk);
     Some((lo, if lo + chunk < n { lo + chunk } else { n }))
 }
 
@@ -184,5 +263,19 @@ pub fn tail_work(t: Address) {
             fail_at(c"pass_tail");
         }
         field(t, offset_of!(Token, tail_done)).increment_i32();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FAST_KEY_CHUNK, KEY_CHUNK, effective_key_chunk};
+
+    /// Balanced chunking applies only in active OwnPath mode on large passes with the default chunk size.
+    #[test]
+    fn effective_key_chunk_preserves_overrides_and_small_passes() {
+        assert_eq!(effective_key_chunk(KEY_CHUNK, 9919, true), FAST_KEY_CHUNK);
+        assert_eq!(effective_key_chunk(KEY_CHUNK, 9919, false), KEY_CHUNK);
+        assert_eq!(effective_key_chunk(KEY_CHUNK, 512, true), KEY_CHUNK);
+        assert_eq!(effective_key_chunk(3, 9919, true), 3);
     }
 }

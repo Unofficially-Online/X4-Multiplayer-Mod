@@ -14,11 +14,15 @@ static volatile LONG64 pfoot_posts, pfoot_post_leaves;
 static const unsigned char *(*pfoot_post_player_test)(void); /* tests: in place of X4's player */
 /* X4's player at a control position of `ship`, a parent within PFOOT_POST_DEPTH: want_pilot 1 the pilot's
  * seat, 0 a secondary post. Simulation state only. */
+/* X4's player's control position and the pilot's one; 0 when either cannot be read. */
+static int pfoot_position_read(const unsigned char *player, int *position, int *pilot) {
+    return player && pnat_base && read_local(player + PFOOT_POSITION, position, 4) &&
+           read_local(X4B(pnat_base, PFOOT_PILOT_POSITION), pilot, 4);
+}
 static int pfoot_aboard_at(const unsigned char *player, const unsigned char *ship, int want_pilot) {
     int position = 0, pilot = 0, none = 0;
     const unsigned char *p = NULL;
-    if (!player || !ship || !pnat_base || !read_local(player + PFOOT_POSITION, &position, 4) ||
-        !read_local(X4B(pnat_base, PFOOT_PILOT_POSITION), &pilot, 4) ||
+    if (!ship || !pfoot_position_read(player, &position, &pilot) ||
         !read_local(X4B(pnat_base, PFOOT_POSITION_NONE), &none, 4)) {
         return 0;
     }
@@ -39,6 +43,12 @@ static int pfoot_aboard_at(const unsigned char *player, const unsigned char *shi
         p = up;
     }
     return 0;
+}
+/* X4's player read and NOT at the pilot's control position (none, or a post): out of the seat. 0 unread:
+ * a docked pilot stays docked (a normal dock while seated never turns walking by a failed read). */
+static int pfoot_left_pilot_seat(const unsigned char *player) {
+    int position = 0, pilot = 0;
+    return pfoot_position_read(player, &position, &pilot) && position != pilot;
 }
 static int pfoot_post_aboard(const unsigned char *player, const unsigned char *ship) {
     return pfoot_aboard_at(player, ship, 0);
@@ -96,6 +106,12 @@ static int pfoot_ship_undocks(const unsigned char *ship) {
     }
     return ship && pnat_base && read_local(ship + 0x200, &c, 8) && c && read_local(c, &vtable, 8) &&
            vtable == (void *)(X4B(pnat_base, PFOOT_UNDOCK_VTABLE));
+}
+
+/* In the pilot's seat of `ship` while it docks: where X4's fast travel (Shift+D, the undock menu's
+ * 'Go to Ship') puts its player, with no PlayerController. */
+static int pfoot_docked_seat(const unsigned char *player, const unsigned char *ship) {
+    return pfoot_ship_docks(ship) && pfoot_aboard_at(player, ship, 1);
 }
 
 /* take+1: a save made in the pilot's seat of a docked ship starts docked; the undocking's PlayerController

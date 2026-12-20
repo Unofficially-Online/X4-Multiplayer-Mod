@@ -48,4 +48,6 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("mismatch", MISMATCH.load(Relaxed));
     super::wait::fields(row);
     super::events_lock::fields(row);
+    super::tripwire::fields(row);
+    crate::presentation::render::render_display::ring_fields(row);
 }

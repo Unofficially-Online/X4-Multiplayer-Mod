@@ -574,6 +574,19 @@ class DrawingTests(unittest.TestCase):
             t.fail(['why'])
             progresswin.render(t.snapshot(), 1.0, False)
 
+    def test_polished_bar_cards_and_resync_strip_render_across_scales(self):
+        clock = Clock()
+        t = progress.Tracker('restart_host', clock=clock, names={'1': 'Ana', '2': 'Ben'}, players=2, own_slot=1)
+        t.enter('preparing', 'Placing every player where they were')
+        t.floor('preparing', 0.65)
+        snap = dict(t.snapshot(), version='0.27.2.4', resync='Resync: preparing (42 s since the Resync).',
+                    log=r'C:\Users\test\helper.log')
+        for scale in (1.0, 1.25, 1.5):
+            for compact in (False, True):
+                w, h, px = progresswin.render(snap, scale, compact, anim=7)
+                self.assertEqual(len(px), w * h * 4)
+                self.assertGreater(h, 60)
+
     def test_png(self):
         with TempFolder() as tmp:
             path = Path(tmp) / 'a.png'

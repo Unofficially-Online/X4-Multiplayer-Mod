@@ -338,6 +338,7 @@ function construct  0x781e60  pin=0  status=proposed  -- the sector constructor,
 function move  0x784230  pin=0  status=audited  -- U::Sector::Move: periodic radar factor pass (named in the comment)
 function on_add_temp_zone_event  0x784fe0  pin=0  status=verified  -- U::Sector::vfunc21: runs a zone's AddTempZoneEvent (comment)
 function on_object_entered  0x785040  pin=0  status=proposed  -- comment only: Sector slot 129, the same for a sector
+site on_object_entered_owner_test_call  0x785092  in=on_object_entered  kind=call  target=0x6defa0  bytes=e8099ff5ff  status=proposed  -- call owned_by_player_faction(object) before the sector's SetKnown for an object that entered it
 function find_zone_at  0x7858e0  pin=0  status=audited  -- U::Sector::FindZoneAt(sector, &zone, pose), pinned 0x1eb
 function find_or_create_zone_at  0x785ad0  pin=0  status=proposed  -- find-or-create a zone at a place (pinned 0xb6)
 function lookup_zone_in_view  0x785b90  pin=0  status=audited  -- the sector's zones of the thread's view bank: an active zone (class zone, not highway) holding the position
@@ -544,6 +545,7 @@ function move  0x834950  pin=0  status=verified  -- U::Zone::Move: the per-zone 
 function get_safe_pos  0x835b80  pin=0  status=proposed  -- Zone::GetSafePos
 function on_event  0x839de0  pin=0  status=verified  -- a temporary zone's kill check (comment; Zone vfunc 15) (our name was kill_check)
 function on_object_entered  0x83a4b0  pin=0  status=proposed  -- comment only: Zone slot 129: makes the zone known to the player faction
+site on_object_entered_owner_test_call  0x83a5c8  kind=call  target=0x6defa0  bytes=e8d349eaff  status=proposed  -- call owned_by_player_faction(object) before the zone's SetKnown for an object that entered it (in on_object_entered 0x83a4b0, past its first .pdata range)
 function create_bullet  0x83b500  pin=0  status=proposed  -- the zone's bullet create
 function contains_position  0x83b710  pin=0  status=proposed  -- the live containment test FindZoneAt and Agent_UpdatePathing use (comment)
 function activation_walk  0x83c0d0  pin=0  status=proposed  -- the activation walk that linked two zones (comment)

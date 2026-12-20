@@ -22,6 +22,7 @@ unsafe extern "C" {
     pub(crate) fn x4c_free(block: *mut c_void);
     pub(crate) fn x4c_rva(rva: usize) -> usize;
     pub(crate) fn x4c_rva900(rva: usize) -> usize;
+    pub(crate) fn x4c_rva_mapped(rva: usize) -> c_int;
     pub(crate) fn x4c_image() -> *mut u8;
     pub(crate) fn x4c_rva900_in_image(pointer: u64, end900: u32) -> u64;
     pub(crate) fn x4c_cprot_enter();

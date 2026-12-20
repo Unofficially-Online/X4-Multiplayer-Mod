@@ -602,12 +602,24 @@ class DealTests(unittest.TestCase):
         self.assertIn('cancel_deal:skipped:not_owner', apply(lua, g, 1, [(0x90, g.E)]))
         self.assertEqual(values(g.cancelled), [])
 
-    def test_a_supply_reservation_is_not_offered_and_factions_mode_keeps_it_for_slot_1(self):
+    def test_a_supply_reservation_is_not_offered_and_factions_mode_allows_own_company_with_trade(self):
         lua, g = client()
         self.assertEqual(click(lua, g, 1, "env.Helper.buttonCancelTrade(nil,500ULL,7004ULL)"), [])   # the supply row
         lua2, g2 = client(factions=True)
-        self.assertEqual(click(lua2, g2, 2, "env.Helper.buttonCancelTrade(nil,500ULL,7002ULL)", factions=True, trade=True), [])
-        self.assertTrue(any('Helper.buttonCancelTrade why=factions' in row for row in values(g2.logs)))
+        # without the trade family there is no faction scope: refused before the click runs
+        self.assertEqual(click(lua2, g2, 2, "env.Helper.buttonCancelTrade(nil,500ULL,7002ULL)", factions=True), [])
+        self.assertTrue(any('Helper.buttonCancelTrade why=needs_trade_family' in row for row in values(g2.logs)))
+        # with the trade family, slot 2 cancels reservations on its own company's station (500) in its faction scope
+        lua3, g3 = client(factions=True)
+        events = click(lua3, g3, 2, "env.Helper.buttonCancelTrade(nil,500ULL,7002ULL)", factions=True, trade=True)
+        self.assertEqual(len(events), 1)
+        receipt = apply(lua3, g3, 2, events, factions=True, trade=True)
+        self.assertIn('2:cancel_deal:ran:ore x40', receipt)
+        self.assertEqual(values(g3.cancelled), ['500:2'])
+        # another company's station (300) is skipped as not_owner
+        lua3.execute('''K=X4LAN_UI_REPLAY_CORE;ctx={ref=function(u) return gate.ui_replay_ref((tostring(u):gsub('ULL$',''))) end}
+          E='0b'..assert(K.encode_call({300ULL,200ULL,'ore',40,true},5,ctx))''')
+        self.assertIn('cancel_deal:skipped:not_owner', apply(lua3, g3, 2, [(0x90, g3.E)], factions=True, trade=True))
 
 
 class SliderTests(unittest.TestCase):
@@ -914,8 +926,21 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(values(g.exports), ['StartResearch:research_x:500@x4lan_player2'])   # in slot 2's faction scope
         cancel = click(lua, g, 2, "menu('ResearchMenu').buttonCancelResearch('research_x')", **own)
         self.assertIn('research_cancel:ran:cancelled', apply(lua, g, 2, cancel, **own))
+        # terraforming runs in the slot's own faction scope when the trade family is armed (refused without trade)
         lua, g = client(factions=True)
-        self.assertEqual(click(lua, g, 2, "menu('TerraformingMenu').buttonStartProject('p')", **own), [])   # still slot 1's
+        tf_events = click(lua, g, 2, "menu('TerraformingMenu').buttonStartProject('p')", factions=True, trade=True)
+        self.assertEqual(len(tf_events), 1)
+        self.assertIn('terraform:ran:p', apply(lua, g, 2, tf_events, factions=True, trade=True))
+        self.assertEqual(values(g.exports), ['StartTerraformingProject:600:p@x4lan_player2'])
+        lua.execute('pushed={};exports={}')
+        abort_events = click(lua, g, 2, "menu('TerraformingMenu').buttonAbortProject()", factions=True, trade=True)
+        self.assertEqual(len(abort_events), 1)
+        self.assertIn('terraform_abort:ran:aborted', apply(lua, g, 2, abort_events, factions=True, trade=True))
+        self.assertEqual(values(g.exports), ['AbortActiveTerraformingProject:600@x4lan_player2'])
+        lua, g = client(factions=True)
+        self.assertEqual(click(lua, g, 2, "menu('TerraformingMenu').buttonStartProject('p')", factions=True), [])
+        self.assertTrue(any('why=needs_trade_family' in row for row in values(g.logs)))
+        self.assertIn('terraform:skipped:factions', apply(lua, g, 2, tf_events, factions=True))
         # without the trade family there is no faction scope: refused before the click runs, skipped by an apply
         lua, g = client(factions=True)
         self.assertEqual(click(lua, g, 2, "menu('ResearchMenu').buttonStartResearch('research_x')", factions=True, research_own=True), [])
@@ -1348,9 +1373,10 @@ class KitLibraryTests(unittest.TestCase):
         block = self.PROBE[self.PROBE.index('function pilot_view.kit_library(tick,slot,why)'):
                            self.PROBE.index("-- A start's story for the player who took that start")]
         lua.execute('''
-          given={};loud={};logs={};slot_given={}
+          given={};loud={};logs={};slot_given={};known={}
           pilot_view={ui_replay={slot_library=function(tick,k,why,kit)
-            given[#given+1]=tick..':'..k..':'..why..':'..#(kit.blueprints or {})..'/'..#(kit.research or {});return RESULT or 'given' end}}
+            given[#given+1]=tick..':'..k..':'..why..':'..#(kit.blueprints or {})..'/'..#(kit.research or {});return RESULT or 'given' end,
+            slot_known=function(tick,k,why) known[#known+1]=tick..':'..k..':'..why;return KNOWN or 'given' end}}
           ticklog={loud=function(kind,text,notice) loud[#loud+1]=kind..' '..text..' / '..tostring(notice) end,write=function(text) logs[#logs+1]=text end}
           cfg={native_gate_player_identity_plan={mode='%s',kits={
             {slot=2,gamestart='a',money=5,omitted={},blueprints={'module_a','module_b'},research={'research_x'}},
@@ -1373,6 +1399,27 @@ class KitLibraryTests(unittest.TestCase):
         lua, g = self.client(mode='coop')                      # coop: the identity steps gave them to the one shared library
         lua.execute("pilot_view.kit_library(50,2,'window')")
         self.assertEqual((values(g.given), values(g.loud)), ([], []))
+
+    def test_the_researchables_go_with_or_without_a_kit_once_per_slot_of_the_session(self):
+        """The owner's 19 Dec report: the joiner's research menu did not open (slot 2's own researchables list was empty). The
+        list is given at the kit's moment whether the kit has wares or not (measured: a factions session without kit wares
+        logged no KIT_LIBRARY row at all), once per slot, only factions mode, only slots of the session."""
+        lua, g = self.client()
+        lua.execute("cfg.native_gate_clients=3;pilot_view.kit_library(50,2,'window');pilot_view.kit_library(50,3,'window');"
+                    "pilot_view.kit_library(50,4,'window');pilot_view.kit_library(664,2,'handover')")
+        self.assertEqual(values(g.known), ['50:2:window', '50:3:window'])   # slot 3: a kit without wares; slot 4: not in the session
+        self.assertEqual(values(g.given), ['50:2:window:2/1'])
+        self.assertEqual(values(g.loud), [])
+        lua, g = self.client(mode='coop')
+        lua.execute("pilot_view.kit_library(50,2,'window')")
+        self.assertEqual(values(g.known), [])
+        lua, g = self.client()
+        lua.execute("cfg.native_gate_player_identity_plan.kits=nil;pilot_view.kit_library(50,2,'window')")
+        self.assertEqual(values(g.known), ['50:2:window'])                 # a factions plan without kits at all
+        lua, g = self.client()
+        lua.execute("KNOWN='no_scope';pilot_view.kit_library(50,2,'window');pilot_view.kit_library(60,2,'window')")
+        self.assertEqual(values(g.known), ['50:2:window', '60:2:window'])   # refused: loud, and tried again at the next moment
+        self.assertIn('KIT_KNOWN_REFUSED KIT_KNOWN tick=50 slot=2 why=window refused=no_scope', values(g.loud)[0])
 
     def test_a_refusal_is_loud(self):
         lua, g = self.client()

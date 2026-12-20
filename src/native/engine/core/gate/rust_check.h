@@ -129,6 +129,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hash_kept_full), volatile
 _Static_assert(_Generic(&(hash_kept_full), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hash_kept_full: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hash_kept_bytes), uint64_t), "c_api.rs state hash_kept_bytes: not the C type");
 _Static_assert(_Generic(&(hash_kept_bytes), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state hash_kept_bytes: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pin_stride), unsigned), "c_api.rs state pin_stride: not the C type");
+_Static_assert(_Generic(&(pin_stride), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state pin_stride: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pin_stride_full), volatile int64_t), "c_api.rs state pin_stride_full: not the C type");
+_Static_assert(_Generic(&(pin_stride_full), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pin_stride_full: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pin_stride_skipped), volatile int64_t), "c_api.rs state pin_stride_skipped: not the C type");
+_Static_assert(_Generic(&(pin_stride_skipped), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pin_stride_skipped: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pin_stride_gap), volatile int64_t), "c_api.rs state pin_stride_gap: not the C type");
+_Static_assert(_Generic(&(pin_stride_gap), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pin_stride_gap: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(read_local_fast), int), "c_api.rs state read_local_fast: not the C type");
 _Static_assert(_Generic(&(read_local_fast), volatile int *: 1, default: 0) == 0, "c_api.rs state read_local_fast: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_play_mode), int), "c_api.rs state gate_play_mode: not the C type");

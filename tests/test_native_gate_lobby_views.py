@@ -753,10 +753,20 @@ function ReadText(page, line) if page == 1021 and line == 7 then return 'Der Kam
         lua.execute("X4LAN_LOBBY.state.progress.done = 0.75")
         self.assertAlmostEqual(current(), 0.75)                     # the bar reads the state every frame
         lua.execute("X4LAN_LOBBY.state.progress = nil")
-        self.assertTrue(0 <= current() <= 1)                         # nothing measured: it sweeps
+        self.assertTrue(0 <= current() <= 1)                         # nothing measured: smooth pulse
+        g.clock = 96.6
+        mid = current()
+        g.clock = 97.2
+        peak = current()
+        g.clock = 97.8
+        back = current()
+        g.clock = 100
+        self.assertTrue(0 < mid < peak <= 1.0 and back < peak)       # smooth ping-pong, no hard jump
         drawn = self.show(lua, g, state_of(preview('preparing-join-download'), 2))
+        self.assertIn('Step 2 / 4', drawn.texts())
         ticks = [c for c in drawn.of_type('icon') if c.icon == 'widget_tick_01']
-        self.assertEqual(len(ticks), 1)                              # Find the game: done
+        waits = [c for c in drawn.of_type('icon') if c.icon == 'order_wait']
+        self.assertEqual((len(ticks), len(waits)), (1, 1))           # Find the game done, Download active
         drawn.press('Cancel')
         drawn = self.show(lua, g, state_of(preview('loading'), 3))
         drawn.press('Leave')
@@ -1474,6 +1484,38 @@ class SessionPage(unittest.TestCase):
         self.assertIn('Show (Ctrl+Shift+S)', drawn.buttons())
         drawn.press('Show (Ctrl+Shift+S)')
         self.assertTrue(g.X4LAN_SYNCVIEW.on)
+        # Hide details / Show details toggles compact mode (hides verbose Step/Digests/Network/Session rows)
+        self.assertIn('Hide details', drawn.buttons())
+        drawn.press('Hide details')
+        drawn = fake.Drawn(lua, g)
+        self.assertEqual(fake.lua_list(g.widget_errors), [])
+        compact_texts = drawn.texts()
+        self.assertTrue(any(t.startswith('IN SYNC') for t in compact_texts), compact_texts)
+        self.assertIn('Speed', compact_texts)
+        self.assertNotIn('1:3fa9c1d2  2:3fa9c1d2', compact_texts)
+        self.assertIn('Show details', drawn.buttons())
+        drawn.press('Show details')
+        drawn = fake.Drawn(lua, g)
+        self.assertIn('1:3fa9c1d2  2:3fa9c1d2', drawn.texts())
+
+    def test_the_session_page_shows_player_names_and_counts_when_present(self):
+        lua = LuaRuntime()
+        lua.execute(SESSION + fake.WIDGETS + fake.MENU + '\nmenu.isStartmenu = false\n')
+        lua.execute("X4LAN_CONFIG = {lobby = {files = {}, session = true}}")
+        lua.execute(LOBBY)
+        g = lua.globals()
+        g.files['./extensions/x4_lan_lab/lobby/state.lua'] = launcher_lobby.state_text(
+            7, 'session', ['You are player 2 of 3.'], code='K7QX-3FNA', network={'mode': 'direct', 'ping_ms': 35},
+            players=[{'slot': 1, 'name': 'Ana', 'ready': True, 'host': True}, {'slot': 2, 'name': 'Ben', 'ready': True}])
+        lua.execute("cfg = {slot = 'p2', native_gate_tick_hz = 30, host = '127.0.0.1', port = 47000, lobby = {files = {}, session = true}}")
+        lua.execute(MP_BLOCK + '\nreturn mp_menu.install')()
+        g.menu.submenuHandler('x4lan_mp')
+        drawn = fake.Drawn(lua, g)
+        self.assertEqual(fake.lua_list(g.widget_errors), [])
+        texts = drawn.texts()
+        self.assertIn('2 / 3', texts)
+        self.assertIn('Player 1 · Ana', texts)
+        self.assertIn('Player 2 · Ben', texts)
 
     def test_the_relays_address_is_hidden_until_show_and_never_in_the_box(self):
         """0.25.1 showed the relay's address (the host's, in a direct game) in the sync view's Network line, in the HUD box

@@ -13,6 +13,7 @@ use super::c_api::{self, walk};
 use super::scene_find::{camera_blocks, node_xy, pins, scene_of};
 use super::state::STATE;
 use super::types::{GAP_BIG, MOVE_BIG, NO_REF, REGISTRY, RESULTS, STATE_HEAD};
+use crate::presentation::ui::replay::ui_replay::ui_thread;
 
 /// Off for the session with `why`.
 fn stop(why: &'static core::ffi::CStr) {
@@ -86,7 +87,7 @@ fn count_of(value: f64) -> Option<u64> {
 fn call(state: Opaque, scene: Address) {
     let top = c_api::lua_gettop(state);
     c_api::lua_rawgeti(state, REGISTRY, STATE.reference.get());
-    if c_api::lua_pcall(state, 0, RESULTS, 0) != 0 {
+    if ui_thread::box_lua(|| c_api::lua_pcall(state, 0, RESULTS, 0)) != 0 {
         fail(c"call", state);
         c_api::lua_settop(state, top);
         return;
@@ -149,8 +150,13 @@ fn gone() {
     stop(c"gone");
 }
 
-/// One slot 10 call on the UI thread: every box to this frame's projection (C: hbox_frame).
+/// The UI helper may already own this picture's projection. Check before touching the Lua state.
 pub fn frame() {
+    ui_thread::project_boxes(project);
+}
+
+/// One call on the UI thread: every box to this frame's projection (C: hbox_frame).
+fn project() {
     let state = STATE.lua.get();
     if !STATE.armed.is_set() || STATE.off.is_set() || STATE.reference.get() == NO_REF || state.is_null() {
         return;

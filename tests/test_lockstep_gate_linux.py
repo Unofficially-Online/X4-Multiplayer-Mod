@@ -387,12 +387,12 @@ class ProbeLibrary(unittest.TestCase):
     def test_windows_loads_the_dll(self):
         paths, logs = self.run_probe('\\\\', False)
         self.assertEqual(paths, ['./extensions/x4_lan_lab/native/x4lan_gate_64.dll'])
-        self.assertTrue(logs[-1].endswith('REFUSED code=11'), logs)
+        self.assertTrue(logs[-2].endswith('REFUSED code=11'), logs)   # then its NOTICE_LOG row
 
     def test_linux_loads_the_so_and_names_the_stage(self):
         paths, logs = self.run_probe('/', True)
         self.assertEqual(paths, ['./extensions/x4_lan_lab/native/x4lan_gate.so'])
-        self.assertTrue(logs[-1].endswith('REFUSED code=11 stage=frame_tick_head'), logs)
+        self.assertTrue(logs[-2].endswith('REFUSED code=11 stage=frame_tick_head'), logs)
 
 
 class Overlay(unittest.TestCase):

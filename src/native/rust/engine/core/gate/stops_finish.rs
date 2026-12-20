@@ -356,6 +356,7 @@ fn words_restore() {
 
 /// C's finish: the stop with its reason (kept unless the portable wire's stop already has one).
 pub fn finish(reason: u32) {
+    super::checks_split::stop(); // cut 4's verify: a stop on a step whose checks N would have strided out
     c_api::leave_tell_c(reason);
     if reason == STOP_WINDOW_CLOSED && os::thread_id() == c_api::main_thread.get() {
         // X4's window closed in a gate wait (the MoveWorker parked): an armed save is made now, its jobs waited
@@ -386,6 +387,9 @@ pub fn finish(reason: u32) {
     words_restore();
     run(LATE);
     sites_swap::restore_dt();
+    if !crate::perf::restore() {
+        c_api::stats_unrestored_c();
+    }
     if c_api::portable_wire_draining_c() == 0 {
         links_close::close_connection();
     }

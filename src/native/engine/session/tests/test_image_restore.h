@@ -133,3 +133,57 @@ static void test_gravidar_time_again(void) {
     gravidar_time_again = 0;
     puts("gravidar: first sync resets time once after session reuse PASS");
 }
+
+/* The in-place reload's radar clock: a stale clock found at the start menu's reset is zeroed (a busy worker
+ * or an unarmed reset leaves it); a clock ahead of the world's before the first gated frame is clamped; a
+ * first load (no reset, not reused) is untouched. */
+static void test_gravidar_again_zero(void) {
+    static __attribute__((aligned(16))) unsigned char slot[0x400];
+    const double stale = 7300.5, stale_previous = 7300.45, load = 7200.25, behind = 7100.0;
+    const uint64_t saved_zeroed = gravidar_again_zeroed, saved_busy = gravidar_again_busy,
+                   saved_clamped = gravidar_early_clamped;
+    double v;
+    InitializeCriticalSection((CRITICAL_SECTION *)(X4P(X4_RVA_TIMER_BASE_LOCK)));
+    *(double *)(X4P(X4_RVA_TIMER_GAME_TIME)) = load;
+    gravidar_again_reused = 0;
+    /* a first load: no reset ran (not armed), the clock is the thread's own */
+    memcpy(slot + 0x300, &stale, 8);
+    assert(!gravidar_again_zero_at(slot, 1, 0) && !gravidar_again_armed && !gravidar_again_slot);
+    assert(!gravidar_early_clamp());
+    memcpy(&v, slot + 0x300, 8);
+    assert(v == stale && gravidar_again_zeroed == saved_zeroed && gravidar_early_clamped == saved_clamped);
+    /* the reset with the worker still in a pass leaves the clock */
+    gravidar_again_reused = 1;
+    assert(!gravidar_again_zero_at(slot, 0, 1) && gravidar_again_busy == saved_busy + 1);
+    memcpy(&v, slot + 0x300, 8);
+    assert(v == stale);
+    /* the reset with the worker idle: the stale clock and its previous go back to 0 */
+    memcpy(slot + 0x328, &stale_previous, 8);
+    assert(gravidar_again_zero_at(slot, 1, 1) && gravidar_again_zeroed == saved_zeroed + 1);
+    assert(gravidar_again_clock_ms == 7300500u && gravidar_again_slot == slot && gravidar_again_armed == 1);
+    memcpy(&v, slot + 0x300, 8);
+    assert(v == 0.0);
+    memcpy(&v, slot + 0x328, 8);
+    assert(v == 0.0);
+    assert(!gravidar_again_zero_at(slot, 1, 1) && gravidar_again_zeroed == saved_zeroed + 1); /* 0 stays */
+    /* before the first gated frame: a clock behind the world's is left, one ahead is clamped */
+    memcpy(slot + 0x300, &behind, 8);
+    assert(!gravidar_early_clamp());
+    memcpy(slot + 0x300, &stale, 8);
+    memcpy(slot + 0x328, &stale_previous, 8);
+    assert(gravidar_early_clamp() && gravidar_early_clamped == saved_clamped + 1);
+    memcpy(&v, slot + 0x300, 8);
+    assert(v == load);
+    memcpy(&v, slot + 0x328, 8);
+    assert(v == load);
+    DeleteCriticalSection((CRITICAL_SECTION *)(X4P(X4_RVA_TIMER_BASE_LOCK)));
+    memset(X4P(X4_RVA_TIMER_BASE_LOCK), 0, sizeof(CRITICAL_SECTION));
+    gravidar_again_zero_at(NULL, 0, 0);
+    gravidar_again_reused = 0;
+    gravidar_again_zeroed = saved_zeroed;
+    gravidar_again_busy = saved_busy;
+    gravidar_early_clamped = saved_clamped;
+    gravidar_again_clock_ms = 0;
+    puts("gravidar: in-place reload clock zeroed at the reset, clamped before the first frame, "
+         "first load untouched PASS");
+}

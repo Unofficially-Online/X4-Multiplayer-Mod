@@ -3,7 +3,7 @@
 
 #define GATE_TICK_HZ_DEFAULT 60u
 #define GATE_TICK_HZ_MIN 20u
-#define GATE_TICK_HZ_MAX 60u
+#define GATE_TICK_HZ_MAX 120u
 #define GATE_PACE_CATCHUP_MS 250
 #define GATE_PACE_SPIN_US 1000
 /* Inputs held after the deadline move the origin by the difference plus this cushion. */

@@ -42,7 +42,46 @@ LETTER = re.compile(r'[^\W\d_]')
 COUNT_X = re.compile(r'(?<=\d)x\b')   # '2x ': a count before a ware's name
 PLACEHOLDER = re.compile(r'%[sdu]|%\d|\$[A-Z_]+\$')
 MAX_DP = 400                   # longer texts are only looked up whole, line by line and by template
-_tables = {}
+STRONG_MATCH_MIN = 24          # own-language exact matches needed (with >= 1/3 ratio) to skip scanning 13 foreign catalogs
+class _TableCache(dict):
+    """Dict for `table()` that also resets reverse-set and copy caches on `.clear()`."""
+
+    def clear(self):
+        super().clear()
+        _reverse_sets.clear()
+        _copy_cache.clear()
+
+
+_tables = _TableCache()
+_reverse_sets = {}
+_copy_cache = {}
+_COPY_CACHE_MAX = 64
+
+
+def _file_sig(path):
+    """Identity tuple for a file that matches across hardlinks and directory junctions."""
+    st = path.stat()
+    if st.st_ino:
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    return (os.path.realpath(path), st.st_size, st.st_mtime_ns)
+
+
+def _game_key(game):
+    """Canonical key for a game installation's text catalogs and loose t/ files (shared across hardlinked/junctioned views)."""
+    root = Path(game)
+    items = []
+    try:
+        for ext, cat in gamedata.catalogs(root):
+            items.append(('cat', ext, cat.name, _file_sig(cat)))
+        for ext, folder in gamedata.layers(root):
+            t_dir = Path(folder) / 't'
+            if t_dir.is_dir():
+                for path in sorted(t_dir.rglob('*.xml')):
+                    if path.is_file():
+                        items.append(('t', ext, path.relative_to(folder).as_posix(), _file_sig(path)))
+    except OSError:
+        return (os.path.realpath(root),)
+    return tuple(items) if items else (os.path.realpath(root),)
 
 
 def enabled(environ=None):
@@ -66,8 +105,8 @@ def own_language(game, k=None, environ=None):
 
 def table(game, language):
     """(forward {(page, id): text}, reverse {text: [(page, id)]}) of the game's text in this language, as X4 shows it; cached
-    per game folder and language. Empty when the game has no files of this language."""
-    key = (str(game), int(language))
+    per game installation and language. Empty when the game has no files of this language."""
+    key = (_game_key(game), int(language))
     if key not in _tables:
         raw = {}
         for data in gamedata.text_files(game, language):
@@ -76,7 +115,31 @@ def table(game, language):
             except Exception:   # a broken file: its lines are not used
                 continue
         _tables[key] = build(raw)
+        _reverse_sets[key] = _tables[key][1]
     return _tables[key]
+
+
+def _reverse_lookup(game, language):
+    """Fast reverse-only lookup dict for language scoring without compiling placeholder templates."""
+    key = (_game_key(game), int(language))
+    if key in _reverse_sets:
+        return _reverse_sets[key]
+    if key in _tables:
+        _reverse_sets[key] = _tables[key][1]
+        return _tables[key][1]
+    raw = {}
+    for data in gamedata.text_files(game, language):
+        try:
+            raw.update(gamedata.text_table(data))
+        except Exception:
+            continue
+    rev = set()
+    for ref in raw:
+        text = gamedata.resolve_text(raw, *ref)
+        if text:
+            rev.add(text)
+    _reverse_sets[key] = rev
+    return rev
 
 
 def build(raw):
@@ -97,7 +160,7 @@ def build(raw):
 
 def has_language(game, language):
     """Whether the base game has a text file of this language."""
-    return bool(table(game, language)[0])
+    return bool(_reverse_lookup(game, language))
 
 
 def _glue(piece):
@@ -236,10 +299,14 @@ def source_language(game, found, own):
     sample = list(dict.fromkeys(found))[:400]
 
     def score(language):
-        reverse = table(game, language)[1]
+        reverse = _reverse_lookup(game, language)
         return sum(1 for t in sample if t.strip() in reverse)
 
     best = (own, score(own) if own is not None and has_language(game, own) else -1)
+    # Early-exit BEFORE unpacking foreign language catalogs when `own` already dominates:
+    # either strict majority (>50%) or a large distinct exact-catalog match (>=24 texts and >=33%).
+    if best[1] * 2 > len(sample) or (best[1] >= STRONG_MATCH_MIN and best[1] * 3 >= len(sample)):
+        return best
     for language in dict.fromkeys([44, *KNOWN]):
         if language == own or not has_language(game, language):
             continue
@@ -292,6 +359,16 @@ def copy(snapshot, dest, game=None, language=None, log=None):
     why = why or (None if snapshot.name.lower().endswith('.xml.gz') else 'not a gzip save')
     note = {'off': why}
     if why is None:
+        cache_key = None
+        try:
+            st = snapshot.stat()
+            cache_key = (os.path.realpath(snapshot), st.st_size, st.st_mtime_ns, _game_key(game), int(language))
+        except OSError:
+            cache_key = None
+        if cache_key is not None and cache_key in _copy_cache:
+            cached_note = dict(_copy_cache[cache_key])
+            shutil.copyfile(snapshot, dest)
+            return cached_note
         try:
             with gzip.open(snapshot, 'rb') as f:
                 data = f.read()
@@ -304,6 +381,10 @@ def copy(snapshot, dest, game=None, language=None, log=None):
                 if log:
                     log(f"save texts: {note['changed']} of {note['texts']} in language {language} (the save's: {note['source']})")
                 return note
+            if cache_key is not None:
+                if len(_copy_cache) >= _COPY_CACHE_MAX:
+                    _copy_cache.clear()
+                _copy_cache[cache_key] = dict(note)
         except Exception as error:   # the texts are presentation: never a reason not to load
             note = {'off': f'{type(error).__name__}: {error}'}
     shutil.copyfile(snapshot, dest)

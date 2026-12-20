@@ -2757,9 +2757,21 @@ static void test_pilot_slots(void) {
                ctl2[FLOOR] == 0x22 && pslots[2].player[LIST] == 0x44 && ctl1[FLOOR - 1] == 0 &&
                ctl1[FLOOR + FSIZE] == 0);
         pslots[2].walking = 0;
-        assert(pres_enter());
-        assert(p1[LIST] == 0x33 && ctl1[FLOOR] == 0x11);
-        pres_leave(); /* seated */
+        {
+            unsigned char *mine = (unsigned char *)0x3333, *theirs = (unsigned char *)0x4444, *seen = NULL,
+                          *kept = NULL, *back = NULL; /* seated: inventory still swaps, list and floor do not */
+            memcpy(&kept, p1 + PRES_FOOT_INVENTORY, 8);
+            memcpy(p1 + PRES_FOOT_INVENTORY, &mine, 8);
+            memcpy(pslots[2].player + PRES_FOOT_INVENTORY, &theirs, 8);
+            assert(pres_enter());
+            memcpy(&seen, p1 + PRES_FOOT_INVENTORY, 8);
+            assert(p1[LIST] == 0x33 && ctl1[FLOOR] == 0x11 && seen == theirs);
+            pres_leave();
+            memcpy(&back, p1 + PRES_FOOT_INVENTORY, 8);
+            assert(back == mine && pres_foot_moved == moved);
+            memcpy(p1 + PRES_FOOT_INVENTORY, &kept, 8);
+            memset(pslots[2].player + PRES_FOOT_INVENTORY, 0, 8);
+        }
         pslots[2].walking = 1;
         pfslots[2].fpc = NULL;
         assert(pres_enter());
@@ -2768,9 +2780,10 @@ static void test_pilot_slots(void) {
         pfslots[2].fpc = ctl2;
         memcpy(ctl1, &other, 8);
         assert(pres_enter());
-        assert(p1[LIST] == 0x33 && ctl1[FLOOR] == 0x11);
-        pres_leave(); /* another class */
-        assert(pres_foot_scopes == scopes + 1);
+        /* P1 is not holding an FPC (e.g. P1 seated while P2 walks): interactables list still swaps, floor does not */
+        assert(p1[LIST] == 0x44 && ctl1[FLOOR] == 0x11);
+        pres_leave();
+        assert(p1[LIST] == 0x33 && ctl1[FLOOR] == 0x11 && pres_foot_scopes == scopes + 2);
         {
             char row[4096];
             assert(pres_status(row, sizeof(row)) && strstr(row, " foot="));

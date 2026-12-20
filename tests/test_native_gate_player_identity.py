@@ -527,7 +527,9 @@ class MdScriptTests(unittest.TestCase):
         text = MD.read_text(encoding='utf-8')
         root = ET.fromstring(text)
         self.assertEqual(root.get('name'), 'X4LAN_PlayerIdentity')
-        self.assertEqual([c.get('name') for c in root.iter('cue')], ['State', 'Step'])
+        # State and Step answer the Lua's steps; CompanyAccounts (bug-budget) gives each company's stations and build
+        # storages an account of their own on the MD's clock (tests/test_native_gate_company_accounts_md.py) and answers none
+        self.assertEqual([c.get('name') for c in root.iter('cue')], ['State', 'Step', 'CompanyAccounts'])
         for step in ('begin', 'faction', 'ship', 'start', 'relation', 'end'):
             self.assertIn(f"$a.$step == '{step}'", text)
         # Start placements: a fixed point (no safe-position search), read back by sector.

@@ -47,3 +47,97 @@ static void test_pins(void) {
     ReleaseSRWLockExclusive(&hash_kept_lock);
     printf("x4 pins: hash_ok keeps a pass in its slot run; equal bytes pass unhashed; others fail PASS\n");
 }
+#ifndef X4MP_RUST_GATE /* the Rust twin's test: core/gate/pins_turn.rs */
+/* Cut 3 (X4MP_PIN_STRIDE 8): 160 pins checked in each of 400 checked frames. A call that hashes or meets its kept
+ * copy counts hash_calls (a full check); one answered from the pin's last pass does not. Every pin is checked in
+ * full at least once in any 8 frames (also by pin_stride_gap), about 1 call in 8 is full, a code byte changed at
+ * frame 200 is caught within 8 frames, and outside the frame's checks every call is full. */
+static void test_pin_turns(void) {
+    enum { PINS = 160, FRAMES = 400, N = 8, CHANGED = 77, AT = 200 };
+    static unsigned char code[PINS][4];
+    static char expected[PINS][65];
+    static hash_kept_t others[HASH_KEPT_SLOTS];
+    static unsigned last_full[PINS];
+    AcquireSRWLockExclusive(&hash_kept_lock);
+    memcpy(others, hash_kept_table, sizeof(others));
+    memset(hash_kept_table, 0, sizeof(hash_kept_table));
+    const uint64_t others_bytes = hash_kept_bytes;
+    hash_kept_bytes = 0;
+    ReleaseSRWLockExclusive(&hash_kept_lock);
+    for (unsigned p = 0; p < PINS; p++) {
+        code[p][0] = (unsigned char)p;
+        code[p][1] = (unsigned char)(p ^ 0x5au);
+        code[p][2] = 0x90;
+        code[p][3] = 0xc3;
+        assert(digest_hex(code[p], 4, expected[p]));
+    }
+    const uint64_t calls_saved = gate_check_calls;
+    const LONG64 full0 = pin_stride_full, skipped0 = pin_stride_skipped, gap0 = pin_stride_gap;
+    pin_stride_gap = 0;
+    memset(pin_turns, 0, sizeof(pin_turns));
+    int alternate = 1;
+    assert(pin_stride_parse("8", &alternate) == 8 && !alternate);
+    assert(pin_stride_parse("alt8", &alternate) == 8 && alternate);
+    assert(!pin_stride_parse("1", &alternate) && !pin_stride_parse("65", &alternate) &&
+           !pin_stride_parse("8x", &alternate) && !pin_stride_parse("", &alternate) && !alternate);
+    pin_stride_setting = N;
+    pin_stride_alternate = 0;
+    pin_stride_read = 1;
+    unsigned caught = 0;
+    for (unsigned frame = 1; frame <= FRAMES; frame++) {
+        if (frame == AT) {
+            code[CHANGED][2] ^= 1u; /* a lost patch's byte */
+        }
+        ++gate_check_calls;
+        pin_stride_open();
+        assert(pin_stride == N);
+        for (unsigned p = 0; p < PINS; p++) {
+            const LONG64 before = hash_calls;
+            const int ok = hash_ok(code[p], 4, expected[p]);
+            if (hash_calls != before) {
+                last_full[p] = frame;
+            } else {
+                assert(ok && frame - last_full[p] < N); /* answered: its last full check is under N frames old */
+            }
+            if (!ok) {
+                assert(p == CHANGED && frame >= AT);
+                caught = caught ? caught : frame;
+            }
+        }
+        pin_stride_close();
+    }
+    assert(caught && caught - AT < N);
+    assert(pin_stride_gap > 1 && pin_stride_gap <= N);
+    const LONG64 full = pin_stride_full - full0, skipped = pin_stride_skipped - skipped0;
+    assert(full + skipped == (LONG64)FRAMES * PINS && full < (LONG64)FRAMES * PINS / 6);
+    const LONG64 before = hash_calls; /* outside the checks: full */
+    assert(hash_ok(code[0], 4, expected[0]) && !hash_ok(code[CHANGED], 4, expected[CHANGED]) &&
+           hash_calls == before + 2);
+    /* alt8: the first block of checked frames is off (the control), the next on */
+    pin_stride_alternate = 1;
+    gate_check_calls = 0;
+    pin_stride_open();
+    assert(pin_stride == 0 && !pin_stride_thread);
+    gate_check_calls = PIN_STRIDE_BLOCK;
+    pin_stride_open();
+    assert(pin_stride == N && pin_stride_thread);
+    pin_stride_close();
+    /* back as it was: the setting read again, no tail on FRAME_TIMING, the earlier passes */
+    pin_stride_setting = 0;
+    pin_stride_alternate = pin_stride_read = 0;
+    pin_stride = 0;
+    pin_stride_full = full0;
+    pin_stride_skipped = skipped0;
+    pin_stride_gap = gap0;
+    memset(pin_turns, 0, sizeof(pin_turns));
+    gate_check_calls = calls_saved;
+    AcquireSRWLockExclusive(&hash_kept_lock);
+    for (unsigned s = 0; s < HASH_KEPT_SLOTS; s++) {
+        free(hash_kept_table[s].bytes);
+    }
+    memcpy(hash_kept_table, others, sizeof(others));
+    hash_kept_bytes = others_bytes;
+    ReleaseSRWLockExclusive(&hash_kept_lock);
+    printf("x4 pins: stride 8: every pin in full within 8 frames, a changed byte caught within 8, PASS\n");
+}
+#endif

@@ -104,6 +104,7 @@ static int rrbars_mode_of(const char *text, size_t length) {
     }
     return RRBARS_OFF;
 }
+static LONG rrbars_armed_mode;
 /* gate.render_radar_bars(mode): before the start (the site goes in at the gate's first tick,
  * after render_radar's pins); afterwards the same value only. */
 static int rrbars_arm(int mode, int started) {
@@ -111,8 +112,13 @@ static int rrbars_arm(int mode, int started) {
         return 0;
     }
     if (started) {
-        return rrbars.armed && rrbars.mode == mode;
+        if (!rrbars.armed) {
+            return 0;
+        }
+        const LONG live = rrbars.mode;
+        return live == mode || (live == RRBARS_OFF && rrbars_armed_mode == mode);
     }
+    rrbars_armed_mode = mode;
     rrbars.armed = 1;
     InterlockedExchange(&rrbars.pending, mode);
     rrbars.stage = "pending";

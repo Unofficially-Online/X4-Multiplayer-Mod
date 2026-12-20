@@ -4,6 +4,7 @@
 //! reader registration, the barrier's count down; and the fallback that runs a pass as the inline mode does.
 use core::ffi::c_void;
 use core::mem::offset_of;
+use core::sync::atomic::AtomicU32;
 
 use x4::c::slice_mut;
 use x4::data::{
@@ -14,21 +15,53 @@ use x4::guard::{self, Filter};
 use x4::mem::prefetch;
 use x4::sync::X4Lock;
 use x4::thread::Handle;
-use x4::{Address, gate, image, lockstep};
+use x4::{Address, Cell, Ordering, gate, image, lockstep};
 
 use super::c_api;
-use super::groups_run::ThreadContext;
+use super::groups_run::{ThreadContext, spin};
 use super::keyed_turns::rank_order;
 use super::lists_walk::{BATCH_MEMBERS, NODE_NEXT};
 use super::state::STATE;
-use super::tables_make::{fail_at, id, job, task, task_at, tls_here};
-use super::types::{List, Node, Rank, TRAVEL_DOMAIN, Task, UpdateFn};
+use super::tables_make::{TOKEN_AUX, fail_at, job, tls_here, token_index};
+use super::types::{List, MAX_BATCHES, Node, Rank, TRAVEL_DOMAIN, Task, UpdateFn};
 
 /// How far ahead the walk check asks for a task's node (6 Dec: the chain's misses, up to 1 ms of 19,800
 /// agents).
 const CHECK_AHEAD: u32 = 16;
+/// Lock-free spliced-task fast-list capacity (typical passes splice 2..25 of ~10,000 tasks).
+const SPLICED_CAP: usize = 512;
+
+/// Non-zero when `groups_run` recorded non-empty command lists into `SPLICED_LIST` for the current pass.
+static SPLICED_TRACKED: AtomicU32 = AtomicU32::new(0);
+/// Number of non-empty task lists appended during `PHASE_GROUPS` (> `SPLICED_CAP` triggers full scan).
+static SPLICED_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Task indices whose `Task.list.size != 0` after `agent_update` (written disjointly by workers).
+static SPLICED_LIST: [AtomicU32; SPLICED_CAP] = [const { AtomicU32::new(0) }; SPLICED_CAP];
+/// Active token address for helper-overlapped parallel `walk_check` (0 when synchronous).
+static ACTIVE_CHECK_TOKEN: Cell<usize> = Cell::new(0);
+
+/// Reset per-pass spliced-task collection before `PHASE_GROUPS` starts.
+pub fn reset_spliced() {
+    SPLICED_COUNT.store(0, Ordering::Relaxed);
+    SPLICED_TRACKED.store(1, Ordering::Release);
+}
+
+/// Record one task `i` that emitted commands during `PHASE_GROUPS` (lock-free, overflow-safe).
+#[inline]
+pub fn record_spliced(i: u32) {
+    let slot = SPLICED_COUNT.fetch_add(1, Ordering::Relaxed) as usize;
+    if slot < SPLICED_CAP {
+        SPLICED_LIST[slot].store(i, Ordering::Release);
+    }
+}
+
+/// Comparator ordering ranks by ascending task index (inline/unkeyed splice order).
+fn task_order(x: &Rank, y: &Rank) -> i32 {
+    if x.task < y.task { -1 } else { i32::from(x.task > y.task) }
+}
 
 /// The pointer at `at`.
+#[inline]
 fn pointer(at: Address) -> Address {
     Address::new(at.load_plain::<usize>())
 }
@@ -62,64 +95,165 @@ fn with_queue(body: impl FnOnce(Address)) {
 }
 
 /// Rank `n` of the splice (C's `&ppar_ranks[n]`).
+#[inline]
 fn rank_at(n: u32) -> Address {
     Address::new(STATE.tables.ranks.get() as usize).offset(n as usize * size_of::<Rank>())
 }
 
 /// Every task's list into the command queue, in the inline order (keyed: by key), under X4's lock (the batch
-/// job's splice).
+/// job's splice). Uses the lock-free spliced-task list when populated, falling back to full scan on overflow.
 pub fn splice_all() {
-    with_queue(|queue| {
-        let mut n = 0u32;
-        for i in 0..STATE.ntasks.get() {
-            if task(i).list.size != 0 {
-                rank_at(n).offset(offset_of!(Rank, id)).store_plain::<u64>(id(i));
-                rank_at(n).offset(offset_of!(Rank, task)).store_plain::<u32>(i);
+    let tasks_base = Address::new(STATE.tables.tasks.get() as usize);
+    let ids_base = Address::new(STATE.tables.ids.get() as usize);
+    let list_size_off = offset_of!(Task, list) + offset_of!(List, size);
+    let tracked = SPLICED_TRACKED.swap(0, Ordering::Acquire) != 0;
+    let recorded = SPLICED_COUNT.load(Ordering::Acquire) as usize;
+    let use_fast = tracked && recorded <= SPLICED_CAP;
+    let mut n = 0u32;
+    if use_fast {
+        for slot in SPLICED_LIST.iter().take(recorded) {
+            let i = slot.load(Ordering::Acquire);
+            if tasks_base.offset(i as usize * size_of::<Task>() + list_size_off).load_plain::<u64>() != 0 {
+                let r = rank_at(n);
+                r.offset(offset_of!(Rank, id))
+                    .store_plain::<u64>(ids_base.offset(i as usize * size_of::<u64>()).load_plain::<u64>());
+                r.offset(offset_of!(Rank, task)).store_plain::<u32>(i);
                 n += 1;
             }
         }
+    } else {
+        for i in 0..STATE.ntasks.get() {
+            if tasks_base.offset(i as usize * size_of::<Task>() + list_size_off).load_plain::<u64>() != 0 {
+                let r = rank_at(n);
+                r.offset(offset_of!(Rank, id))
+                    .store_plain::<u64>(ids_base.offset(i as usize * size_of::<u64>()).load_plain::<u64>());
+                r.offset(offset_of!(Rank, task)).store_plain::<u32>(i);
+                n += 1;
+            }
+        }
+    }
+    if n > 1 {
         if STATE.now.get() != 0 {
             x4::crt::sort(slice_mut(STATE.tables.ranks.get(), n as usize), rank_order);
+        } else if use_fast {
+            // Fast list collected in worker completion order: restore exact ascending task order.
+            x4::crt::sort(slice_mut(STATE.tables.ranks.get(), n as usize), task_order);
         }
-        STATE.timings.spliced.set(n);
+    }
+    STATE.timings.spliced.set(n);
+    with_queue(|queue| {
         for r in 0..n {
             let t = rank_at(r).offset(offset_of!(Rank, task)).load_plain::<u32>();
-            move_list(task_at(t).offset(offset_of!(Task, list)), queue);
+            move_list(tasks_base.offset(t as usize * size_of::<Task>() + offset_of!(Task, list)), queue);
         }
     });
 }
 
-/// Every batch's members walked again as UpdateBatch walked them: true when no batch changed during the pass
-/// (a fault: changed).
-pub fn walk_check() -> bool {
+/// Verify batch `b`'s linked list still matches its recorded task nodes and agents (read-only, fault-guarded).
+fn walk_check_batch(tasks_base: Address, b: usize) -> bool {
     guard::catch(Filter::Any, || {
-        for b in 0..STATE.pass_batches.get() as usize {
-            let j = job(b);
-            let batch = Address::new(j.batch);
-            let sentinel = pointer(batch.offset(pathing_batch::proposed::SENTINEL));
-            let mut node = Address::new(j.start);
-            if batch.offset(BATCH_MEMBERS).load_plain::<u64>() != j.members {
+        let j = job(b);
+        let batch = Address::new(j.batch);
+        let sentinel = pointer(batch.offset(pathing_batch::proposed::SENTINEL));
+        let mut node = Address::new(j.start);
+        if batch.offset(BATCH_MEMBERS).load_plain::<u64>() != j.members {
+            return false;
+        }
+        for i in 0..j.count {
+            if node.value() == sentinel.value() {
+                node = pointer(sentinel.offset(NODE_NEXT));
+            }
+            let k_addr = tasks_base.offset((j.first + i) as usize * size_of::<Task>());
+            let k_agent = k_addr.load_plain::<usize>();
+            let k_node = k_addr.offset(offset_of!(Task, node)).load_plain::<usize>();
+            if i + CHECK_AHEAD < j.count {
+                prefetch(pointer(
+                    tasks_base
+                        .offset((j.first + i + CHECK_AHEAD) as usize * size_of::<Task>())
+                        .offset(offset_of!(Task, node)),
+                ));
+            }
+            if node.value() != k_node
+                || pointer(node.offset(pathing_list_node::proposed::AGENT)).value() != k_agent
+            {
                 return false;
             }
-            for i in 0..j.count {
-                if node.value() == sentinel.value() {
-                    node = pointer(sentinel.offset(NODE_NEXT));
-                }
-                let k = task(j.first + i);
-                if i + CHECK_AHEAD < j.count {
-                    prefetch(pointer(task_at(j.first + i + CHECK_AHEAD).offset(offset_of!(Task, node))));
-                }
-                if node.value() != k.node
-                    || pointer(node.offset(pathing_list_node::proposed::AGENT)).value() != k.agent
-                {
-                    return false;
-                }
-                node = pointer(node.offset(NODE_NEXT));
-            }
+            node = pointer(node.offset(NODE_NEXT));
         }
         true
     })
     .unwrap_or(false)
+}
+
+/// Publish helper-overlapped parallel `walk_check` for `own_pass` immediately after `PHASE_GROUPS` joins.
+pub fn begin_parallel_walk_check(t: Address, batches: u32) {
+    let Some(idx) = token_index(t) else {
+        ACTIVE_CHECK_TOKEN.set(0);
+        return;
+    };
+    let n = (batches as usize).min(MAX_BATCHES) as u32;
+    let aux = &TOKEN_AUX[idx];
+    aux.check_next.store(0, Ordering::Relaxed);
+    aux.check_done.store(0, Ordering::Relaxed);
+    aux.check_ok.store(1, Ordering::Relaxed);
+    aux.check_total.store(n, Ordering::Relaxed);
+    aux.check_ready.store(1, Ordering::Release);
+    ACTIVE_CHECK_TOKEN.set(t.value());
+}
+
+/// Claim and verify any remaining `walk_check` batches for token `t` (safe for helpers and pathing thread).
+pub fn help_walk_check(t: Address) -> bool {
+    let Some(idx) = token_index(t) else {
+        return false;
+    };
+    let aux = &TOKEN_AUX[idx];
+    if aux.check_ready.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let total = aux.check_total.load(Ordering::Relaxed);
+    let tasks_base = Address::new(STATE.tables.tasks.get() as usize);
+    let mut did = false;
+    loop {
+        let b = aux.check_next.fetch_add(1, Ordering::Relaxed);
+        if b >= total {
+            break;
+        }
+        if !walk_check_batch(tasks_base, b as usize) {
+            aux.check_ok.store(0, Ordering::Relaxed);
+        }
+        aux.check_done.fetch_add(1, Ordering::Release);
+        did = true;
+    }
+    did
+}
+
+/// Every batch's members walked again as UpdateBatch walked them: true when no batch changed during the pass
+/// (a fault: changed). Joins helper-overlapped parallel verification when armed, else verifies synchronously.
+pub fn walk_check() -> bool {
+    let token_val = ACTIVE_CHECK_TOKEN.get();
+    if token_val != 0 {
+        ACTIVE_CHECK_TOKEN.set(0);
+        let t = Address::new(token_val);
+        if let Some(idx) = token_index(t) {
+            let aux = &TOKEN_AUX[idx];
+            let _ = help_walk_check(t);
+            let total = aux.check_total.load(Ordering::Relaxed);
+            let mut spins = 0u32;
+            while aux.check_done.load(Ordering::Acquire) < total {
+                spin(&mut spins);
+            }
+            let ok = aux.check_ok.load(Ordering::Acquire) != 0;
+            aux.check_ready.store(0, Ordering::Release);
+            return ok;
+        }
+    }
+    let tasks_base = Address::new(STATE.tables.tasks.get() as usize);
+    for b in 0..STATE.pass_batches.get() as usize {
+        if !walk_check_batch(tasks_base, b) {
+            return false;
+        }
+    }
+    true
 }
 
 /// UpdateBatch's view cache reader registration (0xeaecec..0xeaed35): a reader more while there are readers,
@@ -216,4 +350,27 @@ pub fn run_inline(manager: Address, n: u32) {
     STATE.timings.last_tick.set(gate::tick());
     STATE.timings.passes.bump();
     STATE.timings.batches.set(STATE.timings.batches.get().wrapping_add(u64::from(n)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SPLICED_CAP, SPLICED_COUNT, SPLICED_LIST, SPLICED_TRACKED, record_spliced, reset_spliced};
+    use x4::Ordering;
+
+    /// Spliced-task collector records tasks up to `SPLICED_CAP` and signals overflow cleanly above it.
+    #[test]
+    fn spliced_collector_tracks_and_detects_overflow() {
+        reset_spliced();
+        assert_eq!(SPLICED_TRACKED.load(Ordering::Acquire), 1);
+        record_spliced(42);
+        record_spliced(7);
+        assert_eq!(SPLICED_COUNT.load(Ordering::Acquire), 2);
+        assert_eq!(SPLICED_LIST[0].load(Ordering::Acquire), 42);
+        assert_eq!(SPLICED_LIST[1].load(Ordering::Acquire), 7);
+        for i in 0..SPLICED_CAP as u32 {
+            record_spliced(i);
+        }
+        assert!(SPLICED_COUNT.load(Ordering::Acquire) as usize > SPLICED_CAP);
+        SPLICED_TRACKED.store(0, Ordering::Release);
+    }
 }

@@ -94,6 +94,7 @@ static int crash_note_guarded(DWORD code) {
 
 #include "core/gate/state.h"
 #include "core/gate/gate.h" /* the Rust switch of the ported parts (X4MP_RUST_GATE) */
+#include "core/gate/split_hold.h" /* a consistency stop in a game known out of sync: held (both builds) */
 
 /* ---- The X4 library (it needs image and thunk) ---- */
 
@@ -225,6 +226,7 @@ static void wsm_restore(void);
 
 #include "x4/foreign_patches.h"
 #include "core/gate/pins.h"
+#include "core/gate/check_split.h"
 
 /* ---- Verify X4 ---- */
 
@@ -312,6 +314,7 @@ static int pslot_vtable_is_copy(uintptr_t vtable);
 #include "determinism/scripts/npc/speak_timer.h"
 #include "determinism/scripts/npc/speech_language.h"
 #include "presentation/ui/speech_clock.h"
+#include "determinism/random/breakup_rng.h"
 #include "determinism/random/death.h"
 #include "determinism/attention/attention.h"
 #include "session/world_hash.h"
@@ -539,6 +542,7 @@ static void join_parse_restore(void);
 static void join_sref_restore(void); /* session/join/join_sref.h: the <ref> writers' and readers' calls */
 static void join_ids_restore(void); /* session/join/join_ids.h */
 #include "session/leave.h" /* X4 ends the game: the gate stops first, the relay hears it */
+#include "core/gate/split_hold_pilot.h" /* the pilot family's refusal of a stop held out of sync */
 #include "core/gate/finish.h"
 
 /* ---- The frame: X4's FrameTick and the pathing pass's release ---- */
@@ -1172,17 +1176,21 @@ static int lua_again_state(lua_State *L) {
     return 1;
 }
 
-/* Before this copy's start its image base is not set yet (verify()): the running X4's, for this call only. */
+/* Before this copy's start its image base is not set yet (verify()): the running X4's, for this call only.
+ * Argument 1 (native_gate_gravidar_again_zero): 1 also zeroes the radar thread's clock kept from the finished
+ * session (gravidar_again_zero) and clamps it until the first gated frame. */
 static int lua_again_clock_reset(lua_State *L) {
     unsigned char *const was = image;
+    const int zero = p_lua_tonumber(L, 1) == 1;
     if (!image) {
         image = (unsigned char *)GetModuleHandleW(NULL);
     }
     const double r = GetCurrentThreadId() == ui_thread || !used ? sclock_again_reset(used) : -1;
-    image = was;
     if (r >= 0) {
         gravidar_again_reused = 1;
+        gravidar_again_zero(zero);
     }
+    image = was;
     p_lua_pushnumber(L, r);
     return 1;
 }
@@ -1368,6 +1376,13 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     if (x4gate_luaopen_x4lan_gate(L, callbacks, method_count) != 1) {
         return 0;
     }
+    /* Presentation-only Steam Rich Presence (gate/src/steam_presence.rs): fails silent without steam_api64.dll. */
+    extern int x4gate_lua_steam_rich_presence(lua_State *L);
+    extern int x4gate_lua_steam_rich_presence_clear(lua_State *L);
+    p_lua_pushcclosure(L, x4gate_lua_steam_rich_presence, 0);
+    p_lua_setfield(L, -2, "steam_rich_presence");
+    p_lua_pushcclosure(L, x4gate_lua_steam_rich_presence_clear, 0);
+    p_lua_setfield(L, -2, "steam_rich_presence_clear");
 #endif
 #ifdef X4MP_RUST_UI_REPLAY
     /* Only Rust UI replay can service a deferred step. Keep this out of the shared method list. */

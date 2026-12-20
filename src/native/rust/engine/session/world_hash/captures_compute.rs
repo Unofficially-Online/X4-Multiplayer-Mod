@@ -13,6 +13,7 @@ use super::nav_pins_verify::pins_verify;
 use super::objects_find::view_anchor_read;
 use super::records_write::join;
 use super::roots_hash::{close, discard, run};
+use super::rows_skip;
 use super::state::{STATE, stage};
 use super::statics_write::reset;
 use super::tables_open::init;
@@ -165,7 +166,18 @@ pub fn spread_step(
     } else {
         (total.wrapping_mul(tick - first + 1) / span) as u32
     };
-    if !run(tick, end) {
+    // Cut 2 (rows_skip, X4MP_SPREAD_SKIP, read as a cycle opens): this part's mode; a full capture reads with OFF.
+    let skip = &rows_skip::SKIP;
+    let setting = if tick == first { rows_skip::setting() } else { skip.setting.get() };
+    skip.setting.set(setting);
+    let mode = rows_skip::part_mode(setting, tick, first, spread.cycles.get());
+    skip.part.set(mode);
+    skip.timing.set(setting != rows_skip::OFF);
+    let rows = u64::from(end.saturating_sub(STATE.capture.next.get()));
+    let ran = run(tick, end);
+    skip.part.set(rows_skip::OFF);
+    skip.timing.set(false);
+    if !ran {
         discard();
         return false;
     }
@@ -181,6 +193,7 @@ pub fn spread_step(
     }
     let stop = os::performance_counter();
     let us = elapsed_us(start, stop, os::performance_frequency());
+    rows_skip::part_add(mode, rows, us);
     spread.parts.set(spread.parts.get() + 1);
     spread.part_us.set(us);
     if us > spread.part_max_us.get() {

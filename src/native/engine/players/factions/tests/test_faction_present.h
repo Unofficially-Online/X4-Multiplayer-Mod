@@ -193,15 +193,16 @@ static void tfp_build(const unsigned order[TFP_NODES]) {
     fpres_put(anchor + FPRES_BEGIN, tfp_leftmost());
 }
 /* fpres_discover's chain: a ship in a zone in a sector in a cluster (classes by component), SetKnown noted. */
-static unsigned char tfd_parts[5][0x80]; /* ship, tempzone-less zone, sector, cluster, galaxy */
+/* ship, tempzone-less zone, sector, cluster, galaxy; then company vision's sectors A, B, C (tcv_build) */
+static unsigned char tfd_parts[8][0x80];
 static void *tfd_vt[FPRES_SET_KNOWN_SLOT + 1];
 static unsigned tfd_known_n;
 static void *tfd_known_space[8], *tfd_known_faction[8];
 static unsigned char tfd_is_class(void *component, int cls) {
     static const int classes[5] = {0x49, 0x6d, 0x58, 0x0f, 0x02};
-    for (unsigned i = 0; i < 5; i++) {
+    for (unsigned i = 0; i < 8; i++) {
         if (component == tfd_parts[i]) {
-            return classes[i] == cls;
+            return classes[i < 5 ? i : 2] == cls; /* 5..7: sectors as 2 */
         }
     }
     return 0;
@@ -225,13 +226,15 @@ static void tfd_build(void) {
 }
 #ifdef X4MP_RUST_FACTION_PRESENT
 /* Company vision's objects: 0 player 2's scout, 1 player 1's ship, 2 an NPC only the scout sees, 3 an NPC
- * only player 1's ship sees, 4 an NPC no radar has reported; each its runtime ID, owner and X4's answers. */
-#define TCV_OBJECTS 5u
-static _Alignas(16) unsigned char tcv_obj[TCV_OBJECTS][32];
+ * only player 1's ship sees, 4 an NPC no radar has reported, 5 player 3's satellite, 6 an NPC beside it no
+ * radar has reported; each its runtime ID, owner, X4's answers and sector: 0, 2, 4 in sector A, 1, 3 in B,
+ * 5, 6 in C (tfd_parts[5..7], classes by tfd_is_class). */
+#define TCV_OBJECTS 7u
+static _Alignas(16) unsigned char tcv_obj[TCV_OBJECTS][sizeof tfd_parts[0]];
 static void *tcv_owner[TCV_OBJECTS];
 static uint8_t tcv_x4_source[TCV_OBJECTS], tcv_x4_live[TCV_OBJECTS];
 static unsigned tcv_live_asked;
-static int tcv_index(void *object) {
+static int tcv_index(const unsigned char *object) {
     for (unsigned i = 0; i < TCV_OBJECTS; i++) {
         if (object == tcv_obj[i]) {
             return (int)i;
@@ -256,17 +259,40 @@ static uint8_t tcv_live(void *object) {
     ++tcv_live_asked;
     return i < 0 ? 0 : tcv_x4_live[i];
 }
+/* X4's lookup of a runtime ID: the object, NULL when destroyed (its ID cleared here) or unknown. */
+static uint8_t *tcv_component(uint64_t runtime) {
+    for (unsigned i = 0; i < TCV_OBJECTS; i++) {
+        uint64_t held = 0;
+        memcpy(&held, tcv_obj[i] + X4_OFF_COMPONENT_RUNTIME_ID, 8);
+        if (runtime && runtime == held) {
+            return tcv_obj[i];
+        }
+    }
+    return NULL;
+}
 static void tcv_build(void) {
+    static const unsigned in_sector[TCV_OBJECTS] = {5, 6, 5, 6, 5, 7, 7};
+    tfd_build();
+    for (unsigned s = 5; s < 8; s++) { /* the sectors: tfd's vtable, in tfd's cluster */
+        unsigned char *cluster = tfd_parts[3];
+        memset(tfd_parts[s], 0, sizeof(tfd_parts[s]));
+        memcpy(tfd_parts[s], tfd_parts[0], 8);
+        memcpy(tfd_parts[s] + X4_OFF_COMPONENT_PARENT, &cluster, 8);
+    }
     for (unsigned i = 0; i < TCV_OBJECTS; i++) {
         const uint64_t id = tcv_id(i);
+        unsigned char *sector = tfd_parts[in_sector[i]];
         memset(tcv_obj[i], 0, sizeof(tcv_obj[i]));
+        memcpy(tcv_obj[i], tfd_parts[0], 8); /* tfd's vtable */
         memcpy(tcv_obj[i] + X4_OFF_COMPONENT_RUNTIME_ID, &id, 8);
+        memcpy(tcv_obj[i] + X4_OFF_COMPONENT_PARENT, &sector, 8);
         tcv_owner[i] = tfp_faction(2); /* argon */
         tcv_x4_source[i] = 0;
         tcv_x4_live[i] = 1; /* the shared game's radar sees them all */
     }
     tcv_owner[0] = tfp_faction(1); /* x4lan_player2 */
     tcv_owner[1] = tfp_faction(0); /* player */
+    tcv_owner[5] = tfp_faction(6); /* x4lan_player3 */
     tcv_x4_source[1] = 1;
     tcv_x4_live[0] = 0; /* not the player faction's: X4 alone would not show it */
 }
@@ -442,6 +468,7 @@ static void test_faction_present(void) {
                tfp_info_asked == 4);
         tfp_owner = NULL;
         assert(fpres_info(NULL, 7, thing) == 1 && tfp_info_asked == 5);
+        assert(!fpres_pool_faction(NULL));
         assert(!fpres_pool_faction(tfp_faction(2)) && !fpres_pool_faction(tfp_faction(0)) &&
                fpres_pool_faction(tfp_faction(1)));
         fpres_owner_test = NULL;
@@ -724,8 +751,9 @@ static void test_faction_present(void) {
 #ifdef X4MP_RUST_FACTION_PRESENT
     /* Company vision, A: player 2's scout is a radar source of company 2 (X4 says no: it is not the player
      * faction's); player 1's ship stays one of company 1; an NPC is none. What the scout sees is made known
-     * to x4lan_player2, not to "player"; what player 1's ship sees to "player"; an object nobody of ours
-     * saw, a stale stamp (older than 3 s of ticks), another faction's call, the switch off: X4's call. */
+     * to x4lan_player2, not to "player"; what player 1's ship sees to "player"; player 3's satellite is one
+     * of company 3. An object nobody of ours saw or a stale stamp (older than 3 s of ticks): nobody's (own
+     * companies); another faction's call, the switch off: X4's call. */
     {
         const DWORD thread_was = ui_thread;
         const unsigned hz_was = gate_tick_hz;
@@ -745,6 +773,7 @@ static void test_faction_present(void) {
         assert(fpres_source(tcv_obj[0]) == 1 && fpres_vision_sources(2) == 1);
         assert(fpres_source(tcv_obj[1]) == 1 && fpres_vision_sources(1) == 1);
         assert(fpres_source(tcv_obj[2]) == 0 && fpres_vision_sources(1) == 1 && fpres_vision_sources(2) == 1);
+        assert(fpres_source(tcv_obj[5]) == 1 && fpres_vision_sources(3) == 1 && fpres_vision_sources(2) == 1);
         tcv_stamp();
         assert(fpres_vision_seen(1) == 1 && fpres_vision_seen(2) == 1 && !fpres_vision_seen(3));
         fpres_credit(tcv_obj[2], tfp_faction(0), 1);
@@ -755,23 +784,23 @@ static void test_faction_present(void) {
         assert(tfd_known_n == 2 && tfd_known_space[1] == tcv_obj[3] &&
                tfd_known_faction[1] == tfp_faction(0) && fpres_vision_credited(1) == 1 &&
                fpres_vision_credited(2) == 1);
-        fpres_credit(tcv_obj[4], tfp_faction(0), 1); /* nobody of ours saw it */
-        assert(tfd_known_n == 3 && tfd_known_space[2] == tcv_obj[4] &&
-               tfd_known_faction[2] == tfp_faction(0) && fpres_vision_credited(1) == 1 &&
-               fpres_vision_credited(2) == 1);
+        /* nobody of ours saw it: in own companies nobody's (never "player", company 1, alone) */
+        fpres_credit(tcv_obj[4], tfp_faction(0), 1);
+        assert(tfd_known_n == 2 && fpres_vision_credited(1) == 1 && fpres_vision_credited(2) == 1 &&
+               !fpres_vision_credited(3));
         fpres_credit(tcv_obj[2], tfp_faction(2), 1); /* another faction's call */
-        assert(tfd_known_n == 4 && tfd_known_faction[3] == tfp_faction(2) && fpres_vision_credited(2) == 1);
+        assert(tfd_known_n == 3 && tfd_known_faction[2] == tfp_faction(2) && fpres_vision_credited(2) == 1);
         stats.issued = 190; /* 191 - 101 = 90 = 3 s x 30: still fresh */
         fpres_credit(tcv_obj[2], tfp_faction(0), 1);
-        assert(tfd_known_n == 5 && tfd_known_faction[4] == tfp_faction(1) && fpres_vision_credited(2) == 2);
-        stats.issued = 191; /* 91: stale */
+        assert(tfd_known_n == 4 && tfd_known_faction[3] == tfp_faction(1) && fpres_vision_credited(2) == 2);
+        stats.issued = 191; /* 91: stale: nobody's */
         fpres_credit(tcv_obj[2], tfp_faction(0), 1);
-        assert(tfd_known_n == 6 && tfd_known_faction[5] == tfp_faction(0) && fpres_vision_credited(2) == 2);
+        assert(tfd_known_n == 4 && fpres_vision_credited(2) == 2 && fpres_vision_credited(1) == 1);
         stats.issued = 100;
         fpres_vision_on = 0; /* off: X4's answers and calls, nothing counted */
         assert(fpres_vision_all() == 0 && fpres_source(tcv_obj[0]) == 0 && fpres_vision_sources(2) == 1);
         fpres_credit(tcv_obj[2], tfp_faction(0), 1);
-        assert(tfd_known_n == 7 && tfd_known_faction[6] == tfp_faction(0) && fpres_vision_credited(2) == 2);
+        assert(tfd_known_n == 5 && tfd_known_faction[4] == tfp_faction(0) && fpres_vision_credited(2) == 2);
         tcv_stamp();
         assert(fpres_vision_seen(1) == 1 && fpres_vision_seen(2) == 1);
         /* Coop: every slot's ships are the player faction's: company 1's, as X4 has it. */
@@ -784,9 +813,10 @@ static void test_faction_present(void) {
         tcv_stamp();
         assert(fpres_vision_seen(1) == 2 && !fpres_vision_seen(2));
         fpres_credit(tcv_obj[2], tfp_faction(0), 1);
-        assert(tfd_known_n == 8 && tfd_known_faction[7] == tfp_faction(0) && fpres_vision_credited(1) == 1 &&
+        assert(tfd_known_n == 6 && tfd_known_faction[5] == tfp_faction(0) && fpres_vision_credited(1) == 1 &&
                !fpres_vision_credited(2));
-        /* Coop, B: no company's own view: client 2's and client 1's maps get X4's shared answer. */
+        /* Coop, B: no company's own view: client 2's and client 1's maps get X4's shared answer, by a scope's
+         * entry or by a frame's mark alike. */
         ui_thread = GetCurrentThreadId();
         tcv_live_asked = 0;
         tfp_slot_faction[2] = tfp_faction(0);
@@ -795,31 +825,69 @@ static void test_faction_present(void) {
         assert(!fpres_view_slot && !fpres_enter(1) && fpres_view_slot == 1);
         assert(fpres_live(tcv_obj[2]) == 1 && tcv_live_asked == 2);
         fpres_leave();
+        fpres_view_mark(1);
+        assert(fpres_view_slot == 1 && fpres_live(tcv_obj[4]) == 1 && tcv_live_asked == 3);
+        fpres_view_mark(0);
         tfp_slot_faction[2] = tfp_faction(1);
-        /* Own companies, B: client 2's map (the scope open, ids exchanged) shows its own scout and what the
-         * scout sees, not what only player 1's ship sees, nor player 1's ship; an unreported one is X4's. */
+        tfp_slot_faction[3] = tfp_faction(6);
+        /* Own companies, B, three companies: player 2's scout in sector A, player 1's ship in B, player 3's
+         * satellite in C. Each map: its own assets, what its own radar reported, and what X4's radars see
+         * where it has an asset of its own; nothing else (never X4's shared answer alone). */
         tcv_build();
         fpres_vision_clear();
+        fpres_component_test = tcv_component;
         assert(fpres_source(tcv_obj[0]) == 1 && fpres_source(tcv_obj[1]) == 1);
+        assert(fpres_source(tcv_obj[5]) == 1);
         tcv_stamp();
         tcv_live_asked = 0;
         {
             const LONG64 own_was = fpres_view_company, shared_was = fpres_view_shared;
+            /* Client 2's map (the scope open, ids exchanged): its scout, the scout's find, the unreported
+             * NPC in the scout's sector; not player 1's ship nor its find, not player 3's satellite nor the
+             * NPC beside it; an NPC X4's radars do not see is not live either. */
             assert(fpres_enter(2) == 1 && fpres_open && fpres_view_slot == 2);
-            assert(fpres_live(tcv_obj[0]) == 1 && fpres_live(tcv_obj[2]) == 1);
+            assert(fpres_live(tcv_obj[0]) == 1 && fpres_live(tcv_obj[2]) == 1 && fpres_live(tcv_obj[4]) == 1);
             assert(fpres_live(tcv_obj[3]) == 0 && fpres_live(tcv_obj[1]) == 0);
-            assert(fpres_live(tcv_obj[4]) == 1 && tcv_live_asked == 1);
-            assert(fpres_view_company == own_was + 4 && fpres_view_shared == shared_was + 1);
+            assert(fpres_live(tcv_obj[5]) == 0 && fpres_live(tcv_obj[6]) == 0);
+            tcv_x4_live[4] = 0;
+            assert(fpres_live(tcv_obj[4]) == 0);
+            tcv_x4_live[4] = 1;
+            assert(tcv_live_asked == 6 && fpres_view_company == own_was + 8);
+            assert(fpres_view_shared == shared_was);
             fpres_leave();
             assert(!fpres_view_slot && !fpres_open && !memcmp(before, tfp_arena, sizeof(before)));
         }
-        /* Client 1, the mirror: its own ship and what it sees; not the scout's find, nor the scout. */
-        assert(!fpres_enter(1) && fpres_view_slot == 1);
-        assert(fpres_live(tcv_obj[1]) == 1 && fpres_live(tcv_obj[3]) == 1);
-        assert(fpres_live(tcv_obj[2]) == 0 && fpres_live(tcv_obj[0]) == 0);
-        assert(fpres_live(tcv_obj[4]) == 1 && tcv_live_asked == 2);
+        /* Client 1, the mirror, by a frame's mark (no scope on client 1): its own ship and what it sees; not
+         * the scout, its find or the NPC in the scout's sector; not company 3's. */
+        fpres_view_mark(1);
+        assert(fpres_view_slot == 1 && fpres_live(tcv_obj[1]) == 1 && fpres_live(tcv_obj[3]) == 1);
+        assert(fpres_live(tcv_obj[2]) == 0 && fpres_live(tcv_obj[0]) == 0 && fpres_live(tcv_obj[4]) == 0);
+        assert(fpres_live(tcv_obj[5]) == 0 && fpres_live(tcv_obj[6]) == 0);
+        fpres_view_mark(0);
+        /* Client 3 (a frame without its scope): its satellite and the NPC beside it; nothing of 1 or 2. */
+        fpres_view_mark(3);
+        assert(fpres_view_slot == 3 && fpres_live(tcv_obj[5]) == 1 && fpres_live(tcv_obj[6]) == 1);
+        assert(fpres_live(tcv_obj[0]) == 0 && fpres_live(tcv_obj[1]) == 0 && fpres_live(tcv_obj[2]) == 0);
+        assert(fpres_live(tcv_obj[3]) == 0 && fpres_live(tcv_obj[4]) == 0);
+        /* The satellite destroyed: from the next tick on, no coverage of C for company 3. */
+        memset(tcv_obj[5] + X4_OFF_COMPONENT_RUNTIME_ID, 0, 8);
+        assert(fpres_live(tcv_obj[6]) == 1); /* this tick's cover kept */
+        stats.issued++;
+        assert(fpres_live(tcv_obj[6]) == 0);
+        stats.issued--;
+        fpres_view_mark(0);
+        /* A scope open keeps its own slot against a frame's mark. */
+        assert(fpres_enter(2) == 1 && fpres_view_slot == 2);
+        fpres_view_mark(1);
+        assert(fpres_view_slot == 2);
+        fpres_view_mark(0);
+        assert(fpres_view_slot == 2);
         fpres_leave();
+        assert(!fpres_view_slot);
+        tfp_slot_faction[3] = NULL;
+        fpres_component_test = NULL;
         /* Outside a frame, in a simulation scope, off the UI thread: the shared answer. */
+        tcv_live_asked = 2;
         assert(!fpres_view_slot && fpres_live(tcv_obj[3]) == 1 && fpres_live(tcv_obj[0]) == 0 &&
                tcv_live_asked == 4);
         fpres_view_slot = 2;
@@ -830,8 +898,9 @@ static void test_faction_present(void) {
         assert(fpres_live(tcv_obj[3]) == 1 && tcv_live_asked == 6);
         fpres_view_slot = 0;
         fpres_sim_scopes = 0;
-        /* The "either" rule inside client 2's scope holds for spaces only: a sector player 1 knows is known
-         * to x4lan_player2's map, a ship player 1 knows is not. */
+        /* With company vision on, the "either" rule is off for both spaces and objects: a sector or ship
+         * player 1 knows does not leak onto x4lan_player2's map. Turning company vision off restores the
+         * shared fallback. */
         {
             static _Alignas(16) unsigned char sector_set[FPRES_KNOWN_SET_COMPONENT + 8],
                     ship_set[FPRES_KNOWN_SET_COMPONENT + 8];
@@ -845,9 +914,13 @@ static void test_faction_present(void) {
             tfp_known_by[1] = NULL;
             assert(fpres_enter(2) == 1);
             tfp_known_set = sector_set;
-            assert(fpres_known_to(sector_set, tfp_faction(1)) == 1);
+            assert(fpres_known_to(sector_set, tfp_faction(1)) == 0);
             tfp_known_set = ship_set;
             assert(fpres_known_to(ship_set, tfp_faction(1)) == 0);
+            fpres_vision_on = 0;
+            tfp_known_set = sector_set;
+            assert(fpres_known_to(sector_set, tfp_faction(1)) == 1);
+            fpres_vision_on = 1;
             fpres_leave();
             fpres_known_test = NULL;
             fpres_known_shared = 0;

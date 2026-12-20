@@ -351,6 +351,7 @@ static int rdisp_enter(void) {
 }
 /* After the original (also on unwind; before predict_present_leave): everything back. */
 static void rdisp_leave(int entered) {
+    rdisp_s_world = 0.0;
     if (!entered) {
         return;
     }

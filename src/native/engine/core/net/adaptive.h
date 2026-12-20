@@ -473,7 +473,7 @@ static unsigned adapt_permit_receive(const char *reply, size_t length, uint64_t 
         return 0;
     }
     at += (size_t)rate_n;
-    if (at >= length || reply[at] != '|' || lag > GATE_LOOKAHEAD_MAX + 1 || pilot > ADAPT_PILOT_MAX ||
+    if (at >= length || reply[at] != '|' || lag > 13 || pilot > ADAPT_PILOT_MAX ||
         epoch > ADAPT_EPOCH_MAX) {
         return 0;
     }
@@ -885,7 +885,7 @@ static int adapt_forward_configure(int on) {
 /* Protocol 5 (0 keeps protocols 2-4): after gate.wire(3, N), before the start; once started only the same
  * maximum. */
 static int adapt_configure(unsigned kmax) {
-    int valid = wire_version == 3 && kmax >= 1 && kmax <= GATE_LOOKAHEAD_MAX &&
+    int valid = wire_version == 3 && kmax >= 1 && kmax <= 12 &&
                 !peer_on(); /* peer links extend protocol 4 only */
     if (used) {
         return valid && wire_adaptive && kmax == adapt_kmax;

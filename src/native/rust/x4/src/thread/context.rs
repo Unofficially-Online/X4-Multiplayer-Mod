@@ -1,6 +1,7 @@
 //! Another thread's registers: C's `CONTEXT c; memset(&c, 0, sizeof(c)); c.ContextFlags = ..;
 //! GetThreadContext(thread, &c)` and SetThreadContext, on a thread the caller has suspended (a frozen thread of
 //! `patch::freeze`, or `thread::sample`'s).
+#[cfg(windows)]
 use core::ffi::c_void;
 
 use super::Handle;

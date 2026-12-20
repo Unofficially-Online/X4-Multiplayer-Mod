@@ -57,11 +57,11 @@ pub fn record(runtime: u64, saved: u64) -> bool {
     })
 }
 
-/// The saved ID of `runtime` in `table`, 0 when none (C's world_identity_probe).
-pub fn probe(table: Table, runtime: u64) -> u64 {
-    let bucket = bucket(runtime);
+/// The saved ID of `runtime` in `table` starting from precomputed `start` bucket, 0 when none.
+#[inline]
+fn probe_at(table: Table, runtime: u64, start: usize) -> u64 {
     for i in 0..PROBES {
-        let entry = table.at((bucket + i) & (CAPACITY - 1));
+        let entry = table.at((start + i) & (CAPACITY - 1));
         if entry.runtime == runtime {
             return entry.saved;
         }
@@ -70,6 +70,11 @@ pub fn probe(table: Table, runtime: u64) -> u64 {
         }
     }
     0
+}
+
+/// The saved ID of `runtime` in `table`, 0 when none (C's world_identity_probe).
+pub fn probe(table: Table, runtime: u64) -> u64 {
+    probe_at(table, runtime, bucket(runtime))
 }
 
 /// The saved ID of `runtime`, 0 when none (C's world_identity_lookup; about 45 modules, any thread).
@@ -98,13 +103,14 @@ pub fn lookup(runtime: u64) -> u64 {
 
 /// The original lookup through the thread's valid slab.
 fn cached_lookup(table: Table, runtime: u64, slab: &CacheSlab, entries: CacheTable) -> u64 {
-    let at = cache_slot(runtime);
+    let hash = bucket(runtime);
+    let at = hash & (CACHE_ENTRIES - 1);
     let cached = entries.at(at);
     if cached.runtime == runtime {
         slab.hits.bump();
         return cached.saved;
     }
-    let saved = probe(table, runtime);
+    let saved = probe_at(table, runtime, hash);
     entries.set_at(at, Entry { runtime, saved });
     slab.misses.bump();
     saved

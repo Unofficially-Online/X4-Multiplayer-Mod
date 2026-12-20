@@ -7,7 +7,7 @@ use x4::{Address, Ordering};
 
 use super::super::path_determinism as walk;
 use super::c_api;
-use super::kind_resolve::{bank_entry, bank_state, kind_of};
+use super::kind_resolve::{bank_entry, bank_state, kind_of_with_limit};
 use super::list_compute::{drop_list, identities_same, make_list, us_since};
 use super::state::{STATE, TABLES};
 use super::types::{FNV_BASIS, Kind, MODE_CHECK, PREFETCH_BANK, PREFETCH_CONTROLLER};
@@ -124,8 +124,38 @@ fn prefetch_ahead(i: u32, count: u32, bank: u32, access: &mut Access) {
     }
 }
 
+/// Prefetch the controller 16 ahead, and the bank state and transition entry of the one 8 ahead, directly
+/// from Rust's shared `path_determinism` table without FFI calls.
+#[inline(always)]
+fn prefetch_ahead_direct(i: u32, count: u32, bank: u32) {
+    if i + (PREFETCH_CONTROLLER as u32) < count {
+        let ahead = walk::TABLES.items.at((i + PREFETCH_CONTROLLER as u32) as usize).controller;
+        x4::mem::prefetch(ahead);
+        x4::mem::prefetch(ahead.offset(navigation_controller::proposed::REFRESH_TIME));
+    }
+    if i + (PREFETCH_BANK as u32) < count {
+        let ahead = walk::TABLES.items.at((i + PREFETCH_BANK as u32) as usize).controller;
+        let state = bank_state(ahead, bank);
+        let entry = bank_entry(ahead, bank);
+        if !state.is_null() {
+            x4::mem::prefetch(state.offset(x4::data::pathing_state::APPROACHING_WAYPOINT_TIME));
+        }
+        if !entry.is_null() {
+            x4::mem::prefetch(entry);
+        }
+    }
+}
+
 /// One controller of the plain pass: stamped, queued, or counted; its stamp time and relation for the hash.
-fn controller_stamp(c: Address, kind: Kind, now_word: u64, bank: u32, pass: &mut Pass) -> (u64, u32) {
+#[inline(always)]
+fn controller_stamp(
+    c: Address,
+    kind: Kind,
+    now_word: u64,
+    bank: u32,
+    restamp: bool,
+    pass: &mut Pass,
+) -> (u64, u32) {
     let time = c.offset(navigation_controller::proposed::REFRESH_TIME);
     let refreshed = c.offset(navigation_controller::REFRESHED_BANK);
     match kind {
@@ -146,7 +176,7 @@ fn controller_stamp(c: Address, kind: Kind, now_word: u64, bank: u32, pass: &mut
         }
         Kind::Current => {
             let mut when = time.load_plain::<u64>();
-            if c_api::path_det_restamp() != 0 && when != now_word {
+            if restamp && when != now_word {
                 time.store_plain::<u64>(now_word);
                 when = now_word;
                 pass.restamped += 1;
@@ -171,18 +201,49 @@ fn controllers_stamp(now: f64, bank: u32, check: bool) -> Pass {
         Pass { order: FNV_BASIS, stamp: FNV_BASIS, stamped: 0, current: 0, stale: 0, restamped: 0, plain: 0 };
     let count = STATE.step.count.get();
     let mode = STATE.direct.get();
+    let shared = c_api::shared_table();
+    let restamp = c_api::path_det_restamp() != 0;
+    let limit = STATE.switches.limit.get();
+    if shared && mode != 2 {
+        let _timer = (mode != 0).then(|| crate::determinism::cut_rows::OWN6.time());
+        let mut calls = 0u64;
+        for i in 0..count {
+            prefetch_ahead_direct(i, count, bank);
+            let item = walk::TABLES.items.at(i as usize);
+            let c = item.controller;
+            let kind = kind_of_with_limit(c, now, bank, limit);
+            if check {
+                TABLES.kinds.set_at(i as usize, kind.byte());
+                TABLES.seen.set_at(i as usize, c);
+                continue;
+            }
+            let (when, relation) = controller_stamp(c, kind, now_word, bank, restamp, &mut pass);
+            if item.klass.value() != c_api::PATH_DET_LOCAL_CLASS {
+                pass.order = walk::mix(pass.order, item.id);
+                let stamp = walk::mix(pass.stamp, item.id);
+                let stamp = walk::mix(stamp, when);
+                pass.stamp = walk::mix(stamp, u64::from(relation));
+                calls += 5;
+            }
+            calls += 4;
+        }
+        if mode != 0 {
+            STATE.candidates.set(STATE.candidates.get().wrapping_add(calls));
+        }
+        return pass;
+    }
     let _timer = (mode != 0).then(|| crate::determinism::cut_rows::OWN6.time());
-    let mut access = Access { mode, shared: mode != 0 && c_api::shared_table(), calls: 0 };
+    let mut access = Access { mode, shared: mode != 0 && shared, calls: 0 };
     for i in 0..count {
         prefetch_ahead(i, count, bank, &mut access);
         let c = access.controller(i);
-        let kind = kind_of(c, now, bank);
+        let kind = kind_of_with_limit(c, now, bank, limit);
         if check {
             TABLES.kinds.set_at(i as usize, kind.byte());
             TABLES.seen.set_at(i as usize, c);
             continue;
         }
-        let (when, relation) = controller_stamp(c, kind, now_word, bank, &mut pass);
+        let (when, relation) = controller_stamp(c, kind, now_word, bank, restamp, &mut pass);
         if let Some(id) = access.key(i) {
             pass.order = access.mix(pass.order, id);
             let stamp = access.mix(pass.stamp, id);

@@ -10,3 +10,5 @@ mod scope_apply;
 mod scope_restore;
 mod state;
 mod status_write;
+
+pub(crate) use scope_restore::lua_leave;

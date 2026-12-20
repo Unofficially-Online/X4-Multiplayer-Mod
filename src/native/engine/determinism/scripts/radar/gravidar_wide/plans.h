@@ -4,8 +4,11 @@
  * their keys and classes, the permutation, the moved and unnamed counts. A sort whose runtime IDs and unsaved
  * keys are unchanged takes the kept permutation. Plans are used only while the identity table is sealed. */
 #include "determinism/scripts/radar/gravidar_wide/c_shared_plans.h"
+/* Parallel bit per plan: 1 if any zone in the plan is not WORLD_KEY_SAVED (keeps gwide_plan_t layout fixed). */
+static uint8_t gwide_plan_unsaved[GWIDE_PLANS];
 static void gwide_plan_flush(void) {
     memset(gwide_plans, 0, sizeof(gwide_plans));
+    memset(gwide_plan_unsaved, 0, sizeof(gwide_plan_unsaved));
     gwide_plan_used = 0;
     ++gwide_plan_flushes;
 }

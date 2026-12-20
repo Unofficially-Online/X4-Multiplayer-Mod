@@ -4,7 +4,7 @@
 /* ---- Slot 10's entry: the display offset, the step's sample, the override hook ---- */
 
 __attribute__((unused)) static double rdisp_display_offset(void) { /* the hook interface */
-    return rdisp_window || rdisp_open ? rdisp_s_world : 0.0;
+    return rdisp_s_world;
 }
 /* Slot 10 entry (MoveWorker, before predict_present_enter): the offset, and in a step frame the step's
  * sample. */

@@ -61,6 +61,7 @@
  *   pilot_present/game_plan.h           the UI's game plan: cockpit or first person
  *   pilot_present/scope.h               the presentation scope: enter and leave
  *   pilot_present/faults.h              a fault inside a scope: what it was, everything back
+ *   pilot_present/census.h              a test probe: which code reads the swapped bytes in the render call
  *   pilot_present/entries.h             X4's presentation calls that open the scope
  *   pilot_present/sound.h               X4's sound update in the scope
  *   pilot_present/stub.h                a stub entered by a jump from inside an X4 function (shared)
@@ -129,6 +130,14 @@ static void pres_rng_back(uint64_t *rng, uint64_t word) {
         *rng = word;
     }
 }
+#ifdef X4_RUST_BRIDGE
+void x4pres_pres_before_sound(void);
+static void pres_before_sound(void) {
+    x4pres_pres_before_sound();
+}
+#else
+static void pres_before_sound(void) {}
+#endif
 
 /* ---- Modules that run inside the scope (own modules) ---- */
 #else

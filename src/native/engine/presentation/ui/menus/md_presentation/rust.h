@@ -38,6 +38,8 @@ volatile int64_t *x4mdp_state_mdp_menu_talk_held(void);
 #define mdp_menu_talk_held (*x4mdp_state_mdp_menu_talk_held())
 volatile int64_t *x4mdp_state_mdp_help_held(void);
 #define mdp_help_held (*x4mdp_state_mdp_help_held())
+volatile int64_t *x4mdp_state_mdp_notify_held(void);
+#define mdp_notify_held (*x4mdp_state_mdp_notify_held())
 unsigned *x4mdp_state_mdp_signal_count(void);
 #define mdp_signal_count (*x4mdp_state_mdp_signal_count())
 int *x4mdp_state_mdm_armed(void);

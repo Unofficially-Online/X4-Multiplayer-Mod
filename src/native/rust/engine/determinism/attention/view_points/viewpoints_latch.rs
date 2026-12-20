@@ -3,7 +3,9 @@
 //! slots left out (masked, nobody at it); without pilot slots X4's local player
 //! object or the ship it sits in. When the set or a view point's zone changed, the chains of the old and new
 //! view points are recomputed.
-use x4::{CText, Component, Ordering};
+use core::sync::atomic::AtomicU64;
+
+use x4::{CText, Cell, Component, Ordering};
 
 use super::c_api;
 use super::chains_refresh::{chain_refresh, class_find, sector_find, zone_find};
@@ -11,6 +13,254 @@ use super::phantoms_arm;
 use super::state::STATE;
 use super::types::*;
 use x4::data::Universe;
+
+/// Cumulative remote viewpoints outside the local bubble observed or filtered by split attention.
+static SATT_WOULD_SPLIT: AtomicU64 = AtomicU64::new(0);
+/// Cumulative fast-path zone/sector cache hits avoiding redundant virtual `is_class` parent walks.
+static ZONE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+
+/// Per-index direct-parent zone & sector fast-path cache entry (100% bit-exact equivalent to `zone_find`).
+#[derive(Clone, Copy)]
+struct ZoneCacheEntry {
+    /// Cached latched view point object handle.
+    point: Option<Component>,
+    /// Verified runtime ID of `point` at cache time.
+    point_id: u64,
+    /// Cached enclosing `U::Zone` (strictly distinct from `point`, and direct parent of `point`).
+    zone: Option<Component>,
+    /// Verified non-zero runtime ID of `zone` at cache time.
+    zone_id: u64,
+    /// Cached enclosing `U::Sector` (direct parent of `zone`, when known).
+    sector: Option<Component>,
+    /// Verified non-zero runtime ID of `sector` at cache time.
+    sector_id: u64,
+    /// Cross-client portable key of `sector` (`0` = unmapped / `KEY_NONE`).
+    sector_key: u64,
+}
+
+impl ZoneCacheEntry {
+    /// Empty invalidated cache slot.
+    const EMPTY: Self =
+        Self { point: None, point_id: 0, zone: None, zone_id: 0, sector: None, sector_id: 0, sector_key: 0 };
+}
+
+/// Process-wide `.bss` fast-path cache for stationary / same-zone player viewpoints (cleared on session reset).
+static ZONE_CACHE: Cell<[ZoneCacheEntry; POINTS_MAX]> = Cell::new([ZoneCacheEntry::EMPTY; POINTS_MAX]);
+
+/// Pure predicate checking whether a cached direct-parent zone entry is mathematically guaranteed bit-exact.
+#[inline]
+fn zone_cache_valid(
+    same_point: bool,
+    point_id: u64,
+    cached_point_id: u64,
+    direct_parent_is_zone: bool,
+    point_is_zone: bool,
+    cached_zone_id: u64,
+    live_zone_id: Option<u64>,
+) -> bool {
+    same_point
+        && point_id != 0
+        && point_id == cached_point_id
+        && direct_parent_is_zone
+        && !point_is_zone
+        && cached_zone_id != 0
+        && live_zone_id == Some(cached_zone_id)
+}
+
+/// Resolve `point`'s zone using the direct-parent fast-path cache before falling back to `zone_find`.
+fn cached_zone_find(index: usize, point: Option<Component>, point_id: u64) -> (Option<Component>, u64) {
+    let Some(comp) = point else {
+        ZONE_CACHE.with_mut(|c| c[index] = ZoneCacheEntry::EMPTY);
+        return (None, 0);
+    };
+    let entry = ZONE_CACHE.with_mut(|c| c[index]);
+    if let Some(zone) = entry.zone {
+        let direct = comp.parent();
+        if zone_cache_valid(
+            entry.point == point,
+            point_id,
+            entry.point_id,
+            direct == Some(zone),
+            point == Some(zone),
+            entry.zone_id,
+            zone.runtime_id(),
+        ) {
+            ZONE_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+            return (Some(zone), entry.zone_id);
+        }
+    }
+    let found = zone_find(point);
+    let zone_id = found.and_then(Component::runtime_id).unwrap_or(0);
+    let cacheable = found.is_some() && found != point && zone_id != 0 && comp.parent() == found;
+    let next = if cacheable {
+        ZoneCacheEntry { point, point_id, zone: found, zone_id, sector: None, sector_id: 0, sector_key: 0 }
+    } else {
+        ZoneCacheEntry::EMPTY
+    };
+    ZONE_CACHE.with_mut(|c| c[index] = next);
+    (found, zone_id)
+}
+
+/// Resolve a sector runtime ID to its cross-client portable key (`0` when unmapped / `KEY_NONE`).
+fn portable_sector_key(sec_rid: u64) -> u64 {
+    if sec_rid == 0 {
+        return 0;
+    }
+    let mut klass: x4::c::c_uint = 0;
+    let key = c_api::world_identity_key(sec_rid, &mut klass);
+    if key == 0 || klass == c_api::world_key_none() { 0 } else { key }
+}
+
+/// Resolve `point`'s folded portable sector key using the direct-parent cache before falling back to `sector_find`.
+fn cached_point_sector_id(index: usize, point: Option<Component>, point_id: u64) -> u32 {
+    let Some(comp) = point else { return 0 };
+    let entry = ZONE_CACHE.with_mut(|c| c[index]);
+    if let (Some(zone), Some(sec)) = (entry.zone, entry.sector)
+        && zone_cache_valid(
+            entry.point == point,
+            point_id,
+            entry.point_id,
+            comp.parent() == Some(zone),
+            point == Some(zone),
+            entry.zone_id,
+            zone.runtime_id(),
+        )
+        && entry.sector_id != 0
+        && entry.sector_key != 0
+        && zone.parent() == Some(sec)
+        && sec.runtime_id() == Some(entry.sector_id)
+    {
+        ZONE_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+        return fold_sector_id(entry.sector_key);
+    }
+    let sec = sector_find(point);
+    let sec_rid = sec.and_then(Component::runtime_id).unwrap_or(0);
+    let sec_key = portable_sector_key(sec_rid);
+    if let (Some(sec_comp), Some(zone)) = (sec, entry.zone)
+        && sec_rid != 0
+        && sec_key != 0
+        && entry.point == point
+        && entry.point_id == point_id
+        && zone.parent() == Some(sec_comp)
+    {
+        ZONE_CACHE.with_mut(|c| {
+            c[index].sector = Some(sec_comp);
+            c[index].sector_id = sec_rid;
+            c[index].sector_key = sec_key;
+        });
+    }
+    fold_sector_id(sec_key)
+}
+
+/// Return cumulative remote viewpoints outside the local bubble (`satt_would_split`).
+pub fn satt_would_split() -> u64 {
+    SATT_WOULD_SPLIT.load(Ordering::Relaxed)
+}
+
+/// Fold a 64-bit sector runtime ID into a non-zero `u32` for `split_attention::update_player`.
+fn fold_sector_id(rid: u64) -> u32 {
+    if rid == 0 {
+        return 0;
+    }
+    let folded = (rid as u32) ^ ((rid >> 32) as u32);
+    if folded == 0 { 1 } else { folded }
+}
+
+/// Guarded read of a latched view point's `[x, y, z]` pose translation (`[0.0; 3]` when unreadable).
+fn point_pos(point: Option<Component>) -> [f32; 3] {
+    let Some(component) = point else { return [0.0; 3] };
+    let Some(pose_ptr) = x4::Address::of(component).offset(x4::data::component::VIEW0_POSE).read::<usize>()
+    else {
+        return [0.0; 3];
+    };
+    if pose_ptr == 0 {
+        return [0.0; 3];
+    }
+    let Some(pos) = x4::Address::new(pose_ptr).read::<[f32; 3]>() else {
+        return [0.0; 3];
+    };
+    [
+        if pos[0].is_finite() { pos[0] } else { 0.0 },
+        if pos[1].is_finite() { pos[1] } else { 0.0 },
+        if pos[2].is_finite() { pos[2] } else { 0.0 },
+    ]
+}
+
+/// Apply opt-in split-attention observe counting (`mode == 1`) or active bubble filtering (`mode == 2`).
+fn split_attention_filter(
+    mode: u32,
+    local_slot: u32,
+    set: &mut LatchSet,
+    mut in_bubble: impl FnMut(u32, u32) -> bool,
+) -> (u32, u32) {
+    if mode == 0 || local_slot == 0 {
+        return (set.count, 0);
+    }
+    let total = (set.count as usize).min(POINTS_MAX);
+    let mut would_split = 0u32;
+    let mut write = 0usize;
+    for read in 0..total {
+        let slot = u32::from(set.slots[read]);
+        let keep = slot == local_slot || in_bubble(local_slot, slot);
+        if !keep {
+            would_split += 1;
+        }
+        if mode == 2 && keep {
+            if write != read {
+                set.points[write] = set.points[read];
+                set.ids[write] = set.ids[read];
+                set.slots[write] = set.slots[read];
+            }
+            write += 1;
+        }
+    }
+    if mode == 2 {
+        for idx in write..total {
+            set.points[idx] = None;
+            set.ids[idx] = 0;
+            set.slots[idx] = 0;
+        }
+        set.count = write as u32;
+        (write as u32, would_split)
+    } else {
+        (total as u32, would_split)
+    }
+}
+
+/// Feed latched player portable sector keys into `perf_engine::split_attention` and apply Mode 1/2 policy.
+fn split_attention_apply(tick: u64, set: &mut LatchSet) {
+    let mode = x4::perf_hooks::satt_mode();
+    let oos_active = x4::perf_hooks::oos_stride_mode() != 0;
+    if (mode == 0 && !oos_active) || set.count == 0 {
+        return;
+    }
+    let local_slot = c_api::local_slot();
+    let mut local_sector = 0u32;
+    let mut remote_sector = 0u32;
+    let total = (set.count as usize).min(POINTS_MAX);
+    for index in 0..total {
+        let slot = u32::from(set.slots[index]);
+        if slot != 0 {
+            let sector_id = cached_point_sector_id(index, set.points[index], set.ids[index]);
+            let [x, y, z] = if mode != 0 { point_pos(set.points[index]) } else { [0.0; 3] };
+            x4::perf_hooks::satt_update_player(slot, sector_id, x, y, z, tick);
+            if slot == local_slot {
+                local_sector = sector_id;
+            } else if remote_sector == 0 && sector_id != 0 {
+                remote_sector = sector_id;
+            }
+        }
+    }
+    if mode == 0 {
+        return;
+    }
+    crate::perf::bubble_remerge::note_live_sectors(local_sector, remote_sector);
+    let (_, would_split) =
+        split_attention_filter(mode, local_slot, set, x4::perf_hooks::satt_in_local_bubble);
+    if would_split != 0 {
+        SATT_WOULD_SPLIT.fetch_add(u64::from(would_split), Ordering::Relaxed);
+    }
+}
 
 // ---- Arming the sources (before the first step, on the frame thread) ----
 
@@ -186,10 +436,9 @@ fn player_latch(set: &mut LatchSet) {
 fn zones_latch(set: &mut LatchSet) -> bool {
     let mut changed = false;
     for index in 0..set.count as usize {
-        set.zones[index] = zone_find(set.points[index]);
-        if let Some(zone) = set.zones[index] {
-            set.zone_ids[index] = zone.runtime_id().unwrap_or(0);
-        }
+        let (zone, zone_id) = cached_zone_find(index, set.points[index], set.ids[index]);
+        set.zones[index] = zone;
+        set.zone_ids[index] = zone_id;
         let old = STATE.before.zones.at(index);
         if STATE.latched.get() != 0
             && index < STATE.count.get() as usize
@@ -271,11 +520,15 @@ fn chains_refresh(tick: u64, set: &LatchSet, first: bool, owed: u32) {
 pub fn viewpoints_latch(tick: u64, refresh: bool) -> bool {
     let mut set = LatchSet::EMPTY;
     let first = STATE.latched.get() == 0;
+    if first {
+        ZONE_CACHE.with_mut(|c| c.fill(ZoneCacheEntry::EMPTY));
+    }
     if c_api::pilot_slot_count() != 0 {
         slots_latch(tick, &mut set);
     } else {
         player_latch(&mut set);
     }
+    split_attention_apply(tick, &mut set);
     let mut changed = STATE.latched.get() == 0 || set.count != STATE.count.get();
     if zones_latch(&mut set) {
         changed = true;
@@ -316,7 +569,18 @@ pub fn frame_latch(tick: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::different_zone;
+    use super::{LatchSet, different_zone, fold_sector_id, split_attention_filter, zone_cache_valid};
+
+    /// Build a 4-player synthetic `LatchSet` for split-attention filtering unit tests.
+    fn four_player_set() -> LatchSet {
+        let mut set = LatchSet::EMPTY;
+        for idx in 0..4usize {
+            set.ids[idx] = 0x1000 + idx as u64;
+            set.slots[idx] = (idx + 1) as u8;
+        }
+        set.count = 4;
+        set
+    }
 
     /// Short-circuit an unknown destination and keep the ship in a shared zone.
     #[test]
@@ -325,5 +589,112 @@ mod tests {
         assert!(!different_zone(Some(3), || Some(3)));
         assert!(different_zone(Some(3), || Some(4)));
         assert!(different_zone(Some(3), || None));
+    }
+
+    /// Mode 0 (default OFF) is a 100% no-op; Mode 1 (observe) counts splits without mutating viewpoints;
+    /// Mode 2 (active) collapses `LatchSet` strictly to the local client's merged attention bubble.
+    #[test]
+    fn split_attention_modes_off_observe_and_active() {
+        assert_eq!(fold_sector_id(0), 0);
+        assert_eq!(fold_sector_id(101), 101);
+        assert_eq!(fold_sector_id(0x0000_0001_0000_0001), 1);
+
+        // Mode 0 (default OFF): untouched set, callback never invoked.
+        let mut set_off = four_player_set();
+        let (kept, would_split) = split_attention_filter(0, 1, &mut set_off, |_, _| panic!("off mode"));
+        assert_eq!((kept, would_split), (4, 0));
+        assert_eq!(set_off.count, 4);
+        assert_eq!(&set_off.slots[..4], &[1, 2, 3, 4]);
+
+        // Bubble layout: {1, 3} merged in sector 101; slot 2 solo in 202; slot 4 solo in 303.
+        let same_bubble = |local: u32, other: u32| (local == 1 && other == 3) || (local == 3 && other == 1);
+
+        // Mode 1 (observe): counts 2 remote viewpoints that would split off, keeps all 4 intact.
+        let mut set_obs = four_player_set();
+        let (kept, would_split) = split_attention_filter(1, 1, &mut set_obs, same_bubble);
+        assert_eq!((kept, would_split), (4, 2));
+        assert_eq!(set_obs.count, 4);
+        assert_eq!(&set_obs.slots[..4], &[1, 2, 3, 4]);
+        assert_eq!(&set_obs.ids[..4], &[0x1000, 0x1001, 0x1002, 0x1003]);
+
+        // Mode 2 (active, slot 1): retains only merged bubble {1, 3} and clears tail.
+        let mut set_act = four_player_set();
+        let (kept, would_split) = split_attention_filter(2, 1, &mut set_act, same_bubble);
+        assert_eq!((kept, would_split), (2, 2));
+        assert_eq!(set_act.count, 2);
+        assert_eq!(&set_act.slots[..4], &[1, 3, 0, 0]);
+        assert_eq!(&set_act.ids[..4], &[0x1000, 0x1002, 0, 0]);
+
+        // Mode 2 (active, solo slot 2): collapses from O(N=4) down to O(1) (only slot 2).
+        let mut set_solo = four_player_set();
+        let (kept, would_split) = split_attention_filter(2, 2, &mut set_solo, same_bubble);
+        assert_eq!((kept, would_split), (1, 3));
+        assert_eq!(set_solo.count, 1);
+        assert_eq!(&set_solo.slots[..4], &[2, 0, 0, 0]);
+        assert_eq!(set_solo.ids[0], 0x1001);
+    }
+
+    /// Ring-highway loop viewpoint check: opposite-direction pass-bys vs same-sector catch-up in Modes 1 & 2.
+    #[test]
+    fn split_attention_ring_highway_viewpoints() {
+        let mut obs_total_would_split = 0u32;
+        let mut active_solo_ticks = 0u32;
+        let mut active_merged_ticks = 0u32;
+        let mut merged = false;
+        let mut sep_ticks = 0u32;
+        let mut p1 = 0u32;
+        let mut p2 = 4u32;
+
+        for tick in 1..=30u32 {
+            p1 = (p1 + 1) % 10;
+            p2 = if tick <= 18 { (p2 + 9) % 10 } else { p1 };
+            if p1 == p2 {
+                merged = true;
+                sep_ticks = 0;
+            } else if merged {
+                sep_ticks += 1;
+                if sep_ticks >= 4 {
+                    merged = false;
+                    sep_ticks = 0;
+                }
+            }
+
+            let mut obs = LatchSet::EMPTY;
+            obs.slots[0] = 1;
+            obs.slots[1] = 2;
+            obs.ids[0] = 0x11;
+            obs.ids[1] = 0x22;
+            obs.count = 2;
+            let (obs_kept, obs_split) = split_attention_filter(1, 1, &mut obs, |_, _| merged);
+            assert_eq!(obs_kept, 2);
+            obs_total_would_split += obs_split;
+
+            let mut act = obs;
+            let (act_kept, _) = split_attention_filter(2, 1, &mut act, |_, _| merged);
+            if merged {
+                assert_eq!(act_kept, 2);
+                active_merged_ticks += 1;
+            } else {
+                assert_eq!(act_kept, 1);
+                assert_eq!(act.slots[0], 1);
+                active_solo_ticks += 1;
+            }
+        }
+        assert!(obs_total_would_split > 0);
+        assert!(active_solo_ticks > 0);
+        assert!(active_merged_ticks >= 12);
+    }
+
+    /// Direct-parent zone fast-path cache hits only when point, RID, direct parent, and zone RID all match.
+    #[test]
+    fn zone_cache_fast_path_invalidation_is_exact() {
+        assert!(zone_cache_valid(true, 0x101, 0x101, true, false, 0x202, Some(0x202)));
+        assert!(!zone_cache_valid(false, 0x101, 0x101, true, false, 0x202, Some(0x202)));
+        assert!(!zone_cache_valid(true, 0x101, 0x102, true, false, 0x202, Some(0x202)));
+        assert!(!zone_cache_valid(true, 0, 0, true, false, 0x202, Some(0x202)));
+        assert!(!zone_cache_valid(true, 0x101, 0x101, false, false, 0x202, Some(0x202)));
+        assert!(!zone_cache_valid(true, 0x101, 0x101, true, true, 0x202, Some(0x202)));
+        assert!(!zone_cache_valid(true, 0x101, 0x101, true, false, 0x202, Some(0x203)));
+        assert!(!zone_cache_valid(true, 0x101, 0x101, true, false, 0x202, None));
     }
 }

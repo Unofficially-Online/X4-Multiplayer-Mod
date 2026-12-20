@@ -587,7 +587,8 @@ class InstalledTests(Base):
         (desktop / 'X4 Online.lnk').write_bytes(b'lnk')
         self.assertEqual(steamplay.installed_shortcut(steamplay.RELEASE, (desktop, menu)), desktop / 'X4 Online.lnk')
         self.assertIsNone(steamplay.installed_shortcut(steamplay.RELEASE, (None, self.folder)))
-        self.assertEqual((kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).read_text().strip(), '0.26.5')
+        self.assertEqual((kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).read_text().split(),
+                         ['0.26.5', steamplay.INSTALLED_MARK])
 
     def test_the_installers_end_says_once_that_x4_was_not_found_yet(self):
         kit = self.kit()
@@ -604,7 +605,7 @@ class InstalledTests(Base):
 
     def test_an_update_names_both_versions_and_the_moved_icon(self):
         kit = self.kit()
-        (kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).write_text('0.26.4\n')
+        (kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).write_text('0.26.4\n' + steamplay.INSTALLED_MARK + '\n')
         started = []
         # An install without a known game has an extra final line, covered by the missing-game test above.
         # Keep this update case independent of the test machine's Steam libraries.
@@ -622,6 +623,16 @@ class InstalledTests(Base):
         steamplay.installed(kit, ['--installed', '0.26.6', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
                             folders=(None, None), locate=located)
         self.assertEqual(self.read(started[-1])['title'], 'X4 Online is updated to 0.26.6')
+        # owner 19 Dec: a note of the 0.26.5 line (the version alone) went stale over the 0.27 installers that showed
+        # nothing: no "from" out of it (not "updated: 0.26.5.10 to 0.27.2.3")
+        (kit / 'repo' / '.local' / steamplay.INSTALLED_VERSION).write_text('0.26.5.10\n')
+        steamplay.installed(kit, ['--installed', '0.27.2.3', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
+                            folders=(None, None), locate=located)
+        self.assertEqual(self.read(started[-1])['title'], 'X4 Online is updated to 0.27.2.3')
+        # the next update names it again: this install's note is trusted
+        steamplay.installed(kit, ['--installed', '0.27.2.4', '--upgrade', '{OLD}'], start=lambda path, owner: started.append(path),
+                            folders=(None, None), locate=located)
+        self.assertEqual(self.read(started[-1])['title'], 'X4 Online is updated: 0.27.2.3 to 0.27.2.4')
 
     def test_the_button_starts_only_an_installed_shortcut_through_explorer(self):
         link = self.folder / 'X4 Online.lnk'

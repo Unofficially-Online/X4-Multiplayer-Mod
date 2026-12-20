@@ -95,8 +95,12 @@ static void test_render_radar_bars(void) {
     /* arming, the site at the first tick, a foreign site, the restore */
     assert(rrbars_mode_of("drawn", 5) == RRBARS_DRAWN && rrbars_mode_of("true", 4) == RRBARS_DRAWN &&
            rrbars_mode_of("observe", 7) == RRBARS_OBSERVE && !rrbars_mode_of("x", 1));
-    assert(!rrbars_arm(RRBARS_OFF, 0) && rrbars_arm(RRBARS_OBSERVE, 0) && rrbars.armed &&
-           rrbars.pending == RRBARS_OBSERVE && !strcmp(rrbars.stage, "pending"));
+    assert(!rrbars_arm(RRBARS_OBSERVE, 1) && !rrbars_arm(RRBARS_OFF, 0) &&
+           rrbars_arm(RRBARS_OBSERVE, 0) && rrbars.armed && rrbars.pending == RRBARS_OBSERVE &&
+           !strcmp(rrbars.stage, "pending"));
+    /* A UI reload after gate start but before the first gate tick still sees mode=OFF, pending=OBSERVE:
+     * accept the same requested mode and refuse any other (matches rradar_arm). */
+    assert(rrbars.mode == RRBARS_OFF && rrbars_arm(RRBARS_OBSERVE, 1) && !rrbars_arm(RRBARS_DRAWN, 1));
     unsigned char call[5] = {0xe8};
     int32_t rel = X4D(RRBARS_OFFSET, RRBARS_SITE + 5);
     memcpy(call + 1, &rel, 4);
@@ -115,6 +119,8 @@ static void test_render_radar_bars(void) {
     rrbars_restore();
     assert(!rrbars.installed && rrbars.restored && !memcmp(X4P(RRBARS_SITE), call, 5) &&
            rrbars.mode == RRBARS_OFF);
+    /* After restore (used still 1), a repeat request for the same mode still succeeds while a different mode fails. */
+    assert(rrbars_arm(RRBARS_OBSERVE, 1) && !rrbars_arm(RRBARS_DRAWN, 1));
     rrbars.armed = 0;
     assert(rrbars_arm(RRBARS_DRAWN, 0) && rrbars_check() && rrbars.installed && rrbars.mode == RRBARS_DRAWN);
     X4P(RRBARS_SITE)[1] ^= 1;

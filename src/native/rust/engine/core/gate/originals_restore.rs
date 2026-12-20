@@ -9,6 +9,12 @@ use super::types::FP_VIEW_IMAGE_SPAN;
 
 /// C's fp_patch_overlaps: some module's code patch lies inside the `bytes` at `source` (in C's order).
 pub fn overlaps(source: Address, bytes: usize) -> bool {
+    if !c_api::image_base().is_null() {
+        let (lo, hi) = span();
+        if source.value() >= hi.value() || source.value().wrapping_add(bytes) <= lo.value() {
+            return false;
+        }
+    }
     (0..c_api::PATCHERS).any(|module| c_api::patcher_overlaps(module, source, bytes))
 }
 

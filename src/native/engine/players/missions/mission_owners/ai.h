@@ -87,7 +87,8 @@ static void mpp_ai_show_leave(unsigned code) {
         --mpp_ai_show_depth[k];
     }
 }
-/* 1: this AI script context's entity is X4's own player or a child of it (its ship computer). */
+/* 1: this AI script context's entity is X4's own player, a child of it (its ship computer), or aboard player 1's
+ * piloted ship. */
 static int mpp_ai_slot1_of(uintptr_t context) {
     uintptr_t parent = 0;
     const uintptr_t entity = pslot_p1 ? mpp_ai_entity(context) : 0;
@@ -97,8 +98,68 @@ static int mpp_ai_slot1_of(uintptr_t context) {
     if (entity == (uintptr_t)pslot_p1) {
         return 1;
     }
-    return script_rng_read((const void *)(entity + MPP_AI_PARENT), &parent, 8) &&
-           parent == (uintptr_t)pslot_p1;
+    if (!script_rng_read((const void *)(entity + MPP_AI_PARENT), &parent, 8) || !parent) {
+        return 0;
+    }
+    if (parent == (uintptr_t)pslot_p1) {
+        return 1;
+    }
+    const uintptr_t ship1 = pilot_slots[0].resolved ? (uintptr_t)mpp_cmd_component(pilot_slots[0].runtime) : 0;
+    for (unsigned depth = 1; ship1 && parent && depth <= MPP_AI_ABOARD_DEPTH; depth++) {
+        if (parent == ship1) {
+            return 1;
+        }
+        uintptr_t up = 0;
+        if (!script_rng_read((const void *)(parent + MPP_AI_PARENT), &up, 8) || up == parent) {
+            break;
+        }
+        parent = up;
+    }
+    return 0;
+}
+/* Presentation-only company slot for an autonomous fleet ship/station in own-companies mode; 0 in coop or NPCs. */
+static unsigned mpp_ai_company_present_of(uintptr_t context) {
+    unsigned guest = 2;
+    while (guest <= PILOT_SLOTS && !pslots[guest].player) {
+        guest++;
+    }
+    if (guest > PILOT_SLOTS || !mpp_faction_of) {
+        return 0;
+    }
+    uintptr_t cur = mpp_ai_entity(context), owner = 0;
+    for (unsigned depth = 0; cur && depth <= MPP_AI_ABOARD_DEPTH; depth++) {
+        if (mpp_cmd_is_ship((const unsigned char *)cur)) {
+            if (!script_rng_read((const void *)(cur + X4_OFF_OBJECT_TRUE_OWNER), &owner, 8)) {
+                owner = 0;
+            }
+            break;
+        }
+        uintptr_t up = 0;
+        if (!script_rng_read((const void *)(cur + MPP_AI_PARENT), &up, 8) || up == cur) {
+            break;
+        }
+        cur = up;
+    }
+    if (!owner) {
+        return 0;
+    }
+    unsigned matched = 0, matches = 0, has_other = 0;
+    for (unsigned s = 1; s <= PILOT_SLOTS; s++) {
+        if (s == 1 ? !pslot_p1 : !pslots[s].player) {
+            continue;
+        }
+        const uintptr_t f = (uintptr_t)mpp_faction_of(s);
+        if (!f) {
+            continue;
+        }
+        if (f == owner) {
+            matched = s;
+            matches++;
+        } else {
+            has_other = 1;
+        }
+    }
+    return matches == 1 && has_other ? matched : 0u;
 }
 /* The AI entity can be a crew member several levels below a fleet ship. */
 static unsigned mpp_ai_cmd_of(uintptr_t context) {
@@ -136,7 +197,10 @@ static unsigned mpp_ai_frame_enter_slot(uintptr_t context) {
         if (mpp_ai_slot1_of(context)) {
             return mpp_ai_show_enter(1);
         }
-        const unsigned c = pslot_frame_thread() ? mpp_ai_cmd_of(context) : 0;
+        unsigned c = pslot_frame_thread() ? mpp_ai_cmd_of(context) : 0;
+        if (!c && pslot_frame_thread()) {
+            c = mpp_ai_company_present_of(context);
+        }
         if (!c) {
             return 0;
         }

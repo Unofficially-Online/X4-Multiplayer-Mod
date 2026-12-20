@@ -23,6 +23,8 @@
 
 /* ---- State (UI thread) ---- */
 
+static void fpres_view_mark(unsigned slot); /* players/factions/faction_present.h: company vision's frame */
+
 static int ophud_armed, ophud_open, ophud_presented, ophud_followed, ophud_ui_installed, ophud_restored;
 #include "presentation/ui/own_predict_hud/c_shared.h"
 static uint64_t ophud_enters, ophud_applied, ophud_nested, ophud_unbalanced, ophud_ui_calls, ophud_forced,
@@ -86,9 +88,11 @@ static void ophud_ui_move(void *self) {
     const int fw_entered = fw_ui_enter(); /* determinism/random/frame_word.h: client 1's whole UI */
     ophud_in_ui = 1;
     ophud_enter();
+    fpres_view_mark(stats.slot); /* this client's company view (company vision's map) */
     __try {
         original(self);
     } __finally {
+        fpres_view_mark(0);
         ophud_leave();
         ophud_in_ui = 0;
         fw_ui_leave(fw_entered);

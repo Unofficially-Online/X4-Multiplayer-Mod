@@ -144,15 +144,16 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
     return 1;
 }
 /* A Lua record from the Lua core, its codec's bytes: 1 = in the open batch. scoped: made inside a
- * construction scope (the budget's money, a plot, a builder's fee); in factions mode slots 2+ may make those,
- * their faction pays. */
+ * construction scope (the budget's money, a plot, a builder's fee, shipyard repair); in factions mode slots
+ * 2+ may rename (id == 3, guarded by K.other_ship) and make scoped money/repair calls (id <= 2 || id == 4). */
 static int uibuild_add_lua(unsigned id, const unsigned char *payload, unsigned length, int scoped,
                            const char **why) {
     if (!uibuild_armed || !id || id > UIBUILD_LUA_MAX || !(uirep_families & uibuild_lua_family[id])) {
         *why = "family";
         return 0;
     }
-    if (uibuild_factions && pstk_capture_slot >= 2 && !(scoped && id <= 2 && uitrade_wanted())) {
+    if (uibuild_factions && pstk_capture_slot >= 2 && id != 3 &&
+        !(scoped && (id <= 2 || id == 4) && uitrade_wanted())) {
         *why = "factions";
         return 0;
     }

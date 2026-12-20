@@ -1,5 +1,6 @@
 /* native_gate_cutscene_keep (opt-in). Keep the video lengths for the life of this game process.
  * Later loads reuse the same catalog contents. A failed validation leaves normal loading available. */
+#ifndef X4MP_RUST_CUTSCENE_KEEP /* the C module; Rust: src/native/rust/engine/session/cutscene_keep */
 #include "x4/cutscene/lengths.h"
 
 static int ckeep_armed, ckeep_patched;
@@ -34,3 +35,6 @@ static int ckeep_status(char *out, size_t capacity) {
     int n = snprintf(out, capacity, "cutscene_keep=%d:%d why=%s", ckeep_armed, ckeep_patched, ckeep_why);
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
+#else
+#include "session/cutscene_keep/rust.h"
+#endif /* X4MP_RUST_CUTSCENE_KEEP */

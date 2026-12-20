@@ -10,5 +10,8 @@ pub const ROUTE_LO: u32 = 0xde4310;
 pub const ROUTE_HI: u32 = 0xde49f9;
 /// The course route's return from the galaxy search.
 pub const COURSE_RETURN: u32 = 0xa32fe3;
+/// An object's action container after assigning one action's runtime ID (made at the first ask; a client's own
+/// message listener or UI asks it during a load too).
+pub const ACTION_ID: u32 = 0x350ecb;
 /// UI element constructor and display instance factory before the first frame.
 pub const DISPLAY_PATH: [u32; 6] = [LOAD_STACK, 0x7429dc, 0x80d42e, 0x8e26ca, 0x86936c, 0xaf0fc0];

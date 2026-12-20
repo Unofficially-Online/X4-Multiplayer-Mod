@@ -218,8 +218,8 @@ pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
     })
 }
 
-/// Lua record `id` (`length` codec bytes at `payload`) into the open batch: true when in, else `why`. `scoped`: made
-/// in a construction scope (budget money, a plot, a builder's fee): factions-mode slots 2+ may, their faction pays.
+/// Lua record `id` (`length` codec bytes at `payload`) into the open batch: true when in, else `why`. In factions
+/// mode slots 2+ may rename (`id == 3`) and make scoped money/repair calls (`id <= 2 || id == 4`).
 pub fn add_lua(id: u32, payload: Address, length: u32, scoped: bool, why: &mut CText) -> bool {
     if STATE.armed.get() == 0 || id == 0 || id > LUA_MAX || c_api::families() & c_api::lua_family(id) == 0 {
         *why = CText::of(c"family");
@@ -227,7 +227,8 @@ pub fn add_lua(id: u32, payload: Address, length: u32, scoped: bool, why: &mut C
     }
     if STATE.factions.get() != 0
         && c_api::capture_slot() >= 2
-        && !(scoped && id <= 2 && c_api::trade_wanted() != 0)
+        && id != 3
+        && !(scoped && (id <= 2 || id == 4) && c_api::trade_wanted() != 0)
     {
         *why = CText::of(c"factions");
         return false;

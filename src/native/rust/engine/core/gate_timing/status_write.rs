@@ -31,5 +31,12 @@ pub fn write(row: &mut Row<'_>) -> i32 {
         .i64("hash_kept", c_api::hash_kept())
         .i64("hash_hashed", c_api::hash_hashed())
         .i64("hash_full", c_api::hash_full());
+    // Cut 3's tail (core/gate pins, X4MP_PIN_STRIDE), once it ran.
+    if c_api::pin_full() != 0 || c_api::pin_stride() != 0 {
+        row.u64("pin_stride", u64::from(c_api::pin_stride()))
+            .i64("pin_full", c_api::pin_full())
+            .i64("pin_skipped", c_api::pin_skipped())
+            .i64("pin_gap", c_api::pin_gap());
+    }
     row.end()
 }

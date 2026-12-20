@@ -3,7 +3,7 @@
 /* The gate's Lua methods (gate.*), in the order of the Rust probe's NAMES. core/gate.c's luaopen includes
  * this file first without METHOD (the count), then with METHOD(name) defined (the list). */
 #ifndef METHOD
-#define GATE_METHOD_COUNT 1135
+#define GATE_METHOD_COUNT 1136
 #else
     METHOD(sha256);
     METHOD(x4_build);
@@ -853,6 +853,7 @@
     METHOD(ui_replay_ship_refused);
     METHOD(ui_replay_local);
     METHOD(ui_replay_split);
+    METHOD(stop_held);
     METHOD(ui_guard);
     METHOD(ui_compslot);
     METHOD(ui_compslot_talk);

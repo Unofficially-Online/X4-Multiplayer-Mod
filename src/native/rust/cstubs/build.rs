@@ -93,18 +93,23 @@ fn main() {
         }
     }
     names.retain(|n| !texts.iter().any(|t| t.contains(&format!(".globl {n}\""))));
-    // Names a ported module exports (c_api! `prefix p;` + `fn f` = `p_f`) are Rust's own, not C's: no stand-in.
-    let engine = core.join("../../engine");
-    println!("cargo:rerun-if-changed={}", engine.display());
-    let mut apis = Vec::new();
-    sources(&engine, &mut apis);
-    for api in apis.iter().filter(|p| p.file_name().is_some_and(|f| f == "c_api.rs")) {
-        let text = fs::read_to_string(api).expect("read c_api.rs");
-        let Some(prefix) = text.split("\" prefix ").nth(1).and_then(|r| r.split(';').next()) else {
-            continue;
-        };
-        for f in functions(&text) {
-            names.remove(&format!("{}_{f}", prefix.trim()));
+    // Sibling perf_engine bridge symbols (`x4perf_*`): lib.rs provides safe no-op unit-test defaults.
+    names.retain(|n| !n.starts_with("x4perf_"));
+    // Names a ported module exports (c_api! `prefix p;` + `fn f` = `p_f`) are Rust's own when linking `engine` tests;
+    // sibling crates (`perf_engine`) enable `engine-stubs` so they link without `engine`.
+    if std::env::var_os("CARGO_FEATURE_ENGINE_STUBS").is_none() {
+        let engine = core.join("../../engine");
+        println!("cargo:rerun-if-changed={}", engine.display());
+        let mut apis = Vec::new();
+        sources(&engine, &mut apis);
+        for api in apis.iter().filter(|p| p.file_name().is_some_and(|f| f == "c_api.rs")) {
+            let text = fs::read_to_string(api).expect("read c_api.rs");
+            let Some(prefix) = text.split("\" prefix ").nth(1).and_then(|r| r.split(';').next()) else {
+                continue;
+            };
+            for f in functions(&text) {
+                names.remove(&format!("{}_{f}", prefix.trim()));
+            }
         }
     }
     // mem_count's counting wrappers are plain VirtualAlloc / VirtualFree in a test: lib.rs defines them on Windows

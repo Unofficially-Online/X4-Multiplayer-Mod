@@ -160,6 +160,68 @@ pub fn active_keep(m: Address, k: u32, was: u64, now: u64) -> u64 {
     if was != 0 && mission_present(m, was) && !active_foreign(k, was) { was } else { 0 }
 }
 
+/// Offset of the mission entry's guidance record (`mission_entry::GUIDANCE_RECORD`, valid when `u32[+0] != 0`).
+const MISSION_GUIDANCE_RECORD_OFF: usize = 0x420;
+
+/// Resolve `entry + 0x420` if `entry` is non-null and its guidance validity word is non-zero, else `0`.
+fn valid_guidance_record(entry: Address) -> u64 {
+    if entry.is_null() {
+        return 0;
+    }
+    let rec = entry.offset(MISSION_GUIDANCE_RECORD_OFF);
+    if rec.read::<u32>().unwrap_or(0) != 0 { rec.value() as u64 } else { 0 }
+}
+
+/// Read-only lookup of Client `slot`'s displayed active mission guidance record (`entry + 0x420`, or `0`).
+pub(crate) fn display_guidance_record(slot: u32) -> u64 {
+    if c_api::armed() == 0 || !(2..=SLOTS_U32).contains(&slot) {
+        return 0;
+    }
+    let m = c_api::mission_manager();
+    if m.is_null() {
+        return 0;
+    }
+    let s = slot as usize;
+    let course = STATE.course.at(s);
+    let active = STATE.active.at(s);
+    let id = if course != 0 && STATE.course_base.at(s) == active && mission_present(m, course) {
+        course
+    } else {
+        active
+    };
+    if id == 0 {
+        return 0;
+    }
+    let Some((begin, n)) = missions_of(m) else {
+        return 0;
+    };
+    if n > MISSIONS_MAX {
+        return 0;
+    }
+    for i in 0..n {
+        if mission_id_at(begin, i) == Some(id) {
+            return valid_guidance_record(begin.offset(i * MISSION_ENTRY_BYTES));
+        }
+    }
+    0
+}
+
+/// Stock X4 `MissionManager` active guidance record lookup matching `0x775fe0..0x776016` (`0` when none).
+pub(crate) fn active_guidance_record() -> u64 {
+    let m = c_api::mission_manager();
+    if m.is_null() || sample_u64(m.offset(mission_manager::ACTIVE_ID)).unwrap_or(0) == 0 {
+        return 0;
+    }
+    let Some(index) = sample_u64(m.offset(mission_manager::ACTIVE_INDEX)) else {
+        return 0;
+    };
+    let Some(begin) = sample_u64(m.offset(mission_manager::MISSIONS)) else {
+        return 0;
+    };
+    let entry = begin.wrapping_add(index.wrapping_mul(MISSION_ENTRY_BYTES as u64));
+    valid_guidance_record(Address::new(entry as usize))
+}
+
 /// What slot s's player sees as its active mission on this client: its course while that is valid, else the
 /// simulation's (mpp_display).
 pub fn display(m: Address, s: u32) -> u64 {

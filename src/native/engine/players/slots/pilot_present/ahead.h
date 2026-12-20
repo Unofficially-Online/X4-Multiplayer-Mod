@@ -17,6 +17,7 @@ static int fpres_open;
 static void *fpres_canonical;
 static int fpres_enter(unsigned slot);
 static void fpres_leave(void);
+static void fpres_view_mark(unsigned slot);
 /* The simulation's update of a container of slot k's own faction runs with that faction as X4's player
  * faction (fpres_sim_enter): while it does, fpres_sim_slot is k and fpres_sim_saved the simulation's own. */
 static unsigned fpres_sim_slot;

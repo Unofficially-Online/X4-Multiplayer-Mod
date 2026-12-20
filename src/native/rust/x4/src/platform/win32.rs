@@ -699,11 +699,15 @@ pub(crate) unsafe extern "C" fn RtlVirtualUnwind(
 }
 
 /// Our thunks' unwind tables: .pdata has no meaning on Linux; registering is a no-op that succeeds.
-pub(crate) unsafe extern "C" fn RtlAddFunctionTable<F>(_function: *mut F, _count: u32, _base: u64) -> u8 {
+pub(crate) unsafe extern "system" fn RtlAddFunctionTable<F>(
+    _function: *mut F,
+    _count: u32,
+    _base: u64,
+) -> u8 {
     1
 }
 
-pub(crate) unsafe extern "C" fn RtlDeleteFunctionTable<F>(_function: *mut F) -> u8 {
+pub(crate) unsafe extern "system" fn RtlDeleteFunctionTable<F>(_function: *mut F) -> u8 {
     1
 }
 
@@ -890,6 +894,7 @@ pub(crate) unsafe extern "C" fn IsProcessorFeaturePresent(feature: u32) -> i32 {
     let present = match feature {
         6 | 10 => true,                   // SSE, SSE2
         13 => one.ecx & 1 != 0,           // SSE3
+        14 => one.ecx & (1 << 13) != 0,   // PF_COMPARE_EXCHANGE128 (CMPXCHG16B)
         17 => one.ecx & (1 << 26) != 0,   // XSAVE
         36 => one.ecx & (1 << 9) != 0,    // SSSE3
         37 => one.ecx & (1 << 19) != 0,   // SSE4.1

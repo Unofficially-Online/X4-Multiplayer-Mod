@@ -116,6 +116,10 @@ x4::c_api! {
         hash_hashed: Volatile<i64> = state::HASH_HASHED;
         hash_kept_full: Volatile<i64> = state::HASH_KEPT_FULL;
         hash_kept_bytes: u64 = state::HASH_KEPT_BYTES;
+        pin_stride: c_uint = state::PIN_STRIDE;
+        pin_stride_full: Volatile<i64> = state::PIN_STRIDE_FULL;
+        pin_stride_skipped: Volatile<i64> = state::PIN_STRIDE_SKIPPED;
+        pin_stride_gap: Volatile<i64> = state::PIN_STRIDE_GAP;
         read_local_fast: c_int = state::READ_LOCAL_FAST;
         gate_play_mode: c_int = state::GATE_PLAY_MODE;
         fp_view_image: Volatile<*const u8> = state::FP_VIEW_IMAGE;
@@ -258,6 +262,7 @@ x4::c_api! {
         fn reuse_on_ui_c() -> c_int = "GetCurrentThreadId() == ui_thread";
         fn reset_speech_c() -> f64 = "sclock_again_reset(used)";
         fn mark_radar_reused_c() = "gravidar_again_reused = 1";
+        fn zero_radar_clock_c(armed: c_int) -> c_int = "gravidar_again_zero(armed)";
         fn drop_players_c() -> c_int = "pslot_drop_players()";
         fn reuse_clean_c() -> c_int = "imr.done && !imr.after.ranges";
         fn reuse_stop_watch_c() = "swatch_stop()";
@@ -1056,11 +1061,11 @@ x4::c_api! {
         fn tsnap_after_join_c(manager: Address) -> c_int = "tsnap_after_join(manager)";
         fn tsnap_failure_c() = "InterlockedIncrement64(&tsnap_failures)";
         fn pilot_armed_c() -> c_int = "pilot_armed != 0";
-        fn pilot_before_release_c() -> c_int = "pilot_before_release()";
+        fn pilot_before_release_c() -> c_int = "pilot_before_release() || pilot_split_held()";
         fn pilot_failure_c() = "InterlockedIncrement64(&pilot_failures)";
         fn pilot_stop_c() -> c_uint = "pilot_stop_reason()";
         fn pfire_armed_c() -> c_int = "pfire_armed != 0";
-        fn pfire_before_release_c() -> c_int = "pfire_before_release()";
+        fn pfire_before_release_c() -> c_int = "pilot_split_skip() || pfire_before_release()";
         fn pfire_failure_c() = "InterlockedIncrement64(&pfire_failures)";
         fn pfire_stop_c() -> c_uint = "PFIRE_STOP_REASON";
         fn cr_armed_c() -> c_int = "cr_armed != 0";
@@ -1235,6 +1240,10 @@ x4::c_api! {
         fn death_restored_c() -> f64 = "(double)death_restored";
         fn death_calls_c() -> f64 = "(double)death_calls";
         fn death_failures_c() -> f64 = "(double)death_failures";
+        fn breakup_installed_c() -> f64 = "(double)brk_installed";
+        fn breakup_keyed_c() -> f64 = "(double)brk_keyed";
+        fn breakup_other_c() -> f64 = "(double)brk_other";
+        fn breakup_lost_c() -> f64 = "(double)brk_lost";
         fn bullet_restored_c() -> f64 = "(double)bullet_restored";
         fn bullet_calls_c() -> f64 = "(double)bullet_calls";
         fn bullet_created_c() -> f64 = "(double)bullet_created";
@@ -1322,6 +1331,7 @@ x4::c_api! {
             "rc_installed && (check_turn(CHECK_TURN_RC) || rc_failures) && !rc_check()";
         fn rc_stop_reason_c() -> c_uint = "rc_stop_reason()";
         fn wfire_stop_due_c() -> c_int = "wfire_installed && !wfire_check()";
+        fn brk_tick_c() = "brk_tick()";
         fn erng_stop_due_c() -> c_int = "erng_installed && !erng_check()";
         fn brng_stop_due_c() -> c_int = "brng_installed && !brng_check()";
         fn hwp_stop_due_c() -> c_int = "hwp_installed && !hwp_check()";
@@ -1385,7 +1395,7 @@ x4::c_api! {
         fn hitn_stop_due_c() -> c_int = "!hitn_check()";
         fn pfire_stop_due_c() -> c_int = "!pfire_check()";
         fn patk_stop_due_c() -> c_int = "!patk_check()";
-        fn pilot_stop_due_c() -> c_int = "pilot_armed && pilot_failures";
+        fn pilot_stop_due_c() -> c_int = "pilot_armed && pilot_failures && !pilot_split_held()";
         fn pslot_stop_deferred_c() -> c_int = "pslot_stop_deferred()";
         fn pilot_stop_reason_c() -> c_uint = "pilot_stop_reason()";
         fn laud_frame_c() = "laud_frame()";
@@ -1549,6 +1559,10 @@ x4::c_api! {
         hash_hashed: Volatile<i64> = "hash_hashed";
         hash_kept_full: Volatile<i64> = "hash_kept_full";
         hash_kept_bytes: u64 = "hash_kept_bytes";
+        pin_stride: c_uint = "pin_stride";
+        pin_stride_full: Volatile<i64> = "pin_stride_full";
+        pin_stride_skipped: Volatile<i64> = "pin_stride_skipped";
+        pin_stride_gap: Volatile<i64> = "pin_stride_gap";
         read_local_fast: c_int = "read_local_fast";
         read_local_calls: u64 = "read_local_calls";
         saved_dt_bits: u64 = "saved_dt_bits";

@@ -229,7 +229,8 @@ pub fn capture_spread(lua: &mut Lua) -> i32 {
 
 /// gate.world_spread_status(): the WORLD_HASH_SPREAD row.
 pub fn spread_status_row(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 320];
+    // 320 bytes held the row before cut 2's tail (rows_skip::status, only with X4MP_SPREAD_SKIP on).
+    let mut out = [0u8; 1024];
     let mut row = Row::begin(&mut out);
     spread_status(&mut row);
     let n = row.length();

@@ -173,7 +173,7 @@ static unsigned rid_frames_of(void *caller, uint32_t *frames) {
     const int in_image = (uintptr_t)caller >= low && (uintptr_t)caller < high;
     const uint32_t rva = in_image ? (uint32_t)X4R(caller) : 0;
     if (rid_sealed || rid_load_effect_depth ||
-        (in_image && (rva == RID_LOAD_STACK_RVA || rva == RID_JUNCTION_RVA))) {
+        (in_image && (rva == RID_LOAD_STACK_RVA || rva == RID_JUNCTION_RVA || rva == RID_ACTION_ID_RVA))) {
         void *stack[RID_STACK];
         const USHORT got = unwind_capture(0, RID_STACK, stack, NULL);
         for (USHORT i = 0; i < got; i++) {

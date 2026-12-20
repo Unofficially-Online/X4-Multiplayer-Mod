@@ -209,7 +209,7 @@ def source_inputs(ranges):
     texts = [stripped(f) for f in files + tests]
     macros = L.collect_macros(texts)
     lo, hi = min(a for a, _b in ranges), max(b for _a, b in ranges)
-    data = sorted(v for v in gate_constants(files + tests, macros, lo, hi) if any(a <= v < b for a, b in ranges))
+    data = sorted(v for v in all_constants(files + tests, macros, lo, hi) if any(a <= v < b for a, b in ranges))
     shas = sorted({mm.group(1) for t in texts for mm in SHA.finditer(t)})
     literals = set()
     for f in files + tests:
@@ -251,6 +251,42 @@ def gate_constants(files, macros, lo, hi):
             v = L.evaluate(mm.group(1), macros)
             if v is not None and lo <= v < hi:
                 found[v].add(f.name)
+    return found
+
+
+RUST = ROOT / 'src/native/rust'
+RUST_HEX = re.compile(r'(?<![\w.])0x([0-9a-fA-F][0-9a-fA-F_]*)(?:u8|u16|u32|u64|usize|i8|i16|i32|i64|isize)?(?![\w.])')
+NOT_AN_RVA = 'x4_build_table: not an RVA'
+
+
+def rust_constants(lo, hi, rust=RUST):
+    """Hex literals in [lo, hi) that the Rust sources' code names (x4_needs.rs consts and the like: a module's own
+    9.00 RVAs written as numbers, not as x4::data facts): without them a global only Rust reads got no row and its
+    9.00 RVA was used as it is on the later builds (the bank writer's .bss stacks on 634655, 18 Dec). The generated
+    bindings count through rust_named_facts; a line marked NOT_AN_RVA (a float's bits) is skipped."""
+    found = collections.defaultdict(set)
+    if not rust.is_dir():
+        return found
+    for f in sorted(rust.rglob('*.rs')):
+        if 'target' in f.parts or f.name == 'generated.rs':
+            continue
+        raw = f.read_text(encoding='utf-8', errors='replace').split('\n')
+        code = STRING.sub('""', COMMENT.sub(lambda mm: re.sub(r'[^\n]', ' ', mm.group(0)), '\n'.join(raw))).split('\n')
+        for line, text in zip(raw, code):
+            if NOT_AN_RVA in line:
+                continue
+            for mm in RUST_HEX.finditer(text):
+                v = int(mm.group(1).replace('_', ''), 16)
+                if lo <= v < hi:
+                    found[v].add(f.name)
+    return found
+
+
+def all_constants(files, macros, lo, hi):
+    """gate_constants of the C sources and rust_constants, merged."""
+    found = gate_constants(files, macros, lo, hi)
+    for v, where in rust_constants(lo, hi).items():
+        found[v] |= where
     return found
 
 
@@ -466,6 +502,13 @@ def extent(r, value, d, cap):
             k += 1
         if k < len(keys) and keys[k] < end:
             end = keys[k]
+        # ... and short of a place in the build that another reference (moved by another delta) names there: the
+        # hotfix put .bss globals of one neighbourhood in another order (634655: 0x6cf1d30 went between 0x6cf1d38's
+        # and 0x6cf1d50's new places).
+        for kk in keys[bisect.bisect_left(keys, value - 0x10000):bisect.bisect_right(keys, value + 0x10000)]:
+            t = seen[kk][0]
+            if value + d < t < end + d and seen[kk][0] - kk != d:
+                end = t - d
         return max(value + 1, min(end, value + 0x1000))
     return max(value + 1, r['matcher'].forward(value, min(cap, raw_end), d))
 
@@ -527,7 +570,7 @@ def build(base, build_exe, name, number, steam):
     macros = L.collect_macros(texts)
     ts, te = old.text()
     # 1. every gate RVA
-    consts = gate_constants(files + tests, macros, 0x1000, old.image_size)
+    consts = all_constants(files + tests, macros, 0x1000, old.image_size)
     data_rows, text_notes, unmapped = [], [], []
     changed = sorted(r['changed_ranges'])
     for v, where in sorted(consts.items()):

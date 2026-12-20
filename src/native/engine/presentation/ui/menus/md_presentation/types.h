@@ -23,6 +23,7 @@ static const struct {
                               {"play_sound", 0x2c0abc0u, 0xc1d8e0u},
                               {"set_ambient_sound_state", 0x2c0ac60u, 0xc1e530u}};
 /* Rows of the table the rules below name. */
+#define MDP_SHOW_NOTIFICATION 5u
 #define MDP_OPEN_MENU 6u
 #define MDP_HELP_LAST 4u
 #define MDP_FADE 9u

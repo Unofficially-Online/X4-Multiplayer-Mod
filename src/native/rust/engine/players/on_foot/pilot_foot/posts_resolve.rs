@@ -47,6 +47,17 @@ pub fn aboard_at(player_object: Address, ship: Address, want_pilot: bool) -> boo
     false
 }
 
+/// X4's player read and NOT at the pilot's control position (none, or a post): out of the seat;
+/// false unread: a docked pilot stays docked (pfoot_left_pilot_seat).
+pub fn left_pilot_seat(player_object: Address) -> bool {
+    if player_object.is_null() || base().is_null() {
+        return false;
+    }
+    let Some(position) = player_object.offset(player::CONTROL_POSITION).read::<i32>() else { return false };
+    let Some(pilot) = at(player::global::CONTROL_POSITION_PILOT.rva).read::<i32>() else { return false };
+    position != pilot
+}
+
 /// At a secondary post of `ship` (pfoot_post_aboard).
 pub fn post_aboard(player_object: Address, ship: Address) -> bool {
     aboard_at(player_object, ship, false)
@@ -77,6 +88,12 @@ fn post_other(player_object: Address) -> bool {
 /// (pfoot_at_post).
 pub fn at_post(player_object: Address, ship: Address) -> bool {
     post_aboard(player_object, ship) || post_other(player_object)
+}
+
+/// In the pilot's seat of `ship` while it docks: where X4's fast travel (Shift+D, the undock menu's
+/// 'Go to Ship') puts its player, with no PlayerController (pfoot_docked_seat).
+pub fn docked_seat(player_object: Address, ship: Address) -> bool {
+    ship_docks(ship) && aboard_at(player_object, ship, true)
 }
 
 /// The movement controller's vtable of `ship` (+0x200 movement controller, its first word); None unreadable.

@@ -45,3 +45,13 @@ pub fn reset() {
     STATE.age_faults.store(0, Ordering::Relaxed);
     STATE.age_stopped.set(false);
 }
+
+/// Enter `pilot_walk_camera` on a SCOPE-serialized presentation helper thread.
+pub(crate) fn helper_enter(camera: Address, walking: bool) {
+    chain_set::enter(camera, || walking);
+}
+
+/// Leave `pilot_walk_camera` on a helper thread via CAS restore (skipping frame-thread shake ageing).
+pub(crate) fn helper_leave() {
+    chain_restore::leave_without_age();
+}

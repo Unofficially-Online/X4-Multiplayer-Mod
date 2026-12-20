@@ -39,9 +39,14 @@ static void text_result(lua_State *L, const char *s, size_t n) {
     memcpy(exported, s, n);
     exported[n] = 0;
 }
+/* spread_skip_checks: the runtime ID of a present object X4's find does not give (0: none). */
+static uint64_t *golden_hidden(void) {
+    static uint64_t hidden;
+    return &hidden;
+}
 static void *golden_find(void *map, uint64_t runtime, unsigned mode) {
     TEST(map == (void *)wscen_agent && mode == 4);
-    return wscen_find(runtime);
+    return runtime != 0 && runtime == *golden_hidden() ? NULL : wscen_find(runtime);
 }
 static char text[262144];
 static size_t text_used;
@@ -450,6 +455,89 @@ static void spread_checks(unsigned schema, const wscen_layout *layout) {
          strstr(status, " open=0 "));
     record_checks(schema, layout);
 }
+#ifdef X4MP_RUST_WORLD_HASH /* the cut is Rust's only; the C twin reads every row */
+/* Cut 2 of the spread read (rust session/world_hash/rows_skip.rs, X4MP_SPREAD_SKIP): the cut's counts from
+ * the WORLD_HASH_SPREAD row. */
+typedef struct {
+    unsigned long long skipped, compared, mismatch;
+} skip_count;
+static skip_count skip_counts(void) {
+    char status[1024];
+    skip_count n = {0, 0, 0}; /* no tail: the setting never on, nothing counted */
+    TEST(world_spread_status(status, sizeof(status)) > 0);
+    const char *at = strstr(status, " skipped=");
+    TEST(!at || sscanf(at, " skipped=%llu compared=%llu mismatch=%llu", &n.skipped, &n.compared,
+                       &n.mismatch) == 3);
+    return n;
+}
+/* Three spread cycles (2..5, 6..9 after the world's step 3, 10..13) with the cut's setting `mode`; their
+ * states and summaries into out; `reveal` (not 0): the hidden object is shown before the second cycle. */
+static void skip_cycles(unsigned schema, const wscen_layout *layout, const char *mode, int reveal,
+                        char out[3][2][768]) {
+    int published = 0;
+    TEST(SetEnvironmentVariableA("X4MP_SPREAD_SKIP", mode));
+    spread_reset(schema, layout);
+    for (unsigned cycle = 0; cycle < 3; cycle++) {
+        const uint64_t first = 2 + 4u * cycle;
+        if (cycle == 1) {
+            wscen_step(3);
+            if (reveal) {
+                *golden_hidden() = 0;
+            }
+        }
+        for (uint64_t tick = first; tick < first + 4; tick++) {
+            TEST(world_spread_step(tick, first, first + 3, 0, schema, golden_find, &published));
+            TEST(published == (tick == first + 3));
+        }
+        strcpy(out[cycle][0], world_hash_state);
+        strcpy(out[cycle][1], world_hash_summary);
+    }
+}
+/* Off, fast and verify publish the same states and summaries; fast skips the gone rows, verify compares them
+ * and finds no difference. The control: a present object hidden from the find for a cycle, then shown, is a
+ * row the cut takes for gone; verify counts it (one mismatch), fast publishes another state than off. */
+static void spread_skip_checks(unsigned schema, const wscen_layout *layout) {
+    static char runs[3][3][2][768];
+    static const char *const modes[3] = {"off", "fast", "verify"};
+    *golden_hidden() = 0;
+    for (unsigned m = 0; m < 3; m++) {
+        const skip_count before = skip_counts();
+        skip_cycles(schema, layout, modes[m], 0, runs[m]);
+        const skip_count after = skip_counts();
+        TEST(after.mismatch == before.mismatch);
+        TEST(m != 1 || after.skipped > before.skipped);   /* fast: gone rows not read */
+        TEST(m != 2 || after.compared > before.compared); /* verify: the same rows read and compared */
+        TEST(m == 1 || after.skipped == before.skipped);
+    }
+    for (unsigned m = 1; m < 3; m++) {
+        for (unsigned cycle = 0; cycle < 3; cycle++) {
+            TEST(!strcmp(runs[m][cycle][0], runs[0][cycle][0]));
+            TEST(!strcmp(runs[m][cycle][1], runs[0][cycle][1]));
+        }
+    }
+    /* The control: a present, unwatched saved object (not 77 or 79) hidden for the first cycle. */
+    uint64_t hide = 0;
+    for (unsigned i = 0; i < WSCEN_IDENTITIES && !hide; i++) {
+        if (wscen_saved[i] != 77 && wscen_saved[i] != 79 && wscen_find(wscen_saved_runtime[i])) {
+            hide = wscen_saved_runtime[i];
+        }
+    }
+    TEST(hide != 0);
+    for (unsigned m = 0; m < 3; m++) {
+        *golden_hidden() = hide;
+        const skip_count before = skip_counts();
+        skip_cycles(schema, layout, modes[m], 1, runs[m]);
+        const skip_count after = skip_counts();
+        TEST(after.mismatch - before.mismatch == (m == 2 ? 1u : 0u));
+    }
+    TEST(strcmp(runs[1][1][0], runs[0][1][0]) != 0); /* fast kept the hidden row's gone digests */
+    TEST(!strcmp(runs[2][1][0], runs[0][1][0]));     /* verify read it: off's state */
+    /* Verify read the row present again and cleared its mark; one more verify run reads every row. */
+    skip_cycles(schema, layout, "verify", 0, runs[0]);
+    *golden_hidden() = 0;
+    TEST(SetEnvironmentVariableA("X4MP_SPREAD_SKIP", NULL));
+}
+#endif
 int main(int argc, char **argv) {
     if (argc >= 2) {
         x4_select_file(argv[1]); /* the build of the image the native checks read (x4/builds.h) */
@@ -563,6 +651,10 @@ int main(int argc, char **argv) {
     run(1, &windows);
     spread_checks(2, &windows);
     spread_checks(1, &windows);
+#ifdef X4MP_RUST_WORLD_HASH
+    spread_skip_checks(2, &windows);
+    spread_skip_checks(1, &windows);
+#endif
     if (argc >= 3) {
         FILE *out = fopen(argv[2], "wb");
         TEST(out);

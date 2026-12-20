@@ -48,7 +48,7 @@ M.QUIET={delay=true}
 M.BACKLOG=60                 -- lines kept for the open box
 M.FONT,M.FONTSIZE='Zekton outlined',10
 M.ROW_HEIGHT=18
-M.X,M.BOTTOM,M.WIDTH=0.015,0.74,0.32   -- fractions of the view: the box's left, its bottom, its width
+M.X,M.BOTTOM,M.WIDTH=0.015,0.71,0.32   -- fractions of the view: left, bottom (above X4's lower-left ticker), width
 M.DROP_FRAMES,M.LOBBY_FRAMES,M.PIPE_FRAMES=60,300,600
 -- The players' colours by slot ({r,g,b}): the palette of native_gate_ui_replay_core.lua (loaded before this file in a
 -- session overlay), the same eight here for a chat alone (a test asserts they are equal).
@@ -194,6 +194,23 @@ function M.notice(text,color,kind,show_s)
  if not M.started then return end
  log('CHAT_LOCAL kind='..(kind or 'notice')..' text='..K.pct(text))
  add({segments={{text,color or 'text_lowlight'}},color=color or 'text_lowlight',kind=kind or 'notice',show_s=tonumber(show_s)})
+end
+-- NO BANNERS (owner 19 Dec 2026 12:10): the mod shows nothing of its own on the screen; ONLY what a player must know at
+-- once to keep playing (the session ending or not starting, a save the player asked for that failed) is ONE plain chat
+-- line, at most one per kind per URGENT_GAP_S. The row (CHAT_URGENT) is written every time, shown or not. Out of sync
+-- and the resync lines keep their own chat lines (the probe's mp_menu / resync paths). Returns true when shown.
+M.URGENT_GAP_S=60
+M.urgent_at={}
+function M.urgent(kind,text,color)
+ kind=tostring(kind or 'urgent')
+ local now=tonumber(M.now()) or 0
+ local last=M.urgent_at[kind]
+ local due=M.started==true and (last==nil or now-last>=M.URGENT_GAP_S)
+ log('CHAT_URGENT kind='..kind..' shown='..(due and 1 or 0)..' text='..(K and K.pct(text) or tostring(text)))
+ if not due then return false end
+ M.urgent_at[kind]=now
+ M.notice(text,color or 'text_warning',kind)
+ return true
 end
 local function name_of(k) return M.section and M.section.name_of(k) or K.default_name(k) end
 
@@ -500,7 +517,7 @@ local function box_width()
  return math.floor(math.max(320,math.min(w,(Helper and Helper.scaleX and Helper.scaleX(640)) or 640)))
 end
 local function text_width()
- return box_width()-2*((Helper and Helper.standardTextOffsetx) or 5)-8
+ return box_width()-2*((Helper and Helper.standardTextOffsetx) or 5)-20
 end
 -- A line the HUD box leaves out (M.QUIET): kept for the open box.
 local function quiet(line) return not M.input and M.QUIET[line.kind or ''] end
@@ -569,7 +586,9 @@ local function build(mode)
   startAnimation=false,blurBackground=false,playerControls=not open,useMiniWidgetSystem=not open,keepHUDVisible=true,
   keepCrosshairVisible=not open,enableDefaultInteractions=open,closeOnUnhandledClick=false,viewHelperType=M.VIEW_TYPE})
  if open then frame:setBackground('solid',{color=Color and Color.chat_background or nil}) end
- local lines=frame:addTable(1,{tabOrder=0,x=0,y=0,width=width,highlightMode='off',reserveScrollBar=false,borderEnabled=false})
+ local pad=6
+ local inner=width-2*pad
+ local lines=frame:addTable(1,{tabOrder=0,x=pad,y=4,width=inner,highlightMode='off',reserveScrollBar=false,borderEnabled=false})
  for i=1,count do
   local row=lines:addRow(false,{})
   row[1]:createText(function() return M.row_text(i) end,{font=M.FONT,fontsize=M.FONTSIZE,minRowHeight=M.ROW_HEIGHT,
@@ -577,7 +596,7 @@ local function build(mode)
  end
  local box
  if open then
-  box=frame:addTable(1,{tabOrder=1,x=0,y=lines:getVisibleHeight()+(Helper.borderSize or 3),width=width,highlightMode='off',
+  box=frame:addTable(1,{tabOrder=1,x=pad,y=4+lines:getVisibleHeight()+(Helper.borderSize or 3),width=inner,highlightMode='off',
    reserveScrollBar=false})
   local row=box:addRow(true,{fixed=true})
   row[1]:createEditBox({height=Helper.standardButtonHeight or 23,description='Chat',
@@ -588,9 +607,9 @@ local function build(mode)
   hint[1]:createText('Enter: send    Esc: close    /me, /name, /chatkey, /help',{font=M.FONT,fontsize=M.FONTSIZE-1,color=Color and Color.text_lowlight or nil})
  end
  -- The frame as high as its tables (X4 knows a table's height before it is shown), its bottom where the box sits.
- local height=lines:getVisibleHeight()
+ local height=4+lines:getVisibleHeight()
  if box then height=height+(Helper.borderSize or 3)+box:getVisibleHeight() end
- height=math.min(bottom,height+(Helper.borderSize or 3))
+ height=math.min(bottom,height+(Helper.borderSize or 3)+4)
  frame.properties.height=height
  frame.properties.y=math.max(0,bottom-height)
  M.tables=nil

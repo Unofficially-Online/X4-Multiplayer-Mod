@@ -3,6 +3,12 @@
 
 /// Component virtual method used by the containment checker.
 pub const CONTAIN_SLOT: usize = 616;
+/// Component virtual method testing membership in a class enum.
+pub const IS_CLASS_SLOT: usize = 573;
+/// Byte offset of the 32-bit word holding class 0x49 in a component class table.
+pub const RADAR_CLASS_WORD: usize = 16;
+/// Bit shift of the two-bit entry for class 0x49 within that word.
+pub const RADAR_CLASS_SHIFT: u32 = 18;
 /// Object flags read by the scan before the unit call.
 pub const FLAGS: usize = 0x1e4;
 /// Objects skipped by the scan.
@@ -27,3 +33,5 @@ pub const RIGHT: usize = 16;
 pub const KEY: usize = 32;
 /// Unit returned by the lookup.
 pub const UNIT: usize = 40;
+/// Retired flag checked on an existing unit by the pinned unit maker.
+pub const RETIRED: usize = 0x5c;

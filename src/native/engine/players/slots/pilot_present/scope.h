@@ -115,7 +115,15 @@ static int pres_enter(void) {
     /* the HUD's anchor scene: no head movement of X4's own player in it */
     peye_anchor_enter(p1, pres_camera);
     pwcam_enter(pres_camera, s); /* a walking slot: the camera on its eye, as after X4's own stand-up */
-    /* a walking slot: its interactables, its floor and its inventory (foot.h) */
+    /* Slot k's player inventory pointer on X4's player (seated and on foot alike, so C++ HUD/UI checks such
+     * as SETA, spacesuit upgrades, illegal wares and workbenches read slot k's inventory, not slot 1's). */
+    pres_inventory_open = 0;
+    if (pres_slot >= 2 && pres_foot_inventory_at && s->player) {
+        memcpy(&pres_foot_inventory_saved, p1 + pres_foot_inventory_at, 8);
+        memcpy(p1 + pres_foot_inventory_at, s->player + pres_foot_inventory_at, 8);
+        pres_inventory_open = 1;
+    }
+    /* a walking slot: its interactables and floor (foot.h) */
     pres_foot_enter(p1, s, pres_slot);
     /* its long-range scan's charge ring */
     {
@@ -151,6 +159,13 @@ static void pres_leave(void) {
     scm_present_leave(p1);
     scl_present_leave(p1);
     pres_foot_leave(p1, s);
+    if (pres_inventory_open) {
+        pres_inventory_open = 0;
+        if (memcmp(p1 + pres_foot_inventory_at, s->player + pres_foot_inventory_at, 8)) {
+            InterlockedIncrement64(&pres_foot_moved);
+        }
+        memcpy(p1 + pres_foot_inventory_at, &pres_foot_inventory_saved, 8);
+    }
     pwcam_leave();
     peye_leave();
     if (pres_room_is) {

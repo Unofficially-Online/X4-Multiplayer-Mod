@@ -13,3 +13,5 @@ mod state;
 mod status_write;
 mod times_compute;
 mod types;
+
+pub use times_compute::frame_time;

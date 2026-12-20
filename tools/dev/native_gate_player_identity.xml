@@ -522,5 +522,33 @@
     <raise_lua_event name="'X4LAN_PlayerIdentity.Result'" param="'%s|%s|%s'.[$a.$ordname, $result, $detail]"/>
    </actions>
   </cue>
+  <!-- A player's own company's stations and build storages keep an account of their own, as X4 gives the player
+       faction's (bug-budget, 19 Dec). X4 makes a station's or a build storage's own account when its owner becomes
+       g_PlayerFaction (Container vfunc 718) and points every other owner's at that faction's account. A company
+       x4lan_player<k> is not g_PlayerFaction there, so its station's budget and its construction budget WERE the company
+       account itself: the menus' transfers (TransferPlayerMoneyTo / TransferMoneyToPlayer, applied in the slot's scope)
+       moved money from the company to itself, nothing changed, and the manager spent the company's money directly. Every
+       client runs this at the same ticks (MD in lockstep); the new account starts empty, as player 1's does. Only pool
+       factions that hold an account (own companies; never coop, where every player is `player`). -->
+  <cue name="CompanyAccounts" instantiate="true" checkinterval="2s">
+   <conditions><check_value value="State.$ready"/></conditions>
+   <actions>
+    <do_all exact="16" counter="$i">
+     <set_value name="$f" exact="@State.$byId.{'$x4lan_player' + $i}"/>
+     <do_if value="typeof $f == datatype.faction and $f.hasownaccount">
+      <find_station name="$stations" owner="$f" space="player.galaxy" multiple="true"/>
+      <do_all exact="$stations.count" counter="$j">
+       <set_value name="$s" exact="$stations.{$j}"/>
+       <do_if value="not $s.hasownaccount">
+        <set_object_account object="$s"/>
+       </do_if>
+       <do_if value="$s.buildstorage and not $s.buildstorage.hasownaccount">
+        <set_object_account object="$s.buildstorage"/>
+       </do_if>
+      </do_all>
+     </do_if>
+    </do_all>
+   </actions>
+  </cue>
  </cues>
 </mdscript>

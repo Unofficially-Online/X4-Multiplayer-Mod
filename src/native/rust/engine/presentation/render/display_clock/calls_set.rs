@@ -6,6 +6,7 @@ use x4::{Address, os};
 
 use super::c_api;
 use super::state::STATE;
+use super::times_compute;
 use super::types::SITES;
 
 /// The thread's game time word and the value it held, when the draw at `site` was given the frame's time; None
@@ -15,7 +16,9 @@ pub fn enter(site: c_uint) -> Option<(Address, f64)> {
         return None;
     }
     STATE.calls.bump_at(site as usize);
-    if STATE.frame.valid.get() == 0 || os::thread_id() != c_api::ui_thread() || c_api::render_in_slot() == 0 {
+    let owner = times_compute::owner_thread();
+    let expected = if owner != 0 { owner } else { c_api::ui_thread() };
+    if STATE.frame.valid.get() == 0 || os::thread_id() != expected || c_api::render_in_slot() == 0 {
         return None;
     }
     let now = c_api::thread_time_at();

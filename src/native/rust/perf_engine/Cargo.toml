@@ -1,0 +1,21 @@
+[package]
+name = "perf_engine"
+description = "60 Hz native performance modules: safe no_std Rust on top of x4, decoupled from engine for fast iteration"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+x4 = { path = "../x4" }
+
+# Unit tests only: stand-ins for the core's C and engine imports (cargo test -p perf_engine --lib).
+[dev-dependencies]
+cstubs = { path = "../cstubs", features = ["engine-stubs"] }
+
+[lints]
+workspace = true
