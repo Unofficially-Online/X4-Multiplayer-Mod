@@ -19,8 +19,7 @@ pub fn carry(gun: Address, out: &mut [f32; 3], space: Opaque) -> bool {
         || space.is_null()
         || !c_api::stock_has_transform()
         || !c_api::has_gtr()
-        || x4::os::thread_id() != c_api::ui_thread()
-        || c_api::render_in_slot() == 0
+        || !crate::presentation::render::render_rng::on_slot_thread()
     {
         return false;
     }

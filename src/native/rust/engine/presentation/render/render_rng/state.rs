@@ -3,14 +3,35 @@
 //! reads it by its name in hot hooks and in asm (players/slots/pilot_slots/vtable_copy.h).
 use core::ffi::c_int;
 
-use x4::{AtomicI32, AtomicI64, CText, Cell};
+use x4::{AtomicI32, AtomicI64, AtomicU32, CText, Cell, Ordering, gate, os};
 
 use super::types::Mode;
 
 x4::hub! {
-    /// 1 while the frame thread runs VBI slot 10 (GameRender's Move: UI, animation, every camera): it renders, not
-    /// simulates. Written by the wrapper (interlocked); read by counters that separate presentation callers.
+    /// 1 while VBI slot 10 (GameRender's Move: UI, animation, every camera) runs — either on the frame thread or on
+    /// an X4MP_PICTURE=4 background helper thread. Written by the wrapper (interlocked); paired with `SLOT_THREAD`
+    /// so per-thread scope guards (`view_points`, `nav_local_hold`, `map_specs`, `pilot_aim_present`) recognize the
+    /// active render helper thread without leaking slot-10 scope onto concurrent simulation/pathing threads.
     pub static IN_SLOT: AtomicI32 = AtomicI32::new(0) => "render_rng_in_slot";
+}
+
+/// OS thread ID currently executing VBI slot 10 (`GameRender::Move`), or `0` when outside slot 10.
+pub static SLOT_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// True only on the exact thread currently running VBI slot 10 (`GameRender::Move`), including an
+/// `X4MP_PICTURE=4` background render helper thread. Falls back to `gate::on_frame_thread() && IN_SLOT != 0`
+/// only when `SLOT_THREAD == 0` (legacy unit tests toggling `render_rng_in_slot` directly).
+pub(crate) fn on_slot_thread() -> bool {
+    let tid = os::thread_id();
+    if tid == 0 {
+        return false;
+    }
+    let owner = SLOT_THREAD.load(Ordering::Acquire);
+    if owner != 0 {
+        owner == tid
+    } else {
+        IN_SLOT.load(Ordering::Acquire) != 0 && gate::on_frame_thread()
+    }
 }
 
 /// The module's state (C's file-scope variables, in C's order).
@@ -75,3 +96,33 @@ pub static STATE: State = State {
     failures: AtomicI64::new(0),
     stage: Cell::new(CText::of(c"idle")),
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `on_slot_thread()` recognizes the exact helper thread recorded in `SLOT_THREAD` (even when it is NOT
+    /// the frame thread) and rejects any other thread while `IN_SLOT == 1`.
+    #[test]
+    fn slot_thread_matches_only_active_render_thread() {
+        let me = os::thread_id();
+        assert_ne!(me, 0);
+        SLOT_THREAD.store(0, Ordering::Release);
+        IN_SLOT.store(0, Ordering::Release);
+        assert!(!on_slot_thread());
+
+        // Another thread owns slot 10: current thread must NOT see slot-10 scope even with IN_SLOT == 1.
+        SLOT_THREAD.store(me.wrapping_add(1).max(1), Ordering::Release);
+        IN_SLOT.store(1, Ordering::Release);
+        assert!(!on_slot_thread());
+
+        // Current thread owns slot 10 (e.g. X4MP_PICTURE=4 helper thread): must see slot-10 scope!
+        SLOT_THREAD.store(me, Ordering::Release);
+        assert!(on_slot_thread());
+
+        // Cleanup
+        IN_SLOT.store(0, Ordering::Release);
+        SLOT_THREAD.store(0, Ordering::Release);
+        assert!(!on_slot_thread());
+    }
+}

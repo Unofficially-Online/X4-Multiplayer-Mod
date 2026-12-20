@@ -28,7 +28,7 @@ fn slot() -> Address {
 /// A call on the UI thread in one of this client's own phases or an extra frame, while the hold is on in a
 /// running session past its first tick; never replayed damage, another thread, loading or a stopped gate.
 fn local_preview() -> bool {
-    gate::on_frame_thread()
+    (gate::on_frame_thread() || crate::presentation::render::render_rng::on_slot_thread())
         && STATE.hold.on.load(Ordering::Relaxed) != 0
         && gate::active()
         && gate::boot_phase() == ADMITTED

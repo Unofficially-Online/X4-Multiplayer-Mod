@@ -12,6 +12,7 @@ mod pins_verify;
 mod renders_set;
 mod session_arm;
 mod state;
+pub(crate) use state::on_slot_thread;
 mod status_write;
 mod steps_count;
 mod types;

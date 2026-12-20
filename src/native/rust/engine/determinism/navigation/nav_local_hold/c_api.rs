@@ -32,6 +32,7 @@ pub fn presentation_open() -> bool {
 }
 
 /// The render pass runs in its slot (C's render_rng_in_slot).
+#[allow(dead_code)]
 pub fn render_in_slot() -> bool {
     render_in_slot_c() != 0
 }

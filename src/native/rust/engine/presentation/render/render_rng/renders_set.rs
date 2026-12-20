@@ -9,7 +9,7 @@ use x4::guard::{self, Flow};
 use x4::{Address, CText, Ordering, gate, image, os, tls};
 
 use super::c_api::{self, MoveFn};
-use super::state::{IN_SLOT, STATE};
+use super::state::{IN_SLOT, SLOT_THREAD, STATE};
 use super::steps_count::distance;
 use super::types::{Mode, UNKNOWN_STEPS};
 
@@ -78,6 +78,7 @@ pub(super) fn scoped(pres: Option<(crate::perf::pres_hooks::PresBinding, u32)>, 
         return true;
     }
     let entered = modules_enter();
+    SLOT_THREAD.store(os::thread_id(), Ordering::Release);
     IN_SLOT.swap(1, Ordering::SeqCst);
     guard::finally(
         || match pres {
@@ -91,6 +92,7 @@ pub(super) fn scoped(pres: Option<(crate::perf::pres_hooks::PresBinding, u32)>, 
         },
         || {
             IN_SLOT.swap(0, Ordering::SeqCst);
+            SLOT_THREAD.store(0, Ordering::Release);
             modules_leave(&entered);
             if owner == Some(true) {
                 window::job_scope_give();
@@ -133,6 +135,7 @@ pub fn execute(original: Option<MoveFn>, object: Opaque, word: Word<u64>, insert
             if split {
                 word.set(start);
             }
+            SLOT_THREAD.store(os::thread_id(), Ordering::Release);
             IN_SLOT.swap(1, Ordering::SeqCst);
             c_api::present_render_call(original, object);
             c_api::foot_frame();
@@ -141,6 +144,7 @@ pub fn execute(original: Option<MoveFn>, object: Opaque, word: Word<u64>, insert
         |abnormal| {
             let error = os::last_error();
             IN_SLOT.swap(0, Ordering::SeqCst);
+            SLOT_THREAD.store(0, Ordering::Release);
             modules_leave(&entered);
             after.set(word.get());
             if split {

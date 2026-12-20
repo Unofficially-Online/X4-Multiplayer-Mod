@@ -3,17 +3,18 @@
 use super::c_api;
 use super::types::Scope;
 
-/// The phase of the calling thread: NONE on any other thread than the UI thread, outside the phases, and
-/// inside the claims' damage (the simulation's), in C's order of the flags.
+/// The phase of the calling thread: recognizes `render_rng::on_slot_thread()` (including an `X4MP_PICTURE=4`
+/// background render helper thread), otherwise NONE on any thread other than the UI thread, outside the phases,
+/// and inside the claims' damage (the simulation's), in C's order of the flags.
 pub fn phase() -> Scope {
     let me = x4::os::thread_id();
-    if me != x4::gate::frame_thread() {
-        return Scope::NONE;
-    }
-    let scope = if c_api::presentation_open() {
+    let on_frame = me == x4::gate::frame_thread();
+    let scope = if on_frame && c_api::presentation_open() {
         Scope::PRESENT
-    } else if c_api::render_in_slot() {
+    } else if crate::presentation::render::render_rng::on_slot_thread() {
         Scope::RENDER
+    } else if !on_frame {
+        return Scope::NONE;
     } else if c_api::dispatch_depth() > 0 {
         Scope::DISPATCH
     } else if in_view_call(me) {

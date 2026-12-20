@@ -121,13 +121,24 @@ fn move_or_render(frames: &[u32]) -> UiScope {
     UiScope::NONE
 }
 
-/// Which client-local scope the frame thread is in (NONE: the simulation's own work).
+/// Which client-local scope the calling thread is in (NONE: the simulation's own work).
+/// Checks `render_rng::on_slot_thread()` BEFORE `on_frame_thread()` so VBI slot 10 (`GameRender::Move` /
+/// `HoloMap::Prepare`) offloaded onto an `X4MP_PICTURE=4` background helper thread still reports
+/// `UiScope::RENDER` to `map_specs`, `view_points::ui_filter`, `timed_sweep`, and `anim_listeners` without
+/// leaking `UiScope::RENDER` onto concurrent `MoveWorker` / `PATH_PARALLEL` threads.
 pub fn ui_scope_get() -> UiScope {
-    if !x4::gate::on_frame_thread() || STATE.counts.refreshing.get() != 0 {
+    if STATE.counts.refreshing.get() != 0 {
         return UiScope::NONE;
     }
-    if c_api::presentation_open() != 0 {
+    let on_frame = x4::gate::on_frame_thread();
+    if on_frame && c_api::presentation_open() != 0 {
         return UiScope::PRESENT;
+    }
+    if crate::presentation::render::render_rng::on_slot_thread() {
+        return UiScope::RENDER;
+    }
+    if !on_frame {
+        return UiScope::NONE;
     }
     let view_thread = c_api::view_scope_thread();
     if view_thread != 0 && view_thread == x4::os::thread_id() {
@@ -135,9 +146,6 @@ pub fn ui_scope_get() -> UiScope {
     }
     if c_api::dispatch_depth() > 0 {
         return UiScope::DISPATCH;
-    }
-    if c_api::render_in_slot() != 0 {
-        return UiScope::RENDER;
     }
     let quick = if STATE.ui_stack_override.get().is_some() { 0 } else { c_api::scope_flags_quick() };
     if quick == FLAGS_SHOW_NONE {

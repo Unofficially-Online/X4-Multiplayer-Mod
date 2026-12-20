@@ -33,7 +33,7 @@ fn original() -> RefreshFn {
 /// X4's refresh of controller `nav` called from `ret` (X4's return address): what the caller gets back.
 pub fn route(nav: *mut c_void, a2: *mut c_void, a3: *mut c_void, a4: *mut c_void, ret: Address) -> u64 {
     let me = thread_id();
-    let ui = me == gate::frame_thread();
+    let ui = me == gate::frame_thread() || crate::presentation::render::render_rng::on_slot_thread();
     let controller = Address::new(nav as usize);
     if ui && STATE.hold.on.load(Ordering::SeqCst) != 0 {
         let scope = phase();
