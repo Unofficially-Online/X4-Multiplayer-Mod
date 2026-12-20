@@ -98,6 +98,8 @@ pub struct ThreadState {
     pub threads_ahead: Cell<u64>,
     /// Their largest lead (ms).
     pub threads_lead_ms: Cell<u64>,
+    /// Stale private command-list nodes dropped at the start-menu reset or boot drain.
+    pub again_queue_dropped: Cell<u64>,
 }
 
 /// The overlap (C's overlap.h statics); MoveWorker.
@@ -215,6 +217,7 @@ pub static STATE: State = State {
         early_clamped: Cell::new(0),
         threads_ahead: Cell::new(0),
         threads_lead_ms: Cell::new(0),
+        again_queue_dropped: Cell::new(0),
     },
     overlap: OverlapState {
         mode: AtomicI32::new(0),

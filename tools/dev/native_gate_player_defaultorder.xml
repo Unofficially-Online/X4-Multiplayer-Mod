@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own companies: a ship of a player's company without a commander gets the default order X4 gives player 1's ships
+     (it waits, a docked one at its pad), never an NPC's (bug-shipyard-6).
+
+     When a ship asks for its default order (aiscripts/lib.request.orders: a new ship's first pilot, a pilot whose
+     orders ran out) and has no commander, X4 gives a ship of the player faction a Wait that keeps it docked (not a
+     capital ship), and any other ship an NPC's order: a builder looks for build jobs, an armed ship patrols its zone.
+     In own companies a player 2..N's ships belong to that player's company, which the simulation never reads as the
+     player faction: two ships player 2 bought at a wharf undocked by themselves on Patrol while player 1's two waited
+     docked (game bp1, 19 Dec). Here a ship of a company the identity step listed in global.$X4LAN_Companies (the slot
+     factions' ids, set at the same tick on every client: native_gate_player_staydocked.xml's list) takes the player
+     faction's branch. Nothing listed (coop, the setting off, a game without the gate): the stock test alone. Our own
+     expression only; X4's diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_elseif[@value='not $commander.isoperational']/do_elseif[@value='not $object.isplayerowned']/@value">not $object.isplayerowned and not (@global.$X4LAN_Companies.{'$' + $object.owner.id} == true)</replace>
+</diff>

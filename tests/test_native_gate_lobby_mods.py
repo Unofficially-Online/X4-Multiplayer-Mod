@@ -23,9 +23,12 @@ GREYED = [{'id': 'x4ep1_gamestart_boron1', 'label': 'Emergence', 'why': 'fullscr
           {'id': 'mod_odd_start', 'label': 'A mod start', 'why': 'its definition could not be read'}]
 
 
-def state(host_mods=None, host_starts=None, greyed=None):
-    return views.state_of({'name': 'mods', 'phase': 'idle', 'lines': ['Ready.'], 'host_mods': host_mods,
-                           'host_starts': host_starts, 'host_starts_greyed': greyed})
+def state(host_mods=None, host_starts=None, greyed=None, stamp=1, saved_games=None):
+    row = {'name': 'mods', 'phase': 'idle', 'lines': ['Ready.'], 'host_mods': host_mods,
+           'host_starts': host_starts, 'host_starts_greyed': greyed}
+    if saved_games is not None:
+        row['saved_games'] = saved_games
+    return views.state_of(row, stamp=stamp)
 
 
 @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
@@ -34,8 +37,9 @@ class NativeForm(views.Views):
     def mod_labels(self, drawn):
         return [t for t in drawn.texts() if t.startswith('Mod: ')]
 
-    def mod_dropdowns(self, drawn):
-        return [c for c in drawn.of_type('dropdown') if [o.id for o in fake.lua_list(c.options)] == ['off', 'on']]
+    def mod_buttons(self, drawn):
+        return [c for c in drawn.of_type('button')
+                if str(c.label) in ('On (click to turn off)', 'Off (click to turn on)')]
 
     def find_box(self, g, drawn):
         return next(c for c in drawn.of_type('editbox') if str(g.props_of(c.properties).defaultText).startswith('All '))
@@ -62,9 +66,9 @@ class NativeForm(views.Views):
         drawn = self.show(lua, g, state(FIFTY))
         self.clean(g)
         self.assertEqual(self.mod_labels(drawn), ['Mod: After the Fall (version 315)'])
-        dropdown = self.mod_dropdowns(drawn)[-1]
-        self.assertEqual(g.props_of(dropdown.properties).startOption, 'off')
-        dropdown.handlers.onDropDownConfirmed(None, 'on')
+        toggle = self.mod_buttons(drawn)[-1]
+        self.assertEqual(str(toggle.label), 'Off (click to turn on)')
+        toggle.handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'MOD|after_the_fall|on')
         box = self.find_box(g, drawn)
         box.handlers.onEditBoxDeactivated(None, 'no such mod', None, True, False)
@@ -72,12 +76,90 @@ class NativeForm(views.Views):
         self.assertIn('No mod has this in its name.', drawn.texts())
         drawn.press('Done')                                                     # closed: the filter goes, the short list again
         on = [dict(row, on=row['on'] or row['folder'] == 'after_the_fall') for row in FIFTY]
-        drawn = self.show(lua, g, state(on))
+        drawn = self.show(lua, g, state(on, stamp=2))
         self.clean(g)
         self.assertEqual(self.mod_labels(drawn), ['Mod: Mod number 03 (version 1)', 'Mod: Mod number 07 (version 1)',
                                                   'Mod: After the Fall (version 315)'])
-        self.mod_dropdowns(drawn)[-1].handlers.onDropDownConfirmed(None, 'off')   # off: it leaves the short list
+        self.assertEqual(str(self.mod_buttons(drawn)[-1].label), 'On (click to turn off)')
+        self.mod_buttons(drawn)[-1].handlers.onClick()                          # off: it leaves the short list
         self.assertEqual(self.requests(g)[-1], 'MOD|after_the_fall|off')
+
+    def test_stale_state_poll_does_not_snap_back_pending_mod_toggle(self):
+        lua, g = self.start()
+        g.clock = 10.0
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        drawn.press('Add a mod ...')
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        box = self.find_box(g, drawn)
+        box.handlers.onEditBoxDeactivated(None, 'after', None, True, False)
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        self.mod_buttons(drawn)[-1].handlers.onClick()                          # toggle after_the_fall ON
+        self.assertEqual(self.requests(g)[-1], 'MOD|after_the_fall|on')
+        # In-flight stale poll arrives 0.5 s later with after_the_fall still False: must NOT snap back!
+        g.clock = 10.5
+        drawn = self.show(lua, g, state(FIFTY, stamp=2))
+        self.assertEqual(str(self.mod_buttons(drawn)[-1].label), 'On (click to turn off)')
+        # Launcher catches up at stamp 3 with on=True -> pending entry clears cleanly
+        g.clock = 10.8
+        on = [dict(row, on=row['on'] or row['folder'] == 'after_the_fall') for row in FIFTY]
+        drawn = self.show(lua, g, state(on, stamp=3))
+        self.assertEqual(str(self.mod_buttons(drawn)[-1].label), 'On (click to turn off)')
+        # Toggle OFF, then never confirmed -> expires after MOD_PENDING_S (4 s)
+        g.clock = 11.0
+        self.mod_buttons(drawn)[-1].handlers.onClick()
+        self.assertEqual(self.requests(g)[-1], 'MOD|after_the_fall|off')
+        g.clock = 12.0
+        drawn = self.show(lua, g, state(on, stamp=4))
+        self.assertEqual(str(self.mod_buttons(drawn)[-1].label), 'Off (click to turn on)')
+        g.clock = 16.0
+        drawn = self.show(lua, g, state(on, stamp=5))
+        self.assertEqual(str(self.mod_buttons(drawn)[-1].label), 'On (click to turn off)')
+
+    def test_rapid_mod_toggles_never_swallowed_by_second_click(self):
+        lua, g = self.start()
+        g.clock = 50.0
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        drawn.press('Add a mod ...')
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        box = self.find_box(g, drawn)
+        box.handlers.onEditBoxDeactivated(None, 'after', None, True, False)
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        # Simulate a recent taken request so second_click() has an active window
+        lua.execute("X4LAN_LOBBY.taken = {at = 50.0, text = 'MOD|after_the_fall|on', kind = 'HOST', stamp = 1}")
+        g.clock = 50.1
+        self.mod_buttons(drawn)[-1].handlers.onClick()                          # ON
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        g.clock = 50.2
+        self.mod_buttons(drawn)[-1].handlers.onClick()                          # OFF
+        drawn = self.show(lua, g, state(FIFTY, stamp=1))
+        g.clock = 50.3
+        self.mod_buttons(drawn)[-1].handlers.onClick()                          # ON again
+        self.assertEqual(self.requests(g)[-3:],
+                         ['MOD|after_the_fall|on', 'MOD|after_the_fall|off', 'MOD|after_the_fall|on'])
+
+    def test_continue_section_shows_open_saves_folder_and_desync_description(self):
+        lua, g = self.start()
+        saved = [{
+            'id': 'a' * 16, 'game': 'b' * 16, 'name': 'Terran Coop', 'save': 'desync',
+            'description': 'X4 game - Terran Coop (desync)', 'kind': 'player', 'by': '',
+            'start': 'x4ep1_gamestart_terran1', 'mode': 'coop', 'players': 2, 'names': 'Ana, Tobi',
+            'date': '2026-12-20 08:30', 'when': 'Today 08:30', 'played': '1:15',
+            'note': 'You play player 1 (Ana).', 'slot': 1, 'saves': 1, 'slots': [],
+            'list': [{'id': 'a' * 16, 'kind': 'player', 'save': 'desync',
+                      'description': 'X4 game - Terran Coop (desync)', 'by': '',
+                      'players': 2, 'names': 'Ana, Tobi', 'date': '2026-12-20 08:30',
+                      'when': 'Today 08:30', 'played': '1:15', 'note': 'You play player 1 (Ana).', 'slot': 1}],
+        }]
+        drawn = self.show(lua, g, state(saved_games=saved))
+        self.clean(g)
+        self.assertIn('Open saves folder', drawn.buttons())
+        drawn.press('Open saves folder')
+        self.assertEqual(self.requests(g)[-1], 'OPENSAVES')
+        save_dd = [c for c in drawn.of_type('dropdown')
+                   if any(str(o.id) == 'a' * 16 for o in fake.lua_list(c.options))][0]
+        opt = fake.lua_list(save_dd.options)[0]
+        self.assertTrue(opt.text.startswith('X4 game - Terran'), opt.text)
+        self.assertIn('X4 game - Terran Coop (desync)', opt.mouseovertext)
 
     def test_no_mods_no_rows_and_none_on_says_so(self):
         lua, g = self.start()
@@ -245,9 +327,10 @@ class RowsForm(page.Page):
         lua, g = self.start()
         self.show_rows(lua, g, state(FIFTY))
         ids = self.ids(g)
-        self.assertEqual([i for i in ids if i.startswith('x4lan_lobby_mod')], ['x4lan_lobby_mod_1', 'x4lan_lobby_mod_2',
-                                                                               'x4lan_lobby_modsadd'])
-        self.assertEqual(self.row(g, 'x4lan_lobby_mod_2').name, 'Mod: Mod number 07 (version 1)')
+        self.assertEqual([i for i in ids if i.startswith('x4lan_lobby_mod')],
+                         ['x4lan_lobby_mod_ws_103', 'x4lan_lobby_mod_ws_107', 'x4lan_lobby_modsadd'])
+        self.assertEqual(self.row(g, 'x4lan_lobby_mod_ws_107').name, 'Mod: Mod number 07 (version 1)')
+        self.assertEqual(self.row(g, 'x4lan_lobby_mod_ws_107').value, 'On (click to turn off)')
         self.row(g, 'x4lan_lobby_modsadd').callback()
         self.show_rows(lua, g, state(FIFTY))
         ids = self.ids(g)
@@ -259,7 +342,8 @@ class RowsForm(page.Page):
         self.show_rows(lua, g, state(FIFTY))
         self.assertEqual([self.row(g, i).name for i in self.ids(g) if i.startswith('x4lan_lobby_mod_')],
                          [f'Mod: Mod number {i} (version 1)' for i in range(40, 50)])
-        self.row(g, 'x4lan_lobby_mod_1').callback('x4lan_lobby_mod_1', 'on')
+        self.assertEqual(self.row(g, 'x4lan_lobby_mod_ws_140').value, 'Off (click to turn on)')
+        self.row(g, 'x4lan_lobby_mod_ws_140').callback()
         self.assertEqual(self.requests(g)[-1], 'MOD|ws_140|on')
         self.row(g, 'x4lan_lobby_modsdone').callback()
         self.show_rows(lua, g, state(FIFTY))

@@ -788,11 +788,20 @@ def story_config(session):
     block = (session or {}).get('continue')
     # A continued session's stories run on from the save; only its new players' (the block's late slots) begin, and those
     # of slots that were open in the session that saved and never joined (fresh).
+    # ...and the plot copies a slot that played before gets in it (new_plots: the headquarters plot of a game made before
+    # 19 Dec), alone: that slot's other stories run on from the save (false at their places, so each keeps its code).
     begin = set(stories) | set(plots)
+    whole, new = begin, {}
     if block:
-        begin &= set(block.get('late') or ()) | set(block.get('fresh') or ())
+        whole = set(block.get('late') or ()) | set(block.get('fresh') or ())
+        for k, copy in block.get('new_plots') or ():
+            new.setdefault(int(k), set()).add(copy)
+        begin &= whole | set(new)
     if begin:
         def story_value(k):
+            if k not in whole:
+                return '{' + ','.join(['false'] + [f"'{e['copy']}.{e['cue']}'" if e['copy'] in new.get(k, ()) else 'false'
+                                                   for e in plots.get(k, ())]) + '}'
             story = f"'{stories[k]['script']}.{stories[k]['cue']}'" if k in stories else 'false'
             if k not in plots:
                 return story

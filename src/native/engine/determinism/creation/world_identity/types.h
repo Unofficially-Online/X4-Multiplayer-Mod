@@ -15,7 +15,7 @@ typedef struct {
 
 /* ---- Per-thread caches ---- */
 
-#define WORLD_ID_CACHE_SLABS 16u
+#define WORLD_ID_CACHE_SLABS 32u
 /* power of two (1 MB a slab: about one ID in eight of a 10,000-agent pass shares a line) */
 #define WORLD_ID_CACHE_ENTRIES 65536u
 typedef struct {

@@ -738,7 +738,7 @@ x4::c_api! {
         uirep_other_ship_skipped: Volatile<i64> = STATE.calls.other_ship_skipped;
         uirep_target_swept: Volatile<i64> = STATE.receipt.target_swept;
         uirep_page: *mut u8 = STATE.install.page;
-        uirep_patched: [[u8; 5]; 62] = STATE.install.patched;
+        uirep_patched: [[u8; 5]; 64] = STATE.install.patched;
         uirep_site_patched: [[u8; 5]; 2] = STATE.install.site_patched;
         uirep_arm_why: CText = STATE.install.arm_why;
     }
@@ -782,6 +782,10 @@ x4::c_api! {
             section_ok_c(slot, b, n, capture16, why);
         fn uirep_take(tick: u64, budget: c_uint, out: *mut u8) -> c_uint =
             sections_take::take(tick, slice_mut(out, budget.min(SECTION_MAX as c_uint) as usize));
+        fn uirep_take_fill(tick: u64, budget: c_uint, out: *mut u8) -> c_uint =
+            sections_take::take_fill(tick, slice_mut(out, budget.min(SECTION_MAX as c_uint) as usize));
+        fn uirep_take_room(tick: u64, budget: c_uint) -> c_uint =
+            sections_take::take_room(tick, budget.min(SECTION_MAX as c_uint) as usize);
         fn uirep_stage(slot: c_uint, bytes: *const u8, length: c_uint, now: u64, why: *mut *const c_char) -> c_int =
             flag(sections_stage::stage(slot, slice(bytes, length as usize), now, Why::from_c(why)));
         fn uirep_refusals_text(out: *mut c_char, capacity: usize) -> c_int =
@@ -923,6 +927,7 @@ x4::c_api! {
         fn spec_returns_c(hook: c_uint) -> c_uint = "(unsigned)uirep_spec_of(hook)->returns";
         fn queue_length_c(data: *const u8, n: c_uint) -> c_uint = "uirep_queue_length(data, n)";
         fn build_before_push(op: c_uint) = "uibuild_before_push(op)";
+        fn build_part_head() -> c_uint = "uibuild_part_head()";
         fn bulk_hold_push_c(op: c_uint, data: *const u8, length: c_uint) -> c_int =
             "uibulk_hold_push(op, data, length)";
         fn bulk_take_check(tick: u64) = "uibulk_take_check(tick)";

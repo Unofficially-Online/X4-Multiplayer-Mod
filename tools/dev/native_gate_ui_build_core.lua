@@ -97,6 +97,16 @@ function K.sending_text(arrived,parts)
  return 'Multiplayer: sending this station plan to the other players: part '..arrived..' of '..parts..'.'
 end
 K.SEND_LOST='Multiplayer: the station plan did not reach the other players whole - nothing happened. Confirm it again.'
+-- A part's sequence and index (lockstep_ui_build.h: seq u8, then index and count of 1 byte each, 2 when transfers
+-- are long). The sender cuts a batch's parts where each step's room falls (the replay's take grows a part into the
+-- room it has), so parts differ in size; their count, indices and joined bytes do not. nil for a malformed head.
+function K.part_head(hex,long)
+ local w=long and 2 or 1
+ if type(hex)~='string' or #hex<2*(1+2*w) or not hex:match('^%x+$') then return nil end
+ local index=tonumber(hex:sub(3,4),16)
+ if long then index=index+256*tonumber(hex:sub(5,6),16) end
+ return tonumber(hex:sub(1,2),16),index
+end
 -- Long transfers keep bounds for memory only (lockstep_ui_build.h UIBUILD_BATCH_CAP, UIBUILD_STRINGS_CAP, UIBUILD_RECORDS_CAP;
 -- lockstep_ui_construct.h UICONS_ENTRIES_CAP), far above any station: a change over them says the numbers.
 K.LONG_TOO_LARGE='Multiplayer: that station change is larger than multiplayer can send (at most 8192 modules, 16384 names, 255 calls and 512 KiB in one go) - nothing happened.'
@@ -720,11 +730,12 @@ function K.session(p)
  -- this client's batch that went out (gate.ui_build_flush): one of many parts is being sent (K.SEND_NOTICE_PARTS)
  local function sent()
   if not gate.ui_build_sent then return end
-  local parts,seq=gate.ui_build_sent()
+  local parts,seq,bytes=gate.ui_build_sent()
   if not parts then return end
   if parts<K.SEND_NOTICE_PARTS then return end   -- a short batch: no notice (an earlier long one keeps its own)
   S.sending={parts=parts,seq=seq,at=S.tick or 0}
-  log('UI_BUILD_SENDING tick='..tostring(S.tick or '-')..' parts='..parts..' seq='..tostring(seq))
+  -- bytes: the parts' data (check and batch); the step its first part arrives is in UI_BUILD_SENT / UI_BUILD_WHOLE
+  log('UI_BUILD_SENDING tick='..tostring(S.tick or '-')..' parts='..parts..' seq='..tostring(seq)..' bytes='..tostring(bytes or '-'))
   if K.SEND_NOTICES and p.notify then pcall(p.notify,K.sending_text(0,parts)) end
  end
  S.sent=sent
@@ -876,16 +887,31 @@ function K.session(p)
   return ok,ok and name..'('..tostring(args[1])..','..tostring(args[2])..')' or name..' '..tostring(result)
  end
  -- A part at its apply (the replay core's S.apply, every client, slot and call order): the batch runs when whole.
+ -- A batch's parts as they arrive, per slot (every client alike): its first part's step, parts and data bytes;
+ -- K.part_head: seq, index, count (3 bytes; 5 for long transfers).
+ S.rx=S.rx or {}
  function S.apply_part(slot,hex,tick)
+  local seq,index=K.part_head(hex,p.long)
+  local rx=S.rx[slot]
+  if index==0 or not rx or rx.seq~=seq then rx={seq=seq,first=tick,parts=0,bytes=0};S.rx[slot]=rx end
+  rx.parts=rx.parts+1;rx.bytes=rx.bytes+math.max(#hex/2-(p.long and 5 or 3),0)
   local whole,why=gate.ui_build_part(slot,hex,tick)   -- whole: why is then the batch's sequence
   if whole==nil then
-   log('UI_BUILD_DROPPED tick='..tick..' slot='..slot..' why='..tostring(why))
+   -- one row per lost batch: the later parts of a batch already dropped are dropped silently, alike everywhere
+   if not (rx.dropped and index~=0) then
+    log('UI_BUILD_DROPPED tick='..tick..' slot='..slot..' why='..tostring(why)..' seq='..tostring(seq)..' index='..tostring(index))
+   end
+   rx.dropped=true
    if slot==own_slot and S.sending then lost(tick,why) end
    return false,'dropped '..tostring(why)
   end
   if whole==0 then return true,'part' end
+  -- the batch is whole on every client at this step: its data bytes, parts and steps from its first part
+  local tail=' bytes='..rx.bytes..' first='..rx.first..' steps='..(tick-rx.first)
+  log('UI_BUILD_WHOLE tick='..tick..' slot='..slot..' seq='..tostring(why)..' parts='..rx.parts..tail)
+  S.rx[slot]=nil
   if slot==own_slot and S.sending and (why==nil or why==S.sending.seq) then
-   log('UI_BUILD_SENT tick='..tick..' parts='..S.sending.parts..' seq='..tostring(S.sending.seq))
+   log('UI_BUILD_SENT tick='..tick..' parts='..S.sending.parts..' seq='..tostring(S.sending.seq)..tail)
    S.sending=nil
   end
   S.applying=true

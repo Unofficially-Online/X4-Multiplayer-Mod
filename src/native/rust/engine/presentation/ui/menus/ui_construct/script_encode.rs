@@ -5,7 +5,8 @@ use x4::{Address, CText};
 
 use super::c_api::{self, Writer};
 use super::names_read::{find_connection, find_macro};
-use super::plan_encode::{head_write, transform_write};
+use super::plan_encode::head_write;
+use super::plan_v2::{self, Entry2};
 use super::state::STATE;
 use super::types::{ENTRIES_MAX, NONE, SPEC_BYTES, SPEC_FIELDS, TRANSFORM_WORDS};
 
@@ -70,10 +71,12 @@ pub fn spec_write(w: Writer, container: u64, spec: CText) {
         text[spec.len()] = 0;
         split::<ENTRIES_MAX>(text, 0, b';', true)
     });
-    w.u32(0);
+    let mut out = w;
+    plan_v2::varint_write(&mut out, 0);
     w.u8(0);
-    w.u16(count as u32);
+    plan_v2::varint_write(&mut out, count as u64);
     let mut macros = [Address::NULL; ENTRIES_MAX];
+    let mut previous = 0;
     for (index, &row) in rows[..count].iter().enumerate() {
         if w.failed() {
             break;
@@ -83,18 +86,20 @@ pub fn spec_write(w: Writer, container: u64, spec: CText) {
             w.set_why(c"spec");
             return;
         }
-        if !row_write(w, &fields, index, &mut macros) {
+        if !row_write(w, &fields, index, &mut macros, &mut previous) {
             return;
         }
     }
 }
 
-/// Row `index` of a scripted plan into the record: false when it is refused (the writer's why is set).
+/// Row `index` of a scripted plan into the record (`previous`: the last present ID): false when it is refused
+/// (the writer's why is set).
 fn row_write(
-    w: Writer,
+    mut w: Writer,
     fields: &[usize; SPEC_FIELDS],
     index: usize,
     macros: &mut [Address; ENTRIES_MAX],
+    previous: &mut u64,
 ) -> bool {
     let text = STATE.spec_text.0.load();
     let none = |at: usize| field(&text, at) == b"-";
@@ -104,20 +109,16 @@ fn row_write(
         w.set_why(c"macro");
         return false;
     }
-    w.u64(0);
-    w.text_at(c_api::spec_text_at(name), false);
     let has_connection = !none(connection);
     if has_connection && find_connection(macros[index], field(&text, connection)).is_null() {
         w.set_why(c"connection");
         return false;
     }
-    w.text_at(if has_connection { c_api::spec_text_at(connection) } else { Address::NULL }, true);
     let pred = if none(predecessor) { NONE } else { c_api::parse_unsigned(c_api::spec_text_at(predecessor)) };
     if pred != NONE && pred as usize >= index {
         w.set_why(c"order");
         return false;
     }
-    w.u16(pred);
     let has_predecessor_connection = !none(predecessor_connection);
     if has_predecessor_connection
         && (pred == NONE
@@ -126,9 +127,7 @@ fn row_write(
         w.set_why(c"connection");
         return false;
     }
-    let at =
-        if has_predecessor_connection { c_api::spec_text_at(predecessor_connection) } else { Address::NULL };
-    w.text_at(at, true);
+    let text_at = |set: bool, at: usize| if set { c_api::spec_text_at(at) } else { Address::NULL };
     let mut v = [0f32; TRANSFORM_WORDS];
     v[0] = c_api::parse_float(c_api::spec_text_at(x));
     v[1] = c_api::parse_float(c_api::spec_text_at(y));
@@ -137,8 +136,16 @@ fn row_write(
     v[4] = 1.0;
     v[9] = 1.0;
     v[14] = 1.0;
-    transform_write(w, &v.map(f32::to_bits));
-    w.u8(0);
+    let row = Entry2 {
+        id: 0,
+        macro_name: c_api::spec_text_at(name),
+        connection: text_at(has_connection, connection),
+        predecessor: pred,
+        predecessor_connection: text_at(has_predecessor_connection, predecessor_connection),
+        transform: v.map(f32::to_bits),
+        flags: 0,
+    };
+    plan_v2::entry_write(&mut w, previous, index, &row);
     true
 }
 

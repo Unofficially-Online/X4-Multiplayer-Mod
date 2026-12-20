@@ -1044,8 +1044,8 @@ class AdaptiveSimulationTests(unittest.TestCase):
                 self.assertLess(eight, slow)
                 self.assertGreater(sixteen, hz-0.5)
                 self.assertEqual(narrow.barrier.schedule.entries, wide.barrier.schedule.entries)
-                self.assertEqual((narrow.barrier.fwd_total, wide.barrier.fwd_total), (8, 16))
-                self.assertIn(' window=16 ', ' '.join(wide.notices))
+                self.assertEqual((narrow.barrier.fwd_total, wide.barrier.fwd_total), (8, adaptive.FORWARD_MAX))
+                self.assertIn(f' window={adaptive.FORWARD_MAX} ', ' '.join(wide.notices))
 
     def test_players_who_are_all_far_are_held_by_the_input_window_instead(self):
         """What the wider window does not change: pings that are equal and large meet the input window's own maximum (k = 8)."""
@@ -1066,7 +1066,7 @@ class AdaptiveSimulationTests(unittest.TestCase):
         sim = AdaptiveSession(ticks=700, kmax=8, up=way, down=way, loss=.03, seed=7, forward=True).run()
         self.assertEqual(sim.barrier.summary()['verdict'], 'pass')
         self.assert_exact(sim)
-        self.assertEqual(sim.barrier.fwd_total, 16)
+        self.assertEqual(sim.barrier.fwd_total, adaptive.FORWARD_MAX)
 
     def test_the_window_is_granted_before_the_plan_only_and_to_the_reporting_address(self):
         b = adaptive.AdaptiveBarrier(TOKEN, clients=2, kmax=8, tick_hz=30, forward=True)
@@ -1077,7 +1077,7 @@ class AdaptiveSimulationTests(unittest.TestCase):
         self.assertEqual(b.fwd_can, {})
         b.receive(f'NGFWDON|5|{TOKEN}|1|16'.encode(), address(1), 0.0)
         self.assertEqual(b.fwd_can, {1: 16})
-        for bad in (7, 17, 16.0):
+        for bad in (7, adaptive.FORWARD_MAX + 1, float(adaptive.FORWARD_MAX)):
             with self.assertRaises(ValueError):
                 adaptive.AdaptiveBarrier(TOKEN, clients=2, kmax=8, forward=True, forward_max=bad)
 
@@ -1107,7 +1107,7 @@ class AdaptiveSimulationTests(unittest.TestCase):
         self.assertTrue(all(c >= r-12 for r, c in zip(runs, checked)), results)   # and their permits confirm them
         # (the player beside the relay mostly has its permit first: its partner's report reaches the relay one way earlier)
         summary = sim.barrier.summary()['adaptive']
-        self.assertEqual(summary['forward'], 12)                  # the window of 16, less k
+        self.assertEqual(summary['forward'], adaptive.FORWARD_MAX - 4)                  # the window of FORWARD_MAX, less k
         self.assertGreater(summary['forwarded'], 1000)
 
     def test_forwarding_keeps_inputs_exact_under_jitter_and_loss(self):
@@ -2007,7 +2007,7 @@ class DelayRuleTests(unittest.TestCase):
                                   margin_ms=10*x, delay_pace_loss=pace_loss).run()
             self.assertEqual(sim.barrier.summary()['verdict'], 'pass', pace_loss)
             self.assertTrue(sim.barrier.schedule.follow)
-            self.assertEqual(sim.barrier.fwd_total, 16)
+            self.assertEqual(sim.barrier.fwd_total, adaptive.FORWARD_MAX)
             self.assert_exact(sim)
             results[pace_loss] = (sim.barrier.schedule.entries[-1][1], sim.rate(1, first=500), sim.rate(2, first=500))
         (cover, *cover_rates), (short, *short_rates) = results[None], results[adaptive.DELAY_PACE_LOSS]

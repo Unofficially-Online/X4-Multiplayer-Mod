@@ -63,10 +63,10 @@ D.ON={
  {'native_gate_order_state',true,'','order queues in the digest (ui/native_gate_orders.lua)'},
  {'native_gate_fleet_state',true,'','fleet membership in the digest (ui/native_gate_fleet.lua)'},
  {'native_gate_rng_schema',2,'','the gate RNG schema is checked every tick (a mismatch stops the session)'},
- {'native_gate_world_hash_stride',1800,'','census: the world digest joins the report every 1800 ticks (a split stops at the relay)'},
+ {'native_gate_world_hash_stride',3600,'','census: the world digest joins the report every 3600 ticks (30 s at 120 Hz; a split stops at the relay)'},
  {'native_gate_world_hash_schema','WORLD_IMPORTED_2','native_gate_world_hash_stride','census with the enriched navigation fields'},
  {'native_gate_world_hash_shields','canonical','native_gate_world_hash_stride','census shields in canonical form'},
- {'native_gate_world_hash_spread',900,'native_gate_world_hash_stride !native_gate_world_rolling_slices !native_gate_world_nav_stride !native_gate_world_pages_window !native_gate_motion_watch_zones !native_gate_hybrid !native_gate_world_static','census read in parts over the 900 ticks before each stride tick (about 1 ms a tick) instead of in one step (0.75-0.9 s every 1800 ticks); the same objects and roots, each object read at its part tick on every client (lockstep_world_hash.h); also in games with open drop-in slots (native_gate_world_hash_join): the capture at a join T+1 stays one full read, at the join only'},
+ {'native_gate_world_hash_spread',1800,'native_gate_world_hash_stride !native_gate_world_rolling_slices !native_gate_world_nav_stride !native_gate_world_pages_window !native_gate_motion_watch_zones !native_gate_hybrid !native_gate_world_static','census read in parts over the 1800 ticks before each stride tick instead of in one step; the same objects and roots, each object read at its part tick on every client (lockstep_world_hash.h); also in games with open drop-in slots (native_gate_world_hash_join): the capture at a join T+1 stays one full read, at the join only'},
  {'native_gate_world_record',8,'native_gate_world_hash_stride !native_gate_world_rolling_slices','the objects each of the last eight census captures changed, beside the log (x4lan-census-<k>.txt, about 2 MB per capture, made and written on a writer thread): a census split of a live game names its objects (tools/dev/census_record_diff.py, lockstep_world_hash.h)'},
  {'native_gate_path_determinism',3,'native_gate_serial_pathing','navigation stamps and pathing budget fixed'},
  -- A ship's navigation state (its refresh stamp, bank cursor, re-parent and events) is refreshed by the walk above only, never
@@ -120,6 +120,7 @@ D.ON={
  -- of a step there: 3.6 ms ('after') -> 0.33 ms ('shadow'). Every client of a session takes the same value (a mixed
  -- Windows/Linux session: off, the Linux gate has no twin).
  {'native_gate_gravidar_overlap','shadow','native_gate_radar_serial native_gate_serial_pathing','the Gravidar pass beside the pathing pass, its radar reads as at the publish (copies on first read, first write and replace): what the serial order reads, about 3 ms less Gravidar wait a step'},
+ {'native_gate_gravidar_first',true,'native_gate_gravidar_overlap','the radar pass published before the first drain of the route calculator (determinism/scripts/radar/gravidar.h)'},
  -- X4 makes its pathing batches from the PC's job thread count (a 32-thread PC: 10 + 20 batches, a 24-thread one 8 + 14) and
  -- deals the ships into them round-robin, so the path budget's full updates went to other ships on another PC. 30 is the
  -- layout every one-PC test ran with (determinism/threads/worker_layout.h).
@@ -163,6 +164,7 @@ D.ON={
  {'native_gate_script_rng_unmapped','key','native_gate_script_rng','AI owners without a portable ID keyed by marker and rank'},
  {'native_gate_ai_schedule',true,'','AI scripts scheduled in a fixed order'},
  {'native_gate_gravidar_scanned',true,'native_gate_gravidar_overlap','the radar pass sorts the zones of the sectors it scans alone (the same simulation, a client own choice)'},
+ {'native_gate_gravidar_turn',40,'native_gate_gravidar_overlap native_gate_ai_schedule','the radar scans a 40th of the sectors without a player in a pass (3 Hz at 120 Hz; determinism/scripts/radar/gravidar_turn.h; every client alike)'},
  {'native_gate_md_timed_rng',true,'','MD timed cues keyed'},
  {'native_gate_md_resume_rng',true,'','MD resumed cues keyed'},
  {'native_gate_ai_wait_rng',true,'native_gate_world_identities','load-time AI waits keyed'},
@@ -262,7 +264,7 @@ D.ON={
  {'native_gate_view_ui','block','native_gate_view_points native_gate_runtime_ids_local','UI view queries blocked in the simulation'},
  {'native_gate_mass_traffic','sync','','mass traffic joined at the gate'},
  {'native_gate_region_pass','sync','','region passes joined at the gate'},
- {'native_gate_pass_stride',2,'native_gate_mass_traffic=sync','traffic and region passes every 2 ticks'},
+ {'native_gate_pass_stride',4,'native_gate_mass_traffic=sync','traffic and region passes every 4 ticks (30 Hz at 120 Hz)'},
  -- 4 Dec (the user's game: one temporary zone more on one client right after a sector change, the rid part apart for
  -- good; the third time of this class): a region cell's zone is the simulation's live zone at the cell centre, else the
  -- zone the region made there that is not in its sector yet, else a new one; never X4's lookup on the published view.
@@ -322,7 +324,7 @@ D.ON={
  {'native_gate_crash_note',true,'','fail loudly: an unhandled exception leaves a CRASH line (x4lan-crash.txt)'},
  {'native_gate_step_watch',2000,'native_gate_crash_note','fail loudly: X4 holding the main thread 2 s or longer leaves STEP_HANG lines (both stacks, memory, I/O, CPU, UTC) in x4lan-crash.txt'},
  {'native_gate_lookahead',1,'@wire3','protocol 4: a permit window of 1 tick (render frames, own-ship prediction and wire crypto need a fixed window)'},
- {'native_gate_tick_dynamic','20:60','native_gate_tick_hz native_gate_lookahead !native_gate_peer_window !native_gate_wire_crypto','the step rate is the highest the slowest client holds with room for extra frames, within 20..60 (from native_gate_tick_hz): the relay decides from every client load and every client switches dt at the same step (lockstep_tick_rate.h; Windows gate, off in mixed sessions)'},
+ {'native_gate_tick_dynamic','20:120','native_gate_tick_hz native_gate_lookahead !native_gate_peer_window !native_gate_wire_crypto','the step rate is the highest the slowest client holds with room for extra frames, within 20..120 (from native_gate_tick_hz): the relay decides from every client load and every client switches dt at the same step (lockstep_tick_rate.h; Windows gate, off in mixed sessions)'},
  {'native_gate_lookahead_max',4,'native_gate_lookahead=adaptive','adaptive input delay (protocol 5): on only when the session sets native_gate_lookahead=adaptive (relay --adaptive)'},
  {'native_gate_adaptive_forward','@configured','native_gate_lookahead=adaptive','relay forwarding (protocol 5 extension 2): the input lag covers the slowest pair of players, not each round trip; on when the launcher sets it with the relay --adaptive-forward (X4LS_ADAPTIVE_FORWARD)'},
  {'native_gate_p2p','@configured','native_gate_adaptive_forward','peer-to-peer input paths (protocol 5 extension 3): each proposal also goes direct to every other player and the delay covers the best path of each pair; on when the launcher sets it with the relay --adaptive-p2p (X4LS_P2P=1)'},
@@ -983,9 +985,7 @@ D.EXCLUDED={
  {'native_gate_again_release_players','with native_gate_again: the extra players of the first session released to X4 at the start menu after its teardown (test only, norestart-3): off'},
  {'native_gate_inplace_left','the continued games that can still load in these X4s (the launcher writes it in a resync-in-place game; the pages then say X4 stays open): words only, not a session default'},
  {'native_gate_cpu_core','a core of its own for the simulation thread (lockstep_cpu_home.h; wall-clock only): a candidate, off until measured in a session'},
- {'native_gate_gravidar_turn','the radar scans a 20th or 40th of the sectors without a player in a pass, not a tenth (lockstep_gravidar_turn.h; every client alike): off, with native_gate_gravidar_scanned it parted a battle (6 Dec)'},
  {'native_gate_gravidar_players','every player has its sector scanned in every radar pass, as X4 does for player 1 (lockstep_gravidar_players.h; every client alike): proven in sync, off until the other sectors cost less (6 Dec, a busy save: +1.3 ms a step)'},
- {'native_gate_gravidar_first','the radar pass published before the first drain of the route calculator (lockstep_gravidar.h): a candidate, off until its live proof'},
  {'native_gate_test_privacy_ok','test of the privacy notice: the probe presses the OK of the start-menu notice (docs/X4-BUILDS.md)'},
  {'native_gate_cross_build','X4 builds play together (no X4_BUILD entry in the boot digest): only once a mixed-build census has shown them equal (docs/X4-BUILDS.md)'},
  {'native_gate_foot_avatar_landing','after a lift ride, check that the visible figure remains in the room its player entered'},

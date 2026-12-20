@@ -243,13 +243,14 @@ fn read_turret_snap(turret: usize) -> Option<TurretSnap> {
     })
 }
 
-/// Read a guarded `ScriptValSnap` from X4 `Scripts::Value` pointer `ptr`.
+/// Read a guarded `ScriptValSnap` from X4 `Scripts::Value` pointer `ptr` in one 16-byte read.
+#[inline]
 fn read_script_val(ptr: usize) -> Option<ScriptValSnap> {
     if ptr == 0 {
         return None;
     }
-    let base = Address::new(ptr);
-    Some(ScriptValSnap { tag: base.read::<u32>()?, payload: base.offset(8).read::<u64>()? })
+    let words = Address::new(ptr).read::<[u64; 2]>()?;
+    Some(ScriptValSnap { tag: words[0] as u32, payload: words[1] })
 }
 
 /// Build an exact deterministic `CacheKey` for `U::Zone::ContainsPosition`, or `None` to fail closed.

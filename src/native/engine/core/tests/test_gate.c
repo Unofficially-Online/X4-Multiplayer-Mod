@@ -1318,6 +1318,7 @@ static void test_actor_registry_roles(void) {
 #include "presentation/ui/tests/test_ui_frames.h"
 #include "x4/tests/graphics/test_ui_half.h"
 #include "core/net/tests/test_adaptive.h"
+#include "core/net/tests/test_bulk_lane.h"
 #include "core/tests/test_tick_rate.h" /* the dynamic step rate (core/tick_rate.h) */
 #include "core/net/tests/test_wire_crypto_gate.h"
 #include "presentation/render/tests/test_render_display.h"
@@ -1339,6 +1340,7 @@ static void test_actor_registry_roles(void) {
 #include "determinism/creation/tests/test_guidance_local.h"
 #include "determinism/random/tests/test_swarm_seed.h"
 #include "x4/tests/loading/test_slot_walk.h"
+#include "x4/tests/scripts/test_region_spawn.h"
 #include "determinism/random/tests/test_frame_word.h"
 #include "x4/tests/test_fpc_seat.h"
 #include "x4/ui/tests/test_ui_plan_events.h"
@@ -2106,6 +2108,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_load_steer();
     test_load_keys();
     test_slot_walk();
+    test_region_spawn();
     test_frame_word();
     test_motion_digest();
     test_physics_trace();
@@ -2197,6 +2200,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_ui_frames();
     test_ui_half();
     test_adaptive();
+    test_bulk_lane();
     test_tick_rate();
     test_wire_crypto_gate();
     test_render_display();
@@ -3618,11 +3622,13 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         brk_tick();
         assert(brk_lost == lost);
         brk_restore();
-        assert(!brk_installed && !brk_owned && *(void **)(X4P(BRK_ASTEROID_ENTRY)) == X4P(BRK_ASTEROID_BREAKUP) &&
+        assert(!brk_installed && !brk_owned &&
+               *(void **)(X4P(BRK_ASTEROID_ENTRY)) == X4P(BRK_ASTEROID_BREAKUP) &&
                *(void **)(X4P(BRK_MINING_NODE_ENTRY)) == X4P(BRK_MINING_NODE_BREAKUP));
         *(void **)(X4P(BRK_MINING_NODE_ENTRY)) = NULL; /* another build or another hook: refused */
         brk_tick();
-        assert(brk_refused && !brk_installed && *(void **)(X4P(BRK_ASTEROID_ENTRY)) == X4P(BRK_ASTEROID_BREAKUP));
+        assert(brk_refused && !brk_installed &&
+               *(void **)(X4P(BRK_ASTEROID_ENTRY)) == X4P(BRK_ASTEROID_BREAKUP));
         brk_refused = 0;
         *(void **)(X4P(BRK_MINING_NODE_ENTRY)) = X4P(BRK_MINING_NODE_BREAKUP);
         brk_word_at = brk_word;

@@ -14,6 +14,15 @@ fn due(pace: &PaceState, step: u64, freq: i64, hz: c_uint) -> i64 {
     pace.origin.wrapping_add((step as i64).wrapping_mul(freq) / i64::from(hz))
 }
 
+/// Late-input slip cushion in microseconds: 2 ms at 20..=83 Hz, scaled to `step_us / 6` at higher rates (~1.38 ms at 120 Hz).
+pub fn slip_cushion_us(hz: c_uint) -> i64 {
+    if hz == 0 {
+        return PACE_SLIP_CUSHION_US;
+    }
+    let step_us = 1_000_000 / i64::from(hz);
+    PACE_SLIP_CUSHION_US.min(step_us / 6)
+}
+
 /// Inputs held after the next deadline move the origin once by the lateness plus a cushion (the clock takes
 /// their phase); true when it moved.
 pub fn slip(pace: &mut PaceState, inputs_at: i64, freq: i64, hz: c_uint) -> bool {
@@ -24,8 +33,9 @@ pub fn slip(pace: &mut PaceState, inputs_at: i64, freq: i64, hz: c_uint) -> bool
     if inputs_at <= deadline || inputs_at.wrapping_sub(deadline) > catchup(freq) {
         return false;
     }
+    let cushion_us = slip_cushion_us(hz);
     let slip =
-        inputs_at.wrapping_sub(deadline).wrapping_add(freq.wrapping_mul(PACE_SLIP_CUSHION_US) / 1_000_000);
+        inputs_at.wrapping_sub(deadline).wrapping_add(freq.wrapping_mul(cushion_us) / 1_000_000);
     pace.origin = pace.origin.wrapping_add(slip);
     pace.slips = pace.slips.wrapping_add(1);
     pace.slipped = pace.slipped.wrapping_add(slip);
@@ -105,4 +115,21 @@ fn a_second_slip_discards_open_debt() {
     assert_eq!((pace.debt, pace.debt_paid, pace.holds), (24000, 6000, 0));
     assert!(slip(&mut pace, 240000, freq, 30));
     assert_eq!((pace.debt, pace.debt_dropped), (0, 1));
+}
+
+/// The slip cushion stays 2.0 ms at 30-60 Hz and tightens to step_us / 6 (~1.38 ms) at 120 Hz.
+#[test]
+fn slip_cushion_scales_above_83hz() {
+    assert_eq!(slip_cushion_us(20), PACE_SLIP_CUSHION_US);
+    assert_eq!(slip_cushion_us(30), PACE_SLIP_CUSHION_US);
+    assert_eq!(slip_cushion_us(60), PACE_SLIP_CUSHION_US);
+    assert_eq!(slip_cushion_us(90), 1851);
+    assert_eq!(slip_cushion_us(120), 1388);
+    let mut pace = PaceState::default();
+    let freq = 1_000_000;
+    assert_eq!(deadline(&mut pace, 10_000, freq, 120), 0);
+    // Step 1 deadline is 10_000 + 8_333 = 18_333; inputs arriving at 19_000 are 667 us late.
+    assert!(slip(&mut pace, 19_000, freq, 120));
+    assert_eq!(pace.slipped, 667 + 1388);
+    assert_eq!(pace.origin, 10_000 + 667 + 1388);
 }

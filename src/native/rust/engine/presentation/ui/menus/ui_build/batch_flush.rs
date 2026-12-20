@@ -72,6 +72,12 @@ fn parts_push(parts: usize, total: usize) -> usize {
     pushed
 }
 
+/// The head of this module's parts: seq, index and count, one byte each (the short format; long transfers are
+/// refused at arming here). The replay's take grows a part into a section's room by it (C's uibuild_part_head).
+pub fn part_head() -> u32 {
+    PART_HEAD as u32
+}
+
 /// Before the replay queues event `op`: an event of another family closes the open batch first (call order across
 /// families).
 pub fn before_push(op: u32) {

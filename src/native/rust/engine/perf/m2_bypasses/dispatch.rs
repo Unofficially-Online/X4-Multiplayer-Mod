@@ -27,9 +27,21 @@ const OFF_ATT_MOVE_ANIM: usize = 0x1ec;
 const OFF_DESTRUCTIBLE_244: usize = 0x244;
 /// `Destructible` primary/secondary physics pointers (`[u64; 2]` at `+0x260` and `+0x268`).
 const OFF_PHYS_260: usize = 0x260;
+/// `Destructible` current hull points (`f64` at `+0x280`, read by `0xf08e0`).
+const OFF_DESTRUCTIBLE_HULL: usize = 0x280;
 
 /// `Macro` inner immutable data block pointer (`u64` at `+0x18`).
 const OFF_MACRO_DATA: usize = 0x18;
+/// `Macro` class identifier (`u32` at `+0x44`, `0x0b` = `BulletMacro` checked by `0x81f380`).
+const OFF_MACRO_CLASS_ID: usize = 0x44;
+/// `BulletMacro` class ID verified in `0x81f3c5..0x81f3ea` (`test [class_bits], 0xc00000`).
+const CLASS_ID_BULLET_MACRO: u32 = 0x0b;
+/// `DestructibleMacroData` maximum hull (`f64` at `+0x398`, read by `0xf08fb`).
+const OFF_DESTRUCTIBLE_MAX_HULL: usize = 0x398;
+/// `DestructibleMacroData` indestructible flag (`u8` at `+0x3b8`, read by `0xf0952`).
+const OFF_DESTRUCTIBLE_INDEST: usize = 0x3b8;
+/// `DestructibleMacroData` hull-mod curve vector bounds (`[u64; 2]` at `+0x4e0`, read by `0x51f0be`).
+const OFF_DESTRUCTIBLE_HULL_CURVE: usize = 0x4e0;
 /// `ModuleMacroData` walkable-interior flag byte (`u8` at `+0x9b0`).
 const OFF_MODULE_NAVMESH: usize = 0x9b0;
 /// `RoomMacroData` walkable-interior flag byte (`u8` at `+0x3e2`).
@@ -39,6 +51,34 @@ const OFF_SHIP_NAVMESH: usize = 0x142d;
 
 /// `AnimRig` rested flag byte (`u8` at `+0x08`, non-zero = already at rest).
 const OFF_ANIM_RIG_RESTED: usize = 0x08;
+/// Maximum elements per animation vector scanned in `O(1)` for dormant bit `0x04`.
+const MAX_ANIM_SCAN: usize = 8;
+/// Byte stride of `Animations::vec0` (`+0x00..+0x08`) animation part entries (`0x7481da`).
+const ANIM_VEC0_STRIDE: usize = 0x90;
+/// Active flag byte offset in `vec0` entries (`0x116566b: test byte [rcx+0x88], 4`).
+const ANIM_VEC0_FLAG_OFF: usize = 0x88;
+/// `AnimationControlUnit*` pointer offset in `vec0[0]` (`0x5bf77b: mov rcx, [rcx+0x50]`).
+const ANIM_VEC0_CTRL_OFF: usize = 0x50;
+/// Byte stride of `Animations::vec1` (`+0x18..+0x20`) entries (`0x748244`).
+const ANIM_VEC1_STRIDE: usize = 0x20;
+/// Active flag byte offset in `vec1` entries (`0x74821a: test byte [rdi+0x18], 4`).
+const ANIM_VEC1_FLAG_OFF: usize = 0x18;
+/// Byte stride of `Animations::vec2` (`+0x30..+0x38`) entries (`0x7482da`).
+const ANIM_VEC2_STRIDE: usize = 0x40;
+/// Active flag byte offset in `vec2` entries (`0x748287: test byte [rdi+0x30], 4`).
+const ANIM_VEC2_FLAG_OFF: usize = 0x30;
+/// `SequenceControlUnit` sequence pointer (`u64` at `+0x08`, `0x115e320`).
+const OFF_SCU_SEQUENCE: usize = 0x08;
+/// `Sequence` owning unit pointer (`u64` at `+0x50`, `0x1165f85`).
+const OFF_SEQ_UNIT: usize = 0x50;
+/// `Sequence` cached evaluation time (`f64` at `+0x68`, `0x1165fa8`; `+INF` when uncached at rest).
+const OFF_SEQ_CACHED_TIME: usize = 0x68;
+/// `SequenceControlUnit` pending next-state pointer (`u64` at `+0x30`, `ANIMC_UNIT_NEXT`).
+const OFF_SEQ_UNIT_NEXT: usize = 0x30;
+/// `SequenceControlUnit` vtable slot 6 (`+0x30`, `ANIMC_SEQ_SLOT6`) and `+0x38` (`GetCurrentState`).
+const SCU_VT_SLOT_30: usize = 0x30;
+/// `SequenceControlUnit` vtable slot `+0x38` (`0x115e320` -> `0x1165ee0`).
+const SCU_VT_SLOT_38: usize = 0x38;
 
 /// `Bullet::position` (`[f32; 3]`, proposed in `inventory/physics.facts`).
 const OFF_BULLET_POS: usize = 0x150;
@@ -94,6 +134,8 @@ const VT_SLOT_19D8: usize = 0x19d8;
 const VT_SLOT_1A58: usize = 0x1a58;
 /// Vtable slot for `Positional` walkable-interior check (`+0x1c08`).
 const VT_SLOT_1C08: usize = 0x1c08;
+/// Vtable slot for `Weapon`/`Turret` aim-rig attention gate (`+0x2090`, returns false when `attention < 7`).
+const VT_SLOT_2090: usize = 0x2090;
 /// Vtable slot for `Weapon` active-aim check (`+0x20b0`, simple on `Weapon`/`MissileLauncher`).
 const VT_SLOT_20B0: usize = 0x20b0;
 
@@ -148,6 +190,8 @@ const VTF_1A58_WEAPON: u64 = 1 << 8;
 const VTF_1580_ATT7: u64 = 1 << 9;
 /// Packed vtable flag: `vtable[+0x20b0]` is pure `jmp [vtable+0x1560]` (never touches `animations`).
 const VTF_20B0_SIMPLE: u64 = 1 << 10;
+/// Packed vtable flag: `vtable[+0x2090]` returns `false` whenever `attention < 7` (skips `ShootController::+0xa8`).
+const VTF_2090_ATT7: u64 = 1 << 11;
 /// Mask matching any recognized `vtable[+0x1c08]` navmesh classification.
 const VTF_1C08_ANY: u64 = VTF_1C08_FALSE | VTF_1C08_MODULE | VTF_1C08_ROOM | VTF_1C08_SHIP;
 /// Bit shift separating vtable tag key from low 16-bit classification flags.
@@ -182,6 +226,19 @@ const PAT_MACRO_TAIL: [u8; 5] = [0x48, 0x83, 0xc4, 0x28, 0xc3];
 const PAT_1580_ATT7: [u8; 8] = [0x48, 0x83, 0xec, 0x28, 0x83, 0xfa, 0x07, 0x7c];
 /// Exact 10-byte `Weapon`/`MissileLauncher` `vtable[+0x20b0]` (`mov rax, [rcx]; jmp [rax+0x1560]`).
 const PAT_20B0_SIMPLE: [u8; 10] = [0x48, 0x8b, 0x01, 0x48, 0xff, 0xa0, 0x60, 0x15, 0x00, 0x00];
+/// Exact 15-byte `Weapon`/`MissileLauncher` `vtable[+0x2090]` (`push rbx; sub rsp, 0x20; cmp [rcx+0x1ec], 7; jl ...`).
+const PAT_2090_WEAPON_ATT7: [u8; 15] =
+    [0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x83, 0xb9, 0xec, 0x01, 0x00, 0x00, 0x07, 0x0f, 0x8c];
+/// Exact 27-byte `Turret`/`MissileTurret` `vtable[+0x2090]` forwarding `attention` into `vtable[+0x1580]`.
+const PAT_2090_TURRET_1580: [u8; 27] = [
+    0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x01, 0x45, 0x33, 0xc0, 0x8b, 0x91, 0xec, 0x01, 0x00,
+    0x00, 0x48, 0x8b, 0xd9, 0xff, 0x90, 0x80, 0x15, 0x00, 0x00,
+];
+/// Exact 9-byte `SequenceControlUnit::vtable[+0x38]` (`mov rcx, [rcx+8]; jmp 0x1165ee0`, identical on `611726`/`634655`).
+const PAT_SCU_38: [u8; 9] = [0x48, 0x8b, 0x49, 0x08, 0xe9, 0xb7, 0x7b, 0x00, 0x00];
+/// Exact 16-byte `SequenceControlUnit` slot 6 (`ANIMC_SEQ_SLOT6`, identical on `611726`/`634655`).
+const PAT_SEQ_SLOT6: [u8; 16] =
+    [0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x41];
 /// Exact 18-byte prologue of `Weapon` glow getter (`0x81c340` / `0x81c460`).
 const PAT_WPN_1A58_HEAD: [u8; 18] = [
     0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x83, 0xb9, 0x44, 0x02, 0x00, 0x00, 0x01, 0x48, 0x8b, 0xd9, 0x74,
@@ -250,6 +307,8 @@ static VTABLE_CACHE: [AtomicU64; VT_CACHE_LEN] = [const { AtomicU64::new(0) }; V
 static SC_VTABLE_CACHE: [AtomicU64; SC_CACHE_LEN] = [const { AtomicU64::new(0) }; SC_CACHE_LEN];
 /// Address of X4's global config pointer slot decoded from `Weapon::vtable[+0x1a58]` (`0` when unread).
 static WEAPON_GLOW_GLOBAL_SLOT: AtomicU64 = AtomicU64::new(0);
+/// Address of X4's static default `BulletData` decoded from `Weapon::vtable[+0x1a58]` -> `0x81f380` (`0` when unread).
+static WEAPON_DEFAULT_BULLET_DATA: AtomicU64 = AtomicU64::new(0);
 
 /// Total intercepted calls per site (`weapon`, `bullet`, `positional`).
 static CALLS: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
@@ -364,8 +423,12 @@ pub(super) struct PositionalSnap {
 /// Single-read `O(1)` view of an `Animations` block (`+0x00..+0x80`).
 #[derive(Clone, Copy)]
 struct AnimState {
-    /// Whether all 3 animation vectors (`vec0`, `vec1`, `vec2`) have zero elements (`begin == end`).
-    vecs_empty: bool,
+    /// Whether all 3 animation vectors (`vec0`, `vec1`, `vec2`) are empty or have only dormant elements (`(flags & 4) == 0`).
+    vecs_dormant: bool,
+    /// Whether `vec0` (`+0x00..+0x08`) has zero elements (`begin == end`).
+    vec0_empty: bool,
+    /// Pointer to `vec0[0]` when `!vec0_empty` (`0` when empty).
+    vec0_begin: u64,
     /// Attached turret/rig controller pointer (`+0x48`).
     rig: u64,
     /// Current glow scalar bits (`+0x78`).
@@ -464,6 +527,17 @@ pub(super) fn classify_f19d8_bytes(code: &[u8; 3]) -> u64 {
     }
 }
 
+/// Classify a `vtable[+0x2090]` entry's first 27 bytes into `VTF_2090_ATT7` when it gates on `attention >= 7`.
+pub(super) fn classify_f2090_bytes(code: &[u8; 27], has_1580_att7: bool) -> u64 {
+    if code[..15] == PAT_2090_WEAPON_ATT7 {
+        return VTF_2090_ATT7;
+    }
+    if has_1580_att7 && *code == PAT_2090_TURRET_1580 {
+        return VTF_2090_ATT7;
+    }
+    0
+}
+
 /// Decode the global config slot address from `Weapon` glow getter (`0x81c340` / `0x81c460`) bytes.
 pub(super) fn decode_weapon_1a58_global_slot(fn_addr: u64, code: &[u8; 77]) -> Option<u64> {
     if code[..18] != PAT_WPN_1A58_HEAD
@@ -475,6 +549,16 @@ pub(super) fn decode_weapon_1a58_global_slot(fn_addr: u64, code: &[u8; 77]) -> O
     let disp = i32::from_le_bytes([code[0x41], code[0x42], code[0x43], code[0x44]]) as i64;
     let slot = (fn_addr as i64).wrapping_add(0x45).wrapping_add(disp) as u64;
     (slot != 0).then_some(slot)
+}
+
+/// Decode `0x81f380` (`bullet_macro -> BulletData`) call target from `Weapon::vtable[+0x1a58]` (`0x81c340`) bytes.
+pub(super) fn decode_weapon_1a58_bullet_fn(fn_addr: u64, code: &[u8; 77]) -> Option<u64> {
+    if code[0x1f] != 0xe8 {
+        return None;
+    }
+    let disp = i32::from_le_bytes([code[0x20], code[0x21], code[0x22], code[0x23]]) as i64;
+    let target = (fn_addr as i64).wrapping_add(0x24).wrapping_add(disp) as u64;
+    (target != 0).then_some(target)
 }
 
 /// Inspect `vtable[+0x1a58]` for either constant `1.0f` (`0x1538d0`) or `Weapon` glow getter (`0x81c340`).
@@ -498,6 +582,16 @@ fn probe_f1a58_flags(fn_addr: u64) -> u64 {
         && let Some(slot) = decode_weapon_1a58_global_slot(fn_addr, &code)
     {
         WEAPON_GLOW_GLOBAL_SLOT.store(slot, Relaxed);
+        if let Some(bullet_fn) = decode_weapon_1a58_bullet_fn(fn_addr, &code)
+            && let Some(lea) = Address::new(bullet_fn as usize).offset(0x8e).read::<[u8; 7]>()
+            && lea[..3] == [0x48, 0x8d, 0x05]
+        {
+            let disp = i32::from_le_bytes([lea[3], lea[4], lea[5], lea[6]]) as i64;
+            let def_addr = (bullet_fn as i64).wrapping_add(0x95).wrapping_add(disp) as u64;
+            if def_addr != 0 {
+                WEAPON_DEFAULT_BULLET_DATA.store(def_addr, Relaxed);
+            }
+        }
         return VTF_1A58_WEAPON;
     }
     0
@@ -537,6 +631,12 @@ fn classify_vtable(vt: u64) -> u64 {
     {
         flags |= VTF_1580_ATT7;
     }
+    if let Some(f2090) = vbase.offset(VT_SLOT_2090).read::<u64>()
+        && f2090 != 0
+        && let Some(code) = Address::new(f2090 as usize).read::<[u8; 27]>()
+    {
+        flags |= classify_f2090_bytes(&code, (flags & VTF_1580_ATT7) != 0);
+    }
     if let Some(f20b0) = vbase.offset(VT_SLOT_20B0).read::<u64>()
         && f20b0 != 0
         && Address::new(f20b0 as usize).read::<[u8; 10]>() == Some(PAT_20B0_SIMPLE)
@@ -556,12 +656,22 @@ pub(super) fn classify_shoot_ctrl_bytes(
     f90: &[u8; 27],
     fa8: &[u8; 63],
 ) -> u64 {
-    if *f48 != PAT_RET_FALSE || *fe0 != PAT_RET_FALSE {
+    if *f48 != PAT_RET_FALSE {
         return 0;
     }
     let a8_basic = *fa8 == PAT_SC_BASIC_A8_PREFIX;
-    if *f70 == PAT_SC_MINDLESS_70 && *f88 == PAT_SC_NULL_TARGET_88 && *f90 == PAT_SC_FWD_90 && a8_basic {
+    // MindlessShootController::vt[+0xe0] returns `true` (verified on 611726 & 634655); when `[ctrl+0xa0] == 0`,
+    // `Weapon::CanShoot` (`0x816e7e`) exits after `vt[+0x70]` returns `false`, before `vt[+0xe0]` is ever reached.
+    if *fe0 == PAT_RET_TRUE
+        && *f70 == PAT_SC_MINDLESS_70
+        && *f88 == PAT_SC_NULL_TARGET_88
+        && *f90 == PAT_SC_FWD_90
+        && a8_basic
+    {
         return SCF_MINDLESS;
+    }
+    if *fe0 != PAT_RET_FALSE {
+        return 0;
     }
     if f70[..3] == PAT_RET_TRUE && *f88 == PAT_SC_TARGET10_88 {
         if *f90 == PAT_SC_FWD_90 {
@@ -649,20 +759,125 @@ fn navmesh_is_absent(vt_flags: u64, macro_ptr: u64) -> bool {
     Address::new(macro_data as usize).offset(data_off).read::<u8>() == Some(0)
 }
 
-/// Read an `Animations` block (`+0x00..+0x80`) in one guarded `Address::read` with zero loops.
+/// Check whether an `Animations` vector (`begin..end`, element `stride`) is empty or every element has bit `0x04`
+/// cleared at `flag_off` (bounded `O(1)` scan up to `MAX_ANIM_SCAN` elements; matches `0x116566b`, `0x74821a`, `0x748287`).
+#[inline]
+fn anim_vec_dormant(begin: u64, end: u64, stride: usize, flag_off: usize) -> bool {
+    if begin == end {
+        return true;
+    }
+    if begin == 0 || end < begin {
+        return false;
+    }
+    let bytes = (end - begin) as usize;
+    if !bytes.is_multiple_of(stride) {
+        return false;
+    }
+    let count = bytes / stride;
+    if count > MAX_ANIM_SCAN {
+        return false;
+    }
+    for i in 0..count {
+        let Some(flags) = Address::new(begin as usize + i * stride).offset(flag_off).read::<u8>() else {
+            return false;
+        };
+        if (flags & 4) != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Read an `Animations` block (`+0x00..+0x80`) in one guarded `Address::read` plus bounded dormant-flag checks.
 #[inline]
 fn read_anim_state(anim: u64) -> Option<AnimState> {
     let w = Address::new(anim as usize).read::<[u64; 16]>()?;
-    let vecs_empty = w[0] == w[1] && w[3] == w[4] && w[6] == w[7];
-    Some(AnimState { vecs_empty, rig: w[9], glow: w[15] as u32 })
+    let vec0_empty = w[0] == w[1];
+    let vecs_dormant = anim_vec_dormant(w[0], w[1], ANIM_VEC0_STRIDE, ANIM_VEC0_FLAG_OFF)
+        && anim_vec_dormant(w[3], w[4], ANIM_VEC1_STRIDE, ANIM_VEC1_FLAG_OFF)
+        && anim_vec_dormant(w[6], w[7], ANIM_VEC2_STRIDE, ANIM_VEC2_FLAG_OFF);
+    Some(AnimState {
+        vecs_dormant,
+        vec0_empty,
+        vec0_begin: if vec0_empty { 0 } else { w[0] },
+        rig: w[9],
+        glow: w[15] as u32,
+    })
 }
 
-/// Read `BulletData` `(charge_time, heat_threshold)` safely from `bullet_macro (+0x2e0)`.
-fn read_bullet_data_limits(bullet_macro: u64) -> Option<(f64, f64)> {
-    if bullet_macro == 0 {
-        return None;
+/// Return `true` when `Turret::vtable[+0x20b0]` (`0x5bf730`) is proven to perform zero memory writes on `vec0[0]`.
+fn turret_20b0_is_pure(vec0_begin: u64) -> bool {
+    if vec0_begin == 0 {
+        return true;
     }
-    let data = Address::new(bullet_macro as usize).offset(OFF_MACRO_DATA).read::<u64>()?;
+    let Some(ctrl_50) = Address::new(vec0_begin as usize).offset(ANIM_VEC0_CTRL_OFF).read::<u64>() else {
+        return false;
+    };
+    if ctrl_50 == 0 {
+        // `__RTDynamicCast(NULL, ...)` returns NULL -> jumps to `0x5bf890` (pure byte read).
+        return true;
+    }
+    let cb = Address::new(ctrl_50 as usize);
+    let Some(vt) = cb.offset(OFF_VTABLE).read::<u64>() else {
+        return false;
+    };
+    if vt == 0 || (vt & 7) != 0 {
+        return false;
+    }
+    let Some(f38) = Address::new(vt as usize).offset(SCU_VT_SLOT_38).read::<u64>() else {
+        return false;
+    };
+    if f38 == 0 || Address::new(f38 as usize).read::<[u8; 9]>() != Some(PAT_SCU_38) {
+        return false;
+    }
+    let Some(seq) = cb.offset(OFF_SCU_SEQUENCE).read::<u64>() else {
+        return false;
+    };
+    if seq == 0 {
+        return false;
+    }
+    let sb = Address::new(seq as usize);
+    // When `anim_clock_rest` uncached this rested sequence (`cached_time == +INF`), `0x1165fa8` (`comisd now, +INF; jbe`)
+    // skips writing both `[seq+0x68]` and `[seq+0x60]` -> zero memory writes!
+    let Some(cached_time) = sb.offset(OFF_SEQ_CACHED_TIME).read::<f64>() else {
+        return false;
+    };
+    if !(cached_time.is_infinite() && cached_time.is_sign_positive()) {
+        return false;
+    }
+    let Some(unit) = sb.offset(OFF_SEQ_UNIT).read::<u64>() else {
+        return false;
+    };
+    if unit == 0 {
+        return true;
+    }
+    let ub = Address::new(unit as usize);
+    if ub.offset(OFF_SEQ_UNIT_NEXT).read::<u64>() != Some(0) {
+        return false;
+    }
+    let Some(uvt) = ub.offset(OFF_VTABLE).read::<u64>() else {
+        return false;
+    };
+    if uvt == 0 || (uvt & 7) != 0 {
+        return false;
+    }
+    let Some(slot6) = Address::new(uvt as usize).offset(SCU_VT_SLOT_30).read::<u64>() else {
+        return false;
+    };
+    slot6 != 0 && Address::new(slot6 as usize).read::<[u8; 16]>() == Some(PAT_SEQ_SLOT6)
+}
+
+/// Read `BulletData` `(charge_time, heat_threshold)` safely from `bullet_macro (+0x2e0)`, matching `0x81f380`.
+fn read_bullet_data_limits(bullet_macro: u64) -> Option<(f64, f64)> {
+    let data = if bullet_macro != 0
+        && Address::new(bullet_macro as usize).offset(OFF_MACRO_CLASS_ID).read::<u32>()
+            == Some(CLASS_ID_BULLET_MACRO)
+    {
+        Address::new(bullet_macro as usize).offset(OFF_MACRO_DATA).read::<u64>()?
+    } else {
+        // Non-BulletMacro (e.g. MissileMacro) or null: `0x81f380` returns X4's static default `BulletData`.
+        WEAPON_DEFAULT_BULLET_DATA.load(Relaxed)
+    };
     if data == 0 {
         return None;
     }
@@ -670,6 +885,40 @@ fn read_bullet_data_limits(bullet_macro: u64) -> Option<(f64, f64)> {
     let charge = db.offset(OFF_BULLET_DATA_CHARGE_460).read::<f64>()?;
     let heat = db.offset(OFF_BULLET_DATA_HEAT_520).read::<f64>()?;
     Some((charge, heat))
+}
+
+/// Return `true` when `0xf08e0` (`Destructible::GetHullFactor`) is proven to return exact `1.0_f32`
+/// (undamaged destructible with no hull-mod curve).
+fn weapon_hull_factor_is_one(base: Address, macro_ptr: u64) -> bool {
+    if macro_ptr == 0 {
+        return false;
+    }
+    let Some(macro_data) = Address::new(macro_ptr as usize).offset(OFF_MACRO_DATA).read::<u64>() else {
+        return false;
+    };
+    if macro_data == 0 {
+        return false;
+    }
+    let md = Address::new(macro_data as usize);
+    if md.offset(OFF_DESTRUCTIBLE_INDEST).read::<u8>() != Some(0) {
+        return false;
+    }
+    let Some(max_hull) = md.offset(OFF_DESTRUCTIBLE_MAX_HULL).read::<f64>() else {
+        return false;
+    };
+    if !max_hull.is_finite() || max_hull.abs() < 1e-6 {
+        return false;
+    }
+    let Some(hull) = base.offset(OFF_DESTRUCTIBLE_HULL).read::<f64>() else {
+        return false;
+    };
+    if !hull.is_finite() || (max_hull - hull).abs() >= 1e-7 {
+        return false;
+    }
+    let Some(curve) = md.offset(OFF_DESTRUCTIBLE_HULL_CURVE).read::<[u64; 2]>() else {
+        return false;
+    };
+    curve[0] == curve[1]
 }
 
 /// Read X4's global weapon-glow heat multiplier (`f32` at `[global_config + 0x5914]`).
@@ -688,12 +937,14 @@ fn read_weapon_glow_scale() -> Option<f32> {
 
 /// Compute the exact `f32` bit pattern `Weapon::vtable[+0x1a58]` (`0x81c340`) writes to `[anim + 0x78]`.
 fn weapon_expected_glow_bits(
+    base: Address,
+    macro_ptr: u64,
     state_68: u32,
     destructible_244: u32,
     bullet_macro: u64,
-    shoot_controller: u64,
-    sc_timer_88: Option<f64>,
+    sc: (u64, Option<f64>, u8),
 ) -> Option<u32> {
+    let (shoot_controller, sc_timer_88, sc_done_90) = sc;
     if state_68 != 0 || destructible_244 == 1 {
         return Some(0);
     }
@@ -708,6 +959,11 @@ fn weapon_expected_glow_bits(
     let timer = sc_timer_88?;
     if timer.is_finite() && timer <= WEAPON_DISABLED_THRESH {
         return Some((0.0_f32 * scale).to_bits());
+    }
+    // Cooldown complete (`done_90 != 0`): `(now - timer) / cooldown >= 1.0`, so `0x815980` clamps `t` to `1.0f`
+    // and returns `1.0f * hull_factor` (exact `1.0f` when undamaged with no hull-mod curve).
+    if sc_done_90 != 0 && timer.is_finite() && weapon_hull_factor_is_one(base, macro_ptr) {
+        return Some((1.0_f32 * scale).to_bits());
     }
     None
 }
@@ -734,12 +990,18 @@ fn destructible_phys_skipped(base: Address, vt_flags: u64, phys: [u64; 2]) -> bo
 fn shoot_ctrl_is_idle_ai(
     ctrl: u64,
     bullet_macro: u64,
+    attention: i32,
     vt_flags: u64,
     animations: u64,
     anim: Option<AnimState>,
 ) -> bool {
-    // When shoot_controller != 0 and animations != 0, Turret::vtable[+0x20b0] requires vec0 empty (implied by vecs_empty).
-    if animations != 0 && (vt_flags & VTF_20B0_SIMPLE) == 0 && !anim.is_some_and(|a| a.vecs_empty) {
+    // When `shoot_controller != 0 && bullet_macro != 0 && animations != 0`, `Turret::vtable[+0x20b0]` (`0x5bf730`)
+    // touches `vec0[0]` unless `VTF_20B0_SIMPLE`, `vec0` is empty, or `turret_20b0_is_pure` proves zero writes.
+    if animations != 0
+        && bullet_macro != 0
+        && (vt_flags & VTF_20B0_SIMPLE) == 0
+        && !anim.is_some_and(|a| a.vec0_empty || turret_20b0_is_pure(a.vec0_begin))
+    {
         return false;
     }
     let cb = Address::new(ctrl as usize);
@@ -751,8 +1013,11 @@ fn shoot_ctrl_is_idle_ai(
     if kind == 0 {
         return false;
     }
+    // When `attention < 7` and `VTF_2090_ATT7`, `Weapon::Move` (`0x813fca`) skips `ShootController::vt[+0xa8]`
+    // completely (jumps directly to `0x81c7a0`), so `LargeTarget`/`Multiple` turrets with `anim.rig != 0` are safe OOS.
     let has_rig = anim.is_some_and(|a| a.rig != 0);
-    if has_rig && (kind & (SCF_MINDLESS | SCF_BASIC)) == 0 {
+    let aim_rig_skipped_by_att = attention < DESTRUCTIBLE_PHYS_ATTENTION && (vt_flags & VTF_2090_ATT7) != 0;
+    if has_rig && !aim_rig_skipped_by_att && (kind & (SCF_MINDLESS | SCF_BASIC)) == 0 {
         return false;
     }
     if cb.offset(OFF_SC_TARGET_18).read::<u64>() != Some(0) {
@@ -764,13 +1029,14 @@ fn shoot_ctrl_is_idle_ai(
     let Some(timer_88) = cb.offset(OFF_SC_TIMER_88).read::<f64>() else {
         return false;
     };
-    if done_90 == 0 && !(timer_88.is_finite() && timer_88 <= WEAPON_DISABLED_THRESH) {
-        return false;
-    }
-    let Some((charge, _heat)) = read_bullet_data_limits(bullet_macro) else {
+    let Some((charge, heat)) = read_bullet_data_limits(bullet_macro) else {
         return false;
     };
-    // Non-charging ammo guarantees ShootController charge-update exits before writing [ctrl + 0x38].
+    let heat_disabled = heat.is_finite() && heat <= WEAPON_DISABLED_THRESH;
+    if !heat_disabled && done_90 == 0 && !(timer_88.is_finite() && timer_88 <= WEAPON_DISABLED_THRESH) {
+        return false;
+    }
+    // Non-charging ammo guarantees ShootController charge-update (`0x7e67b0`) exits before writing `[ctrl + 0x38]`.
     if !(charge.is_finite() && charge <= 0.0) {
         return false;
     }
@@ -874,11 +1140,12 @@ fn read_weapon_snap(obj: usize) -> Option<WeaponSnap> {
         anim_rig_rested = rig_rested;
         let expected_glow = if (vt_flags & VTF_1A58_WEAPON) != 0 {
             weapon_expected_glow_bits(
+                base,
+                head.macro_ptr,
                 head.state_68,
                 destructible_244,
                 bullet_macro,
-                shoot_controller,
-                sc_timer_88,
+                (shoot_controller, sc_timer_88, sc_done_90),
             )
         } else if (vt_flags & VTF_1A58_ONE) != 0 {
             Some(F32_ONE_BITS)
@@ -889,7 +1156,7 @@ fn read_weapon_snap(obj: usize) -> Option<WeaponSnap> {
             || (vt_flags & VTF_19D8_FALSE) != 0
             || ast.rig == 0
             || attention < POS_EFFECT_ATTENTION;
-        if ast.vecs_empty
+        if ast.vecs_dormant
             && rig_rested != 0
             && aim_active_354 == 0
             && expected_glow == Some(ast.glow)
@@ -902,7 +1169,7 @@ fn read_weapon_snap(obj: usize) -> Option<WeaponSnap> {
     if shoot_controller != 0
         && is_firing == 0
         && burst_flag == 0
-        && shoot_ctrl_is_idle_ai(shoot_controller, bullet_macro, vt_flags, animations, anim_state)
+        && shoot_ctrl_is_idle_ai(shoot_controller, bullet_macro, attention, vt_flags, animations, anim_state)
     {
         ready_bits |= WF_SC_IDLE_AI;
     }
@@ -934,7 +1201,7 @@ fn read_weapon_snap(obj: usize) -> Option<WeaponSnap> {
 }
 
 /// Compute the exact `f32` bit pattern `vtable[+0x1a58]` writes for a `Positional` with `animations != 0`.
-fn positional_expected_glow_bits(base: Address, vt_flags: u64, state_68: u32) -> Option<u32> {
+fn positional_expected_glow_bits(base: Address, macro_ptr: u64, vt_flags: u64, state_68: u32) -> Option<u32> {
     if (vt_flags & VTF_1A58_ONE) != 0 {
         return Some(F32_ONE_BITS);
     }
@@ -942,9 +1209,20 @@ fn positional_expected_glow_bits(base: Address, vt_flags: u64, state_68: u32) ->
         let d244 = base.offset(OFF_DESTRUCTIBLE_244).read::<u32>()?;
         let bullet_macro = base.offset(OFF_WEAPON_BULLET_MACRO).read::<u64>()?;
         let ctrl = base.offset(OFF_WEAPON_SHOOT_CTRL).read::<u64>()?;
-        let timer =
-            if ctrl != 0 { Address::new(ctrl as usize).offset(OFF_SC_TIMER_88).read::<f64>() } else { None };
-        return weapon_expected_glow_bits(state_68, d244, bullet_macro, ctrl, timer);
+        let (timer, done_90) = if ctrl != 0 {
+            let cb = Address::new(ctrl as usize);
+            (cb.offset(OFF_SC_TIMER_88).read::<f64>(), cb.offset(OFF_SC_DONE_90).read::<u8>().unwrap_or(0))
+        } else {
+            (None, 0)
+        };
+        return weapon_expected_glow_bits(
+            base,
+            macro_ptr,
+            state_68,
+            d244,
+            bullet_macro,
+            (ctrl, timer, done_90),
+        );
     }
     None
 }
@@ -984,7 +1262,9 @@ fn read_positional_snap(obj: usize) -> Option<PositionalSnap> {
         if ast.rig != 0 {
             ready_bits |= PF_HAS_ANIM_RIG;
         }
-        if ast.vecs_empty && positional_expected_glow_bits(base, vt_flags, head.state_68) == Some(ast.glow) {
+        if ast.vecs_dormant
+            && positional_expected_glow_bits(base, head.macro_ptr, vt_flags, head.state_68) == Some(ast.glow)
+        {
             ready_bits |= PF_ANIM_DORMANT;
         }
     }
@@ -1045,10 +1325,10 @@ fn positional_fast_eligible(obj: usize) -> bool {
     let Some(ast) = read_anim_state(animations) else {
         return false;
     };
-    if !ast.vecs_empty {
+    if !ast.vecs_dormant {
         return false;
     }
-    if positional_expected_glow_bits(base, vt_flags, head.state_68) != Some(ast.glow) {
+    if positional_expected_glow_bits(base, head.macro_ptr, vt_flags, head.state_68) != Some(ast.glow) {
         return false;
     }
     head.state_68 != 0 || (vt_flags & VTF_19D8_FALSE) != 0 || ast.rig == 0 || attention < POS_EFFECT_ATTENTION
@@ -1112,7 +1392,7 @@ fn weapon_fast_eligible(obj: usize) -> bool {
         let Some(ast) = read_anim_state(animations) else {
             return false;
         };
-        if !ast.vecs_empty {
+        if !ast.vecs_dormant {
             return false;
         }
         Some(ast)
@@ -1127,7 +1407,7 @@ fn weapon_fast_eligible(obj: usize) -> bool {
         };
         bullet_macro = bm;
         have_bullet = true;
-        if !shoot_ctrl_is_idle_ai(shoot_controller, bullet_macro, vt_flags, animations, anim) {
+        if !shoot_ctrl_is_idle_ai(shoot_controller, bullet_macro, attention, vt_flags, animations, anim) {
             return false;
         }
     }
@@ -1164,12 +1444,20 @@ fn weapon_fast_eligible(obj: usize) -> bool {
         };
         bullet_macro = bm;
     }
-    let sc_timer = if shoot_controller != 0 {
-        Address::new(shoot_controller as usize).offset(OFF_SC_TIMER_88).read::<f64>()
+    let (sc_timer, sc_done_90) = if shoot_controller != 0 {
+        let cb = Address::new(shoot_controller as usize);
+        (cb.offset(OFF_SC_TIMER_88).read::<f64>(), cb.offset(OFF_SC_DONE_90).read::<u8>().unwrap_or(0))
     } else {
-        None
+        (None, 0)
     };
-    weapon_expected_glow_bits(head.state_68, d244, bullet_macro, shoot_controller, sc_timer) == Some(ast.glow)
+    weapon_expected_glow_bits(
+        base,
+        head.macro_ptr,
+        head.state_68,
+        d244,
+        bullet_macro,
+        (shoot_controller, sc_timer, sc_done_90),
+    ) == Some(ast.glow)
 }
 
 /// Return `true` when `U::Bullet::UpdateFlight` takes X4's exact pure early-out (`next_test_time > now` or null parent).
@@ -1408,6 +1696,7 @@ pub(super) fn reset() {
         s.store(0, Relaxed);
     }
     WEAPON_GLOW_GLOBAL_SLOT.store(0, Relaxed);
+    WEAPON_DEFAULT_BULLET_DATA.store(0, Relaxed);
 }
 
 /// Return intercepted call count for site `i`.

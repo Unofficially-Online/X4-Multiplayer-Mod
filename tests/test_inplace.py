@@ -212,7 +212,8 @@ class ProgressTest(unittest.TestCase):
     def test_next_game_steps_in_order(self):
         steps = []
         clock = iter(range(1000, 2000, 10)).__next__
-        with mock.patch.object(inplace, 'stage'), \
+        with mock.patch.object(inplace, 'preflight_refusal', return_value=None), \
+             mock.patch.object(inplace, 'stage'), \
              mock.patch.object(inplace, 'to_menu_and_arm', side_effect=lambda c, l, on_due=None: on_due(1234) or 1234), \
              mock.patch('lockstep.launcher.rejoin.play_continue', return_value=('ov', 'snap')):
             made = inplace.next_game({'rejoin': {'save': None}}, 'dll', [], {}, 1, 't', 2, {}, print,

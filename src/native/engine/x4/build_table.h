@@ -6,8 +6,8 @@
  * base  X4.exe size 55412768 sha256 19750a6563889a970f434b5566eb396c6b2dc29ff814bd3e336f838176ad6891
  * build X4.exe size 55413280 sha256 747d79777ff60cea1b426be565d139acb1483a6e8ae0f2b1b28d9f3b47bda5cd
  * What it took from the sources (tests/test_x4_build_table_sources.py fails when they change: run --write):
- * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 1c52cb30ccca35a88c95f749d321c5013509173bf2d1c0c3636cbf38c8d1ed4c
- * placed in the base sha256 12d578dd33195d37a1e4e395ea939dda2e0160332f061c4bbb8c4fa39aa76b05 */
+ * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 3153d1cabc1c50234cd2d6e07b6ffae75fa2e9050cc12a37964cf4d7bd99d3b7
+ * placed in the base sha256 3b2119430692cc25a804c3371b8f45c2b99a8510a8786648367a725fd315fc76 */
 #pragma once
 #define X4B1_ROWS 8966u
 #define X4B1_PINS 3684u
@@ -8345,6 +8345,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
 /* The pins whose bytes this build keeps unchanged at the mapped address (no row: hash_ok passes on the build's
  * own bytes), by 9.00 hash; the boot-pin test reads them.
  * 001145f8c3df92dcd20d3a14111ba79cb6fec339d8657aaaaf85d22f404d3361
+ * 011e20a4caa7cb9cfdd031e812d29cfe6c3907dc6de887714aa7f6fb7a6ebe24
  * 01cb47d078b4841b8408ec4fe278efa83115c6f6e101972987507d2b2b57dcf0
  * 01f6ab69be0b750860d711d909b68f29a5ca0ef02febf27b3dcf6e5f096a15d9
  * 01ffd1932d8f63d8b118c69a668b24e20baf29b691ee3acbf4738ff52d8e29f1
@@ -8473,6 +8474,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * 470ab3ad1cdb70c6f165d68f6ef2a946bec36bcd889ed18c9eead4071a3fc088
  * 4746d0f431fb443a26ca001fb6e5a4e581460bd7ead4a88132ca602c06a812b8
  * 47a16fafa4ee1868ac97ec9cdbb55aee383eec52335588977a7f05c18a451bb6
+ * 47de7d182155f720de0f7e3803fa56e0ba7a335a3a755257047bd375c5571319
  * 49413c6fba9dc915f92b1f477e5c72924d8f0d5ec6d4cff0c7e47aadf0090d65
  * 4b4906e2929003be6ee4555ff07aa4fb6311a2323b7355e0650563bb6c3bc7d8
  * 4c25ab4e0059b68fefd46ad2afd30dd28e00199074372c9ea197cc1774b6457f
@@ -8547,6 +8549,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * 75989b5e2a01efea0bffc4c3597feb3b5dff4d56795488b27fedabe135e21e9e
  * 76178635458e8ed88717e99ee08a4d402439312a9c2f34beb4779951e5bb7ab9
  * 765669fb4049566f9adec5991f0dd9b1d5bd9090700743f71ef7edbeee351242
+ * 7681453b9b9fc42a047c26ae1d25076604091c98df2c6ca5ae5ce68a05f62ded
  * 768d62b37495a9b4a12a60c6fd4c7e24abbfe4f46fc9fc67bbe34eab75b8e245
  * 77d814665f4d32f3e3ef9981aee8efa52c1cbfaeeb50aa2578ae3ed69a6b8ee3
  * 782801d67c931ef7d5976d0135282bd91004f06f7a8731d9ad607f913b5cf93f
@@ -8586,6 +8589,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * 8b8d49773fd6da91bc35c934ed303a4c2b41676873e6bac8982aae0d3be62da9
  * 8ba3c932742b78fcf6eb74e9c05b10cfae84d0542c3505eca09946f8a06afc51
  * 8bff03d7d9524cb6dd80ac624dcb5f56f9319c9de1ef70af008f3b4d32892cc7
+ * 8c166e03a7436473eb96f443300c68d88c6dbbbb6cea79bdce9be8ac83804e8c
  * 8dd4294c73231a3b9c091aa7b52d25af1974be1e90f2715325eac516f51d01bc
  * 8e948a0788bbacca91415cb51e228e73bc416c608d2398b07f05312fb19b56eb
  * 908c4bb1d0c171e573fe35aef9c2e1d040862cd2db0e3acdd9ffff345532d722
@@ -8627,6 +8631,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * a7c69b9e5c9ea85e8fd73108621d3824c68ab79db392de3f31dbe67a86f7bb53
  * a812d3d260bae97bf2547e3e90698adbe20ab0c4f4e486957f45d7708ee03028
  * a846c584832540f3e79693c70d1f2503dd03ef83415e74620dd465a764028d35
+ * a8622de3a65e1ab6fdd6e91fa462363863ebb2dee960b25fe64ea08b47b9b9f0
  * a8adead0a89e8bcc0f6079669194e35b31c483df478a1515e46c55a9cf74fb51
  * a8ce9a44abb9c4d5dd86e745bba614dcf005ac1755f07bf185c80f593a27f903
  * a94800dfec37fb51e9229a17db7f7a92a918bb05ea3357a5340564283f8afbab
@@ -8650,6 +8655,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * b512d37e15c7d8d1e3deba7ae50e18cf3b94e93805668bea8a7834fb8eee22e3
  * b54d1e77690836d58b93d9f3f3212037cee82180638521a981b855b3b8f2be2b
  * b579179c7bb6cd4516dfc2e66e3d5821074d15ecf5814ec4621bb3e84a2ff672
+ * b58d656e721db3d3697d87c2ea6e72ea3f8e4661fe7cc18cb6563d44ae322559
  * b66fa04e14632869d5330bf1c9b91e4fe31e4e1838f640d3820b209b9f4d7105
  * b7217cf64eecbc09931e473bd1ad2eecc9fb32c6fcf5ed940484233f954a06b2
  * b7312b7b79cb534eb7027a6cc05ac040dcef8e828de0101bc9995c975390a39a
@@ -8681,6 +8687,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * c34f5db582a31beb798c7999ba8ecee6a08a422290e3eb86a7e40bb9fe844dd6
  * c3c495412dad6bff4d87286402b7d3bcf54c59e9f3e2b1192d894127947e352a
  * c44bc6f94a518ef5613a518587617c01250558926488dac7a80f14a970039e11
+ * c49e4fb1cf621526138e7d7744deae22557f361559560019b8db4ef8cd4da184
  * c4f2b09fc3f68e4e1d7c8b4e8abe7bfea677b0331eb1a26fb413a91abe45283d
  * c85ad9a5abb6689b445fcd4cd0c583faf6bd43f9c47cae511a94d929150c23d2
  * c8e8ac2a8a45a68206392e25ce4d0c5d8fe3c54eb5a30f3aa99fef8f39b7fc9c
@@ -8823,7 +8830,7 @@ static const x4_bytes x4b1_bytes[X4B1_BYTES]={
     {0x78854au,7u,"\x48\x8b\x05\xa7\x13\x59\x03","\x48\x8b\x05\x87\x12\x59\x03"},   /* determinism/attention/region_camera/sites.h:141 */
     {0x8cd710u,5u,"\x48\x8b\x05\xc9\x3a","\x48\x8b\x05\xa9\x39"},   /* presentation/ui/speech_local/types.h:45 */
     {0xd4fc60u,16u,"\xc8\xe8\x6a\xc8\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00","\xc8\xe8\x4a\xc7\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00"},   /* determinism/physics/hit_native/types.h:31 */
-    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\xe3\xd7\xd6\x05\xff\x05\xe1\xd7\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:5461 */
+    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\xe3\xd7\xd6\x05\xff\x05\xe1\xd7\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:5464 */
     {0xd7fd81u,7u,"\x48\x8b\x1d\xc0\x09\xb7\x02","\x48\x8b\x1d\x98\x08\xb7\x02"},   /* determinism/attention/region_camera/sites.h:165 */
     {0xd82c72u,7u,"\x48\x8b\x1d\xcf\xda\xb6\x02","\x48\x8b\x1d\xa7\xd9\xb6\x02"},   /* determinism/attention/region_camera/sites.h:169 */
     {0xd8dd50u,16u,"\x40\x53\x48\x83\xec\x20\x48\x83\x3d\x7a\xda\x1b\x02\x00\x48\x8b","\x40\x53\x48\x83\xec\x20\x48\x83\x3d\x5a\xd9\x1b\x02\x00\x48\x8b"},   /* players/input/pilot_native/routers.h:42 */

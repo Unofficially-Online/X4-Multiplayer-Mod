@@ -70,7 +70,7 @@ UIREP_CALL(cine_location, UIREP_H_CINE_LOCATION)
  * captured and a replayed one still runs, on every client alike. */
 #define UIREP_CINE_VIEW_SITES 4u
 static const uint32_t uirep_cine_view_returns[UIREP_CINE_VIEW_SITES] = {0x9fa36du, 0x9fa8e4u, 0x9fafcdu,
-                                                                         0x9fb642u};
+                                                                        0x9fb642u};
 static volatile LONG64 uirep_cine_view_dropped;
 #ifndef X4MP_RUST_UI_REPLAY /* in Rust: rust.h declares it */
 static int uirep_capture_now(void);
@@ -88,8 +88,8 @@ static int uirep_cine_view_local(size_t rva) {
     return uirep_cine_view_return(rva) && !InterlockedCompareExchange(&uirep_replaying, 0, 0) &&
            !uirep_capture_now();
 }
-static uint64_t uirep_call_cine_deactivate(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
-                                           uint64_t g, uint64_t h) {
+static uint64_t uirep_call_cine_deactivate(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e,
+                                           uint64_t f, uint64_t g, uint64_t h) {
     if (uirep_cine_view_local(X4RB(pnat_base, __builtin_return_address(0)))) {
         InterlockedIncrement64(&uirep_cine_view_dropped);
         return 0;
@@ -107,6 +107,8 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]);
 static int uibuild_event_ok(unsigned slot, unsigned op, const unsigned char *data, unsigned n,
                             const char **why);
 static void uibuild_before_push(unsigned op);
+/* The head of their parts (seq, index, count: 3 bytes, 5 when long), for a part's growth at a take. */
+static unsigned uibuild_part_head(void);
 /* Orders for a selection as one batch (presentation/ui/menus/ui_bulk.h, included at the end): its parts'
  * section rule, the hold a click's events wait in and the check of a hold nobody closed. */
 static int uibulk_event_ok(unsigned slot, const unsigned char *data, unsigned n, const char **why);
@@ -160,6 +162,10 @@ UIREP_GUARD(loop, UIREP_H_LOOP, c & 0xff) /* (controllable, idx, checkonly) */
 UIREP_GUARD(loop_current, UIREP_H_LOOP_CURRENT,
             e & 0xff) /* (controllable, idx, enabled, forcestates, checkonly) */
 UIREP_GUARD(reset_loop, UIREP_H_RESET_LOOP, 0) /* (controllable) */
+UIREP_GUARD(failure_remove, UIREP_H_FAILURE_REMOVE, 0) /* (controllable, the failure's ID) */
+UIREP_GUARD(failure_default, UIREP_H_FAILURE_DEFAULT, 0) /* (controllable) */
+/* A queue editor wrapper as the hook table holds it. */
+#define UIREP_GUARD_FN(n) ((void *)uirep_guard_##n)
 #define UIREP_QUEUE_HOOK (UIREP_FAMILY_ORDERS | UIREP_FAMILY_QUEUE)
 #define UIREP_NUM_ORDERS 0x1f7370u /* GetNumOrders (the queue editor family) */
 #define UIREP_ENTRY5 {0x48, 0x89, 0x5c, 0x24, 0x08} /* mov [rsp+8],rbx */
@@ -189,24 +195,24 @@ static const struct {
          "5b18900b96d3f47edef7c8fd2fd6e547f5f94eeeb20c7992332d64b4a0ecfc2e"},
         {"RemoveAllOrders2", 0x1fe6d0u, 5, UIREP_FAMILY_ORDERS, UIREP_ENTRY5, (void *)uirep_orders_clear2,
          152, "27222818e2b7d5f90e2fc31f3e5b58f2f5014415de540580b4720f5e96bff171"},
-        {"CreateOrder3", 0x1f3b30u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, (void *)uirep_guard_create3, 459,
+        {"CreateOrder3", 0x1f3b30u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(create3), 459,
          "5a806d32b71aa8658b46c2611794995ce5d02d1246906b42189043ac9df52f75"},
-        {"EnableOrder", 0x1f3d40u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, (void *)uirep_guard_enable, 204,
+        {"EnableOrder", 0x1f3d40u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(enable), 204,
          "b85f431536a8c264ad38455f0bb2fa5a95f5164764e8e30d4871ab59e8510a19"},
-        {"AdjustOrder", 0x1f2da0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, (void *)uirep_guard_adjust, 195,
+        {"AdjustOrder", 0x1f2da0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(adjust), 195,
          "204f34e28d4a7abea9e0577b4f76ff7ff270a6144c56099b0ef64eaf6d94f5f6"},
-        {"RemoveOrder2", 0x1fe9d0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, (void *)uirep_guard_remove2, 214,
+        {"RemoveOrder2", 0x1fe9d0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(remove2), 214,
          "a03780a483599329386676186590d88cf4c440e5154f81579a082447a46e40b6"},
-        {"ResetOrder", 0x1fef70u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, (void *)uirep_guard_reset, 279,
+        {"ResetOrder", 0x1fef70u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(reset), 279,
          "bb81c2c0928e55754bb709555a6bbe6ac21669b9ae895f12cec327e2fd5c272a"},
         {"EnablePlannedDefaultOrder", 0x1f3e10u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5,
-         (void *)uirep_guard_planned_enable, 229,
+         UIREP_GUARD_FN(planned_enable), 229,
          "1d5004fd5e115c97cc150dc2873d9c6904a8aa8c80e066c166ae7e927856e93b"},
         {"RemovePlannedDefaultOrder", 0x1feed0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5,
-         (void *)uirep_guard_planned_remove, 150,
+         UIREP_GUARD_FN(planned_remove), 150,
          "313a8f3739710504ac59d2723414bf80fa94d7db010664b730b58443219aa31e"},
-        {"CreateDeployToStationOrder", 0x1f37b0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5,
-         (void *)uirep_guard_deploy, 256, "2bdd9fdcb3a132a402b87fe3d4fbd66f8d5f6f33d891b511735a6016b951d0ea"},
+        {"CreateDeployToStationOrder", 0x1f37b0u, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5, UIREP_GUARD_FN(deploy),
+         256, "2bdd9fdcb3a132a402b87fe3d4fbd66f8d5f6f33d891b511735a6016b951d0ea"},
         {"AutopilotStart", 0x72bf20u, 7, UIREP_FAMILY_AUTOPILOT, UIREP_ENTRY7, (void *)uirep_call_ap_start,
          0x7ff, "a8d10c65bdbeef5d4aac9e565c4562e33eeea441daa605da14a20acfe2ceff0b"},
         {"AutopilotStop", 0x72bb10u, 5, UIREP_FAMILY_AUTOPILOT, UIREP_ENTRY5, (void *)uirep_call_ap_stop,
@@ -238,11 +244,10 @@ static const struct {
          0xc8, "cfc9c8abc9ffaf9f378e7d23a0239bc64260afa0f8f2c484161dd35b7c72aae6"},
         {"SetWeaponMode", 0x1ba7b0u, 5, UIREP_FAMILY_WEAPONS, UIREP_ENTRY5, (void *)uirep_call_wmode, 0xd9,
          "e1decc7cc69776b44f33e8f234c78bfab909d42181f23f26bc10c987865482b2"},
-        {"SetOrderLoop", 0x200640u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, (void *)uirep_guard_loop, 0x94,
+        {"SetOrderLoop", 0x200640u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, UIREP_GUARD_FN(loop), 0x94,
          "ad863e7eba6a6ad800b06c78353561a5ac742c7c5f6ee5b8b13b683c33d2f241"},
-        {"SetCurrentLoopOrder", 0x1ff850u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5,
-         (void *)uirep_guard_loop_current, 0xb7,
-         "a1bf2c2658233879bb4cffe0403b0de1fe38b145cc4b908db008498228bb57b0"},
+        {"SetCurrentLoopOrder", 0x1ff850u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, UIREP_GUARD_FN(loop_current),
+         0xb7, "a1bf2c2658233879bb4cffe0403b0de1fe38b145cc4b908db008498228bb57b0"},
         /* The flight family: the flight assist toggle below ToggleFlightAssist (whose export starts
          * RIP-relative), and the HUD's own-ship buttons at their exports (this family covers them). */
         // clang-format off: tools/dev/x4_build_table.py reads the numbers near these bytes by line
@@ -335,8 +340,8 @@ static const struct {
          0x323,
          "77d7e5ae354ab8fb3d1bc5eaa87ab1d43ee81a1686ed3e1801f4341887c9069a"},
         /* the queue editor again: ResetOrderLoop, which the behaviour page's confirm calls first */
-        {"ResetOrderLoop", 0x1ff090u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, (void *)uirep_guard_reset_loop,
-         0x7e, "8800e327a812255a5709edd66da0ecfb4120fcbf9114fbd2f26bccc11efd363e"},
+        {"ResetOrderLoop", 0x1ff090u, 5, UIREP_FAMILY_QUEUE, UIREP_ENTRY5, UIREP_GUARD_FN(reset_loop), 0x7e,
+         "8800e327a812255a5709edd66da0ecfb4120fcbf9114fbd2f26bccc11efd363e"},
         /* The docked menu's cover and stance (players/slots/cover_slots.h): the cover, the player's last
          * chosen cover (U::Player +0x8a780 of the singleton), the stance. */
         {"SetObjectCoverFaction", 0x1b88f0u, 5, UIREP_FAMILY_FLIGHT, UIREP_ENTRY5,
@@ -369,4 +374,12 @@ static const struct {
         {"CinematicDeactivate", 0x9fbd40u, 5, UIREP_FAMILY_FLIGHT, UIREP_ENTRY_RCX,
          (void *)uirep_call_cine_deactivate, 420,
          "59f3459e916876907bd805fd542f9ac8b1fa2affe29df4156b5b35d783d846f7"},
+        /* The queue editor's failure rows: the X of a failed order (its failure's ID) and of the failed
+         * behaviour. Refused until 19 Dec (no family), so no player could clear a failure. */
+        {"RemoveOrderFailure", X4_RVA_UI_EXPORT_FFI_REMOVE_ORDER_FAILURE, 5, UIREP_QUEUE_HOOK, UIREP_ENTRY5,
+         UIREP_GUARD_FN(failure_remove), 395,
+         "18c2afdc07c0b373b8b755426abbcb5e25f71ce270b5b8137d65948ee199ebb2"},
+        {"RemoveDefaultOrderFailure", X4_RVA_UI_EXPORT_FFI_REMOVE_DEFAULT_ORDER_FAILURE, 5, UIREP_QUEUE_HOOK,
+         UIREP_ENTRY5, UIREP_GUARD_FN(failure_default), 125,
+         "a57193a8e4a012466065ee62b6bdab657f7dfe704a7eb26a7501a4bfe467ee42"},
 };

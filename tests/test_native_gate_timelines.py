@@ -151,6 +151,19 @@ class Announce(unittest.TestCase):
         self.assertEqual(raised, [('X4LAN_Timelines', 'TestClaim', 2, '$elite_sport')])
         self.assertIn('''<event_ui_triggered screen="'X4LAN_Timelines'" control="'TestClaim'"/>''', tl.shared_md())
 
+    def test_test_claims_of_two_slots(self):
+        lua, raised = self.lua, []
+        claims = lua.table_from([lua.table_from({'slot': 1, 'reward': 'cutlass', 'tick': 300}),
+                                 lua.table_from({'slot': 2, 'reward': 'odachi', 'tick': 300}),
+                                 lua.table_from({'slot': 2, 'reward': 'bad'})])
+        cfg = lua.table_from({'token': 't', 'native_gate_timelines_test_claim': claims})
+        self.M.start(lua.table_from({'cfg': cfg, 'slot': 2, 'window': lua.table_from([30, 600]), 'ready': False,
+                                     'raise': lambda screen, control, t: raised.append((screen, control, t['slot'], t['reward'])),
+                                     'log': self.rows.append, 'signal': lambda *a: (True, None)}))
+        for tick in range(1, 400):
+            self.M.frame(tick)
+        self.assertEqual(raised, [('X4LAN_Timelines', 'TestClaim', 1, '$cutlass'), ('X4LAN_Timelines', 'TestClaim', 2, '$odachi')])
+
     def test_nothing_local_without_the_replay(self):
         self.start(ready=False)
         for tick in range(1, 200):
@@ -204,6 +217,19 @@ class Md(unittest.TestCase):
         self.assertIn('@md.X4Ep1_Mentor_Subscriptions_P3.UnlockResearch.state == cuestate.complete', tl.slot_md(3))
         self.assertNotIn('X4Ep1_Mentor_Subscriptions_P', tl.slot_md(1))
         self.assertIn('<add_blueprints wares="$Blueprints"/>', tl.slot_md(1))
+
+    def test_a_slot_without_its_own_headquarters_plot_has_the_games_research(self):
+        """The owner, 19 Dec ('timelines ships'): in a hosted session nobody makes a slot's copy of the headquarters plot,
+        so slot k's research opened only by a copy never opened: its claimed ship's research never showed. Without a copy,
+        the game's research unlock (what opens slot k's research menu) is slot k's."""
+        text = tl.slot_md(2)
+        self.assertIn('(not @md.X4Ep1_Mentor_Subscriptions_P2.UnlockResearch and '
+                      'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete)', text)
+        self.assertIn(tl.research_open(2), text)
+        cond = text[text.index('<cue name="ResearchShown"'):text.index('<add_encyclopedia_entry type="researchables" item="$Item"/>')]
+        self.assertIn(tl.research_open(2), cond)
+        self.assertIn('Begin.$Faction == faction.player', cond)       # coop and player 1: the shared research as before
+        ET.fromstring(text.encode())
 
     def test_notifications_only(self):
         """Owner-only: show_notification in an owned frame shows on the owner's client (presentation/ui/menus/md_presentation.h);

@@ -110,6 +110,13 @@ pub fn boot_drain() -> bool {
     }
     let ok = c_api::wait(worker, BOOT_DRAIN_WAIT_MS);
     if ok {
+        let dropped = thread_set::clear_command_list_locked(worker);
+        if dropped != 0 {
+            STATE
+                .thread
+                .again_queue_dropped
+                .set(STATE.thread.again_queue_dropped.get().wrapping_add(dropped));
+        }
         STATE.boot.drains.bump();
     }
     ok

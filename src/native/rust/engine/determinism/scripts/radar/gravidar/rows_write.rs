@@ -33,7 +33,8 @@ pub fn key_status(row: &mut Row<'_>) -> c_int {
         .u64("again_clock_ms", thread.again_clock_ms.get())
         .u64("early_clamped", thread.early_clamped.get())
         .u64("threads_ahead", thread.threads_ahead.get())
-        .u64("threads_lead_ms", thread.threads_lead_ms.get());
+        .u64("threads_lead_ms", thread.threads_lead_ms.get())
+        .u64("again_queue_dropped", thread.again_queue_dropped.get());
     row.end()
 }
 

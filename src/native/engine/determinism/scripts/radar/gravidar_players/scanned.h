@@ -14,6 +14,7 @@ static int gscan_marks(unsigned char *worker, unsigned count, unsigned char *mar
     if (!count || !ai_sched_armed || !ai_sched_admitted || !ai_sched_pending ||
         !(ai_sched_mask & AI_SCHED_GRAVIDAR) || worker != ai_sched_worker ||
         ai_sched_sample_tick != stats.issued || !ai_sched_slot ||
+        (ai_sched_divisor != 10 && ai_sched_divisor != 20 && ai_sched_divisor != 40) ||
         !read_local((const void *)ai_sched_slot, &cursor, 8) || cursor != ai_sched_cursor) {
         ++gscan_all;
         return 0;

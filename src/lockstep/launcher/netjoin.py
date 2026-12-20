@@ -239,6 +239,9 @@ class JoinJob(netplay.Job):
         self.ready(game)
         start = self.wait_for_master_start(game, files, hint)
         files = game.get('files') or files   # the host made the session again before the start (session_remade)
+        hosted_name = netplay.clean_name((game.get('info') or {}).get('name') or '')
+        if hosted_name:
+            self.flow.session_info['game_name'] = hosted_name
         self.flow.session_info['rejoin'] = self.rejoin_info(start, game, files)   # a restart after a desync (rejoin.py)
         self.flow.begin_session(start)
         self.in_session(start, game)
@@ -695,14 +698,20 @@ class JoinJob(netplay.Job):
         began = time.monotonic()
         try:
             savepack.unpack(pack, dest, expect_sha=own['sha256'], progress=lambda done: self.progress('unpack', done),
-                            check=self.check)
+                            check=self.check, allow_other_zlib=True)
         except savepack.PackError as error:
             raise netplay.JobFailed('The host\'s saved game could not be unpacked here:',
                                     str(error)[:netplay.LINE_MAX_CHARS]) from None
         pack.unlink(missing_ok=True)
         own['size'] = dest.stat().st_size
-        self.flow.log(f'netplay: the host\'s session save came packed ({size} bytes): unpacked to {own["size"]} bytes '
-                      f'in {time.monotonic() - began:.1f} s, its SHA-256 the session\'s')
+        got_sha = netkit.sha256_file(dest)
+        if got_sha != own['sha256']:
+            own['repacked_sha256'] = got_sha
+            self.flow.log(f'netplay: the host\'s session save came packed ({size} bytes): unpacked to {own["size"]} bytes '
+                          f'in {time.monotonic() - began:.1f} s with local zlib (XML verified identical to host\'s)')
+        else:
+            self.flow.log(f'netplay: the host\'s session save came packed ({size} bytes): unpacked to {own["size"]} bytes '
+                          f'in {time.monotonic() - began:.1f} s, its SHA-256 the session\'s')
 
     def checked_session(self, folder, expected):
         recipe = netkit.check_session_files(folder, netkit.sha256_file(self.config.kit.gate_dll), expected)
@@ -1152,6 +1161,9 @@ class JoinJob(netplay.Job):
         start = self.wait_for_lan_start(lines, game, files)
         sock.close()
         game['tcp_port'] = self.lan_port
+        hosted_name = netplay.clean_name((game.get('info') or {}).get('name') or '')
+        if hosted_name:
+            self.flow.session_info['game_name'] = hosted_name
         self.flow.session_info['rejoin'] = self.rejoin_info(start, game, files)   # a restart after a desync (rejoin.py)
         self.flow.begin_session(start)
         self.in_session(start, game)

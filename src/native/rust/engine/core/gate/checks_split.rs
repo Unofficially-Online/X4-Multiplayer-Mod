@@ -1,4 +1,4 @@
-//! Cut 4: the frame's checks in turns (X4MP_CHECK_STRIDE=<N>, alt<N> or verify<N>, N 2..64; unset: off), C's
+//! Cut 4: the frame's checks in turns (X4MP_CHECK_STRIDE=<N>, alt<N> or verify<N>, N 2..64; unset: 16; `=0` off), C's
 //! check_split.h twin. On a step whose checks are strided out only the working rows of the two check blocks run,
 //! in their order (checks_tick::work_only), so nothing simulated moves. The turn is the step number, equal on every
 //! client. A failing check is noticed up to N-1 steps later. 'alt<N>' takes blocks of BLOCK steps off and on in
@@ -10,6 +10,8 @@ use x4::Cell;
 pub const BLOCK: u64 = 300;
 /// The largest stride.
 pub const MAX: u32 = 64;
+/// Default check stride when `X4MP_CHECK_STRIDE` is unset.
+pub const DEFAULT_STRIDE: u32 = 16;
 /// Mode: every N-th step in full.
 pub const PLAIN: u8 = 0;
 /// Mode: blocks of BLOCK steps off (every step in full) and on in turn.
@@ -90,12 +92,24 @@ fn full_at(step: u64) -> bool {
     false
 }
 
+/// Resolve the `X4MP_CHECK_STRIDE` environment buffer (`n == 0` unset defaults to `(DEFAULT_STRIDE, PLAIN)`;
+/// `"0"` or invalid text disables striding).
+pub fn resolve(n: usize, text: &[u8]) -> (u32, u8) {
+    if n == 0 {
+        (DEFAULT_STRIDE, PLAIN)
+    } else if n >= text.len() {
+        (0, PLAIN)
+    } else {
+        parse(&text[..n])
+    }
+}
+
 /// The step's checks begin: the setting read at the first step; true when they run in full.
 pub fn open(step: u64) -> bool {
     if !READ.get() {
         let mut text = [0u8; 16];
         let n = crate::perf::switches::setting(c"X4MP_CHECK_STRIDE", &mut text) as usize;
-        let (stride, mode) = if n == 0 || n >= text.len() { (0, PLAIN) } else { parse(&text[..n]) };
+        let (stride, mode) = resolve(n, &text);
         configure(stride, mode);
     }
     let full = full_at(step);
@@ -121,7 +135,7 @@ pub fn stop() {
 mod tests {
     use super::*;
 
-    /// The setting's forms; anything else is off.
+    /// The setting's forms; anything else is off, and unset defaults to 16.
     #[test]
     fn parse_takes_n_alt_n_and_verify_n_only() {
         assert_eq!(parse(b"8"), (8, PLAIN));
@@ -131,6 +145,11 @@ mod tests {
         for bad in [&b""[..], b"1", b"65", b"0008", b"8x", b"alt", b"verify", b"alt1", b"-8", b"off"] {
             assert_eq!(parse(bad), (0, PLAIN), "{bad:?}");
         }
+        assert_eq!(resolve(0, &[0u8; 16]), (DEFAULT_STRIDE, PLAIN));
+        assert_eq!(resolve(1, b"0\0\0\0"), (0, PLAIN));
+        assert_eq!(resolve(5, b"alt16\0"), (16, ALT));
+        assert_eq!(resolve(7, b"verify8\0"), (8, VERIFY));
+        assert_eq!(resolve(16, &[b'8'; 16]), (0, PLAIN));
     }
 
     /// Plain 8, alt8 and verify8 over the steps as C's test_check_split; one test (the state is shared).

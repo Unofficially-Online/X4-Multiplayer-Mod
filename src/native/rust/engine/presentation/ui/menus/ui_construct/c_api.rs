@@ -295,6 +295,31 @@ impl Writer {
         put_component(self.0, id, flag(optional));
     }
 
+    /// The bytes written (C's w->n).
+    pub fn written(self) -> usize {
+        writer_length(self.0) as usize
+    }
+
+    /// The texts in the batch's string pool (C's w->strings).
+    pub fn pooled(self) -> usize {
+        writer_strings(self.0) as usize
+    }
+
+    /// The record's bytes (C's w->b).
+    pub fn bytes_at(self) -> Address {
+        writer_at(self.0)
+    }
+
+    /// The bytes from `n` on are taken back.
+    pub fn take_back(self, n: usize) {
+        writer_rewind(self.0, n as u32);
+    }
+
+    /// The bytes from `n` on and the refusal are taken back.
+    pub fn take_back_refusal(self, n: usize) {
+        writer_clear(self.0, n as u32);
+    }
+
     /// A new record.
     pub fn start(self) {
         writer_start(self.0);
@@ -480,6 +505,11 @@ x4::c_api! {
         fn writer_start(w: *mut BuildWriter) = "uibuild_writer_start(w)";
         fn writer_why(w: *mut BuildWriter) -> CText = "w->why";
         fn set_writer_why(w: *mut BuildWriter, why: CText) = "(void)(w->why = why)";
+        fn writer_length(w: *mut BuildWriter) -> u32 = "(uint32_t)w->n";
+        fn writer_strings(w: *mut BuildWriter) -> u32 = "(uint32_t)w->strings";
+        fn writer_at(w: *mut BuildWriter) -> Address = "w->b";
+        fn writer_rewind(w: *mut BuildWriter, n: u32) = "(void)(w->n = n)";
+        fn writer_clear(w: *mut BuildWriter, n: u32) = "(void)(w->why = NULL, w->n = n)";
         fn put_u8(w: *mut BuildWriter, value: u32) = "uibuild_u8(w, value)";
         fn put_u16(w: *mut BuildWriter, value: u32) = "uibuild_u16(w, value)";
         fn put_u32(w: *mut BuildWriter, value: u32) = "uibuild_u32(w, value)";

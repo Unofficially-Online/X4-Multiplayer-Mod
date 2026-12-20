@@ -27,7 +27,7 @@ pub const STOP_FORWARD: u32 = 114;
 /// Stop: two different forwarded copies of one proposal (ADAPT_STOP_FORWARD_TWICE).
 pub const STOP_FORWARD_TWICE: u32 = 115;
 /// Forwarded copies kept, a ring by proposal tick (ADAPT_FWD_RING).
-pub const FWD_RING: u32 = 32;
+pub const FWD_RING: u32 = 64;
 /// The permit, run and confirmation rings: lookahead's ring of k+1+m (LOOKAHEAD_RING).
 pub const RING: usize = FORWARD_MAX as usize + 1;
 /// Clients a permit carries at most (GATE_CLIENTS_MAX).

@@ -418,14 +418,16 @@ class InPlace(unittest.TestCase):
         self.assertTrue(any('6.0 GB of memory free at the start menu' in line for line in self.lines))
         # still short at the end of the wait: the refusal names the short figure (X4 restarts from its menu)
         with mock.patch.object(netkit, 'available_memory', return_value=1 << 30), \
-                mock.patch.object(netkit, 'memory_status', return_value=None):
+                mock.patch.object(netkit, 'memory_status', return_value={'commit_available': 20 << 30}):
             ticks = iter([0, 1, 2, 3, 6])
             why = netlobby.free_refusal_at_menu(self.log, wait_s=5, clock=lambda: next(ticks), sleep=lambda s: None)
-        self.assertEqual(why, 'memory: 1.0 GB of RAM free, a load in place needs 3 GB')
+        self.assertEqual(why, 'memory: 1.0 GB of RAM free, a load in place needs 3 GB (20.0 GB of commit left)')
         self.assertTrue(netlobby.memory_refusal(why))
 
-    def test_15gb_free_and_4gb_commit_keeps_x4_and_names_short_figure(self):
-        # 8e1bb0641: 15.5 GB RAM free + 4 GB commit left at the menu keeps X4 (needs 3 GB RAM + 2.7 GB commit, not 6 GB).
+    def test_the_menu_check_asks_what_a_load_in_place_needs(self):
+        # A host round of 19 Dec: 'less than 3 GB of memory free' at the start menu with 15.5 GB of RAM free: the check
+        # asked the 6 GB of commit a second capture X4 needs (netkit.beside_fits), on a PC with a 2 GB page file. A load
+        # in place needs 3 GB of RAM and 2.7 GB of commit (the safety net's own figures): X4 stays; the row says both.
         flow = mock.Mock()
         flow.state.text.return_value = 'return {}\n'
         netlobby.make_copies(self.game.target, self.log)
@@ -443,12 +445,32 @@ class InPlace(unittest.TestCase):
             self.assertTrue(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
             thread.join()
         self.assertIs(netlobby.HANDED[0], self.game)
+        self.assertFalse(any(netkit.RESTART_MARK in line for line in self.lines))
         self.assertTrue(any('15.5 GB of memory free at the start menu, 4.0 GB of commit left' in line
                             for line in self.lines), self.lines)
-        self.assertEqual(netlobby.inplace_free_refusal(6 * gib, 2 * gib),
-                         'memory: 2.0 GB of commit left, a load in place needs 2.7 GB (6.0 GB of RAM free)')
-        self.assertEqual(netlobby.inplace_free_refusal(1 * gib, 20 * gib),
-                         'memory: 1.0 GB of RAM free, a load in place needs 3 GB (20.0 GB of commit left)')
+
+    def test_the_menu_refusal_names_the_short_figure(self):
+        gib = 1 << 30
+        cases = (((6 * gib, 2 * gib), 'memory: 2.0 GB of commit left, a load in place needs 2.7 GB (6.0 GB of RAM free)'),
+                 ((1 * gib, 20 * gib), 'memory: 1.0 GB of RAM free, a load in place needs 3 GB (20.0 GB of commit left)'),
+                 ((1 * gib, None), 'memory: 1.0 GB of RAM free, a load in place needs 3 GB'),
+                 ((None, 2 * gib), 'memory: 2.0 GB of commit left, a load in place needs 2.7 GB'))
+        for (free, left), text in cases:
+            self.assertEqual(netlobby.inplace_free_refusal(free, left), text)
+            self.assertTrue(netlobby.memory_refusal(text))
+        for free, left in ((3 * gib, int(2.7 * gib) + 1), (6 * gib, 4 * gib), (None, None), (16 * gib, None)):
+            self.assertIsNone(netlobby.inplace_free_refusal(free, left), (free, left))
+        # the same figures where the check is made before the leave (the switch off), and the test setting
+        status = {'total': 32 * gib, 'available': 6 * gib, 'commit_limit': 34 * gib, 'commit_available': 4 * gib}
+        netlobby.make_copies(self.game.target, self.log)
+        with mock.patch.object(netkit, 'available_memory', return_value=6 * gib), \
+                mock.patch.object(netkit, 'memory_status', return_value=status), \
+                mock.patch.object(netkit, 'process_memory', return_value={'private': 12 * gib, 'ws': 9 * gib}):
+            self.assertIsNone(netlobby.inplace_refusal(self.game))
+            status['commit_available'] = 2 * gib
+            self.assertIn('2.0 GB of commit left', netlobby.inplace_refusal(self.game))
+        with mock.patch.dict('os.environ', {netkit.TEST_FREE_ENV: '2'}):
+            self.assertEqual(netlobby.inplace_memory_figures(), (2 * gib, None))
 
     def test_inplace_memory_refusal_waits_for_start_menu_unload(self):
         # Bug A: inplace_memory_refusal must NOT reject before X4 unloads to the start menu when free_after_menu_on()

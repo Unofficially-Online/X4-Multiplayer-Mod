@@ -89,6 +89,11 @@ pub fn call(hook_index: u32, args: &mut [u64; ARGS]) -> u64 {
                     n += 4;
                 }
             }
+            b'u' => {
+                // a uint32_t argument: the register's upper half is not part of it
+                data[n..n + 4].copy_from_slice(&(args[i] as u32).to_le_bytes());
+                n += 4;
+            }
             b'b' => {
                 data[n] = args[i] as u8;
                 n += 1;

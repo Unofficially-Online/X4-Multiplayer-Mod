@@ -63,7 +63,7 @@ TICK_LINE = re.compile(r'^NATIVE_GATE tick=(-?\d+) failure=(\S+) done=(True|Fals
 SAVED_NOTICE = re.compile(r'^NATIVE_GATE JOIN slot=(\d+) saved slot=(\d+) tick=(\d+) bytes=(\d+) package=([0-9a-f]{64}) '
                           r'portable=([0-9a-f]{32})')
 HEX64 = re.compile(r'[0-9a-f]{64}')
-TICK_RATES = tuple(range(20, 61))   # any whole rate 20..60 (core/tick.h)
+TICK_RATES = tuple(range(20, 121))   # any whole rate 20..120 (core/tick.h)
 
 
 class HandoffError(ValueError):

@@ -20,7 +20,7 @@ def answers(s, objects):
                                       'md_end_line', 'list_end_line', 'max_ref', 'line_ending', 'active', 'strings', 'objects')}
     scripts = {'Story_P2': 2, 'A1': 1}
     owners = refs.mission_owners(s, scripts, {'A2'})
-    out.update(table=refs.owner_table(s), owners=owners, listed=refs.listed_owners(s, owners), active=refs.active_edit(s, owners),
+    out.update(table=refs.owner_table(s), owners=owners, saved=refs.saved_owners(s, owners), keys=refs.mission_keys(s), active=refs.active_edit(s, owners),
                paths=[refs.cue_path(s, cue) for cue in s.accepted])
     for keep in (s.players[:1] or [None]) + s.players[1:2]:
         removed = {o for o in s.players if o != keep}

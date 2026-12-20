@@ -91,14 +91,18 @@ fn player_back() {
 }
 
 /// At every step's start: the player character's owner and cover are simulation state (the slot's own only in
-/// a presentation scope); a moved field found here is counted and put back (fpres_tick).
+/// a presentation scope); a moved field found here is counted and put back, and first-seen radar contacts
+/// pending `SetKnown` are drained deterministically on the main thread (fpres_tick).
 pub fn tick() {
-    if STATE.moved.get() == 0 {
-        return;
+    if STATE.moved.get() != 0 {
+        STATE.tick_moved.fetch_add(1, Ordering::SeqCst);
+        STATE.why.set(CText::of(c"tick_moved"));
+        player_back();
     }
-    STATE.tick_moved.fetch_add(1, Ordering::SeqCst);
-    STATE.why.set(CText::of(c"tick_moved"));
-    player_back();
+    super::vision_apply::drain_known();
+    if x4::gate::active() {
+        crate::perf::step_begin(x4::gate::tick());
+    }
 }
 
 /// In pres_enter, last: the slot's faction in the player faction's place; true when it is (fpres_enter).

@@ -174,7 +174,12 @@ BASE_DEFAULTS = frozenset({'orderqueue'})
 # cases for a pad's STEERING_PRIMARY / SECONDARY, d88151 / d881b0, which pick yaw or roll; since 6 Dec those two ranges are
 # never replayed: the player's own PC makes the same choice with its own switch and records the yaw or roll axis it gave,
 # lockstep_pilot_stock.h pstk_axis_dispatch, and every PC replays that axis, whose case reads no switch).
-SESSION_PARAMS = frozenset({'yaw_into_roll', 'invert_mouse_yaw', 'invert_mouse_roll'})
+# On-foot gamepad stick sensitivities (sensitivity_fp_yaw, sensitivity_fp_pitch -> input+0x6380 keys 0xd/0xe) are read
+# inside FirstPersonController::Move (0xd7ed80: divides by sensitivity, applies radial curve, multiplies back): differing
+# values per client diverge the first-person stick curve immediately, so they stay the session's (1.0f; also held live in
+# pilot_foot).
+SESSION_PARAMS = frozenset({'yaw_into_roll', 'invert_mouse_yaw', 'invert_mouse_roll',
+                            'sensitivity_fp_yaw', 'sensitivity_fp_pitch'})
 # Params that were the session's before and are each player's own now (adaptive joystick steering, the stick's and direct
 # mouse steering's roll inversions, 9 Dec). A start whose STAMP took them out (its 'session_params' names them, or it is
 # older than that list) left a value in the multiplayer file that was X4's default or one the player was told would not
@@ -199,7 +204,9 @@ HELD_NAMES = {'autosave': 'Autosave', 'autosaveintervalfactor': 'Autosave interv
               'fpusecameraforward': 'First person: camera forward', 'orderqueue': 'Order queue',
               # SESSION_PARAMS (inputmap.xml)
               'invert_mouse_yaw': 'Invert mouse yaw',
-              'yaw_into_roll': 'Yaw into roll', 'invert_mouse_roll': 'Invert mouse roll'}
+              'yaw_into_roll': 'Yaw into roll', 'invert_mouse_roll': 'Invert mouse roll',
+              'sensitivity_fp_yaw': 'First person yaw sensitivity',
+              'sensitivity_fp_pitch': 'First person pitch sensitivity'}
 # Session settings X4 writes into a config by itself (its upgrade of a config without configversion sets effectdistance
 # and aimassist; the notice flag): found in the multiplayer config without the import having written them, they are
 # X4's, not the player's change.

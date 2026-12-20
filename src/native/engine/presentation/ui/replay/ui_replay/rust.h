@@ -227,7 +227,7 @@ volatile int64_t *x4uirep_state_uirep_target_swept(void);
 #define uirep_target_swept (*x4uirep_state_uirep_target_swept())
 uint8_t **x4uirep_state_uirep_page(void);
 #define uirep_page (*x4uirep_state_uirep_page())
-uint8_t (*x4uirep_state_uirep_patched(void))[62][5];
+uint8_t (*x4uirep_state_uirep_patched(void))[64][5];
 #define uirep_patched (*x4uirep_state_uirep_patched())
 uint8_t (*x4uirep_state_uirep_site_patched(void))[2][5];
 #define uirep_site_patched (*x4uirep_state_uirep_site_patched())
@@ -363,6 +363,14 @@ static inline int uirep_section_ok(unsigned slot, const uint8_t *b, unsigned n, 
 unsigned x4uirep_uirep_take(uint64_t tick, unsigned budget, uint8_t *out);
 static inline unsigned uirep_take(uint64_t tick, unsigned budget, uint8_t *out) {
     return x4uirep_uirep_take(tick, budget, out);
+}
+unsigned x4uirep_uirep_take_fill(uint64_t tick, unsigned budget, uint8_t *out);
+static inline unsigned uirep_take_fill(uint64_t tick, unsigned budget, uint8_t *out) {
+    return x4uirep_uirep_take_fill(tick, budget, out);
+}
+unsigned x4uirep_uirep_take_room(uint64_t tick, unsigned budget);
+static inline unsigned uirep_take_room(uint64_t tick, unsigned budget) {
+    return x4uirep_uirep_take_room(tick, budget);
 }
 int x4uirep_uirep_stage(unsigned slot, const uint8_t *bytes, unsigned length, uint64_t now, const char **why);
 static inline int uirep_stage(unsigned slot, const uint8_t *bytes, unsigned length, uint64_t now, const char **why) {

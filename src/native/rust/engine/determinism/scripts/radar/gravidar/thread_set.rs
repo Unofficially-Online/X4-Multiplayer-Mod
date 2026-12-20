@@ -1,6 +1,6 @@
 //! The idle radar thread made ready for a gated pass: its random word keyed and its game time synced as X4's
 //! SyncThreadGameTime does (C's gravidar_thread_prepare).
-use x4::data::{thread, thread_state, timer, timer_base};
+use x4::data::{gravidar, thread, thread_state, timer, timer_base};
 use x4::sync::X4Lock;
 use x4::{Address, Ordering, gate, image};
 
@@ -80,6 +80,10 @@ pub fn again_zero_at(slot: Address, idle: bool, armed: bool) -> bool {
         thread.again_busy.bump();
         return false;
     }
+    let dropped = clear_command_list_locked(live_worker());
+    if dropped != 0 {
+        thread.again_queue_dropped.set(thread.again_queue_dropped.get().wrapping_add(dropped));
+    }
     let before = f64::from_bits(slot.offset(thread_state::GAME_TIME).load_plain::<u64>());
     if !zero_wanted(before) {
         return false;
@@ -122,6 +126,70 @@ pub fn early_clamp() -> bool {
     slot.offset(thread_state::GAME_TIME).store_plain::<u64>(clock.to_bits());
     thread.early_clamped.bump();
     true
+}
+
+/// Unlink any stale nodes from `AI::Gravidar`'s private `COMMAND_LIST` (`std::list`: `{sentinel, size}` at
+/// `gravidar::COMMAND_LIST`) using caller-supplied word reader and writer, returning the dropped node count.
+fn clear_command_list_with(
+    worker: Address,
+    read_word: impl Fn(Address) -> Option<usize>,
+    write_word: impl Fn(Address, usize) -> bool,
+) -> u64 {
+    if worker.is_null() {
+        return 0;
+    }
+    let Some(sentinel) = read_word(worker.offset(gravidar::COMMAND_LIST)) else {
+        return 0;
+    };
+    let Some(size) = read_word(worker.offset(gravidar::COMMAND_LIST + 8)) else {
+        return 0;
+    };
+    if sentinel == 0 || size == 0 {
+        return 0;
+    }
+    let head = Address::new(sentinel);
+    if read_word(head).is_none() || read_word(head.offset(8)).is_none() {
+        return 0;
+    }
+    if !write_word(head, sentinel)
+        || !write_word(head.offset(8), sentinel)
+        || !write_word(worker.offset(gravidar::COMMAND_LIST + 8), 0)
+    {
+        return 0;
+    }
+    size as u64
+}
+
+/// Unlink any stale nodes from `AI::Gravidar`'s private `COMMAND_LIST` (`std::list`: `{sentinel, size}` at
+/// `gravidar::COMMAND_LIST`), returning the number of dropped nodes (0 when null, empty, or unreadable).
+pub fn clear_command_list(worker: Address) -> u64 {
+    clear_command_list_with(worker, |a| a.read::<usize>(), |a, v| a.write::<usize>(v))
+}
+
+/// Clear `worker`'s private `COMMAND_LIST` under `gravidar::READY_LOCK` while `gravidar::IDLE == 1`, verifying
+/// its vtable matches `AI::Gravidar`'s; returns the number of dropped nodes.
+pub fn clear_command_list_locked(worker: Address) -> u64 {
+    if worker.is_null() || image::base().is_null() {
+        return 0;
+    }
+    let expected_vtable = image::p(gravidar::global::VTABLE.rva) as usize;
+    if worker.read::<usize>() != Some(expected_vtable) {
+        return 0;
+    }
+    X4Lock::at(worker.offset(gravidar::READY_LOCK)).plain(|| {
+        if worker.offset(gravidar::IDLE).read::<u8>() != Some(1) {
+            return 0;
+        }
+        clear_command_list(worker)
+    })
+}
+
+/// The live `AI::Gravidar` worker pointer from X4's global, or NULL when unmapped or absent.
+fn live_worker() -> Address {
+    if image::base().is_null() {
+        return Address::NULL;
+    }
+    image::read_global::<usize>(&gravidar::global::INSTANCE).map_or(Address::NULL, Address::new)
 }
 
 /// The start menu waits this long for a radar pass still running before it leaves the clock.
@@ -184,4 +252,53 @@ fn early_clock_clamped() {
     assert_eq!(clamp_to(7200.25, 7000.0, 7200.25), None);
     assert_eq!(clamp_to(7300.5, 7000.0, f64::NAN), None);
     assert_eq!(clamp_to(f64::NAN, 7000.0, 7200.25), None);
+}
+
+/// `clear_command_list` unlinks a non-empty synthetic `std::list` sentinel (`next == sentinel && prev == sentinel
+/// && size == 0`), returns the dropped count, and is a safe no-op on empty or null lists.
+#[test]
+fn command_list_cleared_cleanly() {
+    assert_eq!(clear_command_list(Address::NULL), 0);
+
+    let read_plain = |a: Address| (!a.is_null()).then(|| a.load_plain::<usize>());
+    let write_mem = |a: Address, v: usize| a.write::<usize>(v);
+
+    // Synthetic worker buffer covering `gravidar::COMMAND_LIST` (+0x69b0) and size (+0x69b8).
+    let mut worker = [0usize; (gravidar::COMMAND_LIST / core::mem::size_of::<usize>()) + 4];
+    let worker_addr = Address::new(worker.as_mut_ptr() as usize);
+    let list_slot = gravidar::COMMAND_LIST / core::mem::size_of::<usize>();
+
+    // Null sentinel with non-zero size: safe no-op.
+    worker[list_slot] = 0;
+    worker[list_slot + 1] = 3;
+    assert_eq!(clear_command_list_with(worker_addr, read_plain, write_mem), 0);
+    assert_eq!(worker[list_slot + 1], 3);
+
+    // Empty list (size == 0): safe no-op, sentinel links untouched.
+    let mut sentinel = [0usize; 2];
+    let sentinel_addr = sentinel.as_mut_ptr() as usize;
+    sentinel[0] = sentinel_addr;
+    sentinel[1] = sentinel_addr;
+    worker[list_slot] = sentinel_addr;
+    worker[list_slot + 1] = 0;
+    assert_eq!(clear_command_list_with(worker_addr, read_plain, write_mem), 0);
+    assert_eq!(sentinel[0], sentinel_addr);
+    assert_eq!(sentinel[1], sentinel_addr);
+    assert_eq!(worker[list_slot + 1], 0);
+
+    // Non-empty list with synthetic nodes linked to sentinel: unlinked cleanly, dropped count returned.
+    let node_a = [0usize; 2];
+    let node_b = [0usize; 2];
+    sentinel[0] = node_a.as_ptr() as usize;
+    sentinel[1] = node_b.as_ptr() as usize;
+    worker[list_slot] = sentinel_addr;
+    worker[list_slot + 1] = 2;
+
+    assert_eq!(clear_command_list_with(worker_addr, read_plain, write_mem), 2);
+    assert_eq!(sentinel[0], sentinel_addr);
+    assert_eq!(sentinel[1], sentinel_addr);
+    assert_eq!(worker[list_slot + 1], 0);
+
+    // Second call on now-empty list is a no-op.
+    assert_eq!(clear_command_list_with(worker_addr, read_plain, write_mem), 0);
 }

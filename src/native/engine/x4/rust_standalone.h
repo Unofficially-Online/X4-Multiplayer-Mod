@@ -147,6 +147,12 @@ void x4ad_c_blob_span_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_ADAPTIVE
+void x4ad_c_bulk_lane_receive_c(void);
+void x4ad_c_bulk_lane_receive_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_ADAPTIVE
 void x4ad_c_clients(void);
 void x4ad_c_clients(void) {
     __builtin_trap();
@@ -81127,14 +81133,44 @@ void x4ucon_c_ui_thread(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
+void x4ucon_c_writer_at(void);
+void x4ucon_c_writer_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
 void x4ucon_c_writer_bytes(void);
 void x4ucon_c_writer_bytes(void) {
     __builtin_trap();
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
+void x4ucon_c_writer_clear(void);
+void x4ucon_c_writer_clear(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
+void x4ucon_c_writer_length(void);
+void x4ucon_c_writer_length(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
+void x4ucon_c_writer_rewind(void);
+void x4ucon_c_writer_rewind(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
 void x4ucon_c_writer_start(void);
 void x4ucon_c_writer_start(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_CONSTRUCT
+void x4ucon_c_writer_strings(void);
+void x4ucon_c_writer_strings(void) {
     __builtin_trap();
 }
 #endif
@@ -83331,6 +83367,12 @@ void x4uirep_c_build_before_push(void) {
 #ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
 void x4uirep_c_build_ok_c(void);
 void x4uirep_c_build_ok_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
+void x4uirep_c_build_part_head(void);
+void x4uirep_c_build_part_head(void) {
     __builtin_trap();
 }
 #endif

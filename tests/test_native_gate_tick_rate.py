@@ -60,7 +60,8 @@ class ScheduleTests(unittest.TestCase):
 
     def test_range_and_load_parsing(self):
         self.assertEqual(tick_rate.parse_range('20:35', relay.TICK_RATES), (20, 35))
-        for bad in ('35:20', '20', '20:61', '19:35', 'a:b', '20:35:40'):
+        self.assertEqual(tick_rate.parse_range('20:120', relay.TICK_RATES), (20, 120))
+        for bad in ('35:20', '20', '20:121', '19:35', 'a:b', '20:35:40'):
             with self.assertRaises(ValueError):
                 tick_rate.parse_range(bad, relay.TICK_RATES)
         f = f'NGLOAD|1|{TOKEN}|3|900|31000|30|40000|30|3500'.split('|')

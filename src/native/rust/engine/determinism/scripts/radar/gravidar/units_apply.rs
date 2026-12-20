@@ -163,14 +163,21 @@ pub fn key_unit(original: UnitFn, unit: Opaque, queue: Opaque, result: Opaque) {
     key_unit_with(original, unit, queue, result, runtime);
 }
 
-/// The unit's contacts after its apply, read in place under its lock, told to faction present as what
-/// `observer` (runtime ID; 0: none) sees; read-only (C's gravidar_vision_stamp).
+/// The unit's contacts after its apply (both primary `CONTACTS` and optional `SECOND_CONTACTS`), read in place
+/// under its lock, told to faction present as what `observer` (runtime ID; 0: none) sees; read-only (C's
+/// gravidar_vision_stamp).
 fn vision_stamp(unit: Address, observer: u64) {
     if observer == 0 {
         return;
     }
     X4Lock::at(unit.offset(gravidar_unit::LOCK)).plain(|| {
         if let Some((first, count)) = contact_span(unit.offset(active_gravidar_unit::CONTACTS)) {
+            c_api::vision_stamp(observer, first, count);
+        }
+        if let Some(secondary) = unit.offset(active_gravidar_unit::SECOND_CONTACTS).read::<usize>()
+            && secondary != 0
+            && let Some((first, count)) = contact_span(Address::new(secondary))
+        {
             c_api::vision_stamp(observer, first, count);
         }
     });

@@ -279,7 +279,9 @@ class SidecarTests(unittest.TestCase):
         keeper.line(1, f'[X4LAN] NATIVE_GATE PERIODIC_SAVE saved tick={tick} file=mpsave/s{tick}.xml.gz bytes={len(body)} '
                        f'sha256={hashlib.sha256(body).hexdigest()} ms=100 at={tick + 1}', folder)
         keeper.poll()
-        return json.loads((self.root / f'run/saves/c1-t{tick}.json').read_text())
+        sidecars = sorted((self.root / 'run/saves').glob(f'*c1-t{tick}.json'))
+        self.assertEqual(len(sidecars), 1)
+        return json.loads(sidecars[0].read_text())
 
     def test_a_save_names_its_players_and_a_new_game(self):
         data = self.periodic(self.keeper({'players': 3, 'mode': 'coop'}, {'name': 'Friday coop'}))
@@ -345,7 +347,8 @@ class EveryPlayersSaveTests(unittest.TestCase):
             self.save(keeper, folder, 'quicksave', 3600, 3, 'quicksave', f'world 3600 pc{k}'.encode())
             self.save(keeper, folder, 'desync', 4200, 1, 'desync', f'world 4200 pc{k}'.encode())
             kept = sorted(p.name for p in (runs / 'run1/saves/player').glob('*.xml.gz'))
-            self.assertEqual(kept, ['Our_base-t3000.xml.gz', 'desync-t4200.xml.gz', 'quicksave-t3600.xml.gz'])
+            self.assertEqual(kept, ['Friday_coop-Our_base-t3000.xml.gz', 'Friday_coop-desync-t4200.xml.gz',
+                                    'Friday_coop-quicksave-t3600.xml.gz'])
             self.assertEqual(list(folder.glob('**/*.xml.gz')), [])   # nothing left in the session profile's save folder
             rows = savedgames.page_rows(runs)
             self.assertEqual(len(rows), 1)
@@ -567,6 +570,139 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(rows[0]['slot'], 2)
         self.assertEqual(flow.name_key(), savedgames.name_key('Tobi'))
         self.assertEqual(flow.saved_game(rows[0]['id'])['players'], 2)
+
+
+class SaveManagementImprovementsTests(unittest.TestCase):
+    """Hosted game name in save XML/description/filenames, playthrough grouping & time-played ordering, and OPENSAVES."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+
+    def test_save_description_formats_named_and_desync_saves_cleanly(self):
+        self.assertEqual(saves.save_description('Terran Coop', kind='periodic'), 'X4 game - Terran Coop')
+        self.assertEqual(saves.save_description('Terran Coop', 'desync', kind='player', save_file='desync'),
+                         'X4 game - Terran Coop (desync)')
+        self.assertEqual(saves.save_description('Terran Coop', 'Before_gate', kind='player', save_file='save_001'),
+                         'X4 game - Terran Coop - Before_gate')
+        self.assertEqual(saves.save_description('Terran Coop', 'Chapter 1', kind='milestone'),
+                         'X4 game - Terran Coop - Chapter 1')
+        # Unnamed or default 'X4 game' does not double-prefix
+        self.assertEqual(saves.save_description('', kind='periodic'), 'X4 game')
+        self.assertEqual(saves.save_description('X4 game', kind='periodic'), 'X4 game')
+        self.assertEqual(saves.save_description('X4 game', 'desync', kind='player', save_file='desync'),
+                         'X4 game (desync)')
+        self.assertEqual(saves.safe_filename_prefix('Terran Coop!'), 'Terran_Coop')
+        self.assertEqual(saves.safe_filename_prefix('X4 game'), '')
+        self.assertEqual(saves.safe_filename_prefix('CON'), '')
+
+    def test_collected_saves_write_hosted_game_name_into_xml_header_and_physical_filename(self):
+        import gzip
+        folder = self.root / 'profile/save'
+        (folder / 'mpsave').mkdir(parents=True)
+        xml = (b'<?xml version="1.0" encoding="UTF-8"?>\n<savegame>\n<info>\n'
+               b'<save name="MP save 18000" date="1797646829"/>\n</info>\n<universe/>\n</savegame>\n')
+        gz_bytes = gzip.compress(xml)
+        context = {'session': {'players': 2, 'mode': 'coop', 'base_start': 'x4ep1_gamestart_terran1'},
+                   'recipe': {'kind': 'x4ls-play-recipe'}, 'spec': None, 'overlay': 'o'}
+        keeper = saves.Collector(self.root / 'runs/r1/saves', keep=3, tick_hz=30, log=lambda *_: None,
+                                 context=context, saved_game={'name': 'Terran "A&B" Coop', 'slot': 1})
+
+        # 1) Compressed periodic save
+        (folder / 'mpsave/s18000.xml.gz').write_bytes(gz_bytes)
+        keeper.line(1, f'[X4LAN] NATIVE_GATE PERIODIC_SAVE saved tick=18000 file=mpsave/s18000.xml.gz '
+                       f'bytes={len(gz_bytes)} sha256={hashlib.sha256(gz_bytes).hexdigest()} ms=100 at=18001', folder)
+        # 2) Compressed desync save
+        (folder / 'mpsave/s18600.xml.gz').write_bytes(gz_bytes)
+        keeper.line(1, f'[X4LAN] NATIVE_GATE PLAYER_SAVE saved name=desync-t18600 tick=18600 file=mpsave/s18600.xml.gz '
+                       f'bytes={len(gz_bytes)} sha256={hashlib.sha256(gz_bytes).hexdigest()} ms=100 slot=1 save=desync at=18602', folder)
+        # 3) Raw .xml periodic save (patched on the fly in Gzipper)
+        (folder / 'mpsave/s19200.xml').write_bytes(xml)
+        keeper.line(1, f'[X4LAN] NATIVE_GATE PERIODIC_SAVE saved tick=19200 file=mpsave/s19200.xml '
+                       f'bytes={len(xml)} sha256={hashlib.sha256(xml).hexdigest()} ms=50 at=19201', folder)
+        keeper.poll()
+        keeper.finish(30)
+
+        periodic_gz = self.root / 'runs/r1/saves/Terran_A_B_Coop-c1-t18000.xml.gz'
+        raw_gz = self.root / 'runs/r1/saves/Terran_A_B_Coop-c1-t19200.xml.gz'
+        desync_gz = self.root / 'runs/r1/saves/player/Terran_A_B_Coop-desync-t18600.xml.gz'
+        self.assertTrue(periodic_gz.is_file())
+        self.assertTrue(raw_gz.is_file())
+        self.assertTrue(desync_gz.is_file())
+
+        # XML <save name="..."/> carries the hosted game name (XML-escaped)
+        self.assertIn(b'<save name="X4 game - Terran &quot;A&amp;B&quot; Coop" date="1797646829"/>',
+                      gzip.decompress(periodic_gz.read_bytes()))
+        self.assertIn(b'<save name="X4 game - Terran &quot;A&amp;B&quot; Coop" date="1797646829"/>',
+                      gzip.decompress(raw_gz.read_bytes()))
+        self.assertIn(b'<save name="X4 game - Terran &quot;A&amp;B&quot; Coop (desync)" date="1797646829"/>',
+                      gzip.decompress(desync_gz.read_bytes()))
+
+        # Sidecars match final file hashes and savedgames/rejoin/inplace all discover them
+        rows = savedgames.page_rows(self.root / 'runs')
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['name'], 'Terran "A&B" Coop')
+        desync_row = next(s for s in rows[0]['list'] if s['save'] == 'desync')
+        self.assertEqual(desync_row['description'], 'X4 game - Terran "A&B" Coop (desync)')
+
+        from lockstep.launcher import inplace, rejoin
+        found_desync = rejoin.desync_save(self.root / 'runs/r1')
+        self.assertIsNotNone(found_desync)
+        self.assertEqual(found_desync['save'], desync_gz)
+        moved = inplace.archive_saves(self.root / 'runs/r1', log=lambda *_: None)
+        self.assertIn(periodic_gz, moved)
+        self.assertIn(desync_gz, moved)
+
+    def test_playthrough_grouping_and_ordering_by_time_played(self):
+        runs = self.root / 'runs'
+        # Legacy run without game.id whose save was later continued (game.id = legacy save's id)
+        legacy = write_save(runs, 'r0', 'periodic', 'c1-t18000', 18000, {'1': 'Ana', '2': 'Tobi'},
+                            game=None, collected='2026-12-01 10:00:00')
+        legacy_id = hashlib.sha256(legacy.read_bytes()).hexdigest()[:16]
+        game = {'id': legacy_id, 'name': 'Terran Coop', 'tick_hz': 30}
+        # Longer playtime save collected EARLIER than a shorter playtime save (e.g. player briefly reloaded an older save)
+        write_save(runs, 'r1', 'periodic', 'Terran_Coop-c1-t72000', 72000, {'1': 'Ana', '2': 'Tobi'},
+                   dict(game, played_ticks=216000), collected='2026-12-02 20:00:00')    # 2:00 played
+        write_save(runs, 'r2', 'player', 'Earlier_branch-t9000', 9000, {'1': 'Ana', '2': 'Tobi'},
+                   dict(game, played_ticks=54000), collected='2026-12-03 09:00:00')     # 0:30 played (newer mtime!)
+        write_save(runs, 'r3', 'player', 'desync-t108000', 108000, {'1': 'Ana', '2': 'Tobi'},
+                   dict(game, played_ticks=324000), collected='2026-12-02 22:00:00')    # 3:00 played
+
+        grouped = savedgames.games(runs)
+        self.assertEqual(len(grouped), 1)   # legacy run merged into the continued playthrough
+        self.assertEqual(grouped[0]['name'], 'Terran Coop')
+        # Ordered strictly by time played descending (3:00 -> 2:00 -> 0:30 -> 0:10)
+        self.assertEqual([s['played_s'] for s in grouped[0]['saves']], [10800, 7200, 1800, 600])
+        self.assertEqual(grouped[0]['newest']['label'], 'desync')
+        self.assertEqual(grouped[0]['newest']['description'], 'X4 game - Terran Coop (desync)')
+
+    def test_open_saves_request_parsing_and_path_validation(self):
+        self.assertEqual(netplay.parse_request('OPENSAVES'), netplay.Request('OPENSAVES'))
+        self.assertEqual(netplay.parse_request('OPENSAVES|' + 'a' * 16), netplay.Request('OPENSAVES', save='a' * 16))
+        for bad in ('OPENSAVES|../../Windows', 'OPENSAVES|C:\\Windows', 'OPENSAVES|not_hex'):
+            self.assertIsNone(netplay.parse_request(bad), bad)
+
+        runs = self.root / 'runs'
+        saved_file = write_save(runs, 'r1', 'player', 'Terran_Coop-desync-t900', 900, {'1': 'Ana'},
+                                {'id': 'a' * 16, 'name': 'Terran Coop', 'played_ticks': 900, 'tick_hz': 30})
+        save_id = hashlib.sha256(saved_file.read_bytes()).hexdigest()[:16]
+        opened = []
+
+        class Backend(netplay.Backend):
+            def saved_games_folder(self):
+                return runs
+
+            def open_saves(self, path):
+                opened.append(Path(path))
+
+        flow = netplay.Flow.__new__(netplay.Flow)
+        flow.backend, flow.state, flow.log = Backend(), netplay.State(), lambda *_: None
+        flow.lock = threading.RLock()
+        flow.job = None
+        flow.request('OPENSAVES')
+        flow.request(f'OPENSAVES|{save_id}')
+        self.assertEqual(opened, [runs, saved_file])
 
 
 if __name__ == '__main__':

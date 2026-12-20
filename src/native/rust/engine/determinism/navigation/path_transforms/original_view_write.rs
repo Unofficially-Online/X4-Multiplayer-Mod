@@ -39,8 +39,12 @@ pub fn original_write(source: Address, bytes: usize, copy: &mut [u8]) {
             continue;
         }
         let site = x4::image::address(call.site.rva);
-        let hierarchy = x4::image::address(component::proposed::function::GET_WORLD_TRANSFORM.rva);
-        let rel = (x4::patch::rel32(site, hierarchy) as i32).to_le_bytes();
+        let target = x4::image::address(if call.is_frame {
+            component::proposed::function::FRAME_TRANSFORM.rva
+        } else {
+            component::proposed::function::GET_WORLD_TRANSFORM.rva
+        });
+        let rel = (x4::patch::rel32(site, target) as i32).to_le_bytes();
         let s = rel_at(i);
         for (k, byte) in rel.iter().enumerate() {
             if s + k >= a && s + k < a.wrapping_add(bytes) {

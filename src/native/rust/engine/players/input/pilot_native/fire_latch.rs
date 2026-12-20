@@ -22,9 +22,13 @@ pub fn latch(kind: u32, id: i32, held: i32) {
             -1
         };
         if id == fire {
-            set_fire_held(i as u32, u8::from(held != 0));
+            let was = fire_held(i as u32) != 0;
+            let next = held != 0;
+            set_fire_held(i as u32, u8::from(next));
             if kind == KIND_STATE {
-                source_note(i, held != 0);
+                source_note(i, next);
+            } else if kind == KIND_RANGE && next != was {
+                source_note(i & !2, next);
             }
         }
     }
@@ -102,5 +106,19 @@ mod tests {
         assert_eq!(source_rule(5, true, false, false), (true, false));
         assert_eq!(source_rule(5, false, false, false), (false, false));
         assert_eq!(source_rule(5, true, false, true), (false, true));
+    }
+
+    /// Analog fire triggers (`KIND_RANGE` 0x11..0x14, latches 2,3,6,7) map onto latches 0,1,4,5 (`i & !2`)
+    /// so gamepad RT (`0x11` -> latch 2 -> 0) clears cursor aim just like key/stick primary (`0x18` -> 0).
+    #[test]
+    fn analog_trigger_latch_maps_to_straight_or_cursor_source() {
+        assert_eq!(super::RANGES[2], 0x11);
+        assert_eq!(source_rule(2 & !2, true, true, false), (false, true));
+        assert_eq!(super::RANGES[3], 0x13);
+        assert_eq!(source_rule(3 & !2, true, false, false), (true, true));
+        assert_eq!(super::RANGES[6], 0x12);
+        assert_eq!(source_rule(6 & !2, true, true, false), (false, false));
+        assert_eq!(super::RANGES[7], 0x14);
+        assert_eq!(source_rule(7 & !2, true, false, false), (true, false));
     }
 }

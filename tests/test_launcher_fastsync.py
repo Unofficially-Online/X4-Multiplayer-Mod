@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 import hashlib  # noqa: E402
 import tempfile  # noqa: E402
-from lockstep.launcher import milestone, netjoin, netkit, netlobby, savepack  # noqa: E402
+from lockstep.launcher import milestone, netjoin, netkit, netlobby, rejoin, savepack  # noqa: E402
 import json  # noqa: E402
 import gzip  # noqa: E402
 import random  # noqa: E402
@@ -35,6 +35,16 @@ class SlowFlow:
 
 
 class GameOverTest(unittest.TestCase):
+    """The thread's report itself: the hold for the next round's load (ReportHoldTest) is released at once here."""
+
+    def setUp(self):
+        patcher = mock.patch.dict('os.environ', {'X4MP_REPORT_AFTER_START': '0'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        kept = rejoin.RESYNC_T0[0]
+        rejoin.RESYNC_T0[0] = None   # no resync left running by an earlier test: report work waits while one runs
+        self.addCleanup(rejoin.RESYNC_T0.__setitem__, 0, kept)
+
     def test_handed_round_does_not_wait_for_the_report(self):
         flow, lines = SlowFlow(seconds=0.5), []
         began = time.monotonic()
@@ -118,6 +128,7 @@ class PrepareAheadTest(unittest.TestCase):
         def session_of_overlay(overlay, snapshot):
             return mock.Mock(recipe={'gate_dll_sha': dll_sha}, players=2, overlay=overlay)
         for patch in (mock.patch.object(milestone, 'prepare', prepare),
+                      mock.patch.dict(milestone.os.environ, {milestone.APART_SWITCH: '0'}),   # this stand-in is here only
                       mock.patch.object(netkit, 'milestone_players', lambda *a, **k: 2),
                       mock.patch.object(netkit, 'session_of_overlay', session_of_overlay),
                       mock.patch.dict(netkit.AHEAD_FORMS, clear=True)):

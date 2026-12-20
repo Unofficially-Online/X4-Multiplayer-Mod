@@ -165,6 +165,11 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
                     }
                 }
                 break;
+            case 'u': /* a uint32_t argument: the register's upper half is not part of it */
+                for (unsigned b = 0; b < 4; b++) {
+                    data[n++] = (unsigned char)(a[i] >> (8 * b));
+                }
+                break;
             case 'b':
                 data[n++] = (unsigned char)a[i];
                 break;
@@ -254,13 +259,14 @@ static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n,
                 }
                 break;
             }
-            case 'q': {
+            case 'q':
+            case 'u': {
                 uint32_t w = 0;
                 for (unsigned b = 0; b < 4; b++) {
                     w |= (uint32_t)data[at + b] << (8 * b);
                 }
                 at += 4;
-                a[i] = uirep_q_map(slot, ctl, w, seen);
+                a[i] = c->spec[i] == 'q' ? uirep_q_map(slot, ctl, w, seen) : w;
                 break;
             }
             case 'b':

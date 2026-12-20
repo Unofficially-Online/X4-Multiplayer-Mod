@@ -7,9 +7,9 @@ use x4::{Row, image, math};
 
 use super::c_api::count_ready;
 use super::c_api::{
-    completed_tick, decode_decimal, elapsed_us, own_slot, receive_sync_view, relay_bytes_queued, relay_recv,
-    relay_send, session_timeout_ms, session_token, set_wait_game_delta, step_watch_wait, step_watch_waited,
-    wait_game_delta, wait_game_time, window_closed,
+    completed_tick, decode_decimal, elapsed_us, own_slot, receive_bulk_lane, receive_sync_view,
+    relay_bytes_queued, relay_recv, relay_send, session_timeout_ms, session_token, set_wait_game_delta,
+    step_watch_wait, step_watch_waited, wait_game_delta, wait_game_time, window_closed,
 };
 use super::copies_decode::receive_copy;
 use super::directs_read::{Ready, drain_direct, receive_addresses, wait_either};
@@ -51,6 +51,9 @@ pub fn read_datagram(reply: &mut [u8], count: usize, held_us: u64) -> u32 {
     let text = &reply[..count];
     if receive_sync_view(text) {
         return 0; // the relay's sync view: presentation only
+    }
+    if receive_bulk_lane(text) {
+        return 0; // the bulk lane (core/net/bulk_lane.h): records beside the inputs
     }
     if matches(text, "NGSTOP", &mut value) {
         return if value <= completed_tick() { STOP_RELAY } else { 0 };

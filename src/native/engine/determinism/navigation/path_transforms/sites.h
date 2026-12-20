@@ -134,13 +134,15 @@ static int ptf_row_text(uint64_t index, char *out, size_t cap) {
 
 /* ---- The call of a site ---- */
 
-/* The decision, then the call's dock row and its window row. */
-static void *ptf_call_using(unsigned site, void *a, float *out, void *b, uint64_t flag, unsigned cls,
-                            const unsigned char *tls, ptf_hier_fn native, ptf_gtr_fn gtr,
-                            const unsigned char *manager) {
+/* The decision, then the call's dock row and its window row (common body for 0x3dde10 and 0x3df3f0). */
+static void *ptf_call_dispatch(unsigned site, void *a, float *out, void *b, uint64_t flag, unsigned cls,
+                               const unsigned char *tls, ptf_hier_fn native, ptf_frame_fn frame_native,
+                               float *vel, uint8_t include_vel, ptf_gtr_fn gtr,
+                               const unsigned char *manager) {
     InterlockedIncrement64(&ptf_site_calls[site]);
     unsigned outcome = PTF_OUT_OUTSIDE;
-    void *result = ptf_call_core(site, a, out, b, flag, cls, tls, native, gtr, manager, &outcome);
+    void *result = ptf_call_core(site, a, out, b, flag, cls, tls, native, frame_native, vel, include_vel,
+                                 gtr, manager, &outcome);
     if (site >= PTF_SITE_DOCK && ptf_dock_rows && out) {
         ptf_dock_row(site, a, b, out, cls, outcome);
     }
@@ -165,6 +167,11 @@ static void *ptf_call_using(unsigned site, void *a, float *out, void *b, uint64_
     }
     return result;
 }
+static void *ptf_call_using(unsigned site, void *a, float *out, void *b, uint64_t flag, unsigned cls,
+                            const unsigned char *tls, ptf_hier_fn native, ptf_gtr_fn gtr,
+                            const unsigned char *manager) {
+    return ptf_call_dispatch(site, a, out, b, flag, cls, tls, native, NULL, NULL, 0, gtr, manager);
+}
 /* The hooks' common body: the thread's class and TLS block, X4's functions, the PathingManager. */
 static void *ptf_call(unsigned site, void *a, float *out, void *b, uint64_t flag) {
     void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
@@ -173,6 +180,16 @@ static void *ptf_call(unsigned site, void *a, float *out, void *b, uint64_t flag
                           ptf_hier_native ? ptf_hier_native : (ptf_hier_fn)(void *)(X4P(PTF_HIER)),
                           ptf_gtr_native ? ptf_gtr_native : (ptf_gtr_fn)(void *)(X4P(PTF_GTR)),
                           *(const unsigned char *const *)(X4P(PTF_MANAGER)));
+}
+/* The 6-arg 0x3df3f0 hook body (ChaseBehaviour: velocity output unused; native fallback forwards all 6). */
+static void ptf_call_frame(unsigned site, void *a, float *out, float *vel, void *b, uint8_t flag,
+                           uint8_t include_vel) {
+    void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    const unsigned char *tls = ptf_test_tls ? ptf_test_tls : slots ? (const unsigned char *)slots[0] : NULL;
+    (void)ptf_call_dispatch(site, a, out, b, (uint64_t)flag, path_thread_class(), tls, NULL,
+                            (ptf_frame_fn)(void *)(X4P(PTF_FRAME_TRANSFORM)), vel, include_vel,
+                            ptf_gtr_native ? ptf_gtr_native : (ptf_gtr_fn)(void *)(X4P(PTF_GTR)),
+                            *(const unsigned char *const *)(X4P(PTF_MANAGER)));
 }
 static void *ptf_hook0(void *a, float *out, void *b, uint64_t flag) {
     return ptf_call(0, a, out, b, flag);
@@ -201,10 +218,32 @@ static void *ptf_hook7(void *a, float *out, void *b, uint64_t flag) {
 static void *ptf_hook8(void *a, float *out, void *b, uint64_t flag) {
     return ptf_call(8, a, out, b, flag);
 }
-/* The hook of site i (the last one for any other index). */
-static const ptf_hier_fn ptf_hooks[PTF_SITES] = {ptf_hook0, ptf_hook1, ptf_hook2, ptf_hook3, ptf_hook4,
-                                                 ptf_hook5, ptf_hook6, ptf_hook7, ptf_hook8};
-static void *ptf_hook(unsigned i) {
-    return (void *)ptf_hooks[i < PTF_SITES ? i : PTF_SITES - 1u];
+static void *ptf_hook9(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(9, a, out, b, flag);
 }
-_Static_assert(PTF_SITES == 9u, "one hook per site");
+static void *ptf_hook10(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(10, a, out, b, flag);
+}
+static void *ptf_hook11(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(11, a, out, b, flag);
+}
+static void *ptf_hook12(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(12, a, out, b, flag);
+}
+static void *ptf_hook13(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(13, a, out, b, flag);
+}
+static void *ptf_hook14(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(14, a, out, b, flag);
+}
+static void ptf_hook15(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(15, a, out, vel, b, flag, include_vel);
+}
+/* The hook of site i (the last one for any other index). */
+static const ptf_hier_fn ptf_hooks[15] = {ptf_hook0,  ptf_hook1,  ptf_hook2,  ptf_hook3,  ptf_hook4,
+                                          ptf_hook5,  ptf_hook6,  ptf_hook7,  ptf_hook8,  ptf_hook9,
+                                          ptf_hook10, ptf_hook11, ptf_hook12, ptf_hook13, ptf_hook14};
+static void *ptf_hook(unsigned i) {
+    return i < 15u ? (void *)ptf_hooks[i] : (void *)ptf_hook15;
+}
+_Static_assert(PTF_SITES == 16u, "one hook per site");

@@ -628,15 +628,18 @@ class LongTransferTests(unittest.TestCase):
     over the old limit, a lost part, a byte changed, two players at once, the sweep, the join's wait) is tested in C:
     src/native/engine/test_lockstep_ui_construct.h test_ui_construct_long."""
 
-    def session(self, extra=''):
+    def session(self, extra='', own=1, long=None):
         lua, g = lua_client()
+        if long is not None:
+            lua.execute('LONG=%s' % ('true' if long else 'false'))
         lua.execute(r'''
           SENT=nil;SWEPT=0;TRANSFER=nil
-          gate.ui_build_sent=function() local s=SENT;SENT=nil;if s then return s[1],s[2] end;return nil end
+          gate.ui_build_sent=function() local s=SENT;SENT=nil;if s then return s[1],s[2],s[3] end;return nil end
           gate.ui_build_sweep=function(t) local s=SWEPT;SWEPT=0;return s end
           gate.ui_build_transfer=function(slot) if TRANSFER then return TRANSFER[1],TRANSFER[2] end;return nil end
           R=new_session({mask=4096+8192+4})
-          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=4096+8192+4,replay=R,own_slot=1,long=LONG,
+          B=X4LAN_UI_BUILD_CORE.session{gate=gate,C=C,env=env,log=log,mask=4096+8192+4,replay=R,own_slot=%d,long=LONG,'''
+                    .replace('own_slot=%d', 'own_slot=%d' % own) + r'''
             notify=function(text) notices[#notices+1]=text end,menus=function() return MENUS end}
         ''' + extra)
         return lua, g
@@ -712,6 +715,78 @@ class LongTransferTests(unittest.TestCase):
           B.frame(10)
         ''')
         return lua, g
+
+    # A receiver with the native rules (ui_build/apply.h uibuild_part, long heads): a batch's parts by index, any size,
+    # whole at its count; a part out of order or of another batch tears it, the same on every client.
+    RECEIVER = r'''
+      RX={};JOINED=nil
+      gate.ui_build_part=function(slot,hex)
+        local seq,index=X4LAN_UI_BUILD_CORE.part_head(hex,true)
+        local count=tonumber(hex:sub(7,8),16)+256*tonumber(hex:sub(9,10),16)
+        local x=RX[slot]
+        if index==0 then x={seq=seq,count=count,next=0,data=''};RX[slot]=x
+        elseif not x or x.seq~=seq or x.next~=index or x.count~=count then RX[slot]=nil;return nil,'torn' end
+        x.data=x.data..hex:sub(11);x.next=x.next+1
+        if x.next<x.count then return 0 end
+        RX[slot]=nil;JOINED=x.data;return 1,seq
+      end
+    '''
+
+    @staticmethod
+    def parts(stream, cuts, seq=7):
+        """The long parts of `stream` (hex) cut into `cuts` data sizes: the head seq, index u16, count u16."""
+        out, at = [], 0
+        for index, n in enumerate(cuts):
+            out.append('%02x%02x%02x%02x%02x' % (seq, index & 255, index >> 8, len(cuts) & 255, len(cuts) >> 8)
+                       + stream[2 * at:2 * (at + n)])
+            at += n
+        assert 2 * at == len(stream)
+        return out
+
+    def test_parts_cut_where_the_room_falls_join_whole_with_rows_of_bytes_parts_and_steps(self):
+        # 1400 bytes: 10 parts as before (155 each, then 5); the take cut them at 195 seven times, then 33, 1 and 1,
+        # and carried three in its last step: whole 7 steps after the first part instead of 9 (the cuts are the
+        # sender's; count, indices and joined bytes are the same as before)
+        stream = ''.join('%02x' % (i * 7 & 255) for i in range(1400))
+        parts = self.parts(stream, [195] * 7 + [33, 1, 1])
+        steps = [500, 501, 502, 503, 504, 505, 506, 507, 507, 507]
+        lua, g = self.session(self.RECEIVER, long=True)
+        lua.execute("SENT={10,7,1400};B.frame(499);STEPS={{'done','batch seq=7 records=1'}}")
+        for tick, hex in zip(steps, parts):
+            lua.execute("B.apply_part(1,'%s',%d)" % (hex, tick))
+        self.assertEqual(lua.eval('JOINED'), stream)
+        logs = uirep.values(g.logs)
+        self.assertIn('UI_BUILD_SENDING tick=499 parts=10 seq=7 bytes=1400', logs)
+        self.assertIn('UI_BUILD_WHOLE tick=507 slot=1 seq=7 parts=10 bytes=1400 first=500 steps=7', logs)
+        self.assertIn('UI_BUILD_SENT tick=507 parts=10 seq=7 bytes=1400 first=500 steps=7', logs)
+        self.assertFalse(any('UI_BUILD_DROPPED' in x for x in logs), logs)
+
+    def test_a_lost_duplicated_or_reordered_part_is_refused_alike_with_one_row_and_one_line(self):
+        stream = ''.join('%02x' % (i * 3 & 255) for i in range(1400))
+        parts = self.parts(stream, [195] * 7 + [33, 1, 1])
+        cases = {'lost': parts[:3] + parts[4:], 'duplicated': parts[:4] + parts[3:],
+                 'reordered': parts[:3] + [parts[4], parts[3]] + parts[5:]}
+        for how, wire in cases.items():
+            with self.subTest(how=how):
+                rows = []
+                for own in (1, 2):   # the sender (slot 1) and another player
+                    lua, g = self.session(self.RECEIVER, own=own, long=True)
+                    if own == 1:
+                        lua.execute("SENT={10,7,1400};B.frame(499)")
+                    for tick, hex in enumerate(wire, 500):
+                        lua.execute("B.apply_part(1,'%s',%d)" % (hex, tick))
+                    logs = uirep.values(g.logs)
+                    dropped = [x for x in logs if x.startswith('UI_BUILD_DROPPED')]
+                    self.assertEqual(len(dropped), 1, logs)   # one row per lost batch, not one per later part
+                    self.assertFalse(any('UI_BUILD_WHOLE' in x for x in logs), logs)
+                    self.assertIsNone(lua.eval('JOINED'))
+                    notices = list(g.notices.values())
+                    # the sender's one line says what to do; nobody else gets a line
+                    self.assertEqual(notices, [lua.eval('X4LAN_UI_BUILD_CORE.SEND_LOST')] if own == 1 else [])
+                    self.assertIn('Confirm it again', lua.eval('X4LAN_UI_BUILD_CORE.SEND_LOST'))
+                    rows.append(dropped)
+                self.assertEqual(rows[0], rows[1])   # alike on every client
+                self.assertIn('why=torn seq=7 index=', rows[0][0])
 
     def test_confirm_presses_while_a_plan_is_on_its_way_are_coalesced(self):
         # the owner's game of 19 Dec (player 2): 13 presses of the same 129-module plan were 13 whole sends of 118

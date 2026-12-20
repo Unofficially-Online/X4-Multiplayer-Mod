@@ -121,9 +121,9 @@ fn flush_allowed(frame_tid: u32, current_tid: u32, move_worker_live: bool) -> bo
     frame_tid == 0 || current_tid == frame_tid || !move_worker_live
 }
 
-/// Rate-limit predicate for `EVENT_QUEUE_OFFTHREAD` logs: first 8 hits, then every 64th hit.
+/// Rate-limit predicate for `EVENT_QUEUE_OFFTHREAD` logs: first 4 hits only (never spam disk during play).
 fn should_log_offthread(count: u64) -> bool {
-    count <= 8 || (count & 63) == 0
+    count <= 4
 }
 
 /// Whether X4's global `g_MoveWorker` pointer (`0x38f4ee8` / `0x38f4ee0`) is non-null.
@@ -421,17 +421,15 @@ mod tests {
         assert!(flush_allowed(0, 200, true));
     }
 
-    /// Verify `EVENT_QUEUE_OFFTHREAD` log rate-limiting captures the first 8 hits and every 64th thereafter.
+    /// Verify `EVENT_QUEUE_OFFTHREAD` log rate-limiting captures only the first 4 hits (zero ongoing disk spam).
     #[test]
     fn offthread_log_rate_limit() {
-        for n in 1..=8 {
+        for n in 1..=4 {
             assert!(should_log_offthread(n), "expected log at hit {n}");
         }
-        assert!(!should_log_offthread(9));
-        assert!(!should_log_offthread(63));
-        assert!(should_log_offthread(64));
-        assert!(!should_log_offthread(65));
-        assert!(should_log_offthread(128));
+        assert!(!should_log_offthread(5));
+        assert!(!should_log_offthread(64));
+        assert!(!should_log_offthread(128));
     }
 
     /// Verify both dual-pinned RVAs fit strictly inside a single aligned 16-byte CAS block on `611726` & `634655`.

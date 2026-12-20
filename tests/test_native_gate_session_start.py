@@ -1447,7 +1447,11 @@ class KitMdTests(unittest.TestCase):
             self.assertNotRegex(detail, r'\)i\b')
         self.assertEqual([a.get('wares') for a in root.iter('add_blueprints')], ['$w'])
         self.assertEqual([a.get('ware') for a in root.iter('add_research')], ['$w'])
-        self.assertEqual(text.count('<debug_text '), 1)   # still one APPLIED line per step
+        # still one APPLIED line per step; the others are CompanyStationOfficers' row (a station given its missing officers),
+        # StartCopyStations' row (a copied station given its paid plot) and CompanyBuildManagers' row (a storage given its
+        # missing manager)
+        self.assertEqual(text.count('<debug_text '), 4)
+        self.assertEqual(text.count('[X4LAN] PLAYER_IDENTITY_APPLIED'), 1)
         self.assertNotIn('add_inventory', text)            # P_k is not reachable from MD: inventory is never applied here
 
 

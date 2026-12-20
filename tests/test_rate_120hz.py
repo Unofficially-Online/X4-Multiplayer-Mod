@@ -68,7 +68,7 @@ class DefaultAnd60HzPreservationTests(unittest.TestCase):
         self.assertFalse(tick_rate.rate_120hz_enabled({'X4MP_RATE_120HZ': '0'}))
         self.assertTrue(tick_rate.rate_120hz_enabled({'X4MP_RATE_120HZ': '1'}))
 
-        # Default OFF: legacy 20..60 bounds and legacy RatePolicy defaults.
+        # Default OFF: 20..60 RatePolicy stays legacy while 20..120 rates are accepted directly (121 rejected).
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop('X4MP_RATE_120HZ', None)
             os.environ.pop('X4LS_RATE_60HZ', None)
@@ -77,12 +77,14 @@ class DefaultAnd60HzPreservationTests(unittest.TestCase):
             self.assertFalse(p_def.rate_120hz)
             self.assertEqual((p_def.keep, p_def.up, p_def.gentle), (tick_rate.KEEP, tick_rate.UP, True))
             self.assertNotIn('rate_120hz', p_def.summary())
+            self.assertEqual(relay.Barrier(TOKEN, clients=2, lookahead=2, tick_hz=120).tick_hz, 120)
+            self.assertEqual(tick_rate.session_range('20:120', 30), '20:120')
             with self.assertRaises(ValueError):
-                relay.Barrier(TOKEN, clients=2, lookahead=2, tick_hz=120)
+                relay.Barrier(TOKEN, clients=2, lookahead=2, tick_hz=121)
             with self.assertRaises(ValueError):
-                tick_rate.session_range('20:120', 30)
+                tick_rate.session_range('20:121', 30)
 
-        # X4LS_RATE_60HZ=1 alone keeps 60 Hz ladder and does NOT enable 120 Hz.
+        # X4LS_RATE_60HZ=1 with hi=60 keeps 60 Hz ladder; 121 is still rejected.
         with mock.patch.dict(os.environ, {'X4LS_RATE_60HZ': '1'}, clear=False):
             os.environ.pop('X4MP_RATE_120HZ', None)
             p60 = tick_rate.RatePolicy(20, 60)
@@ -90,7 +92,7 @@ class DefaultAnd60HzPreservationTests(unittest.TestCase):
             self.assertFalse(p60.rate_120hz)
             self.assertNotIn('rate_120hz', p60.summary())
             with self.assertRaises(ValueError):
-                relay.Barrier(TOKEN, clients=2, lookahead=2, tick_hz=120)
+                relay.Barrier(TOKEN, clients=2, lookahead=2, tick_hz=121)
 
 
 class Rate120HzLadderTests(unittest.TestCase):
@@ -106,14 +108,18 @@ class Rate120HzLadderTests(unittest.TestCase):
     def test_single_rung_smooth_climb_30_to_120hz(self):
         expected_ladder = (20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110, 120)
         self.assertEqual(tick_rate.LADDER_120HZ, expected_ladder)
-        self.assertEqual(tick_rate.UP_SETTLE_120HZ, 6)
-        self.assertEqual(tick_rate.LOOKAHEAD_MAX_120HZ, 12)
+        self.assertEqual(tick_rate.UP_SETTLE_120HZ, 4)
+        self.assertEqual(tick_rate.LOOKAHEAD_MAX_120HZ, 24)
+        self.assertEqual(tick_rate.kmax_for_hz(120, rate_60hz=True), 24)
+        # 192 ms WAN RTT (pair_ms = 96 ms under forwarding) must sustain 120 Hz without lookahead cap.
+        self.assertLessEqual(tick_rate.compute_k_60hz(96.0, 120, rate_60hz=True), 24)
+        self.assertLessEqual(tick_rate.compute_k_60hz(190.0, 120, rate_60hz=True), 24)
 
         with mock.patch.dict(os.environ, {'X4MP_RATE_120HZ': '1'}):
             p = tick_rate.RatePolicy(20, 120)
             self.assertTrue(p.rate_120hz)
             self.assertTrue(p.rate_60hz)
-            self.assertEqual(p.up_settle, 6)
+            self.assertEqual(p.up_settle, 4)
             self.assertTrue(p.summary()['rate_120hz'])
 
         hz = 30
@@ -209,14 +215,14 @@ class Rate120HzNetworkAndCliTests(unittest.TestCase):
             self.assertTrue(relay.elapsed_real_equal([real, real], [start, start], tick, hz, sched.elapsed(tick)), hz)
 
     def test_cli_120hz_opt_in_and_default_rejection(self):
-        cmd_61 = [
+        cmd_121 = [
             sys.executable, str(ROOT/'tools/dev/native_gate_relay.py'),
             '--port', '0', '--token', TOKEN, '--report', str(ROOT/'.local/never_120hz.json'),
-            '--tick-hz', '61',
+            '--tick-hz', '121',
         ]
         env_off = dict(os.environ)
         env_off.pop('X4MP_RATE_120HZ', None)
-        res_off = subprocess.run(cmd_61, env=env_off, capture_output=True, text=True, timeout=30)
+        res_off = subprocess.run(cmd_121, env=env_off, capture_output=True, text=True, timeout=30)
         self.assertNotEqual(res_off.returncode, 0)
         self.assertIn('--tick-hz', res_off.stderr)
 

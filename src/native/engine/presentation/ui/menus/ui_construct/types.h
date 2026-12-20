@@ -4,8 +4,10 @@
 
 /* ---- X4 code this module needs ---- */
 
-/* Ours: the record's version, its limits, the fingerprint of no plan and the fingerprint's basis. */
-#define UICONS_PLAN_VERSION 1u
+/* Ours: the record's version (version 1 is still read), its limits, the fingerprint of no plan and the
+ * fingerprint's basis. */
+#define UICONS_PLAN_VERSION 2u
+#define UICONS_PLAN_V1 1u
 #define UICONS_ENTRIES_MAX 200u
 #define UICONS_ENTRIES_CAP 8192u
 #define UICONS_SPEC_MAX (1024u * 1024u)
@@ -82,6 +84,19 @@ enum {
     UICONS_F_BOOKMARK = 4,
     UICONS_F_LOADOUT = 8
 };
+/* Ours: an entry's head byte in a version 2 record: the flags, then what follows the head. */
+enum {
+    UICONS_H_FLAGS = 15,
+    UICONS_H_ID = 1 << 4,       /* a varint: the zigzag of the ID minus the previous present ID */
+    UICONS_H_PRED = 1 << 5,     /* a varint: the entry's index - 1 - its predecessor's */
+    UICONS_H_ROTATION = 1 << 6, /* the rotation is one of the 24 axis rotations: a byte, its code */
+    UICONS_H_RESERVED = 1 << 7
+};
+#define UICONS_ROTATIONS 24u
+/* A version 2 writer's loadouts: distinct ones kept, their keys' bytes, the longest key kept. */
+#define UICONS_LOADOUT_CLASSES 256u
+#define UICONS_LOADOUT_KEYS (64u * 1024u)
+#define UICONS_LOADOUT_KEY_MAX 4096u
 #define UICONS_PINS (sizeof(uicons_pin_table) / sizeof(*uicons_pin_table))
 /* The stock UI's UILoadout (version 1: GetConstructionMapItemLoadout2's and the converter's), its counts. */
 typedef struct {
@@ -154,3 +169,11 @@ typedef struct {
     unsigned count;
     uicons_entry e[UICONS_ENTRIES_CAP];
 } uicons_plan;
+/* A version 2 record being written: the last present ID, and each distinct loadout so far: its key (its
+ * bytes with every string a pool index; the pool maps texts to indexes one to one) and its last entry. */
+typedef struct {
+    uint64_t previous;
+    unsigned classes, used;
+    unsigned at[UICONS_LOADOUT_CLASSES], length[UICONS_LOADOUT_CLASSES], last[UICONS_LOADOUT_CLASSES];
+    unsigned char keys[UICONS_LOADOUT_KEYS];
+} uicons_v2_out;

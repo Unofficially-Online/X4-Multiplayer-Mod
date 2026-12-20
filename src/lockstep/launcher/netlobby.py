@@ -171,6 +171,80 @@ INPLACE_STUCK_EVERY_S = 2     # how often the log is read for the rows above
 MENU_NOW_ROW = 'NATIVE_GATE AGAIN menu_now'
 PROBE_BOOT_ROW = 'NATIVE_GATE DEFAULTS version='
 RESUMED_ROW = 'NATIVE_GATE SESSION_ENDED_RESUMED'
+# The ended round's report and end record (game_over, made beside a resync's next round) wait until that round's game
+# loads (its start taken: X4 loads for a minute, the launcher has nothing to do), until that round ends without a start,
+# or until the launcher's last round is over; at most REPORT_HOLD_S. Live 19 Dec (resync-prep-5, his save, second PC,
+# a stack sampler in the host's launcher): between X4's start menu and the continue taken (10.5 s) the end record's
+# thread (netplay-host-record: the run folder's texts and the X4 log's gate rows scrubbed in Python) used 9.2 s of CPU
+# and the CONTINUE's own job 0.5 s: they share one Python, the job waited for it; after a desync (the census records in
+# the record) 38.9 s of CPU and a wait of 40 s. The fingerprint after it: 3-7 s, 0.2 s with nothing beside it.
+# X4MP_REPORT_AFTER_START=0: made at once beside, as before.
+REPORT_HOLD_SWITCH = 'X4MP_REPORT_AFTER_START'
+REPORT_HOLD_S = 300
+HELD_REPORTS = []             # the Events of the reports waiting now (hold_report -> release_reports)
+HELD_LOCK = threading.Lock()
+
+
+def report_hold_on(environ=None):
+    return (os.environ if environ is None else environ).get(REPORT_HOLD_SWITCH, '1').strip() != '0'
+
+
+def hold_report():
+    """An Event the ended round's report waits for before it is made (release_reports sets it)."""
+    event = threading.Event()
+    with HELD_LOCK:
+        HELD_REPORTS.append(event)
+    return event
+
+
+def release_reports(log=None, why=''):
+    """The reports held for the next round made now (why: what happened). Returns how many were waiting."""
+    with HELD_LOCK:
+        events = list(HELD_REPORTS)
+        HELD_REPORTS.clear()
+    for event in events:
+        event.set()
+    if events and log is not None:
+        log(f'netplay: the ended round\'s report is made now ({why})')
+    return len(events)
+
+
+# The Host form's Start table (hoststarts.load: the game data's starts, each one's session spec tried), read once in this
+# launcher for each X4, mode and set of active mods, and taken again from here: every lobby round (a resync's next round
+# makes a new Flow) read it twice more (the Flow's start, the host's mods), seconds of parsing in the process of that
+# round's CONTINUE or join (live 19 Dec, resync-prep-5: both reads ended 13-15 s after the round began, on the host and
+# on the joiner). X4MP_STARTS_ONCE=0: read every time, as before. A failed read is not kept (read again next time).
+STARTS_ONCE_SWITCH = 'X4MP_STARTS_ONCE'
+STARTS_READ = {}              # (X4 folder, mode, mods.key()) -> the table
+STARTS_LOCKS = {}             # the same key -> its lock: a second read of it waits for the first and takes its table
+STARTS_LOCK = threading.Lock()
+
+
+def copy_table(found):
+    """A copy of a Start table whose rows a reader may change without changing the kept one."""
+    if isinstance(found, hoststarts.Table):
+        return hoststarts.Table([dict(row) for row in found[0]], dict(found[1]), found.labels, found.listed)
+    return found
+
+
+def starts_table(install, mode, log=print, environ=None, load=None):
+    """hoststarts.load's table for this X4 folder and mode with the mods active now, read once in this launcher."""
+    load = hoststarts.load if load is None else load
+    if (os.environ if environ is None else environ).get(STARTS_ONCE_SWITCH, '1').strip() == '0':
+        return load(install, mode=mode, log=log)
+    key = (str(install), str(mode), mods.key(environ))
+    with STARTS_LOCK:
+        lock = STARTS_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        known = STARTS_READ.get(key)
+        if known is None:
+            known = load(install, mode=mode, log=log)
+            if known is None:
+                return None
+            STARTS_READ[key] = known
+        else:
+            log('host starts: the table read before in this launcher is taken')
+    return copy_table(known)
 
 
 # A lost graphics device that X4 rebuilt with NVIDIA Streamline active (the Watch saw X4's SLHelper row): the gate turns
@@ -1273,8 +1347,9 @@ class LobbyBackend(netplay.Backend):
                 f'(about {MODS_RESTART_S} s).')
 
     def host_starts(self, mode):
-        """The starts a game hosted here may have, from this PC's game data (the X4 this lobby runs)."""
-        return hoststarts.load(self.game.install, mode=mode, log=self.log)
+        """The starts a game hosted here may have, from this PC's game data (the X4 this lobby runs); read once in this
+        launcher for that X4, mode and mods (starts_table)."""
+        return starts_table(self.game.install, mode, self.log)
 
     def host_session(self, players, progress, cancelled, open_slots=(), base_start='', story=None, mode=''):
         if getattr(self.o, 'milestone', None):   # x4ls host --milestone: the game goes on from that save (no X4 needed for it)
@@ -1674,6 +1749,7 @@ def run_rounds(o, log=print):
             if o is None:
                 return result
     finally:
+        release_reports(log, 'no next round')   # a report held for a round that does not come is made before the end
         if kept is not None and kept.proc is not None and kept.proc.poll() is None:   # no round took it: closed
             log(f'{netkit.RESTART_MARK}: lobby X4 pid {kept.proc.pid} kept for a next round that did not come: closed')
             session.kill(kept.proc.pid)
@@ -1800,7 +1876,7 @@ def run_once(o, log=print, kept=None):
         steam.fix(o.state / 'steam-fix.json')
     try:
         pump.start()
-        result, start = wait_for_start(o, flow, lobby_game, backend, log, pump=pump)
+        result, start = round_start(o, flow, lobby_game, backend, log, pump=pump)
         if start is not None and start.late:
             result = late_join(o, flow, lobby_game, start, log)
         elif start is not None:
@@ -1819,6 +1895,13 @@ def run_once(o, log=print, kept=None):
         if start is not None:   # a game was played: its automatic report (sent once nobody plays; report.py)
             game_over(flow, result, run_dir, handed, log, beside=resync_follows(result))
     return result
+
+
+def round_start(o, flow, lobby_game, backend, log, pump=None):
+    """wait_for_start, then the reports held for this round (game_over) made: its game loads now, or it has none."""
+    result, start = wait_for_start(o, flow, lobby_game, backend, log, pump=pump)
+    release_reports(log, 'this round\'s game loads' if start is not None else 'this round ended without a game')
+    return result, start
 
 
 def note_ids_refused(lobby_game, result, log):
@@ -1850,24 +1933,35 @@ def game_over(flow, result, run_dir, handed, log, beside=False):
     the next one in the same X4 (the resync in place) makes them in a thread at the lowest priority: the next round's
     continue does not wait for them (13 Dec, fastsync-1: the report's zip held the owner's resyncs 12 and 22 s between
     'is at its start menu' and the continue). beside: a resync's next round follows with X4 restarted (resync_follows):
-    the same thread. Returns that thread, else None (made here, before the launcher goes on)."""
+    the same thread. That thread waits first until the next round's game loads (REPORT_HOLD_SWITCH: hold_report,
+    release_reports). Returns that thread, else None (made here, before the launcher goes on)."""
     if not handed and not beside:
         flow.game_over(result, run_dir)
         return None
-    began = time.monotonic()
+    hold = hold_report() if report_hold_on() else None
+    if hold is not None and callable(getattr(flow, 'end_now', None)):   # its quick part now (netplay.Flow.end_now)
+        try:
+            flow.end_now(run_dir)
+        except Exception as error:   # noqa: BLE001 - game_over does it again later
+            log(f'netplay: the ended round\'s end: {type(error).__name__}: {error}')
 
     def run():
         from . import report
         report.low_priority()
+        if hold is not None and not hold.wait(REPORT_HOLD_S):
+            log(f'netplay: the ended round\'s report is made now (the next round\'s game did not load within '
+                f'{REPORT_HOLD_S} s)')
+        made = time.monotonic()
         try:
             flow.game_over(result, run_dir)
         except Exception as error:   # noqa: BLE001 - a report never stops the next round
             log(f'netplay: the ended round\'s report: {type(error).__name__}: {error}')
         if beside and not handed:
-            log(f'resync net: the ended round\'s report {int(round((time.monotonic() - began) * 1000))} ms '
+            log(f'resync net: the ended round\'s report {int(round((time.monotonic() - made) * 1000))} ms '
                 'beside the next round')
     log('netplay: the ended round\'s report is made beside the next round '
-        + ('(resync in place)' if handed else '(resync, X4 restarted)'))
+        + ('(resync in place)' if handed else '(resync, X4 restarted)')
+        + (', once its game loads' if hold is not None else ''))
     worker = threading.Thread(target=run, name='netlobby-game-over', daemon=False)
     worker.start()
     return worker

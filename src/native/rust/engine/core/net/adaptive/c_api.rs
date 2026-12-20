@@ -177,6 +177,11 @@ pub fn receive_sync_view(text: &[u8]) -> bool {
     sync_view_receive_c(text.as_ptr().cast(), text.len()) != 0
 }
 
+/// blane_receive of a datagram: true when it was the bulk lane's (core/net/bulk_lane.h).
+pub fn receive_bulk_lane(text: &[u8]) -> bool {
+    bulk_lane_receive_c(text.as_ptr().cast(), text.len()) != 0
+}
+
 /// trate_field of the text after the mask: the entry's length (0: none), negative when malformed.
 pub fn rate_field(text: &[u8], entry: &mut RateEntry) -> c_int {
     rate_field_c(text.as_ptr().cast(), text.len(), entry)
@@ -241,7 +246,7 @@ x4::c_api! {
         adapt_entries: [Entry; 32] = STATE.entries;
         adapt_follows: c_int = STATE.follows;
         adapt_cursor: u64 = STATE.cursor;
-        adapt_permits: [Permit; 17] = STATE.permits;
+        adapt_permits: [Permit; 33] = STATE.permits;
         adapt_forward: c_int = STATE.forward;
         adapt_fwd_top: c_uint = STATE.forward_top;
         adapt_final: u64 = STATE.final_tick;
@@ -342,6 +347,7 @@ x4::c_api! {
         fn rate_field_c(s: *const c_char, n: usize, entry: &mut RateEntry) -> c_int = "trate_field(s, n, entry)";
         fn rate_note(entry: &RateEntry, completed: u64) -> u32 = "trate_note(entry, completed)";
         fn sync_view_receive_c(reply: *const c_char, length: usize) -> c_int = "sync_view_receive(reply, length)";
+        fn bulk_lane_receive_c(reply: *const c_char, length: usize) -> c_int = "blane_receive(reply, length)";
         fn closed_window_c() -> c_int = "closed_window()";
         fn step_watch_wait() = "swatch_wait()";
         fn step_watch_waited() = "swatch_waited()";

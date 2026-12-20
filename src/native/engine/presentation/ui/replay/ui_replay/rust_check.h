@@ -157,8 +157,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_target_swept), vola
 _Static_assert(_Generic(&(uirep_target_swept), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state uirep_target_swept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_page), uint8_t *), "c_api.rs state uirep_page: not the C type");
 _Static_assert(_Generic(&(uirep_page), uint8_t *volatile *: 1, default: 0) == 0, "c_api.rs state uirep_page: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_patched), uint8_t[62][5]), "c_api.rs state uirep_patched: not the C type");
-_Static_assert(_Generic(&(uirep_patched), volatile uint8_t (*)[62][5]: 1, default: 0) == 0, "c_api.rs state uirep_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_patched), uint8_t[64][5]), "c_api.rs state uirep_patched: not the C type");
+_Static_assert(_Generic(&(uirep_patched), volatile uint8_t (*)[64][5]: 1, default: 0) == 0, "c_api.rs state uirep_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_site_patched), uint8_t[2][5]), "c_api.rs state uirep_site_patched: not the C type");
 _Static_assert(_Generic(&(uirep_site_patched), volatile uint8_t (*)[2][5]: 1, default: 0) == 0, "c_api.rs state uirep_site_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_arm_why), const char *), "c_api.rs state uirep_arm_why: not the C type");
@@ -195,6 +195,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uipev_event_ok), int (uns
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_event_ok), int (unsigned slot, unsigned op, const uint8_t *data, unsigned n, const char **why)), "c_api.rs function uirep_event_ok: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_section_ok), int (unsigned slot, const uint8_t *b, unsigned n, uint16_t *capture16, const char **why)), "c_api.rs function uirep_section_ok: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_take), unsigned (uint64_t tick, unsigned budget, uint8_t *out)), "c_api.rs function uirep_take: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_take_fill), unsigned (uint64_t tick, unsigned budget, uint8_t *out)), "c_api.rs function uirep_take_fill: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_take_room), unsigned (uint64_t tick, unsigned budget)), "c_api.rs function uirep_take_room: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_stage), int (unsigned slot, const uint8_t *bytes, unsigned length, uint64_t now, const char **why)), "c_api.rs function uirep_stage: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_refusals_text), int (char *out, size_t capacity)), "c_api.rs function uirep_refusals_text: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_status), int (char *out, size_t capacity)), "c_api.rs function uirep_status: not the C prototype");

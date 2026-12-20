@@ -411,6 +411,7 @@ static int world_nav_live_prefixes(void) {
 #include "session/image_restore.h"
 #include "session/again_values.h"
 #include "determinism/attention/cutscene_ready.h"
+#include "core/net/bulk_lane.h" /* big player data beside the inputs: the build batches take it */
 #include "presentation/ui/replay/ui_replay.h"
 #include "presentation/ui/replay/ui_codes.h"
 #include "players/input/pilot_early.h" /* records and UI events applied in the step their inputs arrive in */
@@ -456,6 +457,7 @@ static int world_nav_live_prefixes(void) {
 #include "diagnostics/census/attention_census.h" /* what the universe holds at each attention level */
 #include "determinism/physics/mass_traffic.h"
 #include "diagnostics/watches/step_watch.h" /* STEP_HANG lines when X4 holds the main thread 2 s or longer */
+#include "x4/scripts/region_spawn.h" /* the store search's makes in one order: region_camera's mining group */
 #include "determinism/attention/region_camera.h"
 #include "determinism/physics/weapon_fire.h"
 #include "determinism/random/engine_rng.h"
@@ -733,6 +735,7 @@ static int lua_start(lua_State *L) {
 #endif
 #include "core/gate_lua_wire.h"
 #include "core/net/lua/adaptive_lua.h"
+#include "core/net/lua/bulk_lane_lua.h" /* gate.bulk_lane */
 #include "core/tick_rate/c_shared_pace.h"
 #include "core/lua/tick_rate_lua.h" /* gate.tick_dynamic, tick_test_load, tick_dynamic_status, tick_now */
 #include "core/gate/boot.h"

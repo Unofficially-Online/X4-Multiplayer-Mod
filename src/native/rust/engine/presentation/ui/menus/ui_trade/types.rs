@@ -21,7 +21,7 @@ pub const HOOK_PRICE_FACTOR: u32 = 9;
 pub const HOOK_BUILD_PRICE_FACTOR: u32 = 10;
 
 /// The UI replay's page of hooks (UIREP_PAGE).
-pub const PAGE: usize = 0x1000;
+pub const PAGE: usize = 0x2000;
 /// The UI replay's room per hook on a page (UIREP_STRIDE).
 pub const STRIDE: u32 = 0x40;
 /// The UI replay's largest event (UIREP_EVENT_MAX).

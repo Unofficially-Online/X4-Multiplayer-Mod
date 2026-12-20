@@ -434,10 +434,21 @@ def check_continue(block):
     if fresh is not None and not (isinstance(fresh, list) and fresh and fresh == sorted(set(fresh)) and all(
             type(k) is int and 2 <= k <= MAX_SLOTS and str(k) in slots for k in fresh)):
         raise MilestoneError('continue: fresh')
+    new_plots = block.get('new_plots')   # [slot, copy] of plot copies a slot that played before begins in this session
+    if new_plots is not None and not (isinstance(new_plots, list) and new_plots and all(
+            isinstance(p, list) and len(p) == 2 and type(p[0]) is int and 2 <= p[0] <= MAX_SLOTS and isinstance(p[1], str)
+            and NAME.fullmatch(p[1]) and p[1].endswith(f'_P{p[0]}') for p in new_plots) and new_plots == sorted(new_plots)
+            and len({p[1] for p in new_plots}) == len(new_plots)):
+        raise MilestoneError('continue: new_plots')
     owners = block.get('missions')   # whose each mission of the save was, in its list's order (0 nobody's)
     if owners is not None and not (isinstance(owners, list) and len(owners) <= 4096 and all(
             type(k) is int and 0 <= k <= MAX_SLOTS for k in owners)):
         raise MilestoneError('continue: missions')
+    keys = block.get('mission_keys')   # each one's [main type, name], the same order: the probe pairs them with the load by them
+    if keys is not None and not (isinstance(owners, list) and isinstance(keys, list) and len(keys) == len(owners) and all(
+            isinstance(key, list) and len(key) == 2 and isinstance(key[0], str) and MISSION_TYPE.fullmatch(key[0])
+            and isinstance(key[1], str) and len(key[1]) <= MISSION_NAME_MAX for key in keys)):
+        raise MilestoneError('continue: mission_keys')
     if block.get('refs') is not None:   # the player references' repoint: its names reach the generated MD
         import native_gate_player_refs as player_refs
         try:
@@ -445,6 +456,17 @@ def check_continue(block):
         except player_refs.RefsError as error:
             raise MilestoneError(f'continue: {error}') from None
     return block
+
+
+MISSION_TYPE = re.compile(r'[A-Za-z0-9_]{1,64}|-')   # native_gate_player_refs.main_type
+MISSION_NAME_MAX = 1024
+LUA_PLAIN = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-.,:;()!?')
+
+
+def lua_text(text):
+    """A Lua string literal of any text (a mission's name from a save): its UTF-8 bytes, each one outside a plain few as a
+    three-digit decimal escape, so no quote, backslash or line of it reaches the config's code."""
+    return '"' + ''.join(chr(b) if b in LUA_PLAIN else '\\%03d' % b for b in text.encode('utf-8')) + '"'
 
 
 def continue_lines(session):
@@ -470,6 +492,8 @@ def continue_lines(session):
             fields.append(f"suit='{slot['suit']}'")
         parts.append(f'[{int(k)}]={{' + ','.join(fields) + '}')
     missions = f",missions={{{','.join(str(k) for k in block['missions'])}}}" if block.get('missions') is not None else ''
+    if block.get('mission_keys') is not None:
+        missions += f",mission_keys={{{','.join('{' + lua_text(kind) + ',' + lua_text(name) + '}' for kind, name in block['mission_keys'])}}}"
     late = f",late={{{','.join(str(int(k)) for k in block['late'])}}}" if block.get('late') else ''
     return [f"X4LAN_CONFIG.native_gate_continue = {{name='{block['name']}',slots={{{','.join(parts)}}}{missions}{late}}}"]
 
@@ -480,9 +504,11 @@ def owned_lines(session):
     Only a continued session: in a new one the stories begin and the gate claims their root cues then."""
     if not (session or {}).get('continue'):
         return []
-    # new players and slots never joined (fresh): their stories begin in this session (claimed then)
+    # new players and slots never joined (fresh): their stories begin in this session (claimed then); so do the plot
+    # copies a slot that played before gets in this session (new_plots: the headquarters plot of games made before 19 Dec)
     late = set(session['continue'].get('late') or ()) | set(session['continue'].get('fresh') or ())
-    rows = [(path.split('.')[0], k) for k, path in story_roots(session) if int(k) not in late]
+    new = {p[1] for p in session['continue'].get('new_plots') or ()}
+    rows = [(path.split('.')[0], k) for k, path in story_roots(session) if int(k) not in late and path.split('.')[0] not in new]
     if not rows:
         return []
     return ['X4LAN_CONFIG.native_gate_plot_owned = {' + ','.join(f"{{{lua_word(script)},{int(k)}}}" for script, k in rows) + '}']

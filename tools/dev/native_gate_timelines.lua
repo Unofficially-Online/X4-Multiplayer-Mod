@@ -83,11 +83,14 @@ function M.start(o)
  M.epoch_text=M.epoch(cfg.token)
  M.faction=M.faction_index(cfg.native_gate_player_identity_plan,o.slot)
  M.own=M.ratings(cfg.native_gate_timelines_own)
- -- Test only (native_gate_timelines_test_claim = {slot=k, reward='elite_sport', tick=T}, the same on every client): at tick
- -- T every client raises the stock event X4LAN_Timelines/TestClaim and our MD gives slot k's copy of that reward to slot
- -- k's faction, as a claim would (the live check of the reward path without flying to the ship).
+ -- Test only (native_gate_timelines_test_claim = {slot=k, reward='elite_sport', tick=T}, or a list of such, the same on every
+ -- client): at tick T every client raises the stock event X4LAN_Timelines/TestClaim and our MD gives slot k's copy of that
+ -- reward to slot k's faction, as a claim would (the live check of the reward path without flying to the ship).
+ local function claim(t) return (type(t)=='table' and type(t.slot)=='number' and type(t.reward)=='string' and type(t.tick)=='number') and t or nil end
  local t=cfg.native_gate_timelines_test_claim
- M.test=(type(t)=='table' and type(t.slot)=='number' and type(t.reward)=='string' and type(t.tick)=='number') and t or nil
+ M.tests={}
+ if claim(t) then M.tests[1]=t
+ elseif type(t)=='table' then for _,c in ipairs(t) do if claim(c) then M.tests[#M.tests+1]=c end end end
  M.raise=o.raise
  local w=o.window
  if type(w)=='table' and type(w[1])=='number' and not o.joiner then M.due=w[1]+M.DELAY end
@@ -104,9 +107,13 @@ function M.handover(k,h)
 end
 -- signal(id, payload) answers ok, why (S.click's answer: false,'not_local' when the UI replay could not take it now).
 function M.frame(tick)
- if M.started and M.test and tick==M.test.tick and M.raise then
-  local ok,why=pcall(M.raise,'X4LAN_Timelines','TestClaim',{slot=M.test.slot,reward='$'..M.test.reward})
-  M.log('TIMELINES_TEST_CLAIM tick='..tick..' slot='..M.test.slot..' reward='..M.test.reward..' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why)))
+ if M.started and M.raise then
+  for _,c in ipairs(M.tests or {}) do
+   if tick==c.tick then
+    local ok,why=pcall(M.raise,'X4LAN_Timelines','TestClaim',{slot=c.slot,reward='$'..c.reward})
+    M.log('TIMELINES_TEST_CLAIM tick='..tick..' slot='..c.slot..' reward='..c.reward..' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why)))
+   end
+  end
  end
  if not M.started or M.sent or not M.due or tick<M.due then return end
  local name=M.name

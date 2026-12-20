@@ -23,6 +23,13 @@
 #define UIBUILD_BATCH_CAP (512u * 1024u)
 #define UIBUILD_LONG_PARTS_MAX \
     ((UIBUILD_BATCH_CAP + UIBUILD_LONG_CHECK + UIBUILD_LONG_DATA - 1u) / UIBUILD_LONG_DATA)
+/* A long batch in the bulk lane (core/net/bulk_lane.h): one event in its parts' place, the long head with
+ * index 0 and count 0, then the record's name (BLANE_ID bytes) and its length (u32): what every client holds
+ * already. */
+#define UIBUILD_LANE_REF (UIBUILD_LONG_HEAD + 16u + 4u)
+_Static_assert(UIBUILD_LANE_REF == UIREP_LANE_REF && BLANE_ID == 16u,
+               "the replay's take knows the reference");
+#define UIBUILD_LANE_PARTS 3u /* a batch of this many parts or more goes into the lane when it is on */
 #define UIBUILD_RECORDS_CAP 255u                           /* the batch's record count is a byte */
 #define UIBUILD_STRINGS_CAP 16384u
 #define UIBUILD_STR_WIDE 253u                             /* long: a u16 index follows */

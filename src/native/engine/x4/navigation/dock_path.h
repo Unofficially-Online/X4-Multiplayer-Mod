@@ -38,7 +38,8 @@ static int pdock_undocking(const unsigned char *ship, const unsigned char *contr
     }
     const unsigned char *model = pdock_model(agent);
     return model && read_local(model + PDOCK_ACTIVE, &behaviour, 8) && behaviour &&
-           read_local(behaviour, &vt, 8) && vt == (uintptr_t)X4P(pdock_classes[0]);
+           read_local(behaviour, &vt, 8) &&
+           (vt == (uintptr_t)X4P(pdock_classes[0]) || vt == (uintptr_t)X4P(pdock_classes[3]));
 }
 /* A Steering model's dock or undock behaviour, active or default (NULL: none). Reads the model's two
  * behaviours only. */

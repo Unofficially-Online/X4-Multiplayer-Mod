@@ -130,6 +130,32 @@ class RefsTests(unittest.TestCase):
         self.assertEqual(refs.mission_owners(s, SCRIPTS, ('Story_Terran_Prelude', 'GS_Terran1_P2')), [2, 1, 0, 3])
         self.assertEqual(refs.owner(s, '50', refs.owner_table(s), SCRIPTS), (3, 'table'))
 
+    def test_a_threads_sub_mission_is_one_mission_and_each_has_its_key(self):
+        # The owner's continued game (r1204-held, 19 Dec): the Boron story's thread names its current sub-mission inside its
+        # own element (<thread><mission id="N"/></thread>) and X4 lists that sub-mission once, as its own element after it.
+        # Counted twice, every later saved owner was one place off the load's list (two nobody's missions given to player
+        # 1, CONTINUE_MISSIONS_FAILED at every load). The course (main type guidance) is listed by X4 too: nobody's. A
+        # mission named inside an offer is no accepted one either.
+        missions = ['<offer id="50" name="Join" type="plot">', '<thread>', '<mission id="51"/>', '</thread>', '</offer>',
+                    '<mission id="81" time="2.3" name="The Queen\'s Herald" type="plot">', '<thread>', '<mission id="90"/>', '</thread>',
+                    '</mission>',
+                    '<mission id="90" time="2.3" name="Debriefing &quot;one&quot; &amp; two[\\012]" type="plot">',
+                    f'<objective step="1" target="[0x{P[3]:x}]"/>', '<thread id="81"/>', '</mission>',
+                    '<mission id="95" name="Restock Cargo Drones" type="upkeep_subordinates"/>',
+                    '<mission id="96" active="1" priority="29" name="Guidance" type="guidance">', '</mission>']
+        text = save_text().replace('<missions>\n', '<missions>\n' + '\n'.join(missions) + '\n')
+        _, s, _, _ = self.judged(text)
+        self.assertEqual((s.accepted, s.offers), (['81', '90', '95', '96', '72'], ['50']))
+        self.assertEqual(s.active, (text.splitlines().index(missions[-2]) + 1, 3))
+        self.assertEqual(s.mission_keys, [('plot', "The Queen's Herald"), ('plot', 'Debriefing "one" & two\n'),
+                                          ('upkeep_subordinates', 'Restock Cargo Drones'), ('guidance', 'Guidance'), ('destroy', '')])
+        self.assertEqual(refs.mission_keys(s)[3], ['guidance', 'Guidance'])
+        # the sub-mission's own target is its own (not its thread's)
+        self.assertIn(('90', P[3]), [(m.mission, m.obj) for m in s.missions])
+        owners = refs.mission_owners(s, SCRIPTS, ())
+        self.assertEqual(len(owners), 5)
+        self.assertEqual(refs.saved_owners(s, [1, 2, 0, 1, 3]), [1, 2, 0, 0, 3])   # the course nobody's, the rest as they are
+
     def test_the_listeners_the_load_made_on_nothing_are_named(self):
         # 7 Dec (a continued cadet game): player 2's satellite step waits in md.LIB_Generic's ApproachObject_Handler, whose
         # waiting ApproachObject_Failed listens for the destruction of $ApproachObject; made at the load on the object the

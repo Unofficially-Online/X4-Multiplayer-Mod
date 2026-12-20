@@ -31,7 +31,7 @@ static struct {
     int enabled;
     uint64_t part_tick;
     volatile LONG64 dropped;
-    unsigned sent_parts, sent_seq, sent_new;
+    unsigned sent_parts, sent_seq, sent_new, sent_bytes;
 } uibuild_stream;
 static unsigned uibuild_batch_limit(void) {
     return uibuild_stream.enabled ? UIBUILD_BATCH_CAP : UIBUILD_BATCH_MAX;

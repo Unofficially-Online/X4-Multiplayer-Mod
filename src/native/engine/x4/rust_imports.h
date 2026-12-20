@@ -11766,6 +11766,33 @@ X4_API void x4ucon_c_set_writer_why(uibuild_writer *w, const char *why) {
     (void)why;
     (void)(w->why = why);
 }
+X4_API uint32_t x4ucon_c_writer_length(uibuild_writer *w);
+X4_API uint32_t x4ucon_c_writer_length(uibuild_writer *w) {
+    (void)w;
+    return (uint32_t)w->n;
+}
+X4_API uint32_t x4ucon_c_writer_strings(uibuild_writer *w);
+X4_API uint32_t x4ucon_c_writer_strings(uibuild_writer *w) {
+    (void)w;
+    return (uint32_t)w->strings;
+}
+X4_API unsigned char *x4ucon_c_writer_at(uibuild_writer *w);
+X4_API unsigned char *x4ucon_c_writer_at(uibuild_writer *w) {
+    (void)w;
+    return w->b;
+}
+X4_API void x4ucon_c_writer_rewind(uibuild_writer *w, uint32_t n);
+X4_API void x4ucon_c_writer_rewind(uibuild_writer *w, uint32_t n) {
+    (void)w;
+    (void)n;
+    (void)(w->n = n);
+}
+X4_API void x4ucon_c_writer_clear(uibuild_writer *w, uint32_t n);
+X4_API void x4ucon_c_writer_clear(uibuild_writer *w, uint32_t n) {
+    (void)w;
+    (void)n;
+    (void)(w->why = NULL, w->n = n);
+}
 X4_API void x4ucon_c_put_u8(uibuild_writer *w, uint32_t value);
 X4_API void x4ucon_c_put_u8(uibuild_writer *w, uint32_t value) {
     (void)w;
@@ -13306,6 +13333,12 @@ X4_API int x4ad_c_sync_view_receive_c(const char *reply, size_t length) {
     (void)reply;
     (void)length;
     return sync_view_receive(reply, length);
+}
+X4_API int x4ad_c_bulk_lane_receive_c(const char *reply, size_t length);
+X4_API int x4ad_c_bulk_lane_receive_c(const char *reply, size_t length) {
+    (void)reply;
+    (void)length;
+    return blane_receive(reply, length);
 }
 X4_API int x4ad_c_closed_window_c(void);
 X4_API int x4ad_c_closed_window_c(void) {
@@ -27842,6 +27875,10 @@ X4_API void x4uirep_c_build_before_push(unsigned op);
 X4_API void x4uirep_c_build_before_push(unsigned op) {
     (void)op;
     uibuild_before_push(op);
+}
+X4_API unsigned x4uirep_c_build_part_head(void);
+X4_API unsigned x4uirep_c_build_part_head(void) {
+    return uibuild_part_head();
 }
 X4_API int x4uirep_c_bulk_hold_push_c(unsigned op, const uint8_t *data, unsigned length);
 X4_API int x4uirep_c_bulk_hold_push_c(unsigned op, const uint8_t *data, unsigned length) {

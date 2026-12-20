@@ -484,6 +484,14 @@ static void test_body_pose_native_image(const char *path) {
         test_bpose_pointer(controller, 0x70, NULL);
         assert(!contact(ship));
         test_bpose_pointer(controller, 0x70, ship);
+        /* XS, S, L, and XL ships share ApplyDockSpeedLimit / GetDockSpeedLimit and must also bridge undock contact. */
+        {
+            const uint32_t other_ships[4] = {0x2b7d738u, 0x2b7feb8u, 0x2b9bff8u, 0x2b99a88u};
+            for (unsigned si = 0; si < 4; si++) {
+                test_bpose_pointer(ship, 0, X4P(other_ships[si]));
+                assert(contact(ship));
+            }
+        }
         test_bpose_pointer(ship, 0, NULL);
         assert(!contact(ship));
         *(uint64_t *)(ship + 0xbb8) = 1;

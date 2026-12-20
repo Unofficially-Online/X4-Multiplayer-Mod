@@ -81,7 +81,10 @@ for part in (
     _ffi('orders', 'RemoveAllOrders RemoveAllOrders2', ORDERS),
     _lua('orders', 'CreateOrder', ORDERS),
     _lua('orders', 'SetOrderParam RemoveOrderListParam', ORDERS | QUEUE),
-    _ffi('orders', '''RemoveOrderFailure RemoveDefaultOrderFailure SetOrderSyncPointID RemoveOrderSyncPointID
+    # The order queue's failure rows (the map's X of a failed order and of a failed behaviour): the queue family's since
+    # 19 Dec. Refused before, so no player could clear a failure (a player's report of 19 Dec, measured live).
+    _ffi('orders', 'RemoveOrderFailure RemoveDefaultOrderFailure', ORDERS | QUEUE),
+    _ffi('orders', '''SetOrderSyncPointID RemoveOrderSyncPointID
         ReleaseOrderSyncPoint ReleaseOrderSyncPointFromOrder SetSyncPointAutoRelease SetSyncPointAutoReleaseFromOrder'''),
     # The behaviour page's copy of a running behaviour takes its parameters (menu_map.lua copyDefaultOrderForPlanning): the
     # queue family's since 7 Dec, behind the copy's create (native_gate_ui_replay_core.lua K.order_page, K.OP_QUEUE_LIST).

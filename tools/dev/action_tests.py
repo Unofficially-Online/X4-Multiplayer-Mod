@@ -15590,6 +15590,155 @@ class Odachi:
             check('alike', len(set(ends.values())) == 1, 'every client the same: %s' % ends)
 
 
+# ---- research a player earns goes to that player's company (bug-research-2, 19 Dec) -------------------------------------
+class ResearchOwn:
+    """The owner, 19 Dec: "make sure the research list also dynamically gets new researches when they are usually unlocked
+    ie timelines ships etc". Own companies (--mode factions), player 1 begins with the headquarters and its research open
+    (x4ls new-session --mode factions --plot 1=hq_ready, --session); player 2 has no headquarters plot of its own, as in a
+    hosted session. Each player's test profile has a Timelines reward (X4LS_TEST_TIMELINES: player 1 the Cutlass, player 2
+    the Odachi); at CLAIM_AT both copies go to their players' companies (our Timelines script's TestClaim, every client).
+    Read on every client (IsKnownItem, the research menu's condition; client k's menus read player k's own list): each
+    ship's research is in its own player's list only. Later (EMBASSY_WAIT: more than 300 game seconds after the research
+    opened) the embassy research X4 unhides 300 s after the headquarters' research opens is in both players' lists, each
+    its own (player 1: X4's script; player 2: X4LAN_ResearchP2). Without the fix player 2's research never opened in its
+    Timelines script (no copy of the plot) and nothing gave it the embassy research after the kit."""
+    name = 'research_own'
+    minutes = 12
+    sets = ("native_gate_timelines_test_claim={{slot=1,reward='cutlass',tick=700},{slot=2,reward='odachi',tick=700}}",)
+    env = {'X4LS_TEST_TIMELINES': '1=protect_object:1;2=dragonfyre:1'}
+    marks = ('rs_known',)
+    WARES = {1: 'research_ship_ter_s_fighter_01', 2: 'research_ship_ter_m_corvette_01'}
+    EMBASSY = 'research_diplomacy_network'
+    CLAIM_AT = 700
+    EMBASSY_WAIT = 14000   # ticks of the try: to ~tick 15,800 (the research opens at the start; 300 game s ~ 13,000 ticks)
+    LIMIT = 17000
+
+    @staticmethod
+    def options(s):
+        pass
+
+    @staticmethod
+    def length(a):
+        return ResearchOwn.minutes
+
+    @staticmethod
+    def chain(k, a):
+        looks = lambda tag: [(tag + '_%d' % j, 'op', 'known_look', 'researchables', ResearchOwn.WARES[j]) for j in (1, 2)]
+        return ([('settle', 'wait', 450)] + looks('rs_before') + [('rs_claim_wait', 'wait', 1200)] + looks('rs_known') +
+                [('rs_embassy_wait', 'try', r'known=true ', 600, ResearchOwn.EMBASSY_WAIT, 'known_look', 'researchables', ResearchOwn.EMBASSY),
+                 ('rs_embassy', 'op', 'known_look', 'researchables', ResearchOwn.EMBASSY)] + looks('rs_end'))
+
+    @staticmethod
+    def watch(a):
+        return []
+
+    @staticmethod
+    def plan(a):
+        # players apart: player 2 in a cluster of its own (canonical: every plan)
+        return [[(60, 'chain', ResearchOwn.LIMIT, ResearchOwn.chain(k, a)), (PARK_AT, 'sector_warp', 2) + PARK[3]] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        def look(c, name):
+            row = last_answer(c, name)
+            return row['text'] if row else ''
+        for n in sorted(clients):
+            for j in (1, 2):
+                before, known, end = (look(clients[n], '%s_%d' % (t, j)) for t in ('rs_before', 'rs_known', 'rs_end'))
+                check.note('known', 'client %d, player %d\'s ship research: before %s | after %s | end %s' % (n, j, before[:40], known[:40], end[:40]))
+                check('hidden_before', 'known=false' in before, 'client %d: player %d\'s ship research hidden before the claims: %s' % (n, j, before[:80]))
+                if n == j:
+                    check('own_known', 'known=true' in known and 'known=true' in end,
+                          "client %d: its own claimed ship's research in its list: %s / %s" % (n, known[:80], end[:80]))
+                else:
+                    check('other_not_known', 'known=false' in known and 'known=false' in end,
+                          "client %d: player %d's ship research not in its list: %s / %s" % (n, j, known[:80], end[:80]))
+            embassy = look(clients[n], 'rs_embassy')
+            check('embassy', 'known=true' in embassy, 'client %d: the embassy research in its own list: %s' % (n, embassy[:80] or 'no row'))
+
+
+class ResearchEarn:
+    """Research player 2 earns by its own play, and world research X4 takes back, with own companies (bug-research-3,
+    19 Dec; the owner: "make sure the research list also dynamically gets new researches when they are usually unlocked").
+    Session as research_own (--mode factions, --session made with --plot 1=hq_ready: the headquarters research is open;
+    player 2 parked in a cluster of its own). Canonical fixtures at SEED_AT, in every client's plan: player 2 picks up a
+    quantum data shard (inv_seed in slot 2's scope: X4's inventory add on player 2), a Cypher of player 2's company is
+    put near player 2's ship (friendly, faction x4lan_player2), and the Xenon crisis's second research is unhidden for
+    X4's player (world_known 1). At REMOVE_AT the crisis takes it back (world_known 0: research and entry), as at its end.
+    Read on every client (known_look: IsKnownItem, the research menu's condition; client k reads player k's own list):
+      before: none of the three known;
+      mid: the shard's research (Xenon equipment) and the Cypher's in player 2's list only, never in player 1's (before
+           the fix the stock shard story also heard player 2's pickup and unhid it for player 1); the crisis research in
+           both (the sync);
+      end: the crisis research in neither list (before the fix player 2 kept it)."""
+    name = 'research_earn'
+    minutes = 12
+    sets = ()
+    marks = ()
+    XEN, CYPHER, CRISIS = 'research_equipment_xenon', 'research_ship_gen_m_corvette_02', 'research_xenon_crisis_02'
+    WARES = (XEN, CYPHER, CRISIS)
+    SEED_AT = 700
+    MID_WAIT = 6300          # to ~tick 6,800 (~2.5 game min after the seed: the stock story checks every minute)
+    REMOVE_AT = 7200
+    END_WAIT = 6000          # tries every 300 ticks for the crisis research to be gone (30 s + 30 s checks)
+    LIMIT = 14500
+
+    @staticmethod
+    def options(s):
+        pass
+
+    @staticmethod
+    def length(a):
+        return ResearchEarn.minutes
+
+    @staticmethod
+    def chain(k, a):
+        looks = lambda tag: [('%s_%s' % (tag, w), 'op', 'known_look', 'researchables', w) for w in ResearchEarn.WARES]
+        return ([('settle', 'wait', 450)] + looks('rb_before') + [('rb_mid_wait', 'wait', ResearchEarn.MID_WAIT)] + looks('rb_mid') +
+                [('rb_gone_wait', 'wait', ResearchEarn.REMOVE_AT - ResearchEarn.SEED_AT - ResearchEarn.MID_WAIT + 300),
+                 ('rb_gone_try', 'try', r'known=false ', 300, ResearchEarn.END_WAIT, 'known_look', 'researchables', ResearchEarn.CRISIS)] +
+                looks('rb_end'))
+
+    @staticmethod
+    def watch(a):
+        return []
+
+    @staticmethod
+    def fixtures():
+        return [(ResearchEarn.SEED_AT, 'inv_seed', 2, 'inv_quantum_data_shard', 1),
+                (ResearchEarn.SEED_AT, 'friendly', 2, 'RB Cypher', 'x4lan_player2', 'ship_gen_m_corvette_02_macro', 600, 0),
+                (ResearchEarn.SEED_AT, 'world_known', ResearchEarn.CRISIS, 1),
+                (ResearchEarn.REMOVE_AT, 'world_known', ResearchEarn.CRISIS, 0)]
+
+    @staticmethod
+    def plan(a):
+        # players apart: player 2 in a cluster of its own (canonical: every plan); the fixtures in every plan
+        return [[(60, 'chain', ResearchEarn.LIMIT, ResearchEarn.chain(k, a)), (PARK_AT, 'sector_warp', 2) + PARK[3]] + ResearchEarn.fixtures()
+                for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        def look(c, name):
+            row = last_answer(c, name)
+            return row['text'] if row else ''
+        E = ResearchEarn
+        for n in sorted(clients):
+            c = clients[n]
+            for w in E.WARES:
+                check.note('known', 'client %d, %s: before %s | mid %s | end %s' % (
+                    n, w, look(c, 'rb_before_' + w)[:40], look(c, 'rb_mid_' + w)[:40], look(c, 'rb_end_' + w)[:40]))
+                check('hidden_before', 'known=false' in look(c, 'rb_before_' + w), 'client %d: %s hidden at the start: %s' % (n, w, look(c, 'rb_before_' + w)[:80]))
+            for w, what in ((E.XEN, 'the shard'), (E.CYPHER, 'the Cypher')):
+                mid, end = look(c, 'rb_mid_' + w), look(c, 'rb_end_' + w)
+                if n == 2:
+                    check('own_' + w, 'known=true' in mid and 'known=true' in end, "client 2: %s research in player 2's own list: %s / %s" % (what, mid[:80], end[:80]))
+                else:
+                    check('not_' + w, 'known=false' in mid and 'known=false' in end, "client %d: player 2's %s research not in its list: %s / %s" % (n, what, mid[:80], end[:80]))
+            mid, end = look(c, 'rb_mid_' + E.CRISIS), look(c, 'rb_end_' + E.CRISIS)
+            check('world_given', 'known=true' in mid, 'client %d: the crisis research X4 gave its player is in its list: %s' % (n, mid[:80]))
+            check('world_taken', 'known=false' in end, 'client %d: the crisis research X4 took back is gone from its list: %s' % (n, end[:80]))
+
+
 # ---- transfers between players (own companies) ---------------------------------------------------------------------
 class Give:
     """Own companies (--mode factions): player 1 sends player 2 credits, then gives it a fleet ship; player 2 orders the
@@ -16030,6 +16179,8 @@ SCENARIOS[GiveCrew.name] = GiveCrew
 SCENARIOS[GiveStation.name] = GiveStation
 SCENARIOS[Budget.name] = Budget   # station budget + construction budget for every player (bug-budget-1, 19 Dec)
 SCENARIOS[OrderPage.name] = OrderPage
+SCENARIOS[ResearchOwn.name] = ResearchOwn   # research a player earns: its own company's (bug-research-2, 19 Dec)
+SCENARIOS[ResearchEarn.name] = ResearchEarn   # a shard's / a Cypher's research is the earner's; world research taken back (bug-research-3)
 SCENARIOS[Odachi.name] = Odachi   # a Timelines reward's research (bug-research-1, 15 Dec)   # the map's orders page and "Remove all orders" (playtest of 7 Dec)
 
 

@@ -125,6 +125,43 @@ class OrphanView(unittest.TestCase):
         self.assertFalse(view.exists())
         self.assertTrue(any('removed' in row for row in self.logs))
 
+    def test_locked_unheld_capture_view_falls_back_to_sibling_lane(self):
+        """Wine/CrossOver (R-HW4X, R-8YEE): an unheld leftover capture view whose DLL unlink raises PermissionError
+        falls back to a fresh capture-<pid> sibling lane instead of permanently blocking Host."""
+        state = self.root / 'x4ls'
+        state.mkdir()
+        view = make_view(self.lanes / 'capture')
+        made = []
+
+        def create(install, at, **kw):
+            made.append(Path(at))
+            raise SystemExit('made')
+
+        with mock.patch.object(session, 'x4_running', return_value=False), \
+                mock.patch.object(session.steam, 'status', return_value=(True, '')), \
+                mock.patch.object(session.game, 'verify_exe'), \
+                mock.patch.object(session.game, 'x4_executables', return_value=[]), \
+                mock.patch.object(session.game, 'remove_view', side_effect=PermissionError(13, 'Access denied')), \
+                mock.patch.object(session.game, 'create_view', create), \
+                mock.patch.object(proctree, 'snapshot', return_value={}), \
+                mock.patch.object(session, 'restore_steam_fix', create=True):
+            with self.assertRaisesRegex(SystemExit, 'made'):
+                session.capture_once(self.root / 'out.xml.gz', 'x4ep1_gamestart_discover', str(self.root / 'game'),
+                                     str(self.lanes), 60, str(self.root / 'runs'), str(state), self.logs.append, 1,
+                                     False, str(self.root / 'overlay'), False, None, False)
+        self.assertEqual(len(made), 1)
+        self.assertTrue(made[0].name.startswith(f'capture-{os.getpid()}'))
+        self.assertTrue(any('using' in row for row in self.logs))
+
+    def test_remove_view_clears_readonly_file(self):
+        import stat
+        view = make_view(self.lanes / 'ro')
+        ro = view / 'avcodec_64-55.dll'
+        ro.write_bytes(b'dll')
+        os.chmod(ro, stat.S_IREAD)
+        game.remove_view(view)
+        self.assertFalse(view.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

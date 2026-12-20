@@ -1,4 +1,4 @@
-//! Dual-pinned `SimStore[2]` in-place X4 bypasses (`X4MP_SIM_BYPASS=0|1|2`, default OFF).
+//! Dual-pinned `SimStore[2]` in-place X4 bypasses (`X4MP_SIM_BYPASS=0|1|2`, default `2` active).
 //! Intercepts `U::Weapon::Move` (`0x8132d0`), `U::Bullet::UpdateFlight` (`0xd4f240`), and
 //! `U::Positional::Move` (`0x748120`) after boot arming (`boot_phase == 3`) with zero conflict against
 //! `weapon`, `bullet`, `bullet_cadence`, or `hit_native`.
@@ -17,20 +17,24 @@ use x4::{Row, gate, net};
 
 use sites::{IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE};
 
-/// Environment switch key (`0` off default, `1` verify, `2` active).
+/// Environment switch key (`0` off, `1` verify, `2` active default when unset).
 const SWITCH_KEY: &CStr = c"X4MP_SIM_BYPASS";
 /// Sentinel before `X4MP_SIM_BYPASS` has been read from the environment.
 const UNREAD: u32 = u32::MAX;
 /// Cached switch mode (`0`, `1`, `2`, or `UNREAD`).
 static MODE: AtomicU32 = AtomicU32::new(UNREAD);
 
-/// Parse a single-digit `X4MP_SIM_BYPASS` value (`0..=2`), defaulting to `0` when unset or invalid.
+/// Parse `X4MP_SIM_BYPASS`: defaults to `2` (active) when unset (`len == 0`), accepts `0..=2`,
+/// and fails closed (`0`) on invalid values.
 pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
+    if len == 0 {
+        return 2;
+    }
     let digit = first.wrapping_sub(b'0');
     if len == 1 && digit <= 2 { u32::from(digit) } else { 0 }
 }
 
-/// Read `X4MP_SIM_BYPASS` once from the environment (`0` default).
+/// Read `X4MP_SIM_BYPASS` once from the environment (`2` default unless explicitly set to `0`/`1`).
 pub(crate) fn mode() -> u32 {
     let cached = MODE.load(Acquire);
     if cached != UNREAD {

@@ -362,13 +362,20 @@ def cached_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION
     return files
 
 
+HQ_PLOT_IDS = ('hq', 'hq_ready')   # tools/dev/native_gate_plot_copies.py PLOTS: the headquarters plot, no start's story
+
+
 def session_stories(data, players):
     """True when every slot 2..players of a session.json plays its start's story (the claimed stock script or its own
-    copy: the slot's story or plots), False when none does; None for a mix (a session tool's own choice per slot)."""
+    copy: the slot's story or plots), False when none does; None for a mix (a session tool's own choice per slot). The
+    headquarters plot a slot runs as its own copy (its start comes with the headquarters, own companies: hq / hq_ready)
+    is no start's story: a session of a start without one that gives it stays such a session (kept, not made again)."""
     slots = data.get('slots') if isinstance(data, dict) else None
     slots = slots if isinstance(slots, dict) else {}
-    has = [bool(isinstance(slots.get(str(k)), dict) and (slots[str(k)].get('story') or slots[str(k)].get('plots')))
-           for k in range(2, players + 1)]
+
+    def story_of(slot):
+        return bool(slot.get('story') or any(not (isinstance(e, dict) and e.get('id') in HQ_PLOT_IDS) for e in slot.get('plots') or ()))
+    has = [bool(isinstance(slots.get(str(k)), dict) and story_of(slots[str(k)])) for k in range(2, players + 1)]
     if all(has):
         return True
     return False if not any(has) else None
@@ -847,12 +854,11 @@ def make_milestone_session(kit, milestone, players, open_slots, progress, log, p
     if progress:
         progress(0.2)
     try:
-        (prepare or continuing.prepare)(continuing.ContinueOptions(milestone=Path(milestone), gate_dll=kit.gate_dll, out=work,
-                                                                   session=session, overlay=overlay, keep_flight=keep_flight,
-                                                                   players=players if more else None,
-                                                                   new_start=new_start if more else None,
-                                                                   open=open_slots,
-                                                                   game=Path(game) if game else None), log=log)
+        make = prepare or (continuing.prepare_apart if continuing.apart_on() else continuing.prepare)
+        make(continuing.ContinueOptions(milestone=Path(milestone), gate_dll=kit.gate_dll, out=work, session=session, overlay=overlay,
+                                        keep_flight=keep_flight, players=players if more else None,
+                                        new_start=new_start if more else None, open=open_slots,
+                                        game=Path(game) if game else None), log=log)
     except SystemExit as error:
         shutil.rmtree(work, ignore_errors=True)
         refusal = KitError(f'The game could not be continued from {Path(milestone).name}: {error}')
@@ -1586,14 +1592,20 @@ def check_session_files(folder, own_dll_sha, expected=None):
     (expected: {name: {size, sha256}}), the save against the recipe and session.json, the recipe as data only, and the
     gate the host built with against this kit's (another release is refused). Returns the recipe."""
     folder = Path(folder)
+    repacked_save_sha = None
+    if expected and SESSION_SAVE in expected:
+        repacked_save_sha = expected[SESSION_SAVE].get('repacked_sha256')
     for name in SESSION_FILES:
         if not (folder / name).is_file():
             raise KitError(f'the host\'s {name} is missing')
-        if expected and name in expected and sha256_file(folder / name) != expected[name].get('sha256'):
-            raise KitError(f'the host\'s {name} does not match its SHA-256')
+        if expected and name in expected:
+            want_sha = repacked_save_sha if (name == SESSION_SAVE and repacked_save_sha) else expected[name].get('sha256')
+            if sha256_file(folder / name) != want_sha:
+                raise KitError(f'the host\'s {name} does not match its SHA-256')
     recipe = validate_recipe(read_json(folder / RECIPE))
     save_sha = sha256_file(folder / SESSION_SAVE)
-    if recipe['snapshot_sha'] != save_sha:
+    effective_save_sha = recipe['snapshot_sha'] if (repacked_save_sha and save_sha == repacked_save_sha) else save_sha
+    if recipe['snapshot_sha'] != effective_save_sha:
         raise KitError('the host\'s session save is not the one its recipe was built for')
     if recipe['gate_dll_sha'] != own_dll_sha:
         raise KitError('The host plays another release (its gate DLL differs from this one): install the host\'s release.')
@@ -1601,7 +1613,7 @@ def check_session_files(folder, own_dll_sha, expected=None):
     if recipe.get('session') is not None and sanitized(described) != sanitized(recipe['session']):
         raise KitError('the host\'s session.json and its recipe name different sessions')
     snapshot = described.get('snapshot') if isinstance(described.get('snapshot'), dict) else {}
-    if snapshot.get('sha256') not in (None, save_sha):
+    if snapshot.get('sha256') not in (None, effective_save_sha):
         raise KitError('the host\'s session.json names another session save')
     return recipe
 
@@ -1626,6 +1638,8 @@ def overlay_arguments(recipe, save, gate_dll, out, session_json=None):
         arguments += ['--relations', session_relations(recipe)]
     if session_json:
         arguments += ['--session', str(session_json)]
+    if recipe.get('snapshot_sha') and Path(save).is_file() and sha256_file(save) != recipe['snapshot_sha']:
+        arguments += ['--snapshot-sha', str(recipe['snapshot_sha'])]
     for item in recipe['set']:
         arguments += ['--set', item]
     return arguments

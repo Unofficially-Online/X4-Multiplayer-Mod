@@ -15,6 +15,10 @@ _Static_assert(UIREP_EVENT_FIT <= UIREP_EVENT_MAX &&
                        2u + (2u + 43u) + 2u + UIREP_HEAD + 2u + UIREP_EVENT_FIT <= 240u,
                "an event of that length fits a tick's blob beside the stock section");
 #define UIREP_EVENTS_MAX 32u
+/* A build part of the long form with index 0 and count 0 is a reference to a record of the bulk lane
+ * (ui_build types.h UIBUILD_LANE_REF: seq, 0, 0, the record's name, its length): the take holds it until
+ * every client has the record. */
+#define UIREP_LANE_REF 25u
 /* Pending local input can span many ticks. Section and staging limits stay unchanged. */
 #define UIREP_QUEUE 8192u
 #define UIREP_RING 64u
@@ -34,7 +38,7 @@ _Static_assert(UIREP_EVENT_FIT <= UIREP_EVENT_MAX &&
 #define UIREP_ID 8u /* Component: its runtime ID */
 #define UIREP_DRIVE_ACTIVE 0x340u /* the travel drive of 0x6d6d80: charging or active (0xea7650) */
 #define UIREP_SHIP_CAN_TRAVEL 1008u /* Ship vtable: CanStartTravelMode's call (+0x1f80) */
-#define UIREP_PAGE 0x1000u
+#define UIREP_PAGE 0x2000u /* two pages since 19 Dec: 64 hooks and the 2 sites take 66 strides */
 #define UIREP_STRIDE 0x40u
 #define UIREP_STUB 0x20u /* in a hook's stride: the jump the entry patch targets */
 enum {
@@ -146,6 +150,8 @@ enum {
     UIREP_H_CINE_TARGET,
     UIREP_H_CINE_LOCATION,
     UIREP_H_CINE_DEACTIVATE,
+    UIREP_H_FAILURE_REMOVE,
+    UIREP_H_FAILURE_DEFAULT,
     UIREP_HOOKS
 };
 #define UIREP_ARGS 8u

@@ -12,6 +12,9 @@ static void ptf_write_code(unsigned char *p) {
         memcpy(p + 0x10u * i + 6, &hook, 8);
     }
 }
+static const void *ptf_site_target(unsigned i) {
+    return X4P(ptf_sites[i].is_frame ? PTF_FRAME_TRANSFORM : PTF_HIER);
+}
 static int32_t ptf_rel(unsigned i, const void *target) {
     return (int32_t)((intptr_t)target - (intptr_t)(X4P(ptf_sites[i].site) + 5));
 }
@@ -24,7 +27,7 @@ static int ptf_site_state(unsigned i) {
         return -1;
     }
     memcpy(&d, now + 1, 4);
-    if (d == ptf_rel(i, X4P(PTF_HIER))) {
+    if (d == ptf_rel(i, ptf_site_target(i))) {
         return 0;
     }
     if (ptf_page && d == ptf_rel(i, ptf_page + 0x10u * i)) {
@@ -89,7 +92,7 @@ static void ptf_unpatch_copy(const void *source, void *copy, size_t bytes) {
         if (!((ptf_done >> i) & 1u)) {
             continue;
         }
-        const int32_t d = ptf_rel(i, X4P(PTF_HIER));
+        const int32_t d = ptf_rel(i, ptf_site_target(i));
         unsigned char rel[4];
         memcpy(rel, &d, 4);
         const uintptr_t s = (uintptr_t)(X4P(ptf_sites[i].site) + 1);
@@ -148,7 +151,7 @@ static void ptf_restore(void) {
     InterlockedExchange(&ptf_active, 0);
     for (unsigned i = 0; i < PTF_SITES; i++) {
         if ((ptf_done >> i) & 1u && ptf_site_state(i) == 1 &&
-            ptf_site_cas(i, ptf_page + 0x10u * i, X4P(PTF_HIER))) {
+            ptf_site_cas(i, ptf_page + 0x10u * i, ptf_site_target(i))) {
             ptf_done &= ~(1u << i);
         }
     }
@@ -211,7 +214,7 @@ static int ptf_arm(int mode) {
     ptf_done = 0;
     InterlockedExchange(&ptf_active, 1);
     for (unsigned i = 0; i < PTF_SITES; i++) {
-        if (!ptf_site_cas(i, X4P(PTF_HIER), ptf_page + 0x10u * i)) {
+        if (!ptf_site_cas(i, ptf_site_target(i), ptf_page + 0x10u * i)) {
             ptf_restore();
             ptf_stage = "cas";
             return 0;

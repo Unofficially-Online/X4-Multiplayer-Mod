@@ -3,8 +3,10 @@
 use x4::data::{build_task, construction_entry, construction_sequence};
 use x4::{Address, CText};
 
-/// The record's version (ours).
-pub const PLAN_VERSION: u32 = 1;
+/// The record's version (ours): 2 is written, 1 is still read.
+pub const PLAN_VERSION: u32 = 2;
+/// The record's version 1 (still read: a record in flight at an upgrade).
+pub const PLAN_V1: u32 = 1;
 /// At most this many entries in a plan (ours).
 pub const ENTRIES_MAX: usize = 200;
 /// No entry: a predecessor index that is none (ours).

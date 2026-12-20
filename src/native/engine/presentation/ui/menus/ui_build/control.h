@@ -106,7 +106,8 @@ static void uibuild_reset_batches(void) {
     uibuild_batches_in = uibuild_records_ran = uibuild_records_skipped = uibuild_lua_records =
             uibuild_checks = 0;
     uibuild_stream.dropped = 0;
-    uibuild_stream.sent_parts = uibuild_stream.sent_seq = uibuild_stream.sent_new = 0;
+    uibuild_stream.sent_parts = uibuild_stream.sent_seq = 0;
+    uibuild_stream.sent_new = uibuild_stream.sent_bytes = 0;
     uibuild_stream.part_tick = 0;
 }
 /* The claims found in the guard's table and claimed, the counters reset. */

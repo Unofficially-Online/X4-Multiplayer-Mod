@@ -696,6 +696,9 @@ static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
     if (sync_view_receive(reply, (size_t)count)) {
         return 0; /* the relay's sync view: presentation only */
     }
+    if (blane_receive(reply, (size_t)count)) {
+        return 0; /* the bulk lane (core/net/bulk_lane.h): records beside the inputs */
+    }
     if (adapt_matches(reply, (size_t)count, "NGSTOP", &value)) {
         return value <= stats.completed ? 1u : 0u;
     }
@@ -885,7 +888,7 @@ static int adapt_forward_configure(int on) {
 /* Protocol 5 (0 keeps protocols 2-4): after gate.wire(3, N), before the start; once started only the same
  * maximum. */
 static int adapt_configure(unsigned kmax) {
-    int valid = wire_version == 3 && kmax >= 1 && kmax <= 12 &&
+    int valid = wire_version == 3 && kmax >= 1 && kmax <= 24 &&
                 !peer_on(); /* peer links extend protocol 4 only */
     if (used) {
         return valid && wire_adaptive && kmax == adapt_kmax;

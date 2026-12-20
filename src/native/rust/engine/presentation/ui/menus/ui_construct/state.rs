@@ -4,6 +4,7 @@ use core::ffi::c_int;
 
 use x4::{Address, Cell};
 
+use super::plan_v2::{CLASS_EMPTY, Class, LOADOUT_CLASSES, LOADOUT_KEYS};
 use super::types::{
     ARENA_BYTES, ARRAY_MAX, Ammo, ENTRIES_MAX, ENTRY_BYTES, Entry, Functions, Group1, Macro1, PLOT_WORDS,
     SEQUENCE_BYTES, SPEC_BYTES, WRITER_BYTES,
@@ -54,6 +55,10 @@ pub struct State {
     pub spec_text: Block<SPEC_BYTES>,
     /// ui_build's record writer for a scripted plan (C's stack writer): UI thread.
     pub script_writer: Block<WRITER_BYTES>,
+    /// A version 2 record's distinct loadouts being written (C's uicons_v2_out): UI thread.
+    pub loadout_classes: Cell<[Class; LOADOUT_CLASSES]>,
+    /// Their keys' bytes.
+    pub loadout_keys: Cell<[u8; LOADOUT_KEYS]>,
     /// The construction ID counter's window is open (UI thread, at a UI move and the probe's frame).
     pub ids_window: Cell<c_int>,
     /// The counter's canonical value at the window's start.
@@ -93,6 +98,8 @@ pub static STATE: State = State {
     sequence: Block(Cell::new([0; SEQUENCE_BYTES])),
     spec_text: Block(Cell::new([0; SPEC_BYTES])),
     script_writer: Block(Cell::new([0; WRITER_BYTES])),
+    loadout_classes: Cell::new([CLASS_EMPTY; LOADOUT_CLASSES]),
+    loadout_keys: Cell::new([0; LOADOUT_KEYS]),
     ids_window: Cell::new(0),
     ids_canonical: Cell::new(0),
 };

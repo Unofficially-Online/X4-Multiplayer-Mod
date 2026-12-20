@@ -1557,6 +1557,45 @@ def top_up_libraries(session, catalog, log=print):
     return added
 
 
+def hq_plots(session, catalog, log=print, environ=None):
+    """A continued own-companies session: each slot 2..N whose start comes with the headquarters (its story states) and
+    that has no copy of the headquarters plot yet gets its own (session_start.hq_plot, ON BY DEFAULT; X4LS_HQ_PLOTS=0
+    leaves the session as saved), begun in this session in that slot's scope (the continue block's 'new_plots': the
+    probe begins only those of a slot that played before; its other stories run on from the save). Games made before
+    19 Dec ran the plot for player 1 alone: player 2's headquarters had no office, no lab and no mentor. Changed in
+    place; returns {slot: [copy, ...]} of what was added."""
+    _, _, _, session_start = tools()
+    env = os.environ if environ is None else environ
+    block = session.get('continue') or {}
+    if session.get('mode') != 'factions' or env.get('X4LS_HQ_PLOTS', '1') == '0' or not isinstance(session.get('slots'), dict):
+        return {}
+    added = {}
+    for key in sorted(session['slots'], key=int):
+        if int(key) < 2:
+            continue
+        slot = session['slots'][key]
+        start = slot.get('gamestart') or session.get('base_start')
+        have = [e.get('script') for e in slot.get('plots') or [] if isinstance(e, dict)]
+        try:
+            e = session_start.hq_plot(catalog, start, int(key), session['mode'], have)
+        except session_start.SessionError as error:
+            log(f'slot {key}: the headquarters plot is not given as its own copy ({error})')
+            continue
+        if e is None:
+            continue
+        slot['plots'] = list(slot.get('plots') or []) + [e]
+        added[int(key)] = [e['copy']]
+    if added:
+        late = set(block.get('late') or ()) | set(block.get('fresh') or ())
+        new = sorted([k, c] for k, copies in added.items() if k not in late for c in copies)
+        if new:
+            block['new_plots'] = sorted((block.get('new_plots') or []) + new)
+        for k, copies in sorted(added.items()):
+            log(f"slot {k}: its start comes with the headquarters: the headquarters plot is its own ({', '.join(copies)}): the "
+                "office, Boso Ta's lab and its mentor in its company's headquarters, begun in this session")
+    return added
+
+
 def late_slots(first, players, start, catalog):
     """{slot: session slot} of late slots first['players']+1..players: the start's own ship, place, loadout and kit as in a
     fresh game of that start (session_start.build_spec, ship-only form), offset along x by the slot as if every slot 2..N
@@ -1736,7 +1775,8 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     """The continue's repoint of what scripts keep of the players (tools/dev/native_gate_player_refs.py): every reference
     of the save that is not its holder's own current player object, one row each in OUT/player-refs.txt; returns
     {'keep': X4's own player object (16 hex digits) as the scan found it or None, 'edits': one_player's edits, 'block':
-    the session's refs block or None, 'missions': whose each mission of the save was}. A save the repoint cannot edit continues without it (said in the log)."""
+    the session's refs block or None, 'missions': whose each mission of the save was, 'mission_keys': each one's [main type,
+    name] (the probe pairs the load's list with them)}. A save the repoint cannot edit continues without it (said in the log)."""
     refs = tools_refs()
     _, milestones, _, session_start = tools()
     rows = sidecar.get('slots') or {}
@@ -1757,7 +1797,8 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         wanted = s.players[0] if len(s.players) == 1 else None
     if wanted is None:
         log("player references: X4's own player object is not named by the sidecar; not repointed")
-        return {'keep': None, 'edits': dict(active), 'block': None, 'missions': refs.listed_owners(s, missions)}
+        return {'keep': None, 'edits': dict(active), 'block': None, 'missions': refs.saved_owners(s, missions),
+                'mission_keys': refs.mission_keys(s)}
     removed = {o for o in s.players if o != wanted}
     findings, counts = refs.judge(s, objects, removed, scripts, wanted)
     try:
@@ -1781,7 +1822,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         else:
             edits[line] = edit
     return {'keep': f'{wanted:016x}', 'edits': edits, 'block': refs.block(p) if p and (p.entries or p.ships) else None,
-            'missions': refs.listed_owners(s, missions)}   # as the load lists them (refs.UNLISTED_SCRIPTS)
+            'missions': refs.saved_owners(s, missions), 'mission_keys': refs.mission_keys(s)}   # a course nobody's
 
 
 def saved_game_of(sidecar):
@@ -1794,6 +1835,64 @@ def saved_game_of(sidecar):
     played = game.get('played_ticks') if type(game.get('played_ticks')) is int else int(sidecar.get('tick') or 0)
     name = ''.join(ch for ch in str(game.get('name') or '') if ch.isprintable())[:40]
     return {'id': game_id, 'name': name, 'played_ticks': max(0, played)}
+
+
+# resync-prep-1 (19 Dec): the preparation ran in a thread of the helper, which shares one interpreter lock with every other
+# thread there: the same walks of the same save took 78 s in a player's resync and 11 s alone on that PC. It runs in a
+# process of its own; '0': in the caller's thread, as before.
+APART_SWITCH = 'X4MP_CONTINUE_APART'
+
+
+def apart_on(environ=None):
+    environ = os.environ if environ is None else environ
+    return str(environ.get(APART_SWITCH, '')).strip() != '0'   # unset (or empty) = on
+
+
+def prepare_apart(o, log=print, popen=subprocess.Popen):
+    """prepare(o, log) in a process of its own: the same result, log lines and refusals. A process that does not start or
+    ends without an answer: prepare here, said in the log."""
+    import pickle
+    import shutil
+    import tempfile
+    began, why, answer = time.monotonic(), None, None
+    with tempfile.TemporaryDirectory(prefix='x4mp-continue-', ignore_cleanup_errors=True) as box:
+        (Path(box) / 'args.pickle').write_bytes(pickle.dumps(o, protocol=4))
+        code = 'import sys; sys.path.insert(0, sys.argv[1]); from lockstep.launcher import milestone; milestone.apart_child(sys.argv[2])'
+        try:
+            with popen([sys.executable, '-I', '-X', 'utf8', '-c', code, str(Path(__file__).resolve().parents[2]), box],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as child:
+                for line in child.stdout:
+                    log(line.decode('utf-8', 'replace').rstrip('\r\n'))
+            answer = pickle.loads((Path(box) / 'answer.pickle').read_bytes())
+        except (OSError, ValueError, EOFError, pickle.UnpicklingError) as error:
+            why = error
+    if answer is None or answer[0] == 'failed':
+        log(f"continue: its own process gave no session ({answer[1] if answer else why}): prepared here")
+        shutil.rmtree(o.out, ignore_errors=True)
+        return prepare(o, log)
+    kind, value, hint, cpu = answer
+    log(f'continue: prepared in a process of its own in {time.monotonic() - began:.1f} s (CPU {cpu:.1f} s)')
+    if kind == 'refused':
+        refusal = ContinueError(value)
+        if hint is not None:
+            refusal.help = hint
+        raise refusal
+    return value
+
+
+def apart_child(box):
+    """The process of prepare_apart: answer.pickle = ('made', the result) | ('refused', text, help) | ('failed', text)."""
+    import pickle
+    box = Path(box)
+    try:
+        answer = ('made', prepare(pickle.loads((box / 'args.pickle').read_bytes()), lambda text: print(text, flush=True)), None)
+    except SystemExit as error:
+        answer = ('refused', str(error), getattr(error, 'help', None))
+    except Exception as error:   # the caller's thread tries again and raises it as it was
+        answer = ('failed', f'{type(error).__name__}: {error}', None)
+    (box / 'answer.pickle.t').write_bytes(pickle.dumps(answer + (time.process_time(),), protocol=4))
+    os.replace(box / 'answer.pickle.t', box / 'answer.pickle')
 
 
 def prepare(o, log=print):
@@ -1908,6 +2007,7 @@ def prepare(o, log=print):
     else:
         log(f"flight: {len(flight['ships'])} player ship(s) at rest (speeds and paths emptied {flight['still']}, travel drives off "
             f"{flight['travel']}, travel effects {flight['effects']}, boosts {flight['boost']}, autopilot targets {flight['autopilot']})")
+    used = time.thread_time()
     ships = [s for s in (((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)) if s]
     ships += [v['ship'] for v in removed.values() if v.get('ship')]
     ships += [v['home'] for v in removed.values() if v.get('home')] + list((first.get('hulls') or {}).values())   # suits' ships
@@ -1931,10 +2031,12 @@ def prepare(o, log=print):
         places = places_of(save, sidecar, first['players'])   # of the save: the copy's figures are ended (figures_off)
         ships += [v['room'] for v in places.values()]
         components = session_start.components(prepared, sorted(set(ships)))
-    looked = time.monotonic()
+    looked, used = time.monotonic(), time.thread_time() - used
     session, states = continue_session(sidecar, first, prepared, header, removed, components, places, opened_before)
     session['continue']['missions'] = [k if k <= first['players'] else 0 for k in refs['missions']] \
         if isinstance(refs['missions'], list) else refs['missions']   # a slot left out owns nothing (leave_out)
+    if refs.get('mission_keys') is not None:   # the probe pairs the load's list with the saved missions by them, not by place
+        session['continue']['mission_keys'] = refs['mission_keys']
     if refs['block'] is not None:
         session['continue']['refs'] = refs['block']
     catalog = o.catalog
@@ -1952,6 +2054,8 @@ def prepare(o, log=print):
             catalog = start_catalog(log, game_data())
         add_late(session, o.players, o.new_start, catalog, pools, log)
         recipe = dict(recipe, players=o.players)
+    if session.get('mode') == 'factions' and catalog is not None:   # players 2..N's own headquarters plot, when their start has one
+        hq_plots(session, catalog, log)
     recipe = dict(recipe, open=sorted(int(k) for k in o.open), join_mode=recipe.get('join_mode') or 'report')
     for k in session['continue'].get('fresh') or ():
         log(f'slot {k}: never joined in the session that saved: its ship is kept and its story begins when it joins')
@@ -1984,7 +2088,8 @@ def prepare(o, log=print):
     sessioned = time.monotonic()
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     fast_note = ', fast-resync-pack on' if fast_resync_pack_on() else ''
-    log(f'continue: stages after the copy: header + places + components {looked - copied:.1f} s, session {sessioned - looked:.1f} s, '
+    log(f'continue: stages after the copy: header + places + components {looked - copied:.1f} s (CPU {used:.1f} s, '
+        f'{"looked up" if looked_at else "walked"}), session {sessioned - looked:.1f} s, '
         f'overlay {time.monotonic() - sessioned:.1f} s (deflate threads {gz_threads()}{fast_note})')
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])

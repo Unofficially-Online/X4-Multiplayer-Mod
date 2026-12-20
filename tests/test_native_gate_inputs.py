@@ -375,6 +375,41 @@ class MuxTests(unittest.TestCase):
         self.assertEqual(g.p5, container((0x48, hits8)))
         self.assertEqual(ref.pack({'pilot': PILOT, 'orders': big_orders, 'hits': hits8}, ('hits', 'pilot', 'orders')), (g.p5, ['pilot', 'orders']))
 
+    def test_a_filling_section_holds_its_plain_size_and_grows_into_the_room_left_last(self):
+        """The UI replay's two passes: its plain size where it stands, then the room no section after it took.
+        Every other section gets the room and the bytes it had; the ui section never gets less than before."""
+        hits2 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(2)])
+        stock = '05' + '00' * 42   # a full stock section: 43 bytes, 45 with its header
+        self.lua.execute(f'''
+          budgets={{}}
+          M.register('stock','stock',section('stock',{{[2]='{stock}'}}))
+          M.register('hits','hits',section('hits',{{[1]='{hits2}'}}))
+          M.register('ui','ui',{{
+            reserve=function(tick,budget) budgets[#budgets+1]='reserve@'..tick..':'..budget;return tick<=3 and 166 or 0 end,
+            proposal=function(tick,budget) budgets[#budgets+1]='take@'..tick..':'..budget
+              return '01'..string.rep('ab',math.min(budget/2,236)-1) end}})
+          p1=M.proposal(1);p1b=M.proposal(1);p2=M.proposal(2);p3=M.proposal(3);p4=M.proposal(4)
+          M.register('ffi','ffi',{{reserve=function() return nil end,proposal=function(tick,budget)
+            budgets[#budgets+1]='ffi@'..tick..':'..budget;return '01ff' end}})
+          p5=M.proposal(5)
+        ''')
+        g = self.lua.globals()
+        ui = lambda n: '01' + 'ab' * (n - 1)
+        # tick 1: the hits section after ui keeps the 68 bytes a 166-byte ui section leaves; ui grows into the rest
+        self.assertEqual(g.p1, container((0x48, hits2), (0x55, ui(240 - 2 - (2 + len(hits2) // 2) - 2))))
+        self.assertEqual(g.p1b, g.p1)
+        # tick 2: a full stock section: 191 bytes of room for ui, as before, all of it used; tick 3: the whole 236
+        self.assertEqual(g.p2, container((0x53, stock), (0x55, ui(191))))
+        self.assertEqual(g.p3, container((0x55, ui(236))))
+        self.assertEqual(g.p4, '')   # nothing held: no take
+        self.assertEqual(list(g.budgets.values())[:4], ['reserve@1:472', 'take@1:362', 'reserve@2:382', 'take@2:382'])
+        self.assertIn('reserve@4:472', list(g.budgets.values()))
+        self.assertNotIn('take@4:472', list(g.budgets.values()))
+        # an adapter without a reserve this tick (nil) proposes at its place, as before
+        self.assertIn('ffi@5:472', list(g.budgets.values()))
+        self.assertEqual(g.p5, container((0x58, '01ff')))
+        self.assertEqual(list(g.refused.values()), [])
+
     def test_the_octree_report_is_offered_last_and_waits_for_room(self):
         big_orders = '50' + 'ab' * 119
         hits3 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(3)])

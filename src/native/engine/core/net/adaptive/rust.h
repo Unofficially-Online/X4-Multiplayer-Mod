@@ -27,7 +27,7 @@ int *x4ad_state_adapt_follows(void);
 #define adapt_follows (*x4ad_state_adapt_follows())
 uint64_t *x4ad_state_adapt_cursor(void);
 #define adapt_cursor (*x4ad_state_adapt_cursor())
-adapt_permit (*x4ad_state_adapt_permits(void))[17];
+adapt_permit (*x4ad_state_adapt_permits(void))[33];
 #define adapt_permits (*x4ad_state_adapt_permits())
 int *x4ad_state_adapt_forward(void);
 #define adapt_forward (*x4ad_state_adapt_forward())

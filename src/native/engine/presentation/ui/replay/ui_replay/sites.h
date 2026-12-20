@@ -59,8 +59,8 @@ static const uirep_call_spec uirep_call_specs[] = {
         {UIREP_H_CINE_DEACTIVATE, "-b", UIREP_RET_ONE}};
 /* (rcx, a flag) (void) */ /* the ship, the stance (void) */
 /* The queue editor (family queue), Lua-run events in call order, applied in the probe's frame: q is an order
- * index (as the capturing menu saw the queue), the create's answer is predicted (UIREP_RET_ORDER), void
- * returns nothing. */
+ * index (as the capturing menu saw the queue), u a 32-bit value taken as it is, the create's answer is
+ * predicted (UIREP_RET_ORDER), void returns nothing. */
 static const uirep_call_spec uirep_queue_specs[] = {
         {UIREP_H_CREATE3, "Isbbb",
          UIREP_RET_ORDER}, /* controllable, order definition, default, override, temporary */
@@ -73,7 +73,9 @@ static const uirep_call_spec uirep_queue_specs[] = {
         {UIREP_H_PLANNED_REMOVE, "I", UIREP_RET_VOID},
         {UIREP_H_LOOP, "Iqk", UIREP_RET_PREDICT},
         {UIREP_H_LOOP_CURRENT, "Iqbbk", UIREP_RET_VOID},
-        {UIREP_H_RESET_LOOP, "I", UIREP_RET_VOID}};
+        {UIREP_H_RESET_LOOP, "I", UIREP_RET_VOID},
+        {UIREP_H_FAILURE_REMOVE, "Iu", UIREP_RET_VOID}, /* the failure's ID, as X4 numbers it: no index */
+        {UIREP_H_FAILURE_DEFAULT, "I", UIREP_RET_VOID}};
 static const uirep_call_spec *uirep_queue_spec_of(unsigned hook) {
     for (unsigned i = 0; i < sizeof(uirep_queue_specs) / sizeof(*uirep_queue_specs); i++) {
         if (uirep_queue_specs[i].hook == hook) {
@@ -90,7 +92,10 @@ static unsigned uirep_queue_length(const unsigned char *data, unsigned n) {
         return 0;
     }
     for (unsigned i = 0; c->spec[i]; i++) {
-        unsigned need = c->spec[i] == 'I' ? UIREP_REF : c->spec[i] == 'q' ? 4 : c->spec[i] == 'b' ? 1 : 0;
+        unsigned need = c->spec[i] == 'I'                        ? UIREP_REF
+                        : c->spec[i] == 'q' || c->spec[i] == 'u' ? 4
+                        : c->spec[i] == 'b'                      ? 1
+                                                                 : 0;
         if (c->spec[i] == 's') {
             if (at >= n || data[at] > UIREP_STRING_MAX) {
                 return 0;

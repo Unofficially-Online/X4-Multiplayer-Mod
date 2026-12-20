@@ -28,7 +28,7 @@ that cannot read the permits' field (an older release, the Linux gate) never get
 import math
 import os
 
-LEAD = 20                 # TRATE_LEAD in core/tick_rate.h: more than the forwarding window (native_gate_adaptive.FORWARD_MAX, 16)
+LEAD = 36                 # TRATE_LEAD in core/tick_rate.h: more than the forwarding window (native_gate_adaptive.FORWARD_MAX, 32)
 LOAD_VERSION = 1
 LOAD_FRESH_S = 3.0        # a slot's load older than this does not count
 KEEP = 0.98              # of a step's time, with keep_frames: above it the rate falls
@@ -119,7 +119,7 @@ REBOUND_SETTLE_60HZ = 2       # consecutive calm epochs required for immediate f
 NO_FRAME_RESERVE_HZ = 45
 KMAX_BASE = 8
 KMAX_60HZ = 12
-LOOKAHEAD_MAX_120HZ = 12      # permit window cap in 120 Hz mode (covers 60-90 ms RTT at 120 Hz)
+LOOKAHEAD_MAX_120HZ = 24      # permit window cap in 120 Hz mode (covers up to ~190 ms one-way / 260 ms RTT with forwarding at 120 Hz)
 KMAX_SCALE_AFTER_HZ = 40
 TICK_RATES_120HZ = tuple(range(20, 121))
 DUE_EPS_SEC = 1e-9
@@ -175,8 +175,8 @@ def rolling_median(samples):
 
 
 def rate_start_hz(default=None, environ=None, lookahead=None, rtt_ms=None):
-    """Initial tick rate for opt-in 60 Hz Cadence Mode: `default` when X4LS_RATE_60HZ != '1'; otherwise
-    `X4LS_RATE_START_HZ` (20..60) if set, else 60 Hz, optionally capped to what `(lookahead, rtt_ms)` supports."""
+    """Initial tick rate for opt-in 60/120 Hz Cadence Mode: `default` when X4LS_RATE_60HZ != '1'; otherwise
+    `X4LS_RATE_START_HZ` (20..120) if set, else 60 Hz, optionally capped to what `(lookahead, rtt_ms)` supports."""
     env = os.environ if environ is None else environ
     if not rate_60hz_enabled(env):
         return default
@@ -185,22 +185,23 @@ def rate_start_hz(default=None, environ=None, lookahead=None, rtt_ms=None):
         try:
             hz = int(raw)
         except ValueError:
-            raise ValueError(f'{RATE_START_HZ_ENV} must be an integer 20..60, not {raw!r}') from None
-        if not 20 <= hz <= 60:
-            raise ValueError(f'{RATE_START_HZ_ENV} must be 20..60, not {hz}')
+            raise ValueError(f'{RATE_START_HZ_ENV} must be an integer 20..120, not {raw!r}') from None
+        if not 20 <= hz <= 120:
+            raise ValueError(f'{RATE_START_HZ_ENV} must be 20..120, not {hz}')
     else:
         hz = DEFAULT_START_HZ_60HZ
     if lookahead is not None and rtt_ms is not None and rtt_ms > 0:
         cap = int(1000.0*(lookahead-1)/rtt_ms) if lookahead > 1 else 20
-        rungs = [h for h in LADDER_60HZ if h <= cap]
-        hz = min(hz, rungs[-1] if rungs else LADDER_60HZ[0])
+        rungs = [h for h in LADDER_120HZ if h <= cap]
+        hz = min(hz, rungs[-1] if rungs else LADDER_120HZ[0])
     return hz
 
 
 def kmax_for_hz(tick_hz, base_kmax=KMAX_BASE, rate_60hz=False, ceiling=None):
-    """Maximum input-delay window k for `tick_hz`: stays at `base_kmax` (<= 8) by default; in 60 Hz mode
-    scales cleanly up to 12 when `tick_hz > 40` (45->9, 50->10, 55->11, 60->12), never exceeding `ceiling`."""
-    limit = KMAX_60HZ if ceiling is None else min(KMAX_60HZ, ceiling)
+    """Maximum input-delay window k for `tick_hz`: stays at `base_kmax` (<= 8) by default; in 60/120 Hz mode
+    scales cleanly up to 12 at 60 Hz and up to LOOKAHEAD_MAX_120HZ (24) at 120 Hz, never exceeding `ceiling`."""
+    cap_default = LOOKAHEAD_MAX_120HZ if tick_hz > 60 else KMAX_60HZ
+    limit = cap_default if ceiling is None else min(cap_default, ceiling)
     if not rate_60hz:
         return min(base_kmax, limit) if ceiling is not None else base_kmax
     if tick_hz <= KMAX_SCALE_AFTER_HZ:
@@ -355,7 +356,7 @@ class RatePolicy:
     def __init__(self, lo, hi, keep=_UNSET, up=_UNSET, interval=INTERVAL_S, down_settle=_UNSET, up_settle=_UNSET,
                  settle_s=_UNSET, step_down=STEP_DOWN, step_up=STEP_UP, behind=BEHIND, up_wait=UP_WAIT_S, floor=FLOOR_HZ,
                  frames=FRAMES, gentle=_UNSET, rate_60hz=None, warmup_epochs=_UNSET, rate_120hz=None):
-        self.rate_120hz = rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
+        self.rate_120hz = (rate_120hz_enabled() or hi > 60) if rate_120hz is None else bool(rate_120hz)
         # 120 Hz mode reuses the freeze-resistant 60 Hz cadence rules with LADDER_120HZ & UP_SETTLE_120HZ.
         self.rate_60hz = True if self.rate_120hz else (rate_60hz_enabled() if rate_60hz is None else bool(rate_60hz))
         if keep is _UNSET:
@@ -465,7 +466,7 @@ class RatePolicy:
         if blocked or now < self.hold_until:
             self.down_runs = self.up_runs = self.behind_runs = 0
             return None
-        rates = [h for h in sorted(rates or range(self.lo, self.hi+1)) if self.lo <= h <= self.hi]
+        rates = [h for h in sorted(rates or TICK_RATES_120HZ) if self.lo <= h <= self.hi]
         if self.rate_120hz:
             ladder = [h for h in ladder_120hz_rates(self.lo, self.hi) if h in rates]
             if ladder:
@@ -667,10 +668,9 @@ def session_range(text, start_hz, rate_120hz=None):
     text = str(text if text is not None else '').strip().strip('"').strip("'")
     if text in ('', 'false', 'off', 'nil'):
         return ''
-    allow_120 = rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
-    rates = TICK_RATES_120HZ if (allow_120 or start_hz > 60) else range(20, 61)
-    lo, hi = parse_range(text, rates)
-    if allow_120 and hi == 60:
+    promote_120 = rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
+    lo, hi = parse_range(text, TICK_RATES_120HZ)
+    if promote_120 and hi == 60:
         hi = 120
     return f'{min(lo, start_hz)}:{max(hi, start_hz)}'
 

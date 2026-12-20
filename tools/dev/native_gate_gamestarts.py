@@ -635,11 +635,40 @@ def _place(node, what):
     return place
 
 
+SKILL_TYPES = ('boarding', 'engineering', 'management', 'morale', 'piloting')
+SKILL_MAX = 15   # X4's skill scale (the save's and the editor's numbers: a start's value 8 is a saved 8)
+
+
+def _skills(node, what):
+    """{type: value} of an editor-form person (<manager> / <pilot>): <skills><skill type=... value=.../></skills>. Only
+    the skills the start gives a value; a skill named without one is X4's own pick (the copy's person keeps its own)."""
+    out = {}
+    if node is None:
+        return out
+    for part in node:
+        if not isinstance(part.tag, str):
+            continue
+        if part.tag != 'skills' or part.attrib:
+            raise CatalogError(f'{what}: part {part.tag}')
+        for skill in part:
+            if not isinstance(skill.tag, str):
+                continue
+            kind = skill.get('type')
+            if skill.tag != 'skill' or kind not in SKILL_TYPES or set(skill.attrib) - {'type', 'value'}:
+                raise CatalogError(f'{what}: skill {skill.tag} {dict(skill.attrib)}')
+            if skill.get('value') is not None:
+                value = _num(skill.get('value'), f'{what} skill {kind}')
+                if value != int(value) or not 0 <= value <= SKILL_MAX:
+                    raise CatalogError(f'{what}: skill {kind} value {skill.get("value")!r} (0..{SKILL_MAX})')
+                out[kind] = int(value)
+    return out
+
+
 def _property(node):
     """A start's <player><property> (the custom game start editor's form): {'stations': [...], 'ships': [...]} with
     each entry's own parts, or CatalogError naming what this reader does not know. A station: macro, its construction
-    plan by name, its place; a ship: macro, count, commander (another entry's id), place, loadout (as the player
-    ship's), crew (people ref and fill). A station's manager skills are not read (the capture gives each copied station a manager of its own)."""
+    plan by name, its place, its manager's skills with a value; a ship: macro, count, commander (another entry's id),
+    place, loadout (as the player ship's), crew (people ref and fill), its pilot's skills with a value."""
     stations, ships = [], []
     for entry in node:
         if not isinstance(entry.tag, str):
@@ -661,19 +690,21 @@ def _property(node):
             place = _place(entry, what)
             if place['position'] is None:
                 raise CatalogError(f'{what}: a station needs its position')
-            stations.append({'id': entry.get('id'), 'macro': entry.get('macro'), 'plan': plan.get('ref'), **place})
+            stations.append({'id': entry.get('id'), 'macro': entry.get('macro'), 'plan': plan.get('ref'), **place,
+                             'manager_skills': _skills(entry.find('manager'), f'{what} manager')})
             continue
         if set(entry.attrib) - {'id', 'macro', 'count', 'commander', 'name'}:
             raise CatalogError(f'{what}: attributes {sorted(set(entry.attrib) - {"id", "macro", "count", "commander", "name"})}')
         ship = _ship(entry)
-        # its location is read below; its <pilot> (skills) is made by the capture's own pilot (the skills not copied)
+        # its location is read below; its <pilot>: the capture's own pilot with the skills the start gives a value
         rest = [u for u in ship.pop('unsupported') if u not in ('ship location', 'ship pilot')]
         if rest or ship['loadout_ref'] or ship['mods']:
             raise CatalogError(f'{what}: parts this reader does not know: ' + '; '.join(rest or ['library loadout or mods']))
         if ship['people'] is not None and not PROPERTY_ID.fullmatch(ship['people']):
             raise CatalogError(f'{what}: people {ship["people"]!r}')
         ships.append({'id': entry.get('id'), 'count': _count(entry.get('count'), what), 'commander': entry.get('commander'),
-                      **_place(entry, what), **{k: v for k, v in ship.items() if k not in ('paint', 'loadout_ref', 'mods')}})
+                      **_place(entry, what), **{k: v for k, v in ship.items() if k not in ('paint', 'loadout_ref', 'mods')},
+                      'pilot_skills': _skills(entry.find('pilot'), f'{what} pilot')})
     ids = {e['id'] for e in stations + ships}
     if len(ids) != len(stations) + len(ships):
         raise CatalogError('property: two entries with one id')
@@ -1056,6 +1087,19 @@ class Catalog:
         extension, _, name = own[0]['source'].split('/')
         return {'extension': extension, 'file': name, 'script': own[0]['script'], 'cue': STORY_CUE}
 
+    def story_states(self, sid):
+        """{story ref: state} the start sets for the game it begins (<universe><stories><story ref= state=>: what X4's
+        scripts read as gamestart.storystate.<ref>, e.g. story_hq_boso for a start that comes with the headquarters and its
+        mentor). X4 reads them for its own player alone; a slot 2..N that takes the start gets the stories they name as
+        its own copies (native_gate_plot_copies.py hq_entry). {} for a start without them or one this catalog lacks."""
+        g = self.starts.get(sid)
+        out = {}
+        for story in (g.findall('universe/stories/story') if g is not None else ()):
+            ref, state = story.get('ref'), story.get('state')
+            if ref and re.fullmatch(r'[a-z][a-z0-9_]*', ref) and state is not None and re.fullmatch(r'-?[0-9]+', state.strip()):
+                out[ref] = int(state)
+        return out
+
     def story_scripts(self, sid):
         """The MD scripts that are the start's own story, in name order: every script with a cue module="<id>" (X4 runs
         that cue only in a game begun with this start). On 9.00: the start script itself (GS_Terran1, GS_DLC_Mini_02, ...)
@@ -1128,11 +1172,13 @@ COPY_OFFSET = 20000   # metres along x between the copies of one start's station
 
 def copies_of(prop):
     """The parts of a start's property a slot 2..N gets its own copy of (deep copies of the reader's entries)."""
-    return {'stations': [dict(s, position=list(s['position'])) for s in prop['stations']],
+    return {'stations': [dict(s, position=list(s['position']), manager_skills=dict(s.get('manager_skills') or {}))
+                         for s in prop['stations']],
             'ships': [dict(s, position=list(s['position']) if s['position'] else None, equipment=[dict(e) for e in s['equipment']],
                            groups=[dict(g) for g in s['groups']], crew=[dict(c) for c in s['crew']],
                            ammunition=dict(s['ammunition']), units=dict(s['units']), software=list(s['software']),
-                           thrusters=list(s['thrusters'])) for s in prop['ships']]}
+                           thrusters=list(s['thrusters']), pilot_skills=dict(s.get('pilot_skills') or {}))
+                      for s in prop['ships']]}
 
 
 def not_copied(rec):

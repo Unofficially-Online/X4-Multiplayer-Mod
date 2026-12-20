@@ -4,7 +4,7 @@
 //! ppar_restore, ppar_prepare, ppar_install, ppar_arm, ppar_keyed_arm).
 use x4::data::{navigation_agent, pathing_manager};
 use x4::patch::{OwnPage, disp_fits, swap_code};
-use x4::{Address, Ordering, gate, image, pin_ok};
+use x4::{Address, Ordering, gate, image, pin_ok, thread};
 
 use super::c_api;
 use super::state::{STATE, stage_set};
@@ -205,9 +205,25 @@ fn needs_met() -> bool {
         && (c_api::agent_installed() == 0 || c_api::agent_seeded() != 0)
 }
 
+/// Default helper count passed by Lua (`native_gate_path_parallel = 7`), auto-sized to core count.
+pub const DEFAULT_HELPERS: u32 = 7;
+/// Maximum auto-sized helper count when the default `7` is requested.
+pub const AUTO_HELPERS_MAX: u32 = 15;
+
+/// Auto-size helper threads when the default `7` is requested: `clamp(logical_cores.saturating_sub(2), 7, 15)`.
+/// Explicit non-default helper counts (including `0`) are preserved unchanged.
+pub fn resolve_helpers(requested: u32, logical_cores: u32) -> u32 {
+    if requested == DEFAULT_HELPERS {
+        logical_cores.saturating_sub(2).clamp(DEFAULT_HELPERS, AUTO_HELPERS_MAX)
+    } else {
+        requested
+    }
+}
+
 /// gate.path_parallel(H, order): the UI thread before the first admitted frame, after travel and path_budget;
 /// an armed module answers whether `helpers` and `order` are the armed ones.
 pub fn arm(helpers: u32, order: i32) -> bool {
+    let helpers = resolve_helpers(helpers, thread::logical_processor_count());
     if STATE.installed.is_set() {
         return gate::active() && helpers == STATE.helpers.get() && order == STATE.order.get();
     }
@@ -277,4 +293,29 @@ pub fn keyed_arm(period: u32, deal: u32, every: u32, alts: &[u32; ALTS], count: 
     STATE.alts.set(count);
     STATE.keyed_set.set(true);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AUTO_HELPERS_MAX, DEFAULT_HELPERS, MAX_HELPERS, resolve_helpers};
+
+    /// Default helper request `7` scales with `logical_cores - 2` clamped to `[7, 15]`, while explicit counts stay verbatim.
+    #[test]
+    fn resolve_helpers_auto_sizes_default_and_preserves_explicit() {
+        const { assert!(AUTO_HELPERS_MAX <= MAX_HELPERS) };
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 0), 7);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 4), 7);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 8), 7);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 9), 7);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 12), 10);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 16), 14);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 17), 15);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 24), 15);
+        assert_eq!(resolve_helpers(DEFAULT_HELPERS, 64), 15);
+        // Non-default explicit counts are never altered.
+        assert_eq!(resolve_helpers(0, 24), 0);
+        assert_eq!(resolve_helpers(3, 24), 3);
+        assert_eq!(resolve_helpers(12, 24), 12);
+        assert_eq!(resolve_helpers(20, 24), 20);
+    }
 }

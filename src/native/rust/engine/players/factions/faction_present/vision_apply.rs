@@ -6,7 +6,7 @@
 //! scope (presentation only). Coop: no asset of a pool faction, no stamp of a company 2+, X4's answers.
 use x4::c::Opaque;
 use x4::data::{class_id, component, faction};
-use x4::{Address, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use x4::{Address, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Cell, Ordering};
 
 use super::answers_resolve::{pool_faction, true_player};
 use super::c_api;
@@ -31,6 +31,16 @@ pub static SOURCES: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPA
 pub static SEEN: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
 /// Live-view discoveries credited per company (k - 1; interlocked; the status row).
 pub static CREDITED: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
+/// Capacity of the pending first-seen `SetKnown` batch drained on the main thread each step.
+const PENDING_MAX: usize = 4096;
+/// Runtime IDs of objects first seen by some company's radar, awaiting main-thread `SetKnown`.
+static PENDING_IDS: [AtomicU64; PENDING_MAX] = [const { AtomicU64::new(0) }; PENDING_MAX];
+/// Company index (1..=COMPANIES) paired with each entry in `PENDING_IDS`.
+static PENDING_COMPANIES: [AtomicU8; PENDING_MAX] = [const { AtomicU8::new(0) }; PENDING_MAX];
+/// Number of populated slots in `PENDING_IDS` / `PENDING_COMPANIES`.
+static PENDING_LEN: AtomicU32 = AtomicU32::new(0);
+/// Main-thread sort buffer used by `drain_known` to process pending `(id, company)` pairs in deterministic order.
+static DRAIN_SCRATCH: Cell<[(u64, u8); PENDING_MAX]> = Cell::new([(0, 0); PENDING_MAX]);
 
 /// Company vision is installed and on (fpres_vision_all; view points ask it).
 pub fn on() -> bool {
@@ -152,9 +162,40 @@ pub fn space(object: Opaque) -> u8 {
     x4
 }
 
-/// After a source's radar update: each of its contacts seen now by the source's company (fpres_vision_stamp;
-/// gravidar's unit apply, radar thread).
-pub fn stamp(observer: u64, contacts: Address, count: usize) {
+/// Queue a first-seen `(id, company)` pair for deterministic main-thread `SetKnown` draining.
+fn enqueue_known(id: u64, company: u8) {
+    let mut cur = PENDING_LEN.load(Ordering::Acquire);
+    loop {
+        let idx = cur as usize;
+        if idx >= PENDING_MAX {
+            STATE.vision_full.fetch_add(1, Ordering::SeqCst);
+            return;
+        }
+        match PENDING_LEN.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => {
+                PENDING_IDS[idx].store(id, Ordering::Relaxed);
+                PENDING_COMPANIES[idx].store(company, Ordering::Release);
+                return;
+            }
+            Err(next) => cur = next,
+        }
+    }
+}
+
+/// Faction address for `company` (1 = `player`, 2..=COMPANIES = recorded pool faction); NULL when absent.
+fn company_faction(company: usize, player: Address) -> Address {
+    if company == 1 {
+        player
+    } else if (2..=COMPANIES).contains(&company) {
+        Address::new(COMPANY_FACTION[company - 1].load(Ordering::Acquire) as usize)
+    } else {
+        Address::NULL
+    }
+}
+
+/// Record `contacts` as seen at stamp `now` by `observer`'s company, queueing first-seen `(id, company)` pairs
+/// for deterministic main-thread `SetKnown` draining.
+fn stamp_at(observer: u64, contacts: Address, count: usize, now: u32) {
     if !on() || observer == 0 || contacts.is_null() {
         return;
     }
@@ -165,7 +206,6 @@ pub fn stamp(observer: u64, contacts: Address, count: usize) {
     if company == 0 || company > COMPANIES {
         return;
     }
-    let now = stamp_now();
     for i in 0..count {
         let id = contacts.offset(i * 8).load_plain::<u64>();
         if id == 0 {
@@ -175,33 +215,178 @@ pub fn stamp(observer: u64, contacts: Address, count: usize) {
             && SEEN_TICKS[j * COMPANIES + company - 1].swap(now, Ordering::AcqRel) == 0
         {
             SEEN[company - 1].fetch_add(1, Ordering::SeqCst);
+            enqueue_known(id, company as u8);
         }
     }
 }
 
+/// After a source's radar update: each of its contacts seen now by the source's company (fpres_vision_stamp;
+/// gravidar's unit apply, radar thread).
+pub fn stamp(observer: u64, contacts: Address, count: usize) {
+    if !on() || observer == 0 || contacts.is_null() {
+        return;
+    }
+    stamp_at(observer, contacts, count, stamp_now());
+}
+
+/// Drain all pending first-seen `(id, company)` pairs on the main thread in deterministic sorted `(id, company)`
+/// order and call `SetKnown(at, faction, 1)` for each live component (SIMULATION-AFFECTING: main thread when
+/// gravidar is idle). In coop (`!own_companies()`), discards pending entries without altering X4's behavior.
+fn drain_known_with(player: Address) {
+    let count = PENDING_LEN.swap(0, Ordering::AcqRel) as usize;
+    if count == 0 {
+        return;
+    }
+    let n = count.min(PENDING_MAX);
+    if !on() || !own_companies() {
+        for i in 0..n {
+            PENDING_COMPANIES[i].store(0, Ordering::Relaxed);
+            PENDING_IDS[i].store(0, Ordering::Relaxed);
+        }
+        return;
+    }
+    DRAIN_SCRATCH.with_mut(|batch| {
+        let mut len = 0usize;
+        for i in 0..n {
+            let company = PENDING_COMPANIES[i].swap(0, Ordering::Acquire);
+            let id = PENDING_IDS[i].swap(0, Ordering::Relaxed);
+            if id != 0 && (1..=COMPANIES).contains(&(company as usize)) {
+                batch[len] = (id, company);
+                len += 1;
+            }
+        }
+        if len == 0 {
+            return;
+        }
+        batch[..len].sort_unstable();
+        for &(id, company) in &batch[..len] {
+            let c = usize::from(company);
+            let faction = company_faction(c, player);
+            if faction.is_null() {
+                continue;
+            }
+            let at = c_api::component_by_id(id);
+            if at.is_null() {
+                continue;
+            }
+            c_api::set_known_flag(at, faction, 1);
+            CREDITED[c - 1].fetch_add(1, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Main-thread drain of first-seen radar contacts awaiting `SetKnown` (called from `scope_apply::tick`).
+pub fn drain_known() {
+    if PENDING_LEN.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let player = Address::new(true_player().value());
+    drain_known_with(player);
+}
+
+/// Deterministic bitmask of companies (`1 << company`, `1..=COMPANIES`) that have a live radar source in
+/// `object`'s sector (or cluster for an object above sectors), using `spaces` to resolve each object's
+/// `(sector, cluster)`. Reads only simulation tables (`SOURCE_IDS` / `SOURCE_COMPANY`), never the UI-thread
+/// `COVER_*` cache.
+fn covered_sim_mask_with(object: Address, spaces: impl Fn(Address) -> (Address, Address)) -> u32 {
+    let (sector, cluster) = spaces(object);
+    let space = if sector.is_null() { cluster } else { sector };
+    if space.is_null() {
+        return 0;
+    }
+    let mut active = 1u32 << 1;
+    for company in 2..=COMPANIES {
+        if COMPANY_FACTION[company - 1].load(Ordering::Acquire) != 0 {
+            active |= 1u32 << company;
+        }
+    }
+    let mut mask = 0u32;
+    for s in 0..SOURCE_SLOTS {
+        let id = SOURCE_IDS[s].load(Ordering::Acquire);
+        if id == 0 {
+            continue;
+        }
+        let company = usize::from(SOURCE_COMPANY[s].load(Ordering::Acquire));
+        if company == 0 || company > COMPANIES {
+            continue;
+        }
+        let bit = 1u32 << company;
+        if (mask & bit) != 0 {
+            continue;
+        }
+        let asset = c_api::component_by_id(id);
+        if asset.is_null() {
+            continue;
+        }
+        let (asset_sector, asset_cluster) = spaces(asset);
+        if (!asset_sector.is_null() && asset_sector == space)
+            || (!asset_cluster.is_null() && asset_cluster == space)
+        {
+            mask |= bit;
+            if mask == active {
+                break;
+            }
+        }
+    }
+    mask
+}
+
+/// Credit `SetKnown` to every company covering `at` via deterministic `SOURCE_IDS` / `SOURCE_COMPANY`
+/// (fallback for passive satellites/nav beacons without `ActiveGravidarUnit`); returns true if any company was
+/// credited.
+fn credit_covered_sim_with(
+    at: Address,
+    player: Address,
+    flag: u8,
+    spaces: impl Fn(Address) -> (Address, Address),
+) -> bool {
+    let mask = covered_sim_mask_with(at, spaces);
+    if mask == 0 {
+        return false;
+    }
+    let mut any = false;
+    for company in 1..=COMPANIES {
+        if (mask & (1u32 << company)) != 0 {
+            let to = company_faction(company, player);
+            if !to.is_null() {
+                c_api::set_known_flag(at, to, flag);
+                CREDITED[company - 1].fetch_add(1, Ordering::SeqCst);
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// Credit `SetKnown` using X4's live `spaces_of` walk over `SOURCE_IDS` / `SOURCE_COMPANY`.
+fn credit_covered_sim(at: Address, player: Address, flag: u8) -> bool {
+    credit_covered_sim_with(at, player, flag, spaces_of)
+}
+
 /// X4's SetKnown at the live-view entry: with company vision, known to each company seeing it now ("player"
-/// only for company 1); else X4's call (fpres_credit; SIMULATION-AFFECTING: main thread's event pass).
+/// only for company 1), falling back to deterministic sector/cluster source coverage for passive satellites and
+/// nav beacons; else X4's call (fpres_credit; SIMULATION-AFFECTING: main thread's event pass).
 pub fn credit(object: Opaque, faction_at: Opaque, flag: u8) {
     let at = Address::new(object.value());
     let player = true_player();
     if on() && !at.is_null() && !player.is_null() && faction_at.value() == player.value() {
+        let player_addr = Address::new(player.value());
         let mut any = false;
         if let Some(j) = place(&SEEN_IDS, runtime_id(object), false) {
             for company in 1..=COMPANIES {
-                let to = if company == 1 {
-                    faction_at.value()
-                } else {
-                    COMPANY_FACTION[company - 1].load(Ordering::Acquire) as usize
-                };
-                if to != 0 && fresh(j, company) {
-                    c_api::set_known_flag(at, Address::new(to), flag);
+                let to = company_faction(company, player_addr);
+                if !to.is_null() && fresh(j, company) {
+                    c_api::set_known_flag(at, to, flag);
                     CREDITED[company - 1].fetch_add(1, Ordering::SeqCst);
                     any = true;
                 }
             }
         }
+        if !any && own_companies() {
+            any = credit_covered_sim(at, player_addr, flag);
+        }
         if any || own_companies() {
-            return; // own companies: a find no company's radar reported is nobody's (never player 1's alone)
+            return; // own companies: a find no company's radar sees or covers is nobody's (never player 1's alone)
         }
     }
     c_api::set_known_flag(at, Address::new(faction_at.value()), flag);
@@ -332,6 +517,17 @@ pub fn counter(table: &[AtomicI64; COMPANIES], company: u32) -> i64 {
     if (1..=COMPANIES).contains(&k) { table[k - 1].load(Ordering::SeqCst) } else { 0 }
 }
 
+/// Clear only the pending first-seen `SetKnown` queue (session teardown without wiping status counters).
+pub fn clear_pending() {
+    PENDING_LEN.store(0, Ordering::SeqCst);
+    for t in &PENDING_IDS {
+        t.store(0, Ordering::SeqCst);
+    }
+    for t in &PENDING_COMPANIES {
+        t.store(0, Ordering::SeqCst);
+    }
+}
+
 /// The tables emptied (a new session's arming; tests).
 pub fn clear() {
     for t in SEEN_IDS.iter().chain(SOURCE_IDS.iter()).chain(COMPANY_FACTION.iter()) {
@@ -346,39 +542,315 @@ pub fn clear() {
     for t in SOURCES.iter().chain(SEEN.iter()).chain(CREDITED.iter()) {
         t.store(0, Ordering::SeqCst);
     }
+    clear_pending();
     COVER_KEY.store(0, Ordering::SeqCst);
 }
 
 #[cfg(test)]
 mod tests {
-    use x4::c::Opaque;
+    use core::ffi::c_void;
 
-    use super::{either_allowed, on};
+    use x4::c::{Opaque, c_int};
+    use x4::data::{class_id, component};
+    use x4::sync::SrwLock;
+    use x4::{Address, Cell, Ordering};
+
+    use super::{
+        COMPANY_FACTION, CREDITED, PENDING_LEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
+        credit_covered_sim_with, drain_known_with, either_allowed, on, place, stamp_at,
+    };
     use crate::players::factions::faction_present::state::STATE;
+
+    /// Serialize tests that touch the shared vision statics.
+    static TEST_LOCK: SrwLock = SrwLock::new();
+
+    /// Maximum recorded `SetKnown` calls in a test case.
+    const LOG_MAX: usize = 16;
+
+    /// Recorded `(object, faction)` pairs from `test_set_known`.
+    static KNOWN_LOG: Cell<[(usize, usize); LOG_MAX]> = Cell::new([(0, 0); LOG_MAX]);
+    /// Count of recorded `test_set_known` calls.
+    static KNOWN_LEN: Cell<usize> = Cell::new(0);
+
+    /// Synthetic component table for `test_component_by_id`: `(id, address)`.
+    static COMP_MAP: Cell<[(u64, usize); 8]> = Cell::new([(0, 0); 8]);
+
+    /// Test `SetKnown` callback recording `(object, faction)` calls.
+    extern "C" fn test_set_known(object: *mut c_void, faction: *mut c_void) {
+        let i = KNOWN_LEN.get();
+        if i < LOG_MAX {
+            KNOWN_LOG.with_mut(|log| log[i] = (object as usize, faction as usize));
+        }
+        KNOWN_LEN.set(i + 1);
+    }
+
+    /// Test `component_by_id` callback resolving synthetic IDs from `COMP_MAP`.
+    extern "C" fn test_component_by_id(id: u64) -> *mut u8 {
+        let mut out = 0usize;
+        COMP_MAP.with_mut(|map| {
+            for &(k, addr) in map.iter() {
+                if k != 0 && k == id {
+                    out = addr;
+                    break;
+                }
+            }
+        });
+        out as *mut u8
+    }
+
+    /// Synthetic sector/cluster addresses recognized by `test_is_class`.
+    static SECTORS: Cell<[usize; 4]> = Cell::new([0; 4]);
+    /// Synthetic cluster address recognized by `test_is_class`.
+    static CLUSTER: Cell<usize> = Cell::new(0);
+
+    /// Test `IsClass` vtable slot answering sector/cluster membership.
+    extern "C" fn test_is_class(space: *mut c_void, class: c_int) -> u8 {
+        let addr = space as usize;
+        if class == component::CLASS_SECTOR as c_int {
+            let mut matched = false;
+            SECTORS.with_mut(|s| matched = s.contains(&addr));
+            return u8::from(matched);
+        }
+        if class == class_id::proposed::CLUSTER as c_int {
+            return u8::from(addr != 0 && addr == CLUSTER.get());
+        }
+        0
+    }
+
+    /// Fake component object layout large enough for vtable (`+0`) and parent (`component::PARENT`).
+    #[repr(C, align(16))]
+    struct FakeComp {
+        /// Vtable pointer at offset 0.
+        vtable: usize,
+        /// Padding bytes up to `component::PARENT`.
+        pad: [u8; component::PARENT.offset - 8],
+        /// Parent pointer at `component::PARENT`.
+        parent: u64,
+    }
+
+    impl FakeComp {
+        /// Construct a fake component with the given vtable and parent addresses.
+        fn new(vtable: usize, parent: usize) -> Self {
+            Self { vtable, pad: [0; component::PARENT.offset - 8], parent: parent as u64 }
+        }
+    }
 
     /// Check that the "either" fallback closes completely when company vision is active and reopens when off.
     #[test]
     fn either_allowed_disabled_when_company_vision_on() {
-        let was_vision = STATE.vision_on.is_set();
-        let was_armed = STATE.armed.is_set();
-        let was_discover = STATE.discover_on.is_set();
+        TEST_LOCK.with_exclusive(|| {
+            let was_vision = STATE.vision_on.is_set();
+            let was_armed = STATE.armed.is_set();
+            let was_discover = STATE.discover_on.is_set();
 
-        STATE.vision_on.set(false);
-        STATE.armed.set(true);
-        STATE.discover_on.set(true);
-        assert!(!on());
-        assert!(either_allowed(Opaque::NULL));
+            STATE.vision_on.set(false);
+            STATE.armed.set(true);
+            STATE.discover_on.set(true);
+            assert!(!on());
+            assert!(either_allowed(Opaque::NULL));
 
-        STATE.vision_on.set(true);
-        assert!(on());
-        assert!(!either_allowed(Opaque::NULL));
+            STATE.vision_on.set(true);
+            assert!(on());
+            assert!(!either_allowed(Opaque::NULL));
 
-        STATE.discover_on.set(false);
-        assert!(!on());
-        assert!(either_allowed(Opaque::NULL));
+            STATE.discover_on.set(false);
+            assert!(!on());
+            assert!(either_allowed(Opaque::NULL));
 
-        STATE.vision_on.set(was_vision);
-        STATE.armed.set(was_armed);
-        STATE.discover_on.set(was_discover);
+            STATE.vision_on.set(was_vision);
+            STATE.armed.set(was_armed);
+            STATE.discover_on.set(was_discover);
+        });
+    }
+
+    /// First-seen radar contacts are queued by `stamp`, drained in deterministic sorted `(id, company)` order
+    /// by `drain_known_with`, never re-queued on repeat scans, and cleared cleanly by `clear_pending`.
+    #[test]
+    fn first_seen_stamp_drains_deterministically_per_company() {
+        TEST_LOCK.with_exclusive(|| {
+            let was_vision = STATE.vision_on.is_set();
+            let was_armed = STATE.armed.is_set();
+            let was_discover = STATE.discover_on.is_set();
+            let was_set_known = STATE.set_known_test.get();
+            let was_comp = STATE.component_test.get();
+
+            STATE.armed.set(true);
+            STATE.discover_on.set(true);
+            STATE.vision_on.set(true);
+            STATE.set_known_test.set(Some(test_set_known));
+            STATE.component_test.set(Some(test_component_by_id));
+            clear();
+            KNOWN_LEN.set(0);
+
+            let player1 = Address::new(0x1001_0000);
+            let player2 = Address::new(0x1002_0000);
+            COMPANY_FACTION[1].store(player2.value() as u64, Ordering::SeqCst);
+
+            // Register source 10 (company 1) and source 20 (company 2).
+            let s1 = place(&SOURCE_IDS, 10, true).expect("source 1");
+            SOURCE_COMPANY[s1].store(1, Ordering::SeqCst);
+            let s2 = place(&SOURCE_IDS, 20, true).expect("source 2");
+            SOURCE_COMPANY[s2].store(2, Ordering::SeqCst);
+
+            // Map synthetic object IDs 300, 100, 200 (999 intentionally missing / destroyed).
+            let obj_a = 0x2001_0000usize;
+            let obj_b = 0x2002_0000usize;
+            let obj_c = 0x2003_0000usize;
+            COMP_MAP.set([(100, obj_a), (200, obj_b), (300, obj_c), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]);
+
+            // Stamp in unsorted order across two companies, plus a repeat and a destroyed ID.
+            let c2_contacts: [u64; 3] = [300, 100, 999];
+            let c1_contacts: [u64; 2] = [200, 100];
+            stamp_at(20, Address::new(c2_contacts.as_ptr() as usize), c2_contacts.len(), 101);
+            stamp_at(10, Address::new(c1_contacts.as_ptr() as usize), c1_contacts.len(), 101);
+            // Repeat scan must NOT enqueue duplicates.
+            stamp_at(20, Address::new(c2_contacts.as_ptr() as usize), c2_contacts.len(), 102);
+            assert_eq!(PENDING_LEN.load(Ordering::SeqCst), 5);
+
+            drain_known_with(player1);
+            assert_eq!(PENDING_LEN.load(Ordering::SeqCst), 0);
+            // Expect sorted by (id, company): (100, 1), (100, 2), (200, 1), (300, 2); 999 skipped.
+            assert_eq!(KNOWN_LEN.get(), 4);
+            KNOWN_LOG.with_mut(|log| {
+                assert_eq!(log[0], (obj_a, player1.value()));
+                assert_eq!(log[1], (obj_a, player2.value()));
+                assert_eq!(log[2], (obj_b, player1.value()));
+                assert_eq!(log[3], (obj_c, player2.value()));
+            });
+            assert_eq!(CREDITED[0].load(Ordering::SeqCst), 2);
+            assert_eq!(CREDITED[1].load(Ordering::SeqCst), 2);
+
+            // Second drain is a no-op.
+            drain_known_with(player1);
+            assert_eq!(KNOWN_LEN.get(), 4);
+
+            // clear_pending drops queued items without touching counters.
+            let more: [u64; 1] = [400];
+            stamp_at(20, Address::new(more.as_ptr() as usize), 1, 103);
+            assert_eq!(PENDING_LEN.load(Ordering::SeqCst), 1);
+            clear_pending();
+            assert_eq!(PENDING_LEN.load(Ordering::SeqCst), 0);
+            assert_eq!(CREDITED[1].load(Ordering::SeqCst), 2);
+
+            clear();
+            COMP_MAP.set([(0, 0); 8]);
+            STATE.set_known_test.set(was_set_known);
+            STATE.component_test.set(was_comp);
+            STATE.vision_on.set(was_vision);
+            STATE.armed.set(was_armed);
+            STATE.discover_on.set(was_discover);
+        });
+    }
+
+    /// Passive satellite fallback (`credit_covered_sim`) reveals a station ONLY to companies with a live radar
+    /// source in that sector — preserving strict company vision privacy between Company 1 and Company 2.
+    #[test]
+    fn passive_satellite_fallback_respects_company_privacy() {
+        TEST_LOCK.with_exclusive(|| {
+            let was_vision = STATE.vision_on.is_set();
+            let was_armed = STATE.armed.is_set();
+            let was_discover = STATE.discover_on.is_set();
+            let was_set_known = STATE.set_known_test.get();
+            let was_comp = STATE.component_test.get();
+
+            STATE.armed.set(true);
+            STATE.discover_on.set(true);
+            STATE.vision_on.set(true);
+            STATE.set_known_test.set(Some(test_set_known));
+            STATE.component_test.set(Some(test_component_by_id));
+            clear();
+            KNOWN_LEN.set(0);
+
+            let mut vtable = [0usize; component::slot::IS_CLASS.0 as usize + 1];
+            vtable[component::slot::IS_CLASS.0 as usize] = test_is_class as *const () as usize;
+            let vt = vtable.as_ptr() as usize;
+
+            let cluster = FakeComp::new(vt, 0);
+            let cluster_addr = (&raw const cluster) as usize;
+            let sector_a = FakeComp::new(vt, cluster_addr);
+            let sector_b = FakeComp::new(vt, cluster_addr);
+            let sector_c = FakeComp::new(vt, cluster_addr);
+            let sec_a_addr = (&raw const sector_a) as usize;
+            let sec_b_addr = (&raw const sector_b) as usize;
+            let sec_c_addr = (&raw const sector_c) as usize;
+            CLUSTER.set(cluster_addr);
+            SECTORS.set([sec_a_addr, sec_b_addr, sec_c_addr, 0]);
+
+            // Company 1's passive satellite in Sector A; Company 2's passive satellite in Sector B.
+            let sat_c1 = FakeComp::new(vt, sec_a_addr);
+            let sat_c2 = FakeComp::new(vt, sec_b_addr);
+            let station_a = FakeComp::new(vt, sec_a_addr);
+            let station_b = FakeComp::new(vt, sec_b_addr);
+            let station_c = FakeComp::new(vt, sec_c_addr);
+
+            let player1 = Address::new(0x3001_0000);
+            let player2 = Address::new(0x3002_0000);
+            COMPANY_FACTION[1].store(player2.value() as u64, Ordering::SeqCst);
+
+            let s1 = place(&SOURCE_IDS, 501, true).expect("sat 1");
+            SOURCE_COMPANY[s1].store(1, Ordering::SeqCst);
+            let s2 = place(&SOURCE_IDS, 502, true).expect("sat 2");
+            SOURCE_COMPANY[s2].store(2, Ordering::SeqCst);
+            COMP_MAP.set([
+                (501, (&raw const sat_c1) as usize),
+                (502, (&raw const sat_c2) as usize),
+                (0, 0),
+                (0, 0),
+                (0, 0),
+                (0, 0),
+                (0, 0),
+                (0, 0),
+            ]);
+
+            // Plain-load `spaces` walker matching `spaces_of` without invoking `cstubs::x4c_read`.
+            let test_spaces = |object: Address| -> (Address, Address) {
+                let (mut sector, mut a) = (Address::NULL, object);
+                for _ in 0..8 {
+                    let vtable_raw = a.load_plain::<usize>();
+                    if vtable_raw == 0 {
+                        break;
+                    }
+                    let vtable = Address::new(vtable_raw);
+                    if sector.is_null() && super::c_api::is_class(vtable, a, component::CLASS_SECTOR) != 0 {
+                        sector = a;
+                    } else if super::c_api::is_class(vtable, a, class_id::proposed::CLUSTER) != 0 {
+                        return (sector, a);
+                    }
+                    let next = a.offset(component::PARENT.offset).load_plain::<u64>();
+                    if next == 0 {
+                        break;
+                    }
+                    a = Address::new(next as usize);
+                }
+                (sector, Address::NULL)
+            };
+
+            // Station in Sector A: revealed ONLY to Company 1 (NOT Company 2).
+            let st_a_addr = Address::new((&raw const station_a) as usize);
+            assert!(credit_covered_sim_with(st_a_addr, player1, 1, test_spaces));
+            assert_eq!(KNOWN_LEN.get(), 1);
+            KNOWN_LOG.with_mut(|log| assert_eq!(log[0], (st_a_addr.value(), player1.value())));
+
+            // Station in Sector B: revealed ONLY to Company 2 (NOT Company 1).
+            let st_b_addr = Address::new((&raw const station_b) as usize);
+            assert!(credit_covered_sim_with(st_b_addr, player1, 1, test_spaces));
+            assert_eq!(KNOWN_LEN.get(), 2);
+            KNOWN_LOG.with_mut(|log| assert_eq!(log[1], (st_b_addr.value(), player2.value())));
+
+            // Station in uncovered Sector C: revealed to NOBODY.
+            let st_c_addr = Address::new((&raw const station_c) as usize);
+            assert!(!credit_covered_sim_with(st_c_addr, player1, 1, test_spaces));
+            assert_eq!(KNOWN_LEN.get(), 2);
+
+            clear();
+            COMP_MAP.set([(0, 0); 8]);
+            SECTORS.set([0; 4]);
+            CLUSTER.set(0);
+            STATE.set_known_test.set(was_set_known);
+            STATE.component_test.set(was_comp);
+            STATE.vision_on.set(was_vision);
+            STATE.armed.set(was_armed);
+            STATE.discover_on.set(was_discover);
+        });
     }
 }

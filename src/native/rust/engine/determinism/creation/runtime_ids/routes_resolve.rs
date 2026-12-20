@@ -1,5 +1,6 @@
 //! Which list an allocation takes: the presentation scope, a view call, the site table (ui over view), guidance
-//! local, a UI element's attention change, a joiner's physics bodies; and which list a slot belongs to.
+//! local, a UI element's or a local object's attention change (in the load too), a joiner's physics bodies; and which
+//! list a slot belongs to.
 use x4::c::Opaque;
 use x4::data::{component, destructible, ui_element};
 use x4::{Address, Ordering};
@@ -230,6 +231,21 @@ fn in_view_site(frames: &[u32]) -> bool {
     frames.iter().any(|&f| sites.iter().any(|s| u32::from(s.route) == ROUTE_VIEW && f >= s.lo && f <= s.hi))
 }
 
+/// In the load, what an object's attention change makes (the stack passes SetAttention's handler) takes that object's
+/// list, as in play: a UI element's the ui list, a view object's the view list; anything else stays shared.
+fn load_attention(frames: &[u32]) -> u32 {
+    // The load and play differed here: a view object's parts made before the seal on one PC and after it
+    // on the other took shared IDs on the first PC alone (rqB1, a resync's step-1 split: the joiner two
+    // shared IDs ahead).
+    if frames.len() < 2 {
+        return ROUTE_SHARED;
+    }
+    match ui_element_route(frames) {
+        0 => ROUTE_SHARED,
+        own => own,
+    }
+}
+
 /// Highways and AI also allocate junctions. Only the map and the course search make local ones.
 fn own_route(frames: &[u32]) -> bool {
     use super::x4_needs::{COURSE_RETURN, JUNCTION, ROUTE_HI, ROUTE_LO};
@@ -255,7 +271,7 @@ pub fn route_of(frames: &[u32]) -> u32 {
         if own_route(frames) || load_element(frames) {
             return ROUTE_UI;
         }
-        return ROUTE_SHARED;
+        return load_attention(frames);
     }
     if c_api::pres_open() != 0 && x4::os::thread_id() == c_api::ui_thread() {
         return ROUTE_UI;
@@ -356,6 +372,13 @@ mod tests {
         assert!(!action_view(&[ACTION_ID]));
         assert!(!action_view(&[ACTION_ID, 0x7c7f9e, 0x7da1c1, 0x99c5b0, 0x99a4ed]));
         assert!(!action_view(&[ACTION_ID + 1, 0x7c7f9e, 0x7da1c1, 0xadaf22]));
+    }
+
+    /// A load allocation with a lone frame never asks the attention rule (no walk, no SetAttention frame).
+    #[test]
+    fn load_attention_needs_a_walk() {
+        assert_eq!(load_attention(&[]), ROUTE_SHARED);
+        assert_eq!(load_attention(&[super::super::x4_needs::ATTENTION_PART]), ROUTE_SHARED);
     }
 
     /// An interval, an unpinned return or a UI target stays on the shared list.

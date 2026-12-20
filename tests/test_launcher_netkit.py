@@ -338,6 +338,9 @@ class HostSessions(unittest.TestCase):
         netkit.make_session(self.kit, 2, base_start=cadet, log=logs.append, popen=self.popen(calls), story=False)
         self.assertIsNone(netkit.cached_session(self.kit, 2, 'coop', cadet, (), True))
         self.assertIsNone(netkit.session_stories({'slots': {'2': {'plots': [{'id': 'story'}]}, '3': {}}}, 3))   # a mix
+        # the headquarters plot a slot of a start with one runs as its own copy is no start's story (19 Dec)
+        self.assertIs(netkit.session_stories({'slots': {'2': {'plots': [{'id': 'hq'}]}, '3': {'plots': [{'id': 'hq_ready'}]}}}, 3), False)
+        self.assertIs(netkit.session_stories({'slots': {'2': {'plots': [{'id': 'story'}, {'id': 'hq'}]}}}, 2), True)
         # story unknown: this PC's game data says (netkit.start_story); the default start has no story per player
         asked = []
         with mock.patch.object(netkit, 'start_story', lambda start, game=None, log=print: asked.append(start) or True):

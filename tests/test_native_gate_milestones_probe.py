@@ -815,6 +815,134 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertTrue(self.rows('ERROR SAVE_OWNERS_FAILED restored name=c1-t36000 heard=0 of=0 claimed=0 refused=0 unreadable=0 '
                                   'missions=1/0 ask_failed=1'))
 
+    def test_a_saved_course_is_given_back_to_nobody(self):
+        # The owner's continued game (r1204-held, 19 Dec, game p4b): the host's course was in the save, and its saved
+        # table named md.Guidance's GuidanceMission as slot 1's. Claimed for slot 1 at the load, it made every course
+        # player 2 plotted afterwards another player's mission (the gate refused it: guidance=0/4): player 2's map showed
+        # no course and Shift+A flew to player 2's other mission. A course (main type 'guidance') is its own client's:
+        # neither the MD's match, the static owners nor the saved list give it to a slot; the other missions are claimed.
+        def go(gate=''):
+            self.setUp()
+            self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t53234',missions={1,2,1}};"
+                             "owners={};stand_in.mpp_owner=function(id) return owners[id] or 0 end;"
+                             "stand_in.mpp_claim=function(k,id) claims[#claims+1]=k..':'..id;owners[id]=k;return 1 end;"
+                             "GetNumMissions=function() return 3 end;"
+                             "GetMissionDetails=function(i) return 20+i,'m','',0,'',({'fight','plot','guidance'})[i] end;" + gate)
+            self.start()
+            self.to(2)
+            self.lua.execute("events['X4LAN_Milestones.Owner1'](nil,23);events['X4LAN_Milestones.OwnersEnd'](nil,1);"
+                             "for _,m in ipairs({'1:1','2:2','3:1'}) do events['X4LAN_Milestones.Match'](nil,m) end")
+            self.to(32)
+            return list(self.lua.globals().claims.values())
+
+        self.assertEqual(go(), ['1:21', '2:22'])
+        [row] = self.rows('restored name=c1-t53234')   # loud in this stand-in only: its asks reach no MD (ask_failed)
+        self.assertIn('claimed=0 refused=0', row)
+        self.assertIn('mission_claimed=2 mission_refused=0', row)
+        self.assertIn('missions_first=1:1:21:1,2:2:22:1 ', row)
+        self.assertTrue(row.endswith('courses_left=2'), row)
+        self.assertTrue(self.rows('CONTINUE_MISSIONS name=c1-t53234 tick=32 saved=3 found=3 right=3 given=0 wrong=-'))
+        self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+        # the same table without a course: every mission claimed, the third too (by the static owner and by the match)
+        self.assertEqual(go("GetMissionDetails=function(i) return 20+i,'m','',0,'',({'fight','plot','plot'})[i] end"),
+                         ['1:23', '1:21', '2:22', '1:23'])
+
+    # The owner's continued game (r1204-held, 19 Dec; games p4b / p4c): the 13 missions X4 lists after the load, the course
+    # last, and whose each was in the save (x4ls continue, read with the thread's sub-mission counted once).
+    HIS = [('plot', "The Queen's Herald", 0), ('plot', 'Debriefing', 0), ('upkeep_subordinates', 'Restock Cargo Drones', 0),
+           ('board', 'Boarding Now', 1), ('board', 'Ship Seizure', 1), ('upkeep_subordinates', 'Restock Cargo Drones', 1),
+           ('talkto', 'Promotion to: Friend of the Godrealm', 0), ('build', 'Pre-emptive Defences', 1),
+           ('plot', 'Cease and Desist', 0), ('upkeep_credits', 'Transfer credits to Boso Ga', 0), ('fight', 'Terran Vs. Xenon', 1),
+           ('plot', 'Hyperion Sightings', 2), ('guidance', 'Guidance', 0)]
+
+    def continued(self, listed, saved, keys=True, owners='', md=None):
+        """A continue whose save held SAVED [(type, name, owner)] and whose load lists LISTED [(type, name, ...)] (IDs 21..):
+        the MD's match gives each listed one MD[j] (default: nobody's, as when the saved table names none); returns the
+        claims of tick 32 (the MD's match first, then the check's)."""
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/dev'))
+        import native_gate_milestones as milestones
+        block = {'format': milestones.CONTINUE_FORMAT, 'name': 'c1-t53234', 'slots': {},
+                 'missions': [k for _, _, k in saved]}
+        if keys:
+            block['mission_keys'] = [[kind, name] for kind, name, _ in saved]
+        [line] = milestones.continue_lines({'continue': block})
+        self.setUp()
+        self.lua.execute(line + ';notices={};owners={%s};'
+                         'stand_in.mpp_owner=function(id) return owners[id] or 0 end;'
+                         'stand_in.mpp_claim=function(k,id) claims[#claims+1]=k..":"..id;owners[id]=k;return 1 end;'
+                         'LIST={%s};GetNumMissions=function() return #LIST end;'
+                         'GetMissionDetails=function(i) return 20+i,LIST[i][2],"",0,"",LIST[i][1] end'
+                         % (owners, ','.join('{%s,%s}' % (milestones.lua_text(x[0]), milestones.lua_text(x[1])) for x in listed)))
+        self.start()
+        self.to(2)
+        self.lua.execute("MD={%s};events['X4LAN_Milestones.OwnersEnd'](nil,0);"
+                         "for j=1,%d do events['X4LAN_Milestones.Match'](nil,j..':'..(MD[j] or 0)) end"
+                         % (','.join(map(str, md or [])), len(listed)))
+        self.to(32)
+        return list(self.lua.globals().claims.values())
+
+    def test_the_saved_missions_are_paired_with_the_load_by_key_with_the_course_listed(self):
+        # His load, course present: each saved mission finds its own entry; the course is listed and stays nobody's
+        self.assertEqual(self.continued(self.HIS, self.HIS), ['1:24', '1:25', '1:26', '1:28', '1:31', '2:32'])
+        self.assertTrue(self.rows('CONTINUE_MISSIONS name=c1-t53234 tick=32 saved=13 found=13 right=7 given=6 wrong=- '
+                                  'paired=key by_type=0 extra=0'))
+        self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+        # the save says the course was player 1's (its owner table did): still never claimed, with keys or by place
+        his = self.HIS[:-1] + [('guidance', 'Guidance', 1)]
+        for keys in (True, False):
+            self.assertNotIn('1:33', self.continued(self.HIS, his, keys))
+            self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+
+    def test_the_saved_missions_are_paired_with_the_load_by_key_with_the_course_absent(self):
+        # no course in the save nor in the list: the same claims, 12 of 12
+        self.assertEqual(self.continued(self.HIS[:-1], self.HIS[:-1]), ['1:24', '1:25', '1:26', '1:28', '1:31', '2:32'])
+        self.assertTrue(self.rows('saved=12 found=12 right=6 given=6 wrong=- paired=key by_type=0 extra=0'))
+        self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+        # the saved course not listed after the load (no client plots it again): nothing lost, nothing given
+        self.assertEqual(self.continued(self.HIS[:-1], self.HIS), ['1:24', '1:25', '1:26', '1:28', '1:31', '2:32'])
+        self.assertTrue(self.rows('saved=13 found=12 right=7 given=6 wrong=- paired=key by_type=0 extra=0'))
+        self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+        # a course listed that the save did not hold (one plotted since the load): an extra, nobody's, quiet
+        self.assertEqual(self.continued(self.HIS, self.HIS[:-1]), ['1:24', '1:25', '1:26', '1:28', '1:31', '2:32'])
+        self.assertTrue(self.rows('saved=12 found=13 right=6 given=6 wrong=- paired=key by_type=0 extra=1'))
+        self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+
+    def test_by_place_one_more_saved_entry_shifts_the_owners_and_by_key_it_does_not(self):
+        # The MD's match as in his games (the saved owner table: 4, 5, 6, 8, 11 player 1's, 12 player 2's, the course 1's)
+        md = [0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 2, 1]
+        mine = ['1:24', '1:25', '1:26', '1:28', '1:31', '2:32']   # the course (33) never
+        # The saved list as Q's continue wrote it (the thread's sub-mission twice, the course kept): p4c's very row, by place
+        # two nobody's missions given to player 1 (7: Promotion, 9: Cease and Desist) and the error on screen
+        q = self.HIS[:2] + [('plot', 'Debriefing', 0)] + self.HIS[2:-1] + [('guidance', 'Guidance', 1)]
+        self.assertEqual(self.continued(self.HIS, q, keys=False, md=md), mine + ['1:27', '1:29'])
+        [row] = self.rows('ERROR CONTINUE_MISSIONS_FAILED')
+        self.assertIn('saved=14 found=13 right=10 given=2 wrong=12:1:2,14:1:nil paired=place', row)
+        # ...and as P5's continue writes it at a resync (the course left out, df234f398): the counts equal, the owners still
+        # one place off
+        self.assertEqual(self.continued(self.HIS, q[:-1], keys=False, md=md), mine + ['1:27', '1:29'])
+        [row] = self.rows('ERROR CONTINUE_MISSIONS_FAILED')
+        self.assertIn('saved=13 found=13 right=10 given=2 wrong=12:1:2 paired=place', row)
+        # by key (this continue's list): nothing given, nothing wrong; the two 'Restock Cargo Drones' in their order
+        self.assertEqual(self.continued(self.HIS, self.HIS, md=md), mine)
+        self.assertTrue(self.rows('saved=13 found=13 right=13 given=0 wrong=- paired=key by_type=0 extra=0'))
+        self.assertFalse(self.rows('CONTINUE_MISSIONS_FAILED'))
+
+    def test_a_saved_mission_named_otherwise_after_the_load_is_paired_by_its_type_and_one_lost_is_said(self):
+        renamed = list(self.HIS)
+        renamed[11] = ('plot', 'Hyperion Sightings (2)', 2)   # the name as the save wrote it differs from the list's
+        self.assertEqual(self.continued(self.HIS, renamed), ['1:24', '1:25', '1:26', '1:28', '1:31', '2:32'])
+        self.assertTrue(self.rows('saved=13 found=13 right=7 given=6 wrong=- paired=key by_type=1 extra=0'))
+        # a saved mission that is not in the list at all, by name or by type: lost, on screen
+        lost = self.HIS[:4] + [('escort', 'Gone', 2)] + self.HIS[4:]
+        self.continued(self.HIS, lost)
+        [row] = self.rows('ERROR CONTINUE_MISSIONS_FAILED')
+        self.assertIn('saved=14 found=13 right=7 given=6 wrong=5:2:nil paired=key by_type=0 extra=0', row)
+        # player 2's mission held by player 1 after the load: said, not taken from it
+        self.continued(self.HIS, self.HIS, owners="['32']=1")
+        [row] = self.rows('ERROR CONTINUE_MISSIONS_FAILED')
+        self.assertIn('wrong=12:2:1 paired=key', row)
+
     def test_the_saved_missions_are_checked_at_the_load_and_a_loss_is_said(self):
         # What X4 really answers (save 001-t72920, live 6 Dec): an ended cue comes back as 0 or '<invalid>', a living one as
         # its bare name, never as an ID; so the MD's table alone claims nothing. x4ls continue says whose each saved mission is.

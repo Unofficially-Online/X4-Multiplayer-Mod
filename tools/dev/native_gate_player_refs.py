@@ -122,6 +122,7 @@ class Scan:
     def __init__(self):
         self.md, self.ai, self.missions = [], [], []
         self.accepted, self.offers = [], []   # the cues of the mission manager's missions and offers, in its order
+        self.mission_keys = []        # (main type, name) of each accepted mission, in the same order (the probe's pairing)
         self.parent, self.names, self.script_of = {}, {}, {}
         self.md_vars = {}             # md-level variables: name -> (type, value)
         self.md_vars_line = None      # the md-level <vars> line (None: the save has none)
@@ -246,13 +247,14 @@ def read_lines(s, objects, lines, hits, children, spans=True, in_md=False):
     in_vars = None                    # 'cue', 'md' or None
     ai_script, ai_entity, ai_rows, ai_target = None, None, [], None
     mission = None
+    offer = False                     # inside an offer's element: a <mission> there is not an accepted mission
     operation = None                  # the boarding operation whose attackers follow, else None
 
     def skip():   # outside the parts whose lines all count only a line that begins one does anything (IDLE_STARTS);
         # in an AI script those and its own end and values (AI_STARTS)
         if in_md and pool is None:
             return md_idle if in_vars else md_out
-        if pool is not None or operation is not None or mission is not None:
+        if pool is not None or operation is not None or mission is not None or offer:
             return None
         return idle if ai_script is None else ai_idle
     import contextlib
@@ -418,21 +420,32 @@ def read_lines(s, objects, lines, hits, children, spans=True, in_md=False):
                     if obj in objects:
                         ai_rows.append(AiRef(n, ai_script, ai_entity, a.get('name'), obj, None))
                 continue
+            ended = False
             if text.startswith(b'<mission '):
                 m = MISSION.match(text)
-                mission = m.group(1).decode() if m else None
-                if mission:
+                # Only a mission of the manager's list: X4 writes a thread's current sub-mission inside the thread's own
+                # element too (<thread><mission id="N"/></thread>), and lists that sub-mission once, as its own element
+                # (the owner's continued game, 19 Dec: the Boron story's 'Debriefing' counted twice shifted every later
+                # owner of the probe's check by one).
+                if m and mission is None and not offer:
+                    mission = m.group(1).decode()
+                    a = _attrs(text)
                     s.accepted.append(mission)
+                    s.mission_keys.append((main_type(a.get('type')), save_text(a.get('name') or '')))
                     if ACTIVE in text:
                         s.active = (n, len(s.accepted) - 1)
+                    ended = text.endswith(b'/>')
             elif text.startswith(b'<offer ') and OFFER.match(text):
                 s.offers.append(OFFER.match(text).group(1).decode())
+                offer = not text.endswith(b'/>')
+            elif offer and text.startswith(b'</offer>'):
+                offer = False
             if mission and b'[0x' in text:
                 for found in OBJ.findall(text):
                     obj = int(found, 16)
                     if obj in objects:
                         s.missions.append(MissionRef(n, mission, obj))
-            if text.startswith(b'</mission>'):
+            if text.startswith(b'</mission>') or ended:
                 mission = None
 
 
@@ -508,15 +521,42 @@ def mission_owners(s, scripts, first=()):
     return [owner(s, cue, table, names)[0] or boarding_owner(s, cue) or 0 for cue in s.accepted]
 
 
-# The scripts whose accepted mission X4 does not list after a load: md.Guidance's (a player's course is its own client's).
-# The probe matches the saved owners with the load's list by position, so one left in shifts every later mission by one:
-# a nobody's mission given to the wrong player and CONTINUE_MISSIONS_FAILED on screen (the owner's continued game, 19 Dec).
-UNLISTED_SCRIPTS = frozenset({'Guidance'})
+# A course: the mission of md.Guidance's one GuidanceMission cue. It is its own client's and never a slot's (the probe's
+# M.claim leaves it nobody's). X4 lists it after a load as any other accepted mission (the owner's continued game, 19 Dec:
+# last of 13; df234f398 had taken it for one the load does not list).
+COURSE_TYPE = 'guidance'
+MAIN_TYPE = re.compile(r'[A-Za-z0-9_]{1,64}')
+ESCAPE = re.compile(r'\[\\([0-7]{3})\]|&(#x[0-9A-Fa-f]{1,6}|#[0-9]{1,7}|quot|apos|lt|gt|amp);')
+NAMED = {'quot': '"', 'apos': "'", 'lt': '<', 'gt': '>', 'amp': '&'}
 
 
-def listed_owners(s, owners):
-    """mission_owners' list (by s.accepted) without the missions a load does not list (UNLISTED_SCRIPTS)."""
-    return [k for k, cue in zip(owners, s.accepted) if s.script_of.get(cue) not in UNLISTED_SCRIPTS]
+def main_type(value):
+    """A mission's main type as the save writes it (type=), '-' for none or another shape (the probe reads it the same)."""
+    return value if value and MAIN_TYPE.fullmatch(value) else '-'
+
+
+def save_text(value):
+    """An attribute's text as X4 gives it to Lua after the load: the XML entities and X4's [\\NNN] (octal) undone."""
+    def one(m):
+        if m.group(1):
+            return chr(int(m.group(1), 8))
+        name = m.group(2)
+        if name.startswith('#'):
+            code = int(name[2:], 16) if name[1:2] in ('x', 'X') else int(name[1:])
+            return chr(code) if 0 < code < 0x110000 else ''
+        return NAMED[name]
+    return ESCAPE.sub(one, value)
+
+
+def saved_owners(s, owners):
+    """mission_owners' list as the continue writes it (session 'continue' missions): a course nobody's (COURSE_TYPE)."""
+    return [0 if key[0] == COURSE_TYPE else k for k, key in zip(owners, s.mission_keys)]
+
+
+def mission_keys(s):
+    """[[main type, name]] of the save's missions, in the order of mission_owners (session 'continue' mission_keys): the
+    probe pairs each saved mission with the load's list by them (native_gate_probe.lua M.pair_missions), not by place."""
+    return [[kind, name] for kind, name in s.mission_keys]
 
 
 def cue_path(s, cue):

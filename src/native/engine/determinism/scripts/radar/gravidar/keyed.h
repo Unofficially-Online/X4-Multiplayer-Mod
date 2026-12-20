@@ -2,18 +2,24 @@
 
 /* faction_present.h (static there, its C module or its Rust shell) comes after gravidar.h in core/gate.c. */
 static void fpres_vision_stamp(uint64_t observer_id, const uint64_t *contact_ids, size_t count);
-/* The unit's contacts after its apply, reported to faction present as what `observer` (its object's runtime
- * ID) sees: the vector in place under the unit's lock, one call; nothing for 0 or an empty set. Read-only. */
+/* The unit's contacts after its apply (both primary CONTACTS and optional SECOND_CONTACTS), reported to
+ * faction present as what `observer` (its object's runtime ID) sees: each vector in place under the unit's
+ * lock; nothing for 0 or an empty set. Read-only. */
 static void gravidar_vision_stamp(void *unit, uint64_t observer) {
     unsigned char *u = unit;
     const uint64_t *ids = NULL;
     size_t count = 0;
+    void *secondary = NULL;
     if (!observer) {
         return;
     }
     EnterCriticalSection((CRITICAL_SECTION *)(u + X4_OFF_GRAVIDAR_UNIT_LOCK));
     __try {
         if (gravidar_contact_span(u + X4_OFF_ACTIVE_GRAVIDAR_UNIT_CONTACTS, &ids, &count)) {
+            fpres_vision_stamp(observer, ids, count);
+        }
+        if (read_local(u + X4_OFF_ACTIVE_GRAVIDAR_UNIT_SECOND_CONTACTS, &secondary, 8) && secondary &&
+            gravidar_contact_span(secondary, &ids, &count)) {
             fpres_vision_stamp(observer, ids, count);
         }
     } __finally {
@@ -109,6 +115,7 @@ static int gravidar_key_status(char *out, size_t capacity) {
     status_u64(&row, "early_clamped", gravidar_early_clamped);
     status_u64(&row, "threads_ahead", gravidar_threads_ahead);
     status_u64(&row, "threads_lead_ms", gravidar_threads_lead_ms);
+    status_u64(&row, "again_queue_dropped", gravidar_again_queue_dropped);
     return status_end(&row);
 }
 

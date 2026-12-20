@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own companies: a player's company ship stopped by the police or accosted by pirates answers by its company's standing
+     orders, as player 1's ships answer by theirs (owncompany-gaps, 19 Dec 2026; KNOWN-ISSUES 38).
+
+     aiscripts/lib.respond.inspected.xml (a ship told to halt: 'policehalt', 'piratehalt') has two ways: a ship of X4's
+     player faction takes its standing order (the faction's default response to the signal, which the player sets in the
+     player information menu; "player-owned: absolutely stick to defaults since the player can define those"); every
+     other ship improvises as an NPC: a trader told to drop its cargo with the order 'attack' mostly flees, a fighter
+     flees unless the order is 'attack', and a flight always drops distractions. In own companies a player 2..N's ships
+     belong to that player's company, which the simulation never reads as the player faction (an AI frame of a company
+     ship nobody pilots is nobody's), so they took the NPC way and their player's standing orders were never followed.
+
+     Here a ship of a company the identity step listed in global.$X4LAN_Companies (the slot factions' ids, set at the same
+     tick on every client; native_gate_player_identity.xml) takes the player faction's way: its company's standing order
+     (X4 reads it for the ship's owner: the ship's own, else its company's, else the library's default, the same default
+     X4 gives the player faction), and a flight drops distractions only when the order says 'distract'. What that way
+     shows X4's one player (the question "Requesting orders" with its notification, the logbook entry) stays player 1's
+     own ships': a company ship answers by its order without the question, and writes no entry in player 1's logbook.
+     Nothing listed (coop, the setting off, a game without the gate): the stock lines. Our own expressions only; X4's
+     diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_if[@value='@$response']/do_if[@value=&quot;$response == 'comply'&quot;]/do_elseif[@value=&quot;$mode == 'piratehalt'&quot;]/create_order[@id=&quot;'Flee'&quot;]/param[@name='deploydistraction']/@value">not (this.isplayerowned or (@global.$X4LAN_Companies.{'$' + this.ship.trueowner.id} == true)) or ($response == 'distract')</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='@$response']/do_elseif[@value=&quot;$response == 'attack' or $response == 'flee' or $response == 'distract'&quot;]/do_elseif[@value=&quot;$response == 'flee' or $response == 'distract'&quot;]/create_order[@id=&quot;'Flee'&quot;]/param[@name='deploydistraction']/@value">not (this.isplayerowned or (@global.$X4LAN_Companies.{'$' + this.ship.trueowner.id} == true)) or ($response == 'distract')</replace>
+ <add sel="/aiscript/attention/actions/do_if[@value='this.isplayerowned']/write_to_logbook" type="@chance">if this.isplayerowned then 100 else 0</add>
+ <replace sel="/aiscript/attention/actions/do_if[@value='this.isplayerowned']/do_if[@value=&quot;this.ship.signal.{$mode}.shouldaskplayer and ($mode == 'piratehalt' or this.inventory.illegalto.{this.zone.policefaction} or this.assignedcontrolled.cargo.illegalto.{this.zone.policefaction})&quot;]/@value">this.isplayerowned and this.ship.signal.{$mode}.shouldaskplayer and ($mode == 'piratehalt' or this.inventory.illegalto.{this.zone.policefaction} or this.assignedcontrolled.cargo.illegalto.{this.zone.policefaction})</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='this.isplayerowned']/@value">this.isplayerowned or (@global.$X4LAN_Companies.{'$' + this.ship.trueowner.id} == true)</replace>
+</diff>

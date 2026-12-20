@@ -85,6 +85,7 @@ pub fn intact() -> bool {
 
 /// At the stop: X4's entries and the look site back (pfoot_uninstall).
 pub fn uninstall() {
+    super::sensitivities_read::restore_fp_sensitivities();
     let input_of = input_object();
     if !STATE.installed.is_set() {
         STATE.restored.set(true);

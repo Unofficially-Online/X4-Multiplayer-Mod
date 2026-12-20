@@ -29,9 +29,9 @@ ENTRIES_MAX = 32         # ADAPT_ENTRIES in src/native/engine/core/net/adaptive.
 FOLLOW_MAX = 10**6       # ADAPT_EPOCH_MAX: one whose delay follows the step rate (--adaptive-delay)
 LOOK = 8                 # ADAPT_LOOK: the entries looked at around a tick
 NONCE_MAX = 10**12
-FORWARD_MAX = 16         # GATE_FORWARD_MAX in src/native/engine/core/net/wire.h: the widest forwarding window k+m
+FORWARD_MAX = 32         # GATE_FORWARD_MAX in src/native/engine/core/net/wire.h: the widest forwarding window k+m
 HAVE_RESEND_S = 0.5      # a drop's harvest (P2P): the question again to a client whose answer is not all in
-HAVE_MAX = FORWARD_MAX+1+32   # the copies one answer holds at most (haves_answer.rs: the run ring + the copies ring)
+HAVE_MAX = FORWARD_MAX+1+64   # the copies one answer holds at most (haves_answer.rs: the run ring + the copies ring)
 PING_EXPIRY = 5.0        # seconds an unanswered ping is remembered
 HELD_MAX_US = 10**9      # largest hold a pong may name
 HEX = frozenset('0123456789abcdef')
@@ -273,7 +273,7 @@ class AdaptiveBarrier(Barrier):
         self.harvests = {}                    # slot to drop -> its harvest of direct copies (harvest_step, P2P only)
         self.harvested = []                   # each finished harvest: slot, tick, copies, asked, answered, differ
         if type(forward_max) is not int or not LOOKAHEAD_MAX <= forward_max <= FORWARD_MAX:
-            raise ValueError('the forwarding window must be 8..16')
+            raise ValueError(f'the forwarding window must be {LOOKAHEAD_MAX}..{FORWARD_MAX}')
         self.forward_max, self.fwd_total, self.fwd_can = forward_max, LOOKAHEAD_MAX, {}
         self.fwd_on = set()                   # slots whose client said it runs on forwarded copies (NGFWDON|5|<token>|<slot>|1 with its tick 0)
         # --adaptive-early: the pilot delay k+1 instead of k+2, when every client said before the plan that it applies records

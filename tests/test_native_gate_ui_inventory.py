@@ -1376,7 +1376,7 @@ class KitLibraryTests(unittest.TestCase):
           given={};loud={};logs={};slot_given={};known={}
           pilot_view={ui_replay={slot_library=function(tick,k,why,kit)
             given[#given+1]=tick..':'..k..':'..why..':'..#(kit.blueprints or {})..'/'..#(kit.research or {});return RESULT or 'given' end,
-            slot_known=function(tick,k,why) known[#known+1]=tick..':'..k..':'..why;return KNOWN or 'given' end}}
+            slot_known=function(tick,k,why,research) known[#known+1]=tick..':'..k..':'..why..(research and ':'..table.concat(research,',') or '');return KNOWN or 'given' end}}
           ticklog={loud=function(kind,text,notice) loud[#loud+1]=kind..' '..text..' / '..tostring(notice) end,write=function(text) logs[#logs+1]=text end}
           cfg={native_gate_player_identity_plan={mode='%s',kits={
             {slot=2,gamestart='a',money=5,omitted={},blueprints={'module_a','module_b'},research={'research_x'}},
@@ -1407,7 +1407,7 @@ class KitLibraryTests(unittest.TestCase):
         lua, g = self.client()
         lua.execute("cfg.native_gate_clients=3;pilot_view.kit_library(50,2,'window');pilot_view.kit_library(50,3,'window');"
                     "pilot_view.kit_library(50,4,'window');pilot_view.kit_library(664,2,'handover')")
-        self.assertEqual(values(g.known), ['50:2:window', '50:3:window'])   # slot 3: a kit without wares; slot 4: not in the session
+        self.assertEqual(values(g.known), ['50:2:window:research_x', '50:3:window'])   # slot 3: a kit without wares; slot 4: not in the session
         self.assertEqual(values(g.given), ['50:2:window:2/1'])
         self.assertEqual(values(g.loud), [])
         lua, g = self.client(mode='coop')
@@ -1418,8 +1418,20 @@ class KitLibraryTests(unittest.TestCase):
         self.assertEqual(values(g.known), ['50:2:window'])                 # a factions plan without kits at all
         lua, g = self.client()
         lua.execute("KNOWN='no_scope';pilot_view.kit_library(50,2,'window');pilot_view.kit_library(60,2,'window')")
-        self.assertEqual(values(g.known), ['50:2:window', '60:2:window'])   # refused: loud, and tried again at the next moment
+        self.assertEqual(values(g.known), ['50:2:window:research_x', '60:2:window:research_x'])   # refused: loud, and tried again at the next moment
         self.assertIn('KIT_KNOWN_REFUSED KIT_KNOWN tick=50 slot=2 why=window refused=no_scope', values(g.loud)[0])
+
+    def test_the_research_sync_runs_for_the_sessions_slots_at_fixed_ticks(self):
+        """During play (the owner, 19 Dec: new research when it is usually unlocked): every RESEARCH_SYNC ticks after the
+        kit window, the same ticks on every client, each slot 2..N of the session; factions mode only."""
+        lua, g = self.client()
+        lua.execute("PILOT_SLOTS_MAX=4;cfg.native_gate_clients=3;cfg.native_gate_pilot_window={590,1200}"
+                    ";for t=1,1900 do pilot_view.research_sync(t) end")
+        self.assertEqual(values(g.known), ['1200:2:sync', '1200:3:sync', '1800:2:sync', '1800:3:sync'])   # not 600: the window's kit first
+        lua, g = self.client(mode='coop')
+        lua.execute("PILOT_SLOTS_MAX=4;cfg.native_gate_pilot_window={590,1200};for t=1,1900 do pilot_view.research_sync(t) end")
+        self.assertEqual(values(g.known), [])
+        self.assertIn('  pilot_view.research_sync(tick)\n', self.PROBE)
 
     def test_a_refusal_is_loud(self):
         lua, g = self.client()

@@ -64,12 +64,18 @@ static int check_split_at(uint64_t step) {
     ++check_split.work;
     return 0;
 }
-/* The step's checks begin: the setting read at the first step; 1 when they run in full. */
+/* The step's checks begin: the setting read at the first step; 1 when they run in full.
+ * Unset defaults to 16 (matching Rust checks_split.rs); "0" turns striding off. */
 static int check_split_open(uint64_t step) {
     if (!check_split.read) {
         char value[16];
         const DWORD got = GetEnvironmentVariableA("X4MP_CHECK_STRIDE", value, sizeof(value));
-        check_split.setting = got && got < sizeof(value) ? check_split_parse(value, &check_split.mode) : 0;
+        if (!got) {
+            check_split.mode = CHECK_SPLIT_PLAIN;
+            check_split.setting = 16u;
+        } else {
+            check_split.setting = got < sizeof(value) ? check_split_parse(value, &check_split.mode) : 0;
+        }
         check_split.read = 1;
     }
     const int full = check_split_at(step);

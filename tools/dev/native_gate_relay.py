@@ -31,7 +31,7 @@ LOOKAHEAD_MAX = 8
 # Opt-in 60 Hz / 120 Hz Cadence Modes (X4LS_RATE_60HZ=1 / X4MP_RATE_120HZ=1, protocol 5 --adaptive):
 # scales kmax cleanly up to 12 when tick_hz > 40.
 LOOKAHEAD_MAX_60HZ = 12
-LOOKAHEAD_MAX_120HZ = 12
+LOOKAHEAD_MAX_120HZ = 24
 # Peer links, extension 1 over protocol 4 (--peer-window M; tools/dev/native_gate_peer.py,
 # src/native/engine/core/net/peer.h): clients also send each sealed proposal straight to the
 # other players and may run up to M ticks past the newest permit they hold on those copies.
@@ -39,8 +39,8 @@ LOOKAHEAD_MAX_120HZ = 12
 # peer sockets' addresses once every client opted in (NGPHELLO). k + M <= LOOKAHEAD_MAX.
 PEER_VERSION = 1
 # native_gate_tick_hz (src/native/engine/core/tick.h).
-TICK_RATES = tuple(range(20, 61))   # any whole rate 20..60 (core/tick.h)
-TICK_RATES_120HZ = tuple(range(20, 121))   # opt-in X4MP_RATE_120HZ=1: any whole rate 20..120
+TICK_RATES = tuple(range(20, 121))   # any whole rate 20..120 (core/tick.h)
+TICK_RATES_120HZ = TICK_RATES        # compatibility alias (20..120)
 # SETA (src/native/engine/session/seta.h, docs/SETA.md): a step advances the game time by dt * speed, speed 1 .. 6 (X4's
 # own SETA factor); the real time always by dt. Every client's game time stays equal (the clock check below).
 SETA_FACTOR_MAX = 6.0
@@ -813,8 +813,8 @@ class Barrier:
         # remote: the caller already restricts sources (--allow-from); state reports may then
         # come from non-loopback addresses. Peers are still pinned per slot and authenticated.
         self.remote = remote
-        self.rate_120hz = _tick_rate().rate_120hz_enabled() if rate_120hz is None else bool(rate_120hz)
-        valid_rates = TICK_RATES_120HZ if self.rate_120hz else TICK_RATES
+        self.rate_120hz = (_tick_rate().rate_120hz_enabled() or tick_hz > 60) if rate_120hz is None else bool(rate_120hz)
+        valid_rates = TICK_RATES
         if len(token) != 32 or any(c not in '0123456789abcdef' for c in token):
             raise ValueError('invalid token')
         if type(clients) is not int or not 2 <= clients <= CLIENTS_MAX:
@@ -908,10 +908,9 @@ class Barrier:
         tick_rate = _tick_rate()
         if not self.lookahead or self.peer_window is not None or self.live_inputs:
             raise ValueError('--tick-dynamic needs protocol 4 or 5 (--lookahead K) without --peer-window or --live-inputs')
-        if 'rate_120hz' not in policy and getattr(self, 'rate_120hz', False):
+        if 'rate_120hz' not in policy and (getattr(self, 'rate_120hz', False) or hi > 60):
             policy['rate_120hz'] = True
-        use_120 = bool(policy.get('rate_120hz', tick_rate.rate_120hz_enabled()))
-        valid_rates = TICK_RATES_120HZ if use_120 else TICK_RATES
+        valid_rates = TICK_RATES
         if lo not in valid_rates or hi not in valid_rates or not lo <= self.tick_hz_base <= hi:
             raise ValueError('--tick-dynamic MIN:MAX must hold the start rate (--tick-hz) within two valid rates')
         if 'rate_60hz' not in policy and getattr(self, 'rate_60hz', None) is not None:
@@ -1129,7 +1128,7 @@ class Barrier:
             if version >= 3 and (f[8] != str(self.clients) or not blob_valid(f[-1]) or not canonical(f[3]) or not canonical(f[4])):
                 return []
             if version == 4:
-                if not canonical(f[9]) or not 1 <= int(f[9]) <= LOOKAHEAD_MAX:
+                if not canonical(f[9]) or not 1 <= int(f[9]) <= LOOKAHEAD_MAX_120HZ:
                     return []
                 mismatch = mismatch or int(f[9]) != self.lookahead
             slot, tick = int(f[3]), int(f[4])
@@ -2233,9 +2232,8 @@ def main():
                    help='peer links extension 1 (default off): accept reports up to M ticks past the newest permit and, once '
                         'every client opted in, give each client the peer socket addresses of all (players then learn each '
                         "other's IP addresses). Needs --lookahead K >= 1 and K+M <= 8")
-    p.add_argument('--tick-hz', type=int, default=60, metavar='20..60',
-                   help="the clients' native_gate_tick_hz; the timestep and relative-real checks use 1/hz "
-                        '(up to 120 with X4MP_RATE_120HZ=1 or --tick-hz 120)')
+    p.add_argument('--tick-hz', type=int, default=60, metavar='20..120',
+                   help="the clients' native_gate_tick_hz; the timestep and relative-real checks use 1/hz (20..120)")
     rate = p.add_argument_group('dynamic step rate (tools/dev/native_gate_tick_rate.py, src/native/engine/core/tick_rate.h)')
     rate.add_argument('--tick-dynamic', default='', metavar='MIN:MAX',
                       help="the step rate follows the slowest client's load within MIN..MAX Hz (--tick-hz is the start rate); "
@@ -2331,13 +2329,17 @@ def main():
                           help="with --replay-journal: the recorded plan (the relay log's PLAN k and pilot_delay)")
     adaptive.add_argument('--replay-live-ids', action='store_true',
                           help="test only: replay the journal with the current clients' runtime ID recycling cells")
-    adaptive.add_argument('--adaptive-forward-window', type=int, default=16, metavar='W',
+    adaptive.add_argument('--adaptive-forward-window', type=int, default=32, metavar='W',
                           help='with --adaptive-forward: how many steps a client may run past the newest confirmed one, k included '
                                '(8..16, default 16; a client of an older release keeps the session at 8)')
     adaptive.add_argument('--adaptive-forward', action='store_true',
                           help='forward the proposal of every report to the other clients at once (NGFWD): clients run up to W-k ticks '
                           'past their permits on them, and the plan covers the slowest pair of players instead of the round '
                           'trip of each (docs/LOCKSTEP-NSLOT-WIRE.txt FORWARDING); no --adaptive-changes with it')
+    adaptive.add_argument('--bulk-lane', action='store_true',
+                          help='the bulk lane (native_gate_bulk_lane.py, core/net/bulk_lane.h): big player data such as a station '
+                          "plan's build batch crosses once beside the inputs, in datagrams of at most 1,200 bytes, and the input "
+                          'carries only its name once every present client holds it; on when every present client says NGBLHI')
     adaptive.add_argument('--adaptive-p2p', action='store_true',
                           help='with --adaptive-forward: peer-to-peer input paths (docs/LOCKSTEP-NSLOT-WIRE.txt P2P): tell every client '
                           "the others' addresses (NGP2PADDR), take their direct round trips (NGP2PRTT) and size the delay from each "
@@ -2473,8 +2475,15 @@ def main():
                     print(f'NATIVE_GATE RELAY ALLOW address={line}', flush=True)
         except OSError: return
     if not 2 <= args.clients <= CLIENTS_MAX: p.error('--clients must be 2..8')
-    rate_120hz = _tick_rate().rate_120hz_enabled() or args.tick_hz == 120
-    active_rates = TICK_RATES_120HZ if rate_120hz else TICK_RATES
+    rate_120hz = _tick_rate().rate_120hz_enabled() or args.tick_hz > 60
+    if args.tick_dynamic:
+        try:
+            _, _dyn_hi = _tick_rate().parse_range(args.tick_dynamic, TICK_RATES)
+            if _dyn_hi > 60:
+                rate_120hz = True
+        except ValueError:
+            pass
+    active_rates = TICK_RATES
     if args.tick_hz not in active_rates:
         p.error(f'--tick-hz must be 20..{active_rates[-1]}')
     lookahead_max = (LOOKAHEAD_MAX_120HZ if args.adaptive and (rate_120hz or _tick_rate().rate_60hz_enabled())
@@ -2551,6 +2560,7 @@ def main():
         from native_gate_adaptive import AdaptiveBarrier, JournalReplayBarrier
         from native_gate_p2p import PairProxy, parse_pairs
         if args.adaptive_p2p and not args.adaptive_forward: p.error('--adaptive-p2p needs --adaptive-forward')
+        if args.bulk_lane and not args.adaptive: p.error('--bulk-lane needs --adaptive')
         if (args.p2p_pair_ms or args.p2p_cut_at_s) and not args.adaptive_p2p: p.error('--p2p-pair-ms and --p2p-cut-at-s need --adaptive-p2p')
         try: p2p_pairs = parse_pairs(args.p2p_pair_ms, args.clients)
         except ValueError as error: p.error(f'--p2p-pair-ms: {error} is not I-J=MS with two slots 1..clients and 0..2000 ms')
@@ -2849,6 +2859,11 @@ def main():
             return
         order += 1
         heapq.heappush(outbound, (time.perf_counter()+delay(time.perf_counter(), dest), order, packet, dest))
+    lane = None
+    if getattr(args, 'bulk_lane', False):
+        from native_gate_bulk_lane import BulkLane
+        lane = BulkLane(args.token)
+        print('NATIVE_GATE RELAY BULK_LANE armed', flush=True)
     started_at = time.perf_counter()   # --p2p-cut-at-s counts from here
     relay_cut = set()                  # test only (--p2p-relay-cut): the cut slot's addresses, once cut
     try:
@@ -2920,6 +2935,16 @@ def main():
             if barrier.rate:   # the dynamic step rate's policy (a new entry rides the next permits; notices only)
                 replies += barrier.rate_poll(time.perf_counter())
                 pace.step_s = 1/barrier.tick_hz
+            if lane is not None:   # the bulk lane's datagrams never reach the barrier (records beside the inputs)
+                if data is not None and data[:4] == b'NGBL':
+                    try:
+                        replies += lane.receive(data, address, barrier, time.perf_counter())
+                    except Exception as error:   # noqa: BLE001 - as the barrier's: dropped and logged
+                        packet_errors.note(error, barrier.released)
+                    data = None
+                replies += lane.due(barrier, time.perf_counter())
+                for notice in lane.take_notices():
+                    print(notice, flush=True)
             if data is not None:
                 try:
                     if getattr(barrier, 'merkle_resync', None) and data.startswith(X4MR_MAGIC):

@@ -1,0 +1,90 @@
+"""Own companies: X4's upkeep missions for every player's company, each player's own (owncompany-gaps, 19 Dec 2026):
+tools/dev/native_gate_company_upkeep.xml patches md/upkeep_management.xml so that every present player's company has its
+ships and stations checked by X4's own CheckObject inside that player's relay (md.X4LAN_SlotP<k>.Relay), the missions it
+starts being that player's. Read only: the diff's form, and with X4LAN_GAMEDATA (the unpacked game data of X4 9.00) its
+application to the stock script by the gamestarts diff reader. Not evidence of a live mission (a game is)."""
+import os
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEV = ROOT / 'tools/dev'
+sys.path.insert(0, str(DEV))
+import native_gate_defaults as defaults  # noqa: E402
+import native_gate_gamestarts as gamestarts  # noqa: E402
+
+GAMEDATA = os.environ.get('X4LAN_GAMEDATA')
+UPKEEP = DEV / 'native_gate_company_upkeep.xml'
+TARGETS = {'md/upkeep_management.xml': UPKEEP}
+
+
+def diff_of(path):
+    root = ET.parse(path).getroot()
+    assert root.tag == 'diff'
+    return root
+
+
+class FormTests(unittest.TestCase):
+    def test_each_is_its_stock_scripts_only_patch(self):
+        for stock, patch in TARGETS.items():
+            self.assertEqual(defaults.MD_PATCHES[stock], patch.name)
+            self.assertEqual(list(defaults.MD_PATCHES.values()).count(patch.name), 1)
+            self.assertEqual(diff_of(patch).tag, 'diff')
+
+    def test_upkeep_relays_each_company_through_its_players_relay(self):
+        diff = diff_of(UPKEEP)
+        # the stock scan's two calls of CheckObject go through our library, which leaves player 1's objects to slot 1's relay
+        refs = [e for e in diff if e.tag == 'replace']
+        self.assertEqual([(e.get('sel').endswith("include_actions[@ref='CheckObject']/@ref"), e.text) for e in refs],
+                         [(True, 'X4LAN_CheckObject'), (True, 'X4LAN_CheckObject')])
+        add = [e for e in diff if e.tag == 'add']
+        self.assertEqual([(e.get('sel'), [(c.tag, c.get('name')) for c in e]) for e in add],
+                         [('/mdscript/cues', [('library', 'X4LAN_CheckObject'), ('cue', 'X4LAN_UpkeepOwned'), ('cue', 'X4LAN_CheckOwned')])])
+        lib, scan, owned = add[0]
+        gate = lib.find('actions/do_if')
+        self.assertEqual(gate.get('value'), 'not (@global.$X4LAN_UpkeepP1 and @$Object.trueowner == faction.player)')
+        self.assertEqual([c.get('ref') for c in gate], ['CheckObject'])
+        # the scan: only with the players named, every 20 s, only while a pool company keeps its own account (never coop)
+        self.assertEqual((scan.get('instantiate'), scan.get('checkinterval')), ('true', '20s'))
+        self.assertEqual(scan.find('conditions/check_value').get('value'), 'global.$X4LAN_Players? and global.$X4LAN_Players.count ge 2')
+        text = ET.tostring(scan, encoding='unicode')
+        self.assertIn('$X4LAN_F.hasownaccount', text)
+        relays = [e.get('cue') for e in scan.iter('signal_cue_instantly')]
+        self.assertEqual(relays, ['md.X4LAN_SlotP%d.Relay' % k for k in range(1, 9)])
+        self.assertEqual(sorted(k for k in defaults.SLOT_RELAYS), list(range(1, 9)))   # every slot's relay is shipped
+        use = [e for e in scan.iter('set_value') if e.get('name') == '$X4LAN_Use'][0]
+        self.assertEqual(use.get('exact'), '[$X4LAN_E, X4LAN_CheckOwned, [$X4LAN_Objects, $X4LAN_F, $X4LAN_K], $X4LAN_Relay]')
+        p1 = [e for e in scan.iter('set_value') if e.get('name') == 'global.$X4LAN_UpkeepP1']
+        self.assertEqual([e.get('exact') for e in p1], ['$X4LAN_P1'])
+        finds = [(e.tag, e.get('faction'), e.get('space')) for e in scan.iter() if e.tag.startswith('find_')]
+        self.assertEqual(finds, [('find_ship_by_true_owner', '$X4LAN_F', 'player.galaxy'), ('find_station_by_true_owner', '$X4LAN_F', 'player.galaxy')])
+        # the relayed check: X4's own CheckObject for every object, one row when the company's count changes
+        self.assertEqual((owned.get('instantiate'), owned.get('namespace')), ('true', 'this'))
+        loop = owned.find('actions/do_all')
+        self.assertEqual([(c.tag, c.get('ref') or c.get('name')) for c in loop], [('set_value', '$Object'), ('include_actions', 'CheckObject')])
+        rows = [e.get('text') for e in owned.iter('debug_text')]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].startswith("'[X4LAN] COMPANY_UPKEEP slot=%s faction=%s player=%s objects=%s missions=%s"))
+
+
+@unittest.skipUnless(GAMEDATA, 'needs X4LAN_GAMEDATA (the unpacked game data of X4 9.00, read only)')
+class ApplyTests(unittest.TestCase):
+    def patched(self, stock):
+        root = ET.parse(Path(GAMEDATA) / 'base' / stock).getroot()
+        patch = TARGETS[stock]
+        gamestarts.apply_diff(root, ET.parse(patch).getroot(), patch.name)
+        return root
+
+    def test_upkeep(self):
+        root = self.patched('md/upkeep_management.xml')
+        refs = [e.get('ref') for e in root.iter('include_actions') if 'CheckObject' in (e.get('ref') or '')]
+        self.assertEqual(sorted(refs), ['CheckObject', 'CheckObject', 'X4LAN_CheckObject', 'X4LAN_CheckObject'])
+        names = [c.get('name') for c in root.find('cues')]
+        self.assertEqual(names[-3:], ['X4LAN_CheckObject', 'X4LAN_UpkeepOwned', 'X4LAN_CheckOwned'])
+        check = [c for c in root.find('cues') if c.get('name') == 'CheckObject'][0]
+        self.assertIn('@$Object.isplayerowned', ET.tostring(check, encoding='unicode'))   # X4's own check, unchanged
+
+if __name__ == '__main__':
+    unittest.main()

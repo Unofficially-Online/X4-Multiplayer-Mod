@@ -528,7 +528,14 @@ def _remove_owned(path):
         elif entry.is_dir():
             _remove_owned(entry)
         else:
-            os.unlink(entry)
+            try:
+                os.unlink(entry)
+            except PermissionError:
+                try:
+                    os.chmod(entry, stat.S_IWRITE)
+                except OSError:
+                    pass
+                os.unlink(entry)
     os.rmdir(path)
 
 

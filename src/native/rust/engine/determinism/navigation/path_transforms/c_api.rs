@@ -9,13 +9,13 @@ use x4::data::{
 use x4::hook::Code;
 use x4::{Address, Row};
 
-use super::calls_resolve::{call_from_x4, call_resolve};
+use super::calls_resolve::{call_from_x4, call_from_x4_frame, call_resolve};
 use super::gates_count::{gate_find, gate_note, gates_sweep};
 use super::original_view_write::{original_write, overlaps};
 use super::sites_arm::{arm, check, dock_rows_arm, owned, pinned, restore, site_state, window_set};
 use super::state::STATE;
 use super::status_write::{REF_TEXT, ref_text, row_find, row_text_write, status_write};
-use super::transforms_compose::{Context, is_on};
+use super::transforms_compose::{Context, NativeFn, is_on};
 use super::types::{
     Call, DEPTH, GATE_FORGET, GATES, GateCells, Matrix, Mode, Outcome, PortableRef, RING, ROWS_PER_TICK,
     RowCells, SITE_DOCK, SITE_FORMATION, SITE_ROUTE, SITES, STOP_REASON,
@@ -24,6 +24,8 @@ use super::{chains_read, lua_export};
 
 /// X4's hierarchy transform: (a, out[16], b, flag) -> result (C's ptf_hier_fn).
 pub type HierFn = extern "C" fn(*mut c_void, *mut f32, *mut c_void, u64) -> *mut c_void;
+/// X4's frame transform + velocity (`0x3df3f0`): (a, out[16], vel[8], b, flag, include_vel) (C's ptf_frame_fn).
+pub type FrameFn = extern "C" fn(*mut c_void, *mut f32, *mut f32, *mut c_void, u8, u8);
 /// X4's GetTransformRelativeTo: (a, m[16], time, b, flag) (C's ptf_gtr_fn).
 pub type GtrFn = extern "C" fn(*mut c_void, *mut f32, f64, *mut c_void, u8);
 /// X4's pathing hierarchy walk: (m[16], velocity, &from, &to) (C's ptf_walk_fn).
@@ -39,12 +41,24 @@ pub type BankPointer = *const u32;
 /// No test bank.
 pub const NO_BANK: BankPointer = core::ptr::null();
 /// The pinned argument setups and pass-time accesses (C's ptf_pins).
-pub const PINS: usize = 7;
+pub const PINS: usize = 14;
 
 /// X4's call (or the test's) on the call's arguments: its result.
 pub fn hier_call(native: HierFn, call: &Call) -> Address {
     let result = native(call.a.as_c().cast(), call.out.as_c().cast(), call.b.as_c().cast(), call.flag);
     Address::new(result as usize)
+}
+
+/// X4's 6-arg FrameTransform (`0x3df3f0`) on the call's original arguments.
+pub fn frame_call(native: FrameFn, call: &Call, vel: Address, include_vel: u8) {
+    native(
+        call.a.as_c().cast(),
+        call.out.as_c().cast(),
+        vel.as_c().cast(),
+        call.b.as_c().cast(),
+        call.flag as u8,
+        include_vel,
+    );
 }
 
 /// GetTransformRelativeTo of `a` in `b`'s frame at `time` into `m` (X4 reads and writes it).
@@ -75,6 +89,13 @@ pub fn hier_function() -> HierFn {
             .as_c_fn::<HierFn>()
             .expect("the hierarchy transform")
     })
+}
+
+/// X4's 6-arg FrameTransform (`0x3df3f0`).
+pub fn frame_function() -> FrameFn {
+    x4::image::address(component::proposed::function::FRAME_TRANSFORM.rva)
+        .as_c_fn::<FrameFn>()
+        .expect("FrameTransform")
 }
 
 /// GetTransformRelativeTo: the test's stand-in, else X4's.
@@ -238,6 +259,55 @@ extern "C" fn ptf_hook8(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64
     hook_call(8, a, out, b, flag)
 }
 
+/// Hook of site 9 (dock_path_base).
+extern "C" fn ptf_hook9(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(9, a, out, b, flag)
+}
+
+/// Hook of site 10 (dock_path).
+extern "C" fn ptf_hook10(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(10, a, out, b, flag)
+}
+
+/// Hook of site 11 (undock_path).
+extern "C" fn ptf_hook11(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(11, a, out, b, flag)
+}
+
+/// Hook of site 12 (dock_setup).
+extern "C" fn ptf_hook12(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(12, a, out, b, flag)
+}
+
+/// Hook of site 13 (dock_step).
+extern "C" fn ptf_hook13(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(13, a, out, b, flag)
+}
+
+/// Hook of site 14 (big_fight).
+extern "C" fn ptf_hook14(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(14, a, out, b, flag)
+}
+
+/// Hook of site 15 (chase: 6-arg `0x3df3f0`, velocity output unused by ChaseBehaviour).
+extern "C" fn ptf_hook15(
+    a: *mut c_void,
+    out: *mut f32,
+    vel: *mut f32,
+    b: *mut c_void,
+    flag: u8,
+    include_vel: u8,
+) {
+    let call = Call {
+        site: 15,
+        a: Address::new(a as usize),
+        out: Address::new(out as usize),
+        b: Address::new(b as usize),
+        flag: u64::from(flag),
+    };
+    let _ = call_from_x4_frame(&call, Address::new(vel as usize), include_vel);
+}
+
 /// The hook of site `i` (C's ptf_hook: the last one for any other index).
 pub fn hook_code(i: usize) -> Code {
     let hook: HierFn = match i {
@@ -249,7 +319,14 @@ pub fn hook_code(i: usize) -> Code {
         5 => ptf_hook5,
         6 => ptf_hook6,
         7 => ptf_hook7,
-        _ => ptf_hook8,
+        8 => ptf_hook8,
+        9 => ptf_hook9,
+        10 => ptf_hook10,
+        11 => ptf_hook11,
+        12 => ptf_hook12,
+        13 => ptf_hook13,
+        14 => ptf_hook14,
+        _ => return Code::of::<FrameFn>(ptf_hook15),
     };
     Code::of::<HierFn>(hook)
 }
@@ -278,7 +355,7 @@ fn call_using(
     let context = Context {
         class,
         tls: Address::new(tls as usize),
-        native: native.expect("ptf_call_using: native"),
+        native: NativeFn::Hier(native.expect("ptf_call_using: native")),
         gtr: gtr.expect("ptf_call_using: gtr"),
         manager: Address::new(manager as usize),
     };
@@ -332,7 +409,7 @@ x4::c_api! {
         ptf_active: Volatile<c_long> = STATE.active;
         ptf_page: *mut u8 = STATE.page;
         ptf_stage: *const c_char = STATE.stage;
-        ptf_site_calls: [Volatile<i64>; 9] = STATE.counts.site_calls;
+        ptf_site_calls: [Volatile<i64>; 16] = STATE.counts.site_calls;
         ptf_outside: Volatile<i64> = STATE.counts.outside;
         ptf_trivial: Volatile<i64> = STATE.counts.trivial;
         ptf_spaces: Volatile<i64> = STATE.counts.spaces;

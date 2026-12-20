@@ -102,6 +102,7 @@ def main():
     p.add_argument('--fixedtick-dll', type=Path)
     p.add_argument('--snapshot-prebind', action='store_true', help='validate and prebind the saved twelve-ship fixture before the first admitted native frame')
     p.add_argument('--snapshot', type=Path, help='same owned native save staged by the lane wrapper')
+    p.add_argument('--snapshot-sha', help='canonical session snapshot SHA-256 (when repacked locally with another zlib)')
     p.add_argument('--mode', choices=('clock', 'battle'), required=True)
     p.add_argument('--command-test', choices=('pvp', 'coop'), help='scripted commands from both clients, applied through native MD orders')
     p.add_argument('--command-plan', choices=('combat', 'maneuvers', 'travel', 'withdraw', 'docking', 'fleet', 'live', 'replay'), default='combat', help='scripted combat/maneuvers/travel/withdraw/docking/fleet, local live input, or recorded command timing')
@@ -250,7 +251,7 @@ def main():
     p.add_argument('--coverage', type=int, metavar='TICKS', help='which listed functions run in ticks 1..TICKS (diagnostic; needs --coverage-list)')
     p.add_argument('--coverage-list', type=Path, help='the function list (Linux virtual addresses or X4.exe image RVAs, one per line), copied next to the gate as coverage.txt')
     p.add_argument('--coverage-from', type=int, metavar='TICK', help='--coverage marks the list at tick TICK instead of tick 1 (1..TICKS)')
-    p.add_argument('--tick-hz', type=int, choices=range(20, 61), metavar='20..60',
+    p.add_argument('--tick-hz', type=int, choices=range(20, 121), metavar='20..120',
                    help='native_gate_tick_hz: simulation steps per second (the relay needs the same --tick-hz; the session defaults use 30)')
     p.add_argument('--worker-layout', type=int, choices=range(4, 33), metavar='W',
                    help='native_gate_worker_layout: pathing batches and Jolt jobs laid out as for W job threads (the session defaults: 30; needs --serial-pathing)')
@@ -696,7 +697,7 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
             config.write('X4LAN_CONFIG.native_gate_rng_schema = 2\n')
     if args.snapshot:
         with (args.out/'ui/config.lua.append').open('a') as config:
-            config.write('X4LAN_CONFIG.native_gate_snapshot_sha = "'+(snapshot_checksum or hashlib.sha256(args.snapshot.read_bytes()).hexdigest())+'"\n')
+            config.write('X4LAN_CONFIG.native_gate_snapshot_sha = "'+(args.snapshot_sha or snapshot_checksum or hashlib.sha256(args.snapshot.read_bytes()).hexdigest())+'"\n')
             if fixture:config.write('X4LAN_CONFIG.native_gate_snapshot_fixture = {'+','.join(repr(saved) for saved in fixture)+'}\n')
     if args.serial_pathing:
         with (args.out/'ui/config.lua.append').open('a') as config:

@@ -660,8 +660,193 @@ static void test_ui_construct_long(unsigned char *region) {
     uibuild_stream.enabled = 0;
     uibuild_stream.part_tick = 0;
 }
+/* ---- The plan record, version 2: the model's vectors (tools/dev/plan_v2_model.py vector) ---- */
+
+/* The model's vector plan as version 2 (178 bytes) and as version 1 (276 bytes). */
+static const char tco_v2_hex[] =
+        "02887766554433221101000000020000000300000004000000050000000600000003010441ff07615f6d6163726ffefe"
+        "000074d00fff07625f6d6163726fff05736e61703100ff05736e6170320500007a430000c8c209380300020002020000"
+        "48425501f304353ff30435bf0000803ff304353ff304353f0000000100ff0e7475727265745f785f6d6163726fff0674"
+        "757272657402000000000000000000000000000000000000fe006a010301fe000001";
+static const char tco_v1_hex[] =
+        "018877665544332211010000000200000003000000040000000500000006000000030000000104000000000000000000"
+        "ff07615f6d6163726ffefffffe10420000803f0000803f0000803f01e803000000000000ff07625f6d6163726fff0573"
+        "6e6170310000ff05736e617032254100007a430000c8c20000803f000080bf0000803f04e60300000000000000020100"
+        "02525200004842f304353ff30435bf0000803ff304353ff304353f0800000100ff0e7475727265745f785f6d6163726f"
+        "ff0674757272657402000000000000000000000000000000000000fe00000000000000000001030100fe10420000803f"
+        "0000803f0000803f0a00000100040502000000000000000000000000000000000000fe00";
+static const uint64_t tco_v2_base = 1234605616436508552ull;
+static unsigned tco_unhex(const char *hex, unsigned char *out, unsigned room) {
+    unsigned n = 0;
+    for (; hex[0] && hex[1] && n < room; hex += 2) {
+        const char pair[3] = {hex[0], hex[1], 0};
+        out[n++] = (unsigned char)strtoul(pair, NULL, 16);
+    }
+    return n;
+}
+/* The vector plan's transforms: the identity, rotation code 9 at (250, 0, -100), 45 degrees at (0, 50, 0). */
+static void tco_v2_transforms(uint32_t t[4][16]) {
+    const float c = 0.70710677f;
+    float v[4][16] = {{0}};
+    v[0][4] = v[0][9] = v[0][14] = 1.0f;
+    v[1][5] = v[1][14] = 1.0f;
+    v[1][8] = -1.0f;
+    v[1][0] = 250.0f;
+    v[1][2] = -100.0f;
+    v[2][4] = v[2][12] = v[2][14] = c;
+    v[2][6] = -c;
+    v[2][9] = 1.0f;
+    v[2][1] = 50.0f;
+    v[3][4] = v[3][9] = v[3][14] = 1.0f;
+    memcpy(t, v, sizeof(v));
+}
+/* The vector plan's loadout: one turret, "turret_x_macro" of type "turret" in slot 2. */
+static int tco_v2_loadout_is(const uicons_loadout1 *l) {
+    return l && !l->nweapons && l->nturrets == 1 && !l->nshields && !l->nengines && !l->nturretgroups &&
+           !l->nshieldgroups && !l->nammo && !l->nunits && !l->nsoftware && !l->thruster.macro &&
+           !l->thruster.optional && !strcmp(l->turrets[0].macro, "turret_x_macro") &&
+           !strcmp(l->turrets[0].type, "turret") && l->turrets[0].slot == 2 && !l->turrets[0].optional;
+}
+static int tco_same_text(const char *a, const char *b) {
+    return a && b ? !strcmp(a, b) : a == b;
+}
+/* The decoded plan is the vector plan (either version); shared: entry 3 has entry 2's very loadout. */
+static void tco_v2_check(int shared) {
+    static const char *const macro[4] = {"a_macro", "b_macro", "a_macro", "b_macro"};
+    static const char *const conn[4] = {NULL, "snap1", "snap1", "snap2"};
+    static const char *const pc[4] = {NULL, "snap2", "snap1", NULL};
+    static const uint64_t id[4] = {0, 1000, 998, 0};
+    static const unsigned pred[4] = {UICONS_NONE, 0, 1, 1}, flags[4] = {1, 4, 8, 10};
+    const uicons_plan *p = &uicons_rx_plan;
+    uint32_t t[4][16];
+    tco_v2_transforms(t);
+    assert(p->base == tco_v2_base && p->bookmark == 3 && p->seq_flag == 1 && p->count == 4);
+    for (unsigned i = 0; i < 6; i++) {
+        assert(p->plot[i] == i + 1);
+    }
+    for (unsigned i = 0; i < 4; i++) {
+        const uicons_entry *e = &p->e[i];
+        assert(e->id == id[i] && e->pred == pred[i] && e->flags == flags[i]);
+        assert(!memcmp(e->transform, t[i], 64));
+        assert(tco_same_text(e->macro, macro[i]) && tco_same_text(e->conn, conn[i]) &&
+               tco_same_text(e->pred_conn, pc[i]));
+        assert(i < 2 ? !e->loadout : tco_v2_loadout_is(e->loadout));
+    }
+    assert(!shared || p->e[3].loadout == p->e[2].loadout);
+}
+/* A record through the check and the run: the why of each (NULL: it decoded whole). */
+static const char *tco_v2_read(const unsigned char *b, unsigned n) {
+    static uibuild_rx rx;
+    const char *why[2] = {NULL, NULL};
+    for (int run = 0; run < 2; run++) {
+        rx.strings = 0;
+        rx.pool_length = 0;
+        uibuild_reader r = {.b = b, .n = n, .at = 0, .why = NULL, .rx = &rx, .run = run};
+        const int ok = uicons_gplan(&r);
+        assert(ok == !r.why && (r.why || r.at == n));
+        why[run] = r.why;
+    }
+    assert(tco_same_text(why[0], why[1]));
+    return why[1];
+}
+/* The vector with byte at set to value (none past n) is refused as why. */
+static void tco_v2_refused(const unsigned char *v, unsigned n, unsigned at, unsigned value, const char *why) {
+    static unsigned char b[512];
+    memcpy(b, v, n);
+    if (at < n) {
+        b[at] = (unsigned char)value;
+    }
+    const char *got = tco_v2_read(b, n);
+    assert(got && !strcmp(got, why));
+}
+/* The writer's bytes for the vector plan (entry 3's loadout is an equal copy: written as a reference). */
+static unsigned tco_v2_write(unsigned char *out, unsigned room) {
+    static const char *const macro[4] = {"a_macro", "b_macro", "a_macro", "b_macro"};
+    static const char *const conn[4] = {NULL, "snap1", "snap1", "snap2"};
+    static const char *const pc[4] = {NULL, "snap2", "snap1", NULL};
+    static const uint64_t id[4] = {0, 1000, 998, 0};
+    static const unsigned pred[4] = {UICONS_NONE, 0, 1, 1}, flags[4] = {1, 4, 8, 10};
+    static unsigned string_at[64];
+    static char pool[1024];
+    char name[2][16] = {"turret_x_macro", "turret_x_macro"}, kind[2][8] = {"turret", "turret"};
+    uicons_macro1 turret[2] = {{name[0], kind[0], 2, 0}, {name[1], kind[1], 2, 0}};
+    uicons_loadout1 l[2];
+    uicons_entry x[4];
+    uint32_t t[4][16];
+    memset(l, 0, sizeof(l));
+    memset(x, 0, sizeof(x));
+    tco_v2_transforms(t);
+    for (unsigned i = 0; i < 4; i++) {
+        x[i].id = id[i];
+        x[i].macro = macro[i];
+        x[i].conn = conn[i];
+        x[i].pred = pred[i];
+        x[i].pred_conn = pc[i];
+        x[i].flags = (unsigned char)flags[i];
+        memcpy(x[i].transform, t[i], 64);
+    }
+    for (unsigned k = 0; k < 2; k++) {
+        l[k].turrets = &turret[k];
+        l[k].nturrets = 1;
+        x[2 + k].loadout = &l[k];
+    }
+    uibuild_writer w;
+    memset(&w, 0, sizeof(w));
+    w.b = out;
+    w.capacity = room;
+    w.string_at = string_at;
+    w.pool = pool;
+    uibuild_u8(&w, UICONS_PLAN_VERSION);
+    uibuild_u64(&w, tco_v2_base);
+    for (unsigned i = 0; i < 6; i++) {
+        uibuild_u32(&w, i + 1);
+    }
+    uicons_varint(&w, 3);
+    uibuild_u8(&w, 1);
+    uicons_varint(&w, 4);
+    uicons_v2_out *s = uicons_v2_start();
+    for (unsigned i = 0; i < 4; i++) {
+        uicons_entry2_out(&w, s, i, &x[i]);
+    }
+    assert(!w.why && s->classes == 1 && s->last[0] == 3);
+    return w.n;
+}
+/* The record's version 2: the model's vectors both ways, version 1 still read, each refusal of the reader. */
+static void test_ui_construct_plan_v2(void) {
+    static unsigned char v2[512], v1[512], out[512], b[512];
+    const unsigned n2 = tco_unhex(tco_v2_hex, v2, sizeof(v2)), n1 = tco_unhex(tco_v1_hex, v1, sizeof(v1));
+    assert(n2 == 178 && n1 == 276);
+    assert(tco_v2_write(out, sizeof(out)) == n2 && !memcmp(out, v2, n2));
+    assert(!tco_v2_read(v2, n2));
+    tco_v2_check(1);
+    assert(!tco_v2_read(v1, n1)); /* a version 1 record in flight at an upgrade */
+    tco_v2_check(0);
+    tco_v2_refused(v2, n2, 0, 3, "plan_version");
+    tco_v2_refused(v2, n2, 36, 193, "flags"); /* entry 0's head with bit 7 */
+    tco_v2_refused(v2, n2, 176, 24, "transform"); /* entry 3's rotation code */
+    tco_v2_refused(v2, n2, 175, 128, "transform"); /* entry 3's position mask, bit 7 */
+    tco_v2_refused(v2, n2, 99, 3, "transform"); /* entry 2's rotation mask, bit 9 */
+    tco_v2_refused(v2, n2, 69, 1, "order"); /* entry 1's predecessor: before the first */
+    tco_v2_refused(v2, n2, 173, 3, "order"); /* entry 3's predecessor */
+    tco_v2_refused(v2, n2, 177, 2, "loadout"); /* entry 3's loadout: entry 1's, which has none */
+    tco_v2_refused(v2, n2, 177, 4, "loadout"); /* before the first entry */
+    tco_v2_refused(v2, n2 - 1, n2, 0, "truncated");
+    static const unsigned char count[2] = {129, 64}, big[5] = {128, 128, 128, 128, 16};
+    static const unsigned char wide[10] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 2};
+    memcpy(b, v2, 35);
+    memcpy(b + 35, count, 2);
+    tco_v2_refused(b, 37, 37, 0, "entries"); /* 8,193 entries */
+    memcpy(b + 33, big, 5);
+    tco_v2_refused(b, 38, 38, 0, "varint"); /* a bookmark of 2^32 */
+    memcpy(b + 33, wide, 10);
+    tco_v2_refused(b, 43, 43, 0, "varint"); /* past 64 bits */
+    printf("UI construct plan v2: the model's vectors both ways, version 1 read, 13 refusals\n");
+}
 #endif
 static void test_ui_construct(void) {
+#if !defined(X4MP_RUST_UI_BUILD) && !defined(X4MP_RUST_UI_CONSTRUCT)
+    test_ui_construct_plan_v2();
+#endif
     unsigned char *saved_base = pnat_base, *saved_image = image;
     DWORD saved_ui = ui_thread;
     uint64_t saved_issued = stats.issued, saved_stop = pilot_stop, saved_start = pstk_capture_start;

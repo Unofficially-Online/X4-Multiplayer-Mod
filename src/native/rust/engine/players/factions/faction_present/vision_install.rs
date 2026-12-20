@@ -140,6 +140,7 @@ pub fn arm() -> bool {
 /// X4's bytes back at every company vision site that still holds ours (the session's end; a refused arming).
 pub fn restore() {
     STATE.vision_on.set(false);
+    vision_apply::clear_pending();
     let base = c_api::pnat_base();
     if base.is_null() {
         return;

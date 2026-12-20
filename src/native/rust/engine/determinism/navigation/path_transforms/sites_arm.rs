@@ -1,4 +1,4 @@
-//! The stubs' page and the nine sites: arming (page, stubs, one rel32 compare-and-swap per site through
+//! The stubs' page and the sixteen sites: arming (page, stubs, one rel32 compare-and-swap per site through
 //! view_points' view_cas_bytes, outside the patch registry), the per-tick check, the restore at the stop.
 use x4::data::{component, navigation_agent, spline_calculator};
 use x4::patch::{CodePage, CodeWriter};
@@ -59,9 +59,19 @@ fn rel_to(i: usize, target: Address) -> i32 {
     x4::patch::rel32(site_at(i), target) as i32
 }
 
-/// X4's hierarchy transform, what every site calls.
+/// X4's hierarchy transform (`0x3dde10`).
 fn hierarchy_transform() -> Address {
     x4::image::address(component::proposed::function::GET_WORLD_TRANSFORM.rva)
+}
+
+/// X4's 6-arg frame transform (`0x3df3f0`).
+fn frame_transform() -> Address {
+    x4::image::address(component::proposed::function::FRAME_TRANSFORM.rva)
+}
+
+/// Original X4 call target of site `i`.
+fn site_target(i: usize) -> Address {
+    if SITE_CALLS[i].is_frame { frame_transform() } else { hierarchy_transform() }
 }
 
 /// Where site `i`'s call points now; read raw, as X4 runs it (C's ptf_site_state: the original-byte view would
@@ -72,7 +82,7 @@ pub fn site_state(i: usize) -> SiteState {
         return SiteState::Foreign;
     }
     let d = i32::from_le_bytes([now[1], now[2], now[3], now[4]]);
-    if d == rel_to(i, hierarchy_transform()) {
+    if d == rel_to(i, site_target(i)) {
         return SiteState::Original;
     }
     if let Some(page) = STATE.page.get()
@@ -183,7 +193,7 @@ pub fn restore() {
         if (STATE.done.get() >> i) & 1 != 0
             && site_state(i) == SiteState::Ours
             && let Some(page) = STATE.page.get()
-            && site_swap(i, stub_at(page, i), hierarchy_transform())
+            && site_swap(i, stub_at(page, i), site_target(i))
         {
             STATE.done.set(STATE.done.get() & !(1u32 << i));
         }
@@ -253,7 +263,7 @@ pub fn arm(mode: Mode) -> bool {
     STATE.done.set(0);
     STATE.active.swap(1, Ordering::SeqCst);
     for i in 0..SITES {
-        if !site_swap(i, hierarchy_transform(), stub_at(page, i)) {
+        if !site_swap(i, site_target(i), stub_at(page, i)) {
             restore();
             stage_set(c"cas");
             return false;

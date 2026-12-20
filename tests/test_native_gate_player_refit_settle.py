@@ -29,8 +29,9 @@ BLOCK = "//do_elseif[set_value/@name='$buildaborted']/do_if[set_value/@name='$bu
 POOL = '[' + ', '.join("'x4lan_player%d'" % i for i in range(1, 17)) + ']'
 
 
-def ops():
-    return [op for op in etree.parse(str(PATCH)).getroot() if isinstance(op.tag, str)]
+def ops(kind='replace'):
+    """The diff's operations of that kind (None: all; the add is the new ship's pilot: test_native_gate_player_newship_pilot)."""
+    return [op for op in etree.parse(str(PATCH)).getroot() if isinstance(op.tag, str) and kind in (None, op.tag)]
 
 
 def patched():
@@ -59,7 +60,7 @@ class SettlementTests(unittest.TestCase):
 
     def test_every_selector_hits_one_node(self):
         doc = etree.parse(str(STOCK[0]))
-        for op in ops():
+        for op in ops(None):
             self.assertEqual(len(doc.xpath(op.get('sel'))), 1, op.get('sel'))
 
     def test_a_players_own_company_is_settled_with_its_own_account(self):

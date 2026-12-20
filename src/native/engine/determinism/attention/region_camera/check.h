@@ -20,7 +20,7 @@ static int rc_owned(void) {
             return 0;
         }
     }
-    if (!rc_page_slots_ok() || !rc_stubs_owned() || !vsc_owned()) {
+    if (!rc_page_slots_ok() || !rc_stubs_owned() || !vsc_owned() || !rso_owned()) {
         return 0;
     }
     void *camera = *rc_manager_camera(), *camera2 = *rc_manager2_camera();

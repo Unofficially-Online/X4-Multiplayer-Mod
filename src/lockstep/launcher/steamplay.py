@@ -244,8 +244,8 @@ start_label = lobby.start_label
 
 def x4_running():
     out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq X4.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True,
-                         creationflags=HIDDEN)
-    return 'x4.exe' in out.stdout.lower()
+                         errors='replace', creationflags=HIDDEN)
+    return 'x4.exe' in (out.stdout or '').lower()
 
 
 class Helper:

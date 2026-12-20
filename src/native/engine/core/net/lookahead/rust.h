@@ -14,9 +14,9 @@
 
 /* ---- State: the Rust fields under the C names ---- */
 
-lookahead_report (*x4la_state_lookahead_reports(void))[17];
+lookahead_report (*x4la_state_lookahead_reports(void))[33];
 #define lookahead_reports (*x4la_state_lookahead_reports())
-lookahead_permit (*x4la_state_lookahead_permits(void))[17];
+lookahead_permit (*x4la_state_lookahead_permits(void))[33];
 #define lookahead_permits (*x4la_state_lookahead_permits())
 uint64_t *x4la_state_lookahead_ready(void);
 #define lookahead_ready (*x4la_state_lookahead_ready())

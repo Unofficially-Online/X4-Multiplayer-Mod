@@ -138,8 +138,125 @@ static int uirep_section_ok(unsigned slot, const unsigned char *b, unsigned n, u
     *capture16 = (uint16_t)(b[1] | b[2] << 8);
     return 1;
 }
+/* A part of a build batch at its take grows into the section's room (uirep_take_fill): the front of the next
+ * queued part of its own batch moves into it, up to UIREP_EVENT_MAX. Every part keeps its index, its batch's
+ * part count and at least one byte, so the parts and the bytes every client joins stay the same; only where
+ * the cuts fall moves, and a part never grows past what a later tick with less room could carry (the donor
+ * only shrinks). `room`: the longest this event may be in the section. The bytes moved, 0 = none. */
+static unsigned uirep_part_grow(uirep_event *e, uirep_event *next, unsigned room) {
+    const unsigned head = uibuild_part_head(), w = (head - 1u) / 2u; /* seq, index, count: w bytes each */
+    if ((head != 3u && head != 5u) || e->op != UIBUILD_OP_PART || next->op != UIBUILD_OP_PART ||
+        e->length <= head || next->length <= head + 1u || e->length >= UIREP_EVENT_MAX || room <= e->length ||
+        e->data[0] != next->data[0] || memcmp(e->data + 1u + w, next->data + 1u + w, w)) {
+        return 0;
+    }
+    unsigned index = 0, after = 0;
+    for (unsigned i = 0; i < w; i++) {
+        index |= (unsigned)e->data[1u + i] << (8u * i);
+        after |= (unsigned)next->data[1u + i] << (8u * i);
+    }
+    if (after != index + 1u) {
+        return 0;
+    } /* not the next part of the same batch */
+    unsigned m = UIREP_EVENT_MAX - e->length;
+    if (m > room - e->length) {
+        m = room - e->length;
+    }
+    if (m > next->length - head - 1u) {
+        m = next->length - head - 1u;
+    }
+    memcpy(e->data + e->length, next->data + head, m);
+    memmove(next->data + head, next->data + head + m, next->length - head - m);
+    e->length = (unsigned char)(e->length + m);
+    next->length = (unsigned char)(next->length - m);
+    return m;
+}
+/* Whether a queued event is a bulk lane reference (UIREP_LANE_REF) and, if so, its record's name into id. */
+static int uirep_lane_ref(const uirep_event *e, unsigned char id[BLANE_ID]) {
+    if (e->op != UIBUILD_OP_PART || e->length != UIREP_LANE_REF || e->data[1] || e->data[2] || e->data[3] ||
+        e->data[4]) {
+        return 0;
+    }
+    memcpy(id, e->data + 5, BLANE_ID);
+    return 1;
+}
+/* The taken events (their places from the queue's head, ascending) leave the queue; events that stayed
+ * between them (a bulk lane reference waiting, the build events behind it) move up behind the rest, in their
+ * order. */
+static void uirep_take_out(const unsigned *pick, unsigned count) {
+    if (pick[count - 1u] != count - 1u) {
+        unsigned w = pick[count - 1u], p = count;
+        for (unsigned q = pick[count - 1u] + 1u; q-- > 0;) {
+            if (p && pick[p - 1u] == q) {
+                --p;
+                continue;
+            }
+            if (w != q) {
+                uirep_queue[(uirep_queue_head + w) % UIREP_QUEUE] =
+                        uirep_queue[(uirep_queue_head + q) % UIREP_QUEUE];
+            }
+            --w;
+        }
+    }
+    uirep_queue_head = (uirep_queue_head + count) % UIREP_QUEUE;
+    uirep_queue_count -= count;
+}
+/* The three takes: a step's section as before (uirep_take); its size only, nothing taken (uirep_take_room,
+ * the mux's first pass); a step's section whose build parts grow into the room (uirep_take_fill, the mux's
+ * last pass, after every other input section took the room it had before). */
+enum {
+    UIREP_TAKE_STEP = 0,
+    UIREP_TAKE_FILL = 1,
+    UIREP_TAKE_ROOM = 2
+};
+static unsigned uirep_take_as(uint64_t tick, unsigned budget, unsigned char *out, int mode);
 /* This tick's section of the queued events that fit (Lua, the mux's proposal): 0 = nothing this tick. */
 static unsigned uirep_take(uint64_t tick, unsigned budget, unsigned char *out) {
+    return uirep_take_as(tick, budget, out, UIREP_TAKE_STEP);
+}
+static unsigned uirep_take_fill(uint64_t tick, unsigned budget, unsigned char *out) {
+    return uirep_take_as(tick, budget, out, UIREP_TAKE_FILL);
+}
+static unsigned uirep_take_room(uint64_t tick, unsigned budget) {
+    return uirep_take_as(tick, budget, NULL, UIREP_TAKE_ROOM);
+}
+/* The queued events one take carries, from the head, within budget, written into out (when given) from *at:
+ * their places into pick, their count. A bulk lane reference waits for its OK (blane_ok); build events wait
+ * behind it, the other families' pass it. */
+static unsigned uirep_take_pick(unsigned budget, unsigned char *out, int mode,
+                                unsigned pick[UIREP_EVENTS_MAX], unsigned *at_io) {
+    unsigned at = *at_io, count = 0, held = 0;
+    for (unsigned q = 0; q < uirep_queue_count && count < UIREP_EVENTS_MAX; q++) {
+        uirep_event *e = &uirep_queue[(uirep_queue_head + q) % UIREP_QUEUE];
+        unsigned char lane_id[BLANE_ID];
+        if (held && e->op == UIBUILD_OP_PART) {
+            continue;
+        }
+        if (uirep_lane_ref(e, lane_id) && !blane_ok(lane_id)) {
+            held = 1;
+            continue;
+        }
+        if (at + 2u + e->length > budget) {
+            break;
+        }
+        if (mode == UIREP_TAKE_FILL && q + 1u < uirep_queue_count) {
+            uirep_part_grow(e, &uirep_queue[(uirep_queue_head + q + 1u) % UIREP_QUEUE], budget - at - 2u);
+        }
+        if (out) {
+            out[at] = e->op;
+            out[at + 1] = e->length;
+            memcpy(out + at + 2, e->data, e->length);
+        }
+        at += 2u + e->length;
+        pick[count++] = q;
+    }
+    if (held && mode != UIREP_TAKE_ROOM && out) {
+        ++blane.refs_held;
+    }
+    *at_io = at;
+    return count;
+}
+static unsigned uirep_take_as(uint64_t tick, unsigned budget, unsigned char *out, int mode) {
     if (budget > UIREP_SECTION_MAX) {
         budget = UIREP_SECTION_MAX;
     }
@@ -162,27 +279,20 @@ static unsigned uirep_take(uint64_t tick, unsigned budget, unsigned char *out) {
     if (!uirep_queue_count) {
         return 0;
     }
-    while (count < uirep_queue_count && count < UIREP_EVENTS_MAX) {
-        const uirep_event *e = &uirep_queue[(uirep_queue_head + count) % UIREP_QUEUE];
-        if (at + 2u + e->length > budget) {
-            break;
-        }
-        out[at] = e->op;
-        out[at + 1] = e->length;
-        memcpy(out + at + 2, e->data, e->length);
-        at += 2u + e->length;
-        ++count;
-    }
+    unsigned pick[UIREP_EVENTS_MAX];
+    count = uirep_take_pick(budget, out, mode, pick, &at);
     if (!count) {
         InterlockedIncrement64(&uirep_waits);
         return 0;
     }
+    if (mode == UIREP_TAKE_ROOM || !out) {
+        return at;
+    } /* its size: the events stay queued */
     out[0] = UIREP_VERSION;
     out[1] = (unsigned char)tick;
     out[2] = (unsigned char)(tick >> 8);
     out[3] = (unsigned char)count;
-    uirep_queue_head = (uirep_queue_head + count) % UIREP_QUEUE;
-    uirep_queue_count -= count;
+    uirep_take_out(pick, count);
     InterlockedExchangeAdd64(&uirep_taken, (LONG64)count);
     return at;
 }

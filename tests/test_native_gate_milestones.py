@@ -222,6 +222,23 @@ class ContinueBlockTests(unittest.TestCase):
         for bad in ('1', [9], [-1], [True], [1.0]):
             with self.assertRaisesRegex(milestones.MilestoneError, 'missions'):
                 milestones.check_continue(dict(self.block(), missions=bad))
+        # each saved mission's [main type, name] (x4ls continue), the probe's key: any name as a Lua string of its bytes
+        keys = [['plot', "The Queen's Herald"], ['guidance', 'Guidance'], ['-', 'a "b" \\ ]] \n\u00e9']]
+        line, = milestones.continue_lines({'continue': dict(self.block(), missions=[0, 0, 2], mission_keys=keys)})
+        self.assertTrue(line.endswith(',missions={0,0,2},mission_keys={{"plot","The Queen\\039s Herald"},{"guidance","Guidance"},'
+                                      '{"-","a \\034b\\034 \\092 \\093\\093 \\010\\195\\169"}}}'), line)
+        from lupa.luajit21 import LuaRuntime
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('X4LAN_CONFIG={}\n' + line)
+        got = lua.eval('X4LAN_CONFIG.native_gate_continue.mission_keys')
+        self.assertEqual([[got[i][1], got[i][2]] for i in (1, 2, 3)], keys)   # the very text, byte for byte
+        for bad in ([['plot', 'a']], [['plot', 'a'], ['plot', 'b']], [['pl ot', 'a']] * 3, [['plot', 1]] * 3, [('plot', 'a')] * 3,
+                    [['plot', 'a' * 1025]] * 3, 'x'):
+            with self.assertRaisesRegex(milestones.MilestoneError, 'mission_keys'):
+                milestones.check_continue(dict(self.block(), missions=[0, 0, 2], mission_keys=bad))
+        self.assertEqual(milestones.check_continue(dict(self.block(), missions=[0, 0, 2], mission_keys=keys))['mission_keys'], keys)
+        with self.assertRaisesRegex(milestones.MilestoneError, 'mission_keys'):   # keys without the owners
+            milestones.check_continue(dict(self.block(), mission_keys=[]))
         line, = milestones.continue_lines({'continue': self.block(active=[3, 'plot'])})
         self.assertIn("research={},active={3,'plot'}}", line)
         line, = milestones.continue_lines({'continue': self.block(post='gunnercontrol')})   # saved at a secondary post

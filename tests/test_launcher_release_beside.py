@@ -44,7 +44,7 @@ class ReleaseBeside(unittest.TestCase):
         with mock.patch.object(session.profile, 'FIRST_PROFILE', 2):
             self.assertTrue(session.frees_last_client(False, False))
         source = (ROOT / 'src/lockstep/launcher/session.py').read_text(encoding='utf-8')
-        self.assertIn('if k != local[-1] or frees_last_client(remote, opened):', source)
+        self.assertIn('frees = k != local[-1] or frees_last_client(remote, opened)', source)
 
     def test_it_reports_without_a_log_of_its_own(self):
         out = io.StringIO()

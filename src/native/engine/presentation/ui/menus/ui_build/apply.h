@@ -32,6 +32,47 @@ static void uibuild_read_check(uibuild_rx *x, const unsigned char *body) {
         x->want_hash |= (uint64_t)body[4 + i] << (8 * i);
     }
 }
+/* A reference to a record of the bulk lane (UIBUILD_LANE_REF), at its apply: the whole batch at once, from
+ * the bytes every client acknowledged before the reference was taken into an input. A client without them
+ * stops (-2): the others hold and apply them, so going on here would part the worlds. */
+static int uibuild_lane_part(unsigned slot, uibuild_rx *x, const unsigned char *data, unsigned n,
+                             const char **why) {
+    static unsigned char record[UIBUILD_LONG_CHECK + UIBUILD_BATCH_CAP];
+    unsigned length = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        length |= (unsigned)data[UIBUILD_LONG_HEAD + BLANE_ID + i] << (8 * i);
+    }
+    InterlockedIncrement64(&uibuild_parts_in);
+    if (x->state == UIBUILD_RX_READY || x->state == UIBUILD_RX_LUA) {
+        *why = "ui_build_overlap";
+        return -2;
+    }
+    if (x->state == UIBUILD_RX_PARTS) {
+        InterlockedIncrement64(&uibuild_torn);
+    }
+    x->state = UIBUILD_RX_IDLE;
+    if (n != UIBUILD_LANE_REF || length <= UIBUILD_LONG_CHECK ||
+        length - UIBUILD_LONG_CHECK > sizeof(x->buf) || length - UIBUILD_LONG_CHECK > uibuild_batch_limit()) {
+        *why = "ui_build_batch";
+        return -2;
+    }
+    if (blane_get(data + UIBUILD_LONG_HEAD, record, sizeof(record)) != length) {
+        *why = "bulk_lane_missing";
+        return -2;
+    }
+    x->state = UIBUILD_RX_PARTS;
+    x->seq = data[0];
+    x->count = 1;
+    x->next = 1;
+    x->want_length = 0;
+    x->want_hash = 0;
+    uibuild_read_check(x, record);
+    memcpy(x->buf, record + UIBUILD_LONG_CHECK, length - UIBUILD_LONG_CHECK);
+    x->length = length - UIBUILD_LONG_CHECK;
+    x->last_tick = uibuild_stream.part_tick;
+    ++blane.refs_in;
+    return uibuild_finish_parts(slot, x, why);
+}
 /* One part, in the probe's frame on every client, in the slot's order: 1 = the batch is whole and checked,
  * 0 = more to come, -1 = dropped (a torn batch: the same parts on every client, so dropped everywhere),
  * -2 = stop (malformed). */
@@ -47,6 +88,9 @@ static int uibuild_part(unsigned slot, const unsigned char *data, unsigned n, co
     const unsigned head = uibuild_stream.enabled ? UIBUILD_LONG_HEAD : UIBUILD_PART_HEAD, seq = data[0];
     const unsigned index = uibuild_stream.enabled ? (unsigned)(data[1] | data[2] << 8) : data[1],
                    count = uibuild_stream.enabled ? (unsigned)(data[3] | data[4] << 8) : data[2];
+    if (uibuild_stream.enabled && !index && !count) {
+        return uibuild_lane_part(slot, x, data, n, why);
+    }
     const unsigned char *body = data + head;
     unsigned length = n - head;
     InterlockedIncrement64(&uibuild_parts_in);

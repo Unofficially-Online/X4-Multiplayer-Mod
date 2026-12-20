@@ -28,7 +28,7 @@ RECIPE_KIND = 'x4ls-play-recipe'     # tools/build_play_overlay.py RECIPE_KIND, 
 RECIPE_VERSION = 1
 JOURNAL_MB = 128                     # a relay's input journal here: at most this many MB (it goes with its game)
 TICK_MAX = 8388607                   # the pilot window bound (players/input/pilot_inputs.h PILOT_TICK_MAX)
-TICK_RATES = tuple(range(20, 61))   # the relay's --tick-hz choices: any whole rate 20..60 (core/tick.h)
+TICK_RATES = tuple(range(20, 121))   # the relay's --tick-hz choices: any whole rate 20..120 (core/tick.h)
 LOOKAHEAD_MAX = 8                    # the relay's --lookahead bound
 SETS_MAX = 1024
 SET_TEXT_MAX = 512
@@ -170,7 +170,7 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
         raise RecipeError('an adaptive window needs a game without drop-in slots on one platform')
     if recipe_window == 'adaptive' or (adaptive and recipe_window is None and not fixed_only):
         return RelaySettings(players=players, open_slots=(), ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz,
-                             lookahead=session.ADAPTIVE_KMAX, adaptive=True, tick_dynamic=tick_dynamic,
+                             lookahead=session.adaptive_kmax(tick_dynamic=tick_dynamic), adaptive=True, tick_dynamic=tick_dynamic,
                              p2p=set_value(sets, 'native_gate_p2p') == 'true')
     lookahead = int_setting(sets, 'native_gate_lookahead', range(1, LOOKAHEAD_MAX + 1))
     return RelaySettings(players=players, open_slots=tuple(sorted(set(opened))),

@@ -27,7 +27,7 @@ pub enum Chain {
 }
 
 /// A chain's first object without a NavigationController and its controller's vtable RVA.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChainObject {
     /// The first class-0x49 link without one, NULL none.
     pub object: Address,

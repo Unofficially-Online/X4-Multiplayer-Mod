@@ -85,6 +85,7 @@ class Base(unittest.TestCase):
         self.local = self.root / 'local'
         self.writes = Writes()
         env = {k: v for k, v in os.environ.items() if k not in ('X4LS_EXTRA_EXTENSIONS', 'X4LS_UNIVERSE')}
+        env['X4MP_CONTINUE_APART'] = '0'   # the stand-ins of these tests are in this process only
         env['X4LS_GAMEDATA'] = str(self.cache)
         for patch in (mock.patch.dict(os.environ, env, clear=True),
                       mock.patch.object(gamedata, 'write_tree', self.writes),

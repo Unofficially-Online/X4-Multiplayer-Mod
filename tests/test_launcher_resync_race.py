@@ -40,6 +40,9 @@ class PressSaveTests(unittest.TestCase):
         self.run.mkdir()
         self.words, self.shown, self.lines = [], [], []
         self.clock = Clock()
+        kept = rejoin.RESYNC_T0[0]
+        rejoin.RESYNC_T0[0] = None   # no resync left running by an earlier test
+        self.addCleanup(rejoin.RESYNC_T0.__setitem__, 0, kept)
 
     def watch(self):
         def told(word):
@@ -144,6 +147,31 @@ class PressSaveTests(unittest.TestCase):
         w.poll()
         self.assertEqual(self.words[-1][:1], '2')
         self.assertEqual(w.saved['tick'], 1483)
+
+    def test_a_press_let_go_closes_the_resync_for_the_report_work(self):
+        """A press let go (its save never came) or cancelled: the game goes on, so the report work that waits while a
+        resync runs (rejoin.resync_running) goes on now, not RESYNC_QUIET_MAX_S (600 s) after the press."""
+        w = self.watch()
+        w.client_line(1, PRESS_1)
+        w.client_line(1, ASKED_1)
+        w.request(True)
+        w.poll()
+        self.assertEqual(w.phase, 'saving')
+        self.assertIsNotNone(rejoin.RESYNC_T0[0])
+        self.clock.now += rejoin.SAVE_WORD_S + 1
+        w.poll()
+        self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
+        self.assertIsNone(rejoin.RESYNC_T0[0])
+        self.assertFalse(rejoin.resync_running())
+        w.client_line(1, PRESS_2)                                           # the next press: a new timetable
+        w.request(True)
+        w.poll()
+        self.assertEqual(w.phase, 'saving')
+        self.assertIsNotNone(rejoin.RESYNC_T0[0])
+        w.cancel = True                                                     # cancelled while saving: closed too
+        w.poll()
+        self.assertEqual((w.phase, self.words[-1]), ('cancelled', '0'))
+        self.assertIsNone(rejoin.RESYNC_T0[0])
 
     def test_saving_not_possible_says_why_on_the_hosts_page_and_waits(self):
         """X4 refuses the press's save (its rows: is_saving_possible_<n>): the host's line says so at once with what to

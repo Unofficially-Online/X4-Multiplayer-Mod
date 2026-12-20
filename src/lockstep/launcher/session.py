@@ -245,7 +245,8 @@ def free_udp_port(tcp_bind=None):
 
 def x4_running():
     out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq X4.exe', '/FO', 'CSV', '/NH'],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, errors='replace',
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ''
     return '"X4.exe"' in out
 
 
@@ -256,8 +257,8 @@ def other_clients(timeout=None):
     timeout: seconds for PowerShell's answer (subprocess.TimeoutExpired after them); None waits as long as it takes."""
     out = subprocess.run(['powershell', '-NoProfile', '-Command',
                           "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }"],
-                         capture_output=True, text=True, timeout=timeout,
-                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+                         capture_output=True, text=True, errors='replace', timeout=timeout,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ''
     found = []
     for line in out.splitlines():
         pid, _, command = line.partition('|')
@@ -290,6 +291,79 @@ def release_beside(own, log=print):
                 continue
             if freed:
                 log(f'beside X4 pid {pid}: released {freed} instance mutex handle(s)')
+
+
+def parallel_start():
+    """Whether this PC's clients start together (the owner, 19 Dec: 'launch them both at the same time instead of
+    waiting for each to load'). X4 holds its instance mutex EGOSOFT_X4_INSTANCE from its first seconds; the launcher
+    freed it only at each client's start menu and so started the next client 36-66 s later. Together: each client's
+    mutex is freed as soon as X4 made it (free_own_mutex) and the next client starts at once.
+    X4LS_PARALLEL_START=0: one client after the other, as before."""
+    return os.environ.get('X4LS_PARALLEL_START', '1') != '0'
+
+
+def free_own_mutex(proc, interval=0.1, limit=60):
+    """Close X4's instance mutex in this launcher's own client the moment X4 has made it: its handles are looked at
+    every `interval` s from its start (the main 13:46: 'as soon as it exists'), for at most `limit` s. Returns
+    (handles closed, seconds after the start, looks); 0 closed when X4 ended first or never made it in that time (then
+    the next start's release_beside frees it)."""
+    started = time.time()
+    for looks in range(1, int(limit / interval) + 1):
+        if proc.poll() is not None:
+            return 0, time.time() - started, looks
+        try:
+            freed = instance.release_instance_mutex(proc.pid)
+        except OSError:
+            freed = 0
+        if freed:
+            return freed, time.time() - started, looks
+        time.sleep(interval)
+    return 0, time.time() - started, int(limit / interval)
+
+
+def clock():
+    """Wall clock with milliseconds for the start lines (the together start is measured in them)."""
+    now = time.time()
+    return time.strftime('%H:%M:%S', time.localtime(now)) + f'.{int(now * 1000) % 1000:03d}'
+
+
+class start_lock:
+    """One X4 start per PC at a time across launchers (19 Dec 13:21: two sessions started an X4 in the same second;
+    each ran release_beside before the other's X4 existed, and the later X4 found the earlier one's instance mutex:
+    'Game is already running!', exit 50, a message box on the player's main display). A named kernel mutex held from
+    release_beside until this X4's own mutex is freed; Windows frees it if this launcher dies; elsewhere a no-op."""
+    NAME = 'Local\\X4LS_X4_START'
+
+    def __init__(self, log=print, timeout=300):
+        self.log, self.timeout, self.handle = log, timeout, None
+
+    def __enter__(self):
+        if os.name != 'nt':
+            return self
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.CreateMutexW.restype = ctypes.c_void_p
+        handle = k.CreateMutexW(None, False, self.NAME)
+        if not handle:
+            return self
+        waited = time.time()
+        if k.WaitForSingleObject(ctypes.c_void_p(handle), int(self.timeout * 1000)) in (0, 0x80):   # owned / abandoned
+            self.handle = handle
+            if time.time() - waited > 1:
+                self.log(f'X4 start lock: waited {time.time() - waited:.0f} s for another launcher\'s X4 start')
+        else:
+            k.CloseHandle(ctypes.c_void_p(handle))
+            self.log(f'X4 start lock: not had in {self.timeout} s; starting anyway')
+        return self
+
+    def __exit__(self, *exc):
+        if self.handle:
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.ReleaseMutex(ctypes.c_void_p(self.handle))
+            k.CloseHandle(ctypes.c_void_p(self.handle))
+            self.handle = None
+        return False
 
 
 def overlay_tick_hz(overlay):
@@ -343,25 +417,43 @@ def play_settings(overlay, clients=2):
 # client decide it from the same overlay (the master's relay from the start it announces: relays.recipe_settings).
 ADAPTIVE_KMAX = 8            # the relay's --lookahead: k=8 covers about a 250 ms round trip at 30 Hz
 ADAPTIVE_KMAX_60HZ = 12      # with X4LS_RATE_60HZ=1: k up to 12 covers 150 ms RTT at 60 Hz (k=10) without deadlock
+ADAPTIVE_KMAX_120HZ = 24     # with 120 Hz dynamic range: k up to 24 covers ~190 ms WAN RTT at 120 Hz without capping Hz
 ADAPTIVE_SLACK = 1           # pilot delay ticks above k+2 for an internet link (plan k > 1): room to raise k mid-session
 ADAPTIVE_PILOT_MAX = 10      # the own-ship prediction's horizon cap (probe: native_gate_own_predict_horizon 10)
 ADAPTIVE_PILOT_MAX_60HZ = 14 # with X4LS_RATE_60HZ=1: kmax + 2 (within PILOT_DELAY_MAX = 30)
+ADAPTIVE_PILOT_MAX_120HZ = 26 # with 120 Hz dynamic range: kmax + 2 (within PILOT_DELAY_MAX = 30)
 
 
-def adaptive_kmax(environ=None):
-    """Active protocol 5 lookahead ceiling: 12 when X4LS_RATE_60HZ=1, else default ADAPTIVE_KMAX (8)."""
+def _dynamic_max_hz(tick_dynamic=None):
+    """Upper Hz bound of a 'MIN:MAX' dynamic range string, or 0."""
+    if not tick_dynamic:
+        return 0
+    _, sep, hi = str(tick_dynamic).strip().strip("'\"").partition(':')
+    return int(hi) if sep and hi.isdigit() else 0
+
+
+def adaptive_kmax(environ=None, tick_dynamic=None):
+    """Active protocol 5 lookahead ceiling: 24 when 120 Hz range/mode is active, 12 when X4LS_RATE_60HZ=1, else ADAPTIVE_KMAX (8)."""
     env = os.environ if environ is None else environ
-    return ADAPTIVE_KMAX_60HZ if env.get('X4LS_RATE_60HZ') == '1' else ADAPTIVE_KMAX
+    if env.get('X4MP_RATE_120HZ') == '1' or _dynamic_max_hz(tick_dynamic) > 60:
+        return ADAPTIVE_KMAX_120HZ
+    if env.get('X4LS_RATE_60HZ') == '1':
+        return ADAPTIVE_KMAX_60HZ
+    return ADAPTIVE_KMAX
 
 
-def adaptive_pilot_max(environ=None):
-    """Active protocol 5 pilot delay cap: 14 when X4LS_RATE_60HZ=1, else default ADAPTIVE_PILOT_MAX (10)."""
+def adaptive_pilot_max(environ=None, tick_dynamic=None):
+    """Active protocol 5 pilot delay cap: 26 when 120 Hz range/mode is active, 14 when X4LS_RATE_60HZ=1, else ADAPTIVE_PILOT_MAX (10)."""
     env = os.environ if environ is None else environ
-    return ADAPTIVE_PILOT_MAX_60HZ if env.get('X4LS_RATE_60HZ') == '1' else ADAPTIVE_PILOT_MAX
+    if env.get('X4MP_RATE_120HZ') == '1' or _dynamic_max_hz(tick_dynamic) > 60:
+        return ADAPTIVE_PILOT_MAX_120HZ
+    if env.get('X4LS_RATE_60HZ') == '1':
+        return ADAPTIVE_PILOT_MAX_60HZ
+    return ADAPTIVE_PILOT_MAX
 
 
 def adaptive_start_hz(environ=None):
-    """Initial tick rate under X4LS_RATE_60HZ=1: X4LS_RATE_START_HZ (20..60) if set, else 60 Hz; None when off."""
+    """Initial tick rate under X4LS_RATE_60HZ=1: X4LS_RATE_START_HZ (20..120) if set, else 60 Hz; None when off."""
     env = os.environ if environ is None else environ
     if env.get('X4LS_RATE_60HZ') != '1':
         return None
@@ -371,9 +463,9 @@ def adaptive_start_hz(environ=None):
     try:
         hz = int(raw)
     except ValueError:
-        raise SystemExit(f'X4LS_RATE_START_HZ must be a whole number 20..60, not {raw!r}') from None
-    if not 20 <= hz <= 60:
-        raise SystemExit(f'X4LS_RATE_START_HZ must be 20..60, not {hz}')
+        raise SystemExit(f'X4LS_RATE_START_HZ must be a whole number 20..120, not {raw!r}') from None
+    if not 20 <= hz <= 120:
+        raise SystemExit(f'X4LS_RATE_START_HZ must be 20..120, not {hz}')
     return hz
 # Relay forwarding (protocol 5 extension 2, docs/LOCKSTEP-NSLOT-WIRE.txt FORWARDING): every proposal goes on to the other
 # players at once and the input lag covers the slowest pair of players through the relay, not each one's round trip.
@@ -511,23 +603,31 @@ def measured_window_ok(overlay):
     return fixed_window_reason(text, allowed=('native_gate_join',)) is None
 
 
-def adaptive_tail():
+def adaptive_tail(tick_dynamic=None):
     """The client config lines of an adaptive session (after the overlay's own, so they win)."""
     start_hz = adaptive_start_hz()
     return (f"X4LAN_CONFIG.native_gate_lookahead = 'adaptive'\n"
-            f'X4LAN_CONFIG.native_gate_lookahead_max = {adaptive_kmax()}\n'
+            f'X4LAN_CONFIG.native_gate_lookahead_max = {adaptive_kmax(tick_dynamic=tick_dynamic)}\n'
             + (f'X4LAN_CONFIG.native_gate_tick_hz = {start_hz}\n' if start_hz is not None else '')
             + ('X4LAN_CONFIG.native_gate_adaptive_forward = true\n' if ADAPTIVE_FORWARD else '')
             + ('X4LAN_CONFIG.native_gate_p2p = true\n' if ADAPTIVE_P2P else '')
             + ('X4LAN_CONFIG.native_gate_pilot_early = true\n' if PILOT_EARLY else ''))
 
 
-def adaptive_relay_args(overlay=None):
+# The bulk lane (tools/dev/native_gate_bulk_lane.py, core/net/bulk_lane.h): a station plan's batch crosses once beside the
+# inputs and the input carries only its name. On by default; X4LS_BULK_LANE=0 leaves the relay's --bulk-lane out (the gates
+# then never hear NGBLON and send batches as in-input parts, as before).
+def bulk_lane_switch(environ):
+    return environ.get('X4LS_BULK_LANE', '1') != '0'
+
+
+def adaptive_relay_args(overlay=None, tick_dynamic=None):
     """The relay's protocol 5 options of an adaptive session: the plan at tick 0, raises during the session (pilot records
     refuse lowering), and the slack only where the link needs more than the LAN window."""
-    return (['--lookahead', str(adaptive_kmax()), '--adaptive', '--adaptive-changes', '--adaptive-raise-settle', '2',
-             '--adaptive-slack', str(ADAPTIVE_SLACK), '--adaptive-pilot-max', str(adaptive_pilot_max())]
+    return (['--lookahead', str(adaptive_kmax(tick_dynamic=tick_dynamic)), '--adaptive', '--adaptive-changes', '--adaptive-raise-settle', '2',
+             '--adaptive-slack', str(ADAPTIVE_SLACK), '--adaptive-pilot-max', str(adaptive_pilot_max(tick_dynamic=tick_dynamic))]
             + (['--adaptive-forward'] if ADAPTIVE_FORWARD else [])
+            + (['--bulk-lane'] if bulk_lane_switch(os.environ) else [])
             + p2p_relay_args(os.environ, overlay)
             + (['--adaptive-early'] if PILOT_EARLY else [])
             + (['--adaptive-delay'] if PILOT_EARLY and os.environ.get('X4LS_DELAY_FOLLOWS', '1') != '0' else [])
@@ -616,6 +716,7 @@ def relay_command(o, port, token, run):
     if tick_hz != 60:
         cmd += ['--tick-hz', str(tick_hz)]
     # The dynamic step rate (native_gate_tick_dynamic): protocols 4 and 5; not in a journal replay (its rate is the record's).
+    dynamic = ''
     if (o.adaptive or o.lookahead) and not any(str(a).startswith(('--tick-dynamic', '--replay-journal')) for a in o.relay_args):
         dynamic = overlay_tick_dynamic(o.overlay, tick_hz) if o.tick_dynamic is None else o.tick_dynamic
         if dynamic:
@@ -627,7 +728,7 @@ def relay_command(o, port, token, run):
     if o.play:
         cmd.append('--keep-going')  # a clock split is a notice too
     if o.adaptive:
-        cmd += adaptive_relay_args(o.overlay)
+        cmd += adaptive_relay_args(o.overlay, tick_dynamic=dynamic)
     elif o.lookahead:
         cmd += ['--lookahead', str(o.lookahead)]
     if o.adaptive or o.lookahead:
@@ -735,7 +836,7 @@ FIRST_WAIT_MS = 900000
 OWN_RELAY_LOAD_ALIVE_MS = FIRST_WAIT_MS - 60000
 
 
-def client_tail(arm_at=None, checkpoint_at=None, relay_host=None, adaptive=False, window=None):
+def client_tail(arm_at=None, checkpoint_at=None, relay_host=None, adaptive=False, window=None, tick_dynamic=None):
     """The config lines x4ls adds to every client: arm timing, a checkpoint, a relay on another PC, the adaptive window."""
     # slack for different load times, longer than a hot join's longest pause (hotjoin.JOIN_TIMING: 180 s), and well
     # above the relay's drop of a player that never reaches the first step (native_gate_adaptive.LOAD_DROP_S): with
@@ -753,7 +854,7 @@ def client_tail(arm_at=None, checkpoint_at=None, relay_host=None, adaptive=False
             raise SystemExit(f'relay host must be a dotted IPv4 address, not {relay_host!r}')
         tail += f"X4LAN_CONFIG.native_gate_relay_host = '{relay_host}'\n"
     if adaptive:
-        tail += adaptive_tail()
+        tail += adaptive_tail(tick_dynamic=tick_dynamic)
     elif window:
         tail += window_tail(window)
     return tail + test_desync_tail() + test_script_tail() + test_restart_tail() + parked_tail()
@@ -1482,23 +1583,36 @@ def run(o: Options, log=print):
         placed = threading.Event()
         if o.display or not o.focus:
             start_placer(o, clients, placed)
-        parallel = (
-            o.parallel_boot or os.environ.get('X4LS_PARALLEL_BOOT', '').strip().lower() in ('1', 'true', 'yes')
-        ) and not o.steam_fix
-        pending_menu = []
-        staged_local = []
+        together = (parallel_start() or o.parallel_boot) and len(local) > 1   # one local client: as before
+        ready = []   # together: (k, view, profile, frees) once every view and profile is made; the X4 starts follow back to back
+
+        def launch(k, view, profile_id):
+            if o.steam_fix:
+                steam.fix(o.state / 'steam-fix.json')  # Steam can reset it once a client connects
+            release_beside(set(state['pids']), log)
+            launch_memory_floor(k, log)
+            head_shake_view(view, k, log)
+            proc = subprocess.Popen(client_command(view, profile_id, k, seed), cwd=view, env=steam.client_environment(),
+                                    startupinfo=None if o.focus else no_activate_startup())
+            full_speed(proc)
+            clients.append((k, profile_id, proc))
+            state['pids'].append(proc.pid)
+            save_state(o, state)
+            log(f'client {k}: pid {proc.pid}, profile {profile_id}, view {view} (started {clock()})')
+            return proc
         for k in local:
             view = lanes / f'c{k}'
             game.create_view(install, view, leave_out=leave, log=log)
             state['views'].append(str(view))
             save_state(o, state)
             profile_id = profile.PROFILES[k - 1]
-            tail = client_tail(arm_at, o.checkpoint_at, o.bind if remote else None, o.adaptive, o.window)
+            dynamic = overlay_tick_dynamic(o.overlay, o.tick_hz or overlay_tick_hz(o.overlay)) if o.tick_dynamic is None else o.tick_dynamic
+            tail = client_tail(arm_at, o.checkpoint_at, o.bind if remote else None, o.adaptive, o.window, tick_dynamic=dynamic)
             tail += timelines.test_line(k, log)   # a test client's Timelines progress (X4LS_TEST_TIMELINES), else none
             if resync:
                 tail += PLAY_RESYNC_LINE + play_restart_line(run_dir)
             if o.inplace:   # the pages say X4 stays open while a continued game can load in place
-                tail = inplace.with_left(tail, o.inplace_left)
+                tail = inplace.with_again(inplace.with_left(tail, o.inplace_left), o.inplace_left)
             config_tails[k] = tail
             target = extension.compose(o.overlay, view / 'extensions', k, port, token, o.clients, profile_id=profile_id,
                                        config_tail=tail)
@@ -1516,41 +1630,32 @@ def run(o: Options, log=print):
                 log(f'client {k}: save texts {profile.save_text}')
             if own:
                 log(f'client {k}: {profile.last_note} (X4LS_TEST_OWN_PROFILE, test)')
-            staged_local.append((k, view, profile_id))
-        for k, view, profile_id in staged_local:
-            if o.steam_fix:
-                steam.fix(o.state / 'steam-fix.json')  # Steam can reset it once a client connects
-            release_beside(set(state['pids']), log)
-            launch_memory_floor(k, log)
-            head_shake_view(view, k, log)
-            proc = subprocess.Popen(client_command(view, profile_id, k, seed), cwd=view, env=steam.client_environment(),
-                                    startupinfo=None if o.focus else no_activate_startup())
-            full_speed(proc)
-            clients.append((k, profile_id, proc))
-            state['pids'].append(proc.pid)
-            save_state(o, state)
-            log(f'client {k}: pid {proc.pid}, profile {profile_id}, view {view}')
-            needs_release = k != local[-1] or frees_last_client(remote, opened)
-            if parallel and len(local) > 1:
-                released = instance.wait_and_release_instance_mutex(proc.pid, proc=proc) if needs_release else 0
-                if not needs_release or released > 0:
-                    if released > 0:
-                        log(f'client {k}: released {released} instance mutex handle(s) early (parallel boot)')
-                    pending_menu.append((k, profile_id, proc, False))
-                    continue
-                log(f'client {k}: early mutex wait timed out; falling back to start-menu wait')
+            frees = k != local[-1] or frees_last_client(remote, opened)  # X4 refuses to start while another process holds EGOSOFT_X4_INSTANCE
+            if together:
+                ready.append((k, view, profile_id, frees))
+                continue
+            proc = launch(k, view, profile_id)
             # Start the next client only once this one has reached the start menu.
             wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{k}.log', 'Entering startmenu', proc, 180)
+            log(f'client {k}: at the start menu ({clock()})')
             if arm_at and time.time() > arm_at - 5:
                 raise SystemExit(f'client {k} reached the start menu after the common arm time; raise --startup')
-            if needs_release:  # X4 refuses to start while another process holds EGOSOFT_X4_INSTANCE
+            if frees:
                 log(f'client {k}: released {instance.release_instance_mutex(proc.pid)} instance mutex handle(s)')
-        for k, profile_id, proc, still_release in pending_menu:
-            wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{k}.log', 'Entering startmenu', proc, 180)
-            if arm_at and time.time() > arm_at - 5:
-                raise SystemExit(f'client {k} reached the start menu after the common arm time; raise --startup')
-            if still_release:
-                log(f'client {k}: released {instance.release_instance_mutex(proc.pid)} instance mutex handle(s)')
+        for k, view, profile_id, frees in ready:   # together: one X4 start after the other, each as soon as the one before made its mutex
+            with start_lock(log):
+                proc = launch(k, view, profile_id)
+                if frees:   # freed the moment X4 made it: the next client starts now, not at this one's start menu
+                    freed, after, looks = free_own_mutex(proc)
+                    log(f'client {k}: released {freed} instance mutex handle(s) {after * 1000:.0f} ms after its start '
+                        f'({looks} look(s), {clock()})')
+        if together:   # every client loads at the same time; each one's start menu in its own time
+            for k, profile_id, proc in clients:
+                wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{k}.log', 'Entering startmenu', proc, 180)
+                log(f'client {k}: at the start menu ({clock()})')
+                if arm_at and time.time() > arm_at - 5:
+                    raise SystemExit(f'client {k} reached the start menu after the common arm time; raise --startup')
+            log(f'all {len(clients)} local client(s) at the start menu (started together, {clock()})')
         placed.set()
         # The arm time was budgeted before any client started (--startup a client). With every player on this PC they
         # are all at their start menus now: name an earlier common second in each profile (the probe asks
@@ -1703,8 +1808,9 @@ def join(o: JoinOptions, log=print):
         # A player's own join (own settings: a drop-in or hot join from the lobby) tells its own Timelines progress; a
         # test joiner the X4LS_TEST_TIMELINES ratings of its slot, if any (timelines.py).
         progress = timelines.own_line(log) if o.own_settings is not None else timelines.test_line(o.slot, log)
+        dynamic = overlay_tick_dynamic(o.overlay, overlay_tick_hz(o.overlay))
         target = extension.compose(o.overlay, view / 'extensions', o.slot, int(port), o.token, o.clients, profile_id=profile_id,
-                                   config_tail=client_tail(o.arm_at, relay_host=host, adaptive=o.adaptive, window=o.window)
+                                   config_tail=client_tail(o.arm_at, relay_host=host, adaptive=o.adaptive, window=o.window, tick_dynamic=dynamic)
                                    + progress + (getattr(o, 'config_extra', '') or ''))
         installed = run_dir / f'client{o.slot}' / 'installed'
         installed.mkdir(parents=True, exist_ok=True)
@@ -1747,7 +1853,10 @@ def join(o: JoinOptions, log=print):
         profile.collect(profile_id, f'x4ls-c{o.slot}.log', run_dir / f'client{o.slot}')
         profile.unstage(profile_id)
         for v in state['views']:
-            game.remove_view(v)
+            try:
+                game.remove_view(v)
+            except OSError as error:
+                log(f'{v}: game view kept for later cleanup ({error})')
         (o.state / 'session.json').unlink(missing_ok=True)
         if o.steam_fix and (o.state / 'steam-fix.json').exists():
             steam.restore(o.state / 'steam-fix.json')
@@ -1956,7 +2065,22 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
     run_dir.mkdir(parents=True, exist_ok=True)
     o = Options(clients=1, overlay=overlay, state=Path(state_dir))
     view, proc, log_name = lanes / 'capture', None, 'x4ls-capture.log'
-    game.clear_view_path(view, log)   # an ended capture's view no record names (killed, its record deleted by hand)
+    try:
+        game.clear_view_path(view, log)   # an ended capture's view no record names (killed, its record deleted by hand)
+    except SystemExit:
+        # On Wine/CrossOver (R-HW4X, R-8YEE), a running lobby X4 in c1 shares hard-linked DLL inodes with a leftover
+        # capture view, causing WinError 5 on unlink even though no X4 runs from capture itself; use a sibling lane.
+        if (os.path.lexists(view) and not game.is_link_or_reparse(view) and view.is_dir()
+                and (view / game.MARKER).is_file() and not game.view_holders(view)):
+            alt = lanes / f'capture-{os.getpid()}'
+            n = 1
+            while os.path.lexists(alt):
+                n += 1
+                alt = lanes / f'capture-{os.getpid()}-{n}'
+            log(f'{view}: leftover capture view is locked (likely Wine hard-link share); using {alt} instead')
+            view = alt
+        else:
+            raise
     state = {'run': str(run_dir), 'views': [], 'pids': [], 'relay_pid': None, 'launcher': os.getpid()}   # live while it runs
     save_state(o, state)
     try:
@@ -2033,7 +2157,10 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
         time.sleep(2)
         profile.collect(profile.CAPTURE_PROFILE, log_name, run_dir / 'client1')
         for v in state['views']:
-            game.remove_view(v)
+            try:
+                game.remove_view(v)
+            except OSError as error:
+                log(f'{v}: capture view kept for later cleanup ({error})')
         (Path(state_dir) / 'session.json').unlink(missing_ok=True)
         if steam_fix and (Path(state_dir) / 'steam-fix.json').exists():
             steam.restore(Path(state_dir) / 'steam-fix.json')

@@ -1,15 +1,19 @@
 //! Path transforms' constants, modes, outcomes, sites and records (C: determinism/navigation/path_transforms/types.h).
-use x4::data::{navigation_agent, spline_calculator, steering_flight_control_model};
+use x4::data::{
+    big_fight_behaviour, chase_behaviour, dock_behaviour, dock_path_behaviour, dock_path_behaviour_base,
+    navigation_agent, spline_calculator, steering_flight_control_model, undock_path_behaviour,
+};
 use x4::facts::Site;
 use x4::{Address, AtomicI64, Cell};
 
 /// Links a live chain is followed at most.
 pub const DEPTH: usize = 32;
-/// Sites redirected: five pathing calls, the route calculator's two calls and the Steering step's two dock calls.
-pub const SITES: usize = 9;
+/// Sites redirected: five pathing calls, the route calculator's two calls, the Steering step's two dock calls,
+/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, and ChaseBehaviour's call.
+pub const SITES: usize = 16;
 /// The route calculator's first call; it and the next are on the calculator's thread, outside any pass.
 pub const SITE_ROUTE: u32 = 5;
-/// The first dock site; sites from here on are the Steering step's.
+/// The first dock site; sites from here on are the Steering step's and the SteeringBehaviours'.
 pub const SITE_DOCK: u32 = 7;
 /// The formation call, whose calls of the window's ticks are rows.
 pub const SITE_FORMATION: u32 = 4;
@@ -102,25 +106,58 @@ pub mod row_kind {
     pub const DOCK_GATE: u32 = 3;
 }
 
-/// One redirected call: the fact of its `call rel32` and its name in rows.
+/// One redirected call: the fact of its `call rel32`, its name in rows, and whether it targets `0x3df3f0`.
 pub struct SiteCall {
     /// The call instruction (its rel32 follows the opcode).
     pub site: &'static Site,
     /// Its name in rows and the status.
     pub name: &'static str,
+    /// True when the site calls 6-arg FrameTransform (`0x3df3f0`) rather than 4-arg GetWorldTransform (`0x3dde10`).
+    pub is_frame: bool,
 }
 
-/// The nine calls of the hierarchy transform, in C's order (ptf_sites).
+/// The sixteen redirected calls, in C's order (ptf_sites).
 pub const SITE_CALLS: [SiteCall; SITES] = [
-    SiteCall { site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_NEXT, name: "walk" },
-    SiteCall { site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_END, name: "walk_end" },
-    SiteCall { site: &navigation_agent::site::POINT_SPACE_TRANSFORM_CALL, name: "point_space" },
-    SiteCall { site: &navigation_agent::proposed::site::FN_E93FD0_CALL_AGENT_SPACE, name: "agent_space" },
-    SiteCall { site: &navigation_agent::proposed::site::WINGMAN_TARGET_CALL, name: "formation" },
-    SiteCall { site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE, name: "route" },
-    SiteCall { site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE_2, name: "route_obstacle" },
-    SiteCall { site: &steering_flight_control_model::proposed::site::DOCK_POINT_CALL, name: "dock_point" },
-    SiteCall { site: &steering_flight_control_model::proposed::site::DOCK_FRAME_CALL, name: "dock_frame" },
+    SiteCall {
+        site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_NEXT,
+        name: "walk",
+        is_frame: false,
+    },
+    SiteCall {
+        site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_END,
+        name: "walk_end",
+        is_frame: false,
+    },
+    SiteCall { site: &navigation_agent::site::POINT_SPACE_TRANSFORM_CALL, name: "point_space", is_frame: false },
+    SiteCall {
+        site: &navigation_agent::proposed::site::FN_E93FD0_CALL_AGENT_SPACE,
+        name: "agent_space",
+        is_frame: false,
+    },
+    SiteCall { site: &navigation_agent::proposed::site::WINGMAN_TARGET_CALL, name: "formation", is_frame: false },
+    SiteCall { site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE, name: "route", is_frame: false },
+    SiteCall {
+        site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE_2,
+        name: "route_obstacle",
+        is_frame: false,
+    },
+    SiteCall {
+        site: &steering_flight_control_model::proposed::site::DOCK_POINT_CALL,
+        name: "dock_point",
+        is_frame: false,
+    },
+    SiteCall {
+        site: &steering_flight_control_model::proposed::site::DOCK_FRAME_CALL,
+        name: "dock_frame",
+        is_frame: false,
+    },
+    SiteCall { site: &dock_path_behaviour_base::site::DOCK_PATH_BASE_CALL, name: "dock_path_base", is_frame: false },
+    SiteCall { site: &dock_path_behaviour::site::DOCK_PATH_CALL, name: "dock_path", is_frame: false },
+    SiteCall { site: &undock_path_behaviour::site::UNDOCK_PATH_CALL, name: "undock_path", is_frame: false },
+    SiteCall { site: &dock_behaviour::site::DOCK_SETUP_CALL, name: "dock_setup", is_frame: false },
+    SiteCall { site: &dock_behaviour::site::DOCK_STEP_CALL, name: "dock_step", is_frame: false },
+    SiteCall { site: &big_fight_behaviour::site::BIG_FIGHT_CALL, name: "big_fight", is_frame: false },
+    SiteCall { site: &chase_behaviour::site::CHASE_CALL, name: "chase", is_frame: true },
 ];
 
 /// One call of a site as X4 made it: GetWorldTransform-like (a, out, b, flag); `out` is 16 floats.

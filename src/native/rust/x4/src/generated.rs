@@ -311,6 +311,24 @@ crate::handle!(
     MissionObjective
 );
 crate::handle!(
+    DockPathBehaviourBase
+);
+crate::handle!(
+    DockPathBehaviour
+);
+crate::handle!(
+    UndockPathBehaviour
+);
+crate::handle!(
+    DockBehaviour
+);
+crate::handle!(
+    BigFightBehaviour
+);
+crate::handle!(
+    ChaseBehaviour
+);
+crate::handle!(
     ScriptValueTable
 );
 crate::handle!(
@@ -523,9 +541,6 @@ crate::handle!(
 );
 crate::handle!(
     DogfightBehaviour1
-);
-crate::handle!(
-    ChaseBehaviour
 );
 crate::handle!(
     GainDistanceBehaviour
@@ -1254,9 +1269,6 @@ crate::handle!(
 );
 crate::handle!(
     BezierSpline
-);
-crate::handle!(
-    BigFightBehaviour
 );
 crate::handle!(
     Blacklist
@@ -2744,9 +2756,6 @@ crate::handle!(
     DockArea
 );
 crate::handle!(
-    DockBehaviour
-);
-crate::handle!(
     DockDoorMap
 );
 crate::handle!(
@@ -2799,9 +2808,6 @@ crate::handle!(
 );
 crate::handle!(
     ShipXs
-);
-crate::handle!(
-    UndockPathBehaviour
 );
 crate::handle!(
     BuildModule
@@ -15093,6 +15099,296 @@ pub mod nav_view {
     }
 }
 
+pub mod dock_path_behaviour_base {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Path::DockPathBehaviourBase::vfunc17 call to GetWorldTransform (site 'dock_path_base')
+        pub const DOCK_PATH_BASE_CALL: Site = Site::new(
+            0xed310b,
+            &[],
+            None,
+            0x3dde10,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+}
+
+pub mod dock_path_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Path::DockPathBehaviour::vfunc24 call to GetWorldTransform (site 'dock_path')
+        pub const DOCK_PATH_CALL: Site = Site::new(
+            0xed37be,
+            &[],
+            None,
+            0x3dde10,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+}
+
+pub mod undock_path_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: a runtime ID
+    pub const TARGET_ID: usize = 0x18;
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Path::UndockPathBehaviour::vfunc24 call to GetWorldTransform (site 'undock_path')
+        pub const UNDOCK_PATH_CALL: Site = Site::new(
+            0xed4149,
+            &[],
+            None,
+            0x3dde10,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::Path::UndockPathBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e0b0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: state +0x10..+0xd7
+        pub const STATE: usize = 0x10;
+        /// unverified: embedded objects +0x38, +0x98 (vtable or value)
+        pub const EMBEDDED: usize = 0x38;
+        /// unverified: bytes +0x10..+0xd7 carried (UNDK)
+        pub const STATE_SIZE: u32 = 0xc8;
+    }
+}
+
+pub mod dock_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Path::DockBehaviour::vfunc22 call to GetWorldTransform (site 'dock_setup')
+        pub const DOCK_SETUP_CALL: Site = Site::new(
+            0xed4cd8,
+            &[],
+            None,
+            0x3dde10,
+            SiteKind::Call,
+            0x00,
+        );
+        /// U::Path::DockBehaviour::vfunc17 call to GetWorldTransform (site 'dock_step')
+        pub const DOCK_STEP_CALL: Site = Site::new(
+            0xed5169,
+            &[],
+            None,
+            0x3dde10,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss + copy in U::Path::DockBehaviour::vfunc17 +0x3b5
+            pub const EXACT_RECIPROCAL_WINDOW_ED5205_SITE: Site = Site::new(
+                0xed5205,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::DockBehaviour::vfunc17 +0x3e0
+            pub const EXACT_RECIPROCAL_WINDOW_ED5230_SITE: Site = Site::new(
+                0xed5230,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod big_fight_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Path::BigFightBehaviour::vfunc19 call to GetWorldTransform (site 'big_fight'; b=NULL single-link ship transform)
+        pub const BIG_FIGHT_CALL: Site = Site::new(
+            0xed0e9e,
+            &[],
+            None,
+            0x3dde10,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::BigFightBehaviour (a test fake uses it)
+        pub const VTABLE: Global = Global { rva: 0x2c4ee80 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x2b3
+            pub const EXACT_RECIPROCAL_WINDOW_ED0F83_SITE: Site = Site::new(
+                0xed0f83,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x2dc
+            pub const EXACT_RECIPROCAL_WINDOW_ED0FAC_SITE: Site = Site::new(
+                0xed0fac,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x37e
+            pub const EXACT_RECIPROCAL_WINDOW_ED104E_SITE: Site = Site::new(
+                0xed104e,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x3f6
+            pub const EXACT_RECIPROCAL_WINDOW_ED10C6_SITE: Site = Site::new(
+                0xed10c6,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x537
+            pub const EXACT_RECIPROCAL_WINDOW_ED1207_SITE: Site = Site::new(
+                0xed1207,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x6d5
+            pub const EXACT_RECIPROCAL_WINDOW_ED13A5_SITE: Site = Site::new(
+                0xed13a5,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x7d6
+            pub const EXACT_RECIPROCAL_WINDOW_ED14A6_SITE: Site = Site::new(
+                0xed14a6,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod chase_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// U::Path::ChaseBehaviour::vfunc19 call to FrameTransform (site 'chase'; b=NULL single-link target transform, velocity output unused)
+        pub const CHASE_CALL: Site = Site::new(
+            0xed6a3c,
+            &[],
+            None,
+            0x3df3f0,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::Path::ChaseBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e840 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 5] = [
+            (0x10, 0x2, 0x0),
+            (0x20, 0x40, 0x1),
+            (0x60, 0x18, 0x0),
+            (0x80, 0xc, 0x0),
+            (0x90, 0x8, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in ChaseBehaviour +0x52
+            pub const EXACT_RECIPROCAL_WINDOW_ED6932_SITE: Site = Site::new(
+                0xed6932,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in ChaseBehaviour +0x1a0
+            pub const EXACT_RECIPROCAL_WINDOW_ED6A80_SITE: Site = Site::new(
+                0xed6a80,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in ChaseBehaviour +0x1cc
+            pub const EXACT_RECIPROCAL_WINDOW_ED6AAC_SITE: Site = Site::new(
+                0xed6aac,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in ChaseBehaviour +0x2d9
+            pub const EXACT_RECIPROCAL_WINDOW_ED6BB9_SITE: Site = Site::new(
+                0xed6bb9,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
 pub mod script_value_table {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -19988,68 +20284,6 @@ pub mod dogfight_behaviour1 {
                 0xed1d70,
                 &[],
                 Some(&crate::generated::steering_behaviour::proposed::function::LEAD_PURSUIT),
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
-pub mod chase_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::Path::ChaseBehaviour
-        pub const VTABLE: Global = Global { rva: 0x2c4e840 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
-        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 5] = [
-            (0x10, 0x2, 0x0),
-            (0x20, 0x40, 0x1),
-            (0x60, 0x18, 0x0),
-            (0x80, 0xc, 0x0),
-            (0x90, 0x8, 0x0),
-        ];
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in ChaseBehaviour +0x52
-            pub const EXACT_RECIPROCAL_WINDOW_ED6932_SITE: Site = Site::new(
-                0xed6932,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in ChaseBehaviour +0x1a0
-            pub const EXACT_RECIPROCAL_WINDOW_ED6A80_SITE: Site = Site::new(
-                0xed6a80,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in ChaseBehaviour +0x1cc
-            pub const EXACT_RECIPROCAL_WINDOW_ED6AAC_SITE: Site = Site::new(
-                0xed6aac,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in ChaseBehaviour +0x2d9
-            pub const EXACT_RECIPROCAL_WINDOW_ED6BB9_SITE: Site = Site::new(
-                0xed6bb9,
-                &[],
-                None,
                 0x0,
                 SiteKind::Other,
                 0x00,
@@ -28196,87 +28430,6 @@ pub mod bezier_spline {
             /// unverified: rcpss chain end in Math::Spline::vfunc12 +0x331
             pub const EXACT_RECIPROCAL_WINDOW_14E6531_SITE: Site = Site::new(
                 0x14e6531,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
-pub mod big_fight_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::BigFightBehaviour (a test fake uses it)
-        pub const VTABLE: Global = Global { rva: 0x2c4ee80 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x2b3
-            pub const EXACT_RECIPROCAL_WINDOW_ED0F83_SITE: Site = Site::new(
-                0xed0f83,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x2dc
-            pub const EXACT_RECIPROCAL_WINDOW_ED0FAC_SITE: Site = Site::new(
-                0xed0fac,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x37e
-            pub const EXACT_RECIPROCAL_WINDOW_ED104E_SITE: Site = Site::new(
-                0xed104e,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x3f6
-            pub const EXACT_RECIPROCAL_WINDOW_ED10C6_SITE: Site = Site::new(
-                0xed10c6,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x537
-            pub const EXACT_RECIPROCAL_WINDOW_ED1207_SITE: Site = Site::new(
-                0xed1207,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x6d5
-            pub const EXACT_RECIPROCAL_WINDOW_ED13A5_SITE: Site = Site::new(
-                0xed13a5,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::BigFightBehaviour::vfunc19 +0x7d6
-            pub const EXACT_RECIPROCAL_WINDOW_ED14A6_SITE: Site = Site::new(
-                0xed14a6,
                 &[],
                 None,
                 0x0,
@@ -47522,37 +47675,6 @@ pub mod dock_area {
     }
 }
 
-pub mod dock_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss + copy in U::Path::DockBehaviour::vfunc17 +0x3b5
-            pub const EXACT_RECIPROCAL_WINDOW_ED5205_SITE: Site = Site::new(
-                0xed5205,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::DockBehaviour::vfunc17 +0x3e0
-            pub const EXACT_RECIPROCAL_WINDOW_ED5230_SITE: Site = Site::new(
-                0xed5230,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
 pub mod dock_door_map {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -48332,29 +48454,6 @@ pub mod ship_xs {
                 0x00,
             );
         }
-    }
-}
-
-pub mod undock_path_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// checked: a runtime ID
-    pub const TARGET_ID: usize = 0x18;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::Path::UndockPathBehaviour
-        pub const VTABLE: Global = Global { rva: 0x2c4e0b0 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: state +0x10..+0xd7
-        pub const STATE: usize = 0x10;
-        /// unverified: embedded objects +0x38, +0x98 (vtable or value)
-        pub const EMBEDDED: usize = 0x38;
-        /// unverified: bytes +0x10..+0xd7 carried (UNDK)
-        pub const STATE_SIZE: u32 = 0xc8;
     }
 }
 

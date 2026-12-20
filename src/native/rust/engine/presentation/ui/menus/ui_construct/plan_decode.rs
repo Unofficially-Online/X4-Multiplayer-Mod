@@ -1,13 +1,58 @@
-//! The record at the apply: the plan decoded into the state (run) or only walked (check); loadouts and their
-//! arrays go into the arena in X4's UILoadout layout for X4's converter (C's uicons_gplan and its parts).
-use x4::Address;
+//! The record at the apply (version 2, or version 1 still): the plan decoded into the state (run) or only walked
+//! (check); loadouts and their arrays go into the arena in X4's UILoadout layout for X4's converter (C's
+//! uicons_gplan and its parts).
+use core::ffi::CStr;
+
+use x4::{Address, CText};
 
 use super::c_api::{self, Reader};
+use super::plan_v2::{self, In};
 use super::state::STATE;
 use super::types::{
-    ARENA_BYTES, ARRAY_MAX, ENTRIES_MAX, Entry, F_LOADOUT, Group1, LISTS, Loadout1, Macro1, NONE,
+    ARENA_BYTES, ARRAY_MAX, ENTRIES_MAX, Entry, F_LOADOUT, Group1, LISTS, Loadout1, Macro1, NONE, PLAN_V1,
     PLAN_VERSION, PLOT_WORDS, TRANSFORM_WORDS,
 };
+
+impl In for Reader {
+    type Text = CText;
+
+    /// A byte.
+    fn byte(&mut self) -> u32 {
+        Reader::g8(*self)
+    }
+
+    /// Two bytes.
+    fn half(&mut self) -> u32 {
+        Reader::g16(*self)
+    }
+
+    /// Four bytes.
+    fn word(&mut self) -> u32 {
+        Reader::g32(*self)
+    }
+
+    /// A text of the batch's pool.
+    fn text(&mut self, nullable: bool) -> CText {
+        Reader::text(*self, nullable)
+    }
+
+    /// The text is NULL.
+    fn none(text: CText) -> bool {
+        text.is_null()
+    }
+
+    /// The record stopped.
+    fn stopped(&self) -> bool {
+        Reader::failed(*self)
+    }
+
+    /// The record stops for `why`, unless it stopped already.
+    fn refuse(&mut self, why: &'static CStr) {
+        if !Reader::failed(*self) {
+            Reader::set_why(*self, why);
+        }
+    }
+}
 
 /// The macro lists of a loadout (weapons, turrets, shields, engines).
 const MACRO_LISTS: usize = 4;
@@ -146,17 +191,21 @@ pub fn plan_read(r: Reader) -> bool {
         STATE.plan_count.set(0);
         STATE.plan_entries.fill(Entry::EMPTY);
     }
-    if r.g8() != PLAN_VERSION && !r.failed() {
+    let version = r.g8();
+    if version != PLAN_VERSION && version != PLAN_V1 && !r.failed() {
         r.set_why(c"plan_version");
     }
+    let v1 = version == PLAN_V1;
     let base = r.g64();
     let mut plot = [0u32; PLOT_WORDS];
     for word in &mut plot {
         *word = r.g32();
     }
-    let bookmark = r.g32();
+    let mut input = r;
+    let limit = u64::from(u32::MAX);
+    let bookmark = if v1 { r.g32() } else { plan_v2::varint_read(&mut input, limit) as u32 };
     let flag = r.g8();
-    let count = r.g16();
+    let count = if v1 { r.g16() } else { plan_v2::varint_read(&mut input, limit) as u32 };
     if count as usize > ENTRIES_MAX && !r.failed() {
         r.set_why(c"entries");
     }
@@ -167,11 +216,14 @@ pub fn plan_read(r: Reader) -> bool {
         STATE.plan_sequence_flag.set(flag as u8);
         STATE.plan_count.set(count);
     }
+    let mut previous = 0;
+    let mut flags = [0u8; ENTRIES_MAX];
     for index in 0..count {
         if r.failed() {
             break;
         }
-        let entry = entry_read(r, index);
+        let entry =
+            if v1 { entry_read(r, index) } else { entry2_read(r, index as usize, &mut previous, &mut flags) };
         if r.run() {
             STATE.plan_entries.set_at(index as usize, entry);
         }
@@ -179,7 +231,31 @@ pub fn plan_read(r: Reader) -> bool {
     !r.failed()
 }
 
-/// Entry `index` of the record.
+/// Entry `index` of a version 2 record; `previous`: the last present ID; `flags`: the entries' flags so far, a
+/// loadout may be an earlier entry's (the run gets that entry's; C's uicons_gentry2).
+fn entry2_read(r: Reader, index: usize, previous: &mut u64, flags: &mut [u8; ENTRIES_MAX]) -> Entry {
+    let mut input = r;
+    let row = plan_v2::entry_read(&mut input, previous, index);
+    let mut entry = Entry::EMPTY;
+    entry.id = row.id;
+    entry.macro_name = row.macro_name;
+    entry.connection = row.connection;
+    entry.predecessor = row.predecessor;
+    entry.predecessor_connection = row.predecessor_connection;
+    entry.transform = row.transform;
+    entry.flags = row.flags;
+    flags[index] = row.flags;
+    if row.flags & F_LOADOUT != 0 {
+        entry.loadout = match plan_v2::loadout_back_read(&mut input, index, &flags[..]) {
+            Some(0) => loadout_read(r),
+            Some(back) if r.run() => STATE.plan_entries.at(index - back).loadout,
+            _ => Address::NULL,
+        };
+    }
+    entry
+}
+
+/// Entry `index` of a version 1 record.
 fn entry_read(r: Reader, index: u32) -> Entry {
     let mut entry = Entry::EMPTY;
     entry.id = r.g64();

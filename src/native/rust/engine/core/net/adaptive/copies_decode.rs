@@ -169,7 +169,7 @@ fn the_first_copy_is_kept_and_the_relays_wins_a_difference() {
 #[test]
 fn replayed_and_far_copies_are_stale() {
     assert!(in_window(40, 40));
-    assert!(in_window(71, 40));
+    assert!(in_window(40 + u64::from(FWD_RING) - 1, 40));
     assert!(!in_window(39, 40)); // its tick ran: a replayed copy changes nothing
-    assert!(!in_window(72, 40));
+    assert!(!in_window(40 + u64::from(FWD_RING), 40));
 }

@@ -629,6 +629,72 @@ class FlowModsTest(Fixture):
             self.assertEqual(flow.activate_host_mods(), [])
         self.assertEqual(mods.active(), [])
 
+    def test_rapid_set_host_mods_coalesces_and_serializes_without_races(self):
+        import threading
+        flow = self.flow()
+        chosen_store = []
+        active_now = 0
+        max_concurrent = 0
+        activate_calls = []
+        read_starts_calls = []
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        guard = threading.Lock()
+
+        def fake_choose(names, local=None):
+            chosen_store[:] = list(names)
+
+        def fake_chosen(local=None):
+            return list(chosen_store)
+
+        def fake_activate():
+            nonlocal active_now, max_concurrent
+            with guard:
+                active_now += 1
+                max_concurrent = max(max_concurrent, active_now)
+                snap = list(chosen_store)
+                activate_calls.append(snap)
+                is_first = len(activate_calls) == 1
+            if is_first:
+                first_entered.set()
+                release_first.wait(5)
+            with guard:
+                active_now -= 1
+            return []
+
+        def fake_read_starts():
+            snap = list(chosen_store)
+            read_starts_calls.append(snap)
+            return ([{'id': 'x4ep1_gamestart_discover', 'label': 'Discover', 'story': False, 'default': True}], {})
+
+        flow.activate_host_mods = fake_activate
+        flow.read_host_starts = fake_read_starts
+        flow.show_host_mods = lambda: None
+        flow.show_host_starts = lambda rows=None: None
+
+        with mock.patch.object(mods, 'choose', fake_choose), mock.patch.object(mods, 'chosen', fake_chosen):
+            flow.toggle_host_mod('mod_a', True)
+            self.assertTrue(first_entered.wait(5))
+            # Rapidly fire 4 more toggles while the first activate_host_mods() is running
+            flow.toggle_host_mod('mod_b', True)
+            flow.toggle_host_mod('mod_c', True)
+            flow.toggle_host_mod('mod_b', False)
+            flow.toggle_host_mod('mod_d', True)
+            final_starts = flow.host_starts
+            release_first.set()
+            self.assertIsNotNone(final_starts.wait(5))
+            worker = flow._mods_worker
+            if worker is not None:
+                worker.join(5)
+
+        self.assertEqual(max_concurrent, 1)
+        self.assertEqual(chosen_store, ['mod_a', 'mod_c', 'mod_d'])
+        # Intermediate superseded toggles were coalesced: activate ran at most twice (first + latest),
+        # and read_host_starts ran only ONCE for the final set!
+        self.assertLessEqual(len(activate_calls), 2)
+        self.assertEqual(activate_calls[-1], ['mod_a', 'mod_c', 'mod_d'])
+        self.assertEqual(read_starts_calls, [['mod_a', 'mod_c', 'mod_d']])
+
 
 # host-fast (18 Dec): these tests keep the older behaviour they were written for: two load orders (a story session's
 # and the plain one: X4MP_HOST_ONE_ORDER=0) and a capture beside X4 tried once more with X4 closed after any failure

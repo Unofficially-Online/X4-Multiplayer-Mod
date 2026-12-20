@@ -117,9 +117,16 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # And md/rml_barterwares.xml's transfer check reads the ship's speed, not this PC's throttle input (native_gate_barter_throttle.xml).
 # And aiscripts/order.wait.xml's Stay docked default holds for every player's company ship in own companies, as for player 1's
 # (native_gate_player_staydocked.xml, the companies listed by native_gate_player_identity.xml).
+# And aiscripts/lib.request.orders.xml's default order of a ship without a commander is the player faction's (Wait, docked
+# ships staying) for every player's company ship in own companies, not an NPC's Patrol or build-job search
+# (native_gate_player_defaultorder.xml, the same list of companies).
 # And md/story_hyperion.xml's sighting call (the Hyperion Pack's only way into its story) waits 300 s after the ENTERING
 # player's own mentors spoke, not after any player's (native_gate_hyperion_quiet.xml, with native_gate_player_groups.xml's
 # time per slot in md/setup.xml); a patch of another extension's file, under extensions/<that extension>/ of ours.
+# And md/upkeep_management.xml's upkeep missions come for every player's company in own companies, each player's own through
+# that player's relay (native_gate_company_upkeep.xml); and two stock AI scripts answer a company ship's halt by the police
+# or pirates and an attack on it by its company's standing orders, as the player faction's ships answer
+# (native_gate_company_halt.xml, native_gate_company_attacked.xml; the companies listed by native_gate_player_identity.xml).
 MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml',
               'md/notifications.xml': 'native_gate_quiet_notifications.xml',
               'md/tutorial_global.xml': 'native_gate_hint_timeout.xml',
@@ -135,6 +142,7 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'aiscripts/masstraffic.watchdog.xml': 'native_gate_player_watchdog.xml',
               'aiscripts/masstraffic.police.xml': 'native_gate_player_police.xml',
               'aiscripts/order.wait.xml': 'native_gate_player_staydocked.xml',
+              'aiscripts/lib.request.orders.xml': 'native_gate_player_defaultorder.xml',
               'md/cover.xml': 'native_gate_player_cover_manager.xml',
               'md/genericmissions.xml': 'native_gate_generic_offers.xml',
               'md/npc_instantiation.xml': 'native_gate_npc_spaces.xml',
@@ -142,6 +150,9 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/encounters.xml': 'native_gate_encounter_players.xml',
               'md/lib_generic.xml': 'native_gate_approach_players.xml',
               'md/rml_barterwares.xml': 'native_gate_barter_throttle.xml',
+              'md/upkeep_management.xml': 'native_gate_company_upkeep.xml',
+              'aiscripts/lib.respond.inspected.xml': 'native_gate_company_halt.xml',
+              'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
               'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml'}
 
 # Per-slot MD scripts of the cover (players/slots/cover_slots.h, native_gate_cover_slots): X4LAN_CoverP<k> for slots 2..8, each
@@ -204,12 +215,14 @@ def ship_cover_slots(out):
 
 
 def ship_timelines(out):
-    """The Timelines rewards' MD (native_gate_timelines.py): X4LAN_Timelines and each slot's X4LAN_TimelinesP<k>."""
+    """The Timelines rewards' MD (native_gate_timelines.py): X4LAN_Timelines and each slot's X4LAN_TimelinesP<k>; and the
+    research a player earns, each slot 2..8's X4LAN_ResearchP<k> (native_gate_research_unlocks.py)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location('native_gate_timelines', Path(__file__).with_name('native_gate_timelines.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.ship(out)
+    for name in ('native_gate_timelines', 'native_gate_research_unlocks'):
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.ship(out)
 
 
 # Each player's own relay (players/missions/mission_owners.h mpp_first by name, native_gate_missions_per_player): X4LAN_SlotP<k>

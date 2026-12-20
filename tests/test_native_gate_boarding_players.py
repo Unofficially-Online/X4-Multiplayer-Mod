@@ -108,24 +108,26 @@ class ContinueOwnerTests(unittest.TestCase):
         """Slots 1, 2, 3 and 8: the operation of the save of 9 Dec in shape (an NPC transport and the player's own ship)."""
         for k in SLOTS:
             s = self.scan(save_text([(0xcdb3, 'player', [FLEET, SHIP[k]], False)], [700]))
-            self.assertEqual(s.cue_operation, {'700': 0xcdb3}, k)   # md Boarding's instance only, not another script's $Operation
+            # md Boarding's instance only, not another script's $Operation (asked by .get: the fast scan, X4MP_SCAN_FAST,
+            # fills its cue tables as they are asked)
+            self.assertEqual((s.cue_operation.get('700'), s.cue_operation.get('800')), (0xcdb3, None), k)
             self.assertEqual(s.boarding, {0xcdb3: ('player', [FLEET, SHIP[k]])}, k)   # the orders' <operation .../> are no operation
             self.assertEqual(refs.boarding_owner(s, '700'), k)
             self.assertEqual(refs.mission_owners(s, {}), [k])
 
-    def test_the_saved_list_leaves_out_the_guidance_mission_a_load_does_not_list(self):
-        """The owner's continued game (19 Dec), both of its saves: X4 lists every accepted mission after the load but
-        md.Guidance's; kept in the saved list it shifted the probe's by-position check by one (a nobody's mission given to
-        player 1, CONTINUE_MISSIONS_FAILED). In the middle (the resync's save) and last (the continued save)."""
+    def test_the_saved_list_keeps_the_course_as_nobodys(self):
+        """The owner's continued game (19 Dec, r1204-held): X4 lists the course (md.Guidance's mission) after the load, last
+        of 13 as in the save; df234f398 had left it out of the saved list, taking it for one the load does not list (the
+        extra entry was a story thread's sub-mission counted twice: native_gate_player_refs.scan). It stays in the list,
+        nobody's (a course is never a slot's: the probe's M.claim), in the middle or last; the rest as mission_owners says."""
         from types import SimpleNamespace
-        scripts = ['Story_Boron', 'Upkeep', 'GM_BoardShip', 'Guidance', 'Upkeep']
-        s = SimpleNamespace(accepted=[str(700 + i) for i in range(5)],
-                            script_of={str(700 + i): name for i, name in enumerate(scripts)})
-        self.assertEqual(refs.listed_owners(s, [0, 1, 0, 1, 0]), [0, 1, 0, 0])
-        s.script_of['703'], s.script_of['704'] = 'Upkeep', 'Guidance'
-        self.assertEqual(refs.listed_owners(s, [0, 1, 0, 1, 0]), [0, 1, 0, 1])
-        s.script_of['704'] = 'Upkeep'
-        self.assertEqual(refs.listed_owners(s, [0, 1, 0, 1, 0]), [0, 1, 0, 1, 0])
+        types = ['plot', 'upkeep_subordinates', 'board', 'guidance', 'upkeep_subordinates']
+        s = SimpleNamespace(accepted=[str(700 + i) for i in range(5)], mission_keys=[(kind, 'm') for kind in types])
+        self.assertEqual(refs.saved_owners(s, [0, 1, 0, 1, 0]), [0, 1, 0, 0, 0])
+        s.mission_keys[3], s.mission_keys[4] = ('upkeep_subordinates', 'm'), ('guidance', 'Guidance')
+        self.assertEqual(refs.saved_owners(s, [0, 1, 0, 1, 1]), [0, 1, 0, 1, 0])
+        s.mission_keys[4] = ('board', 'm')
+        self.assertEqual(refs.saved_owners(s, [0, 1, 0, 1, 2]), [0, 1, 0, 1, 2])
 
     def test_what_stays_nobodys_and_what_the_table_decides(self):
         s = self.scan(save_text([(0x10, 'player', [FLEET], False), (0x11, 'argon', [SHIP[2]], False), (0x12, 'player', [SHIP[3]], True),

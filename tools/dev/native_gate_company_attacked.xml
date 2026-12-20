@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own companies: a player's company ship under attack answers by its company's standing order for 'attacked', as player
+     1's ships answer by theirs (owncompany-gaps, 19 Dec 2026; KNOWN-ISSUES 38).
+
+     aiscripts/interrupt.attacked.xml reads the ship's response to 'attacked' (its own, else its owner's standing order,
+     else the library's default 'auto', the default X4 gives the player faction too). With 'auto' a ship of X4's player
+     faction always weighs fleeing (its shields, morale and time to die), an NPC's ship only with an average skill of one
+     star; and a fleeing NPC ship drops distractions whatever its order says, a player's only when the order is
+     'distract'. In own companies a player 2..N's ships belong to that player's company, which the simulation never reads
+     as the player faction (an AI frame of a company ship nobody pilots is nobody's), so they answered as NPC ships.
+
+     Here a ship of a company the identity step listed in global.$X4LAN_Companies (the slot factions' ids, set at the same
+     tick on every client; native_gate_player_identity.xml) answers as the player faction's ships do in both places.
+     Nothing listed (coop, the setting off, a game without the gate): the stock lines. Our own expressions only; X4's
+     diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/interrupts/library/handler[@name='AttackHandler']/conditions/check_any[@comment='fight or flight']/check_all[@comment='flee']/check_any/check_all/check_any[1]/check_value[@value='event.object.isplayerowned']/@value">event.object.isplayerowned or (@global.$X4LAN_Companies.{'$' + event.object.trueowner.id} == true)</replace>
+ <replace sel="/aiscript/interrupts/library/handler[@name='AttackHandler']/actions/do_if[@value='event.object.hull']/do_elseif[@value='@$fleerespond']/do_if[@value='$flee?']/create_order[@id=&quot;'Flee'&quot;]/param[@name='deploydistraction']/@value">not (event.object.isplayerowned or (@global.$X4LAN_Companies.{'$' + event.object.trueowner.id} == true)) or (@event.object.signal.{'attacked'}.response.id == 'distract')</replace>
+</diff>

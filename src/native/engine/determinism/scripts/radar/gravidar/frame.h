@@ -18,7 +18,7 @@ static volatile LONG64 gravidar_time_failures;
 static int gravidar_again_armed;
 static unsigned char *gravidar_again_slot;
 static uint64_t gravidar_again_zeroed, gravidar_again_busy, gravidar_again_clock_ms, gravidar_early_clamped;
-static uint64_t gravidar_threads_ahead, gravidar_threads_lead_ms;
+static uint64_t gravidar_threads_ahead, gravidar_threads_lead_ms, gravidar_again_queue_dropped;
 #define GRAVIDAR_TIME_LOCK X4_RVA_TIMER_BASE_LOCK
 #define GRAVIDAR_TIME_GLOBAL X4_RVA_TIMER_GAME_TIME
 /* The idle worker's thread: its RNG word keyed and its game time synced for the pass (gravidar_frame,
@@ -67,6 +67,43 @@ static int gravidar_thread_prepare(void) {
     return 1;
 }
 
+/* Unlink any stale nodes from AI::Gravidar's private COMMAND_LIST (std::list: {sentinel, size} at +0x69b0),
+ * returning the number of dropped nodes (0 when null, empty, or unreadable). */
+static uint64_t gravidar_clear_command_list(void *worker) {
+    unsigned char *const w = worker;
+    uintptr_t sentinel = 0, size = 0, next = 0, prev = 0;
+    if (!w || !read_local(w + X4_OFF_GRAVIDAR_COMMAND_LIST, &sentinel, sizeof(sentinel)) ||
+        !read_local(w + X4_OFF_GRAVIDAR_COMMAND_LIST + 8u, &size, sizeof(size)) || !sentinel || !size) {
+        return 0;
+    }
+    unsigned char *const head = (unsigned char *)sentinel;
+    if (!read_local(head, &next, sizeof(next)) || !read_local(head + 8u, &prev, sizeof(prev))) {
+        return 0;
+    }
+    const uintptr_t zero = 0;
+    memcpy(head, &sentinel, sizeof(sentinel));
+    memcpy(head + 8u, &sentinel, sizeof(sentinel));
+    memcpy(w + X4_OFF_GRAVIDAR_COMMAND_LIST + 8u, &zero, sizeof(zero));
+    return (uint64_t)size;
+}
+/* Clear worker's private COMMAND_LIST under READY_LOCK while IDLE == 1; returns dropped node count. */
+static uint64_t gravidar_clear_command_list_locked(void *worker) {
+    unsigned char *const w = worker;
+    void *vtable = NULL;
+    unsigned char idle = 0;
+    if (!w || !image || !read_local(w, &vtable, sizeof(vtable)) || vtable != X4P(X4_RVA_GRAVIDAR_VTABLE)) {
+        return 0;
+    }
+    CRITICAL_SECTION *const cs = (CRITICAL_SECTION *)(w + X4_OFF_GRAVIDAR_READY_LOCK);
+    EnterCriticalSection(cs);
+    uint64_t dropped = 0;
+    if (read_local(w + X4_OFF_GRAVIDAR_IDLE, &idle, sizeof(idle)) && idle == 1) {
+        dropped = gravidar_clear_command_list(w);
+    }
+    LeaveCriticalSection(cs);
+    return dropped;
+}
+
 /* ---- The in-place reload's radar clock ----
  * The radar thread outlives an in-place reload (the resync) and keeps the finished session's clock, ahead of
  * the save's time. A pass of the load, before the first gated frame, stamps its events with that clock: due
@@ -83,6 +120,10 @@ static int gravidar_again_zero_at(void *block, int idle, int armed) {
     if (!idle) {
         ++gravidar_again_busy;
         return 0;
+    }
+    void *worker = NULL;
+    if (image && read_local(X4P(X4_RVA_GRAVIDAR_INSTANCE), &worker, sizeof(worker)) && worker) {
+        gravidar_again_queue_dropped += gravidar_clear_command_list_locked(worker);
     }
     double before;
     const double zero = 0.0;

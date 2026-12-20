@@ -559,7 +559,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"RemoveDefaultOrderFailure"), rva: 0x1fe820,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
         bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
@@ -583,7 +583,7 @@ pub static ENTRIES: &[Entry] = &[
     },
     Entry {
         name: CText::of(c"RemoveOrderFailure"), rva: 0x1fead0,
-        kind: 0, group: 1, covered: 0, ret: 0,
+        kind: 0, group: 1, covered: 132, ret: 0,
         size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
         bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,

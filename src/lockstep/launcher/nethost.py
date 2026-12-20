@@ -1986,10 +1986,12 @@ def note_uplink(size, seconds):
 
 def pack_preset(on=True):
     """The xz preset of the next session save's pack: XZ_SLOW_PRESET when this launcher's last upload was slower than
-    SLOW_UPLINK_BPS (and netplay.resync_net is on), else savepack.XZ_PRESET as before."""
-    from . import savepack
+    SLOW_UPLINK_BPS (and netplay.resync_net is on), else savepack.XZ_PRESET as before. Inside a resync (rejoin.
+    resync_running) always XZ_PRESET: there the pack runs beside X4's restart or reload on a loaded PC, where the slow
+    preset's minutes cost more than its fewer bytes save (19 Dec)."""
+    from . import rejoin, savepack
     rate = UPLINK['bps']
-    if on and rate is not None and rate < SLOW_UPLINK_BPS:
+    if on and rate is not None and rate < SLOW_UPLINK_BPS and not rejoin.resync_running():
         return savepack.XZ_SLOW_PRESET
     return savepack.XZ_PRESET
 

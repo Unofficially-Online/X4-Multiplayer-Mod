@@ -22,6 +22,8 @@ import os
 from pathlib import Path
 import queue
 import re
+import subprocess
+import sys
 import threading
 import time
 
@@ -45,8 +47,8 @@ RETRY_KINDS = ('HOST', 'JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')   # a failed o
 # Requests without fields. JOIN takes the code from the clipboard; HOST alone is the older page's Host (the kit's own
 # session, an invite code); JOIN<k> is a kit server's start picker (lobby.py, steamplay.py).
 SIMPLE_REQUESTS = ('BROWSE', 'START', 'READY', 'CANCEL', 'COPY', 'LEAVE', 'JOIN', 'HOST', 'FIREWALL', 'SINGLEPLAYER',
-                   'STEAMRESTART', 'OPENLOG', 'COPYREPORT', 'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS',
-                   'MPPROFILE')
+                   'STEAMRESTART', 'OPENLOG', 'OPENSAVES', 'COPYREPORT', 'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS',
+                   'GETMODS', 'MPPROFILE')
 # MPPROFILE: the Steam-started X4's 'Restart in the multiplayer profile' (host-norestart): X4 starts again once, on the
 # Multiplayer page of its multiplayer profile, with no request: hosting and joining need no restart from there.
 # MODS|<folder>,<folder>: the Host form's mods (mods.py): the ones ticked, kept for the next games; MODS| none.
@@ -68,6 +70,7 @@ REPORT_NOTE_MAX_BYTES = 150
 AUTO_REPORTS_VARIABLE = 'X4MP_AUTO_REPORTS'   # 0: no automatic reports in this launcher (test rigs), whatever the page says
 # 1: on in a test launcher too (a rig that tests reporting, against a test master); unset: installed_launcher decides
 TEST_REFUSED_LINE = 'test launcher: automatic report not sent'
+RESYNC_LATER_LINE = 'a resync runs: the ended round\'s report has it'   # desync_part (rejoin.resync_running)
 
 
 def installed_launcher(root=None):
@@ -410,6 +413,13 @@ def parse_request(text):
         if fields.strip() not in ('0', '1'):
             return None
         return Request(kind, on=fields.strip() == '1')
+    if kind == 'OPENSAVES':
+        save_id = fields.strip()
+        if not save_id:
+            return Request('OPENSAVES')
+        if SAVE_ID.fullmatch(save_id):
+            return Request('OPENSAVES', save=save_id)
+        return None
     if kind == 'JOINLAN':
         index_text = fields.strip()
         if not index_text.isdigit() or not 1 <= int(index_text) <= LAN_SHOWN_MAX:
@@ -1661,6 +1671,10 @@ class Flow:
         # The game's mods (mods.py): the Host form's Mods rows; a joiner's missing Workshop items (GETMODS)
         self.mods_wanted = []
         self.mods_busy = False
+        self._mods_lock = threading.RLock()
+        self._mods_gen = 0
+        self._mods_pending = None
+        self._mods_worker = None
         threading.Thread(target=self.first_host_mods, name='netplay-host-mods', daemon=True).start()
         self.idle()
         self.show_player_name()
@@ -1837,28 +1851,72 @@ class Flow:
         except OSError:
             return []
 
+    def _ensure_mods_sync(self):
+        if not hasattr(self, '_mods_lock'):
+            self._mods_lock = threading.RLock()
+            self._mods_gen = 0
+            self._mods_pending = None
+            self._mods_worker = None
+
+    def toggle_host_mod(self, folder, on):
+        """MOD|<folder>|on|off: serialized read-modify-write so rapid clicks never lose a toggle."""
+        self._ensure_mods_sync()
+        with self._mods_lock:
+            self.set_host_mods(mod_choice(self.chosen_mods(), folder, on))
+
     def set_host_mods(self, names):
         """MODS|...: the host's mods, kept for the next games hosted here; the Start list is read again with them (a mod's
-        own game starts)."""
+        own game starts). Rapid toggles are coalesced and executed serially on a single background worker so
+        activate_host_mods(), os.environ and cache.save() never race concurrently."""
         from . import mods
-        try:
-            mods.choose(names)
-        except OSError as error:
-            self.log(f'netplay: the host\'s mods could not be kept: {error}')
-            return
-        self.log('netplay: the host\'s mods: ' + (', '.join(names) or 'none'))
-        self.show_host_mods()
+        self._ensure_mods_sync()
+        with self._mods_lock:
+            try:
+                mods.choose(names)
+            except OSError as error:
+                self.log(f'netplay: the host\'s mods could not be kept: {error}')
+                return
+            self.log('netplay: the host\'s mods: ' + (', '.join(names) or 'none'))
+            self.show_host_mods()
 
-        pending = hoststarts.Starts(self.read_host_starts, self.log)
-        self.host_starts = pending   # a HOST from now on waits for the table read WITH these mods (not the old one)
+            pending = hoststarts.Starts(self.read_host_starts, self.log)
+            self.host_starts = pending   # a HOST from now on waits for the table read WITH these mods (not the old one)
+            replaced = self._mods_pending
+            if replaced is not None:
+                replaced[1].done.set()   # superseded before starting: unblock any waiter cleanly
+            self._mods_gen += 1
+            self._mods_pending = (self._mods_gen, pending)
+            if self._mods_worker is None or not self._mods_worker.is_alive():
+                self._mods_worker = threading.Thread(target=self._run_host_mods_worker, name='netplay-host-mods', daemon=True)
+                self._mods_worker.start()
 
-        def again():
+    def _run_host_mods_worker(self):
+        while True:
+            with self._mods_lock:
+                item = self._mods_pending
+                if item is None:
+                    self._mods_worker = None
+                    return
+                gen, pending = item
+                self._mods_pending = None
             try:
                 self.activate_host_mods()
             except JobFailed as error:
                 self.log(f'netplay: {error}')
-            pending.start(self.show_host_starts)
-        threading.Thread(target=again, name='netplay-host-mods', daemon=True).start()
+            with self._mods_lock:
+                superseded = self._mods_pending is not None and self._mods_gen != gen
+            if superseded:
+                pending.done.set()
+                continue
+
+            def publish(rows, expected_gen=gen):
+                with self._mods_lock:
+                    if self._mods_gen != expected_gen:
+                        return
+                self.show_host_starts(rows)
+
+            pending.start(publish)
+            pending.done.wait()
 
     def activate_host_mods(self):
         """The mods the host chose, active for the game it hosts now (mods.activate: every view, profile and the session
@@ -2136,7 +2194,7 @@ class Flow:
             self.set_host_mods([name for name in request.text.split(',') if name])
             return
         if request.kind == 'MOD':    # one of them turned on or off
-            self.set_host_mods(mod_choice(self.chosen_mods(), request.text, request.on))
+            self.toggle_host_mod(request.text, request.on)
             return
         if request.kind == 'GETMODS':   # a joiner's "Get this game's mods": the player's own click, every time
             if job is not None and not job.replaceable:
@@ -2151,6 +2209,9 @@ class Flow:
             return
         if request.kind == 'OPENLOG':
             self.open_log()
+            return
+        if request.kind == 'OPENSAVES':
+            self.open_saves(request.save)
             return
         if request.kind == 'REPORT':
             self.send_report(request)
@@ -2429,6 +2490,54 @@ class Flow:
             self.log(f'netplay: the log folder did not open: {error}')
             where = self.log_path()
             self.note(f'The log folder did not open. The log: {where}' if where else 'The log folder did not open.')
+
+    @staticmethod
+    def _open_in_file_manager(path, select=False):
+        path = Path(path)
+        if os.name == 'nt':
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            if select and path.is_file():
+                subprocess.Popen(['explorer', f'/select,{path}'], creationflags=flags)
+            else:
+                os.startfile(str(path))
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', '-R', str(path)] if select and path.is_file() else ['open', str(path)])
+        else:
+            subprocess.Popen(['xdg-open', str(path.parent if select and path.is_file() else path)])
+
+    def open_saves(self, save_id=''):
+        """OPENSAVES[|<save_id>]: open this PC's multiplayer saves folder (or select a specific save file inside it)
+        in Explorer / the system file manager. Paths are strictly validated to stay inside saved_games_folder()."""
+        folder = self.saved_games_folder()
+        if folder is None:
+            self.note('This X4 has no saved games folder here.')
+            return
+        folder = Path(folder)
+        if not folder.exists():
+            self.note('No saved games folder exists yet.')
+            return
+        target = folder
+        select_file = None
+        if save_id:
+            from . import savedgames
+            found = savedgames.find(folder, save_id)
+            if found is not None:
+                candidate = Path(found['save'])
+                try:
+                    if candidate.resolve().is_relative_to(folder.resolve()) and candidate.exists():
+                        select_file = candidate
+                        target = candidate.parent
+                except OSError:
+                    pass
+        action = getattr(self.backend, 'open_saves', None)
+        try:
+            if callable(action):
+                action(select_file or target)
+            else:
+                self._open_in_file_manager(select_file or target, select=select_file is not None)
+        except Exception as error:   # noqa: BLE001 - a line for the page, never a failed request
+            self.log(f'netplay: the saves folder did not open: {error}')
+            self.note(f'The saves folder did not open. Folder: {target}')
 
     def help_lines(self):
         """What to try after a host or join that stood still, and where the log is."""
@@ -2728,7 +2837,9 @@ class Flow:
                                  names=names, master_url=self.config.master_url or '', log=self.log)
 
         def send():
+            from . import rejoin
             report.low_priority()
+            rejoin.wait_resync_quiet()   # not while a resync runs: after the continued game's first step
             try:
                 entry = json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
                 master, _note = self.master()
@@ -2882,6 +2993,17 @@ class Flow:
             threading.Thread(target=make, name='netplay-auto-make', daemon=True).start()
         return True
 
+    def end_now(self, run_dir=None):
+        """game_over's quick part, at once when the rest waits for a resync's next round to load (netlobby.game_over):
+        no part of the desync report from now on, and the host's game folder in its records' registry (the next round's
+        Flow reads that registry when it starts: the players' records of the ended game then go to its folder)."""
+        job = self.desync_job
+        if job is not None:
+            job.cancel.set()
+        target = getattr(self, 'host_target', None)
+        if target is not None and target.local is not None and run_dir and getattr(self, 'host_inbox', None) is not None:
+            self.host_inbox.set_run_dir(target.local, run_dir)
+
     def game_over(self, result, run_dir=None):
         """The backend: a session ended and its folder is complete (summary.json, the X4 logs)."""
         from . import report
@@ -2951,7 +3073,9 @@ class Flow:
         more, then waits in the queue (sent after the game). logs: the whole X4 log written so far goes after the zip
         (packed now, sent in parts while the game runs; the game-end report goes on from where it stops). ('sent',
         code) or ('later', why) or None (nothing new)."""
-        from . import report
+        from . import rejoin, report
+        if rejoin.resync_running():   # no part made while a resync runs: the ended round's report has it (made once
+            return ('later', RESYNC_LATER_LINE)   # the next round's game loads: netlobby.hold_report)
         sources = self.desync_sources(job)
         if sources is None:
             return None
@@ -2977,7 +3101,7 @@ class Flow:
                     return ('later', 'no master server answers')
                 outcome = report.send_entry(path, entry, master, self.log, errors=master_error_types(self.net),
                                             rate=self.DESYNC_RATE, log_rate=self.DESYNC_RATE,
-                                            may_go=lambda: not job.cancel.is_set())
+                                            may_go=lambda: not job.cancel.is_set() and not rejoin.resync_running())
                 if outcome[0] in ('sent', 'pending'):
                     return ('sent', outcome[1])
                 if outcome[0] != 'wait' or attempt or job.cancel.wait(self.DESYNC_RETRY_S):
@@ -3095,9 +3219,11 @@ class Flow:
         """The queue to the master once nobody plays (also queued reports of an earlier start), each report's whole X4
         log after it (logs=False: only the zips now). A player who turned it off sends nothing automatic: the queue
         waits and is dropped after a week; the whole log of a report sent by hand still goes."""
-        from . import report
+        from . import rejoin, report
         folder = self.report_folder()
         if folder is None or not report.queued(folder) or self.playing() or self.auto_sending:
+            return []
+        if rejoin.resync_running():   # not while a resync runs (rejoin.wait_resync_quiet): after its first step
             return []
         auto = self.report_settings['auto']
         if not auto and not any(entry and entry.get('manual') for _path, entry in report.queued(folder)):
@@ -3110,7 +3236,8 @@ class Flow:
                                  and self.auto_refused())
             master, _note = self.master()
             sent = report.send_queue(folder, master, log=self.log, errors=master_error_types(self.net),
-                                     may_send=lambda: not self.playing() and (self.report_settings['auto'] or not auto),
+                                     may_send=lambda: not self.playing() and not rejoin.resync_running()
+                                     and (self.report_settings['auto'] or not auto),
                                      logs=logs, only=lambda entry: auto or bool(entry.get('manual')))
         finally:
             self.auto_sending = False
@@ -3263,7 +3390,8 @@ class Flow:
 
     def host_may_send(self, problem):
         """A record goes now: the switch is on and no game loads; a game-end record only while nobody plays."""
-        if not self.host_on() or self.state.phase == 'loading':
+        from . import rejoin
+        if not self.host_on() or self.state.phase == 'loading' or rejoin.resync_running():   # none while a resync runs
             return False
         return problem or not self.playing()
 

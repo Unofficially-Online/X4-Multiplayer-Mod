@@ -718,12 +718,16 @@ class OwnSettingsTest(unittest.TestCase):
     def test_steering_shape_params_stay_x4s_default(self):
         deadzone = '    <param name="deadzone" value="20"/>\n'
         text = OWN_INPUTMAP.replace(deadzone, deadzone + '    <param name="yaw_into_roll" value="2"/>\n'
-                                    '    <param name="invert_mouse_yaw" value="true"/>\n')
+                                    '    <param name="invert_mouse_yaw" value="true"/>\n'
+                                    '    <param name="sensitivity_fp_yaw" value="1.8"/>\n'
+                                    '    <param name="sensitivity_fp_pitch" value="0.6"/>\n')
         self.assertNotEqual(text, OWN_INPUTMAP)
         (self.own / 'inputmap.xml').write_text(text, encoding='utf-8')
         got = (self.prepare() / 'inputmap.xml').read_text(encoding='utf-8')
         self.assertEqual(got, OWN_INPUTMAP)      # those lines out, the rest byte for byte the player's
-        self.assertEqual(ownsettings.SESSION_PARAMS, {'yaw_into_roll', 'invert_mouse_yaw', 'invert_mouse_roll'})
+        self.assertEqual(ownsettings.SESSION_PARAMS,
+                         {'yaw_into_roll', 'invert_mouse_yaw', 'invert_mouse_roll',
+                          'sensitivity_fp_yaw', 'sensitivity_fp_pitch'})
         self.assertIn('invert_steering_pitch', got)              # yaw and pitch inversion come over
 
     def test_lobby_test_windows_import_nothing(self):

@@ -353,7 +353,7 @@ def joiner_command(recipe, snapshot, gate_dll, out, package, package_sha, sessio
     return cmd
 
 
-def bind_session_save(base, snapshot, session_data):
+def bind_session_save(base, snapshot, session_data, snapshot_sha=None):
     """--session: the base overlay bound to the session save itself, its checksum, its fixture (the twelve ships the capture
     spawned) and the census watch list (native_gate_session_start.py rebase). The battle base binds snapshot 005's fixture by
     default, so a session from another start stopped at its first frame (ns1, 8 Nov: stop 74, SNAPSHOT_BOUNDARY bind_actor).
@@ -362,6 +362,9 @@ def bind_session_save(base, snapshot, session_data):
     import native_gate_scenarios as scenarios
     none = session_data.get('fixture_form') == 'none'
     lines, header = scenarios.snapshot_lines(snapshot, fixture=not none)
+    if snapshot_sha:
+        lines = [f'X4LAN_CONFIG.native_gate_snapshot_sha = "{snapshot_sha}"'
+                 if line.startswith('X4LAN_CONFIG.native_gate_snapshot_sha ') else line for line in lines]
     if header['start'] != session_data.get('base_start'):
         raise SystemExit(f"--session: the save's start {header['start']} is not the session's {session_data.get('base_start')}")
     if none and session_data.get('fixture'):
@@ -445,6 +448,7 @@ def window_end(minutes):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--snapshot', type=Path, required=True, help='the owned snapshot 005 save (save_009.xml.gz)')
+    p.add_argument('--snapshot-sha', help='canonical session snapshot SHA-256 (when repacked locally with another zlib)')
     p.add_argument('--gate-dll', type=Path, required=True)
     p.add_argument('--out', type=Path, required=True, help='new overlay directory (its base goes to OUT.base)')
     p.add_argument('--players', type=int, default=2, help='2..8')
@@ -572,10 +576,11 @@ def main(argv=None):
         if not any(t.replace(' ', '').startswith('native_gate_join_shoot_far=') for t in sets):
             sets = sets + ['native_gate_join_shoot_far=true']
         sets = join_overlays.default_sets(join_overlays.ids_sets(join_overlays.refresh_sets(join_overlays.precise_sets(sets))))
+    snap_sha_arg = ['--snapshot-sha', args.snapshot_sha] if args.snapshot_sha else []
     step('base', [DEV / 'build_native_gate_overlay.py', '--mode', 'battle', '--gate-dll', args.gate_dll.resolve(),
-                  '--snapshot', args.snapshot.resolve(), '--session-clients', *join_base, '--out', base, *coverage])
+                  '--snapshot', args.snapshot.resolve(), *snap_sha_arg, '--session-clients', *join_base, '--out', base, *coverage])
     if session_data and not joiner:   # a joiner's base boots the join save (its package carries the session's state)
-        bind_session_save(base, args.snapshot, session_data)
+        bind_session_save(base, args.snapshot, session_data, snapshot_sha=args.snapshot_sha)
     elif session_data:                           # ...with the session's own fixture and watch list
         bind_session_joiner(base, session_data)
     cmd = [DEV / 'native_gate_players.py', 'overlay', '--base', base, '--out', out, '--gate-dll', args.gate_dll.resolve(),
@@ -629,7 +634,7 @@ def main(argv=None):
               'players': args.players, 'mode': args.mode, 'minutes': args.minutes, 'full_logs': args.full_logs,
               'lua_block': args.lua_block, 'set': list(args.set), 'open': opened, 'rejoin': rejoined, 'join_mode': args.join_mode,
               'window': [WINDOW_START, end], 'gate_dll_sha': sha256(out / 'native/x4lan_gate_64.dll'),
-              'snapshot_sha': sha256(args.snapshot), 'session': session_data, 'mixed_platform': args.mixed_platform,
+              'snapshot_sha': args.snapshot_sha or sha256(args.snapshot), 'session': session_data, 'mixed_platform': args.mixed_platform,
               'save_every': save_ticks / (60 * TICK_HZ)}
     if rule:
         recipe['seta'] = rule

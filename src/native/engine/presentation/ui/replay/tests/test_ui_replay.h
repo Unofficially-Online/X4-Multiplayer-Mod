@@ -1948,6 +1948,60 @@ static void test_ui_replay(void) {
         memset(uirep_ring, 0, sizeof(uirep_ring));
         test_uirep_call_count = 0;
     }
+    /* The queue editor's failure rows (19 Dec): the X of a failed order (RemoveOrderFailure: its failure's
+     * ID, a uint32_t, taken as it is: the register's upper half dropped, no index mapping) and the X of the
+     * failed behaviour (RemoveDefaultOrderFailure): captured in the UI, run on every client. The guard
+     * refused both before. */
+    {
+        const uint64_t ship = 28673; /* the queue test's ship (test_uirep_find knows it) */
+        uirep_queue_head = uirep_queue_count = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        unsigned saved_families = uirep_families, saved_capture = pstk_capture_slot;
+        uirep_families = UIREP_FAMILY_QUEUE;
+        pstk_capture_slot = 2;
+        uirep_queue_reset();
+        uirep_fn.forward[UIREP_H_FAILURE_REMOVE] = uirep_fn.forward[UIREP_H_FAILURE_DEFAULT] =
+                test_uirep_queue_fwd;
+        test_uirep_call_count = 0;
+        uirep_ui_depth = 1;
+        assert(uirep_guard_failure_remove(ship, (UINT64_C(3) << 40 | 5), 0, 0, 0, 0, 0, 0) == 0 &&
+               uirep_guard_failure_default(ship, 0, 0, 0, 0, 0, 0, 0) == 0 && !test_uirep_count('Q') &&
+               uirep_queue_count == 2 && uirep_q_captured == 2);
+        uirep_ui_depth = 0;
+        length = uirep_take(420, UIREP_SECTION_MAX, section);
+        assert(length && section[3] == 2);
+        char what[96];
+        unsigned at = UIREP_HEAD;
+        assert(section[at] == UIREP_OP_QUEUE && section[at + 2] == UIREP_H_FAILURE_REMOVE &&
+               section[at + 1] == 3u + UIREP_REF + 4u);
+        uirep_q_alias *al = &uirep_q_aliases[uirep_q_alias_count++ % UIREP_Q_ALIASES];
+        *al = (uirep_q_alias){
+                .slot = 2, .ctl = ship, .predicted = 5, .real = 8, .seq = 99}; /* no index: not mapped */
+        assert(uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[0] == ship && test_uirep_call_args[1] == 5 &&
+               !strcmp(what, "RemoveOrderFailure"));
+        at += 2u + section[at + 1];
+        assert(section[at] == UIREP_OP_QUEUE && section[at + 2] == UIREP_H_FAILURE_DEFAULT &&
+               section[at + 1] == 3u + UIREP_REF);
+        assert(uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) == 1 &&
+               test_uirep_call_args[0] == ship && !strcmp(what, "RemoveDefaultOrderFailure"));
+        assert(uirep_q_calls == 2 && test_uirep_count('Q') == 2);
+        /* With the orders family alone the guard refuses them, as before. */
+        uirep_families = UIREP_FAMILY_ORDERS;
+        uirep_ui_depth = 1;
+        LONG64 refused = uirep_guard_refused;
+        assert(!uirep_guard_failure_remove(ship, 5, 0, 0, 0, 0, 0, 0) && test_uirep_count('Q') == 2 &&
+               uirep_guard_refused == refused + 1);
+        uirep_ui_depth = 0;
+        uirep_queue_reset();
+        uirep_families = saved_families;
+        pstk_capture_slot = saved_capture;
+        uirep_fn.forward[UIREP_H_FAILURE_REMOVE] = uirep_fn.forward[UIREP_H_FAILURE_DEFAULT] =
+                test_uirep_forward;
+        uirep_queue_head = uirep_queue_count = 0;
+        memset(uirep_ring, 0, sizeof(uirep_ring));
+        test_uirep_call_count = 0;
+    }
     uirep_families =
             UIREP_FAMILIES &
             ~UIREP_FAMILY_TRADE; /* every hook of this header (trade: presentation/ui/menus/tests/test_ui_trade.h) */

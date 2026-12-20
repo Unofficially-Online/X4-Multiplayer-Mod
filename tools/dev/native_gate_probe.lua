@@ -114,7 +114,7 @@ do
  local k=cfg.native_gate_lookahead
  if k=='adaptive' then
   local max=cfg.native_gate_lookahead_max or 4
-  assert(type(max)=='number' and max%1==0 and max>=1 and max<=12,'native gate lookahead maximum must be 1..12')
+  assert(type(max)=='number' and max%1==0 and max>=1 and max<=24,'native gate lookahead maximum must be 1..24')
   assert(wire3,'native gate lookahead needs the protocol 3 input wire (native_gate_clients)')
   assert(cfg.native_gate_pilot_delay==nil,'with native_gate_lookahead adaptive the relay chooses the pilot delay: leave native_gate_pilot_delay unset')
   assert(not cfg.native_gate_pilot_predict,'adaptive lookahead excludes native_gate_pilot_predict (its horizon is the armed pilot delay)')
@@ -1754,10 +1754,10 @@ end
 -- whether its window was in front (RENDER_FRAMES). CHARACTER_PLAY_ROW and the census records are in the log already.
 -- tools/dev/desync_explain.py reads two PCs' logs and names the part, the object and the likely cause.
 ticklog.DESYNC={parts=600,after=120,body_before=150,body_max=25000,first_whole=10}   -- fields, not locals: the chunk's local and upvalue limits
--- Lazy DIGEST_PARTS hashing (own-code cut 1; default 'off'): 'fast' keeps raw data + part offsets in the desync ring
--- and hashes parts only when a desync report or explicit DIGEST_PARTS emit runs; 'verify' compares lazy vs eager rows
--- and counts mismatches.
-ticklog.lazy_parts=cfg.native_gate_probe_lazy_parts or 'off'
+-- Lazy DIGEST_PARTS hashing (own-code cut 1; default 'fast' in default sessions, 'off' in bare gate): 'fast' keeps raw
+-- data + part offsets in the desync ring and hashes parts only when a desync report or explicit DIGEST_PARTS emit runs;
+-- 'verify' compares lazy vs eager rows and counts mismatches.
+ticklog.lazy_parts=cfg.native_gate_probe_lazy_parts or (cfg.native_gate_defaults~=false and 'fast' or 'off')
 assert(ticklog.lazy_parts=='off' or ticklog.lazy_parts=='fast' or ticklog.lazy_parts=='verify',
  "native_gate_probe_lazy_parts must be 'off', 'fast' or 'verify'")
 ticklog.lazy_parts_checked=0
@@ -2326,44 +2326,45 @@ end
 -- degraded counter). Here and not in the frame function, which is at LuaJIT's size limit ("function too long for return
 -- fixup", 4 Dec: two more lines there and the probe no longer loaded).
 function ticklog.unwind(tick)
- if cfg.native_gate_frame_word then
-  ticklog.status('FRAME_WORD',tick,gate.frame_word_status,'frame word status unavailable')
-  ticklog.status('FRAME_WORD_DRAWS',tick,gate.frame_word_draws_status,'frame word draws status unavailable')
- end
- if cfg.native_gate_slot_walk then
-  ticklog.status('SLOT_WALK',tick,gate.slot_walk_status,'slot walk status unavailable')
-  if cfg.native_gate_slot_walk_rows then ticklog.slot_walk_cursor=ticklog.rows_drain('SLOT_WALK_ROW',gate.slot_walk_row,ticklog.slot_walk_cursor or 0) end
- end
- if cfg.native_gate_move_samples then
-  if not ticklog.move_enabled then ticklog.move_begin() end
-  for _,cut in ipairs(ticklog.move_enabled) do ticklog.status(cut.name,tick,cut.get,'Move status unavailable') end
- end
- if cfg.native_gate_fpc_base then ticklog.status('FPC_BASE',tick,gate.fpc_base_status,'fpc base status unavailable') end
- if cfg.native_gate_fpc_seat then ticklog.status('FPC_SEAT',tick,gate.fpc_seat_status,'fpc seat status unavailable') end
- if cfg.native_gate_talk_look then
-  ticklog.status('TALK_LOOK',tick,gate.talk_look_status,'talk look status unavailable')
-  if cfg.native_gate_talk_look_rows then ticklog.talk_cursor=ticklog.rows_drain('TALK_LOOK_ROW',gate.talk_look_row,ticklog.talk_cursor) end
- end
- if cfg.native_gate_head_own then ticklog.status('HEAD_OWN',tick,gate.head_own_status,'head own status unavailable') end
+ local current=ticklog.tick
+ local status_due=not current or current.status
+ if cfg.native_gate_move_samples and not ticklog.move_enabled then ticklog.move_begin() end
+ if cfg.native_gate_slot_walk and cfg.native_gate_slot_walk_rows then ticklog.slot_walk_cursor=ticklog.rows_drain('SLOT_WALK_ROW',gate.slot_walk_row,ticklog.slot_walk_cursor or 0) end
+ if cfg.native_gate_talk_look and cfg.native_gate_talk_look_rows then ticklog.talk_cursor=ticklog.rows_drain('TALK_LOOK_ROW',gate.talk_look_row,ticklog.talk_cursor) end
  if cfg.native_gate_timed_sweep and X4LAN_TIMED_SWEEP then X4LAN_TIMED_SWEEP(tick) end
- if cfg.native_gate_ctl_setpoint then ticklog.status('CTL_SETPOINT',tick,gate.ctl_setpoint_status,'ctl setpoint status unavailable') end
  if type(cfg.native_gate_ctl_flip_script)=='table' then ticklog.ctl_flip(tick) end
- if ticklog.display_clock then ticklog.status('DISPLAY_CLOCK',tick,gate.display_clock_status,'display clock status unavailable') end
  if cfg.native_gate_map_watch and X4LAN_MAP_WATCH then X4LAN_MAP_WATCH(tick) end
- if ticklog.scope_flags then ticklog.status('SCOPE_FLAGS',tick,gate.scope_flags_status,'scope flags status unavailable') end
- if ticklog.traffic_signal then ticklog.status('TRAFFIC_SIGNAL',tick,gate.traffic_signal_status,'traffic signal status unavailable') end
- if ticklog.traffic_keep then ticklog.status('TRAFFIC_KEEP',tick,gate.traffic_keep_status,'traffic keep status unavailable') end
- if ticklog.cpu_home then ticklog.status('CPU_HOME',tick,gate.cpu_home_status,'cpu home status unavailable') end
- if ticklog.physics_calls then ticklog.status('PHYSICS_CALLS',tick,gate.physics_calls_status,'physics calls status unavailable') end
- if ticklog.damage_ring then ticklog.status('DAMAGE_RING',tick,gate.damage_ring_status,'damage ring status unavailable') end
- if ticklog.radar_walk then ticklog.status('RADAR_WALK',tick,gate.radar_walk_status,'radar walk status unavailable') end
- if ticklog.radar_warm then ticklog.status('RADAR_WARM',tick,gate.radar_warm_status,'radar warm status unavailable') end
- if ticklog.texture_find then ticklog.status('TEXTURE_FIND',tick,gate.texture_find_status,'texture find status unavailable') end
- if ticklog.cache_prefetch then ticklog.status('CACHE_PREFETCH',tick,gate.cache_prefetch_status,'cache prefetch status unavailable') end
- if ticklog.holo_steponly then ticklog.status('HOLO_STEPONLY',tick,gate.holo_steponly_status,'holo steponly status unavailable') end
- if ticklog.pose_local then ticklog.status('POSE_LOCAL',tick,gate.pose_local_status,'pose local status unavailable') end
- if not (cfg.native_gate_unwind_compare or (gate.unwind_fast and gate.unwind_status)) then return end
- ticklog.status('UNWIND',tick,gate.unwind_status,'unwind status unavailable')
+ if status_due then
+  if cfg.native_gate_frame_word then
+   ticklog.status('FRAME_WORD',tick,gate.frame_word_status,'frame word status unavailable')
+   ticklog.status('FRAME_WORD_DRAWS',tick,gate.frame_word_draws_status,'frame word draws status unavailable')
+  end
+  if cfg.native_gate_slot_walk then ticklog.status('SLOT_WALK',tick,gate.slot_walk_status,'slot walk status unavailable') end
+  if cfg.native_gate_move_samples then
+   for _,cut in ipairs(ticklog.move_enabled) do ticklog.status(cut.name,tick,cut.get,'Move status unavailable') end
+  end
+  if cfg.native_gate_fpc_base then ticklog.status('FPC_BASE',tick,gate.fpc_base_status,'fpc base status unavailable') end
+  if cfg.native_gate_fpc_seat then ticklog.status('FPC_SEAT',tick,gate.fpc_seat_status,'fpc seat status unavailable') end
+  if cfg.native_gate_talk_look then ticklog.status('TALK_LOOK',tick,gate.talk_look_status,'talk look status unavailable') end
+  if cfg.native_gate_head_own then ticklog.status('HEAD_OWN',tick,gate.head_own_status,'head own status unavailable') end
+  if cfg.native_gate_ctl_setpoint then ticklog.status('CTL_SETPOINT',tick,gate.ctl_setpoint_status,'ctl setpoint status unavailable') end
+  if ticklog.display_clock then ticklog.status('DISPLAY_CLOCK',tick,gate.display_clock_status,'display clock status unavailable') end
+  if ticklog.scope_flags then ticklog.status('SCOPE_FLAGS',tick,gate.scope_flags_status,'scope flags status unavailable') end
+  if ticklog.traffic_signal then ticklog.status('TRAFFIC_SIGNAL',tick,gate.traffic_signal_status,'traffic signal status unavailable') end
+  if ticklog.traffic_keep then ticklog.status('TRAFFIC_KEEP',tick,gate.traffic_keep_status,'traffic keep status unavailable') end
+  if ticklog.cpu_home then ticklog.status('CPU_HOME',tick,gate.cpu_home_status,'cpu home status unavailable') end
+  if ticklog.physics_calls then ticklog.status('PHYSICS_CALLS',tick,gate.physics_calls_status,'physics calls status unavailable') end
+  if ticklog.damage_ring then ticklog.status('DAMAGE_RING',tick,gate.damage_ring_status,'damage ring status unavailable') end
+  if ticklog.radar_walk then ticklog.status('RADAR_WALK',tick,gate.radar_walk_status,'radar walk status unavailable') end
+  if ticklog.radar_warm then ticklog.status('RADAR_WARM',tick,gate.radar_warm_status,'radar warm status unavailable') end
+  if ticklog.texture_find then ticklog.status('TEXTURE_FIND',tick,gate.texture_find_status,'texture find status unavailable') end
+  if ticklog.cache_prefetch then ticklog.status('CACHE_PREFETCH',tick,gate.cache_prefetch_status,'cache prefetch status unavailable') end
+  if ticklog.holo_steponly then ticklog.status('HOLO_STEPONLY',tick,gate.holo_steponly_status,'holo steponly status unavailable') end
+  if ticklog.pose_local then ticklog.status('POSE_LOCAL',tick,gate.pose_local_status,'pose local status unavailable') end
+  if cfg.native_gate_unwind_compare or (gate.unwind_fast and gate.unwind_status) then
+   ticklog.status('UNWIND',tick,gate.unwind_status,'unwind status unavailable')
+  end
+ end
  if cfg.native_gate_unwind_compare and tick%1800==0 then
   for i=0,4095 do local row=gate.unwind_row(i);if not row then break end;ticklog.write('UNWIND_ROW tick='..tick..' '..row) end
  end
@@ -2732,10 +2733,13 @@ function ticklog.foot_look_script_frame()
 end
 function ticklog.foot_predict_tick(tick)
  ticklog.look_tick=tick
- ticklog.status('FOOT_PREDICT',tick,gate.foot_predict_status,'foot predict status unavailable')
+ local current=ticklog.tick
  local walk=cfg.native_gate_walk_smooth and cfg.native_gate_walk_smooth~='off'
- if walk then ticklog.status('WALK_SMOOTH',tick,gate.walk_smooth_status,'walk smooth status unavailable') end
- if gate.foot_look_status then ticklog.status('FOOT_LOOK',tick,gate.foot_look_status,'foot look status unavailable') end
+ if not current or current.status then
+  ticklog.status('FOOT_PREDICT',tick,gate.foot_predict_status,'foot predict status unavailable')
+  if walk then ticklog.status('WALK_SMOOTH',tick,gate.walk_smooth_status,'walk smooth status unavailable') end
+  if gate.foot_look_status then ticklog.status('FOOT_LOOK',tick,gate.foot_look_status,'foot look status unavailable') end
+ end
  if cfg.native_gate_foot_predict_rows then ticklog.foot_cursor=ticklog.rows_drain('FOOT_PREDICT_ROW',gate.foot_predict_row,ticklog.foot_cursor) end
  if walk and cfg.native_gate_walk_smooth_rows then ticklog.walk_cursor=ticklog.rows_drain('WALK_SMOOTH_ROW',gate.walk_smooth_row,ticklog.walk_cursor) end
 end
@@ -4753,11 +4757,17 @@ local function pilot_ship_rows(tick)
    local object=ffi.new('UniverseID',runtime)
    if ffi.C.IsComponentOperational(object) then
     local p=ffi.C.GetObjectPositionInSector(object)
+    local lua_id=ConvertStringToLuaID(tostring(runtime))
+    local hull,shield,sector
     if pilot_view.death_last then
+     hull,shield,sector=GetComponentData(lua_id,'hullpercent','shieldpercent','sectorid')
      -- its sector with the pose (#111): a dead slot's suit is built where its ship last flew, not in the start's sector
-     local sector=GetComponentData(ConvertStringToLuaID(tostring(runtime)),'sectorid')
      sector=sector and (tostring(ConvertIDTo64Bit(sector)):gsub('ULL$','')) or nil
-     pilot_view.death_last[slot]={x=p.x,y=p.y,z=p.z,yaw=math.deg(p.yaw),pitch=math.deg(p.pitch),roll=math.deg(p.roll),sector=sector}
+     local dl=pilot_view.death_last[slot]
+     if dl then dl.x,dl.y,dl.z,dl.yaw,dl.pitch,dl.roll,dl.sector=p.x,p.y,p.z,math.deg(p.yaw),math.deg(p.pitch),math.deg(p.roll),sector
+     else pilot_view.death_last[slot]={x=p.x,y=p.y,z=p.z,yaw=math.deg(p.yaw),pitch=math.deg(p.pitch),roll=math.deg(p.roll),sector=sector} end
+    else
+     hull,shield=GetComponentData(lua_id,'hullpercent','shieldpercent')
     end
     -- A slot in its own spacesuit (players/slots/pilot_death.h pvehk_*): how far its home ship is, for its way home. From the
     -- positions this row declares, in every client's frame of this tick; another sector or no ship: none (-1).
@@ -4765,7 +4775,7 @@ local function pilot_ship_rows(tick)
     if home then
      local meters,h=-1,ffi.new('UniverseID',home)
      if ffi.C.IsComponentOperational(h) then
-      local a=GetComponentData(ConvertStringToLuaID(tostring(runtime)),'sectorid')
+      local a=GetComponentData(lua_id,'sectorid')
       local b=GetComponentData(ConvertStringToLuaID(tostring(home)),'sectorid')
       if a and b and tostring(ConvertIDTo64Bit(a))==tostring(ConvertIDTo64Bit(b)) then
        local q=ffi.C.GetObjectPositionInSector(h)
@@ -4774,7 +4784,6 @@ local function pilot_ship_rows(tick)
      end
      gate.pilot_death_range(slot,meters)
     end
-    local hull,shield=GetComponentData(ConvertStringToLuaID(tostring(runtime)),'hullpercent','shieldpercent')
     assert(type(hull)=='number' and type(shield)=='number','pilot ship health sample missing')
     row=row..string.format('/%.9g/%.9g/%.9g/%.9g/%.9g/%.9g/%.17g/%.17g',p.x,p.y,p.z,p.yaw,p.pitch,p.roll,hull,shield)
    else row=row..'/dead' end
@@ -6700,6 +6709,22 @@ function pilot_view.arm_ui_replay(slot,window)
    if X4LAN_TIMELINES then X4LAN_TIMELINES.named=all end
    log('TIMELINES_SLOTS_ARMED slot='..slot..' scripts='..table.concat(named,',')..' '..tostring(gate.mpp_first()))
   end
+  -- Each player 2..N's own research unlocks (md/x4lan_research_p<k>.xml, made by the research unlocks module in tools/dev): slot
+  -- k's by the script's name, so what player k earns (the embassy research once its headquarters research is open, a
+  -- quantum data shard's, a claimed Cypher's) goes to player k's own list and library on every client. X4LAN_ResearchP1 is
+  -- slot 1's: X4's player's world research, which the other companies lose again when X4's player lost it (its Forget).
+  -- Own companies: the stock stories these stand in for are player 1's own (the research unlocks module's STOCK_FIRST), so
+  -- the scripts-nobody-owns forward no longer hands them another player's events (player 2's shard pickup unhid the
+  -- research in player 1's list).
+  if cfg.native_gate_missions_per_player==true and gate.mpp_first then
+   local named={}
+   for k=1,8 do named[#named+1]=k..'='..tostring(gate.mpp_first('X4LAN_ResearchP'..k,k)) end
+   local plan=cfg.native_gate_player_identity_plan
+   if type(plan)=='table' and plan.mode=='factions' then
+    for _,name in ipairs{'Story_Research_Xen_Equipment','Story_Research_Cypher'} do named[#named+1]=name..'='..tostring(gate.mpp_first(name,1)) end
+   end
+   log('RESEARCH_SLOTS_ARMED slot='..slot..' scripts='..table.concat(named,',')..' '..tostring(gate.mpp_first()))
+  end
   -- (its slots' active missions come back at the continue's claim tick: ticklog.continue_active, M.continue_frame)
   -- The MD scheduler's own calls (a cue's delayed actions, pending states, forced cues) run in the cue's owner's scope
   -- too (players/missions/mission_owners.h). Here: after the arming above and after the MD modules that pin the scheduler
@@ -6918,10 +6943,10 @@ end
 function pilot_view.kit_library(tick,slot,why)
  local plan=cfg.native_gate_player_identity_plan
  if type(plan)~='table' or plan.mode~='factions' then return end
- pilot_view.kit_known(tick,slot,why)
- if type(plan.kits)~='table' then return end
  local kit
- for _,k in ipairs(plan.kits) do if k.slot==slot then kit=k end end
+ for _,k in ipairs(type(plan.kits)=='table' and plan.kits or {}) do if k.slot==slot then kit=k end end
+ pilot_view.kit_known(tick,slot,why,kit and type(kit.research)=='table' and kit.research or nil)
+ if type(plan.kits)~='table' then return end
  local n=kit and (#(type(kit.blueprints)=='table' and kit.blueprints or {})+#(type(kit.research)=='table' and kit.research or {})) or 0
  if n==0 then return end
  if slot_given[slot..':library'] then ticklog.write('KIT_LIBRARY tick='..tick..' slot='..slot..' why='..tostring(why)..' given_before=1');return end
@@ -6934,16 +6959,31 @@ function pilot_view.kit_library(tick,slot,why)
  end
 end
 -- Called first by kit_library, with or without a kit: the researchables of slot k's own list (S.slot_known: X4's research
--- menu of slot k's company lists only what that list holds; nothing else fills it), once per slot of the session.
-function pilot_view.kit_known(tick,slot,why)
+-- menu of slot k's company lists only what that list holds; nothing else fills it), once per slot of the session; the
+-- wares the slot's own start researched (its kit's research) are known to it too.
+function pilot_view.kit_known(tick,slot,why,kit_research)
  if slot>(tonumber(cfg.native_gate_clients) or 2) or slot_given[slot..':known'] then return end
  local S=pilot_view.ui_replay
- local done=S and S.slot_known and S.slot_known(tick,slot,why) or 'no_ui_replay'
+ local done=S and S.slot_known and S.slot_known(tick,slot,why,kit_research) or 'no_ui_replay'
  if done=='given' or done=='off' then slot_given[slot..':known']=true
  else
   ticklog.loud('KIT_KNOWN_REFUSED','KIT_KNOWN tick='..tick..' slot='..slot..' why='..tostring(why)..' refused='..tostring(done),
    'the research list of player '..slot..' could not be given ('..tostring(done)..')')
  end
+end
+-- During play (factions mode, native_gate_research_known): every RESEARCH_SYNC ticks after the kit window, every client at
+-- the same ticks (tick numbers only: a joiner, a continue alike), each slot 2..N present gets what X4's player knows of
+-- the researchables nobody earns (S.slot_known why=sync): a research the game unhides later for X4's player (a world
+-- crisis, a mod's research) reaches every company. A player's own (S.EARNED_RESEARCH) come from that player's scripts.
+-- A row only when something was added.
+pilot_view.RESEARCH_SYNC=600
+function pilot_view.research_sync(tick)
+ local plan,w=cfg.native_gate_player_identity_plan,cfg.native_gate_pilot_window
+ if type(plan)~='table' or plan.mode~='factions' or type(w)~='table' or type(w[1])~='number' then return end
+ if tick<=w[1]+10 or tick%pilot_view.RESEARCH_SYNC~=0 then return end
+ local S=pilot_view.ui_replay
+ if not (S and S.slot_known) then return end
+ for k=2,math.min(tonumber(cfg.native_gate_clients) or 2,PILOT_SLOTS_MAX) do S.slot_known(tick,k,'sync') end
 end
 -- Session saves (native_gate_milestones = {save=true|false, watch={{story, n, slot}, ...}}, written by every session overlay:
 -- tools/dev/native_gate_milestones.py, md/x4lan_milestones.xml). Three kinds, each made by every client at one tick:
@@ -7136,9 +7176,9 @@ do
    if M.mine and M.mine.label==q.label then M.mine.state='failed' end
   end
  end
- -- Every mission of the world in the mission manager's order: {id=<decimal>, type=<its main type or '-'>}. The stock
- -- readers (the UI replay keeps them in X4LAN_UI_REPLAY_STOCK; the globals are wrapped to a client's own list): the same
- -- on every client.
+ -- Every mission of the world in the mission manager's order: {id=<decimal>, type=<its main type or '-'>, name=<its name
+ -- or ''>}. The stock readers (the UI replay keeps them in X4LAN_UI_REPLAY_STOCK; the globals are wrapped to a client's own
+ -- list): the same on every client.
  function M.missions()
   local stock=X4LAN_UI_REPLAY_STOCK or {}
   local num=stock.GetNumMissions or GetNumMissions
@@ -7147,8 +7187,9 @@ do
   if not (num and get) then return out end
   pcall(function()
    for i=1,tonumber(num()) or 0 do
-    local id,_,_,_,_,maintype=get(i)
-    out[i]={id=M.cue_decimal(id),type=type(maintype)=='string' and maintype:match('^[%w_]+$') and maintype or '-'}
+    local id,name,_,_,_,maintype=get(i)
+    out[i]={id=M.cue_decimal(id),type=type(maintype)=='string' and maintype:match('^[%w_]+$') and maintype or '-',
+     name=type(name)=='string' and name or ''}
    end
   end)
   return out
@@ -7601,12 +7642,21 @@ do
  end
  function M.claim(tick)
   local cont=M.cont
+  -- A course (the mission of md.Guidance's one GuidanceMission cue, main type 'guidance') is its own client's and never
+  -- a slot's: the gate keeps a course a client plotted only while that cue is nobody's (players/missions/mission_owners/
+  -- active.h mpp_active_own). A continued game's table can still name it (the owner's save, 19 Dec: the host's saved
+  -- course claimed for slot 1 here; every course player 2 plotted after it was that cue's, refused as another player's:
+  -- no course on player 2's map and Shift+A flew to player 2's other mission). It is not given back to anyone.
+  local courses,skipped={},0
+  for _,x in ipairs(M.listed or {}) do if x.id and x.type=='guidance' then courses[x.id]=true end end
   local ok,refused,unreadable,ended,first=0,0,0,0,{}
   for _,o in ipairs(M.owners) do
    -- no ID (live 24 Nov: X4 gives a cue to Lua as nil and formats one as its bare name): cannot be claimed, said below
-   local claimed=o.id and gate.mpp_claim and gate.mpp_claim(o.slot,o.id)==1
+   local course=o.id and courses[o.id]
+   local claimed=not course and o.id and gate.mpp_claim and gate.mpp_claim(o.slot,o.id)==1
    -- a cue that had ended before the save comes back as no object: nothing to give back
-   if claimed then ok=ok+1 elseif o.id then refused=refused+1
+   if course then skipped=skipped+1
+   elseif claimed then ok=ok+1 elseif o.id then refused=refused+1
    elseif tostring(o.form):match('^number:0') or tostring(o.form):match('^string:<invalid>') then ended=ended+1
    else unreadable=unreadable+1 end
    if #first<4 then first[#first+1]=o.slot..':'..tostring(o.form)..':'..tostring(o.id)..':'..(claimed and 1 or 0) end
@@ -7617,7 +7667,8 @@ do
   table.sort(M.matched,function(a,b) return (a.ask or 0)<(b.ask or 0) end)
   for _,m in ipairs(M.matched) do
    local id=m.ask and M.asks[m.ask]
-   if id and m.slot and m.slot>=1 then
+   if id and courses[id] then skipped=skipped+1
+   elseif id and m.slot and m.slot>=1 then
     -- the saved cue itself, the mission's own or (a generated one's) its root: the rest of its tree is that player's too
     local claimed=m.up>0 and gate.mpp_claim_up and gate.mpp_claim_up(m.slot,id,m.up)==1 or gate.mpp_claim and gate.mpp_claim(m.slot,id)==1
     if not claimed then mrefused=mrefused+1 elseif m.ask>K.OFFER_ASKS then ook=ook+1 else mok=mok+1 end
@@ -7629,7 +7680,8 @@ do
    ' unreadable='..unreadable..' missions='..tostring(M.asked or 0)..'/'..#M.matched..' ask_failed='..tostring(M.ask_failed or 0)..
    ' mission_claimed='..mok..
    ' mission_refused='..mrefused..' mission_unowned='..mnone..' at='..tick..' '..status..' first='..table.concat(first,',')..
-   ' missions_first='..(#mfirst>0 and table.concat(mfirst,',') or '-')..' ended='..ended..' offers='..tostring(M.offers_asked or 0)..' offer_claimed='..ook
+   ' missions_first='..(#mfirst>0 and table.concat(mfirst,',') or '-')..' ended='..ended..' offers='..tostring(M.offers_asked or 0)..' offer_claimed='..ook..
+   ' courses_left='..skipped
   -- The stories are their slots' by name (native_gate_plot_owned); an unreadable entry (a mission a player took from a
   -- shared script) stays nobody's unless its mission was matched: said in the row, not on screen. A readable one
   -- refused, a short dump, a missing answer or a matched mission refused is loud.
@@ -7639,24 +7691,69 @@ do
   else ticklog.write('SAVE_OWNERS restored '..row) end
   M.check_missions(tick)
  end
+ -- Which entry of the load's list (M.listed) each saved mission is: {[i]=j or nil}, how ('key' or 'place') and how many
+ -- were paired by their type alone. By key (cont.mission_keys: each saved mission's main type and name, read from the save
+ -- by x4ls continue in the same order as cont.missions): the n-th saved mission of a name is the n-th listed one of that
+ -- name, then one left over the n-th left over of its main type; a saved one paired with nothing is not in the list. X4
+ -- lists the missions in the save's order and keeps their names. By place one entry more on either side shifted every
+ -- later owner by one (the owner's continued game, 19 Dec: a story thread's sub-mission counted twice in the saved list,
+ -- the course left out of it by df234f398: two nobody's missions given to player 1 and CONTINUE_MISSIONS_FAILED on screen
+ -- at every load). Without keys (a continue made by an older release) by place, as before.
+ function M.pair_missions(want,keys,list)
+  local at,used,typed={},{},0
+  if type(keys)~='table' or #keys~=#want then
+   for i=1,#want do at[i]=list[i] and i or nil end
+   return at,'place',0
+  end
+  local function pass(field,part)
+   local by,seen,n={},{},0
+   for j,x in ipairs(list) do
+    if not used[j] then local k=x[field] or '';by[k]=by[k] or {};by[k][#by[k]+1]=j end
+   end
+   for i=1,#want do
+    local key=keys[i]
+    local k=not at[i] and type(key)=='table' and key[part] or nil
+    local js=k and by[k]
+    local p=k and (seen[k] or 0)+1
+    if js and js[p] then at[i]=js[p];used[js[p]]=true;seen[k]=p;n=n+1 end
+   end
+   return n
+  end
+  pass('name',2)
+  typed=pass('type',1)
+  return at,'key',typed
+ end
  -- The check of it all: every mission the save held (cont.missions, read from the save by x4ls continue: whose each is) is in
  -- the list the load gave (M.listed, tick 2) and is that player's. One that is nobody's is claimed for its player here.
  -- Anything else is said on screen at the load: the rows alone went unread for two weeks (unreadable=466 of 466), and
- -- the tests' stand-in gave Lua the cue IDs that X4 never gives.
+ -- the tests' stand-in gave Lua the cue IDs that X4 never gives. Each saved mission is paired with its entry of the list
+ -- by key (M.pair_missions). A course (main type 'guidance') is nobody's, whatever the save said, listed or not: never
+ -- claimed (M.claim). A listed mission the save did not hold (extra=) stays as the MD's match left it: said in the row.
  function M.check_missions(tick)
   local want,list=M.cont.missions,M.listed or {}
   if type(want)~='table' then return end
-  local right,given,wrong=0,0,{}
-  for i,k in ipairs(want) do
-   local x=list[i]
+  local keys=M.cont.mission_keys
+  local at,how,typed=M.pair_missions(want,keys,list)
+  local right,given,wrong,paired=0,0,{},{}
+  for i,saved in ipairs(want) do
+   local j=at[i]
+   local x=j and list[j]
+   if j then paired[j]=true end
+   local key=type(keys)=='table' and keys[i] or nil
+   local course=x and x.type=='guidance' or type(key)=='table' and key[1]=='guidance'
+   local k=course and 0 or saved
    local has=x and x.id and gate.mpp_owner and tonumber(gate.mpp_owner(x.id)) or nil
-   if k>0 and has==0 and gate.mpp_claim and gate.mpp_claim(k,x.id)==1 then given=given+1
-   elseif k==0 and x or has==k then right=right+1   -- nobody's in the save: whoever has it now
+   if course then right=right+1
+   elseif not x then wrong[#wrong+1]=i..':'..k..':nil'
+   elseif k>0 and has==0 and gate.mpp_claim and gate.mpp_claim(k,x.id)==1 then given=given+1
+   elseif k==0 or has==k then right=right+1   -- nobody's in the save: whoever has it now
    else wrong[#wrong+1]=i..':'..k..':'..tostring(has) end
   end
+  local extra=0
+  for j=1,#list do if not paired[j] then extra=extra+1 end end
   local row='name='..M.cont.name..' tick='..tick..' saved='..#want..' found='..#list..' right='..right..' given='..given..' wrong='..
-   (#wrong>0 and table.concat(wrong,',') or '-')
-  if #wrong>0 or #list~=#want then
+   (#wrong>0 and table.concat(wrong,',') or '-')..' paired='..how..' by_type='..typed..' extra='..extra
+  if #wrong>0 or how=='place' and #list~=#want then
    ticklog.loud('CONTINUE_MISSIONS_FAILED',row,'the missions are not as they were saved (saved '..#want..', found '..#list..', not given back '..#wrong..')')
   else ticklog.write('CONTINUE_MISSIONS '..row) end
  end
@@ -8061,6 +8158,7 @@ local function pilot_frame(s,tick)
    for k=2,PILOT_SLOTS_MAX do if not open[k] then pilot_view.kit_library(tick,k,'window') end end
   end
   if kit_library_at[tick] then local k=kit_library_at[tick];kit_library_at[tick]=nil;pilot_view.kit_library(tick,k,'handover') end
+  pilot_view.research_sync(tick)
  end
  if pilot_view.death then pilot_view.death_frame(tick) end
  if X4LAN_TIMELINES and X4LAN_TIMELINES.started then X4LAN_TIMELINES.frame(tick) end   -- this client's Timelines announce, once
@@ -9447,20 +9545,23 @@ end
 -- The holds' status rows: NAV_LOCAL_HOLD (and each new reader it kept, with its stack), NAV_STORES at the status stride
 -- and its per-thread rows every 600 ticks (which threads asked for a refresh, stored or held, and from where).
 function ticklog.nav_holds(tick)
- if cfg.native_gate_path_pass and gate.path_pass_status then ticklog.status('PATH_PASS',tick,gate.path_pass_status,'path pass status unavailable') end
- if cfg.native_gate_path_stamp and gate.path_stamp_status then ticklog.status('PATH_STAMP',tick,gate.path_stamp_status,'path stamp status unavailable') end
- if cfg.native_gate_crowd_watch then ticklog.status('CROWD_WATCH',tick,gate.crowd_watch_status,'crowd watch status unavailable') end   -- (a diagnostic; here, not in frame(): its size limit)
- if cfg.native_gate_nav_local_hold and gate.nav_local_hold_status then
-  ticklog.status('NAV_LOCAL_HOLD',tick,gate.nav_local_hold_status,'nav local hold status unavailable')
-  local rows=gate.nav_local_hold_rows and gate.nav_local_hold_rows()   -- each new reader the hold kept, with its stack
-  if rows then for row in rows:gmatch('[^\n]+') do log(row) end end
- end
- if (cfg.native_gate_nav_store_owner or cfg.native_gate_nav_stores) and gate.nav_stores_status then
-  ticklog.status('NAV_STORES',tick,gate.nav_stores_status,'nav stores status unavailable')
-  if tick%600==0 then
-   local rows=gate.nav_stores_rows(tick)
-   if rows then for row in rows:gmatch('[^\n]+') do ticklog.write(row) end end
+ local current=ticklog.tick
+ if not current or current.status then
+  if cfg.native_gate_path_pass and gate.path_pass_status then ticklog.status('PATH_PASS',tick,gate.path_pass_status,'path pass status unavailable') end
+  if cfg.native_gate_path_stamp and gate.path_stamp_status then ticklog.status('PATH_STAMP',tick,gate.path_stamp_status,'path stamp status unavailable') end
+  if cfg.native_gate_crowd_watch then ticklog.status('CROWD_WATCH',tick,gate.crowd_watch_status,'crowd watch status unavailable') end   -- (a diagnostic; here, not in frame(): its size limit)
+  if cfg.native_gate_nav_local_hold and gate.nav_local_hold_status then
+   ticklog.status('NAV_LOCAL_HOLD',tick,gate.nav_local_hold_status,'nav local hold status unavailable')
+   local rows=gate.nav_local_hold_rows and gate.nav_local_hold_rows()   -- each new reader the hold kept, with its stack
+   if rows then for row in rows:gmatch('[^\n]+') do log(row) end end
   end
+  if (cfg.native_gate_nav_store_owner or cfg.native_gate_nav_stores) and gate.nav_stores_status then
+   ticklog.status('NAV_STORES',tick,gate.nav_stores_status,'nav stores status unavailable')
+  end
+ end
+ if (cfg.native_gate_nav_store_owner or cfg.native_gate_nav_stores) and gate.nav_stores_status and tick%600==0 then
+  local rows=gate.nav_stores_rows(tick)
+  if rows then for row in rows:gmatch('[^\n]+') do ticklog.write(row) end end
  end
 end
 function ticklog.nav_holds_stop()
@@ -13215,9 +13316,13 @@ stages.step_tick=function(s)
  if cfg.native_gate_perf_plan then ticklog.perf_plan(tick) end
  if cfg.native_gate_phase_summary then ticklog.phases_tick(tick,probe_last_us) end
  if cfg.native_gate_frame_timing then
-  -- render_split (Windows gate): slot 10 (render preparation) of the last step's MoveWorker frame and the rest of sim_us.
-  local split=gate.render_split and gate.render_split()
-  ticklog.write('FRAME_TIMING tick='..tick..' '..tostring(gate.frame_timing())..' probe_us='..string.format('%.0f',probe_last_us or -1)..(split and ' '..split or ''))
+  local ft_cur=ticklog.tick
+  local ft_hz=(gate.tick_now and gate.tick_now()) or cfg.native_gate_tick_hz or 60
+  if cfg.native_gate_frame_timing=='every' or not (ft_cur and not ft_cur.status and ft_hz>60) then
+   -- render_split (Windows gate): slot 10 (render preparation) of the last step's MoveWorker frame and the rest of sim_us.
+   local split=gate.render_split and gate.render_split()
+   ticklog.write('FRAME_TIMING tick='..tick..' '..tostring(gate.frame_timing())..' probe_us='..string.format('%.0f',probe_last_us or -1)..(split and ' '..split or ''))
+  end
  end
  -- MEMORY rows (native_gate_memory_rows = N ticks; absent: 1800, one game minute; false: none), read only: the UI Lua
  -- state's memory (collectgarbage('count'): X4's own UI Lua with ours) and gate.memory_status (the process's private
@@ -13236,11 +13341,13 @@ stages.step_tick=function(s)
  return true,tick,input_state,pilot_receipt
 end
 stages.step_rows=function(tick)
+ local current=ticklog.tick
+ local status_due=not current or current.status
  if pilot_view.seta.armed then
   pilot_view.seta.frame(tick)
-  ticklog.status('SETA',tick,gate.seta_status,'seta status unavailable')
+  if status_due then ticklog.status('SETA',tick,gate.seta_status,'seta status unavailable') end
  end
- if cfg.native_gate_attention_all then
+ if status_due and cfg.native_gate_attention_all then
   ticklog.status('ATTENTION_ALL',tick,gate.attention_all_status,'attention all status unavailable')
  end
  if cfg.native_gate_attention_census and tick%cfg.native_gate_attention_census==0 then
@@ -13255,26 +13362,28 @@ stages.step_rows=function(tick)
  if cfg.native_gate_view_points then
   if gate.view_points_frame(tick)~=1 then error('view points frame failed '..tostring(gate.view_points_status()),0) end
   if X4LAN_NATIVE_HYBRID then X4LAN_NATIVE_HYBRID.frame(tick) end
-  ticklog.status('VIEW_POINTS',tick,gate.view_points_status,'view points status unavailable')
-  ticklog.status_codes(tick)   -- SWARM_SEED, UI_CODES, ZONE_PENDING (out of frame(): LuaJIT's size limit of one function)
   if cfg.native_gate_anark_watch then ticklog.anark_watch(tick) end
-  if cfg.native_gate_anim_listeners and gate.anim_listeners_status then ticklog.status('ANIM_LISTENERS',tick,gate.anim_listeners_status,'anim listeners status unavailable') end
-  if cfg.native_gate_undock_screen and gate.undock_screen_status then ticklog.status('UNDOCK_SCREEN',tick,gate.undock_screen_status,'undock screen status unavailable') end
-  if cfg.native_gate_faction_present and gate.faction_present_status then ticklog.status('FACTION_PRESENT',tick,gate.faction_present_status,'faction present status unavailable') end
-  if cfg.native_gate_company_vision and gate.company_vision_status then ticklog.status('COMPANY_VISION',tick,gate.company_vision_status,'company vision status unavailable') end
-  if cfg.native_gate_company_accounts and gate.company_accounts_status then ticklog.status('COMPANY_ACCOUNTS',tick,gate.company_accounts_status,'company accounts status unavailable') end
-  if cfg.native_gate_price_owner and gate.price_owner_status then ticklog.status('PRICE_OWNER',tick,gate.price_owner_status,'price owner status unavailable') end
-  if cfg.native_gate_escort_present and gate.escort_present_status then ticklog.status('ESCORT_PRESENT',tick,gate.escort_present_status,'escort present status unavailable') end
-  if cfg.native_gate_player_colours and gate.player_colours_status then ticklog.status('PLAYER_COLOURS',tick,gate.player_colours_status,'player colours status unavailable') end
-  if cfg.native_gate_hud_boxes and gate.hud_boxes_status then ticklog.status('HUD_BOXES',tick,gate.hud_boxes_status,'hud boxes status unavailable') end
-  if cfg.native_gate_view_cameras and gate.view_cameras_status then ticklog.status('VIEW_CAMERAS',tick,gate.view_cameras_status,'view cameras status unavailable') end
-  if (cfg.native_gate_pilot_present_sound or cfg.native_gate_sound_source or cfg.native_gate_computer_forward or cfg.native_gate_sound_play_scope or
-      cfg.native_gate_ship_sound_context or cfg.native_gate_ship_sound_open) and gate.player_sound_status then
-   ticklog.status('PLAYER_SOUND',tick,gate.player_sound_status,'player sound status unavailable')
-  end
-  if cfg.native_gate_scan_long and gate.scan_long_status then ticklog.status('SCAN_LONG',tick,gate.scan_long_status,'scan long status unavailable') end
   if cfg.native_gate_fx_clock and X4LAN_FX_CLOCK then X4LAN_FX_CLOCK(tick) end
-  if cfg.native_gate_scan_mode and gate.scan_mode_status then ticklog.status('SCAN_MODE',tick,gate.scan_mode_status,'scan mode status unavailable') end
+  if status_due then
+   ticklog.status('VIEW_POINTS',tick,gate.view_points_status,'view points status unavailable')
+   ticklog.status_codes(tick)   -- SWARM_SEED, UI_CODES, ZONE_PENDING (out of frame(): LuaJIT's size limit of one function)
+   if cfg.native_gate_anim_listeners and gate.anim_listeners_status then ticklog.status('ANIM_LISTENERS',tick,gate.anim_listeners_status,'anim listeners status unavailable') end
+   if cfg.native_gate_undock_screen and gate.undock_screen_status then ticklog.status('UNDOCK_SCREEN',tick,gate.undock_screen_status,'undock screen status unavailable') end
+   if cfg.native_gate_faction_present and gate.faction_present_status then ticklog.status('FACTION_PRESENT',tick,gate.faction_present_status,'faction present status unavailable') end
+   if cfg.native_gate_company_vision and gate.company_vision_status then ticklog.status('COMPANY_VISION',tick,gate.company_vision_status,'company vision status unavailable') end
+   if cfg.native_gate_company_accounts and gate.company_accounts_status then ticklog.status('COMPANY_ACCOUNTS',tick,gate.company_accounts_status,'company accounts status unavailable') end
+   if cfg.native_gate_price_owner and gate.price_owner_status then ticklog.status('PRICE_OWNER',tick,gate.price_owner_status,'price owner status unavailable') end
+   if cfg.native_gate_escort_present and gate.escort_present_status then ticklog.status('ESCORT_PRESENT',tick,gate.escort_present_status,'escort present status unavailable') end
+   if cfg.native_gate_player_colours and gate.player_colours_status then ticklog.status('PLAYER_COLOURS',tick,gate.player_colours_status,'player colours status unavailable') end
+   if cfg.native_gate_hud_boxes and gate.hud_boxes_status then ticklog.status('HUD_BOXES',tick,gate.hud_boxes_status,'hud boxes status unavailable') end
+   if cfg.native_gate_view_cameras and gate.view_cameras_status then ticklog.status('VIEW_CAMERAS',tick,gate.view_cameras_status,'view cameras status unavailable') end
+   if (cfg.native_gate_pilot_present_sound or cfg.native_gate_sound_source or cfg.native_gate_computer_forward or cfg.native_gate_sound_play_scope or
+       cfg.native_gate_ship_sound_context or cfg.native_gate_ship_sound_open) and gate.player_sound_status then
+    ticklog.status('PLAYER_SOUND',tick,gate.player_sound_status,'player sound status unavailable')
+   end
+   if cfg.native_gate_scan_long and gate.scan_long_status then ticklog.status('SCAN_LONG',tick,gate.scan_long_status,'scan long status unavailable') end
+   if cfg.native_gate_scan_mode and gate.scan_mode_status then ticklog.status('SCAN_MODE',tick,gate.scan_mode_status,'scan mode status unavailable') end
+  end
   if cfg.native_gate_view_rows then
    for _=1,65536 do   -- a diagnostic gate keeps up to 65,536 rows (VIEW_ROW_RING); the loop ends at the last
     local row=gate.view_points_row(row_cursors.view)
@@ -13298,17 +13407,19 @@ stages.step_rows=function(tick)
      (cfg.native_gate_view_scenes and ' no camera-centred traffic or highway parameter near them' or ' no physics scene, camera-centred traffic or highway parameter near them') or ''))
    end
   end
-  ticklog.status('REGION_CAMERA',tick,gate.region_camera_status,'region camera status unavailable')
+  if status_due then ticklog.status('REGION_CAMERA',tick,gate.region_camera_status,'region camera status unavailable') end
  end
  if profile then profile.split('m_region') end
  if cfg.native_gate_runtime_ids~=nil then
-  ticklog.status('RUNTIME_IDS',tick,gate.runtime_ids_status,'runtime ids status unavailable')
-  if cfg.native_gate_runtime_ids_ui_elements and gate.runtime_ids_ui_elements_status then
-   ticklog.status('RUNTIME_IDS_UI_ELEMENTS',tick,gate.runtime_ids_ui_elements_status,'runtime ids ui elements status unavailable')
+  if status_due then
+   ticklog.status('RUNTIME_IDS',tick,gate.runtime_ids_status,'runtime ids status unavailable')
+   if cfg.native_gate_runtime_ids_ui_elements and gate.runtime_ids_ui_elements_status then
+    ticklog.status('RUNTIME_IDS_UI_ELEMENTS',tick,gate.runtime_ids_ui_elements_status,'runtime ids ui elements status unavailable')
+   end
+   if cfg.native_gate_guidance_local then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end
+   if cfg.native_gate_tempzone_local then ticklog.status('TEMPZONE_LOCAL',tick,gate.tempzone_local_status,'tempzone local status unavailable') end
+   if cfg.native_gate_id_maps and gate.id_maps_status then ticklog.status('IDMAPS',tick,gate.id_maps_status,'id maps status unavailable') end
   end
-  if cfg.native_gate_guidance_local then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end
-  if cfg.native_gate_tempzone_local then ticklog.status('TEMPZONE_LOCAL',tick,gate.tempzone_local_status,'tempzone local status unavailable') end
-  if cfg.native_gate_id_maps and gate.id_maps_status then ticklog.status('IDMAPS',tick,gate.id_maps_status,'id maps status unavailable') end
   if tick==1 then log('RUNTIME_IDS_MAP '..assert(gate.runtime_ids_map_row(),'runtime ids map unavailable')) end
   local every=cfg.native_gate_runtime_ids_caller_stride
   if (every and tick%every==0 or not every and ticklog.callers_due(tick)) or (tick==1 and cfg.native_gate_runtime_ids_callers) then
@@ -13346,7 +13457,7 @@ stages.step_rows=function(tick)
   end
  end
  if profile then profile.split('m_ids') end
- if cfg.native_gate_weapon_fire_rng then
+ if status_due and cfg.native_gate_weapon_fire_rng then
   ticklog.status('WEAPON_FIRE_RNG',tick,gate.weapon_fire_rng_status,'weapon fire rng status unavailable')
  end
  -- OBJECT_WATCH (native_gate_object_watch = {{key, offset, count[, 'via,chain']}, ...}, diagnostic, read only): at every tick of
@@ -13381,26 +13492,28 @@ stages.step_rows=function(tick)
  if cfg.native_gate_motion_watch then assert(gate.motion_watch_frame(tick)==1,'motion watch frame failed') end
  if profile then profile.split('m_trace') end
  if cfg.native_gate_coverage then gate.coverage_frame(tick) end
- if cfg.native_gate_physics_trace~=nil then
-  ticklog.status('PHYSICS_TRACE',tick,gate.physics_trace_status,'physics trace status unavailable')
+ if status_due then
+  if cfg.native_gate_physics_trace~=nil then
+   ticklog.status('PHYSICS_TRACE',tick,gate.physics_trace_status,'physics trace status unavailable')
+  end
+  if cfg.native_gate_shape_order then
+   ticklog.status('SHAPE_ORDER',tick,gate.shape_order_status,'shape order status unavailable')
+  end
+  if cfg.native_gate_character_play then
+   ticklog.status('CHARACTER_PLAY',tick,gate.character_play_status,'character play status unavailable')
+  end
+  if cfg.native_gate_nav_octree then
+   ticklog.status('NAV_OCTREE',tick,gate.nav_octree_status,'nav octree status unavailable')
+  end
+  if cfg.native_gate_nav_mesh then ticklog.status('NAV_MESH',tick,gate.nav_mesh_status,'nav mesh status unavailable') end
+  if cfg.native_gate_mass_traffic then
+   ticklog.status('MASS_TRAFFIC',tick,gate.mass_traffic_status,'mass traffic status unavailable')
+  end
+  if cfg.native_gate_ship_sound_rng then
+   ticklog.status('SHIP_SOUND_RNG',tick,gate.ship_sound_rng_status,'ship sound RNG status unavailable')
+  end
+  if cfg.native_gate_death_rng=='all' then ticklog.status('DEATH_ALL',tick,gate.death_all_status,'death all status unavailable') end
  end
- if cfg.native_gate_shape_order then
-  ticklog.status('SHAPE_ORDER',tick,gate.shape_order_status,'shape order status unavailable')
- end
- if cfg.native_gate_character_play then
-  ticklog.status('CHARACTER_PLAY',tick,gate.character_play_status,'character play status unavailable')
- end
- if cfg.native_gate_nav_octree then
-  ticklog.status('NAV_OCTREE',tick,gate.nav_octree_status,'nav octree status unavailable')
- end
- if cfg.native_gate_nav_mesh then ticklog.status('NAV_MESH',tick,gate.nav_mesh_status,'nav mesh status unavailable') end
- if cfg.native_gate_mass_traffic then
-  ticklog.status('MASS_TRAFFIC',tick,gate.mass_traffic_status,'mass traffic status unavailable')
- end
- if cfg.native_gate_ship_sound_rng then
-  ticklog.status('SHIP_SOUND_RNG',tick,gate.ship_sound_rng_status,'ship sound RNG status unavailable')
- end
- if cfg.native_gate_death_rng=='all' then ticklog.status('DEATH_ALL',tick,gate.death_all_status,'death all status unavailable') end
  if cfg.native_gate_wreck_clock_rows and gate.view_slots then ticklog.write('VIEW_SLOTS tick='..tick..' '..tostring(gate.view_slots())) end
  if cfg.native_gate_wreck_clock_rows and gate.wreck_clock_row then
   for _=1,4096 do
@@ -13416,21 +13529,17 @@ stages.step_rows=function(tick)
    ticklog.write('DEATH_ALL_ROW '..row);row_cursors.death_all=(row_cursors.death_all or 0)+1
   end
  end
- if cfg.native_gate_view_events then
+ if status_due and cfg.native_gate_view_events then
   ticklog.status('VIEW_EVENTS',tick,gate.view_events_status,'view events status unavailable')
  end
  if profile then profile.split('m_watch') end
- if cfg.native_gate_map_specs then
-  ticklog.map_specs(tick)
- end
- if cfg.native_gate_local_audio then
-  ticklog.status('LOCAL_AUDIO',tick,gate.local_audio_status,'local audio status unavailable')
- end
- if cfg.native_gate_ui_holds then
-  ticklog.status('UI_HOLDS',tick,gate.ui_holds_status,'ui holds status unavailable')
+ if status_due then
+  if cfg.native_gate_map_specs then ticklog.map_specs(tick) end
+  if cfg.native_gate_local_audio then ticklog.status('LOCAL_AUDIO',tick,gate.local_audio_status,'local audio status unavailable') end
+  if cfg.native_gate_ui_holds then ticklog.status('UI_HOLDS',tick,gate.ui_holds_status,'ui holds status unavailable') end
  end
  if cfg.native_gate_move_rng then
-  ticklog.status('MOVE_RNG',tick,gate.move_rng_status,'move RNG status unavailable')
+  if status_due then ticklog.status('MOVE_RNG',tick,gate.move_rng_status,'move RNG status unavailable') end
   if cfg.native_gate_move_rng_rows then
    row_cursors.move_rng=row_cursors.move_rng or 0
    for _=1,4096 do
@@ -13452,11 +13561,9 @@ stages.step_rows=function(tick)
    end
   end
  end
- if cfg.native_gate_player_timer then
-  ticklog.status('PLAYER_TIMER',tick,gate.player_timer_status,'player timer status unavailable')
- end
- if cfg.native_gate_hazard_check then
-  ticklog.status('HAZARD_CHECK',tick,gate.hazard_check_status,'hazard check status unavailable')
+ if status_due then
+  if cfg.native_gate_player_timer then ticklog.status('PLAYER_TIMER',tick,gate.player_timer_status,'player timer status unavailable') end
+  if cfg.native_gate_hazard_check then ticklog.status('HAZARD_CHECK',tick,gate.hazard_check_status,'hazard check status unavailable') end
  end
  if cfg.native_gate_solver_init and tick>=(ticklog.solver_init_next or 600) then   -- this runs on status ticks only: the first past each 600
   ticklog.solver_init_next=(math.floor(tick/600)+1)*600
@@ -13470,11 +13577,11 @@ stages.step_rows=function(tick)
    log('SOLVER_INIT_ROW '..row);row_cursors.solver_init=row_cursors.solver_init+1
   end
  end
- if cfg.native_gate_island_order then
+ if status_due and cfg.native_gate_island_order then
   ticklog.status('ISLAND_ORDER',tick,gate.island_order_status,'island order status unavailable')
  end
  if profile then profile.split('m_map') end
- if cfg.native_gate_contact_orient then
+ if status_due and cfg.native_gate_contact_orient then
   ticklog.status('CONTACT_ORIENT',tick,gate.contact_orient_status,'contact orient status unavailable')
  end
  ticklog.unwind(tick)
@@ -13485,7 +13592,7 @@ stages.step_rows=function(tick)
   for i=0,4095 do local row=gate.unwind_row(i);if not row then break end;ticklog.write('UNWIND_ROW '..row) end
  end
  if cfg.native_gate_warp_rng then
-  ticklog.status('WARP_RNG',tick,gate.warp_rng_status,'warp RNG status unavailable')
+  if status_due then ticklog.status('WARP_RNG',tick,gate.warp_rng_status,'warp RNG status unavailable') end
   for _=1,4096 do
    local row=gate.warp_rng_row(row_cursors.warp_rng)
    if not row then break end
@@ -13493,7 +13600,7 @@ stages.step_rows=function(tick)
   end
  end
  if cfg.native_gate_tempzone_order then
-  ticklog.status('TEMPZONE_ORDER',tick,gate.tempzone_order_status,'tempzone order status unavailable')
+  if status_due then ticklog.status('TEMPZONE_ORDER',tick,gate.tempzone_order_status,'tempzone order status unavailable') end
   ticklog.tempzone_unsynced(tick)
   for _=1,4096 do
    local row=gate.tempzone_order_row(row_cursors.tempzone)
@@ -13501,37 +13608,29 @@ stages.step_rows=function(tick)
    log('TEMPZONE_ROW '..row);row_cursors.tempzone=row_cursors.tempzone+1
   end
  end
- if cfg.native_gate_warp_exit and gate.warp_exit_status then
-  ticklog.status('WARP_EXIT',tick,gate.warp_exit_status,'warp exit status unavailable')
- end
- if cfg.native_gate_flight_limits and gate.flight_limits_status then
-  ticklog.status('FLIGHT_LIMITS',tick,gate.flight_limits_status,'flight limits status unavailable')
- end
- if cfg.native_gate_body1_mass and gate.body1_mass_status then
-  ticklog.status('BODY1_MASS',tick,gate.body1_mass_status,'body1 mass status unavailable')
+ if status_due then
+  if cfg.native_gate_warp_exit and gate.warp_exit_status then ticklog.status('WARP_EXIT',tick,gate.warp_exit_status,'warp exit status unavailable') end
+  if cfg.native_gate_flight_limits and gate.flight_limits_status then ticklog.status('FLIGHT_LIMITS',tick,gate.flight_limits_status,'flight limits status unavailable') end
+  if cfg.native_gate_body1_mass and gate.body1_mass_status then ticklog.status('BODY1_MASS',tick,gate.body1_mass_status,'body1 mass status unavailable') end
  end
  if profile then profile.split('m_contact') end
- if cfg.native_gate_body_step_diag and gate.body_step_status then
-  ticklog.status('BODY_STEP',tick,gate.body_step_status,'body step status unavailable')
- end
- if cfg.native_gate_ik_step and gate.ik_step_status then
-  ticklog.status('IK_STEP',tick,gate.ik_step_status,'ik step status unavailable')
- end
- if cfg.native_gate_ik_wrap and gate.ik_wrap_status then
-  ticklog.status('IK_WRAP',tick,gate.ik_wrap_status,'ik wrap status unavailable')
+ if status_due then
+  if cfg.native_gate_body_step_diag and gate.body_step_status then ticklog.status('BODY_STEP',tick,gate.body_step_status,'body step status unavailable') end
+  if cfg.native_gate_ik_step and gate.ik_step_status then ticklog.status('IK_STEP',tick,gate.ik_step_status,'ik step status unavailable') end
+  if cfg.native_gate_ik_wrap and gate.ik_wrap_status then ticklog.status('IK_WRAP',tick,gate.ik_wrap_status,'ik wrap status unavailable') end
  end
  if cfg.native_gate_command_order then
-  ticklog.status('COMMAND_ORDER',tick,gate.command_order_status,'command order status unavailable')
+  if status_due then ticklog.status('COMMAND_ORDER',tick,gate.command_order_status,'command order status unavailable') end
   for _=1,4096 do
    local row=gate.command_order_row(row_cursors.command_order)
    if not row then break end
    log('COMMAND_ORDER_ROW '..row);row_cursors.command_order=row_cursors.command_order+1
   end
  end
- if cfg.native_gate_region_pass then
-  ticklog.status('REGION_PASS',tick,gate.region_pass_status,'region pass status unavailable')
+ if status_due then
+  if cfg.native_gate_region_pass then ticklog.status('REGION_PASS',tick,gate.region_pass_status,'region pass status unavailable') end
+  ticklog.field_rows(tick)
  end
- ticklog.field_rows(tick)
  ticklog.watch_statuses(tick)
  if cfg.native_gate_pilot_travel and gate.pilot_travel_status and ticklog.due(tick,60) then   -- a row when the travel status changes
   local row=gate.pilot_travel_status()
@@ -13542,24 +13641,24 @@ stages.step_rows=function(tick)
   log('GRAVIDAR_DIGEST tick='..tick..' '..assert(gate.gravidar_digest_frame(),'Gravidar digest unavailable'))
   if cfg.native_gate_gravidar_digest_rows then drain_gravidar_digest() end
  end
- if cfg.native_gate_gravidar_deadlines then ticklog.status('GRAVIDAR_DEADLINES',tick,gate.gravidar_deadlines_status,'Gravidar deadlines status unavailable') end
+ if status_due and cfg.native_gate_gravidar_deadlines then ticklog.status('GRAVIDAR_DEADLINES',tick,gate.gravidar_deadlines_status,'Gravidar deadlines status unavailable') end
  if cfg.native_gate_gravidar_posts then
-  ticklog.status('GRAVIDAR_POSTS',tick,gate.gravidar_posts_status,'Gravidar posts status unavailable')
+  if status_due then ticklog.status('GRAVIDAR_POSTS',tick,gate.gravidar_posts_status,'Gravidar posts status unavailable') end
   for _=1,4096 do
    local row=gate.gravidar_post_row(row_cursors.gravidar_post)
    if not row then break end
    log('GRAVIDAR_POST_ROW '..row);row_cursors.gravidar_post=row_cursors.gravidar_post+1
   end
  end
- if cfg.native_gate_gravidar_wide then ticklog.status('GRAVIDAR_WIDE',tick,gate.gravidar_wide_status,'Gravidar wide status unavailable') end
- if cfg.native_gate_gravidar_overlap~=nil or cfg.native_gate_gravidar_overlap_test~=nil then
-  ticklog.overlap_rows(tick)
+ if status_due then
+  if cfg.native_gate_gravidar_wide then ticklog.status('GRAVIDAR_WIDE',tick,gate.gravidar_wide_status,'Gravidar wide status unavailable') end
+  if cfg.native_gate_gravidar_overlap~=nil or cfg.native_gate_gravidar_overlap_test~=nil then ticklog.overlap_rows(tick) end
+  if cfg.native_gate_path_determinism then ticklog.status('PATH_DETERMINISM',tick,gate.path_determinism_status,'path determinism status unavailable') end
  end
- if cfg.native_gate_path_determinism then ticklog.status('PATH_DETERMINISM',tick,gate.path_determinism_status,'path determinism status unavailable') end
  ticklog.nav_holds(tick)
  if profile then profile.split('m_body') end
  if cfg.native_gate_virtual_players then
-  ticklog.status('VPLAYER',tick,gate.virtual_players_status,'virtual players status unavailable')
+  if status_due then ticklog.status('VPLAYER',tick,gate.virtual_players_status,'virtual players status unavailable') end
   if row_cursors.vplayer_map==0 then
    local map=gate.virtual_players_map()
    if map then log('VPLAYER_MAP tick='..tick..' '..map);row_cursors.vplayer_map=1 end
@@ -13590,14 +13689,18 @@ stages.step_rows=function(tick)
    end
   end
  end
- if cfg.native_gate_travel_determinism then ticklog.status('TRAVEL_DETERMINISM',tick,gate.travel_determinism_status,'travel determinism status unavailable') end
+ if status_due and cfg.native_gate_travel_determinism then ticklog.status('TRAVEL_DETERMINISM',tick,gate.travel_determinism_status,'travel determinism status unavailable') end
  if cfg.native_gate_border_census then ticklog.border(tick) end
- if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then ticklog.status('PATH_PARALLEL',tick,gate.path_parallel_status,'path parallel status unavailable') end
- if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then ticklog.background_status(tick) end
- if cfg.native_gate_travel_snapshot then ticklog.status('TRAVEL_SNAPSHOT',tick,gate.travel_snapshot_status,'travel snapshot status unavailable') end
+ if status_due then
+  if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then
+   ticklog.status('PATH_PARALLEL',tick,gate.path_parallel_status,'path parallel status unavailable')
+   ticklog.background_status(tick)
+  end
+  if cfg.native_gate_travel_snapshot then ticklog.status('TRAVEL_SNAPSHOT',tick,gate.travel_snapshot_status,'travel snapshot status unavailable') end
+ end
  if cfg.native_gate_path_transforms then ticklog.path_transforms(tick,row_cursors) end
  if cfg.native_gate_body_pose then
-  ticklog.status('BODY_POSE',tick,gate.body_pose_status,'body pose status unavailable')
+  if status_due then ticklog.status('BODY_POSE',tick,gate.body_pose_status,'body pose status unavailable') end
   for _=1,4096 do
    local row=gate.body_pose_row(row_cursors.body_pose)
    if not row then break end
@@ -13605,140 +13708,148 @@ stages.step_rows=function(tick)
   end
  end
  if profile then profile.split('m_players') end
- if cfg.native_gate_path_budget then ticklog.status('PATH_BUDGET',tick,gate.path_budget_status,'path budget status unavailable') end
- if cfg.native_gate_worker_layout then ticklog.status('WORKER_LAYOUT',tick,gate.worker_layout_status,'worker layout status unavailable') end
- -- Slot 6 runs before slot 10: frame= in the status is the previous admitted frame's render.
- if cfg.native_gate_render_rng_split then ticklog.status('RENDER_RNG_SPLIT',tick,gate.render_rng_split_status,'render RNG split status unavailable') end
- if cfg.native_gate_render_fps then ticklog.status('RENDER_FRAMES',tick,gate.render_frames_status,'render frames status unavailable') end
- if cfg.native_gate_parked then ticklog.status('PARKED',tick,gate.parked_status,'parked status unavailable') end
- -- Every present (step, render-only and midstep frames): intervals since the last row (win_) and since the start.
- if cfg.native_gate_render_fps and gate.render_present_status then ticklog.status('RENDER_PRESENT',tick,gate.render_present_status,'render present status unavailable') end
- if cfg.native_gate_render_fps and gate.render_pace_status then ticklog.status('RENDER_PACE',tick,gate.render_pace_status,'render pace status unavailable') end
- if cfg.native_gate_render_midstep then ticklog.status('RENDER_MIDSTEP',tick,gate.render_midstep_status,'render midstep status unavailable') end
- -- What moves on screen frame by frame (a diagnostic): the counters, then a row per category (camera, zone, far, near, shots).
- if cfg.native_gate_render_smooth_watch then
-  ticklog.status('RENDER_SMOOTH',tick,function() return gate.render_smooth_status(0) end,'render smooth status unavailable')
-  for part=1,6 do ticklog.status('RENDER_SMOOTH_CAT',tick,function() return gate.render_smooth_status(part) end,'render smooth status unavailable') end
- end
- -- The map and the menus between the steps: the map's picture per frame kind, its age at the draw, the rates per second.
- if cfg.native_gate_ui_frames then ticklog.status('UI_FRAMES',tick,gate.ui_frames_status,'ui frames status unavailable') end
- -- The map's Anark updates at a capped rate: runs / skips per function.
- if cfg.native_gate_ui_half then ticklog.status('UI_HALF',tick,gate.ui_half_status,'ui half status unavailable') end
- -- Display transforms (default off): the status at the stride; with native_gate_render_display_rows one row per drawn frame
- -- (the previous tick's gap and this tick's step frame), wall_ms for matching screenshots.
- if cfg.native_gate_render_camera or cfg.native_gate_render_motion then
-  ticklog.status('RENDER_DISPLAY',tick,gate.render_display_status,'render display status unavailable')
-  if cfg.native_gate_render_motion and gate.render_wide_status then ticklog.status('RENDER_WIDE',tick,gate.render_wide_status,'render wide status unavailable') end
-  if cfg.native_gate_render_display_rows then
-   for _=1,1024 do
-    local row,after=gate.render_display_row(row_cursors.render_display)
-    if not row then break end
-    log('RENDER_DISPLAY_ROW '..row);row_cursors.render_display=after
-   end
+ if status_due then
+  if cfg.native_gate_path_budget then ticklog.status('PATH_BUDGET',tick,gate.path_budget_status,'path budget status unavailable') end
+  if cfg.native_gate_worker_layout then ticklog.status('WORKER_LAYOUT',tick,gate.worker_layout_status,'worker layout status unavailable') end
+  -- Slot 6 runs before slot 10: frame= in the status is the previous admitted frame's render.
+  if cfg.native_gate_render_rng_split then ticklog.status('RENDER_RNG_SPLIT',tick,gate.render_rng_split_status,'render RNG split status unavailable') end
+  if cfg.native_gate_render_fps then ticklog.status('RENDER_FRAMES',tick,gate.render_frames_status,'render frames status unavailable') end
+  if cfg.native_gate_parked then ticklog.status('PARKED',tick,gate.parked_status,'parked status unavailable') end
+  -- Every present (step, render-only and midstep frames): intervals since the last row (win_) and since the start.
+  if cfg.native_gate_render_fps and gate.render_present_status then ticklog.status('RENDER_PRESENT',tick,gate.render_present_status,'render present status unavailable') end
+  if cfg.native_gate_render_fps and gate.render_pace_status then ticklog.status('RENDER_PACE',tick,gate.render_pace_status,'render pace status unavailable') end
+  if cfg.native_gate_render_midstep then ticklog.status('RENDER_MIDSTEP',tick,gate.render_midstep_status,'render midstep status unavailable') end
+  -- What moves on screen frame by frame (a diagnostic): the counters, then a row per category (camera, zone, far, near, shots).
+  if cfg.native_gate_render_smooth_watch then
+   ticklog.status('RENDER_SMOOTH',tick,function() return gate.render_smooth_status(0) end,'render smooth status unavailable')
+   for part=1,6 do ticklog.status('RENDER_SMOOTH_CAT',tick,function() return gate.render_smooth_status(part) end,'render smooth status unavailable') end
+  end
+  -- The map and the menus between the steps: the map's picture per frame kind, its age at the draw, the rates per second.
+  if cfg.native_gate_ui_frames then ticklog.status('UI_FRAMES',tick,gate.ui_frames_status,'ui frames status unavailable') end
+  -- The map's Anark updates at a capped rate: runs / skips per function.
+  if cfg.native_gate_ui_half then ticklog.status('UI_HALF',tick,gate.ui_half_status,'ui half status unavailable') end
+  if cfg.native_gate_render_camera or cfg.native_gate_render_motion then
+   ticklog.status('RENDER_DISPLAY',tick,gate.render_display_status,'render display status unavailable')
+   if cfg.native_gate_render_motion and gate.render_wide_status then ticklog.status('RENDER_WIDE',tick,gate.render_wide_status,'render wide status unavailable') end
   end
  end
- if cfg.native_gate_render_radar then ticklog.status('RENDER_RADAR',tick,gate.render_radar_status,'render radar status unavailable') end
- if cfg.native_gate_render_radar and cfg.native_gate_render_radar_bars~=false and gate.render_radar_bars_status then ticklog.status('RADAR_BARS',tick,gate.render_radar_bars_status,'radar bars status unavailable') end
- if cfg.native_gate_render_shots then ticklog.status('RENDER_SHOTS',tick,gate.render_shots_status,'render shots status unavailable') end
+ if (cfg.native_gate_render_camera or cfg.native_gate_render_motion) and cfg.native_gate_render_display_rows then
+  for _=1,1024 do
+   local row,after=gate.render_display_row(row_cursors.render_display)
+   if not row then break end
+   log('RENDER_DISPLAY_ROW '..row);row_cursors.render_display=after
+  end
+ end
+ if status_due then
+  if cfg.native_gate_render_radar then ticklog.status('RENDER_RADAR',tick,gate.render_radar_status,'render radar status unavailable') end
+  if cfg.native_gate_render_radar and cfg.native_gate_render_radar_bars~=false and gate.render_radar_bars_status then ticklog.status('RADAR_BARS',tick,gate.render_radar_bars_status,'radar bars status unavailable') end
+  if cfg.native_gate_render_shots then ticklog.status('RENDER_SHOTS',tick,gate.render_shots_status,'render shots status unavailable') end
+  if cfg.native_gate_render_foot then ticklog.status('RENDER_FOOT',tick,gate.render_foot_status,'render foot status unavailable') end
+ end
  -- People on foot (presentation/render/render_foot.h): the status at the stride; the walk trace's rows of every drawn frame written at once
  -- (not held with the tick: a held tick's lines are dropped at the stride, and the trace needs every frame).
- if cfg.native_gate_render_foot then
-  ticklog.status('RENDER_FOOT',tick,gate.render_foot_status,'render foot status unavailable')
-  if cfg.native_gate_render_foot_rows then
-   local chunk,size={},0      -- at most about 6000 characters a call (X4's log cuts a longer one, as ticklog.emit knows)
-   for _=1,256 do
-    local row,after=gate.render_foot_row(row_cursors.render_foot)
-    if not row then break end
-    row='[X4LAN] NATIVE_GATE RENDER_FOOT_ROW '..row;row_cursors.render_foot=after
-    if size>0 and size+#row>6000 then DebugError(table.concat(chunk,'\n'));chunk,size={},0 end
-    chunk[#chunk+1]=row;size=size+#row+1
-   end
-   if #chunk>0 then DebugError(table.concat(chunk,'\n')) end
+ if cfg.native_gate_render_foot and cfg.native_gate_render_foot_rows then
+  local chunk,size={},0      -- at most about 6000 characters a call (X4's log cuts a longer one, as ticklog.emit knows)
+  for _=1,256 do
+   local row,after=gate.render_foot_row(row_cursors.render_foot)
+   if not row then break end
+   row='[X4LAN] NATIVE_GATE RENDER_FOOT_ROW '..row;row_cursors.render_foot=after
+   if size>0 and size+#row>6000 then DebugError(table.concat(chunk,'\n'));chunk,size={},0 end
+   chunk[#chunk+1]=row;size=size+#row+1
   end
+  if #chunk>0 then DebugError(table.concat(chunk,'\n')) end
  end
  if cfg.native_gate_foot_predict then ticklog.foot_predict_tick(tick) end   -- the own walk's prediction: status, rows
  -- Slot 6 runs after slot 3's bullet Moves: frame= is this admitted frame.
- if cfg.native_gate_bullet_cadence then ticklog.status('BULLET_CADENCE',tick,gate.bullet_cadence_status,'bullet cadence status unavailable') end
+ if status_due and cfg.native_gate_bullet_cadence then ticklog.status('BULLET_CADENCE',tick,gate.bullet_cadence_status,'bullet cadence status unavailable') end
  if cfg.native_gate_cutscene_ready then
   -- Rare and the first question after a split: written at once.
   while true do local row=gate.cutscene_ready_row();if not row then break end;ticklog.write('CUTSCENE_READY_ROW '..row) end
-  if ticklog.due(tick,600) then ticklog.status('CUTSCENE_READY',tick,gate.cutscene_ready_status,'cutscene ready status unavailable') end
+  if status_due and ticklog.due(tick,600) then ticklog.status('CUTSCENE_READY',tick,gate.cutscene_ready_status,'cutscene ready status unavailable') end
  end
- if cfg.native_gate_speak_timer then ticklog.status('SPEAK_TIMER',tick,gate.speak_timer_status,'speak timer status unavailable') end
- if cfg.native_gate_speech_language and gate.speech_language then ticklog.status('SPEECH_LANGUAGE',tick,gate.speech_language_status,'speech language status unavailable') end
+ if status_due then
+  if cfg.native_gate_speak_timer then ticklog.status('SPEAK_TIMER',tick,gate.speak_timer_status,'speak timer status unavailable') end
+  if cfg.native_gate_speech_language and gate.speech_language then ticklog.status('SPEECH_LANGUAGE',tick,gate.speech_language_status,'speech language status unavailable') end
+ end
  if profile then profile.split('m_render') end
  if cfg.native_gate_speech_local and gate.speech_local then
   gate.speech_local_frame()   -- every step: mute or not for the lines of the coming steps (canonical state, the probe's frame)
-  ticklog.status('SPEECH_LOCAL',tick,gate.speech_local_status,'speech local status unavailable')
+  if status_due then ticklog.status('SPEECH_LOCAL',tick,gate.speech_local_status,'speech local status unavailable') end
   -- each request to speak and each line's start since the last step (SPEECH_REQUEST / SPEECH_START rows)
   local rows=gate.speech_local_rows and gate.speech_local_rows()
   if rows then for row in rows:gmatch('[^\n]+') do ticklog.write(row) end end   -- rare: written at once, not with the tick's rows
  end
  if cfg.native_gate_md_media and gate.md_media_frame then
   gate.md_media_frame()   -- every step, on every client: a timeout that is over, notifications that are gone
-  ticklog.status('MD_MEDIA',tick,gate.md_media_status,'md media status unavailable')
+  if status_due then ticklog.status('MD_MEDIA',tick,gate.md_media_status,'md media status unavailable') end
  end
- if cfg.native_gate_md_fullscreen and gate.md_fullscreen_status then
-  ticklog.status('MD_FULLSCREEN',tick,gate.md_fullscreen_status,'md fullscreen status unavailable')
+ if status_due then
+  if cfg.native_gate_md_fullscreen and gate.md_fullscreen_status then ticklog.status('MD_FULLSCREEN',tick,gate.md_fullscreen_status,'md fullscreen status unavailable') end
+  if cfg.native_gate_speech_clock then ticklog.status('SPEECH_CLOCK',tick,gate.speech_clock_status,'speech clock status unavailable') end
+  if cfg.native_gate_world_nav_stride then ticklog.status('WORLD_NAV',tick,gate.world_nav_status,'world nav hash status unavailable') end
  end
- if cfg.native_gate_speech_clock then ticklog.status('SPEECH_CLOCK',tick,gate.speech_clock_status,'speech clock status unavailable') end
- if cfg.native_gate_world_nav_stride then ticklog.status('WORLD_NAV',tick,gate.world_nav_status,'world nav hash status unavailable') end
  if cfg.native_gate_nav_cadence then
-  ticklog.status('NAV_CADENCE',tick,gate.nav_cadence_status,'nav cadence status unavailable')
+  if status_due then ticklog.status('NAV_CADENCE',tick,gate.nav_cadence_status,'nav cadence status unavailable') end
   -- Fixture controller state changes (enables, deadlines, attention, body, zone scene).
   for _=1,4096 do
    local row=gate.nav_cadence_row and gate.nav_cadence_row(nav_cadence_cursor)
    if not row then break end
    log('NAV_CADENCE_ROW '..row);nav_cadence_cursor=nav_cadence_cursor+1
   end
-  if cfg.native_gate_nav_player then ticklog.status('NAV_PLAYER',tick,gate.nav_player_status,'nav player status unavailable') end
+  if status_due and cfg.native_gate_nav_player then ticklog.status('NAV_PLAYER',tick,gate.nav_player_status,'nav player status unavailable') end
  end
  -- Applied here, in slot 6, so this tick's render (slot 10) already uses it.
- if cfg.native_gate_gravidar_key_all or cfg.native_gate_gravidar_time_sync then ticklog.status('GRAVIDAR_KEY',tick,gate.gravidar_key_status) end
+ if status_due and (cfg.native_gate_gravidar_key_all or cfg.native_gate_gravidar_time_sync) then ticklog.status('GRAVIDAR_KEY',tick,gate.gravidar_key_status) end
  if cfg.native_gate_fork_save then ticklog.fork_save(tick) end
  if profile then profile.split('m_speech') end
  if ticklog.periodic_on and ticklog.periodic_on() then ticklog.periodic_save(tick) end
  if cfg.native_gate_milestones or cfg.native_gate_continue then ticklog.milestones(tick) end
  drain_gravidar_watch()
- if cfg.native_gate_ai_schedule then
-  ticklog.status('AI_SCHEDULE',tick,gate.ai_schedule_status,'AI schedule status unavailable')
-  -- Sector-list entries without a saved ID (fallback keys or refusals); logged when they change.
-  local fallback=gate.ai_schedule_fallbacks and gate.ai_schedule_fallbacks()
-  if fallback and fallback~=ai_schedule_fallback then log('AI_SCHEDULE_FALLBACK tick='..tick..' '..fallback) end
-  ai_schedule_fallback=fallback
+ if status_due then
+  if cfg.native_gate_ai_schedule then
+   ticklog.status('AI_SCHEDULE',tick,gate.ai_schedule_status,'AI schedule status unavailable')
+   -- Sector-list entries without a saved ID (fallback keys or refusals); logged when they change.
+   local fallback=gate.ai_schedule_fallbacks and gate.ai_schedule_fallbacks()
+   if fallback and fallback~=ai_schedule_fallback then log('AI_SCHEDULE_FALLBACK tick='..tick..' '..fallback) end
+   ai_schedule_fallback=fallback
+  end
+  if cfg.native_gate_event_order then ticklog.status('EVENT_ORDER',tick,gate.event_order_status,'event order status unavailable') end
+  if cfg.native_gate_event_rng then ticklog.status('EVENT_RNG',tick,gate.event_rng_status,'event RNG status unavailable') end
+  if cfg.native_gate_ui_lazy then ticklog.status('UI_LAZY',tick,gate.ui_lazy_status,'UI lazy status unavailable') end
+  if cfg.native_gate_ui_lazy and gate.ui_lazy_callers then ticklog.status('UI_LAZY_CALLERS',tick,gate.ui_lazy_callers,'UI lazy callers unavailable') end
+  if cfg.native_gate_ui_exports then ticklog.status('UI_EXPORTS',tick,gate.ui_exports_status,'UI exports status unavailable') end
+  if cfg.native_gate_script_rng then ticklog.status('SCRIPT_RNG',tick,gate.script_rng_status,'script RNG status unavailable') end
+  if cfg.native_gate_md_timed_rng then ticklog.status('MD_TIMED_RNG',tick,gate.md_timed_rng_status,'MD timed RNG status unavailable') end
+  if cfg.native_gate_boot_hold then ticklog.status('BOOT_HOLD',tick,gate.boot_hold_status,'boot hold status unavailable') end
+  if cfg.native_gate_md_resume_rng then ticklog.status('MD_RESUME_RNG',tick,gate.md_resume_rng_status,'MD resume RNG status unavailable') end
+  if cfg.native_gate_ai_wait_rng then ticklog.status('AI_WAIT_RNG',tick,gate.ai_wait_rng_status,'AI wait RNG status unavailable') end
+  if cfg.native_gate_economy_load_rng then ticklog.status('ECONOMY_LOAD_RNG',tick,gate.economy_load_rng_status,'economy load RNG status unavailable') end
+  if cfg.native_gate_load_steer then ticklog.status('LOAD_STEER',tick,gate.load_steer_status,'load steer status unavailable') end
+  if cfg.native_gate_load_keys then ticklog.status('LOAD_KEYS',tick,gate.load_keys_status,'load keys status unavailable') end
+  if cfg.native_gate_navmesh_post_observe then ticklog.status('NAVMESH_POST',tick,gate.navmesh_post_observe_status,'navmesh post status unavailable') end
+  if cfg.native_gate_find_order then ticklog.status('FIND_ORDER',tick,gate.find_order_status,'find order status unavailable') end
+  if cfg.native_gate_region_rng~=nil then ticklog.status('REGION_RNG',tick,gate.region_rng_status,'region RNG status unavailable') end
+  if cfg.native_gate_spawn_rng~=nil then ticklog.status('SPAWN_RNG',tick,gate.spawn_rng_status,'spawn RNG status unavailable') end
+  if cfg.native_gate_created_identities then ticklog.status('CREATED_IDENTITIES',tick,gate.created_identities_status,'created identities status unavailable') end
+  if cfg.native_gate_actor_rng_all then ticklog.status('ACTOR_RNG_ALL',tick,gate.actor_rng_all_status,'all-ship actor RNG status unavailable') end
+  if cfg.native_gate_actor_rng_ml and tick%600==0 then ticklog.status('ACTOR_RNG_ML',tick,gate.actor_rng_ml_status,'medium and large ship RNG status unavailable') end
  end
- if cfg.native_gate_event_order then ticklog.status('EVENT_ORDER',tick,gate.event_order_status,'event order status unavailable');drain_event_rows(16384) end
- if cfg.native_gate_event_rng then ticklog.status('EVENT_RNG',tick,gate.event_rng_status,'event RNG status unavailable') end
- if cfg.native_gate_ui_lazy then ticklog.status('UI_LAZY',tick,gate.ui_lazy_status,'UI lazy status unavailable') end
- if cfg.native_gate_ui_lazy and gate.ui_lazy_callers then ticklog.status('UI_LAZY_CALLERS',tick,gate.ui_lazy_callers,'UI lazy callers unavailable') end
+ if cfg.native_gate_event_order then drain_event_rows(16384) end
  if cfg.native_gate_ui_exports then
-  ticklog.status('UI_EXPORTS',tick,gate.ui_exports_status,'UI exports status unavailable')
   for _=1,1024 do
    local row=gate.ui_exports_row(row_cursors.ui_exports)
    if not row then break end
    ticklog.write('UI_EXPORT_ROW '..row);row_cursors.ui_exports=row_cursors.ui_exports+1
   end
  end
- if cfg.native_gate_script_rng then ticklog.status('SCRIPT_RNG',tick,gate.script_rng_status,'script RNG status unavailable');drain_script_rng(tick) end
- if cfg.native_gate_md_timed_rng then ticklog.status('MD_TIMED_RNG',tick,gate.md_timed_rng_status,'MD timed RNG status unavailable') end
- if cfg.native_gate_boot_hold then ticklog.status('BOOT_HOLD',tick,gate.boot_hold_status,'boot hold status unavailable') end
- if cfg.native_gate_md_resume_rng then ticklog.status('MD_RESUME_RNG',tick,gate.md_resume_rng_status,'MD resume RNG status unavailable');drain_md_resume() end
- if cfg.native_gate_ai_wait_rng then ticklog.status('AI_WAIT_RNG',tick,gate.ai_wait_rng_status,'AI wait RNG status unavailable');drain_ai_wait() end
- if cfg.native_gate_economy_load_rng then ticklog.status('ECONOMY_LOAD_RNG',tick,gate.economy_load_rng_status,'economy load RNG status unavailable') end
- if cfg.native_gate_load_steer then ticklog.status('LOAD_STEER',tick,gate.load_steer_status,'load steer status unavailable') end
- if cfg.native_gate_load_keys then ticklog.status('LOAD_KEYS',tick,gate.load_keys_status,'load keys status unavailable') end
- if cfg.native_gate_navmesh_post_observe then
-   ticklog.status('NAVMESH_POST', tick, gate.navmesh_post_observe_status, 'navmesh post status unavailable')
- end
- if cfg.native_gate_find_order then ticklog.status('FIND_ORDER',tick,gate.find_order_status,'find order status unavailable');drain_find_order() end
- if cfg.native_gate_region_rng~=nil then ticklog.status('REGION_RNG',tick,gate.region_rng_status,'region RNG status unavailable');drain_region() end
- if cfg.native_gate_spawn_rng~=nil then ticklog.status('SPAWN_RNG',tick,gate.spawn_rng_status,'spawn RNG status unavailable');drain_spawn() end
- if cfg.native_gate_created_identities then
-  ticklog.status('CREATED_IDENTITIES',tick,gate.created_identities_status,'created identities status unavailable');drain_created_rows()
- end
- if cfg.native_gate_actor_rng_all then ticklog.status('ACTOR_RNG_ALL',tick,gate.actor_rng_all_status,'all-ship actor RNG status unavailable') end
+ if cfg.native_gate_script_rng then drain_script_rng(tick) end
+ if cfg.native_gate_md_resume_rng then drain_md_resume() end
+ if cfg.native_gate_ai_wait_rng then drain_ai_wait() end
+ if cfg.native_gate_find_order then drain_find_order() end
+ if cfg.native_gate_region_rng~=nil then drain_region() end
+ if cfg.native_gate_spawn_rng~=nil then drain_spawn() end
+ if cfg.native_gate_created_identities then drain_created_rows() end
  if profile then profile.split('m_saves') end
- if cfg.native_gate_actor_rng_ml and tick%600==0 then ticklog.status('ACTOR_RNG_ML',tick,gate.actor_rng_ml_status,'medium and large ship RNG status unavailable') end
  if cfg.native_gate_actor_rng_rows then
   for _=1,4096 do
    local row=gate.actor_rng_row(row_cursors.actor_rng)
@@ -13796,6 +13907,10 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if X4LAN_LATE then X4LAN_LATE.frame(tick) end   -- a continued game's new players' hulls, before the identity setup
  local identity_state=identity and identity.frame(tick)
  local data=sample(tick)
+ local chunks=ticklog.report_chunks
+ if not chunks then chunks={};ticklog.report_chunks=chunks end
+ chunks[1]=data
+ local n,len=1,#data
  -- Inside native_gate_trace_window: one DIGEST_PARTS row, the first 16 hex of the SHA-256 of each part the report hashes
  -- (by the data's length after each), so that a digest mismatch (a hot join's replay) names its part (j1-140: every state
  -- row equal, the replay apart from 634 on).
@@ -13808,20 +13923,26 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  local parts_shown=((ticklog.window and tick>=ticklog.window[1] and tick<=ticklog.window[2]) or
   (type(parts_only)=='table' and tick>=parts_only[1] and tick<=parts_only[2]))
  local parts=(parts_shown or cfg.native_gate_desync_record) and ticklog.parts_buf(tick,parts_shown) or nil
- if parts then parts[1]=#data end
+ if parts then parts[1]=len end
  if profile then profile.mark('sample') end
- if pilot_receipt then data=data..'|'..pilot_receipt end
- if parts then parts[2]=#data end
- if identity_state then data=data..'|'..identity_state end
- if parts then parts[3]=#data end
- if cfg.native_gate_runtime_ids_barrier then data=data..'|RUNTIME_IDS_1|'..assert(gate.runtime_ids_word(),'runtime ids word unavailable') end
- if parts then parts[4]=#data end
- if ticklog.motion_on then data=data..'|'..ticklog.motion_part(tick) end
- if parts then parts[5]=#data end
- if cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async' then data=data..'|'..assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable') end
- if parts then parts[6]=#data end
- if input_state then data=data..'|'..input_state end
- if parts then parts[7]=#data end
+ if pilot_receipt then n=n+1;chunks[n]=pilot_receipt;len=len+1+#pilot_receipt end
+ if parts then parts[2]=len end
+ if identity_state then n=n+1;chunks[n]=identity_state;len=len+1+#identity_state end
+ if parts then parts[3]=len end
+ if cfg.native_gate_runtime_ids_barrier then
+  local rid=assert(gate.runtime_ids_word(),'runtime ids word unavailable')
+  n=n+1;chunks[n]='RUNTIME_IDS_1';n=n+1;chunks[n]=rid;len=len+15+#rid
+ end
+ if parts then parts[4]=len end
+ if ticklog.motion_on then local m=ticklog.motion_part(tick);n=n+1;chunks[n]=m;len=len+1+#m end
+ if parts then parts[5]=len end
+ if cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async' then
+  local nm=assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable')
+  n=n+1;chunks[n]=nm;len=len+1+#nm
+ end
+ if parts then parts[6]=len end
+ if input_state then n=n+1;chunks[n]=input_state;len=len+1+#input_state end
+ if parts then parts[7]=len end
  -- Test only, a forced desync (native_gate_test_desync = {slot=K, tick=T, world=true|nil, once=true|nil}; D.EXCLUDED, never a session
  -- default): from step T on (only T with once=true), client K's digest carries one more field, naming a desync at T on
  -- every client (the automatic desync report's live proof, docs/NETPLAY.md "Problem reports"). world=true also signals
@@ -13831,7 +13952,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  local forced=cfg.native_gate_test_desync
  if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
   and (not forced.once or tick==tonumber(forced.tick)) then
-  data=data..'|TEST_DESYNC_1'
+  n=n+1;chunks[n]='TEST_DESYNC_1';len=len+14
   if tick==tonumber(forced.tick) then
    local moved='-'
    if forced.world==true then
@@ -13844,9 +13965,9 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    ticklog.write('TEST_DESYNC slot='..tostring(forced.slot)..' tick='..tick..' world='..moved)
   end
  end
- if parts then parts[8]=#data end
+ if parts then parts[8]=len end
  ticklog.test_ui_speeds(tick)
- if parts then parts[9]=#data end
+ if parts then parts[9]=len end
  -- These are mandatory diagnostic receipts even when status thinning is enabled.
  -- Do not append them to data: observation must not change the comparison contract.
  if cfg.native_gate_economy_watch then
@@ -13892,7 +14013,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    ticklog.write('WORLD_SHIELDS_ROLLING tick='..tick..' '..gate.world_hash_shields_status())
   end
   ticklog.ui_guard(tick)
-  data = data..'|'..world_hash_state
+  n=n+1;chunks[n]=world_hash_state;len=len+1+#world_hash_state
  elseif cfg.native_gate_world_hash_stride then
   if tick==1 then
    for _,saved in ipairs(cfg.native_gate_world_hash_watch or {}) do assert(gate.world_watch(saved)==1,'world watch refused '..saved) end
@@ -13945,16 +14066,19 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
     ticklog.write('WORLD_CONTROLLER '..assert(gate.world_controller(i),'world controller row unavailable '..i))
    end
   end
-  data=data..'|'..assert(world_hash_state,'world hash baseline missing')
+  assert(world_hash_state,'world hash baseline missing')
+  n=n+1;chunks[n]=world_hash_state;len=len+1+#world_hash_state
   local nav=cfg.native_gate_world_nav_stride
   if nav then
    if tick>1 and tick%nav==0 and tick%cfg.native_gate_world_hash_stride~=0 then
     local state,why=gate.world_nav_hash(tick)
     ticklog.nav_state=assert(state,'native nav hash failed '..tostring(why))
    end
-   data=data..'|'..(ticklog.nav_state or 'NAV_1:-')
+   local ns=ticklog.nav_state or 'NAV_1:-'
+   n=n+1;chunks[n]=ns;len=len+1+#ns
   end
  end
+ if n>1 then data=table.concat(chunks,'|',1,n) end
  if profile then profile.mark('capture') end
  local hash=(gate.sha256 or X4LAN_SHA256.digest)(data)
  if parts then

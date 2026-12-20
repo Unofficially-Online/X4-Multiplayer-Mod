@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lockstep.launcher import netkeep, nethost  # noqa: E402
+from lockstep.launcher import netkeep, nethost, rejoin  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 
 PORTS = (47000, 47001)
@@ -311,6 +311,9 @@ class SlowUplinkPackTest(unittest.TestCase):
     """resync-net cut (c): after a slow upload the next pack takes the slower xz preset (fewer bytes)."""
 
     def setUp(self):
+        kept = rejoin.RESYNC_T0[0]
+        rejoin.RESYNC_T0[0] = None   # no resync left running by an earlier test: report work waits while one runs
+        self.addCleanup(rejoin.RESYNC_T0.__setitem__, 0, kept)
         nethost.UPLINK['bps'] = None
         self.addCleanup(nethost.UPLINK.__setitem__, 'bps', None)
 

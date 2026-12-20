@@ -541,6 +541,40 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([p[1] for p in values(g.pushed)], [0x45, 0x45])   # the parameters, through the wrapper
         self.assertTrue(any('UI_REPLAY_SCRIPT tick=40 op=q_move ok=true result=4' in l for l in values(g.logs)))
 
+    def test_order_failure_script_ops_read_and_remove_as_the_map_rows_do(self):
+        """The joiner's FAILED-order row (19 Dec): q_failures reads a ship's failures as the map's order queue lists them;
+        q_failure_remove is a failure row's X (RemoveOrderFailure of its ID, the first without one; 'default': the failed
+        behaviour's X, RemoveDefaultOrderFailure)."""
+        lua, g = client()
+        lua.execute('''
+          gate.ui_replay_queue_seen=function() return 0 end
+          KEEP={'DockAndWait','Unable to reach destination.','Trade','x y','TradeRoutine'}
+          FAILS={{5,1,2,false,false},{9,3,4,false,true}}
+          C.GetNumOrderFailures=function(id,loop) return #FAILS end
+          C.GetOrderFailures=function(buf,n,id,loop)
+            for i,f in ipairs(FAILS) do buf[i-1].id=f[1];buf[i-1].orderdef=KEEP[f[2]];buf[i-1].message=KEEP[f[3]];buf[i-1].wasdefaultorder=f[4];buf[i-1].wasinloop=f[5] end
+            return #FAILS end
+          C.GetDefaultOrderFailure=function(d,id) if BEHAVIOUR then d.orderdef=KEEP[5] end;return BEHAVIOUR end
+          C.HasControllableAnyOrderFailures=function(id) return #FAILS>0 or BEHAVIOUR end
+          C.GetNumOrders=function(id) return 1 end
+          C.RemoveOrderFailure=function(id,which) stock_calls[#stock_calls+1]='RemoveOrderFailure:'..tostring(id)..':'..which
+            for i,f in ipairs(FAILS) do if f[1]==which then table.remove(FAILS,i);break end end end
+          C.RemoveDefaultOrderFailure=function(id) stock_calls[#stock_calls+1]='RemoveDefaultOrderFailure:'..tostring(id);BEHAVIOUR=false end
+          BEHAVIOUR=true
+          plan={{0,'q_failures','F'},{1,'q_failure_remove','F'},{2,'q_failure_remove','F',9},{3,'q_failure_remove','F','default'},{4,'q_failure_remove','F'}}
+          tools={gate=gate,C=C,env=env,own_slot=2,saved_id=function(s) return 7ULL end,saved_lua=function(s) return make_id('100') end}
+          S=new_session({mask=4+128,script=X4LAN_UI_REPLAY_CORE.script(plan,40,tools)})
+          for t=40,45 do S.frame(t) end
+        ''')
+        self.assertEqual(values(g.stock_calls), ['RemoveOrderFailure:7ULL:5', 'RemoveOrderFailure:7ULL:9', 'RemoveDefaultOrderFailure:7ULL'])
+        rows = [l for l in values(g.logs) if 'UI_REPLAY_SCRIPT' in l]
+        self.assertTrue(any('tick=40 op=q_failures ok=true result=failures=2 [5:DockAndWait:-:Unable_to_reach_destination. 9:Trade:l:x_y] '
+                            'behaviour_failed=TradeRoutine any=true orders=1' in l for l in rows), rows)
+        self.assertTrue(any('tick=41 op=q_failure_remove ok=true result=removed=5 failures=1 [9:Trade:l:x_y]' in l for l in rows), rows)
+        self.assertTrue(any('tick=43 op=q_failure_remove ok=true result=removed=default failures=0 [] behaviour_failed=- any=false' in l
+                            for l in rows), rows)
+        self.assertTrue(any('tick=44 op=q_failure_remove ok=true result=removed=none failures=0' in l for l in rows), rows)
+
     def test_a_family_off_leaves_the_globals_alone(self):
         lua, g = client()
         lua.execute('before=env.CreateOrder;S=new_session({mask=3});same=before==env.CreateOrder')
@@ -1099,8 +1133,9 @@ PROBE_MOCK = CORE + r"""
   gate.runtime_ids_caller_row=function() return nil end
   gate.ui_replay_pins=function() ui_calls[#ui_calls+1]='pins';return PINS or 1,PINS and 'pins_ui_replay:1' or nil end
   gate.ui_replay=function(mask) ui_calls[#ui_calls+1]='arm:'..mask;return ARM or 1,ARM and 'needs_present' or nil end
-  gate.ui_replay_take=function(tick,budget)
+  gate.ui_replay_take=function(tick,budget,mode)
     local h=ui_queue[tick]
+    if mode==2 then return h and #h/2 or 0 end   -- the mux's first pass: the size, nothing taken
     if h then ui_queue[tick]=nil;return h end
     return nil end
   gate.ui_replay_stage=function(slot,hex) ui_staged[#ui_staged+1]=state.issued..'/'..slot..':'..hex;return 1 end
@@ -2245,9 +2280,42 @@ class SlotKnownTests(unittest.TestCase):
         self.assertEqual(lua.eval("S.slot_known(70,2,'window')"), 'given')
         self.assertEqual(values(g.calls), ['wares:hidden', 'scope:2', 'bypass:1', 'known:researchables:research_a', 'bypass:0', 'unscope:2'])
         self.assertTrue(lua.eval("SLOT2.research_a and SLOT2.research_c and not SLOT2.research_b"))
-        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=70 slot=2 why=window researchables=2 added=1 given')
+        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=70 slot=2 why=window researchables=2 earned_kept=0 added=1 given')
         self.assertEqual(lua.eval("S.slot_known(80,2,'handover')"), 'given')   # nothing missing: nothing added again
-        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=80 slot=2 why=handover researchables=2 added=0 given')
+        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=80 slot=2 why=handover researchables=2 earned_kept=0 added=0 given')
+
+    def test_what_player_1_earned_is_not_copied_and_a_world_research_is(self):
+        """The owner, 19 Dec: research comes when it is usually unlocked. X4's player's list holds player 1's own (its
+        headquarters' embassy research, its claimed Timelines ship): not slot 2's. A research the game unhides for X4's
+        player that nobody earns (the Xenon crisis) is every company's. The kit's own research is known to the slot."""
+        lua, g = self.session()
+        lua.execute("WARES={'research_a','research_diplomacy_network','research_ship_ter_m_corvette_01','research_xenon_crisis_01','research_warp_hq_01'};"
+                    "PLAYER1={research_a=true,research_diplomacy_network=true,research_ship_ter_m_corvette_01=true,research_xenon_crisis_01=true};SLOT2={}")
+        self.assertEqual(lua.eval("S.slot_known(70,2,'window',{'research_warp_hq_01'})"), 'given')
+        known = [c for c in values(g.calls) if c.startswith('known:')]
+        self.assertEqual(known, ['known:researchables:research_a', 'known:researchables:research_warp_hq_01',
+                                 'known:researchables:research_xenon_crisis_01'])
+        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=70 slot=2 why=window researchables=3 earned_kept=2 added=3 given')
+        for ware in ('research_diplomacy_network', 'research_ship_ter_m_corvette_01', 'research_equipment_xenon',
+                     'research_ship_gen_m_corvette_02', 'research_warp_hq_01', 'research_warp_hq_02'):
+            self.assertTrue(lua.eval("S.EARNED_RESEARCH['%s']" % ware), ware)
+        for ware in ('research_xenon_crisis_01', 'research_xenon_crisis_02', 'research_a', 'research_mod_engine_mk1',
+                     'research_seta', 'research_seta_pre'):   # a new game's list (634655 discover start's save)
+            self.assertFalse(lua.eval("S.EARNED_RESEARCH['%s']" % ware), ware)
+
+    def test_the_sync_is_quiet_until_the_game_unhides_one(self):
+        lua, g = self.session()
+        self.assertEqual(lua.eval("S.slot_known(70,2,'window')"), 'given')
+        n = len(values(g.logs))
+        self.assertEqual(lua.eval("S.slot_known(670,2,'sync')"), 'given')          # nothing new: no row
+        self.assertEqual(len(values(g.logs)), n)
+        lua.execute("WARES={'research_c','research_a','research_b'};PLAYER1.research_b=true")
+        self.assertEqual(lua.eval("S.slot_known(1270,2,'sync')"), 'given')
+        self.assertEqual(values(g.logs)[-1], 'KIT_KNOWN tick=1270 slot=2 why=sync researchables=3 earned_kept=0 added=1 given')
+        g.NO_SCOPE = True                                                       # a slot not in the game (yet): quiet
+        n = len(values(g.logs))
+        self.assertEqual(lua.eval("S.slot_known(1870,3,'sync')"), 'no_scope')
+        self.assertEqual(len(values(g.logs)), n)
 
     def test_without_the_switch_or_the_library_nothing_happens(self):
         lua, g = self.session(known='off')

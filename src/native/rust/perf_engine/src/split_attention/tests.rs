@@ -7,10 +7,10 @@ use super::{
     DockedChildState, ENTITY_FLAG_ALIVE, ENTITY_FLAG_BOOSTING, ENTITY_FLAG_DESTROYED, ENTITY_FLAG_FIRING,
     ENTITY_FLAG_PLAYER_PILOTED, FRAME_FLAG_DEDICATED_SERVER, FRAME_FLAG_KEYFRAME, FRAME_OVERHEAD,
     GalaxyEconomySummary, GateHandoffLedger, GateTransferFrame, HANDOFF_TIMEOUT_TICKS, HandoffState,
-    MAX_DELTAS_PER_FRAME, MAX_DOCKED_CHILDREN, MAX_ECON_WIRE_LEN, MAX_FRAME_BYTES, MAX_PLAYERS,
+    MAX_DELTAS_PER_FRAME, MAX_DOCKED_CHILDREN, MAX_ECON_WIRE_LEN, MAX_FRAME_BYTES, MAX_OOS_PEERS, MAX_PLAYERS,
     MAX_TRANSFER_WIRE_LEN, MERGE_RADIUS_M, MODE_ACTIVE, MODE_OBSERVE, MODE_OFF, NO_OOS_OWNER, NO_SHARD,
     ORDER_ATTACK, ORDER_MOVE, ORDER_PATROL, ORDER_TRADE, OosSectorLoad, OosShardConfig, OosShardPlanner,
-    OosStridePolicy, PUPPET_MAGIC, PeerCapacity, PlayerPresence, PuppetCodecError, PuppetDeltaCodec,
+    OosShardTelemetry, OosStridePolicy, PUPPET_MAGIC, PeerCapacity, PlayerPresence, PuppetCodecError, PuppetDeltaCodec,
     PuppetEntityDelta, PuppetFrameHeader, PuppetTable, SERVER_SLOT, SPLIT_HOLD_TICKS, SPLIT_RADIUS_M,
     STRIDE_EMPTY_4X, STRIDE_EVERY_TICK, STRIDE_QUIET_2X, SectorLoad, ShardError, ShardTopology,
     WareShardDelta, configure_planner, decode_ack, decode_economy_digest, decode_transfer_frame, encode_ack,
@@ -1095,7 +1095,8 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
 
     crate::with_runtime_lock(|| {
         assert!(oos_stride::restore());
-        assert_eq!(oos_stride::parse_mode(0, 0), oos_stride::OOS_MODE_OFF);
+        assert_eq!(oos_stride::parse_mode(0, 0), oos_stride::OOS_MODE_ACTIVE);
+        assert_eq!(oos_stride::parse_mode(1, b'0'), oos_stride::OOS_MODE_OFF);
         assert_eq!(oos_stride::parse_mode(1, b'1'), oos_stride::OOS_MODE_OBSERVE);
         assert_eq!(oos_stride::parse_mode(1, b'2'), oos_stride::OOS_MODE_ACTIVE);
         assert_eq!(oos_stride::parse_mode(1, b'9'), oos_stride::OOS_MODE_OFF);

@@ -16,6 +16,29 @@ pub(crate) mod pres_hooks;
 pub(crate) mod rows;
 pub(crate) mod switches;
 
+/// Advance per-step performance bypasses (`m2_bypasses`, `m3_bypasses`, `oos_stride`, `bubble_remerge`)
+/// on the frame thread at the start of every gated simulation step once `boot_phase == 3`.
+pub(crate) fn step_begin(tick: u64) {
+    if tick == 0 || x4::gate::boot_phase() != 3 {
+        return;
+    }
+    if m2_bypasses::requested() {
+        let _ = m2_bypasses::ensure_installed();
+    }
+    if m3_bypasses::requested() {
+        let _ = m3_bypasses::ensure_installed();
+        m3_bypasses::on_step(tick);
+    }
+    if oos_stride::requested() {
+        let _ = oos_stride::ensure_installed();
+        oos_stride::on_step(tick);
+    }
+    if bubble_remerge::requested() {
+        let _ = bubble_remerge::ensure_installed();
+        bubble_remerge::on_step(tick, x4::perf_hooks::satt_mode() == 2, 0);
+    }
+}
+
 /// Put back the sites the perf modules own at the gate's stop; false when any site stays armed.
 pub(crate) fn restore() -> bool {
     let mut ok = pose_guard::restore();

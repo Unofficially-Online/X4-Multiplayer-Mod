@@ -125,6 +125,18 @@ class SidesTests(unittest.TestCase):
                 self.assertEqual('--adaptive-forward' in session.adaptive_relay_args(), on)
                 self.assertEqual('X4LAN_CONFIG.native_gate_adaptive_forward = true' in session.adaptive_tail(), on)
 
+    def test_the_bulk_lane_is_on_unless_turned_off(self):
+        """X4LS_BULK_LANE=0 leaves the relay's --bulk-lane out (the gates then send batches as in-input parts); the relay
+        parses it."""
+        self.assertTrue(session.bulk_lane_switch({}) and session.bulk_lane_switch({'X4LS_BULK_LANE': '1'}))
+        self.assertFalse(session.bulk_lane_switch({'X4LS_BULK_LANE': '0'}))
+        for value, on in (('1', True), ('0', False)):
+            with mock.patch.dict(os.environ, {'X4LS_BULK_LANE': value}):
+                self.assertEqual('--bulk-lane' in session.adaptive_relay_args(), on)
+        help_text = subprocess.run([sys.executable, str(ROOT/'tools/dev/native_gate_relay.py'), '--help'], capture_output=True,
+                                   text=True, timeout=60).stdout
+        self.assertIn('--bulk-lane', help_text)
+
     def test_early_inputs_are_on_unless_turned_off(self):
         """X4LS_PILOT_EARLY=0: the relay's --adaptive-early and the clients' native_gate_pilot_early always together."""
         self.assertTrue(session.early_switch({}) and session.early_switch({'X4LS_PILOT_EARLY': '1'}))

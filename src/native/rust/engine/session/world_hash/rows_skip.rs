@@ -1,4 +1,4 @@
-//! Cut 2 of the spread census read (X4MP_SPREAD_SKIP, default off): a saved row whose object X4's find no longer
+//! Cut 2 of the spread census read (X4MP_SPREAD_SKIP, default FAST/1; `=0` turns it off): a saved row whose object X4's find no longer
 //! knew at the row's last read is not looked up again in a spread part, and its four digests stand. X4 never gives a
 //! runtime ID out twice, so such a row reads absent again, with the same digests. The parts of the cut also skip the
 //! per-row zeroing of the four 1 KB input buffers (only the used bytes are ever hashed) and look up the next watch's
@@ -106,11 +106,22 @@ pub fn parse(text: &[u8]) -> u32 {
     }
 }
 
-/// The setting from the environment key X4MP_SPREAD_SKIP (unset: OFF).
+/// Resolve the `X4MP_SPREAD_SKIP` environment buffer (`n == 0` unset defaults to `FAST`; `"0"` or invalid text -> `OFF`).
+pub fn resolve(n: usize, text: &[u8]) -> u32 {
+    if n == 0 {
+        FAST
+    } else if n >= text.len() {
+        OFF
+    } else {
+        parse(&text[..n])
+    }
+}
+
+/// The setting from the environment key X4MP_SPREAD_SKIP (unset: FAST; `"0"` or invalid: OFF).
 pub fn setting() -> u32 {
     let mut text = [0u8; 16];
     let n = crate::perf::switches::setting(c"X4MP_SPREAD_SKIP", &mut text) as usize;
-    if n == 0 || n >= text.len() { OFF } else { parse(&text[..n]) }
+    resolve(n, &text)
 }
 
 /// The mode of the part at `tick` of the cycle opened at `first`, `cycles` published before: ALTERNATE reads OFF in
@@ -253,7 +264,7 @@ pub fn status(row: &mut Row<'_>) {
     }
 }
 
-/// The setting's texts and their modes.
+/// The setting's texts and their modes, plus unset defaulting to FAST (`1`).
 #[test]
 fn settings_parse() {
     assert_eq!(parse(b"fast"), FAST);
@@ -264,6 +275,11 @@ fn settings_parse() {
     assert_eq!(parse(b"off"), OFF);
     assert_eq!(parse(b""), OFF);
     assert_eq!(parse(b"FAST"), OFF);
+    assert_eq!(resolve(0, &[0u8; 16]), FAST);
+    assert_eq!(resolve(1, b"0\0\0\0"), OFF);
+    assert_eq!(resolve(1, b"1\0\0\0"), FAST);
+    assert_eq!(resolve(6, b"verify\0\0"), VERIFY);
+    assert_eq!(resolve(16, &[b'1'; 16]), OFF);
 }
 
 /// ALTERNATE starts with a control block, switches every BLOCK parts, and flips its order each cycle, so each row

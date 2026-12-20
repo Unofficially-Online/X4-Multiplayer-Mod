@@ -8,7 +8,7 @@ pub const CAPACITY: usize = 4_194_304;
 /// Slots one record or lookup probes from the bucket on (C's WORLD_IDENTITY_PROBES).
 pub const PROBES: usize = 256;
 /// Per-thread cache slabs; threads after the last ask the table (C's WORLD_ID_CACHE_SLABS).
-pub const CACHE_SLABS: usize = 16;
+pub const CACHE_SLABS: usize = 32;
 /// Entries of one slab, a power of two: 1 MB a slab (C's WORLD_ID_CACHE_ENTRIES).
 pub const CACHE_ENTRIES: usize = 65_536;
 /// The thunk page offset of X4's import through its copied prologue (C's `thunk + 944`).

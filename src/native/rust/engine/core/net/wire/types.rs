@@ -12,7 +12,7 @@ pub const PERMIT_MAX: u32 = 8192;
 /// Widest protocol-4 permit window in ticks; LOOKAHEAD_MAX in the relay (C's GATE_LOOKAHEAD_MAX).
 pub const LOOKAHEAD_MAX: u32 = 8;
 /// Widest relay forwarding window k+m in ticks; the relay's FORWARD_MAX (C's GATE_FORWARD_MAX).
-pub const FORWARD_MAX: u32 = 16;
+pub const FORWARD_MAX: u32 = 32;
 /// One blob row as callers store it: the hex text and its 0 (C's `char [GATE_BLOB_HEX_MAX + 1]`).
 pub const BLOB_ROW_BYTES: usize = BLOB_HEX_MAX as usize + 1;
 /// A protocol-2 command: 8 lowercase hex characters.

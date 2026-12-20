@@ -101,12 +101,18 @@ static unsigned pin_stride_parse(const char *text, int *alternate) {
     }
     return n;
 }
-/* The frame's checks begin: the stride of this checked frame (the setting read at the first one). */
+/* The frame's checks begin: the stride of this checked frame (the setting read at the first one).
+ * Unset defaults to 16 (matching Rust pins_turn.rs); "0" turns striding off. */
 static void pin_stride_open(void) {
     if (!pin_stride_read) {
         char value[16];
         const DWORD got = GetEnvironmentVariableA("X4MP_PIN_STRIDE", value, sizeof(value));
-        pin_stride_setting = got && got < sizeof(value) ? pin_stride_parse(value, &pin_stride_alternate) : 0;
+        if (!got) {
+            pin_stride_alternate = 0;
+            pin_stride_setting = 16u;
+        } else {
+            pin_stride_setting = got < sizeof(value) ? pin_stride_parse(value, &pin_stride_alternate) : 0;
+        }
         pin_stride_read = 1;
     }
     pin_stride = pin_stride_alternate && !((gate_check_calls / PIN_STRIDE_BLOCK) & 1u) ? 0 : pin_stride_setting;

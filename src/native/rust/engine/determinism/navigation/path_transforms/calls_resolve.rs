@@ -5,7 +5,7 @@ use x4::{Address, Ordering, gate};
 use super::c_api;
 use super::rows_write::{CallRow, call_row_write, dock_row_write};
 use super::state::STATE;
-use super::transforms_compose::{Context, call_compose};
+use super::transforms_compose::{Context, NativeFn, call_compose};
 use super::types::{CHAIN_FRAMES, CHAIN_LOOK, Call, MATRIX, Matrix, Outcome, SITE_DOCK, SITE_FORMATION};
 
 /// Outcomes that left the call to X4's view caches (the 'rows_all' window rows them).
@@ -77,7 +77,21 @@ pub fn call_from_x4(call: &Call) -> Address {
     let context = Context {
         class: c_api::thread_class(),
         tls,
-        native: c_api::hier_function(),
+        native: NativeFn::Hier(c_api::hier_function()),
+        gtr: c_api::gtr_function(),
+        manager: x4::image::load_global(&pathing_manager::global::INSTANCE),
+    };
+    call_resolve(call, &context)
+}
+
+/// The 6-arg `0x3df3f0` hook body (ChaseBehaviour: velocity output unused; native fallback forwards all 6).
+pub fn call_from_x4_frame(call: &Call, vel: Address, include_vel: u8) -> Address {
+    let test_tls = STATE.tests.tls.get();
+    let tls = if test_tls.is_null() { x4::tls::x4_block() } else { test_tls };
+    let context = Context {
+        class: c_api::thread_class(),
+        tls,
+        native: NativeFn::Frame { func: c_api::frame_function(), vel, include_vel },
         gtr: c_api::gtr_function(),
         manager: x4::image::load_global(&pathing_manager::global::INSTANCE),
     };

@@ -251,7 +251,7 @@ PROBE_REQUIRES_ALL = {
     'native_gate_fp_redirect_drones': (('shadow', 'redirect'), ()),  # FR30; and native_gate_fp_redirect (below)
     'native_gate_fp_env': (('default', 'observe'), ()),
     'native_gate_decimal': (('true',), ()),
-    'native_gate_tick_hz': (tuple(str(hz) for hz in range(20, 61)), ()),   # any whole rate 20..60 (core/tick.h)
+    'native_gate_tick_hz': (tuple(str(hz) for hz in range(20, 121)), ()),   # any whole rate 20..120 (core/tick.h)
     'native_gate_tick_pace': (('true',), ('native_gate_tick_hz',)),
     'native_gate_fast_reads': (('true',), ()),
     'native_gate_play_mode': (('true',), ()),

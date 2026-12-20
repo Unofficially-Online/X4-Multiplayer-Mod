@@ -57,17 +57,22 @@ static int mt_fail(const char *why) {
     InterlockedIncrement64(&mt_failures);
     return 0;
 }
-/* X4MP_TRAFFIC_NOWAIT, read once when the shared patches go in (mt_install): '1' or '2', else off. */
+/* X4MP_TRAFFIC_NOWAIT, read once when the shared patches go in (mt_install): unset defaults to 1
+ * (matching Rust join_apply.rs), '0' turns nowait off, '1' or '2' selects that mode. */
 static void mt_nowait_prepare(void) {
     char value[4];
-    mt_nowait = GetEnvironmentVariableA("X4MP_TRAFFIC_NOWAIT", value, sizeof(value)) == 1 &&
-                                (value[0] == '1' || value[0] == '2')
-                        ? (unsigned)(value[0] - '0')
-                        : 0u;
+    const DWORD got = GetEnvironmentVariableA("X4MP_TRAFFIC_NOWAIT", value, sizeof(value));
+    if (!got) {
+        mt_nowait = 1u;
+    } else if (got == 1 && (value[0] == '0' || value[0] == '1' || value[0] == '2')) {
+        mt_nowait = (unsigned)(value[0] - '0');
+    } else {
+        mt_nowait = 0u;
+    }
 }
-/* The stride the holds and the region start use: 1 in both nowait modes, else the session's. */
+/* The stride the holds and the region start use: keep the session's pass stride active under nowait. */
 static unsigned mt_stride_now(void) {
-    return mt_nowait ? 1u : mt_stride;
+    return mt_stride;
 }
 /* A deferred join (X4MP_TRAFFIC_NOWAIT=1) not yet collected. */
 static int mt_late_pending(void) {

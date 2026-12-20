@@ -17,33 +17,78 @@ static int pfoot_hex(char *out, size_t cap, const unsigned char *p, unsigned n) 
     out[2 * n] = 0;
     return (int)(2 * n);
 }
-/* A range's mouse sensitivity from X4's ordered map in the input object, as d7ed80 reads it. */
-static int pfoot_sensitivity(unsigned char *input, int range, float *value) {
+/* A range's mouse sensitivity slot (`node + 0x20`) in X4's ordered map in the input object, as d7ed80 reads it. */
+static float *pfoot_sensitivity_slot(unsigned char *input, int range) {
     unsigned char *header = input + 0x6380, *node = NULL, *found = header;
     if (!read_local(header + 8, &node, 8)) {
-        return 0;
+        return NULL;
     }
     for (unsigned steps = 0; node && steps < 64; steps++) {
         int key = 0;
         if (!read_local(node + 0x1c, &key, 4)) {
-            return 0;
+            return NULL;
         }
         unsigned char *next = NULL;
         if (key < range) {
             if (!read_local(node + 0x10, &next, 8)) {
-                return 0;
+                return NULL;
             }
         } else {
             found = node;
             if (!read_local(node + 8, &next, 8)) {
-                return 0;
+                return NULL;
             }
         }
         node = next;
     }
     int key = 0;
-    return found != header && read_local(found + 0x1c, &key, 4) && key == range &&
-           read_local(found + 0x20, value, 4);
+    if (found != header && read_local(found + 0x1c, &key, 4) && key == range) {
+        return (float *)(found + 0x20);
+    }
+    return NULL;
+}
+static int pfoot_sensitivity(unsigned char *input, int range, float *value) {
+    float *slot = pfoot_sensitivity_slot(input, range);
+    return slot != NULL && read_local(slot, value, 4);
+}
+static int pfoot_fp_sens_saved[2];
+static float pfoot_fp_sens_orig[2];
+static void pfoot_hold_fp_sensitivities(void) {
+    static const int ranges[2] = {0xd, 0xe};
+    unsigned char *input = pfoot_input();
+    if (!input) {
+        return;
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        float *slot = pfoot_sensitivity_slot(input, ranges[i]);
+        float val = 0.0f;
+        if (!slot || !read_local(slot, &val, 4)) {
+            continue;
+        }
+        if (memcmp(&val, &(float){1.0f}, 4) != 0) {
+            if (!pfoot_fp_sens_saved[i]) {
+                pfoot_fp_sens_orig[i] = val;
+                pfoot_fp_sens_saved[i] = 1;
+            }
+            *slot = 1.0f;
+        }
+    }
+}
+static void pfoot_restore_fp_sensitivities(void) {
+    static const int ranges[2] = {0xd, 0xe};
+    unsigned char *input = pfoot_input();
+    for (unsigned i = 0; i < 2; i++) {
+        if (!pfoot_fp_sens_saved[i]) {
+            continue;
+        }
+        pfoot_fp_sens_saved[i] = 0;
+        if (input) {
+            float *slot = pfoot_sensitivity_slot(input, ranges[i]);
+            if (slot) {
+                *slot = pfoot_fp_sens_orig[i];
+            }
+        }
+    }
 }
 static int pfoot_diag(char *out, size_t cap) {
     if (!pnat_base || cap < 1024) {

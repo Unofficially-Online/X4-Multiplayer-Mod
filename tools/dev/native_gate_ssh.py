@@ -294,7 +294,7 @@ def main():
     parser.add_argument('--hold-seconds', type=float, default=3)
     parser.add_argument('--relative-real', action='store_true')
     parser.add_argument('--lifetime', type=int, default=1200)
-    parser.add_argument('--tick-hz', type=int, default=60, choices=range(20, 61), metavar='20..60')
+    parser.add_argument('--tick-hz', type=int, default=60, choices=range(20, 121), metavar='20..120')
     parser.add_argument('--report', type=Path)
     parser.add_argument('--runner-owned', action='store_true', help='keep completed bridge alive briefly for the owning lane job cleanup')
     args = parser.parse_args()

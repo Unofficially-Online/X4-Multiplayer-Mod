@@ -10,6 +10,7 @@ static int gravidar_boot_drain(void) {
     }
     int ok = gravidar_wait(worker, 5000);
     if (ok) {
+        gravidar_again_queue_dropped += gravidar_clear_command_list_locked(worker);
         ++gravidar_boot_drains;
     }
     return ok;

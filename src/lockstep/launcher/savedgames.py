@@ -65,7 +65,7 @@ def save_files(runs):
     if not runs.is_dir():
         return []
     found = []
-    for pattern in ('*/saves/c*-t*.json', '*/saves/player/*.json', '*/saves/milestones/*.json'):
+    for pattern in ('*/saves/*.json', '*/saves/player/*.json', '*/saves/milestones/*.json'):
         found += runs.glob(pattern)
     return found
 
@@ -141,7 +141,7 @@ def entry(sidecar, save=None):
     recipe = data.get('recipe') if isinstance(data.get('recipe'), dict) else {}
     if not session.get('players'):
         return None
-    from . import milestone
+    from . import milestone, saves as _saves
     try:
         left_out = milestone.left_out_slots({'session': session, 'slots': data.get('slots') or {}}, recipe)
     except (TypeError, ValueError, AttributeError):
@@ -173,13 +173,17 @@ def entry(sidecar, save=None):
         label = clean(data.get('title') or data.get('name') or 'Milestone', 80)
     else:
         label = 'Autosave'
+    game_name = clean(game.get('name'))
+    description = clean(data.get('description'), 120) or _saves.save_description(
+        game_name, label, kind, data.get('save_file'))
     return {'id': sha[:16], 'sha256': sha, 'save': save, 'sidecar': sidecar, 'kind': kind, 'label': label,
-            'game': game_id, 'game_name': clean(game.get('name')), 'start': str(session.get('base_start') or ''),
+            'description': description, 'save_file': data.get('save_file'),
+            'game': game_id, 'game_name': game_name, 'start': str(session.get('base_start') or ''),
             'mode': session.get('mode') if session.get('mode') in ('coop', 'factions') else 'coop',
             'players': int(session['players']) - len(left_out), 'left_out': left_out, 'names': names, 'tick': int(data.get('tick') or 0),
             'own_slot': own if own and 1 <= own <= 8 else None, 'by': by,
             'mods': recipe.get('mods') if isinstance(recipe.get('mods'), list) else [],   # the game's mods (mods.py)
-            'played_s': int(played / hz), 'saved_at': collected_time(data, sidecar)}
+            'played_ticks': played, 'played_s': int(played / hz), 'saved_at': collected_time(data, sidecar)}
 
 
 def scan(runs):
@@ -189,16 +193,29 @@ def scan(runs):
 
 
 def games(runs):
-    """The saved games, newest first: {id, name, saves (newest first), and the newest save's start, mode, players, names}."""
+    """The saved games, most recently played first: {id, name, saves (ordered by time played descending, then saved_at),
+    and the furthest-progressed save's start, mode, players, names}. Saves from the same playthrough (including an older
+    save without a game id that a later session continued from) are grouped together."""
     grouped = {}
     for e in scan(runs):
         grouped.setdefault(e['game'], []).append(e)
+    # Merge fallback 'run-*' groups whose save id became the game id of a continued session (milestone.saved_game_of).
+    hex_ids = {gid for gid in grouped if GAME_ID.fullmatch(gid)}
+    for gid in list(grouped):
+        if gid in hex_ids:
+            continue
+        target = next((s['id'] for s in grouped[gid] if s['id'] in hex_ids), None)
+        if target is not None:
+            grouped[target].extend(grouped.pop(gid))
     out = []
     for game_id, saves in grouped.items():
+        saves.sort(key=lambda s: (s['played_s'], s['played_ticks'], s['saved_at'], s['tick']), reverse=True)
         newest = saves[0]
-        name = next((s['game_name'] for s in saves if s['game_name']), '') or newest['label']
+        name = next((s['game_name'] for s in saves if s['game_name']), '')
+        if not name:
+            name = newest['description'] if newest['label'].casefold() == 'desync' else newest['label']
         out.append({'id': game_id, 'name': name, 'saves': saves, 'newest': newest})
-    return sorted(out, key=lambda g: g['newest']['saved_at'], reverse=True)
+    return sorted(out, key=lambda g: max(s['saved_at'] for s in g['saves']), reverse=True)
 
 
 def find(runs, save_id):
@@ -330,7 +347,8 @@ def save_row(e, own_name='', now=None):
     this save's names. by: who saved it, for a save a player asked for ("Ana", "Player 2"; '' for the game's own saves)."""
     by = e.get('by')
     by_text = (e['names'].get(by) or f'Player {by}') if type(by) is int else ''
-    return {'id': e['id'], 'kind': e['kind'], 'save': clean(e['label'], 80), 'by': by_text, 'players': e['players'],
+    return {'id': e['id'], 'kind': e['kind'], 'save': clean(e['label'], 80), 'description': clean(e.get('description'), 120),
+            'by': by_text, 'players': e['players'],
             'names': players_text(e), 'date': time.strftime('%Y-%m-%d %H:%M', time.localtime(e['saved_at'])),
             'when': when_text(e['saved_at'], now), 'played': played_text(e['played_s']),
             'note': match_note(e['names'], own_name, e['players'], e.get('own_slot')), 'slot': own_slot(e, own_name)[0]}

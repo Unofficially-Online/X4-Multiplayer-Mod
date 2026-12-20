@@ -499,6 +499,256 @@ static int test_ub_other_claim(unsigned index, const uint64_t *frame, uint64_t *
     (void)ret;
     return 0;
 }
+#ifndef X4MP_RUST_UI_BUILD /* long transfers are the C module's */
+/* ---- Long transfers: parts grow into each step's room (ui_replay/section.h uirep_take_fill) ---- */
+/* A long batch of `bytes` data bytes (its check and batch: what every client joins), alone or between two
+ * calls of another family, taken step by step within `budget` bytes of ui section and joined by a receiver:
+ * the step the batch is whole at (1 = the first). Its parts, as they went, are left in tub_wire. */
+static unsigned tub_fill_run(unsigned bytes, unsigned budget, int fill, int calls, unsigned *parts_out) {
+    static unsigned char tub_fill_payload[UIBUILD_BATCH_CAP];
+    const unsigned length = bytes - UIBUILD_LONG_CHECK - UIBUILD_HEAD - UIBUILD_LONG_RECORD_HEAD;
+    unsigned char call[40];
+    const char *why = "";
+    for (unsigned i = 0; i < length; i++) {
+        tub_fill_payload[i] = (unsigned char)(i * 7u + 3u);
+    }
+    memset(call, 197, sizeof(call));
+    uibuild_flush("test");
+    tub_take_queue(); /* nothing open, nothing queued */
+    if (calls) {
+        assert(uirep_push(UIREP_OP_LUA_CALL, call, sizeof(call)));
+    }
+    assert(uibuild_add_lua(1, tub_fill_payload, length, 0, &why));
+    if (calls) {
+        call[0] = 92;
+        /* it closes the batch first: after its parts */
+        assert(uirep_push(UIREP_OP_LUA_CALL, call, sizeof(call)));
+    } else {
+        assert(uibuild_flush("test"));
+    }
+    assert(uibuild_stream.sent_bytes == bytes);
+    const unsigned want = uibuild_stream.sent_parts;
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+    unsigned steps = 0, parts = 0, seen = 0, whole = 0;
+    while (uirep_queue_count) {
+        unsigned char section[UIREP_SECTION_MAX];
+        const uint64_t tick = 3000u + steps;
+        const unsigned n = fill ? uirep_take_fill(tick, budget, section) : uirep_take(tick, budget, section);
+        assert(n && n <= budget && steps < 1000u);
+        ++steps;
+        const unsigned count = section[3];
+        unsigned at = UIREP_HEAD;
+        for (unsigned e = 0; e < count; e++) {
+            const unsigned op = section[at], len = section[at + 1];
+            const unsigned char *data = section + at + 2;
+            at += 2u + len;
+            assert(at <= n);
+            /* another family's events: their bytes, before and after the parts */
+            if (op != UIBUILD_OP_PART) {
+                assert(op == UIREP_OP_LUA_CALL && len == sizeof(call) && data[1] == 197 &&
+                       data[0] == (seen ? 92 : 197) && (seen ? whole != 0 : parts == 0));
+                ++seen;
+                continue;
+            }
+            assert(len > UIBUILD_LONG_HEAD && len <= UIREP_EVENT_MAX &&
+                   (unsigned)(data[1] | data[2] << 8) == parts &&
+                   (unsigned)(data[3] | data[4] << 8) == want && parts < UIREP_QUEUE);
+            assert(uirep_event_ok(1, UIBUILD_OP_PART, data, len, &why)); /* every receiver's rule */
+            tub_wire[parts].op = op;
+            tub_wire[parts].length = len;
+            memcpy(tub_wire[parts].data, data, len);
+            uibuild_stream.part_tick = tick;
+            const int r = uibuild_part(1, data, len, &why);
+            ++parts;
+            assert(parts < want ? r == 0 : r == 1);
+            if (r == 1) {
+                whole = steps;
+            }
+        }
+        assert(at == n);
+    }
+    tub_wire_count = parts;
+    const uibuild_rx *x = &uibuild_rx_slot[0];
+    assert(seen == (calls ? 2u : 0u) && parts == want && whole && x->length == bytes - UIBUILD_LONG_CHECK &&
+           !memcmp(x->buf + UIBUILD_HEAD + UIBUILD_LONG_RECORD_HEAD, tub_fill_payload, length));
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+    *parts_out = parts;
+    return whole;
+}
+/* One client's results for the wire's parts in `order` (indices into tub_wire), into `out`. */
+static void tub_fill_feed(const unsigned *order, unsigned n, int *out, const char **whys) {
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+    for (unsigned i = 0; i < n; i++) {
+        const char *why = NULL;
+        out[i] = uibuild_part(1, tub_wire[order[i]].data, tub_wire[order[i]].length, &why);
+        whys[i] = why;
+    }
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+}
+static void tub_fill(void) {
+    const int saved_long = uibuild_stream.enabled;
+    uibuild_stream.enabled = 1;
+    tub_capture_phase(0);
+    /* Steps to a whole record, as before (plain) and grown (filled), for the ui section's room: no stock
+     * section (236 bytes), a full one (2 + 43 bytes before it: 191) and the least a 160-byte part needs (166:
+     * today's cut). The parts, their count and the joined bytes are the same; 18,300 bytes: the owner's
+     * 129-module plan (18,290). */
+    static const struct {
+        unsigned bytes, budget, plain, filled;
+    } rows[] = {
+            {18300u, UIREP_SECTION_MAX, 118u, 91u}, {18300u, 191u, 118u, 103u}, {18300u, 166u, 119u, 119u},
+            {7126u, UIREP_SECTION_MAX, 46u, 36u},   {7126u, 191u, 46u, 40u},    {7126u, 166u, 46u, 46u},
+            {4476u, UIREP_SECTION_MAX, 29u, 23u},   {4476u, 191u, 29u, 26u},    {4476u, 166u, 29u, 29u},
+            {3486u, UIREP_SECTION_MAX, 23u, 18u},   {3486u, 191u, 23u, 20u},    {3486u, 166u, 23u, 23u},
+    };
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(*rows); i++) {
+        unsigned plain_parts = 0, parts = 0;
+        const unsigned plain = tub_fill_run(rows[i].bytes, rows[i].budget, 0, 0, &plain_parts);
+        const unsigned filled = tub_fill_run(rows[i].bytes, rows[i].budget, 1, 0, &parts);
+        printf("UI build fill: %u bytes, ui room %u: %u steps as before, %u grown (%u parts)\n",
+               rows[i].bytes, rows[i].budget, plain, filled, parts);
+        assert(plain == rows[i].plain && filled == rows[i].filled && parts == plain_parts &&
+               parts == (rows[i].bytes + UIBUILD_LONG_DATA - 1u) / UIBUILD_LONG_DATA);
+    }
+    /* Other families' events before and after the record: their bytes and order as before, the record
+     * whole. */
+    {
+        unsigned parts = 0;
+        assert(tub_fill_run(18300u, UIREP_SECTION_MAX, 1, 1, &parts) <= 92u && parts == 119u);
+    }
+    /* A lost, a duplicated, a reordered part: torn at the same part on every client, never whole. */
+    {
+        unsigned parts = 0;
+        assert(tub_fill_run(3486u, UIREP_SECTION_MAX, 1, 0, &parts) == 18u && parts == 23u);
+        static unsigned order[3][24];
+        static const unsigned sizes[3] = {22u, 24u, 23u};
+        for (unsigned k = 0; k < 23u; k++) {
+            order[0][k] = k < 5u ? k : k + 1u; /* part 5 lost */
+            order[1][k] = k < 6u ? k : k - 1u; /* part 5 twice */
+            order[2][k] = k == 5u ? 6u : k == 6u ? 5u : k; /* parts 5 and 6 swapped */
+        }
+        order[1][23] = 22u;
+        for (unsigned c = 0; c < 3u; c++) {
+            int a[24], b[24];
+            const char *wa[24], *wb[24];
+            const unsigned torn = c == 1u ? 6u : 5u; /* where the order breaks */
+            tub_fill_feed(order[c], sizes[c], a, wa);
+            tub_fill_feed(order[c], sizes[c], b, wb);
+            for (unsigned k = 0; k < sizes[c]; k++) {
+                assert(a[k] == b[k] && (wa[k] == wb[k] || (wa[k] && wb[k] && !strcmp(wa[k], wb[k]))));
+                assert(k < torn ? a[k] == 0 : k == torn ? a[k] == -1 && !strcmp(wa[k], "torn") : a[k] != 1);
+            }
+        }
+    }
+    uibuild_stream.enabled = saved_long;
+    tub_take_queue();
+    printf("UI build fill: parts grow into the room; same parts, bytes and other events; refusals alike\n");
+}
+#ifndef X4MP_RUST_UI_REPLAY /* the take that holds a reference is the C module's */
+/* ---- The bulk lane (core/net/bulk_lane.h): a long batch as one reference, taken once every client holds it
+ * ---- */
+/* The events of one take as op:length, in order, into out. */
+static unsigned tub_lane_take(uint64_t tick, char *out, size_t capacity, unsigned char *ref) {
+    unsigned char section[UIREP_SECTION_MAX];
+    const unsigned n = uirep_take_fill(tick, UIREP_SECTION_MAX, section);
+    out[0] = 0;
+    if (!n) {
+        return 0;
+    }
+    unsigned at = UIREP_HEAD;
+    for (unsigned e = 0; e < section[3]; e++) {
+        const unsigned op = section[at], len = section[at + 1];
+        tub_cat(out, capacity, "%u:%u;", op, len);
+        if (op == UIBUILD_OP_PART && len == UIBUILD_LANE_REF && ref) {
+            memcpy(ref, section + at + 2, len);
+        }
+        at += 2u + len;
+    }
+    assert(at == n);
+    return section[3];
+}
+/* Every receiver: a lane reference is the whole batch at its step, the same bytes; a reference of another
+ * length, or on a client without the bytes: a stop on that client. */
+static void tub_lane_receive(const unsigned char ref[UIBUILD_LANE_REF], const unsigned char *payload,
+                             unsigned length, unsigned bytes) {
+    const char *bad = NULL;
+    assert(uirep_event_ok(2, UIBUILD_OP_PART, ref, UIBUILD_LANE_REF, &bad));
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+    uibuild_stream.part_tick = 4002;
+    assert(uibuild_part(2, ref, UIBUILD_LANE_REF, &bad) == 1);
+    const uibuild_rx *x = &uibuild_rx_slot[1];
+    assert(x->length == bytes - UIBUILD_LONG_CHECK &&
+           !memcmp(x->buf + UIBUILD_HEAD + UIBUILD_LONG_RECORD_HEAD, payload, length));
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+    assert(!uirep_event_ok(2, UIBUILD_OP_PART, ref, UIBUILD_LANE_REF - 1u, &bad));
+    unsigned char other[UIBUILD_LANE_REF];
+    memcpy(other, ref, sizeof(other));
+    other[UIBUILD_LONG_HEAD] ^= 1u;
+    assert(uibuild_part(2, other, sizeof(other), &bad) == -2 && !strcmp(bad, "bulk_lane_missing"));
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+}
+static void tub_lane(void) {
+    static unsigned char payload[UIBUILD_BATCH_CAP];
+    const int saved_long = uibuild_stream.enabled;
+    char saved_secret[sizeof(secret)], seen[256], text[160], id[2 * BLANE_ID + 1];
+    const unsigned saved_slot = stats.slot;
+    memcpy(saved_secret, secret, sizeof(secret));
+    uibuild_stream.enabled = 1;
+    tub_capture_phase(0);
+    uibuild_flush("test");
+    tub_take_queue();
+    strcpy(secret, "ffffffffffffffffffffffffffffffff");
+    stats.slot = 1;
+    /* Off (no NGBLON): the batch goes as parts, as before. */
+    const unsigned length = 7000u,
+                   bytes = length + UIBUILD_LONG_CHECK + UIBUILD_HEAD + UIBUILD_LONG_RECORD_HEAD;
+    for (unsigned i = 0; i < length; i++) {
+        payload[i] = (unsigned char)(i * 11u + 1u);
+    }
+    const char *why = "";
+    assert(!blane_armed() && uibuild_add_lua(1, payload, length, 0, &why) && uibuild_flush("test"));
+    assert(uibuild_stream.sent_parts == (bytes + UIBUILD_LONG_DATA - 1u) / UIBUILD_LONG_DATA);
+    tub_take_queue();
+    /* On: an order before, the long batch, an order after it, a short batch after that. */
+    const char *on = "NGBLON|1|ffffffffffffffffffffffffffffffff|1";
+    assert(blane_receive(on, strlen(on)) == 1 && blane_armed());
+    unsigned char call[40];
+    memset(call, 7, sizeof(call));
+    assert(uirep_push(UIREP_OP_LUA_CALL, call, 30));
+    assert(uibuild_add_lua(1, payload, length, 0, &why));
+    assert(uirep_push(UIREP_OP_LUA_CALL, call, 31)); /* closes the batch: its reference */
+    assert(uibuild_stream.sent_parts == 1u && uibuild_stream.sent_bytes == bytes && uirep_queue_count == 3u);
+    assert(uibuild_add_lua(1, payload, 20, 0, &why) && uibuild_flush("test")); /* short: one part */
+    assert(uibuild_stream.sent_parts == 1u && uirep_queue_count == 4u);
+    /* The reference waits for every client to hold the record; the orders pass it, the short batch waits
+     * behind it. */
+    assert(tub_lane_take(4000, seen, sizeof(seen), NULL) == 2u && !strcmp(seen, "67:30;67:31;"));
+    assert(uirep_queue_count == 2u && !tub_lane_take(4001, seen, sizeof(seen), NULL));
+    const uirep_event *head = &uirep_queue[uirep_queue_head % UIREP_QUEUE];
+    unsigned char name[BLANE_ID], ref[UIBUILD_LANE_REF];
+    assert(uirep_lane_ref(head, name) && !blane_ok(name));
+    blane_hex(name, BLANE_ID, id);
+    snprintf(text, sizeof(text), "NGBLOK|1|ffffffffffffffffffffffffffffffff|1|%s", id);
+    assert(blane_receive(text, strlen(text)) == 1 && blane_ok(name));
+    assert(tub_lane_take(4002, seen, sizeof(seen), ref) == 2u && !strncmp(seen, "80:25;80:", 9) &&
+           !uirep_queue_count);
+    tub_lane_receive(ref, payload, length, bytes);
+    /* The same batch again (a re-Confirm): every client holds it, so its reference goes at once. */
+    assert(uibuild_add_lua(1, payload, length, 0, &why) && uibuild_flush("test") && uirep_queue_count == 1u);
+    assert(tub_lane_take(4003, seen, sizeof(seen), NULL) == 1u && !strcmp(seen, "80:25;"));
+    for (unsigned i = 0; i < BLANE_RECORDS; i++) {
+        blane_free(&blane.records[i]);
+    }
+    memset(&blane, 0, sizeof(blane));
+    uibuild_stream.enabled = saved_long;
+    memcpy(secret, saved_secret, sizeof(secret));
+    stats.slot = saved_slot;
+    tub_take_queue();
+    printf("UI build lane: a long batch as one reference, held until every client has it, orders pass it, "
+           "the short batch behind it waits, the receiver's batch whole at its step, a re-Confirm at once\n");
+}
+#endif
+#endif
 static void test_ui_build(void) {
     unsigned char *saved_base = pnat_base, *saved_image = image;
     DWORD saved_ui = ui_thread;
@@ -1196,6 +1446,12 @@ static void test_ui_build(void) {
         memcpy(&want, &v, 4);
         assert(bits == want);
     }
+#ifndef X4MP_RUST_UI_BUILD
+    tub_fill();
+#ifndef X4MP_RUST_UI_REPLAY
+    tub_lane();
+#endif
+#endif
     /* ---- after the window everything is X4's again ---- */
     uirep_stopped = 1;
     tub_reset_counts();

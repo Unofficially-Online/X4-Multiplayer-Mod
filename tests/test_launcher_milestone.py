@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -611,7 +612,9 @@ class ContinueTests(unittest.TestCase):
             self.assertEqual(result['outcome'], 'ready')
             with gzip.open(self.root / 'new/session-save.xml.gz', 'rt') as f:
                 copy = f.read()
-            self.assertEqual(json.loads((self.root / 'new/session.json').read_text())['continue']['missions'], [2, 0])
+            block = json.loads((self.root / 'new/session.json').read_text())['continue']
+            self.assertEqual(block['missions'], [2, 0])
+            self.assertEqual(block['mission_keys'], [['-', ''], ['-', '']])   # the probe's key of each (no type, no name here)
             if cut:
                 self.assertIn('<mission id="20" priority="3"/>', copy)
                 self.assertNotIn('active="1"', copy)
@@ -625,6 +628,40 @@ class ContinueTests(unittest.TestCase):
                  '2': {'player': '0000000000160455', 'ship': '00000000001968fd', 'walking': False,   # the probe's row: the suit
                        'inventory': [{'ware': 'weapon_gen_spacesuit_repairlaser_01_mk1', 'amount': 1}], 'research': [],
                        'active': [4, 'plot']}}
+
+    def test_the_lookup_by_id_gives_the_session_the_walks_give(self):
+        """Seated, in the suit, player 1 on foot: the session.json of the walks of the save, and no walk made for it."""
+        for text in (save_text(2), save_text(2, slot2_suit=True), save_text(2, p1_in_ship=False, p1_last='[0x69534]')):
+            sessions, path = [], self.milestone(text)
+            for on in ('0', '1'):
+                rows = []
+                with mock.patch.dict(os.environ, {milestone.LOOK_SWITCH: on}):
+                    self.prepare(path, log=rows.append)
+                self.assertTrue(any('looked up' if on == '1' else 'walked' in r for r in rows), rows)
+                self.assertFalse([r for r in rows if 'is walked for them' in r])
+                sessions.append(dict(json.loads((self.root / 'new/session.json').read_text()), snapshot=None))   # a gzip has its time
+                shutil.rmtree(self.root / 'new')
+            self.assertEqual(*sessions)
+
+    def test_a_process_of_its_own_gives_the_same_refusal_and_its_end_the_same_continue(self):
+        path = self.milestone()
+        bad = dict(milestone=path, gate_dll=self.root / 'gate.dll', out=self.root / 'new', players=9)
+        with self.assertRaises(milestone.ContinueError) as here:
+            milestone.prepare(milestone.ContinueOptions(**bad), log=lambda *_: None)
+        rows = []
+        with self.assertRaises(milestone.ContinueError) as apart:   # a real process
+            milestone.prepare_apart(milestone.ContinueOptions(**bad), log=rows.append)
+        self.assertEqual(str(apart.exception), str(here.exception))
+        self.assertTrue(any('in a process of its own' in r for r in rows), rows)
+        ended = []
+
+        def dies(command, **options):
+            ended.append(command)
+            return subprocess.Popen([sys.executable, '-c', 'raise SystemExit(3)'], **options)
+        with mock.patch.object(milestone, 'prepare', lambda o, log: {'outcome': 'ready'}):
+            self.assertEqual(milestone.prepare_apart(milestone.ContinueOptions(**bad), log=rows.append, popen=dies), {'outcome': 'ready'})
+        self.assertEqual(len(ended), 1)
+        self.assertTrue(any('gave no session' in r and 'prepared here' in r for r in rows), rows)
 
     def test_a_player_out_in_the_spacesuit_is_in_it_again(self):
         # 6 Dec 2026, the user: a save resumes every player exactly where they were (until then: in the ship the suit left).

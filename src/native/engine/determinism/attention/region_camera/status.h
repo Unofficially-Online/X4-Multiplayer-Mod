@@ -286,6 +286,11 @@ static int rc_status(char *out, size_t capacity) {
         status_append_text(&row, "/");
         status_append_i64(&row, rc_gone_asks);
     }
+    if (rso_installed || rso_restored) { /* x4/scripts/region_spawn.h */
+        char spawn[200];
+        rso_status(spawn, sizeof(spawn));
+        status_text(&row, "spawn_order", spawn);
+    }
     return status_end(&row);
 }
 #endif

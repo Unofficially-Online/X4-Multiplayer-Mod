@@ -137,6 +137,7 @@ static int pfoot_arm(void) {
 static int uiguard_armed_now(void); /* presentation/ui/replay/ui_guard.h */
 static int
 pfoot_claim_ready(void); /* presentation/ui/replay/pilot_foot_guard.h: the GetUp entry is this module's */
+static void pfoot_hold_fp_sensitivities(void);
 /* Every live pass to the stop: the swap installed and intact, the guard holding GetUp, then K1. */
 static int pfoot_pass(void) {
     if (!pfoot_armed) {
@@ -156,6 +157,7 @@ static int pfoot_pass(void) {
     } else if (!pfoot_intact()) {
         return pfoot_fail("foot_hook_lost");
     }
+    pfoot_hold_fp_sensitivities();
     pfoot_k1_reconcile(); /* a client of slot 2..N: its own contexts (K1) */
     return 1;
 }

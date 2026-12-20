@@ -24,4 +24,21 @@
  <replace sel="//do_elseif[set_value/@name='$buildaborted']/do_if[set_value/@name='$buildprice']/do_if[@value='$missingpayment gt 0']/do_if/@value">(if $build.faction == faction.player then player.money else $build.faction.money) lt $missingpayment</replace>
  <replace sel="//do_elseif[set_value/@name='$buildaborted']/do_if[set_value/@name='$buildprice']//transfer_money[@from='faction.player']/@from">if $build.faction == faction.player then faction.player else $build.faction</replace>
  <replace sel="//do_elseif[set_value/@name='$buildaborted']/do_if[set_value/@name='$buildprice']//transfer_money[@to='faction.player']/@to">if $build.faction == faction.player then faction.player else $build.faction</replace>
+ <!-- A new ship of a player's own company gets its pilot as player 1's does (bug-shipyard-4, 19 Dec: the owner, as the
+      joiner in own companies: a ship bought at a wharf "didn't get a pilot"). X4 hires a new ship's pilot when its
+      build finishes: for a ship of its player faction from the yard owner's people (a player-owned yard: its
+      workforce's races) with the rookie tag; for any other ship from the ship owner's own people. A player's own
+      company (x4lan_player<k>) has no people of its own, so its new ships were left without a pilot. Here, just before
+      the pilot is made, a ship of a player's own company takes player 1's choice: the same people, the same tags. The
+      pilot's owner stays the ship's owner (X4's own line). A ship of the player faction and every other ship read the
+      stock lines unchanged. -->
+ <add sel="//create_control_entity[@name='$newpilot']" pos="before">
+  <do_if value="not $playerownedobject and @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@$object.owner.id}">
+   <do_if value="$playerownedbuilder and this.assignedcontrolled.isclass.station">
+    <append_list_elements name="$select_races" other="this.assignedcontrolled.workforce.races"/>
+   </do_if>
+   <set_value name="$select_owner" exact="this.owner"/>
+   <set_value name="$pilottags" exact="[controlpost.aipilot.tag, tag.rookie]"/>
+  </do_if>
+ </add>
 </diff>

@@ -52,10 +52,21 @@ static int bpose_departing(uint64_t id, uint64_t tick, int undock) {
 }
 #endif
 
+static int bpose_is_ship(const unsigned char *ship) {
+    static const uint32_t vts[5] = {0x2b7d738u, 0x2b7feb8u, 0x2b82440u, 0x2b9bff8u, 0x2b99a88u};
+    const unsigned char *vt = *(const unsigned char *const *)ship;
+    for (unsigned i = 0; i < 5; i++) {
+        if (vt == X4P(vts[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int bpose_dock_contact(const unsigned char *ship) {
     const int contact = *(const uint64_t *)(ship + 0xbb8) != 0;
     if (!bpose_on() || bpose_mode != BPOSE_SIM || !stats.active || boot_phase != 3 ||
-        GetCurrentThreadId() != ui_thread || *(const unsigned char *const *)ship != X4P(0x2b82440u) ||
+        GetCurrentThreadId() != ui_thread || !bpose_is_ship(ship) ||
         *(const int *)(ship + 0x1ec) != 7) {
         return contact;
     }

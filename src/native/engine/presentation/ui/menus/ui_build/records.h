@@ -97,6 +97,7 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
     uibuild_reader r = {data, n, 0, NULL, x, 1};
     int decoded = uibuild_decode(c, &r, record, a, &bits, &gone);
     if (decoded < 0) {
+        x->state = UIBUILD_RX_IDLE;
         *why = r.why ? "ui_build_record" : "ui_ref_mismatch";
         return -1;
     }

@@ -161,6 +161,16 @@ def _check_parts(ship, what):
         raise SessionError(f'{what}: people fill {fill!r}')
 
 
+def _check_skills(skills, what):
+    """A copied person's skills from its start ({type: value}; a spec made before 19 Dec 2026 has none)."""
+    if not isinstance(skills, dict):
+        raise SessionError(f'{what}: skills {skills!r}')
+    for kind, value in skills.items():
+        if kind not in gamestarts.SKILL_TYPES or not isinstance(value, int) or isinstance(value, bool) or \
+                not 0 <= value <= gamestarts.SKILL_MAX:
+            raise SessionError(f'{what}: skill {kind!r} {value!r}')
+
+
 def _check_copies(copies, slot):
     """A slot's copies of its start's property (native_gate_gamestarts.copies_of, offset by build_spec)."""
     what = f'slot {slot} copies'
@@ -170,7 +180,9 @@ def _check_copies(copies, slot):
                 raise SessionError(f'{what}: unsafe station {key} {s[key]!r}')
         if len(s['position']) != 3 or any(not isinstance(v, int) or abs(v) > identity.COORD_LIMIT for v in s['position']):
             raise SessionError(f"{what}: station {s['id']} position {s['position']!r}")
+        _check_skills(s.get('manager_skills') or {}, f"{what}: station {s['id']} manager")
     for s in copies.get('ships', ()):
+        _check_skills(s.get('pilot_skills') or {}, f"{what}: ship {s.get('id')} pilot")
         for key in ('macro', 'sector'):
             if key == 'sector' and s[key] is None:   # beside the slot's own hull
                 continue
@@ -271,7 +283,8 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
         world = 'world' in parts   # --omit K=world: the ship-only form (native_gate_gamestarts.py module text)
         try:
             tpl = gamestarts.template(catalog, starts[k], world=world, galaxy=galaxy)
-            kit = gamestarts.slot_kit(tpl, mode, k, [p for p in parts if p not in ('world', 'story', 'copies') and p not in follow_ids],
+            kit = gamestarts.slot_kit(tpl, mode, k, [p for p in parts if p not in ('world', 'story', 'copies', plot_copies.HQ)
+                                                     and p not in follow_ids],
                                       defaults=start_defaults(catalog, starts[k], mode))
         except gamestarts.CatalogError as error:
             hint = ''
@@ -326,6 +339,12 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
             else:
                 story_k = own
                 claimed.add(own['script'])
+        # The headquarters plot (X4Ep1_Mentor_Subscriptions) as this slot's own copy when its start comes with the
+        # headquarters, in own companies, ON BY DEFAULT (--omit K=hq leaves it out): X4 runs it for player 1 alone, so
+        # player 2's headquarters had no office, no lab and no mentor (19 Dec, the owner's game). See hq_plot.
+        hq = None if plot_copies.HQ in parts else hq_plot(catalog, tpl['gamestart'], k, mode, [e['script'] for e in copies_k])
+        if hq is not None:
+            copies_k = copies_k + [hq]
         slots[str(k)] = {'gamestart': tpl['gamestart'], 'class': tpl['class'], 'kit': kit, 'hull': hull,
                          'offset_x': n * gamestarts.SAME_START_OFFSET, 'presentation': tpl['presentation'],
                          'inventory_not_applied': tpl['inventory'] if 'inventory' in parts else {}, 'world_omitted': tpl['world_omitted'], 'story': story_k}
@@ -350,6 +369,22 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
             **({'player_hull': player_hull} if player_hull else {}),
             'players': players, 'mode': mode, 'slots': slots, 'catalog': catalog.sources, 'fixture': 'none',
             'base_story': base_story(catalog, base_start)}
+
+
+def hq_plot(catalog, start, k, mode, scripts=()):
+    """Slot k's own copy of the headquarters plot (native_gate_plot_copies.hq_entry), or None: own companies (factions
+    mode: each company its own headquarters, decision of 16 Nov) and a start whose story states give its player the
+    headquarters (catalog.story_states; X4's own plot reads them for player 1 alone), the copy made from the catalog's
+    script folder (this PC's game data). None in coop (one faction, one headquarters: player 1's plot is the players'),
+    for a start without them, or when the slot has a copy of that script already (scripts)."""
+    states = getattr(catalog, 'story_states', None)
+    states = states(start) if callable(states) else {}
+    if mode != 'factions' or not plot_copies.hq_start(states) or plot_copies.PLOTS[plot_copies.HQ]['script'] in scripts:
+        return None
+    try:
+        return plot_copies.hq_entry(int(k), catalog.scripts, identity.pool(int(k)), start, states)
+    except plot_copies.PlotError as error:
+        raise SessionError(f'slot {k}: the headquarters plot as its own copy: {error}') from None
 
 
 def copies_offset(copies, n):
@@ -411,9 +446,11 @@ def add_plots(spec, plots, root):
         if after:   # a plot after a start's story comes with that story, as a copy of the same set (build_spec)
             raise SessionError(f"--plot {k}={after[0]}: it continues the story of {plot_copies.PLOTS[after[0]]['follows']} and "
                                f'comes with it (--start {k}=<that start> --omit {k}=world --story {k})')
-        try:   # after the slot's story copies (build_spec), which begin first
-            slot['plots'] = list(slot.get('plots') or []) + [plot_copies.entry(plot_id, int(k), root, identity.pool(int(k)))
-                                                             for plot_id in ids]
+        try:   # after the slot's story copies (build_spec), which begin first; a plot asked by name takes the place of the
+            # slot's default copy of the same script (the headquarters plot of a start that comes with one, hq_plot)
+            asked = {plot_copies.PLOTS[i]['script'] for i in ids if i in plot_copies.PLOTS}
+            slot['plots'] = [e for e in slot.get('plots') or [] if not (e.get('id') == plot_copies.HQ and e.get('script') in asked)] + \
+                [plot_copies.entry(plot_id, int(k), root, identity.pool(int(k))) for plot_id in ids]
             plot_copies.slot_plots({str(k): slot})
         except plot_copies.PlotError as error:
             raise SessionError(f'--plot {k}: {error}') from None
@@ -829,18 +866,56 @@ def _people(ship, hull):
         ET.SubElement(people, 'fillpercent', {'exact': '%g' % hull['people_fill']})
 
 
-def _station_manager(actions, owner):
+COPY_MANAGEMENT = 6   # a copied station's manager when its start gives no management value (a middling skill)
+
+
+def _skills_md(person, skills):
+    """create_cue_actor's / create_ship pilot's <skills>: the start's own values ({type: value}), in X4's skill order."""
+    if skills:
+        out = ET.SubElement(person, 'skills')
+        for kind in gamestarts.SKILL_TYPES:
+            if kind in skills:
+                ET.SubElement(out, 'skill', {'type': kind, 'exact': str(int(skills[kind]))})
+
+
+def _station_manager(actions, owner, skills=None):
     """A copied station's manager (live sm3, 18 Dec: the start's own station has one, its copy had none and would not
-    trade): an NPC of the manager post, owned by the slot's company, put on the station's manager post. The start's
-    manager skills are not read; the copy's manager has a middling skill."""
+    trade): an NPC of the manager post, owned by the slot's company, put on the station's manager post, with the skills
+    the start gives its manager a value (player 1's manager of the owner's start: management 8, its copy's had 6);
+    management COPY_MANAGEMENT when the start names no value."""
     found = ET.SubElement(actions, 'do_if', {'value': '@$copy.isoperational'})
     actor = ET.SubElement(found, 'create_cue_actor', {'cue': 'this', 'name': '$copymanager'})
     ET.SubElement(actor, 'select', {'faction': 'faction.argon', 'tags': 'controlpost.manager.tag'})
     ET.SubElement(actor, 'owner', {'exact': owner})
-    ET.SubElement(ET.SubElement(actor, 'skills'), 'skill', {'type': 'management', 'exact': '6'})
+    _skills_md(actor, {'management': COPY_MANAGEMENT, **(skills or {})})
     ET.SubElement(found, 'assign_control_entity', {'object': '$copy', 'actor': '$copymanager', 'post': 'controlpost.manager',
                                                    'transfer': 'true'})
     ET.SubElement(found, 'remove_cue_actor', {'actor': '$copymanager', 'cue': 'this'})
+
+
+def _station_officers(actions):
+    """A copied station's defence officer and engineer, made as X4's own scripts make them (the computers belong to no
+    faction: the lookup names none; owner = the station's), as every station of player 1 and of the NPC factions has
+    them: X4 lets a ship of another owner dock only at a station with a defence officer (bug-dockstore, 19 Dec 2026).
+    In own companies the identity MD's CompanyStationOfficers also heals a continued session's stations; this gives a
+    new session's copies both in either mode (coop: owned by X4's player, which that cue does not touch)."""
+    found = ET.SubElement(actions, 'do_if', {'value': '@$copy.isoperational'})
+    for post in ('defence', 'engineer'):
+        need = ET.SubElement(found, 'do_if', {'value': f'not @$copy.controlentity.{{controlpost.{post}}} and '
+                                                       f'$copy.canhavecontrolentity.{{controlpost.{post}}}'})
+        made = ET.SubElement(need, 'create_control_entity', {'object': '$copy', 'post': f'controlpost.{post}'})
+        ET.SubElement(made, 'select', {'tags': f'controlpost.{post}.tag'})
+        ET.SubElement(made, 'owner', {'exact': '$copy.owner'})
+
+
+def _station_plot(actions):
+    """A copied station's build plot, paid as X4's own start scripts pay the plot of the player's start station
+    (set_build_plot paid, the plot's own size): player 1's start stations of the owner's save carry a paid plot, their
+    copies had none, so the station's plan editor showed the plot as not paid with its price and a plot extension charged
+    the whole plot again; with the copy owned by X4's player (coop) the police scan also reports an unpaid plot."""
+    found = ET.SubElement(actions, 'do_if', {'value': '@$copy.isoperational and $copy.buildplot.exists and not $copy.paidbuildplot.exists'})
+    ET.SubElement(found, 'set_build_plot', {'object': '$copy', 'paid': 'true', 'x': '$copy.buildplot.max.x',
+                                            'y': '$copy.buildplot.max.y', 'z': '$copy.buildplot.max.z'})
 
 
 def _copies_md(actions, key, slot, owner):
@@ -858,7 +933,9 @@ def _copies_md(actions, key, slot, owner):
         made = ET.SubElement(found, 'create_station', {'name': '$copy', 'macro': f"macro.{s['macro']}", 'constructionplan': f"'{s['plan']}'",
                                                        'owner': owner, 'sector': '$csector', 'state': 'componentstate.operational'})
         ET.SubElement(made, 'position', {'x': f'{x}m', 'y': f'{y}m', 'z': f'{z}m'})
-        _station_manager(found, owner)
+        _station_manager(found, owner, s.get('manager_skills'))
+        _station_officers(found)
+        _station_plot(found)
         _copy_made(actions, key, s, 'station')
     for s in copies.get('ships', ()):
         _hull_loadout(actions, s, result='$copyloadout')
@@ -874,7 +951,9 @@ def _copies_md(actions, key, slot, owner):
         ET.SubElement(ship, 'owner', {'exact': owner, 'overridenpc': 'true'})
         ET.SubElement(ship, 'loadout', {'loadout': '$copyloadout'})
         _people(ship, s)
-        ET.SubElement(ET.SubElement(ship, 'pilot'), 'select', {'faction': 'faction.argon', 'tags': 'tag.aipilot'})
+        pilot = ET.SubElement(ship, 'pilot')
+        ET.SubElement(pilot, 'select', {'faction': 'faction.argon', 'tags': 'tag.aipilot'})
+        _skills_md(pilot, s.get('pilot_skills'))   # the start's pilot skills with a value (player 1's pilot has them)
         if s['position'] is not None:
             x, y, z = s['position']
             ET.SubElement(ship, 'safepos', {'value': f'position.[{x}m, {y}m, {z}m]', 'min': '0m', 'max': '2km'})

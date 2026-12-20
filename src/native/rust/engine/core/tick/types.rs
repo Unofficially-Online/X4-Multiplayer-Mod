@@ -38,7 +38,7 @@ pub const TICK_HZ_DEFAULT: c_uint = 60;
 /// The slowest whole rate accepted.
 pub const TICK_HZ_MIN: c_uint = 20;
 
-/// The fastest whole rate accepted (`20..=120 Hz`; default sessions stay at `30`/`60 Hz` unless opted in).
+/// The fastest whole rate accepted (`20..=120 Hz`).
 pub const TICK_HZ_MAX: c_uint = 120;
 
 /// A frame later than this past its deadline sets the origin again, in milliseconds.
@@ -47,7 +47,7 @@ pub const PACE_CATCHUP_MS: i64 = 250;
 /// The last stretch of a pace hold spent spinning, in microseconds.
 pub const PACE_SPIN_US: i64 = 1000;
 
-/// Late inputs move the origin by their lateness plus this cushion, in microseconds.
+/// Maximum late-input slip cushion, in microseconds (scaled as `min(2000, step_us / 6)` at high Hz).
 pub const PACE_SLIP_CUSHION_US: i64 = 2000;
 
 /// Below this wait a pause only yields, in microseconds.

@@ -5,9 +5,9 @@ use super::dispatch::{
     BulletSnap, PF_19D8_FALSE, PF_19D8_TRUE, PF_A0_EMPTY, PF_A8_EMPTY, PF_ANIM_DORMANT, PF_HAS_ANIM_RIG,
     PF_NAVMESH_NONE, PositionalSnap, WF_A0_EMPTY, WF_A8_EMPTY, WF_ANIM_DORMANT, WF_PHYS_SKIP, WF_SC_IDLE_AI,
     WF_VTABLE_PURE, WeaponSnap, bullet_bypass_eligible, bullet_verify_unchanged, classify_f1c08_bytes,
-    classify_f19d8_bytes, classify_shoot_ctrl_bytes, decode_weapon_1a58_global_slot,
-    positional_bypass_eligible, positional_verify_unchanged, record_verify, reset, verify_checked,
-    verify_diffs, weapon_bypass_eligible, weapon_verify_unchanged,
+    classify_f19d8_bytes, classify_f2090_bytes, classify_shoot_ctrl_bytes, decode_weapon_1a58_bullet_fn,
+    decode_weapon_1a58_global_slot, positional_bypass_eligible, positional_verify_unchanged, record_verify,
+    reset, verify_checked, verify_diffs, weapon_bypass_eligible, weapon_verify_unchanged,
 };
 use super::sites::{
     ALL_MASK, IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE, SITES, SPECS, wrapper,
@@ -101,10 +101,10 @@ fn specs_are_aligned_valid_and_unique() {
     assert!(wrapper(SITES).is_none());
 }
 
-/// `X4MP_SIM_BYPASS` defaults OFF (`0`), accepts `0..=2`, and fails closed on invalid values.
+/// `X4MP_SIM_BYPASS` defaults active (`2`) when unset, accepts `0..=2`, and fails closed (`0`) on invalid values.
 #[test]
-fn switch_parsing_defaults_off_and_fails_closed() {
-    assert_eq!(parse_mode(0, 0), 0);
+fn switch_parsing_defaults_active_and_fails_closed() {
+    assert_eq!(parse_mode(0, 0), 2);
     assert_eq!(parse_mode(1, b'0'), 0);
     assert_eq!(parse_mode(1, b'1'), 1);
     assert_eq!(parse_mode(1, b'2'), 2);
@@ -148,12 +148,13 @@ fn vtable_classifiers_accept_exact_stubs_and_reject_unknown() {
     assert_ne!(classify_f19d8_bytes(&[0x32, 0xc0, 0xc3]), classify_f19d8_bytes(&[0xb0, 0x01, 0xc3]));
     assert_eq!(classify_f19d8_bytes(&[0x90, 0x90, 0xc3]), 0);
 
-    // Weapon vtable[+0x1a58] global config slot decoder (verified against both 611726 and 634655).
+    // Weapon vtable[+0x1a58] global config slot and BulletData call decoder (verified against both 611726 and 634655).
     let mut wpn_1a58 = [0u8; 77];
     wpn_1a58[..18].copy_from_slice(&[
         0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x83, 0xb9, 0x44, 0x02, 0x00, 0x00, 0x01, 0x48, 0x8b, 0xd9, 0x74,
         0x4f,
     ]);
+    wpn_1a58[0x1f..0x24].copy_from_slice(&[0xe8, 0x1c, 0x30, 0x00, 0x00]);
     wpn_1a58[0x3e..0x4d].copy_from_slice(&[
         0x48, 0x8b, 0x05, 0xb3, 0x51, 0x4d, 0x06, 0xf3, 0x0f, 0x59, 0x80, 0x14, 0x59, 0x00, 0x00,
     ]);
@@ -162,8 +163,28 @@ fn vtable_classifiers_accept_exact_stubs_and_reject_unknown() {
         decode_weapon_1a58_global_slot(base, &wpn_1a58),
         Some(0x1_46cf_1538_u64) // x4_build_table: not an RVA
     );
+    assert_eq!(
+        decode_weapon_1a58_bullet_fn(base, &wpn_1a58),
+        Some(0x1_4081_f380_u64) // x4_build_table: not an RVA
+    );
+    wpn_1a58[0x1f] = 0x90;
+    assert_eq!(decode_weapon_1a58_bullet_fn(base, &wpn_1a58), None);
     wpn_1a58[0x45] = 0x90;
     assert_eq!(decode_weapon_1a58_global_slot(base, &wpn_1a58), None);
+
+    // Weapon/MissileLauncher and Turret/MissileTurret vtable[+0x2090] attention-7 gates (611726 & 634655).
+    let mut weapon_2090 = [0u8; 27];
+    weapon_2090[..15].copy_from_slice(&[
+        0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x83, 0xb9, 0xec, 0x01, 0x00, 0x00, 0x07, 0x0f, 0x8c,
+    ]);
+    let turret_2090: [u8; 27] = [
+        0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x01, 0x45, 0x33, 0xc0, 0x8b, 0x91, 0xec, 0x01, 0x00,
+        0x00, 0x48, 0x8b, 0xd9, 0xff, 0x90, 0x80, 0x15, 0x00, 0x00,
+    ];
+    assert_ne!(classify_f2090_bytes(&weapon_2090, false), 0);
+    assert_ne!(classify_f2090_bytes(&turret_2090, true), 0);
+    assert_eq!(classify_f2090_bytes(&turret_2090, false), 0);
+    assert_eq!(classify_f2090_bytes(&[0xcc; 27], true), 0);
 }
 
 /// ShootController classifier distinguishes Mindless, Basic, LargeTarget, and Multiple AI controllers and rejects PlayerSC.
@@ -190,8 +211,14 @@ fn shoot_controller_classifier_matches_ai_subclasses_and_rejects_player() {
     ];
     let other_a8 = [0x90; 63];
 
+    let ret_true_3 = [0xb0, 0x01, 0xc3];
+    // MindlessShootController has vt[+0xe0] == ret_true in X4 9.00 & 634655.
     let mindless =
-        classify_shoot_ctrl_bytes(&ret_false, &ret_false, &mindless_70, &null_target_88, &fwd_90, &basic_a8);
+        classify_shoot_ctrl_bytes(&ret_false, &ret_true_3, &mindless_70, &null_target_88, &fwd_90, &basic_a8);
+    assert_eq!(
+        classify_shoot_ctrl_bytes(&ret_false, &ret_false, &mindless_70, &null_target_88, &fwd_90, &basic_a8),
+        0
+    );
     let basic =
         classify_shoot_ctrl_bytes(&ret_false, &ret_false, &ret_true_11, &target10_88, &fwd_90, &basic_a8);
     let large =
@@ -201,7 +228,6 @@ fn shoot_controller_classifier_matches_ai_subclasses_and_rejects_player() {
     assert!(mindless != 0 && basic != 0 && large != 0 && multi != 0);
     assert!(mindless != basic && basic != large && large != multi && mindless != multi);
     // PlayerShootController has vtable[+0x48] == ret_true and must be rejected.
-    let ret_true_3 = [0xb0, 0x01, 0xc3];
     assert_eq!(
         classify_shoot_ctrl_bytes(&ret_true_3, &ret_false, &ret_true_11, &target10_88, &fwd_90, &basic_a8),
         0

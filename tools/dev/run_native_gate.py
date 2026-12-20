@@ -18,7 +18,7 @@ def main():
     p.add_argument('--live-inputs', action='store_true', help='enable loopback tactical inputs for a live-plan overlay')
     p.add_argument('--ssh-host', help='opt-in isolated Linux coordinator over authenticated SSH')
     p.add_argument('--ssh-remote-script', help='absolute remote path to the identical native_gate_ssh.py')
-    p.add_argument('--tick-hz', type=int, default=60, choices=range(20, 61), metavar='20..60',
+    p.add_argument('--tick-hz', type=int, default=60, choices=range(20, 121), metavar='20..120',
                    help="the overlay's native_gate_tick_hz: the relay's timestep and relative-real checks")
     args = p.parse_args()
     if not 12 <= args.ticks <= 18000:

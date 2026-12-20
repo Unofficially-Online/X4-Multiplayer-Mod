@@ -11,4 +11,4 @@
 /* Protocol 4 (core/net/lookahead.h): the widest permit window in ticks; LOOKAHEAD_MAX in the relay. */
 #define GATE_LOOKAHEAD_MAX 8u
 /* Relay forwarding (adaptive.h): the widest window k+m on forwarded copies; the relay's FORWARD_MAX. */
-#define GATE_FORWARD_MAX 16u
+#define GATE_FORWARD_MAX 32u

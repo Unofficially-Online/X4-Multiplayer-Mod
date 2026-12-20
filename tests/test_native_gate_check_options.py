@@ -487,9 +487,9 @@ class FpEnvOptionTests(unittest.TestCase):
         self.assertEqual(cut(BASE+"X4LAN_CONFIG.native_gate_region_pass = true\nX4LAN_CONFIG.native_gate_pass_stride = 2\n"), [])
         # (next to it: the tick rate takes the rates the gate and the relay know)
         rate = lambda text: [f['rule'] for f in module.check(text)[1] if 'tick_' in f['rule']]
-        for hz in range(20, 61):
+        for hz in range(20, 121):
             self.assertEqual(rate(BASE+f'X4LAN_CONFIG.native_gate_tick_hz = {hz}\n'), [])
-        for bad in (19, 61, 45.5):
+        for bad in (19, 121, 45.5):
             self.assertEqual(len(rate(BASE+f'X4LAN_CONFIG.native_gate_tick_hz = {bad}\n')), 1)
         self.assertEqual(len(rate('X4LAN_CONFIG.native_gate_tick_hz = 30\n')), 1)
         self.assertEqual(rate(BASE+'X4LAN_CONFIG.native_gate_tick_hz = 30\nX4LAN_CONFIG.native_gate_tick_pace = false\n'), [])

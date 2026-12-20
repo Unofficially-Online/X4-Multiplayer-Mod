@@ -298,7 +298,7 @@ static int lua_ui_build_sweep(lua_State *L) {
                                 : 0);
     return 1;
 }
-/* Report the part count and sequence of a new batch once. */
+/* Report the part count, sequence and data bytes (the check and the batch) of a new batch once. */
 static int lua_ui_build_sent(lua_State *L) {
     if (!accept_ui() || !uibuild_armed || !uibuild_stream.sent_new) {
         p_lua_pushnil(L);
@@ -307,7 +307,8 @@ static int lua_ui_build_sent(lua_State *L) {
     uibuild_stream.sent_new = 0;
     p_lua_pushnumber(L, uibuild_stream.sent_parts);
     p_lua_pushnumber(L, uibuild_stream.sent_seq);
-    return 2;
+    p_lua_pushnumber(L, uibuild_stream.sent_bytes);
+    return 3;
 }
 /* Report progress for the selected slot while parts are arriving. */
 static int lua_ui_build_transfer(lua_State *L) {

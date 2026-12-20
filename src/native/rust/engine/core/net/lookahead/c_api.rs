@@ -187,8 +187,8 @@ pub fn join_unsealed_ok(source: u64) -> bool {
 x4::c_api! {
     module "core/net/lookahead" prefix x4la;
     state {
-        lookahead_reports: [Report; 17] = STATE.reports;
-        lookahead_permits: [Permit; 17] = STATE.permits;
+        lookahead_reports: [Report; 33] = STATE.reports;
+        lookahead_permits: [Permit; 33] = STATE.permits;
         lookahead_ready: u64 = STATE.ready;
         lookahead_ahead_max: u64 = STATE.ahead_max_ticks;
         lookahead_idle: u64 = STATE.idle;

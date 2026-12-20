@@ -1433,7 +1433,7 @@ def main(argv=None):
                         "ticks, solver and drones), imported so both sides match")
     b.add_argument('--worker-layout', type=int, choices=range(4, 33), metavar='W',
                    help="pathing batches and Jolt jobs laid out as for W job threads, as a Windows session's defaults (30) (native_gate_worker_layout)")
-    b.add_argument('--tick-hz', type=int, choices=range(20, 61), metavar='20..60',
+    b.add_argument('--tick-hz', type=int, choices=range(20, 121), metavar='20..120',
                    help="the clients' native_gate_tick_hz and the relay's --tick-hz (default 60; the session defaults and W35 use 30)")
     b.add_argument('--attention-all', action='store_true', help="every portable object's attention timer keyed by (tick, ID), its first due at the first admitted call")
     b.add_argument('--loadout-order-rows', type=int, nargs=2, metavar=('FROM', 'TO'), help='LOADOUT_ROWs in this tick window (at most 600 ticks)')

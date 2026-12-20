@@ -582,6 +582,7 @@ pub(super) static NAMES: &[&CStr] = &[
     c"lookahead",
     c"lookahead_status",
     c"sync_view",
+    c"bulk_lane",
     c"tick_rate",
     c"pace_debt",
     c"pace_status",

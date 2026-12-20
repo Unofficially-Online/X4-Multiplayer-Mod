@@ -105,6 +105,10 @@ pub fn run(slot: u32, data: &[u8], what: &mut Row<'_>) -> Ran {
                 at += 4;
                 args[i] = u64::from(map_index(slot, ctl, index, seen));
             }
+            b'u' => {
+                args[i] = u64::from(word_at(data, at));
+                at += 4;
+            }
             b'b' => {
                 args[i] = u64::from(data[at]);
                 at += 1;

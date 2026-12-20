@@ -729,6 +729,37 @@ census_world/events/scripts/threads/jobs/perf.py, compare_native_world.py
   reports {"clients": N, "reference": "client1", "pairs": {"clientK": <the
   two-client report of client1 against clientK>}}.
 
+BULK LANE: BIG PLAYER DATA BESIDE THE INPUTS (19 DECEMBER 2026, ON BY DEFAULT, PROTOCOL 5)
+Why: a station plan's build batch (his 129-module station: 7.4 KB in the plan record v2) crossed in 48 in-input parts,
+one a step (about 165 of the 240 bytes are free), applied 52 steps after the Confirm, and held every other UI action of
+that player behind it. Relay --bulk-lane (tools/dev/native_gate_bulk_lane.py; the launcher's default, X4LS_BULK_LANE=0
+off), gate core/net/bulk_lane.h, gate.bulk_lane(op, ...).
+Messages (ASCII, '|', on the protocol 5 relay socket, at most 1,200 bytes each; <id> = the first 16 bytes of the
+record's SHA-256, 32 hex):
+  NGBLHI|1|<token>|<slot>|<nonce 16 hex>   client, every second until NGBLON (the UI replay core pumps the lane each
+                                           step); a new nonce = a new gate on that slot: it holds nothing
+  NGBLON|1|<token>|<slot>                  relay, once every present slot (active and with a report address) said it
+  NGBL|1|<token>|<slot>|<id>|<length>|<index>|<hex>   a chunk of an own record: 512 bytes (1,024 hex), the last shorter;
+                                           at most 8 a step, the whole record again every 700 ms until NGBLOK
+  NGBLO|1|<token>|<slot>|<id>|<length>     an offer: the same bytes again (a re-Confirm); chunks only after NGBLNEED
+  NGBLF|1|<token>|<to>|<from>|<id>|<length>|<index>|<hex>   relay: a chunk of another client's record, at its first
+                                           arrival, with each resend, and from the relay's copy to a client that lacks it
+  NGBLACK|1|<token>|<slot>|<id>            the record is whole here and its SHA-256 is its name
+  NGBLOK|1|<token>|<slot>|<id>             relay: every present client holds it (again for each resend or offer)
+  NGBLNEED|1|<token>|<slot>|<id>           relay: it does not hold the offered record (or its base)
+  NGBLO|1|<token>|<slot>|<id>|<length>|<base>|<same>   a change of base: a record of the same length as the sender's
+                                           newest one every client holds (the same plan confirmed again: X4's new base
+                                           fingerprint changes a few bytes); same = hex bits, bit i%8 of byte i/8 set =
+                                           chunk i is the base's; only the other chunks follow (NGBL)
+  NGBLFO|1|<token>|<to>|<from>|<id>|<length>|<base>|<same>   relay: another client's change of base; a client
+                                           without the base gets the whole record from the relay's copy
+The input: a build batch of 3 parts or more becomes one event in its parts' place (op 0x50, the long head with index 0
+and count 0, the record's name, its length u32: 25 bytes). The UI take gives it to an input only after NGBLOK, so it is
+applied at its step on every client from bytes every client acknowledged; other families' events pass it while it
+waits, build events stay behind it. A client without the bytes at the apply stops (164, bulk_lane_missing): never a
+guess. The relay keeps every record (64 MB, then the oldest everybody holds go) and sends a slot what it lacks every
+0.5 s. Without NGBLON (an older relay or gate in the session) nothing changes: batches go as in-input parts.
+
 LANE SESSION
 The released lane runner (x4lane.py session) accepts --clients 2 or 3 and
 assigns slot pK, clientK/ output and @X4LANE_CLIENTS@ to its K-th client.

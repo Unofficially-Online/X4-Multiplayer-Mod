@@ -235,7 +235,11 @@ static unsigned rid_route_of(const uint32_t *frames, unsigned count) {
         if (rid_load_own_route(frames, count) || rid_load_ui_element(frames, count)) {
             return RID_ROUTE_UI;
         }
-        return RID_ROUTE_SHARED;
+        /* What an object's attention change makes takes that object's list, as in play: a view object's parts
+         * made before the seal on one PC and after it on the other took shared IDs on the first PC alone
+         * (rqB1). */
+        const int own = count > 1 ? rid_ui_element_route(frames, count) : 0;
+        return own ? (unsigned)own : RID_ROUTE_SHARED;
     }
     if (InterlockedCompareExchange(&pres_open, 0, 0) && GetCurrentThreadId() == ui_thread) {
         return RID_ROUTE_UI;

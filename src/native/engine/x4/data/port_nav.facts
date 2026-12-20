@@ -32,3 +32,22 @@ field refreshed_time  0xc0  status=proposed  -- the game time of the controller'
 area nav_view
 site view_ask_call  0x5797ab  bytes=41b001488d9560030000488bcbff90d81b0000  -- a display path's octree lookup (the processing module's route to a docked player's station): mov r8b,1 (ask); lea rdx,[rbp+0x360]; mov rcx,rbx; call [rax+0x1bd8]
 const view_ask_flag_at  2  -- the ask flag's byte in view_ask_call (the mov r8b immediate): 1 asks for a missing octree, 0 only reads one
+
+class dock_path_behaviour_base
+site dock_path_base_call  0xed310b  kind=call  target=0x3dde10  -- U::Path::DockPathBehaviourBase::vfunc17 call to GetWorldTransform (site 'dock_path_base')
+
+class dock_path_behaviour
+site dock_path_call  0xed37be  kind=call  target=0x3dde10  -- U::Path::DockPathBehaviour::vfunc24 call to GetWorldTransform (site 'dock_path')
+
+class undock_path_behaviour
+site undock_path_call  0xed4149  kind=call  target=0x3dde10  -- U::Path::UndockPathBehaviour::vfunc24 call to GetWorldTransform (site 'undock_path')
+
+class dock_behaviour
+site dock_setup_call  0xed4cd8  kind=call  target=0x3dde10  -- U::Path::DockBehaviour::vfunc22 call to GetWorldTransform (site 'dock_setup')
+site dock_step_call  0xed5169  kind=call  target=0x3dde10  -- U::Path::DockBehaviour::vfunc17 call to GetWorldTransform (site 'dock_step')
+
+class big_fight_behaviour
+site big_fight_call  0xed0e9e  kind=call  target=0x3dde10  -- U::Path::BigFightBehaviour::vfunc19 call to GetWorldTransform (site 'big_fight'; b=NULL single-link ship transform)
+
+class chase_behaviour
+site chase_call  0xed6a3c  kind=call  target=0x3df3f0  -- U::Path::ChaseBehaviour::vfunc19 call to FrameTransform (site 'chase'; b=NULL single-link target transform, velocity output unused)

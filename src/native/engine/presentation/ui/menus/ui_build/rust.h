@@ -138,6 +138,10 @@ void x4ubld_uibuild_before_push(unsigned op);
 static inline void uibuild_before_push(unsigned op) {
     x4ubld_uibuild_before_push(op);
 }
+unsigned x4ubld_uibuild_part_head(void);
+static inline unsigned uibuild_part_head(void) {
+    return x4ubld_uibuild_part_head();
+}
 int x4ubld_uibuild_event_ok(unsigned slot, unsigned op, const uint8_t *data, unsigned n, const char **why);
 static inline int uibuild_event_ok(unsigned slot, unsigned op, const uint8_t *data, unsigned n, const char **why) {
     return x4ubld_uibuild_event_ok(slot, op, data, n, why);

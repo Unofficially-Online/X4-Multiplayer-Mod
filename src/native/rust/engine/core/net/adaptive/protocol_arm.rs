@@ -20,9 +20,9 @@ pub fn arm_forward(on: bool) -> bool {
     true
 }
 
-/// gate.lookahead_adaptive(kmax) (C's adapt_configure): protocol 5 with windows up to kmax (1..12).
+/// gate.lookahead_adaptive(kmax) (C's adapt_configure): protocol 5 with windows up to kmax (1..24).
 pub fn arm(kmax: u32) -> bool {
-    let valid = wire_version() == 3 && (1..=12).contains(&kmax) && !peer_on(); // peer links extend protocol 4 only
+    let valid = wire_version() == 3 && (1..=24).contains(&kmax) && !peer_on(); // peer links extend protocol 4 only
     if started() {
         return valid && protocol5_on() && kmax == STATE.kmax.get();
     }

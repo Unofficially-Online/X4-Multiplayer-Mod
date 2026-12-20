@@ -46,6 +46,12 @@ static void pstk_dispatch_split(unsigned char *map, int id, uint32_t value) {
     InterlockedIncrement64(&pfoot_split_local);
     /* slot 1's, or this client's own walking slot's */
     if (pstk_capturing && (pstk_capture_slot == 1 || pfoot_own_walking())) {
+        float f;
+        memcpy(&f, &value, 4);
+        if (!isfinite(f)) {
+            InterlockedIncrement64(&pstk_dropped);
+            return;
+        }
         if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
             InterlockedIncrement64(&pstk_unfocused);
             return;
@@ -139,8 +145,16 @@ static void pstk_axis_dispatch(int id, uint32_t value) {
 
 /* Normalize a captured lever before deciding whether the input engages and requires focus. */
 static void pstk_dispatch_record(unsigned kind, int id, uint32_t value) {
-    if (pstk_capturing && kind == PSTK_RANGE && id == PSTK_THROTTLE_AXIS) {
-        value = pstk_throttle_record(value);
+    if (pstk_capturing && kind == PSTK_RANGE) {
+        float f;
+        memcpy(&f, &value, 4);
+        if (!isfinite(f)) {
+            InterlockedIncrement64(&pstk_dropped);
+            return;
+        }
+        if (id == PSTK_THROTTLE_AXIS) {
+            value = pstk_throttle_record(value);
+        }
     }
     if (pstk_capturing && pstk_engages(kind, value) && !pstk_focused()) {
         InterlockedIncrement64(&pstk_unfocused);

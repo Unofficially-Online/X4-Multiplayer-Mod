@@ -501,6 +501,7 @@ x4::c_api! {
             flag(batch_flush::flush())
         };
         fn uibuild_before_push(op: c_uint) = batch_flush::before_push(op);
+        fn uibuild_part_head() -> c_uint = batch_flush::part_head();
         fn uibuild_event_ok(slot: c_uint, op: c_uint, data: *const u8, n: c_uint, why: *mut *const c_char) -> c_int = {
             let _ = slot;
             with_why(why, |why| flag(parts_join::event_ok(op, bytes_of(data, n), why)))

@@ -402,11 +402,34 @@ static void test_path_transforms(void) {
                test_ptf_walks == 3 && ptf_dock_agents == 1);
         assert(ptf_row_text((uint64_t)ptf_rows - 1, out, sizeof(out)) > 0 &&
                strstr(out, "site=dock_point ") && strstr(out, " outcome=diverted"));
-        assert(PTF_CALL(PTF_SITE_DOCK, ship, other, 0, PATH_THREAD_PASS) == (void *)0x77 &&
-               PTF_CALL(PTF_SITE_DOCK, zone, other, 0, PATH_THREAD_PASS) == (void *)0x77 &&
-               ptf_not_ancestor == na0 + 2 && test_ptf_walks == 3);
+        /* Sibling dock calls (common live ancestor sector): walked on both legs and composed in b's frame.
+         * Only a call with no common ancestor falls back to native (not_ancestor). */
+        {
+            const LONG64 sib0 = ptf_siblings, da0 = ptf_dock_agents;
+            m[0] = 1.0f;
+            m[1] = 2.0f;
+            m[2] = 3.0f;
+            m[4] = 1.0f;
+            m[5] = 0.0f;
+            m[9] = 1.0f;
+            m[14] = 1.0f;
+            assert(PTF_CALL(PTF_SITE_DOCK, ship, other, 0, PATH_THREAD_PASS) == m && test_ptf_walks == 5 &&
+                   ptf_dock_agents == da0 + 1 && ptf_siblings == sib0 + 1);
+            m[0] = 1.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(PTF_SITE_DOCK, zone, other, 0, PATH_THREAD_PASS) == m && test_ptf_walks == 7 &&
+                   ptf_dock_agents == da0 + 1 && ptf_siblings == sib0 + 2);
+            static test_ptf_component dock_alone;
+            memset(&dock_alone, 0, sizeof(dock_alone));
+            dock_alone.vtable = test_ptf_vt_space;
+            assert(PTF_CALL(PTF_SITE_DOCK, ship, (unsigned char *)&dock_alone, 0, PATH_THREAD_PASS) ==
+                           (void *)0x77 &&
+                   PTF_CALL(PTF_SITE_DOCK, zone, (unsigned char *)&dock_alone, 0, PATH_THREAD_PASS) ==
+                           (void *)0x77 &&
+                   ptf_not_ancestor == na0 + 2 && test_ptf_walks == 7);
+        }
         assert(PTF_CALL(PTF_SITE_DOCK, zone, sector, 0, PATH_THREAD_MOVEWORKER) == (void *)0x77 &&
-               test_ptf_walks == 3);
+               test_ptf_walks == 7);
         test_ptf_walk_fault = 1;
         m[0] = 9.0f;
         test_ptf_native_value = 6.0f;
@@ -429,9 +452,25 @@ static void test_path_transforms(void) {
                    strstr(out, " native=00004040"));
             ptf_mode = PTF_SIM;
         }
-        assert(InterlockedCompareExchange64(&ptf_site_calls[PTF_SITE_DOCK], 0, 0) == 7 &&
+        assert(InterlockedCompareExchange64(&ptf_site_calls[PTF_SITE_DOCK], 0, 0) == 9 &&
                InterlockedCompareExchange64(&ptf_site_calls[PTF_SITE_DOCK + 1], 0, 0) == 1 &&
-               ptf_site_calls[1] == walk_end0 + 4);
+               ptf_site_calls[1] == walk_end0 + 8);
+        /* b == NULL on a SteeringBehaviour site (big_fight / chase): resolves a's live parent and walks
+         * a -> live_parent(a); a root component with no parent stays trivial (native). */
+        {
+            const LONG64 da0 = ptf_dock_agents, triv0 = ptf_trivial, bf0 = ptf_site_calls[14];
+            const unsigned walks0 = test_ptf_walks;
+            m[0] = 1.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(14, ship, NULL, 0, PATH_THREAD_PASS) == m && m[5] == 1000.0f &&
+                   test_ptf_walks == walks0 + 1 && test_ptf_walk_from == ship && test_ptf_walk_to == zone &&
+                   ptf_dock_agents == da0 + 1);
+            assert(PTF_CALL(14, sector, NULL, 0, PATH_THREAD_PASS) == (void *)0x77 &&
+                   test_ptf_walks == walks0 + 1 && ptf_trivial == triv0 + 1);
+            InterlockedExchange64(&ptf_site_calls[14], bf0);
+            ptf_dock_agents = da0;
+            ptf_trivial = triv0;
+        }
         InterlockedExchange64(&ptf_site_calls[1], walk_end0);
         ptf_walk_native = NULL;
     }
@@ -607,8 +646,8 @@ static void test_path_transforms(void) {
            strstr(out, " spaces=1 diverted=") &&
            strstr(out, " time=4054900000000000 sites=walk:1,walk_end:") &&
            strstr(out, "point_space:6,agent_space:0,formation:4,route:0,route_obstacle:0,") &&
-           strstr(out, "route_obstacle:0,dock_point:7,dock_frame:1") &&
-           strstr(out, " dock_agents=1 siblings=2 parents="));
+           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0") &&
+           strstr(out, " dock_agents=2 siblings=4 parents="));
     assert(!ptf_status(out, 40));
     /* The route calculator's two calls (its own thread: no pass class, a view word set): a chain holding an
      * object without an Agent (the wreck, or its part) is composed at the pass's time; spans of spaces, an
@@ -639,7 +678,7 @@ static void test_path_transforms(void) {
         boot_phase = 3;
         assert(ptf_outside == outside0 + 2 && test_ptf_gtr_calls == gtr0 + 4 && ptf_failures == failures0);
         assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "formation:4,route:6,route_obstacle:6,") &&
-               strstr(out, "route_obstacle:6,dock_point:7"));
+               strstr(out, "route_obstacle:6,dock_point:9"));
         memcpy(tls + PTF_TLS_VIEW, &unviewed, 4);
     }
 #undef PTF_CALL
@@ -756,22 +795,36 @@ static void test_path_transforms_native_image(const char *path) {
     unsigned char *wreck = (unsigned char *)&test_ptf_parts[2], *zone = (unsigned char *)&test_ptf_parts[1],
                   *part = (unsigned char *)&test_ptf_parts[4];
     for (unsigned i = 0; i < PTF_SITES; i++) {
-        ptf_hier_fn stub = (ptf_hier_fn)(void *)(ptf_page + 0x10u * i);
         __declspec(align(16)) float m[16] = {1, 2, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        __declspec(align(16)) float vel[8] = {0};
         test_ptf_locals = 0;
         test_ptf_seen_time = 0;
-        assert(stub(wreck, m, zone, 0) == m && test_ptf_locals == 1 && test_ptf_seen_time == pass);
+        if (ptf_sites[i].is_frame) {
+            ptf_frame_fn fstub = (ptf_frame_fn)(void *)(ptf_page + 0x10u * i);
+            fstub(wreck, m, vel, zone, 0, 1);
+        } else {
+            ptf_hier_fn stub = (ptf_hier_fn)(void *)(ptf_page + 0x10u * i);
+            assert(stub(wreck, m, zone, 0) == m);
+        }
+        assert(test_ptf_locals == 1 && test_ptf_seen_time == pass);
         assert(m[0] == 31.0f && m[1] == 62.0f && m[2] == 93.0f && m[4] == 1.0f && m[9] == 1.0f &&
                m[14] == 1.0f && m[5] == (i >= PTF_SITE_DOCK ? 1000.0f : 0.0f));
         float n[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         test_ptf_locals = 0;
-        assert(stub(part, n, zone, 0) == n && test_ptf_locals == 2 && n[0] == 80.0f && n[1] == 160.0f &&
-               n[2] == 240.0f);
+        if (ptf_sites[i].is_frame) {
+            ptf_frame_fn fstub = (ptf_frame_fn)(void *)(ptf_page + 0x10u * i);
+            fstub(part, n, vel, zone, 0, 1);
+        } else {
+            ptf_hier_fn stub = (ptf_hier_fn)(void *)(ptf_page + 0x10u * i);
+            assert(stub(part, n, zone, 0) == n);
+        }
+        assert(test_ptf_locals == 2 && n[0] == 80.0f && n[1] == 160.0f && n[2] == 240.0f);
         assert(InterlockedCompareExchange64(&ptf_site_calls[i], 0, 0) == 2);
     }
     /* Each dock call also made one call of the end site inside its walk. */
-    assert(ptf_diverted == 2 * PTF_SITES + 4 && ptf_objects == 2 * PTF_SITES + 4 && !ptf_failures &&
-           ptf_site_calls[1] == 6 && !ptf_dock_agents);
+    assert(ptf_diverted == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_DOCK) &&
+           ptf_objects == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_DOCK) && !ptf_failures &&
+           ptf_site_calls[1] == 2 + 2 * (PTF_SITES - PTF_SITE_DOCK) && !ptf_dock_agents);
     ptf_walk_native = NULL;
     test_ptf_walk_page = NULL;
     /* The MoveWorker gets the native call. */
@@ -802,7 +855,7 @@ static void test_path_transforms_native_image(const char *path) {
     for (unsigned i = 0; i < PTF_SITES; i++) {
         assert(ptf_site_state(i) == 0);
     }
-    char out[512];
+    char out[1024];
     assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "mode=sim installed=0 restored=1 stage=restored"));
     test_ptf_counts_reset();
     ptf_mode = PTF_OFF;

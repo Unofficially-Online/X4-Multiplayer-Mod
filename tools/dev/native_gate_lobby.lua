@@ -1528,8 +1528,11 @@ function lobby.second_click(text)
   if not taken or not lobby.now then
     return false
   end
-  local since = lobby.now() - taken.at
   local kind = text:match('^[A-Z]+')
+  if kind == 'MOD' or kind == 'MODS' then
+    return false
+  end
+  local since = lobby.now() - taken.at
   if since < 0 or since >= lobby.SECOND_CLICK_S or not (lobby.SECOND_CLICKS[kind] or text == taken.text) then
     return false
   end
@@ -2356,15 +2359,34 @@ lobby.MODS_SHOWN = 20       -- rows of the open list at most (the filter finds t
 lobby.MODS_ON_MAX = 32      -- mods of one game at most (the launcher's mods.LIST_MAX)
 lobby.MOD_FILTER_BYTES = 40
 lobby.MODS_ADD_TIP = 'Every mod installed for this PC\'s X4: turn on the ones every player of the game runs'
+lobby.mod_pending = {}      -- folder -> {on = bool, at = now, stamp = state.stamp}
+lobby.MOD_PENDING_S = 4     -- keep optimistic toggle across stale polls until launcher state catches up
+function lobby.mod_row_id(folder)
+  return 'x4lan_lobby_mod_' .. tostring(folder or ''):gsub('[^%w_]', '_')
+end
 function lobby.mods_list()
   local list = type(lobby.state.host_mods) == 'table' and lobby.state.host_mods or {}
   local out = {}
+  local t = lobby.now and lobby.now() or 0
+  local stamp = type(lobby.state) == 'table' and lobby.state.stamp or nil
   for _, entry in ipairs(list) do
     if #out >= lobby.MODS_MAX then
       break
     end
     if type(entry) == 'table' and type(entry.folder) == 'string' and entry.folder ~= '' then
-      out[#out + 1] = entry
+      local on = entry.on == true
+      local pending = lobby.mod_pending[entry.folder]
+      if pending then
+        local age = t - (pending.at or 0)
+        if age < 0 or age >= lobby.MOD_PENDING_S then
+          lobby.mod_pending[entry.folder] = nil
+        elseif on == pending.on and (stamp == nil or stamp ~= pending.stamp) then
+          lobby.mod_pending[entry.folder] = nil
+        else
+          on = pending.on == true
+        end
+      end
+      out[#out + 1] = {folder = entry.folder, label = entry.label, on = on, workshop = entry.workshop}
     end
   end
   return out
@@ -2373,13 +2395,14 @@ function lobby.mod_label(entry)
   return field(entry.label or entry.folder, MAX_NAME_BYTES * 2)
 end
 function lobby.mods_send(folder, on)
-  for _, entry in ipairs(lobby.mods_list()) do
-    if entry.folder == folder then
-      entry.on = on
-    end
-  end
+  local want = on == true
+  lobby.mod_pending[folder] = {
+    on = want,
+    at = lobby.now and lobby.now() or 0,
+    stamp = type(lobby.state) == 'table' and lobby.state.stamp or nil,
+  }
   lobby.redraw_next = true   -- a mod turned off leaves the short list
-  request('MOD|' .. folder .. '|' .. (on and 'on' or 'off'))   -- one mod: short whatever the number on (spelled: 200 bytes)
+  request('MOD|' .. folder .. '|' .. (want and 'on' or 'off'))   -- one mod: short whatever the number on (spelled: 200 bytes)
 end
 -- The mods the form shows: the full list's matches of the filter (case-insensitive, plain text) while it is open (at
 -- most MODS_SHOWN; the count of the others), else the ones that are On.
@@ -2424,12 +2447,16 @@ function lobby.mod_rows(rows)
         set = function(text) form.mods_filter = text end,
         confirm = function() lobby.redraw_next = true end}}
   end
-  for index, entry in ipairs(shown) do
-    rows[#rows + 1] = {id = 'x4lan_lobby_mod_' .. index, name = 'Mod: ' .. lobby.mod_label(entry),
-      valuetype = 'dropdown',
-      value = function() return lobby.MOD_CHOICES, entry.on == true and 'on' or 'off' end,
-      callback = function(_, choice) if choice == 'on' or choice == 'off' then lobby.mods_send(entry.folder, choice == 'on') end end,
-      selectable = free, mouseOverText = lobby.MOD_TIP}
+  for _, entry in ipairs(shown) do
+    local on = entry.on == true
+    local id = lobby.mod_row_id(entry.folder)
+    rows[#rows + 1] = button(id, 'Mod: ' .. lobby.mod_label(entry),
+      on and 'On (click to turn off)' or 'Off (click to turn on)',
+      function()
+        if free() then
+          lobby.mods_send(entry.folder, not on)
+        end
+      end, free, lobby.MOD_TIP)
   end
   if form.mods_open then
     if lobby.mods_more_text(more) then
@@ -2562,6 +2589,12 @@ function SAVES.kind_name(save)
     kind = kind .. ' by ' .. by
   end
   local name = field(save.save, 80)
+  if save.kind == 'player' and string.lower(name) == 'desync' then
+    local desc = field(save.description, 80)
+    if desc ~= '' then
+      return desc
+    end
+  end
   if name == '' or name == kind then
     return kind
   end
@@ -2963,6 +2996,9 @@ local function continue_rows(rows)
       rows[#rows + 1] = info('x4lan_lobby_continue_note' .. index, note_text)
     end
   end
+  rows[#rows + 1] = button('x4lan_lobby_opensaves', 'Saved games', 'Open saves folder', function()
+    request('OPENSAVES')
+  end, true, 'Open the folder where X4 Online keeps your multiplayer saves')
 end
 
 local function host_rows(rows)
@@ -4052,14 +4088,16 @@ function lobby.native_mod_rows(form_table)
       set = function(text) form.mods_filter = text end, confirm = function() lobby.redraw_next = true end,
       tip = 'A part of a mod\'s name; Enter'})
   end
-  for index, entry in ipairs(shown) do
-    row = form_table:addRow({id = 'x4lan_lobby_mod_' .. index}, {})
-    UI.text(row, 1, 1, 'Mod: ' .. lobby.mod_label(entry), free() and 'label' or 'inactive', nil, lobby.MOD_TIP)
-    UI.dropdown(row, 2, 3, lobby.MOD_CHOICES, entry.on == true and 'on' or 'off', function(id)
-      if id == 'on' or id == 'off' then
-        lobby.mods_send(entry.folder, id == 'on')
+  for _, entry in ipairs(shown) do
+    local on = entry.on == true
+    local id = lobby.mod_row_id(entry.folder)
+    row = form_table:addRow({id = id}, {})
+    UI.text(row, 1, 2, 'Mod: ' .. lobby.mod_label(entry), free() and 'label' or 'inactive', nil, lobby.MOD_TIP)
+    UI.button(row, 3, 2, on and 'On (click to turn off)' or 'Off (click to turn on)', function()
+      if free() then
+        lobby.mods_send(entry.folder, not on)
       end
-    end, free(), lobby.MOD_TIP)
+    end, free(), lobby.MOD_TIP, action_error(id), on and 'text_positive' or nil)
   end
   if form.mods_open and (lobby.mods_more_text(more) or #shown == 0) then
     row = form_table:addRow(false, {})
@@ -4343,6 +4381,10 @@ local function forms_table(form_table, width)
         UI.text(row, 1, cols, note_text, 'warning')
       end
     end
+    row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
+    UI.button(row, 3, 2, 'Open saves folder', function()
+      request('OPENSAVES')
+    end, true, 'Open the folder where X4 Online keeps your multiplayer saves', action_error('x4lan_lobby_opensaves'))
   end
   local steam = type(state.steam_play) == 'table' and state.steam_play or nil
   if steam then

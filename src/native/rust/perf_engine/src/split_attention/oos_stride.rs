@@ -66,8 +66,11 @@ impl State {
 /// Process-wide static OOS stride runtime state.
 static STATE: State = State::new();
 
-/// Parse `X4MP_OOS_STRIDE` from byte length `len` and leading byte `first` (`0..=2`, default `0`).
+/// Parse `X4MP_OOS_STRIDE` from byte length `len` and leading byte `first` (`0..=2`, default `2` active).
 pub const fn parse_mode(len: u32, first: u8) -> u8 {
+    if len == 0 {
+        return OOS_MODE_ACTIVE;
+    }
     let digit = first.wrapping_sub(b'0');
     match len {
         1 if digit <= OOS_MODE_ACTIVE => digit,

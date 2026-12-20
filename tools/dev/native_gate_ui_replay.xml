@@ -1014,6 +1014,25 @@
     <debug_text text="'[X4LAN] UI_REPLAY_RESEARCH added=%s time=%s'.[$added, player.age]"/>
    </actions>
   </cue>
+  <!-- Test fixture (script op world_known, canonical by its UI event; bug-research-3): a world research as X4's Xenon crisis
+       gives it to X4's player ($a 1: the researchables entry) and takes it back at its end ($a 0: the research and the
+       entry). This cue is nobody's: its frame is X4's player's. Row UI_REPLAY_WORLD_KNOWN. -->
+  <cue name="WorldKnown" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'WorldKnown'"/></conditions>
+   <actions>
+    <set_value name="$item" exact="event.param3.$i"/>
+    <do_if value="@ware.{$item}">
+     <do_if value="event.param3.$a == 1">
+      <add_encyclopedia_entry type="researchables" item="$item"/>
+     </do_if>
+     <do_else>
+      <remove_research ware="ware.{$item}"/>
+      <remove_encyclopedia_entry type="researchables" item="$item"/>
+     </do_else>
+    </do_if>
+    <debug_text text="'[X4LAN] UI_REPLAY_WORLD_KNOWN item=%s add=%s player=%s known=%s time=%s'.[$item, event.param3.$a, player.entity, player.encyclopedia.researchables.{$item}.exists, player.age]"/>
+   </actions>
+  </cue>
   <cue name="Hull" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'Hull'"/></conditions>
    <actions>

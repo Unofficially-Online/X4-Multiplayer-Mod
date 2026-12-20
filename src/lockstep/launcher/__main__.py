@@ -88,7 +88,7 @@ def main(argv=None):
     s.add_argument('--overlay', type=Path, required=True, help='built gate overlay directory')
     s.add_argument('--snapshot', type=Path, help='native .xml.gz save the overlay was built for')
     s.add_argument('--ticks', type=int, default=1800)
-    s.add_argument('--tick-hz', type=int, choices=range(20, 61), metavar='20..60', help="default: the overlay's native_gate_tick_hz")
+    s.add_argument('--tick-hz', type=int, choices=range(20, 121), metavar='20..120', help="default: the overlay's native_gate_tick_hz")
     s.add_argument('--observe', action='store_true', help='keep running through desyncs and record them')
     s.add_argument('--lookahead', type=int, default=0)
     s.add_argument('--net-delay', type=float, default=None, metavar='MS',
@@ -341,7 +341,8 @@ def main(argv=None):
     ns.add_argument('--omit', action='append', default=[], metavar='K=PART[,PART]',
                     help="parts slot K's start leaves out (inventory, reputation, blueprints, research, known; world: only "
                          "that start's ship, place and kit, for a start x4ls starts lists as player-start=ship-only or ship+story; "
-                         "story: its story; yaki: the Terran story after the Terran cadet's)")
+                         "story: its story; yaki: the Terran story after the Terran cadet's; hq: in own companies, the headquarters plot "
+                         "a start that comes with the headquarters gives its player as its own copy: office, lab, mentor)")
     ns.add_argument('--story', default='', metavar='K[,K...]',
                     help="slots whose start's own story (its missions) runs for that slot's player; for a start x4ls starts lists "
                          'as player-start=ship+story, taken with --omit K=world. Several players may take one start (also '
@@ -660,8 +661,9 @@ def main(argv=None):
         options.net_delay_ms = args.net_delay
         # test rigs: a netplay game's end with its host (relay --end-with-host; docs/NETPLAY.md "When the host leaves")
         options.host_left_s = float(os.environ.get('X4LS_END_WITH_HOST') or 0)
+        dyn = session.overlay_tick_dynamic(args.overlay, tick_hz)
         print(f'play: {args.clients} clients, relay ticks {ticks} ({ticks / tick_hz / 60:.0f} min at {tick_hz} Hz), lookahead '
-              + (f'adaptive 1..{session.ADAPTIVE_KMAX}' if options.adaptive else f'{lookahead}') + ', stall drop ' + (f'{args.stall_drop:g} s' if lookahead else 'off') +
+              + (f'adaptive 1..{session.adaptive_kmax(tick_dynamic=dyn)}' if options.adaptive else f'{lookahead}') + ', stall drop ' + (f'{args.stall_drop:g} s' if lookahead else 'off') +
               (f', solo: only client {args.solo} starts' if args.solo is not None else ''))
         options.resync = True   # the host's /resync restarts this PC's game from the save of that moment (rejoin.play_watch)
         result = session.run(options)

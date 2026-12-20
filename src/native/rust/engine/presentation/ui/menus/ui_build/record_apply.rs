@@ -149,6 +149,7 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
     STATE.arena_used.set(0);
     let mut r = RecordReader::over(rx, data, n, true);
     if decode(c_api::claim_spec(id), &mut r, record as u32, &mut a, &mut marks) < 0 {
+        x.state = RX_IDLE;
         return Step::stop(if r.why.is_null() { c"ui_ref_mismatch" } else { c"ui_build_record" });
     }
     call_run(slot, id, claim, flags, record, &a, &marks, rx, what)

@@ -70,8 +70,10 @@ static int pfoot_intact(void) {
     return pnat_vector_find(input, (void *)pfoot_context, NULL) >= 1 &&
            !pnat_vector_find(input, (void *)pfoot_context_original, NULL) && pfoot_look_intact();
 }
+static void pfoot_restore_fp_sensitivities(void);
 /* At the stop: X4's entries and the look site back. */
 static void pfoot_uninstall(void) {
+    pfoot_restore_fp_sensitivities();
     unsigned char *input = pfoot_input();
     if (!pfoot_installed) {
         pfoot_restored = 1;

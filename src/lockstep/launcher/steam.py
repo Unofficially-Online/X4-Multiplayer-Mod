@@ -18,7 +18,8 @@ APP_ID = '392160'
 
 def steam_pids():
     out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, errors='replace', check=True,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ''
     return [int(line.split('","')[1]) for line in out.splitlines() if line.lower().startswith('"steam.exe"')]
 
 

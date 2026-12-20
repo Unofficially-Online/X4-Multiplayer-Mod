@@ -2856,10 +2856,36 @@ function K.session(p)
  -- menu did not open). Slot k gets the researchables X4's player knows, as a player of this start knows them: read outside
  -- every scope (X4's player's own list, the same on every client), added inside slot k's scope by X4's own AddKnownItem
  -- (only those slot k does not know). Every client, the same tick (the start kit's moments). 'off' without the switch.
- function S.slot_known(tick,k,why)
+ -- Not the researchables a player EARNS (S.EARNED_RESEARCH): X4's player's list holds player 1's own (its headquarters
+ -- story, its claimed ships, its Timelines rewards), which are not slot k's; slot k's own come from slot k's own scripts
+ -- (its Timelines rewards, X4LAN_ResearchP<k>, a plot copy), each in slot k's scope. Its kit's research (the wares slot
+ -- k's own start has researched) is known to it too. why='sync' (pilot_view.research_sync, every RESEARCH_SYNC ticks):
+ -- the same during play, so a research the game unhides for X4's player later (a world crisis, a mod's) reaches every
+ -- company too; a row only when something was added (the owner, 19 Dec: 'the research list also dynamically gets new
+ -- researches when they are usually unlocked').
+ S.EARNED_RESEARCH={
+  -- the headquarters plot (X4Ep1_Mentor_Subscriptions): its research missions (research_seta is not one: a new game knows
+  -- it, measured in a 634655 discover start's save, 19 Dec)
+  research_warp_hq_01=true,research_warp_hq_02=true,
+  -- the headquarters' research open (+300 s): the embassy (Story_Research_Embassy); X4LAN_ResearchP<k> gives slot k's
+  research_diplomacy_network=true,
+  -- the diplomacy script (agents, interference)
+  research_agentslot_01=true,research_agentslot_02=true,research_interference_network=true,
+  -- the welfare research missions (Story_Research_Welfare_1 / _2)
+  research_module_welfare_1_pre=true,research_module_welfare_1=true,research_module_welfare_2_pre=true,research_module_welfare_2=true,
+  -- a quantum data shard picked up (Story_Research_Xen_Equipment); X4LAN_ResearchP<k> gives slot k's
+  research_equipment_xenon=true,
+  -- a claimed ship: the Cypher (Story_Research_Cypher; X4LAN_ResearchP<k>), the Timelines ships (X4LAN_TimelinesP<k>)
+  research_ship_gen_m_corvette_02=true,research_ship_ter_s_fighter_01=true,research_ship_ter_m_corvette_01=true,
+  research_ship_ter_l_flagship_01=true,research_ship_arg_s_racing_01=true,research_ship_tel_s_racing_01=true,
+  research_ship_par_s_racing_01=true,
+  -- the pirate stories (the Erlking, the Fan)
+  research_erlking_core=true,research_condensate_sample=true,
+ }
+ function S.slot_known(tick,k,why,kit_research)
   if not (gate.research_status and tostring(gate.research_status()):find(' known=on',1,true)) then return 'off' end
   if not (p.mpp and gate.mpp_scope and p.library) then return 'no_library_per_faction' end
-  local list={}
+  local list,earned,seen={},0,{}
   local read,why_not=pcall(function()
    for _,line in ipairs{'uint32_t GetNumWares(const char* tags, bool research, const char* licenceownerid, const char* exclusiontags);',
      'uint32_t GetWares(const char** result, uint32_t resultlen, const char* tags, bool research, const char* licenceownerid, const char* exclusiontags);'} do
@@ -2870,7 +2896,12 @@ function K.session(p)
    n=tonumber(C.GetWares(wares,n,'',true,'','hidden')) or 0
    for i=0,n-1 do
     local ware=ffi.string(wares[i])
-    if env.IsKnownItem('researchables',ware) then list[#list+1]=ware end
+    if env.IsKnownItem('researchables',ware) then
+     if S.EARNED_RESEARCH[ware] then earned=earned+1 else list[#list+1]=ware;seen[ware]=true end
+    end
+   end
+   for _,ware in ipairs(type(kit_research)=='table' and kit_research or {}) do
+    if type(ware)=='string' and not seen[ware] then list[#list+1]=ware;seen[ware]=true end
    end
    table.sort(list)
   end)
@@ -2887,7 +2918,9 @@ function K.session(p)
    if gate.mpp_unscope(k)~=1 then gate.ui_replay_fail('mpp_leave') end
    done=ok and 'given' or 'error:'..tostring(err)
   end
-  log('KIT_KNOWN tick='..tick..' slot='..k..' why='..tostring(why)..' researchables='..#list..' added='..added..' '..done)
+  if why~='sync' or added>0 or done:sub(1,6)=='error:' then
+   log('KIT_KNOWN tick='..tick..' slot='..k..' why='..tostring(why)..' researchables='..#list..' earned_kept='..earned..' added='..added..' '..done)
+  end
   return done
  end
  -- Slot k's (2..N) active mission (gate.mpp_state's) made active again by X4's own SetActiveMission, on every client at the
@@ -3040,8 +3073,21 @@ function K.session(p)
   S.bulk_applied=(S.bulk_applied or 0)+1
   log('UI_BULK_APPLIED tick='..tick..' slot='..slot..' events='..#events)
  end
+ -- The bulk lane (core/net/bulk_lane.h): its hello, chunks, offers and resends every step, on every client; a row
+ -- BULK_LANE when what it holds or was told changes (not for every datagram sent).
+ local lane_seen
+ local function bulk_lane(tick)
+  if not gate.bulk_lane then return end
+  gate.bulk_lane('pump')
+  local text=gate.bulk_lane('status')
+  if type(text)~='string' then return end
+  local key=text:gsub(' rounds=%d+',''):gsub(' acks=%d+',''):gsub(' sent=%d+',''):gsub(' chunks_in=%d+',''):gsub(' refs_held=%d+','')
+  if key~=lane_seen then lane_seen=key;log('BULK_LANE tick='..tick..' '..text) end
+ end
+ S.bulk_lane=bulk_lane
  -- Every client, the probe's frame of the tick, the events in slot order and call order.
  function S.apply(tick)
+  bulk_lane(tick)
   S.player_groups(tick)
   S.slot_offers(tick)
   S.slot_avatars(tick)
@@ -3093,7 +3139,18 @@ function K.session(p)
     end
     return 'ui='..staged
    end,
-   proposal=function(tick,budget) return gate.ui_replay_take(tick,math.floor((budget or 472)/2)) end}
+   -- The mux's two passes (native_gate_inputs_core.lua M.proposal): first the size this tick's section has as
+   -- before (mode 2: nothing taken), then, after every other section, the section whose long transfers' parts
+   -- grow into that size and the room left (mode 1). A gate without the size answers no number: one pass.
+   reserve=function(tick,budget)
+    local n=gate.ui_replay_take(tick,math.floor((budget or 472)/2),2)
+    if type(n)~='number' then return nil end
+    S.held_tick=tick
+    return n
+   end,
+   proposal=function(tick,budget)
+    return gate.ui_replay_take(tick,math.floor((budget or 472)/2),S.held_tick==tick and 1 or 0)
+   end}
  end
  -- Scripted use of the stock entries, for runs without people: they go through the same capture.
  local script=p.script or {}
@@ -3883,16 +3940,18 @@ function K.session(p)
  -- The module's part of the probe's frame; the receipt joins the pilot receipt.
  function S.frame(tick)
   S.tick=tick
-  if S.wrap_hire_menus then S.wrap_hire_menus() end   -- the conversation family's hire scope, once each menu exists
-  if p.previews~=true and p.menus and not S.preview_icon then   -- the Encyclopedia's icon in its preview's place (K.previews_off)
-   S.preview_icon=K.preview_menus(p.menus)
-   if S.preview_icon then log('UI_PREVIEW_ICON menu=EncyclopediaMenu') end
+  if tick<=60 or tick%15==0 then
+   if S.wrap_hire_menus then S.wrap_hire_menus() end   -- the conversation family's hire scope, once each menu exists
+   if p.previews~=true and p.menus and not S.preview_icon then   -- the Encyclopedia's icon in its preview's place (K.previews_off)
+    S.preview_icon=K.preview_menus(p.menus)
+    if S.preview_icon then log('UI_PREVIEW_ICON menu=EncyclopediaMenu') end
+   end
+   if S.other_ship then S.other_ship.wrap() end   -- another player's ship greyed out in the menus, once each menu exists
+   S.wrap_spread()
+   if S.order_drag then S.order_drag.wrap() end
+   if S.course_menus then S.course_menus.wrap() end   -- Plot course to a place: the menus' toggle as X4 has it
+   if S.order_page then S.order_page.wrap() end   -- the map's orders page across the input delay
   end
-  if S.other_ship then S.other_ship.wrap() end   -- another player's ship greyed out in the menus, once each menu exists
-  S.wrap_spread()
-  if S.order_drag then S.order_drag.wrap() end
-  if S.course_menus then S.course_menus.wrap() end   -- Plot course to a place: the menus' toggle as X4 has it
-  if S.order_page then S.order_page.wrap() end   -- the map's orders page across the input delay
   S.apply(tick)
   if S.menus then S.menus.frame(tick) end
   S.talk_click(tick)
@@ -3920,7 +3979,7 @@ function K.session(p)
     elseif K.ORDER_CALLS[what] and not S.spread_quiet(what,why) then S.tell_order(why) end
    end
   end
-  S.native_globals={}
+  if #S.native_globals>0 then S.native_globals={} end
   S.spread_settle()
   if tick%120==0 then log('UI_REPLAY_STATUS tick='..tick..' '..tostring(gate.ui_replay_status())..' length_refused='..S.length_status()..' seat_banner='..tostring(S.seat_banners or 0)) end
   local receipt=assert(gate.ui_replay_frame(),'ui replay receipt unavailable')
@@ -7102,6 +7161,45 @@ function K.sb_op(e,tools)
    return 'storages='..#rows..(#rows>0 and ' '..table.concat(rows,' ') or '') end end
  error('unknown station build op '..tostring(op))
 end
+-- Test only: a ship's order failures as X4's map lists them in its order queue (menu_map: a row per failed order with its X,
+-- and the failed behaviour's row with its X). The types and calls are X4's own; declared here when no menu did yet.
+function K.order_failure_types()
+ pcall(ffi.cdef,'typedef uint64_t UniverseID;')
+ pcall(ffi.cdef,'typedef uint64_t AIOrderID;')
+ if not pcall(ffi.typeof,'OrderFailure') then
+  pcall(ffi.cdef,'typedef struct { uint32_t id; AIOrderID orderid; const char* orderdef; const char* message; double timestamp; bool wasdefaultorder; bool wasinloop; } OrderFailure;')
+ end
+ for _,decl in ipairs({'uint32_t GetNumOrderFailures(UniverseID controllableid, bool includelooporders);',
+   'uint32_t GetOrderFailures(OrderFailure* result, uint32_t resultlen, UniverseID controllableid, bool includelooporders);',
+   'bool GetDefaultOrderFailure(OrderFailure* result, UniverseID controllableid);','bool HasControllableAnyOrderFailures(UniverseID controllableid);',
+   'void RemoveOrderFailure(UniverseID controllableid, uint32_t id);','void RemoveDefaultOrderFailure(UniverseID controllableid);',
+   'uint32_t GetNumOrders(UniverseID controllableid);'}) do pcall(ffi.cdef,decl) end
+end
+-- The failures of the ship (64-bit ID), loop ones too: {id=,order=,message=,default=,loop=} each.
+function K.order_failure_list(tools,id)
+ K.order_failure_types()
+ local C,out=tools.C,{}
+ local n=tonumber(C.GetNumOrderFailures(id,true)) or 0
+ if n<=0 then return out end
+ local buf=ffi.new('OrderFailure[?]',n)
+ n=tonumber(C.GetOrderFailures(buf,n,id,true)) or 0
+ for i=0,n-1 do
+  local f=buf[i]
+  out[#out+1]={id=tonumber(f.id),order=f.orderdef~=nil and ffi.string(f.orderdef) or '-',message=f.message~=nil and ffi.string(f.message) or '-',
+   default=f.wasdefaultorder and true or false,loop=f.wasinloop and true or false}
+ end
+ return out
+end
+-- One line: failures=N [id:order:d|l|-:message ...] behaviour_failed=ORDER|- any=BOOL orders=N (the map's view of the ship).
+function K.order_failures(tools,id)
+ local C,parts=tools.C,{}
+ local list=K.order_failure_list(tools,id)
+ for _,f in ipairs(list) do parts[#parts+1]=string.format('%d:%s:%s:%s',f.id,f.order,f.default and 'd' or f.loop and 'l' or '-',(f.message:gsub('[%s,;]','_')):sub(1,60)) end
+ local d=ffi.new('OrderFailure')
+ local behaviour=C.GetDefaultOrderFailure(d,id) and (d.orderdef~=nil and ffi.string(d.orderdef) or '?') or '-'
+ return string.format('failures=%d [%s] behaviour_failed=%s any=%s orders=%s',#list,table.concat(parts,' '),behaviour,
+  tostring(C.HasControllableAnyOrderFailures(id)),tostring(tonumber(C.GetNumOrders(id))))
+end
 function K.script(plan,start,tools)
  local by={}
  for _,e in ipairs(plan or {}) do
@@ -8623,6 +8721,20 @@ function K.script(plan,start,tools)
     return idx end
   elseif op=='q_adjust' then call=function() return tools.C.AdjustOrder(tools.saved_id(e[3]),e[4],e[5],true,false,false) end
   elseif op=='q_remove' then call=function() return tools.C.RemoveOrder(tools.saved_id(e[3]),e[4],false,false) end
+  -- Test only, the map's order failure rows of a ship (a saved ID): {tick,'q_failures',SHIP}: read only (K.order_failures);
+  -- {tick,'q_failure_remove',SHIP[,ID|'default']}: that row's X as the map's own handler calls it: RemoveOrderFailure of
+  -- failure ID (without one: the first listed), 'default': the failed behaviour's X (RemoveDefaultOrderFailure). Answers
+  -- what was removed and the ship's failures after it.
+  elseif op=='q_failures' then call=function() return K.order_failures(tools,tools.saved_id(e[3])) end
+  elseif op=='q_failure_remove' then call=function()
+    local id=tools.saved_id(e[3])
+    K.order_failure_types()
+    if e[4]=='default' then tools.C.RemoveDefaultOrderFailure(id);return 'removed=default '..K.order_failures(tools,id) end
+    local which=e[4]
+    if which==nil then local first=K.order_failure_list(tools,id)[1];which=first and first.id end
+    if which==nil then return 'removed=none '..K.order_failures(tools,id) end
+    tools.C.RemoveOrderFailure(id,which)
+    return 'removed='..which..' '..K.order_failures(tools,id) end
   elseif op=='clear' then call=function() return tools.C.RemoveAllOrders2(tools.saved_id(e[3]),false,false) end
   elseif op=='attack' then call=function() return tools.env.CreateOrder(tools.saved_lua(e[3]),'Attack',{primarytarget=tools.saved_lua(e[4])},false,false,false,nil,nil,nil,true) end
   elseif op=='move' then call=function() return tools.env.CreateOrder(tools.saved_lua(e[3]),'MoveWait',{destination={tools.saved_lua(e[4]),{e[5],e[6],e[7]}}},false,false,false,nil,nil,nil,true) end
@@ -9590,6 +9702,11 @@ function K.script(plan,start,tools)
   -- research, as a start or the story gives it): 'teleport' = the teleportation research and its three ranges.
   elseif op=='research_add' then call=function()
     tools.env.AddUITriggeredEvent('X4LAN_UiReplay','Research',{set=e[3]});return 'lua' end
+  -- Test fixture (MD WorldKnown, canonical; bug-research-3): {tick,'world_known',ITEM,ADD}: a world research as X4's Xenon
+  -- crisis gives it to X4's player (ADD 1: the researchables entry) and takes it back at its end (ADD 0: the research and
+  -- the entry), in X4's player's frame.
+  elseif op=='world_known' then call=function()
+    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','WorldKnown',{i=e[3],a=e[4]});return 'lua' end
   -- Read only, scoped: {tick,'tp_why',SHIP[,FORCE]}: X4's own answer for this client's player to the map's Teleport onto
   -- SHIP (a slot or a saved ID): CanTeleportPlayerTo (granted, instorage, research, range, size, slot, malfunction).
   -- Read only, scoped: {tick,'interact_n',SHIP}: how many player actions X4 offers on SHIP's interact menu for this client's

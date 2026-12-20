@@ -138,6 +138,18 @@ def row(text, args, indent):
     return f'{" " * indent}<debug_text text="\'[X4LAN] {text}\'.[{args}]" filter="general"/>'
 
 
+def research_open(k):
+    """MD: slot k's (2..N) own headquarters research is open. With its own copy of the headquarters plot
+    (native_gate_plot_copies.py: X4Ep1_Mentor_Subscriptions_P<k>, made by x4ls new-session --plot) that copy's research
+    unlock; without one (a hosted session: nobody makes a copy there) the game's research unlock, the stock plot's: it
+    is what opens slot k's research menu too (X4's CanResearch asks the one player entity the stock plot unlocks). The
+    owner's 19 Dec request (research rewards of a Timelines ship): before this, a slot without a copy never had its
+    research open here, and its claimed ship's research never showed in its list."""
+    own = f'@md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch'
+    return (f'({own}.state == cuestate.complete or (not {own} and '
+            'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete))')
+
+
 def faction_chain(var, src, indent):
     pad = ' ' * indent
     rows = [f'{pad}<set_value name="{var}" exact="faction.player"/>']
@@ -372,10 +384,10 @@ def slot_md(k):
     release = '\n'.join(f'      <signal_cue_instantly cue="md.X4LAN_TimelinesP{j}.Release" param="$Id"/>' for j in SLOTS if j != k)
     spawns = '\n'.join(ship_spawn(s) for s in SHIPS) + '\n' + cache_spawn(CACHE)
     # Player k's faction's headquarters research: the shared one (coop, and player 1's in factions mode), else player k's
-    # own copy of the headquarters plot (native_gate_plot_copies.py: X4Ep1_Mentor_Subscriptions_P<k>).
+    # own (research_open: its own copy of the headquarters plot, or the game's research when it has none).
     hq = 'md.X4Ep1_Mentor_Subscriptions.UnlockResearch.state == cuestate.complete and Begin.$Faction == faction.player'
     if k > 1:
-        hq = f'({hq}) or @md.X4Ep1_Mentor_Subscriptions_P{k}.UnlockResearch.state == cuestate.complete'
+        hq = f'({hq}) or {research_open(k)}'
     guards = ' or '.join(f'$Reward == {rid(g)}' for g in guard_ids()) or 'false'
     return header(f'X4LAN_TimelinesP{k}', f"Player {k}'s Timelines rewards (tools/dev/native_gate_timelines.py slot_md). "
                   f"Its frames are slot {k}'s by the script's name: player.entity is player {k}, and its notifications "

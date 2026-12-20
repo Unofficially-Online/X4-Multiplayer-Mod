@@ -49,15 +49,22 @@ static int lua_ui_replay(lua_State *L) {
 
 /* ---- Sections: capture, stage, Lua-run events ---- */
 
-/* gate.ui_replay_take(tick, budget bytes): this tick's section from the queue in hex, nil when none fits. */
+/* gate.ui_replay_take(tick, budget bytes[, mode]): this tick's section from the queue in hex, nil when none
+ * fits. mode 1: its build parts grow into the budget (the mux's last pass); mode 2: only the size of the
+ * section mode 0 would take, a number, and nothing is taken (the mux's first pass). */
 static int lua_ui_replay_take(lua_State *L) {
-    double tick = p_lua_tonumber(L, 1), budget = p_lua_tonumber(L, 2);
+    double tick = p_lua_tonumber(L, 1), budget = p_lua_tonumber(L, 2), mode = p_lua_tonumber(L, 3);
     unsigned char section[UIREP_SECTION_MAX];
     char hex[2 * UIREP_SECTION_MAX + 1];
-    unsigned n = accept_ui() && uirep_armed && isfinite(tick) && tick >= 1 && floor(tick) == tick &&
-                                 isfinite(budget) && budget >= 0 && budget <= 255
-                         ? uirep_take((uint64_t)tick, (unsigned)budget, section)
-                         : 0;
+    const int ok = accept_ui() && uirep_armed && isfinite(tick) && tick >= 1 && floor(tick) == tick &&
+                   isfinite(budget) && budget >= 0 && budget <= 255;
+    if (mode == 2) {
+        p_lua_pushnumber(L, ok ? uirep_take_room((uint64_t)tick, (unsigned)budget) : 0);
+        return 1;
+    }
+    unsigned n = !ok        ? 0
+                 : mode == 1 ? uirep_take_fill((uint64_t)tick, (unsigned)budget, section)
+                             : uirep_take((uint64_t)tick, (unsigned)budget, section);
     if (!n) {
         p_lua_pushnil(L);
         return 1;

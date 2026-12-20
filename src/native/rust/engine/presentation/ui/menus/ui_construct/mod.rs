@@ -14,6 +14,7 @@ mod plan_apply;
 mod plan_decode;
 mod plan_encode;
 mod plan_resolve;
+mod plan_v2;
 mod pointers_read;
 mod script_encode;
 mod sequences_read;

@@ -13,8 +13,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_follows), int), "c_
 _Static_assert(_Generic(&(adapt_follows), volatile int *: 1, default: 0) == 0, "c_api.rs state adapt_follows: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_cursor), uint64_t), "c_api.rs state adapt_cursor: not the C type");
 _Static_assert(_Generic(&(adapt_cursor), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_cursor: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_permits), adapt_permit[17]), "c_api.rs state adapt_permits: not the C type");
-_Static_assert(_Generic(&(adapt_permits), volatile adapt_permit (*)[17]: 1, default: 0) == 0, "c_api.rs state adapt_permits: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_permits), adapt_permit[33]), "c_api.rs state adapt_permits: not the C type");
+_Static_assert(_Generic(&(adapt_permits), volatile adapt_permit (*)[33]: 1, default: 0) == 0, "c_api.rs state adapt_permits: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_forward), int), "c_api.rs state adapt_forward: not the C type");
 _Static_assert(_Generic(&(adapt_forward), volatile int *: 1, default: 0) == 0, "c_api.rs state adapt_forward: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_fwd_top), unsigned), "c_api.rs state adapt_fwd_top: not the C type");

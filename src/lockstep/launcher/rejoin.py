@@ -96,7 +96,7 @@ CHECK_MAX_S = 20.0     # about 600 steps
 CENSUS_STRIDE = 1800   # native_gate_world_hash_stride's default
 FLAP_SPLITS = 3
 FLAP_STEPS = 1800
-DESYNC_SAVE = re.compile(r'desync-t(\d+)\.json$')
+DESYNC_SAVE = re.compile(r'(?:^|-)desync-t(\d+)\.json$')
 # The press's own save (19 Dec, the owner's game: two presses stuck in 'saving' for 104 s): X4 asks it AT the press (the
 # probe's RESYNC_PRESSED row, then DESYNC_SAVE asked, then PLAYER_SAVE saved name=desync-t<T>, T after the press's step:
 # measured 4.0-4.3 s after the press, written in 2.1-2.9 s). The launcher's session loop that collects it can be held
@@ -350,13 +350,49 @@ def resync_step(log, what, clock=None, end=False):
         RESYNC_T0[0] = None
 
 
+# No report work in a resync (resync-time-13, 19 Dec: the owner's 5-minute resync): the launcher's background work of
+# reports (the queue's sending, a desync report's next part, the records for the host, the background capture of a
+# first game; the ended round's report has its own wait: netlobby.hold_report, until the next round's game loads)
+# waits while a resync runs on this PC (its timetable: from this PC's first mark to
+# the continued game's first step), so none of it shares the launcher's process (its one Python lock) and the PC with
+# the save, the continued game's preparation and the load. A resync that never reaches its first step leaves the
+# timetable open: after RESYNC_QUIET_MAX_S the work goes on regardless. Its sources are files: nothing is lost by waiting.
+RESYNC_QUIET_MAX_S = 600.0
+RESYNC_QUIET_POLL_S = 1.0
+
+
+def resync_running(clock=None):
+    """True while a resync runs on this PC (RESYNC_T0 set, at most RESYNC_QUIET_MAX_S since its first mark)."""
+    t0 = RESYNC_T0[0]
+    return t0 is not None and (clock or time.monotonic)() - t0 < RESYNC_QUIET_MAX_S
+
+
+def resync_close():
+    """The resync this PC heard of will not happen (given up, cancelled): the game goes on, so its timetable closes and
+    the report work that waits while a resync runs goes on now, not RESYNC_QUIET_MAX_S after the press."""
+    RESYNC_T0[0] = None
+
+
+def wait_resync_quiet(stop=None, clock=None, sleep=None, poll=None):
+    """Waits while a resync runs on this PC (resync_running); stop (an Event): returns at once once it is set. Returns
+    the seconds waited."""
+    clock = clock or time.monotonic
+    began = clock()
+    while resync_running(clock) and not (stop is not None and stop.is_set()):
+        if stop is not None:
+            stop.wait(poll or RESYNC_QUIET_POLL_S)
+        else:
+            (sleep or time.sleep)(poll or RESYNC_QUIET_POLL_S)
+    return clock() - began
+
+
 def desync_save(run_dir):
     """The newest desync save this PC collected in this run (savedgames.entry of RUN/saves/player/desync-t<T>.json, its
     file gzipped and checked), or None."""
     from . import savedgames
     folder = Path(run_dir) / 'saves' / 'player'
     found = []
-    for sidecar in folder.glob('desync-t*.json') if folder.is_dir() else ():
+    for sidecar in folder.glob('*desync-t*.json') if folder.is_dir() else ():
         e = savedgames.entry(sidecar)
         if e is not None and str(e['save']).endswith('.gz'):
             found.append(e)
@@ -375,8 +411,8 @@ def fallback_save(run_dir, upto=None):
 # Where a run's saves land (saves.Collector, savedgames.save_files): the periodic saves of every client in RUN/saves itself
 # (c<K>-t<T>.xml.gz + c<K>-t<T>.json, the list saves.jsonl), the desync and the players' saves in RUN/saves/player, the
 # milestones in RUN/saves/milestones. (10 Dec live: the restart looked only in sub-folders and never saw a periodic save.)
-RUN_SAVE_PATTERNS = ('c*-t*.json', 'player/*.json', 'milestones/*.json')
-CLIENT_SAVE = re.compile(r'^c(\d+)-t\d+\.json$')
+RUN_SAVE_PATTERNS = ('*.json', 'player/*.json', 'milestones/*.json')
+CLIENT_SAVE = re.compile(r'^(?:[A-Za-z0-9_-]+-)?c(\d+)-t\d+\.json$')
 
 
 def run_saves(run_dir):
@@ -1186,6 +1222,7 @@ class Watch:
         self.phase = 'failed'
         self.why = why
         self.told('0')
+        resync_close()
         # (a press made in sync: the game goes on in sync, there is no desync save; soak 17 Dec said 'out of sync' there)
         goes_on = 'in sync, as it was' if self.desync is None else 'out of sync, the desync save is kept'
         self.log(f'rejoin: no restart ({self.why_words(why)}): the game goes on {goes_on}')
@@ -1274,6 +1311,7 @@ class Watch:
             if self.cancel:
                 self.phase = 'cancelled'
                 self.told('0')
+                resync_close()
                 self.why = 'cancel'
                 self.advise('cancelled', 'cancel')
                 self.advised = desync_save(self.run_dir) is not None

@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import netjoin, netkit, netplay, netprep, steamplay  # noqa: E402
+from lockstep.launcher import netjoin, netkit, netplay, netprep, rejoin, steamplay  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 
 KEY_ARGS = (netprep.PLAYERS, netprep.MODE, netprep.START)
@@ -31,6 +31,9 @@ def alive(pid):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        kept = rejoin.RESYNC_T0[0]
+        rejoin.RESYNC_T0[0] = None   # no resync left running by an earlier test: report work waits while one runs
+        self.addCleanup(rejoin.RESYNC_T0.__setitem__, 0, kept)
         self.folder = fakes.Folder()
         self.kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))
         self.logs = []

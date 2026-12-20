@@ -38,6 +38,9 @@ static int rc_install_group(unsigned g) {
     if (g == RC_VIEW_SCENES && !vsc_install()) {
         return 0;
     }
+    if (g == RC_MINING && !rso_install()) { /* x4/scripts/region_spawn.h */
+        return 0;
+    }
     if (g == RC_EFFECTS) {
         rc_effect_give_back(); /* the site reads the stand-in from here on */
     }
@@ -96,6 +99,9 @@ static int rc_remove_patches(void) {
         }
     }
     if (!vsc_remove()) {
+        all = 0;
+    }
+    if (!rso_remove()) {
         all = 0;
     }
     if (all) {

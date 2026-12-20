@@ -48,7 +48,7 @@ class RecipeTests(unittest.TestCase):
     def test_recipes_the_relay_cannot_serve(self):
         bad = [(b'not json', 2, ()), (b'[]', 2, ()), (recipe(players=3), 2, ()), (recipe(open_slots=[2]), 2, ()),
                (recipe(window=(40, 1 << 24)), 2, ()), (recipe(window=(50, 50)), 2, ()),
-               (recipe(sets=['native_gate_tick_hz=61']), 2, ()),
+               (recipe(sets=['native_gate_tick_hz=121']), 2, ()),
                (recipe(open_slots=[2], sets=['native_gate_lookahead=adaptive']), 2, (2,)),
                (recipe(sets=['native_gate_lookahead=0']), 2, ()), (recipe(sets=['native_gate_wire_crypto=true']), 2, ()),
                (recipe(sets=['native_gate_peer_window=2']), 2, ()), (recipe(sets=[7]), 2, ()),
@@ -78,12 +78,14 @@ class AdaptiveRecipeTests(unittest.TestCase):
     """The adaptive window on the master's relay (1 Dec): run when the host asks and the game can have it."""
     def test_a_host_that_asks_gets_the_adaptive_relay(self):
         settings = relays.recipe_settings(recipe(), 2, (), adaptive=True)
-        self.assertEqual((settings.adaptive, settings.lookahead, settings.tick_hz), (True, session.ADAPTIVE_KMAX, 30))
+        expected_kmax = session.adaptive_kmax(tick_dynamic=settings.tick_dynamic)
+        expected_pilot = session.adaptive_pilot_max(tick_dynamic=settings.tick_dynamic)
+        self.assertEqual((settings.adaptive, settings.lookahead, settings.tick_hz), (True, expected_kmax, 30))
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder)
             text = ' '.join(relays.relay_command(settings, 47210, 'a' * 32, run, '0.0.0.0', ['203.0.113.10'], run / 'allow.txt'))
-        for part in (f'--lookahead {session.ADAPTIVE_KMAX} --adaptive --adaptive-changes', '--adaptive-slack 1',
-                     '--adaptive-pilot-max 10', '--stall-drop-ms 15000', '--keep-going', '--observe'):
+        for part in (f'--lookahead {expected_kmax} --adaptive --adaptive-changes', '--adaptive-slack 1',
+                     f'--adaptive-pilot-max {expected_pilot}', '--stall-drop-ms 15000', '--keep-going', '--observe'):
             self.assertIn(part, text)
         self.assertNotIn('--lookahead 1 ', text + ' ')
 

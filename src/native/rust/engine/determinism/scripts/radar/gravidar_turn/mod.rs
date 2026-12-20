@@ -9,3 +9,7 @@ mod lua_export;
 mod shift_set;
 mod state;
 mod types;
+
+pub(crate) use shift_set::{active_divisor, step_for};
+#[cfg(test)]
+pub(crate) use shift_set::divisor_of;

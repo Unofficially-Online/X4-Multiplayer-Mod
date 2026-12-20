@@ -6,7 +6,7 @@ pub const STOP_REASON: c_uint = 232;
 /// Entries kept to check older permits' copies (TRATE_RING).
 pub const RING: usize = 8;
 /// The relay announces a step at least this far past the newest permit (TRATE_LEAD; the relay's rule).
-pub const LEAD: c_uint = 20;
+pub const LEAD: c_uint = 36;
 /// A load report twice a second, in microseconds (TRATE_LOAD_US).
 pub const LOAD_US: c_uint = 500_000;
 /// A step period over this many microseconds is a stall, not load (TRATE_STALL_US).

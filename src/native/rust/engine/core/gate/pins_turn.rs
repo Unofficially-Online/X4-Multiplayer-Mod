@@ -1,4 +1,4 @@
-//! Cut 3: the frame's pin checks in turns (X4MP_PIN_STRIDE=<N> or alt<N>, N 2..64; unset: off), C's pins.h twin.
+//! Cut 3: the frame's pin checks in turns (X4MP_PIN_STRIDE=<N> or alt<N>, N 2..64; unset: 16; `=0` off), C's pins.h twin.
 //! X4's code bytes do not change in a game. Inside the frame's checks (a `Scope`, the main thread only) a pin
 //! that passed a full check answers true again for its next N-1 calls, then is checked in full. Each pin counts its
 //! own calls, so whichever turn its module checks on, every pin is checked in full at least once in any N of its
@@ -20,6 +20,8 @@ const PROBES: usize = 32;
 pub const BLOCK: u64 = 300;
 /// The largest stride.
 pub const MAX: u32 = 64;
+/// Default pin-check stride when `X4MP_PIN_STRIDE` is unset.
+pub const DEFAULT_STRIDE: u32 = 16;
 
 /// One pin's turn: its key (address, length, the caller's expected text's address) and counts.
 pub struct Turn {
@@ -80,6 +82,18 @@ pub fn stride_at(n: u32, alternate: bool, calls: u64) -> u32 {
     if alternate && (calls / BLOCK).is_multiple_of(2) { 0 } else { n }
 }
 
+/// Resolve the `X4MP_PIN_STRIDE` environment buffer (`n == 0` unset defaults to `(DEFAULT_STRIDE, false)`;
+/// `"0"` or invalid text disables striding).
+pub fn resolve(n: usize, text: &[u8]) -> (u32, bool) {
+    if n == 0 {
+        (DEFAULT_STRIDE, false)
+    } else if n >= text.len() {
+        (0, false)
+    } else {
+        parse(&text[..n])
+    }
+}
+
 /// The frame's checks: open while it lives (on this thread), closed when dropped (any return).
 pub struct Scope;
 
@@ -89,7 +103,7 @@ impl Scope {
         if !READ.get() {
             let mut text = [0u8; 16];
             let n = crate::perf::switches::setting(c"X4MP_PIN_STRIDE", &mut text) as usize;
-            let (stride, alternate) = if n == 0 || n >= text.len() { (0, false) } else { parse(&text[..n]) };
+            let (stride, alternate) = resolve(n, &text);
             configure(stride, alternate);
         }
         let stride = stride_at(SETTING.get(), ALTERNATE.get(), calls);
@@ -178,7 +192,7 @@ pub fn checked(turn: &Turn, ok: bool) {
 mod tests {
     use super::*;
 
-    /// Verifies `parse` accepts only valid N and altN stride strings.
+    /// Verifies `parse` accepts only valid N and altN stride strings, and `resolve` defaults unset to 16.
     #[test]
     fn parse_takes_n_and_alt_n_only() {
         assert_eq!(parse(b"8"), (8, false));
@@ -187,6 +201,11 @@ mod tests {
         for bad in [&b""[..], b"1", b"0", b"65", b"alt", b"alt1", b"8x", b"x8", b"-8", b"0008"] {
             assert_eq!(parse(bad), (0, false), "{bad:?}");
         }
+        assert_eq!(resolve(0, &[0u8; 16]), (DEFAULT_STRIDE, false));
+        assert_eq!(resolve(1, b"0\0\0\0"), (0, false));
+        assert_eq!(resolve(2, b"16\0\0"), (16, false));
+        assert_eq!(resolve(4, b"alt8\0\0"), (8, true));
+        assert_eq!(resolve(16, &[b'8'; 16]), (0, false));
     }
 
     /// Verifies alternating mode starts off and toggles per block.

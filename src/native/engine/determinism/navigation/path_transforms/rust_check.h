@@ -27,8 +27,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_page), uint8_t *), "c
 _Static_assert(_Generic(&(ptf_page), uint8_t *volatile *: 1, default: 0) == 0, "c_api.rs state ptf_page: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_stage), const char *), "c_api.rs state ptf_stage: not the C type");
 _Static_assert(_Generic(&(ptf_stage), const char *volatile *: 1, default: 0) == 0, "c_api.rs state ptf_stage: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(ptf_site_calls), volatile int64_t[9]), "c_api.rs state ptf_site_calls: not the C type");
-_Static_assert(_Generic(&(ptf_site_calls), volatile int64_t (*)[9]: 1, default: 0) == 1, "c_api.rs state ptf_site_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ptf_site_calls), volatile int64_t[16]), "c_api.rs state ptf_site_calls: not the C type");
+_Static_assert(_Generic(&(ptf_site_calls), volatile int64_t (*)[16]: 1, default: 0) == 1, "c_api.rs state ptf_site_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_outside), volatile int64_t), "c_api.rs state ptf_outside: not the C type");
 _Static_assert(_Generic(&(ptf_outside), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state ptf_outside: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_trivial), volatile int64_t), "c_api.rs state ptf_trivial: not the C type");

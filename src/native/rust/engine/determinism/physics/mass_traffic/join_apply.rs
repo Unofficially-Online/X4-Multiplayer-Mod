@@ -1,7 +1,7 @@
 //! The main-thread frame boundary and the short wait made on the RegionManager thread. X4MP_TRAFFIC_NOWAIT
-//! (test switch, default off; releases 1e842f988, 9ba4c85d2): 1 runs both passes every frame, joins the
-//! region pass at the frame join and leaves the traffic pass's join to the end of the next step's path
-//! release (late_finish); 2 runs them every frame with the wait.
+//! (default 1; releases 1e842f988, 9ba4c85d2): 1 joins the region pass at the frame join and leaves the
+//! traffic pass's join to the end of the next step's path release (late_finish), while keeping the session's
+//! pass stride active; 2 runs with the synchronous wait; 0 turns nowait off.
 use x4::{gate, net, os, thread};
 
 use super::types::{AFTER, BEFORE, RECORD_US, STRIDE_MAX, SYNC};
@@ -82,17 +82,28 @@ fn need_park() -> bool {
         || (region.fields().mode.get() == SYNC && !region.task().is_null())
 }
 
-/// X4MP_TRAFFIC_NOWAIT, read once with the shared patches: the single digit 1 or 2, anything else off.
+/// Parse `X4MP_TRAFFIC_NOWAIT`: unset defaults to `1` (deferred traffic join); `"0"` turns it off, `"1"` or
+/// `"2"` selects that mode, and any other non-empty text fails closed to `0`.
+pub fn parse_nowait(length: u32, first: u8) -> u32 {
+    if length == 0 {
+        1
+    } else if length == 1 && matches!(first, b'0' | b'1' | b'2') {
+        u32::from(first - b'0')
+    } else {
+        0
+    }
+}
+
+/// X4MP_TRAFFIC_NOWAIT, read once with the shared patches: default `1`, `"0"` off, `"1"`/`"2"` explicit.
 pub fn nowait_prepare() {
     let mut value = [0u8; 4];
     let length = net::environment_variable(c"X4MP_TRAFFIC_NOWAIT", &mut value);
-    let mode = if length == 1 && matches!(value[0], b'1' | b'2') { u32::from(value[0] - b'0') } else { 0 };
-    c_api::NOWAIT.set(mode);
+    c_api::NOWAIT.set(parse_nowait(length, value[0]));
 }
 
-/// The stride the holds and the region start use: 1 in both nowait modes, else the session's.
+/// The stride the holds and the region start use: the session's stride (kept active under nowait).
 pub fn stride_now() -> u32 {
-    if c_api::NOWAIT.get() != 0 { 1 } else { c_api::STRIDE.get() }
+    c_api::STRIDE.get()
 }
 
 /// A deferred frame join not yet collected.
@@ -257,4 +268,21 @@ pub fn arm_region() -> bool {
     }
     c_api::OWN.set(1);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_nowait;
+
+    /// Unset defaults to nowait mode 1, `"0"` disables it, `"1"`/`"2"` select explicitly, invalid fails closed.
+    #[test]
+    fn nowait_defaults_on_and_honors_explicit_overrides() {
+        assert_eq!(parse_nowait(0, 0), 1);
+        assert_eq!(parse_nowait(1, b'0'), 0);
+        assert_eq!(parse_nowait(1, b'1'), 1);
+        assert_eq!(parse_nowait(1, b'2'), 2);
+        assert_eq!(parse_nowait(1, b'3'), 0);
+        assert_eq!(parse_nowait(2, b'1'), 0);
+        assert_eq!(parse_nowait(1, b'x'), 0);
+    }
 }

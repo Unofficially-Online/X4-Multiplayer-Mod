@@ -3,6 +3,7 @@ use x4::CText;
 
 use super::entries_install::{install, intact};
 use super::reconcile_apply::reconcile;
+use super::sensitivities_read::hold_fp_sensitivities;
 use super::state::STATE;
 use super::{c_api, fail};
 
@@ -25,6 +26,7 @@ pub fn pass() -> bool {
     } else if !intact() {
         return fail(c"foot_hook_lost");
     }
+    hold_fp_sensitivities();
     reconcile(); // a client of slot 2..N: its own contexts (K1)
     true
 }

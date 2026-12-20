@@ -127,6 +127,7 @@ pub fn step(original: TickFn, frame: Opaque, loading: u8, begin: i64) {
     c_api::fpres_tick_c(); // the player character's owner is X4's at every step (checked)
     c_api::spline_frame_open_c(permit);
     if c_api::stats_active_c() != 0 {
+        crate::perf::step_begin(c_api::issued());
         c_api::seta_step_c(c_api::issued()); // the speed of this step, before its FrameTick
     }
     if c_api::stats_active_c() != 0 {

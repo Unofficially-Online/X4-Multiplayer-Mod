@@ -12,7 +12,7 @@ use super::sites::{
     LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF, SCRIPT_MASK, SEARCH_MASK, SITES, SPECS, STRIDE, build_ltcg_stub,
     wrapper,
 };
-use super::{desired_mask, fields, parse_mode};
+use super::{desired_mask, fields_with_modes, parse_mode};
 
 /// Validate a 64-character lowercase hexadecimal SHA-256 CStr digest.
 fn is_sha256_hex(s: &core::ffi::CStr) -> bool {
@@ -73,10 +73,10 @@ fn specs_are_aligned_valid_and_unique() {
     assert!(wrapper(SITES).is_none());
 }
 
-/// Both switches default OFF (`0`), accept `0..=2`, fail closed on invalid input, and map selectively.
+/// Both switches default ON (`2`), accept `0..=2`, fail closed on invalid input, and map selectively.
 #[test]
 fn switch_parsing_and_selective_masks_fail_closed() {
-    assert_eq!(parse_mode(0, 0), 0);
+    assert_eq!(parse_mode(0, 0), 2);
     assert_eq!(parse_mode(1, b'0'), 0);
     assert_eq!(parse_mode(1, b'1'), 1);
     assert_eq!(parse_mode(1, b'2'), 2);
@@ -288,8 +288,13 @@ fn verify_counters_and_row_fields_behave_cleanly() {
 
     let mut buf = [0u8; 256];
     let mut row = Row::begin(&mut buf);
-    fields(&mut row);
+    fields_with_modes(&mut row, 0, 0);
     assert_eq!(row.len(), 0);
+
+    let mut active_buf = [0u8; 256];
+    let mut active_row = Row::begin(&mut active_buf);
+    fields_with_modes(&mut active_row, 2, 2);
+    assert!(!active_row.is_empty());
 
     reset();
     assert_eq!(verify_checked(), 0);

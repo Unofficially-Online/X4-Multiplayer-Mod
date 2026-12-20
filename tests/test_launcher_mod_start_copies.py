@@ -50,7 +50,7 @@ MOD_DIFF = f'''<?xml version="1.0" encoding="utf-8"?>
      <station id="hq_1" macro="station_tst_base_01_macro">
       <location sector="cluster_91_sector001_macro"><position x="1000.5" z="-2000"/></location>
       <construction ref="plan_tst"/>
-      <manager><skills><skill type="management"/></skills></manager>
+      <manager><skills><skill type="management" value="8"/><skill type="morale"/></skills></manager>
      </station>
      <ship id="lead_1" macro="ship_tst_m_frigate_01_a_macro">
       <location sector="cluster_90_sector001_macro"><position x="500" y="0" z="500"/></location>
@@ -103,6 +103,20 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual([(s['id'], s['count'], s['commander']) for s in prop['ships']],
                              [('lead_1', 1, None), ('wing_1', 2, 'lead_1'), ('free_1', 1, None)])
             self.assertIn('player property (1 stations, 4 ships)', rec['world'])
+            # the skills the start gives a value (a skill named without one is X4's own pick)
+            self.assertEqual(prop['stations'][0]['manager_skills'], {'management': 8})
+            self.assertEqual([s['pilot_skills'] for s in prop['ships']], [{'piloting': 5}, {}, {}])
+
+    def test_a_skill_it_cannot_read_is_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            cat = catalog(d)
+            for bad in ('<skill type="luck" value="3"/>', '<skill type="piloting" value="16"/>',
+                        '<skill type="piloting" value="2.5"/>', '<skill type="piloting" value="x"/>'):
+                node = ET.fromstring(f'<pilot><skills>{bad}</skills></pilot>')
+                with self.assertRaises(gamestarts.CatalogError):
+                    gamestarts._skills(node, 'property ship s')
+            self.assertEqual(gamestarts._skills(None, 'x'), {})
+            self.assertIsNotNone(cat)
 
     def test_a_property_it_cannot_read_is_named(self):
         with tempfile.TemporaryDirectory() as d:
@@ -165,12 +179,28 @@ class SpecTests(unittest.TestCase):
                 actors = root.findall(".//create_cue_actor[@name='$copymanager']")
                 self.assertEqual([a.find('owner').get('exact') for a in actors], [s.get('owner') for s in stations])
                 self.assertEqual(actors[0].find('select').get('tags'), 'controlpost.manager.tag')
+                # the start's manager skills with a value (player 1's manager has them)
+                self.assertEqual([(k.get('type'), k.get('exact')) for k in actors[0].findall('skills/skill')], [('management', '8')])
+                # copy audit (19 Dec): a defence officer and an engineer per copy (another owner's ship docks only at a
+                # station with a defence officer), and the plot paid as X4's start scripts pay player 1's
+                officers = root.findall(".//create_control_entity[@object='$copy']")
+                self.assertEqual([o.get('post') for o in officers], ['controlpost.defence', 'controlpost.engineer'] * 2)
+                self.assertEqual({o.find('owner').get('exact') for o in officers}, {'$copy.owner'})
+                self.assertEqual({o.find('select').get('faction') for o in officers}, {None})
+                plots = root.findall('.//set_build_plot')
+                self.assertEqual(len(plots), 2)
+                self.assertEqual({(p.get('object'), p.get('paid'), p.get('x')) for p in plots}, {('$copy', 'true', '$copy.buildplot.max.x')})
+                self.assertIn('not $copy.paidbuildplot.exists', root.find(".//do_if[set_build_plot]").get('value'))
                 ships = [s for s in root.findall('.//create_ship') if s.get('name') == '$copy']
                 self.assertEqual(len(ships), 6)   # lead + wing (count 2 by do_all) + free per player
                 self.assertIsNotNone(root.find(".//set_value[@exact='$ship.sector']"))
                 self.assertEqual(ships[0].find('owner').get('exact'), owner2)
                 self.assertEqual(ships[0].find('people').get('ref'), "'crew_tst'")
                 self.assertEqual(ships[0].find('people/fillpercent').get('exact'), '50')
+                # the start's pilot skills with a value; a ship whose start gives none keeps X4's pick
+                self.assertEqual([(k.get('type'), k.get('exact')) for k in ships[0].findall('pilot/skills/skill')], [('piloting', '5')])
+                self.assertIsNone(ships[1].find('pilot/skills'))
+                self.assertEqual(ships[1].find('pilot/select').get('tags'), 'tag.aipilot')
                 self.assertIsNone(ships[1].find('people'))   # a fill without a people ref: no crew made
                 self.assertEqual(len(root.findall('.//set_object_commander')), 2)
                 loadout = root.find('.//create_loadout')   # the player hull's own: grouped loadout, drones, crew

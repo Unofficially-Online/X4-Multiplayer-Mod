@@ -28,7 +28,7 @@ pub const DETAIL: usize = 120;
 /// The last autopilot place text (UIREP_DETAIL + 48).
 pub const AP_LAST: usize = DETAIL + 48;
 /// The captured X4 functions (C's UIREP_HOOKS).
-pub const HOOKS: u32 = 62;
+pub const HOOKS: u32 = 64;
 /// The events family's Lua globals (numbered 1.. on the wire).
 pub const LUA_GLOBALS: u8 = 2;
 /// The last UI route's frames the status shows.
@@ -317,8 +317,8 @@ pub const ACTIVITY_EVENT_BEFORE: usize = 0x1c;
 pub const ROUTE_DEPTH: usize = 12;
 /// Our own frames between the walk and the stride at most (C's UIREP_ROUTE_OWN).
 pub const ROUTE_OWN: u32 = 8;
-/// The replay's code page (C's UIREP_PAGE).
-pub const PAGE: u64 = 0x1000;
+/// The replay's code page (C's UIREP_PAGE): two pages since 19 Dec (64 hooks and 2 sites: 66 strides).
+pub const PAGE: u64 = 0x2000;
 /// The code page's bytes, as the page type takes them.
 pub const PAGE_BYTES: usize = PAGE as usize;
 /// A hook's or a site's room on the page (C's UIREP_STRIDE).

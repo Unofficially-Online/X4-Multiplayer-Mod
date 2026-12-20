@@ -522,6 +522,97 @@
     <raise_lua_event name="'X4LAN_PlayerIdentity.Result'" param="'%s|%s|%s'.[$a.$ordname, $result, $detail]"/>
    </actions>
   </cue>
+  <!-- A player's own company's stations get the defence officer and the engineer X4 gives every other owner's (the
+       owner's station where no other owner's ship could dock, 19 Dec 2026). X4's dock request lets a ship of ANOTHER
+       owner dock at a station only when the station has a control entity at post 'defence' (its own ships skip that
+       test), so NPC traders and the other players' ships took a trade there, flew there and never got a pad. The
+       company stations of the test saves had a manager and neither computer (player 1's and every NPC station: all
+       three). Such a station gets both, from X4's own character definitions as X4's scripts make them (computers belong
+       to no faction, so the lookup names none); a continued session's stations heal the same way. One try per station,
+       once it can hold a post it misses (a new station is tried when it can). Every client runs this at the same ticks (MD in lockstep);
+       only pool factions that hold an account (own companies; never coop, where every player is `player`). -->
+  <cue name="CompanyStationOfficers" instantiate="true" checkinterval="5s">
+   <conditions><check_value value="State.$ready"/></conditions>
+   <actions>
+    <do_if value="not State.$officerTries?">
+     <set_value name="State.$officerTries" exact="table[]"/>
+    </do_if>
+    <do_all exact="16" counter="$i">
+     <set_value name="$f" exact="@State.$byId.{'$x4lan_player' + $i}"/>
+     <do_if value="typeof $f == datatype.faction and $f.hasownaccount">
+      <find_station name="$stations" owner="$f" space="player.galaxy" multiple="true"/>
+      <do_all exact="$stations.count" counter="$j">
+       <set_value name="$s" exact="$stations.{$j}"/>
+       <set_value name="$needd" exact="not @$s.controlentity.{controlpost.defence} and $s.canhavecontrolentity.{controlpost.defence}"/>
+       <set_value name="$neede" exact="not @$s.controlentity.{controlpost.engineer} and $s.canhavecontrolentity.{controlpost.engineer}"/>
+       <!-- marked only when a post is missing that the station can hold (a station still without modules is tried again) -->
+       <do_if value="($needd or $neede) and not @State.$officerTries.{$s}">
+        <set_value name="State.$officerTries.{$s}" exact="1"/>
+        <do_if value="$needd">
+         <create_control_entity object="$s" post="controlpost.defence">
+          <select tags="controlpost.defence.tag"/>
+          <owner exact="$s.owner"/>
+         </create_control_entity>
+        </do_if>
+        <do_if value="$neede">
+         <create_control_entity object="$s" post="controlpost.engineer">
+          <select tags="controlpost.engineer.tag"/>
+          <owner exact="$s.owner"/>
+         </create_control_entity>
+        </do_if>
+        <debug_text text="'[X4LAN] COMPANY_STATION_OFFICERS slot=%s station=%s defence=%s engineer=%s owner=%s time=%s'.[$i, $s.idcode, if @$s.controlentity.{controlpost.defence} then @$s.controlentity.{controlpost.defence}.owner.id else 'none', if @$s.controlentity.{controlpost.engineer} then @$s.controlentity.{controlpost.engineer}.owner.id else 'none', $s.owner.id, player.age]"/>
+       </do_if>
+      </do_all>
+     </do_if>
+    </do_all>
+   </actions>
+  </cue>
+  <!-- The stations the session's capture copied from a start for players 2..N (copy audit, 19 Dec 2026) get what X4 gives
+       the start's own stations of player 1: a PAID build plot (X4's start scripts pay it; the copies had a plot and no
+       payment, so the plan editor showed the plot unpaid with its price and an extension charged the whole plot again;
+       a copy owned by X4's player, in coop, was also reported by the police scan as an unpaid plot) and, in coop where
+       CompanyStationOfficers does not look, the defence officer and engineer (another owner's ship docks only at a
+       station with a defence officer). A copy is a station of a company (or, in coop, of X4's player) made in the
+       capture: after the game's own start (spawn time 0, player 1's) and within its first two minutes, before any player
+       can place a plot; its plot not paid. One pass per session save (the cue completes), the same tick on every client
+       (MD in lockstep). One log row per station it changed. -->
+  <cue name="StartCopyStations" checkinterval="5s">
+   <conditions><check_value value="State.$ready"/></conditions>
+   <actions>
+    <do_all exact="17" counter="$i">
+     <set_value name="$f" exact="if $i == 17 then faction.player else @State.$byId.{'$x4lan_player' + $i}"/>
+     <do_if value="typeof $f == datatype.faction and ($f == faction.player or $f.hasownaccount)">
+      <find_station name="$stations" owner="$f" space="player.galaxy" multiple="true"/>
+      <do_all exact="$stations.count" counter="$j">
+       <set_value name="$s" exact="$stations.{$j}"/>
+       <do_if value="$s.spawntime gt 0s and $s.spawntime le 120s">
+        <set_value name="$plot" exact="$s.buildplot.exists and not $s.paidbuildplot.exists"/>
+        <set_value name="$needd" exact="$f == faction.player and not @$s.controlentity.{controlpost.defence} and $s.canhavecontrolentity.{controlpost.defence}"/>
+        <set_value name="$neede" exact="$f == faction.player and not @$s.controlentity.{controlpost.engineer} and $s.canhavecontrolentity.{controlpost.engineer}"/>
+        <do_if value="$plot or $needd or $neede">
+         <do_if value="$plot">
+          <set_build_plot object="$s" paid="true" x="$s.buildplot.max.x" y="$s.buildplot.max.y" z="$s.buildplot.max.z"/>
+         </do_if>
+         <do_if value="$needd">
+          <create_control_entity object="$s" post="controlpost.defence">
+           <select tags="controlpost.defence.tag"/>
+           <owner exact="$s.owner"/>
+          </create_control_entity>
+         </do_if>
+         <do_if value="$neede">
+          <create_control_entity object="$s" post="controlpost.engineer">
+           <select tags="controlpost.engineer.tag"/>
+           <owner exact="$s.owner"/>
+          </create_control_entity>
+         </do_if>
+         <debug_text text="'[X4LAN] START_COPY_STATION station=%s owner=%s spawned=%s plot=%s paid=%s size=%s defence=%s engineer=%s time=%s'.[$s.idcode, $s.owner.id, $s.spawntime, if $plot then 'paid' else 'kept', if $s.paidbuildplot.exists then 1 else 0, $s.paidbuildplot.max, if @$s.controlentity.{controlpost.defence} then 1 else 0, if @$s.controlentity.{controlpost.engineer} then 1 else 0, player.age]"/>
+        </do_if>
+       </do_if>
+      </do_all>
+     </do_if>
+    </do_all>
+   </actions>
+  </cue>
   <!-- A player's own company's stations and build storages keep an account of their own, as X4 gives the player
        faction's (bug-budget, 19 Dec). X4 makes a station's or a build storage's own account when its owner becomes
        g_PlayerFaction (Container vfunc 718) and points every other owner's at that faction's account. A company
@@ -544,6 +635,45 @@
        </do_if>
        <do_if value="$s.buildstorage and not $s.buildstorage.hasownaccount">
         <set_object_account object="$s.buildstorage"/>
+       </do_if>
+      </do_all>
+     </do_if>
+    </do_all>
+   </actions>
+  </cue>
+  <!-- A player's own company's build storages get the manager X4 gives the player faction's (the owner's station that took
+       no plan, 19 Dec 2026). X4 runs aiscripts/build.buildstorage on the build storage's manager alone, and that script
+       takes a confirmed plan over (event_build_added, process_build). A company's storage made before the gate answers
+       X4's character lookup for a pool faction (the start's own stations and their copies) had none: every Confirm stayed
+       a queued build task for ever and nothing was ever built there. Such a storage gets one, with X4's own character
+       definition and the company as its owner. The plans that waited there are dropped, none is carried out: they were
+       presses that X4 never answered, not a decision (one of the owner's would have removed six built modules by itself),
+       so the station keeps its present plan and its player's NEXT Confirm is taken by the script. One log row per storage
+       with the count. A continued session's storages heal the same way.
+       Every client runs this at the same ticks (MD in lockstep); only pool factions with an account (own companies). -->
+  <cue name="CompanyBuildManagers" instantiate="true" checkinterval="5s">
+   <conditions><check_value value="State.$ready"/></conditions>
+   <actions>
+    <do_all exact="16" counter="$i">
+     <set_value name="$f" exact="@State.$byId.{'$x4lan_player' + $i}"/>
+     <do_if value="typeof $f == datatype.faction and $f.hasownaccount">
+      <find_station name="$stations" owner="$f" space="player.galaxy" multiple="true"/>
+      <do_all exact="$stations.count" counter="$j">
+       <set_value name="$b" exact="@$stations.{$j}.buildstorage"/>
+       <do_if value="@$b.exists and $b.owner == $f and not @$b.controlentity.{controlpost.manager}">
+        <create_cue_actor cue="this" name="$manager">
+         <select faction="faction.argon" tags="controlpost.manager.tag"/>
+         <owner exact="$f"/>
+        </create_cue_actor>
+        <assign_control_entity object="$b" actor="$manager" post="controlpost.manager" transfer="true"/>
+        <remove_cue_actor actor="$manager" cue="this"/>
+        <set_value name="$waiting" exact="$b.builds.queued"/>
+        <do_if value="@$b.controlentity.{controlpost.manager}">
+         <do_all exact="$waiting.count" counter="$k" reverse="true">
+          <remove_build object="$b" build="$waiting.{$k}"/>
+         </do_all>
+        </do_if>
+        <debug_text text="'[X4LAN] COMPANY_BUILD_MANAGER slot=%s storage=%s manager=%s waiting=%s dropped=%s left=%s inprogress=%s planned=%s time=%s'.[$i, $b.idcode, if @$b.controlentity.{controlpost.manager} then 1 else 0, $waiting.count, $waiting.count - $b.builds.queued.count, $b.builds.queued.count, $b.builds.inprogress.count, @$stations.{$j}.plannedconstruction.sequence.count, player.age]"/>
        </do_if>
       </do_all>
      </do_if>

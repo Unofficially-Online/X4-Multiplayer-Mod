@@ -1,5 +1,5 @@
 //! Dual-pinned Wave-3 Large-Battle & Busy-Station X4 bypasses (`X4MP_SEARCH_BYPASS=0|1|2`,
-//! `X4MP_SCRIPT_BYPASS=0|1|2`, both default OFF). Intercepts `U::Zone::ContainsPosition` (`0x83b710`),
+//! `X4MP_SCRIPT_BYPASS=0|1|2`, both default `2` active; `=0` turns off). Intercepts `U::Zone::ContainsPosition` (`0x83b710`),
 //! `U::FactionClass::HasLicence` (`0x9dd220`), `U::TurretManager::UpdateWeaponMode` (`0x4ef380`), and
 //! `Scripts::Value::Less` (`0xcca610`) after boot arming (`boot_phase == 3`) with zero pin/hook conflicts.
 pub(crate) mod cache;
@@ -20,10 +20,12 @@ use sites::{
     IDX_HAS_LICENCE, IDX_TURRET_UPDATE_MODE, IDX_VALUE_LESS, IDX_ZONE_CONTAINS, SCRIPT_MASK, SEARCH_MASK,
 };
 
-/// Environment switch key for spatial & station query bypasses (`0` off default, `1` verify, `2` active).
+/// Environment switch key for spatial & station query bypasses (`0` off, `1` verify, `2` active default).
 const SEARCH_SWITCH_KEY: &CStr = c"X4MP_SEARCH_BYPASS";
-/// Environment switch key for battle turret & script comparison bypasses (`0` off, `1` verify, `2` active).
+/// Environment switch key for battle turret & script comparison bypasses (`0` off, `1` verify, `2` active default).
 const SCRIPT_SWITCH_KEY: &CStr = c"X4MP_SCRIPT_BYPASS";
+/// Default mode when either Wave-3 bypass switch is unset (`2` active).
+const DEFAULT_MODE: u32 = 2;
 /// Sentinel before an environment switch has been read.
 const UNREAD: u32 = u32::MAX;
 /// Cached `X4MP_SEARCH_BYPASS` mode (`0`, `1`, `2`, or `UNREAD`).
@@ -31,13 +33,17 @@ static SEARCH_MODE: AtomicU32 = AtomicU32::new(UNREAD);
 /// Cached `X4MP_SCRIPT_BYPASS` mode (`0`, `1`, `2`, or `UNREAD`).
 static SCRIPT_MODE: AtomicU32 = AtomicU32::new(UNREAD);
 
-/// Parse a single-digit switch value (`0..=2`), defaulting to `0` when unset or invalid.
+/// Parse a single-digit switch value (`0..=2`), defaulting to `DEFAULT_MODE` (`2`) when unset and failing
+/// closed to `0` on invalid non-empty input.
 pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
+    if len == 0 {
+        return DEFAULT_MODE;
+    }
     let digit = first.wrapping_sub(b'0');
     if len == 1 && digit <= 2 { u32::from(digit) } else { 0 }
 }
 
-/// Read one switch once from the environment and cache its parsed mode (`0` default).
+/// Read one switch once from the environment and cache its parsed mode (`2` default).
 fn read_switch(slot: &AtomicU32, key: &CStr) -> u32 {
     let cached = slot.load(Acquire);
     if cached != UNREAD {
@@ -50,12 +56,12 @@ fn read_switch(slot: &AtomicU32, key: &CStr) -> u32 {
     parsed
 }
 
-/// Read `X4MP_SEARCH_BYPASS` once from the environment (`0` default).
+/// Read `X4MP_SEARCH_BYPASS` once from the environment (`2` default).
 pub(crate) fn search_mode() -> u32 {
     read_switch(&SEARCH_MODE, SEARCH_SWITCH_KEY)
 }
 
-/// Read `X4MP_SCRIPT_BYPASS` once from the environment (`0` default).
+/// Read `X4MP_SCRIPT_BYPASS` once from the environment (`2` default).
 pub(crate) fn script_mode() -> u32 {
     read_switch(&SCRIPT_MODE, SCRIPT_SWITCH_KEY)
 }
@@ -145,10 +151,8 @@ pub(crate) fn restore() -> bool {
     sites::remove()
 }
 
-/// Append compact `m3b_*` telemetry fields to the `BACKGROUND` or `PERF_W2` status row when requested.
-pub(crate) fn fields(row: &mut Row<'_>) {
-    let sm = search_mode_now();
-    let xm = script_mode_now();
+/// Append compact `m3b_*` telemetry fields to the `BACKGROUND` or `PERF_W2` status row for `(sm, xm)`.
+pub(super) fn fields_with_modes(row: &mut Row<'_>, sm: u32, xm: u32) {
     if sm == 0 && xm == 0 && sites::installed_mask() == 0 && sites::refused_count() == 0 {
         return;
     }
@@ -169,4 +173,9 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         row.u64("m3b_v_checked", checked);
         row.u64("m3b_v_diffs", diffs);
     }
+}
+
+/// Append compact `m3b_*` telemetry fields to the `BACKGROUND` or `PERF_W2` status row when requested.
+pub(crate) fn fields(row: &mut Row<'_>) {
+    fields_with_modes(row, search_mode_now(), script_mode_now());
 }

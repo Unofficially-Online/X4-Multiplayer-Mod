@@ -170,6 +170,7 @@ def pack(source, dest, progress=None, check=None, preset=None):
     if level is None:
         raise PackError('the session save was not written by this launcher\'s gzip (its deflate stream is another one)')
     digest = hashlib.sha256(head)
+    xml_digest = hashlib.sha256()
     inflater = zlib.decompressobj(-zlib.MAX_WBITS)
     again = deflater(level)
     same = Same()
@@ -202,6 +203,7 @@ def pack(source, dest, progress=None, check=None, preset=None):
                     same.add_ours(block)
                 if xml:
                     xml_size += len(xml)
+                    xml_digest.update(xml)
                     xz.add(xml)
                     blocks.add(xml)
                 if not same.equal:
@@ -223,6 +225,7 @@ def pack(source, dest, progress=None, check=None, preset=None):
                 raise PackError('the session save\'s gzip trailer does not match its contents')
             xz.close()
             header = {'format': HEADER_FORMAT, 'size': size, 'sha256': digest.hexdigest(), 'xml_size': xml_size,
+                      'xml_sha256': xml_digest.hexdigest(),
                       'level': level, 'chunk': CHUNK, 'zlib': zlib.ZLIB_RUNTIME_VERSION, 'packer': 'xz',
                       'streams': list(xz.lengths),
                       'head': head.hex(), 'tail': tail.hex()}
@@ -408,6 +411,7 @@ def read_header(handle):
     if not (0 <= size <= SIZE_MAX and 0 <= xml_size <= SIZE_MAX):
         raise PackError('the session save is packed in a way this launcher does not know (another release?)')
     return {'level': level, 'head': head, 'tail': tail, 'size': size, 'xml_size': xml_size, 'sha256': sha,
+            'xml_sha256': str(header.get('xml_sha256') or ''),
             'zlib': str(header.get('zlib') or ''), 'format': header['format'], 'streams': stream_lengths(header)}
 
 
@@ -419,9 +423,11 @@ def stream_lengths(header):
     return lengths
 
 
-def unpack(source, dest, expect_sha=None, progress=None, check=None):
+def unpack(source, dest, expect_sha=None, progress=None, check=None, allow_other_zlib=False):
     """The exact session save of the pack `source`, written to `dest` (dest.part first). PackError when the result is
-    not the save the pack names (or not expect_sha, the session's own). Returns dest."""
+    not the save the pack names (or not expect_sha, the session's own). When `allow_other_zlib` is True and this PC's
+    zlib runtime differs from the host's (e.g. Linux zlib-ng vs Windows stock zlib 1.3.1), a re-compressed gzip whose
+    decompressed XML matches the host's xml_size, CRC-32, ISIZE, and xml_sha256 (when present) is accepted. Returns dest."""
     source, dest = Path(source), Path(dest)
     total = source.stat().st_size
     part = dest.with_name(dest.name + '.part')
@@ -431,10 +437,15 @@ def unpack(source, dest, expect_sha=None, progress=None, check=None):
             if expect_sha and header['sha256'] != expect_sha:
                 raise PackError('the packed save is not the session\'s save (another SHA-256)')
             digest = hashlib.sha256(header['head'])
+            xml_digest = hashlib.sha256()
+            xml_crc = 0
             out.write(header['head'])
             packer = deflater(header['level'])
 
             def put(block):
+                nonlocal xml_crc
+                xml_crc = zlib.crc32(block, xml_crc)
+                xml_digest.update(block)
                 data = packer.compress(block)
                 if data:
                     digest.update(data)
@@ -455,12 +466,19 @@ def unpack(source, dest, expect_sha=None, progress=None, check=None):
             digest.update(header['tail'])
             out.write(header['tail'])
             size = out.tell()
+        tail_crc = int.from_bytes(header['tail'][:4], 'little')
+        tail_isize = int.from_bytes(header['tail'][4:8], 'little')
+        if (xml_crc & 0xffffffff) != tail_crc or (xml_size & 0xffffffff) != tail_isize:
+            raise PackError('the unpacked session save XML does not match the host\'s gzip trailer')
+        if header.get('xml_sha256') and xml_digest.hexdigest() != header['xml_sha256']:
+            raise PackError('the unpacked session save XML does not match the host\'s SHA-256')
         if size != header['size'] or digest.hexdigest() != header['sha256']:
             mine = zlib.ZLIB_RUNTIME_VERSION
-            why = 'the unpacked session save is not the host\'s byte for byte'
-            if header['zlib'] and header['zlib'] != mine:
-                why += f' (the host packs with zlib {header["zlib"]}, this PC has {mine}: install the host\'s release)'
-            raise PackError(why)
+            if not (allow_other_zlib and header['zlib'] and header['zlib'] != mine):
+                why = 'the unpacked session save is not the host\'s byte for byte'
+                if header['zlib'] and header['zlib'] != mine:
+                    why += f' (the host packs with zlib {header["zlib"]}, this PC has {mine}: install the host\'s release)'
+                raise PackError(why)
         os.replace(part, dest)
         return dest
     except lzma.LZMAError:

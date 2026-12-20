@@ -148,8 +148,9 @@ def stage(overlay, save, clients, views, port, token, n_clients, tails, log):
         if temp.exists():
             shutil.rmtree(temp)
         try:
+            tail = with_again(tails.get(k, ''), len(copies(live)))
             staged = extension.compose(overlay, temp, k, port, token, n_clients, profile_id=profile_id,
-                                       config_tail=tails.get(k, ''))
+                                       config_tail=tail)
             changed = sync(staged, live)
         finally:
             shutil.rmtree(temp, ignore_errors=True)
@@ -217,8 +218,19 @@ def with_left(tail, left):
     return tail + (f'X4LAN_CONFIG.native_gate_inplace_left = {int(left)}\n' if left > 0 else '')
 
 
+def with_again(tail, copy_count):
+    """Ensure the three native_gate_again switches are present when reloading in place (idempotent)."""
+    if copy_count < 1 or 'native_gate_again =' in tail:
+        return tail
+    n = min(DEFAULT_COPIES, max(1, int(copy_count)))
+    return (tail
+            + f'X4LAN_CONFIG.native_gate_again = {n}\n'
+            + 'X4LAN_CONFIG.native_gate_again_evict = true\n'
+            + 'X4LAN_CONFIG.native_gate_again_release_players = true\n')
+
+
 # a periodic save in RUN/saves itself (saves.Collector: c<K>-t<T>.xml, .xml.gz and the sidecar .json)
-PERIODIC_SAVE = re.compile(r'^c\d+-t\d+\.(?:xml(?:\.gz)?|json)$')
+PERIODIC_SAVE = re.compile(r'^(?:[A-Za-z0-9_-]+-)?c\d+-t\d+\.(?:xml(?:\.gz)?|json)$')
 
 
 def archive_saves(run_dir, log=print):

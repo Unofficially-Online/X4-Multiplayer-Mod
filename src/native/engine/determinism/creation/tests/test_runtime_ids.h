@@ -1154,6 +1154,38 @@ static void *test_rid_setatt_object(void) {
     ++rid_mock.setatt_calls;
     return rid_mock.setatt;
 }
+/* Before the seal (a load) the same as in play: a view object's parts take its view list, a ship's stay
+ * shared, a lone frame (no walk) never asks. rqB1: the same parts made before the seal on one PC (shared)
+ * and after it on the other (view) split a resync at step 1. The stacks, objects and IDs: the caller's. */
+static void test_runtime_ids_ui_elements_load(const uint32_t *under, const uint32_t *elsewhere,
+                                              unsigned char *element, unsigned char *other, uint64_t view_id,
+                                              uint64_t shared_id) {
+    const int saved_sealed = rid_sealed;
+    const unsigned saved_depth = rid_load_effect_depth;
+    const LONG saved_local = InterlockedCompareExchange(&rid_local_on, 0, 0);
+    const uint32_t lone[] = {RID_ATTENTION_PART_RVA};
+    rid_sealed = 0;
+    rid_load_effect_depth = 1; /* the rqB1 stack: inside a load effect */
+    InterlockedExchange(&rid_local_on, 1);
+    rid_mock.setatt = other;
+    memcpy(other + 8, &view_id, 8);
+    assert(rid_route_of(under, 8) == RID_ROUTE_VIEW);
+    rid_load_effect_depth = 0; /* the attention part's own walk */
+    assert(rid_route_of(under, 8) == RID_ROUTE_VIEW);
+    assert(rid_route_of(elsewhere, 5) == RID_ROUTE_SHARED && rid_route_of(lone, 1) == RID_ROUTE_SHARED);
+    memcpy(other + 8, &shared_id, 8);
+    assert(rid_route_of(under, 8) == RID_ROUTE_SHARED); /* a shared object's parts */
+    memset(other + 8, 0, 8);
+    rid_mock.setatt = element;
+    assert(rid_route_of(under, 8) == RID_ROUTE_UI);
+    rid_ui_elements_on = 0;
+    assert(rid_route_of(under, 8) == RID_ROUTE_SHARED); /* the rule off: as before */
+    rid_ui_elements_on = 1;
+    rid_mock.setatt = NULL;
+    InterlockedExchange(&rid_local_on, saved_local);
+    rid_load_effect_depth = saved_depth;
+    rid_sealed = saved_sealed;
+}
 static void test_runtime_ids_ui_elements(void) {
     void *(*finder)(void) = rid_setatt_object;
     rid_setatt_object = test_rid_setatt_object;
@@ -1167,6 +1199,7 @@ static void test_runtime_ids_ui_elements(void) {
             0x3d6fc2u};
     const uint32_t elsewhere[] = {0x116922du, 0x115e3bcu, 0x1164552u, 0x75529du, 0x754fffu};
     const LONG64 allocs = rid_ui_element_allocs, misses = rid_ui_element_misses;
+    const uint64_t view_id = RID_LOCAL_VIEW_BLOCK * 0x100000ull + 5u, shared_id = 0x162568u;
     rid_ui_elements_on = 0;
     rid_mock.setatt = element;
     rid_mock.setatt_calls = 0;
@@ -1178,22 +1211,23 @@ static void test_runtime_ids_ui_elements(void) {
     rid_mock.setatt = other;
     assert(!rid_ui_element_route(under, 8) && rid_ui_element_allocs == allocs + 1); /* a ship: shared */
     {
-        uint64_t id = RID_LOCAL_VIEW_BLOCK * 0x100000ull + 5u;
+        uint64_t id = view_id;
         memcpy(other + 8, &id, 8); /* an effect: its view ID's list */
         assert(rid_ui_element_route(under, 8) == RID_ROUTE_VIEW && rid_ui_element_allocs == allocs + 2);
         id = RID_LOCAL_UI_BLOCK * 0x100000ull + 7u;
         memcpy(other + 8, &id, 8);
         assert(rid_ui_element_route(under, 8) == RID_ROUTE_UI);
-        id = 0x162568u;
+        id = shared_id;
         memcpy(other + 8, &id, 8);
         assert(!rid_ui_element_route(under, 8));
         memset(other + 8, 0, 8);
     } /* a shared ID: shared */
     rid_mock.setatt = NULL;
     assert(!rid_ui_element_route(under, 8) && rid_ui_element_misses == misses + 1); /* no frame found */
+    test_runtime_ids_ui_elements_load(under, elsewhere, element, other, view_id, shared_id);
     rid_ui_elements_on = 0;
     rid_setatt_object = finder;
-    printf("runtime IDs UI elements: under SetAttention's handler a U::UIElement's allocation takes the UI list, others and other stacks stay PASS\n");
+    printf("runtime IDs UI elements: under SetAttention's handler a U::UIElement's allocation takes the UI list, others and other stacks stay; the same in a load PASS\n");
 }
 static void test_runtime_ids_rows(void) {
     const int saved_mode = rid_mode, saved_sealed = rid_sealed;

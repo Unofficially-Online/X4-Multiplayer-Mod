@@ -239,7 +239,7 @@ class LadderAndFrameReserveTests(unittest.TestCase):
 
     def test_headroom_ladder_and_asymmetric_hysteresis(self):
         p = tick_rate.RatePolicy(20, 60, rate_60hz=True)
-        self.assertEqual((p.keep, p.up, p.down_settle, p.up_settle, p.warmup_epochs), (0.95, 0.88, 4, 6, 3))
+        self.assertEqual((p.keep, p.up, p.down_settle, p.up_settle, p.warmup_epochs), (0.95, 0.88, 4, 4, 3))
 
         # At 14.0 ms (<= 0.88 * 16.667 = 14.667 ms), climbs cleanly along the ladder to 60 Hz.
         hz, hist = self.run_policy(p, 25, lambda t: 14.0, 45.0, net_max_hz=75.0)
@@ -409,8 +409,9 @@ class RelayCliOptInTests(unittest.TestCase):
         self.assertEqual(tick_rate.rate_start_hz(default=25, environ={'X4LS_RATE_60HZ': '1', 'X4LS_RATE_START_HZ': '45'}), 45)
         self.assertEqual(tick_rate.rate_start_hz(default=25, environ={'X4LS_RATE_60HZ': '1'}, lookahead=12, rtt_ms=150), 60)
         self.assertEqual(tick_rate.rate_start_hz(default=25, environ={'X4LS_RATE_60HZ': '1'}, lookahead=8, rtt_ms=150), 45)
+        self.assertEqual(tick_rate.rate_start_hz(default=25, environ={'X4LS_RATE_60HZ': '1', 'X4LS_RATE_START_HZ': '99'}), 99)
         with self.assertRaises(ValueError):
-            tick_rate.rate_start_hz(default=25, environ={'X4LS_RATE_60HZ': '1', 'X4LS_RATE_START_HZ': '99'})
+            tick_rate.rate_start_hz(default=25, environ={'X4LS_RATE_60HZ': '1', 'X4LS_RATE_START_HZ': '121'})
 
         with mock.patch.dict(os.environ, {'X4LS_RATE_60HZ': '1', 'X4LS_RATE_START_HZ': '50'}):
             self.assertEqual(launcher_session.adaptive_start_hz(), 50)

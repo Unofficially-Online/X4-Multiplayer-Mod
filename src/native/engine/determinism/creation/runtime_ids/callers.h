@@ -166,14 +166,16 @@ static void rid_ai_name(char out[RID_CUE]) {
 #endif
 #ifndef RID_OWN_PLATFORM
 /* The X4 return addresses of an allocation, innermost first (AssignNewID's caller is its return address);
- * before sealing, walk the stack for effects, junctions and potential display instances. */
+ * before sealing, walk the stack for effects, junctions, potential display instances, action containers and
+ * attention parts. */
 static unsigned rid_frames_of(void *caller, uint32_t *frames) {
     const uintptr_t low = (uintptr_t)image, high = low + 0x6fa9000u;
     unsigned n = 0;
     const int in_image = (uintptr_t)caller >= low && (uintptr_t)caller < high;
     const uint32_t rva = in_image ? (uint32_t)X4R(caller) : 0;
     if (rid_sealed || rid_load_effect_depth ||
-        (in_image && (rva == RID_LOAD_STACK_RVA || rva == RID_JUNCTION_RVA || rva == RID_ACTION_ID_RVA))) {
+        (in_image && (rva == RID_LOAD_STACK_RVA || rva == RID_JUNCTION_RVA || rva == RID_ACTION_ID_RVA ||
+                      rva == RID_ATTENTION_PART_RVA))) {
         void *stack[RID_STACK];
         const USHORT got = unwind_capture(0, RID_STACK, stack, NULL);
         for (USHORT i = 0; i < got; i++) {

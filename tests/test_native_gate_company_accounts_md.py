@@ -69,5 +69,52 @@ class CompanyAccountsTests(unittest.TestCase):
         self.assertEqual(sets[0].getparent().get('value'), '$Owner == faction.player')
 
 
+@unittest.skipIf(etree is None, 'needs lxml')
+class CompanyBuildManagersTests(unittest.TestCase):
+    """The owner's station that took no plan (19 Dec, player 2, own companies): its build storage had no manager, so X4's
+    build script never ran there (three test saves: player 1's storages 4 of 4 with a manager, player 2's 0 of 5)."""
+
+    def test_every_client_for_each_companys_storage_without_a_manager(self):
+        c = cue(IDENTITY, 'CompanyBuildManagers')
+        self.assertEqual((c.get('instantiate'), c.xpath('conditions/*/@value')), ('true', ['State.$ready']))
+        self.assertTrue(c.get('checkinterval'))
+        self.assertIn('$f.hasownaccount', c.xpath('actions/do_all/do_if')[0].get('value'))
+        guard = c.xpath('.//assign_control_entity')[0].getparent().get('value')
+        self.assertIn('not @$b.controlentity.{controlpost.manager}', guard)
+        self.assertIn('$b.owner == $f', guard)
+
+    def test_the_manager_is_the_companys_and_takes_the_storages_post(self):
+        c = cue(IDENTITY, 'CompanyBuildManagers')
+        self.assertEqual(c.xpath('.//create_cue_actor/owner/@exact'), ['$f'])
+        self.assertEqual(c.xpath('.//create_cue_actor/select/@tags'), ['controlpost.manager.tag'])
+        post = c.xpath('.//assign_control_entity')[0]
+        self.assertEqual((post.get('object'), post.get('post')), ('$b', 'controlpost.manager'))
+        self.assertIsNone(post.get('init'))        # X4 starts the post's own script (build.buildstorage)
+
+    def test_the_waiting_plans_are_dropped_never_carried_out(self):
+        # main's ruling (19 Dec 13:09): the presses X4 never answered are attempts, not a decision (in the owner's save the
+        # newest of 16 would have removed six built modules by itself): all dropped, the station keeps its present plan,
+        # and the player's NEXT Confirm is taken by X4's script through the new manager
+        c = cue(IDENTITY, 'CompanyBuildManagers')
+        self.assertEqual(c.xpath('.//process_build'), [])
+        drop = c.xpath('.//remove_build')
+        self.assertEqual(len(drop), 1)
+        self.assertEqual((drop[0].get('object'), drop[0].get('build')), ('$b', '$waiting.{$k}'))
+        loop = drop[0].getparent()
+        self.assertEqual((loop.tag, loop.get('exact'), loop.get('counter')), ('do_all', '$waiting.count', '$k'))
+        # a copy of the queue taken before the drops, and only once the storage has its manager
+        self.assertEqual(c.xpath('.//set_value[@name="$waiting"]/@exact'), ['$b.builds.queued'])
+        self.assertIn('controlpost.manager', loop.getparent().get('value'))
+        # only where a manager was missing: X4's script answers every plan of a staffed storage itself
+        self.assertIs(loop.getparent().getparent(), c.xpath('.//assign_control_entity')[0].getparent())
+
+    def test_one_row_with_the_count(self):
+        c = cue(IDENTITY, 'CompanyBuildManagers')
+        rows = c.xpath('.//debug_text/@text')
+        self.assertEqual(len(rows), 1)
+        for field in ('slot=', 'storage=', 'manager=', 'waiting=', 'dropped=', 'left=', 'planned='):
+            self.assertIn(field, rows[0])
+
+
 if __name__ == '__main__':
     unittest.main()

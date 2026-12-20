@@ -46,7 +46,7 @@ fn shift_write(shift: u8) -> bool {
 }
 
 /// The shift that makes X4's division `divisor` (X4's own for any other).
-fn shift_of(divisor: u32) -> u8 {
+pub(crate) fn shift_of(divisor: u32) -> u8 {
     if divisor == DIVISOR_FORTIETH {
         SHIFT_FORTIETH
     } else if divisor == DIVISOR_TWENTIETH {
@@ -54,6 +54,32 @@ fn shift_of(divisor: u32) -> u8 {
     } else {
         SHIFT_X4
     }
+}
+
+/// The divisor represented by `shift` in Gravidar::Run (`10`, `20`, or `40`; `0` for any unknown shift).
+pub(crate) const fn divisor_of(shift: u8) -> u32 {
+    match shift {
+        SHIFT_X4 => DIVISOR_X4,
+        SHIFT_TWENTIETH => DIVISOR_TWENTIETH,
+        SHIFT_FORTIETH => DIVISOR_FORTIETH,
+        _ => 0,
+    }
+}
+
+/// The active divisor currently patched into Gravidar::Run (`10`, `20`, or `40`; `0` if invalid).
+pub(crate) fn active_divisor() -> u32 {
+    divisor_of(STATE.now.get())
+}
+
+/// How many sectors Gravidar::Run scans in one turn for `count` sectors at `divisor` (`10`, `20`, or `40`).
+/// Matches X4's `mul 0xcccccccccccccccd; shr rsi, shift; max(1)`.
+pub(crate) const fn step_for(count: u64, divisor: u32) -> u64 {
+    let div = match divisor {
+        DIVISOR_X4 | DIVISOR_TWENTIETH | DIVISOR_FORTIETH => divisor as u64,
+        _ => DIVISOR_X4 as u64,
+    };
+    let n = count / div;
+    if n != 0 { n } else { 1 }
 }
 
 /// ai_sched_frame, the worker idle and its cursor checked: the divisor of the pass about to be kicked written
@@ -106,6 +132,7 @@ pub fn restore() {
     shift_write(SHIFT_X4);
     c_api::schedule_turn_clear();
     c_api::schedule_divisor_set(u64::from(DIVISOR_X4));
+    STATE.every.set(0);
     STATE.divisor.set(0);
 }
 
@@ -132,4 +159,38 @@ pub fn arm(divisor: u32, every: u32) -> bool {
     STATE.divisor.set(divisor);
     c_api::schedule_turn_set();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exact x64 `mul 0xcccccccccccccccd; shr rsi, shift; max(1)` arithmetic from `Gravidar::Run` (`0x10aefd5..0x10aefed`).
+    fn x4_run_step(count: u64, shift: u8) -> u64 {
+        let high = ((u128::from(count) * 0xcccc_cccc_cccc_cccd_u128) >> 64) as u64;
+        (high >> shift).max(1)
+    }
+
+    #[test]
+    fn shift_and_divisor_roundtrip_and_match_x4_arithmetic() {
+        for &(divisor, shift) in &[
+            (DIVISOR_X4, SHIFT_X4),
+            (DIVISOR_TWENTIETH, SHIFT_TWENTIETH),
+            (DIVISOR_FORTIETH, SHIFT_FORTIETH),
+        ] {
+            assert_eq!(shift_of(divisor), shift);
+            assert_eq!(divisor_of(shift), divisor);
+            for count in 0..=4096u64 {
+                assert_eq!(
+                    step_for(count, divisor),
+                    x4_run_step(count, shift),
+                    "mismatch for count={count}, divisor={divisor}, shift={shift}"
+                );
+            }
+        }
+        assert_eq!(divisor_of(0), 0);
+        assert_eq!(divisor_of(2), 0);
+        assert_eq!(divisor_of(6), 0);
+        assert_eq!(active_divisor(), DIVISOR_X4);
+    }
 }

@@ -397,6 +397,9 @@ class Preparer:
         why = self.blocked()
         if why:
             return why
+        from . import rejoin
+        if rejoin.resync_running():   # a capture X4 beside a resync's save, preparation and load: never (19 Dec)
+            return 'a resync runs'
         others = self.busy_now()
         if others:
             return 'a game is hosted, joined or played (' + ', '.join(f'{pid}: {phase}' for pid, phase in sorted(others.items())) + ')'

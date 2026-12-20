@@ -13,5 +13,8 @@ pub const COURSE_RETURN: u32 = 0xa32fe3;
 /// An object's action container after assigning one action's runtime ID (made at the first ask; a client's own
 /// message listener or UI asks it during a load too).
 pub const ACTION_ID: u32 = 0x350ecb;
+/// The allocator of the parts an object's attention change makes (under SetAttention's handler, among other askers):
+/// a load walks its stack so that a view object's parts take that object's list there too.
+pub const ATTENTION_PART: u32 = 0x116922d;
 /// UI element constructor and display instance factory before the first frame.
 pub const DISPLAY_PATH: [u32; 6] = [LOAD_STACK, 0x7429dc, 0x80d42e, 0x8e26ca, 0x86936c, 0xaf0fc0];

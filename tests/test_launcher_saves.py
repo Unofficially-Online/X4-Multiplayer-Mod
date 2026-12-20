@@ -235,5 +235,30 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index('--save-every') + 1], '0')
 
 
+class CrossDeviceMoveTest(unittest.TestCase):
+    def test_move_replace_falls_back_to_copy_on_exdev(self):
+        import errno
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 's11040.xml.gz'
+            dst = root / 'milestones' / 'terran_cadet-M2-slot3.xml.gz'
+            dst.parent.mkdir(parents=True)
+            src.write_bytes(b'save-bytes-cross-mount')
+            real_replace = Path.replace
+
+            def fake_replace(self_path, target):
+                if self_path == src:
+                    raise OSError(errno.EXDEV, 'Invalid cross-device link')
+                return real_replace(self_path, target)
+
+            with mock.patch.object(Path, 'replace', fake_replace):
+                saves._move_replace(src, dst)
+            self.assertFalse(src.exists())
+            self.assertEqual(dst.read_bytes(), b'save-bytes-cross-mount')
+            self.assertFalse((dst.parent / (dst.name + '.part')).exists())
+
+
 if __name__ == '__main__':
     unittest.main()

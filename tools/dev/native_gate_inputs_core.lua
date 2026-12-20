@@ -264,7 +264,8 @@ function K.mux(log)
   assert(K.KIND[name],'unknown input section '..tostring(name))
   assert(type(owner)=='string' and owner:match('^[a-z][a-z0-9_]*$'),'input section owner tag must be an identifier')
   assert(type(adapter)=='table' and (adapter.apply==nil or type(adapter.apply)=='function') and
-   (adapter.proposal==nil or type(adapter.proposal)=='function') and (adapter.refused==nil or type(adapter.refused)=='function'),
+   (adapter.proposal==nil or type(adapter.proposal)=='function') and (adapter.refused==nil or type(adapter.refused)=='function') and
+   (adapter.reserve==nil or type(adapter.reserve)=='function'),
    'invalid input section adapter '..name)
   local old=M.sections[name]
   assert(not old or old.owner==owner,'input section '..name..' is owned by '..(old and old.owner or '?'))
@@ -367,24 +368,39 @@ function K.mux(log)
   if tick==M.proposed then return M.cache end
   assert(integer(tick,1,4294967295) and tick>M.proposed,'input mux proposal tick must increase')
   M.proposed=tick
-  local chosen,used={},2
+  local chosen,used,late={},2,{}
+  local function offer(name,section,budget)
+   local hex=section.adapter.proposal(tick,2*budget)
+   if hex~=nil and hex~='' then
+    local ok,why=K.section_ok(name,hex)
+    assert(ok,'invalid '..name..' proposal: '..tostring(why))
+    if #hex/2>budget then
+     M.overflows=M.overflows+1
+     log('INPUT_MUX_OVERFLOW tick='..tick..' section='..name..' bytes='..(#hex/2)..' budget='..budget)
+     if section.adapter.refused then section.adapter.refused(tick,'overflow') end
+    else
+     chosen[name]=hex;used=used+2+#hex/2
+    end
+   end
+  end
   for _,name in ipairs(M.priority) do
    local section=M.sections[name]
    if section and section.adapter.proposal then
     local budget=K.MAX_BYTES-used-2
-    local hex=section.adapter.proposal(tick,2*budget)
-    if hex~=nil and hex~='' then
-     local ok,why=K.section_ok(name,hex)
-     assert(ok,'invalid '..name..' proposal: '..tostring(why))
-     if #hex/2>budget then
-      M.overflows=M.overflows+1
-      log('INPUT_MUX_OVERFLOW tick='..tick..' section='..name..' bytes='..(#hex/2)..' budget='..budget)
-      if section.adapter.refused then section.adapter.refused(tick,'overflow') end
-     else
-      chosen[name]=hex;used=used+2+#hex/2
-     end
+    -- A section that can fill (adapter.reserve: the UI replay, whose long transfers' parts grow into the room)
+    -- holds here the bytes it would take at its place and proposes last, into them and the room no other
+    -- section took: every other section keeps the room it had. nil: no reserve this tick, proposed at its place.
+    local held=section.adapter.reserve and section.adapter.reserve(tick,2*budget)
+    if held==nil then
+     offer(name,section,budget)
+    elseif held>0 and held<=budget then
+     late[#late+1]={name=name,section=section,held=held};used=used+2+held
     end
    end
+  end
+  for _,l in ipairs(late) do
+   used=used-2-l.held
+   offer(l.name,l.section,K.MAX_BYTES-used-2)
   end
   M.cache=assert(K.encode(chosen))
   return M.cache

@@ -199,6 +199,27 @@ class PackJobTests(unittest.TestCase):
         with self.assertRaises(savepack.PackError):
             savepack.PackJob(text, self.root / 'x.pack').wait(every=0.01)
 
+    def test_other_zlib_runtime_unpacks_verified_xml(self):
+        from unittest import mock
+        save = self.root / 'cross.xml.gz'
+        with gzip.open(save, 'wb', compresslevel=1) as f:
+            f.write(self.xml)
+        packed = self.root / 'cross.pack'
+        header = savepack.pack(save, packed)
+        self.assertEqual(header['xml_sha256'], hashlib.sha256(self.xml).hexdigest())
+        # Simulate Linux zlib-ng producing different deflate bytes (level 6 vs level 1) for the exact same XML.
+        orig_deflater = savepack.deflater
+        with mock.patch.object(savepack.zlib, 'ZLIB_RUNTIME_VERSION', '1.3.1.zlib-ng'), \
+                mock.patch.object(savepack, 'deflater', lambda _lvl: orig_deflater(6)):
+            with self.assertRaises(savepack.PackError) as ctx:
+                savepack.unpack(packed, self.root / 'strict.xml.gz', expect_sha=header['sha256'])
+            self.assertIn('zlib-ng', str(ctx.exception))
+            out = savepack.unpack(packed, self.root / 'cross-out.xml.gz', expect_sha=header['sha256'],
+                                  allow_other_zlib=True)
+        self.assertNotEqual(out.read_bytes(), save.read_bytes())
+        with gzip.open(out, 'rb') as f:
+            self.assertEqual(f.read(), self.xml)
+
 
 if __name__ == '__main__':
     unittest.main()

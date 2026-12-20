@@ -29,7 +29,7 @@ static int lua_first_wait(lua_State *L) {
 
 static int lua_lookahead_adaptive(lua_State *L) {
     double k = p_lua_tonumber(L, 1);
-    p_lua_pushnumber(L, isfinite(k) && floor(k) == k && k >= 1 && k <= GATE_LOOKAHEAD_MAX && p_lua_rawseti &&
+    p_lua_pushnumber(L, isfinite(k) && floor(k) == k && k >= 1 && k <= 24 && p_lua_rawseti &&
                                 adapt_configure((unsigned)k));
     return 1;
 }

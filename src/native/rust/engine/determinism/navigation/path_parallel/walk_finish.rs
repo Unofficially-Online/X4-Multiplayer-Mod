@@ -5,6 +5,7 @@
 //! schedule.
 use core::mem::offset_of;
 
+use x4::c::{slice, slice_mut};
 use x4::mem::prefetch;
 use x4::{Address, Cell, Ordering, gate, os, perf_hooks};
 
@@ -13,8 +14,8 @@ use super::groups_run::spin;
 use super::keyed_turns::keyed_cheap_fast;
 use super::map_find::{find_at, map_get_at, map_put_at, slot_at, slot_of_masked, union_at};
 use super::state::STATE;
-use super::tables_make::{TOKEN_AUX, task_at, token_index, us};
-use super::types::{Group, MAP, MAX_BATCHES, MAX_TASKS, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
+use super::tables_make::{TOKEN_AUX, token_index, us};
+use super::types::{Group, MAP, MAX_BATCHES, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
 
 /// FNV-1a's offset basis.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -30,8 +31,8 @@ const SLOT_RING_LEN: usize = 16;
 const SLOT_RING_MASK: usize = SLOT_RING_LEN - 1;
 /// Relative cost weight of a full update vs a cheap update for LPT group scheduling (`X4MP_OWN_PATH=2`).
 const FULL_WORK_WEIGHT: u32 = 4;
-/// Largest group size that fits the weighted counting-sort table inside `root_group` (`MAX_TASKS` entries).
-const MAX_WEIGHTED_LARGEST: u32 = (MAX_TASKS as u32 - 1) / FULL_WORK_WEIGHT;
+/// L1-resident direct counting buckets (`0..128`) for `radix_schedule`; larger keys use the sorted overflow tail.
+const RADIX_BUCKETS: usize = 128;
 
 /// Active token address for helper-overlapped parallel `batch_hashes` (0 when synchronous).
 static ACTIVE_HASH_TOKEN: Cell<usize> = Cell::new(0);
@@ -373,116 +374,177 @@ pub fn walk_finish() -> bool {
     true
 }
 
-/// Work-weighted LPT bucket for `make_schedule` (`X4MP_OWN_PATH=2`): full updates weigh `FULL_WORK_WEIGHT`
-/// vs 1 for cheap updates so the heaviest full formations launch at `t = 0`, full singletons before cheap.
-pub(super) fn work_slot(largest: u32, count: u32, full_count: u32) -> u32 {
-    let max_work = largest.saturating_mul(FULL_WORK_WEIGHT);
-    let full = full_count.min(count);
-    let work = count.saturating_add(full.saturating_mul(FULL_WORK_WEIGHT - 1));
-    max_work.saturating_sub(work)
+/// Sort key for group `g`: work-weighted (`count + full * (FULL_WORK_WEIGHT - 1)`) when `prioritize_full` is
+/// enabled, or plain group size `count` otherwise.
+#[inline]
+pub(super) fn schedule_key(g: Group, prioritize_full: bool) -> u32 {
+    if prioritize_full {
+        let full = g.pad.min(g.count);
+        g.count.saturating_add(full.saturating_mul(FULL_WORK_WEIGHT - 1))
+    } else {
+        g.count
+    }
 }
 
-/// Fallback counting-sort bucket when weighted buckets exceed table size or in legacy size-only mode.
-pub(super) fn priority_slot(largest: u32, count: u32, first_cheap: u8, prioritize_full: bool) -> u32 {
-    if prioritize_full && count == 1 && first_cheap != 0 { largest } else { largest.saturating_sub(count) }
+/// Deterministic 2-pass counting/radix bucket sort of `groups` into `schedule` using `keys` as scratch:
+/// keys in `0..128` scatter in O(N) through L1-resident stack buckets; overflow keys `>= 128` are placed at
+/// the front and sorted deterministically by `(key desc, orig_idx asc)`.
+pub(super) fn radix_schedule(groups: &[Group], keys: &mut [u32], schedule: &mut [u32], prioritize_full: bool) {
+    let n = groups.len();
+    if n == 0 || keys.len() < n || schedule.len() < n {
+        return;
+    }
+    let mut counts = [0u32; RADIX_BUCKETS];
+    let mut overflow = 0usize;
+    for (i, (&g, key_slot)) in groups.iter().zip(keys[..n].iter_mut()).enumerate() {
+        let k = schedule_key(g, prioritize_full);
+        *key_slot = k;
+        if (k as usize) < RADIX_BUCKETS {
+            counts[k as usize] += 1;
+        } else {
+            schedule[overflow] = i as u32;
+            overflow += 1;
+        }
+    }
+    if overflow > 1 {
+        schedule[..overflow]
+            .sort_unstable_by(|&a, &b| keys[b as usize].cmp(&keys[a as usize]).then_with(|| a.cmp(&b)));
+    }
+    let mut offsets = [0u32; RADIX_BUCKETS];
+    let mut at = overflow as u32;
+    for b in (0..RADIX_BUCKETS).rev() {
+        offsets[b] = at;
+        at += counts[b];
+    }
+    for (i, &k) in keys[..n].iter().enumerate() {
+        if (k as usize) < RADIX_BUCKETS {
+            let slot = &mut offsets[k as usize];
+            let pos = *slot as usize;
+            *slot = (pos + 1) as u32;
+            schedule[pos] = i as u32;
+        }
+    }
 }
 
-/// The schedule: indices of the groups. Largest first balances the workers (a counting sort by size, then
-/// index); forward and reverse (by first task) are the order tests. The order does not change the result.
+/// The schedule: indices of the groups. Largest first balances the workers (deterministic 2-pass counting/radix
+/// bucket sort by key descending, then index ascending); forward and reverse (by first task) are the order
+/// tests. The order does not change the result.
 pub fn make_schedule(order: i32) {
     let n = STATE.ngroups.get();
     if n == 0 {
         return;
     }
-    let schedule = STATE.tables.schedule.get();
+    let schedule_ptr = STATE.tables.schedule.get();
     if order != ORDER_SIZE {
         for i in 0..n {
-            word(schedule, i).store_plain::<u32>(if order == ORDER_REVERSE { n - 1 - i } else { i });
+            word(schedule_ptr, i).store_plain::<u32>(if order == ORDER_REVERSE { n - 1 - i } else { i });
         }
         return;
     }
-    // the root map is free once the groups are built: it holds the counting sort's starts
-    let start = STATE.tables.root_group.get();
-    let largest = STATE.timings.last_largest.get();
+    // `root_group` is free once `groups_build` finishes: reuse it as the per-group key scratch buffer.
+    let len = n as usize;
+    let groups = slice(STATE.tables.groups.get(), len);
+    let keys = slice_mut(STATE.tables.root_group.get(), len);
+    let schedule = slice_mut(schedule_ptr, len);
     let prioritize_full = perf_hooks::m2_own_path_mode() == 2;
-    let use_weighted = prioritize_full && largest > 0 && largest <= MAX_WEIGHTED_LARGEST;
-    let max_bucket = if use_weighted { largest * FULL_WORK_WEIGHT } else { largest };
-    for d in 0..=max_bucket {
-        word(start, d).store_plain::<u32>(0);
-    }
-    let groups_base = Address::new(STATE.tables.groups.get() as usize);
-    let slot = |i: u32| {
-        let g = groups_base.offset(i as usize * size_of::<Group>()).load_plain::<Group>();
-        if use_weighted {
-            work_slot(largest, g.count, g.pad)
-        } else {
-            let cheap = if prioritize_full && g.count == 1 {
-                task_at(g.first).offset(offset_of!(Task, cheap)).load_plain::<u8>()
-            } else {
-                0
-            };
-            priority_slot(largest, g.count, cheap, prioritize_full)
-        }
-    };
-    for i in 0..n {
-        let s = word(start, slot(i));
-        s.store_plain::<u32>(s.load_plain::<u32>() + 1);
-    }
-    let mut at = 0u32;
-    for d in 0..=max_bucket {
-        let s = word(start, d);
-        let c = s.load_plain::<u32>();
-        s.store_plain::<u32>(at);
-        at += c;
-    }
-    for i in 0..n {
-        let s = word(start, slot(i));
-        let place = s.load_plain::<u32>();
-        word(schedule, place).store_plain::<u32>(i);
-        s.store_plain::<u32>(place + 1);
-    }
+    radix_schedule(groups, keys, schedule, prioritize_full);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FULL_WORK_WEIGHT, priority_slot, work_slot};
+    use super::{Group, radix_schedule, schedule_key};
 
-    /// `X4MP_OWN_PATH=2` weighted LPT places heavy full formations first, full singletons before cheap.
-    #[test]
-    fn work_slot_orders_heaviest_full_groups_first_and_cheap_singletons_last() {
-        let largest = 20u32;
-        let full_20 = work_slot(largest, 20, 20);
-        let full_10 = work_slot(largest, 10, 10);
-        let cheap_20 = work_slot(largest, 20, 0);
-        let mixed_10 = work_slot(largest, 10, 3);
-        let full_1 = work_slot(largest, 1, 1);
-        let cheap_2 = work_slot(largest, 2, 0);
-        let cheap_1 = work_slot(largest, 1, 0);
-        assert_eq!(full_20, 0);
-        assert!(full_20 < full_10);
-        assert!(full_10 < cheap_20);
-        assert!(cheap_20 < mixed_10);
-        assert!(mixed_10 < full_1);
-        assert!(full_1 < cheap_2);
-        assert!(cheap_2 < cheap_1);
-        assert_eq!(cheap_1, largest * FULL_WORK_WEIGHT - 1);
-        // Clamps malformed `full_count > count` safely without underflow.
-        assert_eq!(work_slot(largest, 5, 99), work_slot(largest, 5, 5));
+    /// Helper constructing a synthetic group with `(count, full_count)`.
+    const fn mk(count: u32, full_count: u32) -> Group {
+        Group { first: 0, last: 0, count, pad: full_count }
     }
 
-    /// Fallback `priority_slot` puts multi-agent groups first, full singletons next, cheap singletons last.
+    /// Reference deterministic ordering `(key desc, orig_idx asc)` for cross-checking `radix_schedule`.
+    fn reference_order(groups: &[Group], prioritize_full: bool, out: &mut [u32]) {
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = i as u32;
+        }
+        out.sort_by(|&a, &b| {
+            let ka = schedule_key(groups[a as usize], prioritize_full);
+            let kb = schedule_key(groups[b as usize], prioritize_full);
+            kb.cmp(&ka).then_with(|| a.cmp(&b))
+        });
+    }
+
+    /// Weighted `schedule_key` ranks heavy full formations first, full singletons before cheap, and clamps malformed pad.
     #[test]
-    fn priority_slot_orders_full_singletons_before_cheap_singletons() {
-        let largest = 5u32;
-        assert_eq!(priority_slot(largest, 5, 0, true), 0);
-        assert_eq!(priority_slot(largest, 2, 0, true), 3);
-        assert_eq!(priority_slot(largest, 1, 0, true), 4);
-        assert_eq!(priority_slot(largest, 1, 1, true), 5);
-        // Default mode (`prioritize_full == false`) keeps legacy size-only buckets unchanged.
-        assert_eq!(priority_slot(largest, 1, 0, false), 4);
-        assert_eq!(priority_slot(largest, 1, 1, false), 4);
-        // Degenerate all-singleton pass (`largest == 1`) still separates full (0) before cheap (1).
-        assert_eq!(priority_slot(1, 1, 0, true), 0);
-        assert_eq!(priority_slot(1, 1, 1, true), 1);
+    fn schedule_key_orders_weighted_full_and_clamps_pad() {
+        let full_20 = schedule_key(mk(20, 20), true);
+        let full_10 = schedule_key(mk(10, 10), true);
+        let cheap_20 = schedule_key(mk(20, 0), true);
+        let mixed_10 = schedule_key(mk(10, 3), true);
+        let full_1 = schedule_key(mk(1, 1), true);
+        let cheap_2 = schedule_key(mk(2, 0), true);
+        let cheap_1 = schedule_key(mk(1, 0), true);
+        assert!(full_20 > full_10);
+        assert!(full_10 > cheap_20);
+        assert!(cheap_20 > mixed_10);
+        assert!(mixed_10 > full_1);
+        assert!(full_1 > cheap_2);
+        assert!(cheap_2 > cheap_1);
+        assert_eq!(schedule_key(mk(5, 99), true), schedule_key(mk(5, 5), true));
+        assert_eq!(schedule_key(mk(5, 5), false), 5);
+        assert_eq!(schedule_key(mk(1, 1), false), 1);
+    }
+
+    /// 2-pass radix/counting sort matches reference `(key desc, orig_idx asc)` across small buckets and overflow tail.
+    #[test]
+    fn radix_schedule_matches_reference_across_buckets_and_overflow() {
+        let groups = [
+            mk(1, 0),
+            mk(128, 0),
+            mk(5, 2),
+            mk(512, 10),
+            mk(1, 1),
+            mk(127, 0),
+            mk(128, 0),
+            mk(0, 0),
+            mk(300, 300),
+            mk(5, 0),
+            mk(40, 40),
+            mk(127, 127),
+            mk(1, 0),
+            mk(512, 10),
+            mk(2, 0),
+            mk(129, 1),
+        ];
+        for prioritize_full in [false, true] {
+            let mut keys = [0u32; 16];
+            let mut actual = [0u32; 16];
+            let mut expected = [0u32; 16];
+            radix_schedule(&groups, &mut keys, &mut actual, prioritize_full);
+            reference_order(&groups, prioritize_full, &mut expected);
+            assert_eq!(actual, expected, "mismatch for prioritize_full={prioritize_full}");
+        }
+    }
+
+    /// Large mixed pass (512 groups with ties, singletons, and multiple overflows) matches reference bit-for-bit.
+    #[test]
+    fn radix_schedule_deterministic_on_large_mixed_pass() {
+        let mut groups = [mk(0, 0); 512];
+        let mut state = 0x1234_5678u32;
+        for g in &mut groups {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let count = match state & 15 {
+                0 => 128 + (state >> 20) % 600,
+                1..=3 => 2 + (state >> 16) % 126,
+                _ => 1,
+            };
+            let full = (state >> 8) % (count + 1);
+            *g = mk(count, full);
+        }
+        for prioritize_full in [false, true] {
+            let mut keys = [0u32; 512];
+            let mut actual = [0u32; 512];
+            let mut expected = [0u32; 512];
+            radix_schedule(&groups, &mut keys, &mut actual, prioritize_full);
+            reference_order(&groups, prioritize_full, &mut expected);
+            assert_eq!(actual, expected, "large mismatch for prioritize_full={prioritize_full}");
+        }
     }
 }

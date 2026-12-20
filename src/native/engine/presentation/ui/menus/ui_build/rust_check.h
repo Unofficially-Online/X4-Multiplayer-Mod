@@ -112,6 +112,7 @@ _Static_assert(_Generic(&(uicons_ready), volatile int *: 1, default: 0) == 0, "c
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_note), void (const char *what, const char *why)), "c_api.rs function uibuild_note: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_flush), int (const char *reason)), "c_api.rs function uibuild_flush: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_before_push), void (unsigned op)), "c_api.rs function uibuild_before_push: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_part_head), unsigned (void)), "c_api.rs function uibuild_part_head: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_event_ok), int (unsigned slot, unsigned op, const uint8_t *data, unsigned n, const char **why)), "c_api.rs function uibuild_event_ok: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_part), int (unsigned slot, const uint8_t *data, unsigned n, const char **why)), "c_api.rs function uibuild_part: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_lua_done), int (unsigned slot, int ok)), "c_api.rs function uibuild_lua_done: not the C prototype");

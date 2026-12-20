@@ -22,7 +22,7 @@
  *   ptf_window(from, to)                gate.path_transforms(mode, from, to): the row window, before arming
  *   ptf_window_all_arm()                gate.path_transforms_rows_all: before arming
  *   ptf_dock_rows_arm()                 gate.path_transforms_dock_rows: before arming
- *   ptf_hook0 .. ptf_hook8              called by X4 through the page's stubs at the nine sites: pathing
+ *   ptf_hook0 .. ptf_hook15             called by X4 through the page's stubs at the sixteen sites: pathing
  *                                       jobs and the Steering step, on any thread that runs them
  *   ptf_gate_note(model, time, cheap)   determinism/flight/flight.h: the start of every Steering update
  *   ptf_check()                         every gate tick: no failure and the sites ours, else stop 180

@@ -123,6 +123,23 @@ PLOTS = {
              # script ops cover_look, cover_ui, cover_button, cover_key, cover_blow)
              'debug': ('Activate_Story', 'DEBUG_Setup_Wingmate', 'DEBUG_New_Cover_Ability')},
 }
+# The headquarters plot of a slot whose start comes with the headquarters (ON BY DEFAULT in own companies, 19 Dec: player
+# 2's headquarters had no office and no mentor, the owner's game): X4's own root cue reads the start's story states into
+# these variables (gamestart.storystate, the game's start: player 1's), and its first step takes the headquarters path
+# for a start that sets one of them (the faction's headquarters found or made, its research module named, Boso Ta's lab
+# and the player office made on it as persistent interiors, Boso placed in his lab, research unlocked). A slot's copy sets
+# them from its own start's states (hq_sets), so its first step is what X4 does for player 1 on that start.
+HQ = 'hq'
+HQ_STATES = {'$story_hq_boso': 'story_hq_boso', '$story_hq_dal': 'story_hq_dal'}
+# Globals of the player's own characters the plot writes or signals: a slot's copy has its own (<name>_P<slot>), so player
+# 1's stories keep player 1's characters. md.$PersistentCharacters.$BosoTa: the plot's mentor (the diplomacy, the research
+# stories and the ship manager talk to that Boso Ta and ask whether he is in player.headquarters); $DalBusta: the
+# diplomat of player 1's diplomacy story, whom the plot tells of a new lab (signal 'new_hq_interior': he would move into
+# the other player's headquarters; the owner's game has him).
+HQ_OWN = ('md.$PersistentCharacters.$BosoTa', 'md.$PersistentCharacters.$DalBusta')
+SET_NAME = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*')
+SET_VALUES = ('true', 'false')
+OWN_NAME = re.compile(r'(md|global)\.\$[A-Za-z_][A-Za-z0-9_]*(\.\$[A-Za-z_][A-Za-z0-9_]*)*')
 STORY = 'story'   # the plot id of a start's own story played as a slot's copy (the catalog's start script)
 STORY_FILE = re.compile(r'gs_[a-z0-9_]+\.xml')
 START = re.compile(r'[a-z][a-z0-9_]*')   # a gamestart id
@@ -234,6 +251,25 @@ def check_links(links, script, slot):
 def watch_form(value):
     """A 'watch' field as an entry may hold it: absent (None) or one of WATCH_FORMS, an int."""
     return value is None or (type(value) is int and value in WATCH_FORMS)
+
+
+def own_form(value):
+    """A 'keep' field as an entry may hold it: a list of globals (OWN_NAME) without repeats."""
+    return (isinstance(value, list) and bool(value) and len(set(value)) == len(value) and
+            all(isinstance(n, str) and OWN_NAME.fullmatch(n) for n in value))
+
+
+def set_form(value):
+    """A 'set' field as an entry may hold it: {root cue variable: 'true' or 'false'} (a start's story states)."""
+    return (isinstance(value, dict) and bool(value) and
+            all(isinstance(k, str) and SET_NAME.fullmatch(k) and v in SET_VALUES for k, v in value.items()))
+
+
+def entry_sets(e, plot):
+    """The variables a copy's root cue sets: the plot's own 'set', then the entry's (a slot's start's story states)."""
+    if not e.get('set'):
+        return plot.get('set')
+    return dict(plot.get('set') or {}, **e['set'])
 
 
 Step = collections.namedtuple('Step', 'cue param player reset failure')
@@ -564,14 +600,15 @@ def unguarded(rows):
     return [r for r in rows if not r.guard and r.origin not in ('own', 'event')]
 
 
-def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, links=None, watch=None):
+def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, links=None, watch=None, keep=None):
     """The copy of a stock script (its patched tree; changed in place) for one slot, as text; refuses another shape.
     faction: the slot's own faction (factions mode), written where the stock script names the player faction.
     sets: {variable: value} the copy's root cue sets instead of what the stock root cue sets them to (a plot's 'set').
     module: the slot's start: the copy's 'player.module' is that start's id (a test of the game's start answered as the
     slot's). links: {stock script: the slot's copy}: the other scripts of the slot's copy set, named so in the copy.
     watch: one of WATCH_FORMS: the copy looks after the steps it waits in (step_watch, in that form); None: as copies
-    were made before 3 Dec."""
+    were made before 3 Dec. keep: globals (OWN_NAME) the copy keeps as its slot's (<name>_P<slot>) where the stock script
+    writes and reads them (HQ_OWN); None: as copies were made before 19 Dec."""
     if faction is not None and not FACTION.fullmatch(faction):
         raise PlotError(f'copy for faction {faction!r}')
     if not (NAME.fullmatch(script or '') and NAME.fullmatch(cue or '') and type(slot) is int and 2 <= slot <= 8):
@@ -580,6 +617,10 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
         raise PlotError(f'copy answering player.module as {module!r}')
     if not watch_form(watch):
         raise PlotError(f'copy with watch form {watch!r}')
+    if keep is not None and not own_form(keep):
+        raise PlotError(f'copy keeping {keep!r} as its own')
+    if sets is not None and not all(isinstance(k, str) and SET_NAME.fullmatch(k) and isinstance(v, str) for k, v in sets.items()):
+        raise PlotError(f'copy setting {sets!r}')
     links = check_links(links, script, slot)
     cues = tree.find('cues')
     if tree.tag != 'mdscript' or tree.get('name') != script or cues is None:
@@ -593,8 +634,11 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
     headquarters = re.compile(r'(?<![A-Za-z0-9_$.])player\.headquarters(?![A-Za-z0-9_])')
 
     linked = [(re.compile(r'\bmd\.' + re.escape(stock) + r'(?![A-Za-z0-9_])'), 'md.' + mine) for stock, mine in links.items()]
+    # A kept global is the slot's own (<name>_P<slot>): written as it is, read with '@' (a copy reads one it never wrote,
+    # the diplomat of a player without one: the stock reads assume player 1's table entry, 19 Dec run hqF1's lookup error).
+    kept = [(re.compile(r'(?<![A-Za-z0-9_$.@])@?' + re.escape(name) + r'(?![A-Za-z0-9_])'), f'{name}_P{slot}') for name in keep or ()]
 
-    def rewrite(value):
+    def rewrite(value, target=False):
         value = own.sub('md.' + new, value)
         for pattern, name in linked:
             value = pattern.sub(name, value)
@@ -603,12 +647,14 @@ def copy_text(tree, script, cue, slot, faction=None, sets=None, module=None, lin
             value = headquarters.sub(f'faction.{faction}.headquarters', value)
         if module:
             value = outside_strings(value, lambda part: MODULE.sub(f"'{module}'", part))
+        for pattern, name in kept:
+            value = outside_strings(value, lambda part, pattern=pattern, name=name: pattern.sub(name if target else '@' + name, part))
         return value
     for element in tree.iter():
         for key, value in list(element.attrib.items()):
-            if 'md.' in value or 'player' in value:
-                element.set(key, rewrite(value))
-        if element.text and ('md.' in element.text or 'player' in element.text):
+            if 'md.' in value or 'player' in value or 'global.' in value:
+                element.set(key, rewrite(value, key == 'name'))
+        if element.text and ('md.' in element.text or 'player' in element.text or 'global.' in element.text):
             element.text = rewrite(element.text)
     actions = roots[0].find('actions')
     for name, value in sorted((sets or {}).items()):
@@ -674,7 +720,7 @@ def plot_of(e):
     return {k: e[k] for k in ('extension', 'file', 'script', 'cue')} if ok else None
 
 
-def _entry(plot_id, plot, slot, root, faction=None, module=None, links=None):
+def _entry(plot_id, plot, slot, root, faction=None, module=None, links=None, sets=None, keep=None):
     tree, sources = stock_tree(root, plot)
     out = {'id': plot_id, 'slot': int(slot), 'extension': plot['extension'], 'file': plot['file'], 'script': plot['script'],
            'cue': plot['cue'], 'copy': copy_name(plot['script'], slot), 'target': target(plot_id, slot), 'sources': sources,
@@ -683,21 +729,54 @@ def _entry(plot_id, plot, slot, root, faction=None, module=None, links=None):
         out['module'] = module
     if links:
         out['links'] = check_links(links, plot['script'], int(slot))
+    if sets:   # entries without these two (made before 19 Dec) are copied as they were
+        if not set_form(sets):
+            raise PlotError(f'{plot_id}: set {sets!r}')
+        out['set'] = dict(sorted(sets.items()))
+    if keep:
+        if not own_form(list(keep)):
+            raise PlotError(f'{plot_id}: keep {keep!r}')
+        out['keep'] = list(keep)
     out['watch'] = WATCH   # entries without it (made before 3 Dec) are copied as they were
-    out['sha256'] = sha256_text(copy_text(tree, out['script'], out['cue'], out['slot'], faction, plot.get('set'), module, links,
-                                          WATCH))
+    out['sha256'] = sha256_text(copy_text(tree, out['script'], out['cue'], out['slot'], faction, entry_sets(out, plot), module,
+                                          links, WATCH, out.get('keep')))
     return out
 
 
-def entry(plot_id, slot, root, faction=None, module=None, links=None):
+def entry(plot_id, slot, root, faction=None, module=None, links=None, sets=None, keep=None):
     """The recipe entry of plot `plot_id` for `slot`, made from this PC's unpacked game data (root: gamedata's cache).
-    faction: the slot's own faction in factions mode; module and links: see copy_text."""
+    faction: the slot's own faction in factions mode; module and links: see copy_text; sets: {root cue variable: 'true'
+    or 'false'} over the plot's own 'set'; keep: globals the copy keeps as its slot's (copy_text)."""
     plot = PLOTS.get(plot_id)
     if plot is None:
         raise PlotError(f'unknown plot {plot_id!r} (known: {", ".join(sorted(PLOTS))})')
     if plot.get('follows') and module != plot['follows']:
         raise PlotError(f"plot {plot_id} continues the story of {plot['follows']}: it is copied with that story (story_entries)")
-    return _entry(plot_id, plot, slot, root, faction, module, links)
+    return _entry(plot_id, plot, slot, root, faction, module, links, sets, keep)
+
+
+def hq_start(states):
+    """Whether a start with these story states (gamestarts Catalog.story_states) comes with the headquarters: X4's own
+    headquarters plot then begins at its headquarters path for the player of that start (HQ_STATES)."""
+    return any(bool((states or {}).get(ref)) for ref in HQ_STATES.values())
+
+
+def hq_sets(states):
+    """The headquarters plot's root cue variables as the start's story states set them for its player (HQ_STATES)."""
+    return {var: 'true' if (states or {}).get(ref) else 'false' for var, ref in sorted(HQ_STATES.items())}
+
+
+def hq_entry(slot, root, faction, start, states):
+    """The headquarters plot as slot `slot`'s own copy for a player whose start (`start`, its story states `states`) comes
+    with the headquarters (hq_start), in own companies (faction: the slot's own): the copy answers player.module as that
+    start, sets the start's story states (hq_sets), names the slot's faction and its headquarters where the stock script
+    names the player's, and keeps its mentor as its own (HQ_OWN). Its first step finds the slot's company's headquarters
+    (made by the session's start copies, or made then at the plot's own safe place when the slot has none), makes the
+    research module's name, Boso Ta's lab and the player office on it, places its own Boso Ta there and unlocks research,
+    as the stock script does for player 1 on that start. PlotError when the start does not come with one."""
+    if not hq_start(states):
+        raise PlotError(f'start {start!r} does not come with the headquarters (story states {states!r})')
+    return entry(HQ, slot, root, faction, start, None, hq_sets(states), HQ_OWN)
 
 
 def follow_on(start):
@@ -768,6 +847,7 @@ def check_entry(e):
           (e.get('module') is None or (isinstance(e['module'], str) and START.fullmatch(e['module']))) and
           (not plot.get('follows') or e.get('module') == plot['follows']) and
           (e['id'] != STORY or e.get('module') is not None) and watch_form(e.get('watch')) and
+          (e.get('set') is None or set_form(e['set'])) and (e.get('keep') is None or own_form(e['keep'])) and
           re.fullmatch(r'[0-9a-f]{64}', e.get('sha256') or '') and isinstance(e.get('sources'), list) and e['sources'] and
           all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and (x[0] == 'base' or x[0] in STOCK_EXTENSIONS) and
               re.fullmatch(r'[0-9a-f]{64}', x[1] or '') for x in e['sources']))
@@ -827,8 +907,8 @@ def generate(entries, root):
         if sources != e['sources']:
             raise PlotError(f"{e['file']}: this PC's game files are not the session's (another game version or set of DLCs: "
                             f"{[x[0] for x in sources]} here, {[x[0] for x in e['sources']]} in the session)")
-        made = copy_text(tree, e['script'], e['cue'], e['slot'], e.get('faction'), plot.get('set'), e.get('module'), e.get('links'),
-                         e.get('watch'))
+        made = copy_text(tree, e['script'], e['cue'], e['slot'], e.get('faction'), entry_sets(e, plot), e.get('module'), e.get('links'),
+                         e.get('watch'), e.get('keep'))
         if sha256_text(made) != e['sha256']:
             raise PlotError(f"{e['file']}: the copy made on this PC is not the session's (another launcher version)")
         files[e['target']] = made
@@ -848,12 +928,12 @@ def watched(e, root):
     tree, sources = stock_tree(root, plot)
     if sources != e['sources']:
         raise PlotError(f"{e['file']}: this PC's game files are not the session's")
-    args = (e['script'], e['cue'], e['slot'], e.get('faction'), plot.get('set'), e.get('module'), e.get('links'))
-    if sha256_text(copy_text(tree, *args, e.get('watch'))) != e['sha256']:
+    args = (e['script'], e['cue'], e['slot'], e.get('faction'), entry_sets(e, plot), e.get('module'), e.get('links'))
+    if sha256_text(copy_text(tree, *args, e.get('watch'), e.get('keep'))) != e['sha256']:
         raise PlotError(f"{e['file']}: the session's copy was made by another launcher version")
     tree, _ = stock_tree(root, plot)
     out = dict(e, watch=WATCH)
-    out['sha256'] = sha256_text(copy_text(tree, *args, WATCH))
+    out['sha256'] = sha256_text(copy_text(tree, *args, WATCH, e.get('keep')))
     return out
 
 

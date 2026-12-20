@@ -1,5 +1,5 @@
-//! The capture of the confirm claim's 'Q' argument: the holomap's edited sequence as one record, each entry's
-//! names, predecessor, transform, flags and loadout (C's uicons_plan_out and its parts).
+//! The capture of the confirm claim's 'Q' argument: the holomap's edited sequence as one record (version 2), each
+//! entry's names, predecessor, transform, flags and loadout (C's uicons_plan_out and its parts).
 use x4::Address;
 use x4::data::{
     component, construction_entry, construction_map_behavior, construction_sequence, container, holo_map,
@@ -8,6 +8,7 @@ use x4::data::{
 
 use super::c_api::{self, Writer};
 use super::names_read::{connection_name, find_connection, find_macro, macro_name};
+use super::plan_v2::{self, Entry2, LOADOUT_KEY_MAX, Loadouts, Out, Rewind};
 use super::pointers_read::pointer_at;
 use super::sequences_read::{entries, fingerprint, index_of, is, known_id, planned, plot};
 use super::state::{AMMO_EMPTY, GROUP_EMPTY, MACRO_EMPTY, STATE};
@@ -25,18 +26,93 @@ const AMMO_LIST: usize = 6;
 /// The software list.
 const SOFTWARE_LIST: usize = 8;
 
-/// One entry's loadout as X4's converter makes it, into the record (C's uicons_loadout_out).
-fn loadout_write(w: Writer, holomap: u64, index: usize) {
+impl Out for Writer {
+    type Text = Address;
+
+    /// A byte.
+    fn byte(&mut self, value: u32) {
+        Writer::u8(*self, value);
+    }
+
+    /// Two bytes.
+    fn half(&mut self, value: u32) {
+        Writer::u16(*self, value);
+    }
+
+    /// Four bytes.
+    fn word(&mut self, value: u32) {
+        Writer::u32(*self, value);
+    }
+
+    /// The C text at `text` through the batch's pool.
+    fn text(&mut self, text: Address, nullable: bool) {
+        Writer::text_at(*self, text, nullable);
+    }
+}
+
+impl Rewind for Writer {
+    /// The bytes written.
+    fn length(&self) -> usize {
+        Writer::written(*self)
+    }
+
+    /// The texts in the batch's pool.
+    fn strings(&self) -> usize {
+        Writer::pooled(*self)
+    }
+
+    /// The written bytes `from..to` copied into `room`.
+    fn bytes<'k>(&self, from: usize, to: usize, room: &'k mut [u8; LOADOUT_KEY_MAX]) -> Option<&'k [u8]> {
+        let key = room.get_mut(..to.checked_sub(from)?)?;
+        if Writer::bytes_at(*self).offset(from).read_into(key) { Some(&*key) } else { None }
+    }
+
+    /// The bytes from `n` on are taken back.
+    fn rewind(&mut self, n: usize) {
+        Writer::take_back(*self, n);
+    }
+
+    /// The bytes from `n` on and the refusal are taken back.
+    fn clear(&mut self, n: usize) {
+        Writer::take_back_refusal(*self, n);
+    }
+
+    /// The record is refused.
+    fn refused(&self) -> bool {
+        Writer::failed(*self)
+    }
+}
+
+/// A version 2 record being written: the edited sequence, the station's planned sequence, the last present ID and
+/// the loadouts so far.
+struct Capture<'a> {
+    /// The holomap whose sequence it is.
+    holomap: u64,
+    /// The station's planned sequence (known IDs).
+    planned: Address,
+    /// The edited sequence's entry vector.
+    begin: Address,
+    /// Its entries.
+    count: usize,
+    /// The last present ID.
+    previous: u64,
+    /// The distinct loadouts so far.
+    loadouts: Loadouts<'a>,
+}
+
+/// One entry's loadout as X4's converter makes it (its lists: the capture's arrays); None with the writer's why
+/// (C's uicons_loadout_get).
+fn loadout_get(w: Writer, holomap: u64, index: usize) -> Option<Loadout1> {
     let functions = c_api::functions();
     let (Some(counts_of), Some(loadout_of)) = (functions.counts, functions.loadout) else {
         w.set_why(c"loadout");
-        return;
+        return None;
     };
     let mut counts: Counts1 = [0; LISTS];
     c_api::call_counts(counts_of, &mut counts, holomap, index);
     if counts.iter().any(|&n| n as usize > ARRAY_MAX) {
         w.set_why(c"array");
-        return;
+        return None;
     }
     let mut loadout = Loadout1::default();
     for (list, count) in loadout.lists.iter_mut().zip(counts) {
@@ -55,6 +131,11 @@ fn loadout_write(w: Writer, holomap: u64, index: usize) {
     STATE.capture_ammo.store([[AMMO_EMPTY; ARRAY_MAX]; 2]);
     STATE.capture_software.fill(Address::NULL);
     c_api::call_loadout(loadout_of, &mut loadout, holomap, index);
+    Some(loadout)
+}
+
+/// A loadout as version 1 lays it out, version 2 after its 0 (C's uicons_loadout_put).
+fn loadout_put(w: Writer, loadout: &Loadout1) {
     for list in &loadout.lists[..MACRO_LISTS] {
         if w.failed() {
             break;
@@ -103,18 +184,6 @@ fn loadout_write(w: Writer, holomap: u64, index: usize) {
     }
     w.text_at(loadout.thruster.macro_name, true);
     w.u8(u32::from(loadout.thruster.optional));
-}
-
-/// A transform as the mask of its nonzero words, then those words (C's uicons_transform_out).
-pub fn transform_write(w: Writer, transform: &[u32; TRANSFORM_WORDS]) {
-    let mask = transform
-        .iter()
-        .enumerate()
-        .fold(0u32, |mask, (i, &word)| if word != 0 { mask | 1 << i } else { mask });
-    w.u16(mask);
-    for &word in transform.iter().filter(|&&word| word != 0) {
-        w.u32(word);
-    }
 }
 
 /// The head every plan record starts with: the version, the station's planned sequence's fingerprint (the base)
@@ -185,26 +254,36 @@ pub fn plan_write(w: Writer, container: u64, holomap: u64) {
         w.set_why(c"sequence");
         return;
     };
-    w.u32(bookmark);
+    let mut out = w;
+    plan_v2::varint_write(&mut out, u64::from(bookmark));
     w.u8(u32::from(flag));
-    w.u16(count as u32);
-    for index in 0..count {
-        if w.failed() || !entry_write(w, holomap, planned, begin, count, index) {
-            return;
+    plan_v2::varint_write(&mut out, count as u64);
+    STATE.loadout_classes.with_mut(|classes| {
+        let keys = STATE.loadout_keys.bytes_mut();
+        let loadouts = Loadouts { classes, keys, count: 0, used: 0 };
+        let mut capture = Capture { holomap, planned, begin, count, previous: 0, loadouts };
+        for index in 0..count {
+            if w.failed() || !entry_write(w, &mut capture, index) {
+                return;
+            }
         }
-    }
+    });
+}
+
+/// A name buffer's text as the writer reads it.
+fn text_of(name: &Name) -> Address {
+    Address::new(name.as_ptr() as usize)
+}
+
+/// The name of `connection` (of `macro_at`) into `name`, when it finds the same connection again by the lookup the
+/// apply makes.
+fn connection_found(macro_at: Address, connection: Address, name: &mut Name) -> bool {
+    connection_name(connection, name).is_some_and(|n| find_connection(macro_at, &name[..n]) == connection)
 }
 
 /// Entry `index` of the edited sequence into the record: false when it is refused (the writer's why is set).
-fn entry_write(
-    w: Writer,
-    holomap: u64,
-    planned: Address,
-    begin: Address,
-    count: usize,
-    index: usize,
-) -> bool {
-    let entry = pointer_at(begin.offset(index * 8));
+fn entry_write(mut w: Writer, c: &mut Capture<'_>, index: usize) -> bool {
+    let entry = pointer_at(c.begin.offset(index * 8));
     let mut transform = [0u32; TRANSFORM_WORDS];
     let mut flags = [0u8; 3];
     let id =
@@ -221,70 +300,59 @@ fn entry_write(
     let predecessor = pointer_at(entry.offset(construction_entry::proposed::PREDECESSOR));
     let predecessor_connection =
         pointer_at(entry.offset(construction_entry::proposed::PREDECESSOR_CONNECTION));
-    // An entry new to the station: every client draws its ID.
-    w.u64(if known_id(planned, id) { id } else { 0 });
     // Each name must find the same object again, by the lookup the apply makes.
-    let mut name: Name = [0; _];
-    match macro_name(macro_at, &mut name) {
-        Some(n) if find_macro(&name[..n]) == macro_at => w.name(&name, false),
-        _ => {
-            w.set_why(c"macro");
-            return false;
-        }
-    }
-    if !name_write(w, macro_at, connection, &mut name) {
+    let mut names: [Name; 3] = [[0; _]; 3];
+    let [macro_text, connection_text, predecessor_text] = &mut names;
+    if macro_name(macro_at, macro_text).is_none_or(|n| find_macro(&macro_text[..n]) != macro_at) {
+        w.set_why(c"macro");
         return false;
     }
-    let p = if predecessor.is_null() { NONE } else { index_of(begin, count, predecessor) };
+    if !connection.is_null() && !connection_found(macro_at, connection, connection_text) {
+        w.set_why(c"connection");
+        return false;
+    }
+    let p = if predecessor.is_null() { NONE } else { index_of(c.begin, c.count, predecessor) };
     // A predecessor is built earlier.
     if !predecessor.is_null() && (p == NONE || p as usize >= index) {
         w.set_why(c"order");
         return false;
     }
-    w.u16(p);
     if !predecessor_connection.is_null() {
         let predecessor_macro = if predecessor.is_null() {
             Address::NULL
         } else {
             pointer_at(predecessor.offset(construction_entry::proposed::MACRO))
         };
-        if !name_write(w, predecessor_macro, predecessor_connection, &mut name) {
+        if !connection_found(predecessor_macro, predecessor_connection, predecessor_text) {
+            w.set_why(c"connection");
             return false;
         }
-    } else {
-        w.text_at(Address::NULL, true);
     }
-    transform_write(w, &transform);
     let loadout = c_api::functions().upgrade_empty.is_some_and(|empty| {
         c_api::call_upgrade_empty(empty, entry.offset(construction_entry::proposed::UPGRADE_PLAN)) == 0
     });
+    let converted = if loadout { loadout_get(w, c.holomap, index) } else { None };
+    if loadout && converted.is_none() {
+        return false;
+    }
     let bit = |set: bool, flag: u8| if set { flag } else { 0 };
-    let entry_flags = bit(flags[0] != 0, F_FIXED)
-        | bit(flags[1] != 0, F_FLAG)
-        | bit(flags[2] != 0, F_BOOKMARK)
-        | bit(loadout, F_LOADOUT);
-    w.u8(u32::from(entry_flags));
-    if loadout {
-        loadout_write(w, holomap, index);
+    let text = |set: bool, name: &Name| if set { text_of(name) } else { Address::NULL };
+    let row = Entry2 {
+        // An entry new to the station: every client draws its ID.
+        id: if known_id(c.planned, id) { id } else { 0 },
+        macro_name: text_of(macro_text),
+        connection: text(!connection.is_null(), connection_text),
+        predecessor: p,
+        predecessor_connection: text(!predecessor_connection.is_null(), predecessor_text),
+        transform,
+        flags: bit(flags[0] != 0, F_FIXED)
+            | bit(flags[1] != 0, F_FLAG)
+            | bit(flags[2] != 0, F_BOOKMARK)
+            | bit(loadout, F_LOADOUT),
+    };
+    plan_v2::entry_write(&mut w, &mut c.previous, index, &row);
+    if let Some(converted) = converted {
+        plan_v2::loadout_write(&mut w, &mut c.loadouts, index, |w| loadout_put(*w, &converted));
     }
     true
-}
-
-/// A connection's name into the record when it finds the same connection of `macro_at` again; NULL for none.
-/// False when it is refused ("connection").
-fn name_write(w: Writer, macro_at: Address, connection: Address, name: &mut Name) -> bool {
-    if connection.is_null() {
-        w.text_at(Address::NULL, true);
-        return true;
-    }
-    match connection_name(connection, name) {
-        Some(n) if find_connection(macro_at, &name[..n]) == connection => {
-            w.name(name, false);
-            true
-        }
-        _ => {
-            w.set_why(c"connection");
-            false
-        }
-    }
 }

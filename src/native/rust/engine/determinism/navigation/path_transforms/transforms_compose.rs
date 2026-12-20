@@ -2,11 +2,11 @@
 //! transform is composed up the live parent chain at the pass's game time ('sim'), by X4's own pathing walk for the
 //! dock sites, or compared with X4's view-cache result ('observe'); every other call keeps X4's. The route
 //! calculator's two calls (its own thread) compose a chain holding an object without an Agent at the pass's time.
-use x4::data::{pathing_manager, thread_state};
+use x4::data::{component, pathing_manager, thread_state};
 use x4::guard::{self, Filter};
 use x4::{Address, AtomicI64, Ordering, gate};
 
-use super::c_api::{self, GtrFn, HierFn};
+use super::c_api::{self, FrameFn, GtrFn, HierFn};
 use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, overlaid, published_differs};
 use super::rows_write::{CallRow, call_row_write};
 use super::state::{STATE, stage_set};
@@ -17,6 +17,22 @@ use crate::presentation::render::render_display;
 /// The gate's boot phase of admitted frames (C's `boot_phase != 3`: outside).
 const ADMITTED_PHASE: i32 = 3;
 
+/// The underlying native X4 function to invoke when a call is not diverted (4-arg `0x3dde10` or 6-arg `0x3df3f0`).
+#[derive(Clone, Copy)]
+pub enum NativeFn {
+    /// 4-arg GetWorldTransform (`0x3dde10`).
+    Hier(HierFn),
+    /// 6-arg FrameTransform (`0x3df3f0`) with its caller-supplied `vel` pointer and `include_vel` flag.
+    Frame {
+        /// X4's `0x3df3f0` entry point.
+        func: FrameFn,
+        /// Caller's velocity inout pointer (`r8`).
+        vel: Address,
+        /// Caller's 6th argument (`[rsp+0x28]`).
+        include_vel: u8,
+    },
+}
+
 /// What a call needs besides its arguments: the thread's class and TLS block, X4's functions, the manager.
 #[derive(Clone, Copy)]
 pub struct Context {
@@ -24,8 +40,8 @@ pub struct Context {
     pub class: u32,
     /// The thread's TLS block, NULL none.
     pub tls: Address,
-    /// X4's hierarchy transform (or a test's).
-    pub native: HierFn,
+    /// X4's hierarchy or frame transform (or a test's).
+    pub native: NativeFn,
     /// X4's GetTransformRelativeTo (or a test's).
     pub gtr: GtrFn,
     /// The PathingManager, NULL none.
@@ -39,7 +55,13 @@ pub fn is_on() -> bool {
 
 /// X4's own call on the call's arguments: its result.
 fn native(context: &Context, call: &Call) -> Address {
-    c_api::hier_call(context.native, call)
+    match context.native {
+        NativeFn::Hier(func) => c_api::hier_call(func, call),
+        NativeFn::Frame { func, vel, include_vel } => {
+            c_api::frame_call(func, call, vel, include_vel);
+            call.out
+        }
+    }
 }
 
 /// Count `counter`, set the outcome and keep X4's call.
@@ -188,11 +210,12 @@ fn divert(call: &Call, outcome: &mut Outcome, sim: &Matrix, found: ChainObject, 
     call.out
 }
 
-/// A dock site's call, the chain known to reach b (`agent`: it holds an Agent's object): X4's pathing walk
-/// (C's ptf_dock_core).
+/// A dock site's call, the chain known to reach `to` (`agent`: it holds an Agent's object): X4's pathing walk
+/// (C's ptf_dock_core), keeping `call.b` (possibly NULL) for `native`/rows and walking to `to`.
 fn dock_compose(
     context: &Context,
     call: &Call,
+    to: Address,
     found: ChainObject,
     agent: bool,
     outcome: &mut Outcome,
@@ -203,7 +226,7 @@ fn dock_compose(
     let mut sim = matrix_load(call.out);
     let walk = c_api::walk_function();
     c_api::dock_depth_set(c_api::dock_depth().wrapping_add(1));
-    let walked = guard::catch(Filter::Any, || c_api::walk_call(walk, &mut sim, call.a, call.b)).is_ok();
+    let walked = guard::catch(Filter::Any, || c_api::walk_call(walk, &mut sim, call.a, to)).is_ok();
     c_api::dock_depth_set(c_api::dock_depth().wrapping_sub(1));
     if !walked {
         return fail(context, call, outcome, c"dock_walk");
@@ -221,15 +244,16 @@ fn dock_compose(
     divert(call, outcome, &sim, found, time)
 }
 
-/// The first common live ancestor of a and b within DEPTH links each, NULL none.
-fn common_ancestor(a: Address, b: Address) -> Address {
+
+/// The first common live ancestor of a and b within DEPTH links each, NULL none, reading parents via `parent_of`.
+fn common_ancestor_with(a: Address, b: Address, mut parent_of: impl FnMut(Address) -> Option<Address>) -> Address {
     let mut above = [Address::NULL; DEPTH];
     let mut n = 0;
     let mut link = a;
     while !link.is_null() && n < DEPTH {
         above[n] = link;
         // An unreadable parent ends the list before this link is counted (C's break before n++).
-        match link.offset(x4::data::component::PARENT.offset).read::<Address>() {
+        match parent_of(link) {
             Some(parent) => link = parent,
             None => break,
         }
@@ -241,7 +265,7 @@ fn common_ancestor(a: Address, b: Address) -> Address {
         if above[..n].contains(&link) {
             return link;
         }
-        match link.offset(x4::data::component::PARENT.offset).read::<Address>() {
+        match parent_of(link) {
             Some(parent) => link = parent,
             None => break,
         }
@@ -249,6 +273,125 @@ fn common_ancestor(a: Address, b: Address) -> Address {
     }
     Address::NULL
 }
+
+/// The first common live ancestor of a and b within DEPTH links each, NULL none.
+fn common_ancestor(a: Address, b: Address) -> Address {
+    common_ancestor_with(a, b, |link| link.offset(x4::data::component::PARENT.offset).read::<Address>())
+}
+
+/// Outcome of the pure sibling dock walk up to the common ancestor.
+#[derive(Debug, PartialEq)]
+enum DockSiblingWalk {
+    /// No common live ancestor within DEPTH links: caller keeps native (`NOT_ANCESTOR`).
+    #[cfg(test)]
+    NoCommonAncestor,
+    /// One of the walks faulted: caller fails (`dock_walk`).
+    WalkFailed,
+    /// Both legs walked to the common ancestor and composed into `b`'s frame.
+    Composed {
+        /// The composed transform in `b`'s frame.
+        sim: Matrix,
+        /// True when either leg held a `NavigationController`.
+        agent: bool,
+        /// First non-nav object on leg `a`, else leg `b`.
+        found: ChainObject,
+    },
+}
+
+/// Resolves the common live ancestor of `a` and `b` once, then runs `walk` on both legs (`a -> c`, `b -> c`)
+/// inside `run_guarded`, composing `sibling_matrix(&ta, &tb)`.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn dock_sibling_walk_with(
+    a: Address,
+    b: Address,
+    initial: Matrix,
+    parent_of: impl FnMut(Address) -> Option<Address>,
+    mut chain_of: impl FnMut(Address, Address) -> (Chain, ChainObject),
+    mut run_guarded: impl FnMut(&mut dyn FnMut()) -> bool,
+    mut walk: impl FnMut(&mut Matrix, Address, Address),
+) -> DockSiblingWalk {
+    let c = common_ancestor_with(a, b, parent_of);
+    if c.is_null() {
+        return DockSiblingWalk::NoCommonAncestor;
+    }
+    dock_sibling_walk_to(a, b, c, initial, &mut chain_of, &mut run_guarded, &mut walk)
+}
+
+/// Walks both legs (`a -> c`, `b -> c`) to a known non-null common ancestor `c` inside `run_guarded` and
+/// composes `sibling_matrix(&ta, &tb)`.
+fn dock_sibling_walk_to(
+    a: Address,
+    b: Address,
+    c: Address,
+    initial: Matrix,
+    chain_of: &mut impl FnMut(Address, Address) -> (Chain, ChainObject),
+    run_guarded: &mut impl FnMut(&mut dyn FnMut()) -> bool,
+    walk: &mut impl FnMut(&mut Matrix, Address, Address),
+) -> DockSiblingWalk {
+    let (chain_a, found_a) = chain_of(a, c);
+    let (chain_b, found_b) = chain_of(b, c);
+    let agent = chain_a == Chain::Navigated || chain_b == Chain::Navigated;
+    let found = if found_a.object.is_null() { found_b } else { found_a };
+    let mut ta = initial;
+    let mut tb = IDENTITY;
+    let walked = run_guarded(&mut || {
+        if a != c {
+            walk(&mut ta, a, c);
+        }
+        if b != c {
+            walk(&mut tb, b, c);
+        }
+    });
+    if !walked {
+        return DockSiblingWalk::WalkFailed;
+    }
+    DockSiblingWalk::Composed { sim: sibling_matrix(&ta, &tb), agent, found }
+}
+
+/// A dock site's call where `b` is not above `a`: both legs walked up to their first common live ancestor by
+/// X4's pathing walk and composed in `b`'s frame (C's ptf_dock_sibling_core). Falls back to `NOT_ANCESTOR` only
+/// when no common live ancestor exists.
+fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Address {
+    let c = common_ancestor(call.a, call.b);
+    if c.is_null() {
+        return keep_native(context, call, outcome, Outcome::NOT_ANCESTOR, &STATE.counts.not_ancestor);
+    }
+    let Some(time) = pass_time(context.manager) else {
+        return fail(context, call, outcome, c"pass_time");
+    };
+    let walk = c_api::walk_function();
+    let result = dock_sibling_walk_to(
+        call.a,
+        call.b,
+        c,
+        matrix_load(call.out),
+        &mut chain_to,
+        &mut |body| {
+            c_api::dock_depth_set(c_api::dock_depth().wrapping_add(1));
+            let ok = guard::catch(Filter::Any, body).is_ok();
+            c_api::dock_depth_set(c_api::dock_depth().wrapping_sub(1));
+            ok
+        },
+        &mut |m, from, to| c_api::walk_call(walk, m, from, to),
+    );
+    let DockSiblingWalk::Composed { sim, agent, found } = result else {
+        return fail(context, call, outcome, c"dock_walk");
+    };
+    STATE.last_time.set(time);
+    if agent {
+        STATE.counts.dock_agents.fetch_add(1, Ordering::SeqCst);
+    }
+    if !found.object.is_null() {
+        STATE.counts.objects.fetch_add(1, Ordering::SeqCst);
+    }
+    if STATE.mode.get() == Mode::OBSERVE {
+        return observe(context, call, outcome, &sim, found, time, !found.object.is_null() || agent);
+    }
+    STATE.counts.siblings.fetch_add(1, Ordering::SeqCst);
+    divert(call, outcome, &sim, found, time)
+}
+
 
 /// The chain from `x` to the common ancestor `c` (C's `!c ? 0 : x == c ? 1 : ptf_chain(x, c, ..)`).
 fn chain_to(x: Address, c: Address) -> (Chain, ChainObject) {
@@ -359,6 +502,24 @@ fn in_joined_pass(context: &Context) -> bool {
     view == Some(0)
 }
 
+/// Resolves target frame `b`: on `site >= SITE_DOCK`, maps NULL `b` (single-link local transform) to `a`'s
+/// live parent via `parent_of`, returning None (`TRIVIAL`) for non-dock sites or root/self-parented components.
+fn resolve_target_b_with(
+    site: u32,
+    a: Address,
+    b: Address,
+    parent_of: impl FnOnce(Address) -> Option<Address>,
+) -> Option<Address> {
+    if !b.is_null() {
+        return Some(b);
+    }
+    if site < SITE_DOCK {
+        return None;
+    }
+    let parent = parent_of(a)?;
+    if parent.is_null() || parent == a { None } else { Some(parent) }
+}
+
 /// One call of a site (C's ptf_call_core): the result X4's caller gets, and what was done in `outcome`.
 pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Address {
     let route = is_route(call);
@@ -377,17 +538,21 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
     if tripwire::armed() {
         tripwire::pass_call(render_display::window_open(), || overlaid(call.a) || overlaid(call.b));
     }
-    if call.flag & 0xff != 0 || call.a.is_null() || call.b.is_null() || call.a == call.b || call.out.is_null()
-    {
+    if call.flag & 0xff != 0 || call.a.is_null() || call.a == call.b || call.out.is_null() {
         return keep_native(context, call, outcome, Outcome::TRIVIAL, &STATE.counts.trivial);
     }
-    let (chain, found) = chain_read(call.a, call.b);
+    let Some(target_b) = resolve_target_b_with(call.site, call.a, call.b, |link| {
+        link.offset(component::PARENT.offset).read::<Address>()
+    }) else {
+        return keep_native(context, call, outcome, Outcome::TRIVIAL, &STATE.counts.trivial);
+    };
+    let (chain, found) = chain_read(call.a, target_b);
     // A call of the walk's sites from inside a dock site's walk.
     let nested = c_api::dock_depth() != 0;
     let mode = STATE.mode.get();
     if mode == Mode::OBSERVE && !nested {
         STATE.counts.parent_calls.fetch_add(1, Ordering::SeqCst);
-        if published_differs(call.a) || published_differs(call.b) {
+        if published_differs(call.a) || published_differs(target_b) {
             STATE.counts.parent_differs.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -404,12 +569,12 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
     }
     if call.site >= SITE_DOCK
         && chain != Chain::NotAncestor
-        && (chain == Chain::Ancestor || is_ancestor(call.a, call.b))
+        && (chain == Chain::Ancestor || is_ancestor(call.a, target_b))
     {
-        return dock_compose(context, call, found, chain == Chain::Navigated, outcome);
+        return dock_compose(context, call, target_b, found, chain == Chain::Navigated, outcome);
     }
     if call.site >= SITE_DOCK {
-        return keep_native(context, call, outcome, Outcome::NOT_ANCESTOR, &STATE.counts.not_ancestor);
+        return dock_sibling_compose(context, call, outcome);
     }
     if chain == Chain::Navigated {
         return keep_native(context, call, outcome, Outcome::NAV, &STATE.counts.nav);
@@ -441,4 +606,284 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
         return observe(context, call, outcome, &sim, found, time, !found.object.is_null());
     }
     divert(call, outcome, &sim, found, time)
+}
+
+#[cfg(test)]
+mod tests {
+    use core::ffi::c_void;
+    use core::sync::atomic::{AtomicUsize, Ordering as StdOrdering};
+
+    use x4::Address;
+
+    use super::{
+        Context, DockSiblingWalk, NativeFn, dock_sibling_walk_with, native, resolve_target_b_with,
+        sibling_matrix,
+    };
+    use crate::determinism::navigation::path_transforms::chains_read::{Chain, ChainObject};
+    use crate::determinism::navigation::path_transforms::types::{
+        Call, IDENTITY, Matrix, PAGE_BYTES, SITE_CALLS, SITE_DOCK, SITE_FORMATION, SITE_ROUTE, SITES,
+        STUBS_BYTES,
+    };
+
+    /// All 16 redirected sites have valid `SITE_DOCK` indexing, expected call targets (`0x3dde10` vs
+    /// `0x3df3f0`), unique names, non-overlapping 5-byte call spans, and fit inside the stubs page.
+    #[test]
+    fn sixteen_sites_have_valid_dock_indexing_and_non_overlapping_pins() {
+        assert_eq!(SITES, 16);
+        assert_eq!(SITE_CALLS.len(), SITES);
+        assert_eq!(SITE_FORMATION, 4);
+        assert_eq!(SITE_ROUTE, 5);
+        assert_eq!(SITE_DOCK, 7);
+        const {
+            assert!(STUBS_BYTES as usize <= PAGE_BYTES);
+            assert!(SITES <= 32);
+        }
+
+        let expected_dock_sites = [
+            (7usize, "dock_point", 0xec7cfeu32, false),
+            (8, "dock_frame", 0xec7e1b, false),
+            (9, "dock_path_base", 0xed310b, false),
+            (10, "dock_path", 0xed37be, false),
+            (11, "undock_path", 0xed4149, false),
+            (12, "dock_setup", 0xed4cd8, false),
+            (13, "dock_step", 0xed5169, false),
+            (14, "big_fight", 0xed0e9e, false),
+            (15, "chase", 0xed6a3c, true),
+        ];
+        for (idx, name, rva, is_frame) in expected_dock_sites {
+            assert!(idx as u32 >= SITE_DOCK);
+            assert_eq!(SITE_CALLS[idx].name, name);
+            assert_eq!(SITE_CALLS[idx].site.rva, rva);
+            assert_eq!(SITE_CALLS[idx].is_frame, is_frame);
+            let expected_target = if is_frame { 0x3df3f0 } else { 0x3dde10 };
+            assert_eq!(SITE_CALLS[idx].site.target, expected_target);
+        }
+
+        // Every pair of sites has distinct names and non-overlapping 5-byte `call rel32` ranges.
+        for (i, left) in SITE_CALLS.iter().enumerate() {
+            let a = left.site.rva;
+            for (j, right) in SITE_CALLS.iter().enumerate().skip(i + 1) {
+                assert_ne!(left.name, right.name);
+                let b = right.site.rva;
+                assert!(a + 5 <= b || b + 5 <= a, "sites {i} and {j} overlap");
+            }
+        }
+    }
+
+    /// `resolve_target_b_with` resolves `b == NULL` to `a`'s live parent on SteeringBehaviour sites (`>= SITE_DOCK`),
+    /// keeps `None` (`TRIVIAL`) on non-dock sites or root/self-parented components, and leaves non-null `b` intact.
+    #[test]
+    fn null_b_resolves_to_live_parent_on_steering_behaviour_sites() {
+        let ship = Address::new(0x3000);
+        let zone = Address::new(0x2000);
+        let sector = Address::new(0x1000);
+
+        // Non-null b is returned unchanged without consulting parent_of.
+        assert_eq!(
+            resolve_target_b_with(14, ship, zone, |_| panic!("parent_of not needed")),
+            Some(zone)
+        );
+        // Non-dock site with b == NULL stays None (TRIVIAL).
+        assert_eq!(resolve_target_b_with(0, ship, Address::NULL, |_| Some(zone)), None);
+        // big_fight (14) and chase (15) with b == NULL resolve to a's live parent.
+        assert_eq!(resolve_target_b_with(14, ship, Address::NULL, |_| Some(zone)), Some(zone));
+        assert_eq!(resolve_target_b_with(15, ship, Address::NULL, |_| Some(zone)), Some(zone));
+        // Root component (NULL parent), self-parent, or unreadable parent stays None (TRIVIAL).
+        assert_eq!(resolve_target_b_with(14, sector, Address::NULL, |_| Some(Address::NULL)), None);
+        assert_eq!(resolve_target_b_with(15, ship, Address::NULL, |_| Some(ship)), None);
+        assert_eq!(resolve_target_b_with(14, ship, Address::NULL, |_| None), None);
+    }
+
+    /// `NativeFn::Frame` forwards all 6 arguments verbatim to the `0x3df3f0` target function.
+    #[test]
+    fn native_frame_forwards_all_six_arguments() {
+        static SEEN: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+        /// Test stand-in for `0x3df3f0` recording all six arguments.
+        extern "C" fn fake_frame(
+            a: *mut c_void,
+            out: *mut f32,
+            vel: *mut f32,
+            b: *mut c_void,
+            flag: u8,
+            include_vel: u8,
+        ) {
+            SEEN[0].store(a as usize, StdOrdering::SeqCst);
+            SEEN[1].store(out as usize, StdOrdering::SeqCst);
+            SEEN[2].store(vel as usize, StdOrdering::SeqCst);
+            SEEN[3].store(b as usize, StdOrdering::SeqCst);
+            SEEN[4].store(usize::from(flag), StdOrdering::SeqCst);
+            SEEN[5].store(usize::from(include_vel), StdOrdering::SeqCst);
+        }
+        /// Unused GetTransformRelativeTo placeholder for test `Context`.
+        extern "C" fn unused_gtr(_: *mut c_void, _: *mut f32, _: f64, _: *mut c_void, _: u8) {}
+
+        let call = Call {
+            site: 15,
+            a: Address::new(0x1110),
+            out: Address::new(0x2220),
+            b: Address::NULL,
+            flag: 0,
+        };
+        let ctx = Context {
+            class: 0,
+            tls: Address::NULL,
+            native: NativeFn::Frame { func: fake_frame, vel: Address::new(0x3330), include_vel: 1 },
+            gtr: unused_gtr,
+            manager: Address::NULL,
+        };
+        assert_eq!(native(&ctx, &call), call.out);
+        assert_eq!(SEEN[0].load(StdOrdering::SeqCst), 0x1110);
+        assert_eq!(SEEN[1].load(StdOrdering::SeqCst), 0x2220);
+        assert_eq!(SEEN[2].load(StdOrdering::SeqCst), 0x3330);
+        assert_eq!(SEEN[3].load(StdOrdering::SeqCst), 0);
+        assert_eq!(SEEN[4].load(StdOrdering::SeqCst), 0);
+        assert_eq!(SEEN[5].load(StdOrdering::SeqCst), 1);
+    }
+
+    /// Sibling `SITE_DOCK` call where `a` and `b` share common ancestor `c` (neither is ancestor of the other),
+    /// with a `NavigationController` on leg `a` and/or leg `b`: walks both legs under depth tracking and
+    /// computes exact `sibling_matrix(&ta, &tb)`.
+    #[test]
+    fn dock_sibling_walks_both_legs_and_computes_exact_sibling_matrix() {
+        let sector = Address::new(0x1000);
+        let zone_a = Address::new(0x2000);
+        let ship_a = Address::new(0x3000);
+        let zone_b = Address::new(0x4000);
+        let dock_b = Address::new(0x5000);
+        let parent_of = |x: Address| -> Option<Address> {
+            match x {
+                x if x == ship_a => Some(zone_a),
+                x if x == zone_a => Some(sector),
+                x if x == dock_b => Some(zone_b),
+                x if x == zone_b => Some(sector),
+                x if x == sector => Some(Address::NULL),
+                _ => None,
+            }
+        };
+
+        // Non-identity initial transform in `ship_a`'s frame.
+        let initial: Matrix = [
+            1.0, 2.0, 3.0, 0.0, // translation
+            1.0, 0.0, 0.0, 0.0, // x-axis
+            0.0, 1.0, 0.0, 0.0, // y-axis
+            0.0, 0.0, 1.0, 0.0, // z-axis
+        ];
+
+        // Leg `a` translates by (+10, +20, +30) into `sector`; leg `b` rotates +90 deg around Z
+        // (x' = (0, 1, 0), y' = (-1, 0, 0), z' = (0, 0, 1)) and translates by (+5, +15, +25) in `sector`.
+        let expected_ta: Matrix = [
+            11.0, 22.0, 33.0, 0.0, //
+            1.0, 0.0, 0.0, 0.0, //
+            0.0, 1.0, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0,
+        ];
+        let expected_tb: Matrix = [
+            5.0, 15.0, 25.0, 0.0, //
+            0.0, 1.0, 0.0, 0.0, //
+            -1.0, 0.0, 0.0, 0.0, //
+            0.0, 0.0, 1.0, 0.0,
+        ];
+        let expected_sim = sibling_matrix(&expected_ta, &expected_tb);
+
+        // Case 1: NavigationController on leg `a`, plain object on leg `b`.
+        let depth = core::cell::Cell::new(0u32);
+        let mut walked_legs = [(Address::NULL, Address::NULL); 2];
+        let mut leg_count = 0usize;
+        let result = dock_sibling_walk_with(
+            ship_a,
+            dock_b,
+            initial,
+            parent_of,
+            |from, to| {
+                assert_eq!(to, sector);
+                if from == ship_a {
+                    (Chain::Navigated, ChainObject::NONE)
+                } else {
+                    (Chain::Ancestor, ChainObject { object: dock_b, ctrl_vt: 0x1234 })
+                }
+            },
+            |body| {
+                depth.set(depth.get() + 1);
+                body();
+                depth.set(depth.get() - 1);
+                true
+            },
+            |m, from, to| {
+                assert_eq!(depth.get(), 1);
+                walked_legs[leg_count] = (from, to);
+                leg_count += 1;
+                if from == ship_a {
+                    assert_eq!(*m, initial);
+                    *m = expected_ta;
+                } else {
+                    assert_eq!(from, dock_b);
+                    assert_eq!(*m, IDENTITY);
+                    *m = expected_tb;
+                }
+            },
+        );
+        assert_eq!(depth.get(), 0);
+        assert_eq!(leg_count, 2);
+        assert_eq!(walked_legs, [(ship_a, sector), (dock_b, sector)]);
+        assert_eq!(
+            result,
+            DockSiblingWalk::Composed {
+                sim: expected_sim,
+                agent: true,
+                found: ChainObject { object: dock_b, ctrl_vt: 0x1234 },
+            }
+        );
+        // Check transformed translation explicitly: d = (6, 7, 8), R_b^T * d = (7, -6, 8).
+        assert_eq!([expected_sim[0], expected_sim[1], expected_sim[2]], [7.0, -6.0, 8.0]);
+
+        // Case 2: NavigationController on leg `b` only -> still reports `agent = true`.
+        let result_b_nav = dock_sibling_walk_with(
+            ship_a,
+            dock_b,
+            initial,
+            parent_of,
+            |from, _to| {
+                if from == dock_b {
+                    (Chain::Navigated, ChainObject::NONE)
+                } else {
+                    (Chain::Ancestor, ChainObject::NONE)
+                }
+            },
+            |body| {
+                body();
+                true
+            },
+            |m, from, _to| {
+                if from == ship_a {
+                    *m = expected_ta;
+                } else {
+                    *m = expected_tb;
+                }
+            },
+        );
+        assert_eq!(
+            result_b_nav,
+            DockSiblingWalk::Composed { sim: expected_sim, agent: true, found: ChainObject::NONE }
+        );
+    }
+
+    /// When `a` and `b` share no common live ancestor (`common_ancestor == NULL`), sibling dock composition
+    /// falls back cleanly to `NoCommonAncestor` (`NOT_ANCESTOR`) without running any walk.
+    #[test]
+    fn dock_sibling_with_no_common_ancestor_falls_back_to_not_ancestor() {
+        let a = Address::new(0x1000);
+        let b = Address::new(0x2000);
+        let mut walks = 0usize;
+        let result = dock_sibling_walk_with(
+            a,
+            b,
+            IDENTITY,
+            |_| Some(Address::NULL),
+            |_, _| panic!("chain_of must not run without a common ancestor"),
+            |_| panic!("walk guard must not run without a common ancestor"),
+            |_, _, _| walks += 1,
+        );
+        assert_eq!(result, DockSiblingWalk::NoCommonAncestor);
+        assert_eq!(walks, 0);
+    }
 }

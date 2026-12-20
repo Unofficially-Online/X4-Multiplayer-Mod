@@ -592,6 +592,7 @@ static char test_rc_controllable_class(void *object, int klass) {
     }
     return 0;
 }
+static void trs_write_x4_sites(void); /* x4/tests/scripts/test_region_spawn.h */
 static void test_rc_write_original_sites(void) {
     *(void **)(X4P(VSC_ZONE_SLOT)) = X4P(VSC_ZONE);
     *(void **)(X4P(VSC_HIGHWAY_SLOT)) = X4P(VSC_HIGHWAY);
@@ -610,6 +611,7 @@ static void test_rc_write_original_sites(void) {
     for (unsigned i = 0; i < RC_JUMPS; i++) {
         memcpy(X4P(rc_jumps[i].rva), rc_jumps[i].original, 7);
     }
+    trs_write_x4_sites(); /* the mining group's spawn order sites (x4/scripts/region_spawn.h) */
 }
 static void test_rc_clear_sites(void) {
     for (unsigned i = 0; i < RC_SITES; i++) {
@@ -1299,7 +1301,7 @@ static void test_region_camera(void) {
     /* Guards: the admitted tick on the MoveWorker only; a failure stops at the next check. */
     assert(rc_owned());
     assert(!rc_frame(10) && rc_failures == 1 && !strcmp(rc_stage, "frame_guard") && !rc_check());
-    char text[3072];
+    char text[4096];
     assert(rc_status(text, sizeof(text)) > 0);
     assert(strstr(
             text,
@@ -2681,7 +2683,8 @@ static void test_region_camera(void) {
         }
     }
     rc_hw_rows = rc_hw_speed_keyed = rc_hw_speed_unmapped = INT64_MAX;
-    assert(rc_status(text, sizeof(text)) > 0 && strlen(text) < 2900);
+    /* the row's own buffer is 8192 (lua_region_camera_status); this one keeps a margin under 4096 */
+    assert(rc_status(text, sizeof(text)) > 0 && strlen(text) < 3900);
     rc_hw_rows = rc_hw_speed_keyed = rc_hw_speed_unmapped = 0;
     rc_mining_calls = rc_mining_near_count = rc_mining_foreign = rc_xs_near = rc_xs_far = rc_xs_targets =
             rc_probe_crystal_far = 0;
