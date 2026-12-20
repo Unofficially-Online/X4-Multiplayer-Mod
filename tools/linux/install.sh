@@ -2,11 +2,12 @@
 # X4 Online for Linux players who run X4: Foundations through Steam's Proton (docs/LINUX-PROTON.md, README-LINUX.txt).
 # Installs for this user only: no root, no system packages, nothing downloaded.
 #
-#   ./install.sh [--steam-entry] [--data DIR]
+#   ./install.sh [--steam-entry] [--data DIR] [--install-deps]
 #
 #   --steam-entry  also add "X4 Online" to the Steam library (Steam must be closed). Needed for the Flatpak and snap
 #                  Steam and for the Steam Deck's Game Mode: Steam then starts X4 Online inside its own sandbox.
 #   --data DIR     install into DIR instead of ~/.local/share/x4-online (or the Flatpak / snap Steam's own folder)
+#   --install-deps automatically install missing system helpers (python3, numactl on asymmetric NUMA CPUs) via sudo
 #
 # Exit status: 0 installed; 1 a problem with this package; 2 no usable python3; 10..16 what X4 Online needs from Steam
 # and X4 (linuxplat.CODES: 12 = Steam has the native Linux X4, not the Windows one); 5 Steam must be closed; 64 usage.
@@ -15,15 +16,63 @@ set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 kit="$here/kit"
 steam_entry=0
+install_deps=0
 data=''
 
 say() { printf '%s\n' "$*"; }
 fail() { code=$1; shift; printf 'X4 Online: %s\n' "$*" >&2; exit "$code"; }
-usage() { sed -n '5,10p' "$here/install.sh" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '5,11p' "$here/install.sh" | sed 's/^# \{0,1\}//'; }
+
+pkg_install_cmd() {
+  pkg=$1
+  if command -v apt-get >/dev/null 2>&1; then
+    printf 'sudo apt-get update && sudo apt-get install -y %s' "$pkg"
+  elif command -v dnf >/dev/null 2>&1; then
+    printf 'sudo dnf install -y %s' "$pkg"
+  elif command -v pacman >/dev/null 2>&1; then
+    pac_pkg=$pkg
+    [ "$pkg" = python3 ] && pac_pkg=python
+    printf 'sudo pacman -S --needed --noconfirm %s' "$pac_pkg"
+  elif command -v zypper >/dev/null 2>&1; then
+    printf 'sudo zypper install -y %s' "$pkg"
+  elif command -v apk >/dev/null 2>&1; then
+    printf 'sudo apk add %s' "$pkg"
+  else
+    printf ''
+  fi
+}
+
+maybe_install_pkg() {
+  pkg=$1
+  reason=$2
+  cmd=$(pkg_install_cmd "$pkg")
+  if [ -z "$cmd" ]; then
+    say "Note: $reason (install '$pkg' with your distro's package manager)."
+    return 1
+  fi
+  if [ "$install_deps" -eq 1 ]; then
+    say "Installing $pkg ($reason): $cmd"
+    sh -c "$cmd" && return 0 || return 1
+  fi
+  if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
+    say "$reason"
+    printf 'Install %s now using "%s"? [Y/n] ' "$pkg" "$cmd"
+    ans=''
+    read -r ans || ans='n'
+    case "$ans" in
+      ''|[Yy]|[Yy][Ee][Ss])
+        sh -c "$cmd" && return 0 || return 1
+        ;;
+    esac
+  fi
+  say "Tip: $reason — run: $cmd"
+  return 1
+}
 
 while [ $# -gt 0 ]; do
   case $1 in
     --steam-entry) steam_entry=1 ;;
+    --install-deps) install_deps=1 ;;
     --data) [ $# -ge 2 ] || fail 64 '--data needs a folder'; data=$2; shift ;;
     --data=*) data=${1#--data=} ;;
     -h|--help) usage; exit 0 ;;
@@ -39,6 +88,11 @@ fi
 read -r version < "$here/VERSION"
 
 PYTHON=${X4ONLINE_PYTHON:-python3}
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+  if [ "$PYTHON" = python3 ]; then
+    maybe_install_pkg python3 'X4 Online needs Python 3.10 or newer' || true
+  fi
+fi
 command -v "$PYTHON" >/dev/null 2>&1 ||
   fail 2 "python3 was not found. Install it with your system's package manager (for example: sudo apt install python3, sudo dnf install python3, sudo pacman -S python), then run this again."
 "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' ||
@@ -51,6 +105,11 @@ say 'Looking for Steam, X4 (the Windows version), its Proton and its prefix:'
 status=0
 py -m lockstep.launcher.linuxplat check || status=$?
 [ "$status" -eq 0 ] || exit "$status"
+
+numa_nodes=$(py -c 'from lockstep.launcher import linuxplat as m; print(",".join(map(str, m.dram_local_numa_nodes()[0])))' 2>/dev/null || true)
+if [ -n "$numa_nodes" ] && ! command -v numactl >/dev/null 2>&1; then
+  maybe_install_pkg numactl "Asymmetric NUMA CPU detected (DRAM-local nodes $numa_nodes): numactl pins X4 CPUs + memory for ~2x faster multiplayer" || true
+fi
 
 say 'Checking the files of this package against its manifest:'
 py "$kit/repo/tools/make_release_kit.py" --verify "$kit" || fail 1 'the files of this package are not complete or not the released ones: download it again.'
