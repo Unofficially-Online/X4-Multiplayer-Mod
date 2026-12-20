@@ -28,8 +28,8 @@ static PLAYER_SHIP_ADDRS: [AtomicUsize; POINTS_MAX] = [const { AtomicUsize::new(
 static PLAYER_SHIP_RIDS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
 /// Cached local player slot (`1..=POINTS_MAX`, `0` before first latch).
 static LOCAL_SLOT_CACHED: AtomicU32 = AtomicU32::new(0);
-/// Minimum simulation tick before split-attention drops remote viewpoints (keeps boot/tick-1 census symmetric).
-const SPLIT_SETTLE_TICK: u64 = 10;
+/// Minimum simulation tick before split-attention drops remote viewpoints (lets boot/pilot_start placement settle).
+const SPLIT_SETTLE_TICK: u64 = 45;
 
 /// Return `true` when `sector_key` matches any latched player's current portable sector key.
 pub(crate) fn is_player_sector_key(sector_key: u64) -> bool {
@@ -75,6 +75,19 @@ pub(crate) fn player_ship_addr_by_rid(rid: u64) -> Option<Address> {
         }
     }
     None
+}
+
+/// Return the 1-based player slot whose latched ship has runtime ID `rid` (`0` if none).
+pub(crate) fn player_slot_by_rid(rid: u64) -> u32 {
+    if rid == 0 {
+        return 0;
+    }
+    for idx in 0..POINTS_MAX {
+        if PLAYER_SHIP_RIDS[idx].load(Ordering::Relaxed) == rid {
+            return (idx + 1) as u32;
+        }
+    }
+    0
 }
 
 /// Per-index direct-parent zone & sector fast-path cache entry (100% bit-exact equivalent to `zone_find`).

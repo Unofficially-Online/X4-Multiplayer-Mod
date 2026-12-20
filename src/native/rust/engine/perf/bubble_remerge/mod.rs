@@ -168,7 +168,13 @@ fn drain_and_apply_puppets(write_live: bool) {
     });
     INBOX_LOCK.store(false, Release);
 
+    let local_slot = view_points::local_slot_now();
     for d in batch.iter().take(count) {
+        let owner_slot = view_points::player_slot_by_rid(d.rid);
+        // Never overwrite a player ship that is already inside our own local lockstep bubble.
+        if owner_slot != 0 && local_slot != 0 && perf_hooks::satt_in_local_bubble(local_slot, owner_slot) {
+            continue;
+        }
         LAST_REMOTE_DELTAS.with_mut(|cache| {
             let mut n = (LAST_REMOTE_COUNT.load(Relaxed) as usize).min(PUPPET_INBOX_CAP);
             if let Some(existing) = cache[..n].iter_mut().find(|e| e.rid == d.rid) {
@@ -320,7 +326,7 @@ pub(crate) fn on_step_sectors(
     let was_split = PREV_SPLIT_ACTIVE.swap(active_split, Release);
     let merged_now = settled && (merges_this_tick != 0 || (was_split && !active_split));
     if merged_now {
-        MERGE_GRACE_TICKS.store(3, Release);
+        MERGE_GRACE_TICKS.store(15, Release);
     }
     let grace = MERGE_GRACE_TICKS.load(Acquire);
     let routing_on = active_split || (satt_on && settled && grace > 0);
@@ -337,8 +343,13 @@ pub(crate) fn on_step_sectors(
     }
     if merged_now {
         PENDING_MERGES.fetch_add(merges_this_tick.max(1), Relaxed);
-        drain_and_apply_puppets(m == MODE_ACTIVE);
+        // Drop any stale pre-merge inbox frames and only reconcile deltas matching our merged sector.
+        if try_lock_inbox() {
+            INBOX_COUNT.store(0, Release);
+            INBOX_LOCK.store(false, Release);
+        }
         heal_pending_merge(local_sector_id, m == MODE_ACTIVE);
+        LAST_REMOTE_COUNT.store(0, Release);
     }
 }
 

@@ -701,12 +701,36 @@ pub(super) fn apply_puppet_mem<M: EntityMem>(
 }
 
 /// Apply one incoming `X4SA` puppet delta onto a live X4 entity with guarded writes (fail-closed).
+/// Rejects stale cross-sector deltas or sudden >50 km pre-warp snaps so warped ships are never pulled back.
 pub(super) fn apply_puppet_to_entity_banks(
     object: Address,
     delta: &PuppetEntityDelta,
     hull_max_hint: f64,
     write_live: bool,
 ) -> ApplyOutcome {
+    if write_live && delta.sector_id != 0 {
+        let live_sec = resolve_sector_id(object, 0);
+        if live_sec == 0 || live_sec != delta.sector_id {
+            return ApplyOutcome::RejectedPayload;
+        }
+        let mem = LiveX4Mem;
+        if let Some(ctrl_ptr) = mem.read_usize(object.value() + positional::MOVEMENT_CONTROLLER)
+            && ctrl_ptr != 0
+            && let Some(slots_ptr) = mem.read_usize(ctrl_ptr + navigation_controller::STATE_SLOTS)
+            && slots_ptr != 0
+        {
+            let bank = slots_ptr + active_nav_bank() as usize * pathing_state::BANK_SIZE as usize;
+            if let Some(cur_pos) = mem.read_f32x4(bank + pathing_state::TRANSFORM) {
+                let dx = f64::from(delta.pos[0]) - f64::from(cur_pos[0]);
+                let dy = f64::from(delta.pos[1]) - f64::from(cur_pos[1]);
+                let dz = f64::from(delta.pos[2]) - f64::from(cur_pos[2]);
+                // Guard against cross-zone / post-warp snapbacks (> 50 km jump in one frame).
+                if dx * dx + dy * dy + dz * dz > 50_000.0 * 50_000.0 {
+                    return ApplyOutcome::RejectedPayload;
+                }
+            }
+        }
+    }
     apply_puppet_mem(&mut LiveX4Mem, object.value(), delta, hull_max_hint, write_live)
 }
 

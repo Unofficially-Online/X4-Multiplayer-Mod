@@ -1388,6 +1388,11 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     p_lua_pushcclosure(L, x4gate_lua_steam_rich_presence_clear, 0);
     p_lua_setfield(L, -2, "steam_rich_presence_clear");
 #endif
+#ifdef X4_RUST_BRIDGE
+    extern int x4gate_lua_split_attention_state(lua_State *L);
+    p_lua_pushcclosure(L, x4gate_lua_split_attention_state, 0);
+    p_lua_setfield(L, -2, "split_attention_state");
+#endif
 #ifdef X4MP_RUST_UI_REPLAY
     /* Only Rust UI replay can service a deferred step. Keep this out of the shared method list. */
     extern int x4step_lua_step_driver(lua_State * L);

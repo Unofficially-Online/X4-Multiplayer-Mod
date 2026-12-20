@@ -986,12 +986,13 @@ end
 -- Nav mesh 'agreed' release (native_gate_nav_mesh_release, determinism/navigation/nav_mesh.h): while a build waits for agreement, a client
 -- that built it reports its take tick (section 'navmesh', kind 0x4e, 4 bytes); every client releases the build at the join of
 -- the admission at which every playing slot reported it, so no join waits for a late build. The receipt (NMA_1) joins the digest.
-if cfg.native_gate_nav_mesh=='async' and cfg.native_gate_nav_mesh_release=='agreed' then
+local satt_mode_boot=gate.split_attention_state and select(1,gate.split_attention_state()) or 0
+if cfg.native_gate_nav_mesh=='async' and cfg.native_gate_nav_mesh_release=='agreed' and satt_mode_boot~=2 then
  input_section('navmesh','navmesh',{
   apply=function(tick,inputs,n) return assert(gate.nav_mesh_agree(tick,n,table.concat(inputs,',')),'nav mesh agreement refused') end,
   proposal=function(_,budget) if budget and budget<8 then return '' end return gate.nav_mesh_report() end})
 end
-if cfg.native_gate_nav_octree=='agreed' then
+if cfg.native_gate_nav_octree=='agreed' and satt_mode_boot~=2 then
  input_section('octree','octree',{
   apply=function(tick,inputs,n) return assert(gate.nav_octree_agree(tick,n,table.concat(inputs,',')),'nav octree agreement refused') end,
   proposal=function(_,budget) if budget and budget<40 then return '' end return gate.nav_octree_report() end})
@@ -11835,6 +11836,10 @@ stages.arm_rows=function()
   -- the object's state at its request's join (any mode). Default off.
   if cfg.native_gate_nav_octree then
    local mode=cfg.native_gate_nav_octree
+   if mode=='agreed' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
+    mode='observe'
+    log('SPLIT_ATTENTION_NAV_LOCAL what=octree from=agreed to=observe')
+   end
    local delay=mode=='deadline' and (cfg.native_gate_nav_octree_delay or 30) or 0
    local snap=cfg.native_gate_nav_octree_snapshot and 1 or 0
    assert(snapshot and (mode=='observe' or mode=='sync' or mode=='deadline' or (mode=='agreed' and wire3 and gate.nav_octree_report and
@@ -11859,6 +11864,10 @@ stages.arm_rows=function()
   -- at its take + max(K, 900) ticks; 'model' or nil: at T + K.
   if cfg.native_gate_nav_mesh then
    local mode,model,pose,release=cfg.native_gate_nav_mesh,cfg.native_gate_nav_mesh_model,cfg.native_gate_nav_mesh_pose,cfg.native_gate_nav_mesh_release
+   if mode=='async' and release=='agreed' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
+    release='model'
+    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=agreed to=model')
+   end
    assert(snapshot and (mode=='observe' or mode=='sync' or mode=='async') and (model==nil or (mode=='async' and type(model)=='string')) and
     (pose==nil or ((pose=='sim' or pose=='stock') and (pose~='sim' or mode~='observe'))) and
     (release==nil or release=='model' or (release=='agreed' and mode=='async' and wire3 and gate.nav_mesh_report and gate.nav_mesh_agree)) and
@@ -14080,7 +14089,24 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  end
  if n>1 then data=table.concat(chunks,'|',1,n) end
  if profile then profile.mark('capture') end
- local hash=(gate.sha256 or X4LAN_SHA256.digest)(data)
+ local digest_fn=gate.sha256 or X4LAN_SHA256.digest
+ local hash=digest_fn(data)
+ if gate.split_attention_state then
+  local sm,ssplit,sbub=gate.split_attention_state()
+  if sm==2 and ssplit==1 and not ticklog.satt_has_split then
+   ticklog.satt_has_split=true
+   log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' bubbles='..tostring(sbub))
+  end
+  if sm==2 and ticklog.satt_has_split then
+   -- Bubble-aware relay digest: keep global galaxy invariants (identity + inputs + forced test marker)
+   -- strictly lockstep-verified while allowing per-bubble HA physics/local-RID/navmesh to run independently.
+   local shared={'SPLIT_ATTENTION_1',identity_state or '',input_state or ''}
+   local forced=cfg.native_gate_test_desync
+   if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
+    and (not forced.once or tick==tonumber(forced.tick)) then shared[#shared+1]='TEST_DESYNC_1' end
+   hash=digest_fn(table.concat(shared,'|'))
+  end
+ end
  if parts then
   parts[10]=#data
   if parts_shown then

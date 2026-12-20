@@ -325,6 +325,11 @@ pub fn satt_is_split() -> bool {
     split_attention::is_split_active()
 }
 
+/// Return the current disjoint bubble count (`0` before first plan).
+pub fn satt_bubbles() -> u32 {
+    split_attention::bubble_count()
+}
+
 /// Return the number of pairwise bubble merge transitions recorded on the latest planned step.
 pub fn satt_merges_this_tick() -> u32 {
     split_attention::last_merges_this_tick()

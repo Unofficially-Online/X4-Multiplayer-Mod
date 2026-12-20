@@ -19,4 +19,5 @@ mod viewpoints_latch;
 
 pub(crate) use viewpoints_latch::{
     is_player_sector_key, is_player_sector_rid, local_slot_now, player_ship_addr, player_ship_addr_by_rid,
+    player_slot_by_rid,
 };

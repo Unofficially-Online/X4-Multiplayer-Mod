@@ -264,6 +264,11 @@ pub fn is_split_active() -> bool {
     mode() == MODE_ACTIVE && STATE.bubbles.load(Relaxed) > 1
 }
 
+/// Return the current count of disjoint high-attention bubbles (`0` before first plan).
+pub fn bubble_count() -> u32 {
+    STATE.bubbles.load(Relaxed)
+}
+
 /// Return the number of pairwise bubble merge transitions recorded on the most recent planned step.
 pub fn last_merges_this_tick() -> u32 {
     STATE.last_plan.with_mut(|plan| plan[0].merges_this_tick)

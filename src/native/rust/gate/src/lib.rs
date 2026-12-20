@@ -195,6 +195,16 @@ mod perf_bridges {
         perf_engine::satt_merges_this_tick()
     }
 
+    /// Lua export `gate.split_attention_state()`: returns `(mode, is_split_flag, bubbles)`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4gate_lua_split_attention_state(state: *mut c_void) -> i32 {
+        let mut lua = x4::lua::Lua::from_c(state);
+        lua.push_number(f64::from(perf_engine::satt_mode()));
+        lua.push_flag(perf_engine::satt_is_split());
+        lua.push_number(f64::from(perf_engine::satt_bubbles()));
+        3
+    }
+
     /// Bridge `x4::perf_hooks::oos_stride_mode` to `perf_engine::oos_stride_mode`.
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_oos_stride_mode() -> u32 {
