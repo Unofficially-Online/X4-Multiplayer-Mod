@@ -116,17 +116,18 @@ fn copy_vector(from: Address, to: Address) {
     }
 }
 
-/// P_k's seat: its parent and controlled-object vector while it holds the ship (C's pslot_seat_player); its
-/// own vector is kept in the record.
+/// P_k's seat: its parent and controlled-object vector while it holds the ship (empty when shipless)
+/// (C's pslot_seat_player); its own vector is kept in the record.
 pub fn seat_player(s: *const PslotSlot) {
     let objects = c_api::record_player(s).offset(player::CONTROLLED_OBJECTS);
     copy_vector(objects, c_api::record_saved_vector(s));
-    let held = c_api::record_vector(s, c_api::record_post(s) + 1);
+    let held_index = if c_api::record_ship(s).is_null() { 0 } else { c_api::record_post(s) + 1 };
+    let held = c_api::record_vector(s, held_index);
     let seat = [c_api::record_vector(s, 0), held, held];
     for (i, word) in seat.into_iter().enumerate() {
         objects.offset(i * size_of::<Address>()).store_plain(word);
     }
-    c_api::record_player(s).offset(component::PARENT.offset).store_plain(c_api::record_room(s));
+    c_api::record_player(s).offset(component::PARENT.offset).store_plain(c_api::record_at(s));
 }
 
 /// `component` is in its parent's child table, with bounded reads; false also when nothing can be read (C's

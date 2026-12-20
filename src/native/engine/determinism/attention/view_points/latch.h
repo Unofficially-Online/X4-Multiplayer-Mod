@@ -97,6 +97,26 @@ static x4_component view_dead_suit(unsigned k, uint64_t *runtime) {
     *runtime = x->runtime;
     return x4_component_from_pointer(x->ship);
 }
+/* A shipless walking passenger (no ship in pilot_slots/pslots) keeps attention around its current container. */
+static x4_component view_walk_container(unsigned k, uint64_t *runtime) {
+    if (k < 2 || k > PILOT_SLOTS) {
+        return x4_component_none();
+    }
+    const pslot_slot *x = &pslots[k];
+    if (!x->seated || !x->walking || x->ship) {
+        return x4_component_none();
+    }
+    const x4_component container = view_class_of(view_slot_parent(k), X4_CLASS_ID_CONTAINER);
+    if (x4_is_null(container)) {
+        return x4_component_none();
+    }
+    const x4_u64 there = x4_component_runtime_id(container);
+    if (!there.ok || !there.value) {
+        return x4_component_none();
+    }
+    *runtime = there.value;
+    return container;
+}
 
 /* After a teleport the destination needs a view point to bring up its attention and physics scene.
  * Keep the ship as long as its zone still covers the walking player. */
@@ -185,7 +205,10 @@ static void view_latch_slots(uint64_t tick, view_latch_set *set) {
             object = view_dead_suit(i + 1, &want);
             suit = !x4_is_null(object);
             if (!suit) {
-                continue;
+                object = view_walk_container(i + 1, &want);
+                if (x4_is_null(object)) {
+                    continue;
+                }
             }
         }
         if (!((view_points_source.slot_mask >> i) & 1u)) {

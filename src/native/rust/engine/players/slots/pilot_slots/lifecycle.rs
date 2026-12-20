@@ -64,8 +64,8 @@ pub fn release(k: u32) -> bool {
     if c_api::record_seated(s) == 0 {
         return true;
     }
-    // On foot (pilot_foot_slots): its controller went at the stand-up. Docked: X4 took it at the dock.
-    if c_api::record_walking(s) != 0 || c_api::record_docked(s) != 0 {
+    // On foot (pilot_foot_slots), docked, or shipless: no controller; only the seat's pointers go back.
+    if c_api::record_walking(s) != 0 || c_api::record_docked(s) != 0 || c_api::record_ship(s).is_null() {
         unseat(s);
         return true;
     }

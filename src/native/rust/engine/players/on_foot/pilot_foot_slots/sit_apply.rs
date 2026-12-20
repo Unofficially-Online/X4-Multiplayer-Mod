@@ -69,6 +69,10 @@ pub fn sit_down_at(k: u32, position: i32) -> bool {
     if let Some(answer) = sit_elsewhere(k, position) {
         return answer;
     }
+    if c_api::slot_ship(k).is_null() {
+        bump(&slot(k).ignored);
+        return true;
+    }
     // A seat the ship's NPC pilot holds: the NPC is told to leave, the player stays on foot (pilot_helm).
     if position != 0 {
         let Some(pilot) = pilot_position() else {

@@ -129,6 +129,7 @@ PROBE_OPTIONS = {
     'native_gate_view_scenes': (('true',), (), None),
     'native_gate_view_scenes_anchor': (('latch', 'native'), ('native_gate_view_scenes',), None),
     'native_gate_teleport_arrival_scene': (('true',), ('native_gate_view_scenes',), None),
+    'native_gate_friendly_passenger_teleport': (('true',), (), None),
     'native_gate_field_fill': (('view', 'views', 'block'), (), None),
     'native_gate_field_stores': (('true',), (), None),
     'native_gate_region_reader': (('true',), ('native_gate_field_stores',), None),

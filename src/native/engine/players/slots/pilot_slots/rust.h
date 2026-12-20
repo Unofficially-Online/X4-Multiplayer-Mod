@@ -215,6 +215,10 @@ int x4pslot_pslot_post_index(const char *name);
 static inline int pslot_post_index(const char *name) {
     return x4pslot_pslot_post_index(name);
 }
+int x4pslot_pslot_seat_room(unsigned k, uint8_t *room);
+static inline int pslot_seat_room(unsigned k, uint8_t *room) {
+    return x4pslot_pslot_seat_room(k, room);
+}
 int x4pslot_pslot_seat_ship(unsigned k, uint8_t *ship);
 static inline int pslot_seat_ship(unsigned k, uint8_t *ship) {
     return x4pslot_pslot_seat_ship(k, ship);

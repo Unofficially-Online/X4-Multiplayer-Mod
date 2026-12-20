@@ -4,7 +4,7 @@
 //! update_state.h: the status row, the hooks and the tests read it by name).
 use core::ffi::c_void;
 
-use x4::data::destructible;
+use x4::data::{component, destructible};
 use x4::guard;
 use x4::{Address, CText};
 
@@ -18,12 +18,21 @@ const HULL_ZERO: f64 = 1e-7;
 /// pilot_death's registry lookup by a runtime ID: the object itself (its mode 4).
 const FIND_OBJECT: u32 = 4;
 
-/// The seat's ship died earlier in this frame (pilot_death armed): gone from the registry or its hull at
-/// zero, the same frame on every client; the next pass ends the seat or the walk (C's pslot_ship_dying).
+/// The seat's ship (or a shipless passenger's room) died earlier in this frame (pilot_death armed): gone from
+/// the registry, off-universe, or hull at zero; the next pass ends the seat or walk (C's pslot_ship_dying).
 pub fn ship_dying(s: *const PslotSlot) -> bool {
-    let ship = c_api::record_ship(s);
-    if c_api::death_armed() == 0 || ship.is_null() {
+    if c_api::death_armed() == 0 {
         return false;
+    }
+    let ship = c_api::record_ship(s);
+    if ship.is_null() {
+        if c_api::record_seated(s) == 0 || c_api::record_walking(s) == 0 {
+            return false;
+        }
+        let at = c_api::record_at(s);
+        return at.is_null()
+            || at.offset(component::LIFECYCLE).read::<u8>() != Some(0)
+            || at.offset(component::IN_UNIVERSE.offset).read::<u8>().is_none_or(|in_u| in_u == 0);
     }
     if c_api::death_find_set() == 0 || c_api::death_find(c_api::record_runtime(s), FIND_OBJECT) != ship {
         return true;

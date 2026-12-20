@@ -3788,19 +3788,22 @@ class MapTeleportTests(unittest.TestCase):
     def arm_friendly(self, own_slot=2, coop=False, friendly=True):
         lua, g = client()
         lua.execute(OTHER_SHIP + f"""
-          MENUS={{IM,MM}};OWN={own_slot};WALK=0;SUIT=1;SCOPED=true;LOCAL=1;GRANT='notowned';CAN=true;SENT=true
+          MENUS={{IM,MM}};OWN={own_slot};WALK=0;SUIT=1;SCOPED=true;LOCAL=1;GRANT='notowned';FORCE_GRANT='granted';CAN=true;SENT=true
           CLASSES={{['5001']='ship_m',['5002']='ship_l',['5003']='ship_s',['6001']='ship_m'}}
-          ENEMY={{}}
+          OWNERS={{['lua:5001']='player',['lua:5002']='x4mp_p2',['lua:5003']='x4mp_p3',['lua:6001']='argon'}}
+          HOSTILE={{}};ENEMY={{}};RELS={{player=0,x4mp_p2=0,x4mp_p3=0,argon=0}};RESEARCH={{research_teleportation=true}}
           checks={{}};sent={{}};forces={{}};allows={{}};notices={{}};stands=0;closed=0;stock=0
           gate.ui_replay_local=function() return LOCAL end
           gate.ui_replay_ref=function(id) return id..'a' end
           gate.pilot_foot_walking=function(slot) assert(slot==OWN);return WALK end
           gate.pilot_suited=function(slot) assert(slot==OWN);return SUIT end
           C.CanTeleportPlayerTo=function(id,allow,force)
-            assert(not allow and not force)
-            checks[#checks+1]=tostring(id);return GRANT end
+            assert(not allow)
+            checks[#checks+1]=tostring(id)..':'..tostring(force)
+            return force and FORCE_GRANT or GRANT end
           C.IsComponentClass=function(id,cls)
             return CLASSES[tostring(id):gsub('ULL$','')]==cls end
+          C.HasResearched=function(ware) return RESEARCH[ware]==true end
           C.CanPlayerStandUp=function() return CAN end
           C.GetUp=function() assert(in_scope);stands=stands+1;return true end
           C.TeleportPlayerTo=function(id,allow,instant,force)
@@ -3808,9 +3811,17 @@ class MapTeleportTests(unittest.TestCase):
             sent[#sent+1]=tostring(id);forces[#forces+1]=force and true or false;allows[#allows+1]=allow and true or false
             return SENT end
           env.ConvertStringToLuaID=function(s) return 'lua:'..tostring(s) end
-          env.GetComponentData=function(id,key)
-            if key=='isenemy' then return ENEMY[tostring(id)]==true end
-            return false end
+          env.GetComponentData=function(id,...)
+            local out={{}}
+            for i=1,select('#',...) do
+              local key=select(i,...)
+              if key=='ishostile' then out[i]=HOSTILE[tostring(id)]==true
+              elseif key=='isenemy' then out[i]=ENEMY[tostring(id)]==true
+              elseif key=='owner' then out[i]=OWNERS[tostring(id)] or ''
+              else out[i]=false end
+            end
+            return unpack(out) end
+          env.GetUIRelation=function(owner) return RELS[tostring(owner)] or 0 end
           env.ReadText=function(page,id) if page==1001 and id==7808 then return 'Teleport' end return '' end
           IM.buttonTeleport=function() stock=stock+1 end
           IM.onCloseElement=function(reason) assert(reason=='close');closed=closed+1;IM.componentSlot.component=0 end
@@ -3834,6 +3845,7 @@ class MapTeleportTests(unittest.TestCase):
                 break
         call = PROBE[start:end+1]
         self.assertIn('friendly_passenger_teleport=cfg.native_gate_friendly_passenger_teleport==true or nil,', call)
+        self.assertIn('native_gate_friendly_passenger_teleport', options.PROBE_OPTIONS)
 
     def test_slot1_and_slot2_suited_teleport_to_other_player_ship_coop_and_own_companies(self):
         # Co-op: slot 1 and slot 2 in spacesuit teleport to another player's M/L/XL ship without force.
@@ -3862,11 +3874,22 @@ class MapTeleportTests(unittest.TestCase):
         lua.execute("ask(5003);step(41)")
         self.assertEqual(values(g.sent), [])
         self.assertIn('result=denied_size', values(g.logs)[-1])
-        # Hostile player ship is refused.
+        # Hostile/enemy flags or negative UI relation are refused.
+        for setup in ("ENEMY['lua:5001']=true", "HOSTILE['lua:5001']=true", "RELS.player=-10"):
+            with self.subTest(hostile=setup):
+                lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+                lua.execute(setup + ";ask(5001);step(41)")
+                self.assertEqual(values(g.sent), [])
+                self.assertIn('result=denied_hostile', values(g.logs)[-1])
+        # Missing teleportation research and forced structural denials are refused even when force=false returns notowned.
         lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
-        lua.execute("ENEMY['lua:5001']=true;ask(5001);step(41)")
+        lua.execute("RESEARCH.research_teleportation=false;ask(5001);step(41)")
         self.assertEqual(values(g.sent), [])
-        self.assertIn('result=denied_hostile', values(g.logs)[-1])
+        self.assertIn('result=denied_research', values(g.logs)[-1])
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("FORCE_GRANT='instorage';ask(5001);step(41)")
+        self.assertEqual(values(g.sent), [])
+        self.assertIn('result=denied_instorage', values(g.logs)[-1])
         # Non-player NPC M-size ship is never overridden.
         lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
         lua.execute("ask(6001);step(41)")
@@ -3894,17 +3917,22 @@ class MapTeleportTests(unittest.TestCase):
         self.assertTrue(lua.eval('IM.rows[2].entry.active'))
         lua.execute("IM.componentSlot.component=5001;IM.rows[2].entry.script();step(41)")
         self.assertEqual((values(g.sent), values(g.forces), values(g.allows)), (['5001'], [True], [False]))
+        # Switch ON + stock-inactive Teleport row: re-enabled in place without duplicating the row.
+        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+        lua.execute("fill(5001,{},{{'interaction',{type='teleport',active=false,script=IM.buttonTeleport,mouseOverText='Not allied'}}})")
+        self.assertEqual(lua.eval('#IM.rows'), 1)
+        self.assertTrue(lua.eval('IM.rows[1].entry.active'))
         # Switch ON + teammate's S-size ship: Teleport button is NOT surfaced.
         lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
         lua.execute("fill(5003,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
         self.assertEqual(lua.eval('#IM.rows'), 1)
-        # Switch ON + teammate's M-size ship with hard denial or hostile: Teleport button is NOT surfaced.
-        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
-        lua.execute("GRANT='research';fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
-        self.assertEqual(lua.eval('#IM.rows'), 1)
-        lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
-        lua.execute("ENEMY['lua:5001']=true;fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
-        self.assertEqual(lua.eval('#IM.rows'), 1)
+        # Switch ON + teammate's M-size ship with hard denial, missing research, or hostile: Teleport button is NOT surfaced.
+        for setup in ("GRANT='research'", "RESEARCH.research_teleportation=false", "FORCE_GRANT='instorage'",
+                      "ENEMY['lua:5001']=true", "HOSTILE['lua:5001']=true", "RELS.player=-10"):
+            with self.subTest(blocked_menu=setup):
+                lua, g = self.arm_friendly(own_slot=2, coop=False, friendly=True)
+                lua.execute(setup + ";fill(5001,{},{{'interaction',{type='info',active=true,script=IM.buttonInfo}}})")
+                self.assertEqual(lua.eval('#IM.rows'), 1)
 
 
 class OtherShipMenuTests(unittest.TestCase):

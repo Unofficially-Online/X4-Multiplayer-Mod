@@ -239,6 +239,50 @@ fn fill_vtable(s: *const PslotSlot) {
     scope_store::set_routes(s, false);
 }
 
+/// Slot k seated on foot in `room` with no ship of its own (C's pslot_seat_room: shipless passenger teleport).
+pub fn seat_room(k: u32, room: Address) -> bool {
+    let s = c_api::slot_record(k).cast_const();
+    c_api::seat_untaken_set(0);
+    let player_object = c_api::record_player(s);
+    if player_object.is_null() || room.is_null() {
+        return fail(c"no_player");
+    }
+    if player_object.offset(component::PARENT.offset).read::<Address>().is_none_or(|p| !p.is_null()) {
+        return fail(c"player_parented");
+    }
+    c_api::record_roomless_set(s, 0);
+    seat_player_side(player_object, 0);
+    for i in 0..VECTOR_MAX {
+        c_api::record_vector(s, i).store_plain(Address::NULL);
+    }
+    c_api::record_post_set(s, 0);
+    c_api::record_ship_set(s, Address::NULL);
+    c_api::record_room_set(s, Address::NULL);
+    c_api::record_walk_room_set(s, room);
+    c_api::slot_controller_clear(k);
+    c_api::record_runtime_set(s, 0);
+    if !seat_store(s) {
+        return fail(c"store");
+    }
+    construct::seat_player(s);
+    if !scope::enter(k) {
+        construct::unseat_player(s);
+        return fail(c"seat_scope");
+    }
+    if k == c_api::own_slot() {
+        c_api::view_slot_player_set(player_object);
+    }
+    if !scope::leave(k) {
+        construct::unseat_player(s);
+        return fail(c"seat_leave");
+    }
+    c_api::record_seated_set(s, 1, 0);
+    c_api::record_docked_set(s, 0, 0);
+    c_api::record_at_post_set(s, 0);
+    c_api::record_aboard_clear(s);
+    true
+}
+
 /// Slot k seated in `ship` (C's pslot_seat_ship): X4's take of the controls in slot k's scope, C_k checked,
 /// its own vtable; without a take (the untaken seat) the seat as the docked seat leaves it. False on failure.
 pub fn seat_ship(k: u32, ship: Address) -> bool {
