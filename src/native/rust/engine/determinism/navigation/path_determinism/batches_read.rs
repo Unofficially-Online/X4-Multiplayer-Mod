@@ -52,6 +52,10 @@ pub struct Walked {
 struct Running {
     /// Reuse mode for this walk.
     collect: u32,
+    /// Hoisted `STATE.keys.generation` for this walk.
+    generation: u32,
+    /// Hoisted `world_identity_sealed() != 0` for this walk (sealed `KEY_SAVED` entries never change).
+    sealed: bool,
     /// Sequence records eligible for reuse.
     retained: u64,
     /// Members walked.
@@ -104,6 +108,7 @@ fn member_record(
     let agent = scope.read::<Address>(node.offset(pathing_batch_node::proposed::AGENT.offset));
     let mut object = Address::NULL;
     let mut controller = Address::NULL;
+    let mut vtable;
     let mut id = 0u64;
     let mut admitted = 0u32;
     if !agent.is_null()
@@ -115,7 +120,10 @@ fn member_record(
             controller = scope.read::<Address>(object.offset(positional::MOVEMENT_CONTROLLER));
             !controller.is_null()
         }
-        && admits(scope.read::<Address>(controller), nav_vtable)
+        && {
+            vtable = scope.read::<Address>(controller);
+            admits(vtable, nav_vtable)
+        }
         && scope.read::<Address>(controller.offset(navigation_controller::OWNER)) == object
         && scope.read::<Address>(controller.offset(navigation_controller::AGENT)) == agent
         && scope.read::<Address>(controller.offset(navigation_controller::STATE_SLOTS))
@@ -126,18 +134,20 @@ fn member_record(
         }
     {
         admitted = 1;
-        if scope.read::<Address>(controller) != nav_vtable {
+        if vtable != nav_vtable {
             r.players += 1;
         }
     }
     let e = TABLES.seq.at(r.k as usize);
-    // The link checks above still run for every controller. Only take the exact generation-hit branch
-    // of saved(), and only if the entire previous record (including admission) remains current.
+    // The link checks above still run for every controller. Take the exact hit branches of saved()
+    // (same generation, or immutable sealed KEY_SAVED entry) when the full previous record still matches.
+    let key_current = e.generation == r.generation
+        || (r.sealed && u32::from(e.klass) == c_api::KEY_SAVED && e.saved != 0);
     let retain = r.collect != 0
         && admitted != 0
         && r.k < previous
         && e.admitted == 1
-        && e.generation == STATE.keys.generation.get()
+        && key_current
         && e.node == node
         && e.agent == agent
         && e.object == object
@@ -271,8 +281,11 @@ pub fn walk(manager: Address, nav_vtable: Address, out: &mut Walked) -> bool {
         super::phase(crate::determinism::step_checks::mode(c"X4MP_PATH_COLLECT"));
     }
     let _timer = (STATE.walk.collect.get() != 0).then(|| crate::determinism::cut_rows::OWN3.time());
+    id_epoch(&STATE.keys.id_table, &STATE.keys.id_count, &STATE.keys.id_created, &STATE.keys.generation);
     let mut r = Running {
         collect: STATE.walk.collect.get(),
+        generation: STATE.keys.generation.get(),
+        sealed: c_api::world_identity_sealed() != 0,
         retained: 0,
         k: 0,
         players: 0,
@@ -283,7 +296,6 @@ pub fn walk(manager: Address, nav_vtable: Address, out: &mut Walked) -> bool {
         unchanged: STATE.walk.valid.is_set() && manager == STATE.walk.manager.get(),
         walk: WALK_SEED,
     };
-    id_epoch(&STATE.keys.id_table, &STATE.keys.id_count, &STATE.keys.id_created, &STATE.keys.generation);
     if catch_scope(Filter::Any, |scope| batches_walk(scope, &mut r, manager, nav_vtable, previous)).is_err() {
         r.ok = false;
     }

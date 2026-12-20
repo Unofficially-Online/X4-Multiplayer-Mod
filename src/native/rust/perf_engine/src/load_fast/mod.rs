@@ -87,8 +87,11 @@ static OCTREE_WORKERS: AtomicU64 = AtomicU64::new(0);
 /// Cumulative Nav-Octree canonical order or receipt mismatches (`lf_octree_mismatches`).
 static OCTREE_MISMATCHES: AtomicU64 = AtomicU64::new(0);
 
-/// Parse raw environment text (`len` bytes, leading byte `first`) into `0..=2` (defaults to 0 off).
+/// Parse raw environment text (`len` bytes, leading byte `first`) into `0..=2` (defaults to `2` active).
 pub(crate) fn parse_mode(len: u32, first: u8) -> u32 {
+    if len == 0 {
+        return MODE_ACTIVE;
+    }
     match (len, first) {
         (1, b'1') => MODE_VERIFY,
         (1, b'2') => MODE_ACTIVE,
@@ -96,7 +99,7 @@ pub(crate) fn parse_mode(len: u32, first: u8) -> u32 {
     }
 }
 
-/// Read and cache `X4MP_LOAD_FAST` on first use (0 off default, 1 verify, 2 active).
+/// Read and cache `X4MP_LOAD_FAST` on first use (`0` off, `1` verify, `2` active default).
 pub fn mode() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => {

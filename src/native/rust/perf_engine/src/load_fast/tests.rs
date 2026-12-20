@@ -222,10 +222,10 @@ fn nav_octree_parallel_shards_produce_canonical_rid_order() {
     }
 }
 
-/// Verify `X4MP_LOAD_FAST` parsing defaults to off (0) on unset, zero, or malformed values.
+/// Verify `X4MP_LOAD_FAST` parsing defaults to active (`2`) when unset and fails closed to `0` on invalid values.
 #[test]
 fn switch_parsing_defaults_off() {
-    assert_eq!(parse_mode(0, 0), MODE_OFF);
+    assert_eq!(parse_mode(0, 0), MODE_ACTIVE);
     assert_eq!(parse_mode(1, b'0'), MODE_OFF);
     assert_eq!(parse_mode(1, b'1'), MODE_VERIFY);
     assert_eq!(parse_mode(1, b'2'), MODE_ACTIVE);

@@ -220,6 +220,18 @@ pub fn resolve_helpers(requested: u32, logical_cores: u32) -> u32 {
     }
 }
 
+/// Map an affinity-pinned logical CPU count to an effective CPU count for `resolve_helpers`.
+/// For `> 16` logical CPUs (2-way SMT across pinned NUMA dies, e.g. 24T = 12C), targets ~1 helper per
+/// physical core (`pinned / 2`, so 24T -> 10 helpers); for `<= 16` pinned CPUs (e.g. 12C without SMT),
+/// reserves 3 CPUs for UI/Map/Vulkan (`12 -> 9` helpers instead of bottoming out at `7`).
+pub(crate) fn effective_pinned_cpus(pinned: u32) -> u32 {
+    if pinned > 16 {
+        (pinned / 2).max(12)
+    } else {
+        pinned.saturating_sub(1).max(DEFAULT_HELPERS + 2)
+    }
+}
+
 /// Effective logical CPU count for helper auto-sizing: when the process is affinity-pinned
 /// (e.g. `numactl --cpunodebind=0,2` on Threadripper WX), reserve physical-core headroom for UI/Map/Vulkan.
 fn effective_helper_cpus() -> u32 {
@@ -230,10 +242,7 @@ fn effective_helper_cpus() -> u32 {
             && proc_mask != 0
             && proc_mask < sys_mask
         {
-            let pinned = proc_mask.count_ones();
-            // Pinned logical CPUs are usually 2 SMT threads per physical core; target ~1 helper per
-            // physical core (minus 2 for UI/Map/render) so opening the Map never starves path helpers.
-            return (pinned / 2).max(DEFAULT_HELPERS + 2);
+            return effective_pinned_cpus(proc_mask.count_ones());
         }
     }
     total

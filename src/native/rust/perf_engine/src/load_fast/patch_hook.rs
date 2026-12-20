@@ -878,6 +878,7 @@ pub fn restore_patch_hook() -> bool {
     if current == orig || patch::swap_code::<u64>(slot, hook_addr, orig) {
         HOOK_ARMED.store(false, Release);
         IAT_SLOT.store(0, Release);
+        clear_live_catalog();
         return true;
     }
     false

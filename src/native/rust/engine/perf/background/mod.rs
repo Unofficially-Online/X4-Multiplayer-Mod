@@ -183,6 +183,7 @@ pub(crate) fn arm() {
     FAULT.store(false, Ordering::Release);
     REFUSED.store(false, Ordering::Relaxed);
     LAST.store(0, Ordering::Relaxed);
+    let _ = x4::perf_hooks::init_from_host();
     if !requested() {
         return;
     }
@@ -192,7 +193,6 @@ pub(crate) fn arm() {
         return;
     }
     window::install(); // X4MP_PICTURE_WINDOW: a refusal leaves the stage as before (win_refused)
-    let _ = x4::perf_hooks::init_from_host();
     ARMED.store(true, Ordering::Release);
     phase(selected());
 }
