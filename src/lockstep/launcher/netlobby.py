@@ -348,10 +348,14 @@ def log_find(path, text, start=0):
 
 class LogScan:
     """log_find for a wait that asks again and again: each call reads only the bytes the log gained since the last one
-    (19 Dec: host_end_seen read the round's whole log, 100+ MB, every 0.5 s). find() -> the byte offset just after the
-    first `text` after `start`, or None."""
+    (19 Dec: host_end_seen read the round's whole log, 100+ MB, every 0.5 s). `text` may be one string or a tuple of
+    strings; find() -> the byte offset just after the earliest match after `start` (recording `matched`), or None."""
     def __init__(self, path, text, start=0):
-        self.path, self.text, self.pos, self.found = path, text.encode(), int(start or 0), None
+        needles = (text,) if isinstance(text, str) else tuple(text)
+        self.path, self.texts, self.pos, self.found = path, tuple(t.encode() for t in needles), int(start or 0), None
+        self.text = self.texts[0] if self.texts else b''
+        self.matched = None
+        self.max_len = max((len(t) for t in self.texts), default=0)
         self.keep = b''
 
     def find(self):
@@ -366,12 +370,18 @@ class LogScan:
         if not data:
             return None
         window = self.keep + data
-        at = window.find(self.text)
-        if at >= 0:
-            self.found = self.pos - len(self.keep) + at + len(self.text)
+        best = None
+        for needle in self.texts:
+            at = window.find(needle)
+            if at >= 0 and (best is None or at < best[0]):
+                best = (at, needle)
+        if best is not None:
+            at, needle = best
+            self.matched = needle.decode()
+            self.found = self.pos - len(self.keep) + at + len(needle)
             return self.found
         self.pos += len(data)
-        self.keep = window[-(len(self.text) - 1):] if len(self.text) > 1 else b''
+        self.keep = window[-(self.max_len - 1):] if self.max_len > 1 else b''
         return None
 
 
@@ -2449,14 +2459,13 @@ def host_end_seen(lobby_game, start, log, wait_s=None, poll_s=0.5):
     MP_MENU_AT_START instead of a fresh SESSION_ENDED."""
     wait_s = HOST_END_WAIT_S if wait_s is None else wait_s
     end = time.time() + wait_s
-    scan_end = LogScan(lobby_game.log_path, SESSION_ENDED_ROW, start)   # only the new bytes each turn
-    scan_at_start = LogScan(lobby_game.log_path, MENU_AT_START_ROW, start)
+    scan = LogScan(lobby_game.log_path, (SESSION_ENDED_ROW, MENU_AT_START_ROW), start)   # single pass per turn
     while True:
-        if scan_end.find() is not None:
-            log('resync in place: X4 confirmed the end of the saved session (its row came after the round ended)')
-            return True
-        if scan_at_start.find() is not None:
-            log('resync in place: X4 is already at its start menu (no SESSION_ENDED wait needed)')
+        if scan.find() is not None:
+            if scan.matched == MENU_AT_START_ROW:
+                log('resync in place: X4 is already at its start menu (no SESSION_ENDED wait needed)')
+            else:
+                log('resync in place: X4 confirmed the end of the saved session (its row came after the round ended)')
             return True
         if lobby_game.proc.poll() is not None or time.time() > end:
             return False

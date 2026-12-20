@@ -368,7 +368,10 @@ static unsigned wcg_establish(void) {
         }
         if (count < 0) {
             int error = WSAGetLastError();
-            if (error != WSAETIMEDOUT && error != WSAEWOULDBLOCK) {
+            int transient = error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR ||
+                            error == WSAENETUNREACH || error == WSAENETRESET || error == WSAENOBUFS ||
+                            error == WSAEHOSTUNREACH;
+            if (!transient) {
                 return 8;
             }
         }

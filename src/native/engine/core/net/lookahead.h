@@ -344,7 +344,10 @@ static unsigned lookahead_drain(char *reply, size_t capacity) {
         int count = gate_wire_recv(reply, (int)capacity - 1);
         if (count < 0) {
             int error = WSAGetLastError();
-            return error != WSAETIMEDOUT && error != WSAEWOULDBLOCK ? 8u : 0u;
+            int transient = error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR ||
+                            error == WSAENETUNREACH || error == WSAENETRESET || error == WSAENOBUFS ||
+                            error == WSAEHOSTUNREACH;
+            return transient ? 0u : 8u;
         }
         if (wcg.stop) {
             return wcg.stop; /* wire crypto: an authentic datagram with invalid content */
@@ -411,10 +414,14 @@ static unsigned lookahead_wait(char *reply, size_t capacity) {
         }
         swatch_wait();
         int count = gate_wire_recv(reply, (int)capacity - 1);
+        int recv_error = count < 0 ? WSAGetLastError() : 0;
         swatch_waited();
         if (count < 0) {
-            int error = WSAGetLastError();
-            if (error != WSAETIMEDOUT && error != WSAEWOULDBLOCK) {
+            int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
+                            recv_error == WSAEINTR || recv_error == WSAENETUNREACH ||
+                            recv_error == WSAENETRESET || recv_error == WSAENOBUFS ||
+                            recv_error == WSAEHOSTUNREACH;
+            if (!transient) {
                 return 8;
             }
             ++lookahead_idle;

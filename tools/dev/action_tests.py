@@ -12945,7 +12945,7 @@ class Leave:
             # STEP_HANG lines (a frame held 2 s or longer: the exit's world teardown is one; their stacks may name Lua),
             # and the EXIT_NOTE lines of what the gate did at the teardown (a held pass given back, a flush skipped)
             crashed = [x for x in lines_noted if 'NATIVE_GATE STEP_HANG' not in x and 'NATIVE_GATE EXIT_NOTE' not in x and
-                       'NATIVE_GATE TEARDOWN_SAMPLE' not in x and 'NATIVE_GATE CRASH_FILTER' not in x and ('CRASH_FIRST_CHANCE' not in x or 'lua51_64.dll' in x or 'code=cce17002' in x)]   # (X4's crash reporter)
+                       'NATIVE_GATE TEARDOWN_SAMPLE' not in x and 'NATIVE_GATE CRASH_FILTER' not in x and 'NATIVE_GATE SL_GUARD' not in x and 'NATIVE_GATE EVENT_QUEUE_OFFTHREAD' not in x and ('CRASH_FIRST_CHANCE' not in x or 'lua51_64.dll' in x or 'code=cce17002' in x)]   # (X4's crash reporter)
             check('no_crash_%d' % k, not crashed, "player %d's crash note: %s" % (k, crashed[0][:200] if crashed else 'no crash line'))
             stood_aside = [x for x in lines_noted if 'EXIT_NOTE what=left' in x]
             check.note('aside_%d' % k, "player %d's gate as X4 ended the game: %s" % (k, stood_aside[0].split('EXIT_NOTE ', 1)[1] if stood_aside else 'no EXIT_NOTE what=left'))
@@ -13421,7 +13421,7 @@ class Close:
             lines = rig.read_lines(log)
             note = Path(log).parent / 'x4lan-crash.txt'
             noted = [x.strip() for x in rig.read_lines(note) if x.strip()] if note.is_file() else []
-            crashed = [x for x in noted if 'NATIVE_GATE STEP_HANG' not in x and 'NATIVE_GATE EXIT_NOTE' not in x and 'CRASH_FIRST_CHANCE' not in x]
+            crashed = [x for x in noted if 'NATIVE_GATE STEP_HANG' not in x and 'NATIVE_GATE EXIT_NOTE' not in x and 'NATIVE_GATE SL_GUARD' not in x and 'NATIVE_GATE EVENT_QUEUE_OFFTHREAD' not in x and 'CRASH_FIRST_CHANCE' not in x]
             check('no_crash_%d' % k, not crashed, "client %d's crash note: %s" % (k, crashed[0][:200] if crashed else 'no crash line'))
             exits = [x.split('NATIVE_GATE ', 1)[-1] for x in noted if 'NATIVE_GATE EXIT_NOTE' in x]
             check.note('exit_notes_%d' % k, "client %d's exit notes: %s" % (k, ' | '.join(x[:160] for x in exits[:4]) if exits else 'none'))

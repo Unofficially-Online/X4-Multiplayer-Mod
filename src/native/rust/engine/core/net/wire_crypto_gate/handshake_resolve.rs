@@ -1,6 +1,6 @@
 //! The first gated frame's handshake: HELLO until the relay's WELCOME, then NGKEYREQ until NGKEYS, each resent
 //! every 100 ms, within the session's time-out.
-use x4::net::{WSAETIMEDOUT, WSAEWOULDBLOCK, tick_count_ms};
+use x4::net::{is_transient_recv_error, tick_count_ms};
 use x4::{Row, crypto};
 
 use crate::core::net::wire_crypto::{HELLO_BYTES, SID_BYTES, decode_welcome, encode_hello, unhex};
@@ -70,8 +70,7 @@ pub fn resolve_handshake() -> u32 {
             count = receive_datagram(STATE.keys_text.bytes_mut(), KEYS_TEXT_BYTES as i32 - 1);
         }
         if count < 0 {
-            let error = x4::net::last_error();
-            if error != WSAETIMEDOUT && error != WSAEWOULDBLOCK {
+            if !is_transient_recv_error(x4::net::last_error()) {
                 return STOP_SOCKET;
             }
         }

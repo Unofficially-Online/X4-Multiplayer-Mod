@@ -1022,10 +1022,14 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             }
             swatch_wait();
             int count = gate_wire_recv(reply, (int)sizeof(reply) - 1);
+            int recv_error = count < 0 ? WSAGetLastError() : 0;
             swatch_waited();
             if (count < 0) {
-                int error = WSAGetLastError();
-                if (error != WSAETIMEDOUT && error != WSAEWOULDBLOCK) {
+                int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
+                                recv_error == WSAEINTR || recv_error == WSAENETUNREACH ||
+                                recv_error == WSAENETRESET || recv_error == WSAENOBUFS ||
+                                recv_error == WSAEHOSTUNREACH;
+                if (!transient) {
                     finish(8);
                     break;
                 }

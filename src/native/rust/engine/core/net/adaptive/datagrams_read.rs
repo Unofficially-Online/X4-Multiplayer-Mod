@@ -2,7 +2,7 @@
 //! answered with NGPONG and the hold time, NGGO), the socket drained without blocking, and the wait for the next
 //! tick's permit. Time values decide only stops, resends and the pong's hold, never which inputs a tick gets.
 use x4::data::timer;
-use x4::net::{WSAETIMEDOUT, WSAEWOULDBLOCK};
+use x4::net::{is_transient_recv_error, recv_error_label};
 use x4::{Row, image, math};
 
 use super::c_api::count_ready;
@@ -106,10 +106,13 @@ fn answer_ping(nonce: u64, held_us: u64) {
     }
 }
 
-/// A failed receive's stop: a socket error other than a time-out or "nothing waiting" stops (8), else go on (0).
-fn receive_error_stop() -> u32 {
-    let error = x4::net::last_error();
-    if error != WSAETIMEDOUT && error != WSAEWOULDBLOCK { STOP_SOCKET } else { 0 }
+/// A failed receive's stop: transient OS/ICMP errors go on (0), fatal ones stop (8) with a diagnostic label.
+fn receive_error_stop(error: i32) -> u32 {
+    if is_transient_recv_error(error) {
+        return 0;
+    }
+    refuse(recv_error_label(error));
+    STOP_SOCKET
 }
 
 /// Every datagram already queued, without blocking and at most DRAIN_MAX per call (C's adapt_drain); a ping's hold
@@ -131,7 +134,7 @@ pub fn drain(reply: &mut [u8]) -> u32 {
             return 0;
         }
         let Ok(count) = usize::try_from(relay_recv(reply)) else {
-            return receive_error_stop();
+            return receive_error_stop(x4::net::last_error());
         };
         let reason = read_datagram(reply, count, elapsed_us(STATE.empty_qpc.get(), now));
         if reason != 0 {
@@ -196,9 +199,10 @@ pub fn wait(reply: &mut [u8]) -> u32 {
             continue; // the next turn drains the P2P socket and tries the tick again
         }
         let count = relay_recv(reply);
+        let recv_error = if count < 0 { x4::net::last_error() } else { 0 };
         step_watch_waited(); // diagnostics/watches/step_watch.h: the relay's wait
         let Ok(count) = usize::try_from(count) else {
-            let stop = receive_error_stop();
+            let stop = receive_error_stop(recv_error);
             if stop != 0 {
                 return stop;
             }
@@ -221,4 +225,27 @@ fn first_permit_only() {
     assert_eq!(wait_limit(1, 300000, 900000), 900000);
     assert_eq!(wait_limit(2, 300000, 900000), 300000);
     assert_eq!(wait_limit(1, 300000, 1000), 300000);
+}
+
+/// Checks transient UDP receive errors continue while fatal errors still stop with STOP_SOCKET.
+#[test]
+fn transient_recv_errors_continue_fatal_ones_stop() {
+    use x4::net::{
+        WSAECONNRESET, WSAEHOSTUNREACH, WSAEINTR, WSAEMSGSIZE, WSAENETRESET, WSAENETUNREACH, WSAENOBUFS,
+        WSAENOTSOCK, WSAETIMEDOUT, WSAEWOULDBLOCK,
+    };
+    for transient in [
+        WSAETIMEDOUT,
+        WSAEWOULDBLOCK,
+        WSAEINTR,
+        WSAENETUNREACH,
+        WSAENETRESET,
+        WSAENOBUFS,
+        WSAEHOSTUNREACH,
+    ] {
+        assert!(is_transient_recv_error(transient));
+    }
+    for fatal in [0, WSAEMSGSIZE, WSAECONNRESET, WSAENOTSOCK] {
+        assert!(!is_transient_recv_error(fatal));
+    }
 }

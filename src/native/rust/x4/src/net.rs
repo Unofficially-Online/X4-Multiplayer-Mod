@@ -12,10 +12,51 @@ pub type Socket = usize;
 pub const FIONREAD: i32 = 0x4004_667f;
 /// `SOCKET_ERROR` of winsock2.h: a failed call's answer.
 pub const SOCKET_ERROR: i32 = -1;
+/// `WSAEINTR` of winsock2.h: an interrupted blocking call.
+pub const WSAEINTR: i32 = 10004;
 /// `WSAEWOULDBLOCK` of winsock2.h: a non-blocking call found nothing to do.
 pub const WSAEWOULDBLOCK: i32 = 10035;
+/// `WSAENOTSOCK` of winsock2.h: socket operation on a closed or invalid handle.
+pub const WSAENOTSOCK: i32 = 10038;
+/// `WSAEMSGSIZE` of winsock2.h: datagram larger than the receive buffer.
+pub const WSAEMSGSIZE: i32 = 10040;
+/// `WSAENETUNREACH` of winsock2.h: transient network-unreachable ICMP answer.
+pub const WSAENETUNREACH: i32 = 10051;
+/// `WSAENETRESET` of winsock2.h: transient network drop or reset.
+pub const WSAENETRESET: i32 = 10052;
+/// `WSAECONNRESET` of winsock2.h: remote UDP port returned ICMP port unreachable.
+pub const WSAECONNRESET: i32 = 10054;
+/// `WSAENOBUFS` of winsock2.h: transient OS socket buffer exhaustion.
+pub const WSAENOBUFS: i32 = 10055;
 /// `WSAETIMEDOUT` of winsock2.h: a blocking call's time-out ran out.
 pub const WSAETIMEDOUT: i32 = 10060;
+/// `WSAEHOSTUNREACH` of winsock2.h: transient host-unreachable ICMP answer.
+pub const WSAEHOSTUNREACH: i32 = 10065;
+
+/// Whether a UDP `recv` error is transient and non-fatal (matches the relay's `RECV_TRANSIENT`).
+pub const fn is_transient_recv_error(error: i32) -> bool {
+    matches!(
+        error,
+        WSAETIMEDOUT
+            | WSAEWOULDBLOCK
+            | WSAEINTR
+            | WSAENETUNREACH
+            | WSAENETRESET
+            | WSAENOBUFS
+            | WSAEHOSTUNREACH
+    )
+}
+
+/// Short diagnostic label for a fatal UDP `recv` error code.
+pub const fn recv_error_label(error: i32) -> &'static core::ffi::CStr {
+    match error {
+        WSAEMSGSIZE => c"socket_msgsize",
+        WSAECONNRESET => c"socket_connreset",
+        WSAENOTSOCK => c"socket_notsock",
+        0 => c"socket_zero",
+        _ => c"socket",
+    }
+}
 
 /// `BCRYPT_USE_SYSTEM_PREFERRED_RNG` of bcrypt.h: BCryptGenRandom with the system's generator (no handle).
 pub const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;

@@ -607,6 +607,19 @@ class Queue(unittest.TestCase):
         note.write_text(rows + '[X4LAN] NATIVE_GATE CRASH code=c0000005\r\n', encoding='utf-8')
         self.assertEqual(report.game_end_kind(result, run), 'crash')
 
+    def test_sl_guard_and_event_queue_offthread_notes_are_no_crash(self):
+        run = self.local / 'runs' / '20261220-114000-lobby1'
+        note = run / 'client1' / 'x4lan-crash.txt'
+        note.parent.mkdir(parents=True, exist_ok=True)
+        rows = ('[X4LAN] NATIVE_GATE CRASH_FILTER tick=0 replaced_by=x4 teardown=0\r\n'
+                '[X4LAN] NATIVE_GATE SL_GUARD what=kept tick=2052 kept=1 adopted=0 rearmed=0\r\n'
+                '[X4LAN] NATIVE_GATE EVENT_QUEUE_OFFTHREAD count=1 tid=1234\r\n')
+        note.write_text(rows, encoding='utf-8')
+        result = {'outcome': 'played', 'exited': {'client1': 0}}
+        self.assertFalse(report.crash_noted(result, run))
+        self.assertEqual(report.game_end_kind(result, run), 'ended')
+        self.assertEqual(report.game_end_kind({'outcome': 'played', 'exited': {'client1': 3221225477}}, run), 'crash')
+
     def test_an_end_from_outside_is_no_crash(self):
         # 18 Dec (reports I, N, Q, W, AI, D): the host's X4 ended by End task / taskkill /F right after his save: exit
         # code 1, the note with its quit's rows but no exit row and no crash row: the game ended, with the why line

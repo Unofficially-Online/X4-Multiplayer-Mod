@@ -1657,7 +1657,11 @@ CRASH_FILTER = 'NATIVE_GATE CRASH_FILTER'
 # X4 tears its world down or quits, for a slow end): diagnostics, not a crash (8 Dec, hlm1: the host quit with 0 after a
 # host-left save, its note held 17 such lines beside its EXIT_NOTE lines, and the game's end was reported as a crash).
 TEARDOWN_SAMPLE = 'NATIVE_GATE TEARDOWN_SAMPLE'
-NOTE_ONLY = (FIRST_CHANCE, STEP_HANG, EXIT_NOTE, CRASH_FILTER, TEARDOWN_SAMPLE)
+# Streamline guard lifecycle note (presentation/render/streamline.h SL_GUARD what=kept|adopted): written on normal stop/restart, not a crash.
+SL_GUARD = 'NATIVE_GATE SL_GUARD'
+# Off-thread event-queue guard diagnostic (determinism/physics/zone_pending/event_guard.rs): guarded and non-fatal (20 Dec, R-78VR/R-24U7/R-FWA6).
+EVENT_QUEUE_OFFTHREAD = 'NATIVE_GATE EVENT_QUEUE_OFFTHREAD'
+NOTE_ONLY = (FIRST_CHANCE, STEP_HANG, EXIT_NOTE, CRASH_FILTER, TEARDOWN_SAMPLE, SL_GUARD, EVENT_QUEUE_OFFTHREAD)
 
 
 def crash_noted(result, run_dir):

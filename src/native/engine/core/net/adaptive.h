@@ -745,7 +745,10 @@ static unsigned adapt_drain(char *reply, size_t capacity) {
         int count = recv(connection, reply, (int)capacity - 1, 0);
         if (count < 0) {
             int error = WSAGetLastError();
-            return error != WSAETIMEDOUT && error != WSAEWOULDBLOCK ? 8u : 0u;
+            int transient = error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR ||
+                            error == WSAENETUNREACH || error == WSAENETRESET || error == WSAENOBUFS ||
+                            error == WSAEHOSTUNREACH;
+            return transient ? 0u : 8u;
         }
         unsigned reason = adapt_datagram(reply, count, ft_us(adapt_empty, now));
         if (reason) {
@@ -822,10 +825,14 @@ static unsigned adapt_wait(char *reply, size_t capacity) {
         /* The queue was just found empty: what this receive returns arrived while it blocked (held 0). */
         swatch_wait();
         int count = recv(connection, reply, (int)capacity - 1, 0);
+        int recv_error = count < 0 ? WSAGetLastError() : 0;
         swatch_waited(); /* diagnostics/watches/step_watch.h: the relay's wait */
         if (count < 0) {
-            int error = WSAGetLastError();
-            if (error != WSAETIMEDOUT && error != WSAEWOULDBLOCK) {
+            int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
+                            recv_error == WSAEINTR || recv_error == WSAENETUNREACH ||
+                            recv_error == WSAENETRESET || recv_error == WSAENOBUFS ||
+                            recv_error == WSAEHOSTUNREACH;
+            if (!transient) {
                 return 8;
             }
             QueryPerformanceCounter(&adapt_empty);
