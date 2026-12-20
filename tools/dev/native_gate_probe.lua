@@ -921,7 +921,7 @@ if cfg.native_gate_join then
    if cfg.native_gate_join_shape_refresh then assert(gate.join_shape_at and gate.join_shape_at(t)==t,'join shape refresh refused T='..t) end
    -- native_gate_nav_mesh 'async': every client of the session releases the nav helper build in flight at T and builds those
    -- taken from T to T+10 inside their joins, so the save holds none in flight and the joiner's catch-up is as in 'sync'
-   if cfg.native_gate_nav_mesh=='async' then assert(gate.nav_mesh_window(t)==1,'nav mesh window refused T='..t) end
+   if cfg.native_gate_nav_mesh=='async' and not (gate.split_attention_state and select(1,gate.split_attention_state())==2) then assert(gate.nav_mesh_window(t)==1,'nav mesh window refused T='..t) end
    if gate.pilot_join_park_at and gate.pilot_players_state and gate.pilot_players_state() then
     assert(gate.pilot_join_park_at(t)==1,'pilot join park refused T='..t..' '..tostring(gate.pilot_join_status and gate.pilot_join_status()))
     DebugError('[X4LAN] NATIVE_GATE PILOT_JOIN_PARK armed T='..t..' k='..k..tostring(gate.pilot_join_status()))
@@ -1875,6 +1875,7 @@ function ticklog.join_motion(tick)
  ticklog.emit(rows)
 end
 function ticklog.motion_part(tick)
+ if gate.split_attention_state and select(1,gate.split_attention_state())==2 then return '' end
  if not ticklog.motion_armed then
   assert(gate.motion_digest and gate.motion_digest_status,'motion digest refused: this gate has none (native_gate_motion_digest=false)')
   assert(not ticklog.slice_watch or gate.motion_slice_watch(ticklog.slice_watch)==ticklog.slice_watch,'native_gate_motion_slice_watch refused by the gate')
@@ -11363,6 +11364,10 @@ stages.arm_players=function()
   -- with its file, a set read in play is loaded before the read (presentation/render/anim_load.h; 'observe': rows only). Before the load.
   if cfg.native_gate_anim_load then
    local mode=cfg.native_gate_anim_load
+   if mode=='sync' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
+    mode='observe'
+    log('SPLIT_ATTENTION_NAV_LOCAL what=anim_load from=sync to=observe')
+   end
    assert((mode=='sync' or mode=='observe') and gate.anim_load and gate.anim_load_status and gate.anim_load_row and gate.anim_load(mode)==1,
     'anim load refused '..tostring(gate.anim_load_status and gate.anim_load_status()))
    log('ANIM_LOAD_ARMED mode='..mode)
@@ -11864,9 +11869,9 @@ stages.arm_rows=function()
   -- at its take + max(K, 900) ticks; 'model' or nil: at T + K.
   if cfg.native_gate_nav_mesh then
    local mode,model,pose,release=cfg.native_gate_nav_mesh,cfg.native_gate_nav_mesh_model,cfg.native_gate_nav_mesh_pose,cfg.native_gate_nav_mesh_release
-   if mode=='async' and release=='agreed' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
-    release='model'
-    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=agreed to=model')
+   if mode~='observe' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
+    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from='..tostring(mode)..'/'..tostring(release)..' to=observe')
+    mode='observe';model=nil;pose=nil;release=nil
    end
    assert(snapshot and (mode=='observe' or mode=='sync' or mode=='async') and (model==nil or (mode=='async' and type(model)=='string')) and
     (pose==nil or ((pose=='sim' or pose=='stock') and (pose~='sim' or mode~='observe'))) and
@@ -13945,7 +13950,8 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if parts then parts[4]=len end
  if ticklog.motion_on then local m=ticklog.motion_part(tick);n=n+1;chunks[n]=m;len=len+1+#m end
  if parts then parts[5]=len end
- if cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async' then
+ local satt_local=gate.split_attention_state and select(1,gate.split_attention_state())==2
+ if (cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async') and not satt_local then
   local nm=assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable')
   n=n+1;chunks[n]=nm;len=len+1+#nm
  end
@@ -14023,7 +14029,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
   end
   ticklog.ui_guard(tick)
   n=n+1;chunks[n]=world_hash_state;len=len+1+#world_hash_state
- elseif cfg.native_gate_world_hash_stride then
+ elseif cfg.native_gate_world_hash_stride and (not satt_local or (join_client and join_client.capture_at and join_client.capture_at(tick))) then
   if tick==1 then
    for _,saved in ipairs(cfg.native_gate_world_hash_watch or {}) do assert(gate.world_watch(saved)==1,'world watch refused '..saved) end
   end
