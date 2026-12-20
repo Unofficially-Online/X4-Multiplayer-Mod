@@ -398,13 +398,19 @@ def build(args, p):
         wait_for(obj)
     link_base = [compiler, 'cc', '-target', 'x86_64-windows-gnu', '-shared'] + (['-s'] if args.fast else [])
     rust_link = [rust_lib] if rust_lib else []
-    if rust_lib and (args.pgo_shim or os.environ.get('X4MP_PGO_SHIM') == '1' or rust_lib_needs_pgo_shim(rust_lib)):
+    pgo_shim_active = bool(
+        rust_lib and (args.pgo_shim or os.environ.get('X4MP_PGO_SHIM') == '1' or rust_lib_needs_pgo_shim(rust_lib))
+    )
+    if pgo_shim_active:
         shim_dir, shim_lib = build_pgo_msvc_shim(compiler, out)
         rust_link += ['-L', str(shim_dir), str(shim_lib)]
     compile_(link_base + [gate_obj] + support_objs + rust_link + ['-lbcrypt', '-lws2_32',
                           '-o', str(out/'x4lan_gate_64.dll')], check=True)
     # The relay's wire crypto (tools/dev/native_gate_crypto.py loads it through ctypes).
-    compile_(link_base + [wire_obj] + support_objs + rust_link + ['-o', str(out/'x4mp_wire_crypto.dll')], check=True)
+    # In pgo-gen (codegen-units=1 without LTO), x4mp_gate.lib's single engine CGU references gate.c C exports;
+    # x4mp_wire_crypto.dll is never profiled and is rebuilt cleanly in v3-lto / pgo-use.
+    if not pgo_shim_active:
+        compile_(link_base + [wire_obj] + support_objs + rust_link + ['-o', str(out/'x4mp_wire_crypto.dll')], check=True)
     common = list(cc_rust) + list(support_objs) + rust_link
     if args.test:
         # Every compile is started here, the longest first; a run below waits for the programs it names.

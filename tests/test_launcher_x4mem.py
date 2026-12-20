@@ -160,12 +160,127 @@ class ForceSeed(unittest.TestCase):
 
 class Table(unittest.TestCase):
     def test_the_real_table(self):
-        """Both builds x4_builds names (9.00, the hotfix) are in SEED_BUILDS, by their PE TimeDateStamp."""
+        """Both builds x4_builds names (9.00, the hotfix) are in SEED_BUILDS, PROFILE_BUILDS, and PACKAGE_BUILDS."""
         from lockstep.launcher import x4_builds
-        self.assertEqual(sorted(x4mem.SEED_BUILDS), sorted(build['timestamp'] for build in x4_builds.BUILDS))
+        stamps = sorted(build['timestamp'] for build in x4_builds.BUILDS)
+        self.assertEqual(sorted(x4mem.SEED_BUILDS), stamps)
+        self.assertEqual(sorted(x4mem.PROFILE_BUILDS), stamps)
+        self.assertEqual(sorted(x4mem.PACKAGE_BUILDS), stamps)
         for name, gameclient, pins in x4mem.SEED_BUILDS.values():
             self.assertEqual(gameclient, 0x6cf1520)
             self.assertTrue(all(len(sha) == 64 for _rva, _length, sha in pins))
+        for name, fileio, pins in x4mem.PROFILE_BUILDS.values():
+            self.assertEqual(fileio, 0x6cf1558)
+            self.assertTrue(all(len(sha) == 64 for _rva, _length, sha in pins))
+        for name, branch_rva, pins in x4mem.PACKAGE_BUILDS.values():
+            self.assertGreater(branch_rva, 0xaf0000)
+            self.assertTrue(all(len(sha) == 64 for _rva, _length, sha in pins))
+
+    def test_real_binaries_match_all_pins_when_present(self):
+        """When pinned 9.00 and hotfix 634655 X4.exe files exist on disk, verify every table pin byte-for-byte."""
+        candidates = (
+            (0x6a1eaded, Path(r'C:\x4-900-pinned\X4.exe')),
+            (0x6b0ef151, Path(r'C:\x4-hotfix-634655\X4.exe')),
+        )
+        checked = 0
+        for expected_stamp, exe_path in candidates:
+            if not exe_path.is_file():
+                continue
+            checked += 1
+            data = exe_path.read_bytes()
+            layout = x4mem.pe_layout(data)
+            self.assertEqual(layout[0], expected_stamp)
+            for table in (x4mem.SEED_BUILDS, x4mem.PROFILE_BUILDS, x4mem.PACKAGE_BUILDS):
+                _name, _target, pins = table[expected_stamp]
+                for rva, length, sha in pins:
+                    code = x4mem.file_bytes(data, layout, rva, length)
+                    self.assertEqual(hashlib.sha256(code).hexdigest(), sha, f'{exe_path} RVA {rva:#x}')
+            _name, branch_rva, _pins = x4mem.PACKAGE_BUILDS[expected_stamp]
+            self.assertEqual(x4mem.file_bytes(data, layout, branch_rva, 2), x4mem.PACKAGE_ORIGINAL)
+        if checked == 0:
+            self.skipTest('pinned X4.exe images not present on this host')
+
+
+class ProfileAndPackage(unittest.TestCase):
+    """Fail-closed unit tests for redirect_profile() and unlock_package_once()."""
+
+    FILEIO_RVA = 0x1820
+    FILEIO = 0x51000000
+    PKG_REGION_RVA = 0x1200
+    PKG_BRANCH_OFFSET = 0x10
+    PKG_BRANCH_RVA = PKG_REGION_RVA + PKG_BRANCH_OFFSET
+
+    def _build_fixture(self, profile_text=b'C:\\Users\\test\\Documents\\Egosoft\\X4\\45857\\', capacity=63):
+        exe = bytearray(fake_exe())
+        pkg_code = bytearray(b'\x90' * 0x40)
+        pkg_code[self.PKG_BRANCH_OFFSET:self.PKG_BRANCH_OFFSET + 2] = x4mem.PACKAGE_ORIGINAL
+        off = 0x400 + self.PKG_REGION_RVA - 0x1000
+        exe[off:off + len(pkg_code)] = pkg_code
+        exe_bytes = bytes(exe)
+
+        mem = FakeMemory(exe_bytes)
+        mem.regions[BASE][self.FILEIO_RVA:self.FILEIO_RVA + 8] = self.FILEIO.to_bytes(8, 'little')
+        fileio_buf = bytearray(0x100)
+        str_heap = 0x62000000
+        fileio_buf[x4mem.FILEIO_PERSONAL:x4mem.FILEIO_PERSONAL + 8] = str_heap.to_bytes(8, 'little')
+        fileio_buf[x4mem.FILEIO_PERSONAL + x4mem.STRING_SIZE:x4mem.FILEIO_PERSONAL + x4mem.STRING_SIZE + 8] = (
+            len(profile_text).to_bytes(8, 'little')
+        )
+        fileio_buf[x4mem.FILEIO_PERSONAL + x4mem.STRING_CAPACITY:x4mem.FILEIO_PERSONAL + x4mem.STRING_CAPACITY + 8] = (
+            capacity.to_bytes(8, 'little')
+        )
+        mem.regions[self.FILEIO] = fileio_buf
+        heap_buf = bytearray(capacity + 1)
+        heap_buf[:len(profile_text)] = profile_text
+        mem.regions[str_heap] = heap_buf
+        return exe_bytes, bytes(pkg_code), mem
+
+    def test_redirect_profile_roundtrip_and_capacity_refusal(self):
+        exe_bytes, _pkg_code, mem = self._build_fixture()
+        prof_builds = {STAMP: ('fake', self.FILEIO_RVA, ((CODE_RVA, len(CODE), hashlib.sha256(CODE).hexdigest()),))}
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'X4.exe'
+            exe.write_bytes(exe_bytes)
+            logs = []
+            old_p, new_p = x4mem.redirect_profile(
+                4242, exe, r'C:\Users\test\Documents\Egosoft\X4\45858', memory=mem, log=logs.append, builds=prof_builds
+            )
+            self.assertEqual(old_p, 'C:\\Users\\test\\Documents\\Egosoft\\X4\\45857\\')
+            self.assertEqual(new_p, 'C:\\Users\\test\\Documents\\Egosoft\\X4\\45858\\')
+            self.assertEqual(x4mem.profile_of(mem, self.FILEIO_RVA), new_p)
+            self.assertTrue(mem.closed)
+            self.assertIn('personal folder redirected', logs[0])
+
+            # Capacity overflow fails closed with zero writes.
+            _e2, _p2, tight = self._build_fixture(capacity=20)
+            with self.assertRaisesRegex(x4mem.Refused, 'exceeds X4 std::string capacity'):
+                x4mem.redirect_profile(4242, exe, r'C:\Users\test\Documents\Egosoft\X4\45858', memory=tight, builds=prof_builds)
+            self.assertEqual(tight.writes, [])
+
+    def test_unlock_package_once_and_restore_fail_closed(self):
+        exe_bytes, pkg_code, mem = self._build_fixture()
+        pkg_builds = {
+            STAMP: ('fake', self.PKG_BRANCH_RVA, ((self.PKG_REGION_RVA, len(pkg_code), hashlib.sha256(pkg_code).hexdigest()),))
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'X4.exe'
+            exe.write_bytes(exe_bytes)
+            logs = []
+            # Unlock 74 1f -> eb 1f
+            name, rva = x4mem.unlock_package_once(4242, exe, restore=False, memory=mem, log=logs.append, builds=pkg_builds)
+            self.assertEqual((name, rva), ('fake', self.PKG_BRANCH_RVA))
+            self.assertEqual(mem.read(BASE + self.PKG_BRANCH_RVA, 2), x4mem.PACKAGE_UNLOCKED)
+            self.assertIn('unlocked', logs[0])
+
+            # Unlocking again fails closed (already eb 1f, not 74 1f).
+            with self.assertRaisesRegex(x4mem.Refused, 'does not match expected pinned state'):
+                x4mem.unlock_package_once(4242, exe, restore=False, memory=mem, builds=pkg_builds)
+
+            # Restore eb 1f -> 74 1f
+            name2, rva2 = x4mem.unlock_package_once(4242, exe, restore=True, memory=mem, log=logs.append, builds=pkg_builds)
+            self.assertEqual((name2, rva2), ('fake', self.PKG_BRANCH_RVA))
+            self.assertEqual(mem.read(BASE + self.PKG_BRANCH_RVA, 2), x4mem.PACKAGE_ORIGINAL)
+            self.assertIn('restored', logs[1])
 
 
 if __name__ == '__main__':

@@ -49,18 +49,16 @@ Every exact blocker found in the current codebase (verified statically against `
 
 ---
 
-## 3. Exact Small Native C/Rust Changes Needed in Wave 7 (for 100% Zero-Restart Vanilla Live Run)
+## 3. Wave-7 Zero-Restart Vanilla MP Upgrades (`v0.28.1`) & Remaining Native Step
 
-Only **4 small, surgical Wave 7 additions** remain before clicking **Multiplayer** in a freshly launched vanilla Steam X4 can host/join completely in-place with **0 restarts**:
-
-1. **Configurable extension directory in Lua probe/lobby (~15 lines Lua):**
-   - Replace hardcoded `'./extensions/x4_lan_lab/'` in `tools/dev/native_gate_probe.lua:292,323` and `tools/dev/native_gate_lobby.lua:56` with `(cfg.extension_dir or './extensions/x4_lan_lab/')` (and `bin/` vs `native/` DLL path override).
-2. **Runtime CLI-equivalent init inside `gate.boot()` (~60 lines C/Rust, pinned RVAs):**
-   - For Steam-started X4s launched without `-logfile`, `-debug scripts`, or `-nocputhrottle`:
-     - Open the session log in the redirected disposable profile via X4's logger (`0x14b9b30` on 9.00; pin 634655 delta in `x4_builds`).
-     - Enable `"scripts"` debug filter (`0x14b9210` on 9.00) and clear CPU throttle byte (`0x2f4b9d2` on 9.00).
-   - Optional: clear X4's negative file-existence cache set (`g_FileIO+0xc0` under lock `g_FileIO+0x98`) so even brand-new release patch paths need no pre-shipped `<diff/>` placeholder.
-3. **Hotfix `634655` pin for the 2-byte `package` branch + `g_FileIO` redirect helper (~40 lines Python in `x4mem.py`):**
-   - Extend `x4mem.py` (which already pins both 9.00 `0x6a1eaded` and hotfix 634655 `0x6b0ef151` for `force_seed`) with `redirect_profile()` (`g_FileIO+0x28`) and `unlock_package_once()` (`0xaf8089: 74 1f -> eb 1f` on 9.00 + corresponding pinned RVA on 634655), always fail-closed with SHA-256 verification and read-back.
-4. **Optional Wave 7+ True Single-DLL Re-Arm (`gate.reset()`):**
-   - Today's 8-copy `native_gate_again` already gives **8 zero-restart resyncs per X4 process** with zero extra risk. Eliminating the 8-copy ceiling later only requires clearing `used = 0` + resetting the per-session Rust/C `State` structs after `imr_unhook()` + `gate_release()` confirm `ranges == 0` and `threads == 0`.
+1. **DONE (`v0.28.1`) — Configurable extension directory in Lua probe & lobby:**
+   - `tools/dev/native_gate_probe.lua` and `tools/dev/native_gate_lobby.lua` now honor `X4LAN_CONFIG.extension_dir` (default `./extensions/x4_lan_lab/`) and `X4LAN_CONFIG.native_dir` (default `native/`), enabling drop-in `extensions/x4_multiplayer/` without renaming.
+2. **DONE (`v0.28.1`) — Hotfix `634655` + `9.00` pinned `redirect_profile()` & `unlock_package_once()` in `src/lockstep/launcher/x4mem.py`:**
+   - Verified byte-for-byte against `C:\x4-900-pinned\X4.exe` (`0x6a1eaded`) and `C:\x4-hotfix-634655\X4.exe` (`0x6b0ef151`):
+     - `PROFILE_BUILDS`: `g_FileIO = 0x6cf1558` on both builds; `GetSaveFolderPath` (`0x23e290` / `0x23e2c0`, len `0x9a`) and `XLib::RemoveFile` (`0x14cc360` / `0x14cc4d0`, len `0x60`) SHA-256 pinned, fail-closed capacity & read-back check.
+     - `PACKAGE_BUILDS`: `uisafemode` `je +0x1f` (`74 1f -> eb 1f`) at `0xaf8089` (`9.00`, pinned region `0xaf8060..+0x50`) and `0xaf81a9` (`634655`, pinned region `0xaf8180..+0x50`), fail-closed compare-and-write with restore & read-back verification.
+3. **DONE (`v0.28.1`) — Real packaged vanilla extension bundle:**
+   - Built & SHA-256 verified at `.local/x4_multiplayer_vanilla_ext/x4_multiplayer/` with Wave-6 `x4lan_gate_64.dll` (`bb31c51d094d4d01...`), 10 `<diff/>` placeholders, Start Menu Lua entry, and helper bridge.
+4. **Remaining native step (next gate build after live benchmark):**
+   - Runtime CLI-equivalent init inside `gate.boot()` (~60 lines C/Rust, pinned RVAs): open session log (`0x14b9b30` on 9.00 + 634655 delta), set `"scripts"` debug filter (`0x14b9210`), clear CPU throttle (`0x2f4b9d2`), and optionally clear negative path cache (`g_FileIO+0xc0`).
+   - *(Optional later)* True single-DLL `gate.reset()` to remove the current 8-copy `native_gate_again` ceiling once `imr_unhook()` + `gate_release()` confirm `ranges == 0` and `threads == 0`.

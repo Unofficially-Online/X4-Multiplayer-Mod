@@ -1,5 +1,5 @@
-//! Verified dual-pinned OOS wake-stagger, sector-stride, and 9-slot spike-logger hook sites.
-//! All 12 entries are 16-byte aligned with zero RIP-relative ops in stolen prologues on 611726 and 634655.
+//! Verified dual-pinned OOS wake-stagger, sector-stride, AI wake-budget, and 14-bucket spike-logger sites.
+//! All 15 entries are 16-byte aligned with zero RIP-relative ops in stolen prologues on 611726 and 634655.
 use core::ffi::CStr;
 use core::sync::atomic::{
     AtomicU32, AtomicU64,
@@ -13,9 +13,11 @@ use x4::{Address, Cell, image, mem};
 
 use super::dispatch;
 
-/// x64 signature for `WakeTreeInsert(tree, out_iter, wake_time_ptr, ctx_ptr) -> out_iter`.
+/// x64 signature for `WakeTreeInsert(tree, out_iter, wake_time_ptr, ctx_slot_ptr) -> out_iter`.
 pub(super) type WakeInsertFn = extern "C" fn(usize, usize, usize, usize) -> usize;
-/// x64 signature for single-pointer frame-tick functions (`Sector::Move`, `Cluster::Move`, `Eco1..3`, `Conv`).
+/// x64 signature for `WakeTreeErase(tree, out_iter, node) -> out_iter` (`0xb4b810`).
+pub(super) type WakeEraseFn = extern "C" fn(usize, usize, usize) -> usize;
+/// x64 signature for single-pointer frame-tick functions (`Sector::Move`, `Cluster::Move`, `Eco1..3`, etc.).
 pub(super) type UnaryPtrFn = extern "C" fn(usize);
 /// x64 signature for zero-argument frame-tick passes (`ProcessDueEvents`, `BodyPass`).
 pub(super) type NullaryFn = extern "C" fn();
@@ -24,7 +26,7 @@ pub(super) type Eco4Fn = extern "C" fn(usize, u32, u8);
 /// x64 signature for `PhysicsScene::Step(scene, dt_or_time)`.
 pub(super) type PhysStepFn = extern "C" fn(usize, f64);
 
-/// Executable near page holding 12 LTCG-safe wrapper stubs and trampolines (`12 * 256 = 3072 <= 4096` B).
+/// Executable near page holding 15 LTCG-safe wrapper stubs and trampolines (`15 * 256 = 3840 <= 4096` B).
 type Page = CodePage<4096>;
 /// Stolen prologue bytes buffer (`5..=8` bytes, strictly within one 16-byte CAS block).
 type Head = [u8; 8];
@@ -66,8 +68,14 @@ const RESTORE_GPRS: [u8; 10] = [0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 
 /// `ret` opcode returning directly to X4's caller with `rax` set by the Rust hook.
 const RET: u8 = 0xc3;
 
-/// Total verified hook sites in this module (`2` OOS stride + `10` spike-slot timers).
-pub(super) const SITES: usize = 12;
+/// Dual-verified `WakeTreeErase` 9.00 RVA (`0xb4b810`; `0xb4b930` on `634655`), called directly in AI budget Mode 2.
+pub(super) const WAKE_ERASE_RVA: u32 = 0xb4b810;
+/// Dual-verified 16-byte SHA-256 digest of `WakeTreeErase` (`0xb4b810` identical on `611726` and `634655`).
+pub(super) const WAKE_ERASE_DIGEST: &CStr =
+    c"9a6f96a45ac29cd5fcc6361e479ca1a5ebc2a4147dc155e3a3d5b7a4511d8427";
+
+/// Total verified hook sites in this module (`2` OOS stride + `13` spike-slot & sub-phase timers).
+pub(super) const SITES: usize = 15;
 /// Site index for `WakeTreeInsert` (`0x10c85d0` on `611726`, `0x10c86f0` on `634655`).
 pub(super) const IDX_WAKE_TREE_INSERT: usize = 0;
 /// Site index for `U::Sector::Move` (`0x784230` on `611726`, `0x784350` on `634655`).
@@ -92,12 +100,20 @@ pub(super) const IDX_BODY_PASS: usize = 9;
 pub(super) const IDX_PHYS_STEP: usize = 10;
 /// Site index for `ConversationManager::Move` (`0x1177d60` on `611726`, `0x1177e80` on `634655`).
 pub(super) const IDX_CONV_MOVE: usize = 11;
+/// Site index for post-`PlayerController`/`WaitAndSwap` pass (`0x9fd870` on `611726`, `0x9fd990` on `634655`).
+pub(super) const IDX_POST_PC: usize = 12;
+/// Site index for post-`BuildCache` pass (`0x8e7c90` on `611726`, `0x8e7db0` on `634655`).
+pub(super) const IDX_POST_BC: usize = 13;
+/// Site index for `UniverseFrameUpdate` tail pass (`0x717ed0` on `611726`, `0x717ff0` on `634655`).
+pub(super) const IDX_END_UFU: usize = 14;
 
-/// Bitmask covering the two `X4MP_OOS_STRIDE` sites (`WakeTreeInsert`, `Sector::Move`).
+/// Bitmask covering the two `X4MP_OOS_STRIDE` / `X4MP_OOS_SHARD` sites (`WakeTreeInsert`, `Sector::Move`).
 pub(super) const OOS_MASK: u32 = (1u32 << IDX_WAKE_TREE_INSERT) | (1u32 << IDX_SECTOR_MOVE);
-/// Bitmask with every site bit set (`0x0fff`).
+/// Bitmask covering the two `X4MP_AI_BUDGET` sites (`WakeTreeInsert`, `ReleaseList`).
+pub(super) const AI_BUDGET_MASK: u32 = (1u32 << IDX_WAKE_TREE_INSERT) | (1u32 << IDX_RELEASE_LIST);
+/// Bitmask with every site bit set (`0x7fff`).
 pub(super) const ALL_MASK: u32 = (1u32 << SITES) - 1;
-/// Bitmask covering the 10 `X4MP_SPIKE_LOG` timing sites (`0x0ffc`).
+/// Bitmask covering the 13 `X4MP_SPIKE_LOG` timing sites (`0x7ffc`).
 pub(super) const SPIKE_MASK: u32 = ALL_MASK & !OOS_MASK;
 
 /// Static descriptor for one dual-pinned X4 function-entry hook site.
@@ -115,7 +131,7 @@ pub(super) struct Spec {
     pub(super) name: &'static str,
 }
 
-/// Verified dual-pinned OOS stride and spike-logger targets (all 16-byte aligned on both builds).
+/// Verified dual-pinned OOS stride, AI budget, and spike-logger targets (all 16-byte aligned on both builds).
 pub(super) const SPECS: [Spec; SITES] = [
     Spec {
         rva: 0x10c85d0,
@@ -201,6 +217,27 @@ pub(super) const SPECS: [Spec; SITES] = [
         digest_634: c"caef2d3956a8699716b9e44838fc2091d7ae242da353948fce0a575b0b1350a6",
         name: "conversation_move",
     },
+    Spec {
+        rva: 0x9fd870,
+        len: 7,
+        digest_900: c"bc9cdecd0d8ed319d5bfdba166651dfe997c0ec8221a6f6374e4c330039f7576",
+        digest_634: c"bc9cdecd0d8ed319d5bfdba166651dfe997c0ec8221a6f6374e4c330039f7576",
+        name: "post_pc_pass",
+    },
+    Spec {
+        rva: 0x8e7c90,
+        len: 5,
+        digest_900: c"4f6438967e29de8cbd4d554658d94179336132a3dafc19694b0a7c112c59db0e",
+        digest_634: c"4f6438967e29de8cbd4d554658d94179336132a3dafc19694b0a7c112c59db0e",
+        name: "post_build_cache",
+    },
+    Spec {
+        rva: 0x717ed0,
+        len: 7,
+        digest_900: c"2e52715e4f144f15571e8fc949b80dbf473957e1bcdc7188e8089de01e91b08f",
+        digest_634: c"2e52715e4f144f15571e8fc949b80dbf473957e1bcdc7188e8089de01e91b08f",
+        name: "end_universe_update",
+    },
 ];
 
 /// Live address and saved/patched byte sequences for one prepared site.
@@ -218,13 +255,15 @@ struct Site {
     jump: Head,
 }
 
-/// Prepared immutable near page and site metadata.
+/// Prepared immutable near page, site metadata, and verified `WakeTreeErase` pointer.
 #[derive(Clone, Copy)]
 struct Hooks {
-    /// Executable near page holding all 12 wrapper stubs and trampolines.
+    /// Executable near page holding all 15 wrapper stubs and trampolines.
     page: Page,
     /// Site descriptors in `SPECS` order.
     sites: [Site; SITES],
+    /// Verified direct `WakeTreeErase` (`0xb4b810`) pointer, `None` if unmapped or digest mismatch.
+    wake_erase: Option<WakeEraseFn>,
 }
 
 /// Prepared once; the near page is never rewritten once any call can enter it.
@@ -270,6 +309,19 @@ fn entry_digest_ok(bytes: &[u8; 16], spec: &Spec) -> bool {
     mem::hash_ok(bytes, spec.digest_900) || mem::hash_ok(bytes, spec.digest_634)
 }
 
+/// Verify `WakeTreeErase` (`0xb4b810`) on the running X4 image and return its typed function pointer.
+fn resolve_wake_erase() -> Option<WakeEraseFn> {
+    if !image::mapped(WAKE_ERASE_RVA) || WAKE_ERASE_RVA & 15 != 0 {
+        return None;
+    }
+    let entry = image::address(WAKE_ERASE_RVA);
+    let bytes = entry.read::<[u8; 16]>()?;
+    if entry.value() & 15 != 0 || !mem::hash_ok(&bytes, WAKE_ERASE_DIGEST) {
+        return None;
+    }
+    entry.as_c_fn::<WakeEraseFn>()
+}
+
 /// Verify every site is mapped and matches its dual digest, allocate the near page, and emit trampolines.
 fn prepare() -> Option<Hooks> {
     if !image::mapped(POST_EVENT.rva) {
@@ -312,7 +364,8 @@ fn prepare() -> Option<Hooks> {
     }) {
         return None;
     }
-    Some(Hooks { page, sites })
+    let wake_erase = resolve_wake_erase();
+    Some(Hooks { page, sites, wake_erase })
 }
 
 /// Atomically CAS one site between X4's original bytes and our near-page jump.
@@ -381,7 +434,7 @@ pub(super) fn install_mask(want_mask: u32) -> bool {
     ok
 }
 
-/// Restore all installed OOS stride and spike-logger hooks at gate stop under `patch::freeze()`.
+/// Restore all installed OOS stride, AI budget, and spike-logger hooks at gate stop under `patch::freeze()`.
 pub(super) fn remove() -> bool {
     let mask = INSTALLED.load(Acquire);
     if mask == 0 {
@@ -403,6 +456,11 @@ fn trampoline_addr(i: usize) -> Address {
 /// Return X4's original `WakeTreeInsert` trampoline.
 pub(super) fn original_wake_insert() -> WakeInsertFn {
     trampoline_addr(IDX_WAKE_TREE_INSERT).as_c_fn::<WakeInsertFn>().expect("oos_stride wake_insert")
+}
+
+/// Return X4's verified `WakeTreeErase` (`0xb4b810`) entry pointer, if verified at `prepare()`.
+pub(super) fn wake_tree_erase() -> Option<WakeEraseFn> {
+    HOOKS.get().and_then(|h| h.wake_erase)
 }
 
 /// Return X4's original unary-pointer trampoline for site `i`.

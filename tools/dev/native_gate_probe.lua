@@ -289,7 +289,8 @@ assert(nav_stride==nil or (type(nav_stride)=='number' and nav_stride%1==0 and na
  nav_stride<cfg.native_gate_world_hash_stride),'native_gate_world_nav_stride needs the enriched census (WORLD_IMPORTED_2) and must be below its stride')
 -- Windows X4.exe loads x4lan_gate_64.dll; the native Linux executable loads x4lan_gate.so (the
 -- core subset, src/native/engine/linux/gate_linux.c: configurations needing an unported module refuse).
-local gate=assert(package.loadlib('./extensions/x4_lan_lab/native/'..(package.config:sub(1,1)=='\\' and 'x4lan_gate_64.dll' or 'x4lan_gate.so'),
+-- Honors X4LAN_CONFIG.extension_dir (default './extensions/x4_lan_lab/') and X4LAN_CONFIG.native_dir (default 'native/').
+local gate=assert(package.loadlib(((type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')..(type(cfg.native_dir)=='string' and cfg.native_dir~='' and (cfg.native_dir:gsub('[/\\]+$','')..'/') or 'native/'))..(package.config:sub(1,1)=='\\' and 'x4lan_gate_64.dll' or 'x4lan_gate.so'),
  'luaopen_x4lan_gate'))()
 -- A second session in the same X4 (native_gate_again = the copies of the gate DLL beside it, x4lan_gate_64_2.dll on; test
 -- only, default off): a gate DLL plays one session per process, so once that is over the next copy takes its place. A copy
@@ -320,7 +321,8 @@ if cfg.native_gate_again and gate.spent and gate.spent()==1 then
     DebugError('[X4LAN] NATIVE_GATE AGAIN release copy='..(n-1)..' '..tostring(prev.release()))
    end
   end
-  local open=package.loadlib('./extensions/x4_lan_lab/native/x4lan_gate_64_'..n..'.dll','luaopen_x4lan_gate')
+  local again_native=(type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')..(type(cfg.native_dir)=='string' and cfg.native_dir~='' and (cfg.native_dir:gsub('[/\\]+$','')..'/') or 'native/')
+  local open=package.loadlib(again_native..'x4lan_gate_64_'..n..'.dll','luaopen_x4lan_gate')
   local copy=open and open()
   local spent=copy and copy.spent()
   -- The copy taken at the start menu (its image copy made there, not yet put back) is the one when the save's UI starts:
@@ -1163,7 +1165,8 @@ end
 local snapshot=cfg.native_gate_snapshot_sha
 local fixed
 if not snapshot then
- fixed=assert(package.loadlib('./extensions/x4_lan_lab/native/x4lan_fixedtick_64.dll','luaopen_x4lan_fixedtick'))()
+ local fixed_native=(type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')..(type(cfg.native_dir)=='string' and cfg.native_dir~='' and (cfg.native_dir:gsub('[/\\]+$','')..'/') or 'native/')
+ fixed=assert(package.loadlib(fixed_native..'x4lan_fixedtick_64.dll','luaopen_x4lan_fixedtick'))()
 else
  assert(type(snapshot)=='string' and #snapshot==64 and snapshot:match('^[a-f0-9]+$'),'invalid snapshot identity')
 end
@@ -14123,7 +14126,8 @@ local function mp_menu_lobby_source()
  if pipe then
   return pipe..'state'
  end
- return './extensions/x4_lan_lab/lobby/state.lua'
+ local base=(type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')
+ return base..'lobby/state.lua'
 end
 -- The lobby's state table, or nil (no lobby made this session, or the file is being replaced right now).
 local function mp_menu_read_lobby()

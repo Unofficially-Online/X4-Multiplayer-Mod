@@ -120,9 +120,12 @@ INPUTMAP_CONTROLLER_HOTAS = """<?xml version="1.0" encoding="UTF-8"?>
 
 # Regexes for automated divergence, stop, overflow, and bypass-verify detection.
 RE_DESYNC_LINE = re.compile(
-    r'\b(?:DESYNC(?:_RECORD)?|WORLD_HASH.*(?:MISMATCH|DIFF)|MISMATCH|CLOCK_SPLIT)\b',
+    r'(?:NATIVE_GATE\s+(?:DESYNC|MISMATCH|CLOCK_SPLIT)\b|'
+    r'\b(?:DESYNC_RECORD|SYNCVIEW_OUT)\s+first=\d+|'
+    r'\bWORLD_HASH\b.*\b(?:MISMATCH|DIFF)\b)',
     re.IGNORECASE,
 )
+RE_DESYNCS_LOG_REAL = re.compile(r'\b(?:DESYNC|MISMATCH|DIVERG|CLOCK_SPLIT)\b', re.IGNORECASE)
 RE_STOP_LINE = re.compile(
     r'(?:NATIVE_GATE STOP|PILOT_STOP_WHY|stock_overflow|stock_delay_mismatch|'
     r'stock_foreign_handler|stock_missing|FOOT_FIGURE_REFUSED|TRATE_STOP)',
@@ -225,7 +228,7 @@ def build_controller_stock_script_lua() -> str:
         "{300,'range',4,-0.50}",
         "{300,'range',5,0.40}",
         "{300,'range',6,-0.40}",
-        # Rapid 6-axis multi-sample burst in one tick (tests event budget & stick jitter)
+        # Rapid 6-axis multi-sample burst in one tick (42 events > PSTK_EVENTS_MAX=31: proves coalescing fix!)
         "{320,'range',0x15,0.80}",
         "{320,'range',0x16,-0.60}",
         "{320,'range',2,-0.25}",
@@ -234,7 +237,40 @@ def build_controller_stock_script_lua() -> str:
         "{320,'range',6,0.30}",
         "{320,'range',0x15,0.75}",
         "{320,'range',0x16,-0.55}",
+        "{320,'range',2,-0.20}",
+        "{320,'range',4,0.30}",
+        "{320,'range',5,-0.25}",
+        "{320,'range',6,0.25}",
+        "{320,'range',0x15,0.70}",
+        "{320,'range',0x16,-0.50}",
+        "{320,'range',2,-0.15}",
+        "{320,'range',4,0.40}",
+        "{320,'range',5,-0.20}",
+        "{320,'range',6,0.20}",
+        "{320,'range',0x15,0.65}",
+        "{320,'range',0x16,-0.45}",
+        "{320,'range',2,-0.10}",
         "{320,'range',4,0.45}",
+        "{320,'range',5,-0.15}",
+        "{320,'range',6,0.15}",
+        "{320,'range',0x15,0.60}",
+        "{320,'range',0x16,-0.40}",
+        "{320,'range',2,-0.05}",
+        "{320,'range',4,0.50}",
+        "{320,'range',5,-0.10}",
+        "{320,'range',6,0.10}",
+        "{320,'range',0x15,0.55}",
+        "{320,'range',0x16,-0.35}",
+        "{320,'range',2,0.05}",
+        "{320,'range',4,0.55}",
+        "{320,'range',5,-0.05}",
+        "{320,'range',6,0.05}",
+        "{320,'range',0x15,0.50}",
+        "{320,'range',0x16,-0.30}",
+        "{320,'range',2,0.10}",
+        "{320,'range',4,0.60}",
+        "{320,'range',5,0.05}",
+        "{320,'range',6,-0.05}",
         # Full throttle + strafe + travel toggle while sticks deflected
         "{360,'range',4,1.0}",
         "{360,'action',0x12f,0}",
@@ -408,24 +444,27 @@ def scan_logs_for_desyncs(
     if run_dir and run_dir.is_dir():
         dlog = run_dir / 'desyncs.log'
         if dlog.is_file():
-            lines = [ln.strip() for ln in dlog.read_text(encoding='utf-8', errors='replace').splitlines() if ln.strip()]
-            if lines:
-                findings['desyncs_log_lines'] = lines[:20]
+            all_lines = [ln.strip() for ln in dlog.read_text(encoding='utf-8', errors='replace').splitlines() if ln.strip()]
+            real_lines = [ln for ln in all_lines if RE_DESYNCS_LOG_REAL.search(ln)]
+            if real_lines:
+                findings['desyncs_log_lines'] = real_lines[:20]
                 findings['desync_detected'] = True
         elog = run_dir / 'errors.log'
         if elog.is_file():
             lines = [ln.strip() for ln in elog.read_text(encoding='utf-8', errors='replace').splitlines() if ln.strip()]
             if lines:
                 findings['errors_log'] = lines[:20]
-        dstatus = run_dir / 'desync_status.json'
-        if dstatus.is_file():
-            try:
-                ds = json.loads(dstatus.read_text(encoding='utf-8', errors='replace'))
-                findings['desync_status'] = ds
-                if ds.get('desync') or (ds.get('mismatches') or 0) > 0 or (ds.get('clock_splits') or 0) > 0:
-                    findings['desync_detected'] = True
-            except ValueError:
-                pass
+        for ds_name in ('desync-status.json', 'desync_status.json'):
+            dstatus = run_dir / ds_name
+            if dstatus.is_file():
+                try:
+                    ds = json.loads(dstatus.read_text(encoding='utf-8', errors='replace'))
+                    findings['desync_status'] = ds
+                    if ds.get('desync') or (ds.get('mismatches') or 0) > 0 or (ds.get('clock_splits') or 0) > 0:
+                        findings['desync_detected'] = True
+                except ValueError:
+                    pass
+                break
 
     per_client_world: list[dict[int, str]] = []
     per_client_digest: list[dict[int, tuple[str, str]]] = []
@@ -484,6 +523,16 @@ def scan_logs_for_desyncs(
                 findings['desync_detected'] = True
                 if len(findings['digest_part_mismatches']) >= 10:
                     break
+
+    if findings['stops'] and findings.get('desync_status'):
+        ds = findings['desync_status']
+        if ds.get('done') and not ds.get('desync') and not ds.get('mismatches') and ds.get('failure') is None:
+            # Filter normal tick-limit shutdown rows (`reason=1` / `reason=91` with `fail=-`).
+            abnormal = [
+                s for s in findings['stops']
+                if not ('reason=1 ' in s or ('PILOT_STOP_WHY reason=91' in s and 'fail=-' in s))
+            ]
+            findings['stops'] = abnormal
 
     if findings['stops'] or findings['bypass_diffs'] or findings['desync_lines']:
         findings['desync_detected'] = True
@@ -545,6 +594,7 @@ def execute_action_job(
         return record
 
     before = set((LOCAL / 'runs').glob('2*')) if (LOCAL / 'runs').is_dir() else set()
+    print(f'[desync_hunt] START {job_id}: {description}', flush=True)
     t0 = time.time()
     proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True)
     elapsed = round(time.time() - t0, 2)
@@ -561,6 +611,7 @@ def execute_action_job(
         status = 'DESYNC'
     elif proc.returncode != 0:
         status = 'FAIL'
+    print(f'[desync_hunt] DONE  {job_id}: status={status} rc={proc.returncode} elapsed={elapsed}s run={run_dir}', flush=True)
 
     record.update({
         'status': status,
@@ -599,9 +650,11 @@ def execute_soak_job(
         record['status'] = 'DRY_RUN'
         return record
 
+    print(f'[desync_hunt] START {job_id}: {description} (duration={duration_s}s)', flush=True)
     t0 = time.time()
     ov = subprocess.run(overlay_cmd, cwd=str(ROOT), env=env, capture_output=True, text=True)
     if ov.returncode != 0:
+        print(f'[desync_hunt] ERROR {job_id}: build_play_overlay rc={ov.returncode}', flush=True)
         record.update({
             'status': 'ERROR',
             'stage': 'build_play_overlay',
@@ -626,8 +679,10 @@ def execute_soak_job(
             if run_dir:
                 dlog = run_dir / 'desyncs.log'
                 if dlog.is_file() and dlog.stat().st_size > 0:
-                    early_desync = True
-                    break
+                    dtext = dlog.read_text(encoding='utf-8', errors='replace')
+                    if any(RE_DESYNCS_LOG_REAL.search(ln) for ln in dtext.splitlines()):
+                        early_desync = True
+                        break
                 rlog = run_dir / 'relay.log'
                 if started_at is None and rlog.is_file():
                     tail = rlog.read_text(encoding='utf-8', errors='replace')[-2000:]
@@ -656,8 +711,10 @@ def execute_soak_job(
         if client_logs[0].is_file() and client_logs[1].is_file():
             explain = invoke_desync_explain(client_logs[0], client_logs[1], x4_exe=args.x4_exe)
 
+    status = 'DESYNC' if findings['desync_detected'] else 'PASS'
+    print(f'[desync_hunt] DONE  {job_id}: status={status} elapsed={elapsed}s run={run_dir}', flush=True)
     record.update({
-        'status': 'DESYNC' if findings['desync_detected'] else 'PASS',
+        'status': status,
         'elapsed_s': elapsed,
         'run_dir': str(run_dir) if run_dir else None,
         'client_logs': [str(p) for p in client_logs],
@@ -854,6 +911,15 @@ def plan_stress_controller(args: argparse.Namespace, work_dir: Path, gate_dll: P
     jobs: list[dict[str, Any]] = []
 
     # 1. Fire source parity (mouse cursor vs pad/stick straight fire) with asymmetric gamepadmode/aimassist.
+    # Note: `aim` scenario checks straight fire after stick press, which requires forceshootatcursor=false on both;
+    # job #2 (`aim_target`) and job #3 (`analog-sticks-throttle-burst`) test forceshootatcursor=true vs false.
+    aim_env = dict(ctrl_env)
+    aim_env['X4LS_CLIENT_CONFIG'] = (
+        '1:gamepadmode=false,improvedcontrollermode=false,togglemouselook=false,'
+        'aimassist=false,forceshootatcursor=false;'
+        '2:gamepadmode=true,improvedcontrollermode=true,togglemouselook=true,'
+        'aimassist=true,forceshootatcursor=false'
+    )
     cmd_aim = build_action_cmd(
         scenario='aim',
         snapshot=snap,
@@ -867,7 +933,7 @@ def plan_stress_controller(args: argparse.Namespace, work_dir: Path, gate_dll: P
         job_id='stress-controller:aim-source-asymmetric',
         description='Client 1 Mouse+KB vs Client 2 gamepadmode+improvedcontrollermode+aimassist fire source parity',
         cmd=cmd_aim,
-        env=ctrl_env,
+        env=aim_env,
         args=args,
     ))
 
@@ -999,7 +1065,11 @@ class _SelfTest(unittest.TestCase):
             root = Path(tmp)
             run_dir = root / 'run'
             run_dir.mkdir()
-            (run_dir / 'desyncs.log').write_text('tick=120 mismatch c1!=c2\n', encoding='utf-8')
+            (run_dir / 'desyncs.log').write_text(
+                '22:48:10 NATIVE_GATE STALL slot=2 tick=0 waited_ms=1000\n'
+                '22:48:20 NATIVE_GATE DESYNC tick=120 mismatch c1!=c2\n',
+                encoding='utf-8',
+            )
             c1 = root / 'c1.log'
             c2 = root / 'c2.log'
             c1.write_text(

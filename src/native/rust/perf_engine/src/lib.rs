@@ -100,6 +100,13 @@ pub fn restore_all() -> bool {
 
 /// Append active perf module telemetry fields to a status row without ever overflowing its budget.
 pub fn write_rows(row: &mut Row<'_>) {
+    if split_attention::oos_stride::mode() != 0 {
+        let mark = row.mark();
+        if row.has_room(96) {
+            split_attention::oos_stride::fields(row);
+            let _ = row.keep_whole_or_clear(mark, 0);
+        }
+    }
     if pres_context::mode_raw() != 0 {
         append_if_room(row, pres_context::fields);
     }
@@ -162,9 +169,6 @@ pub fn write_rows(row: &mut Row<'_>) {
     }
     if split_attention::mode() != 0 {
         append_if_room(row, split_attention::fields);
-    }
-    if split_attention::oos_stride::mode() != 0 {
-        append_if_room(row, split_attention::oos_stride::fields);
     }
     if resilient_ids::mode() != 0 {
         append_if_room(row, resilient_ids::fields);

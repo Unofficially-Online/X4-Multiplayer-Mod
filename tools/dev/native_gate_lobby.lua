@@ -53,7 +53,9 @@ local function note(text)
   DebugError('[X4LAN] LOBBY ' .. tostring(text))
 end
 
-local DIR = './extensions/x4_lan_lab/'
+local DIR = (type(cfg.extension_dir) == 'string' and cfg.extension_dir ~= '' and (cfg.extension_dir:gsub('[/\\]+$', '') .. '/'))
+  or (type(lobby_config.extension_dir) == 'string' and lobby_config.extension_dir ~= '' and (lobby_config.extension_dir:gsub('[/\\]+$', '') .. '/'))
+  or './extensions/x4_lan_lab/'
 local PIPE = type(lobby_config.pipe) == 'string' and ('\\\\.\\pipe\\' .. lobby_config.pipe .. '-') or nil
 
 -- A file of the installed extension as a chunk; nil and the reason when it is not there or does not compile.

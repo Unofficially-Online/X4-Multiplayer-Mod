@@ -16,3 +16,5 @@ mod state;
 mod status_write;
 mod types;
 mod viewpoints_latch;
+
+pub(crate) use viewpoints_latch::is_player_sector_key;

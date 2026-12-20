@@ -71,6 +71,8 @@ class BuildOptions:
 def discover_gate_dll(repo_root: Path = ROOT) -> Path | None:
     """Locate an already-built `x4lan_gate_64.dll` in standard repo build output locations (no build)."""
     candidates = (
+        repo_root / ".local" / "native-lockstep" / "build" / "x4lan_gate_64.dll",
+        repo_root / ".local" / "release-kit-0280" / "native" / "x4lan_gate_64.dll",
         repo_root / ".local" / "native-gate" / "x4lan_gate_64.dll",
         repo_root / "dist" / "x4lan_gate_64.dll",
         repo_root / "src" / "native" / "x4lan_gate_64.dll",
@@ -637,10 +639,14 @@ def inspect_readiness(ext_dir: Path, repo_root: Path = DEFAULT_REPO_ROOT) -> dic
         if p.name not in ("content.xml", "ui.xml")
     ]
     pinned_builds = []
+    pinned_profile_builds = []
+    pinned_package_builds = []
     if has_src:
         try:
             from lockstep.launcher import x4mem
             pinned_builds = [f"{{stamp:#x}}:{{info[0]}}" for stamp, info in sorted(x4mem.SEED_BUILDS.items())]
+            pinned_profile_builds = [f"{{stamp:#x}}:{{info[0]}}" for stamp, info in sorted(x4mem.PROFILE_BUILDS.items())]
+            pinned_package_builds = [f"{{stamp:#x}}:{{info[0]}}" for stamp, info in sorted(x4mem.PACKAGE_BUILDS.items())]
         except Exception:  # noqa: BLE001
             pinned_builds = []
     blockers = []
@@ -648,13 +654,9 @@ def inspect_readiness(ext_dir: Path, repo_root: Path = DEFAULT_REPO_ROOT) -> dic
         blockers.append("bin/x4lan_gate_64.dll not bundled yet")
     if not has_src:
         blockers.append(f"launcher repo not found at {{repo_root}}")
-    # Wave 7 native hooks required for 100% zero-restart from a vanilla Steam-started X4:
-    # (1) gate-side runtime log/debug/nocputhrottle arming, (2) 634655 package-branch RVA pin,
-    # (3) configurable extension_dir in native_gate_probe.lua.
+    # Remaining native-side Wave 7 item (requires next C/Rust gate compile after live benchmark):
     wave7_pending = [
-        "Wave 7: configurable extension_dir in native_gate_probe.lua (currently ./extensions/x4_lan_lab/)",
-        "Wave 7: gate runtime -logfile / -debug scripts / -nocputhrottle init for Steam-started X4",
-        "Wave 7: hotfix 634655 RVA pin for uisafemode package branch (9.00 RVA 0xaf8089 already proven)",
+        "Wave 7 (native): gate.boot() runtime -logfile / -debug scripts / -nocputhrottle init for Steam-started X4",
     ]
     return {{
         "extension_dir": str(ext_dir),
@@ -663,6 +665,9 @@ def inspect_readiness(ext_dir: Path, repo_root: Path = DEFAULT_REPO_ROOT) -> dic
         "inplace_dll_copies": len(copies),
         "placeholder_patches": len(placeholders),
         "pinned_seed_builds": pinned_builds,
+        "pinned_profile_builds": pinned_profile_builds,
+        "pinned_package_builds": pinned_package_builds,
+        "extension_dir_configurable": True,
         "can_attach_inplace_now": False,
         "fallback_mode": "x4ls_lobby_handoff",
         "blockers": blockers,

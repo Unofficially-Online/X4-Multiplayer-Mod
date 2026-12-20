@@ -1,15 +1,18 @@
-//! Unit tests for `perf/oos_stride`: dual-pin invariants, LTCG stub layout, switch parsing, and spike logger.
+//! Unit tests for `perf/oos_stride`: dual-pin invariants, LTCG stub, `X4MP_AI_BUDGET`, and 14-bucket spikes.
 use x4::Row;
 
 use super::dispatch::{
-    SLOT_BODY, SLOT_CL, SLOT_CONV, SLOT_ECO, SLOT_EV, SLOT_MD_AI, SLOT_PHYS, SLOT_REL, SpikeBreakdown,
-    TIMED_SLOTS, evaluate_step, reset, sanitize_step_dt, spike_count, spike_last, spike_max_us,
+    SLOT_BCACHE, SLOT_BODY, SLOT_CL, SLOT_CONV, SLOT_ECO, SLOT_EV, SLOT_GATE, SLOT_MD_AI, SLOT_PHYS,
+    SLOT_PREB, SLOT_PUB, SLOT_REL, SLOT_SWAP, SpikeBreakdown, TIMED_SLOTS, WakeCandidate, deferred_wake_time,
+    evaluate_step, reset, sanitize_step_dt, sort_wake_candidates, spike_count, spike_last, spike_max_us,
 };
 use super::sites::{
-    ALL_MASK, BACK, LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF, OOS_MASK, SITES, SPECS, SPIKE_MASK, STRIDE,
-    build_ltcg_stub, wrapper,
+    AI_BUDGET_MASK, ALL_MASK, BACK, LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF, OOS_MASK, SITES, SPECS, SPIKE_MASK,
+    STRIDE, WAKE_ERASE_DIGEST, WAKE_ERASE_RVA, build_ltcg_stub, wrapper,
 };
-use super::{DEFAULT_SPIKE_THRESHOLD_US, desired_mask, parse_spike_threshold_us};
+use super::{
+    DEFAULT_AI_BUDGET, DEFAULT_SPIKE_THRESHOLD_US, desired_mask, parse_ai_budget, parse_spike_threshold_us,
+};
 
 /// Validate a 64-character lowercase hexadecimal SHA-256 CStr digest.
 fn is_sha256_hex(s: &core::ffi::CStr) -> bool {
@@ -17,15 +20,19 @@ fn is_sha256_hex(s: &core::ffi::CStr) -> bool {
     bytes.len() == 64 && bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Every OOS stride and spike-logger site is 16-byte aligned, unique, fits one page, and has valid dual pins.
+/// Every OOS stride, AI budget, and spike-logger site is 16-byte aligned, unique, fits one page, and dual-pinned.
 #[test]
 fn specs_are_aligned_valid_unique_and_fit_single_page() {
-    assert_eq!(SITES, 12);
-    assert_eq!(OOS_MASK, 0b0000_0000_0011);
-    assert_eq!(SPIKE_MASK, 0b1111_1111_1100);
-    assert_eq!(ALL_MASK, 0x0fff);
+    assert_eq!(SITES, 15);
+    assert_eq!(OOS_MASK, 0x0003);
+    assert_eq!(AI_BUDGET_MASK, 0x0011);
+    assert_eq!(SPIKE_MASK, 0x7ffc);
+    assert_eq!(ALL_MASK, 0x7fff);
     assert_eq!(OOS_MASK | SPIKE_MASK, ALL_MASK);
     assert_eq!(OOS_MASK & SPIKE_MASK, 0);
+    assert_eq!(WAKE_ERASE_RVA & 15, 0);
+    assert!(WAKE_ERASE_RVA < 0x1bc_1000);
+    assert!(is_sha256_hex(WAKE_ERASE_DIGEST));
     assert!((SITES as u32) * STRIDE <= 4096);
     assert!(LTCG_STUB_LEN < BACK as usize);
     for (i, spec) in SPECS.iter().enumerate() {
@@ -57,9 +64,9 @@ fn ltcg_stub_encodes_target_and_ret() {
     assert_eq!(u64::from_le_bytes(ptr_bytes), code.address().value() as u64);
 }
 
-/// `X4MP_SPIKE_LOG` defaults OFF (`0`), maps `"1"` to `25_000 us`, accepts `5..=10000 ms`, and fails closed.
+/// `X4MP_SPIKE_LOG` and `X4MP_AI_BUDGET` default OFF (`0`), validate ranges, and map selective site masks.
 #[test]
-fn spike_switch_parsing_and_selective_masks() {
+fn switch_parsing_and_selective_masks() {
     assert_eq!(parse_spike_threshold_us(b""), 0);
     assert_eq!(parse_spike_threshold_us(b"0"), 0);
     assert_eq!(parse_spike_threshold_us(b"1"), DEFAULT_SPIKE_THRESHOLD_US);
@@ -70,65 +77,72 @@ fn spike_switch_parsing_and_selective_masks() {
     assert_eq!(parse_spike_threshold_us(b"10001"), 0);
     assert_eq!(parse_spike_threshold_us(b"abc"), 0);
 
-    assert_eq!(desired_mask(0, 0), 0);
-    assert_eq!(desired_mask(1, 0), OOS_MASK);
-    assert_eq!(desired_mask(2, 0), OOS_MASK);
-    assert_eq!(desired_mask(0, 25_000), SPIKE_MASK);
-    assert_eq!(desired_mask(2, 25_000), ALL_MASK);
+    assert_eq!(parse_ai_budget(b""), (0, 0));
+    assert_eq!(parse_ai_budget(b"0"), (0, 0));
+    assert_eq!(parse_ai_budget(b"1"), (1, DEFAULT_AI_BUDGET));
+    assert_eq!(parse_ai_budget(b"2"), (2, DEFAULT_AI_BUDGET));
+    assert_eq!(parse_ai_budget(b"19"), (0, 0));
+    assert_eq!(parse_ai_budget(b"20"), (2, 20));
+    assert_eq!(parse_ai_budget(b"250"), (2, 250));
+    assert_eq!(parse_ai_budget(b"2000"), (2, 2000));
+    assert_eq!(parse_ai_budget(b"2001"), (0, 0));
+
+    assert_eq!(desired_mask(0, 0, 0), 0);
+    assert_eq!(desired_mask(1, 0, 0), OOS_MASK);
+    assert_eq!(desired_mask(0, 25_000, 0), SPIKE_MASK);
+    assert_eq!(desired_mask(0, 0, 2), AI_BUDGET_MASK);
+    assert_eq!(desired_mask(2, 25_000, 2), ALL_MASK);
 }
 
-/// Normal ticks (`< 25 ms`) emit nothing; `153 ms` tick `5411` and `98 ms` tick `790` format exact 9-slot lines.
+/// Normal ticks emit nothing; spike ticks emit exact 14-bucket breakdowns isolating `s4_md_ai` and `s9a..s9e`.
 #[test]
-fn spike_logger_gates_normal_ticks_and_formats_nine_slot_breakdowns() {
+fn spike_logger_gates_normal_ticks_and_formats_fourteen_buckets() {
     reset();
-    let normal_ns = [1_000_000u64; TIMED_SLOTS];
+    let normal_ns = [500_000u64; TIMED_SLOTS];
     assert!(evaluate_step(100, 14_500, DEFAULT_SPIKE_THRESHOLD_US, normal_ns, false).is_none());
     assert_eq!(spike_count(), 0);
 
-    let mut tick_790 = [0u64; TIMED_SLOTS];
-    tick_790[SLOT_EV] = 1_200_000;
-    tick_790[SLOT_CL] = 6_400_000;
-    tick_790[SLOT_REL] = 300_000;
-    tick_790[SLOT_MD_AI] = 74_100_000;
-    tick_790[SLOT_ECO] = 9_500_000;
-    tick_790[SLOT_BODY] = 1_500_000;
-    tick_790[SLOT_PHYS] = 2_000_000;
-    tick_790[SLOT_CONV] = 500_000;
-    let b790 =
-        evaluate_step(790, 98_000, DEFAULT_SPIKE_THRESHOLD_US, tick_790, false).expect("tick 790 spike");
-    assert_eq!(b790.s4_md_ai, 74_100);
-    assert_eq!(b790.s9_other, 2_500);
+    let mut tick_438 = [0u64; TIMED_SLOTS];
+    tick_438[SLOT_EV] = 1_000_000;
+    tick_438[SLOT_CL] = 2_000_000;
+    tick_438[SLOT_REL] = 100_000;
+    tick_438[SLOT_MD_AI] = 148_000_000;
+    tick_438[SLOT_ECO] = 500_000;
+    tick_438[SLOT_CONV] = 200_000;
+    tick_438[SLOT_SWAP] = 22_000_000;
+    tick_438[SLOT_PREB] = 400_000;
+    tick_438[SLOT_BODY] = 300_000;
+    tick_438[SLOT_PHYS] = 500_000;
+    tick_438[SLOT_BCACHE] = 1_500_000;
+    tick_438[SLOT_PUB] = 600_000;
+    tick_438[SLOT_GATE] = 2_200_000;
+    let b438 =
+        evaluate_step(438, 180_000, DEFAULT_SPIKE_THRESHOLD_US, tick_438, false).expect("tick 438 spike");
+    assert_eq!(b438.s4_md_ai, 148_000);
+    assert_eq!(b438.s9a_swap, 22_000);
+    assert_eq!(b438.s9c_bcache, 1_500);
+    assert_eq!(b438.s9d_pub, 600);
+    assert_eq!(b438.s9e_gate, 2_200);
+    assert_eq!(b438.s9_other, 700);
     assert_eq!(spike_count(), 1);
-    assert_eq!(spike_max_us(), 98_000);
+    assert_eq!(spike_max_us(), 180_000);
+    assert_eq!(spike_last(), (438, 180_000));
 
-    let mut tick_5411 = [0u64; TIMED_SLOTS];
-    tick_5411[SLOT_EV] = 2_000_000;
-    tick_5411[SLOT_CL] = 11_000_000;
-    tick_5411[SLOT_REL] = 1_000_000;
-    tick_5411[SLOT_MD_AI] = 121_000_000;
-    tick_5411[SLOT_ECO] = 8_000_000;
-    tick_5411[SLOT_BODY] = 2_000_000;
-    tick_5411[SLOT_PHYS] = 3_000_000;
-    tick_5411[SLOT_CONV] = 1_000_000;
-    let b5411 =
-        evaluate_step(5411, 153_000, DEFAULT_SPIKE_THRESHOLD_US, tick_5411, false).expect("tick 5411 spike");
-    assert_eq!(b5411.s4_md_ai, 121_000);
-    assert_eq!(b5411.s9_other, 4_000);
-    assert_eq!(spike_count(), 2);
-    assert_eq!(spike_max_us(), 153_000);
-    assert_eq!(spike_last(), (5411, 153_000));
-
-    let mut buf = [0u8; 320];
-    let len = b5411.format_line(&mut buf);
+    let mut buf = [0u8; 448];
+    let len = b438.format_line(&mut buf);
     let line = core::str::from_utf8(&buf[..len]).expect("utf8 spike line");
-    assert!(line.starts_with("NATIVE_GATE SPIKE tick=5411 sim_us=153000 "));
-    assert!(line.contains("s4_md_ai=121000"));
-    assert!(line.contains("s9_other=4000\n"));
+    assert!(line.starts_with("NATIVE_GATE SPIKE tick=438 sim_us=180000 "));
+    assert!(line.contains("s4_md_ai=148000"));
+    assert!(line.contains("s9a_swap=22000"));
+    assert!(line.contains("s9c_bcache=1500"));
+    assert!(line.contains("s9d_pub=600"));
+    assert!(line.contains("s9e_gate=2200"));
+    assert!(line.contains("s9_other=700\n"));
 
     let mut row_buf = [0u8; 192];
     let mut row = Row::begin(&mut row_buf);
-    let snap = SpikeBreakdown::from_ns(5411, 153_000, tick_5411);
-    row.u64("tick", snap.tick).u64("s9", snap.s9_other);
+    let snap = SpikeBreakdown::from_ns(438, 180_000, tick_438);
+    row.u64("tick", snap.tick).u64("s9e", snap.s9e_gate);
     assert!(row.fits());
     reset();
 }
@@ -144,4 +158,34 @@ fn canonical_step_dt_sanitization_handles_dynamic_rate_and_seta() {
     assert_eq!(sanitize_step_dt(-0.01).to_bits(), fallback.to_bits());
     assert_eq!(sanitize_step_dt(f64::NAN).to_bits(), fallback.to_bits());
     assert_eq!(sanitize_step_dt(f64::INFINITY).to_bits(), fallback.to_bits());
+}
+
+/// `X4MP_AI_BUDGET` candidate sort produces identical order regardless of RB-tree pointer order, and spreads evenly.
+#[test]
+fn ai_budget_sort_is_permutation_invariant_and_spreads_excess_wakes() {
+    let t0 = 90.0f64.to_bits();
+    let t1 = 90.016f64.to_bits();
+    let mut pc1 = [
+        WakeCandidate { wake_bits: t1, entity_key: 30, ctx_ptr: 0x1000, node_ptr: 0x10 },
+        WakeCandidate { wake_bits: t0, entity_key: 99, ctx_ptr: 0x2000, node_ptr: 0x20 },
+        WakeCandidate { wake_bits: t0, entity_key: 12, ctx_ptr: 0x3000, node_ptr: 0x30 },
+        WakeCandidate { wake_bits: t1, entity_key: 5, ctx_ptr: 0x4000, node_ptr: 0x40 },
+    ];
+    let mut pc2 = [pc1[3], pc1[1], pc1[0], pc1[2]];
+    sort_wake_candidates(&mut pc1);
+    sort_wake_candidates(&mut pc2);
+    for (a, b) in pc1.iter().zip(pc2.iter()) {
+        assert_eq!((a.wake_bits, a.entity_key), (b.wake_bits, b.entity_key));
+    }
+    assert_eq!(pc1[0].entity_key, 12);
+    assert_eq!(pc1[1].entity_key, 99);
+    assert_eq!(pc1[2].entity_key, 5);
+    assert_eq!(pc1[3].entity_key, 30);
+
+    let dt = 1.0 / 60.0;
+    let w0 = deferred_wake_time(90.0, dt, 0);
+    let w7 = deferred_wake_time(90.0, dt, 7);
+    let w8 = deferred_wake_time(90.0, dt, 8);
+    assert!(w0 > 90.0 && w7 > w0);
+    assert_eq!(w0.to_bits(), w8.to_bits());
 }

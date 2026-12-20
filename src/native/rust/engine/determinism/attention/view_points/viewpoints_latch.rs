@@ -18,6 +18,16 @@ use x4::data::Universe;
 static SATT_WOULD_SPLIT: AtomicU64 = AtomicU64::new(0);
 /// Cumulative fast-path zone/sector cache hits avoiding redundant virtual `is_class` parent walks.
 static ZONE_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+/// Portable sector keys of the currently latched players (`0` = unused slot; readable on frame thread).
+static PLAYER_SECTOR_KEYS: [AtomicU64; POINTS_MAX] = [const { AtomicU64::new(0) }; POINTS_MAX];
+
+/// Return `true` when `sector_key` matches any latched player's current portable sector key.
+pub(crate) fn is_player_sector_key(sector_key: u64) -> bool {
+    if sector_key == 0 {
+        return false;
+    }
+    PLAYER_SECTOR_KEYS.iter().any(|slot| slot.load(Ordering::Relaxed) == sector_key)
+}
 
 /// Per-index direct-parent zone & sector fast-path cache entry (100% bit-exact equivalent to `zone_find`).
 #[derive(Clone, Copy)]
@@ -111,8 +121,8 @@ fn portable_sector_key(sec_rid: u64) -> u64 {
     if key == 0 || klass == c_api::world_key_none() { 0 } else { key }
 }
 
-/// Resolve `point`'s folded portable sector key using the direct-parent cache before falling back to `sector_find`.
-fn cached_point_sector_id(index: usize, point: Option<Component>, point_id: u64) -> u32 {
+/// Resolve `point`'s portable sector key (`0` when unmapped) using the direct-parent cache before `sector_find`.
+fn cached_point_sector_key(index: usize, point: Option<Component>, point_id: u64) -> u64 {
     let Some(comp) = point else { return 0 };
     let entry = ZONE_CACHE.with_mut(|c| c[index]);
     if let (Some(zone), Some(sec)) = (entry.zone, entry.sector)
@@ -131,7 +141,7 @@ fn cached_point_sector_id(index: usize, point: Option<Component>, point_id: u64)
         && sec.runtime_id() == Some(entry.sector_id)
     {
         ZONE_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
-        return fold_sector_id(entry.sector_key);
+        return entry.sector_key;
     }
     let sec = sector_find(point);
     let sec_rid = sec.and_then(Component::runtime_id).unwrap_or(0);
@@ -149,7 +159,7 @@ fn cached_point_sector_id(index: usize, point: Option<Component>, point_id: u64)
             c[index].sector_key = sec_key;
         });
     }
-    fold_sector_id(sec_key)
+    sec_key
 }
 
 /// Return cumulative remote viewpoints outside the local bubble (`satt_would_split`).
@@ -230,7 +240,7 @@ fn split_attention_filter(
 /// Feed latched player portable sector keys into `perf_engine::split_attention` and apply Mode 1/2 policy.
 fn split_attention_apply(tick: u64, set: &mut LatchSet) {
     let mode = x4::perf_hooks::satt_mode();
-    let oos_active = x4::perf_hooks::oos_stride_mode() != 0;
+    let oos_active = x4::perf_hooks::oos_stride_mode() != 0 || crate::perf::oos_stride::ai_budget_enabled();
     if (mode == 0 && !oos_active) || set.count == 0 {
         return;
     }
@@ -238,10 +248,16 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
     let mut local_sector = 0u32;
     let mut remote_sector = 0u32;
     let total = (set.count as usize).min(POINTS_MAX);
-    for index in 0..total {
+    for (index, slot_key) in PLAYER_SECTOR_KEYS.iter().enumerate() {
+        if index >= total {
+            slot_key.store(0, Ordering::Relaxed);
+            continue;
+        }
         let slot = u32::from(set.slots[index]);
         if slot != 0 {
-            let sector_id = cached_point_sector_id(index, set.points[index], set.ids[index]);
+            let sec_key = cached_point_sector_key(index, set.points[index], set.ids[index]);
+            slot_key.store(sec_key, Ordering::Relaxed);
+            let sector_id = fold_sector_id(sec_key);
             let [x, y, z] = if mode != 0 { point_pos(set.points[index]) } else { [0.0; 3] };
             x4::perf_hooks::satt_update_player(slot, sector_id, x, y, z, tick);
             if slot == local_slot {
@@ -249,6 +265,8 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
             } else if remote_sector == 0 && sector_id != 0 {
                 remote_sector = sector_id;
             }
+        } else {
+            slot_key.store(0, Ordering::Relaxed);
         }
     }
     if mode == 0 {
@@ -522,6 +540,9 @@ pub fn viewpoints_latch(tick: u64, refresh: bool) -> bool {
     let first = STATE.latched.get() == 0;
     if first {
         ZONE_CACHE.with_mut(|c| c.fill(ZoneCacheEntry::EMPTY));
+        for slot_key in &PLAYER_SECTOR_KEYS {
+            slot_key.store(0, Ordering::Relaxed);
+        }
     }
     if c_api::pilot_slot_count() != 0 {
         slots_latch(tick, &mut set);
