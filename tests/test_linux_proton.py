@@ -232,7 +232,7 @@ class Running(unittest.TestCase):
         from lockstep.launcher import netkit, netlobby
         self.assertEqual(netkit.NO_SECOND_X4, '')   # Windows and a Mac's bottle: the capture X4 may run beside
         source = inspect.getsource(netlobby)
-        self.assertLess(source.index('if netkit.NO_SECOND_X4:'), source.index('elif netkit.beside_fits():'))
+        self.assertLess(source.index('if netkit.NO_SECOND_X4:'), source.index('elif netkit.beside_fits('))
         self.assertIn("netkit.NO_SECOND_X4 = 'on Linux", inspect.getsource(linuxplat.install))
 
     def test_process_list_answers(self):

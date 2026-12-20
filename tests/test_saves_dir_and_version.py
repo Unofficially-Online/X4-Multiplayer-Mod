@@ -243,6 +243,27 @@ class NativeLobbySavesAndVersionUiTests(views.Views):
         dd.handlers.onDropDownConfirmed(None, opt.id)
         self.assertEqual(self.requests(g)[-1], 'CARD|start:eod_lostfish')
 
+    def test_host_lobby_partial_start_label_and_status(self):
+        lua, g = self.start()
+        row = {
+            'name': 'partial_start_host',
+            'phase': 'hosting',
+            'host': True,
+            'can_start': True,
+            'code': 'ABCD-EFGH',
+            'lines': ['Hosting.'],
+            'players': [{'slot': 1, 'name': 'Host', 'host': True, 'ready': True},
+                        {'slot': 2, 'name': 'Friend', 'ready': True}],
+            'game': {'name': '4P Game', 'public': False, 'players_max': 4, 'open': []},
+        }
+        drawn = self.show(lua, g, views.state_of(row, stamp=3))
+        self.clean(g)
+        texts = drawn.texts()
+        buttons = drawn.buttons()
+        self.assertIn('Start (2 of 4)', buttons)
+        self.assertTrue(any('2 of 4 players ready: Start now (2 slots parked)' in t for t in texts))
+        self.assertTrue(any('2 empty slots stay parked' in t for t in texts))
+
 
 for _name in [n for n in dir(views.Views) if n.startswith('test_')]:
     setattr(NativeLobbySavesAndVersionUiTests, _name, None)

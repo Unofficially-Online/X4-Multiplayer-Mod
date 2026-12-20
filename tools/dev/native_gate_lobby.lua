@@ -4787,7 +4787,7 @@ local function copied()
   return lobby.copied_at ~= nil and now() - lobby.copied_at < 2
 end
 
-local function game_status()
+function native.start_counts()
   local state = lobby.state
   local players = type(state.players) == 'table' and state.players or {}
   local ready = 0
@@ -4800,7 +4800,24 @@ local function game_status()
   local max = tonumber(game.players_max)
   local open = type(game.open) == 'table' and #game.open or 0
   local wanted = max and (max - open) or #players
+  local empty = wanted > ready and (wanted - ready) or 0
+  local partial = state.can_start == true and open == 0 and max ~= nil and ready < wanted
+  return #players, ready, max, open, wanted, empty, partial
+end
+
+local function game_status()
+  local state = lobby.state
+  local joined, ready, max, open, wanted, empty, partial = native.start_counts()
+  local game = type(state.game) == 'table' and state.game or {}
   if state.host then
+    if partial then
+      if ready <= 1 then
+        return '1 of ' .. wanted .. ' players ready: Start plays alone (' .. empty .. ' slot'
+          .. (empty == 1 and '' or 's') .. ' parked) or wait for others.'
+      end
+      return ready .. ' of ' .. wanted .. ' players ready: Start now (' .. empty .. ' slot'
+        .. (empty == 1 and '' or 's') .. ' parked) or wait for more.'
+    end
     if state.can_start then
       return 'Every player is ready: Start the game when you are.'
     end
@@ -4808,7 +4825,7 @@ local function game_status()
   end
   local slot = tonumber(state.slot)
   local name = type(game.name) == 'string' and field(game.name, MAX_NAME_BYTES) or ''
-  local all = #players > 0 and ready >= wanted
+  local all = joined > 0 and ready >= wanted
   return 'Joined' .. (name ~= '' and (' ' .. name) or '') .. (slot and (' as player ' .. whole(slot)) or '')
     .. (all and '. Waiting for the host to start.' or '. The game loads once every player is ready and the host starts it.')
 end
@@ -5180,10 +5197,13 @@ function native.game_view(options, frame, head)
   if state.host then
     -- always pressable (startbtn-1): a press before every player is ready says why below instead of doing nothing
     local can = state.can_start == true
+    local _, _, _, _, _, empty, partial = native.start_counts()
     UI.button(row, 4, 2, native.start_label, lobby.start_press, true,
-      can and 'Load the game now with the players who are ready'
-      or 'Every player must be ready first; the game starts only when you press it', action_error('x4lan_lobby_startgame'),
-      not can and 'text_inactive' or nil)
+      partial and ('Load the game now with the players who are ready (' .. empty .. ' empty slot'
+        .. (empty == 1 and '' or 's') .. ' stay parked for this session)')
+      or (can and 'Load the game now with the players who are ready'
+        or 'Every joined player must be ready first; the game starts only when you press it'),
+      action_error('x4lan_lobby_startgame'), not can and 'text_inactive' or nil)
     row = head:addRow(false, {interactive = false})
     UI.text(row, 2, 4, native.start_line, 'info')
   end
@@ -5191,14 +5211,28 @@ end
 
 -- The host's Start button's text and the line under it, read every frame (no rebuild needed to show that a press took).
 function native.start_label()
-  return lobby.start_pending() and 'Starting...' or 'Start the game'
+  if lobby.start_pending() then
+    return 'Starting...'
+  end
+  local _, ready, _, _, wanted, _, partial = native.start_counts()
+  if partial then
+    return ready <= 1 and 'Start alone' or ('Start (' .. ready .. ' of ' .. wanted .. ')')
+  end
+  return 'Start the game'
 end
 function native.start_line()
   if lobby.start_pending() then
     return 'Starting the game: every player loads it in a few seconds.'
   end
+  local joined, _, _, _, _, empty, partial = native.start_counts()
+  if partial then
+    return empty .. ' empty slot' .. (empty == 1 and ' stays' or 's stay') .. ' parked for this session and cannot join once it runs.'
+  end
   local refused = lobby.start_refused_at
   if refused and now() - refused < lobby.START_REFUSED_S and lobby.state.can_start ~= true then
+    if joined <= 1 then
+      return 'Not yet: wait for at least one other player to join. ' .. game_status()
+    end
     return 'Not yet: every player must be ready first. ' .. game_status()
   end
   return ''

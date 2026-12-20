@@ -857,7 +857,8 @@ class HostJob(netplay.Job):
         watch = netplay.LobbyWatch(master, game['game_id'], game['host_ticket'], errors, self.flow.log)
         self.on_end(watch.stop)
         game.update(master=master, watch=watch, network=network, mapping=mapping, players_max=files.players,
-                    public=public, open=opened, continued=getattr(self, 'saved', None) is not None, host_slot=self.own_slot(),
+                    public=public, open=opened, joinable=bool(rejoin_of(files)),
+                    continued=getattr(self, 'saved', None) is not None, host_slot=self.own_slot(),
                     names=dict((self.saved or {}).get('names') or {}), older_master=getattr(self, 'older_master', 0),
                     new_slots=self.new_slot_rows(files), open_note=getattr(self, 'open_note', ''))
         self.x4_ready()   # X4 started beside the ports, the registration and the upload (x4_beside): ready before the start
@@ -1190,32 +1191,19 @@ class HostJob(netplay.Job):
             lobby_host.poll()
             self.update_announcer(len(players))
             # the common load's slots (all but the drop-in ones) must be ready; the drop-in players join later
-            ready = [row for row in players if not row['host'] and row['ready'] and row['slot'] not in game['open']]
+            others = [row for row in players if not row['host'] and row['slot'] not in game['open']]
+            ready = [row for row in others if row['ready']]
+            all_joined_ready = all(row['ready'] for row in others)
             full = len(ready) == game['players_max'] - len(game['open']) - 1
             if (not full and game.get('continued') and not game['open'] and not game.get('start_asked')
-                    and self.all_back(missing_slots(players, game['players_max'], game['open']),
-                                      all(row['ready'] for row in players if not row['host']))):
+                    and self.all_back(missing_slots(players, game['players_max'], game['open']), all_joined_ready)):
                 game['start_asked'] = True   # the round after a resync: everyone of the ended round is back and ready
-            # A continued game may start without a saved player (the host's START once every player here is ready): the
-            # relay stands in for that slot from tick 0, its ship stays parked (direct mode: the relay is this PC's).
-            # (never with drop-in places: the relay cannot stand in for a missing player beside them, OPEN_NEEDS_ALL)
-            short = bool(game.get('continued') and not game['open'] and not full and game.get('start_asked')
-                         and all(row['ready'] for row in players if not row['host']))
-            if short:
-                game['stand_in'] = missing_slots(players, game['players_max'], game['open'])
-                if not any(not row['host'] for row in players) and not game['open']:
-                    # The host alone (a continued game nobody else came to): its own relay on this PC, every other
-                    # player parked; no network and no master needed (the master's relay could not stand in before 7 Dec).
-                    return self.alone_start(game, lobby_host, files)
             start = (answer or {}).get('start')
             if start:
                 return self.master_start(netplay.checked_start(start), game, lobby_host, files)
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
                 raise netplay.Cancelled()
-            if (command is not None and command.kind == 'START') or self.start_after_due(
-                    game, netplay.away_rows(answer), {row['slot'] for row in players}):
-                game['start_asked'] = True
             if command is not None and command.kind == 'KICK':
                 self.kick(game, None, command.slot)
             game['host_move'] = (answer or {}).get('host_move') is True   # a master since 11 Dec (slotui-1)
@@ -1228,20 +1216,33 @@ class HostJob(netplay.Job):
                 resync_row(self.flow.log, 'takeover_pending')
             if full:
                 resync_row(self.flow.log, 'all_ready')
-            # A session of N players needs N clients at the common load: the host's START starts it once every slot is
-            # ready (START before that only says so). The master's start then reaches the lobby answer.
+            # Partial lobby start: any game without drop-in/rejoin slots may start with unfilled slots parked via
+            # stand_in once every joined player is ready (continued games may also start alone; fresh games require
+            # at least one other joined player so an accidental click doesn't close the lobby before friends join).
+            partial_ok = (not game['open'] and not game.get('joinable') and all_joined_ready
+                          and (bool(game.get('continued')) or bool(others)))
+            if ((command is not None and command.kind == 'START' and not pending and (full or partial_ok))
+                    or self.start_after_due(game, netplay.away_rows(answer), {row['slot'] for row in players})):
+                game['start_asked'] = True
+            short = bool(not full and partial_ok and game.get('start_asked') and not pending)
+            game['stand_in'] = missing_slots(players, game['players_max'], game['open']) if short else ()
+            if short and not others and not game['open']:
+                # The host alone (a continued game nobody else came to): its own relay on this PC, every other
+                # player parked; no network and no master needed.
+                return self.alone_start(game, lobby_host, files)
             go = game.get('start_asked') or (full and getattr(self.config, 'auto_start', False))
             go = go and not pending
-            if ((full or short) and go and time.time() - asked_start > START_ANSWER_WAIT_S
+            retry_wait = 2.0 if game.get('start_retry') else START_ANSWER_WAIT_S
+            if ((full or short) and go and time.time() - asked_start > retry_wait
                     and not self.vlan_hold(game, lobby_host)):
                 if self.card_round(game, lobby_host, answer):   # the players' own custom starts: the session made again
                     files = game.get('files') or files
                 else:
                     asked_start = time.time()
                     resync_row(self.flow.log, 'start_asked')
-                    self.ask_start(master, game, lobby_host)
-            can = not pending and (full or bool(game.get('continued') and not game['open']
-                                                and all(row['ready'] for row in players if not row['host'])))
+                    outcome = self.ask_start(master, game, lobby_host)
+                    game['start_retry'] = (outcome == 'retry')
+            can = not pending and (full or partial_ok)
             self.show('hosting', *hosting_lines(game, players, full), *takeover_lines(pending), code=game['code'],
                       public=game['public'], takeovers=pending or None,
                       host=True, can_start=can, network=game['network'], players=self.named_rows(players),
@@ -1341,16 +1342,22 @@ class HostJob(netplay.Job):
         if reached:   # the joiners that reached this PC over a virtual LAN before the start (The connection path)
             extra['reached'] = reached
         try:
-            if game.get('stand_in'):   # a continued game without some saved players: their ships stay parked
+            if game.get('stand_in'):   # unfilled slots parked via stand_in
                 master.start(game['game_id'], game['secret'], stand_in=game['stand_in'], **extra)
             else:
                 master.start(game['game_id'], game['secret'], **extra)
+            return 'ok'
         except netplay.master_error_types(self.net) as error:
-            self.flow.log(f'netplay: the master did not start the game: {netplay.error_why(error)}')
-            if game.get('stand_in') and 'stand_in' in netplay.error_why(error):
+            why = netplay.error_why(error)
+            self.flow.log(f'netplay: the master did not start the game: {why}')
+            if game.get('stand_in') and 'stand_in' in why:
                 game['start_refused'] = (OPEN_NEEDS_ALL if game.get('open') else
                                          "The server's relay cannot start this game without its missing players (an older "
                                          'server): wait for every player, or host from a PC the others reach directly.')
+                return 'refused'
+            if getattr(error, 'code', '') in ('bad_request', 'not_ready') or 'not ready' in why.lower():
+                return 'retry'
+            return 'refused'
 
     def master_start(self, start, game, lobby_host, files):
         if game['open'] and start['mode'] != 'relay' and not netplay.dropin_direct(self.config):
@@ -1555,21 +1562,21 @@ class HostJob(netplay.Job):
             if (command is None and not full and getattr(self, 'saved', None) is not None and not opened
                     and self.all_back(lobby_host.free_slots(), all(p.ready for p in lobby_host.players.values()))):
                 command = netplay.Request('START')   # the round after a resync: everyone of the ended round is back
-            if command is not None and command.kind == 'START':
+            all_lan_ready = all(player.ready for player in lobby_host.players.values())
+            partial_lan = (not opened and not joinable and all_lan_ready
+                           and (bool(game.get('continued')) or bool(lobby_host.players)))
+            if command is not None and command.kind == 'START' and not pending and (full or partial_lan or joinable):
                 game['start_asked'] = True
             if full and (game.get('start_asked') or getattr(self.config, 'auto_start', False)):
                 break   # the host's Start (1 Dec: a full game waits for it)
             if joinable and command is not None and command.kind == 'START' and not pending:
                 break   # a join game starts with whoever is ready; the other slots are joined while it runs
-            if (command is not None and command.kind == 'START' and getattr(self, 'saved', None) is not None and not opened
-                    and all(player.ready for player in lobby_host.players.values())):
-                # a continued game without some saved players (or the host alone): their ships stay parked (never beside
-                # drop-in slots: the relay cannot stand in for a slot beside them, OPEN_NEEDS_ALL)
+            if command is not None and command.kind == 'START' and not pending and partial_lan:
+                # Start with unfilled slots parked via stand_in (continued saves or fresh partial lobbies)
                 game['stand_in'] = tuple(lobby_host.free_slots())
                 self.flow.log(f'netplay: the game starts without slot(s) {", ".join(map(str, game["stand_in"]))}: their ships stay parked')
                 break
-            can = not pending and (full or joinable or bool(game.get('continued') and not opened
-                                                            and all(player.ready for player in lobby_host.players.values())))
+            can = not pending and (full or joinable or partial_lan)
             self.show('hosting', *lan_lines(game, lobby_host, full), *takeover_lines(pending), takeovers=pending or None,
                       code=invite, invite=invite, public=public, host=True,
                       can_start=can, network=game['network'], players=lobby_host.rows(), game=game['summary'],
@@ -1934,6 +1941,7 @@ def new_players_refusal(saved, players):
 
 
 CONTINUED_START = 'Start without them: they stay parked for this session and cannot join once it runs.'
+PARTIAL_START = 'Start now with empty slots parked, or wait for more players to join.'
 CONTINUED_OPEN_START = ('Every returning player who loads at the start is here: Start the game when you are; the drop-in '
                         'places join while it runs.')
 
@@ -2146,6 +2154,8 @@ def hosting_lines(game, players, full):
         lines.append('Every player is ready: Start the game when you are.')
     elif game.get('continued'):
         lines.append(CONTINUED_START if joined > 1 else 'Start plays it alone. ' + CONTINUED_START.replace('Start without them: t', 'T'))
+    elif joined > 1 and ready == joined and not game.get('joinable'):
+        lines.append(PARTIAL_START)
     elif game.get('start_asked'):
         lines.append(f'Start waits for every player: this session is made for {game["players_max"]}.')
     else:
@@ -2218,6 +2228,8 @@ def lan_lines(game, lobby_host, full=False):
             lines[-1] = CONTINUED_START if lobby_host.players else 'Start plays it alone. ' + CONTINUED_START.replace('Start without them: t', 'T')
         elif not full:
             lines[-1] = OPEN_NEEDS_ALL
+    elif not full and not opened and lobby_host.players and all(p.ready for p in lobby_host.players.values()):
+        lines[-1] = PARTIAL_START
     if game.get('note'):
         lines.append(game['note'])
     return lines

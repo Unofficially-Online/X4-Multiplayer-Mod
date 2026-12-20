@@ -316,13 +316,19 @@ class HostWithMaster(FlowCase):
         host.request('HOST|1|3|')
         self.wait_phase(host, 'hosting')
         game = next(iter(master.games.values()))
-        master.add_player(game['game_id'], ready=True)
+        # An unready joiner blocks START until ready
+        master.add_player(game['game_id'], ready=False)
         host.request('START')
-        self.assertTrue(fakes.wait_for(lambda: any('Start waits' in line for line in host.state.lines)), host.state.lines)
         self.assertEqual(master.called('start'), [])
-        master.add_player(game['game_id'], ready=True)
-        self.assertIsNotNone(host.take_start(timeout=10))
+        # Once the joined player is ready, host can start partially (2 of 3) with slot 3 parked via stand_in
+        for p in game['players']:
+            p['ready'] = True
+        game['stamp'] += 1
+        host.request('START')
+        start = host.take_start(timeout=10)
+        self.assertIsNotNone(start)
         self.assertEqual(len(master.called('start')), 1)
+        self.assertEqual(tuple(start.stand_in), (3,))
 
     def test_cancel_deletes_the_game_and_frees_the_ports(self):
         master = fakes.FakeMaster()
