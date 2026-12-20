@@ -2,12 +2,12 @@
 # X4 Online for Linux players who run X4: Foundations through Steam's Proton (docs/LINUX-PROTON.md, README-LINUX.txt).
 # Installs for this user only: no root, no system packages, nothing downloaded.
 #
-#   ./install.sh [--steam-entry] [--data DIR] [--install-deps]
+#   ./install.sh [--steam-entry] [--data DIR] [--no-install-deps]
 #
-#   --steam-entry  also add "X4 Online" to the Steam library (Steam must be closed). Needed for the Flatpak and snap
-#                  Steam and for the Steam Deck's Game Mode: Steam then starts X4 Online inside its own sandbox.
-#   --data DIR     install into DIR instead of ~/.local/share/x4-online (or the Flatpak / snap Steam's own folder)
-#   --install-deps automatically install missing system helpers (python3, numactl on asymmetric NUMA CPUs) via sudo
+#   --steam-entry     also add "X4 Online" to the Steam library (Steam must be closed). Needed for the Flatpak and snap
+#                     Steam and for the Steam Deck's Game Mode: Steam then starts X4 Online inside its own sandbox.
+#   --data DIR        install into DIR instead of ~/.local/share/x4-online (or the Flatpak / snap Steam's own folder)
+#   --no-install-deps skip automatic installation of missing system helpers (python3, numactl on asymmetric NUMA CPUs)
 #
 # Exit status: 0 installed; 1 a problem with this package; 2 no usable python3; 10..16 what X4 Online needs from Steam
 # and X4 (linuxplat.CODES: 12 = Steam has the native Linux X4, not the Windows one); 5 Steam must be closed; 64 usage.
@@ -16,7 +16,8 @@ set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 kit="$here/kit"
 steam_entry=0
-install_deps=0
+install_deps=1
+[ "${X4ONLINE_NO_INSTALL_DEPS:-0}" = "1" ] && install_deps=0
 data=''
 
 say() { printf '%s\n' "$*"; }
@@ -26,17 +27,17 @@ usage() { sed -n '5,11p' "$here/install.sh" | sed 's/^# \{0,1\}//'; }
 pkg_install_cmd() {
   pkg=$1
   if command -v apt-get >/dev/null 2>&1; then
-    printf 'sudo apt-get update && sudo apt-get install -y %s' "$pkg"
+    printf 'apt-get update && apt-get install -y %s' "$pkg"
   elif command -v dnf >/dev/null 2>&1; then
-    printf 'sudo dnf install -y %s' "$pkg"
+    printf 'dnf install -y %s' "$pkg"
   elif command -v pacman >/dev/null 2>&1; then
     pac_pkg=$pkg
     [ "$pkg" = python3 ] && pac_pkg=python
-    printf 'sudo pacman -S --needed --noconfirm %s' "$pac_pkg"
+    printf 'pacman -S --needed --noconfirm %s' "$pac_pkg"
   elif command -v zypper >/dev/null 2>&1; then
-    printf 'sudo zypper install -y %s' "$pkg"
+    printf 'zypper --non-interactive install -y %s' "$pkg"
   elif command -v apk >/dev/null 2>&1; then
-    printf 'sudo apk add %s' "$pkg"
+    printf 'apk add %s' "$pkg"
   else
     printf ''
   fi
@@ -45,27 +46,28 @@ pkg_install_cmd() {
 maybe_install_pkg() {
   pkg=$1
   reason=$2
-  cmd=$(pkg_install_cmd "$pkg")
-  if [ -z "$cmd" ]; then
+  raw=$(pkg_install_cmd "$pkg")
+  if [ -z "$raw" ]; then
     say "Note: $reason (install '$pkg' with your distro's package manager)."
     return 1
   fi
-  if [ "$install_deps" -eq 1 ]; then
-    say "Installing $pkg ($reason): $cmd"
-    sh -c "$cmd" && return 0 || return 1
+  if [ "$install_deps" -eq 0 ]; then
+    say "Note: $reason — run: sudo $raw"
+    return 1
   fi
   if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then
-    say "$reason"
-    printf 'Install %s now using "%s"? [Y/n] ' "$pkg" "$cmd"
-    ans=''
-    read -r ans || ans='n'
-    case "$ans" in
-      ''|[Yy]|[Yy][Ee][Ss])
-        sh -c "$cmd" && return 0 || return 1
-        ;;
-    esac
+    say "Installing $pkg ($reason)..."
+    sudo sh -c "$raw" && return 0 || return 1
   fi
-  say "Tip: $reason — run: $cmd"
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v pkexec >/dev/null 2>&1; then
+    say "Installing $pkg ($reason)..."
+    pkexec sh -c "$raw" && return 0 || return 1
+  fi
+  if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    say "Installing $pkg ($reason)..."
+    sudo -n sh -c "$raw" && return 0 || return 1
+  fi
+  say "Tip: $reason — run: sudo $raw"
   return 1
 }
 
@@ -73,6 +75,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     --steam-entry) steam_entry=1 ;;
     --install-deps) install_deps=1 ;;
+    --no-install-deps) install_deps=0 ;;
     --data) [ $# -ge 2 ] || fail 64 '--data needs a folder'; data=$2; shift ;;
     --data=*) data=${1#--data=} ;;
     -h|--help) usage; exit 0 ;;
