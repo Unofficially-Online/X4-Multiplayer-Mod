@@ -89,17 +89,23 @@ def identity_of(kit):
     return RELEASE if (Path(kit) / 'release.json').is_file() else PLAYTEST
 
 
-def write_menu(folder, lobby_lua=lobby.LOBBY_LUA, identity=PLAYTEST, release=False):
+def write_menu(folder, lobby_lua=lobby.LOBBY_LUA, identity=PLAYTEST, release=False, placeholders=None):
     """The menu extension's files (a kit holds them as steam-menu/). A release kit: identity=RELEASE (or release=True,
-    tools/make_release_kit.py's spelling)."""
+    tools/make_release_kit.py's spelling), which also adds empty <diff/> placeholders for every release patch path
+    (netlobby.add_placeholders) so a Steam-started X4 knows every patch path at startup."""
     if release:
         identity = RELEASE
+    if placeholders is None:
+        placeholders = identity == RELEASE
     folder = Path(folder)
     (folder / 'ui').mkdir(parents=True, exist_ok=True)
     (folder / 'content.xml').write_text(identity.content(), encoding='utf-8')
     (folder / 'ui.xml').write_text(identity.ui(), encoding='utf-8')
     (folder / 'ui' / 'config.lua').write_text(identity.config(), encoding='utf-8')
     shutil.copyfile(lobby_lua, folder / 'ui' / 'native_gate_lobby.lua')
+    if placeholders:
+        from . import netlobby
+        netlobby.add_placeholders(folder)
     return folder
 
 

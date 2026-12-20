@@ -49,6 +49,8 @@ fn walk_us() -> u64 {
 
 /// Count crossings even on inactive entries. Only the count of entries filters on registration.
 pub fn status(row: &mut Row<'_>) {
+    // Flush per-thread unwind counter shards into the C counters before snapshotting.
+    let _ = c_api::counter();
     let (mut crossed, mut odd, mut added) = (0i64, 0i64, 0u32);
     let mut i = 0;
     while (i as i32) < c_api::entry_count() {

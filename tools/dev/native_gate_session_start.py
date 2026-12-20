@@ -213,7 +213,8 @@ def start_defaults(catalog, gamestart, mode):
     return defaults(gamestart) if mode == 'factions' and callable(defaults) else None
 
 
-def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), unpiloted=(), piloted=(), hulls=None):
+def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), unpiloted=(), piloted=(), hulls=None,
+               template=False):
     """The session-start spec: base start S for slot 1 and a resolved per-player start (kit + hull) per slot.
     story: slots that ask for their start's story by name (a start in gamestarts.STORY_DEFAULT has it without asking).
     A slot's story is the claimed stock script ('story') or its own copy with the plots after it ('plots', made from the
@@ -224,7 +225,8 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
     hulls: {slot: (ship macro[, library loadout])}: that slot's ship in place of its start's own, bare without a loadout
     (tests of a ship with a
     bridge and its consoles: the gunner's and the other secondary posts, players/on_foot/pilot_foot_slots.h).
-    unpiloted: accepted for the sessions scripted before the default changed; it names what every hull now is."""
+    unpiloted: accepted for the sessions scripted before the default changed; it names what every hull now is.
+    template: True for a reusable base-start template save (players=1, 0 baked slot 2..N hulls, pool factions included)."""
     omit = {k: [p for p in v.split(',') if p] if isinstance(v, str) else list(v) for k, v in (omit or {}).items()}
     story = set(story or ())
     for k in sorted(story):
@@ -239,7 +241,10 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
         raise SessionError(f'--piloted and --unpiloted both name slot {min(unpiloted & piloted)}')
     if mode not in identity.MODES:
         raise SessionError(f'mode {mode!r}')
-    if not 2 <= players <= MAX_PLAYERS:
+    if template:
+        if players != 1 or starts:
+            raise SessionError('template spec requires players=1 and no per-player starts')
+    elif not 2 <= players <= MAX_PLAYERS:
         raise SessionError(f'2..{MAX_PLAYERS} players (the pilot module drives at most {MAX_PLAYERS} slot ships)')
     rec = catalog.record(base_start)
     why = gamestarts.session_base_refusal(rec)
@@ -357,16 +362,18 @@ def build_spec(catalog, base_start, players, mode, starts, omit=None, story=(), 
             slots[str(k)]['copies'] = copies_offset(tpl['copies'], n)
             _check_copies(slots[str(k)]['copies'], k)
     # The kits must pass the identity plan's own rules (the same ones Lua applies on every client).
-    ships = [f'{i:016x}' for i in range(1, players + 1)]
-    try:
-        identity.build_plan(players, mode, ships=ships, occupied_ship=ships[0], kits=[s['kit'] for s in slots.values()])
-    except ValueError as error:
-        raise SessionError(str(error)) from None
+    if not template:
+        ships = [f'{i:016x}' for i in range(1, players + 1)]
+        try:
+            identity.build_plan(players, mode, ships=ships, occupied_ship=ships[0], kits=[s['kit'] for s in slots.values()])
+        except ValueError as error:
+            raise SessionError(str(error)) from None
     # fixture 'none': the capture makes no fixture ships and the session names none (native_gate_scenarios.capture_battle_md);
     # a spec without the field (made before 24 Nov) has the battle fixture.
     return {'format': SPEC_FORMAT, 'base_start': base_start, 'base_class': base_class, 'base_parts': base_parts,
             'base_form': base_form, 'base_ship': base_ship, **({'base_seat': base_seat} if base_seat else {}),
             **({'player_hull': player_hull} if player_hull else {}),
+            **({'template': True} if template else {}),
             'players': players, 'mode': mode, 'slots': slots, 'catalog': catalog.sources, 'fixture': 'none',
             'base_story': base_story(catalog, base_start)}
 
@@ -756,16 +763,125 @@ def hulls_md(spec, script=HULLS_SCRIPT, cue_name=HULLS_CUE, answer=None):
             + ET.tostring(root, encoding='unicode') + '\n')
 
 
-# A continued game's new players (src/lockstep/launcher/milestone.py late_slots): their hulls are made in the session itself,
-# on every client at the same tick (the probe's late module raises the cue and hands each answer to the gate), by the
-# capture's own MD form. No safe-position search (it draws randomness): a start that needs one is refused before.
+# Late-spawned player hulls (X4LAN_LateHulls): used for a continued game's new players (continue.late, slots 3..8)
+# AND for Option B+ fresh sessions built from a reusable base-start template save (top-level 'late_slots', slots 2..8).
+# Every client creates them at the same gated tick (L.ASK=4) with fixed seeds and hands them to gate.pilot_slot_made
+# at tick L.HAND=12. No safe-position search (it draws randomness): a start that needs one is refused before.
 LATE_SCRIPT, LATE_CUE, LATE_ANSWER = 'X4LAN_LateHulls', 'Create', 'Ship'
 LATE_MD = 'md/x4lan_late_hulls.xml'
+LATE_HULL_BASE = 0x7f4c415445000000   # 'LATE' + slot index (same placeholder space as milestone.LATE_HULL_BASE)
+
+
+def late_hull(k):
+    """The placeholder saved ID of late slot k's hull (16 lowercase hex digits)."""
+    return f'{LATE_HULL_BASE + int(k):016x}'
+
+
+def late_slot_numbers(session):
+    """Late slot numbers of a session: top-level 'late_slots' (fresh base-template games, no 'continue' block) or
+    continue['late'] (continued saves with added players)."""
+    if not isinstance(session, dict):
+        return []
+    raw = session.get('late_slots')
+    if not raw:
+        raw = (session.get('continue') or {}).get('late')
+    return [int(k) for k in (raw or [])]
+
+
+def can_use_template(spec, cards=None):
+    """True when `spec` can be built from a reusable base-start template save via X4LAN_LateHulls (slots 2..8) with
+    ZERO X4 capture:
+    1. Slot 1 has no custom start card (import_start) and no player_hull override.
+    2. Every slot 2..N has a space spawn (not hull.get('near')), no extra stations/fleets ('copies'),
+       and no unpatched pre-NewGame stock 'story' script (plot_copies in 'plots' are template-safe).
+    3. Standard no-fixture session (fixture == 'none') with 2..MAX_PLAYERS players."""
+    if not isinstance(spec, dict):
+        return False
+    players = spec.get('players')
+    if not isinstance(players, int) or isinstance(players, bool) or not 2 <= players <= MAX_PLAYERS:
+        return False
+    if spec.get('fixture', 'none') != 'none':
+        return False
+    if spec.get('player_hull'):
+        return False
+    if cards and (1 in cards or '1' in cards):
+        return False
+    spec_cards = spec.get('cards')
+    if isinstance(spec_cards, dict) and (1 in spec_cards or '1' in spec_cards):
+        return False
+    slots = spec.get('slots')
+    if not isinstance(slots, dict):
+        return False
+    expected = {str(k) for k in range(2, players + 1)}
+    if set(slots) != expected:
+        return False
+    for k in sorted(expected, key=int):
+        slot = slots[k]
+        if not isinstance(slot, dict):
+            return False
+        hull = slot.get('hull')
+        if not isinstance(hull, dict):
+            return False
+        if hull.get('near'):
+            return False
+        if slot.get('copies'):
+            return False
+        if slot.get('story'):
+            return False
+    return True
+
+
+def session_from_template(template_session, spec, snapshot_path):
+    """Build a fresh session.json dict from a reusable base-start template save (`template_session`) and `spec`
+    without running X4 capture. Assigns placeholder saved IDs `late_hull(k)` for slots 2..N under top-level
+    'late_slots' (NEVER setting 'continue', so fresh games never show continued-game UI wording)."""
+    if not can_use_template(spec):
+        raise SessionError('spec cannot use a base-start template save (slot 1 card, near spawn, copies, or stock story)')
+    if not isinstance(template_session, dict) or template_session.get('base_start') != spec['base_start']:
+        raise SessionError(f"template base_start {template_session.get('base_start') if isinstance(template_session, dict) else None!r} "
+                           f"does not match spec {spec['base_start']!r}")
+    snapshot = Path(snapshot_path)
+    if not snapshot.is_file():
+        raise SessionError(f'template save not found: {snapshot}')
+    sha = scenarios.digest(snapshot)
+    tpl_sha = (template_session.get('snapshot') or {}).get('sha256')
+    if tpl_sha and tpl_sha != sha:
+        raise SessionError(f'template save SHA-256 mismatch ({sha[:12]} != {tpl_sha[:12]})')
+    order = sorted(spec['slots'], key=int)
+    hulls = {k: late_hull(int(k)) for k in order}
+    late_slots = [int(k) for k in order]
+    slots = {}
+    for k in order:
+        v = spec['slots'][k]
+        slots[k] = {'gamestart': v['gamestart'], 'class': v['class'], 'sector': v['hull']['sector'],
+                    'ship': v['hull']['macro'], 'hull': v['hull'], 'late': True,
+                    'world_omitted': v.get('world_omitted', []), 'story': None,
+                    'plots': v.get('plots') or [], 'kit': v['kit']}
+    out = {'format': SESSION_FORMAT, 'base_start': spec['base_start'], 'base_class': spec['base_class'],
+           'mode': spec['mode'], 'players': spec['players'],
+           'snapshot': {'path': 'session-save.xml.gz', 'sha256': sha, 'bytes': snapshot.stat().st_size},
+           'seed': template_session.get('seed'), 'build': template_session.get('build'),
+           'player_ship': template_session['player_ship'], 'player_macro': template_session.get('player_macro'),
+           'player_sector': template_session['player_sector'],
+           'fixture': list(template_session.get('fixture') or []),
+           'fixture_form': template_session.get('fixture_form', 'none'),
+           'hulls': hulls, 'late_slots': late_slots, 'slots': slots,
+           'first_plots': plot_copies.first_plots(spec),
+           'base_story': session_base_story(spec),
+           'spec_sha256': hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()}
+    if template_session.get('shipless'):
+        out['shipless'] = True
+    if template_session.get('universe'):
+        out['universe'] = template_session['universe']
+    if spec.get('cards'):
+        out['cards'] = {k: {key: v[key] for key in ('start', 'name', 'base', 'sha256', 'value') if key in v}
+                        for k, v in spec['cards'].items()}
+    return out
 
 
 def late_slots_of(session):
-    """{slot: session slot} of a continued session's late slots (its continue block's 'late'), checked."""
-    late = ((session or {}).get('continue') or {}).get('late') or []
+    """{slot: session slot} of a session's late slots (top-level 'late_slots' or continue['late']), checked."""
+    late = late_slot_numbers(session)
     out = {}
     for k in late:
         slot = (session.get('slots') or {}).get(str(k))
@@ -779,12 +895,13 @@ def late_slots_of(session):
 
 
 def late_hulls_md(session):
-    """The generated MD of a continued session's late hulls; None for a session without late slots."""
+    """The generated MD of a session's late hulls; None for a session without late slots."""
     slots = late_slots_of(session)
     if not slots:
         return None
+    label = "for one continued session's new players" if (session or {}).get('continue') else "for one session's late-spawned players"
     return hulls_md({'slots': slots}, LATE_SCRIPT, LATE_CUE, LATE_ANSWER).replace(
-        'for one session save capture', "for one continued session's new players")
+        'for one session save capture', label)
 
 
 def write_late_md(out, session):
@@ -1074,9 +1191,10 @@ def build_capture(spec, fixedtick_dll, out):
     if write_story_files(out, story_slots(spec['slots']), plot_copies.slot_plots(spec['slots']),
                          plot_copies.first_plots(spec)):   # the save is made with the patched start scripts
         scenarios.write_manifest(out)
-    if spec['mode'] == 'factions' and hulls:
+    if (spec['mode'] == 'factions' and hulls) or spec.get('template'):
         # The kits' wallet steps set x4lan_player<k>'s own account: the new game is made with the pool library that
         # gives the pool factions their accounts (a frozen base predates them), in case X4 creates them only then.
+        # Template saves always ship POOL_LIBRARY so they work for both coop and factions sessions.
         (out / POOL_LIBRARY).parent.mkdir(parents=True, exist_ok=True)
         (out / POOL_LIBRARY).write_bytes((EXTENSION / POOL_LIBRARY).read_bytes())
         scenarios.write_manifest(out)

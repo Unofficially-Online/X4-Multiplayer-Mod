@@ -232,31 +232,44 @@ pub(crate) fn ready_picture() -> bool {
     true
 }
 
-/// Set or clear an active bit in the shared mask.
-fn set_bit(bit: u32, on: bool) {
+/// Set or clear an active bit in the shared mask and return the resulting mask.
+fn set_bit(bit: u32, on: bool) -> u32 {
     if on {
-        ACTIVE.fetch_or(bit, AcqRel);
+        ACTIVE.fetch_or(bit, AcqRel) | bit
     } else {
-        ACTIVE.fetch_and(!bit, AcqRel);
+        ACTIVE.fetch_and(!bit, AcqRel) & !bit
     }
+}
+
+/// True when any active helper bit requires `pose_guard` serialization for `PlayerController::GetTransform`.
+fn wants_pose_guard(active_mask: u32, window_guarded: bool) -> bool {
+    (active_mask & BIT_UI) != 0 || ((active_mask & BIT_PICTURE) != 0 && window_guarded)
+}
+
+/// Synchronize `pose_guard::User::PictureWindow` with the combined picture + UI helper active mask.
+fn sync_pose_guard(active_mask: u32) {
+    pose_guard::open(
+        pose_guard::User::PictureWindow,
+        wants_pose_guard(active_mask, crate::perf::background::window::pose_guard()),
+    );
 }
 
 /// Contention on for the life of one picture job (also opens pose_guard in window modes 4..=6).
 pub(crate) fn arm_picture(on: bool) {
-    set_bit(BIT_PICTURE, on);
-    if crate::perf::background::window::pose_guard() {
-        pose_guard::open(pose_guard::User::PictureWindow, on);
-    }
+    let next = set_bit(BIT_PICTURE, on);
+    sync_pose_guard(next);
 }
 
-/// Contention on for the life of one UI helper job.
+/// Contention on for the life of one UI helper job (also keeps pose_guard open for `own_ui` helper misses).
 pub(crate) fn arm_ui(on: bool) {
-    set_bit(BIT_UI, on);
+    let next = set_bit(BIT_UI, on);
+    sync_pose_guard(next);
 }
 
 /// Clear a bit and restore both event hooks once no user remains active.
 fn restore_bit(bit: u32) -> bool {
     let remaining = ACTIVE.fetch_and(!bit, AcqRel) & !bit;
+    sync_pose_guard(remaining);
     if remaining != 0 || INSTALLED.load(Acquire) == 0 {
         return true;
     }
@@ -269,7 +282,6 @@ fn restore_bit(bit: u32) -> bool {
 
 /// Restore at the picture stage's end.
 pub(super) fn restore() -> bool {
-    pose_guard::open(pose_guard::User::PictureWindow, false);
     restore_bit(BIT_PICTURE)
 }
 
@@ -342,16 +354,21 @@ pub(crate) fn fields(row: &mut Row<'_>) {
 mod tests {
     use super::*;
 
-    /// Independent picture and UI bits never disarm each other prematurely.
+    /// Independent picture and UI bits never disarm each other prematurely and keep pose_guard open as needed.
     #[test]
     fn active_bits_are_independent() {
         ACTIVE.store(0, Release);
-        set_bit(BIT_PICTURE, true);
-        set_bit(BIT_UI, true);
+        assert_eq!(set_bit(BIT_PICTURE, true), BIT_PICTURE);
+        assert!(!wants_pose_guard(BIT_PICTURE, false));
+        assert!(wants_pose_guard(BIT_PICTURE, true));
+        assert_eq!(set_bit(BIT_UI, true), BIT_PICTURE | BIT_UI);
+        assert!(wants_pose_guard(BIT_PICTURE | BIT_UI, false));
         assert_eq!(ACTIVE.load(Acquire), BIT_PICTURE | BIT_UI);
-        set_bit(BIT_PICTURE, false);
+        assert_eq!(set_bit(BIT_PICTURE, false), BIT_UI);
+        assert!(wants_pose_guard(BIT_UI, false));
         assert_eq!(ACTIVE.load(Acquire), BIT_UI);
-        set_bit(BIT_UI, false);
+        assert_eq!(set_bit(BIT_UI, false), 0);
+        assert!(!wants_pose_guard(0, true));
         assert_eq!(ACTIVE.load(Acquire), 0);
     }
 }

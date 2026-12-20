@@ -234,11 +234,11 @@ class JoinJob(netplay.Job):
                           'You get your place once they are in, or once the game runs (when the host lets new players join '
                           f'while it runs). Asking again every {PLACE_EVERY_S} s; Cancel stops waiting.')
                 self.sleep(PLACE_EVERY_S)
-        if not game['late']:
+        if not game['late'] and files is not None:
             self.install(files)   # a drop-in joiner's X4 is started by the hot join, with the join save
         self.ready(game)
         start = self.wait_for_master_start(game, files, hint)
-        files = game.get('files') or files   # the host made the session again before the start (session_remade)
+        files = game.get('files') or files   # the host made the session on Start / remade it (session_remade)
         hosted_name = netplay.clean_name((game.get('info') or {}).get('name') or '')
         if hosted_name:
             self.flow.session_info['game_name'] = hosted_name
@@ -284,6 +284,23 @@ class JoinJob(netplay.Job):
         game['heartbeat'] = netplay.Heartbeat(master, game['game_id'], game['ticket'], netplay.master_error_types(self.net),
                                               self.flow.log, state=lambda: (game['beat'], 0), interval=JOIN_BEAT_S)
         self.flow.copy_text = code or ''
+        if joined.get('session_pending') is True:
+            manifest = joined.get('manifest') if isinstance(joined.get('manifest'), dict) else {}
+            game['session_pending'] = True
+            game['manifest'] = manifest
+            game['save_listed'] = ''
+            game['files_now'] = {}
+            game['prepared'] = None
+            game['open'] = tuple(sorted(int(slot) for slot in manifest.get('open_slots') or ()))
+            if manifest.get('players_max'):
+                game['players_max'] = int(manifest['players_max'])
+            game['late'] = game['slot'] in game['open']
+            game['new_rows'] = {}
+            self.check_dlcs_manifest(manifest.get('dlcs'))
+            self.check_mods_manifest(manifest.get('mods'))
+            self.reach_over_vlan(game, joined.get('vlan'))
+            self.flow.log('netplay: joined pending lobby (manifest verified, 0 MB downloaded): waiting for host Start')
+            return master, game, None
         game['save_listed'] = str((joined['files'].get(netkit.SESSION_SAVE) or {}).get('sha256') or '')
         game['files_now'] = listed_shas(joined['files'])   # what this PC fetched (session_remade: the host made it again)
         # the host's fingerprint, once the master passes it on (a master before it leaves it out: relay mode then checks
@@ -295,7 +312,9 @@ class JoinJob(netplay.Job):
         # slot 1 too: a continued game hosted by another of its players gives its player 1 back by name (hostslot, 7 Dec)
         if not 1 <= game['slot'] <= files.players:
             raise netplay.JobFailed(f'The master server gave slot {game["slot"]}, which this session does not have.')
-        game['open'] = tuple(sorted(int(slot) for slot in files.recipe.get('open') or ()))
+        recipe = getattr(files, 'recipe', None)
+        if isinstance(recipe, dict):
+            game['open'] = tuple(sorted(int(slot) for slot in recipe.get('open') or ()))
         # a drop-in slot: joined while the game runs (hotjoin); a join game's slot taken again while it runs (the master
         # says late: the join resync's player coming back, sync-4)
         game['late'] = game['slot'] in game['open'] or (joined.get('late') is True and bool(files.recipe.get('rejoin')))
@@ -406,6 +425,11 @@ class JoinJob(netplay.Job):
             files = (joined or {}).get('files')
             if not netplay.HEX32.fullmatch(ticket) or not isinstance(slot, int) or not isinstance(files, dict):
                 raise netplay.JobFailed('The master server\'s answer to the join is not one this launcher understands.')
+            if (joined or {}).get('session_pending') is True and not old:
+                resync_row(self.flow.log, 'joined')
+                return {'ticket': ticket, 'slot': slot, 'files': {}, 'late': (joined or {}).get('late') is True,
+                        'vlan': vlan_of(joined), 'session_pending': True,
+                        'manifest': joined.get('manifest') if isinstance(joined.get('manifest'), dict) else None}
             whole = all(isinstance(files.get(name), dict) for name in netkit.SESSION_FILES)
             stale = whole and str(files[netkit.SESSION_SAVE].get('sha256') or '') in old
             if whole and not stale:
@@ -732,6 +756,19 @@ class JoinJob(netplay.Job):
             self.flow.log('netplay: DLC check skipped: %s' % ('this PC\'s X4 installation not found' if installed is None
                                                               else 'the session save names no DLCs'))
             return
+        self._compare_dlcs(used, installed)
+
+    def check_dlcs_manifest(self, used):
+        """Fail-fast DLC check against a lobby-first manifest (< 1 s, before any session download)."""
+        if not isinstance(used, dict):
+            return
+        installed = self.flow.backend.installed_dlcs()
+        if installed is None:
+            self.flow.log('netplay: manifest DLC check skipped: this PC\'s X4 installation not found')
+            return
+        self._compare_dlcs(used, installed)
+
+    def _compare_dlcs(self, used, installed):
         self.flow.log('netplay: DLC check: the host\'s game %s, this PC %s' % (
             ','.join(sorted(used)) or '-', ','.join(sorted(installed)) or '-'))
         missing, extra, other = x4game.dlc_mismatch(used, installed)
@@ -758,6 +795,18 @@ class JoinJob(netplay.Job):
         why = mods.save_refusal(x4game.save_head(save), wanted)
         if why:
             raise netplay.JobFailed('The host\'s game cannot be joined:', why)
+        self._check_and_activate_mods(wanted)
+
+    def check_mods_manifest(self, wanted):
+        """Fail-fast mod check against a lobby-first manifest (< 1 s, before any session download)."""
+        if wanted is None:
+            return
+        if not netkit.valid_mods(wanted):
+            raise netplay.JobFailed('The host\'s lobby manifest names an invalid mod list.')
+        self._check_and_activate_mods(wanted)
+
+    def _check_and_activate_mods(self, wanted):
+        from . import mods
         if not wanted:
             mods.activate([])
             self.flow.log('netplay: the host\'s game uses no mods: this PC\'s mods stay off for it (its view links none)')
@@ -843,20 +892,36 @@ class JoinJob(netplay.Job):
         return None
 
     def session_remade(self, game, answer):
-        """The host made the session again before the start (the players' own custom starts, nethost.card_round): the
-        lobby answer's 'files' (a master since 17 Dec) differ from the ones this PC fetched. They are fetched and
-        installed again, and this player says ready again (the master made it unready). True when that happened."""
+        """The host uploaded the session for a pending lobby-first game (files_now == {}) OR remade the session before
+        the start (the players' own custom starts, nethost.card_round): the lobby answer's 'files' differ from what
+        this PC fetched. Fetch (or reuse cached save via have_already -> 0 MB!), build overlay, install, and re-ready."""
         now = listed_shas(answer.get('files'))
         # the recipe goes up last (netkit.upload_files' order): a new recipe means the whole session is there
-        if not now or game.get('late') or now[netkit.RECIPE] == (game.get('files_now') or {}).get(netkit.RECIPE):
+        if not now or game.get('late') or answer.get('session_pending') is True:
             return False
-        self.flow.log('netplay: the host made the session again (the players\' own custom starts): fetched again, '
-                      f'save SHA-256 {now.get(netkit.SESSION_SAVE, "")[:16]}')
-        self.show('preparing', 'The host made the game again with the players\' own starts: fetching it again...',
-                  progress={'what': 'download', 'done': 0.0})
+        prev = game.get('files_now') or {}
+        if prev and now[netkit.RECIPE] == prev.get(netkit.RECIPE):
+            return False
+        initial = not prev
+        if initial:
+            self.flow.log('netplay: the host built and uploaded the session: fetching it now, '
+                          f'save SHA-256 {now.get(netkit.SESSION_SAVE, "")[:16]}')
+            self.show('preparing', 'The host started the game: fetching the session...',
+                      progress={'what': 'download', 'done': 0.0})
+        else:
+            self.flow.log('netplay: the host made the session again (the players\' own custom starts): fetched again, '
+                          f'save SHA-256 {now.get(netkit.SESSION_SAVE, "")[:16]}')
+            self.show('preparing', 'The host made the game again with the players\' own starts: fetching it again...',
+                      progress={'what': 'download', 'done': 0.0})
         files = self.master_session(game['master'], game, answer['files'])
+        if initial:
+            files = self.prepared_check(files, game, lambda: self.master_session(game['master'], game, answer['files']))
+        game['session_pending'] = False
         game['files_now'] = now
         game['save_listed'] = now.get(netkit.SESSION_SAVE, '')
+        recipe = getattr(files, 'recipe', None)
+        if isinstance(recipe, dict):
+            game['open'] = tuple(sorted(int(slot) for slot in recipe.get('open') or ()))
         self.install(files)
         game['files'] = files
         self.ready(game)
@@ -918,16 +983,21 @@ class JoinJob(netplay.Job):
                 if not start and self.session_remade(game, answer):
                     files = game['files']
                     continue
+            players_max = files.players if files is not None else int(game.get('players_max') or 0)
             players = netplay.player_rows(answer)
             game['host_slot'] = netplay.host_slot_of(players, game.get('host_slot', 1))
             stamp = (answer or {}).get('stamp')
             fresh = not isinstance(stamp, int) or stamp > game.get('took_stamp', -1)   # an answer from after own Take
-            if fresh and isinstance((answer or {}).get('slot'), int) and 1 <= answer['slot'] <= files.players:
+            if fresh and isinstance((answer or {}).get('slot'), int) and (not players_max or 1 <= answer['slot'] <= players_max):
                 if answer['slot'] != game['slot']:   # not this player's own Take (that sets it at once): the host's Move
                     game['slot_note'] = moved_note(answer['slot'])
                     self.flow.log(f'netplay: the host moved this player to slot {answer["slot"]}')
                 game['slot'] = answer['slot']   # this player's slot (it may have taken another one: SLOT)
             if start:
+                if files is None and answer and listed_shas(answer.get('files')):
+                    files = self.master_session(game['master'], game, answer['files'])
+                    self.install(files)
+                    game['files'] = files
                 break
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
@@ -941,15 +1011,16 @@ class JoinJob(netplay.Job):
                 self.take_master_slot(game, command.slot)
             ready = sum(1 for row in players if row['ready'])
             last = (late_line(game, self.flow) if game.get('late')
-                    else waiting_line(players, files.players - len(game.get('open') or ())))
-            self.show('waiting', f'Joined {game["name"]} as player {game["slot"]} of {files.players}.',
-                      f'{len(players)} of {files.players} players here, {ready} ready.',
+                    else waiting_line(players, players_max - len(game.get('open') or ())))
+            mode_val = session_mode(files) if files is not None else str((game.get('manifest') or {}).get('mode') or '') or None
+            self.show('waiting', f'Joined {game["name"]} as player {game["slot"]} of {players_max}.',
+                      f'{len(players)} of {players_max} players here, {ready} ready.',
                       last, *new_player_lines(game, self.flow), code=game['code'] or None, host=False,
                       network=game['network'], players=players, slot=game['slot'],
-                      game={'name': game['name'], 'players_max': int(files.players), 'open': list(game.get('open') or ()),
-                            'mode': session_mode(files)},
+                      game={'name': game['name'], 'players_max': int(players_max), 'open': list(game.get('open') or ()),
+                            'mode': mode_val},
                       **slot_fields(game, with_own_record(netplay.merged_slot_info(
-                                        netplay.answer_slot_info(answer, files.players), game.get('new_rows'), files.players,
+                                        netplay.answer_slot_info(answer, players_max), game.get('new_rows'), players_max,
                                         game.get('open') or ()),
                                         game.get('own_record')),
                                     (answer or {}).get('slot_choice') is True and not game.get('late')))
@@ -1151,16 +1222,24 @@ class JoinJob(netplay.Job):
             return
         sock, lines, game, files = joined
         # a drop-in slot of a game on the host's own relay (11 Dec): joined while it runs (hotjoin), X4 not started here
-        game['open'] = tuple(sorted(int(slot) for slot in (getattr(files, 'recipe', None) or {}).get('open') or ()))
-        game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
-        if not game['late']:
-            self.install(files)
-        ready = {'ready': True, 'page': bool(getattr(self, 'page', False))}   # page: netplay.LOAD_LEAD_S
-        if game.get('prepared_mine'):   # the host's log and record say whether the prepared games are equal
-            ready['prepared'] = game['prepared_mine']
+        if files is not None:
+            game['open'] = tuple(sorted(int(slot) for slot in (getattr(files, 'recipe', None) or {}).get('open') or ()))
+            game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
+            if not game['late']:
+                self.install(files)
+            ready = {'ready': True, 'page': bool(getattr(self, 'page', False))}   # page: netplay.LOAD_LEAD_S
+            if game.get('prepared_mine'):   # the host's log and record say whether the prepared games are equal
+                ready['prepared'] = game['prepared_mine']
+        else:
+            ready = {'ready': True, 'page': False}
+            card = self.own_card()
+            if card is not None:
+                ready['card'] = card
+            self.ready_sent = True
         lobby.send(sock, ready)
         self.tell_step('ready')
         start = self.wait_for_lan_start(lines, game, files)
+        files = game.get('files') or files
         sock.close()
         game['tcp_port'] = self.lan_port
         hosted_name = netplay.clean_name((game.get('info') or {}).get('name') or '')
@@ -1229,6 +1308,16 @@ class JoinJob(netplay.Job):
         self.step_sender = netplay.StepSender(lambda step: lobby.send(sock, {'step': step}), (OSError,), self.flow.log,
                                               inline=True)
         game['prepared'] = answer.get('prepared') if isinstance(answer.get('prepared'), dict) else None
+        if answer.get('session_pending') is True:
+            manifest = answer.get('manifest') if isinstance(answer.get('manifest'), dict) else {}
+            game['session_pending'] = True
+            game['manifest'] = manifest
+            game['open'] = tuple(sorted(int(slot) for slot in manifest.get('open_slots') or ()))
+            game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
+            self.check_dlcs_manifest(manifest.get('dlcs'))
+            self.check_mods_manifest(manifest.get('mods'))
+            self.flow.log('netplay: joined pending LAN lobby (manifest verified, 0 MB downloaded): waiting for host Start')
+            return sock, lines, game, None
         files = self.lan_session(answer, game, address)
         if files is not self.flow.backend.kit_session():   # the host's own playtest kit: this PC has that session
             files = self.prepared_check(files, game, lambda: self.lan_session(answer, game, address))
@@ -1328,23 +1417,48 @@ class JoinJob(netplay.Job):
     def wait_for_lan_start(self, lines, game, files):
         from . import nethost
         players = []
-        new_rows = nethost.new_slot_rows(files)   # a continued game's new players and their starts (add-player 3)
-        info, choice = netplay.slot_info({}, (), files.players, new_rows, game.get('open') or ()), False
+        players_max = files.players if files is not None else int(game.get('clients') or 0)
+        new_rows = nethost.new_slot_rows(files) if files is not None else {}   # a continued game's new players and their starts (add-player 3)
+        info, choice = netplay.slot_info({}, (), players_max, new_rows, game.get('open') or ()), False
         game['new_rows'] = new_rows
-        session = ((getattr(files, 'recipe', None) or {}).get('session')) or {}
-        game['own_record'] = own_record_of(self.flow, session)
-        claim, claim_note = place_plan(session, game['slot'], game['own_record'], int(files.players))
+        session_data = ((getattr(files, 'recipe', None) or {}).get('session')) or {} if files is not None else {}
+        game['own_record'] = own_record_of(self.flow, session_data)
+        claim, claim_note = place_plan(session_data, game['slot'], game['own_record'], int(players_max))
         claim = list(claim)
         while True:
             self.check()
             for message in lines.poll():
                 if not isinstance(message, dict):
                     continue
+                if isinstance(message.get('files_ready'), dict):
+                    self.flow.log('netplay: the LAN host built the session: fetching it now')
+                    self.show('preparing', 'The host started the game: fetching the session...',
+                              progress={'what': 'download', 'done': 0.0})
+                    file_answer = {'files': message['files_ready'], 'file_port': message.get('file_port'),
+                                   'kit': message.get('kit')}
+                    if isinstance(message.get('prepared'), dict):
+                        game['prepared'] = message['prepared']
+                    files = self.lan_session(file_answer, game, game['address'])
+                    if files is not self.flow.backend.kit_session():
+                        files = self.prepared_check(files, game, lambda: self.lan_session(file_answer, game, game['address']))
+                    game['session_pending'] = False
+                    game['files'] = files
+                    players_max = files.players
+                    game['open'] = tuple(sorted(int(slot) for slot in (getattr(files, 'recipe', None) or {}).get('open') or ()))
+                    game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
+                    if not game['late']:
+                        self.install(files)
+                    ready = {'ready': True, 'page': bool(getattr(self, 'page', False)), 'files_sha': str(files.sha256 or '')}
+                    if game.get('prepared_mine'):
+                        ready['prepared'] = game['prepared_mine']
+                    lobby.send(lines.sock, ready)
+                    self.tell_step('ready')
+                    continue
                 if isinstance(message.get('start'), dict):
                     return self.lan_start(message['start'], game, files)
                 if message.get('removed') is True:
                     raise netplay.JobFailed('The host removed you from this game.')
-                if isinstance(message.get('moved'), int) and 1 <= message['moved'] <= files.players:
+                if isinstance(message.get('moved'), int) and 1 <= message['moved'] <= players_max:
                     asked = game.pop('asked_slot', None) == message['moved'] or game.get('claiming')
                     game['slot'], game['slot_note'] = message['moved'], ''   # SLOT: the host moved this player
                     if not asked:   # the host's Move (slotui-1), not this player's own Take
@@ -1365,7 +1479,7 @@ class JoinJob(netplay.Job):
                     game['players'] = players
                     rows = [row for row in message.get('slot_info') or [] if isinstance(row, dict)]
                     info = netplay.slot_info({str(row.get('slot')): row.get('last') for row in rows if row.get('last')},
-                                             [row.get('slot') for row in rows if row.get('new') is True], files.players,
+                                             [row.get('slot') for row in rows if row.get('new') is True], players_max,
                                              new_rows, game.get('open') or ())
                     choice = message.get('slot_choice') is True
             if lines.closed:
@@ -1382,6 +1496,16 @@ class JoinJob(netplay.Job):
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
                 raise netplay.Cancelled()
+            if getattr(self, 'repick', False) and game.get('session_pending'):
+                self.repick = False
+                try:
+                    card = customstarts.my_card()
+                except (customstarts.CardError, OSError, ValueError):
+                    card = None
+                try:
+                    lobby.send(lines.sock, {'card': card})
+                except OSError as error:
+                    self.flow.log(f'netplay: the updated start pick was not sent: {error}')
             if command is not None and command.kind == 'SLOT' and choice:
                 try:
                     lobby.send(lines.sock, {'take': command.slot})   # the host answers moved or slot_refused
@@ -1390,12 +1514,13 @@ class JoinJob(netplay.Job):
                     self.flow.log(f'netplay: the take of slot {command.slot} was not sent: {error}')
             here = len(players) or '?'
             last = (late_line(game, self.flow) if game.get('late')
-                    else waiting_line(players, files.players - len(game.get('open') or ())))
-            self.show('waiting', f'Joined the host\'s game as player {game["slot"]} of {files.players}.',
-                      f'{here} of {files.players} players are here.', last,
+                    else waiting_line(players, players_max - len(game.get('open') or ())))
+            mode_val = session_mode(files) if files is not None else str((game.get('manifest') or {}).get('mode') or '') or None
+            self.show('waiting', f'Joined the host\'s game as player {game["slot"]} of {players_max}.',
+                      f'{here} of {players_max} players are here.', last,
                       *new_player_lines(game, self.flow),
                       host=False, network=game['network'], players=players, slot=game['slot'],
-                      game={'players_max': int(files.players), 'mode': session_mode(files)},
+                      game={'players_max': int(players_max), 'mode': mode_val},
                       **slot_fields(game, with_own_record(info, game.get('own_record')), choice))
             self.sleep(LOOP_S)
 

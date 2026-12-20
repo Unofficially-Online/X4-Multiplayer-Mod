@@ -28,7 +28,11 @@ const BACK: u32 = 16;
 /// Total verified `SimStore[2]` bypass hooks.
 pub(super) const SITES: usize = 3;
 /// Bitmask with every bypass site bit set (`0b111`).
+#[allow(dead_code)]
 pub(super) const ALL_MASK: u32 = (1u32 << SITES) - 1;
+/// Bitmask of live hooked sites (`Bullet::UpdateFlight` + `Positional::Move`).
+/// `Weapon::Move` (`0x8132d0`) had 0 / 14.4M live skips and stays unhooked to avoid wasted detours.
+pub(super) const ACTIVE_MASK: u32 = (1u32 << IDX_BULLET_UPDATE_FLIGHT) | (1u32 << IDX_POSITIONAL_MOVE);
 
 /// Site index for `U::Weapon::Move` (`0x8132d0` on `611726`, `0x8133f0` on `634655`).
 pub(super) const IDX_WEAPON_MOVE: usize = 0;
@@ -191,9 +195,9 @@ fn remove_all(hooks: Hooks) -> bool {
     hooks.sites.iter().enumerate().rev().fold(true, |ok, (i, site)| exchange(*site, 1 << i, false) && ok)
 }
 
-/// Atomically install all 3 sites under `patch::freeze()`, rolling back completely on any failure.
+/// Atomically install all active sites (`ACTIVE_MASK`) under `patch::freeze()`, rolling back on any failure.
 pub(super) fn install() -> bool {
-    if INSTALLED.load(Acquire) == ALL_MASK {
+    if INSTALLED.load(Acquire) == ACTIVE_MASK {
         return true;
     }
     let hooks = match HOOKS.get() {
@@ -211,11 +215,18 @@ pub(super) fn install() -> bool {
         REFUSED.fetch_add(1, Relaxed);
         return false;
     };
-    let ok = hooks.sites.iter().enumerate().all(|(i, site)| exchange(*site, 1 << i, true))
+    let ok = hooks
+        .sites
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (ACTIVE_MASK & (1u32 << i)) != 0)
+        .all(|(i, site)| exchange(*site, 1 << i, true))
         && hooks
             .sites
             .iter()
-            .all(|site| site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len]));
+            .enumerate()
+            .filter(|(i, _)| (ACTIVE_MASK & (1u32 << i)) != 0)
+            .all(|(_, site)| site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len]));
     if !ok {
         remove_all(hooks);
         REFUSED.fetch_add(1, Relaxed);
@@ -251,9 +262,9 @@ pub(super) fn installed_mask() -> u32 {
     INSTALLED.load(Acquire)
 }
 
-/// Return `true` only when all 3 verified bypass sites are currently installed.
+/// Return `true` only when all active bypass sites (`ACTIVE_MASK`) are currently installed.
 pub(super) fn all_installed() -> bool {
-    INSTALLED.load(Acquire) == ALL_MASK
+    INSTALLED.load(Acquire) == ACTIVE_MASK
 }
 
 /// Return the cumulative count of refused hook installations.

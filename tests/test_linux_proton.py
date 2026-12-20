@@ -221,6 +221,12 @@ class Running(unittest.TestCase):
         self.assertEqual((env['SteamAppId'], env['SteamGameId'], env['STEAM_COMPAT_APP_ID']), ('392160',) * 3)
         self.assertEqual(env['STEAM_COMPAT_INSTALL_PATH'], str(self.setup.game))
         self.assertEqual(env['STEAM_COMPAT_SHADER_PATH'], str(self.setup.library / 'steamapps/shadercache/392160'))
+        self.assertEqual(env['MESA_SHADER_CACHE_DIR'],
+                         str(self.setup.library / 'steamapps/shadercache/392160/mesa_shader_cache_sf'))
+        self.assertEqual(env['MESA_SHADER_CACHE_MAX_SIZE'], '10G')
+        self.assertEqual(env['__GL_SHADER_DISK_CACHE_PATH'],
+                         str(self.setup.library / 'steamapps/shadercache/392160/nvidiav1'))
+        self.assertEqual(env['__GL_SHADER_DISK_CACHE_SKIP_CLEANUP'], '1')
         self.assertIn('/data/x4-online', env['STEAM_COMPAT_MOUNTS'].split(':'))
         self.assertIn(str(self.setup.library / 'steamapps/shadercache/392160'), env['STEAM_COMPAT_MOUNTS'].split(':'))
         self.assertEqual(env['PROTON_USE_NTSYNC'], '1')

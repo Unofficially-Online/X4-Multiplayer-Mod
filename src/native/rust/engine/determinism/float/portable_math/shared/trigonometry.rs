@@ -51,7 +51,7 @@ fn quadrant(n: i32, x: f64, y: f64) -> f64 {
 }
 
 /// Sine, preserving a tiny argument including signed zero.
-pub(super) fn sin(x: f64) -> f64 {
+pub(in super::super) fn sin(x: f64) -> f64 {
     let high = x.abs().to_bits() >> 32;
     if high <= 0x3fe9_21fb {
         return if high < 0x3e50_0000 { x } else { sine(x, None) };
@@ -64,7 +64,7 @@ pub(super) fn sin(x: f64) -> f64 {
 }
 
 /// Cosine, advancing one quadrant after reduction.
-pub(super) fn cos(x: f64) -> f64 {
+pub(in super::super) fn cos(x: f64) -> f64 {
     let high = x.abs().to_bits() >> 32;
     if high <= 0x3fe9_21fb {
         return if high < 0x3e46_a09e { 1.0 } else { cosine(x, 0.0) };
@@ -77,7 +77,7 @@ pub(super) fn cos(x: f64) -> f64 {
 }
 
 /// Both results from one reduction, evaluating sine before cosine.
-pub(super) fn sincos(x: f64) -> (f64, f64) {
+pub(in super::super) fn sincos(x: f64) -> (f64, f64) {
     if x.abs().to_bits() >> 32 <= 0x3fe9_21fb {
         return (sin(x), cos(x));
     }

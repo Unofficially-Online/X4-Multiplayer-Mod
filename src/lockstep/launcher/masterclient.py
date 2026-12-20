@@ -372,9 +372,10 @@ class MasterClient:
         self._echo = (urllib.parse.urlsplit(self.base_url).hostname, port)
         return self._echo
 
-    def create_game(self, name, public, release, players_max, session_sha256, open_slots=(), want='auto',
+    def create_game(self, name, public, release, players_max, session_sha256='', open_slots=(), want='auto',
                     direct=None, lan=None, gamestart='', adaptive=False, pings=None, slot_keys=None, host_starts=True,
-                    host_slot=1, continues=None, host_name='', slot_names=None, new_slots=(), rejoin_slots=(), vlan=None):
+                    host_slot=1, continues=None, host_name='', slot_names=None, new_slots=(), rejoin_slots=(), vlan=None,
+                    session_pending=False, manifest=None):
         """{game_id, code, secret, host_ticket, slot} (and host_slot from a master since 7 Dec). gamestart: the session's start, for the public list (a master
         before 26 Nov leaves it out). adaptive: the session can run the adaptive window, so the master's relay may run it
         (a master before 1 Dec ignores it and runs the fixed window; its start then does not say adaptive).
@@ -393,8 +394,12 @@ class MasterClient:
         connection path", 16 Dec): a master since then gives them to every joiner with its ticket; an older one ignores
         them (the game runs direct or on its relay, as before)."""
         body = {'name': name, 'public': bool(public), 'release': release, 'players_max': players_max,
-                'session_sha256': session_sha256, 'open_slots': list(open_slots), 'want': want, 'direct': direct,
+                'session_sha256': session_sha256 or '', 'open_slots': list(open_slots), 'want': want, 'direct': direct,
                 'lan': lan}
+        if session_pending:
+            body['session_pending'] = True
+        if manifest is not None:
+            body['manifest'] = dict(manifest)
         if gamestart:
             body['gamestart'] = gamestart
         if adaptive:

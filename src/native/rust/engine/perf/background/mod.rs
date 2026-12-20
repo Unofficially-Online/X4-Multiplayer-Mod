@@ -170,11 +170,16 @@ pub(crate) fn requested() -> bool {
     selected()
 }
 
-/// OFF by default (15 Dec, main: held until player 2's HUD updates under picture 4 match the control);
-/// X4MP_BACKGROUND=1 turns it on (off: no helpers, clocks, or additional installed sites).
+/// Parse `X4MP_BACKGROUND`: unset or `'1'` enables the stage; `'0'` disables it; invalid text fails closed.
+pub(super) fn parse_selected(len: u32, first: u8) -> bool {
+    matches!((len, first), (0, _) | (1, b'1'))
+}
+
+/// ON by default (Client-2 HUD parity solved via `X4MP_PRES_HOOKS=2` + `hud_boxes` helper scope);
+/// `X4MP_BACKGROUND=0` disables it (no helpers, clocks, or additional installed sites).
 fn selected() -> bool {
     let mut value = [0; 4];
-    switches::setting(c"X4MP_BACKGROUND", &mut value) == 1 && value[0] == b'1'
+    parse_selected(switches::setting(c"X4MP_BACKGROUND", &mut value), value[0])
 }
 
 /// At path_parallel's install: self-checks, the swap call and the pool; a refusal leaves the stage off and X4 as
@@ -372,4 +377,20 @@ pub(crate) fn restore() -> bool {
     }
     PENDING.set(None);
     window && boundary::restore() && picture::restore()
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    /// `X4MP_BACKGROUND` defaults ON (unset or `'1'`), disables cleanly on `'0'`, and fails closed on garbage.
+    #[test]
+    fn background_switch_defaults_on_and_zero_disables() {
+        assert!(parse_selected(0, 0));
+        assert!(parse_selected(1, b'1'));
+        assert!(!parse_selected(1, b'0'));
+        assert!(!parse_selected(1, b'2'));
+        assert!(!parse_selected(2, b'1'));
+        assert!(tests::workers_table());
+    }
 }

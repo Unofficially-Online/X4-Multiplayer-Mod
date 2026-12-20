@@ -6,7 +6,7 @@ use super::types::{
     ACT_GIVE_UP, ACT_NOTE, ACT_PAY, ACT_SAVE_GOING, ACT_SAVE_HELD, ACT_WAIT, GIVE_UP_MS, NOTE_MS, OFF,
     QUIT_MS, SYNC,
 };
-use super::{c_api, passes_hold};
+use super::{c_api, join_apply, passes_hold};
 
 /// Reset the per-frame counters only on the first counted try of a new frame.
 fn roll() {
@@ -17,7 +17,13 @@ fn roll() {
     }
 }
 
-/// Count a failed try after a synchronized pass has joined as a gate failure.
+/// Pure predicate deciding whether a failed `TryEnterCriticalSection` on `g_MassTrafficLock` is fatal.
+/// Suppressed only when the local player is strictly solo under `X4MP_SPLIT_ATTENTION=2`.
+const fn should_fail_on_skip(mode: i32, joins: u64, solo_skip_allowed: bool) -> bool {
+    mode == SYNC && joins != 0 && !solo_skip_allowed
+}
+
+/// Count a failed try after a synchronized pass has joined as a gate failure (suppressed when solo-async).
 fn skipped() {
     c_api::count_try_failed();
     c_api::count_frame_failed();
@@ -25,13 +31,25 @@ fn skipped() {
         c_api::FIRST_SKIP.set(if gate::tick() != 0 { gate::tick() } else { 1 });
     }
     let traffic = c_api::traffic();
-    if traffic.fields().mode.get() == SYNC && traffic.fields().joins.get() != 0 {
+    if should_fail_on_skip(
+        traffic.fields().mode.get(),
+        traffic.fields().joins.get(),
+        join_apply::solo_traffic_skip_allowed(gate::tick()),
+    ) {
         c_api::fail(c"skipped");
     }
 }
 
-/// Try the lock first, recording only active attempts on the mass traffic lock.
+/// Try the lock first, draining an in-flight solo traffic pass immediately if a bubble just merged.
 pub fn try_enter(lock: Address) -> i32 {
+    if lock == image::address(mass_traffic::global::LOCK.rva)
+        && c_api::active() != 0
+        && c_api::traffic().fields().mode.get() == SYNC
+        && join_apply::traffic_async_in_flight()
+        && !join_apply::solo_traffic_skip_allowed(gate::tick())
+    {
+        join_apply::drain_traffic_on_merge(gate::tick());
+    }
     let result = c_api::try_lock(lock);
     if lock == image::address(mass_traffic::global::LOCK.rva)
         && c_api::active() != 0
@@ -231,8 +249,8 @@ fn slice_left(ms: u32, start: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        ACT_GIVE_UP, ACT_NOTE, ACT_PAY, ACT_SAVE_GOING, ACT_SAVE_HELD, ACT_WAIT, GIVE_UP_MS, NOTE_MS, Walk,
-        next,
+        ACT_GIVE_UP, ACT_NOTE, ACT_PAY, ACT_SAVE_GOING, ACT_SAVE_HELD, ACT_WAIT, GIVE_UP_MS, NOTE_MS, OFF,
+        SYNC, Walk, next, should_fail_on_skip,
     };
 
     /// X4's quit x the save (armed and held, the world going, a timed wait), as C's test_mass_traffic.
@@ -251,5 +269,14 @@ mod tests {
         assert_eq!(next(&mut going, true, true, 32, true), ACT_WAIT);
         let mut timed = Walk::default();
         assert_eq!(next(&mut timed, false, false, GIVE_UP_MS, false), ACT_WAIT);
+    }
+
+    /// `skipped()` suppresses fail-closed stop ONLY when solo-async is active, re-engaging immediately on merge.
+    #[test]
+    fn skipped_fail_closed_reengages_on_merge() {
+        assert!(should_fail_on_skip(SYNC, 1, false));
+        assert!(!should_fail_on_skip(SYNC, 1, true));
+        assert!(!should_fail_on_skip(SYNC, 0, false));
+        assert!(!should_fail_on_skip(OFF, 5, false));
     }
 }

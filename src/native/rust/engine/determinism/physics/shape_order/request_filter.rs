@@ -59,7 +59,8 @@ fn same_key(mark: u8, low: u32, type_id: u8, index: u32) -> bool {
 }
 
 /// Before the builder's original lookup of the key at `desc + key_at` in the cache map `map`: in 'sync' frames a
-/// missing file is loaded now; the caller then runs the original (C's sorder_request_with).
+/// missing file is loaded now (downgraded to async 'place' when strictly solo under `satt_mode == 2`); the caller
+/// then runs the original (C's sorder_request_with).
 pub fn load_missing(
     loader: Option<&Loader>,
     cache: Address,
@@ -68,7 +69,7 @@ pub fn load_missing(
     map: usize,
     timeout_ms: u32,
 ) {
-    if STATE.mode.get() != SYNC || cache.is_null() || desc.is_null() || !sync_frame(loader) {
+    if super::active_mode() != SYNC || cache.is_null() || desc.is_null() || !sync_frame(loader) {
         return;
     }
     let Some(mut key) = read_key(desc, key_at) else {

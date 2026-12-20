@@ -135,6 +135,11 @@ class Game:
     # host and every joiner proved it reaches the host's lobby port before the start, the game runs on the host's relay.
     vlan: dict | None = None
     path: str = ''           # a started direct game: 'vlan' when its players reach the host over a virtual LAN
+    # Lobby-first (Option B): the lobby opens immediately with a lightweight manifest (DLCs, mods, start, rules) before
+    # the host builds or uploads the 3 session files. Once all 3 SESSION_FILES are uploaded on Start, session_pending
+    # flips to False, session_sha256 is set, non-host players are unreadied, and long polls wake.
+    session_pending: bool = False
+    manifest: dict | None = None
 
     @property
     def present_slots(self):
@@ -296,6 +301,20 @@ def parse_reached(value):
     return {key for key in value[:4 * PLAYERS_MAX] if isinstance(key, str) and REACH_KEY.fullmatch(key)}
 
 
+MANIFEST_MAX_BYTES = 16 * 1024   # a lobby-first manifest as JSON (dlcs, mods, start, mode, rules)
+
+
+def parse_manifest(value):
+    """A lobby-first manifest ({dlcs, mods, base_start, mode, story, players_max, open_slots, card_rules, ...}),
+    checked as bounded JSON data (<= 16 KiB), or None."""
+    if value is None:
+        return None
+    require(isinstance(value, dict), 'manifest: an object or null')
+    size = len(json.dumps(value, separators=(',', ':')).encode('utf-8'))
+    require(size <= MANIFEST_MAX_BYTES, f'manifest: {size} bytes, at most {MANIFEST_MAX_BYTES}')
+    return value
+
+
 def parse_new_game(body):
     """The fields of POST /api/v1/games, checked; BadRequest names the first wrong one."""
     name = clean_name(body.get('name'))
@@ -305,8 +324,13 @@ def parse_new_game(body):
     require(isinstance(release, str) and RELEASE.fullmatch(release), 'release: the release string of release.json')
     players_max = body.get('players_max')
     require(is_int(players_max) and PLAYERS_MIN <= players_max <= PLAYERS_MAX, 'players_max: 2..8')
+    session_pending = body.get('session_pending') is True
+    manifest = parse_manifest(body.get('manifest'))
     session_sha = body.get('session_sha256')
-    require(isinstance(session_sha, str) and SHA256.fullmatch(session_sha), 'session_sha256: 64 lowercase hex digits')
+    if session_pending and (session_sha is None or session_sha == ''):
+        session_sha = ''
+    else:
+        require(isinstance(session_sha, str) and SHA256.fullmatch(session_sha), 'session_sha256: 64 lowercase hex digits')
     open_slots = body.get('open_slots', [])
     require(isinstance(open_slots, list) and all(is_int(slot) for slot in open_slots), 'open_slots: slot numbers')
     require(len(set(open_slots)) == len(open_slots), 'open_slots: each slot once')
@@ -329,7 +353,9 @@ def parse_new_game(body):
     require(isinstance(rejoin_slots, list) and all(is_int(slot) and 1 <= slot <= players_max and slot != host_slot
                                                    for slot in rejoin_slots) and len(set(rejoin_slots)) == len(rejoin_slots),
             f'rejoin_slots: slots 1..{players_max} but the host\'s, each once')
-    return {'x4': x4, 'rejoin_slots': tuple(sorted(rejoin_slots)),'host_slot': host_slot, 'name': name, 'public': public, 'release': release, 'players_max': players_max, 'session_sha256': session_sha,
+    return {'x4': x4, 'rejoin_slots': tuple(sorted(rejoin_slots)), 'host_slot': host_slot, 'name': name, 'public': public,
+            'release': release, 'players_max': players_max, 'session_sha256': session_sha,
+            'session_pending': session_pending, 'manifest': manifest,
             'open_slots': tuple(sorted(open_slots)), 'want': want, 'direct': direct, 'lan': parse_lan(body.get('lan')),
             'vlan': parse_vlan(body.get('vlan')),
             'gamestart': gamestart, 'adaptive': body.get('adaptive') is True, 'host_starts': body.get('host_starts') is True,
@@ -518,6 +544,10 @@ def lobby_answer(game, player, pending_joins=None, now=None):
               'host_move': True,     # 11 Dec (slotui-1): POST .../move: the host moves or swaps joiners before the start
               'load_steps': True,    # 11 Dec (loadui-1): the host's step too once the game has started (its load)
               'cards': True}         # 17 Dec: a ready's 'card' (a player's custom start) reaches the host
+    if game.state == 'lobby':
+        answer['session_pending'] = bool(game.session_pending)
+        if game.manifest is not None:
+            answer['manifest'] = dict(game.manifest)
     if game.state == 'lobby' and game.files:   # 17 Dec: the session files as now (the host may make them again before the
         # start with the players' own custom starts: a joiner fetches them again and says ready again)
         answer['files'] = {name: {'size': stored.size, 'sha256': stored.sha256} for name, stored in sorted(game.files.items())}

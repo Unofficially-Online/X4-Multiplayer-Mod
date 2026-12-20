@@ -64,7 +64,7 @@ fn ltcg_stub_encodes_target_and_ret() {
     assert_eq!(u64::from_le_bytes(ptr_bytes), code.address().value() as u64);
 }
 
-/// `X4MP_SPIKE_LOG` and `X4MP_AI_BUDGET` default OFF (`0`), validate ranges, and map selective site masks.
+/// `X4MP_SPIKE_LOG` defaults OFF (`0`), `X4MP_AI_BUDGET` defaults ON (`2`, `160`) with `=0` disable, and masks stay selective.
 #[test]
 fn switch_parsing_and_selective_masks() {
     assert_eq!(parse_spike_threshold_us(b""), 0);
@@ -77,7 +77,7 @@ fn switch_parsing_and_selective_masks() {
     assert_eq!(parse_spike_threshold_us(b"10001"), 0);
     assert_eq!(parse_spike_threshold_us(b"abc"), 0);
 
-    assert_eq!(parse_ai_budget(b""), (0, 0));
+    assert_eq!(parse_ai_budget(b""), (2, DEFAULT_AI_BUDGET));
     assert_eq!(parse_ai_budget(b"0"), (0, 0));
     assert_eq!(parse_ai_budget(b"1"), (1, DEFAULT_AI_BUDGET));
     assert_eq!(parse_ai_budget(b"2"), (2, DEFAULT_AI_BUDGET));
@@ -86,11 +86,13 @@ fn switch_parsing_and_selective_masks() {
     assert_eq!(parse_ai_budget(b"250"), (2, 250));
     assert_eq!(parse_ai_budget(b"2000"), (2, 2000));
     assert_eq!(parse_ai_budget(b"2001"), (0, 0));
+    assert_eq!(parse_ai_budget(b"abc"), (0, 0));
 
     assert_eq!(desired_mask(0, 0, 0), 0);
     assert_eq!(desired_mask(1, 0, 0), OOS_MASK);
     assert_eq!(desired_mask(0, 25_000, 0), SPIKE_MASK);
-    assert_eq!(desired_mask(0, 0, 2), AI_BUDGET_MASK);
+    assert_eq!(desired_mask(0, 0, parse_ai_budget(b"").0), AI_BUDGET_MASK);
+    assert_eq!(desired_mask(0, 0, parse_ai_budget(b"0").0), 0);
     assert_eq!(desired_mask(2, 25_000, 2), ALL_MASK);
 }
 

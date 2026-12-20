@@ -545,7 +545,10 @@ class MultiplayerProfile(Case):
         self.assertIsNone(game.form.overlay)
         names = netlobby.release_patch_paths()
         self.assertIn('aiscripts/build.shiptrader.xml', names)
-        self.assertFalse([name for name in names if name.startswith('md/')])   # MD patches may come late: none needed
+        self.assertIn('md/setup.xml', names)
+        self.assertIn('md/notifications.xml', names)
+        self.assertIn('extensions/ego_dlc_terran/md/gs_terran1.xml', names)
+        self.assertIn('extensions/ego_dlc_split/md/gs_split1.xml', names)
         for name in names:
             self.assertEqual((game.target / name).read_text(encoding='utf-8'), netlobby.PLACEHOLDER)
         patch = b'<diff><add sel="/aiscript/attention"/></diff>\n'
@@ -553,11 +556,14 @@ class MultiplayerProfile(Case):
         backend.install_session(netkit.cached_session(kit, 2), lambda done: None)
         self.assertEqual(len(game.launched), 1)                              # taken in place
         self.assertEqual((game.target / 'aiscripts/build.shiptrader.xml').read_bytes(), patch)
+        self.assertEqual((game.target / 'extensions/ego_dlc_terran/md/gs_terran1.xml').read_bytes(), patch)
         self.assertEqual(self.restarts(logs), 0)
         fakes.host_session(kit.root, 3)                                      # a session without them: back to <diff/>
         backend.install_session(netkit.cached_session(kit, 3), lambda done: None)
         self.assertEqual(len(game.launched), 1)
         self.assertEqual((game.target / 'aiscripts/build.shiptrader.xml').read_text(encoding='utf-8'), netlobby.PLACEHOLDER)
+        self.assertEqual((game.target / 'md/notifications.xml').read_text(encoding='utf-8'), netlobby.PLACEHOLDER)
+        self.assertEqual((game.target / 'extensions/ego_dlc_terran/md/gs_terran1.xml').read_text(encoding='utf-8'), netlobby.PLACEHOLDER)
 
     def test_the_next_x4_waits_with_the_kind_of_game_played_last(self):
         """9 Dec (0.26.5-pre4): four of the owner's six restarts were a story game in an X4 that the icon had started with
@@ -602,11 +608,18 @@ class MultiplayerProfile(Case):
         kit = netkit.Kit(fakes.release_kit(self.root / 'kit'))
         fakes.host_session(kit.root, 2)
         fakes.host_session(kit.root, 3)
-        game, logs, _start, _flow = self.run_lobby(kit, 'HOST|0|3|Friday', timeout=3, page_first=True)
+        # Pre-build mode (X4MP_LOBBY_FIRST=0): installs 3-player session in place immediately
+        with mock.patch.dict(netlobby.os.environ, {'X4MP_LOBBY_FIRST': '0'}):
+            game, logs, _start, _flow = self.run_lobby(kit, 'HOST|0|3|Friday', timeout=3, page_first=True)
         self.assertEqual(len(game.launched), 1)                            # the page (with the 2-player session's files)
         self.assertEqual(Path(game.form.overlay).parent.name,
                          netkit.host_session_key(kit, 3, 'coop', netkit.HOST_SESSION_START))
         self.assertEqual(self.restarts(logs), 0)
+        # Lobby-first default: opens hosting lobby immediately with 0 restarts
+        game2, logs2, _start2, flow2 = self.run_lobby(kit, 'HOST|0|3|Friday', timeout=3, page_first=True)
+        self.assertEqual(len(game2.launched), 1)
+        self.assertEqual(flow2.state.phase, 'hosting')
+        self.assertEqual(self.restarts(logs2), 0)
 
     def test_a_first_host_or_join_starts_no_page(self):
         kit = netkit.Kit(fakes.release_kit(self.root / 'kit'))

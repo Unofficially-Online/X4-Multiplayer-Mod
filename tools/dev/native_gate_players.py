@@ -793,7 +793,7 @@ def story_config(session):
     begin = set(stories) | set(plots)
     whole, new = begin, {}
     if block:
-        whole = set(block.get('late') or ()) | set(block.get('fresh') or ())
+        whole = set(session_start.late_slot_numbers(session)) | set(block.get('fresh') or ())
         for k, copy in block.get('new_plots') or ():
             new.setdefault(int(k), set()).add(copy)
         begin &= whole | set(new)
@@ -894,7 +894,8 @@ def build_overlay(args):
                                                                      milestone_session['players']), encoding='utf-8')
         # a continued session: the MD that points the saved references to players 2..N at their new player objects
         player_refs.write_md(out, milestone_session)
-        # ...and the MD that makes its new players' hulls (milestone.py late_slots), raised by the probe's late module
+        # ...and the MD that makes late-spawned players' hulls (Option B+ template saves: late_slots 2..8;
+        # continued saves: continue.late 3..8), raised by the probe's late module
         session_start.write_late_md(out, milestone_session)
     elif any(line.startswith('X4LAN_CONFIG.native_gate_milestones ') for line in lines):
         # A test rig's --set native_gate_milestones={save=true,...} without --session: the probe asks for saves (the page's

@@ -1,9 +1,9 @@
 //! Learn a recipe only from the observed results of a full Windows unwind in the guarded scope.
-use core::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 use crate::guard::{FrameWalk, Scope};
 use crate::thunk::registration::Function;
-use crate::{Address, Register};
+use crate::{Address, Register, os};
 
 use super::directory;
 use super::runtime::{
@@ -45,8 +45,80 @@ pub(super) struct Observed<'a> {
     pub epoch: i32,
 }
 
+/// A permanent system or core Lua DLL whose base/span stay mapped for the lifetime of the process.
+struct PinnedModule {
+    name: &'static [u16],
+    base: AtomicU64,
+    span: AtomicU64,
+}
+
+impl PinnedModule {
+    const fn new(name: &'static [u16]) -> Self {
+        Self { name, base: AtomicU64::new(0), span: AtomicU64::new(0) }
+    }
+}
+
+const NTDLL_W: &[u16] = &[b'n' as u16, b't' as u16, b'd' as u16, b'l' as u16, b'l' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+const KERNEL32_W: &[u16] = &[b'k' as u16, b'e' as u16, b'r' as u16, b'n' as u16, b'e' as u16, b'l' as u16, b'3' as u16, b'2' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+const KERNELBASE_W: &[u16] = &[b'k' as u16, b'e' as u16, b'r' as u16, b'n' as u16, b'e' as u16, b'l' as u16, b'b' as u16, b'a' as u16, b's' as u16, b'e' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+const LUA51_W: &[u16] = &[b'l' as u16, b'u' as u16, b'a' as u16, b'5' as u16, b'1' as u16, b'_' as u16, b'6' as u16, b'4' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+const UCRTBASE_W: &[u16] = &[b'u' as u16, b'c' as u16, b'r' as u16, b't' as u16, b'b' as u16, b'a' as u16, b's' as u16, b'e' as u16, b'.' as u16, b'd' as u16, b'l' as u16, b'l' as u16, 0];
+
+/// Whitelisted never-unloaded system and core Lua DLLs cached once on miss.
+static PINNED: [PinnedModule; 5] = [
+    PinnedModule::new(NTDLL_W),
+    PinnedModule::new(KERNEL32_W),
+    PinnedModule::new(KERNELBASE_W),
+    PinnedModule::new(LUA51_W),
+    PinnedModule::new(UCRTBASE_W),
+];
+
+/// Small negative cache of non-whitelisted module bases so misses avoid repeated GetModuleHandleW lookups.
+static NON_PINNED: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static NON_PINNED_NEXT: AtomicU32 = AtomicU32::new(0);
+
+/// Check whether `(base, end)` lies inside one of the whitelisted permanent system/Lua DLLs.
+fn pinned_contains(base: u64, end: u64) -> bool {
+    let mut unresolved = false;
+    for module in &PINNED {
+        let b = module.base.load(Ordering::Acquire);
+        if b == 0 {
+            unresolved = true;
+        } else if b == base {
+            return end <= module.span.load(Ordering::Relaxed);
+        }
+    }
+    if !unresolved {
+        return false;
+    }
+    for slot in &NON_PINNED {
+        if slot.load(Ordering::Relaxed) == base {
+            return false;
+        }
+    }
+    for module in &PINNED {
+        if module.base.load(Ordering::Acquire) != 0 {
+            continue;
+        }
+        if let Some(handle) = os::module_handle(module.name)
+            && let Some(span) = directory::image_size(handle.as_c())
+        {
+            let b = handle.value() as u64;
+            module.span.store(span, Ordering::Relaxed);
+            module.base.store(b, Ordering::Release);
+            if b == base {
+                return end <= span;
+            }
+        }
+    }
+    let idx = (NON_PINNED_NEXT.fetch_add(1, Ordering::Relaxed) as usize) & (NON_PINNED.len() - 1);
+    NON_PINNED[idx].store(base, Ordering::Relaxed);
+    false
+}
+
 impl Observed<'_> {
-    /// A stub must stay on one page. Otherwise the bytes must belong to the active image or this module.
+    /// A stub must stay on one page. Otherwise the bytes must belong to the active image, this module,
+    /// or a whitelisted permanent system/Lua DLL.
     fn permanent(&self, state: &Runtime) -> bool {
         if state.own_state.load(Ordering::Relaxed) == 0 {
             directory::prepare_own(state);
@@ -60,10 +132,11 @@ impl Observed<'_> {
             if state.image_state.load(Ordering::Acquire) == 1 && self.base == state.image_base.read() {
                 return end <= state.image_span.read();
             }
-            state.own_state.load(Ordering::Acquire) == 1
-                && self.base == state.own_base.read()
-                && end <= state.own_span.read()
+            if state.own_state.load(Ordering::Acquire) == 1 && self.base == state.own_base.read() {
+                return end <= state.own_span.read();
+            }
         }
+        pinned_contains(self.base, end)
     }
 
     /// If a frame register participates, the distance to the original Rsp must fit the signed guard.
@@ -198,4 +271,22 @@ fn publish(slot: *mut Recipe, recipe: &Recipe) -> bool {
         seq.swap(s.wrapping_add(2), Ordering::SeqCst);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_contains_accepts_system_dlls_and_rejects_foreign_addresses() {
+        assert!(!pinned_contains(0x0000_0001_0000_0000, 64));
+        #[cfg(windows)]
+        {
+            let k32 = os::module_handle(KERNEL32_W).expect("kernel32 loaded");
+            assert!(pinned_contains(k32.value() as u64, 64));
+            assert!(!pinned_contains(k32.value() as u64, u64::MAX));
+            let ntdll = os::module_handle(NTDLL_W).expect("ntdll loaded");
+            assert!(pinned_contains(ntdll.value() as u64, 64));
+        }
+    }
 }

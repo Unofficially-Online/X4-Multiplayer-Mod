@@ -81,6 +81,7 @@ fn unpatch_copy_c(source: *const c_void, copy: *mut c_void, bytes: usize) {
 x4::c_api_function! { [] x4pmath cached_sin(x: f32) -> f32 = trig_compute::scalar(x, false) }
 x4::c_api_function! { [] x4pmath cached_cos(x: f32) -> f32 = trig_compute::scalar(x, true) }
 x4::c_api_function! { [] x4pmath cached_pair(x: f32) -> u64 = trig_compute::pair(x) }
+x4::c_api_function! { [] x4pmath cached_two(a: f32, b: f32, out: *mut f32) = trig_compute::pair_two(a, b, out) }
 
 x4::c_api! {
     module "determinism/float/portable_math" prefix x4pmath;

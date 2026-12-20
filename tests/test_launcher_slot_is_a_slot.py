@@ -185,6 +185,8 @@ class JoinGameHost(FlowCase):
     def test_the_lan_host_is_a_join_game(self):
         host = self.host(None, None)
         self.wait_phase(host, 'hosting')
+        host.request('START')
+        self.assertIsNotNone(host.take_start(timeout=15), host.logs[-8:])
         recipe = json.loads((Path(host.backend.host_files.overlay) / 'play-recipe.json').read_text())
         self.assertEqual(recipe['rejoin'], [2])
 

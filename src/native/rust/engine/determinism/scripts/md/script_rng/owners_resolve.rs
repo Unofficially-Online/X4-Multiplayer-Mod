@@ -14,15 +14,63 @@ use super::memory_read::{read_into, read_word};
 use super::state::STATE;
 use super::types::*;
 
-/// Empty both caches and tie them to the current world identity table.
+/// Empty all three caches and tie them to the current world identity table.
 pub fn flush_caches() {
-    for entry in &STATE.ai_cache {
-        entry.clear();
+    for set in &STATE.ai_cache {
+        for entry in set {
+            entry.clear();
+        }
+    }
+    for set in &STATE.script_name_cache {
+        for entry in set {
+            entry.clear();
+        }
     }
     for entry in &STATE.saved_cache {
         entry.clear();
     }
     STATE.cache_table.set(c_api::world_identities());
+}
+
+/// Normalize a raw world-identity generation into a cache token; never 0 (KEY_SAVED) or GEN_CREATED.
+#[inline]
+fn generation_token(raw: u64) -> u64 {
+    match raw.wrapping_add(1) {
+        0 | GEN_CREATED => 1,
+        g => g,
+    }
+}
+
+/// Current generation token for negative (KEY_NONE) cache entries; never 0 (KEY_SAVED) or GEN_CREATED.
+#[inline]
+fn current_generation() -> u64 {
+    generation_token(c_api::world_identity_generation())
+}
+
+/// Generation token to store for a resolved (owner, class) pair.
+#[inline]
+fn generation_for(owner: u64, class: u32) -> u64 {
+    if class == KEY_SAVED {
+        0
+    } else if class == KEY_CREATED && owner != 0 {
+        GEN_CREATED
+    } else {
+        current_generation()
+    }
+}
+
+/// Pure validity check against a given current generation token.
+#[cfg(test)]
+#[inline]
+fn generation_valid_at(entry_gen: u64, current_gen: u64) -> bool {
+    entry_gen == 0 || entry_gen == GEN_CREATED || entry_gen == current_gen
+}
+
+/// Whether a cached generation token is still valid (permanent for KEY_SAVED and KEY_CREATED;
+/// avoids calling `world_identity_generation()` completely on KEY_SAVED and KEY_CREATED hits).
+#[inline]
+fn generation_valid(entry_gen: u64) -> bool {
+    entry_gen == 0 || entry_gen == GEN_CREATED || entry_gen == current_generation()
 }
 
 /// The caches serve only the UI thread and only the table they were filled from (flushed when it changed).
@@ -42,12 +90,11 @@ pub fn saved_with(runtime: u64, class: &mut u32) -> u64 {
         return c_api::world_identity_key(runtime, class);
     }
     let entry = &STATE.saved_cache[(mix(runtime) & (SAVED_CACHE_SLOTS as u64 - 1)) as usize];
-    let generation = c_api::world_identity_generation().wrapping_add(1);
-    if entry.runtime.get() == runtime && (entry.generation.get() == 0 || entry.generation.get() == generation)
-    {
-        *class = if entry.generation.get() == 0 {
+    let entry_gen = entry.generation.get();
+    if entry.runtime.get() == runtime && generation_valid(entry_gen) {
+        *class = if entry_gen == 0 {
             KEY_SAVED
-        } else if entry.saved.get() != 0 {
+        } else if entry_gen == GEN_CREATED {
             KEY_CREATED
         } else {
             KEY_NONE
@@ -55,14 +102,10 @@ pub fn saved_with(runtime: u64, class: &mut u32) -> u64 {
         return entry.saved.get();
     }
     let saved = c_api::world_identity_key(runtime, class);
-    if *class == KEY_SAVED {
+    if *class == KEY_SAVED || (*class == KEY_CREATED && saved != 0) || c_api::world_identity_sealed() != 0 {
         entry.runtime.set(runtime);
         entry.saved.set(saved);
-        entry.generation.set(0);
-    } else if c_api::world_identity_sealed() != 0 {
-        entry.runtime.set(runtime);
-        entry.saved.set(saved);
-        entry.generation.set(generation);
+        entry.generation.set(generation_for(saved, *class));
     }
     saved
 }
@@ -131,8 +174,45 @@ fn word_of<const N: usize>(bytes: &[u8; N], at: usize) -> [u8; 8] {
     word
 }
 
-/// An AI context's identity: its script's name and hash, and its entity's portable ID (through the AI cache).
+/// Look up a cached AI script name entry validated by `(script, header)`.
+#[inline]
+fn find_script_name(script: usize, header: &[u8; HEADER_BYTES]) -> Option<&'static ScriptNameEntry> {
+    let set = &STATE.script_name_cache[(mix(script as u64) & (SCRIPT_NAME_SETS as u64 - 1)) as usize];
+    for entry in set {
+        if entry.script.get() == script && &entry.header.get() == header {
+            return Some(entry);
+        }
+    }
+    None
+}
+
+/// Store a resolved AI script name entry in the 2-way `script_name_cache`.
+fn store_script_name(script: usize, hash: u64, header: [u8; HEADER_BYTES], name: [c_char; NAME_BYTES]) {
+    let set = &STATE.script_name_cache[(mix(script as u64) & (SCRIPT_NAME_SETS as u64 - 1)) as usize];
+    let slot = if set[0].script.get() == script || set[0].script.get() == 0 {
+        &set[0]
+    } else if set[1].script.get() == script || set[1].script.get() == 0 {
+        &set[1]
+    } else {
+        let v = STATE.cache_victim.get();
+        STATE.cache_victim.set(v.wrapping_add(1));
+        &set[(v & 1) as usize]
+    };
+    slot.script.set(script);
+    slot.hash.set(hash);
+    slot.header.set(header);
+    slot.name.set(name);
+}
+
+/// An AI context's identity (C API entry: always populates `id.name`).
 pub fn resolve_ai(id: &Identity) -> u32 {
+    resolve_ai_inner(id, true)
+}
+
+/// An AI context's identity: its script's name and hash, and its entity's portable ID
+/// (through the 2-way AI cache and compact script-name cache). Skips copying the 64-byte
+/// `id.name` on hits when `copy_name` is false (no census/draw rows or watch observer).
+fn resolve_ai_inner(id: &Identity, copy_name: bool) -> u32 {
     let context = Address::new(id.local.get());
     let Some(vtable) = read_word(context) else {
         return WHY_UNREADABLE;
@@ -157,46 +237,75 @@ pub fn resolve_ai(id: &Identity) -> u32 {
         script = u64::from_le_bytes(word) as usize;
         read && script != 0 && read_into(Address::new(script).offset(ai_script::NAME), &mut header)
     };
-    let entry = &STATE.ai_cache[(mix(context.value() as u64) & (AI_CACHE_SLOTS as u64 - 1)) as usize];
-    let generation = c_api::world_identity_generation().wrapping_add(1);
-    if cache
-        && entry.context.get() == context.value()
-        && entry.entity.get() == entity
-        && entry.runtime.get() == runtime
-        && entry.script.get() == script
-        && (entry.generation.get() == 0 || entry.generation.get() == generation)
-        && entry.header.get() == header
-    {
-        STATE.ai_hits.bump();
-        id.script.set(entry.hash.get());
-        id.name.set(entry.name.get());
-        id.owner.set(entry.owner.get());
-        id.created.set(u32::from(entry.generation.get() != 0 && entry.owner.get() != 0));
-        return if id.owner.get() != 0 { WHY_OK } else { WHY_UNMAPPED };
+    let name_entry = if cache { find_script_name(script, &header) } else { None };
+    let set = &STATE.ai_cache[(mix(context.value() as u64) & (AI_CACHE_SETS as u64 - 1)) as usize];
+    if cache && let Some(ne) = name_entry {
+        for entry in set {
+            if entry.context.get() == context.value()
+                && entry.entity.get() == entity
+                && entry.runtime.get() == runtime
+                && entry.script.get() == script
+            {
+                let entry_gen = entry.generation.get();
+                if generation_valid(entry_gen) {
+                    STATE.ai_hits.bump();
+                    let owner = entry.owner.get();
+                    id.script.set(ne.hash.get());
+                    if copy_name {
+                        id.name.set(ne.name.get());
+                    }
+                    id.owner.set(owner);
+                    id.created.set(u32::from(entry_gen == GEN_CREATED));
+                    return if owner != 0 { WHY_OK } else { WHY_UNMAPPED };
+                }
+                break;
+            }
+        }
     }
     STATE.ai_misses.bump();
-    let mut text = [0 as c_char; AI_NAME_TEXT];
-    id.script.set(c_api::ai_script_named(context, &mut text));
-    if id.script.get() == 0 {
-        return WHY_UNNAMED;
+    if let Some(ne) = name_entry {
+        id.script.set(ne.hash.get());
+        if copy_name {
+            id.name.set(ne.name.get());
+        }
+    } else {
+        let mut text = [0 as c_char; AI_NAME_TEXT];
+        let hash = c_api::ai_script_named(context, &mut text);
+        id.script.set(hash);
+        if hash == 0 {
+            return WHY_UNNAMED;
+        }
+        let name = name_of(id.name.get(), &text);
+        if copy_name {
+            id.name.set(name);
+        }
+        if cache {
+            store_script_name(script, hash, header, name);
+        }
     }
-    id.name.set(name_of(id.name.get(), &text));
     let mut class = 0u32;
     // A missing map is unkeyed, never a runtime-ID fallback.
-    id.owner.set(saved_with(runtime, &mut class));
-    id.created.set(u32::from(class == KEY_CREATED));
-    if cache && (id.owner.get() != 0 || c_api::world_identity_sealed() != 0) {
-        entry.context.set(context.value());
-        entry.entity.set(entity);
-        entry.runtime.set(runtime);
-        entry.script.set(script);
-        entry.owner.set(id.owner.get());
-        entry.hash.set(id.script.get());
-        entry.generation.set(if class == KEY_SAVED { 0 } else { generation });
-        entry.header.set(header);
-        entry.name.set(id.name.get());
+    let owner = saved_with(runtime, &mut class);
+    id.owner.set(owner);
+    id.created.set(u32::from(class == KEY_CREATED && owner != 0));
+    if cache && (owner != 0 || c_api::world_identity_sealed() != 0) {
+        let slot = if set[0].context.get() == context.value() || set[0].context.get() == 0 {
+            &set[0]
+        } else if set[1].context.get() == context.value() || set[1].context.get() == 0 {
+            &set[1]
+        } else {
+            let v = STATE.cache_victim.get();
+            STATE.cache_victim.set(v.wrapping_add(1));
+            &set[(v & 1) as usize]
+        };
+        slot.context.set(context.value());
+        slot.entity.set(entity);
+        slot.runtime.set(runtime);
+        slot.script.set(script);
+        slot.owner.set(owner);
+        slot.generation.set(generation_for(owner, class));
     }
-    if id.owner.get() != 0 { WHY_OK } else { WHY_UNMAPPED }
+    if owner != 0 { WHY_OK } else { WHY_UNMAPPED }
 }
 
 /// `name` with a NUL-ended text copied over its start: at most NAME_BYTES - 1 characters, then a NUL (the bytes
@@ -214,7 +323,12 @@ pub fn resolve(entry: &Entry, record: usize, id: &Identity) -> u32 {
     if STATE.mask.get() & id.kind.get() == 0 {
         return WHY_MASKED;
     }
-    let why = if id.kind.get() == KIND_AI { resolve_ai(id) } else { resolve_cue(id) };
+    let why = if id.kind.get() == KIND_AI {
+        let need_name = STATE.rows.get() != 0 || STATE.draw_ring.get() != 0 || STATE.watch.get().is_some();
+        resolve_ai_inner(id, need_name)
+    } else {
+        resolve_cue(id)
+    };
     // An unmapped AI owner is still named when an option rows or keys it.
     if why != WHY_OK
         && !(why == WHY_UNMAPPED && STATE.options.get() & (OPTION_NATURAL | OPTION_UNMAPPED) != 0)
@@ -265,4 +379,29 @@ pub fn resolve(entry: &Entry, record: usize, id: &Identity) -> u32 {
     id.program.set(length);
     id.stream.set(stream(id.script.get(), source, id.kind.get(), length));
     why
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn created_generation_sentinel_never_expires_on_table_generation_bumps() {
+        assert_eq!(size_of::<AiEntry>(), 48);
+        assert_eq!(AI_CACHE_SETS * AI_CACHE_WAYS, AI_CACHE_SLOTS);
+        assert_eq!(SCRIPT_NAME_SETS * SCRIPT_NAME_WAYS, 512);
+        assert_eq!(generation_for(0x1234, KEY_SAVED), 0);
+        assert_eq!(generation_for(0x5678, KEY_CREATED), GEN_CREATED);
+        // Both KEY_SAVED (0) and KEY_CREATED (GEN_CREATED) short-circuit without calling C world_identity_generation().
+        assert!(generation_valid(0));
+        assert!(generation_valid(GEN_CREATED));
+        let g1 = generation_token(10);
+        let g2 = generation_token(11);
+        assert!(generation_valid_at(0, g2));
+        assert!(generation_valid_at(GEN_CREATED, g2));
+        assert!(generation_valid_at(g1, g1));
+        assert!(!generation_valid_at(g1, g2));
+        assert_ne!(generation_token(u64::MAX), 0);
+        assert_ne!(generation_token(u64::MAX - 1), GEN_CREATED);
+    }
 }

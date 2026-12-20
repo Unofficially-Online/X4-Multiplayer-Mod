@@ -28,6 +28,11 @@ class Identities(unittest.TestCase):
             playtest = steamplay.write_menu(folder.path / 'playtest-menu')
             spelled = steamplay.write_menu(folder.path / 'spelled-menu', lobby.LOBBY_LUA, release=True)
             self.assertEqual(steamplay.tree(spelled), steamplay.tree(release))   # make_release_kit.py's spelling
+            # Fix 1C: release menu (x4online_menu) ships empty <diff/> placeholders for all release patch paths
+            from lockstep.launcher import netlobby
+            for path in ('aiscripts/build.shiptrader.xml', 'md/setup.xml', 'extensions/ego_dlc_terran/md/gs_terran1.xml'):
+                self.assertEqual((release / path).read_text(encoding='utf-8'), netlobby.PLACEHOLDER)
+            self.assertFalse((playtest / 'aiscripts' / 'build.shiptrader.xml').exists())
             self.assertEqual((release / 'ui/config.lua').read_text(),
                              "X4LAN_CONFIG = {enabled = false, lobby = {pipe = 'x4online', netplay = true}}\n")
             self.assertEqual((playtest / 'ui/config.lua').read_text(), steamplay.MENU_CONFIG)   # as it always was

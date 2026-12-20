@@ -25,12 +25,12 @@ pub const OOS_MODE_ACTIVE: u8 = 2;
 
 /// Minimum X4 component attention level considered High Attention / In-Sector (`U::Sector::Move` threshold `5`).
 pub const HIGH_ATTENTION_MIN: i32 = 5;
-/// Maximum X4 attention level treated as far/empty OOS (`4x` sector stride, `8`-tick wake spread).
+/// Maximum X4 attention level treated as far/empty OOS (`4x` sector stride, `16`-tick wake spread).
 pub const EMPTY_OOS_MAX_ATT: i32 = 2;
-/// Quiet/low OOS wake spread window in ticks (`4` ticks = `~67 ms` at 60 Hz).
-pub const QUIET_OOS_WAKE_WINDOW: u64 = 4;
-/// Far/empty OOS wake spread window in ticks (`8` ticks = `~133 ms` at 60 Hz).
-pub const EMPTY_OOS_WAKE_WINDOW: u64 = 8;
+/// Quiet/low OOS wake spread window in ticks (`8` ticks = `~133 ms` at 60 Hz).
+pub const QUIET_OOS_WAKE_WINDOW: u64 = 8;
+/// Far/empty OOS wake spread window in ticks (`16` ticks = `~267 ms` at 60 Hz).
+pub const EMPTY_OOS_WAKE_WINDOW: u64 = 16;
 
 /// Sentinel stored before `X4MP_OOS_STRIDE` has been read from the environment.
 const UNREAD: u8 = u8::MAX;
@@ -124,7 +124,7 @@ pub const fn stride_for_attention(attention: i32) -> u8 {
     }
 }
 
-/// Map an X4 attention level to its deterministic OOS AI wake-wheel stagger window (`1`, `4`, or `8` ticks).
+/// Map an X4 attention level to its deterministic OOS AI wake-wheel stagger window (`1`, `8`, or `16` ticks).
 #[inline]
 pub const fn wake_window_for_attention(attention: i32) -> u64 {
     if attention >= HIGH_ATTENTION_MIN {

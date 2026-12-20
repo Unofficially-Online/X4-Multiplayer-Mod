@@ -33,31 +33,36 @@ pub fn count_ordinal(owner: u64, stream: u64, detail: u64) -> u64 {
 
 /// Extend both wake histories for a completed step. Empty steps leave both digests intact.
 fn wake_keys(t: &Tally, wakes: u64, ai: u64) -> (u64, u64) {
-    if t.entries == 0 {
+    if t.entries.get() == 0 {
         return (wakes, ai);
     }
-    let mut h = mix(t.tick ^ (u64::from(t.phase) << 56));
+    let tick = t.tick.get();
+    let mut h = mix(tick ^ (u64::from(t.phase.get()) << 56));
     for i in SOURCE_EXEC..SOURCES {
-        h = mix(h ^ ((u64::from(t.src[i as usize]) << 8) | u64::from(i)));
+        h = mix(h ^ ((u64::from(t.src.at(i as usize)) << 8) | u64::from(i)));
     }
-    let ai =
-        if t.exec_outer != 0 { mix(ai ^ mix(t.tick ^ t.exec_keyset) ^ u64::from(t.exec_outer)) } else { ai };
-    (mix(wakes ^ mix(h ^ t.keyset)), ai)
+    let exec_outer = t.exec_outer.get();
+    let ai = if exec_outer != 0 {
+        mix(ai ^ mix(tick ^ t.exec_keyset.get()) ^ u64::from(exec_outer))
+    } else {
+        ai
+    };
+    (mix(wakes ^ mix(h ^ t.keyset.get())), ai)
 }
 
 /// Remember the last step that contributed to each digest.
 pub fn wake_fold(t: &Tally) {
-    if t.entries == 0 {
+    if t.entries.get() == 0 {
         return;
     }
     let (wakes, ai) = wake_keys(t, STATE.wake_digest.get(), STATE.ai_digest.get());
     STATE.wake_digest.set(wakes);
     STATE.wake_steps.set(STATE.wake_steps.get().wrapping_add(1));
-    STATE.wake_last.set(*t);
-    if t.exec_outer != 0 {
+    STATE.wake_last.copy_from(t);
+    if t.exec_outer.get() != 0 {
         STATE.ai_digest.set(ai);
         STATE.ai_steps.set(STATE.ai_steps.get().wrapping_add(1));
-        STATE.ai_last.set(*t);
+        STATE.ai_last.copy_from(t);
     }
 }
 
@@ -67,18 +72,18 @@ fn a_shifted_ai_wake_changes_both_digests_after_counts_reconverge() {
     let history = |at| {
         let mut digests = (0, 0);
         for tick in 100..=110 {
-            let mut t = Tally::ZERO;
-            t.tick = tick;
-            t.phase = 3;
-            t.entries = 2;
-            t.src[6] = 2;
-            t.keyset = mix(tick * 7);
+            let t = Tally::new();
+            t.tick.set(tick);
+            t.phase.set(3);
+            t.entries.set(2);
+            t.src.set_at(6, 2);
+            t.keyset.set(mix(tick * 7));
             if tick == at {
-                t.entries += 1;
-                t.src[SOURCE_EXEC as usize] = 1;
-                t.exec_outer = 1;
-                t.exec_keyset = mix(0x6197_6b06);
-                t.keyset = t.keyset.wrapping_add(t.exec_keyset);
+                t.entries.set(3);
+                t.src.set_at(SOURCE_EXEC as usize, 1);
+                t.exec_outer.set(1);
+                t.exec_keyset.set(mix(0x6197_6b06));
+                t.keyset.set(t.keyset.get().wrapping_add(t.exec_keyset.get()));
             }
             digests = wake_keys(&t, digests.0, digests.1);
         }
@@ -89,27 +94,24 @@ fn a_shifted_ai_wake_changes_both_digests_after_counts_reconverge() {
     assert_eq!(a, history(105));
     assert_ne!(a.0, b.0);
     assert_ne!(a.1, b.1);
-    assert_eq!(a, wake_keys(&Tally::ZERO, a.0, a.1));
+    assert_eq!(a, wake_keys(&Tally::new(), a.0, a.1));
 }
 
 /// Open the tally of `tick` (and of the boot phase) unless it is open: the old one becomes the last, the ordinal
 /// table a new epoch (a wrapped epoch clears it).
 pub fn count_tick(tick: u64) {
     let phase = gate::boot_phase() as u32;
-    let now = STATE.now.get();
-    if now.open != 0 && now.tick == tick && now.phase == phase {
+    if STATE.now.open.get() != 0 && STATE.now.tick.get() == tick && STATE.now.phase.get() == phase {
         return;
     }
-    if now.open != 0 {
-        wake_fold(&now);
-        STATE.last.set(now);
+    if STATE.now.open.get() != 0 {
+        wake_fold(&STATE.now);
+        STATE.last.copy_from(&STATE.now);
     }
-    STATE.now.set(Tally::ZERO);
-    let mut now = Tally::ZERO;
-    now.tick = tick;
-    now.phase = gate::boot_phase() as u32;
-    now.open = 1;
-    STATE.now.set(now);
+    STATE.now.clear();
+    STATE.now.tick.set(tick);
+    STATE.now.phase.set(gate::boot_phase() as u32);
+    STATE.now.open.set(1);
     STATE.epoch.set(STATE.epoch.get().wrapping_add(1));
     if STATE.epoch.get() == 0 {
         for slot in &STATE.slots {
@@ -169,30 +171,36 @@ fn draw_ring_excludes_nested_scopes_and_empty_runs() {
 /// Tally a keyed scope that owned its stream: its kind, its draws and its key; a row when rows are on.
 pub fn count_keyed(f: &Frame, exit: u64) {
     let draws = steps(f.seed.get(), exit);
-    let mut now = STATE.now.get();
-    if f.state.get() == STATE_OUTER {
-        now.outer = now.outer.wrapping_add(1);
+    let state = f.state.get();
+    if state == STATE_OUTER {
+        STATE.now.outer.bump();
     } else {
-        now.child = now.child.wrapping_add(1);
+        STATE.now.child.bump();
     }
     if draws == u32::MAX {
-        now.unknown = now.unknown.wrapping_add(1);
+        STATE.now.unknown.bump();
         STATE.draws_unknown.bump();
     } else {
-        now.draws = now.draws.wrapping_add(u64::from(draws));
-        STATE.draws.set(STATE.draws.get().wrapping_add(u64::from(draws)));
+        let d = u64::from(draws);
+        STATE.now.draws.set(STATE.now.draws.get().wrapping_add(d));
+        STATE.draws.set(STATE.draws.get().wrapping_add(d));
     }
-    now.keyset = now.keyset.wrapping_add(mix(f.key.get()));
-    if f.source.get() == SOURCE_EXEC && f.state.get() == STATE_OUTER {
-        now.exec_outer = now.exec_outer.wrapping_add(1);
-        now.exec_keyset = now.exec_keyset.wrapping_add(mix(f.key.get()));
+    let key = f.key.get();
+    let mixed_key = mix(key);
+    STATE.now.keyset.set(STATE.now.keyset.get().wrapping_add(mixed_key));
+    let source = f.source.get();
+    if source == SOURCE_EXEC && state == STATE_OUTER {
+        STATE.now.exec_outer.bump();
+        STATE.now.exec_keyset.set(STATE.now.exec_keyset.get().wrapping_add(mixed_key));
     }
-    now.drawset =
-        now.drawset.wrapping_add(mix(f.key.get() ^ u64::from(draws).wrapping_mul(0x9e37_79b9_7f4a_7c15)));
-    STATE.now.set(now);
-    if STATE.rows.get() != 0
-        || (STATE.draw_ring.get() != 0 && draw_entry(draws, f.source.get(), f.state.get(), f.id.kind.get()))
-    {
+    STATE.now.drawset.set(
+        STATE
+            .now
+            .drawset
+            .get()
+            .wrapping_add(mix(key ^ u64::from(draws).wrapping_mul(0x9e37_79b9_7f4a_7c15))),
+    );
+    if STATE.rows.get() != 0 || (STATE.draw_ring.get() != 0 && draw_entry(draws, source, state, f.id.kind.get())) {
         count_row(f, exit, draws);
     }
 }

@@ -1985,14 +1985,15 @@ CAPTURE_HANDOFF_ENV = 'X4LS_CAPTURE_HANDOFF'
 HANDOFF_REQUEST, HANDOFF_DONE = 'capture-request.json', 'capture-done.json'
 
 
-def capture_handed_off(folder, out, overlay, gamestart, seed, timeout, log, poll_s=0.5):
+def capture_handed_off(folder, out, overlay, gamestart, seed, timeout, log, poll_s=0.5, import_start=None):
     """capture_once by the host's own X4 (CAPTURE_HANDOFF_ENV): 'saved' (the save copied to out), 'failed', 'refused',
     'timeout' or 'declined'."""
     folder.mkdir(parents=True, exist_ok=True)
     done = folder / HANDOFF_DONE
     done.unlink(missing_ok=True)
     request = {'overlay': str(overlay.resolve()), 'gamestart': gamestart, 'seed': int(seed),
-               'tail': capture_save_wait_tail(), 'asked': time.time()}
+               'tail': capture_save_wait_tail(), 'asked': time.time(),
+               'import_start': [str(import_start[0]), str(import_start[1])] if import_start else None}
     part = folder / (HANDOFF_REQUEST + '.part')
     part.write_text(json.dumps(request), encoding='utf-8')
     part.replace(folder / HANDOFF_REQUEST)
@@ -2053,7 +2054,8 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
         raise SystemExit(f'{out} exists')
     handoff = os.environ.get(CAPTURE_HANDOFF_ENV, '').strip()
     if handoff and overlay and not from_save:   # the host's own X4 makes it (X4MP_HOST_SAME_X4: netlobby.SameX4Capture)
-        outcome = capture_handed_off(Path(handoff), out, Path(overlay), gamestart, seed, timeout, log)
+        outcome = capture_handed_off(Path(handoff), out, Path(overlay), gamestart, seed, timeout, log,
+                                     import_start=import_start)
         if outcome != 'declined':
             return outcome
         log('the host\'s X4 did not take the capture: a capture X4 of its own makes it')

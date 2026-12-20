@@ -231,7 +231,8 @@ class Backend(unittest.TestCase):
             self.assertEqual(self.backend.host_session(3, None, None), 'cached')
         self.assertEqual(self.game.held, 0)
         start = netkit.HOST_SESSION_START
-        with mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
+        with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '0'}), \
+                mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', make), \
                 mock.patch.object(netlobby.netkit, 'beside_fits', lambda **kwargs: True):
             # no X4 runs yet (x4ls host, a hand-over): made before X4 starts, nothing to hold
@@ -248,7 +249,8 @@ class Backend(unittest.TestCase):
             self.assertEqual(self.backend.host_session(2, None, None), 'made')
             self.assertEqual(([entry[3] for entry in made[-2:]], self.game.held), ([True, False], 1))
         beside_fails.clear()
-        with mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
+        with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '0'}), \
+                mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', make), \
                 mock.patch.object(netlobby.netkit, 'beside_fits', lambda **kwargs: False):
             self.game.x4_open = True   # too little memory free for a second X4: held at once
@@ -258,7 +260,8 @@ class Backend(unittest.TestCase):
 
         def fails(*args, **kwargs):
             raise netkit.KitError('X4 is running; close it first')
-        with mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
+        with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '0'}), \
+                mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', fails):
             with self.assertRaises(netkit.KitError):
                 self.backend.host_session(2, None, None)
@@ -273,7 +276,8 @@ class Backend(unittest.TestCase):
         def make(kit, players, mode, base_start, progress, log, cancelled, **options):
             self.assertEqual((self.game.held, self.notices[-1:]), (1, [self.notices[0]]))   # X4 closed, the notice open
             return 'made'
-        with mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
+        with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '0'}), \
+                mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', make), \
                 mock.patch.object(netlobby.netkit, 'beside_fits', lambda **kwargs: False):
             self.assertEqual(self.backend.host_session(2, None, None), 'made')
@@ -611,7 +615,12 @@ class SessionStart(unittest.TestCase):
                             net=fakes.network(None), log=lambda text: None)
         start = netplay.SessionStart(slot=2, clients=2, relay_host='203.0.113.50', port=47205, token='ef' * 16,
                                      arm_at=1700000000, overlay=self.overlay, snapshot=self.snapshot, mode='direct', late=True)
-        for switch, in_place, prepared in (('', False, 0), ('1', True, 1)):
+        for env, in_place, prepared in (
+            ({'X4MP_INPLACE_JOIN': '0'}, False, 0),
+            ({'X4MP_ZERO_RESTART': '0'}, False, 0),
+            ({'X4MP_INPLACE_JOIN': ''}, True, 1),
+            ({'X4MP_INPLACE_JOIN': '1'}, True, 1),
+        ):
             game.again, game.held, runs, prepares, extras = True, 0, [], [], []
             game.open = lambda: not game.held
             with mock.patch('lockstep.launcher.hotjoin.hot_join', lambda options, log: runs.append(options.running) or
@@ -619,10 +628,31 @@ class SessionStart(unittest.TestCase):
                     mock.patch.object(netlobby, 'InPlaceJoin', lambda lobby_game, flow: 'in-place'), \
                     mock.patch.object(netlobby, 'inplace_prepare', lambda *a: prepares.append(a[2]) or 1), \
                     mock.patch.object(netlobby.session, 'x4_running', lambda: False), \
-                    mock.patch.dict(netlobby.os.environ, {"X4MP_INPLACE_JOIN": switch}):
+                    mock.patch.dict(netlobby.os.environ, env, clear=False):
                 netlobby.late_join(self.options, flow, game, start, lambda text: None)
-            self.assertEqual((runs[0] == 'in-place', len(prepares)), (in_place, prepared), switch)
+            self.assertEqual((runs[0] == 'in-place', len(prepares)), (in_place, prepared), env)
             self.assertIn('native_gate_again = ', extras[-1])   # the joiner's config has the host's in-place switches
+
+    def test_play_session_writes_again_foreign_when_reused(self):
+        game = FakeGame(self.folder.path / 'game')
+        game.form = netlobby.Form(self.overlay, self.snapshot, 2)
+        game.again = True
+        game.proc = mock.Mock(pid=999, poll=lambda: None)
+        kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))
+        flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(self.folder.path / 'work'),
+                            net=fakes.network(None), log=lambda text: None)
+        start = netplay.SessionStart(slot=1, clients=2, relay_host='127.0.0.1', port=47000, token='cd' * 16,
+                                     arm_at=1800000000, overlay=self.overlay, snapshot=self.snapshot, mode='lan')
+        seen = {}
+
+        def monitor(play, run_dir, relay, clients, log, **kw):
+            seen['config'] = (game.target / 'ui/config.lua').read_text()
+            return {'outcome': 'played'}
+        with mock.patch.object(netlobby.session, 'monitor_play', monitor), \
+                mock.patch.object(netlobby, 'wait_for_page', return_value=True), \
+                mock.patch.object(netlobby.profile, 'profile_dir', return_value=self.folder.path):
+            netlobby.play_session(self.options, flow, game, start, None, self.run_dir, lambda text: None)
+        self.assertIn('X4LAN_CONFIG.native_gate_again_foreign = true', seen['config'])
 
     def test_a_kept_x4s_drop_in_is_monitored_from_its_new_rows(self):
         # sync-4, J5 14 Dec: the kept X4's log held the last session's 'ended (resync)' row: the drop-in ended at once

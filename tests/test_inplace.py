@@ -223,6 +223,31 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(steps[2][1], {'load_at': 1234})
         self.assertEqual(steps[0][1]['since'], 1000)
 
+    def test_defaults_cap_32_lazy_copies_and_sync_seed_default_on(self):
+        import inspect
+        self.assertEqual(inplace.DEFAULT_COPIES, 32)
+        self.assertIs(inspect.signature(inplace.next_game).parameters['sync_seed'].default, True)
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / 'ext'
+            (live / 'native').mkdir(parents=True)
+            (live / 'native' / 'x4lan_gate_64.dll').write_bytes(b'MZ' + b'\0' * 16)
+            found = inplace.ensure_copies(live)
+            self.assertEqual([p.name for p in found], ['x4lan_gate_64_2.dll', 'x4lan_gate_64_3.dll'])
+            found2 = inplace.ensure_copies(live, played=5)
+            self.assertIn('x4lan_gate_64_6.dll', [p.name for p in found2])
+            self.assertIn('x4lan_gate_64_7.dll', [p.name for p in found2])
+            self.assertEqual(len(found2), 4)
+        # sync_seed defaults True and is invoked by next_game when clients are present
+        with mock.patch.object(inplace, 'preflight_refusal', return_value=None), \
+             mock.patch.object(inplace, 'stage'), \
+             mock.patch.object(inplace, 'sync_seeds') as sync_seeds, \
+             mock.patch.object(inplace, 'to_menu_and_arm', return_value=1234), \
+             mock.patch('lockstep.launcher.rejoin.play_continue', return_value=('ov', 'snap')):
+            made = inplace.next_game({'rejoin': {'save': None}}, 'dll', [(1, 45855, Proc())], {1: Path('v')},
+                                     1, 't', 2, {}, print)
+        self.assertEqual(made, ('ov', 'snap'))
+        sync_seeds.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

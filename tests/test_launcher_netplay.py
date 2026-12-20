@@ -1375,6 +1375,9 @@ class SameDlcs(FlowCase):
 
     def joined(self, installed):
         import gzip
+        patcher = mock.patch.dict(os.environ, {'X4MP_LOBBY_FIRST': '0'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         files = fakes.make_session(self.root / 'host-session', 3, save=gzip.compress(self.SAVE.encode()))
         host = self.flow('host', fakes.network(None), master_url=None, host_files=files)
         host.request('HOST|1|3|LAN party')

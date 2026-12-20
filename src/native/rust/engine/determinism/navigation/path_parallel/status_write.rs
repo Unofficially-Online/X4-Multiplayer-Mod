@@ -112,5 +112,11 @@ pub fn write_status(row: &mut Row<'_>) {
     row.key("hint_bad").append_i64(c_api::lean_hint_bad());
     row.append_chars(until_zero(&keyed));
     row.append_chars(until_zero(&dock));
+    let fast_hits = c.fast_cheap_hits.load(Ordering::Relaxed);
+    let fast_fallbacks = c.fast_cheap_fallbacks.load(Ordering::Relaxed);
+    if fast_hits != 0 || fast_fallbacks != 0 {
+        row.i64("fast_cheap_hits", fast_hits);
+        row.i64("fast_cheap_fallbacks", fast_fallbacks);
+    }
     row.i64("failures", c.failures.load(Ordering::Relaxed).wrapping_add(c_api::lean_hint_bad()));
 }

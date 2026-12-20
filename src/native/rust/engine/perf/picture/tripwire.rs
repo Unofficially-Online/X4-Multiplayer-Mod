@@ -63,13 +63,19 @@ pub(crate) fn window_opened(paths: bool, synced: bool) {
     }
 }
 
-/// The PIC-PREP fields: trip_window, trip_swapped, trip_open_paths, trip_open_synced (all 0 when sound).
+/// The PIC-PREP fields: trip_on always, plus trip_window/trip_swapped/trip_open_paths/trip_open_synced when non-zero.
 pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("trip_on", u64::from(ON.load(Relaxed) == 1));
-    row.u64("trip_window", IN_WINDOW.load(Relaxed));
-    row.u64("trip_swapped", SWAPPED.load(Relaxed));
-    row.u64("trip_open_paths", OPEN_IN_PATHS.load(Relaxed));
-    row.u64("trip_open_synced", OPEN_IN_SYNCED.load(Relaxed));
+    for (key, value) in [
+        ("trip_window", IN_WINDOW.load(Relaxed)),
+        ("trip_swapped", SWAPPED.load(Relaxed)),
+        ("trip_open_paths", OPEN_IN_PATHS.load(Relaxed)),
+        ("trip_open_synced", OPEN_IN_SYNCED.load(Relaxed)),
+    ] {
+        if value != 0 {
+            row.u64(key, value);
+        }
+    }
 }
 
 /// The native fixture (picture::selftest): the switch, and a closed window neither counts nor walks a chain.

@@ -3,7 +3,7 @@
 //! install, check and restore on the gate's thread: everything is atomic.
 use x4::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, CText, Cell};
 
-use super::types::{KINDS, MAPS};
+use super::types::{DEFAULT_HUD_STRIDE, KINDS, MAPS};
 
 /// One tracked holo map: its address, the gate tick and QPC of its last preparation.
 pub struct Map {
@@ -50,6 +50,8 @@ pub struct State {
     pub map_kept: AtomicU64,
     /// Preparations forced by the floor.
     pub floor: AtomicU64,
+    /// HUD holo-map step stride (`X4MP_HOLO_HUD_STRIDE`, default 2; fullscreen map stays at stride 1).
+    pub hud_stride: AtomicU64,
     /// The stage ("idle", "state", "entry", "swap", "armed", "entry_changed", "restored", "restore_foreign").
     pub stage: Cell<CText>,
 }
@@ -78,5 +80,6 @@ pub static STATE: State = State {
     untracked: AtomicU64::new(0),
     map_kept: AtomicU64::new(0),
     floor: AtomicU64::new(0),
+    hud_stride: AtomicU64::new(DEFAULT_HUD_STRIDE),
     stage: Cell::new(CText::of(c"idle")),
 };

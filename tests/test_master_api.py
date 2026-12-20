@@ -787,7 +787,7 @@ class RestartAfterDesyncTests(MasterCase):
         # a 0.26.2 client's create (no continues) is answered as before, with rejoin: 1 besides
         plain = self.host_game(ip='203.0.113.2')
         self.assertEqual(set(plain), {'ok', 'game_id', 'code', 'secret', 'host_ticket', 'slot', 'host_slot', 'rejoin',
-                                       'rejoin_slots', 'file_caps', 'game_bytes_max'})
+                                       'rejoin_slots', 'lobby_first', 'file_caps', 'game_bytes_max'})
         self.assertEqual(self.join(plain, code=plain['code']).json['slot'], 2)
 
     # A restart after a saved desync (resync '2...'): the old round's end, ~45 s of preparing, X4's restart, then the

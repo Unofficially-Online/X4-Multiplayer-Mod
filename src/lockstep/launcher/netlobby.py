@@ -69,7 +69,7 @@ PAGE_WAIT_MARGIN_S = 5    # the page then hears 'session' and runs the session's
 # 0.26.5.3: a kept X4's page requests count from its start menu on (request_start: never the ended game's LEAVE), and a
 # kept X4's round whose host or join ends without a start, or brings none in time, falls back too (InPlaceGuard).
 INPLACE_SWITCH = 'X4MP_INPLACE'
-INPLACE_COPIES = 8            # the probe's native_gate_again allows 1..8
+INPLACE_COPIES = 32           # the probe's native_gate_again allows 1..64; copies provisioned lazily on demand
 INPLACE_FREE_GIB = 3          # each game kept in an X4 holds about 1.2 GB more (10 Dec: 9.5, 10.9, 12.0 GB)
 FREE_AFTER_MENU_SWITCH = 'X4MP_INPLACE_FREE_AFTER_MENU'   # that check at the start menu, the game unloaded (default on)
 FREE_AT_MENU_WAIT_S = 5       # at the menu: how long the free memory may take to come back before X4 restarts
@@ -101,8 +101,9 @@ SAME_X4_LINES = ('This X4 makes the new game itself now: you see it start, then 
 
 
 def zero_restart_on(environ=None):
-    """Whether the X4MP_ZERO_RESTART=1 umbrella opt-in is enabled (default off)."""
-    return str((os.environ if environ is None else environ).get(ZERO_RESTART_SWITCH, '0')).strip() == '1'
+    """Whether zero-restart hosting, capture-keep, and drop-in join-resync in place are enabled (default on;
+    set X4MP_ZERO_RESTART=0 as an explicit kill-switch to disable all of them)."""
+    return str((os.environ if environ is None else environ).get(ZERO_RESTART_SWITCH, '1')).strip() != '0'
 
 
 def page_trimmable(game_):
@@ -138,8 +139,12 @@ IDS_REFUSED = 'runtime ids refused'
 FOREIGN_LINE = 'X4LAN_CONFIG.native_gate_again_foreign = true\n'
 
 
-def foreign_lines(lobby_game, environ=None):
-    """The session config's line for an X4 that made the capture's universe and keeps it (SAME_X4_KEEP_ENV), else ''."""
+def foreign_lines(lobby_game, environ=None, again=None):
+    """The session config's line enabling the fail-closed floor rebuild (native_gate_again_foreign) whenever this X4
+    is reused across rounds (`again`) or made a capture's universe (`foreign`) with capture-keep on, else ''."""
+    is_again = bool(getattr(lobby_game, 'again', False)) if again is None else bool(again)
+    if is_again:
+        return FOREIGN_LINE
     return FOREIGN_LINE if getattr(lobby_game, 'foreign', False) and same_x4_keep(environ) else ''
 
 
@@ -161,6 +166,7 @@ MENU_NOW_FILE, ARM_AGAIN_FILE = 'x4lan-menu-now.txt', 'x4lan-arm-again.txt'
 HANDED = [None]               # the LobbyGame kept for the next round (hand_over -> run_rounds)
 INPLACE_PAGE_STATE = ("return {phase = 'starting', lines = {'Resync: the continued game loads in this X4: it stays "
                       "open.'}}\n")
+TO_PAGE_STATE = "return {phase = 'idle', lines = {'Back on the Multiplayer page.'}}\n"
 # The leave for the start menu (to_start_menu), live 13 Dec (0.26.5.9): X4 reloaded its UI 0.4 s after the resync's end, the
 # probe lost its ended page and never read the menu word, and the player saw nothing for 120 s before the restart. Now the
 # page says what happens every few seconds, and the wait ends early when X4 will not get there by itself.
@@ -301,25 +307,32 @@ def copy_name(n):
     return f'x4lan_gate_64_{n}.dll'
 
 
-def make_copies(target, log=print):
-    """The gate DLL's copies beside it in the extension `target` (the missing ones; one X4 has loaded may not be
-    written). True when every copy is there."""
+def make_copies(target, log=print, played=None):
+    """Provision missing gate DLL copies lazily beside x4lan_gate_64.dll (never overwrites one X4 may have loaded):
+    only ensures `played + 1` and `played + 2` (clamped to 2..INPLACE_COPIES+1) exist instead of copying all
+    INPLACE_COPIES upfront. True when every needed copy is there."""
     native = Path(target) / 'native'
     dll = native / 'x4lan_gate_64.dll'
     if not dll.is_file():
         return False
+    base = 1 if played is None else max(1, int(played))
+    needed = [n for n in (base + 1, base + 2) if 2 <= n <= INPLACE_COPIES + 1]
+    if not needed:
+        return True
     made = 0
-    for n in range(2, INPLACE_COPIES + 2):
+    dll_size = dll.stat().st_size
+    for n in needed:
         copy = native / copy_name(n)
-        if copy.is_file() and copy.stat().st_size == dll.stat().st_size:
+        if copy.is_file() and copy.stat().st_size == dll_size:
             continue
         part = copy.with_name(copy.name + '.part')
         shutil.copyfile(dll, part)
         part.replace(copy)
         made += 1
     if made:
-        log(f'lobby: {made} gate DLL copies made for the resyncs in place ({INPLACE_COPIES} in all)')
-    return all((native / copy_name(n)).is_file() for n in range(2, INPLACE_COPIES + 2))
+        log(f'lobby: {made} gate DLL copy/copies made for the resyncs in place (copy {", ".join(map(str, needed))}; '
+            f'up to {INPLACE_COPIES} in all)')
+    return all((native / copy_name(n)).is_file() for n in needed)
 
 
 def log_size(path):
@@ -448,16 +461,23 @@ def root_tag(path):
     return match.group(1).decode('ascii', 'replace') if match else ''
 
 
-def starts_late_ok(name, path):
+def starts_late_ok(name, path, loaded_once=False):
     """A file X4 finds when it is put into the extension after X4 started: anything X4 reads only when the session
-    starts (ui/, native/, the launcher's files), an MD script or MD patch (md/: listed live, the patch path not cached
-    before the first game load), a new AI script (aiscripts/, not a <diff>: listed live). Not: a patch of an AI script, a
-    library, or another extension's file (their paths are looked up, and a missing one is remembered)."""
+    starts (ui/, native/, the launcher's files), a new MD script (md/, not a <diff>: listed live), an MD patch
+    before any game has loaded (not cached in g_FileIO+0xc0 before the first load; once a game or capture has loaded,
+    an MD <diff> patch not in start_files is fail-closed because g_FileIO+0xc0 cached its absence), and a new AI script
+    (aiscripts/, not a <diff>: listed live). Not: a patch of an AI script, a library, or another extension's file
+    (their paths are looked up, and a missing one is remembered)."""
     if name.startswith(RUNTIME_PREFIXES) or name in LAUNCHER_FILES or '/' not in name and not name.endswith('.xml'):
         return True
     parts = name.split('/')
     if parts[0] == 'md' and len(parts) == 2:
-        return True
+        if not loaded_once:
+            return True
+        try:
+            return root_tag(path) != 'diff'
+        except OSError:
+            return False
     if parts[0] == 'aiscripts' and len(parts) == 2:
         try:
             return root_tag(path) != 'diff'
@@ -468,6 +488,29 @@ def starts_late_ok(name, path):
 
 LAST_FORM = 'last-played.json'   # in the kit's sessions folder: the game this kit played last (LobbyBackend.note_played)
 
+# Every stock base and DLC start-story script path (tools/dev/native_gate_session_start.py story_files): empty <diff/>
+# placeholders are placed at startup so hosting/joining any story start after a non-story start needs 0 restarts.
+STOCK_STORY_PATCH_PATHS = (
+    'md/gs_boso.xml',
+    'md/gs_discover.xml',
+    'md/gs_fight.xml',
+    'md/gs_intro.xml',
+    'md/gs_scientist.xml',
+    'md/gs_trade.xml',
+    'md/gs_tutorial.xml',
+    'md/gs_workshop.xml',
+    'extensions/ego_dlc_boron/md/gs_boron1.xml',
+    'extensions/ego_dlc_boron/md/gs_boron2.xml',
+    'extensions/ego_dlc_mini_01/md/gs_hyperion.xml',
+    'extensions/ego_dlc_mini_02/md/gs_dlc_mini_02.xml',
+    'extensions/ego_dlc_pirate/md/gs_pirate1.xml',
+    'extensions/ego_dlc_pirate/md/gs_pirate2.xml',
+    'extensions/ego_dlc_split/md/gs_split1.xml',
+    'extensions/ego_dlc_split/md/gs_split2.xml',
+    'extensions/ego_dlc_terran/md/gs_terran1.xml',
+    'extensions/ego_dlc_terran/md/gs_terran2.xml',
+)
+
 
 def story_overlay(overlay):
     """True for a story session's overlay: X4 loads its extension after the DLCs (extension.CONTENT_STORY)."""
@@ -475,17 +518,15 @@ def story_overlay(overlay):
 
 
 def release_patch_paths():
-    """The patch paths of this release's sessions that X4 must find when it starts (starts_late_ok says no): the session
-    defaults' patches of stock AI scripts (tools/dev/native_gate_defaults.py MD_PATCHES; its MD patches may come late).
-    LobbyGame.launch puts an empty <diff/> at each one the extension lacks before X4 starts, so that an X4 started without
-    a session's files (a new install's page) takes any session of the release in place. 9 Dec: a fresh kit's first Host
-    and Continue each started X4 again for aiscripts/build.shiptrader.xml."""
+    """Every patch path of this release's sessions that X4 may look up: ALL paths in native_gate_defaults.MD_PATCHES
+    (including md/*.xml, since g_FileIO+0xc0 negatively caches missing md/*.xml paths after the first game load) plus
+    all stock base and DLC start-story patch paths (extensions/ego_dlc_*/md/gs_*.xml). LobbyGame.launch and
+    steamplay.write_menu put an empty <diff/> at each missing path before X4 starts."""
     dev = str(session.ROOT / 'tools/dev')
     if dev not in sys.path:
         sys.path.insert(0, dev)
     import native_gate_defaults
-    return tuple(sorted(name for name, source in native_gate_defaults.MD_PATCHES.items()
-                        if not starts_late_ok(name, Path(dev) / source)))
+    return tuple(sorted(set(native_gate_defaults.MD_PATCHES) | set(STOCK_STORY_PATCH_PATHS)))
 
 
 def start_manifest(target, names):
@@ -595,6 +636,8 @@ class LobbyGame:
         self.foreign = False       # this X4 process made a capture's new game (same_x4_capture): see SAME_X4_KEEP_ENV
         self.ids_spent = False     # this X4 process refused its runtime IDs at a game's start (note_ids_refused)
         self.again = False         # kept from the last round (hand_over): its next session takes the next DLL copy
+        self.join_again = False    # preserved `again` flag for drop-in join after inplace_prepare clears self.again
+        self.capture_import_file = None   # customgamestart/<name>.xml written for same-X4 import_start capture
         self.log_from = None       # (generation, byte offset): this X4's log is read from there (a kept X4)
         self.requests_from = None  # (generation, byte offset): the page's requests count from there (a kept X4: its menu)
 
@@ -706,8 +749,9 @@ class LobbyGame:
             why = started_with_refusal(hashes, self.view)
             if why is not None:
                 return why
+        loaded_once = bool(getattr(self, 'played', 0) or getattr(self, 'foreign', False))
         for name in sorted(overlay_install_files(overlay)):
-            if name not in self.start_files and not starts_late_ok(name, overlay / name):
+            if name not in self.start_files and not starts_late_ok(name, overlay / name, loaded_once=loaded_once):
                 return f'{name} is a patch path this X4 did not have when it started'
         if int(seed) != self.seed and not self.can_force_seed():
             return 'the session has another seed, and this X4 cannot be told it'
@@ -751,7 +795,7 @@ class LobbyGame:
                 continue
             if (extension.BASE / name).is_file():   # the base's own file, which the previous overlay had replaced
                 shutil.copyfile(extension.BASE / name, path)
-            elif name in self.start_files and not starts_late_ok(name, path):
+            elif name in self.start_files and not starts_late_ok(name, path, loaded_once=True):
                 path.write_text(PLACEHOLDER, encoding='utf-8')   # X4 knows this path: it stays, and does nothing
             else:
                 path.unlink()
@@ -773,15 +817,28 @@ class LobbyGame:
                 why = 'the game\'s mods are not the ones this X4 started with'
             return why
 
-    def capture_install(self, overlay, gamestart, seed, tail=''):
+    def capture_install(self, overlay, gamestart, seed, tail='', import_start=None):
         """The capture overlay's files into the running extension (the previous form's own ones out), its seed told,
         and ui/config.lua the capture's: a session config, so the page's Lua runs its files at the 'capture' phase and
-        again in the new game's UI; x4ls_autostart starts the new game from the start menu."""
+        again in the new game's UI; x4ls_autostart starts the new game from the start menu (with x4ls_autostart_import
+        when slot 1 has a custom start card)."""
         with self.lock:
             files = self.install_in_place(Path(overlay), int(seed))
             shutil.copyfile(Path(session.__file__).with_name('autostart.lua'), self.target / CAPTURE_AUTOSTART)
             self.form_files.add(CAPTURE_AUTOSTART)
+            import_line = ''
+            if import_start:
+                name, xml_text = str(import_start[0]), str(import_start[1])
+                if not name or '/' in name or '\\' in name or '..' in name:
+                    raise ValueError(f'unsafe import_start name: {name!r}')
+                folder = profile.profile_dir(self.profile_id) / 'customgamestart'
+                folder.mkdir(parents=True, exist_ok=True)
+                xml_path = folder / f'{name}.xml'
+                xml_path.write_text(xml_text, encoding='utf-8')
+                self.capture_import_file = xml_path
+                import_line = f'X4LAN_CONFIG.x4ls_autostart_import = "{name}"\n'
             tail = (f'X4LAN_CONFIG.x4ls_autostart = "{gamestart}"\n' + (tail or '')
+                    + import_line
                     + 'X4LAN_CONFIG.native_gate_snapshot_menu_after = true\n')
             text = (extension.config_text(overlay, 1, 0, '0' * 32, 1, profile_id=self.profile_id, config_tail=tail)
                     + f'X4LAN_CONFIG.lobby = {{files = {lobby.lua_list([*files, CAPTURE_AUTOSTART])}, session = true}}\n')
@@ -802,6 +859,10 @@ class LobbyGame:
             if self.target is not None:
                 self.drop_files(self.form_files)
                 self.form_files = set()
+            import_file = getattr(self, 'capture_import_file', None)
+            if import_file is not None:
+                Path(import_file).unlink(missing_ok=True)
+                self.capture_import_file = None
 
     # A capture X4 beside this one (host-norestart-1): the page's X4 waits in its start menu, and most of its working set
     # can go to the page file while it waits (its commit stays charged: only RAM is given back).
@@ -815,14 +876,16 @@ class LobbyGame:
         return max(0, int(used['ws']) - netkit.TRIM_KEEP_GIB * (1 << 30)) if used else 0
 
     def trim(self):
-        """This X4's working set emptied (Windows' EmptyWorkingSet; this lobby's own X4 process only). Its pages come
-        back as it touches them again."""
+        """This X4's working set emptied (Windows' EmptyWorkingSet / SetProcessWorkingSetSizeEx; this lobby's own X4
+        process only). Its pages come back as it touches them again."""
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 return False
             pid = self.proc.pid
         before = netkit.process_memory(pid)
         done = netkit.empty_working_set(pid)
+        if not done and sys.platform == 'win32' and pid:
+            done = _empty_working_set_win32(pid)
         after = netkit.process_memory(pid)
         if before and after:
             self.log(f'host: page X4 pid {pid} working set {before["ws"] / (1 << 30):.1f} -> {after["ws"] / (1 << 30):.1f} GB'
@@ -865,6 +928,8 @@ class LobbyGame:
                 # the in-place switches, as every session of the release (the host's too): with them the probe of a kept
                 # X4 takes its next gate DLL copy (J4 14 Dec: without them the spent copy refused the join)
                 config += inplace_lines(int(getattr(self, 'inplace_left', 0) or 0))
+                config += foreign_lines(self, again=getattr(self, 'join_again', False))
+                self.join_again = False
                 lobby.write_atomic(self.target / 'ui' / 'config.lua', config)
             except Exception as error:   # noqa: BLE001 - any failure: the hot join's own X4, said
                 self.log(f'lobby: the drop-in join starts X4 again: {type(error).__name__}: {error}')
@@ -1408,6 +1473,8 @@ class LobbyBackend(netplay.Backend):
             except netkit.KitError as error:
                 if cancelled is not None and cancelled.is_set():
                     raise
+                if not netkit.retry_alone(error):
+                    raise
                 self.log(f'lobby: this X4 did not make the session ({error}): the way of before')
         if self.game.open():
             if netkit.NO_SECOND_X4:
@@ -1488,7 +1555,11 @@ class LobbyBackend(netplay.Backend):
         try:
             staged = self.save_folder() / profile.SNAPSHOT_SLOT   # hn3 live: a session save staged in the page profile
             staged.unlink(missing_ok=True)   # stops the capture's Lua ('snapshot slot occupied'); a take stages it again
-            game_.capture_install(overlay, gamestart, seed, request.get('tail', ''))
+            import_start = request.get('import_start')
+            if import_start:
+                game_.capture_install(overlay, gamestart, seed, request.get('tail', ''), tuple(import_start))
+            else:
+                game_.capture_install(overlay, gamestart, seed, request.get('tail', ''))
         except Exception as error:   # noqa: BLE001 - nothing started yet: the page back, the capture X4 of before
             self.log(f'host: this X4 makes the capture: no ({type(error).__name__}: {error})')
             game_.capture_back()
@@ -1792,9 +1863,15 @@ def next_round_options(o, result, log=print):
                                    load_wait=min(int(getattr(o, 'load_wait', 30) or 30), rejoin.LOAD_WAIT_S))
     if not (getattr(o, 'player_closes', False) and isinstance(result, dict) and result.get('to_page')):
         return None
-    log('lobby: back to the Multiplayer page: X4 starts again on the page')
-    progress.begin('page')   # no X4 window until it is back on the page: the window says so
-    return dataclasses.replace(o, request='', auto='', page_first=False, restarted='')
+    if result.get('inplace'):
+        log('lobby: back to the Multiplayer page in place: X4 stays open on the page')
+    else:
+        log('lobby: back to the Multiplayer page: X4 starts again on the page')
+        progress.begin('page')   # no X4 window until it is back on the page: the window says so
+    changes = {'request': '', 'auto': '', 'page_first': False, 'restarted': ''}
+    if hasattr(o, 'rejoin'):
+        changes['rejoin'] = None
+    return dataclasses.replace(o, **changes)
 
 
 def run_once(o, log=print, kept=None):
@@ -1850,8 +1927,12 @@ def run_once(o, log=print, kept=None):
         record['views'].append(str(lobby_game.view))
         record['pids'].append(lobby_game.proc.pid)
         lobby.stamp_pid(record, lobby_game.proc.pid)
-        log(f'resync in place: this round plays in X4 pid {lobby_game.proc.pid} (kept open, session '
-            f'{lobby_game.played + 1} of this X4)')
+        if o.request or auto_request(o.auto):
+            log(f'resync in place: this round plays in X4 pid {lobby_game.proc.pid} (kept open, session '
+                f'{lobby_game.played + 1} of this X4)')
+        else:
+            log(f'lobby: back on the Multiplayer page in X4 pid {lobby_game.proc.pid} (kept open, session '
+                f'{lobby_game.played + 1} next)')
     else:
         lobby_game = LobbyGame(o, install, lanes / f'c{o.lane}', o.lane, run_dir, record, save_record, log)
     save_record()
@@ -1955,7 +2036,8 @@ def game_over(flow, result, run_dir, handed, log, beside=False):
     if not handed and not beside:
         flow.game_over(result, run_dir)
         return None
-    hold = hold_report() if report_hold_on() else None
+    is_to_page = isinstance(result, dict) and bool(result.get('to_page')) and not result.get('rejoin')
+    hold = hold_report() if report_hold_on() and not is_to_page else None
     if hold is not None and callable(getattr(flow, 'end_now', None)):   # its quick part now (netplay.Flow.end_now)
         try:
             flow.end_now(run_dir)
@@ -2023,6 +2105,61 @@ def hold_for_page_picks(o, flow, lobby_game, log, picks=None, clock=time.monoton
     return 'timeout'
 
 
+def _empty_working_set_win32(pid):
+    """Best-effort working-set trim on Windows via psapi.EmptyWorkingSet / SetProcessWorkingSetSizeEx."""
+    if sys.platform != 'win32' or not pid:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    try:
+        kernel = ctypes.windll.kernel32
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x0400 | 0x0100, False, int(pid))   # QUERY_INFORMATION | SET_QUOTA
+        if not handle:
+            return False
+        try:
+            try:
+                psapi = ctypes.windll.psapi
+                if psapi.EmptyWorkingSet(wintypes.HANDLE(handle)):
+                    return True
+            except (OSError, AttributeError):
+                pass
+            size_max = ctypes.c_size_t(-1)
+            return bool(kernel.SetProcessWorkingSetSizeEx(wintypes.HANDLE(handle), size_max, size_max, 0))
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+    except (OSError, AttributeError):
+        return False
+
+
+def activate_chosen_mods(install, log=print):
+    """When x4ls lobby boots to the Multiplayer page with no initial request, activate the user's persisted
+    mods.chosen() before launching X4 if non-empty and all chosen mods are installed & valid, so repeat modded hosting
+    needs 0 mod-change restarts. Returns the activated record (or [] if skipped / missing)."""
+    if mods.key():
+        return mods.active_record()
+    if not install or not Path(install).is_dir():
+        return []
+    try:
+        names = mods.chosen()
+    except OSError:
+        return []
+    if not names:
+        return []
+    try:
+        cache = mods.default_cache()
+        entries, missing = mods.host_entries(install, names, cache)
+        cache.save()
+    except (OSError, mods.ModError) as error:
+        log(f'lobby: chosen mods not pre-activated at boot ({error})')
+        return []
+    if missing or not entries:
+        return []
+    record = mods.activate(entries)
+    log('lobby: pre-activated chosen mods at boot: ' + ', '.join(m['folder'] for m in record))
+    return record
+
+
 def wait_for_start(o, flow, lobby_game, backend, log, pump=None):
     """The menu: X4 started (unless the first request hosts: its job starts X4 with the session), the requests, until
     a session starts or X4 is closed. (result, SessionStart or None). A round in an X4 kept from the last one (resync in
@@ -2030,14 +2167,19 @@ def wait_for_start(o, flow, lobby_game, backend, log, pump=None):
     restart of before (InPlaceGuard): never a player left at 'Joining the game'."""
     first = o.request or auto_request(o.auto)
     first_request = netplay.parse_request(first) if first else None
+    kept_open = getattr(lobby_game, 'again', False) is True and lobby_game.open()
     kept = first and getattr(lobby_game, 'again', False) is True   # an X4 kept from the last round (hand_over)
     guard = InPlaceGuard(flow, lobby_game, first, log, pump) if kept else None
     # A first host, continue or join (the Steam helper's hand-over, x4ls host, x4ls join, the round after a restart after
     # a desync: rejoin.py) starts no X4 of its own here: its job
     # starts X4 with the session, so the player's one restart goes straight into the game. (A first join used to start
     # the page first and then X4 again with the session: two X4s for one join.) If the job fails before that, the page
-    # is started below to say why.
-    if first_request is None or not (first_request.kind in ('HOST', 'CONTINUE') or first_request.joins) or getattr(o, 'page_first', False):
+    # is started below to say why. When returning to the Multiplayer page in place (kept_open), X4 is already open at
+    # its start menu so no restart or lobby_game.start() is needed.
+    if not kept_open and (first_request is None or not (first_request.kind in ('HOST', 'CONTINUE') or first_request.joins)
+                          or getattr(o, 'page_first', False)):
+        if first_request is None:
+            activate_chosen_mods(getattr(lobby_game, 'install', None), log)
         lobby_game.start(backend.default_form())
     if first:
         hold_for_page_picks(o, flow, lobby_game, log)
@@ -2056,8 +2198,8 @@ def wait_for_start(o, flow, lobby_game, backend, log, pump=None):
             return {'outcome': 'closed', 'ended': 'single-player'}, None
         if guard is not None:
             guard.check(backend)
-        if not lobby_game.started_once and not lobby_game.busy and flow.state.phase in ('idle', 'error'):
-            lobby_game.start(backend.default_form())   # the first host failed before X4 was started: show why
+        if not lobby_game.started_once and not lobby_game.busy and flow.state.phase in ('idle', 'error', 'hosting', 'waiting'):
+            lobby_game.start(backend.default_form())   # failed before X4 started, or lobby-first waiting room needs X4 open
         if o.lobby_timeout and time.time() - started > o.lobby_timeout:
             return {'outcome': 'failed', 'ended': f'no game within {o.lobby_timeout} s'}, None
 
@@ -2294,7 +2436,7 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
     log_from = log_size(lobby_game.log_path) if again else None   # a kept X4: the last round's rows are read already
     left = inplace_prepare(lobby_game, start, again, log)
     text += inplace_lines(left)
-    text += foreign_lines(lobby_game)   # this X4 made the capture's universe: the arm's floor
+    text += foreign_lines(lobby_game, again=again)   # fail-closed floor rebuild for reused or capture-kept X4
     lobby.write_atomic(lobby_game.target / 'ui/config.lua', text)
     installed = run_dir / f'client{o.lane}' / 'installed'
     installed.mkdir(parents=True, exist_ok=True)
@@ -2373,7 +2515,7 @@ def inplace_prepare(lobby_game, start, again, log):
     if not inplace_on():
         return 0
     try:
-        ok = make_copies(lobby_game.target, log)
+        ok = make_copies(lobby_game.target, log, played=lobby_game.played)
     except OSError as error:
         log(f'resync in place: the gate DLL copies could not be made: {error}')
         ok = False
@@ -2381,13 +2523,18 @@ def inplace_prepare(lobby_game, start, again, log):
 
 
 def hand_over(o, flow, lobby_game, result, log):
-    """A round that ended for a resync or restart (its result's rejoin, and a next round to come): this X4 stays open
-    for that round (module text, INPLACE_SWITCH). True when it waits at its start menu with the page; False when it
-    closes as before (said on the page and in the log: never a silent restart)."""
+    """A round that ended for a resync/restart (result['rejoin']) OR "Back to the Multiplayer page" (result['to_page']
+    with --player-closes): this X4 stays open at its start menu and is handed over via HANDED[0] (module text,
+    INPLACE_SWITCH). True when it waits at its start menu with the page; False when it closes as before (said on the
+    page and in the log: never a silent restart)."""
+    is_rejoin = False
+    is_to_page = False
     try:
-        if not isinstance(result, dict) or not isinstance(result.get('rejoin'), dict):
+        if not isinstance(result, dict):
             return False
-        if not rejoin.next_round(result, result.get('rejoin_info')):
+        is_rejoin = isinstance(result.get('rejoin'), dict) and bool(rejoin.next_round(result, result.get('rejoin_info')))
+        is_to_page = not is_rejoin and bool(getattr(o, 'player_closes', False)) and bool(result.get('to_page'))
+        if not is_rejoin and not is_to_page:
             return False
         if not inplace_on():   # X4MP_INPLACE=0: the restart of 0.26.5.1, with its own words (no 'this time')
             return False
@@ -2395,15 +2542,15 @@ def hand_over(o, flow, lobby_game, result, log):
         # graphics device that X4 rebuilt with Streamline active (the Watch saw the SLHelper row; forced rebuilds survived
         # in place, F2), unless X4MP_LOST_DEVICE_RESTART=1: the player is told once that DLSS stays off (lost_device_seen).
         why = None
-        if result['rejoin'].get('streamline'):
+        if is_rejoin and result['rejoin'].get('streamline'):
             if lost_device_restart_on():
                 why = 'X4 rebuilt its graphics device with NVIDIA Streamline active'
             else:
                 lost_device_seen(lobby_game, log)
         after_menu = free_after_menu_on()
         if why is None and lobby_game.target is not None:
-            try:   # self-heal missing gate DLL copies before preflight refusal (never overwrites loaded copies)
-                make_copies(lobby_game.target, log)
+            try:   # lazily provision / self-heal next gate DLL copies before preflight refusal
+                make_copies(lobby_game.target, log, played=int(getattr(lobby_game, 'played', 0) or 0))
             except OSError:
                 pass
         if why is None:
@@ -2414,20 +2561,30 @@ def hand_over(o, flow, lobby_game, result, log):
         # SESSION_ENDED when its Watch ends, so give it the usual time to reach the menu.
         # The host's own SESSION_ENDED row can come after its Watch ended (live 13 Dec, norestart-14: the relay's end
         # at 06:36:01, the row written seconds later, after the save hold): wait for it in this round's rows first.
-        if why is None and result['rejoin'].get('role') == 'host' and result.get('session_ended') == {}:
+        if why is None and is_rejoin and result['rejoin'].get('role') == 'host' and result.get('session_ended') == {}:
             if not host_end_seen(lobby_game, result.get('log_start', log_start(lobby_game)), log):
                 why = 'X4 did not confirm the end of the saved session'
         if why is None:
-            why = to_start_menu(o, lobby_game, log, since=result.get('log_start'))
-        if why is None:
+            why = to_start_menu(o, lobby_game, log, since=result.get('log_start'), to_page=is_to_page)
+        if why is None and is_rejoin:
             rejoin.resync_step(log, 'start_menu')
         if why is None and after_menu:
+            trim = getattr(lobby_game, 'trim', None)
+            if callable(trim):
+                try:
+                    trim()
+                except Exception:   # noqa: BLE001 - best-effort working-set trim before RAM check
+                    pass
             why = free_refusal_at_menu(log, pid=getattr(getattr(lobby_game, 'proc', None), 'pid', None))
         if why is None:
             HANDED[0] = lobby_game
             return True
     except Exception as error:   # noqa: BLE001 - every failure falls back to the restart of before
         why = f'{type(error).__name__}: {error}'
+    if is_to_page:
+        log(f'{netkit.RESTART_MARK}: back to the Multiplayer page in place not possible this time ({why}): '
+            'X4 closes and starts again on the page')
+        return False
     log(f'{netkit.RESTART_MARK}: resync in place not possible this time ({why}): X4 closes and comes back by itself')
     rejoin.resync_step(log, 'x4_restart')
     try:
@@ -2548,11 +2705,13 @@ def inplace_refusal(lobby_game, free=True):
         return 'X4 is not running'
     if getattr(lobby_game, 'ids_spent', False):
         return IDS_SPENT
-    left = INPLACE_COPIES + 1 - int(getattr(lobby_game, 'played', 0) or 0)
+    played = int(getattr(lobby_game, 'played', 0) or 0)
+    left = INPLACE_COPIES + 1 - played
     if left < 1:
         return f'all {INPLACE_COPIES} gate DLL copies of this X4 are used: a new X4 has {INPLACE_COPIES} again'
     native = Path(lobby_game.target) / 'native'
-    if not all((native / copy_name(n)).is_file() for n in range(2, INPLACE_COPIES + 2)):
+    next_copy = max(2, played + 1)
+    if not (native / copy_name(next_copy)).is_file():
         return 'the gate DLL copies are missing'
     if not free:
         return None
@@ -2608,19 +2767,21 @@ def memory_refusal(why):
     return isinstance(why, str) and (why.startswith('memory: ') or why.endswith('GB of memory free'))
 
 
-def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None):
+def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None, to_page=False):
     """The page's config back, the menu word to the probe: X4 leaves the ended game for its start menu (Exit to main
-    menu). None when it got there (or was already there: MP_MENU_AT_START after `since`), else why not."""
+    menu). None when it got there (or was already there: MP_MENU_AT_START after `since`), else why not. to_page:
+    returning to the idle Multiplayer page rather than an automatic resync."""
     wait_s = INPLACE_MENU_WAIT_S if wait_s is None else wait_s
     folder = profile.profile_dir(lobby_game.profile_id)
     path = lobby_game.log_path
+    menu_state = TO_PAGE_STATE if to_page else INPLACE_PAGE_STATE
     with lobby_game.lock:
         start = log_size(path)
         already_at_start = (since is not None and log_find(path, MENU_AT_START_ROW, since) is not None)
         # the page at the start menu: never the ended round's state (its 'session' phase would make the page run the
         # session's files with the page's config: refused, and not tried again in that UI state); the next round's
         # pump writes the new one
-        lobby.write_atomic(lobby_game.target / 'lobby' / 'state.lua', INPLACE_PAGE_STATE)
+        lobby.write_atomic(lobby_game.target / 'lobby' / 'state.lua', menu_state)
         lobby.write_atomic(lobby_game.target / 'ui' / 'config.lua',
                            lobby.lobby_config(lobby_game.files, o.show, False, netplay=True, single=lobby_game.single()))
         (folder / ARM_AGAIN_FILE).unlink(missing_ok=True)
@@ -2632,10 +2793,11 @@ def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None):
         lobby_game.again = True
         lobby_game.log_from = (lobby_game.generation, since)
         lobby_game.requests_from = (lobby_game.generation, start)
-        log(f'resync in place: X4 pid {lobby_game.proc.pid} is already at its start menu: the next round takes the '
-            'continued game in place')
+        log(f'{"lobby" if to_page else "resync in place"}: X4 pid {lobby_game.proc.pid} is already at its start menu'
+            + (': back on the Multiplayer page' if to_page else ': the next round takes the continued game in place'))
         return None
-    log(f'resync in place: X4 pid {lobby_game.proc.pid} leaves the game for its start menu and stays open')
+    log(f'{"lobby" if to_page else "resync in place"}: X4 pid {lobby_game.proc.pid} leaves the game for its start menu '
+        'and stays open')
     began = time.time()
     end = began + wait_s
     told = checked = 0
@@ -2657,30 +2819,34 @@ def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None):
                     return why
             if now - began >= told + INPLACE_PAGE_EVERY_S:   # the page's line: what happens, how long it took so far
                 told = now - began
-                lobby.write_atomic(lobby_game.target / 'lobby' / 'state.lua', leaving_state(told))
+                lobby.write_atomic(lobby_game.target / 'lobby' / 'state.lua', leaving_state(told, to_page=to_page))
             time.sleep(poll_s)
     finally:
         (folder / MENU_NOW_FILE).unlink(missing_ok=True)
     if told:
-        lobby.write_atomic(lobby_game.target / 'lobby' / 'state.lua', INPLACE_PAGE_STATE)   # the start menu's page as before
+        lobby.write_atomic(lobby_game.target / 'lobby' / 'state.lua', menu_state)   # the start menu's page as before
     lobby_game.again = True
     lobby_game.log_from = (lobby_game.generation, start)
     lobby_game.requests_from = (lobby_game.generation, menu)   # the ended game's LEAVE is before it (request_start)
-    log(f'resync in place: X4 pid {lobby_game.proc.pid} is at its start menu: the next round takes the continued game '
-        'in place')
+    log(f'{"lobby" if to_page else "resync in place"}: X4 pid {lobby_game.proc.pid} is at its start menu'
+        + (': back on the Multiplayer page' if to_page else ': the next round takes the continued game in place'))
     return None
 
 
-def leaving_text(seconds):
+def leaving_text(seconds, to_page=False):
     """The page's words while X4 leaves the ended game for its start menu (plain words for the player)."""
+    if to_page:
+        return (f'Returning to the Multiplayer page ({int(seconds)} s so far): this X4 stays open. Nothing to press.')
     return (f'Resync: this X4 is leaving the game for its start menu ({int(seconds)} s so far). Then the continued game '
             'loads in this X4, which stays open. Nothing to press.')
 
 
-def leaving_state(seconds):
+def leaving_state(seconds, to_page=False):
     """lobby/state.lua while X4 leaves: the start menu's phase (never the ended round's 'session') with the resync under
     way and its words, which the ended page shows and a second Resync press or /resync answers with."""
-    text = leaving_text(seconds)
+    text = leaving_text(seconds, to_page=to_page)
+    if to_page:
+        return lobby.state_text(time.time(), 'starting', [text])
     return lobby.state_text(time.time(), 'starting', [text], resync={'phase': 'leaving', 'text': text, 'running': True})
 
 
@@ -2851,6 +3017,7 @@ def late_join(o, flow, lobby_game, start, log):
         # a kept X4 (X4MP_INPLACE_JOIN): its next gate DLL copy, as a continued round's (J3 13 Dec: the drop-in ran in
         # the last session's copy, whose steps were issued: the probe's 'join pctl refused'); armed now, the join's
         # load comes with its save
+        lobby_game.join_again = True
         lobby_game.inplace_left = inplace_prepare(lobby_game, SimpleNamespace(arm_at=int(time.time())), True, log)
     log(f'lobby: player {start.slot} of {start.clients} joins the running game at the relay {start.relay_host}:{start.port}')
 
@@ -2910,7 +3077,8 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
             steam.restore(o.state / 'steam-fix.json')   # as at every round's end: the next round fixes it again
         result.update(overlay=str(lobby_game.form.overlay if lobby_game.form else ''), run_dir=str(run_dir), inplace=True)
         (run_dir / 'summary.json').write_text(json.dumps(result, indent=2, default=str) + '\n')
-        log(f"{result['outcome']}: {run_dir} (X4 pid {lobby_game.proc.pid} stays open for the continued game)")
+        why_kept = 'the Multiplayer page' if result.get('to_page') and not result.get('rejoin') else 'the continued game'
+        log(f"{result['outcome']}: {run_dir} (X4 pid {lobby_game.proc.pid} stays open for {why_kept})")
         return
     with lobby_game.lock:
         lobby_game.busy = True

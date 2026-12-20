@@ -33,8 +33,6 @@ pub fn microseconds(ticks: u64) -> u64 {
 /// Count the ticks since `since` as spent in scope code, this tick and ever.
 pub fn count_spent(since: u64) {
     let spent = tsc().wrapping_sub(since);
-    let mut now = STATE.now.get();
-    now.self_ticks = now.self_ticks.wrapping_add(spent);
-    STATE.now.set(now);
+    STATE.now.self_ticks.set(STATE.now.self_ticks.get().wrapping_add(spent));
     STATE.self_ticks.set(STATE.self_ticks.get().wrapping_add(spent));
 }

@@ -21,8 +21,18 @@ pub const NAME_SLOTS: usize = 4096;
 pub const RING_ROWS: usize = 32_768;
 /// Generator steps script_rng_steps tries before it gives up.
 pub const STEP_LIMIT: u32 = 4096;
-/// Cached AI context identities (a power of two).
+/// Cached AI context identities (a power of two; 2-way set-associative).
 pub const AI_CACHE_SLOTS: usize = 16_384;
+/// Ways per set in the AI identity cache.
+pub const AI_CACHE_WAYS: usize = 2;
+/// Sets in the 2-way AI identity cache (8192 sets * 2 ways * 48 B = 768 KB).
+pub const AI_CACHE_SETS: usize = AI_CACHE_SLOTS / AI_CACHE_WAYS;
+/// Ways per set in the compact script-name cache.
+pub const SCRIPT_NAME_WAYS: usize = 2;
+/// Sets in the 2-way script-name cache (256 sets * 2 ways = 512 entries, ~56 KB).
+pub const SCRIPT_NAME_SETS: usize = 256;
+/// Sentinel generation for resolved KEY_CREATED entries: valid until flush_caches().
+pub const GEN_CREATED: u64 = u64::MAX;
 /// Cached runtime -> saved ID answers (a power of two).
 pub const SAVED_CACHE_SLOTS: usize = 4096;
 /// The owner of a scope keyed by option 2 ("\x7fUNMAPPD": above every saved ID, bit 63 clear).
@@ -280,6 +290,35 @@ impl Frame {
         self.mpp_slot.set(0);
         self.pad_end.set(0);
     }
+
+    /// Initialize only fields read on the fast path; skip zeroing 64-byte name and trace bounds
+    /// unless census/trace rows or a watch observer are active. Always NUL-terminates `id.name[0]`.
+    #[inline]
+    pub fn init_fast(&self, need_full: bool) {
+        if need_full {
+            self.clear();
+            return;
+        }
+        self.owner.set(Opaque::NULL);
+        self.key.set(0);
+        self.parent_key.set(0);
+        self.ordinal.set(0);
+        self.id.owner.set(0);
+        self.id.script.set(0);
+        self.id.program.set(0);
+        self.id.detail.set(0);
+        self.id.stream.set(0);
+        self.id.local.set(0);
+        self.id.kind.set(0);
+        self.id.instance.set(0);
+        self.id.created.set(0);
+        self.id.name.set_at(0, 0);
+        self.state.set(0);
+        self.seeded.set(0);
+        self.why.set(0);
+        self.exec.set(0);
+        self.mpp_slot.set(0);
+    }
 }
 
 /// One per-tick ordinal slot (C's script_rng_slot); UI thread.
@@ -436,67 +475,128 @@ impl RingRow {
     }
 }
 
-/// One tick's tallies (C's script_rng_tally), copied and cleared whole.
+/// One tick's tallies (C's script_rng_tally): cell-structured so hot entries update individual
+/// fields in place without 128-byte load/store copies.
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Tally {
     /// The tick tallied.
-    pub tick: u64,
+    pub tick: Cell<u64>,
     /// Known generator steps of its keyed scopes.
-    pub draws: u64,
+    pub draws: Cell<u64>,
     /// Sum of the mixed keys.
-    pub keyset: u64,
+    pub keyset: Cell<u64>,
     /// Sum of the mixed (key, draws) pairs.
-    pub drawset: u64,
+    pub drawset: Cell<u64>,
     /// TSC ticks spent in our scope code.
-    pub self_ticks: u64,
+    pub self_ticks: Cell<u64>,
     /// Mixed keys of outermost AI wakes only.
-    pub exec_keyset: u64,
+    pub exec_keyset: Cell<u64>,
     /// The boot phase tallied.
-    pub phase: u32,
+    pub phase: Cell<u32>,
     /// 1 once the tally is open.
-    pub open: u32,
+    pub open: Cell<u32>,
     /// Scopes entered.
-    pub entries: u32,
+    pub entries: Cell<u32>,
     /// Keyed outermost scopes.
-    pub outer: u32,
+    pub outer: Cell<u32>,
     /// Keyed child scopes.
-    pub child: u32,
+    pub child: Cell<u32>,
     /// Unkeyed outermost scopes (masked kinds excluded).
-    pub unkeyed: u32,
+    pub unkeyed: Cell<u32>,
     /// Keyed scopes whose steps were unknown.
-    pub unknown: u32,
+    pub unknown: Cell<u32>,
     /// Outermost AI wakes on this step.
-    pub exec_outer: u32,
+    pub exec_outer: Cell<u32>,
     /// Entry counts by source, including unkeyed scopes.
-    pub src: [u32; SOURCES as usize],
+    pub src: Cell<[u32; SOURCES as usize]>,
     /// C's padding at the end (zeroed where C zeroes the tally).
-    pub pad: u32,
+    pub pad: Cell<u32>,
 }
+x4::cell_struct!(Tally {
+    tick,
+    draws,
+    keyset,
+    drawset,
+    self_ticks,
+    exec_keyset,
+    phase,
+    open,
+    entries,
+    outer,
+    child,
+    unkeyed,
+    unknown,
+    exec_outer,
+    src,
+    pad
+});
 
 impl Tally {
-    /// C's memset to zero.
-    pub const ZERO: Tally = Tally {
-        tick: 0,
-        draws: 0,
-        keyset: 0,
-        drawset: 0,
-        self_ticks: 0,
-        exec_keyset: 0,
-        phase: 0,
-        open: 0,
-        entries: 0,
-        outer: 0,
-        child: 0,
-        unkeyed: 0,
-        unknown: 0,
-        exec_outer: 0,
-        src: [0; SOURCES as usize],
-        pad: 0,
-    };
+    /// An empty tally.
+    pub const fn new() -> Self {
+        Self {
+            tick: Cell::new(0),
+            draws: Cell::new(0),
+            keyset: Cell::new(0),
+            drawset: Cell::new(0),
+            self_ticks: Cell::new(0),
+            exec_keyset: Cell::new(0),
+            phase: Cell::new(0),
+            open: Cell::new(0),
+            entries: Cell::new(0),
+            outer: Cell::new(0),
+            child: Cell::new(0),
+            unkeyed: Cell::new(0),
+            unknown: Cell::new(0),
+            exec_outer: Cell::new(0),
+            src: Cell::new([0; SOURCES as usize]),
+            pad: Cell::new(0),
+        }
+    }
+
+    /// Clear every field to zero (called once per tick on roll).
+    pub fn clear(&self) {
+        self.tick.set(0);
+        self.draws.set(0);
+        self.keyset.set(0);
+        self.drawset.set(0);
+        self.self_ticks.set(0);
+        self.exec_keyset.set(0);
+        self.phase.set(0);
+        self.open.set(0);
+        self.entries.set(0);
+        self.outer.set(0);
+        self.child.set(0);
+        self.unkeyed.set(0);
+        self.unknown.set(0);
+        self.exec_outer.set(0);
+        self.src.set([0; SOURCES as usize]);
+        self.pad.set(0);
+    }
+
+    /// Copy every field from `other` (called once per tick on roll).
+    pub fn copy_from(&self, other: &Tally) {
+        self.tick.set(other.tick.get());
+        self.draws.set(other.draws.get());
+        self.keyset.set(other.keyset.get());
+        self.drawset.set(other.drawset.get());
+        self.self_ticks.set(other.self_ticks.get());
+        self.exec_keyset.set(other.exec_keyset.get());
+        self.phase.set(other.phase.get());
+        self.open.set(other.open.get());
+        self.entries.set(other.entries.get());
+        self.outer.set(other.outer.get());
+        self.child.set(other.child.get());
+        self.unkeyed.set(other.unkeyed.get());
+        self.unknown.set(other.unknown.get());
+        self.exec_outer.set(other.exec_outer.get());
+        self.src.set(other.src.get());
+        self.pad.set(other.pad.get());
+    }
 }
 
-/// A cached AI context identity (C's script_rng_ai_entry); UI thread, never a key input.
+/// Compact cached AI context identity (48 B, UI thread, never a key input).
+/// Script name/hash/header live in the separate 512-entry `script_name_cache`.
 #[repr(C)]
 pub struct AiEntry {
     /// The context; 0 empty.
@@ -509,16 +609,13 @@ pub struct AiEntry {
     pub runtime: Cell<u64>,
     /// The owner answered.
     pub owner: Cell<u64>,
-    /// The script's name hash.
-    pub hash: Cell<u64>,
-    /// 0 for a saved ID (never expires), else the created table's generation + 1.
+    /// 0 for KEY_SAVED (permanent), GEN_CREATED for KEY_CREATED (permanent until flush),
+    /// else created-table generation for KEY_NONE.
     pub generation: Cell<u64>,
-    /// The script's name header when cached.
-    pub header: Cell<[u8; HEADER_BYTES]>,
-    /// The script's name.
-    pub name: Cell<[c_char; NAME_BYTES]>,
 }
-x4::cell_struct!(AiEntry { context, entity, script, runtime, owner, hash, generation, header, name });
+x4::cell_struct!(AiEntry { context, entity, script, runtime, owner, generation });
+
+const _: () = assert!(size_of::<AiEntry>() == 48);
 
 impl AiEntry {
     /// An empty entry.
@@ -529,22 +626,50 @@ impl AiEntry {
             script: Cell::new(0),
             runtime: Cell::new(0),
             owner: Cell::new(0),
-            hash: Cell::new(0),
             generation: Cell::new(0),
-            header: Cell::new([0; HEADER_BYTES]),
-            name: Cell::new([0; NAME_BYTES]),
         }
     }
 
-    /// C's memset of the entry to zero.
+    /// Clear to empty.
     pub fn clear(&self) {
         self.context.set(0);
         self.entity.set(0);
         self.script.set(0);
         self.runtime.set(0);
         self.owner.set(0);
-        self.hash.set(0);
         self.generation.set(0);
+    }
+}
+
+/// Cached AI script descriptor -> (hash, name) entry, validated by the 32-byte name header.
+#[repr(C)]
+pub struct ScriptNameEntry {
+    /// The script descriptor pointer; 0 empty.
+    pub script: Cell<usize>,
+    /// The script's name hash.
+    pub hash: Cell<u64>,
+    /// The script's 32-byte name header when cached.
+    pub header: Cell<[u8; HEADER_BYTES]>,
+    /// The script's NUL-terminated name.
+    pub name: Cell<[c_char; NAME_BYTES]>,
+}
+x4::cell_struct!(ScriptNameEntry { script, hash, header, name });
+
+impl ScriptNameEntry {
+    /// An empty entry.
+    pub const fn new() -> Self {
+        Self {
+            script: Cell::new(0),
+            hash: Cell::new(0),
+            header: Cell::new([0; HEADER_BYTES]),
+            name: Cell::new([0; NAME_BYTES]),
+        }
+    }
+
+    /// Clear to empty.
+    pub fn clear(&self) {
+        self.script.set(0);
+        self.hash.set(0);
         self.header.set([0; HEADER_BYTES]);
         self.name.set([0; NAME_BYTES]);
     }

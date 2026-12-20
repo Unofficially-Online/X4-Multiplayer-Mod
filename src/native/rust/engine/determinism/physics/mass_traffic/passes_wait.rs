@@ -113,6 +113,16 @@ fn wait(pass: PassRef, task: Address, timeout: u32) -> bool {
     true
 }
 
+/// Record completion and seed the next RNG word for a pass already confirmed ready (idle) without waiting.
+pub fn finish_ready(pass: PassRef, tick: u64) -> bool {
+    if pass.fields().mode.get() == OFF {
+        return true;
+    }
+    pass.fields().wait_us.set(0);
+    pass.fields().joins.bump();
+    rng_point(pass, tick)
+}
+
 /// An absent task is normal while loading. A timed out task must never be seeded.
 pub fn join(pass: PassRef, tick: u64, timeout: u32, parked: bool) -> bool {
     if pass.fields().mode.get() == OFF {

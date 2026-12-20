@@ -39,13 +39,19 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     crate::presentation::render::render_rng::early::fields(row);
     row.u64("mode", u64::from(super::mode_now()));
     row.u64("objects", OBJECTS.load(Relaxed));
-    row.u64("bytes", BYTES.load(Relaxed));
     row.u64("copy_ns", COPY_NS.load(Relaxed));
-    row.u64("outside", OUTSIDE.load(Relaxed));
     row.u64("miss", MISSED.load(Relaxed));
-    row.u64("reuse", REUSED.load(Relaxed));
     row.u64("read", RECEIVED.load(Relaxed));
-    row.u64("mismatch", MISMATCH.load(Relaxed));
+    for (key, value) in [
+        ("bytes", BYTES.load(Relaxed)),
+        ("outside", OUTSIDE.load(Relaxed)),
+        ("reuse", REUSED.load(Relaxed)),
+        ("mismatch", MISMATCH.load(Relaxed)),
+    ] {
+        if value != 0 {
+            row.u64(key, value);
+        }
+    }
     super::wait::fields(row);
     super::events_lock::fields(row);
     super::tripwire::fields(row);

@@ -297,7 +297,7 @@ local gate=assert(package.loadlib(((type(cfg.extension_dir)=='string' and cfg.ex
 -- that plays is kept through the UI's reloads; a new one is taken at X4's start menu only.
 if cfg.native_gate_again and gate.spent and gate.spent()==1 then
  local again=cfg.native_gate_again
- assert(type(again)=='number' and again%1==0 and again>=1 and again<=8,'native_gate_again must be 1..8')
+ assert(type(again)=='number' and again%1==0 and again>=1 and again<=64,'native_gate_again must be 1..64')
  local f=require('ffi');pcall(f.cdef,'const char* GetGameStartName(void);')
  local menu=f.string(f.C.GetGameStartName())=='startmenu'
  -- At the start menu the copy whose session is over puts X4's read-only sections back first (gate.unhook, once; its
@@ -1190,7 +1190,7 @@ if cfg.native_gate_late_slots~=nil then
  local late,L=cfg.native_gate_late_slots,{ASK=4,HAND=12,made={},slots={}}
  assert(type(late)=='table','native_gate_late_slots must be {[k]=<16 hex digits>}')
  for k,saved in pairs(late) do
-  assert(type(k)=='number' and k%1==0 and k>=3 and k<=PILOT_SLOTS_MAX and type(saved)=='string' and #saved==16 and saved:match('^[0-9a-f]+$'),
+  assert(type(k)=='number' and k%1==0 and k>=2 and k<=PILOT_SLOTS_MAX and type(saved)=='string' and #saved==16 and saved:match('^[0-9a-f]+$'),
    'native_gate_late_slots: slot '..tostring(k))
   L.slots[#L.slots+1]=k
  end

@@ -12,3 +12,5 @@ mod stalls_sample;
 mod status_write;
 mod types;
 mod x4_needs;
+
+pub(crate) use join_apply::solo_async_active;

@@ -129,13 +129,19 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("park_n", PASSES.load(Ordering::Relaxed));
     row.u64("park_ns", WALL.load(Ordering::Relaxed));
     row.u64("park_cpu_ns", CPU.load(Ordering::Relaxed));
-    row.u64("park_cpu_missed", CPU_MISSED.load(Ordering::Relaxed));
     row.u64("park_miss", MISSES.load(Ordering::Relaxed));
-    row.u64("park_dup", REPEATS.load(Ordering::Relaxed));
-    row.u64("park_fault", FAULTS.load(Ordering::Relaxed));
-    row.u64("park_frames", u64::from(super::with_frames()));
-    row.u64("park_ring_defer", DEFERRED.load(Ordering::Relaxed));
-    row.u64("park_windowed", WINDOWED.load(Ordering::Relaxed));
+    for (key, value) in [
+        ("park_cpu_missed", CPU_MISSED.load(Ordering::Relaxed)),
+        ("park_dup", REPEATS.load(Ordering::Relaxed)),
+        ("park_fault", FAULTS.load(Ordering::Relaxed)),
+        ("park_frames", u64::from(super::with_frames())),
+        ("park_ring_defer", DEFERRED.load(Ordering::Relaxed)),
+        ("park_windowed", WINDOWED.load(Ordering::Relaxed)),
+    ] {
+        if value != 0 {
+            row.u64(key, value);
+        }
+    }
     crate::perf::background::window_fields(row);
 }
 

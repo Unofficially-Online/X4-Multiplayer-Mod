@@ -282,14 +282,25 @@ class SameX4Capture(unittest.TestCase):
         self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
 
     def test_the_foreign_line_only_for_the_kept_capture_x4(self):
-        # host-norestart-3: the session config tells the gate's runtime-ID arm (probe: runtime_ids_again mode 4/6)
-        game = mock.Mock(foreign=True)
+        # host-norestart-3 + Fix 1A: native_gate_again_foreign is enabled whenever `again` is true OR (`foreign` is
+        # true and capture-keep is on, which is now default ON unless disabled via SAME_X4_KEEP_ENV=0 or ZERO_RESTART=0).
+        game = mock.Mock(foreign=True, again=False)
+        self.assertEqual(netlobby.foreign_lines(game, {}),
+                         'X4LAN_CONFIG.native_gate_again_foreign = true\n')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '1'}),
                          'X4LAN_CONFIG.native_gate_again_foreign = true\n')
-        self.assertEqual(netlobby.foreign_lines(game, {}), '')   # off by default: X4 starts again
+        self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '0'}), '')
+        self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '0'}), '')
         game.foreign = False
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '1'}), '')
         self.assertEqual(netlobby.foreign_lines(object(), {netlobby.SAME_X4_KEEP_ENV: '1'}), '')
+        # Reused X4 (`again=True`): always emits native_gate_again_foreign = true (fail-closed floor rebuild)
+        game.again = True
+        self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '0'}),
+                         'X4LAN_CONFIG.native_gate_again_foreign = true\n')
+        game.again = False
+        self.assertEqual(netlobby.foreign_lines(game, {}, again=True),
+                         'X4LAN_CONFIG.native_gate_again_foreign = true\n')
 
     def test_a_save_of_another_seed_fails(self):
         self.x4_plays(['X4LS_AUTOSTART new game s', 'NATIVE_SNAPSHOT SAVED slot=save_009', 'Entering startmenu'])
@@ -320,9 +331,87 @@ class SameX4Capture(unittest.TestCase):
         self.assertEqual(self.shown, [])
         self.assertNotIn('session = true', (self.page.target / 'ui' / 'config.lua').read_text())
 
-    def test_off_by_default(self):
-        self.assertFalse(netlobby.same_x4_on({}))
-        self.assertTrue(netlobby.same_x4_on({netlobby.SAME_X4_ENV: '1'}))
+    def test_zero_restart_default_on_and_kill_switch(self):
+        self.assertTrue(netlobby.zero_restart_on({}))
+        self.assertTrue(netlobby.same_x4_on({}))
+        self.assertTrue(netlobby.same_x4_keep({}))
+        self.assertTrue(netlobby.again_join_on({}))
+        kill = {netlobby.ZERO_RESTART_SWITCH: '0'}
+        self.assertFalse(netlobby.zero_restart_on(kill))
+        self.assertFalse(netlobby.same_x4_on(kill))
+        self.assertFalse(netlobby.same_x4_keep(kill))
+        self.assertFalse(netlobby.again_join_on(kill))
+        self.assertFalse(netlobby.same_x4_on({netlobby.SAME_X4_ENV: '0'}))
+        self.assertTrue(netlobby.same_x4_on({netlobby.ZERO_RESTART_SWITCH: '0', netlobby.SAME_X4_ENV: '1'}))
+
+    def test_import_start_forwarded_and_cleaned_up_in_same_x4_capture(self):
+        xml = '<gamestart id="x4mp_card_1"/>\n'
+        self.page.capture_install(self.overlay, 'custom_budgeted', session.SESSION_SEED, import_start=('x4mp_card_1', xml))
+        config = (self.page.target / 'ui' / 'config.lua').read_text(encoding='utf-8')
+        self.assertIn('X4LAN_CONFIG.x4ls_autostart = "custom_budgeted"', config)
+        self.assertIn('X4LAN_CONFIG.x4ls_autostart_import = "x4mp_card_1"', config)
+        card_file = self.profile / 'customgamestart' / 'x4mp_card_1.xml'
+        self.assertTrue(card_file.is_file())
+        self.assertEqual(card_file.read_text(encoding='utf-8'), xml)
+        self.page.capture_clear()
+        self.assertFalse(card_file.exists())
+
+    def test_capture_handed_off_forwards_import_start(self):
+        made = self.folder.path / 'made.xml.gz'
+        made.write_bytes(b'save')
+        asked = []
+        ended = threading.Event()
+        self.addCleanup(ended.set)
+        handoff = self.folder.path / 'handoff_import'
+        threading.Thread(
+            target=netkit.serve_handoff,
+            args=(handoff, lambda req: asked.append(req) or {'outcome': 'saved', 'save': str(made), 'rows': []},
+                  ended, lambda text: None, 0.02),
+            daemon=True,
+        ).start()
+        out = self.folder.path / 'out_import' / 'session-save.xml.gz'
+        outcome = session.capture_handed_off(handoff, out, self.overlay, 'custom_creative', 4711, 30,
+                                             lambda text: None, poll_s=0.02,
+                                             import_start=('host_card', '<custom/>'))
+        self.assertEqual(outcome, 'saved')
+        self.assertEqual(asked[0]['import_start'], ['host_card', '<custom/>'])
+
+    def test_md_diff_patches_fail_closed_after_first_load(self):
+        (self.overlay / 'md' / 'unknown_patch.xml').write_text('<diff><add sel="/x"/></diff>\n', encoding='utf-8')
+        # Before first load: allowed (g_FileIO+0xc0 hasn't negatively cached md/*.xml yet)
+        self.page.played, self.page.foreign = 0, False
+        self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
+        # After first load or capture: unknown md <diff> patch fails closed
+        self.page.played = 1
+        self.assertIn('md/unknown_patch.xml is a patch path', self.page.refusal(self.overlay, session.SESSION_SEED))
+        self.page.played, self.page.foreign = 0, True
+        self.assertIn('md/unknown_patch.xml is a patch path', self.page.refusal(self.overlay, session.SESSION_SEED))
+        # Once present at startup (start_files / placeholders): allowed!
+        self.page.start_files.add('md/unknown_patch.xml')
+        self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
+
+    def test_activate_chosen_mods_at_boot(self):
+        install = self.folder.path / 'x4_install'
+        mod_dir = install / 'extensions' / 'cool_mod'
+        mod_dir.mkdir(parents=True)
+        (mod_dir / 'content.xml').write_text('<content id="cool_mod" name="Cool Mod" version="100"/>', encoding='utf-8')
+        (mod_dir / 'md').mkdir()
+        (mod_dir / 'md' / 'cool.xml').write_text('<mdscript name="Cool"/>', encoding='utf-8')
+        logs = []
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(netlobby.mods.ENV, None)
+            with mock.patch.object(netlobby.mods, 'chosen', return_value=['cool_mod']), \
+                    mock.patch.object(netlobby.mods, 'default_cache', return_value=netlobby.mods.HashCache(self.folder.path / 'cache.json')):
+                rec = netlobby.activate_chosen_mods(install, logs.append)
+                self.assertEqual([m['folder'] for m in rec], ['cool_mod'])
+                self.assertTrue(netlobby.mods.key())
+            os.environ.pop(netlobby.mods.ENV, None)
+            # If any chosen mod is missing, do not activate partial mods
+            with mock.patch.object(netlobby.mods, 'chosen', return_value=['cool_mod', 'missing_mod']), \
+                    mock.patch.object(netlobby.mods, 'default_cache', return_value=netlobby.mods.HashCache(self.folder.path / 'cache2.json')):
+                rec2 = netlobby.activate_chosen_mods(install, logs.append)
+                self.assertEqual(rec2, [])
+                self.assertEqual(netlobby.mods.key(), '')
 
 
 class ModsLine(unittest.TestCase):

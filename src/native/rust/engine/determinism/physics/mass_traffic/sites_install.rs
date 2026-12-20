@@ -102,6 +102,7 @@ pub fn check() -> bool {
 /// A failed restore leaves the installation flags in place for another attempt.
 pub fn restore() {
     join_apply::late_finish(true); // a nowait pass still pending: collected before the bytes go back
+    join_apply::drain_solo_async(); // drain any solo-async region/traffic passes and disarm autoid_lane
     c_api::publish(0);
     passes_hold::give_back();
     Site::Quit.remove();

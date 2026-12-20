@@ -22,7 +22,7 @@ from pathlib import Path
 from . import extension, profile
 
 SWITCH = 'X4LS_PLAY_INPLACE'
-DEFAULT_COPIES = 8
+DEFAULT_COPIES = 32
 FREE_GIB = 3
 AGAIN_ROW = 'NATIVE_GATE AGAIN arm_at=inf'
 MENU_FILE, ARM_FILE = 'x4lan-menu-now.txt', 'x4lan-arm-again.txt'
@@ -42,26 +42,35 @@ def copies(live):
     return sorted((Path(live) / 'native').glob('x4lan_gate_64_*.dll'))
 
 
-def ensure_copies(live, count=DEFAULT_COPIES, log=None):
+def ensure_copies(live, count=DEFAULT_COPIES, log=None, played=None):
     """Provision missing byte-identical gate DLL copies beside x4lan_gate_64.dll for in-place resyncs.
 
-    Returns the list of available copy paths (never overwrites an already-present copy that X4 may have mapped).
+    When `played` is given (or left None with default count), provisions lazily (only `played + 1` and `played + 2`,
+    clamped to `2..count+1`) instead of copying all 32 DLLs upfront. Never overwrites an already-present copy that X4
+    may have mapped. Returns the list of available copy paths.
     """
     native = Path(live) / 'native'
     dll = native / 'x4lan_gate_64.dll'
     if not dll.is_file():
         return []
+    limit = int(count) + 1
+    if played is not None:
+        base = max(1, int(played))
+        targets = [n for n in (base + 1, base + 2) if 2 <= n <= limit]
+    else:
+        targets = [n for n in (2, 3) if 2 <= n <= limit]
     made = 0
-    for n in range(2, int(count) + 2):
+    dll_size = dll.stat().st_size
+    for n in targets:
         copy = native / f'x4lan_gate_64_{n}.dll'
-        if copy.is_file() and copy.stat().st_size == dll.stat().st_size:
+        if copy.is_file() and copy.stat().st_size == dll_size:
             continue
         part = copy.with_name(copy.name + '.part')
         shutil.copyfile(dll, part)
         part.replace(copy)
         made += 1
     if made and log is not None:
-        log(f'resync in place: provisioned {made} gate DLL copy/copies in {native} ({count} total)')
+        log(f'resync in place: provisioned {made} gate DLL copy/copies in {native} (up to {count} total)')
     return copies(live)
 
 
@@ -92,7 +101,7 @@ def sync_seeds(clients, views, save, log=None):
 
     Raises SystemExit if the save seed cannot be read or x4mem.force_seed refuses this X4 build.
     """
-    if not save:
+    if not save or not clients:
         return None
     from . import session, x4mem
     seed = session.snapshot_seed(save)
@@ -284,7 +293,7 @@ def expect_s(save, last=LAST_PREPARE):
 
 
 def next_game(result, gate_dll, clients, views, port, token, n_clients, tails, log, prepare=None, step=None,
-              clock=time.time, sync_seed=False):
+              clock=time.time, sync_seed=True):
     """The continued game of a resync in place: (overlay, snapshot), or None (refused: the caller ends the session as
     before, X4 closes and the continued game starts in new X4s from the same save). step(name, **fields): each step
     for the players' pages (preparing, menu, loading)."""

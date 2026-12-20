@@ -272,7 +272,10 @@ class RealKit(unittest.TestCase):
                                       'master.json', 'KIT.txt', 'VERIFY.cmd', 'kit-manifest.json']))
         self.assertEqual(files_under(self.kit / 'native'), ['x4lan_gate_64.dll'])
         self.assertEqual((self.kit / 'native' / 'x4lan_gate_64.dll').read_bytes(), DUMMY_GATE)
-        self.assertEqual(files_under(self.kit / 'steam-menu'), ['content.xml', 'ui.xml', 'ui/config.lua', 'ui/native_gate_lobby.lua'])
+        from lockstep.launcher import netlobby
+        expected_menu = sorted(['content.xml', 'ui.xml', 'ui/config.lua', 'ui/native_gate_lobby.lua',
+                                *netlobby.release_patch_paths()])
+        self.assertEqual(files_under(self.kit / 'steam-menu'), expected_menu)
         self.assertEqual((self.kit / 'steam-menu' / 'ui' / 'native_gate_lobby.lua').read_bytes(),
                          (self.kit / 'repo' / 'tools' / 'dev' / 'native_gate_lobby.lua').read_bytes())   # the commit's page
         # the release's own menu identity (beside a playtest install on one PC) and the netplay page

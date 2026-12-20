@@ -90,11 +90,23 @@ fn frames_switch(length: u32, first: u8) -> bool {
     length == 1 && first == b'1'
 }
 
-/// The picture mode for the status row (0 off, the default; the environment not read yet = 0).
+/// The picture mode for the status row (0 off, 4 default; the environment not read yet = 0).
 pub(super) fn mode_now() -> u32 {
     match MODE.load(Ordering::Acquire) {
         UNREAD => 0,
         mode => mode,
+    }
+}
+
+/// Parse `X4MP_PICTURE`: unset defaults to mode 4 (`wait::SCOPED`); `'0'` disables; `'1'..='4'` selects; invalid fails closed.
+pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
+    match (len, first) {
+        (0, _) => wait::SCOPED,
+        (1, b'1') => 1,
+        (1, b'2') => 2,
+        (1, b'3') => wait::MODE,
+        (1, b'4') => wait::SCOPED,
+        _ => 0,
     }
 }
 
@@ -106,14 +118,7 @@ fn selected() -> u32 {
     }
     let mut text = [0; 4];
     let n = super::switches::setting(c"X4MP_PICTURE", &mut text);
-    let mode = match (n, text[0]) {
-        (1, b'1') => 1,
-        (1, b'2') => 2,
-        (1, b'3') => wait::MODE,
-        (1, b'4') => wait::SCOPED,
-        // Default (unset): off (15 Dec: held until player 2's HUD updates under mode 4 match the control).
-        _ => 0,
-    };
+    let mode = parse_mode(n, text[0]);
     phase(mode);
     mode
 }
@@ -230,5 +235,23 @@ pub(crate) fn restore() -> bool {
 pub(crate) fn presented() {
     if bucket(MODE.load(Ordering::Acquire)) != 0 && stats::healthy() {
         packets::receive();
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    /// `X4MP_PICTURE` defaults to mode 4 (`wait::SCOPED`), disables cleanly on `'0'`, and rejects malformed text.
+    #[test]
+    fn picture_switch_defaults_to_mode_four() {
+        assert_eq!(parse_mode(0, 0), wait::SCOPED);
+        assert_eq!(parse_mode(1, b'0'), 0);
+        assert_eq!(parse_mode(1, b'1'), 1);
+        assert_eq!(parse_mode(1, b'2'), 2);
+        assert_eq!(parse_mode(1, b'3'), wait::MODE);
+        assert_eq!(parse_mode(1, b'4'), wait::SCOPED);
+        assert_eq!(parse_mode(1, b'5'), 0);
+        assert_eq!(parse_mode(2, b'4'), 0);
     }
 }

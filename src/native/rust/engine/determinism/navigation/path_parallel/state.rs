@@ -151,6 +151,10 @@ pub struct Counters {
     pub job_us_acc: AtomicI64,
     /// path_lean's hints.
     pub hints: AtomicI64,
+    /// Cheap linear-model updates handled by the Rust fast path.
+    pub fast_cheap_hits: AtomicI64,
+    /// Cheap updates that fell back to X4's `navigation_agent.update`.
+    pub fast_cheap_fallbacks: AtomicI64,
 }
 
 /// The pathing thread's counters and timings, after each pass.
@@ -301,6 +305,8 @@ pub static STATE: State = State {
         queue_refused: AtomicI64::new(0),
         job_us_acc: AtomicI64::new(0),
         hints: AtomicI64::new(0),
+        fast_cheap_hits: AtomicI64::new(0),
+        fast_cheap_fallbacks: AtomicI64::new(0),
     },
     timings: Timings {
         passes: Cell::new(0),

@@ -251,11 +251,39 @@ class ProfileAndPackage(unittest.TestCase):
             self.assertTrue(mem.closed)
             self.assertIn('personal folder redirected', logs[0])
 
-            # Capacity overflow fails closed with zero writes.
+            # Capacity overflow fails closed with zero writes when memory lacks alloc().
             _e2, _p2, tight = self._build_fixture(capacity=20)
             with self.assertRaisesRegex(x4mem.Refused, 'exceeds X4 std::string capacity'):
                 x4mem.redirect_profile(4242, exe, r'C:\Users\test\Documents\Egosoft\X4\45858', memory=tight, builds=prof_builds)
             self.assertEqual(tight.writes, [])
+
+    def test_redirect_profile_allocates_buffer_when_short_capacity(self):
+        # Fix 1E: GOG/non-Steam short profile path (or SSO capacity=15) allocates a 256-byte buffer in X4 and updates
+        # (ptr, size, capacity=255) atomically.
+        exe_bytes, _pkg_code, mem = self._build_fixture(profile_text=b'C:\\X4\\', capacity=15)
+        # Put short string inline for SSO (capacity=15)
+        sso = b'C:\\X4\\'
+        mem.regions[self.FILEIO][x4mem.FILEIO_PERSONAL:x4mem.FILEIO_PERSONAL + 16] = sso.ljust(16, b'\0')
+        allocated = []
+
+        def alloc(size):
+            addr = 0x70000000 + len(allocated) * 0x1000
+            mem.regions[addr] = bytearray(size)
+            allocated.append((addr, size))
+            return addr
+        mem.alloc = alloc
+        prof_builds = {STAMP: ('fake', self.FILEIO_RVA, ((CODE_RVA, len(CODE), hashlib.sha256(CODE).hexdigest()),))}
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'X4.exe'
+            exe.write_bytes(exe_bytes)
+            old_p, new_p = x4mem.redirect_profile(
+                4242, exe, r'C:\Users\test\Documents\Egosoft\X4\45858', memory=mem, builds=prof_builds
+            )
+            self.assertEqual(old_p, 'C:\\X4\\')
+            self.assertEqual(new_p, 'C:\\Users\\test\\Documents\\Egosoft\\X4\\45858\\')
+            self.assertEqual(allocated, [(0x70000000, x4mem.PROFILE_ALLOC_BYTES)])
+            ptr, size, cap, text = x4mem._read_std_string(mem, self.FILEIO + x4mem.FILEIO_PERSONAL)
+            self.assertEqual((ptr, size, cap, text), (0x70000000, len(new_p), 255, new_p))
 
     def test_unlock_package_once_and_restore_fail_closed(self):
         exe_bytes, pkg_code, mem = self._build_fixture()

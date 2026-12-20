@@ -108,7 +108,7 @@ fn member_record(
     let agent = scope.read::<Address>(node.offset(pathing_batch_node::proposed::AGENT.offset));
     let mut object = Address::NULL;
     let mut controller = Address::NULL;
-    let mut vtable;
+    let vtable;
     let mut id = 0u64;
     let mut admitted = 0u32;
     if !agent.is_null()

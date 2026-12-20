@@ -1,6 +1,6 @@
 //! CCD / P-core thread isolation and 2 MB large-page planner (Section 6 #3).
-//! Switch `X4MP_CORE_ISOLATION`: `0` off (default), `1` plan-only / log, `2` active.
-//! Pure `#![no_std]`, `#![forbid(unsafe_code)]` core; fields `aff_*` in the perf status row.
+//! Switch `X4MP_CORE_ISOLATION`: `0` off, `1` plan-only / log, `2` active (default; strictly bounded inside `GetProcessAffinityMask`).
+//! Pure `#![no_std]`, `#![forbid(unsafe_code)]` core; fields `aff*` in the perf status row.
 
 pub mod large_pages;
 pub mod topology;
@@ -19,7 +19,7 @@ use x4::Row;
 pub use large_pages::{LARGE_PAGE_BYTES, LargePageBudget, RegionAlloc, RegionRequest, SMALL_PAGE_BYTES};
 pub use topology::{CoreInfo, CpuTopology, MAX_LOGICAL_CPUS, PlacementPlan, TopologyKind};
 
-/// Environment switch for core isolation and large-page planning: 0 off (default), 1 plan-only, 2 active.
+/// Environment switch for core isolation and large-page planning: 0 off, 1 plan-only, 2 active (default).
 const CORE_ISOLATION: &CStr = c"X4MP_CORE_ISOLATION";
 /// Unread sentinel for cached switch state.
 const UNREAD: u32 = u32::MAX;
@@ -63,13 +63,13 @@ fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
     }
 }
 
-/// Read and cache `X4MP_CORE_ISOLATION`: 0 off (default), 1 plan-only / log, 2 active.
+/// Read and cache `X4MP_CORE_ISOLATION`: 0 off, 1 plan-only / log, 2 active (default; `=0` disables).
 pub fn mode() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => {
             let mut text = [0u8; 4];
             let k = crate::switches::setting(CORE_ISOLATION, &mut text);
-            let parsed = mode_of(k, text[0], 2, 0);
+            let parsed = mode_of(k, text[0], 2, 2);
             MODE.store(parsed, Release);
             parsed
         }

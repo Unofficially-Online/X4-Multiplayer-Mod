@@ -1123,10 +1123,15 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
         assert_eq!(s_seen, 80);
         assert_eq!(s_skip, 60); // 3/4 of 80 empty OOS sectors would skip at 4x stride
 
-        // Mode 2 (active): 800 simultaneous far-OOS AI wakes flatten evenly across 8 ticks (100/tick vs 800)!
+        // Mode 2 (active): 800 simultaneous far-OOS AI wakes flatten evenly across 16 ticks (~50/tick vs 800)!
         assert!(oos_stride::restore());
         oos_stride::set_mode(oos_stride::OOS_MODE_ACTIVE);
-        let mut buckets = [0u32; 8];
+        assert_eq!(oos_stride::wake_window_for_attention(5), 1);
+        assert_eq!(oos_stride::wake_window_for_attention(3), oos_stride::QUIET_OOS_WAKE_WINDOW);
+        assert_eq!(oos_stride::wake_window_for_attention(2), oos_stride::EMPTY_OOS_WAKE_WINDOW);
+        assert_eq!(oos_stride::QUIET_OOS_WAKE_WINDOW, 8);
+        assert_eq!(oos_stride::EMPTY_OOS_WAKE_WINDOW, 16);
+        let mut buckets = [0u32; 16];
         for i in 0..800u64 {
             let sec = 100 + (i / 10);
             let rid = 20_000 + i;
@@ -1135,11 +1140,22 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
             assert_eq!(shifted_a.to_bits(), shifted_b.to_bits(), "must be bit-exact across clients");
             assert!(shifted_a >= burst_time, "must never wake earlier than original deadline");
             let delta = ((shifted_a - burst_time) / dt + 0.5) as usize;
-            assert!(delta < 8);
+            assert!(delta < 16);
             buckets[delta] += 1;
         }
         let peak = *buckets.iter().max().expect("buckets");
-        assert!(peak <= 120, "800-ship wake spike should flatten ~8x (~100/tick), got peak={peak}");
+        assert!(peak <= 70, "800-ship wake spike should flatten ~16x (~50/tick), got peak={peak}");
+
+        // Quiet OOS (attention 3..=4) spreads deterministically across 8 ticks.
+        let mut quiet_buckets = [0u32; 8];
+        for i in 0..400u64 {
+            let shifted = oos_stride::compute_staggered_wake(burst_time, dt, 300 + (i / 10), 40_000 + i, 3);
+            let delta = ((shifted - burst_time) / dt + 0.5) as usize;
+            assert!(delta < 8);
+            quiet_buckets[delta] += 1;
+        }
+        let quiet_peak = *quiet_buckets.iter().max().expect("quiet_buckets");
+        assert!(quiet_peak <= 70, "400-ship quiet wake spike should flatten ~8x (~50/tick), got peak={quiet_peak}");
 
         // High-Attention (attention >= 5) NEVER staggers wakes and NEVER skips Sector::Move!
         for att in [5, 6, 8, 10] {

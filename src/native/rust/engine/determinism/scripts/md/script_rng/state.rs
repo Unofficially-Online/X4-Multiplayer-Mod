@@ -39,8 +39,12 @@ pub struct State {
     pub unkeyed_rows: Cell<i64>,
     /// The ordinal table's epoch: a new tick is one increment.
     pub epoch: Cell<u32>,
-    /// AI context identities by context.
-    pub ai_cache: [AiEntry; AI_CACHE_SLOTS],
+    /// AI context identities by context (2-way set-associative, 768 KB total).
+    pub ai_cache: [[AiEntry; AI_CACHE_WAYS]; AI_CACHE_SETS],
+    /// AI script descriptor -> (hash, name) cache (2-way set-associative, 512 entries).
+    pub script_name_cache: [[ScriptNameEntry; SCRIPT_NAME_WAYS]; SCRIPT_NAME_SETS],
+    /// Round-robin victim bit for 2-way cache eviction.
+    pub cache_victim: Cell<u32>,
     /// Runtime -> saved ID answers.
     pub saved_cache: [SavedEntry; SAVED_CACHE_SLOTS],
     /// The world identity table the caches belong to (its address).
@@ -62,9 +66,9 @@ pub struct State {
     /// Census rows by cursor.
     pub ring: [RingRow; RING_ROWS],
     /// This tick's tallies.
-    pub now: Cell<Tally>,
+    pub now: Tally,
     /// The last closed tick's tallies.
-    pub last: Cell<Tally>,
+    pub last: Tally,
     /// Rolling digest of steps with script entries.
     pub wake_digest: Cell<u64>,
     /// Number of steps with script entries.
@@ -74,9 +78,9 @@ pub struct State {
     /// Number of steps with outermost AI wakes.
     pub ai_steps: Cell<u64>,
     /// Most recent step with script entries.
-    pub wake_last: Cell<Tally>,
+    pub wake_last: Tally,
     /// Most recent step with outermost AI wakes.
-    pub ai_last: Cell<Tally>,
+    pub ai_last: Tally,
     /// Census rows ever written (any thread reads it).
     pub cursor: AtomicI64,
     /// Failures: stop 82 (core/gate.c reads it).
@@ -131,7 +135,9 @@ pub static STATE: State = State {
     unmapped_keyed: Cell::new(0),
     unkeyed_rows: Cell::new(0),
     epoch: Cell::new(0),
-    ai_cache: [const { AiEntry::new() }; AI_CACHE_SLOTS],
+    ai_cache: [const { [const { AiEntry::new() }; AI_CACHE_WAYS] }; AI_CACHE_SETS],
+    script_name_cache: [const { [const { ScriptNameEntry::new() }; SCRIPT_NAME_WAYS] }; SCRIPT_NAME_SETS],
+    cache_victim: Cell::new(0),
     saved_cache: [const { SavedEntry::new() }; SAVED_CACHE_SLOTS],
     cache_table: Cell::new(0),
     ai_hits: Cell::new(0),
@@ -142,14 +148,14 @@ pub static STATE: State = State {
     slots: [const { OrdinalSlot::new() }; ORDINAL_SLOTS],
     names: [const { CueName::new() }; NAME_SLOTS],
     ring: [const { RingRow::new() }; RING_ROWS],
-    now: Cell::new(Tally::ZERO),
-    last: Cell::new(Tally::ZERO),
+    now: Tally::new(),
+    last: Tally::new(),
     wake_digest: Cell::new(0),
     wake_steps: Cell::new(0),
     ai_digest: Cell::new(0),
     ai_steps: Cell::new(0),
-    wake_last: Cell::new(Tally::ZERO),
-    ai_last: Cell::new(Tally::ZERO),
+    wake_last: Tally::new(),
+    ai_last: Tally::new(),
     cursor: AtomicI64::new(0),
     failures: AtomicI64::new(0),
     threads: AtomicI64::new(0),

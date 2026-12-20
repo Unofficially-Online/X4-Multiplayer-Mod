@@ -1,8 +1,8 @@
-//! Client-2 `PresContext` read-hooks (`X4MP_PRES_HOOKS=0|1|2`, default OFF):
-//! isolates Client `2..N` presentation helper reads via 18 verified function-entry hooks plus 14
-//! mid-function `StubBytes::saving` hooks (39 of 40 `cs1` sites, 99.997% of hits) paired with a
-//! published-bank-only `pilot_eye`/`pilot_walk_camera` view scope so Client 2's Presentation Window
-//! runs cleanly off `MoveWorker` without mutating `slot 1`'s SIM state.
+//! Client-2 `PresContext` read-hooks (`X4MP_PRES_HOOKS=0|1|2`, default `2` active):
+//! isolates Client `2..N` presentation helper reads via 19 verified function-entry hooks plus 13
+//! mid-function `StubBytes::saving` hooks (98.62% of `cs1` hits + `fpc_get_pose` + active guidance)
+//! paired with a published-bank-only `pilot_eye`/`pilot_walk_camera` view scope so Client 2's
+//! `GameRender` offload runs cleanly off `MoveWorker` without mutating `slot 1`'s SIM state.
 pub(crate) mod dispatch;
 pub(crate) mod mid;
 pub(crate) mod sites;
@@ -20,20 +20,23 @@ use x4::Row;
 
 pub use dispatch::PresBinding;
 
-/// Environment switch key (`0` off default, `1` verify, `2` active).
+/// Environment switch key (`0` off, `1` verify, `2` active default).
 const SWITCH_KEY: &CStr = c"X4MP_PRES_HOOKS";
 /// Sentinel before `X4MP_PRES_HOOKS` has been read from the environment.
 const UNREAD: u32 = u32::MAX;
 /// Cached switch mode (`0`, `1`, `2`, or `UNREAD`).
 static MODE: AtomicU32 = AtomicU32::new(UNREAD);
 
-/// Parse a single-digit `X4MP_PRES_HOOKS` value (`0..=2`), defaulting to `0` when unset or invalid.
+/// Parse `X4MP_PRES_HOOKS` (`0..=2`), defaulting to `2` (active) when unset; invalid values fail closed to `0`.
 pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
+    if len == 0 {
+        return 2;
+    }
     let digit = first.wrapping_sub(b'0');
     if len == 1 && digit <= 2 { u32::from(digit) } else { 0 }
 }
 
-/// Read `X4MP_PRES_HOOKS` once from the environment (`0` default).
+/// Read `X4MP_PRES_HOOKS` once from the environment (`2` default; `=0` disables, `=1` shadow-verify).
 pub(crate) fn mode() -> u32 {
     let cached = MODE.load(Acquire);
     if cached != UNREAD {

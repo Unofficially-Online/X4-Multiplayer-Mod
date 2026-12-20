@@ -115,13 +115,14 @@ _Static_assert(sizeof(pmath_sites) / sizeof(*pmath_sites) == PMATH_COUNT, "PMATH
 float x4pmath_cached_sin(float x);
 float x4pmath_cached_cos(float x);
 uint64_t x4pmath_cached_pair(float x);
+void x4pmath_cached_two(float a, float b, float *out);
 static __m128 pmath_cached_one(float x) {
     return _mm_castsi128_ps(_mm_cvtsi64_si128((long long)x4pmath_cached_pair(x)));
 }
 static __m128 pmath_cached_two(float a, float b) {
-    const uint64_t first = x4pmath_cached_pair(a);
-    const uint64_t second = x4pmath_cached_pair(b);
-    return _mm_castsi128_ps(_mm_set_epi64x((long long)second, (long long)first));
+    float out[4];
+    x4pmath_cached_two(a, b, out);
+    return _mm_loadu_ps(out);
 }
 #endif
 

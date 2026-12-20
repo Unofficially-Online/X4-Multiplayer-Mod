@@ -39,7 +39,7 @@ class DefaultOn(unittest.TestCase):
         for env in ({}, {'X4MP_INPLACE': '0'}):
             with mock.patch.dict('os.environ', env, clear=True):
                 text = netlobby.inplace_lines(3)
-                for line in ('native_gate_again = 8', 'native_gate_again_evict = true',
+                for line in (f'native_gate_again = {netlobby.INPLACE_COPIES}', 'native_gate_again_evict = true',
                              'native_gate_again_release_players = true', 'native_gate_inplace_left = 3'):
                     self.assertIn('X4LAN_CONFIG.' + line, text)
                 self.assertEqual(netlobby.inplace_lines(0).replace('\n', ' ').count('X4LAN_CONFIG.'), 3)
@@ -50,8 +50,9 @@ class DefaultOn(unittest.TestCase):
                 mock.patch.object(netkit, 'memory_status', return_value=None):
             game = Game(root)
             with mock.patch.object(netlobby.profile, 'profile_dir', lambda pid: game.profile):
-                self.assertEqual(netlobby.inplace_prepare(game, mock.Mock(arm_at=1800000000), False, print), 8)
-                self.assertEqual(len(list((game.target / 'native').glob('x4lan_gate_64_*.dll'))), 8)
+                self.assertEqual(netlobby.inplace_prepare(game, mock.Mock(arm_at=1800000000), False, print), 32)
+                self.assertEqual(sorted(p.name for p in (game.target / 'native').glob('x4lan_gate_64_*.dll')),
+                                 ['x4lan_gate_64_2.dll', 'x4lan_gate_64_3.dll'])
                 self.assertIsNone(netlobby.inplace_refusal(game))
                 flow = mock.Mock()
                 flow.state.text.return_value = 'return {}\n'
@@ -154,24 +155,35 @@ class InPlace(unittest.TestCase):
 
     def test_every_session_names_the_kits_three_switches(self):
         text = netlobby.inplace_lines(3)
-        for line in ('native_gate_again = 8', 'native_gate_again_evict = true', 'native_gate_again_release_players = true',
+        for line in ('native_gate_again = 32', 'native_gate_again_evict = true', 'native_gate_again_release_players = true',
                      'native_gate_inplace_left = 3'):
             self.assertIn('X4LAN_CONFIG.' + line, text)
         self.assertNotIn('inplace_left', netlobby.inplace_lines(0))
-        self.assertIn('native_gate_again = 8', netlobby.inplace_lines(0))   # the same switches on every PC
+        self.assertIn('native_gate_again = 32', netlobby.inplace_lines(0))   # the same switches on every PC
 
     def test_the_copies_are_byte_copies_made_once(self):
-        self.assertTrue(netlobby.make_copies(self.game.target, self.log))
+        self.assertTrue(netlobby.make_copies(self.game.target, self.log, played=1))
         dll = (self.game.target / 'native' / 'x4lan_gate_64.dll').read_bytes()
-        for n in range(2, 10):
+        # Lazy provisioning: only played+1 (2) and played+2 (3) created upfront, not all 32
+        self.assertEqual(sorted(p.name for p in (self.game.target / 'native').glob('x4lan_gate_64_*.dll')),
+                         ['x4lan_gate_64_2.dll', 'x4lan_gate_64_3.dll'])
+        for n in (2, 3):
             self.assertEqual((self.game.target / 'native' / f'x4lan_gate_64_{n}.dll').read_bytes(), dll)
         self.lines.clear()
-        self.assertTrue(netlobby.make_copies(self.game.target, self.log))
+        self.assertTrue(netlobby.make_copies(self.game.target, self.log, played=1))
         self.assertEqual(self.lines, [])
+        # Next round (played=2) lazily provisions copy 4 only
+        self.assertTrue(netlobby.make_copies(self.game.target, self.log, played=2))
+        self.assertEqual(sorted(p.name for p in (self.game.target / 'native').glob('x4lan_gate_64_*.dll')),
+                         ['x4lan_gate_64_2.dll', 'x4lan_gate_64_3.dll', 'x4lan_gate_64_4.dll'])
+        # Cap at 32 (copy 33 is the last one, copy 34 never created)
+        self.assertTrue(netlobby.make_copies(self.game.target, self.log, played=32))
+        self.assertTrue((self.game.target / 'native' / 'x4lan_gate_64_33.dll').is_file())
+        self.assertFalse((self.game.target / 'native' / 'x4lan_gate_64_34.dll').exists())
 
     def test_a_fresh_x4s_session_counts_and_writes_nothing_in_the_profile(self):
         start = mock.Mock(arm_at=1800000000)
-        self.assertEqual(netlobby.inplace_prepare(self.game, start, False, self.log), 8)
+        self.assertEqual(netlobby.inplace_prepare(self.game, start, False, self.log), 32)
         self.assertEqual(self.game.played, 1)
         self.assertFalse((self.game.profile / netlobby.ARM_AGAIN_FILE).exists())
         with mock.patch.dict('os.environ', {netlobby.INPLACE_SWITCH: '0'}):
@@ -180,7 +192,7 @@ class InPlace(unittest.TestCase):
     def test_a_kept_x4s_next_copy_loads_at_the_rounds_second(self):
         self.game.played = 1
         left = netlobby.inplace_prepare(self.game, mock.Mock(arm_at=1800000123), True, self.log)
-        self.assertEqual(left, 7)
+        self.assertEqual(left, 31)
         self.assertEqual((self.game.profile / netlobby.ARM_AGAIN_FILE).read_text(), '1800000123 4000000000\n')
         self.assertFalse(self.game.again)
 
@@ -290,10 +302,15 @@ class InPlace(unittest.TestCase):
     def test_refusals(self):
         self.game.played = 1
         self.assertEqual(netlobby.inplace_refusal(self.game), 'the gate DLL copies are missing')
-        netlobby.make_copies(self.game.target, self.log)
+        netlobby.make_copies(self.game.target, self.log, played=1)
         self.assertIsNone(netlobby.inplace_refusal(self.game))
-        self.game.played = 9
-        self.assertIn('all 8 gate DLL copies', netlobby.inplace_refusal(self.game))
+        # Only checks next needed copy (played+1): played=5 needs copy 6
+        self.game.played = 5
+        self.assertEqual(netlobby.inplace_refusal(self.game), 'the gate DLL copies are missing')
+        netlobby.make_copies(self.game.target, self.log, played=5)
+        self.assertIsNone(netlobby.inplace_refusal(self.game))
+        self.game.played = 33
+        self.assertIn('all 32 gate DLL copies', netlobby.inplace_refusal(self.game))
         self.game.played = 1
         with mock.patch.object(netkit, 'available_memory', return_value=1 << 30):
             self.assertIn('memory', netlobby.inplace_refusal(self.game))
@@ -549,9 +566,13 @@ class InPlace(unittest.TestCase):
         flow.state.text.return_value = 'return {}\n'
         with mock.patch.object(netlobby.rejoin, 'next_round', return_value='JOINCODE|ABCD'):
             self.assertFalse(netlobby.hand_over(Options(), flow, self.game, {'outcome': 'played'}, self.log))
-            self.game.played = 1   # no copies: the restart, said
+            self.game.played = 1   # no base DLL -> copies cannot be provisioned: immediate restart, said
+            dll = self.game.target / 'native' / 'x4lan_gate_64.dll'
+            saved_dll = dll.read_bytes()
+            dll.unlink()
             with mock.patch.object(netlobby.time, 'sleep'):
                 self.assertFalse(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
+            dll.write_bytes(saved_dll)
             self.assertTrue(any(netkit.RESTART_MARK in line for line in self.lines))
             self.assertIn('closes this time', flow.state.stick.call_args.kwargs['resync']['text'])
             netlobby.make_copies(self.game.target, self.log)
@@ -565,6 +586,46 @@ class InPlace(unittest.TestCase):
                 self.assertFalse(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
         with mock.patch.object(netlobby.rejoin, 'next_round', return_value=None):   # no next round: nothing kept
             self.assertFalse(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
+
+    def test_to_page_hands_over_in_place_and_trims_working_set(self):
+        # Fix 1B & Fix 1F: Back to the Multiplayer page keeps X4 open via HANDED[0], writes idle TO_PAGE_STATE,
+        # trims working set before sampling RAM at start menu, and skips lobby_game.start() in wait_for_start().
+        flow = mock.Mock()
+        flow.state.text.return_value = 'return {}\n'
+        self.game.played = 1
+        order = []
+        self.game.trim = lambda: order.append('trim') or True
+        opts = mock.Mock(show=True, player_closes=True)
+        result = {'outcome': 'played', 'to_page': True}
+        thread = self.menu_reached_later()
+        with mock.patch.object(netlobby, 'INPLACE_MENU_WAIT_S', 5), \
+                mock.patch.object(netlobby, 'free_refusal_at_menu',
+                                  side_effect=lambda *a, **k: order.append('ram_check') or None):
+            self.assertTrue(netlobby.hand_over(opts, flow, self.game, result, self.log))
+        thread.join()
+        self.assertIs(netlobby.HANDED[0], self.game)
+        self.assertTrue(self.game.again)
+        self.assertEqual(order, ['trim', 'ram_check'])
+        self.assertEqual((self.game.target / 'lobby' / 'state.lua').read_text(), netlobby.TO_PAGE_STATE)
+        flow.state.stick.assert_not_called()
+        # next_round_options preserves inplace log & clears rejoin without starting progress popup
+        from lockstep.launcher import lobby as _lobby
+        o = _lobby.LobbyOptions(kit=Path('kit'), request='HOST|0|2|g', player_closes=True, rejoin={'x': 1})
+        with mock.patch.object(netlobby.progress, 'begin') as begin:
+            nxt = netlobby.next_round_options(o, {'outcome': 'played', 'to_page': True, 'inplace': True}, self.log)
+        begin.assert_not_called()
+        self.assertEqual((nxt.request, nxt.rejoin), ('', None))
+        # wait_for_start skips lobby_game.start() when already kept open at start menu with request == ''
+        self.game.started_once = True
+        self.game.busy = False
+        self.game.exited = lambda: False
+        self.game.start = mock.Mock(side_effect=AssertionError('must not restart kept X4 on to_page'))
+        wait_o = mock.Mock(request='', auto='', page_first=False, lobby_timeout=0.05)
+        wait_flow = mock.Mock(take_start=lambda: None, state=mock.Mock(phase='idle'))
+        with mock.patch.object(netlobby, 'PUMP_S', 0.01):
+            res, start = netlobby.wait_for_start(wait_o, wait_flow, self.game, mock.Mock(single=False), self.log)
+        self.assertIsNone(start)
+        self.game.start.assert_not_called()
 
     def test_host_restarts_from_the_saved_round_if_x4_never_acknowledged_the_end(self):
         # A reused X4 has SESSION_ENDED in its log from a prior round. Only the

@@ -57,10 +57,10 @@ pub fn sync_first(scene: Address) -> bool {
 }
 
 /// After X4's pre-pass (`original`, called first and again for every repeat): repeat it while requests wait,
-/// up to `timeout_ms` (C's sorder_prepass_with).
+/// up to `timeout_ms`, unless downgraded to async `PLACE` in a solo bubble (C's sorder_prepass_with).
 pub fn repeat_prepass(mut original: impl FnMut(), scene: Address, timeout_ms: u32) {
     original();
-    if STATE.mode.get() < WAIT || !live() {
+    if super::active_mode() < WAIT || !live() {
         return;
     }
     if !scene.is_null() {

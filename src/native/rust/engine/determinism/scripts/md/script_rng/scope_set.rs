@@ -43,18 +43,16 @@ pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
         count_spent(start);
         return false;
     }
-    let error = os::last_error();
-    f.clear();
+    let need_full = STATE.rows.get() != 0 || STATE.draw_ring.get() != 0 || STATE.watch.get().is_some();
+    f.init_fast(need_full);
     f.parent.set(parent_at);
     f.depth.set(parent.map_or(1, |p| p.depth.get() + 1));
     f.source.set(source);
     f.tick.set(gate::tick());
     count_tick(f.tick.get());
-    STATE.sources.with_mut(|sources| sources[source as usize] = sources[source as usize].wrapping_add(1));
-    let mut now = STATE.now.get();
-    now.entries = now.entries.wrapping_add(1);
-    now.src[source as usize] = now.src[source as usize].wrapping_add(1);
-    STATE.now.set(now);
+    STATE.sources.bump_at(source as usize);
+    STATE.now.entries.bump();
+    STATE.now.src.bump_at(source as usize);
     if f.depth.get() > STATE.depth_max.get() {
         STATE.depth_max.set(f.depth.get());
     }
@@ -100,8 +98,11 @@ pub fn set_scope(f: &Frame, at: Opaque, entry: &Entry, rng: Address) -> bool {
     } else {
         0
     });
-    c_api::watch(at, source, record);
-    os::set_last_error(error);
+    if STATE.watch.get().is_some() {
+        let error = os::last_error();
+        c_api::watch(at, source, record);
+        os::set_last_error(error);
+    }
     count_spent(start);
     true
 }
@@ -150,9 +151,7 @@ fn set_keyed_or_unkeyed(f: &Frame, owner: Option<&Frame>, located: u32, entry: &
                 STATE.nested_unkeyed.bump();
             } else {
                 STATE.unkeyed.bump();
-                let mut now = STATE.now.get();
-                now.unkeyed = now.unkeyed.wrapping_add(1);
-                STATE.now.set(now);
+                STATE.now.unkeyed.bump();
             }
         }
         // Option 1: a census join key for the natural row, in its own domain; never written.

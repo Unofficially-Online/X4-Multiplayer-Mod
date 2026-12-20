@@ -60,15 +60,17 @@ impl Counter {
         }
     }
 
-    /// The item's common fields, each key prefixed by its name: mode, acted, ns and the used block slots.
+    /// The item's common fields, each key prefixed by its name: mode, acted, ns and non-zero block slots.
     fn fields(&self, row: &mut Row<'_>) {
         row.key_join(self.id, "_mode").append_uint(self.mode.load(Relaxed));
         row.key_join(self.id, "_acted").append_u64(self.acted.load(Relaxed));
         row.key_join(self.id, "_ns").append_u64(self.spent.load(Relaxed));
-        if self.block_n.iter().any(|n| n.load(Relaxed) != 0) {
-            for (i, slot) in ["_blk_off", "_blk_on", "_blk_chk"].into_iter().enumerate() {
-                row.key_join(self.id, slot).append_u64(self.block_n[i].load(Relaxed));
-                row.append_text("/").append_u64(self.block_ns[i].load(Relaxed));
+        for (i, slot) in ["_blk_off", "_blk_on", "_blk_chk"].into_iter().enumerate() {
+            let n = self.block_n[i].load(Relaxed);
+            let ns = self.block_ns[i].load(Relaxed);
+            if n != 0 || ns != 0 {
+                row.key_join(self.id, slot).append_u64(n);
+                row.append_text("/").append_u64(ns);
             }
         }
     }
@@ -94,7 +96,8 @@ fn append_whole(row: &mut Row<'_>, min_room: usize, emit: impl FnOnce(&mut Row<'
     let _ = row.keep_whole_or_clear(mark, 0);
 }
 
-/// The status line: the stage's rows, then PIC-PREP with guarded optional sections (never cuts at 2048 B).
+/// The status line: the stage's rows, PIC-PREP, and `bank_writer` prioritized ahead of optional sections
+/// so `bw_*` is never silently dropped at the 2048-byte `BACKGROUND` status buffer limit.
 pub(crate) fn write(row: &mut Row<'_>) {
     super::background::fields(row);
     for counter in [&BG_STAGE, &BG_FRAME, &PIC_PREP] {
@@ -106,10 +109,17 @@ pub(crate) fn write(row: &mut Row<'_>) {
         }
     }
     append_whole(row, OPTIONAL_ROOM_GUARD, super::picture::fields);
+    // Prioritize bank_writer (`bw_*` + `pg_*`) before optional tail modules so it is never crowded out at 2048 B.
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
     }
+    if super::own_ui::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
+    }
+    // Active perf_engine modules (0 bytes when switches are off); each module self-guards its own room.
+    x4::perf_hooks::write_rows(row);
     if super::m2_bypasses::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::m2_bypasses::fields);
     }
@@ -122,22 +132,20 @@ pub(crate) fn write(row: &mut Row<'_>) {
     if super::bubble_remerge::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::bubble_remerge::fields);
     }
-    // Active perf_engine modules (0 bytes when switches are off); each module self-guards its own room.
-    x4::perf_hooks::write_rows(row);
-    if super::own_ui::requested() {
-        append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
-    }
-    // Only once X4MP_BANK_PAR was read (its first BuildCache pass): before that the line is as before.
-    append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
 }
 
-/// Compact dedicated `PERF_W2` status row emitting Wave-2 bypass, `pres_hooks`, and `perf_engine` counters.
+/// Compact dedicated `PERF_W2` status row emitting `bw_*`, `own_ui`, `ui_thread`, Wave-2 bypass, `pres_hooks`, and `perf_engine` counters.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn write_wave2(row: &mut Row<'_>) {
     row.text("w2", "on");
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
     }
+    if super::own_ui::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
+    }
+    append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
     if super::m2_bypasses::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::m2_bypasses::fields);
     }
@@ -176,14 +184,71 @@ mod tests {
         assert_eq!(row.finish(), before);
     }
 
-    /// Verify `rows::write` always fits cleanly inside the 2048-byte `BACKGROUND` status buffer.
+    /// Verify `rows::write` fits inside 2048 bytes with generous headroom for full `bw_*` (~620 B) + default-ON modules.
     #[test]
     fn background_row_fits_within_2048_bytes() {
         let mut buf = [0u8; 2048];
         let mut row = Row::begin(&mut buf);
         write(&mut row);
         assert!(row.fits());
-        assert!(row.len() < buf.len());
+        let used = row.len();
+        // Must leave ample headroom (> 700 B) for full `bank_writer::fields` (~620 B) + `perf_hooks` (`aff*` ~65 B) when live.
+        assert!(
+            buf.len().saturating_sub(used) >= 700,
+            "BACKGROUND row used {used} / 2048 bytes, leaving < 700 B headroom for bw_*"
+        );
+    }
+
+    /// Verify `rows::write` + a simulated 620-byte `bw_*` section fits whole inside 2048 bytes without truncation.
+    #[test]
+    fn background_row_preserves_bw_telemetry_under_2048_bytes() {
+        let mut buf = [0u8; 2048];
+        let mut row = Row::begin(&mut buf);
+        write(&mut row);
+        // Simulate a full populated `bank_writer::fields` payload (~620 bytes) appended to the default-ON row.
+        append_whole(&mut row, OPTIONAL_ROOM_GUARD, |r| {
+            r.u64("bw_par", 1);
+            r.u64("bw_on_n", 12345);
+            r.u64("bw_on_ns", 987_654_321);
+            r.u64("bw_passes", 12345);
+            r.u64("bw_deferred", 987654);
+            r.u64("bw_gate_skips", 123456);
+            r.u64("bw_in_place", 0);
+            r.u64("bw_snapshots", 45678);
+            r.u64("bw_owner", 234567);
+            r.u64("bw_worker", 753087);
+            r.u64("bw_queued", 86415);
+            r.u64("bw_used", 86415);
+            r.u64("bw_refused", 0);
+            r.u64("bw_site_refusals", 0);
+            r.u64("bw_unmapped_refusals", 0);
+            r.u64("bw_jobs_ns", 543_210_987);
+            r.u64("bw_join_ns", 12_345_678);
+            r.u64("bw_bodies", 3_456_789);
+            r.u64("bw_calls", 987_654);
+            r.u64("bw_limits", 0);
+            r.u64("bw_leaked", 0);
+            r.u64("bw_freed", 12345);
+            r.u64("bw_sub_lost", 0);
+            r.u64("bw_load_skips", 2);
+            r.u64("bw_handed_back", 0);
+            r.u64("bw_handed_passes", 0);
+            r.u64("bw_pose_locked", 0);
+            r.u64("bw_pose_hooked", 1);
+            r.u64("bw_pose_asks", 1234);
+            r.u64("bw_pose_wait_ns", 45678);
+            r.u64("pg_hooked", 1);
+            r.u64("pg_users", 3);
+            r.u64("pg_asks", 1234);
+            r.u64("pg_slot_asks", 56);
+            r.u64("pg_wait_ns", 45678);
+            r.u64("pg_free_off_frame", 0);
+        });
+        assert!(row.fits());
+        let len = row.finish();
+        let text = core::str::from_utf8(&buf[..len]).expect("valid utf8");
+        assert!(text.contains("bw_par=1"), "bw_par missing from BACKGROUND row ({len} B)");
+        assert!(text.contains("pg_free_off_frame=0"), "tail pg_* missing from BACKGROUND row ({len} B)");
     }
 
     /// Verify `rows::write_wave2` emits a compact `w2=on` row that never cuts inside 2048 bytes.

@@ -137,7 +137,7 @@ pub(super) fn joined(span: Span, start: u64, sent: u64, join: u64, early: bool, 
     MOVES.fetch_add(1, Relaxed);
 }
 
-/// Append `uit_*` fields to the status row once the UI helper is enabled or ran.
+/// Append compact `uit_*` fields to the status row once the UI helper is enabled or ran.
 pub(crate) fn fields(row: &mut Row<'_>) {
     if !super::enabled() && WORK.load(Relaxed) == 0 && FALLBACK.load(Relaxed) == 0 {
         return;
@@ -147,22 +147,28 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("uit_wait", WAIT.load(Relaxed));
     row.u64("uit_work", WORK.load(Relaxed));
     row.u64("uit_overlap", OVERLAP.load(Relaxed));
-    row.u64("uit_cpu_off", CPU[0].load(Relaxed));
-    row.u64("uit_cpu_on", CPU[1].load(Relaxed));
-    row.u64("uit_gaps", GAPS.load(Relaxed));
     row.u64("uit_serial", FALLBACK.load(Relaxed));
     row.u64("uit_early", EARLY.load(Relaxed));
     row.u64("uit_miss", MISSED.load(Relaxed));
-    row.u64("uit_reorder", ORDER[0].load(Relaxed));
-    row.u64("uit_refused", ORDER[1].load(Relaxed));
-    row.u64("uit_changed", ORDER[2].load(Relaxed));
-    row.u64("uit_hud", HUD_CALLS.load(Relaxed));
-    row.u64("uit_helper", HUD_HELPER.load(Relaxed));
-    row.u64("uit_covered", HUD_COVERED.load(Relaxed));
-    row.u64("uit_hud_ns", HUD_NS.load(Relaxed));
-    row.u64("uit_hud_cpu", HUD_CPU.load(Relaxed));
-    row.u64("uit_lua", HUD_LUA_OK.load(Relaxed));
-    row.u64("uit_lua_ns", HUD_LUA_NS.load(Relaxed));
+    for (key, value) in [
+        ("uit_cpu_off", CPU[0].load(Relaxed)),
+        ("uit_cpu_on", CPU[1].load(Relaxed)),
+        ("uit_gaps", GAPS.load(Relaxed)),
+        ("uit_reorder", ORDER[0].load(Relaxed)),
+        ("uit_refused", ORDER[1].load(Relaxed)),
+        ("uit_changed", ORDER[2].load(Relaxed)),
+        ("uit_hud", HUD_CALLS.load(Relaxed)),
+        ("uit_helper", HUD_HELPER.load(Relaxed)),
+        ("uit_covered", HUD_COVERED.load(Relaxed)),
+        ("uit_hud_ns", HUD_NS.load(Relaxed)),
+        ("uit_hud_cpu", HUD_CPU.load(Relaxed)),
+        ("uit_lua", HUD_LUA_OK.load(Relaxed)),
+        ("uit_lua_ns", HUD_LUA_NS.load(Relaxed)),
+    ] {
+        if value != 0 {
+            row.u64(key, value);
+        }
+    }
 }
 
 /// Exercise both clipped edges, complete containment and a wake after the join.

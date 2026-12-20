@@ -12,6 +12,7 @@ use x4::thread::{switch_to_thread, yield_processor};
 use x4::{Address, Ordering, gate, lockstep, os, perf_hooks};
 
 use super::c_api;
+use super::fast_cheap::{FastCheapCtx, try_fast_cheap_linear};
 use super::keyed_turns::by_key;
 use super::keys_stage::{keys_work, tail_work};
 use super::state::STATE;
@@ -109,6 +110,17 @@ struct WorkCtx {
     klass: Address,
     /// Precomputed per-batch base RNG seeds for mapped tasks (`lockstep::seed` hoisted out of 9,919 loop).
     batch_seeds: [u64; MAX_BATCHES],
+    /// Hoisted pass-level state for the `cheap == 1` linear-model Rust fast path.
+    fast_cheap: FastCheapCtx,
+}
+
+/// Worker-local fast-path hit/fallback counts flushed once at the end of `work()`.
+#[derive(Default)]
+struct WorkerStats {
+    /// Cheap linear-model updates completed by `try_fast_cheap_linear`.
+    fast_hits: i64,
+    /// Cheap updates that fell back to `(ctx.update)(...)`.
+    fast_fallbacks: i64,
 }
 
 impl WorkCtx {
@@ -138,6 +150,7 @@ impl WorkCtx {
             ids: Address::new(tables.ids.get() as usize),
             klass: Address::new(tables.klass.get() as usize),
             batch_seeds,
+            fast_cheap: FastCheapCtx::capture(),
         }
     }
 
@@ -148,18 +161,23 @@ impl WorkCtx {
     }
 }
 
-/// Prefetch the hot cache lines of an upcoming `NavigationAgent` (`PATH_FIRST`, `STATE_BANKS`, `COMPONENT`,
-/// `FORMATION`) — 4 lines avoids L1d/L2 pollution across 2-client concurrent passes.
+/// Prefetch the hot cache lines of an upcoming `NavigationAgent` — 4 lines avoids L1d/L2 pollution across
+/// 2-client concurrent passes. Cheap singletons prefetch `FORMATION_BANKS` (`+0xe10`) instead of `FORMATION`.
 #[inline]
-fn prefetch_agent(agent: usize) {
+fn prefetch_agent(agent: usize, cheap_singleton: bool) {
     if agent == 0 {
         return;
     }
     let a = Address::new(agent);
     prefetch(a.offset(navigation_agent::PATH_FIRST));
     prefetch(a.offset(navigation_agent::STATE_BANKS));
-    prefetch(a.offset(navigation_agent::COMPONENT));
-    prefetch(a.offset(navigation_agent::FORMATION));
+    if cheap_singleton {
+        prefetch(a.offset(navigation_agent::FORMATION_BANKS));
+        prefetch(a.offset(navigation_agent::COMPONENT));
+    } else {
+        prefetch(a.offset(navigation_agent::COMPONENT));
+        prefetch(a.offset(navigation_agent::FORMATION));
+    }
 }
 
 /// Token `i` (the last one, TOKENS, is the pathing thread's own).
@@ -203,11 +221,10 @@ fn agent_update() -> Option<AgentFn> {
     })
 }
 
-/// Execute one task `i` using hoisted `ctx`; returns 1 if path_lean hint was issued, else 0.
+/// Execute one task `i` through X4's `(ctx.update)(...)` using hoisted `ctx`; returns 1 if path_lean hint was issued.
 #[inline]
-fn run_one_task(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize) -> i64 {
+fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap: u8) -> i64 {
     let batch = k_addr.offset(offset_of!(Task, batch)).load_plain::<u16>();
-    let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
     let mapped = k_addr.offset(offset_of!(Task, mapped)).load_plain::<u8>();
     // Keyed: the agent keys the word itself. Unkeyed: its batch's word, held by this group only.
     let carries = mapped == 0 || !ctx.actor_all;
@@ -243,15 +260,44 @@ fn run_one_task(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize) -> i64 {
     hinted
 }
 
+/// Execute one task `i` using hoisted `ctx` (fast-pathing `cheap == 1` linear-model ships when eligible).
+#[inline]
+fn run_one_task(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, stats: &mut WorkerStats) -> i64 {
+    let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
+    if cheap != 0 && ctx.fast_cheap.enabled {
+        if try_fast_cheap_linear(&ctx.fast_cheap, ctx.time, || ctx.dock_on && c_api::dock_flag(i) != 0, agent) {
+            stats.fast_hits += 1;
+            return 0;
+        }
+        stats.fast_fallbacks += 1;
+    }
+    run_one_task_slow(ctx, i, k_addr, agent, cheap)
+}
+
 /// The tasks of one group updated in turn (keyed: in key order) using hoisted `ctx`; returns hints issued.
 #[inline]
-fn run_tasks(ctx: &WorkCtx, group: Group) -> i64 {
-    ThreadContext::clear(ctx.tls);
+fn run_tasks(ctx: &WorkCtx, group: Group, stats: &mut WorkerStats) -> i64 {
     if group.count <= 1 {
         let i = group.first;
         let k_addr = ctx.task_at(i);
-        return run_one_task(ctx, i, k_addr, k_addr.load_plain::<usize>());
+        let agent = k_addr.load_plain::<usize>();
+        let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
+        if cheap != 0 && ctx.fast_cheap.enabled {
+            if try_fast_cheap_linear(
+                &ctx.fast_cheap,
+                ctx.time,
+                || ctx.dock_on && c_api::dock_flag(i) != 0,
+                agent,
+            ) {
+                stats.fast_hits += 1;
+                return 0;
+            }
+            stats.fast_fallbacks += 1;
+        }
+        ThreadContext::clear(ctx.tls);
+        return run_one_task_slow(ctx, i, k_addr, agent, cheap);
     }
+    ThreadContext::clear(ctx.tls);
     let mut hinted = 0i64;
     let mut i = if ctx.now != 0 { by_key(group.first) } else { group.first };
     while i != u32::MAX {
@@ -261,9 +307,9 @@ fn run_tasks(ctx: &WorkCtx, group: Group) -> i64 {
         if next != u32::MAX {
             let next_task = ctx.task_at(next);
             prefetch(next_task);
-            prefetch_agent(next_task.load_plain::<usize>());
+            prefetch_agent(next_task.load_plain::<usize>(), false);
         }
-        hinted += run_one_task(ctx, i, k_addr, agent);
+        hinted += run_one_task(ctx, i, k_addr, agent, stats);
         i = next;
     }
     hinted
@@ -338,10 +384,11 @@ pub fn work(t: Address) -> u32 {
     let coalesce = perf_hooks::m2_own_path_mode() == 2;
     let ctx = WorkCtx::capture(tls, update);
     let saved = ThreadContext::save(tls);
-    let (ran, hinted) = guard::finally(
+    let (ran, hinted, stats) = guard::finally(
         || {
             let mut local_ran = 0u32;
             let mut local_hinted = 0i64;
+            let mut local_stats = WorkerStats::default();
             if coalesce {
                 let mut tier = ChunkTier::Multi;
                 let mut chunk = 1i32;
@@ -354,14 +401,18 @@ pub fn work(t: Address) -> u32 {
                         let ahead = idx + PREFETCH_AHEAD;
                         if ahead < end {
                             let ag = schedule.offset(ahead as usize * size_of::<u32>()).load_plain::<u32>();
-                            let next_first =
-                                groups.offset(ag as usize * size_of::<Group>()).load_plain::<Group>().first;
-                            prefetch_agent(ctx.task_at(next_first).load_plain::<usize>());
+                            let ahead_group =
+                                groups.offset(ag as usize * size_of::<Group>()).load_plain::<Group>();
+                            let cheap_singleton = ahead_group.count <= 1 && ahead_group.pad == 0;
+                            prefetch_agent(
+                                ctx.task_at(ahead_group.first).load_plain::<usize>(),
+                                cheap_singleton,
+                            );
                         }
                         let g = schedule.offset(idx as usize * size_of::<u32>()).load_plain::<u32>();
                         let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
                         tier = advance_tier(tier, group);
-                        local_hinted += run_tasks(&ctx, group);
+                        local_hinted += run_tasks(&ctx, group, &mut local_stats);
                     }
                     local_ran += (end - start) as u32;
                     chunk = next_chunk_size(tier, total - end);
@@ -378,12 +429,12 @@ pub fn work(t: Address) -> u32 {
                     }
                     let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
                     let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
-                    local_hinted += run_tasks(&ctx, group);
+                    local_hinted += run_tasks(&ctx, group, &mut local_stats);
                     local_ran += 1;
                     done_at.increment_i32();
                 }
             }
-            (local_ran, local_hinted)
+            (local_ran, local_hinted, local_stats)
         },
         || {
             if ctx.lean {
@@ -394,6 +445,12 @@ pub fn work(t: Address) -> u32 {
     );
     if hinted != 0 {
         STATE.counters.hints.fetch_add(hinted, Ordering::SeqCst);
+    }
+    if stats.fast_hits != 0 {
+        STATE.counters.fast_cheap_hits.fetch_add(stats.fast_hits, Ordering::Relaxed);
+    }
+    if stats.fast_fallbacks != 0 {
+        STATE.counters.fast_cheap_fallbacks.fetch_add(stats.fast_fallbacks, Ordering::Relaxed);
     }
     let q1 = os::performance_counter();
     if ran != 0 {

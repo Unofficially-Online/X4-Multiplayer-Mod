@@ -16,3 +16,19 @@ mod state;
 mod types;
 mod update_key;
 mod update_wrap;
+
+/// Maximum number of fixture ship slots tracked by the agent module.
+pub(crate) const FIXTURE_SLOTS: usize = types::ACTOR_SLOTS;
+
+/// Copy all non-null fixture ship `NavigationAgent` addresses into `out` and return how many were written.
+pub(crate) fn fixture_agents(out: &mut [usize; FIXTURE_SLOTS]) -> usize {
+    let mut count = 0usize;
+    for sample in &state::STATE.samples {
+        let addr = sample.agent.get().value();
+        if addr != 0 {
+            out[count] = addr;
+            count += 1;
+        }
+    }
+    count
+}

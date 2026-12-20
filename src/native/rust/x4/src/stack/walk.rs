@@ -63,16 +63,20 @@ fn cached(scope: &Scope, context: &mut FrameWalk, walk: &Walk<'_>) -> Option<(*m
     if code != recipe.code {
         return None;
     }
-    for (i, &offset) in recipe.offsets.iter().enumerate() {
-        if recipe.mask & (1 << i) != 0 && sp.wrapping_add(offset as u64).wrapping_add(8) > walk.high {
+    let mut bits = recipe.mask;
+    while bits != 0 {
+        let i = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        if sp.wrapping_add(recipe.offsets[i] as u64).wrapping_add(8) > walk.high {
             return None;
         }
     }
-    for (i, &register) in REGISTERS.iter().enumerate() {
-        if recipe.mask & (1 << i) != 0 {
-            let at = sp.wrapping_add(recipe.offsets[i] as u64);
-            context.set_register(register, scope.read(Address::new(at as usize)));
-        }
+    let mut bits = recipe.mask;
+    while bits != 0 {
+        let i = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        let at = sp.wrapping_add(recipe.offsets[i] as u64);
+        context.set_register(REGISTERS[i], scope.read(Address::new(at as usize)));
     }
     context.set_register(Register::Rsp, next);
     context.set_rip(scope.read(Address::new(next.wrapping_sub(8) as usize)));
@@ -123,8 +127,7 @@ impl Walk<'_> {
         if self.fast
             && let Some((entry, slot)) = cached(scope, context, self)
         {
-            let hits = progress.hits.wrapping_add(1);
-            advance(&mut progress.hits, hits);
+            progress.hits = progress.hits.wrapping_add(1);
             self.crossed(entry, context.rip(), slot);
             return self.valid(context, sp);
         }
@@ -152,8 +155,7 @@ impl Walk<'_> {
                 (&raw mut sources).cast(),
             );
         }
-        let misses = progress.misses.wrapping_add(1);
-        advance(&mut progress.misses, misses);
+        progress.misses = progress.misses.wrapping_add(1);
         let entry = x4uw_unwind_entry_of(function);
         self.crossed(entry, context.rip(), ptr::null_mut());
         if !self.valid(context, sp) {
@@ -179,6 +181,7 @@ impl Walk<'_> {
 }
 
 /// Sample the thread bounds before entering the guard. A quiet comparison has no visible counters.
+/// Returns `(frames, hits, misses)` so the caller records hit/miss totals in its chosen counter sink.
 pub(super) fn walk(
     state: &Runtime,
     context: &mut FrameWalk,
@@ -187,7 +190,7 @@ pub(super) fn walk(
     frames: *mut Ptr,
     fast: bool,
     quiet: bool,
-) -> u16 {
+) -> (u16, i32, i32) {
     let teb = tls::teb();
     let walk = Walk {
         state,
@@ -214,13 +217,6 @@ pub(super) fn walk(
     if result.is_err() && !quiet {
         increment(state.faults);
     }
-    if fast && !quiet {
-        if progress.hits != 0 {
-            state.hits.fetch_add(progress.hits.into(), Ordering::SeqCst);
-        }
-        if progress.misses != 0 {
-            state.misses.fetch_add(progress.misses.into(), Ordering::SeqCst);
-        }
-    }
-    progress.frames
+    let (hits, misses) = if fast && !quiet { (progress.hits, progress.misses) } else { (0, 0) };
+    (progress.frames, hits, misses)
 }

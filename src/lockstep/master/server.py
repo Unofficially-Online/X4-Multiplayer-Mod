@@ -301,6 +301,7 @@ class Master:
         return {'version': API_VERSION, 'games': live, 'relays': self.pool.running(),
                 'uptime_s': int(time.monotonic() - self.started_at), 'echo_port': self.echo_port,
                 'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max,
+                'lobby_first': 1,
                 'relay_sites': [{'region': region, 'host': host, 'echo_port': self.echo_port}
                                 for region, host, _ in self.relay_sites()]}
 
@@ -380,8 +381,8 @@ class Master:
         # rejoin: this master takes continues and POST .../resync (0.26.3, the launcher's restart after a desync)
         # file_caps (11 Dec): the session files' caps, so the host's launcher can pack its save or name the exact limit
         return {'game_id': game_id, 'code': code, 'secret': game.secret, 'host_ticket': host.ticket, 'slot': game.host_slot,
-                'host_slot': game.host_slot, 'rejoin': 1, 'rejoin_slots': 1, 'file_caps': files.session_caps(),
-                'game_bytes_max': self.limits.game_bytes_max}
+                'host_slot': game.host_slot, 'rejoin': 1, 'rejoin_slots': 1, 'lobby_first': 1,
+                'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max}
 
     def continued_code(self, continues):
         """(Under the lock.) The code a restarted game keeps (docs/NETPLAY.md "Restart after a desync (master)"): the
@@ -466,12 +467,18 @@ class Master:
             listed = {name: {'size': stored.size, 'sha256': stored.sha256} for name, stored in game.files.items()}
             state = game.state
             vlan = dict(game.vlan) if game.vlan and self.options.vlan_path else None
+            session_pending = bool(game.session_pending)
+            manifest = dict(game.manifest) if isinstance(game.manifest, dict) else None
         matched = ' (its saved slot)' if name_key and game.slot_keys.get(slot) == name_key else ''
         if retaken is not None:
             self.log(f'master: game {game.game_id}: slot {retaken} retaken by its own launcher (its earlier join, which '
                      'never finished, is dropped)')
         self.log(f'master: game {game.game_id}: {ip} joined slot {slot}{matched} ({state})')
         answer = {'ticket': player.ticket, 'slot': slot, 'files': listed}
+        if state == 'lobby':
+            answer['session_pending'] = session_pending
+            if manifest is not None:
+                answer['manifest'] = manifest
         if state == 'started':   # the game runs: this player joins it while it runs (an older launcher reads its open slots)
             answer['late'] = True
         if vlan:   # the host's virtual-LAN addresses, to a ticket holder only (docs/NETPLAY.md "The connection path")
@@ -605,6 +612,7 @@ class Master:
         join_file = files.join_tick(name) is not None
         replaced = None
         remade = False
+        pending_ready = False
         with self.lock:
             game.uploading.discard(name)
             game.uploading_bytes.pop(name, None)
@@ -617,14 +625,27 @@ class Master:
                     self.budget.release(previous.size)
                     if not join_file:
                         replaced = previous.path   # a join file is replaced in place, under its own name
-                if not join_file and previous and previous.sha256 != sha and game.state == 'lobby':
-                    # the host made the session again before the start (the players' own custom starts, 17 Dec): every
-                    # joiner fetches it again (the lobby answer's 'files') and says ready again with it
-                    remade = True
-                    for member in game.players.values():
-                        if not member.host:
-                            member.ready = member.page = False
-                    game.touch()
+                if not join_file and game.state == 'lobby':
+                    if previous and previous.sha256 != sha:
+                        # the host made the session again before the start (the players' own custom starts, 17 Dec): every
+                        # joiner fetches it again (the lobby answer's 'files') and says ready again with it
+                        remade = True
+                        if name == 'session-save.xml.gz':
+                            game.session_sha256 = sha
+                        for member in game.players.values():
+                            if not member.host:
+                                member.ready = member.page = False
+                        game.touch()
+                    elif game.session_pending and all(req in game.files for req in files.SESSION_FILES):
+                        # lobby-first (Option B): all 3 session files are now stored; flip session_pending to False,
+                        # unready joiners so they fetch and confirm readiness on the built session, and wake long polls
+                        pending_ready = True
+                        game.session_pending = False
+                        game.session_sha256 = game.files['session-save.xml.gz'].sha256
+                        for member in game.players.values():
+                            if not member.host:
+                                member.ready = member.page = False
+                        game.touch()
                 session_bytes = sum(stored.size for stored in game.files.values())
                 join_bytes = sum(stored.size for stored in game.join_sizes.values())
                 game.bytes_stored = session_bytes + join_bytes
@@ -635,7 +656,8 @@ class Master:
         if replaced:
             self.delete_later(replaced)
         self.log(f'master: game {game.game_id}: {name} stored ({size >> 10} KiB)'
-                 + ('; the host made the session again: every joiner is unready until it has it' if remade else ''))
+                 + ('; the host made the session again: every joiner is unready until it has it' if remade else
+                    '; the host uploaded the pending session: every joiner is unready until it has it' if pending_ready else ''))
         return join_file
 
     def api_download(self, handler, route, query):
@@ -749,7 +771,7 @@ class Master:
     def auto_start_due(self, game):
         """Every slot is taken and every player of the common load is ready: the game starts without the host's click.
         Only for a host of an older release: one that says host_starts (1 Dec) starts it with its Start."""
-        if game.state != 'lobby' or game.starting or game.host_starts:
+        if game.state != 'lobby' or game.starting or game.host_starts or game.session_pending:
             return False
         if len(game.players) < game.players_max:
             return False
@@ -783,6 +805,8 @@ class Master:
             host = game.players.get(game.host_slot)
             if host is None:
                 raise ApiError(409, 'state', 'the host has left the game')
+            if game.session_pending or (game.manifest is not None and not all(req in game.files for req in files.SESSION_FILES)):
+                raise ApiError(409, 'not_ready', 'the host has not uploaded the session yet')
             self.saw(game, host, handler.ip)
             if not host.ready:
                 host.ready = True   # the host's click says it is ready

@@ -587,7 +587,7 @@ class ProbeLateTests(unittest.TestCase):
 
     def test_what_the_module_needs_is_checked_at_its_start(self):
         from lupa.luajit21 import LuaError
-        for change, text in (("cfg.native_gate_late_slots={[2]='7f4c415445000002'}", 'slot 2'),
+        for change, text in (("cfg.native_gate_late_slots={[1]='7f4c415445000001'}", 'slot 1'),
                              ("cfg.native_gate_late_slots={[3]='xyz'}", 'slot 3'),
                              ('cfg.native_gate_player_identity=false', 'player identity plan'),
                              ('cfg.native_gate_player_identity_plan={tick=10}', 'player identity plan'),

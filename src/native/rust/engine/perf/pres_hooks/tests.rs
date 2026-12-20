@@ -114,10 +114,10 @@ fn mid_specs_fit_single_block_and_build_stubs() {
     assert_eq!(super::mid::resume_offset(&MID_SPECS[MID_SITES - 1]), 0x36);
 }
 
-/// `X4MP_PRES_HOOKS` defaults OFF (`0`), accepts `0..=2`, and fails closed on invalid values.
+/// `X4MP_PRES_HOOKS` defaults ON (`2`), accepts `0..=2` (`=0` disables), and fails closed on invalid values.
 #[test]
-fn switch_parsing_defaults_off_and_rejects_invalid() {
-    assert_eq!(parse_mode(0, 0), 0);
+fn switch_parsing_defaults_active_and_rejects_invalid() {
+    assert_eq!(parse_mode(0, 0), 2);
     assert_eq!(parse_mode(1, b'0'), 0);
     assert_eq!(parse_mode(1, b'1'), 1);
     assert_eq!(parse_mode(1, b'2'), 2);

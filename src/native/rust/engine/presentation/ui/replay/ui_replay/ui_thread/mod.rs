@@ -1,8 +1,12 @@
-//! Separate UI helper thread (`X4MP_UI_THREAD=1..=6`, default off): overlaps UIController::Move
-//! (including HUD, Lua, and lockstep probe) with the remainder of the simulation step.
+//! Separate UI helper thread (`X4MP_UI_THREAD=0|1..=6`, default `5`; `=0` disables): overlaps
+//! `UIController::Move` (including HUD, Lua, Universe Map, and lockstep probe) with simulation slots 7..9.
 //! Modes: 1 joins after slot 10, 2 before slot 10, 3 after slot 10 with cameras before the UI render lock.
-//! Modes 4, 5, 6 are 1, 2, 3 with X4's event posts/deliveries serialized while the helper runs (`events.rs`).
-//! Pairs with `X4MP_OWN_UI=2` and `X4MP_PICTURE_WINDOW=6` for Milestone M1 unified presentation split.
+//! Modes 4, 5, 6 are 1, 2, 3 with X4's event posts/deliveries (and `pose_guard`) serialized while the helper
+//! runs (`events.rs`). Mode 5 is the cleanest default alongside `X4MP_PICTURE=4` and `X4MP_OWN_UI=2` (joins
+//! cleanly before slot 10 without touching `VBI_TABLE::RENDER_BANKS`). Client 2+ stays serial because
+//! `pilot_present::pres_ui_move_scoped` brackets slot 6 with in-place `pres_enter`/`pres_leave` + probe
+//! `pilot_present_pause`/`resume` and 8 UI subsystems (`faction_present`, missions, research, settings,
+//! inventory, foot, scan, `VPL_SIM`) not covered by `pres_hooks`'s slot-10 `cs1` census.
 pub(crate) mod events;
 mod timing;
 mod worker;
@@ -70,7 +74,7 @@ struct Pending {
     sent: u64,
 }
 
-/// Parse `X4MP_UI_THREAD` (`1..=6`); anything else keeps it off.
+/// Parse `X4MP_UI_THREAD`: unset defaults to `0` (opt-in; `'1'..='6'` selects explicitly; malformed values fail closed to `0`).
 fn parse_mode(len: u32, first: u8) -> u32 {
     if len == 1 && (b'1'..=b'6').contains(&first) { u32::from(first - b'0') } else { 0 }
 }
@@ -162,8 +166,17 @@ fn ordinary() -> bool {
 
 /// Either transfer one obligation, including its depth cleanup, or leave it with the caller.
 fn launch(object: Address, mode: u32, start: u64) -> Option<()> {
-    // Client 2+ wraps UI Move inside pilot_present's pres_enter/pres_leave scope, which mutates slot 1's
-    // canonical player bytes in-place; never offload out from under pres_leave until PresContext hooks land.
+    // Client 2+ MUST stay serial on MoveWorker for slot 6 (`UIController::Move`):
+    // 1. `pilot_present/entries.h::pres_ui_move_scoped` enters `pres_enter()` before calling us and
+    //    immediately calls `pres_leave()` when we return, which would race the UI helper thread and
+    //    cause `pres_hooks::view_scope::SavedView::enter` to fail closed (`present_open() != 0`).
+    // 2. `native_gate_probe.lua` calls `gate.pilot_present_pause()` / `pilot_present_resume()` inside
+    //    slot 6, which calls `pres_enter()`/`pres_leave()` on `ui_thread` (mutating canonical SIM bytes
+    //    concurrently with MoveWorker slots 7..9 if lent to the UI helper).
+    // 3. `pres_hooks` covers GameRender's slot-10 `cs1` census only — NOT `fpres_enter` (faction tree /
+    //    `g_PlayerFaction`), `mpp_active_enter`, `rsch_view_enter`, `pres_settings_hook`,
+    //    `pres_foot_inventory_at`, `pres_foot_enter`, `scl/scm_present_enter`, or 5/6 `VPL_SIM` globals.
+    // 4. `ui_replay/calls_capture` `b'P'` checks `arg == p1_player()`, which would reject redirected `pk_ptr`.
     if crate::presentation::render::render_rng::early::presenting_other() {
         return None;
     }
@@ -309,10 +322,12 @@ pub(crate) fn selftest() -> bool {
     timing::selftest()
         && worker::selftest()
         && x4_needs::selftest()
+        && parse_mode(0, 0) == 0
         && parse_mode(1, b'5') == 5
         && parse_mode(1, b'6') == 6
         && parse_mode(1, b'0') == 0
         && parse_mode(1, b'7') == 0
+        && parse_mode(2, b'5') == 0
         && (base(1), base(2), base(3), base(4), base(5), base(6)) == (1, 2, 3, 1, 2, 3)
         && lent(job, 42)
         && !lent(job, 43)
@@ -322,4 +337,21 @@ pub(crate) fn selftest() -> bool {
         && early_join(job, 2, 42, true) == (true, true)
         && early_join(job, 1, 43, true) == (true, true)
         && early_join(job, 1, 42, false) == (true, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `X4MP_UI_THREAD` defaults to mode 0 (opt-in), enables cleanly on `'5'`/`'6'`, and passes its full native selftest.
+    #[test]
+    fn ui_thread_switch_and_selftest_pass() {
+        assert_eq!(parse_mode(0, 0), 0);
+        assert_eq!(parse_mode(1, b'0'), 0);
+        assert_eq!(parse_mode(1, b'5'), 5);
+        assert_eq!(parse_mode(1, b'6'), 6);
+        assert_eq!(parse_mode(1, b'7'), 0);
+        assert_eq!(parse_mode(2, b'5'), 0);
+        assert!(selftest());
+    }
 }

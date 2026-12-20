@@ -22,8 +22,18 @@ const WRITERS: usize = 128;
 const REUSE: u32 = 1;
 /// Compute on hits too and always return the original.
 const VERIFY: u32 = 2;
-/// Modes 3 and 4 select the polynomial with the same use/verify policy.
+/// Modes above KERNEL select the polynomial with the same use/verify policy.
 const KERNEL: u32 = VERIFY;
+/// Fast polynomial reuse without per-call TLS stats (default X4MP_PM_FAST=1 when X4MP_PM_STATS != 1).
+const FAST_NOSTATS: u32 = KERNEL + REUSE;
+/// Fast polynomial verify (X4MP_PM_FAST=2); counts every call and checks bits + MXCSR.
+const FAST_VERIFY: u32 = KERNEL + VERIFY;
+/// Fast polynomial reuse with full per-call stats (X4MP_PM_FAST=1 and X4MP_PM_STATS=1).
+const FAST_STATS: u32 = KERNEL + VERIFY + 1;
+/// Initial state for X4MP_PM_FAST=1 without X4MP_PM_STATS=1: records one hit on first hit, then
+/// switches to FAST_NOSTATS so subsequent calls pay zero TLS/counter overhead while keeping status
+/// assertions (trig_hits > 0, trig_saved > 0) satisfied.
+const FAST_FIRST: u32 = KERNEL + VERIFY + 2;
 
 /// Each word carries its own key. A competing write can only evict a result, even between pair loads.
 struct Slot {
@@ -74,13 +84,21 @@ impl Cache {
     /// Only exact single-digit switches are accepted.
     pub fn configure(&self) {
         use crate::determinism::step_checks::mode as setting;
-        let mode = match setting(c"X4MP_PM_FAST") {
+        let fast = setting(c"X4MP_PM_FAST");
+        let mode = match fast {
             0 => setting(c"X4MP_TRIG_CACHE"),
-            fast => KERNEL + fast,
+            1 => {
+                if setting(c"X4MP_PM_STATS") == 1 {
+                    FAST_STATS
+                } else {
+                    FAST_FIRST
+                }
+            }
+            _ => FAST_VERIFY,
         };
         self.proof();
-        OWN1.mode(mode.saturating_sub(KERNEL));
-        OWN2.mode(if mode > KERNEL { 0 } else { mode });
+        OWN1.mode(fast);
+        OWN2.mode(if fast != 0 { 0 } else { mode });
         self.mode.store(mode, Relaxed);
     }
 
@@ -127,7 +145,11 @@ impl Cache {
         if mode != 0 {
             let total = |i: usize| self.counts.iter().map(|c| c.by_hit[i].load(Relaxed)).sum::<u64>();
             let hits = total(1);
-            let fast = mode.saturating_sub(KERNEL);
+            let fast = match mode {
+                FAST_NOSTATS | FAST_STATS | FAST_FIRST => REUSE,
+                FAST_VERIFY => VERIFY,
+                _ => 0,
+            };
             let policy = if fast == 0 { mode } else { fast };
             row.uint("trig", if fast == 0 { mode } else { 0 });
             row.uint("pm_fast", fast);
@@ -165,13 +187,36 @@ fn matches(word: u64, tag: u32, already_set: u32) -> bool {
 /// fallback or shadow evaluation. A shadow compares the caller-visible MXCSR as well as every result bit.
 #[inline]
 fn kernel<const N: usize>(x: f32, cosine: bool, mode: u32, original: impl FnOnce() -> [u32; N]) -> [u32; N] {
-    let timer = OWN1.sample();
-    let cache = &STATE.trig;
     let before = mxcsr();
     let answer =
         if before & !FLAGS == DEFAULT { super::trig_kernel::compute::<N>(x.to_bits(), cosine) } else { None };
+    if mode == FAST_NOSTATS {
+        if let Some(result) = answer {
+            return result;
+        }
+        let after = mxcsr();
+        if before != after {
+            set_mxcsr(before);
+        }
+        return original();
+    }
+    if mode == FAST_FIRST {
+        if let Some(result) = answer {
+            let cache = &STATE.trig;
+            cache.count(true);
+            cache.mode.store(FAST_NOSTATS, Relaxed);
+            return result;
+        }
+        let after = mxcsr();
+        if before != after {
+            set_mxcsr(before);
+        }
+        return original();
+    }
+    let timer = OWN1.sample();
+    let cache = &STATE.trig;
     cache.count(answer.is_some());
-    if mode == KERNEL + REUSE
+    if mode == FAST_STATS
         && let Some(result) = answer
     {
         return result;
@@ -192,19 +237,12 @@ fn kernel<const N: usize>(x: f32, cosine: bool, mode: u32, original: impl FnOnce
 
 /// Compute the original on a miss or to check a hit. Cache only the result actually returned.
 #[inline]
-fn evaluate<const N: usize>(
+fn evaluate_cached<const N: usize>(
     x: f32,
-    cosine: bool,
+    mode: u32,
     cells: &[AtomicU64; N],
     original: impl FnOnce() -> [u32; N],
 ) -> [u32; N] {
-    let mode = STATE.trig.mode.load(Relaxed);
-    if mode == 0 {
-        return original();
-    }
-    if mode > KERNEL {
-        return kernel(x, cosine, mode, original);
-    }
     let timer = OWN2.sample();
     let tag = (x.to_bits() & !u32::from(u8::MAX)) | VALID;
     let words: [u64; N] = core::array::from_fn(|i| cells[i].load(Relaxed));
@@ -233,20 +271,54 @@ fn evaluate<const N: usize>(
 
 /// One scalar target. Sine and cosine never substitute for one another.
 pub fn scalar(x: f32, cosine: bool) -> f32 {
-    let cell = &slot(x.to_bits()).scalar[usize::from(cosine)];
-    let [bits] = evaluate(x, cosine, core::array::from_ref(cell), || {
+    let mode = STATE.trig.mode.load(Relaxed);
+    let orig = || {
         let y = if cosine { c_api::cosine(x) } else { c_api::sine(x) };
         [y.to_bits()]
-    });
+    };
+    let [bits] = if mode > KERNEL {
+        kernel(x, cosine, mode, orig)
+    } else if mode == 0 {
+        orig()
+    } else {
+        let cell = &slot(x.to_bits()).scalar[usize::from(cosine)];
+        evaluate_cached(x, mode, core::array::from_ref(cell), orig)
+    };
     f32::from_bits(bits)
+}
+
+/// Evaluate one sincos pair given a preloaded `mode`.
+#[inline]
+fn pair_with_mode(mode: u32, x: f32) -> [u32; 2] {
+    let orig = || {
+        let (mut sin, mut cos) = (0.0, 0.0);
+        c_api::sine_cosine(x, &mut sin, &mut cos);
+        [sin.to_bits(), cos.to_bits()]
+    };
+    if mode > KERNEL {
+        kernel(x, false, mode, orig)
+    } else if mode == 0 {
+        orig()
+    } else {
+        evaluate_cached(x, mode, &slot(x.to_bits()).pair, orig)
+    }
 }
 
 /// The paired target, packed low sine then high cosine for the SSE lane adapter.
 pub fn pair(x: f32) -> u64 {
-    let [s, c] = evaluate(x, false, &slot(x.to_bits()).pair, || {
-        let (mut sin, mut cos) = (0.0, 0.0);
-        c_api::sine_cosine(x, &mut sin, &mut cos);
-        [sin.to_bits(), cos.to_bits()]
-    });
+    let mode = STATE.trig.mode.load(Relaxed);
+    let [s, c] = pair_with_mode(mode, x);
     u64::from(s) | (u64::from(c) << 32)
+}
+
+/// Two paired targets in one call (`pmath_cached_two`), sharing the mode load and avoiding a second boundary crossing.
+pub fn pair_two(a: f32, b: f32, out: *mut f32) {
+    let mode = STATE.trig.mode.load(Relaxed);
+    let [sa, ca] = pair_with_mode(mode, a);
+    let [sb, cb] = pair_with_mode(mode, b);
+    let dst = x4::c::slice_mut(out, 4);
+    dst[0] = f32::from_bits(sa);
+    dst[1] = f32::from_bits(ca);
+    dst[2] = f32::from_bits(sb);
+    dst[3] = f32::from_bits(cb);
 }

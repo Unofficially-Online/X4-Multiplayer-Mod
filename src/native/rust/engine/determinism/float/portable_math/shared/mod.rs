@@ -18,7 +18,7 @@ mod portable_math;
 mod power;
 mod roots;
 mod tables;
-mod trigonometry;
+pub(super) mod trigonometry;
 
 /// First FNV-1a state, common to the known answers and the window digest.
 const BASIS: u64 = 0xcbf29ce484222325;

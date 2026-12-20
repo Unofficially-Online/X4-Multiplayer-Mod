@@ -1,5 +1,5 @@
 //! Live dual-pinned wiring for `X4MP_OOS_STRIDE`, `X4MP_OOS_SHARD`, `X4MP_AI_BUDGET`, and `X4MP_SPIKE_LOG`.
-//! All switches default OFF (`0`); installs lazily at `boot_phase == 3` with zero pin conflicts.
+//! `X4MP_AI_BUDGET` defaults ON (`2`, 160 OOS wakes/tick; `=0` disables); installs lazily at `boot_phase == 3` with zero pin conflicts.
 pub(crate) mod dispatch;
 pub(crate) mod sites;
 #[cfg(test)]
@@ -17,7 +17,7 @@ use sites::{AI_BUDGET_MASK, OOS_MASK, SPIKE_MASK};
 
 /// Environment switch for the 14-bucket spike logger (`0` off default, `1` = 25 ms, `5..=10000` = custom ms).
 const SPIKE_SWITCH_KEY: &CStr = c"X4MP_SPIKE_LOG";
-/// Environment switch for deterministic OOS AI wake budgeting (`0` off, `1` observe 160, `2` active 160, `20..=2000` active `<N>`).
+/// Environment switch for deterministic OOS AI wake budgeting (`0` off, `1` observe 160, `2` active 160 default, `20..=2000` active `<N>`).
 const AI_BUDGET_SWITCH_KEY: &CStr = c"X4MP_AI_BUDGET";
 /// Default spike threshold in microseconds when `X4MP_SPIKE_LOG=1` (`25 ms`).
 pub(super) const DEFAULT_SPIKE_THRESHOLD_US: u64 = 25_000;
@@ -72,8 +72,11 @@ pub(super) fn parse_spike_threshold_us(bytes: &[u8]) -> u64 {
     }
 }
 
-/// Parse `X4MP_AI_BUDGET` ASCII text into `(mode, budget)` (`0`=off, `1`=obs 160, `2`=act 160, `20..=2000`=act N).
+/// Parse `X4MP_AI_BUDGET` ASCII text into `(mode, budget)` (unset/`2`=act 160 default, `0`=off, `1`=obs 160, `20..=2000`=act N).
 pub(super) fn parse_ai_budget(bytes: &[u8]) -> (u32, usize) {
+    if bytes.is_empty() {
+        return (2, DEFAULT_AI_BUDGET);
+    }
     let Some(val) = parse_ascii_u64(bytes, 4) else {
         return (0, 0);
     };
@@ -102,7 +105,7 @@ pub(crate) fn spike_threshold_us() -> u64 {
     parsed
 }
 
-/// Read and cache `X4MP_AI_BUDGET` `(mode, budget)` (`(0, 0)` default OFF).
+/// Read and cache `X4MP_AI_BUDGET` `(mode, budget)` (`(2, 160)` default ON; `=0` disables).
 pub(crate) fn ai_budget_config() -> (u32, usize) {
     let cached = AI_BUDGET_MODE.load(Acquire);
     if cached != UNREAD_U32 {
@@ -116,7 +119,7 @@ pub(crate) fn ai_budget_config() -> (u32, usize) {
     (mode, cap)
 }
 
-/// Return `true` when `X4MP_AI_BUDGET` was explicitly enabled (`1`, `2`, or `20..=2000`).
+/// Return `true` when `X4MP_AI_BUDGET` is active or observing (default ON unless explicitly set to `0`).
 pub(crate) fn ai_budget_enabled() -> bool {
     ai_budget_config().0 != 0
 }

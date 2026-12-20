@@ -323,6 +323,237 @@ def session_of_overlay(overlay, snapshot):
 # in the start's own ship at its place, no capture fixture: native_gate_session_start.py); a session made before is
 # not reused (its players 2..N flew fixture fighters beside a battle, slot 1 warped off its start).
 HOST_SESSION_FORM = 'n'
+BASE_TEMPLATE_ENV = 'X4MP_BASE_TEMPLATE'   # '0': disable Option B+ base-start template reuse (fall back to capture)
+
+
+def base_template_on(environ=None):
+    """Whether Option B+ reusable base-start template saves are enabled (default ON; X4MP_BASE_TEMPLATE=0 disables)."""
+    return ((os.environ if environ is None else environ).get(BASE_TEMPLATE_ENV) or '1').strip() != '0'
+
+
+def _session_start_tool():
+    dev = str(session.ROOT / 'tools/dev')
+    if dev not in sys.path:
+        sys.path.insert(0, dev)
+    import native_gate_session_start as session_start
+    return session_start
+
+
+def can_use_template(spec, cards=None):
+    """True when `spec` can be built from a reusable base-start template save via X4LAN_LateHulls (slots 2..8)."""
+    return _session_start_tool().can_use_template(spec, cards=cards)
+
+
+def template_key(base_start, mods_key=''):
+    """Folder name for a reusable base-start template save: tpl-<base_start>[-<mods_key>]."""
+    return f'tpl-{base_start}-{mods_key}' if mods_key else f'tpl-{base_start}'
+
+
+def template_folder(kit, base_start, mods_key=None):
+    """Path to the reusable base-start template folder in kit.sessions/."""
+    if mods_key is None:
+        from . import mods
+        mods_key = mods.key()
+    return kit.sessions / template_key(base_start, mods_key)
+
+
+def cached_template(kit, base_start, install=None, mods_key=None, log=None):
+    """(save_path, session_data) for a cached base-start template save matching `base_start` (and active mods / DLCs),
+    or None if no matching template is on disk."""
+    folder = template_folder(kit, base_start, mods_key)
+    save = folder / SESSION_SAVE
+    meta = folder / SESSION_JSON
+    if not save.is_file() or not meta.is_file():
+        return None
+    try:
+        data = read_json(meta)
+    except KitError:
+        return None
+    if data.get('base_start') != base_start or data.get('fixture_form') != 'none':
+        return None
+    snap_sha = (data.get('snapshot') or {}).get('sha256')
+    if snap_sha and sha256_file(save) != snap_sha:
+        return None
+    if install is not None and dlc_differs(save, install):
+        if log:
+            log(f'host: base template {folder.name} was made with other DLCs than this X4 runs: skipped')
+        return None
+    return save, data
+
+
+def save_template(kit, base_start, snapshot, template_session, mods_key=None, log=print):
+    """Persist a base-start template save and portable session.json into kit.sessions/tpl-<base_start>[-<mods_key>]/."""
+    folder = template_folder(kit, base_start, mods_key)
+    kit.sessions.mkdir(parents=True, exist_ok=True)
+    work = kit.sessions / f'{folder.name}.new-{int(time.time())}'
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    save_dest = work / SESSION_SAVE
+    try:
+        os.link(snapshot, save_dest)
+    except OSError:
+        shutil.copyfile(snapshot, save_dest)
+    data, _ = portable_snapshot(template_session)
+    write_session_json(work / SESSION_JSON, data)
+    if folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+    work.rename(folder)
+    log(f'host: saved base-start template {folder.name} (SHA-256 {sha256_file(folder / SESSION_SAVE)[:16]})')
+    return folder / SESSION_SAVE, data
+
+
+def build_from_template(kit, template_save, template_session, spec, players, mode=HOST_SESSION_MODE,
+                        base_start=HOST_SESSION_START, open_slots=(), seta='', relations='', p2p='', rejoin=False,
+                        progress=None, log=print, run=None):
+    """Build a fresh SessionFiles from a reusable base-start template save + X4LAN_LateHulls (slots 2..8) in ~3 s
+    with ZERO X4 capture. Keeps the exact same cache key as make_session so later launches hit cached_session()."""
+    if kit.gate_dll is None:
+        raise KitError('this kit has no gate DLL (native/x4lan_gate_64.dll): it cannot build from a template')
+    session_start = _session_start_tool()
+    began = time.monotonic()
+    described = session_start.session_from_template(template_session, spec, template_save)
+    key = host_session_key(kit, players, mode, base_start, open_slots)
+    final = kit.sessions / key
+    work = kit.sessions / f'{key}.tpl-{int(time.time())}'
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    try:
+        save_dest = work / SESSION_SAVE
+        try:
+            os.link(template_save, save_dest)
+        except OSError:
+            shutil.copyfile(template_save, save_dest)
+        write_session_json(work / SESSION_JSON, described)
+        (work / 'spec.json').write_text(json.dumps(spec, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+        from . import mods
+        opened = sorted(int(s) for s in (open_slots or ()))
+        rejoin_list = list(rejoin_slots_of(players, opened)) if rejoin else []
+        sets = [f'{P2P_KEY}=true'] if p2p == 'on' else []
+        rel_rule = RELATION_NAMES.get(relations, relations) if relations else 'allied'
+        recipe = {
+            'kind': 'x4ls-play-recipe', 'version': 1, 'role': 'session',
+            'players': int(players), 'mode': mode, 'minutes': session.NO_LIMIT_MINUTES,
+            'full_logs': False, 'lua_block': 'Pause,Unpause,SaveGame,LoadGame',
+            'set': sets, 'open': opened, 'rejoin': rejoin_list, 'join_mode': 'report',
+            'gate_dll_sha': sha256_file(kit.gate_dll), 'snapshot_sha': described['snapshot']['sha256'],
+            'session': described, 'mixed_platform': False,
+            'save_every': 0 if (opened or rejoin_list) else 15,
+            'seta': seta if seta in SETA_RULES else 'all',
+            'relations': rel_rule if mode == 'factions' else None,
+            'mods': mods.active_record(),
+        }
+        validate_recipe(recipe)
+        build_overlay(recipe, save_dest, kit.gate_dll, work / SHIPPED_FOLDER, progress=progress, log=log, run=run,
+                      joiner=False)
+        shutil.rmtree(work / 'overlay.base', ignore_errors=True)
+        (work / 'build-session.json').unlink(missing_ok=True)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    if final.exists():
+        shutil.rmtree(final)
+    work.rename(final)
+    portable_session(final)
+    mark_built(kit, final)
+    log(f'host: built session from base template in {int((time.monotonic() - began) * 1000)} ms ({key}; 0 s capture)')
+    prune_sessions(kit, keep_also=(final.name,), log=log)
+    if progress:
+        progress(1.0)
+    return session_of_overlay(final / SHIPPED_FOLDER, final / SESSION_SAVE)
+
+
+def capture_base_template(kit, base_start, game=None, lanes=None, steam_fix=False, beside=False, display=None,
+                          cancelled=None, log=print, capture_fn=None):
+    """Capture a reusable players=1 base-start template save (base start + pool factions x4lan_player1..16, 0 baked
+    slot 2..N hulls) and persist it into kit.sessions/tpl-<base_start>[-<mods_key>]/.
+    Future 2..8 player games on this base_start with space-spawn starts/cards build from it in ~3 s with 0 capture."""
+    from . import newsession, universe
+    session_start = _session_start_tool()
+    cat = newsession.catalog(game, None, log)
+    tpl_spec = session_start.build_spec(cat, base_start, 1, 'factions', {}, template=True)
+    work = kit.sessions / f'{template_key(base_start)}.cap-{int(time.time())}'
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    try:
+        capture_overlay = session_start.build_capture(tpl_spec, None, work / 'capture-overlay')
+        save = work / SESSION_SAVE
+        cap = capture_fn or session.capture_snapshot
+        outcome = cap(save, base_start, game, lanes, 900, log=log, steam_fix=steam_fix,
+                      overlay=capture_overlay, display=display, focus=not beside)
+        if cancelled is not None and cancelled.is_set():
+            raise KitError('cancelled')
+        if outcome != 'saved':
+            raise KitError(f'base template capture of {base_start} ended {outcome}')
+        registered = session_start.register(tpl_spec, save)
+        made_in = universe.of_save(save)
+        if made_in:
+            registered['universe'] = made_in
+        return save_template(kit, base_start, save, registered, log=log)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def try_template_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_START, open_slots=(),
+                         story=None, install=None, game=None, cache=None, seta='', relations='', p2p='', rejoin=False,
+                         progress=None, log=print, run=None, capture_template=False, cancelled=None, capture_fn=None):
+    """Attempt Option B+ zero-capture session build from a cached base-start template save (or capture the template
+    once on first uncached base start when `capture_template=True`).
+    Returns SessionFiles on success, or None if templates are disabled, no template is cached, or the requested
+    starts/cards require a full capture (slot 1 card, near spawn, copies, or unpatched stock story)."""
+    if not base_template_on() or kit.gate_dll is None or server_slot():
+        return None
+    cards_map = player_cards()
+    if 1 in cards_map:
+        return None
+    cached = cached_template(kit, base_start, install=install, log=log)
+    if cached is None and not capture_template:
+        return None
+    try:
+        from . import customstarts, newsession
+        session_start = _session_start_tool()
+        cat = newsession.catalog(game or install, cache, log)
+        starts_in = {}
+        omit_in = {}
+        for k, sid in sorted(slot_starts().items()):
+            if 2 <= k <= players and k not in cards_map:
+                starts_in[k] = sid
+                omit_in[k] = 'world'
+        others = players_start_of(base_start)
+        if others:
+            for k in range(2, players + 1):
+                if k not in cards_map and k not in starts_in:
+                    starts_in[k] = others
+                    omit_in[k] = 'world'
+        rules = customstarts.host_rules() if cards_map else {'cards': True, 'creative': True, 'budget': None,
+                                                             'relations': True, 'relation_points': None}
+        opt = newsession.NewSessionOptions(
+            base_start=base_start, players=players, mode=mode, out=kit.sessions / 'tmp', gate_dll=kit.gate_dll,
+            starts=starts_in, omit=omit_in,
+            story=tuple(range(2, players + 1)) if story else (),
+            cards={k: path for k, path in cards_map.items() if 2 <= k <= players},
+            card_rules=rules, game=Path(game or install) if (game or install) else None, cache=cache,
+        )
+        card_starts, card_omit, cards = newsession.apply_cards(opt, cat, install=game or install, log=log)
+        starts, omit = newsession.own_starts(
+            newsession.replace(opt, starts=card_starts, omit=card_omit), cat, log)
+        spec = session_start.build_spec(cat, base_start, players, mode, starts, omit, story=opt.story)
+        if cards:
+            spec['cards'] = cards
+        if not can_use_template(spec, cards=cards_map):
+            log(f'host: base template skipped for {base_start}: spec requires full capture')
+            return None
+        if cached is None:
+            cached = capture_base_template(kit, base_start, game=game or install, cancelled=cancelled, log=log,
+                                           capture_fn=capture_fn)
+        template_save, template_session = cached
+        return build_from_template(kit, template_save, template_session, spec, players, mode=mode,
+                                   base_start=base_start, open_slots=open_slots, seta=seta, relations=relations,
+                                   p2p=p2p, rejoin=rejoin, progress=progress, log=log, run=run)
+    except (KitError, SystemExit, OSError, ValueError) as error:
+        if str(error) == 'cancelled':
+            raise
+        log(f'host: base template not used ({error}): falling back to capture')
+        return None
 
 
 def host_session_key(kit, players, mode, base_start, open_slots=()):
@@ -1281,9 +1512,9 @@ def restore_kept_sessions(kit, log=print):
 
 
 def local_save(kit, sha):
-    """A session save this PC keeps already whose SHA-256 is sha (a host session made or shipped here, a game joined
-    before), or None: a joiner then needs no download of it. Every kept session's recipe names its save's hash; the
-    file found is hashed again before it is trusted."""
+    """A session save this PC keeps already whose SHA-256 is sha (a base-start template tpl-*, a host session host-*
+    made or shipped here, or a game joined before), or None: a joiner then needs no download of it. Every kept session's
+    recipe (or template's session.json) names its save's hash; the file found is hashed again before it is trusted."""
     if not isinstance(sha, str) or not HEX64.fullmatch(sha) or not kit.sessions.is_dir():
         return None
     for folder in sorted(kit.sessions.iterdir()):
@@ -1298,6 +1529,12 @@ def local_save(kit, sha):
                 continue
             if named:
                 break
+        if not named:
+            try:
+                snap = json.loads((folder / SESSION_JSON).read_text(encoding='utf-8')).get('snapshot')
+                named = snap.get('sha256') if isinstance(snap, dict) else None
+            except (OSError, ValueError, AttributeError):
+                named = None
         if named == sha and sha256_file(save) == sha:
             return save
     return None

@@ -4,9 +4,9 @@
 use core::sync::atomic::Ordering::SeqCst;
 
 use x4::hook::Code;
-use x4::{Address, CText, image, os, patch};
+use x4::{Address, CText, image, net, os, patch};
 
-use super::frame_skip::{Prepare, forget, prepare};
+use super::frame_skip::{Prepare, forget, parse_stride, prepare};
 use super::state::STATE;
 use super::types::{MODE_MASK, MODE_OFF};
 use super::x4_needs::{HOLOMAP_VTABLE, PREPARE, PREPARE_SLOT};
@@ -42,6 +42,9 @@ pub fn install(flags: u32) -> bool {
         return false;
     }
     STATE.per_ms.store(os::performance_frequency() / 1000, SeqCst);
+    let mut buf = [0u8; 8];
+    let len = net::environment_variable(c"X4MP_HOLO_HUD_STRIDE", &mut buf) as usize;
+    STATE.hud_stride.store(parse_stride(&buf[..len.min(buf.len())]), SeqCst);
     forget();
     STATE.mode.store(mode, SeqCst);
     if !patch::swap_entry(entry(), PREPARE.entry(), ours()) {

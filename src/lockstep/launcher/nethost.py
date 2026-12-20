@@ -37,6 +37,37 @@ def restart_line(kind):
 
 
 MAPPING_NAMES = {'upnp': 'upnp', 'upnp-igd': 'upnp', 'natpmp': 'natpmp', 'nat-pmp': 'natpmp', 'pcp': 'pcp'}
+LOBBY_FIRST_ENV = 'X4MP_LOBBY_FIRST'   # '0': disable Option B lobby-first (pre-build before opening lobby)
+
+
+def lobby_first_on(environ=None):
+    """Whether Option B lobby-first (open lobby in <1 s, build session once on Start) is enabled (default ON)."""
+    return ((os.environ if environ is None else environ).get(LOBBY_FIRST_ENV) or '1').strip() != '0'
+
+
+def master_lobby_first(master):
+    """True when the master advertises lobby_first == 1, or when hosting on LAN (master is None)."""
+    if master is None:
+        return True
+    health = getattr(master, 'last_health', None)
+    if not isinstance(health, dict) and callable(getattr(master, 'health_seen', None)):
+        try:
+            health = master.health_seen()
+        except Exception:   # noqa: BLE001
+            health = None
+    if not isinstance(health, dict) and callable(getattr(master, 'health', None)):
+        try:
+            health = master.health()
+        except Exception:   # noqa: BLE001
+            health = None
+    return isinstance(health, dict) and health.get('lobby_first') == 1
+
+
+def game_summary_pending(name, public, base_start, players_max, opened=()):
+    """Summary dict for a lobby-first game before the session files are built."""
+    return {'name': netplay.clean_name(name), 'public': bool(public),
+            'start': base_start if (base_start and netplay.START_ID.fullmatch(base_start)) else None,
+            'players_max': int(players_max), 'open': list(opened or ())}
 
 
 class HostJob(netplay.Job):
@@ -55,6 +86,19 @@ class HostJob(netplay.Job):
         began = time.time()
         self.legacy = legacy
         self.initial_cards = self.host_own_cards(legacy)   # the players' own custom starts: the host's own, if any
+        own = self.flow.backend.kit_session() if (self.request.kind == 'HOST' and not legacy) else None
+        master_pre = None
+        note_pre = ''
+        master_asked = False
+        if lobby_first_on() and self.request.kind == 'HOST' and not legacy and own is None:
+            asked = time.monotonic()
+            master_pre, note_pre = self.flow.master()
+            master_asked = True
+            if master_pre is not None:
+                self.net_row('master health', time.monotonic() - asked, 'redone')
+            if master_lobby_first(master_pre):
+                self.run_lobby_first(began, master_pre, note_pre)
+                return
         files = self.session_files(legacy)
         self.flow.log(f'host: session ready {ms_since(began)} ms ({self.request.kind})')
         self.prepared = self.fingerprint(files)   # what every joiner compares its prepared game with (prepfinger)
@@ -84,9 +128,9 @@ class HostJob(netplay.Job):
         lobby_host.host_name = netplay.clean_name(self.flow.chat_name())
         lobby_host.slot_info = netplay.slot_info(names, new, files.players, self.new_slot_rows(files),
                                                  drop_in(files) if names or new else ())
-        master = None
-        note = ''
-        if not legacy or opened:
+        master = master_pre if master_asked else None
+        note = note_pre if master_asked else ''
+        if not master_asked and (not legacy or opened):
             asked = time.monotonic()
             master, note = self.flow.master()
             if master is not None:
@@ -99,12 +143,247 @@ class HostJob(netplay.Job):
         else:
             self.x4_ready()
             start, game = self.host_lan(files, lobby_host, name, public, note)
+            files = game.get('files') or files
         self.flow.log(f'host: listed, joined and started {ms_since(listed)} ms (press to here {ms_since(began)} ms)')
         if (opened or rejoin_of(files)) and start.relay is not None:   # this PC's own relay takes the late players
             self.serve_drop_ins(start, lobby_host, files)
         self.flow.session_info['rejoin'] = self.rejoin_info(start, game)   # a restart after a desync (rejoin.py)
         self.flow.begin_session(start)
         self.in_session(start, game, lobby_host)
+
+    def build_manifest(self, total, opened, start, story):
+        """Lightweight lobby-first manifest validated by joiners in < 1 s before any capture or download."""
+        from . import customstarts, game as x4game
+        dlcs = None
+        try:
+            dlcs = self.flow.backend.installed_dlcs()
+        except Exception:   # noqa: BLE001
+            dlcs = None
+        rules = customstarts.host_rules() if customstarts.switch_on() else {'cards': False}
+        manifest = {
+            'release': self.config.release,
+            'base_start': start,
+            'mode': self.request.mode or self.config.mode or netkit.HOST_SESSION_MODE,
+            'story': story,
+            'players_max': int(total),
+            'open_slots': list(opened),
+            'mods': mods.active_record(),
+            'card_rules': rules,
+        }
+        if dlcs is not None:
+            manifest['dlcs'] = dict(dlcs)
+        build = x4game.local_build()
+        if build:
+            manifest['x4'] = build
+        return manifest
+
+    def run_lobby_first(self, began, master, note):
+        """Option B lobby-first host lifecycle: open lobby & get join code in < 1 s with ZERO pre-lobby capture;
+        build, install, and upload the session ONCE when the host clicks Start (using Option B+ template when safe)."""
+        self.after_cancelled()
+        if callable(getattr(self.flow, 'activate_host_mods', None)):
+            self.flow.activate_host_mods()
+        total = self.request.players + self.request.open
+        opened = netplay.drop_in_slots(self.request.players, self.request.open)
+        start_players = total - len(opened)
+        name = (self.request.name
+                or (f'{start_players}+{len(opened)}-player game' if opened else f'{total}-player game'))
+        self.flow.session_info['game_name'] = name
+        if self.request.name:
+            from . import report
+            report.note_game_name(name)
+        public = self.request.public
+        start, story = self.flow.host_start(self.request.start, getattr(self.request, 'others', ''),
+                                            getattr(self.request, 'slots', ''))
+        self.flow.log(f'netplay: HOST (lobby-first): the start {start}'
+                      + {True: ' (every player has its own story)', False: '', None: ' (no table of starts on this PC)'}[story])
+        self.base_start = start
+        self.base_story = story
+        self.host_slots = netkit.slot_starts()
+        self.cards_here = True
+        manifest = self.build_manifest(total, opened, start, story)
+        self.manifest = manifest
+        self.prepared = None
+        self.pack_job = None
+        self.x4_job = None
+        self.wanted()
+        joinable = self.join_game(False)
+        lobby_host = self.open_lobby(None, public, players=total, opened=opened, joinable=joinable)
+        lobby_host.session_pending = True
+        lobby_host.manifest = manifest
+        lobby_host.host_name = netplay.clean_name(self.flow.chat_name())
+        lobby_host.slot_info = netplay.slot_info({}, (), total, {}, ())
+        self.check()
+        self.flow.log(f'host: lobby-first opened {ms_since(began)} ms (0 s pre-capture)')
+        listed = time.time()
+        if master is not None:
+            start_obj, game = self.host_master(master, None, lobby_host, name, public,
+                                               players=total, opened=opened, manifest=manifest)
+        else:
+            start_obj, game = self.host_lan(None, lobby_host, name, public, note,
+                                            players=total, opened=opened, manifest=manifest)
+        files = game.get('files')
+        self.flow.log(f'host: listed, joined and started {ms_since(listed)} ms (press to here {ms_since(began)} ms)')
+        if files is not None and (opened or rejoin_of(files)) and start_obj.relay is not None:
+            self.serve_drop_ins(start_obj, lobby_host, files)
+        self.flow.session_info['rejoin'] = self.rejoin_info(start_obj, game)
+        self.flow.begin_session(start_obj)
+        self.in_session(start_obj, game, lobby_host)
+
+    def build_or_reuse_session(self, total, opened):
+        """Build or reuse the session ONCE on Start:
+        1. Exact cache hit (netkit.cached_session) -> 0 s capture
+        2. Option B+ base-start template + X4LAN_LateHulls (netkit.try_template_session) -> ~3 s, 0 s capture
+        3. Single make_session / backend.host_session -> 1x capture only."""
+        mode = self.request.mode or self.config.mode or netkit.HOST_SESSION_MODE
+        start = getattr(self, 'base_start', '') or netkit.HOST_SESSION_START
+        story = getattr(self, 'base_story', None)
+        install = None
+        finder = getattr(self.flow.backend, 'x4_install', None)
+        if callable(finder):
+            try:
+                install = finder()
+            except Exception:   # noqa: BLE001
+                install = None
+        files = None
+        if netkit.base_template_on():
+            cached = netkit.cached_session(self.config.kit, total, mode=mode, base_start=start, open_slots=opened,
+                                           story=story, install=install, log=self.flow.log)
+            if cached is not None:
+                files = cached
+            else:
+                files = netkit.try_template_session(
+                    self.config.kit, total, mode=mode, base_start=start, open_slots=opened, story=story,
+                    install=install, game=install, seta=getattr(self.request, 'seta', ''),
+                    relations=getattr(self.request, 'relations', ''), p2p=getattr(self.request, 'p2p', ''),
+                    rejoin=self.join_game(False), progress=self.session_progress, log=self.flow.log,
+                    cancelled=self.cancelled,
+                )
+        if files is None:
+            return self.session_files(False)
+        return self.apply_session_rules(files, False)
+
+    def apply_session_rules(self, files, legacy):
+        """Apply host rules (no time limit, SETA, p2p, company relations, rejoin slots) to built SessionFiles."""
+        files = netkit.session_unlimited(self.config.kit, files, self.flow.log)
+        if getattr(self.request, 'seta', '') and self.request.kind == 'HOST':
+            files = netkit.session_with_seta(self.config.kit, files, self.request.seta, self.flow.log)
+        if self.request.kind == 'HOST' and not legacy:
+            files = netkit.session_with_p2p(self.config.kit, files, getattr(self.request, 'p2p', '') or netkit.P2P_DEFAULT,
+                                            self.flow.log)
+        if self.request.kind == 'HOST' and not legacy:
+            files = netkit.session_with_relations(self.config.kit, files, getattr(self.request, 'relations', '') or 'friendly',
+                                                  self.flow.log)
+        return self.join_game_session(files, legacy)
+
+    def collect_lobby_picks(self, game, rows):
+        """Extract final (taken_cards, picked_starts, want_map) from lobby rows, honoring rules and prior failures."""
+        from . import customstarts
+        rules = customstarts.host_rules()
+        taken, refused = customstarts.lobby_cards(rows, self.own_slot(), rules) if customstarts.switch_on() else ({}, [])
+        picks, refused_picks = customstarts.lobby_picks(rows, self.own_slot(), self.pick_allowed())
+        refused += refused_picks
+        base = getattr(self, 'base_start', '')
+        picks = {k: sid for k, sid in picks.items() if k not in taken and sid != base}
+        failed = game.setdefault('cards_failed', set())
+        for k in [k for k, card in taken.items() if (k, card['sha256']) in failed]:
+            taken.pop(k)
+        picks = {k: sid for k, sid in picks.items() if (k, customstarts.PICK_PREFIX + sid) not in failed}
+        notes = refused + [n for n in game.get('card_fail_notes', []) if n not in refused]
+        if notes != game.get('card_notes', []):
+            game['card_notes'] = notes
+            for note in notes:
+                self.flow.log('netplay: ' + note + ': that player plays the host\'s start')
+        if rules.get('cards') and self.own_slot() == 1:
+            try:
+                own = customstarts.my_card()
+            except (customstarts.CardError, OSError, ValueError) as error:
+                own = None
+                self.flow.log(f'netplay: the host\'s own custom start is not used: {error}')
+            if customstarts.is_pick(own):
+                own = None
+            if own is not None and (1, own['sha256']) not in failed:
+                taken[1] = own
+        want = {k: card['sha256'] for k, card in taken.items()}
+        want.update({k: customstarts.PICK_PREFIX + sid for k, sid in picks.items()})
+        return taken, picks, want
+
+    def build_pending_session(self, game, lobby_host, answer):
+        """Option B (master): build session ONCE on Host Start, install in host X4, upload 3 files ONCE, and wait
+        for joiners to fetch & re-ready (auto-starting without a second Start click). Returns True while waiting."""
+        rows = (answer or {}).get('players')
+        taken, picks, want = self.collect_lobby_picks(game, rows)
+        names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
+                          for k in sorted(set(taken) | set(picks)))
+        self.flow.log('netplay: lobby-first Start: building session once'
+                      + (f' ({names})' if names else ''))
+        self.show('preparing', 'Building the game session' + (f' ({names})' if names else '') + '...',
+                  'The other players fetch it once it is ready; the game starts automatically once everyone is ready.',
+                  progress={'what': 'session', 'done': 0.0})
+        master = game['master']
+        failed = game.setdefault('cards_failed', set())
+        try:
+            netkit.set_player_cards(taken, self.flow.backend.work_folder() / 'cards')
+            netkit.set_slot_starts({**getattr(self, 'host_slots', {}), **picks})
+            files = self.build_or_reuse_session(game['players_max'], game['open'])
+        except (netkit.KitError, OSError, netplay.JobFailed) as error:
+            if not want:
+                raise
+            why = ' '.join(getattr(error, 'lines', ()) or [str(error)])[:400]
+            made = dict(want)
+            blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
+            for k in blamed or made:
+                failed.add((k, made[k]))
+            netkit.set_slot_starts(getattr(self, 'host_slots', {}))
+            game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the custom starts could not be made: {why}']
+            self.flow.log(f'netplay: lobby-first build with custom starts failed: {why}')
+            return True
+        self.say_restart(files)
+        self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
+        self.check()
+        self.prepared = self.fingerprint(files)
+        lobby_host.prepared = self.prepared
+        lobby_host.session_pending = False
+        self.pack_job = self.early_pack(files)
+        began = time.monotonic()
+        self.upload(master, game, files)
+        self.net_row('upload', time.monotonic() - began, 'redone')
+        try:
+            game['remade_stamp'] = int(master.lobby(game['game_id'], game['host_ticket'], since=0, wait=0).get('stamp') or 0)
+        except netplay.master_error_types(self.net) as error:
+            self.flow.log(f'netplay: the lobby after uploading the pending session was not read: {netplay.error_why(error)}')
+        game['session_pending'] = False
+        game['files'] = files
+        game['cards_made'] = want
+        game['summary'] = game_summary(game.get('name') or '', game['public'], files)
+        return True
+
+    def build_pending_lan_session(self, game, lobby_host, token):
+        """Option B (LAN): build session ONCE on Host Start, install in host X4, offer files, and broadcast
+        files_ready to connected joiners so they fetch, install, and re-ready before the host sends start."""
+        rows = lobby_host.rows(with_cards=True)
+        taken, picks, want = self.collect_lobby_picks(game, rows)
+        names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
+                          for k in sorted(set(taken) | set(picks)))
+        self.flow.log('netplay: lobby-first LAN Start: building session once'
+                      + (f' ({names})' if names else ''))
+        self.show('preparing', 'Building the game session' + (f' ({names})' if names else '') + '...',
+                  'The other players fetch it once it is ready; the game starts automatically once everyone is ready.',
+                  progress={'what': 'session', 'done': 0.0})
+        netkit.set_player_cards(taken, self.flow.backend.work_folder() / 'cards')
+        netkit.set_slot_starts({**getattr(self, 'host_slots', {}), **picks})
+        files = self.build_or_reuse_session(game['players_max'], game['open'])
+        self.say_restart(files)
+        self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
+        self.check()
+        self.prepared = self.fingerprint(files)
+        self.offer_files(files, lobby_host, token)
+        lobby_host.publish_files(prepared=self.prepared)
+        game['session_pending'] = False
+        game['files'] = files
+        game['cards_made'] = want
+        game['summary'] = dict(game_summary(game.get('name') or '', game['public'], files), address=game['address'])
+        return files
 
     def session_files(self, legacy):
         """The session this game hosts (prepare) with the host's rules applied: no time limit, its SETA rule, its
@@ -167,6 +446,9 @@ class HostJob(netplay.Job):
         again; the master makes every joiner unready until it has fetched that session and said ready again (the lobby
         answer's 'files', netjoin). True while that is under way (no start asked yet); False: start as asked."""
         from . import customstarts
+        stamp = (answer or {}).get('stamp')
+        if game.get('remade_stamp') and (not isinstance(stamp, int) or stamp < game['remade_stamp']):
+            return True
         rows = (answer or {}).get('players')
         picked = any(customstarts.is_pick(row.get('card')) for row in rows or () if isinstance(row, dict))
         if game.get('continued'):
@@ -683,7 +965,7 @@ class HostJob(netplay.Job):
             lines.append(STORY_CLOSE_LINE)
         return lines
 
-    def open_lobby(self, files, public):
+    def open_lobby(self, files, public, players=0, opened=(), joinable=False):
         """The host's TCP lobby (port + 1, every interface) and the relay's allow list beside it."""
         port = self.config.port
         allow = netlan.AllowList(self.flow.backend.work_folder() / 'allow.txt')
@@ -697,15 +979,18 @@ class HostJob(netplay.Job):
             inbox.stop_linger()
         if closed:
             self.flow.log(f'netplay: the last game\'s lobby closed ({closed}): its port is this game\'s lobby now')
+        total = files.players if files is not None else int(players)
+        open_slots = drop_in(files) if files is not None else tuple(sorted(opened or ()))
+        rejoin_slots = rejoin_of(files) if files is not None else (netkit.rejoin_slots_of(total, open_slots) if joinable else ())
         try:
-            lobby_host = netlan.GameHost(port, files.players, self.config.release, self.config.kit.kit_id, allow,
+            lobby_host = netlan.GameHost(port, total, self.config.release, self.config.kit.kit_id, allow,
                                          self.flow.log, public=public, host_slot=self.own_slot())
         except OSError as error:
             raise netplay.JobFailed(f'Cannot host: TCP port {port + 1} is taken ({error}).',
                                     'Close the other program or the other launcher that uses it.') from None
         lobby_host.slot_keys = {int(k): v for k, v in self.slot_keys().items()}
-        lobby_host.open_slots = frozenset(drop_in(files))   # a LAN game's drop-in slots: given after the common load's
-        lobby_host.rejoin_slots = frozenset(rejoin_of(files))   # a join game: any slot joinable while it runs
+        lobby_host.open_slots = frozenset(open_slots)   # a LAN game's drop-in slots: given after the common load's
+        lobby_host.rejoin_slots = frozenset(rejoin_slots)   # a join game: any slot joinable while it runs
         lobby_host.prepared = getattr(self, 'prepared', None)
         if inbox is not None:   # after the game the lobby takes the players' records for a while (Inbox.linger)
             lobby_host.inbox = inbox
@@ -715,17 +1000,20 @@ class HostJob(netplay.Job):
         return lobby_host
 
     # with the master
-    def host_master(self, master, files, lobby_host, name, public):
+    def host_master(self, master, files, lobby_host, name, public, players=0, opened=None, manifest=None):
         port = self.config.port
         tcp_port = port + 1
         errors = netplay.master_error_types(self.net)
-        opened = drop_in(files)
+        pending = files is None
+        total = int(players) if pending else files.players
+        opened = tuple(sorted(opened or ())) if pending else drop_in(files)
         only = netplay.relay_only(self.config)   # the host's switch: the server's relay, nothing asked of the router
         # A drop-in game on this PC's own relay in direct mode (netplay.dropin_direct, 11 Dec: opt-in until proven live):
         # the ports are mapped and probed as for any game; the master still picks its relay when the probe fails.
         own_relay = bool(opened) and netplay.dropin_direct(self.config) and not only
         # a join game (a slot is a slot: rejoin slots in the recipe, join_game_session) runs on this PC's relay only
-        joinable = bool(files.recipe.get('rejoin'))
+        joinable = self.join_game(self.legacy) if pending else bool(files.recipe.get('rejoin'))
+        rejoin_slots = netkit.rejoin_slots_of(total, opened) if (pending and joinable) else (rejoin_of(files) if not pending else ())
         if joinable and only:
             raise netplay.JobFailed(netplay.SLOTS_RELAY_REFUSAL, netplay.SLOTS_RELAY_HELP)
         if (opened and not own_relay) or only:   # the master's relay: nothing reaches this PC from outside, no ports to open
@@ -800,19 +1088,23 @@ class HostJob(netplay.Job):
                           f'{max(served.values()):g} ms (pings {served})')
         def create():
             own = self.own_slot()
-            return master.create_game(name, public, self.config.release, files.players, files.sha256,
+            start_field = ({'gamestart': self.base_start} if (pending and getattr(self, 'base_start', ''))
+                           else (game_start_field(files) if not pending else {}))
+            adaptive_flag = (not opened) if pending else session.adaptive_window(files.overlay)
+            extra = {'session_pending': True, 'manifest': manifest} if pending else {}
+            return master.create_game(name, public, self.config.release, total, '' if pending else files.sha256,
                                       open_slots=opened,
                                       want='direct' if joinable else 'relay' if (opened and not own_relay) or only else 'auto',
                                       direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None, lan=lan,
                                       # drop-in games keep k=1 (0.23): the measured window (k=6 at 150 ms) diverged a
                                       # joiner from T+1 in its first live run (1 Dec), so the host does not ask for it
-                                      adaptive=session.adaptive_window(files.overlay) or served is not None,
-                                      pings=served if served is not None else pings, **game_start_field(files),
+                                      adaptive=adaptive_flag or served is not None,
+                                      pings=served if served is not None else pings, **start_field,
                                       **({'slot_keys': self.slot_keys()} if self.slot_keys() else {}),
                                       **({'host_slot': own} if own != 1 else {}), **self.continues(master),
-                                      **({'rejoin_slots': rejoin_of(files)} if joinable else {}),
+                                      **({'rejoin_slots': rejoin_slots} if joinable else {}),
                                       **({'vlan': vlan} if vlan else {}),
-                                      **self.slot_fields(files.players))
+                                      **self.slot_fields(total), **extra)
         began = time.monotonic()
         try:
             try:
@@ -838,30 +1130,36 @@ class HostJob(netplay.Job):
         game['rejoin'] = isinstance(created, dict) and bool(created.get('rejoin'))   # its relay can restart the game (0.26.3)
         # a join game's slots joined again while it runs (sync-4): the join resync's players come back through it
         game['slots_back'] = isinstance(created, dict) and created.get('rejoin_slots') == 1
-        game['summary'] = game_summary(name, public, files)
+        game['name'] = name
+        game['summary'] = (game_summary_pending(name, public, getattr(self, 'base_start', ''), total, opened)
+                           if pending else game_summary(name, public, files))
         self.on_end(lambda: self.end_game(master, game))
         game['beat'] = 'lobby'
         beat = netplay.Heartbeat(master, game['game_id'], game['secret'], errors, self.flow.log,
                                  state=lambda: (game['beat'], self.session_tick()))
         self.on_end(beat.stop)
         game['heartbeat'] = beat
-        began = time.monotonic()
-        self.upload(master, game, files)
-        self.net_row('upload', time.monotonic() - began, 'redone')
+        if not pending:
+            began = time.monotonic()
+            self.upload(master, game, files)
+            self.net_row('upload', time.monotonic() - began, 'redone')
         lobby_host.game_id = game['game_id']
-        self.flow.game_seen(game['game_id'], self.own_slot(), files.players, 'host')
+        self.flow.game_seen(game['game_id'], self.own_slot(), total, 'host')
         lobby_host.code = game['code']
         self.flow.copy_text = game['code']
         self.flow.backend.clipboard_set(game['code'])
-        self.announce(public, game['code'], name, files.players)
+        self.announce(public, game['code'], name, total)
         watch = netplay.LobbyWatch(master, game['game_id'], game['host_ticket'], errors, self.flow.log)
         self.on_end(watch.stop)
-        game.update(master=master, watch=watch, network=network, mapping=mapping, players_max=files.players,
-                    public=public, open=opened, joinable=bool(rejoin_of(files)),
+        game.update(master=master, watch=watch, network=network, mapping=mapping, players_max=total,
+                    public=public, open=opened, joinable=bool(rejoin_slots),
+                    session_pending=pending, manifest=manifest, files=files,
                     continued=getattr(self, 'saved', None) is not None, host_slot=self.own_slot(),
                     names=dict((self.saved or {}).get('names') or {}), older_master=getattr(self, 'older_master', 0),
-                    new_slots=self.new_slot_rows(files), open_note=getattr(self, 'open_note', ''))
-        self.x4_ready()   # X4 started beside the ports, the registration and the upload (x4_beside): ready before the start
+                    new_slots=self.new_slot_rows(files) if files is not None else {},
+                    open_note=getattr(self, 'open_note', ''))
+        if not pending:
+            self.x4_ready()   # X4 started beside the ports, the registration and the upload (x4_beside): ready before the start
         start = self.wait_for_master_start(game, lobby_host, files)
         return start, game
 
@@ -1235,7 +1533,10 @@ class HostJob(netplay.Job):
             retry_wait = 2.0 if game.get('start_retry') else START_ANSWER_WAIT_S
             if ((full or short) and go and time.time() - asked_start > retry_wait
                     and not self.vlan_hold(game, lobby_host)):
-                if self.card_round(game, lobby_host, answer):   # the players' own custom starts: the session made again
+                if game.get('session_pending'):
+                    self.build_pending_session(game, lobby_host, answer)
+                    files = game.get('files') or files
+                elif self.card_round(game, lobby_host, answer):   # the players' own custom starts: the session made again
                     files = game.get('files') or files
                 else:
                     asked_start = time.time()
@@ -1511,36 +1812,41 @@ class HostJob(netplay.Job):
             self.flow.log(f'netplay: the game was not deleted at the master: {netplay.error_why(error)}')
 
     # without the master
-    def host_lan(self, files, lobby_host, name, public, note, typed=True):
+    def host_lan(self, files, lobby_host, name, public, note, typed=True, players=0, opened=None, manifest=None):
         port = self.config.port
         token = secrets.token_hex(16)
         kept = str((getattr(self.config, 'rejoin', None) or {}).get('token') or '')
         if netplay.HEX32.fullmatch(kept):   # the round after a restart: the old invite still lets its players in
             token = kept
         lobby_host.token = token
+        pending = files is None
+        total = int(players) if pending else files.players
+        opened = tuple(sorted(opened or ())) if pending else drop_in(files)
+        joinable = self.join_game(self.legacy) if pending else bool(rejoin_of(files))
         address = self.config.advertise or lobby.local_address()
         invite = lobby.invite(address, port, token)
         self.flow.copy_text = invite
         if typed:
             self.flow.backend.clipboard_set(invite)
-        self.offer_files(files, lobby_host, token)
-        self.announce(public, '-', name, files.players)
+        if not pending:
+            self.offer_files(files, lobby_host, token)
+        self.announce(public, '-', name, total)
         self.flow.log(f'netplay: hosting on the LAN, UDP {port} (the session) and TCP {port + 1} (the lobby); invite code:\n  {invite}')
-        opened = drop_in(files)
-        joinable = bool(rejoin_of(files))   # a join game (a slot is a slot): the host starts when it likes
-        game = {'invite': invite, 'address': address, 'public': public, 'players_max': files.players,
+        game = {'invite': invite, 'address': address, 'public': public, 'players_max': total, 'name': name,
                 'network': {'mode': 'lan', 'mapping': 'none', **({'drop_in': len(opened)} if opened else {})},
-                'joinable': joinable,
+                'joinable': joinable, 'session_pending': pending, 'manifest': manifest, 'files': files,
                 'code': invite, 'note': note,
-                'summary': dict(game_summary(name, public, files), address=address),
+                'summary': dict(game_summary_pending(name, public, getattr(self, 'base_start', ''), total, opened)
+                                if pending else game_summary(name, public, files), address=address),
                 'continued': getattr(self, 'saved', None) is not None, 'host_slot': self.own_slot(),
-                'names': dict((self.saved or {}).get('names') or {}), 'new_slots': self.new_slot_rows(files),
+                'names': dict((self.saved or {}).get('names') or {}),
+                'new_slots': self.new_slot_rows(files) if files is not None else {},
                 'open_note': getattr(self, 'open_note', ''), 'open': opened}
         while True:
             self.check()
             lobby_host.poll()
             self.update_announcer(len(lobby_host.players) + 1)
-            self.rejoin_waiting({*lobby_host.players.keys(), self.own_slot()}, files.players)
+            self.rejoin_waiting({*lobby_host.players.keys(), self.own_slot()}, total)
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
                 raise netplay.Cancelled()
@@ -1549,12 +1855,12 @@ class HostJob(netplay.Job):
             if command is not None and command.kind == 'MOVE':
                 self.move(game, lobby_host, command.slot, command.to)
             self.log_lobby(game, lobby_host.rows())
-            pending = self.takeovers(game, lobby_host.rows(), command)
-            if pending and command is not None and command.kind == 'START':
+            pending_takeover = self.takeovers(game, lobby_host.rows(), command)
+            if pending_takeover and command is not None and command.kind == 'START':
                 command = None   # factions: a company changes hands only by the host's Allow (names-1)
-            if pending:
+            if pending_takeover:
                 resync_row(self.flow.log, 'takeover_pending')
-            full = lobby_host.all_ready() and not pending
+            full = lobby_host.all_ready() and not pending_takeover
             if full:
                 resync_row(self.flow.log, 'all_ready')
             if command is None and self.start_after_due(game, lobby_host.away_rows(), set(lobby_host.players)):
@@ -1565,20 +1871,36 @@ class HostJob(netplay.Job):
             all_lan_ready = all(player.ready for player in lobby_host.players.values())
             partial_lan = (not opened and not joinable and all_lan_ready
                            and (bool(game.get('continued')) or bool(lobby_host.players)))
-            if command is not None and command.kind == 'START' and not pending and (full or partial_lan or joinable):
+            if command is not None and command.kind == 'START' and not pending_takeover and (full or partial_lan or joinable):
                 game['start_asked'] = True
-            if full and (game.get('start_asked') or getattr(self.config, 'auto_start', False)):
-                break   # the host's Start (1 Dec: a full game waits for it)
-            if joinable and command is not None and command.kind == 'START' and not pending:
-                break   # a join game starts with whoever is ready; the other slots are joined while it runs
-            if command is not None and command.kind == 'START' and not pending and partial_lan:
-                # Start with unfilled slots parked via stand_in (continued saves or fresh partial lobbies)
-                game['stand_in'] = tuple(lobby_host.free_slots())
-                self.flow.log(f'netplay: the game starts without slot(s) {", ".join(map(str, game["stand_in"]))}: their ships stay parked')
-                break
-            can = not pending and (full or joinable or partial_lan)
-            self.show('hosting', *lan_lines(game, lobby_host, full), *takeover_lines(pending), takeovers=pending or None,
-                      code=invite, invite=invite, public=public, host=True,
+            start_go = (
+                (full and (game.get('start_asked') or getattr(self.config, 'auto_start', False)))
+                or (joinable and not pending_takeover and (game.get('start_asked') or (command is not None and command.kind == 'START'))
+                    and (game.get('session_pending') or all_lan_ready))
+                or (not pending_takeover and partial_lan and game.get('start_asked'))
+            )
+            if start_go and game.get('session_pending'):
+                files = self.build_pending_lan_session(game, lobby_host, token)
+                if not any(not p.legacy for p in lobby_host.present_players().values()):
+                    if partial_lan and not full and not joinable:
+                        game['stand_in'] = tuple(lobby_host.free_slots())
+                    break
+                continue
+            if not game.get('session_pending'):
+                if full and (game.get('start_asked') or getattr(self.config, 'auto_start', False)):
+                    break   # the host's Start (1 Dec: a full game waits for it)
+                if joinable and not pending_takeover and (game.get('start_asked') and all_lan_ready
+                                                          or (command is not None and command.kind == 'START')):
+                    break   # a join game starts with whoever is ready; the other slots are joined while it runs
+                if not pending_takeover and partial_lan and (game.get('start_asked')
+                                                             or (command is not None and command.kind == 'START')):
+                    # Start with unfilled slots parked via stand_in (continued saves or fresh partial lobbies)
+                    game['stand_in'] = tuple(lobby_host.free_slots())
+                    self.flow.log(f'netplay: the game starts without slot(s) {", ".join(map(str, game["stand_in"]))}: their ships stay parked')
+                    break
+            can = not pending_takeover and (full or joinable or partial_lan)
+            self.show('hosting', *lan_lines(game, lobby_host, full), *takeover_lines(pending_takeover),
+                      takeovers=pending_takeover or None, code=invite, invite=invite, public=public, host=True,
                       can_start=can, network=game['network'], players=lobby_host.rows(), game=game['summary'],
                       away=lobby_host.away_rows() or None, slot_info=getattr(lobby_host, 'slot_info', None) or None,
                       slot_move=True, **host_notice(game))

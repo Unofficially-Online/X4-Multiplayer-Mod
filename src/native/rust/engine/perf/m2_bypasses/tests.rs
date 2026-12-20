@@ -10,7 +10,8 @@ use super::dispatch::{
     reset, verify_checked, verify_diffs, weapon_bypass_eligible, weapon_verify_unchanged,
 };
 use super::sites::{
-    ALL_MASK, IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE, SITES, SPECS, wrapper,
+    ACTIVE_MASK, ALL_MASK, IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE, SITES, SPECS,
+    wrapper,
 };
 use super::{fields, parse_mode};
 
@@ -85,6 +86,8 @@ fn sample_in_universe_positional() -> PositionalSnap {
 fn specs_are_aligned_valid_and_unique() {
     assert_eq!(SITES, 3);
     assert_eq!(ALL_MASK, 0b111);
+    assert_eq!(ACTIVE_MASK, 0b110);
+    assert_eq!(ACTIVE_MASK & (1 << IDX_WEAPON_MOVE), 0);
     for (i, spec) in SPECS.iter().enumerate() {
         assert_eq!(spec.rva & 15, 0, "spec {i} ({}) must be 16-byte aligned", spec.name);
         assert_eq!(spec.len, 7, "spec {i} stolen length mismatch");

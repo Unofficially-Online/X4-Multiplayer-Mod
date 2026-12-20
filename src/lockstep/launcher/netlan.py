@@ -66,6 +66,8 @@ class Player:
     step_at: float = 0.0       # monotonic time it last changed
     page: bool = False         # its ready said its X4 shows the page (a launcher since 9 Dec): the short lead
     name: str = ''             # its chat name (the hello's name, 9 Dec; '' from an older launcher)
+    card: dict | None = None   # its custom start card / start pick (lobby-first LAN)
+    files_sha: str = ''        # the session save SHA-256 this joiner confirmed ready with
 
 
 AWAY_S = 180   # a joiner who left for X4's restart or with an error is shown this long on the host's page
@@ -95,6 +97,8 @@ class GameHost:
         self.noted = set()         # slots whose prepared game the log compared (note_prepared)
         self.files = {}            # the session files a LAN joiner downloads: name -> {size, sha256}
         self.file_port = 0
+        self.session_pending = False   # lobby-first (Option B): lobby open with manifest before session build
+        self.manifest = None           # lightweight manifest ({dlcs, mods, base_start, mode, ...}) while pending
         self.players = {}          # slot -> Player
         self.slot_keys = {}        # a continued game: slot -> key of its saved player's chat name (savedgames.name_key)
         self.pending = []          # (Lines, ip, local, since)
@@ -220,7 +224,7 @@ class GameHost:
         few seconds after the start. An older joiner (no page in its ready, a legacy one) keeps the long wait."""
         return all(player.ready and player.page for player in self.present_players().values())
 
-    def rows(self):
+    def rows(self, with_cards=False):
         """The players as the state's players list: the host first."""
         rows = [{'slot': getattr(self, 'host_slot', 1), 'ready': True, 'host': True}]
         if getattr(self, 'host_name', ''):
@@ -233,6 +237,12 @@ class GameHost:
                 row['name'] = player.name
             if player.step is not None:
                 row['step'] = dict(player.step, age_s=max(0, int(now - player.step_at)))
+            if player.card is not None:
+                cname = player.card.get('name') if isinstance(player.card, dict) else ''
+                if isinstance(cname, str) and cname:
+                    row['card_name'] = cname[:64]
+                if with_cards:
+                    row['card'] = player.card
             rows.append(row)
         if getattr(self, 'late_start', None) is not None:   # drop-in players who left the lobby for their join
             for slot in sorted(self.late_held() - set(self.players)):
@@ -256,10 +266,16 @@ class GameHost:
                 if isinstance(message, dict) and message.get('ready'):
                     if not player.ready:
                         self.note_prepared(slot, message)
+                    if 'card' in message:
+                        player.card = message['card'] if isinstance(message['card'], dict) else None
+                    if 'files_sha' in message:
+                        player.files_sha = str(message.get('files_sha') or '')
                     player.ready = True
                     player.page = message.get('page') is True
                     if slot in self.late_slots() and getattr(self, 'late_start', None) is not None:
                         self.tell_late(slot, player)   # the game runs: this drop-in player joins it now
+                elif isinstance(message, dict) and 'card' in message:
+                    player.card = message['card'] if isinstance(message['card'], dict) else None
                 if isinstance(message, dict) and 'take' in message:
                     slot = self.take(slot, message.get('take'))   # the slot it holds from now on
                 if isinstance(message, dict) and 'step' in message:
@@ -468,6 +484,10 @@ class GameHost:
         key = hello.get('name_key') if isinstance(hello, dict) else None
         if slot in getattr(self, 'rejoin_slots', ()) and isinstance(key, str) and key:
             self.held_by[slot] = key   # its own slot when it comes back after a drop
+        if self.session_pending and not legacy:
+            answer['session_pending'] = True
+            if self.manifest is not None:
+                answer['manifest'] = dict(self.manifest)
         if self.files and not legacy:
             answer['files'] = self.files
             answer['file_port'] = self.file_port
@@ -595,6 +615,24 @@ class GameHost:
         ready = {slot for slot, player in self.players.items() if player.ready}
         return tuple(sorted(slot for slot in getattr(self, 'rejoin_slots', ()) if slot not in ready
                             and slot != getattr(self, 'host_slot', 1)))
+
+    def publish_files(self, prepared=None):
+        """Lobby-first (Option B): host built the session on Start and attached self.files / self.file_port.
+        Broadcast {'files_ready', 'file_port', ...} to all connected non-legacy joiners and unready them so they
+        fetch/reuse the files, install, and send ready again before the host sends start."""
+        self.session_pending = False
+        if prepared is not None:
+            self.prepared = prepared
+        payload = {'files_ready': dict(self.files), 'file_port': self.file_port, 'kit': self.kit}
+        if self.prepared:
+            payload['prepared'] = self.prepared
+        for player in list(self.players.values()):
+            if not player.legacy:
+                player.ready = False
+                player.page = False
+                self.answer(player.lines, payload)
+        self.told = None
+        self.tell_here()
 
     def start(self, arm_at, token, gone=()):
         """Tell every player of the common load the load second, and every ready drop-in player its late start; the

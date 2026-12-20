@@ -1,6 +1,6 @@
-//! Client-local UI pose feed and listener-table guard (`X4MP_OWN_UI`, default off).
+//! Client-local UI pose feed and listener-table guard (`X4MP_OWN_UI`, default `2` serve; `=0` disables).
 //! `X4MP_OWN_UI=1` (verify): compares UI Move pose asks on MoveWorker against the prior step's finished copy.
-//! `X4MP_OWN_UI=2` (serve): answers UI helper pose asks from a published `FRONT` copy (recording `BACK` on
+//! `X4MP_OWN_UI=2` (serve, default): answers UI helper pose asks from a published `FRONT` copy (recording `BACK` on
 //! MoveWorker and prefetching missed keys before publish) and guards the 7 listener-table routines under the
 //! shared event lock while a helper job is in flight. Shares `PlayerController::GetTransform` via `perf/pose_guard`.
 mod hook;
@@ -147,7 +147,7 @@ const NAMES: [&str; ALL] = [
     "oui_prefetched",
 ];
 
-/// Parse `X4MP_OWN_UI` (`0` off, `1` verify, `2` serve); invalid values stay off.
+/// Parse `X4MP_OWN_UI`: unset defaults to `0` (off; opt-in `=1` verify, `=2` serve + 7 listener hooks); invalid fails closed.
 fn parse_mode(len: u32, first: u8) -> u32 {
     if len == 1 && (b'1'..=b'2').contains(&first) { u32::from(first - b'0') } else { 0 }
 }
@@ -370,13 +370,21 @@ fn verify(controller: usize, flag: usize, time: u64, value: [u32; POSE_FLOATS]) 
     TABLE.set_at(slot, e);
 }
 
-/// Appended to the status row once `X4MP_OWN_UI` is requested.
+/// Appended to the status row once `X4MP_OWN_UI` is requested (compact: always emits core serve/listener fields, omits zero verify-only fields).
 pub(crate) fn fields(row: &mut Row<'_>) {
-    row.u64("oui_mode", u64::from(MODE.load(Relaxed)));
+    let mode = MODE.load(Relaxed);
+    row.u64("oui_mode", u64::from(mode));
     row.u64("oui_hooked", u64::from(hook::installed()));
     listeners::fields(row);
-    for (name, n) in NAMES.iter().zip(N.iter()) {
-        row.u64(name, n.load(Relaxed));
+    for (idx, (name, n)) in NAMES.iter().zip(N.iter()).enumerate() {
+        let value = n.load(Relaxed);
+        let always = match mode {
+            1 => matches!(idx, ASKS_UI | EQUAL | STALE | MISMATCH | MISS | REFUSED),
+            _ => matches!(idx, SERVED | SERVED_STALE | HELPER_MISS | PUBLISHED | PREFETCHED),
+        };
+        if always || value != 0 {
+            row.u64(name, value);
+        }
     }
 }
 
@@ -384,7 +392,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
 mod tests {
     use super::*;
 
-    /// Only '1' and '2' activate own_ui; unset or anything else stays off.
+    /// Unset defaults to mode 0 (opt-in); '0' disables; '1' and '2' select explicitly; invalid text fails closed.
     #[test]
     fn switch_parses() {
         assert_eq!(parse_mode(0, 0), 0);

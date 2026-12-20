@@ -476,12 +476,18 @@ def proton_environment(setup, base=None, environ=None, ntsync_dev=Path('/dev/nts
     env = dict(environ if base is None else base)
     own = data_home(setup, environ=environ)
     shadercache = setup.library / 'steamapps/shadercache' / APP_ID
+    mesa_cache = shadercache / 'mesa_shader_cache_sf'
+    nvidia_cache = shadercache / 'nvidiav1'
     mounts = [str(p) for p in (own, setup.library, shadercache) if p]
     env.update({'STEAM_COMPAT_CLIENT_INSTALL_PATH': str(setup.steam), 'STEAM_COMPAT_DATA_PATH': str(setup.compatdata),
                 'STEAM_COMPAT_INSTALL_PATH': str(setup.game), 'STEAM_COMPAT_SHADER_PATH': str(shadercache),
                 'STEAM_COMPAT_APP_ID': APP_ID, 'SteamAppId': APP_ID, 'SteamGameId': APP_ID,
                 'STEAM_COMPAT_TOOL_PATHS': ':'.join(str(p) for p in (setup.proton, setup.runtime.parent if setup.runtime else None) if p),
                 'STEAM_COMPAT_MOUNTS': ':'.join(dict.fromkeys(mounts))})
+    env.setdefault('MESA_SHADER_CACHE_DIR', str(mesa_cache))
+    env.setdefault('MESA_SHADER_CACHE_MAX_SIZE', '10G')
+    env.setdefault('__GL_SHADER_DISK_CACHE_PATH', str(nvidia_cache))
+    env.setdefault('__GL_SHADER_DISK_CACHE_SKIP_CLEANUP', '1')
     if 'PROTON_USE_NTSYNC' not in env and ntsync_dev is not None and Path(ntsync_dev).exists():
         env['PROTON_USE_NTSYNC'] = '1'
     if environ.get(PROTON_LOG_ENV) == '1':

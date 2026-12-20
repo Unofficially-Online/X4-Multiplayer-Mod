@@ -55,7 +55,7 @@ extern "C" fn unwind_has_dos(base: *const u8) -> i32 {
 }
 
 /// The cache probes require a signature and a live base before reading SizeOfImage.
-fn image_size(base: *const u8) -> Option<u64> {
+pub(super) fn image_size(base: *const u8) -> Option<u64> {
     if base.is_null() {
         return None;
     }

@@ -62,7 +62,7 @@ const SECTOR_SHIFT: u32 = 42;
 /// Bit shift of the 4-bit transient category nibble (`bits 35..=32`).
 const CATEGORY_SHIFT: u32 = 32;
 /// Number of distinct transient high-attention allocation classes tracked per bubble.
-pub(super) const EPHEMERAL_KINDS: usize = 4;
+pub(super) const EPHEMERAL_KINDS: usize = 5;
 
 /// Transient high-attention allocation category routed away from the shared lockstep `AutoIDMap` head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,8 @@ pub(super) enum EphemeralKind {
     BulletImpact = 2,
     /// Weapon shoot-controller / muzzle transient state (`Weapon::StartShooting`).
     WeaponShoot = 3,
+    /// Async solo-bubble `RegionManager` cell tempzone / asteroid allocation (`REGION_PASS`).
+    RegionTempZone = 4,
 }
 
 /// Static descriptor for one dual-pinned X4 transient-lane hook site.
@@ -217,10 +219,58 @@ static SCOPE_DEPTH: AtomicU32 = AtomicU32::new(0);
 static LANE_ROUTED: AtomicU64 = AtomicU64::new(0);
 /// Cumulative shared-head shifts observed in Mode 1 (`observe`) without altering `AutoIDMap`.
 static OBSERVED_SHIFTS: AtomicU64 = AtomicU64::new(0);
+/// `RegionManager` thread ID currently routed to the local ephemeral `AutoIDMap` lane (`0` when idle).
+static REGION_ASYNC_TID: AtomicU32 = AtomicU32::new(0);
+/// Cumulative solo-async `REGION_PASS` launches protected on the local ephemeral `AutoIDMap` lane.
+static REGION_ASYNC_ROUTED: AtomicU64 = AtomicU64::new(0);
 /// Per-site total intercepted call counters.
 static SITE_CALLS: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
 /// Process-wide ephemeral sub-lane tracker issuing `< 2^53` shadow/partitioned IDs.
 static EPHEMERAL_LANES: EphemeralLaneTracker = EphemeralLaneTracker::new();
+
+/// Route `RegionManager` thread `AssignNewID` calls to the local ephemeral lane while solo-async `REGION_PASS` runs.
+/// Fails closed (`false`) if `region_tid == 0`, `runtime_ids` local routing is off, or another thread holds `scope_thread`.
+pub(crate) fn begin_region_async(region_tid: u32) -> bool {
+    if region_tid == 0 || rid_state::STATE.local_on.load(SeqCst) == 0 {
+        return false;
+    }
+    if REGION_ASYNC_TID.load(Acquire) == region_tid
+        && rid_state::STATE.scope_thread.load(SeqCst) == region_tid
+    {
+        return true;
+    }
+    if SCOPE_OWNER_TID.load(Acquire) != 0 {
+        return false;
+    }
+    if rid_state::STATE.scope_thread.compare_exchange(0, region_tid, SeqCst, SeqCst).is_err() {
+        return false;
+    }
+    REGION_ASYNC_TID.store(region_tid, Release);
+    let _ = EPHEMERAL_LANES.alloc(EphemeralKind::RegionTempZone);
+    REGION_ASYNC_ROUTED.fetch_add(1, Relaxed);
+    LANE_ROUTED.fetch_add(1, Relaxed);
+    true
+}
+
+/// Disarm solo-async `RegionManager` `AssignNewID` routing after the region pass has been confirmed idle.
+/// Only clears `runtime_ids::STATE.scope_thread` when it still matches our recorded `RegionManager` thread ID.
+pub(crate) fn end_region_async() {
+    let tid = REGION_ASYNC_TID.swap(0, AcqRel);
+    if tid != 0 {
+        let _ = rid_state::STATE.scope_thread.compare_exchange(tid, 0, SeqCst, SeqCst);
+    }
+}
+
+/// Return the `RegionManager` thread ID currently armed for local ephemeral `AutoIDMap` routing (`0` when disarmed).
+pub(crate) fn region_async_tid() -> u32 {
+    REGION_ASYNC_TID.load(Acquire)
+}
+
+/// Return cumulative solo-async `REGION_PASS` activations routed to the local ephemeral `AutoIDMap` lane.
+#[allow(dead_code)]
+pub(crate) fn region_async_routed() -> u64 {
+    REGION_ASYNC_ROUTED.load(Relaxed)
+}
 
 /// Set whether the session is currently split across disjoint high-attention bubbles.
 pub(super) fn set_split_active(active: bool) {
@@ -443,6 +493,7 @@ pub(super) fn install() -> bool {
 
 /// Restore all installed transient-lane hooks under `patch::freeze()` and reset state cleanly.
 pub(super) fn remove() -> bool {
+    end_region_async();
     SPLIT_ACTIVE.store(false, Release);
     SCOPE_OWNER_TID.store(0, Release);
     SCOPE_DEPTH.store(0, Release);
@@ -462,6 +513,7 @@ pub(super) fn remove() -> bool {
 pub(super) fn reset_stats() {
     LANE_ROUTED.store(0, Relaxed);
     OBSERVED_SHIFTS.store(0, Relaxed);
+    REGION_ASYNC_ROUTED.store(0, Relaxed);
     REFUSED.store(0, Relaxed);
     for slot in &SITE_CALLS {
         slot.store(0, Relaxed);
@@ -552,4 +604,64 @@ pub(super) fn refused_count() -> u64 {
 #[cfg(test)]
 pub(super) fn record_test_routed(count: u64) {
     LANE_ROUTED.fetch_add(count, Relaxed);
+}
+
+#[cfg(test)]
+mod region_async_tests {
+    use core::sync::atomic::Ordering::SeqCst;
+
+    use super::{
+        EphemeralKind, LUA_EXACT_ID_LIMIT, VANILLA_ID_LIMIT, alloc_ephemeral_rid, begin_region_async,
+        end_region_async, region_async_routed, region_async_tid, reset_stats, rid_state,
+    };
+
+    /// Verify solo-async `RegionManager` `AutoIDMap` protection arms `scope_thread`, fails closed when local
+    /// lists are off or contended, stays idempotent while in flight, and disarms cleanly without clobbering.
+    #[test]
+    fn region_async_routes_thread_to_ephemeral_lane_and_fails_closed() {
+        end_region_async();
+        reset_stats();
+        let prev_local_on = rid_state::STATE.local_on.swap(0, SeqCst);
+        let prev_scope = rid_state::STATE.scope_thread.swap(0, SeqCst);
+
+        // Fails closed when `region_tid == 0` or `local_on == 0`.
+        assert!(!begin_region_async(0));
+        assert!(!begin_region_async(4242));
+        assert_eq!(region_async_tid(), 0);
+        assert_eq!(rid_state::STATE.scope_thread.load(SeqCst), 0);
+
+        // With `local_on == 1`, fails closed if another thread already owns `scope_thread`.
+        rid_state::STATE.local_on.store(1, SeqCst);
+        rid_state::STATE.scope_thread.store(9999, SeqCst);
+        assert!(!begin_region_async(4242));
+        assert_eq!(region_async_tid(), 0);
+        assert_eq!(rid_state::STATE.scope_thread.load(SeqCst), 9999);
+
+        // Once free, arms `scope_thread = 4242`, stays idempotent across frames, and disarms cleanly.
+        rid_state::STATE.scope_thread.store(0, SeqCst);
+        assert!(begin_region_async(4242));
+        assert_eq!(region_async_tid(), 4242);
+        assert_eq!(rid_state::STATE.scope_thread.load(SeqCst), 4242);
+        assert_eq!(region_async_routed(), 1);
+        assert!(begin_region_async(4242));
+        assert_eq!(region_async_routed(), 1);
+
+        // A different thread cannot steal while `4242` is active.
+        assert!(!begin_region_async(7777));
+        assert_eq!(region_async_tid(), 4242);
+        assert_eq!(rid_state::STATE.scope_thread.load(SeqCst), 4242);
+
+        // Disarm clears both `REGION_ASYNC_TID` and `scope_thread`.
+        end_region_async();
+        assert_eq!(region_async_tid(), 0);
+        assert_eq!(rid_state::STATE.scope_thread.load(SeqCst), 0);
+
+        // `RegionTempZone` ephemeral IDs remain LuaJIT-exact (< 2^53) and disjoint from vanilla (< 2^41).
+        let rid = alloc_ephemeral_rid(EphemeralKind::RegionTempZone).expect("region ephemeral rid");
+        assert!((VANILLA_ID_LIMIT..LUA_EXACT_ID_LIMIT).contains(&rid));
+        assert_eq!((rid as f64) as u64, rid);
+
+        rid_state::STATE.scope_thread.store(prev_scope, SeqCst);
+        rid_state::STATE.local_on.store(prev_local_on, SeqCst);
+    }
 }

@@ -23,7 +23,11 @@ FILEIO_PERSONAL = 0x28          # FileIO+0x28: personal folder std::string (UTF-
 STRING_SIZE, STRING_CAPACITY = 0x10, 0x18   # MSVC std::string: 16 bytes of buffer or pointer, then size, capacity
 PACKAGE_ORIGINAL = b'\x74\x1f'  # je +0x1f past lua_pushnil / lua_setglobal("package") when uisafemode is off
 PACKAGE_UNLOCKED = b'\xeb\x1f'  # jmp +0x1f: keep `package` in newly created UI states (restored after session load)
+PAGE_READWRITE = 0x04
 PAGE_EXECUTE_READWRITE = 0x40
+MEM_COMMIT = 0x1000
+MEM_RESERVE = 0x2000
+PROFILE_ALLOC_BYTES = 256       # allocated buffer size in X4 when FileIO+0x28 capacity < target path length
 # {PE TimeDateStamp: (build name, the GameClient* global's RVA, ((code RVA, length, SHA-256 of those bytes), ...))}: the
 # pins are GameClass::Load's forced-seed test before ImportDatabases and GetForcedOrRandomSessionSeed (both read
 # GameClient+0x218/+0x220) of each build. The hotfix (lockstep.launcher.x4_builds 'environment_zone') moves that code by
@@ -107,6 +111,9 @@ class Memory:
                                                 ctypes.POINTER(ctypes.c_size_t)]
         self.k32.VirtualProtectEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD,
                                               ctypes.POINTER(wintypes.DWORD)]
+        self.k32.VirtualAllocEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD,
+                                            wintypes.DWORD]
+        self.k32.VirtualAllocEx.restype = ctypes.c_void_p
         self.k32.FlushInstructionCache.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t]
         self.k32.CloseHandle.argtypes = [wintypes.HANDLE]
         psapi.EnumProcessModulesEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
@@ -134,6 +141,13 @@ class Memory:
         if not self.k32.WriteProcessMemory(self.handle, ctypes.c_void_p(address), data, len(data), ctypes.byref(got)) \
                 or got.value != len(data):
             raise Refused(f'X4 memory at {address:#x} cannot be written')
+
+    def alloc(self, size):
+        """Allocate `size` bytes of RW memory inside the target X4 process via VirtualAllocEx."""
+        address = self.k32.VirtualAllocEx(self.handle, None, int(size), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+        if not address:
+            raise Refused(f'VirtualAllocEx({size}) failed ({ctypes.get_last_error()})')
+        return int(address)
 
     def patch_code(self, rva, expected, value):
         """Compare-and-write code bytes at `base + rva` with RWX protect + icache flush + read-back."""
@@ -267,9 +281,19 @@ def redirect_profile(pid, exe, target_path, memory=None, log=None, builds=None):
             raise Refused('X4 has no FileIO yet')
         pointer, _old_size, capacity, old_text = _read_std_string(memory, fileio + FILEIO_PERSONAL)
         if capacity < len(encoded):
-            raise Refused(f'personal folder path ({len(encoded)} B) exceeds X4 std::string capacity ({capacity} B)')
-        memory.write(pointer, encoded + b'\0')
-        memory.write(fileio + FILEIO_PERSONAL + STRING_SIZE, len(encoded).to_bytes(8, 'little'))
+            if not hasattr(memory, 'alloc'):
+                raise Refused(f'personal folder path ({len(encoded)} B) exceeds X4 std::string capacity ({capacity} B)')
+            alloc_size = max(PROFILE_ALLOC_BYTES, len(encoded) + 1)
+            new_ptr = memory.alloc(alloc_size)
+            new_capacity = alloc_size - 1
+            memory.write(new_ptr, encoded + b'\0')
+            # Atomically update MSVC std::string (ptr, padding, size, capacity) in one 32-byte write.
+            triad = (new_ptr.to_bytes(8, 'little') + bytes(8)
+                     + len(encoded).to_bytes(8, 'little') + new_capacity.to_bytes(8, 'little'))
+            memory.write(fileio + FILEIO_PERSONAL, triad)
+        else:
+            memory.write(pointer, encoded + b'\0')
+            memory.write(fileio + FILEIO_PERSONAL + STRING_SIZE, len(encoded).to_bytes(8, 'little'))
         actual = profile_of(memory, fileio_rva)
         if actual != normalized:
             raise Refused(f'personal folder did not read back as written ({actual!r} != {normalized!r})')

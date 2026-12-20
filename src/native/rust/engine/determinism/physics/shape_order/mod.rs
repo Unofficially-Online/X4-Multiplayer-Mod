@@ -28,7 +28,22 @@ use core::ffi::CStr;
 use x4::{CText, Ordering};
 
 use state::STATE;
-use types::BOOT_ADMITTED;
+use types::{BOOT_ADMITTED, PLACE, WAIT};
+
+/// Pure mode resolver: downgrades blocking `SYNC`/`WAIT` to async `PLACE` while strictly solo under
+/// `X4MP_SPLIT_ATTENTION=2`, returning automatically to `armed_mode` whenever merged or in a quiet window.
+pub const fn effective_mode(armed_mode: i32, solo_async: bool) -> i32 {
+    if solo_async && armed_mode >= WAIT { PLACE } else { armed_mode }
+}
+
+/// Active shape-order mode for the current step (never mutates `STATE.mode`).
+pub fn active_mode() -> i32 {
+    let armed = STATE.mode.get();
+    if armed < WAIT || c_api::boot_phase() != BOOT_ADMITTED {
+        return armed;
+    }
+    effective_mode(armed, crate::determinism::physics::mass_traffic::solo_async_active(c_api::stats_issued()))
+}
 
 /// A failure: the stage named, the failure counted (the next tick check stops the gate); always false (C's
 /// sorder_fail).
@@ -50,4 +65,24 @@ pub fn ready() -> bool {
 /// Waiting and synchronous loads: admitted frames only (C's sorder_live).
 pub fn live() -> bool {
     ready() && c_api::boot_phase() == BOOT_ADMITTED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_mode;
+    use super::types::{OFF, PLACE, SYNC, WAIT};
+
+    /// Solo bubble downgrades `SYNC`/`WAIT` to async `PLACE`; merged bubble restores `SYNC`/`WAIT` immediately.
+    #[test]
+    fn effective_mode_downgrades_solo_and_restores_on_merge() {
+        assert_eq!(effective_mode(SYNC, true), PLACE);
+        assert_eq!(effective_mode(WAIT, true), PLACE);
+        assert_eq!(effective_mode(PLACE, true), PLACE);
+        assert_eq!(effective_mode(OFF, true), OFF);
+
+        assert_eq!(effective_mode(SYNC, false), SYNC);
+        assert_eq!(effective_mode(WAIT, false), WAIT);
+        assert_eq!(effective_mode(PLACE, false), PLACE);
+        assert_eq!(effective_mode(OFF, false), OFF);
+    }
 }
