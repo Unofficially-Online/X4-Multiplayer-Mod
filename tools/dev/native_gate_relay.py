@@ -250,12 +250,15 @@ X4SA_MAX_SHARDS = 16
 
 
 def split_attention_enabled(environ=None):
-    """Whether opt-in X4LS_SPLIT_ATTENTION (or X4MP_SPLIT_ATTENTION=2) is enabled (default OFF)."""
+    """Experimental Dynamic Sector Loading build: enabled by default unless X4MP_SPLIT_ATTENTION=0 or X4LS_SPLIT_ATTENTION=0."""
     environ = os.environ if environ is None else environ
     raw = str(environ.get(SPLIT_ATTENTION_SWITCH, '')).strip().lower()
     if raw:
         return raw in ('1', 'true', 'yes', 'on')
-    return str(environ.get('X4MP_SPLIT_ATTENTION', '')).strip() == '2'
+    satt = str(environ.get('X4MP_SPLIT_ATTENTION', '')).strip()
+    if satt:
+        return satt == '2'
+    return True
 
 
 def parse_cpu_weights_env(text):
