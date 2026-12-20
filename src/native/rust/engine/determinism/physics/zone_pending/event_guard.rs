@@ -17,10 +17,14 @@ use core::sync::atomic::{
 use x4::data::event_source::function::POST_EVENT;
 use x4::data::event_system::function::FLUSH_COMMAND_QUEUE;
 use x4::data::move_worker::global::INSTANCE as MOVE_WORKER;
+use x4::data::physics_scene::global::{NAVIGATION_LOCK as NAV_LOCK, THIRD as NAV_SCENE};
 use x4::data::universe::proposed::site::FRAME_UPDATE_CALL_PENDING_PASS_9FE427 as FRAME_CALL;
 use x4::data::zone::proposed::function::PENDING_PHYSICS_PASS as BODY_PASS;
+use x4::data::zone::site::STATIC_TEARDOWN_CALL_PENDING_BODY_PASS as TEARDOWN_CALL;
+use x4::guard;
 use x4::hook::Code;
 use x4::patch::{self, CodePage};
+use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, mem, os};
 
 use crate::diagnostics::crash_note::note_write;
@@ -40,7 +44,9 @@ const BACK: u32 = 16;
 const BIT_BODY_CALL: u32 = 1 << 0;
 /// Bit 1: Layer 2 (`0x99abe0` `FlushCommandQueue` entry) installed.
 const BIT_FLUSH_ENTRY: u32 = 1 << 1;
-/// Total length of both 5-byte hooks (`call rel32` and `jmp rel32`).
+/// Bit 2: Layer 3 (`0x842030` / `0x842150` `Zone::StaticTeardown` `BodyPass` call site) installed.
+const BIT_TEARDOWN_CALL: u32 = 1 << 2;
+/// Total length of all 5-byte hooks (`call rel32` and `jmp rel32`).
 const PATCH_LEN: usize = 5;
 /// Maximum return frames recorded in an `EVENT_QUEUE_OFFTHREAD` diagnostic line.
 const LOG_FRAMES: usize = 6;
@@ -63,7 +69,7 @@ struct Site {
     at: Address,
     /// Original 5 bytes at `at` (zero-padded to 8).
     original: PatchBytes,
-    /// Replacement 5 bytes (`call rel32` for Layer 1, `jmp rel32` for Layer 2).
+    /// Replacement 5 bytes (`call rel32` for Layer 1/3, `jmp rel32` for Layer 2).
     patched: PatchBytes,
 }
 
@@ -76,6 +82,8 @@ struct Hooks {
     body_call: Option<Site>,
     /// Layer 2 site (`0x99abe0`), present when its entry pin matched (e.g. not already taken by `own_ui`).
     flush_entry: Option<Site>,
+    /// Layer 3 site (`0x842030` / `0x842150`), prevents `Zone::StaticTeardown` from orphaning nav `BodyRecord`s.
+    teardown_call: Option<Site>,
     /// Direct `BodyPass` (`0x83e960` / `0x83ea80`) entry point.
     body_pass: VoidFn,
     /// Direct `EventSystem_FlushCommandQueue` (`0x99abe0` / `0x99ad00`) entry point.
@@ -215,7 +223,38 @@ extern "C" fn flush_command_queue_hook() {
     }
 }
 
-/// Build the 5-byte replacement instruction (`call rel32` for Layer 1, `jmp rel32` for Layer 2).
+/// Layer 3 wrapper for `Zone::StaticTeardown`'s `BodyPass` call (`0x842030` / `0x842150`):
+/// temporarily clears `g_PhysicsSceneNavigation` (`THIRD`) under `NAVIGATION_LOCK` while `BodyPass` drains
+/// `g_PendingNavBodySet`, preventing `CreateNavBody` (`0x8410f0`) from re-inserting an orphaned `BodyRecord`
+/// into `g_NavBodyMap` after Step 3 already cleared it (fixes `0xbeb5a` NULL+0x610 crash on resync reload).
+extern "C" fn teardown_body_pass_hook() {
+    let Some(hooks) = HOOKS.get() else {
+        return;
+    };
+    if !image::mapped(NAV_SCENE.rva) || !image::mapped(NAV_LOCK.rva) {
+        (hooks.body_pass)();
+        return;
+    }
+    let scene_slot = image::address(NAV_SCENE.rva);
+    let lock = X4Lock::at(image::address(NAV_LOCK.rva));
+    let mut saved = 0usize;
+    lock.plain(|| {
+        saved = scene_slot.load_plain::<usize>();
+        scene_slot.store_plain::<usize>(0);
+    });
+    guard::finally(
+        || (hooks.body_pass)(),
+        || {
+            lock.plain(|| {
+                if scene_slot.load_plain::<usize>() == 0 {
+                    scene_slot.store_plain::<usize>(saved);
+                }
+            });
+        },
+    );
+}
+
+/// Build the 5-byte replacement instruction (`call rel32` for Layer 1/3, `jmp rel32` for Layer 2).
 fn build_patch(at: Address, page: Page, slot: u32, is_call: bool, original: &PatchBytes) -> Option<PatchBytes> {
     let rel = patch::rel32(at, page.address_at(slot * STRIDE)?);
     i32::try_from(rel).ok()?;
@@ -225,7 +264,7 @@ fn build_patch(at: Address, page: Page, slot: u32, is_call: bool, original: &Pat
     Some(bytes)
 }
 
-/// Verify pins for Layer 1 (`0x9fe427`) and Layer 2 (`0x99abe0`), allocate the near page, and emit stubs.
+/// Verify pins for Layer 1 (`0x9fe427`), Layer 2 (`0x99abe0`), and Layer 3 (`0x842030`), allocate page, emit stubs.
 fn prepare() -> Option<Hooks> {
     if !image::mapped(POST_EVENT.rva)
         || !image::mapped(BODY_PASS.rva)
@@ -236,6 +275,7 @@ fn prepare() -> Option<Hooks> {
     }
     let body_at = image::mapped(FRAME_CALL.rva).then(|| image::address(FRAME_CALL.rva));
     let flush_at = image::address(FLUSH_COMMAND_QUEUE.rva);
+    let teardown_at = image::mapped(TEARDOWN_CALL.rva).then(|| image::address(TEARDOWN_CALL.rva));
 
     let mut body_orig = None;
     if let Some(at) = body_at
@@ -261,14 +301,33 @@ fn prepare() -> Option<Hooks> {
         flush_orig = Some((flush_at, orig));
     }
 
-    if body_orig.is_none() && flush_orig.is_none() {
+    let mut teardown_orig = None;
+    if let Some(at) = teardown_at
+        && image::mapped(NAV_SCENE.rva)
+        && image::mapped(NAV_LOCK.rva)
+        && fits_one_block(TEARDOWN_CALL.rva)
+        && fits_one_block(image::rva(TEARDOWN_CALL.rva) as u32)
+        && let Some(bytes) = at.read::<[u8; 8]>()
+        && bytes[0] == 0xe8
+        && image::rel(
+            TEARDOWN_CALL.rva + PATCH_LEN as u32,
+            i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]),
+        ) == BODY_PASS.rva
+    {
+        let mut orig = [0u8; 8];
+        orig[..PATCH_LEN].copy_from_slice(&bytes[..PATCH_LEN]);
+        teardown_orig = Some((at, orig));
+    }
+
+    if body_orig.is_none() && flush_orig.is_none() && teardown_orig.is_none() {
         return None;
     }
 
     let page = Page::near(&POST_EVENT, |page| {
         let ok0 = body_orig.is_none_or(|(at, orig)| build_patch(at, page, 0, true, &orig).is_some());
         let ok1 = flush_orig.is_none_or(|(at, orig)| build_patch(at, page, 1, false, &orig).is_some());
-        ok0 && ok1
+        let ok2 = teardown_orig.is_none_or(|(at, orig)| build_patch(at, page, 2, true, &orig).is_some());
+        ok0 && ok1 && ok2
     })?;
 
     let body_call = body_orig.and_then(|(at, original)| {
@@ -282,16 +341,26 @@ fn prepare() -> Option<Hooks> {
             patched: build_patch(at, page, 1, false, &original)?,
         })
     });
+    let teardown_call = teardown_orig.and_then(|(at, original)| {
+        Some(Site {
+            rva: TEARDOWN_CALL.rva,
+            at,
+            original,
+            patched: build_patch(at, page, 2, true, &original)?,
+        })
+    });
 
     let body_code = Code::from_c(body_pass_hook as VoidFn as *const c_void)?;
     let flush_code = Code::from_c(flush_command_queue_hook as VoidFn as *const c_void)?;
+    let teardown_code = Code::from_c(teardown_body_pass_hook as VoidFn as *const c_void)?;
     let written = page.write(|w| {
         let ok0 = body_call.is_none() || w.jump(0, body_code);
         let ok1 = flush_entry.is_none_or(|site| {
             w.jump(STRIDE, flush_code)
                 && w.trampoline(STRIDE + BACK, &site.original[..PATCH_LEN], site.at.offset(PATCH_LEN))
         });
-        ok0 && ok1
+        let ok2 = teardown_call.is_none() || w.jump(2 * STRIDE, teardown_code);
+        ok0 && ok1 && ok2
     });
     if !written {
         return None;
@@ -301,6 +370,7 @@ fn prepare() -> Option<Hooks> {
         page,
         body_call,
         flush_entry,
+        teardown_call,
         body_pass: BODY_PASS.as_c_fn(),
         flush_queue: FLUSH_COMMAND_QUEUE.as_c_fn(),
     })
@@ -325,7 +395,7 @@ fn exchange(site: Site, bit: u32, install: bool) -> bool {
     true
 }
 
-/// Install Layer 1 (`BodyPass` post-flush) and Layer 2 (`FlushCommandQueue` thread guard) under `patch::freeze()`.
+/// Install Layer 1 (`BodyPass` post-flush), Layer 2 (`FlushCommandQueue` guard), and Layer 3 (teardown guard).
 pub(super) fn install() -> bool {
     let hooks = match HOOKS.get() {
         Some(hooks) => hooks,
@@ -338,7 +408,8 @@ pub(super) fn install() -> bool {
         }
     };
     let want = (if hooks.body_call.is_some() { BIT_BODY_CALL } else { 0 })
-        | (if hooks.flush_entry.is_some() { BIT_FLUSH_ENTRY } else { 0 });
+        | (if hooks.flush_entry.is_some() { BIT_FLUSH_ENTRY } else { 0 })
+        | (if hooks.teardown_call.is_some() { BIT_TEARDOWN_CALL } else { 0 });
     if want == 0 {
         return false;
     }
@@ -354,13 +425,18 @@ pub(super) fn install() -> bool {
     if let Some(site) = hooks.body_call {
         let _ = exchange(site, BIT_BODY_CALL, true);
     }
+    if let Some(site) = hooks.teardown_call {
+        let _ = exchange(site, BIT_TEARDOWN_CALL, true);
+    }
     frozen.thaw();
     INSTALLED.load(Acquire) & want == want
 }
 
-/// Restore any installed Layer 1 / Layer 2 sites cleanly under `patch::freeze()`.
+/// Restore Layer 1 / Layer 2 sites cleanly under `patch::freeze()`.
+/// Layer 3 (`BIT_TEARDOWN_CALL`) is intentionally kept armed across `STOP` because `Zone::StaticTeardown`
+/// runs afterwards during `AGAIN menu_now quit_module=true`; `imr_unhook()` restores it at the start menu.
 pub(super) fn restore() {
-    let mask = INSTALLED.load(Acquire);
+    let mask = INSTALLED.load(Acquire) & (BIT_BODY_CALL | BIT_FLUSH_ENTRY);
     if mask == 0 {
         return;
     }

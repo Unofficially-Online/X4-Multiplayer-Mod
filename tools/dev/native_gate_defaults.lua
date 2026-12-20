@@ -105,7 +105,7 @@ D.ON={
  -- path_keyed (6 Dec, cnA against cnB, 3 clients far apart, 9.00, 150 ms, one run each: a ship removed on one client alone
  -- reached 126 sectors in 19 s and all 141 in two minutes without it; with it one sector after a minute, 14 after nearly five).
  -- Of the simulation: every client alike.
- {'native_gate_path_keyed',5,'native_gate_path_parallel','a far ship its own turn for the full pathing update, by its key, every fifth step, instead of by its place among all ships: a ship more or less on one client moves no other ship turn'},
+ {'native_gate_path_keyed',12,'native_gate_path_parallel','a far ship its own turn for the full pathing update, by its key, every twelfth step (deterministic far-OOS stride), instead of by its place among all ships: cuts far-OOS full updates 2.4x while keeping linear travel speed identical'},
  -- Ships can undock from one build module in the same step. Keep their update order identical across clients.
  {'native_gate_dock_path_group',true,'native_gate_path_parallel','every ship flying a dock or undock path runs its pathing update on one thread with the others, in the order of their keys: two ships undocking from one module in one step no longer race (observe: counts the passes where the native order differed)'},
  -- The gated Gravidar pass beside the pathing pass, read as at its publish (4 Dec, determinism/scripts/radar/gravidar_shadow.h 'shadow'):

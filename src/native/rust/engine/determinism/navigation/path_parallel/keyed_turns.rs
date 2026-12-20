@@ -46,6 +46,9 @@ fn rem_period(val: u64, period: u64) -> u64 {
         4 => val & 3,
         5 => val % 5,
         8 => val & 7,
+        10 => val % 10,
+        12 => val % 12,
+        16 => val & 15,
         _ => val % period,
     }
 }
