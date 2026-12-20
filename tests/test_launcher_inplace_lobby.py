@@ -416,12 +416,77 @@ class InPlace(unittest.TestCase):
                                                             sleep=sleeps.append))
         self.assertEqual(len(sleeps), 2)
         self.assertTrue(any('6.0 GB of memory free at the start menu' in line for line in self.lines))
-        # still short at the end of the wait: the refusal of before (X4 restarts from its menu)
-        with mock.patch.object(netkit, 'available_memory', return_value=1 << 30):
+        # still short at the end of the wait: the refusal names the short figure (X4 restarts from its menu)
+        with mock.patch.object(netkit, 'available_memory', return_value=1 << 30), \
+                mock.patch.object(netkit, 'memory_status', return_value=None):
             ticks = iter([0, 1, 2, 3, 6])
             why = netlobby.free_refusal_at_menu(self.log, wait_s=5, clock=lambda: next(ticks), sleep=lambda s: None)
-        self.assertEqual(why, 'less than 3 GB of memory free')
+        self.assertEqual(why, 'memory: 1.0 GB of RAM free, a load in place needs 3 GB')
         self.assertTrue(netlobby.memory_refusal(why))
+
+    def test_15gb_free_and_4gb_commit_keeps_x4_and_names_short_figure(self):
+        # 8e1bb0641: 15.5 GB RAM free + 4 GB commit left at the menu keeps X4 (needs 3 GB RAM + 2.7 GB commit, not 6 GB).
+        flow = mock.Mock()
+        flow.state.text.return_value = 'return {}\n'
+        netlobby.make_copies(self.game.target, self.log)
+        self.game.played = 1
+        gib = 1 << 30
+        status = {'total': 32 * gib, 'available': int(15.5 * gib), 'commit_limit': 34 * gib,
+                  'commit_available': 4 * gib}
+        with mock.patch.object(netlobby.rejoin, 'next_round', return_value='JOINCODE|ABCD'), \
+                mock.patch.object(netlobby, 'INPLACE_MENU_WAIT_S', 5), \
+                mock.patch.object(netlobby, 'FREE_AT_MENU_WAIT_S', 0), \
+                mock.patch.object(netkit, 'available_memory', return_value=status['available']), \
+                mock.patch.object(netkit, 'memory_status', return_value=status), \
+                mock.patch.object(netkit, 'process_memory', return_value={'private': 12 * gib, 'ws': 9 * gib}):
+            thread = self.menu_reached_later()
+            self.assertTrue(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
+            thread.join()
+        self.assertIs(netlobby.HANDED[0], self.game)
+        self.assertTrue(any('15.5 GB of memory free at the start menu, 4.0 GB of commit left' in line
+                            for line in self.lines), self.lines)
+        self.assertEqual(netlobby.inplace_free_refusal(6 * gib, 2 * gib),
+                         'memory: 2.0 GB of commit left, a load in place needs 2.7 GB (6.0 GB of RAM free)')
+        self.assertEqual(netlobby.inplace_free_refusal(1 * gib, 20 * gib),
+                         'memory: 1.0 GB of RAM free, a load in place needs 3 GB (20.0 GB of commit left)')
+
+    def test_inplace_memory_refusal_waits_for_start_menu_unload(self):
+        # Bug A: inplace_memory_refusal must NOT reject before X4 unloads to the start menu when free_after_menu_on()
+        # is True. While the ended game is loaded X4 holds 14 GB (too big for 16 GB RAM), but at the start menu it
+        # drops to 4 GB -> resync stays in place.
+        flow = mock.Mock()
+        flow.state.text.return_value = 'return {}\n'
+        netlobby.make_copies(self.game.target, self.log)
+        self.game.played = 1
+        gib = 1 << 30
+        unloaded = []
+        leave = netlobby.to_start_menu
+
+        def to_menu(*args, **kwargs):
+            why = leave(*args, **kwargs)
+            unloaded.append(why is None)
+            return why
+
+        def proc_mem(_pid):
+            return {'private': (4 if unloaded else 14) * gib, 'ws': 3 * gib}
+
+        def mem_status():
+            return {'total': 16 * gib, 'available': (8 if unloaded else 1) * gib,
+                    'commit_limit': 24 * gib, 'commit_available': (10 if unloaded else 1) * gib}
+
+        with mock.patch.object(netlobby.rejoin, 'next_round', return_value='JOINCODE|ABCD'), \
+                mock.patch.object(netlobby, 'INPLACE_MENU_WAIT_S', 5), \
+                mock.patch.object(netlobby, 'FREE_AT_MENU_WAIT_S', 0), \
+                mock.patch.object(netlobby, 'to_start_menu', side_effect=to_menu), \
+                mock.patch.object(netkit, 'available_memory', side_effect=lambda: (8 if unloaded else 1) * gib), \
+                mock.patch.object(netkit, 'memory_status', side_effect=mem_status), \
+                mock.patch.object(netkit, 'process_memory', side_effect=proc_mem):
+            self.assertIsNone(netlobby.inplace_refusal(self.game, free=False))
+            thread = self.menu_reached_later()
+            self.assertTrue(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
+            thread.join()
+        self.assertEqual(unloaded, [True])
+        self.assertIs(netlobby.HANDED[0], self.game)
 
     def test_the_free_memory_at_the_menu_refuses_and_x4_restarts(self):
         flow = mock.Mock()
@@ -435,7 +500,8 @@ class InPlace(unittest.TestCase):
             thread = self.menu_reached_later()
             self.assertFalse(netlobby.hand_over(Options(), flow, self.game, self.result(), self.log))
             thread.join()
-        self.assertTrue(any(netkit.RESTART_MARK in line and 'less than 3 GB' in line for line in self.lines))
+        self.assertTrue(any(netkit.RESTART_MARK in line and 'GB of RAM free, a load in place needs 3 GB' in line
+                            for line in self.lines))
         self.assertTrue(flow.state.stick.call_args.kwargs['resync']['text'].startswith(netlobby.MEMORY_RESTART_TEXT))
 
     def test_the_free_memory_switch_off_keeps_the_check_before_the_leave(self):
@@ -454,7 +520,7 @@ class InPlace(unittest.TestCase):
         leave.assert_not_called()   # the old order: refused before X4 leaves its game
         self.assertIsNone(netlobby.inplace_refusal(self.game, free=False))
         with mock.patch.object(netkit, 'available_memory', return_value=1 << 30):
-            self.assertIn('memory free', netlobby.inplace_refusal(self.game))
+            self.assertIn('GB of RAM free', netlobby.inplace_refusal(self.game))
 
     def test_hand_over_keeps_x4_or_says_the_restart(self):
         flow = mock.Mock()
@@ -542,6 +608,21 @@ class InPlace(unittest.TestCase):
         began = time.time()
         self.assertFalse(netlobby.host_end_seen(self.game, start, self.log, wait_s=5, poll_s=0.01))
         self.assertLess(time.time() - began, 1)
+
+    def test_host_end_seen_and_to_start_menu_accept_mp_menu_at_start_without_stalling(self):
+        # Bug B: pressing RESTART from the start menu logs MP_MENU_AT_START (no fresh SESSION_ENDED); neither
+        # host_end_seen nor to_start_menu should stall waiting for SESSION_ENDED / a second Entering startmenu.
+        self.game.played = 1
+        netlobby.make_copies(self.game.target, self.log)
+        start = self.game.log_path.stat().st_size
+        with open(self.game.log_path, 'a', encoding='utf-8') as f:
+            f.write('[=ERROR=] 120.0 [X4LAN] MP_MENU_AT_START the game was left: the page offers Back\n')
+        began = time.time()
+        self.assertTrue(netlobby.host_end_seen(self.game, start, self.log, wait_s=5, poll_s=0.01))
+        self.assertLess(time.time() - began, 1)
+        self.assertIsNone(netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01, since=start))
+        self.assertTrue(self.game.again)
+        self.assertTrue(any('already at its start menu' in line for line in self.lines), self.lines)
 
     def test_acknowledged_host_and_joiner_in_transit_can_still_keep_x4(self):
         self.game.played = 1
@@ -698,6 +779,8 @@ class MemorySafetyNet(unittest.TestCase):
                       'rejoin_info': {'mode': 'master', 'code': 'ABCD'}}
             netlobby.HANDED[0] = None
             with mock.patch.object(netlobby.profile, 'profile_dir', lambda pid: game.profile), \
+                    mock.patch.object(netlobby, 'to_start_menu', return_value=None), \
+                    mock.patch.object(netlobby, 'FREE_AT_MENU_WAIT_S', 0), \
                     mock.patch.object(netkit, 'available_memory', return_value=6 << 30), \
                     mock.patch.object(netkit, 'memory_status', return_value=self.status()), \
                     mock.patch.object(netkit, 'process_memory', return_value={'private': 14 * self.GIB, 'ws': 9 * self.GIB}), \

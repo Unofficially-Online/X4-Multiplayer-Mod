@@ -6,7 +6,9 @@ use x4::data::script_node;
 use x4::{Address, gate};
 
 use super::c_api;
-use super::notify_filter::{NotificationContext, keep_notification, same_company};
+use super::notify_filter::{
+    NotificationContext, is_player_money_transfer, keep_notification, same_company, take_money_transfer,
+};
 use super::state::STATE;
 use super::types::{FADE, HELP_LAST, OPEN_MENU, PLAYER_SLOTS, SHOW_NOTIFICATION};
 
@@ -34,7 +36,19 @@ fn help_owner() -> u32 {
 /// Evaluate the lower-left notification filter for an unowned `show_notification` frame.
 fn notification_allowed() -> bool {
     let own = c_api::own_slot();
-    let scope = c_api::scope_slot();
+    let frame_kind = c_api::frame_kind();
+    let name = c_api::frame_name();
+    let frame_name = name.bytes().unwrap_or(b"");
+    let mut scope = c_api::scope_slot();
+    // Deferred `U::PlayerMoneyUpdatedEvent` drains on player_1 after `ui_trade` / `mission_owners` closed its
+    // faction scope; recover the acting slot from the recorded `(old_cents, new_cents)` transfer table.
+    if scope == 0
+        && is_player_money_transfer(frame_kind, frame_name)
+        && let Some((old_cents, new_cents)) =
+            crate::players::missions::mission_owners::current_event_money()
+    {
+        scope = take_money_transfer(old_cents, new_cents, gate::tick());
+    }
     let own_faction =
         if (1..=PLAYER_SLOTS).contains(&own) { c_api::slot_faction(own) } else { Address::NULL };
     let f1 = if own != 1 { c_api::slot_faction(1) } else { own_faction };
@@ -43,13 +57,12 @@ fn notification_allowed() -> bool {
     } else {
         own_faction
     };
-    let name = c_api::frame_name();
     keep_notification(NotificationContext {
         own,
         present: c_api::present_slot(),
         scope,
-        frame_kind: c_api::frame_kind(),
-        frame_name: name.bytes().unwrap_or(b""),
+        frame_kind,
+        frame_name,
         same_company_slot1: same_company(1, own, f1, own_faction),
         same_company_scope: same_company(scope, own, f_scope, own_faction),
     })

@@ -13,7 +13,8 @@ use super::types::{
     row_kind, world_key,
 };
 use super::{
-    calls_apply, lua_export, maps_apply, maps_read, names_read, rests_apply, vectors_apply, window_set,
+    calls_apply, lua_export, maps_apply, maps_read, names_read, rests_apply, upgrade_groups, vectors_apply,
+    window_set,
 };
 
 /// X4's function behind a call site, as the stubs call it: eight arguments passed on (C's ll_fn).
@@ -116,6 +117,20 @@ fn row_c(index: u64, out: *mut c_char, capacity: usize) -> c_int {
     write_row(&mut Row::begin_c(out, capacity), &ring, index, count)
 }
 
+/// Writes `GenerateLoadout`'s 5 original entry bytes into `out`.
+fn gl_orig_c(out: *mut u8) {
+    let mut orig = [0u8; 5];
+    upgrade_groups::orig_bytes(&mut orig);
+    x4::c::slice_mut(out, 5).copy_from_slice(&orig);
+}
+
+/// Writes the 96-byte `GenerateLoadout` entry stub into `out` targeting `entry` and returning to `back`.
+fn gl_write_stub_c(out: *mut u8, entry: *const c_void, back: *const c_void) {
+    let mut stub = [0u8; upgrade_groups::STUB_BYTES];
+    upgrade_groups::write_stub(&mut stub, Address::new(entry as usize), Address::new(back as usize));
+    x4::c::slice_mut(out, upgrade_groups::STUB_BYTES).copy_from_slice(&stub);
+}
+
 x4::c_api! {
     module "determinism/scripts/loadout_order" prefix x4ll;
     state {
@@ -170,6 +185,13 @@ x4::c_api! {
         fn ll_pick_entry(a: *mut c_void, b: *mut c_void, c: *mut c_void, d: *mut c_void, e: *mut c_void,
             f: *mut c_void, g: *mut c_void, h: *mut c_void) -> u64 =
             calls_apply::apply_pick(&args_of(a, b, c, d, e, f, g, h));
+        fn ll_upgrade_groups_entry(vec: *mut u8) =
+            upgrade_groups::apply_upgrade_groups(Address::new(vec as usize));
+        fn ll_gl_orig(out: *mut u8) = gl_orig_c(out);
+        fn ll_gl_pin(at: *const u8, patched: c_int) -> c_int =
+            flag(upgrade_groups::pin_ok(Address::new(at as usize), patched != 0));
+        fn ll_gl_write_stub(out: *mut u8, entry: *const c_void, back: *const c_void) =
+            gl_write_stub_c(out, entry, back);
         fn ll_window(from: u64, to: u64) -> c_int = flag(window_set::set_window(from, to));
         fn ll_row(index: u64, out: *mut c_char, capacity: usize) -> c_int = row_c(index, out, capacity);
         fn ll_status(out: *mut c_char, capacity: usize) -> c_int = write_status(&mut Row::begin_c(out, capacity));

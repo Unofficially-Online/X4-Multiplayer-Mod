@@ -3,7 +3,7 @@ use x4::{Address, CText, image, patch};
 
 use super::state::{self, STATE};
 use super::x4_needs::{FRAME_CALL, LOCK_CALLS, PASS, TRY_ENTER};
-use super::{c_api, stub_write};
+use super::{c_api, event_guard, stub_write};
 
 /// Check the live image after acquiring the slots page, then prepare the common target.
 fn prepare() -> Result<Address, CText> {
@@ -31,6 +31,7 @@ fn original_call(site: u32) -> [u8; 6] {
 /// Try both halves even after a failure, keeping the last refusal and any successful swap.
 pub fn arm() -> bool {
     if state::installed() == state::SITES {
+        let _ = event_guard::install();
         return true;
     }
     let stub = match prepare() {
@@ -57,5 +58,9 @@ pub fn arm() -> bool {
             c_api::set_reason(CText::of(c"site_swap"));
         }
     }
-    state::installed() == state::SITES
+    if state::installed() == state::SITES {
+        let _ = event_guard::install();
+        return true;
+    }
+    false
 }

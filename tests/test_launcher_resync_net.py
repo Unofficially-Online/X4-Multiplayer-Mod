@@ -345,5 +345,36 @@ class SlowUplinkPackTest(unittest.TestCase):
             self.assertEqual(lzma.decompress(out.getvalue()), data)
 
 
+class ResyncStartPageWaitTest(unittest.TestCase):
+    """Bug C: on a resync/restart/auto_start, ask_start waits for the host's Multiplayer page before calling /start
+    so the master sends page_lead_s (3 s) instead of falling back to the 20-30 s long wait."""
+
+    def test_resync_ask_start_waits_for_page_up_before_calling_master_start(self):
+        from lockstep.launcher import netplay
+        j = beside_job(SlowBackend(), rejoin=REJOIN)
+        waits = []
+
+        def fake_page_up(wait_s):
+            waits.append(wait_s)
+            return wait_s > 0   # 0 -> False (still booting page), PAGE_UP_WAIT_S -> True (page came up)
+
+        j.page_up = fake_page_up
+        master = mock.Mock()
+        game = {'game_id': 'g1', 'secret': 's1', 'network': {}, 'continued': True}
+        j.ask_start(master, game)
+        self.assertEqual(waits, [0, netplay.PAGE_UP_WAIT_S])
+        master.start.assert_called_once_with('g1', 's1', page=True)
+
+    def test_manual_non_continued_ask_start_does_not_wait_for_page_up(self):
+        j = beside_job(SlowBackend(), rejoin=None)
+        waits = []
+        j.page_up = lambda wait_s: (waits.append(wait_s), False)[1]
+        master = mock.Mock()
+        game = {'game_id': 'g2', 'secret': 's2', 'network': {}, 'continued': False}
+        j.ask_start(master, game)
+        self.assertEqual(waits, [0])
+        master.start.assert_called_once_with('g2', 's2')
+
+
 if __name__ == '__main__':
     unittest.main()

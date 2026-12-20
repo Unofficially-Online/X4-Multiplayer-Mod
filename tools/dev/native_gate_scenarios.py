@@ -426,17 +426,7 @@ def _header_lines(path, ship=None, shipless=False):
                                   'aboard': False, 'room': f'{int(rid[3:-1], 16):016x}' if SAVE_ID.fullmatch(rid) else None,
                                   'place': room.get('class') if room is not None else None, 'shipless': True}
                     elif found is None:
-                        last = element.get('lastcontrolled') or ''
-                        if not SAVE_ID.fullmatch(last) and ship_id and re.fullmatch(r'[0-9a-f]{1,16}', ship_id):
-                            last = f'[0x{int(ship_id, 16):x}]'   # the sidecar's ship of the slot
-                        room = next((s for s in reversed(components[:-1]) if s.get('class') in WALKABLE), None)
-                        if not SAVE_ID.fullmatch(last) or room is None or not SAVE_ID.fullmatch(room.get('id', '')):
-                            where = room.get('class') if room is not None else components[-2].get('class') if len(components) > 1 else '-'
-                            raise ValueError(f'snapshot player is not inside a ship (on foot under a {where}, '
-                                             f"{'no' if not SAVE_ID.fullmatch(last) else 'a'} last controlled ship)")
-                        wanted = {'id': last, 'room': f'{int(room.get("id")[3:-1], 16):016x}', 'place': room.get('class'),
-                                  'place_macro': room.get('macro')}
-                        player = _last_controlled_lines(path, wanted)
+                        player = _last_controlled_lines(path, _walks_at(components, ship_id))
                     else:
                         if not SAVE_ID.fullmatch(found.get('id', '')):
                             raise ValueError('snapshot player is not inside a ship')
@@ -448,6 +438,48 @@ def _header_lines(path, ship=None, shipless=False):
             if not m.group(0).rstrip().endswith(b'/>'):
                 stack.append(raw)
     raise ValueError('snapshot header or player ship missing')
+
+
+def _walks_at(components, ship_id):
+    """Where X4's own player walks and the ship it last controlled ({id, room, place, place_macro}); components: its
+    enclosing components' attributes, its own last; ship_id: the sidecar's ship of the slot or ''."""
+    last = components[-1].get('lastcontrolled') or ''
+    if not SAVE_ID.fullmatch(last) and ship_id and re.fullmatch(r'[0-9a-f]{1,16}', ship_id):
+        last = f'[0x{int(ship_id, 16):x}]'   # the sidecar's ship of the slot
+    room = next((s for s in reversed(components[:-1]) if s.get('class') in WALKABLE), None)
+    if not SAVE_ID.fullmatch(last) or room is None or not SAVE_ID.fullmatch(room.get('id', '')):
+        where = room.get('class') if room is not None else components[-2].get('class') if len(components) > 1 else '-'
+        raise ValueError(f'snapshot player is not inside a ship (on foot under a {where}, '
+                         f"{'no' if not SAVE_ID.fullmatch(last) else 'a'} last controlled ship)")
+    return {'id': last, 'room': f'{int(room.get("id")[3:-1], 16):016x}', 'place': room.get('class'),
+            'place_macro': room.get('macro')}
+
+
+def header_of(first, components, ship, chain_of):
+    """snapshot_header from what a look gave (native_gate_save_look): the save's first block, X4's own player's enclosing
+    components and chain_of(number), those of another component. LookupError for anything the passes above must judge."""
+    try:
+        info = _info_of(first)
+    except _NotLines:
+        raise LookupError('the save has another head') from None
+    if not info.get('start') or components[-1].get('class') != 'player':
+        raise LookupError("no start, or X4's own player is no player object")
+    sector = next((s for s in reversed(components) if s.get('class') == 'sector'), {})
+    found = next((s for s in reversed(components) if _is_ship(s)), None)
+    if found is not None:
+        if not SAVE_ID.fullmatch(found.get('id', '')):
+            raise LookupError('a ship without an ID')
+        return {**info, 'player': {'ship': f'{int(found["id"][3:-1], 16):016x}', 'macro': found.get('macro'), 'sector': sector.get('macro')}}
+    try:
+        wanted = _walks_at(components, (ship or '').strip().lower())
+    except ValueError as error:
+        raise LookupError(str(error)) from None
+    chain = chain_of(int(wanted['id'][3:-1], 16))
+    if not chain or not _is_ship(chain[-1]):
+        raise LookupError('the last controlled ship is no ship of the save')
+    sector = next((s for s in reversed(chain[:-1]) if s.get('class') == 'sector'), {})
+    return {**info, 'player': {'ship': f'{int(wanted["id"][3:-1], 16):016x}', 'macro': chain[-1].get('macro'), 'sector': sector.get('macro'),
+                               'aboard': False, 'room': wanted['room'], 'place': wanted['place'], 'place_macro': wanted['place_macro']}}
 
 
 def _last_controlled_lines(path, wanted):

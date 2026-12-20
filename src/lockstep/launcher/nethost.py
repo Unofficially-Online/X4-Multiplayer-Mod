@@ -1266,8 +1266,14 @@ class HostJob(netplay.Job):
 
     def ask_start(self, master, game, lobby_host=None):
         # page: this PC's X4 shows the page (a master since 9 Dec loads a few seconds after the start once every player
-        # said so; an older one ignores it). Not waited for: the host's Start came from its page.
-        extra = {'page': True} if self.page_up(0) else {}
+        # said so; an older one ignores it). On a resync/restart/automatic start, the host's X4 may still be bringing
+        # up its Multiplayer page for a few seconds after Entering startmenu: wait for it before calling /start so the
+        # master uses page_lead_s (3 s) instead of falling back to the 20-30 s long wait.
+        page = self.page_up(0)
+        if not page and (self.resync_round() or getattr(self.config, 'auto_start', False) or game.get('continued')):
+            self.show('loading', "Waiting for X4's Multiplayer page...")
+            page = self.page_up(netplay.PAGE_UP_WAIT_S)
+        extra = {'page': True} if page else {}
         reached = lobby_host.reached() if game['network'].get('vlan') and callable(getattr(lobby_host, 'reached', None)) else []
         if reached:   # the joiners that reached this PC over a virtual LAN before the start (The connection path)
             extra['reached'] = reached

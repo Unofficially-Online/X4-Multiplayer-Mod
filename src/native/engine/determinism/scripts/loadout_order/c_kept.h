@@ -70,11 +70,17 @@ static void ll_write_detour(unsigned char *p, unsigned j, const void *exit) {
 static unsigned char *ll_detour_stub(unsigned j) {
     return ll_page + LL_DETOUR_BASE + LL_DETOUR_STUB * j;
 }
+static unsigned char *ll_gl_stub(void) {
+    return ll_page + LL_GL_STUB_BASE;
+}
 static int32_t ll_call_rel(unsigned i, const void *target) {
     return (int32_t)((intptr_t)target - (intptr_t)(X4P(ll_calls[i].site) + 5));
 }
 static int32_t ll_detour_rel(unsigned j) {
     return (int32_t)((intptr_t)ll_detour_stub(j) - (intptr_t)(X4P(ll_detours[j].site) + 5));
+}
+static int32_t ll_gl_rel(void) {
+    return (int32_t)((intptr_t)ll_gl_stub() - (intptr_t)(X4P(LL_GL_SITE) + 5));
 }
 /* 0 original, 1 ours, -1 anything else. */
 static int ll_call_state(unsigned i) {
@@ -109,6 +115,24 @@ static int ll_detour_state(unsigned j) {
     }
     return -1;
 }
+static int ll_gl_state(void) {
+    unsigned char now[5], orig[5];
+    if (!read_local(X4P(LL_GL_SITE), now, 5)) {
+        return -1;
+    }
+    ll_gl_orig(orig);
+    if (!memcmp(now, orig, 5)) {
+        return 0;
+    }
+    if (ll_page && now[0] == 0xe9) {
+        int32_t d;
+        memcpy(&d, now + 1, 4);
+        if (d == ll_gl_rel()) {
+            return 1;
+        }
+    }
+    return -1;
+}
 static int ll_pins(void) {
     for (unsigned i = 0; i < LL_CALLS; i++) {
         unsigned char copy[0x20];
@@ -133,6 +157,12 @@ static int ll_pins(void) {
             return 0;
         }
     }
+    {
+        int st = ll_gl_state();
+        if (st < 0 || !ll_gl_pin(X4P(LL_GL_SITE), st == 1)) {
+            return 0;
+        }
+    }
     return 1;
 }
 static unsigned char *ll_alloc_page(void) {
@@ -152,6 +182,10 @@ static unsigned char *ll_alloc_page(void) {
             }
             for (unsigned j = 0; j < LL_DETOURS && ok; j++) {
                 intptr_t d = (intptr_t)p - (intptr_t)(X4P(ll_detours[j].site) + 5);
+                ok = d > INT32_MIN + 0x1000 && d < INT32_MAX - 0x1000;
+            }
+            if (ok) {
+                intptr_t d = (intptr_t)p - (intptr_t)(X4P(LL_GL_SITE) + 5);
                 ok = d > INT32_MIN + 0x1000 && d < INT32_MAX - 0x1000;
             }
             if (ok) {
@@ -186,6 +220,14 @@ static void ll_restore(void) {
         memcpy(now, X4P(ll_detours[j].site), 5);
         if (view_cas_bytes(ll_detours[j].site, now, ll_detours[j].orig, 5)) {
             ll_done &= ~(1u << (LL_CALLS + j));
+        }
+    }
+    if (((ll_done >> LL_GL_BIT) & 1u) && ll_gl_state() == 1) {
+        unsigned char now[5], orig[5];
+        memcpy(now, X4P(LL_GL_SITE), 5);
+        ll_gl_orig(orig);
+        if (view_cas_bytes(LL_GL_SITE, now, orig, 5)) {
+            ll_done &= ~(1u << LL_GL_BIT);
         }
     }
     if (!ll_done) {

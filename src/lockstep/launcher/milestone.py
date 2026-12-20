@@ -48,6 +48,7 @@ What cannot be kept (the gate's own state, not in an X4 save; rebuilt as said):
 """
 from collections import Counter
 from dataclasses import dataclass, field
+import contextlib
 import copy
 import gzip
 import hashlib
@@ -477,13 +478,25 @@ def runs_on():
     return os.environ.get(RUNS_SWITCH, '').strip() != '0'   # unset (or empty) = on
 
 
+# The owner's order (19 Dec): the copy took 72 s of his busy save's prepare (11.4 M lines, about a million components, a
+# Python step for each). On: the copy's fast form (onecopy.py): the line loop sees the players' ships and the few other
+# places it changes, everything else goes through in blocks. '0': off.
+FAST_SWITCH = 'X4MP_COPY_NATIVE'
+
+
+def fast_on(environ=None):
+    environ = os.environ if environ is None else environ
+    return str(environ.get(FAST_SWITCH, '')).strip() != '0' and runs_on()   # unset (or empty) = on; it copies by runs
+
+
 def stage_row(scan_s, copy_s, spans, runs, tally):
     """The continue's two long stages in one row (resync-time-1, 17 Dec: they were 38 of a resync's 45 s prepare, and an
     OFF / ON run of X4MP_SCAN_SPANS / X4MP_COPY_RUNS must show each switch accepted): the reference scan's and the
     one-player copy's seconds, each switch as this process read it, and the lines the copy wrote in runs (> 0: it acted)."""
     lines, spanned = int(tally.get('lines') or 0), int(tally.get('run_lines') or 0)
     return (f"continue: stages: reference scan {scan_s:.1f} s (X4MP_SCAN_SPANS {'on' if spans else 'off'}), one-player copy "
-            f"{copy_s:.1f} s (X4MP_COPY_RUNS {'on' if runs else 'off'}: {spanned} of {lines} lines copied in runs)")
+            f"{copy_s:.1f} s (X4MP_COPY_RUNS {'on' if runs else 'off'}: {spanned} of {lines} lines copied in runs"
+            + (f"; X4MP_COPY_NATIVE {tally['fast']}" if tally.get('fast') else '') + ')')
 
 
 # resync-time-5 (18 Dec, the prepare cut): the reference scan and the one-player copy were one after the other, each one
@@ -543,24 +556,30 @@ class BesideCopy:
     """one_player(save, plain copy, keep, rest, report, None, tally, marks) in a child process, started before the
     reference scan. take(keep, edits, report, tally): (kept, removed) with the continued save written to `out` (the edits
     in, deflated) and report / tally filled when the scan agrees; else None (the child ended, nothing written: the caller
-    copies as before). why: the reason of a None (for the log)."""
+    copies as before). why: the reason of a None (for the log).
+    The fast copy (fast_on()) writes the continued save itself, no plain copy and no marks: it goes on to the save's first
+    pool (three quarters of a busy save; every edit's line is after it) and waits there for the edits on its stdin."""
 
     def __init__(self, save, out, keep, rest, popen=subprocess.Popen):
         import pickle
-        self.keep, self.out, self.why = keep, Path(out), ''
+        self.keep, self.out, self.why, self.fast = keep, Path(out), '', fast_on()
         self.box = self.out.parent / (self.out.name + '.beside')
         self.box.mkdir(parents=True, exist_ok=True)
         (self.box / 'args.pickle').write_bytes(pickle.dumps((str(save), str(out), keep, rest), protocol=4))
         src = str(Path(__file__).resolve().parents[2])
         code = 'import sys; sys.path.insert(0, sys.argv[1]); from lockstep.launcher import milestone; milestone.beside_child(sys.argv[2])'
         with open(self.box / 'stderr.txt', 'wb') as err:
-            self.proc = popen([sys.executable, '-I', '-c', code, src, str(self.box)], stdin=subprocess.DEVNULL,
+            self.proc = popen([sys.executable, '-I', '-c', code, src, str(self.box)],
+                              stdin=subprocess.PIPE if self.fast else subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=err, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
     def end(self):
         if self.proc.poll() is None:
             self.proc.kill()
         self.proc.wait()
+        if self.fast:
+            with contextlib.suppress(OSError):
+                self.proc.stdin.close()
         import shutil
         shutil.rmtree(self.box, ignore_errors=True)
 
@@ -569,12 +588,15 @@ class BesideCopy:
         try:
             if _player_id(keep) != _player_id(self.keep):
                 self.why = "the scan names another X4's own player"
-            elif self.proc.wait() != 0:
+            elif self.fast and not self._send(edits) or self.proc.wait() != 0:
+                self.proc.wait()
                 tail = (self.box / 'stderr.txt').read_bytes()[-300:].decode('utf-8', 'replace').strip().splitlines()
                 self.why = f'its process ended with {self.proc.returncode}' + (f' ({tail[-1]})' if tail else '')
             else:
                 kept, removed, rep, tal, marks = pickle.loads((self.box / 'result.pickle').read_bytes())
-                if self.write(marks, edits):
+                if self.fast:
+                    os.replace(self.box / self.out.name, self.out)
+                if self.fast or self.write(marks, edits):
                     report.update(rep)
                     tally.update(tal)
                     return kept, removed
@@ -584,6 +606,16 @@ class BesideCopy:
             self.end()
         self.out.unlink(missing_ok=True)
         return None
+
+    def _send(self, edits):
+        """The scan's edits to the fast copy; False when its process has ended (its exit code and stderr say why)."""
+        import pickle
+        try:
+            self.proc.stdin.write(pickle.dumps(dict(edits), protocol=4))
+            self.proc.stdin.close()
+            return True
+        except OSError:
+            return False
 
     def write(self, marks, edits):
         """The continued save: the child's copy with every edit at its line, deflated as gz_writer does. False (why
@@ -627,7 +659,12 @@ def beside_child(box):
     box = Path(box)
     save, out, keep, rest = pickle.loads((box / 'args.pickle').read_bytes())
     report, tally, marks = {}, {}, Marks()
-    kept, removed = one_player(Path(save), box / 'plain', keep, rest, report, None, tally, writer=_plain_writer, marks=marks)
+    if fast_on():
+        kept, removed = one_player(Path(save), box / Path(out).name, keep, rest, report, lambda: pickle.load(sys.stdin.buffer), tally)
+        tally['fast'] += ', beside the scan'
+        marks = None
+    else:
+        kept, removed = one_player(Path(save), box / 'plain', keep, rest, report, None, tally, writer=_plain_writer, marks=marks)
     (box / 'result.pickle.t').write_bytes(pickle.dumps((kept, removed, report, tally, marks), protocol=4))
     os.replace(box / 'result.pickle.t', box / 'result.pickle')
 
@@ -639,6 +676,7 @@ class _Source:
     def __init__(self, raw, block=None):
         self.raw, self.block = raw, block or RUN_BLOCK
         self.buf, self.pos, self.end, self.eof = b'', 0, 0, False   # end: past the last whole line read so far
+        self.offset = 0   # of buf in the text
 
     def _more(self):
         while self.pos >= self.end:
@@ -646,6 +684,7 @@ class _Source:
                 return False
             data = self.raw.read(self.block)
             rest = self.buf[self.pos:]
+            self.offset += self.pos
             if not data:   # the file's last piece without a line end is a line
                 self.eof = True
                 self.buf, self.pos, self.end = rest, 0, len(rest)
@@ -667,12 +706,13 @@ class _Source:
         line, self.pos = self.buf[self.pos:stop], stop
         return line
 
-    def span(self, stack, resting, keep, lines_left=None):
+    def span(self, stack, resting, keep, lines_left=None, base=None):
         """(text, lines): the whole lines from here that one_player's copy only copies, the component lines inside taken as its
         line loop takes them while nothing is open (each '<component' pushed on stack, each '</component>' popped). It
         ends before the next line the line loop must see: one of SPAN_STARTS but a component (REST_SPAN_STARTS while a ship at
         rest is on the stack), another player object than keep, an engine (its travel lines), a '<script id=' anywhere in a
-        line, an empty <connections> pair; never after a <connections> line; at most lines_left lines."""
+        line, an empty <connections> pair; never after a <connections> line; at most lines_left lines; base: not past the
+        line that closes the stack down to this height."""
         if (lines_left is not None and lines_left <= 0) or not self._more():
             return b'', 0
         buf, pos, end = self.buf, self.pos, self.whole()
@@ -717,6 +757,8 @@ class _Source:
                 if text.startswith(b'</component>') and stack:
                     if stack.pop()[1] in resting:
                         in_rest -= 1
+                    if base is not None and len(stack) <= base:
+                        stop = q
             else:
                 c = COMPONENT.match(line)
                 if c:
@@ -768,14 +810,27 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     object sits in and every suit's home (REST_ELEMENTS ...). report (a dict) gets the counts of what was stopped. edits:
     {source line number: edit} of the player references' repoint (tools/dev/native_gate_player_refs.py plan; lines of the
     pools, the MD and its values, which the copy writes as they are otherwise): every one must be written. tally (a dict):
-    gets the copy's line counts, {'lines': every line, 'run_lines': those copied in runs (RUNS_SWITCH; 0 when off)}."""
-    edits = dict(edits or {})
+    gets the copy's line counts, {'lines': every line, 'run_lines': those copied in runs (RUNS_SWITCH; 0 when off)}.
+    edits may be a function that gives them (it may wait): asked at the save's first pool, which every edit's line is after
+    (the fast form; else before the copy)."""
+    late, edits = (edits, {}) if callable(edits) else (None, dict(edits or {}))
     refs = tools_refs() if edits else None
     found, stack, ships, vessels, homes = [], [], {}, {}, {}
+    plan, took = None, 'off'
+    if fast_on() and marks is None:
+        from . import onecopy
+        try:
+            plan, took = onecopy.Plan(save, sys.modules[__name__], rest is not None), 'on'
+            found, ships, vessels, homes = plan.found, plan.ships, plan.vessels, plan.homes
+        except onecopy.PlanError as error:
+            took = f'not taken ({error})'
+    if late is not None and (plan is None or plan.pools is None):
+        edits, late = dict(late() or {}), None
+        refs = tools_refs() if edits else None
     # The first pass needs the component lines only: at C speed (native_gate_save_lines; 11 Dec: a Python loop over all
     # 9.8 M lines of the owner's 54 MB save before), each one as the copy's loop below reads it (COMPONENT, '/>' at the
     # line's end, a '</component>' line).
-    for closing, raw, empty in tools_lines().component_lines(save):
+    for closing, raw, empty in tools_lines().component_lines(save) if plan is None else ():
         if closing:
             if stack:
                 stack.pop()
@@ -819,9 +874,10 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     still, blank, dropping, drop_close, pending, connection = None, None, 0, False, None, None
     number, spanned = 0, 0
     runs = runs_on()
-    with gz_lines(save) as raw, (writer or gz_writer)(out) as target:
+    with (gz_lines(save) if plan is None else onecopy.Inflated(save)) as raw, \
+            contextlib.closing((writer or gz_writer)(out) if plan is None else onecopy.Behind((writer or gz_writer)(out))) as target:
         sink = _Sink(target) if resting else target
-        source, figures = _Source(raw), _Figures()
+        source, figures = _Source(raw) if plan is None else onecopy.Source(raw, plan.starts(resting), sys.modules[__name__], plan.pools if late else None), _Figures()
         while True:
             # Whole runs of lines this loop only copies, written as they are at C speed (13 Dec, fastsync-3: 26 of a
             # resync's 45 s prepare were this loop's 8 M lines): only while nothing is open (every state below idle, not
@@ -831,6 +887,12 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
                              or pending is not None or still is not None) and figures.idle() \
                     and (not resting or sink.held is None) and not (stack and stack[-1][0] == 'engine'):
                 run, count = source.span(stack, resting, keep, min(edits) - number - 1 if edits else None)
+                if count is None:   # at the first pool: no line before it has an edit
+                    edits, late = dict(late() or {}), None
+                    refs = tools_refs() if edits else None
+                    if edits and min(edits) <= number:
+                        raise ContinueError(f'{save}: an edit of the player references on line {min(edits)}, before the pools')
+                    continue
                 if count:
                     if marks is not None:
                         marks.add(number + 1, target.tell(), count)
@@ -961,6 +1023,8 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
                 break
         if resting:
             sink.close()
+    if late is not None:
+        raise ContinueError(f'{save}: its first pool was not read (not a whole save?)')
     if edits:
         raise ContinueError(f'{save}: {len(edits)} edit(s) of the player references not written (lines {sorted(edits)[:5]})')
     if taking is not None:
@@ -970,7 +1034,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     if report is not None:
         report.update(counts if rest is not None else {'ships': []})
     if tally is not None:
-        tally.update(lines=number, run_lines=spanned)
+        tally.update(lines=number, run_lines=spanned, fast=took)
     return keep, removed
 
 
@@ -1022,12 +1086,12 @@ class _Figures:
         return (line,)
 
 
-def foot_places(save, seated=()):
+def foot_places(save, seated=(), lines=None):
     """{slot: {room, x, y, z, fx, fz}} of the players who walk at this save (FOOT_VARS): the room's saved ID, the place in it,
     the forward axis. A slot's newest instance counts (each session start made one); none for a seated one, but for the slots
-    in `seated` (at a post aboard another ship: the last place it walked)."""
+    in `seated` (at a post aboard another ship: the last place it walked). lines: FOOT_SCRIPT's lines, already found."""
     newest, inside, time, values = {}, False, 0.0, None
-    with gz_lines(save) as source:
+    with gz_lines(save) if lines is None else contextlib.nullcontext(lines) as source:
         for line in source:
             if not inside:
                 m = MD_SCRIPT.match(line) if b'<script id=' in line else None
@@ -1108,7 +1172,7 @@ def aboard_of(sidecar, k):
     return got if isinstance(got, dict) and got.get('post') and got.get('room') else None
 
 
-def places_of(save, sidecar, players):
+def places_of(save, sidecar, players, lines=None):
     """Where the slots 2..N start that are not at their own ship's seat: on foot, or at a post aboard another ship (then with
     its 'post'; a room our figure does not name has no place in it, which the post does not need)."""
     rows = sidecar.get('slots') or {}
@@ -1116,7 +1180,7 @@ def places_of(save, sidecar, players):
     aboard = {k: got for k in range(2, players + 1) if (got := aboard_of(sidecar, k))}
     if not walking and not aboard:
         return {}
-    found = foot_places(save, seated=tuple(aboard))
+    found = foot_places(save, seated=tuple(aboard), lines=lines)
     out = {k: found[k] for k in walking if k in found and k not in aboard}
     for k, got in aboard.items():
         at = found.get(k)
@@ -1124,6 +1188,51 @@ def places_of(save, sidecar, players):
             at = {'room': got['room'], 'x': 0.0, 'y': 0.0, 'z': 0.0, 'fx': 0.0, 'fz': 1.0}
         out[k] = dict(at, post=got['post'])
     return out
+
+
+# resync-prep-1 (19 Dec): the header, the places and the components of a continue were three walks of the whole save after
+# the copy (78 s on a player's save of 11.4 million lines). The IDs they ask for are all known by then (the sidecar's slot
+# rows, the session's hulls, the copy's players), so the save is searched for them (native_gate_save_look). '0': the walks.
+LOOK_SWITCH = 'X4MP_CONTINUE_SIDECAR'
+
+
+def look_on(environ=None):
+    environ = os.environ if environ is None else environ
+    return str(environ.get(LOOK_SWITCH, '')).strip() != '0'   # unset (or empty) = on
+
+
+def looked_up(save, sidecar, first, kept, removed, ships):
+    """(header, places, components) of the SAVE as snapshot_header, places_of and session_start.components give them for the
+    prepared copy (it keeps every ship and X4's own player where they are), for SHIPS and the rooms of the places. Raises
+    LookupError when this reading does not cover the save: those three then read it."""
+    _, _, scenarios, _ = tools()
+    import native_gate_save_look as save_look
+    players, rows = first['players'], sidecar.get('slots') or {}
+    own = (rows.get('1') or {}).get('ship')
+    away = [k for k in range(2, players + 1) if (rows.get(str(k)) or {}).get('walking') or aboard_of(sidecar, k)]
+    posts = [aboard_of(sidecar, k) for k in away]
+    asked = {int(i, 16) for i in [kept, own, *ships, *(at['room'] for at in posts if at)] if i}
+    chains = {}
+
+    def look(ids, script=None):
+        try:
+            head, found, lines = save_look.look(save, ids, script)
+        except save_look.NotFoundHere as error:
+            raise LookupError(str(error)) from None
+        chains.update(found)
+        return head, lines
+    head, lines = look(asked, FOOT_SCRIPT if away else None)
+    places = places_of(save, sidecar, players, lines)
+    player = chains.get(int(kept, 16))
+    if player is None:
+        raise LookupError("X4's own player is not in the save by its ID")
+    last = _saved(player[-1].get('lastcontrolled'))
+    more = {int(i, 16) for i in [last, *(p['room'] for p in places.values())] if i} - asked
+    if more:
+        look(more)
+    header = scenarios.header_of(head, player, own, chains.get)
+    wanted = {int(i, 16) for i in [*ships, *(p['room'] for p in places.values())]}
+    return header, places, {f'{n:016x}': save_look.record(chains[n]) for n in sorted(wanted) if n in chains}
 
 
 def player1_walks(sidecar):
@@ -1633,6 +1742,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     rows = sidecar.get('slots') or {}
     objects = refs.objects_of(rows)
     s = refs.scan(save, objects)
+    log(f'player references: the save was read {s.how}')
     scripts = milestones.script_owners(first.get('slots'))
     stock = {e['script'] for slot in (first.get('slots') or {}).values() for e in slot.get('plots') or []} | set(session_start.session_base_story(first))
     missions = refs.mission_owners(s, scripts, stock)
@@ -1798,19 +1908,29 @@ def prepare(o, log=print):
     else:
         log(f"flight: {len(flight['ships'])} player ship(s) at rest (speeds and paths emptied {flight['still']}, travel drives off "
             f"{flight['travel']}, travel effects {flight['effects']}, boosts {flight['boost']}, autopilot targets {flight['autopilot']})")
+    ships = [s for s in (((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)) if s]
+    ships += [v['ship'] for v in removed.values() if v.get('ship')]
+    ships += [v['home'] for v in removed.values() if v.get('home')] + list((first.get('hulls') or {}).values())   # suits' ships
+    looked_at = None
+    if look_on():
+        try:
+            looked_at = looked_up(save, sidecar, first, kept, removed, ships)
+        except LookupError as error:
+            log(f'continue: header, places and components: the save is walked for them ({error})')
     try:
-        header = scenarios.snapshot_header(prepared, ship=((sidecar.get('slots') or {}).get('1') or {}).get('ship'))
+        header = looked_at[0] if looked_at else \
+            scenarios.snapshot_header(prepared, ship=((sidecar.get('slots') or {}).get('1') or {}).get('ship'))
     except ValueError as error:
         raise ContinueError(f"{save}: X4's own player has no ship there ({error}): neither aboard one nor one it last "
                             'controlled') from None
     if header['start'] != first['base_start']:
         raise ContinueError(f"{save}: a save of {header['start']}, the session's base start is {first['base_start']}")
-    ships = [s for s in (((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)) if s]
-    ships += [v['ship'] for v in removed.values() if v.get('ship')]
-    ships += [v['home'] for v in removed.values() if v.get('home')] + list((first.get('hulls') or {}).values())   # suits' ships
-    places = places_of(save, sidecar, first['players'])   # of the save: the copy's figures are ended (figures_off)
-    ships += [v['room'] for v in places.values()]
-    components = session_start.components(prepared, sorted(set(ships)))
+    if looked_at:
+        places, components = looked_at[1:]
+    else:
+        places = places_of(save, sidecar, first['players'])   # of the save: the copy's figures are ended (figures_off)
+        ships += [v['room'] for v in places.values()]
+        components = session_start.components(prepared, sorted(set(ships)))
     looked = time.monotonic()
     session, states = continue_session(sidecar, first, prepared, header, removed, components, places, opened_before)
     session['continue']['missions'] = [k if k <= first['players'] else 0 for k in refs['missions']] \

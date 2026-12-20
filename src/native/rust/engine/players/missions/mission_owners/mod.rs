@@ -38,3 +38,4 @@ mod trees_latch;
 mod types;
 
 pub(crate) use active_apply::{active_guidance_record, display_guidance_record};
+pub(crate) use notices_resolve::current_event_money;

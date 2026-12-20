@@ -477,6 +477,31 @@ static uint64_t ll_pick_entry(void *a, void *b, void *c, void *d, void *e, void 
     }
     return ll_forward(LL_PICK, a, b, c, d, e, f, g, h);
 }
+/* C-twin stubs for -DX4MP_RUST_SHELL_CHECK; the shipped gate uses the Rust implementation in upgrade_groups.rs. */
+static void ll_upgrade_groups_entry(uint8_t *vec) {
+    (void)vec;
+}
+static void ll_gl_orig(uint8_t *out) {
+    out[0] = 0x48u;
+    out[1] = 0x8bu;
+    out[2] = 0xc4u;
+    out[3] = 0x48u;
+    out[4] = 0x89u;
+}
+static int ll_gl_pin(const uint8_t *at, int patched) {
+    unsigned char buf[32];
+    if (!at || !read_local(at, buf, sizeof(buf))) {
+        return 0;
+    }
+    return patched ? (buf[0] == 0xe9u && buf[5] == 0x58u && buf[6] == 0x20u)
+                   : (buf[0] == 0x48u && buf[1] == 0x8bu && buf[2] == 0xc4u && buf[3] == 0x48u &&
+                      buf[4] == 0x89u && buf[5] == 0x58u && buf[6] == 0x20u);
+}
+static void ll_gl_write_stub(uint8_t *out, const void *entry, const void *back) {
+    memset(out, 0xcc, LL_GL_STUB_SIZE);
+    memcpy(out + 0x50, &entry, 8);
+    memcpy(out + 0x58, &back, 8);
+}
 #include "determinism/scripts/loadout_order/c_kept.h"
 /* The row window; a configuration rerun with the same window is accepted. Before arming. */
 static int ll_window(uint64_t from, uint64_t to) {

@@ -1,13 +1,16 @@
-//! A player 2..N's signal leak scan judged in that player's own view (native_gate_pilot_scan_own_view, default on).
+//! Every player's signal leak scan judged in deterministic fixed optics (native_gate_pilot_scan_own_view, default on).
 //! X4's scan routine (run for every player, scan.rs) ends a leak's checks with the leak's place on the screen: its
-//! projection through this PC's camera, which during the simulation is player 1's view on every PC, so a leak
-//! centred on player 2's screen failed on both clients and its scan never started. The routine's call of the
-//! projection goes to `project` through a stub on the slots' near page: inside a slot k's scope (2..N) the answer
-//! comes from the leak's position in that player's own view frame, which the routine computed just before (its
-//! frame slot, `FRAME_FROM_OUT` past the out pair it passes), with fixed optics (equal on every PC); player 1 and
-//! every run outside a slot's scope keep X4's call. The call's five bytes cross a 16-byte block (one
-//! compare-and-swap cannot hold them): switched in one thread freeze, none of the frozen threads inside them (as
-//! head_own's teleport_view). Status: scanview=installed/by slot/by pc why=..
+//! projection through this PC's camera (which depends on this PC's aspect ratio, e.g. 21:9 vs 16:9, and during the
+//! simulation is player 1's view on every PC), followed by a read of this PC's local `g_viewport_width` and
+//! `g_viewport_height` 33 bytes later (`site + 0x21`). Both caused `SignalUnlockFinished` desyncs across aspect
+//! ratios and failed player 2..N's scans. The routine's call of the projection goes to `project` through a stub on
+//! the slots' near page: for Player 1 (`scope_slot()` 0 or 1) and slots 2..N alike (whenever `out` is non-null),
+//! the answer comes from the leak's position in that player's own view frame (`FRAME_FROM_OUT` past `out`) with
+//! fixed 16:9 optics equal on every PC; `by=pc` remains only as a null-`out` / out-of-range fallback. In the same
+//! thread freeze, the 13-byte viewport load at `site + 0x21` is patched to fixed `1024x1024` (`mov r8d, 1024; nop`
+//! + `mov ecx, 1024; nop`), with every frozen thread's RIP verified outside both `site..site+5` and
+//! `vp_site..vp_site+13`. Both sites are restored together in `restore()`. Status: scanview=installed/by slot/by pc
+//! scanview_why=..
 use core::ffi::c_int;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -23,6 +26,16 @@ use super::types::{PLAYER_SLOTS, SCAN_POSTS};
 
 /// The bytes of the re-pointed `call rel32` (x86).
 const CALL_BYTES: usize = 5;
+/// Offset past `PVEHK_SCAN_VIEW_SITE` to X4's local `g_viewport_width`/`g_viewport_height` loads
+/// (`0x71d6cf` on 9.00, `0x71d7ef` on 634655).
+const VP_FROM_SITE: usize = 0x21;
+/// Length of `mov r8d, [rip+disp32]` (7B) + `mov ecx, [rip+disp32]` (6B) at `site + VP_FROM_SITE`.
+const VP_BYTES: usize = 13;
+/// Deterministic viewport replacement: `mov r8d, 1024; nop` (7B) + `mov ecx, 1024; nop` (6B).
+const VP_PATCH: [u8; VP_BYTES] = [
+    0x41, 0xb8, 0x00, 0x04, 0x00, 0x00, 0x90, // mov r8d, 1024; nop
+    0xb9, 0x00, 0x04, 0x00, 0x00, 0x90, // mov ecx, 1024; nop
+];
 /// The stub's room on the page: `int3` over it before the jump.
 const STUB_ROOM: u32 = 0x20;
 /// The leak's position in the scanning player's view frame (x, y, z; z the depth ahead) in the routine's own frame:
@@ -34,7 +47,7 @@ const TAN_Y: f32 = 0.700_207_5;
 const TAN_X: f32 = TAN_Y * 16.0 / 9.0;
 /// The answer for a point not ahead: far off the screen.
 const AWAY: f32 = 1.0e6;
-/// Tries of a switch while a frozen thread stands inside the site.
+/// Tries of a switch while a frozen thread stands inside either patched site.
 const SWITCH_TRIES: usize = 8;
 /// The thousandths the rows show a screen position in.
 const MILLI: f64 = 1000.0;
@@ -48,24 +61,28 @@ const BY_PC: u32 = 2;
 
 /// The setting (gate.pilot_death's third argument).
 static ON: AtomicBool = AtomicBool::new(false);
-/// The site re-pointed to the stub.
+/// Both sites re-pointed/patched.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Why the last install or restore ended as it did: an index of WHYS.
 static WHY: AtomicU32 = AtomicU32::new(0);
 /// The reasons the status row shows (WHY's values).
-const WHYS: [&str; 13] = [
-    "none", "ok", "off", "no_scan", "pin", "bytes", "no_page", "reach", "stub", "freeze", "held", "write",
-    "busy",
+const WHYS: [&str; 14] = [
+    "none", "ok", "off", "no_scan", "pin", "bytes", "vp_bytes", "no_page", "reach", "stub", "freeze", "held",
+    "write", "busy",
 ];
 /// The last reason, restored.
 const RESTORED: &str = "restored";
-/// X4's five bytes at the site (in the low bytes).
+/// X4's five bytes at the call site (in the low bytes).
 static SAVED: AtomicU64 = AtomicU64::new(0);
-/// The five bytes written there.
+/// The five bytes written at the call site.
 static PATCHED: AtomicU64 = AtomicU64::new(0);
-/// Projections answered from a slot's own view.
+/// X4's 13 bytes at `site + VP_FROM_SITE` (bytes 0..8 in LO, bytes 8..13 in low 5 bytes of HI).
+static VP_SAVED_LO: AtomicU64 = AtomicU64::new(0);
+/// See VP_SAVED_LO.
+static VP_SAVED_HI: AtomicU64 = AtomicU64::new(0);
+/// Projections answered from deterministic fixed optics.
 static ANSWERS_SLOT: AtomicU64 = AtomicU64::new(0);
-/// Projections X4's call answered.
+/// Projections X4's call answered (fallback only).
 static ANSWERS_PC: AtomicU64 = AtomicU64::new(0);
 /// The last answer's x and y (f32 bits) and who gave it.
 static LAST_X: AtomicU32 = AtomicU32::new(0);
@@ -82,9 +99,10 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
-/// A projection inside the scope of slot `k` is answered from that slot's own view (2..N); else by X4's call.
+/// Every player (Player 1: scope 0 or 1, and slots 2..N) uses deterministic fixed optics; only out-of-range slots
+/// (or a null `out`) fall back to X4's call.
 pub fn by_slot(k: u32) -> bool {
-    (2..=PLAYER_SLOTS).contains(&k)
+    k <= PLAYER_SLOTS
 }
 
 /// The magnitude of `v` (the tests' screen edge).
@@ -188,6 +206,46 @@ fn unpack(word: u64) -> [u8; CALL_BYTES] {
     [bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]]
 }
 
+/// Thirteen viewport bytes packed into two u64s (bytes 0..8 in lo, bytes 8..13 in low 5 bytes of hi).
+fn pack_vp(bytes: [u8; VP_BYTES]) -> (u64, u64) {
+    let mut lo = [0u8; 8];
+    lo.copy_from_slice(&bytes[..8]);
+    let mut hi = [0u8; 8];
+    hi[..5].copy_from_slice(&bytes[8..]);
+    (u64::from_le_bytes(lo), u64::from_le_bytes(hi))
+}
+
+/// Unpack thirteen viewport bytes from two u64s.
+fn unpack_vp(lo: u64, hi: u64) -> [u8; VP_BYTES] {
+    let lo_b = lo.to_le_bytes();
+    let hi_b = hi.to_le_bytes();
+    let mut out = [0u8; VP_BYTES];
+    out[..8].copy_from_slice(&lo_b);
+    out[8..].copy_from_slice(&hi_b[..5]);
+    out
+}
+
+/// Whether the 13 bytes at `site + VP_FROM_SITE` are X4's consecutive RIP-relative viewport width/height loads:
+/// `44 8b 05 <disp32>` (`mov r8d, [rip+disp32]`, 7B) followed by `8b 0d <disp32>` (`mov ecx, [rip+disp32]`, 6B),
+/// where the second RIP-relative target sits 4 bytes past the first (`target_h == target_w + 4`).
+fn valid_vp_bytes(orig: [u8; VP_BYTES]) -> bool {
+    if orig[0..3] != [0x44, 0x8b, 0x05] || orig[7..9] != [0x8b, 0x0d] {
+        return false;
+    }
+    let disp_w = i32::from_le_bytes([orig[3], orig[4], orig[5], orig[6]]);
+    let disp_h = i32::from_le_bytes([orig[9], orig[10], orig[11], orig[12]]);
+    let target_w = 7i64 + i64::from(disp_w);
+    let target_h = 13i64 + i64::from(disp_h);
+    target_h == target_w + 4
+}
+
+/// Whether `rip` falls inside either patched site (`site..site+5` or `vp_site..vp_site+13`).
+fn rip_in_sites(rip: u64, call_start: u64, vp_start: u64) -> bool {
+    let in_call = rip >= call_start && rip < call_start + CALL_BYTES as u64;
+    let in_vp = rip >= vp_start && rip < vp_start + VP_BYTES as u64;
+    in_call || in_vp
+}
+
 /// After the scan's entry and its posts (the body's pin is checked before the posts change it).
 pub fn install() {
     if INSTALLED.load(Ordering::Relaxed) {
@@ -202,7 +260,7 @@ pub fn install() {
     }
 }
 
-/// The checks, the stub, then the site in one freeze.
+/// The checks, the stub, then both sites (projection call + viewport loads) in one freeze.
 fn try_install() -> Result<(), &'static str> {
     if !ON.load(Ordering::Relaxed) {
         return Err("off");
@@ -221,6 +279,11 @@ fn try_install() -> Result<(), &'static str> {
     if i32::try_from(to_x4).is_err() || site.load_plain::<[u8; CALL_BYTES]>() != original {
         return Err("bytes");
     }
+    let vp_site = site.offset(VP_FROM_SITE);
+    let vp_original = vp_site.load_plain::<[u8; VP_BYTES]>();
+    if !valid_vp_bytes(vp_original) {
+        return Err("vp_bytes");
+    }
     let Some(page) = CodePage::<PAGE_BYTES>::from_c(c_api::page().as_c()) else {
         return Err("no_page");
     };
@@ -235,31 +298,50 @@ fn try_install() -> Result<(), &'static str> {
         return Err("stub");
     }
     let patched = patch::call_bytes(to_stub);
-    switch(site, original, patched)?;
+    switch(site, original, patched, vp_site, vp_original, VP_PATCH)?;
     SAVED.store(pack(original), Ordering::Relaxed);
     PATCHED.store(pack(patched), Ordering::Relaxed);
+    let (vp_lo, vp_hi) = pack_vp(vp_original);
+    VP_SAVED_LO.store(vp_lo, Ordering::Relaxed);
+    VP_SAVED_HI.store(vp_hi, Ordering::Relaxed);
     Ok(())
 }
 
-/// The site from `from` to `to`, every other thread frozen and none inside its bytes.
-fn switch(site: Address, from: [u8; CALL_BYTES], to: [u8; CALL_BYTES]) -> Result<(), &'static str> {
-    let start = site.value() as u64;
-    let inside = |rip: u64| rip > start && rip < start + CALL_BYTES as u64;
+/// Switch both sites (`site` and `vp_site`) atomically in one thread freeze, verifying no frozen thread has RIP
+/// inside either `site..site+5` or `vp_site..vp_site+13`.
+fn switch(
+    site: Address,
+    from_call: [u8; CALL_BYTES],
+    to_call: [u8; CALL_BYTES],
+    vp_site: Address,
+    from_vp: [u8; VP_BYTES],
+    to_vp: [u8; VP_BYTES],
+) -> Result<(), &'static str> {
+    let call_start = site.value() as u64;
+    let vp_start = vp_site.value() as u64;
     for _ in 0..SWITCH_TRIES {
         let Some(frozen) = patch::freeze() else {
             return Err("freeze");
         };
-        if !frozen.threads().all(|(t, _)| t.context(CONTROL).is_some_and(|c| !inside(c.rip()))) {
+        if !frozen
+            .threads()
+            .all(|(t, _)| t.context(CONTROL).is_some_and(|c| !rip_in_sites(c.rip(), call_start, vp_start)))
+        {
             frozen.thaw();
             sleep(1);
             continue;
         }
-        let result = if site.load_plain::<[u8; CALL_BYTES]>() != from {
+        let result = if site.load_plain::<[u8; CALL_BYTES]>() != from_call
+            || vp_site.load_plain::<[u8; VP_BYTES]>() != from_vp
+        {
             Err("held")
-        } else if patch::write_code_checked(site, &to) {
-            Ok(())
-        } else {
+        } else if !patch::write_code_checked(site, &to_call) {
             Err("write")
+        } else if !patch::write_code_checked(vp_site, &to_vp) {
+            let _ = patch::write_code_checked(site, &from_call);
+            Err("write")
+        } else {
+            Ok(())
         };
         frozen.thaw();
         return result;
@@ -267,14 +349,17 @@ fn switch(site: Address, from: [u8; CALL_BYTES], to: [u8; CALL_BYTES]) -> Result
     Err("busy")
 }
 
-/// At the stop, before the posts go back: X4's call back (in one freeze); the next arming tries again.
+/// At the stop, before the posts go back: both X4's call and its 13 viewport bytes back (in one freeze); the next
+/// arming tries again.
 pub fn restore() {
     if !INSTALLED.load(Ordering::Relaxed) {
         return;
     }
     let site = image::address_in(c_api::native_base(), PVEHK_SCAN_VIEW_SITE);
+    let vp_site = site.offset(VP_FROM_SITE);
     let (saved, patched) = (unpack(SAVED.load(Ordering::Relaxed)), unpack(PATCHED.load(Ordering::Relaxed)));
-    match switch(site, patched, saved) {
+    let vp_saved = unpack_vp(VP_SAVED_LO.load(Ordering::Relaxed), VP_SAVED_HI.load(Ordering::Relaxed));
+    match switch(site, patched, saved, vp_site, VP_PATCH, vp_saved) {
         Ok(()) => {
             INSTALLED.store(false, Ordering::Relaxed);
             set_why(RESTORED);
@@ -287,10 +372,10 @@ pub fn restore() {
 mod tests {
     use super::*;
 
-    /// Player 1 (and a run outside every slot's scope) keeps X4's call; slots 2..N answer from their own view.
+    /// Player 1 (scope 0 or 1) and slots 2..N all use deterministic fixed optics; only out-of-range slots fall back.
     #[test]
-    fn player_one_keeps_x4s_call_and_slots_answer_from_their_own_view() {
-        assert!(!by_slot(0) && !by_slot(1));
+    fn all_player_slots_use_fixed_optics() {
+        assert!(by_slot(0) && by_slot(1));
         assert!(by_slot(2) && by_slot(PLAYER_SLOTS));
         assert!(!by_slot(PLAYER_SLOTS + 1));
     }
@@ -325,5 +410,60 @@ mod tests {
     fn the_five_bytes_round_trip() {
         let bytes = [0xe8, 0x12, 0x34, 0x56, 0x78];
         assert!(unpack(pack(bytes)) == bytes);
+    }
+
+    /// The 13-byte viewport validator accepts X4 9.00 and 634655 bytes, rejects wrong opcodes or non-consecutive
+    /// globals, and the 13-byte packer + RIP guard round-trip cleanly.
+    #[test]
+    fn viewport_validator_patch_and_packing() {
+        // Exact bytes from X4.exe 9.00 at 0x71d6cf (site 0x71d6ae + 0x21).
+        let x4_900: [u8; VP_BYTES] = [
+            0x44, 0x8b, 0x05, 0x5e, 0x2b, 0x3c, 0x06, // mov r8d, [rip+0x063c2b5e]
+            0x8b, 0x0d, 0x5c, 0x2b, 0x3c, 0x06, // mov ecx, [rip+0x063c2b5c]
+        ];
+        // Exact bytes from X4.exe 634655 at 0x71d7ef (site 0x71d7ce + 0x21).
+        let x4_634655: [u8; VP_BYTES] = [
+            0x44, 0x8b, 0x05, 0x3e, 0x2a, 0x3c, 0x06, // mov r8d, [rip+0x063c2a3e]
+            0x8b, 0x0d, 0x3c, 0x2a, 0x3c, 0x06, // mov ecx, [rip+0x063c2a3c]
+        ];
+        assert!(valid_vp_bytes(x4_900));
+        assert!(valid_vp_bytes(x4_634655));
+
+        // Wrong opcode in either instruction is rejected.
+        let mut bad_op1 = x4_900;
+        bad_op1[0] = 0x45;
+        assert!(!valid_vp_bytes(bad_op1));
+        let mut bad_op2 = x4_900;
+        bad_op2[8] = 0x05;
+        assert!(!valid_vp_bytes(bad_op2));
+
+        // Non-consecutive RIP targets (target_h != target_w + 4) are rejected.
+        let mut bad_gap = x4_900;
+        bad_gap[9] = 0x60;
+        assert!(!valid_vp_bytes(bad_gap));
+
+        // Patched bytes themselves must not validate as original X4 bytes.
+        assert!(!valid_vp_bytes(VP_PATCH));
+        assert_eq!(VP_PATCH[..7], [0x41, 0xb8, 0x00, 0x04, 0x00, 0x00, 0x90]);
+        assert_eq!(VP_PATCH[7..], [0xb9, 0x00, 0x04, 0x00, 0x00, 0x90]);
+
+        // 13-byte pack/unpack round-trips cleanly.
+        let (lo, hi) = pack_vp(x4_900);
+        assert_eq!(unpack_vp(lo, hi), x4_900);
+        let (lo2, hi2) = pack_vp(x4_634655);
+        assert_eq!(unpack_vp(lo2, hi2), x4_634655);
+
+        // RIP guard covers both site..site+5 and vp_site..vp_site+13, and excludes outside addresses.
+        let call_start = 0x71d6aeu64;
+        let vp_start = call_start + VP_FROM_SITE as u64;
+        assert!(!rip_in_sites(call_start - 1, call_start, vp_start));
+        assert!(rip_in_sites(call_start, call_start, vp_start));
+        assert!(rip_in_sites(call_start + 4, call_start, vp_start));
+        assert!(!rip_in_sites(call_start + 5, call_start, vp_start));
+        assert!(!rip_in_sites(vp_start - 1, call_start, vp_start));
+        assert!(rip_in_sites(vp_start, call_start, vp_start));
+        assert!(rip_in_sites(vp_start + 7, call_start, vp_start));
+        assert!(rip_in_sites(vp_start + 12, call_start, vp_start));
+        assert!(!rip_in_sites(vp_start + 13, call_start, vp_start));
     }
 }

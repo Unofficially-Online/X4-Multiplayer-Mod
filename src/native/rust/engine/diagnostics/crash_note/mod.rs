@@ -11,7 +11,7 @@ mod first_chance_filter;
 mod line_write;
 mod lua_export;
 mod note_arm;
-mod note_write;
+pub(crate) mod note_write;
 mod state;
 mod teardown_find;
 mod types;

@@ -23,6 +23,7 @@ pub fn uninstall() -> bool {
 /// The session's end: the help rule off, the stock functions back in their slots (C: mdp_restore).
 pub fn restore() {
     c_api::signal_uninstall();
+    super::notify_filter::reset_money_transfers();
     STATE.help_on.set(0);
     if STATE.armed.get() == 0 {
         return;

@@ -108,6 +108,22 @@ uint64_t x4ll_ll_pick_entry(void *a, void *b, void *c, void *d, void *e, void *f
 static inline uint64_t ll_pick_entry(void *a, void *b, void *c, void *d, void *e, void *f, void *g, void *h) {
     return x4ll_ll_pick_entry(a, b, c, d, e, f, g, h);
 }
+void x4ll_ll_upgrade_groups_entry(uint8_t *vec);
+static inline void ll_upgrade_groups_entry(uint8_t *vec) {
+    x4ll_ll_upgrade_groups_entry(vec);
+}
+void x4ll_ll_gl_orig(uint8_t *out);
+static inline void ll_gl_orig(uint8_t *out) {
+    x4ll_ll_gl_orig(out);
+}
+int x4ll_ll_gl_pin(const uint8_t *at, int patched);
+static inline int ll_gl_pin(const uint8_t *at, int patched) {
+    return x4ll_ll_gl_pin(at, patched);
+}
+void x4ll_ll_gl_write_stub(uint8_t *out, const void *entry, const void *back);
+static inline void ll_gl_write_stub(uint8_t *out, const void *entry, const void *back) {
+    x4ll_ll_gl_write_stub(out, entry, back);
+}
 int x4ll_ll_window(uint64_t from, uint64_t to);
 static inline int ll_window(uint64_t from, uint64_t to) {
     return x4ll_ll_window(from, to);

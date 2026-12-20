@@ -1,9 +1,145 @@
 //! Presentation-only isolation for lower-left ticker notifications (`show_notification`, row 5).
 //! Classifies unowned MD frames into personal, company, or global audiences and routes fleet/scoped calls
 //! to their owning client without touching simulation state or script control flow.
-use x4::Address;
+use x4::{Address, Cell};
 
 use super::types::{FRAME_KIND_MD, PLAYER_SLOTS};
+
+/// Maximum pending separate-company money transfers tracked for deferred `PlayerMoneyUpdatedEvent` routing.
+const MONEY_TRANSFER_LIMIT: usize = 16;
+/// Maximum ticks a recorded money transfer stays valid before expiring.
+const MONEY_TRANSFER_TICKS: u64 = 16;
+
+/// One recorded separate-company balance change waiting for its deferred `U::PlayerMoneyUpdatedEvent`.
+#[derive(Clone, Copy)]
+struct MoneyTransfer {
+    /// Owning player slot (`2..=PLAYER_SLOTS`).
+    slot: u32,
+    /// Running old balance in cents (advances through intermediate events when one scope posts several).
+    cur_cents: i64,
+    /// Final balance in cents when the faction scope closed.
+    target_cents: i64,
+    /// Simulation tick when the balance change was recorded.
+    tick: u64,
+}
+
+/// Bounded frame-thread table mapping deferred `PlayerMoneyUpdatedEvent` `(old, new)` cents back to the acting slot.
+pub struct MoneyTransfers {
+    /// Active prefix length in `entries`.
+    count: Cell<u32>,
+    /// Recorded separate-company transfers in insertion order.
+    entries: Cell<[MoneyTransfer; MONEY_TRANSFER_LIMIT]>,
+}
+
+impl MoneyTransfers {
+    /// Empty table (no transfers cross sessions).
+    pub const fn new() -> Self {
+        Self {
+            count: Cell::new(0),
+            entries: Cell::new([MoneyTransfer { slot: 0, cur_cents: 0, target_cents: 0, tick: 0 };
+                MONEY_TRANSFER_LIMIT]),
+        }
+    }
+
+    /// Drop every pending record (called on session arm and restore).
+    pub fn clear(&self) {
+        self.count.set(0);
+    }
+
+    /// Remove record `index`, preserving insertion order of the rest.
+    fn remove(&self, index: usize) {
+        let end = self.count.get() - 1;
+        self.count.set(end);
+        for i in index..end as usize {
+            self.entries.set_at(i, self.entries.at(i + 1));
+        }
+    }
+
+    /// Drop records older than `MONEY_TRANSFER_TICKS` at `tick`.
+    fn prune(&self, tick: u64) {
+        let mut i = 0;
+        while i < self.count.get() as usize {
+            if tick.wrapping_sub(self.entries.at(i).tick) > MONEY_TRANSFER_TICKS {
+                self.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Record a separate-company balance change (`old_cents -> new_cents`) performed for `slot` at `tick`.
+    pub fn note(&self, slot: u32, old_cents: i64, new_cents: i64, tick: u64) {
+        if !(2..=PLAYER_SLOTS).contains(&slot) || old_cents == new_cents {
+            return;
+        }
+        self.prune(tick);
+        if self.count.get() as usize == MONEY_TRANSFER_LIMIT {
+            self.remove(0);
+        }
+        let i = self.count.get() as usize;
+        self.entries.set_at(i, MoneyTransfer { slot, cur_cents: old_cents, target_cents: new_cents, tick });
+        self.count.set((i + 1) as u32);
+    }
+
+    /// Match a delivering `U::PlayerMoneyUpdatedEvent(old_cents, new_cents)` at `tick` to its owning slot, or 0.
+    pub fn take(&self, old_cents: i64, new_cents: i64, tick: u64) -> u32 {
+        if old_cents == new_cents || self.count.get() == 0 {
+            return 0;
+        }
+        self.prune(tick);
+        let count = self.count.get() as usize;
+        // Prefer an exact single-event match `(cur, target) == (old, new)`.
+        for i in 0..count {
+            let entry = self.entries.at(i);
+            if entry.cur_cents == old_cents && entry.target_cents == new_cents {
+                self.remove(i);
+                return entry.slot;
+            }
+        }
+        // Fall back to a chained step when one faction scope emitted multiple money changes.
+        for i in 0..count {
+            let mut entry = self.entries.at(i);
+            if entry.cur_cents == old_cents && entry.cur_cents != entry.target_cents {
+                entry.cur_cents = new_cents;
+                if entry.cur_cents == entry.target_cents {
+                    self.remove(i);
+                } else {
+                    self.entries.set_at(i, entry);
+                }
+                return entry.slot;
+            }
+        }
+        0
+    }
+}
+
+/// Frame-thread presentation-only table of recent separate-company money changes.
+static MONEY_TRANSFERS: MoneyTransfers = MoneyTransfers::new();
+
+/// Record a separate-company balance change performed while `g_PlayerFaction` was swapped for `slot`.
+pub(crate) fn note_money_transfer(slot: u32, old_cents: i64, new_cents: i64, tick: u64) {
+    MONEY_TRANSFERS.note(slot, old_cents, new_cents, tick);
+}
+
+/// Consume and return the owning slot (`2..=PLAYER_SLOTS`) for a delivering `PlayerMoneyUpdatedEvent`, or 0.
+pub(crate) fn take_money_transfer(old_cents: i64, new_cents: i64, tick: u64) -> u32 {
+    MONEY_TRANSFERS.take(old_cents, new_cents, tick)
+}
+
+/// Clear any pending money-transfer ownership notes across session boundaries.
+pub(crate) fn reset_money_transfers() {
+    MONEY_TRANSFERS.clear();
+}
+
+/// True when the current MD frame is `Notifications.Init.PlayerMoneyTransfer` (or `Notifications.PlayerMoneyTransfer`).
+pub fn is_player_money_transfer(frame_kind: u32, frame_name: &[u8]) -> bool {
+    if frame_kind != FRAME_KIND_MD {
+        return false;
+    }
+    frame_name
+        .strip_prefix(b"Notifications.")
+        .is_some_and(|rest| notification_cue(rest) == b"PlayerMoneyTransfer")
+}
 
 /// Who should see an unowned MD notification when no cue owner (`show_slot`) is set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,5 +422,71 @@ mod tests {
         assert!(!same_company(1, 2, f1, f2));
         assert!(same_company(1, 2, Address::NULL, f2));
         assert!(same_company(0, 2, f1, f2));
+    }
+
+    /// Deferred `PlayerMoneyUpdatedEvent` from P2's `TransferPlayerMoneyTo` resolves to slot 2 so P1 hides it
+    /// on separate companies while P2 sees it, and P1's own spending still resolves to slot 1.
+    #[test]
+    fn deferred_p2_money_transfer_routes_to_p2_and_hides_from_p1_on_separate_companies() {
+        let transfers = MoneyTransfers::new();
+        assert!(is_player_money_transfer(FRAME_KIND_MD, b"Notifications.Init.PlayerMoneyTransfer"));
+        assert!(is_player_money_transfer(FRAME_KIND_MD, b"Notifications.PlayerMoneyTransfer"));
+        assert!(!is_player_money_transfer(FRAME_KIND_MD, b"Notifications.Init.BlueprintUnlocked"));
+        assert!(!is_player_money_transfer(1, b"Notifications.Init.PlayerMoneyTransfer"));
+
+        // P2 spends 31,328 Cr (3,132,800 cents) at tick 26343 inside ui_trade::scope_enter(2).
+        transfers.note(2, 10_000_000, 6_867_200, 26_343);
+        // Unrelated P1 spending at the same tick must not consume P2's record.
+        assert_eq!(transfers.take(5_000_000, 4_900_000, 26_343), 0);
+        // P2's deferred event drains at tick 26343 -> attributed to slot 2.
+        let owner = transfers.take(10_000_000, 6_867_200, 26_343);
+        assert_eq!(owner, 2);
+        // Consumed once.
+        assert_eq!(transfers.take(10_000_000, 6_867_200, 26_343), 0);
+
+        let cue = b"Notifications.Init.PlayerMoneyTransfer";
+        // Separate companies: P1 suppresses P2's transfer, P2 displays it.
+        let mut on_p1 = ctx(1, true, cue);
+        on_p1.scope = owner;
+        on_p1.same_company_scope = false;
+        assert!(!keep_notification(on_p1));
+
+        let mut on_p2 = ctx(2, true, cue);
+        on_p2.scope = owner;
+        on_p2.same_company_scope = true;
+        assert!(keep_notification(on_p2));
+
+        // Coop (shared company): both P1 and P2 still display it.
+        let mut coop_p1 = ctx(1, false, cue);
+        coop_p1.scope = owner;
+        coop_p1.same_company_scope = true;
+        assert!(keep_notification(coop_p1));
+    }
+
+    /// Multiple sub-transfers inside one faction scope chain through `cur_cents -> target_cents` and expire cleanly.
+    #[test]
+    fn money_transfers_handle_chained_events_capacity_and_expiry() {
+        let transfers = MoneyTransfers::new();
+        // Slot 1 or no-op changes are ignored.
+        transfers.note(1, 100, 50, 10);
+        transfers.note(2, 100, 100, 10);
+        assert_eq!(transfers.take(100, 50, 10), 0);
+
+        // Chained events: 1000 -> 700 -> 400 inside a single scope for slot 3.
+        transfers.note(3, 1_000, 400, 20);
+        assert_eq!(transfers.take(1_000, 700, 20), 3);
+        assert_eq!(transfers.take(700, 400, 21), 3);
+        assert_eq!(transfers.take(700, 400, 21), 0);
+
+        // Expiry past MONEY_TRANSFER_TICKS drops stale entries.
+        transfers.note(2, 500, 250, 100);
+        assert_eq!(transfers.take(500, 250, 100 + MONEY_TRANSFER_TICKS + 1), 0);
+
+        // Capacity bound evicts oldest entries.
+        for i in 0..=MONEY_TRANSFER_LIMIT as i64 {
+            transfers.note(2, 10_000 + i, 9_000 + i, 200);
+        }
+        assert_eq!(transfers.take(10_000, 9_000, 200), 0);
+        assert_eq!(transfers.take(10_001, 9_001, 200), 2);
     }
 }

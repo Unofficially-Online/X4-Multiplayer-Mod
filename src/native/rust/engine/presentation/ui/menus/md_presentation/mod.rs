@@ -14,3 +14,5 @@ mod signals;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use notify_filter::note_money_transfer;

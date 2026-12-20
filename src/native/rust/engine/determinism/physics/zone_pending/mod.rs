@@ -2,6 +2,7 @@
 //! Other callers still try just once. The slots page tells the hook which call reached the pass.
 //! Enabled by native_gate_zone_pending. See docs/native/history/zone_pending.md.
 mod c_api;
+mod event_guard;
 mod lock_take;
 mod lua_export;
 mod sites_install;

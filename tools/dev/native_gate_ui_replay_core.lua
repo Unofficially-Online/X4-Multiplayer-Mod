@@ -3794,6 +3794,10 @@ function K.session(p)
     local ok,done=pcall(gate.mode_tint,tint)
     log('UI_MODE_TINT tick='..tick..' slot='..k..' activity=load>'..now..' tint='..tint..' done='..tostring(ok and done==1))
    end
+   if gate.hud_event then
+    local ok,done=pcall(gate.hud_event,3)
+    log('UI_HUD_EVENT tick='..tick..' slot='..k..' why=activity event=activity activity=load>'..now..' done='..tostring(ok and done==1))
+   end
    return
   end
   local play=p.env and p.env.PlaySound
@@ -3811,6 +3815,10 @@ function K.session(p)
   if tint and gate.mode_tint then
    local ok,done=pcall(gate.mode_tint,tint)
    log('UI_MODE_TINT tick='..tick..' slot='..k..' activity='..was..'>'..now..' tint='..tint..' done='..tostring(ok and done==1))
+  end
+  if gate.hud_event then
+   local ok,done=pcall(gate.hud_event,3)
+   log('UI_HUD_EVENT tick='..tick..' slot='..k..' why=activity event=activity activity='..was..'>'..now..' done='..tostring(ok and done==1))
   end
  end
  -- A person clicked on foot (presentation/ui/menus/ui_compslot.h, talk): the conversation X4's own click starts, as this player's. A

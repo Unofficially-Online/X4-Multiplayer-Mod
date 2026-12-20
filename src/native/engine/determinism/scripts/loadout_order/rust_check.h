@@ -46,6 +46,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ll_deployable_entry), uin
 _Static_assert(__builtin_types_compatible_p(__typeof__(ll_unit_entry), uint64_t (void *a, void *b, void *c, void *d, void *e, void *f, void *g, void *h)), "c_api.rs function ll_unit_entry: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ll_existing_entry), uint64_t (void *a, void *b, void *c, void *d, void *e, void *f, void *g, void *h)), "c_api.rs function ll_existing_entry: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ll_pick_entry), uint64_t (void *a, void *b, void *c, void *d, void *e, void *f, void *g, void *h)), "c_api.rs function ll_pick_entry: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ll_upgrade_groups_entry), void (uint8_t *vec)), "c_api.rs function ll_upgrade_groups_entry: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ll_gl_orig), void (uint8_t *out)), "c_api.rs function ll_gl_orig: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ll_gl_pin), int (const uint8_t *at, int patched)), "c_api.rs function ll_gl_pin: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ll_gl_write_stub), void (uint8_t *out, const void *entry, const void *back)), "c_api.rs function ll_gl_write_stub: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ll_window), int (uint64_t from, uint64_t to)), "c_api.rs function ll_window: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ll_row), int (uint64_t index, char *out, size_t capacity)), "c_api.rs function ll_row: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ll_status), int (char *out, size_t capacity)), "c_api.rs function ll_status: not the C prototype");

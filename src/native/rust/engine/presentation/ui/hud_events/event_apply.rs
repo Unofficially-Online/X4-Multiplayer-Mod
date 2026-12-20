@@ -23,7 +23,7 @@ pub fn own_slot() -> i32 {
     }
 }
 
-/// 1: the event is in the UI's queue (C: hudev_raise); kind 1 weaponGroupChanged, 2 teleportSucceeded.
+/// 1: the event is in the UI's queue (C: hudev_raise); kind 1 weaponGroupChanged, 2 teleportSucceeded, 3 playerActivityChanged.
 pub fn raise(kind: i32) -> bool {
     let own = own_slot();
     if kind <= 0 || kind >= KINDS as i32 {

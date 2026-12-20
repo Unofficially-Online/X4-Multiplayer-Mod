@@ -4,5 +4,11 @@
 _Static_assert(__builtin_types_compatible_p(__typeof__(zpend_enter), int (CRITICAL_SECTION *lock, const uint8_t *caller)), "c_api.rs function zpend_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(zpend_restore), void (void)), "c_api.rs function zpend_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(zpend_status), int (char *out, size_t capacity)), "c_api.rs function zpend_status: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(zpend_event_guard_install), int (void)), "c_api.rs function zpend_event_guard_install: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(zpend_event_guard_restore), void (void)), "c_api.rs function zpend_event_guard_restore: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(zpend_event_guard_in_body_pass), int (void)), "c_api.rs function zpend_event_guard_in_body_pass: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(zpend_event_guard_mask), uint32_t (void)), "c_api.rs function zpend_event_guard_mask: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(zpend_event_guard_flushes), uint64_t (void)), "c_api.rs function zpend_event_guard_flushes: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(zpend_event_guard_offthread), uint64_t (void)), "c_api.rs function zpend_event_guard_offthread: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_zone_pending), int(lua_State *)), "c_api.rs lua lua_zone_pending: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_zone_pending_status), int(lua_State *)), "c_api.rs lua lua_zone_pending_status: not a Lua method");

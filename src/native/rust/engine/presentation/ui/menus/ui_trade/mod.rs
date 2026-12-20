@@ -20,3 +20,5 @@ mod stage_set;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use scope_write::safe_balance;

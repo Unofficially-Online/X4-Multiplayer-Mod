@@ -15,6 +15,11 @@
 #define LL_STUB 0x20u /* bytes per call stub on our page */
 #define LL_DETOUR_BASE 0x100u /* where the rest-loop stubs start on our page */
 #define LL_DETOUR_STUB 0x40u /* bytes per rest-loop stub */
+#define LL_GL_SITE 0x505fb0u /* U::Defensible::GenerateLoadout (0x505fb0 in 9.00, 0x5060d0 in 634655) */
+#define LL_GL_BACK 0x505fb7u /* after the 7 displaced prologue bytes */
+#define LL_GL_STUB_BASE 0x180u /* where GenerateLoadout's entry stub sits on our page */
+#define LL_GL_STUB_SIZE 0x60u /* bytes of GenerateLoadout's entry stub */
+#define LL_GL_BIT (LL_CALLS + LL_DETOURS) /* ll_done bit for GenerateLoadout's entry hook */
 #define LL_PIN_MAX 0x100u /* bytes of a rest loop at most */
 enum {
     LL_OFF = 0,

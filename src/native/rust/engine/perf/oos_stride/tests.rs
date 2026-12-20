@@ -150,7 +150,7 @@ fn spike_logger_gates_normal_ticks_and_formats_fourteen_buckets() {
 /// Canonical step `dt` sanitization preserves dynamic-rate and SETA `dt` values and falls back on `<= 0`/NaN.
 #[test]
 fn canonical_step_dt_sanitization_handles_dynamic_rate_and_seta() {
-    let fallback = 1.0 / 60.0;
+    let fallback: f64 = 1.0 / 60.0;
     assert_eq!(sanitize_step_dt(1.0 / 60.0).to_bits(), fallback.to_bits());
     assert_eq!(sanitize_step_dt(1.0 / 30.0).to_bits(), (1.0 / 30.0f64).to_bits());
     assert_eq!(sanitize_step_dt(6.0 / 30.0).to_bits(), (6.0 / 30.0f64).to_bits());

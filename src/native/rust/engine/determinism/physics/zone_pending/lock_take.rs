@@ -2,7 +2,7 @@
 use x4::sync::X4Lock;
 use x4::{Address, gate, image, os, thread};
 
-use super::{c_api, x4_needs};
+use super::{c_api, event_guard, x4_needs};
 
 /// Time allowed for retries after the first failed attempt.
 pub const WAIT_MS: u64 = 250;
@@ -18,7 +18,7 @@ pub fn enter(section: Address, caller: Address) -> bool {
     if lock.try_enter() {
         return true;
     }
-    if caller != image::address(x4_needs::FRAME_RETURN) {
+    if caller != image::address(x4_needs::FRAME_RETURN) && !event_guard::in_frame_body_pass() {
         c_api::count_nested();
         return false;
     }

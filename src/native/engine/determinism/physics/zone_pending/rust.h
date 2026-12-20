@@ -27,4 +27,28 @@ int x4zpnd_zpend_status(char *out, size_t capacity);
 static inline int zpend_status(char *out, size_t capacity) {
     return x4zpnd_zpend_status(out, capacity);
 }
+int x4zpnd_zpend_event_guard_install(void);
+static inline int zpend_event_guard_install(void) {
+    return x4zpnd_zpend_event_guard_install();
+}
+void x4zpnd_zpend_event_guard_restore(void);
+static inline void zpend_event_guard_restore(void) {
+    x4zpnd_zpend_event_guard_restore();
+}
+int x4zpnd_zpend_event_guard_in_body_pass(void);
+static inline int zpend_event_guard_in_body_pass(void) {
+    return x4zpnd_zpend_event_guard_in_body_pass();
+}
+uint32_t x4zpnd_zpend_event_guard_mask(void);
+static inline uint32_t zpend_event_guard_mask(void) {
+    return x4zpnd_zpend_event_guard_mask();
+}
+uint64_t x4zpnd_zpend_event_guard_flushes(void);
+static inline uint64_t zpend_event_guard_flushes(void) {
+    return x4zpnd_zpend_event_guard_flushes();
+}
+uint64_t x4zpnd_zpend_event_guard_offthread(void);
+static inline uint64_t zpend_event_guard_offthread(void) {
+    return x4zpnd_zpend_event_guard_offthread();
+}
 #endif /* X4_RUST_SHELL_ZONE_PENDING_H */

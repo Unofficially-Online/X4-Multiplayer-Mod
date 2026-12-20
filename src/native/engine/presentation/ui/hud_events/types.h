@@ -26,9 +26,11 @@ static const struct {
 enum {
     HUDEV_WEAPONS = 1,
     HUDEV_SHIP = 2,
-    HUDEV_KINDS = 3
+    HUDEV_ACTIVITY = 3,
+    HUDEV_KINDS = 4
 };
-static const char *const hudev_names[HUDEV_KINDS] = {NULL, "weaponGroupChanged", "teleportSucceeded"};
+static const char *const hudev_names[HUDEV_KINDS] = {
+        NULL, "weaponGroupChanged", "teleportSucceeded", "playerActivityChanged"};
 typedef struct {
     const char *text;
     size_t length;

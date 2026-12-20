@@ -361,7 +361,7 @@ D.ON={
  {'native_gate_pilot_death_suit',true,'native_gate_pilot_death native_gate_pilot_present native_gate_pilot_ship_state','a dead slot 2..N waits in its own spacesuit'},
  {'native_gate_pilot_death_suit_hatch',true,'native_gate_pilot_death_suit','a player 2..N leaving its ship in the spacesuit goes out as player 1 does: the ship suit hatch opens with its door and the push is kept'},
 {'native_gate_pilot_death_stay',true,'native_gate_pilot_death_suit','a player whose ship is destroyed lives on in its spacesuit where it died, in that sector, as player 1 after X4 ejects it: no new ship at the start of the session (the teleport across the map)'},
- {'native_gate_pilot_scan_own_view',true,'native_gate_pilot_death','a player 2..N scans a signal leak as player 1 does: the leak is judged on the screen of that player, not through the camera of this PC'},
+ {'native_gate_pilot_scan_own_view',true,'native_gate_pilot_death','every player scans a signal leak through deterministic fixed optics and a fixed 1024x1024 scan viewport instead of this PC camera and local viewport dimensions'},
  {'native_gate_ui_replay','@families','native_gate_pilot_stock_slots=all native_gate_pilot_present native_gate_runtime_ids native_gate_world_identities','stock UI actions as events of the slot: every family'},
  {'native_gate_ui_guard','all','native_gate_ui_replay','every other world-changing stock UI entry refused, with an info line'},
  -- The 0.26.3 playtest (7 Dec): the menus were slow to answer, a ware chosen in a popup showed late. Display only, own clicks.

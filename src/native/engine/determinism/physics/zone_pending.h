@@ -30,6 +30,49 @@ static const unsigned zpend_sites[ZPEND_SITES] = {0x83e97bu, 0x83ec3au};
 static int zpend_installed[ZPEND_SITES];
 static unsigned char zpend_original[ZPEND_SITES][6], zpend_patched[ZPEND_SITES][5];
 #include "determinism/physics/zone_pending/c_shared.h"
+#ifdef X4_RUST_BRIDGE
+int x4zpnd_zpend_event_guard_install(void);
+void x4zpnd_zpend_event_guard_restore(void);
+int x4zpnd_zpend_event_guard_in_body_pass(void);
+uint32_t x4zpnd_zpend_event_guard_mask(void);
+uint64_t x4zpnd_zpend_event_guard_flushes(void);
+uint64_t x4zpnd_zpend_event_guard_offthread(void);
+static int zpend_event_guard_install(void) {
+    return x4zpnd_zpend_event_guard_install();
+}
+static void zpend_event_guard_restore(void) {
+    x4zpnd_zpend_event_guard_restore();
+}
+static int zpend_event_guard_in_body_pass(void) {
+    return x4zpnd_zpend_event_guard_in_body_pass();
+}
+static uint32_t zpend_event_guard_mask(void) {
+    return x4zpnd_zpend_event_guard_mask();
+}
+static uint64_t zpend_event_guard_flushes(void) {
+    return x4zpnd_zpend_event_guard_flushes();
+}
+static uint64_t zpend_event_guard_offthread(void) {
+    return x4zpnd_zpend_event_guard_offthread();
+}
+#else
+static int zpend_event_guard_install(void) {
+    return 0;
+}
+static void zpend_event_guard_restore(void) {}
+static int zpend_event_guard_in_body_pass(void) {
+    return 0;
+}
+static uint32_t zpend_event_guard_mask(void) {
+    return 0;
+}
+static uint64_t zpend_event_guard_flushes(void) {
+    return 0;
+}
+static uint64_t zpend_event_guard_offthread(void) {
+    return 0;
+}
+#endif
 /* ---- The lock call ---- */
 
 /* The lock as X4 asks for it, except in the frame's own call on the simulation thread of a running session:
@@ -43,7 +86,7 @@ static BOOL zpend_enter(CRITICAL_SECTION *lock, const unsigned char *caller) {
     if (TryEnterCriticalSection(lock)) {
         return TRUE;
     }
-    if (caller != X4P(ZPEND_FRAME_RETURN)) {
+    if (caller != X4P(ZPEND_FRAME_RETURN) && !zpend_event_guard_in_body_pass()) {
         InterlockedIncrement64(&zpend_nested);
         return FALSE;
     }
@@ -72,6 +115,7 @@ static int zpend_installed_count(void) {
  * compare-and-swap covers one block. */
 static int zpend_arm(void) {
     if (zpend_installed_count() == (int)ZPEND_SITES) {
+        (void)zpend_event_guard_install();
         return 1;
     }
     if (!pnat_base) {
@@ -141,9 +185,14 @@ static int zpend_arm(void) {
             zpend_why = "site_swap";
         }
     }
-    return zpend_installed_count() == (int)ZPEND_SITES;
+    if (zpend_installed_count() == (int)ZPEND_SITES) {
+        (void)zpend_event_guard_install();
+        return 1;
+    }
+    return 0;
 }
 static void zpend_restore(void) {
+    zpend_event_guard_restore();
     for (unsigned i = 0; i < ZPEND_SITES; i++) {
         if (zpend_installed[i] && pview_cas(zpend_sites[i], zpend_patched[i], zpend_original[i], 5)) {
             zpend_installed[i] = 0;
@@ -165,6 +214,12 @@ static int zpend_status(char *out, size_t capacity) {
     status_i64(&row, "lost", zpend_lost);
     status_i64(&row, "nested", zpend_nested);
     status_i64(&row, "other", zpend_other);
+    status_key(&row, "evq");
+    status_append_uint(&row, zpend_event_guard_mask());
+    status_append_text(&row, ":");
+    status_append_u64(&row, zpend_event_guard_flushes());
+    status_append_text(&row, ":");
+    status_append_u64(&row, zpend_event_guard_offthread());
     return status_length(&row);
 }
 #else

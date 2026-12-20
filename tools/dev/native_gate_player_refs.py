@@ -139,6 +139,7 @@ class Scan:
         self.boarding = {}            # a boarding operation's saved number -> (faction, [its attackers' saved numbers])
         self.objects = {}             # the slots' objects the scan was given ({saved number: (slot, kind)})
         self.line_ending = b'\n'
+        self.how = 'fast'             # the form of the pass: 'fast' or 'line by line (why)'
 
 
 # The lines that do anything while scan is outside the pools, the MD, an operation, an AI script and a mission: the
@@ -201,17 +202,47 @@ def numbered_lines(save, skip):
                 pos = end - 1
 
 
-def scan(save, objects, spans=None):
+# The owner's order of 19 Dec (the reference scan, 9 of the ~15 s left of his busy save's prepare): the pools and the MD
+# kept as text and only the lines that can matter read (native_gate_refs_fast.py); another line shape: the line scan. '0': off.
+FAST_SWITCH = 'X4MP_SCAN_FAST'
+# a Scan's tables by cue: in the fast form they hold the cues read so far and are asked with .get (it reads a cue's script)
+CUE_TABLES = ('parent', 'names', 'script_of', 'ref_of', 'base_of', 'state_of', 'children', 'cue_operation')
+
+
+def fast_on(environ=None):
+    import os
+    environ = os.environ if environ is None else environ
+    return str(environ.get(FAST_SWITCH, '')).strip() != '0' and spans_on(environ)   # unset (or empty) = on
+
+
+def scan(save, objects, spans=None, fast=None):
     """One streaming pass over a save (X4 writes one element per line). objects: {saved number: (slot, kind)}. spans:
-    the wider C-speed passes (SPANS_SWITCH; None: the switch decides); the same Scan either way."""
-    spans = spans_on() if spans is None else bool(spans)
+    the wider C-speed passes (SPANS_SWITCH; None: the switch decides); the same Scan either way. fast: the pass of
+    native_gate_refs_fast (None: FAST_SWITCH, when spans is not given): the same answers; s.how says which it was."""
+    how = 'line by line'
+    if fast or (fast is None and spans is None and fast_on()):
+        import native_gate_refs_fast
+        try:
+            return native_gate_refs_fast.scan(save, objects, sys.modules[__name__])
+        except native_gate_refs_fast.Other as error:
+            how += f' ({error})'
+    s, hits, children = Scan(), {}, {}
+    s.objects, s.how = dict(objects), how
+
+    def lines(skip):
+        return numbered_lines(save, skip)
+    read_lines(s, objects, lines, hits, children, spans_on() if spans is None else bool(spans))
+    reach(s, hits, children)
+    return s
+
+
+def read_lines(s, objects, lines, hits, children, spans=True, in_md=False):
+    """The line loop of scan: what the lines say goes into s, hits and children. lines(skip) -> (number, line) ...; skip()
+    names what begins the next line the loop needs, or None: every line. in_md: the lines are of the MD."""
     idle, ai_idle, md_idle, md_out = (IDLE_SPANS, AI_SPANS, MD_SPANS, MD_SPANS_OUT) if spans else \
         (IDLE_STARTS, AI_STARTS, None, None)
-    s = Scan()
-    s.objects = dict(objects)
-    hits, children = {}, {}           # pool key -> [(path, obj)], pool key -> [(path, child key)]
     pool, ref, index, key = None, None, 0, None
-    in_md, script, cues, md_level = False, None, [], False
+    script, cues = None, []
     in_vars = None                    # 'cue', 'md' or None
     ai_script, ai_entity, ai_rows, ai_target = None, None, [], None
     mission = None
@@ -225,7 +256,7 @@ def scan(save, objects, spans=None):
             return None
         return idle if ai_script is None else ai_idle
     import contextlib
-    with contextlib.closing(numbered_lines(save, skip)) as source:
+    with contextlib.closing(lines(skip)) as source:
         for n, line in source:
             text = line.strip()
             if not text:
@@ -403,7 +434,11 @@ def scan(save, objects, spans=None):
                         s.missions.append(MissionRef(n, mission, obj))
             if text.startswith(b'</mission>'):
                 mission = None
-    # the pooled values of the cues: followed through the pools (a pool may hold itself: each walked once per value)
+
+
+def reach(s, hits, children):
+    """The pooled values of the cues, followed through the pools (a pool may hold itself: each walked once per value). hits:
+    pool key -> [(path, obj)]; children: pool key -> [(path, child key)]."""
     md = []
     for r in s.md:
         if r.path is not None:
@@ -418,7 +453,6 @@ def scan(save, objects, spans=None):
             md += [MdRef(r.line, r.cue, r.var, path + piece, obj, r.vtype) for piece, obj in hits.get(key, ())]
             todo += [(path + piece, child) for piece, child in children.get(key, ())]
     s.md = md
-    return s
 
 
 def owner_table(s):

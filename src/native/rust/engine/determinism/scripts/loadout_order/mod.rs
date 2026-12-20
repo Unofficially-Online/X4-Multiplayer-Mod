@@ -15,6 +15,7 @@ mod rests_apply;
 mod rows_write;
 mod state;
 mod types;
+mod upgrade_groups;
 mod vectors_apply;
 mod window_set;
 

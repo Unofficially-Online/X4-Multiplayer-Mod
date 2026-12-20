@@ -156,6 +156,7 @@ INPLACE_GONE_S = 3            # a kept X4's round without a live host or join jo
 AGAIN_FAR = 4000000000        # the files' second field (gate.arm_early's 'arm second' of these files)
 HOST_END_WAIT_S = 30          # a host's SESSION_ENDED row after its round ended (hand_over: host_end_seen)
 SESSION_ENDED_ROW = 'NATIVE_GATE SESSION_ENDED slot='
+MENU_AT_START_ROW = 'MP_MENU_AT_START'
 MENU_NOW_FILE, ARM_AGAIN_FILE = 'x4lan-menu-now.txt', 'x4lan-arm-again.txt'
 HANDED = [None]               # the LobbyGame kept for the next round (hand_over -> run_rounds)
 INPLACE_PAGE_STATE = ("return {phase = 'starting', lines = {'Resync: the continued game loads in this X4: it stays "
@@ -2306,11 +2307,11 @@ def hand_over(o, flow, lobby_game, result, log):
             if not host_end_seen(lobby_game, result.get('log_start', log_start(lobby_game)), log):
                 why = 'X4 did not confirm the end of the saved session'
         if why is None:
-            why = to_start_menu(o, lobby_game, log)
+            why = to_start_menu(o, lobby_game, log, since=result.get('log_start'))
         if why is None:
             rejoin.resync_step(log, 'start_menu')
         if why is None and after_menu:
-            why = free_refusal_at_menu(log)
+            why = free_refusal_at_menu(log, pid=getattr(getattr(lobby_game, 'proc', None), 'pid', None))
         if why is None:
             HANDED[0] = lobby_game
             return True
@@ -2348,14 +2349,20 @@ def lost_device_news(lobby_game):
 
 
 def host_end_seen(lobby_game, start, log, wait_s=None, poll_s=0.5):
-    """True when the host's X4 wrote this round's SESSION_ENDED row (after byte `start` of its log) within wait_s, while
-    it runs. The Watch ends at the relay's end; X4 writes the row when its gate stops, which can be seconds later."""
+    """True when the host's X4 wrote this round's SESSION_ENDED row (after byte `start` of its log), or is already
+    at its start menu (MP_MENU_AT_START), within wait_s while it runs. The Watch ends at the relay's end; X4 writes
+    SESSION_ENDED when its gate stops, which can be seconds later, whereas pressing RESTART from the start menu logs
+    MP_MENU_AT_START instead of a fresh SESSION_ENDED."""
     wait_s = HOST_END_WAIT_S if wait_s is None else wait_s
     end = time.time() + wait_s
-    scan = LogScan(lobby_game.log_path, SESSION_ENDED_ROW, start)   # only the new bytes each turn
+    scan_end = LogScan(lobby_game.log_path, SESSION_ENDED_ROW, start)   # only the new bytes each turn
+    scan_at_start = LogScan(lobby_game.log_path, MENU_AT_START_ROW, start)
     while True:
-        if scan.find() is not None:
+        if scan_end.find() is not None:
             log('resync in place: X4 confirmed the end of the saved session (its row came after the round ended)')
+            return True
+        if scan_at_start.find() is not None:
+            log('resync in place: X4 is already at its start menu (no SESSION_ENDED wait needed)')
             return True
         if lobby_game.proc.poll() is not None or time.time() > end:
             return False
@@ -2369,25 +2376,62 @@ def free_after_menu_on(environ=None):
     return (os.environ if environ is None else environ).get(FREE_AFTER_MENU_SWITCH, '1') != '0'
 
 
-def free_refusal_at_menu(log, wait_s=None, poll_s=0.5, clock=time.monotonic, sleep=time.sleep):
-    """At X4's start menu: None once at least INPLACE_FREE_GIB of physical memory is free (polled up to wait_s while
-    Windows takes back the unloaded game's pages), else the refusal of inplace_refusal's form. Unknown: None."""
+def free_refusal_at_menu(log, wait_s=None, poll_s=0.5, clock=time.monotonic, sleep=time.sleep, pid=None):
+    """At X4's start menu: None once this PC has the memory a load in place needs (inplace_free_refusal: free RAM and
+    Windows' commit left, plus inplace_memory_refusal(pid) when pid is given, polled up to wait_s while Windows takes
+    back the unloaded game's pages; the row says both figures), else that refusal, which names the figure that is
+    short. Unknown: None."""
     wait_s = FREE_AT_MENU_WAIT_S if wait_s is None else wait_s
     end = clock() + wait_s
     while True:
-        if netkit.beside_fits(INPLACE_FREE_GIB):
-            free = netkit.available_memory()
+        free, left = inplace_memory_figures()
+        why = inplace_free_refusal(free, left)
+        if why is None and pid is not None:
+            why = inplace_memory_refusal(pid)
+        if why is None:
             if free is not None:
-                log(f'resync in place: {free / (1 << 30):.1f} GB of memory free at the start menu')
+                gib = 1 << 30
+                log(f'resync in place: {free / gib:.1f} GB of memory free at the start menu'
+                    + (f', {left / gib:.1f} GB of commit left' if left is not None else ''))
             return None
         if clock() >= end:
-            return f'less than {INPLACE_FREE_GIB} GB of memory free'
+            return why
         sleep(poll_s)
 
 
+def inplace_memory_figures():
+    """(free physical memory, Windows' commit left) in bytes now, each None when unknown; TEST_FREE_ENV (a test): its
+    free GB, commit unknown."""
+    pretend = netkit.test_free_gib()
+    if pretend is not None:
+        return int(pretend * (1 << 30)), None
+    return netkit.available_memory(), (netkit.memory_status() or {}).get('commit_available')
+
+
+def inplace_free_refusal(free, left):
+    """Why this PC's memory is short for a load in place now, or None: free RAM below INPLACE_FREE_GIB, or Windows'
+    commit left below what the load itself may promise (INPLACE_GROWTH_GIB + INPLACE_COMMIT_SPARE_GIB, the safety net's
+    own figure; not netkit.BESIDE_COMMIT_GIB, the margin of a second capture X4: a host round of 19 Dec restarted its
+    X4 on 'less than 3 GB of memory free' with 15 GB of RAM free and a 2 GB page file). The refusal names the short
+    figure and says the other. Unknown figures: not short."""
+    gib = 1 << 30
+    need = (INPLACE_GROWTH_GIB + INPLACE_COMMIT_SPARE_GIB) * gib
+
+    def other(text, value):
+        return '' if value is None else f' ({value / gib:.1f} GB {text})'
+    if free is not None and free < INPLACE_FREE_GIB * gib:
+        return (f'memory: {free / gib:.1f} GB of RAM free, a load in place needs {INPLACE_FREE_GIB} GB'
+                + other('of commit left', left))
+    if left is not None and left < need:
+        return (f'memory: {left / gib:.1f} GB of commit left, a load in place needs {need / gib:.1f} GB'
+                + other('of RAM free', free))
+    return None
+
+
 def inplace_refusal(lobby_game, free=True):
-    """Why this X4 cannot take the next round in place, or None. free=False: without the free-memory check (made at
-    the start menu instead: free_refusal_at_menu)."""
+    """Why this X4 cannot take the next round in place, or None. free=False: without the memory checks (both
+    inplace_free_refusal and inplace_memory_refusal are deferred to free_refusal_at_menu once X4 has unloaded the
+    ended game to its start menu)."""
     if not inplace_on():
         return f'{INPLACE_SWITCH}=0'
     if not lobby_game.open() or lobby_game.target is None:
@@ -2400,8 +2444,11 @@ def inplace_refusal(lobby_game, free=True):
     native = Path(lobby_game.target) / 'native'
     if not all((native / copy_name(n)).is_file() for n in range(2, INPLACE_COPIES + 2)):
         return 'the gate DLL copies are missing'
-    if free and not netkit.beside_fits(INPLACE_FREE_GIB):
-        return f'less than {INPLACE_FREE_GIB} GB of memory free'
+    if not free:
+        return None
+    why = inplace_free_refusal(*inplace_memory_figures())
+    if why is not None:
+        return why
     return inplace_memory_refusal(getattr(getattr(lobby_game, 'proc', None), 'pid', None))
 
 
@@ -2451,14 +2498,15 @@ def memory_refusal(why):
     return isinstance(why, str) and (why.startswith('memory: ') or why.endswith('GB of memory free'))
 
 
-def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5):
+def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5, since=None):
     """The page's config back, the menu word to the probe: X4 leaves the ended game for its start menu (Exit to main
-    menu). None when it got there, else why not."""
+    menu). None when it got there (or was already there: MP_MENU_AT_START after `since`), else why not."""
     wait_s = INPLACE_MENU_WAIT_S if wait_s is None else wait_s
     folder = profile.profile_dir(lobby_game.profile_id)
     path = lobby_game.log_path
     with lobby_game.lock:
         start = log_size(path)
+        already_at_start = (since is not None and log_find(path, MENU_AT_START_ROW, since) is not None)
         # the page at the start menu: never the ended round's state (its 'session' phase would make the page run the
         # session's files with the page's config: refused, and not tried again in that UI state); the next round's
         # pump writes the new one
@@ -2466,9 +2514,17 @@ def to_start_menu(o, lobby_game, log, wait_s=None, poll_s=0.5):
         lobby.write_atomic(lobby_game.target / 'ui' / 'config.lua',
                            lobby.lobby_config(lobby_game.files, o.show, False, netplay=True, single=lobby_game.single()))
         (folder / ARM_AGAIN_FILE).unlink(missing_ok=True)
-        part = folder / (MENU_NOW_FILE + '.part')
-        part.write_text(f'{int(time.time())} {AGAIN_FAR}\n', encoding='ascii')
-        part.replace(folder / MENU_NOW_FILE)
+        if not already_at_start:
+            part = folder / (MENU_NOW_FILE + '.part')
+            part.write_text(f'{int(time.time())} {AGAIN_FAR}\n', encoding='ascii')
+            part.replace(folder / MENU_NOW_FILE)
+    if already_at_start:
+        lobby_game.again = True
+        lobby_game.log_from = (lobby_game.generation, since)
+        lobby_game.requests_from = (lobby_game.generation, start)
+        log(f'resync in place: X4 pid {lobby_game.proc.pid} is already at its start menu: the next round takes the '
+            'continued game in place')
+        return None
     log(f'resync in place: X4 pid {lobby_game.proc.pid} leaves the game for its start menu and stays open')
     began = time.time()
     end = began + wait_s

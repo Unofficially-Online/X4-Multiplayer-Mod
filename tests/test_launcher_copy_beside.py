@@ -15,7 +15,12 @@ REAL_REFS = milestone.player_refs
 
 
 class CopyBesideTests(unittest.TestCase):
+    fast = '0'   # X4MP_COPY_NATIVE of the copy beside the scan; the one after it is always the old one
+    refused = 'not taken (line 1000000000 of an edit is not in the copy as it is)'
     setUp, milestone, prepare = base.ContinueTests.setUp, base.ContinueTests.milestone, base.ContinueTests.prepare
+
+    def text(self, *args, **shape):
+        return save_text(*args, **shape)
 
     def made(self, switch, text=None, **patches):
         rows = []
@@ -23,7 +28,7 @@ class CopyBesideTests(unittest.TestCase):
         if new.exists():
             import shutil
             shutil.rmtree(new)
-        with mock.patch.dict(os.environ, {milestone.BESIDE_SWITCH: switch}):
+        with mock.patch.dict(os.environ, {milestone.BESIDE_SWITCH: switch, milestone.FAST_SWITCH: self.fast if switch == '1' else '0'}):
             result, _ = self.prepare(self.milestone(text), log=rows.append)
         self.assertEqual(result['outcome'], 'ready')
         self.assertFalse((new / (milestone.SESSION_SAVE + '.beside')).exists())   # the child's box is gone
@@ -32,8 +37,8 @@ class CopyBesideTests(unittest.TestCase):
     def test_the_copy_beside_the_scan_is_the_copy_after_it(self):
         for shape in (dict(players=2), dict(players=2, flying=True), dict(players=2, slot2_suit=True), dict(players=1)):
             with self.subTest(shape=shape):
-                after, rows_after = self.made('0', save_text(**shape))
-                beside, rows = self.made('1', save_text(**shape))
+                after, rows_after = self.made('0', self.text(**shape))
+                beside, rows = self.made('1', self.text(**shape))
                 self.assertEqual(beside, after)
                 self.assertIn('one player: the copy made beside the scan is taken', rows)
                 self.assertFalse(any('beside the scan' in row for row in rows_after))
@@ -48,10 +53,10 @@ class CopyBesideTests(unittest.TestCase):
             refs['edits'] = dict(edits)
             return refs
         with mock.patch.object(milestone, 'player_refs', with_edits):
-            return self.made(switch)
+            return self.made(switch, self.text(2))
 
     def test_edits_are_written_into_the_copy_beside_the_scan_as_after_it(self):
-        lines = save_text(2).splitlines()
+        lines = self.text(2).splitlines()
         md_end = lines.index('</md>') + 1
         info = next(n for n, line in enumerate(lines, 1) if line.strip().startswith('<info'))
         edits = {md_end: ('before', b'<vars>\n<value name="$X4LAN_RefCues" type="list" value="90037"/>\n</vars>\n'),
@@ -68,12 +73,12 @@ class CopyBesideTests(unittest.TestCase):
         with self.assertRaises(milestone.ContinueError) as old:
             self.edited('0', {10 ** 9: ('after', b'<x/>\n')})
         with mock.patch.object(milestone, 'player_refs', lambda *a, **k: dict(REAL_REFS(*a, **k), edits={10 ** 9: ('after', b'<x/>\n')})), \
-                mock.patch.dict(os.environ, {milestone.BESIDE_SWITCH: '1'}), self.assertRaises(milestone.ContinueError) as new:
+                mock.patch.dict(os.environ, {milestone.BESIDE_SWITCH: '1', milestone.FAST_SWITCH: self.fast}), self.assertRaises(milestone.ContinueError) as new:
             import shutil
             shutil.rmtree(self.root / 'new', ignore_errors=True)
-            self.prepare(self.milestone(), log=rows.append)
+            self.prepare(self.milestone(self.text(2)), log=rows.append)
         self.assertEqual(str(new.exception), str(old.exception))
-        self.assertTrue(any('not taken (line 1000000000 of an edit is not in the copy as it is)' in r for r in rows), rows)
+        self.assertTrue(any(self.refused in r for r in rows), rows)
 
 
     def test_another_own_player_or_a_failed_child_copies_after_the_scan(self):
@@ -94,6 +99,40 @@ class CopyBesideTests(unittest.TestCase):
         self.assertTrue(milestone.beside_on({}))
         self.assertTrue(milestone.beside_on({milestone.BESIDE_SWITCH: ''}))
         self.assertFalse(milestone.beside_on({milestone.BESIDE_SWITCH: '0'}))
+
+
+class FastCopyBesideTests(CopyBesideTests):
+    """The same with the fast copy (onecopy.py): its process writes the continued save itself and waits at the save's first
+    pool for the scan's edits."""
+    fast = '1'
+    refused = 'not taken (its process ended with 1 ('
+
+    def text(self, *args, **shape):   # a save's pools, between the universe and the MD
+        return save_text(*args, **shape).replace('<md>\n', '<refs type="string">\n<ref id="1" string="a"/>\n</refs>\n<refs type="list">\n'
+                                                 '<ref id="40"/>\n</refs>\n<md>\n', 1)
+
+    def test_edits_are_written_into_the_copy_beside_the_scan_as_after_it(self):
+        lines = self.text(2).splitlines()
+        pools = [n for n, line in enumerate(lines, 1) if line == '</refs>']
+        edits = {lines.index('</md>') + 1: ('before', b'<vars>\n<value name="$X4LAN_RefCues" type="list" value="90037"/>\n</vars>\n'),
+                 pools[0] - 2: ('before', b'<first/>\n'), pools[1]: ('before', b'<ref id="41">\n</ref>\n')}   # the first pool's own line too
+        after, _ = self.edited('0', edits)
+        beside, rows = self.edited('1', edits)
+        self.assertIn('one player: the copy made beside the scan is taken', rows)
+        self.assertTrue(any('X4MP_COPY_NATIVE on, beside the scan)' in r for r in rows), rows)
+        self.assertEqual(beside, after)
+        self.assertIn(b'<ref id="41">', beside)
+
+    def test_an_edit_before_the_pools_is_copied_after_the_scan(self):
+        edits = {3: ('after', b'<note text="x"/>\n')}
+        after, _ = self.edited('0', edits)
+        beside, rows = self.edited('1', edits)
+        self.assertTrue(any('not taken' in r and 'before the pools' in r for r in rows), rows)
+        self.assertEqual(beside, after)
+
+    def test_a_save_without_pools_waits_for_the_edits_first(self):
+        with mock.patch.object(self, 'text', save_text):
+            CopyBesideTests.test_edits_are_written_into_the_copy_beside_the_scan_as_after_it(self)
 
 
 if __name__ == '__main__':

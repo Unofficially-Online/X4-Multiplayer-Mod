@@ -10,14 +10,21 @@ static void ll_write_code(void) {
     for (unsigned j = 0; j < LL_DETOURS; j++) {
         ll_write_detour(ll_detour_stub(j), j, X4P(ll_detours[j].exit));
     }
+    ll_gl_write_stub(ll_gl_stub(), (const void *)ll_upgrade_groups_entry, X4P(LL_GL_BACK));
 }
 /* The detours' unwind entries (x4/unwind.h): each runs in its loop's frame (jumped to), sub rsp,0x20 after
- * its moves. */
+ * its moves; GenerateLoadout's entry stub runs at function entry (offset 0), sub rsp,0x48 at byte 4. */
 static int ll_unwind(void) {
     for (unsigned j = 0; j < LL_DETOURS; j++) {
         const unwind_op_t ops[1] = {UNWIND_ALLOC((j == 0 ? 8u : 10u) + 10u, 0x20)};
         if (!unwind_stub_add("loadout_order", ll_detour_stub(j), LL_DETOUR_STUB, ll_detours[j].site, ops,
                              1)) {
+            return 0;
+        }
+    }
+    {
+        const unwind_op_t gl_ops[1] = {UNWIND_ALLOC(4u, 0x48)};
+        if (!unwind_stub_add("loadout_order", ll_gl_stub(), LL_GL_STUB_SIZE, LL_GL_SITE, gl_ops, 1)) {
             return 0;
         }
     }
@@ -51,6 +58,10 @@ static int ll_arm(int mode) {
             ll_stage = "pins";
             return 0;
         }
+    }
+    if (ll_gl_state() != 0) {
+        ll_stage = "pins";
+        return 0;
     }
     if (!ll_pins()) {
         ll_stage = "pins";
@@ -112,6 +123,20 @@ static int ll_arm(int mode) {
         }
         ll_done |= 1u << (LL_CALLS + j);
     }
+    {
+        unsigned char orig[5], patch[5] = {0xe9};
+        int32_t d = ll_gl_rel();
+        ll_gl_orig(orig);
+        memcpy(patch + 1, &d, 4);
+        if (!view_cas_bytes(LL_GL_SITE, orig, patch, 5)) {
+            ll_stage = "cas";
+            ll_restore();
+            ll_installed = 0;
+            ll_mode = LL_OFF;
+            return 0;
+        }
+        ll_done |= 1u << LL_GL_BIT;
+    }
     ll_stage = "armed";
     return 1;
 }
@@ -132,6 +157,13 @@ static int ll_owned(void) {
             if (ll_detour_state(j) != 1 || memcmp(ll_detour_stub(j), want, LL_DETOUR_STUB)) {
                 return 0;
             }
+        }
+    }
+    if ((ll_done >> LL_GL_BIT) & 1u) {
+        unsigned char want[LL_GL_STUB_SIZE];
+        ll_gl_write_stub(want, (const void *)ll_upgrade_groups_entry, X4P(LL_GL_BACK));
+        if (ll_gl_state() != 1 || memcmp(ll_gl_stub(), want, LL_GL_STUB_SIZE)) {
+            return 0;
         }
     }
     return 1;

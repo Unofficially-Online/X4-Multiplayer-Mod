@@ -171,6 +171,23 @@ fn first_player_collection() -> bool {
         && c_api::collect_event(event) != 0
 }
 
+/// Byte offset of `old_money` (cents) inside `U::PlayerMoneyUpdatedEvent` (identical on 9.00 and 634655).
+const MONEY_EVENT_OLD_OFFSET: usize = 0x18;
+/// Byte offset of `new_money` (cents) inside `U::PlayerMoneyUpdatedEvent` (identical on 9.00 and 634655).
+const MONEY_EVENT_NEW_OFFSET: usize = 0x20;
+
+/// Read `(old_money, new_money)` in cents from the currently delivering `U::PlayerMoneyUpdatedEvent`
+/// (`event_order_now_event`), or `None` when no event is active or unreadable.
+pub(crate) fn current_event_money() -> Option<(i64, i64)> {
+    let event = c_api::current_event();
+    if event.is_null() {
+        return None;
+    }
+    let old = sample_u64(event.offset(MONEY_EVENT_OLD_OFFSET))? as i64;
+    let new = sample_u64(event.offset(MONEY_EVENT_NEW_OFFSET))? as i64;
+    Some((old, new))
+}
+
 #[cfg(test)]
 mod collection_tests {
     use super::{Address, first_player_source};

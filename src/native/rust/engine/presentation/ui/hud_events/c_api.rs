@@ -182,7 +182,7 @@ x4::c_api! {
         hudev_checked: c_int = STATE.checked;
         hudev_ok: c_int = STATE.ok;
         hudev_why: CText = STATE.why;
-        hudev_raised: [u64; 3] = STATE.raised;
+        hudev_raised: [u64; 4] = STATE.raised;
         hudev_refused: u64 = STATE.refused;
         hudev_own_slot_test: Option<extern "C" fn() -> c_int> = STATE.own_slot_test;
         hudev_controller_test: Option<extern "C" fn() -> Opaque> = STATE.controller_test;

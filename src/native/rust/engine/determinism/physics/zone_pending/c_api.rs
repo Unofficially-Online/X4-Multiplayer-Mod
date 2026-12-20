@@ -4,7 +4,7 @@ use x4::patch::CodePage;
 use x4::{Address, CText, Row};
 
 use super::state::SITES;
-use super::{lock_take, lua_export, sites_restore, status_write, stub_write, x4_needs};
+use super::{event_guard, lock_take, lua_export, sites_restore, status_write, stub_write, x4_needs};
 
 /// Size of the page shared with the pilot slots.
 pub const PAGE_BYTES: usize = 4096;
@@ -27,6 +27,12 @@ x4::c_api! {
         fn zpend_restore() = sites_restore::restore();
         fn zpend_status(out: *mut c_char, capacity: usize) -> c_int =
             status_write::status(&mut Row::begin_c(out, capacity));
+        fn zpend_event_guard_install() -> c_int = flag(event_guard::install());
+        fn zpend_event_guard_restore() = event_guard::restore();
+        fn zpend_event_guard_in_body_pass() -> c_int = flag(event_guard::in_frame_body_pass());
+        fn zpend_event_guard_mask() -> u32 = event_guard::installed_mask();
+        fn zpend_event_guard_flushes() -> u64 = event_guard::flush_count();
+        fn zpend_event_guard_offthread() -> u64 = event_guard::offthread_count();
     }
     lua {
         lua_zone_pending = lua_export::arm;

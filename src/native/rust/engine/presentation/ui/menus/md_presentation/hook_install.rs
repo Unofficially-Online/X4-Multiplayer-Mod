@@ -49,6 +49,7 @@ pub fn arm() -> bool {
     STATE.menu_talk_held.store(0, Ordering::SeqCst);
     STATE.help_held.store(0, Ordering::SeqCst);
     STATE.notify_held.store(0, Ordering::SeqCst);
+    super::notify_filter::reset_money_transfers();
     c_api::signal_install();
     STATE.menu_on.set(i32::from(c_api::menu_pins_hold()));
     true
