@@ -128,8 +128,11 @@ impl State {
 /// Process-wide static OwnPath Design A runtime state.
 static STATE: State = State::new();
 
-/// Parse `X4MP_OWN_PATH` from length `len` and leading byte `first` (`0..=2`, default `0` off).
+/// Parse `X4MP_OWN_PATH` from length `len` and leading byte `first` (`0..=2`, default `2` active).
 pub(crate) const fn parse_mode(len: u32, first: u8) -> u8 {
+    if len == 0 {
+        return MODE_REPLACE;
+    }
     let digit = first.wrapping_sub(b'0');
     match len {
         1 if digit <= MODE_REPLACE => digit,
@@ -137,7 +140,7 @@ pub(crate) const fn parse_mode(len: u32, first: u8) -> u8 {
     }
 }
 
-/// Return cached `X4MP_OWN_PATH` mode: `0` off (default), `1` verify, `2` Design A replace.
+/// Return cached `X4MP_OWN_PATH` mode: `0` off, `1` verify, `2` active fast path (default).
 pub(crate) fn mode() -> u8 {
     match STATE.mode_raw.load(Acquire) {
         UNREAD => {

@@ -466,17 +466,24 @@ def proton_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/device
     return [*numa_prefix(environ=environ, sys_node=sys_node, which=which), *cmd]
 
 
-def proton_environment(setup, base=None, environ=None):
-    """The environment Steam gives a Proton game: Steam's and the prefix's folders, the app id, and the folders the
-    runtime's container must show (the game, the lanes, Proton, the runtime)."""
+def proton_environment(setup, base=None, environ=None, ntsync_dev=Path('/dev/ntsync')):
+    """The environment Steam gives a Proton game: Steam's and the prefix's folders, the app id, the Steam shader cache
+    path (so Proton/DXVK/Vulkan reuses Steam's Fossilize/Mesa/NVIDIA caches instead of recompiling on load),
+    PROTON_USE_NTSYNC=1 when the kernel exposes /dev/ntsync (cutting Wine multi-thread WaitForSingleObject/SetEvent
+    contention), and the folders the runtime's container must show (the game, the lanes, Proton, the runtime, the
+    shader cache)."""
     environ = os.environ if environ is None else environ
     env = dict(environ if base is None else base)
     own = data_home(setup, environ=environ)
+    shadercache = setup.library / 'steamapps/shadercache' / APP_ID
+    mounts = [str(p) for p in (own, setup.library, shadercache) if p]
     env.update({'STEAM_COMPAT_CLIENT_INSTALL_PATH': str(setup.steam), 'STEAM_COMPAT_DATA_PATH': str(setup.compatdata),
-                'STEAM_COMPAT_INSTALL_PATH': str(setup.game), 'STEAM_COMPAT_APP_ID': APP_ID,
-                'SteamAppId': APP_ID, 'SteamGameId': APP_ID,
+                'STEAM_COMPAT_INSTALL_PATH': str(setup.game), 'STEAM_COMPAT_SHADER_PATH': str(shadercache),
+                'STEAM_COMPAT_APP_ID': APP_ID, 'SteamAppId': APP_ID, 'SteamGameId': APP_ID,
                 'STEAM_COMPAT_TOOL_PATHS': ':'.join(str(p) for p in (setup.proton, setup.runtime.parent if setup.runtime else None) if p),
-                'STEAM_COMPAT_MOUNTS': ':'.join(dict.fromkeys(str(p) for p in (own, setup.library)))})
+                'STEAM_COMPAT_MOUNTS': ':'.join(dict.fromkeys(mounts))})
+    if 'PROTON_USE_NTSYNC' not in env and ntsync_dev is not None and Path(ntsync_dev).exists():
+        env['PROTON_USE_NTSYNC'] = '1'
     if environ.get(PROTON_LOG_ENV) == '1':
         env.update({'PROTON_LOG': '1', 'PROTON_LOG_DIR': str(own / 'logs')})
     return env

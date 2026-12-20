@@ -220,10 +220,29 @@ pub fn resolve_helpers(requested: u32, logical_cores: u32) -> u32 {
     }
 }
 
+/// Effective logical CPU count for helper auto-sizing: when the process is affinity-pinned
+/// (e.g. `numactl --cpunodebind=0,2` on Threadripper WX), reserve physical-core headroom for UI/Map/Vulkan.
+fn effective_helper_cpus() -> u32 {
+    let total = thread::logical_processor_count();
+    #[cfg(windows)]
+    {
+        if let Some((proc_mask, sys_mask)) = x4::os::process_affinity_mask(x4::os::current_process())
+            && proc_mask != 0
+            && proc_mask < sys_mask
+        {
+            let pinned = proc_mask.count_ones();
+            // Pinned logical CPUs are usually 2 SMT threads per physical core; target ~1 helper per
+            // physical core (minus 2 for UI/Map/render) so opening the Map never starves path helpers.
+            return (pinned / 2).max(DEFAULT_HELPERS + 2);
+        }
+    }
+    total
+}
+
 /// gate.path_parallel(H, order): the UI thread before the first admitted frame, after travel and path_budget;
 /// an armed module answers whether `helpers` and `order` are the armed ones.
 pub fn arm(helpers: u32, order: i32) -> bool {
-    let helpers = resolve_helpers(helpers, thread::logical_processor_count());
+    let helpers = resolve_helpers(helpers, effective_helper_cpus());
     if STATE.installed.is_set() {
         return gate::active() && helpers == STATE.helpers.get() && order == STATE.order.get();
     }

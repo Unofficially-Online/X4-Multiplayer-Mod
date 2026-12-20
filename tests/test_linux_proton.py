@@ -211,15 +211,26 @@ class Running(unittest.TestCase):
                                        '-personalfolderid', '45841'])
 
     def test_proton_environment(self):
+        fake_ntsync = self.home / 'ntsync'
+        fake_ntsync.write_text('')
         env = linuxplat.proton_environment(self.setup, {'PATH': '/usr/bin'}, {'X4ONLINE_PROTON_LOG': '1',
-                                                                             'X4ONLINE_HOME': '/data/x4-online'})
+                                                                             'X4ONLINE_HOME': '/data/x4-online'},
+                                           ntsync_dev=fake_ntsync)
         self.assertEqual(env['STEAM_COMPAT_DATA_PATH'], str(self.setup.compatdata))
         self.assertEqual(env['STEAM_COMPAT_CLIENT_INSTALL_PATH'], str(self.setup.steam))
         self.assertEqual((env['SteamAppId'], env['SteamGameId'], env['STEAM_COMPAT_APP_ID']), ('392160',) * 3)
         self.assertEqual(env['STEAM_COMPAT_INSTALL_PATH'], str(self.setup.game))
+        self.assertEqual(env['STEAM_COMPAT_SHADER_PATH'], str(self.setup.library / 'steamapps/shadercache/392160'))
         self.assertIn('/data/x4-online', env['STEAM_COMPAT_MOUNTS'].split(':'))
+        self.assertIn(str(self.setup.library / 'steamapps/shadercache/392160'), env['STEAM_COMPAT_MOUNTS'].split(':'))
+        self.assertEqual(env['PROTON_USE_NTSYNC'], '1')
         self.assertEqual((env['PROTON_LOG'], env['PROTON_LOG_DIR']), ('1', str(Path('/data/x4-online/logs'))))
         self.assertEqual(env['PATH'], '/usr/bin')
+        # Respects explicit override and omits PROTON_USE_NTSYNC when /dev/ntsync is absent.
+        env_off = linuxplat.proton_environment(self.setup, {'PROTON_USE_NTSYNC': '0'}, {}, ntsync_dev=fake_ntsync)
+        self.assertEqual(env_off['PROTON_USE_NTSYNC'], '0')
+        env_no = linuxplat.proton_environment(self.setup, {}, {}, ntsync_dev=self.home / 'missing_ntsync')
+        self.assertNotIn('PROTON_USE_NTSYNC', env_no)
 
     def test_wine_paths(self):
         self.assertEqual(linuxplat.wine_to_unix('Z:\\home\\a\\X4.exe', self.setup), '/home/a/X4.exe')

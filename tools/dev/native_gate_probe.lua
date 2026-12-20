@@ -14093,13 +14093,13 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  local hash=digest_fn(data)
  if gate.split_attention_state then
   local sm,ssplit,sbub=gate.split_attention_state()
-  if sm==2 and ssplit==1 and not ticklog.satt_has_split then
+  if sm==2 and not ticklog.satt_has_split then
    ticklog.satt_has_split=true
-   log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' bubbles='..tostring(sbub))
+   log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub))
   end
-  if sm==2 and ticklog.satt_has_split then
-   -- Bubble-aware relay digest: keep global galaxy invariants (identity + inputs + forced test marker)
-   -- strictly lockstep-verified while allowing per-bubble HA physics/local-RID/navmesh to run independently.
+  if sm==2 then
+   -- Bubble-aware relay digest: active from tick 1 whenever Dynamic Sector Loading (mode=2) is armed
+   -- (matches SPLIT_ATTENTION_NAV_LOCAL so local octree/navmesh builds never trip a false rid desync).
    local shared={'SPLIT_ATTENTION_1',identity_state or '',input_state or ''}
    local forced=cfg.native_gate_test_desync
    if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)

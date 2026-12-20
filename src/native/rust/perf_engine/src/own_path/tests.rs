@@ -284,10 +284,10 @@ fn verify_against_native_reports_exact_and_divergent_samples() {
     assert!(bad.max_pos_err_mm >= 1499);
 }
 
-/// Verify `X4MP_OWN_PATH` switch mode parser covers `0..=2` and fails closed to `0` on invalid values.
+/// Verify `X4MP_OWN_PATH` switch mode parser defaults to `2` (active), covers `0..=2`, and fails closed to `0`.
 #[test]
 fn switch_mode_parsing() {
-    assert_eq!(parse_mode(0, 0), MODE_OFF);
+    assert_eq!(parse_mode(0, 0), MODE_REPLACE);
     assert_eq!(parse_mode(1, b'0'), MODE_OFF);
     assert_eq!(parse_mode(1, b'1'), MODE_VERIFY);
     assert_eq!(parse_mode(1, b'2'), MODE_REPLACE);
