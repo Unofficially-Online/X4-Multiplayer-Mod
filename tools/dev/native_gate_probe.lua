@@ -11364,10 +11364,6 @@ stages.arm_players=function()
   -- with its file, a set read in play is loaded before the read (presentation/render/anim_load.h; 'observe': rows only). Before the load.
   if cfg.native_gate_anim_load then
    local mode=cfg.native_gate_anim_load
-   if mode=='sync' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
-    mode='observe'
-    log('SPLIT_ATTENTION_NAV_LOCAL what=anim_load from=sync to=observe')
-   end
    assert((mode=='sync' or mode=='observe') and gate.anim_load and gate.anim_load_status and gate.anim_load_row and gate.anim_load(mode)==1,
     'anim load refused '..tostring(gate.anim_load_status and gate.anim_load_status()))
    log('ANIM_LOAD_ARMED mode='..mode)
