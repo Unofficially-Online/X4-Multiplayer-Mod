@@ -370,6 +370,7 @@ class Sources:
                                        # zips scrubbed on their own PCs: stored as they are, newest problem first
     session: tuple = ()                # (overlay, snapshot) of the game running here: its config block (every session
                                        # switch) goes in, the snapshot's SHA-256 names the base a replay starts from
+    replay: tuple = ()                 # optional explicit (kind, path) replay files (never put into report.zip)
 
 
 @dataclass
@@ -1108,7 +1109,8 @@ def load_settings(folder):
                 'notice_release': str(data.get('notice_release') or ''),
                 'last': data.get('last') if isinstance(data.get('last'), dict) else None,
                 'host': data.get('host') is not False,              # "Send problem data to the host" (hostreports.py): on unless turned off
-                'report_name': data.get('report_name') is not False}  # "Include username in reports": on unless turned off
+                'report_name': data.get('report_name') is not False,  # "Include username in reports": on unless turned off
+                'save': data.get('save') is not False}              # "Send save & inputs for replay tests": on unless turned off
     if found and not current:
         save_settings(folder, settings)   # the update: on, once, at the new version
     return settings
@@ -1116,8 +1118,8 @@ def load_settings(folder):
 
 def save_settings(folder, settings):
     """The settings as load_settings gives them, written as {'version', 'send', 'notice_release', 'last', 'host',
-    'report_name'} (no 'auto' key). 'saved_auto' (a test rig's launcher, X4MP_AUTO_REPORTS=0: its 'auto' is off in
-    memory only) is the player's value to write instead, so a rig never turns a profile's sending off."""
+    'report_name', 'save'} (no 'auto' key). 'saved_auto' (a test rig's launcher, X4MP_AUTO_REPORTS=0: its 'auto' is off
+    in memory only) is the player's value to write instead, so a rig never turns a profile's sending off."""
     if folder is None:
         return
     send = settings['saved_auto'] if 'saved_auto' in settings else settings.get('auto')
@@ -1125,7 +1127,8 @@ def save_settings(folder, settings):
             'notice_release': str(settings.get('notice_release') or ''),
             'last': settings.get('last') if isinstance(settings.get('last'), dict) else None,
             'host': settings.get('host') is not False,
-            'report_name': settings.get('report_name') is not False}
+            'report_name': settings.get('report_name') is not False,
+            'save': settings.get('save') is not False}
     try:
         Path(folder).mkdir(parents=True, exist_ok=True)
         path = Path(folder) / SETTINGS
@@ -1426,10 +1429,205 @@ def logs_left(entry):
     return [item for item in entry.get('logs') or () if not item.get('gone') and not item.get('done')]
 
 
-def queue_report(sources, meta, master_url='', log=print, logs=None, keep_usernames=None):
+# ---- replay save & input journal background transfer (opt-out: report-settings.json 'save') ----
+SAVE_MAX = 512 * MIB
+SAVE_PART_MAX = 8 * MIB
+REPLAY_SMALL_MAX = 1 * MIB
+REPLAY_ORDER = ('save', 'recipe', 'session', 'journal', 'relay_log')
+GZIP_MAGIC = b'\x1f\x8b'
+
+
+def report_replay_files(sources):
+    """Discover local replay files [(kind, Path)] from sources without copying them into report.zip:
+    base session-save.xml.gz, play-recipe.json, session.json, and (when hosted locally) native-inputs.jsonl & relay.log."""
+    found = {}
+    for kind, path in (sources.replay or ()):
+        if kind in REPLAY_ORDER and path is not None:
+            p = Path(path)
+            try:
+                if p.is_file() and p.stat().st_size > 0:
+                    found[kind] = p
+            except OSError:
+                continue
+    overlay = Path(sources.session[0]) if sources.session and sources.session[0] is not None else None
+    snapshot = Path(sources.session[1]) if len(sources.session) > 1 and sources.session[1] is not None else None
+    if 'save' not in found and snapshot is not None:
+        try:
+            if snapshot.is_file() and snapshot.stat().st_size > 0:
+                found['save'] = snapshot
+        except OSError:
+            pass
+    if 'recipe' not in found and overlay is not None:
+        recipe = overlay / 'play-recipe.json'
+        try:
+            if recipe.is_file() and recipe.stat().st_size > 0:
+                found['recipe'] = recipe
+        except OSError:
+            pass
+    if 'session' not in found:
+        candidates = []
+        if overlay is not None:
+            candidates.append(overlay / 'session.json')
+            candidates.append(overlay.parent / 'session.json')
+        if snapshot is not None:
+            candidates.append(snapshot.parent / 'session.json')
+        for candidate in candidates:
+            try:
+                if candidate.is_file() and candidate.stat().st_size > 0:
+                    found['session'] = candidate
+                    break
+            except OSError:
+                continue
+    run = Path(sources.current) if sources.current is not None and Path(sources.current).is_dir() else None
+    if run is None:
+        runs = newest_runs(sources.runs, 1)
+        run = Path(runs[0]) if runs else None
+    if run is not None:
+        for kind, fname in (('journal', 'native-inputs.jsonl'), ('relay_log', 'relay.log')):
+            if kind not in found:
+                candidate = run / fname
+                try:
+                    if candidate.is_file() and candidate.stat().st_size > 0:
+                        found[kind] = candidate
+                except OSError:
+                    continue
+    return [(kind, found[kind]) for kind in REPLAY_ORDER if kind in found]
+
+
+def pending_replay(replay_files):
+    """Lightweight queue metadata for replay files (paths only — never copied into report.zip)."""
+    return [{'kind': kind, 'src': str(path), 'sent': []} for kind, path in replay_files]
+
+
+def replay_left(entry):
+    return [item for item in entry.get('replay') or () if not item.get('gone') and not item.get('done')]
+
+
+def replay_file(zip_path, kind):
+    return zip_path.with_name(f'{zip_path.stem}.replay-{kind}.xz')
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    size = 0
+    with Path(path).open('rb') as handle:
+        while True:
+            block = handle.read(1 << 20)
+            if not block:
+                break
+            digest.update(block)
+            size += len(block)
+    return size, digest.hexdigest()
+
+
+def pack_replay_xz(src, out, scrubber=None, block=LOG_BLOCK, pause=LOG_PAUSE_S):
+    """Stream-compress `src` into xz `out` (optionally scrubbing text lines with `scrubber`). Returns {bytes, sha256}."""
+    src, out = Path(src), Path(out)
+    compressor = lzma.LZMACompressor(format=lzma.FORMAT_XZ, preset=LOG_PRESET)
+    digest = hashlib.sha256()
+    written = 0
+    try:
+        with src.open('rb') as handle, out.open('wb') as sink:
+            rest = b''
+            while True:
+                data = handle.read(block)
+                if not data:
+                    break
+                if scrubber is not None:
+                    data = rest + data
+                    last = data.rfind(b'\n')
+                    if last < 0:
+                        rest = data
+                        continue
+                    chunk, rest = data[:last + 1], data[last + 1:]
+                    payload = scrubber.apply(chunk.decode('utf-8', 'replace')).encode('utf-8')
+                else:
+                    payload = data
+                packed = compressor.compress(payload)
+                if packed:
+                    sink.write(packed)
+                    digest.update(packed)
+                    written += len(packed)
+                if pause:
+                    time.sleep(pause)
+            if scrubber is not None and rest:
+                payload = scrubber.apply(rest.decode('utf-8', 'replace')).encode('utf-8')
+                packed = compressor.compress(payload)
+                if packed:
+                    sink.write(packed)
+                    digest.update(packed)
+                    written += len(packed)
+            tail = compressor.flush()
+            if tail:
+                sink.write(tail)
+                digest.update(tail)
+                written += len(tail)
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+    return {'bytes': written, 'sha256': digest.hexdigest()}
+
+
+def prepare_replay_item(path, item, entry, log=print):
+    """Compute size/SHA-256 (and xz-pack journal or scrubbed relay_log beside the queue entry) for one replay item."""
+    if item.get('sha256') and item.get('bytes'):
+        return False
+    kind = item['kind']
+    src = Path(item['src'])
+    if not src.is_file():
+        raise OSError('replay source file is gone')
+    if kind == 'save':
+        with src.open('rb') as handle:
+            if handle.read(2) != GZIP_MAGIC:
+                raise OSError('save is not a gzip file')
+        size, sha = _sha256_file(src)
+        if not 0 < size <= SAVE_MAX:
+            raise OSError(f'save size {size} out of bounds')
+        item.update(bytes=size, sha256=sha, parts=max(1, -(-size // SAVE_PART_MAX)))
+        return True
+    if kind in ('recipe', 'session'):
+        size, sha = _sha256_file(src)
+        if not 0 < size <= REPLAY_SMALL_MAX:
+            raise OSError(f'{kind} size {size} out of bounds')
+        item.update(bytes=size, sha256=sha, parts=max(1, -(-size // SAVE_PART_MAX)))
+        return True
+    if kind in ('journal', 'relay_log'):
+        target = replay_file(path, kind)
+        scrubber = None
+        if kind == 'relay_log':
+            keep = entry.get('keep_ips') or ()
+            scrubber = seeded(this_pc_scrubber(keep_ips=set(keep), names=False), entry.get('ips'))
+        info = pack_replay_xz(src, target, scrubber=scrubber)
+        if scrubber is not None:
+            entry['ips'] = scrubbed_ips(scrubber)
+        item.update(bytes=info['bytes'], sha256=info['sha256'], file=target.name,
+                    parts=max(1, -(-info['bytes'] // SAVE_PART_MAX)))
+        return True
+    raise OSError(f'unknown replay kind {kind!r}')
+
+
+def cancel_entry_replays(path, entry, reason='save reports turned off'):
+    """Immediately cancel any pending replay items and clean up temporary packed files."""
+    left = replay_left(entry)
+    if not left:
+        return False
+    for item in left:
+        item['gone'] = reason
+        if item.get('file'):
+            try:
+                (Path(path).parent / item['file']).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return True
+
+
+def queue_report(sources, meta, master_url='', log=print, logs=None, keep_usernames=None,
+                 save_enabled=False, replay_files=None):
     """An auto report into the queue (.local/reports/queue/<time>-<kind>-<pid>.zip and its .json): made now, while the
     game folder is fresh, sent by send_queue when nobody plays. The chat never goes into an auto report. logs:
-    report_logs' logs (default: those of sources), packed and sent after the zip."""
+    report_logs' logs (default: those of sources), packed and sent after the zip. When save_enabled is True, local
+    replay file paths (base save, recipe, session, local journal/relay_log) are recorded in the queue entry metadata
+    only (never copied into report.zip)."""
     kind = meta.get('kind') if meta.get('kind') in AUTO_KINDS else 'ended'
     zip_path = queue_path(queue_folder(sources.local), kind)
     keep = master_addresses(master_url)
@@ -1437,15 +1635,20 @@ def queue_report(sources, meta, master_url='', log=print, logs=None, keep_userna
     extras = [meta.get('player'), meta.get('steam_user')] if keep_names else ()
     scrubber = seeded(this_pc_scrubber(keep_ips=keep, names=False, keep_usernames=keep_names, extra_players=extras), sources.ips)
     logs = report_logs(sources, dict(sources.log_from)) if logs is None else logs
+    replays = (report_replay_files(sources) if replay_files is None else list(replay_files)) if save_enabled else []
 
     def make(path):
         manifest = collect(sources, path, {**meta, 'kind': kind, 'auto': True}, scrubber)
-        return {'meta': {**meta, 'kind': kind}, 'made': time.time(), 'tries': 0, 'next_at': 0,
-                'what': manifest.summary(), 'keep_ips': sorted(keep), 'keep_usernames': keep_names,
-                'logs': pending_logs(logs), 'ips': scrubbed_ips(scrubber)}, manifest
+        entry = {'meta': {**meta, 'kind': kind}, 'made': time.time(), 'tries': 0, 'next_at': 0,
+                 'what': manifest.summary(), 'keep_ips': sorted(keep), 'keep_usernames': keep_names,
+                 'logs': pending_logs(logs), 'ips': scrubbed_ips(scrubber)}
+        if replays:
+            entry['replay'] = pending_replay(replays)
+        return entry, manifest
     manifest = make_queued(zip_path, make)
     log(f'report: auto report {zip_path.name} queued ({manifest.summary()}'
-        + (f'; the whole X4 log{"s" if len(logs) > 1 else ""} after it' if logs else '') + ')')
+        + (f'; the whole X4 log{"s" if len(logs) > 1 else ""} after it' if logs else '')
+        + (f'; {len(replays)} replay file(s) queued' if replays else '') + ')')
     return zip_path
 
 
@@ -1545,9 +1748,10 @@ def young(path, now):
 
 
 def drop(path):
-    """A queued report gone: its zip (or claim), its .json and its packed logs."""
+    """A queued report gone: its zip (or claim), its .json, its packed logs, and any temp packed replay files."""
     path = Path(path)
-    for gone in (path, path.with_suffix('.json'), *path.parent.glob(glob.escape(path.stem) + '.log*.xz')):
+    for gone in (path, path.with_suffix('.json'), *path.parent.glob(glob.escape(path.stem) + '.log*.xz'),
+                 *path.parent.glob(glob.escape(path.stem) + '.replay-*.xz')):
         try:
             gone.unlink()
         except OSError:
@@ -1556,16 +1760,18 @@ def drop(path):
 
 FINAL_CODES = ('too_large', 'bad_request', 'not_zip')   # the master will never take such a report
 LOG_FINAL_CODES = FINAL_CODES + ('bad_log', 'not_found', 'forbidden')   # ... nor this part of a log
+SAVE_FINAL_CODES = FINAL_CODES + ('bad_save', 'not_gzip', 'forbidden')  # ... nor this replay file
+OLDER_SERVER_CODES = ('not_found', 'http_404', 'bad_method')            # 404 on /save: older server without replay endpoint
 WAIT_ALL_CODES = ('unreachable', 'rate_limited', 'server_full')   # the rest of the queue waits as well
 
 
 def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate=None, logs=True, log_rate=LOG_RATE,
-               may_go=lambda: True, on_sent=None):
+               may_go=lambda: True, on_sent=None, saves_allowed=lambda: True):
     """One queued report to `master`: its zip (unless an earlier call sent it: entry['code']), then with logs=True its
-    whole logs (packed now if they are not yet, sent in parts at log_rate while may_go()). Answers ('sent', code) (the
-    zip went now; on_sent(code) heard it at once), ('done', code) (only logs were left and they went), ('pending',
-    code) (logs are left: may_go() said no, or logs=False), ('dropped', why), ('wait', error code, why) (it stays
-    queued and is tried again after RETRY_S) or ('busy', '') (another process of this PC sends it now)."""
+    whole logs (packed now if they are not yet, sent in parts at log_rate while may_go()), then any queued replay files
+    while saves_allowed() and may_go(). Answers ('sent', code) (the zip went now; on_sent(code) heard it at once),
+    ('done', code) (only logs/replays were left and they went), ('pending', code) (logs/replays are left: may_go() said
+    no, or logs=False), ('dropped', why), ('wait', error code, why) or ('busy', '')."""
     now = now or time.time()
     meta = entry.get('meta') or {}
     claim = path.with_suffix('.sending')
@@ -1593,6 +1799,9 @@ def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate
         stage = 'log'
         if logs:
             send_entry_logs(claim, path, entry, master, log, log_rate, may_go)
+        stage = 'replay'
+        if logs and not logs_left(entry) and replay_left(entry):
+            send_entry_replay(claim, path, entry, master, log, log_rate, may_go, saves_allowed)
     except errors as error:
         why = str(getattr(error, 'why', '') or error)[:160]
         code = getattr(error, 'code', '')
@@ -1614,7 +1823,7 @@ def send_entry(path, entry, master, log=print, now=None, errors=(OSError,), rate
         if sent_now:
             return ('sent', entry['code'])
         return ('wait', code, why)
-    if not logs_left(entry):
+    if not logs_left(entry) and not replay_left(entry):
         drop(claim)
         return ('sent' if sent_now else 'done', code)
     try:
@@ -1663,12 +1872,123 @@ def send_entry_logs(claim, path, entry, master, log, rate, may_go):
     return not logs_left(entry)
 
 
+def _is_older_server_error(error):
+    return getattr(error, 'status', 0) == 404 or getattr(error, 'code', '') in OLDER_SERVER_CODES
+
+
+def send_entry_replay(claim, path, entry, master, log, rate, may_go, saves_allowed):
+    """Upload queued replay files (deduplicated save, recipe, session, journal.xz, scrubbed relay.log.xz) in 8 MiB
+    chunks after the report zip and whole logs, ONLY while saves_allowed() and may_go() are True."""
+    code, token = entry['code'], entry.get('log_token') or ''
+    if not saves_allowed():
+        if cancel_entry_replays(path, entry, 'save reports turned off'):
+            write_entry(path, entry)
+            log(f'report: replay upload for {code} cancelled (save reports turned off)')
+        return True
+    has_save = getattr(master, 'has_report_save', None)
+    send_part = getattr(master, 'send_save_part', None)
+    if not token or not callable(has_save) or not callable(send_part):
+        if cancel_entry_replays(path, entry, 'the server takes no replay files'):
+            write_entry(path, entry)
+            log(f'report: replay upload for {code} skipped (server/client does not support /save)')
+        return True
+    for item in replay_left(entry):
+        if not saves_allowed():
+            cancel_entry_replays(path, entry, 'save reports turned off')
+            write_entry(path, entry)
+            log(f'report: replay upload for {code} cancelled (save reports turned off)')
+            return True
+        if not may_go():
+            return False
+        try:
+            if prepare_replay_item(path, item, entry, log):
+                write_entry(path, entry)
+        except OSError as error:
+            log(f'report: replay {item["kind"]} of {code} not ready ({error}): left out')
+            item['gone'] = str(error)[:160]
+            write_entry(path, entry)
+            continue
+        kind = item['kind']
+        if kind == 'save' and not item.get('checked_have'):
+            try:
+                answer = has_save(code, token, item['sha256'], link=True)
+            except Exception as error:
+                if _is_older_server_error(error):
+                    cancel_entry_replays(path, entry, 'the server takes no replay files')
+                    write_entry(path, entry)
+                    log(f'report: the server takes no replay saves (404): {code} goes without them')
+                    return True
+                if getattr(error, 'code', '') in SAVE_FINAL_CODES:
+                    item['gone'] = str(getattr(error, 'why', '') or error)[:160]
+                    write_entry(path, entry)
+                    continue
+                raise
+            if answer.get('have'):
+                item['done'] = True
+                item['already_have'] = True
+                item['checked_have'] = True
+                write_entry(path, entry)
+                log(f'report: save {item["sha256"][:12]} of {code} already on server (deduplicated, skipped upload)')
+                continue
+            item['checked_have'] = True
+            write_entry(path, entry)
+        source = (claim.parent / item['file']) if item.get('file') else Path(item['src'])
+        if not source.is_file():
+            item['gone'] = 'source file is gone'
+            write_entry(path, entry)
+            continue
+        total = int(item['bytes'])
+        parts = int(item['parts'])
+        for index in range(parts):
+            if index in item['sent']:
+                continue
+            if not saves_allowed():
+                cancel_entry_replays(path, entry, 'save reports turned off')
+                write_entry(path, entry)
+                log(f'report: replay upload for {code} cancelled (save reports turned off)')
+                return True
+            if not may_go():
+                return False
+            offset = index * SAVE_PART_MAX
+            length = min(SAVE_PART_MAX, total - offset)
+            try:
+                answer = send_part(code, token, kind, index, parts, source, offset, length, total,
+                                   item['sha256'], rate=rate)
+            except Exception as error:
+                if _is_older_server_error(error):
+                    cancel_entry_replays(path, entry, 'the server takes no replay files')
+                    write_entry(path, entry)
+                    log(f'report: the server takes no replay files (404): {code} goes without them')
+                    return True
+                if getattr(error, 'code', '') in SAVE_FINAL_CODES:
+                    log(f'report: replay {kind} of {code} was refused ({getattr(error, "why", error)}): left out')
+                    item['gone'] = str(getattr(error, 'why', '') or error)[:160]
+                    write_entry(path, entry)
+                    break
+                raise
+            if answer.get('already_have'):
+                item['done'] = True
+                item['already_have'] = True
+                write_entry(path, entry)
+                log(f'report: save {item["sha256"][:12]} of {code} already on server (deduplicated)')
+                break
+            item['sent'].append(index)
+            write_entry(path, entry)
+            os.utime(claim)
+        else:
+            item['done'] = True
+            write_entry(path, entry)
+            log(f'report: replay {kind} of {code} sent ({parts} part(s), {total / MIB:.1f} MB)')
+    return not replay_left(entry)
+
+
 def send_queue(folder, master, log=print, now=None, errors=(OSError,), may_send=lambda: True, logs=True,
-               only=lambda entry: True):
+               only=lambda entry: True, saves_allowed=lambda: True):
     """Every queued report that is due goes to `master` (a MasterClient, or None: nothing is sent), its whole logs
-    after it (logs=False: they wait); one the master does not take waits RETRY_S and is tried again, one older than
-    QUEUE_KEEP_S is dropped. Returns the reports sent [(code, entry)]. may_send() is asked before each one and before
-    each part of a log (False: a game started; the rest waits); only(entry): which entries go."""
+    after it (logs=False: they wait), and its replay files while saves_allowed(); one the master does not take waits
+    RETRY_S and is tried again, one older than QUEUE_KEEP_S is dropped. Returns the reports sent [(code, entry)].
+    may_send() is asked before each one and before each part (False: a game started; the rest waits); only(entry):
+    which entries go."""
     now = now or time.time()
     sent = []
     for path, entry in queued(folder):
@@ -1682,7 +2002,8 @@ def send_queue(folder, master, log=print, now=None, errors=(OSError,), may_send=
             continue
         if entry.get('code') and not logs:
             continue
-        outcome = send_entry(path, entry, master, log, now, errors, logs=logs, may_go=may_send)
+        outcome = send_entry(path, entry, master, log, now, errors, logs=logs, may_go=may_send,
+                             saves_allowed=saves_allowed)
         if outcome[0] == 'sent':
             sent.append((outcome[1], entry))
         elif outcome[0] == 'wait' and outcome[1] in WAIT_ALL_CODES:

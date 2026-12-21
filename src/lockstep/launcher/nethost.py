@@ -1116,6 +1116,7 @@ class HostJob(netplay.Job):
                                       **({'host_slot': own} if own != 1 else {}), **self.continues(master),
                                       **({'rejoin_slots': rejoin_slots} if joinable else {}),
                                       **({'vlan': vlan} if vlan else {}),
+                                      **self.report_save_field(master),
                                       **self.slot_fields(total), **extra)
         began = time.monotonic()
         try:
@@ -1190,6 +1191,19 @@ class HostJob(netplay.Job):
         except (TypeError, ValueError, AttributeError):
             takes = False
         return {'continues': {'game_id': rejoin['game_id'], 'secret': rejoin['secret']}} if takes else {}
+
+    def report_save_field(self, master):
+        """create_game's report_save= when the host opted out of save/journal retention (omitted when True or on older
+        master clients that do not take the parameter)."""
+        checker = getattr(self.flow, 'save_reports_on', None)
+        if not callable(checker) or checker():
+            return {}
+        import inspect
+        try:
+            takes = 'report_save' in inspect.signature(master.create_game).parameters
+        except (TypeError, ValueError, AttributeError):
+            takes = False
+        return {'report_save': False} if takes else {}
 
     # resync-net (18 Dec): the timing rows of the host's network set-up and what a resync's next round reuses of it
     def resync_round(self):

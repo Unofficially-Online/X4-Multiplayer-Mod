@@ -140,6 +140,7 @@ class Game:
     # flips to False, session_sha256 is set, non-host players are unreadied, and long polls wake.
     session_pending: bool = False
     manifest: dict | None = None
+    report_save: bool = True  # host opt-out for retaining session save & input journal for replay tests
 
     @property
     def present_slots(self):
@@ -353,9 +354,11 @@ def parse_new_game(body):
     require(isinstance(rejoin_slots, list) and all(is_int(slot) and 1 <= slot <= players_max and slot != host_slot
                                                    for slot in rejoin_slots) and len(set(rejoin_slots)) == len(rejoin_slots),
             f'rejoin_slots: slots 1..{players_max} but the host\'s, each once')
+    report_save = body.get('report_save', True)
+    require(isinstance(report_save, bool), 'report_save: true or false')
     return {'x4': x4, 'rejoin_slots': tuple(sorted(rejoin_slots)), 'host_slot': host_slot, 'name': name, 'public': public,
             'release': release, 'players_max': players_max, 'session_sha256': session_sha,
-            'session_pending': session_pending, 'manifest': manifest,
+            'session_pending': session_pending, 'manifest': manifest, 'report_save': report_save,
             'open_slots': tuple(sorted(open_slots)), 'want': want, 'direct': direct, 'lan': parse_lan(body.get('lan')),
             'vlan': parse_vlan(body.get('vlan')),
             'gamestart': gamestart, 'adaptive': body.get('adaptive') is True, 'host_starts': body.get('host_starts') is True,

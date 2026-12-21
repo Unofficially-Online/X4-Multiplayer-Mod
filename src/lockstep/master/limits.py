@@ -61,6 +61,9 @@ class MasterLimits:
     log_parts_per_hour: float = 64         # parts of whole X4 logs per IP (8 MiB each: two players' 2 h logs, twice)
     log_parts_burst: float = 32
     global_log_parts_per_hour: float = 1200
+    save_parts_per_hour: float = 256       # parts of replay saves/journals per IP (8 MiB each: up to 512 MiB = 64 parts + journal)
+    save_parts_burst: float = 128
+    global_save_parts_per_hour: float = 4096
 
 
 class TokenBucket:
