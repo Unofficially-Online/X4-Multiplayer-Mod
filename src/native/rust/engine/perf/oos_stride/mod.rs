@@ -72,10 +72,10 @@ pub(super) fn parse_spike_threshold_us(bytes: &[u8]) -> u64 {
     }
 }
 
-/// Parse `X4MP_AI_BUDGET` ASCII text into `(mode, budget)` (unset/`0`=off on stable, `1`=obs 160, `2`=act 160, `20..=2000`=act N).
+/// Parse `X4MP_AI_BUDGET` ASCII text into `(mode, budget)` (unset/`2`=act 160 on experimental, `0`=off, `1`=obs 160, `20..=2000`=act N).
 pub(super) fn parse_ai_budget(bytes: &[u8]) -> (u32, usize) {
     if bytes.is_empty() {
-        return (0, 0);
+        return (2, DEFAULT_AI_BUDGET);
     }
     let Some(val) = parse_ascii_u64(bytes, 4) else {
         return (0, 0);

@@ -145,13 +145,13 @@ pub const fn parse_mode(len: u32, first: u8) -> u8 {
     }
 }
 
-/// Return cached `X4MP_SPLIT_ATTENTION` mode (`0` off default, `1` observe, `2` active).
+/// Return cached `X4MP_SPLIT_ATTENTION` mode (experimental build defaults ON = `2` when unset; set `0` to disable).
 pub fn mode() -> u8 {
     match STATE.mode_raw.load(Acquire) {
         UNREAD => {
             let mut text = [0u8; 4];
             let len = super::switches::setting(SWITCH, &mut text);
-            let parsed = parse_mode(len, text[0]);
+            let parsed = if len == 0 { MODE_ACTIVE } else { parse_mode(len, text[0]) };
             STATE.mode_raw.store(parsed, Release);
             parsed
         }

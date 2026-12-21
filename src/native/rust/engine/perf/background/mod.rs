@@ -175,9 +175,9 @@ pub(crate) fn requested() -> bool {
     selected()
 }
 
-/// Parse `X4MP_BACKGROUND`: `'1'` enables the stage; unset or `'0'` disables it; invalid text fails closed.
+/// Parse `X4MP_BACKGROUND`: unset or `'1'` enables the stage on experimental; `'0'` disables it; invalid text fails closed.
 pub(super) fn parse_selected(len: u32, first: u8) -> bool {
-    matches!((len, first), (1, b'1'))
+    matches!((len, first), (0, _) | (1, b'1'))
 }
 
 /// OFF by default on stable (opt-in via `X4MP_BACKGROUND=1`; enabled by default on experimental builds).

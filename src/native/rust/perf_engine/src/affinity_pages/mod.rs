@@ -63,13 +63,13 @@ fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
     }
 }
 
-/// Read and cache `X4MP_CORE_ISOLATION`: 0 off (default), 1 plan-only / log, 2 active.
+/// Read and cache `X4MP_CORE_ISOLATION`: 0 off, 1 plan-only / log, 2 active (experimental default; `=0` disables).
 pub fn mode() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => {
             let mut text = [0u8; 4];
             let k = crate::switches::setting(CORE_ISOLATION, &mut text);
-            let parsed = mode_of(k, text[0], 2, 0);
+            let parsed = mode_of(k, text[0], 2, 2);
             MODE.store(parsed, Release);
             parsed
         }

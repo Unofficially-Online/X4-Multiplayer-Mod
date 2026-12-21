@@ -85,9 +85,9 @@ pub(crate) fn with_frames() -> bool {
     on
 }
 
-/// Exactly '1' turns it on.
+/// Unset or `'1'` enables `X4MP_PICTURE_WITH_FRAMES` on experimental; `'0'` disables it.
 fn frames_switch(length: u32, first: u8) -> bool {
-    length == 1 && first == b'1'
+    matches!((length, first), (0, _) | (1, b'1'))
 }
 
 /// The picture mode for the status row (0 off, 4 default; the environment not read yet = 0).
@@ -98,10 +98,10 @@ pub(super) fn mode_now() -> u32 {
     }
 }
 
-/// Parse `X4MP_PICTURE`: unset or `'0'` disables on stable; `'1'..='4'` selects; invalid fails closed.
+/// Parse `X4MP_PICTURE`: unset defaults to mode 4 (`wait::SCOPED`) on experimental; `'0'` disables; `'1'..='4'` selects; invalid fails closed.
 pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
     match (len, first) {
-        (0, _) => 0,
+        (0, _) => wait::SCOPED,
         (1, b'1') => 1,
         (1, b'2') => 2,
         (1, b'3') => wait::MODE,
