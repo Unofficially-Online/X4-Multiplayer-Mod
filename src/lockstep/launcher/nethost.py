@@ -1173,6 +1173,16 @@ class HostJob(netplay.Job):
         self.net_row('create_game', dt_create, 'redone')
         perflog.record('host', 'create_game', dt_create * 1000.0, pending=bool(pending), players=total)
         game['rejoin'] = isinstance(created, dict) and bool(created.get('rejoin'))   # its relay can restart the game (0.26.3)
+        game['turn_available'] = isinstance(created, dict) and bool(created.get('turn'))
+        game['turn_bridge'] = None
+        def _close_unused_turn():
+            br = game.pop('turn_bridge', None)
+            if br is not None:
+                try:
+                    br.close()
+                except OSError:
+                    pass
+        self.on_end(_close_unused_turn)
         # a join game's slots joined again while it runs (sync-4): the join resync's players come back through it
         game['slots_back'] = isinstance(created, dict) and created.get('rejoin_slots') == 1
         game['name'] = name
@@ -1718,6 +1728,32 @@ class HostJob(netplay.Job):
                           'over the virtual LAN: the game runs on the server\'s relay')
         return False
 
+    def prepare_turn(self, master, game, reached=()):
+        """Allocate a Cloudflare TURN UDP bridge when direct & VLAN did not apply and master has TURN enabled.
+        Returns {'host': relayed_ip, 'port': relayed_port} or None (caller falls back seamlessly to master relay)."""
+        if (game['network'].get('mode') == 'direct' or reached or netplay.relay_only(self.config)
+                or game.get('open') or game.get('auto_open_promoted')
+                or not game.get('turn_available') or netplay.no_turn()):
+            return None
+        existing = game.get('turn_bridge')
+        if existing is not None:
+            return {'host': existing.relayed_ip, 'port': existing.relayed_port}
+        if not callable(getattr(master, 'turn_credentials', None)):
+            return None
+        from . import turn
+        try:
+            answer = master.turn_credentials(game['game_id'], game['secret'])
+            creds = answer.get('turn') if isinstance(answer, dict) else None
+            peers = answer.get('peers') if isinstance(answer, dict) else ()
+            if not isinstance(creds, dict):
+                return None
+            bridge = turn.TurnHostBridge(self.config.port, creds, peers=peers or (), log=self.flow.log)
+            game['turn_bridge'] = bridge
+            return {'host': bridge.relayed_ip, 'port': bridge.relayed_port}
+        except (netplay.master_error_types(self.net), turn.TurnClientError, OSError) as error:
+            self.flow.log(f'netplay: Cloudflare TURN unavailable ({error}): falling back to master server relay')
+            return None
+
     def ask_start(self, master, game, lobby_host=None):
         # page: this PC's X4 shows the page (a master since 9 Dec loads a few seconds after the start once every player
         # said so; an older one ignores it). On a resync/restart/automatic start, the host's X4 may still be bringing
@@ -1733,6 +1769,9 @@ class HostJob(netplay.Job):
             extra['reached'] = reached
         if game.get('auto_open_promoted'):
             extra['open_slots'] = list(game['auto_open_promoted'])
+        turn_ep = self.prepare_turn(master, game, reached=reached)
+        if turn_ep:
+            extra['turn'] = turn_ep
         try:
             if game.get('stand_in'):   # unfilled slots parked via stand_in
                 master.start(game['game_id'], game['secret'], stand_in=game['stand_in'], **extra)
@@ -1767,24 +1806,39 @@ class HostJob(netplay.Job):
         # stand_in, which ask_start says on the page)
         if stand_in:
             self.flow.log(f'netplay: the game starts without slot(s) {", ".join(map(str, stand_in))}: their ships stay parked')
+        turn_bridge = None
+        local_port = start['port']
         if start['mode'] == 'direct':
             plan = netplay.RelayPlan(port=start['port'], token=start['token'], allow_file=lobby_host.allow.path,
                                      allow_from=tuple(sorted(lobby_host.allow.addresses)))
             relay_host = '127.0.0.1'   # this PC's own game sends to its own relay
+        elif start['mode'] == 'relay' and path == 'turn' and game.get('turn_bridge') is not None:
+            turn_bridge = game.pop('turn_bridge')
+            local_port = self.config.port
+            plan = netplay.RelayPlan(port=local_port, token=start['token'], allow_file=lobby_host.allow.path,
+                                     allow_from=('127.0.0.1',))
+            relay_host = '127.0.0.1'   # local relay bridged to Cloudflare TURN
         else:
+            unused = game.pop('turn_bridge', None)
+            if unused is not None:
+                try:
+                    unused.close()
+                except OSError:
+                    pass
             plan = None
             relay_host = netplay.resolve_ipv4(start['host'])
         resync_row(self.flow.log, 'start_told')
-        self.flow.log(f'netplay: the game starts in {start["mode"]} mode' + (' (virtual LAN)' if path == 'vlan' else '')
-                      + f', relay {relay_host}:{start["port"]}, load at {start["load_at"]}')
+        self.flow.log(f'netplay: the game starts in {start["mode"]} mode'
+                      + (' (virtual LAN)' if path == 'vlan' else f' (Cloudflare TURN {start["host"]}:{start["port"]})' if path == 'turn' else '')
+                      + f', relay {relay_host}:{local_port}, load at {start["load_at"]}')
         # the master picked the second by its clock, not this PC's: the host's gate arms by the master's too (armclock)
         shift = netplay.master_arm_shift(game, self.config.master_url, start['load_at'], self.flow.log)
-        return netplay.SessionStart(slot=self.own_slot(), clients=files.players, relay_host=relay_host, port=start['port'],
+        return netplay.SessionStart(slot=self.own_slot(), clients=files.players, relay_host=relay_host, port=local_port,
                                     token=start['token'], arm_at=start['load_at'], overlay=files.overlay,
                                     snapshot=files.snapshot, mode=start['mode'], relay=plan,
                                     adaptive=netplay.start_adaptive(start, files.overlay), window=start.get('window'),
                                     stand_in=stand_in, host_slot=self.own_slot(), open_slots=tuple(game['open']),
-                                    arm_shift=shift, path=path)
+                                    arm_shift=shift, path=path, turn_bridge=turn_bridge)
 
     def alone_start(self, game, lobby_host, files):
         """A continued game started by its host alone: the master's game ends (nobody can join a continued game once it
@@ -2108,6 +2162,10 @@ class HostJob(netplay.Job):
                 answer = game['watch'].latest()
                 players = netplay.player_rows(answer, game.get('players') or [])
                 lobby_host.checkin_slots = {row['slot'] for row in players if not row['host']}
+                if getattr(start, 'turn_bridge', None) is not None and isinstance(answer, dict):
+                    for row in answer.get('players') or ():
+                        if isinstance(row, dict) and not row.get('host') and row.get('ip'):
+                            start.turn_bridge.allow_peer(row['ip'])
                 self.flow.lobby_news(answer)
                 game['beat'] = 'session'   # what the heartbeat tells the master from now on
                 # Only update parked slots from master's roster in relay mode (direct/LAN uses local relay's
@@ -2728,4 +2786,6 @@ def session_network_line(start, game):
         return f'Virtual LAN: the relay runs on this PC (UDP {start.port}).'
     if start.mode == 'direct':
         return f'Direct: the relay runs on this PC (UDP {start.port}).'
+    if getattr(start, 'path', '') == 'turn':
+        return f'Cloudflare TURN: local relay (UDP {start.port}) bridged via edge.'
     return 'Through the master server\'s relay.'

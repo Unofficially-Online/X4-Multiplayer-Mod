@@ -441,7 +441,7 @@ def run_files(run):
         relative = path.relative_to(run)
         if any(part.lower() in SKIPPED_PARTS for part in relative.parts[:-1]):
             continue
-        if path.suffix.lower() not in TEXT_SUFFIXES:
+        if path.suffix.lower() not in TEXT_SUFFIXES or path.name.lower() == 'native-inputs.jsonl':
             continue
         chosen.append(path)
 

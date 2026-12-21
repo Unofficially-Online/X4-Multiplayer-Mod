@@ -806,7 +806,8 @@ class SessionStart:
     # A master game (armclock, X4MP_ARM_CLOCK): seconds this PC's clock is behind the master's, rounded; its gate arms at
     # arm_at - arm_shift by its own clock (local_arm). arm_at stays the master's second: the round's identity.
     arm_shift: int = 0
-    path: str = ''        # a direct master game: 'vlan' when its players reach the host over a virtual LAN (The connection path)
+    path: str = ''        # 'vlan' (direct over virtual LAN) or 'turn' (host local relay bridged through Cloudflare TURN)
+    turn_bridge: object = None  # TurnHostBridge kept alive for the session when path == 'turn'
 
 
 def local_arm(start):
@@ -870,6 +871,7 @@ RELAY_ONLY_ENV = 'X4MP_RELAY_ONLY'
 DROPIN_DIRECT_ENV = 'X4MP_DROPIN_DIRECT'
 VLAN_PATH_ENV = 'X4MP_VLAN_PATH'              # 0: no virtual-LAN path (docs/NETPLAY.md "The connection path")
 NO_DIRECT_ENV = 'X4MP_NO_DIRECT'              # 1 (tests): host as a PC nobody reaches from outside, no port mapping
+NO_TURN_ENV = 'X4MP_NO_TURN'                  # 1: opt out of Cloudflare TURN relay bridge (use master relay directly)
 VLAN_ADDRESSES_ENV = 'X4MP_VLAN_ADDRESSES'    # a,b (tests): the virtual-LAN addresses a host offers
 SLOTS_ENV = 'X4MP_SLOTS'
 
@@ -975,6 +977,12 @@ def vlan_override(environ=None):
     if text is None:
         return None
     return [part.strip() for part in text.split(',') if session.IPV4.fullmatch(part.strip())]
+
+
+def no_turn(environ=None):
+    """True when Cloudflare TURN bridging is explicitly disabled (X4MP_NO_TURN=1)."""
+    environ = os.environ if environ is None else environ
+    return environ.get(NO_TURN_ENV, '').strip() == '1'
 
 
 def relay_only(config, environ=None):
@@ -1679,7 +1687,8 @@ def checked_start(start):
     return {'mode': mode, 'host': str(relay.get('host') or ''), 'port': port, 'token': token, 'load_at': int(load_at),
             'adaptive': relay.get('adaptive') is True,
             # 'vlan' (16 Dec, a master since then): a direct game over the host's virtual-LAN address
-            'path': 'vlan' if mode == 'direct' and start.get('path') == 'vlan' else '',
+            'path': ('vlan' if mode == 'direct' and start.get('path') == 'vlan'
+                     else 'turn' if mode == 'relay' and start.get('path') == 'turn' else ''),
             'window': window if type(window) is int and 1 <= window <= session.ADAPTIVE_KMAX else None}
 
 

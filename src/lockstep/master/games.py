@@ -416,6 +416,24 @@ def clean_player_name(value):
         return ''
 
 
+def parse_turn(value):
+    """Optional Cloudflare TURN relayed endpoint from POST .../start: {'host': <ipv4>, 'port': <int>} or None."""
+    if value is None:
+        return None
+    require(isinstance(value, dict), 'turn: {host, port}')
+    host = value.get('host')
+    port = value.get('port')
+    if not isinstance(host, str):
+        raise BadRequest('turn.host: dotted IPv4 address')
+    try:
+        addr = ipaddress.ip_address(host.strip())
+    except ValueError:
+        raise BadRequest('turn.host: dotted IPv4 address') from None
+    require(isinstance(addr, ipaddress.IPv4Address) and not addr.is_unspecified, 'turn.host: valid IPv4 address')
+    require(is_int(port) and PORT_MIN <= port <= PORT_MAX, f'turn.port: {PORT_MIN}..{PORT_MAX}')
+    return {'host': str(addr), 'port': port}
+
+
 def parse_continues(value):
     """A restarted game's continues ({"game_id": <16 hex>, "secret": <32 hex>}: the game it continues, with that game's
     secret): (game_id, secret), or None without it."""
@@ -549,7 +567,7 @@ def lobby_answer(game, player, pending_joins=None, now=None):
         row = {'slot': slot, 'ready': member.ready, 'host': member.host}
         if member.name:
             row['name'] = member.name
-        if player.host and game.mode == 'direct':
+        if player.host and (game.mode == 'direct' or game.path == 'turn'):
             row['ip'] = member.ip
         if member.step is not None and (not member.host or game.state == 'started'):   # the host's: its load (loadui-1)
             row['step'] = step_row(member.step, member.step_at, now)

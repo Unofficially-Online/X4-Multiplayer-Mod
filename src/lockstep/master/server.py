@@ -36,7 +36,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from . import codes, files, games, page, relays, reports, sites, udp
+from . import codes, files, games, page, relays, reports, sites, turn as turn_mod, udp
 from .limits import MasterLimits, RateLimiter, per_minute
 from ..launcher import session
 
@@ -75,6 +75,8 @@ class MasterOptions:
     # docs/NETPLAY.md "The connection path": a game the probe does not reach runs on its host's relay when every joiner
     # reached the host over a virtual LAN (on by default; --no-vlan-path: the server's relay as before 16 Dec)
     vlan_path: bool = True
+    turn_env: Path | None = None   # optional path to Cloudflare TURN env file (CF_TURN_KEY_ID / CF_TURN_API_TOKEN)
+    turn_broker: object = None     # test hook: custom TurnBroker instance
 
 
 def pings_of(value):
@@ -169,6 +171,8 @@ class Master:
                                       limits.global_save_parts_per_hour / 3600.0,
                                       max(limits.save_parts_burst, limits.global_save_parts_per_hour / 10))
         self.reports = None        # reports.ReportStore, made at start (data/reports survives restarts)
+        self.turn_broker = (options.turn_broker if options.turn_broker is not None
+                            else turn_mod.TurnBroker(env_file=options.turn_env, log=self.log))
         first, last = options.relay_ports
         self.pool = relays.RelayPool(first, last, options.bind, limits.relays_max)
         self.started_at = time.monotonic()
@@ -305,6 +309,7 @@ class Master:
                 'uptime_s': int(time.monotonic() - self.started_at), 'echo_port': self.echo_port,
                 'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max,
                 'lobby_first': 1,
+                **({'turn': True} if self.turn_broker.enabled else {}),
                 'relay_sites': [{'region': region, 'host': host, 'echo_port': self.echo_port}
                                 for region, host, _ in self.relay_sites()]}
 
@@ -385,6 +390,7 @@ class Master:
         # file_caps (11 Dec): the session files' caps, so the host's launcher can pack its save or name the exact limit
         return {'game_id': game_id, 'code': code, 'secret': game.secret, 'host_ticket': host.ticket, 'slot': game.host_slot,
                 'host_slot': game.host_slot, 'rejoin': 1, 'rejoin_slots': 1, 'lobby_first': 1,
+                **({'turn': True} if self.turn_broker.enabled else {}),
                 'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max}
 
     def continued_code(self, continues):
@@ -830,6 +836,28 @@ class Master:
                 game.starting = False
             self.log(f'master: game {game.game_id}: the automatic start failed ({error.__class__.__name__})')
 
+    def api_turn(self, handler, route, query):
+        """POST /api/v1/games/<id>/turn: mint short-lived Cloudflare TURN credentials for the host (secret only)."""
+        body = handler.read_json()
+        given = self.credentials(handler, body)
+        with self.lock:
+            game = self.game_or_404(route['game'])
+            if not self.matches(given, game.secret):
+                raise ApiError(403, 'forbidden', 'TURN credentials require the game\'s secret')
+            if not self.turn_broker.enabled:
+                raise ApiError(503, 'turn_unavailable', 'TURN is not enabled on this server')
+            host = game.players.get(game.host_slot)
+            if host is not None:
+                self.saw(game, host, handler.ip)
+            game_id = game.game_id
+            peers = sorted({p.ip for p in game.players.values() if not p.host and udp.is_ipv4(p.ip)})
+        try:
+            creds = self.turn_broker.mint(game_id)
+        except turn_mod.TurnError as error:
+            self.log(f'master: game {game_id}: TURN credential mint failed ({error})')
+            raise ApiError(503, 'turn_failed', str(error)) from None
+        return {'turn': creds, 'peers': peers}
+
     def api_start(self, handler, route, query):
         body = handler.read_json()
         given = self.credentials(handler, body)
@@ -877,15 +905,16 @@ class Master:
                                                  + ', '.join(map(str, missing)))
             # the reach keys the host's lobby took check-ins with before the start (a host since 16 Dec; else none)
             reached = games.parse_reached(body.get('reached'))
-            mode = self.decide(game, handler.ip, reached)
+            turn_ep = self.parse(games.parse_turn, body.get('turn'))
+            mode = self.decide(game, handler.ip, reached, turn=turn_ep)
             if stand_in and mode != 'direct' and game.open_slots:
                 raise ApiError(409, 'stand_in', "a game with drop-in slots and without some of its players needs a direct start "
                                                 "(the server's drop-in relay cannot stand in for them)")
             game.gone_slots |= set(stand_in)
             game.stand_in = tuple(sorted(stand_in))
             game.starting = True
-        start = self.begin(game, mode, self.relay_host(handler))
-        return {'mode': start['mode'], 'load_at': start['load_at']}
+        start = self.begin(game, mode, self.relay_host(handler), turn=turn_ep)
+        return {'mode': start['mode'], 'load_at': start['load_at'], **({'path': start['path']} if start.get('path') else {})}
 
     def relay_host(self, handler):
         """The address players send to a master relay: --public-host, else the address this request reached."""
@@ -900,9 +929,10 @@ class Master:
         reached, when = record
         return reached and time.monotonic() - when <= self.limits.probe_valid_s
 
-    def decide(self, game, host_ip, reached=()):
+    def decide(self, game, host_ip, reached=(), turn=None):
         """direct or relay (docs/NETPLAY.md, "Starting a game" and "The connection path"); ApiError when the game can have
-        neither. Sets game.path: 'vlan' for a direct game whose players reach the host over a virtual LAN."""
+        neither. Sets game.path: 'vlan' for a direct game over virtual LAN, or 'turn' for a host-local relay bridged
+        through Cloudflare Realtime TURN (zero master relay ports used)."""
         game.path = ''
         direct_ok = bool(game.direct) and self.probe_passed(host_ip, game.direct)
         if game.want == 'direct' and not direct_ok:
@@ -913,6 +943,9 @@ class Master:
         if game.want == 'auto' and self.vlan_reached(game, reached):
             game.path = 'vlan'
             return 'direct'
+        if turn and self.turn_broker.enabled and not game.open_slots:
+            game.path = 'turn'
+            return 'relay'
         if self.options.relay_releases and game.release not in self.options.relay_releases:
             raise ApiError(409, 'incompatible', 'the server\'s relay runs release ' + ', '.join(self.options.relay_releases)
                                                 + f', the game {game.release}: host with reachable direct ports instead')
@@ -928,12 +961,17 @@ class Master:
         joiners = [player for player in game.players.values() if not player.host]
         return bool(joiners) and all(games.reach_key(player.ticket) in reached for player in joiners)
 
-    def begin(self, game, mode, relay_host):
-        """Start a decided game: a relay of the pool for relay mode, the start record for everyone, the load second."""
+    def begin(self, game, mode, relay_host, turn=None):
+        """Start a decided game: a relay of the pool for relay mode (or Cloudflare TURN when game.path == 'turn'),
+        the start record for everyone, the load second."""
         token = secrets.token_hex(16)
         relay = None
         try:
-            if mode == 'relay':
+            if mode == 'relay' and game.path == 'turn' and turn:
+                relay_info = {'host': turn['host'], 'port': turn['port'], 'token': token, 'region': 'turn'}
+                if game.adaptive:
+                    relay_info['adaptive'] = True
+            elif mode == 'relay':
                 region, site_host = self.choose_site(game)
                 relay_host = site_host or relay_host
                 if not udp.is_ipv4(relay_host):
@@ -962,8 +1000,8 @@ class Master:
                 now = time.time()
                 load_at = load_second(game.players.values(), now, self.limits)
                 game.start = {'load_at': load_at, 'relay': relay_info, 'mode': mode}
-                if mode == 'direct' and game.path:
-                    game.start['path'] = game.path   # 'vlan': over the host's virtual-LAN address (an older launcher ignores it)
+                if game.path and (mode == 'direct' or game.path == 'turn'):
+                    game.start['path'] = game.path
                 game.state = 'started'
                 game.mode = mode
                 game.relay = relay
@@ -975,7 +1013,8 @@ class Master:
             if relay:
                 self.stop_relay(game.game_id, relay)
             raise ApiError(404, 'not_found', 'the game ended while it was starting')
-        self.log(f'master: game {game.game_id} started: {mode}' + (f' ({game.path})' if game.path and mode == 'direct' else '')
+        self.log(f'master: game {game.game_id} started: {mode}'
+                 + (f' ({game.path})' if game.path else '')
                  + f', {len(game.players)} players, loads at {load_at}'
                  + (f', relay port {relay.port}' if relay else ''))
         return game.start
@@ -1601,6 +1640,7 @@ class Master:
             game.ended_files = dict(game.files)
             game.files = {}
             game.join_sizes = {}
+            self.turn_broker.forget(game.game_id)
             game.touch()
         serving = bool(relay) and relays.serves_after_host(relay.status_file)
         if serving:
@@ -1652,6 +1692,7 @@ ROUTES = (
     ('POST', re.compile(r'/api/v1/games/(?P<game>[^/]+)/join'), 'join'),
     ('GET', re.compile(r'/api/v1/games/(?P<game>[^/]+)/lobby'), 'lobby'),
     ('POST', re.compile(r'/api/v1/games/(?P<game>[^/]+)/ready'), 'ready'),
+    ('POST', re.compile(r'/api/v1/games/(?P<game>[^/]+)/turn'), 'turn'),
     ('POST', re.compile(r'/api/v1/games/(?P<game>[^/]+)/start'), 'start'),
     ('POST', re.compile(r'/api/v1/games/(?P<game>[^/]+)/heartbeat'), 'heartbeat'),
     ('POST', re.compile(r'/api/v1/games/(?P<game>[^/]+)/step'), 'step'),

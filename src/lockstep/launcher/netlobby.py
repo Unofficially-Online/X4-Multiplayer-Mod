@@ -2033,6 +2033,11 @@ def run_once(o, log=print, kept=None):
             session.kill(relay.pid)
         if relay_log is not None:
             relay_log.close()
+        if start is not None and getattr(start, 'turn_bridge', None) is not None:
+            try:
+                start.turn_bridge.close()
+            except OSError:
+                pass
         handed = start is not None and not start.late and hand_over(o, flow, lobby_game, result, log)
         finish(o, lobby_game, run_dir, state_file, result, log, keep=handed)
         if start is not None:   # a game was played: its automatic report (sent once nobody plays; report.py)

@@ -1104,7 +1104,8 @@ class JoinJob(netplay.Job):
         resync_row(self.flow.log, 'host_reached')
         # direct mode (11 Dec): a drop-in player joins on the host's own relay, its join files from the host's lobby port
         files_port = self.lobby_port(start, game) if game.get('late') and start['mode'] == 'direct' else 0
-        self.flow.log(f'netplay: the game starts in {start["mode"]} mode' + (' (virtual LAN)' if start.get('path') else '')
+        self.flow.log(f'netplay: the game starts in {start["mode"]} mode'
+                      + (' (virtual LAN)' if start.get('path') == 'vlan' else ' (Cloudflare TURN)' if start.get('path') == 'turn' else '')
                       + f': player {game["slot"]}, relay {relay_host}:'
                       f'{start["port"]}, ' + ('a drop-in join' if game.get('late') else f'load at {start["load_at"]}'))
         # the master's second by this PC's clock (armclock; a drop-in join has no load second)
@@ -1122,7 +1123,7 @@ class JoinJob(netplay.Job):
     def lobby_port(start, game):
         """The host's TCP lobby port of a direct game (its check-ins; the join files of its own relay's drop-in game)."""
         lan = game['info'].get('lan') if isinstance(game['info'].get('lan'), dict) else {}
-        return int(lan.get('tcp_port') or start['port'] + 1)
+        return int(lan.get('tcp_port') or start['port'])
 
     def take_master_slot(self, game, slot):
         """The page's Take this slot (SLOT|K) before the start: the master moves this player (first come). An older

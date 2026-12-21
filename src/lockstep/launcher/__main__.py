@@ -71,7 +71,8 @@ def run_master(args):
                                    echo_port=args.echo_port, relay_ports=(int(first), int(last)), data=args.data,
                                    limits=limits, public_host=args.public_host, public_prefix=args.public_prefix,
                                    trust_proxy=args.trust_proxy, relay_releases=tuple(args.relay_release),
-                                   relay_sites=tuple(relay_sites), vlan_path=not args.no_vlan_path)
+                                   relay_sites=tuple(relay_sites), vlan_path=not args.no_vlan_path,
+                                   turn_env=args.turn_env)
     return server.run(options)
 
 
@@ -261,6 +262,8 @@ def main(argv=None):
     ms.add_argument('--relays-max', type=int, default=32)
     ms.add_argument('--games-per-ip', type=int, default=4)
     ms.add_argument('--data-max-gib', type=float, default=8, help='every uploaded file together')
+    ms.add_argument('--turn-env', type=Path, default=None,
+                    help='path to Cloudflare TURN env file (CF_TURN_KEY_ID / CF_TURN_API_TOKEN); defaults to /etc/x4mp-master/turn.env if present')
 
     lb = sub.add_parser('lobby', help='open X4 in its main menu and choose there: Multiplayer, Host a game or Join a game '
                                       '(netplay: a code, the public list, the LAN; a kit with a server: Join)')
