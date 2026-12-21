@@ -26,6 +26,11 @@ use super::types::{
     MANAGER_LOCK, MAP, MAX_BATCHES, MODEL, NEW_AGENTS, OBJECT, PASS_TIME, PATH_FIRST, STRIDE, Task,
 };
 
+/// Base address of path_parallel's task table (C's `ppar_tasks`).
+pub fn tasks_table() -> Address {
+    tasks_base()
+}
+
 /// path_parallel's task `i` in its table (C's `&ppar_tasks[i]`).
 pub fn task_at(i: u32) -> Address {
     tasks_base().offset(i as usize * size_of::<Task>())

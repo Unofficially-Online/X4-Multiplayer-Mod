@@ -377,11 +377,11 @@ fn hold_ms() -> u32 {
     ms
 }
 
-/// The job on the pool helper: pins presentation lane once, runs picture with pres_context telemetry, then hold.
+/// The job on the pool helper: ensures presentation-lane pin once, runs picture with pres_context telemetry, then hold.
 fn job(first: usize, end: usize) {
     if first == 0 {
         let tid = os::thread_id();
-        if PRES_PINNED_TID.load(Relaxed) != tid {
+        if tid != super::pool::pres_pinned_tid() && PRES_PINNED_TID.load(Relaxed) != tid {
             let _ = perf_hooks::pin_pres_thread();
             PRES_PINNED_TID.store(tid, Relaxed);
         }

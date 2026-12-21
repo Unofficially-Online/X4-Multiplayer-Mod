@@ -181,6 +181,12 @@ fn pass_timings(t0: i64, t1: i64, t2: i64, t3: i64, t4: i64) {
     if STATE.alts.get() != 0 || STATE.now.get() != 0 {
         turn_timings(us(t0, t4));
     }
+    if t4 >= t0 {
+        crate::perf::step_breakdown::record_phase_qpc(
+            crate::perf::step_breakdown::Phase::Path,
+            (t4 - t0) as u64,
+        );
+    }
 }
 
 /// path_pass's own pass after the splice: RunPass's write lock taken back for its last walk (left by

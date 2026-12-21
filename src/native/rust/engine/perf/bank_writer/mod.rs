@@ -20,16 +20,16 @@ mod x4_needs;
 
 use core::ffi::c_void;
 use core::sync::atomic::{
-    AtomicBool, AtomicU32, AtomicU64,
+    AtomicU32, AtomicU64,
     Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
 
 use x4::data::{job_thread_manager, pathing_batch_job, thread_state};
 use x4::{Cell, Row, guard, image, os, thread, tls};
 
-use crate::perf::pose_guard;
+use crate::perf::{pose_guard, step_breakdown};
 
-use walk::{SNAP_MAX, SnapEntry, Walk};
+use walk::{Resolved, SNAP_MAX, SnapEntry, Walk};
 use x4_needs as n;
 
 /// Depth of the deferred calls below the pass root (galaxy 0, cluster 1, sector 2, zone 3, object 4).
@@ -40,10 +40,14 @@ const CAP: usize = 16384;
 const ARENA: usize = 1 << 16;
 /// Snapshots a pass can hold.
 const HEADS: usize = 8192;
-/// Fewer jobs than this run on the frame thread alone.
-const MIN_FORK: u32 = 8;
-/// X4 job threads asked to help (the frame thread drains too).
+/// Fewer jobs than this run directly on the frame thread (avoids thread-pool wakeup and join overhead).
+const MIN_FORK: u32 = 16;
+/// Target deferred subtrees per helper thread when scaling helpers up to `HELPERS`.
+const JOBS_PER_HELPER: u32 = 16;
+/// Maximum X4 job threads asked to help (the frame thread drains too).
 const HELPERS: u32 = 7;
+/// Brief spin-wait iterations in `join()` before yielding the thread quantum with `SwitchToThread`.
+const JOIN_SPINS: u32 = 64;
 /// Gate ticks after the world turns live (a load, a Resync, a join) whose passes stay X4's own: the first pass
 /// after a save load empties the load's one-shot lists (about 421,000 at bkL) all at once.
 const SETTLE_TICKS: u64 = 2;
@@ -55,11 +59,15 @@ type Queue = extern "C" fn(*mut c_void, *mut c_void, *mut c_void, u32, u32) -> i
 const UNREAD: u32 = u32::MAX;
 /// X4MP_BANK_PAR.
 static PAR: AtomicU32 = AtomicU32::new(UNREAD);
-/// Set while X4's outer pass runs in mode 1: calls at DEFER_DEPTH are recorded.
-static COLLECT: AtomicBool = AtomicBool::new(false);
+/// Frame-thread-only flag set while X4's outer pass runs: calls at `DEFER_DEPTH` are recorded (zero atomic fences).
+static COLLECT: Cell<bool> = Cell::new(false);
+/// Cached resolved X4 addresses for the active image base (refreshed once per image base).
+static RESOLVED: Cell<Resolved> = Cell::new(Resolved::EMPTY);
 
-/// The deferred calls (component, snapshot index).
-static JOBS: Cell<[(usize, u32); CAP]> = Cell::new([(0, 0); CAP]);
+/// The deferred calls (component, snapshot index, heavy subtree hint for LPT scheduling).
+static JOBS: Cell<[(usize, u32, bool); CAP]> = Cell::new([(0, 0, false); CAP]);
+/// Parallel claim permutation (heavy subtrees first, preserving each job's original index for deterministic free order).
+static ORDER: Cell<[u32; CAP]> = Cell::new([0; CAP]);
 /// Number deferred this pass.
 static COUNT: Cell<u32> = Cell::new(0);
 /// Snapshot entries.
@@ -80,6 +88,17 @@ static CONTEXT: Cell<[u64; 4]> = Cell::new([0; 4]);
 static WORK: Work = Work::new();
 /// Pass generation (a late job of an old pass reads nothing).
 static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// Frame-thread-only per-pass defer accumulators (flushed once per pass into the shared atomics).
+static PASS_DEFERRED: Cell<u64> = Cell::new(0);
+/// Frame-thread-only per-pass gate-skip accumulator.
+static PASS_GATE_SKIPS: Cell<u64> = Cell::new(0);
+/// Frame-thread-only per-pass in-place accumulator.
+static PASS_IN_PLACE: Cell<u64> = Cell::new(0);
+/// Frame-thread-only per-pass snapshot accumulator.
+static PASS_SNAPSHOTS: Cell<u64> = Cell::new(0);
+/// Frame-thread-only per-pass handed-back accumulator.
+static PASS_HANDED_BACK: Cell<u64> = Cell::new(0);
 
 /// Counters (fields bw_*).
 static PASSES: AtomicU64 = AtomicU64::new(0);
@@ -121,14 +140,14 @@ static SITE_REFUSALS: AtomicU64 = AtomicU64::new(0);
 static UNMAPPED: AtomicU32 = AtomicU32::new(UNREAD);
 /// Passes run as X4's own because an RVA of the writer is unmapped on the running build (it never reads one).
 static UNMAPPED_REFUSALS: AtomicU64 = AtomicU64::new(0);
-/// Time the frame thread waited for helpers after closing a pass, ns.
-static JOIN_NS: AtomicU64 = AtomicU64::new(0);
-/// Time from the end of X4's pass to the end of the join, ns.
-static JOBS_NS: AtomicU64 = AtomicU64::new(0);
-/// Outer pass clocks by mode (off, writer, unused (the bg line's verify), serial writer): passes and ns.
+/// Time the frame thread waited for helpers after closing a pass, in raw QPC ticks (converted to ns in `fields`).
+static JOIN_TICKS: AtomicU64 = AtomicU64::new(0);
+/// Time from the end of X4's pass to the end of the join, in raw QPC ticks (converted to ns in `fields`).
+static JOBS_TICKS: AtomicU64 = AtomicU64::new(0);
+/// Outer pass clocks by mode (off, writer, unused (the bg line's verify), serial writer): passes.
 static PASS_N: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-/// The same passes' time by mode, ns.
-static PASS_NS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// The same passes' time by mode, in raw QPC ticks (converted to ns in `fields`).
+static PASS_TICKS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// A setting's mode from its length `k` and first byte: `unset` when the key is unset (k 0), the digit 0..=`max`,
 /// 0 for any other text.
@@ -156,6 +175,7 @@ fn read(slot: &AtomicU32, key: &core::ffi::CStr, max: u8, unset: u32) -> u32 {
 }
 
 /// X4MP_BANK_PAR: on by default (unset is 1, the parallel writer); '=0' turns it off.
+#[inline]
 fn par() -> u32 {
     read(&PAR, crate::perf::switches::BANK_PAR, 2, 1)
 }
@@ -166,6 +186,7 @@ fn first_unmapped(needs: &[(&str, u32)], mapped: impl Fn(u32) -> bool) -> u32 {
 }
 
 /// The running build's table maps every RVA of the writer (else it never arms; bw_status names the first missing).
+#[inline]
 fn rvas_mapped() -> bool {
     let mut u = UNMAPPED.load(Acquire);
     if u == UNREAD {
@@ -175,56 +196,58 @@ fn rvas_mapped() -> bool {
     u == 0
 }
 
-/// BuildCache's PropagateCacheFlags sites hold X4's direct call (nothing routes them).
-fn sites_plain() -> bool {
-    let target = image::address(n::PROPAGATE_CACHE_FLAGS).value();
-    n::PCF_SITES.iter().all(|&rva| {
-        let at = image::address(rva);
-        at.read::<u8>() == Some(0xe8)
-            && at
-                .offset(1)
-                .read::<i32>()
-                .is_some_and(|rel| (at.value() as i64 + 5 + i64::from(rel)) as usize == target)
-    })
+/// Return cached resolved X4 addresses for the active image base, populating them once on first use.
+#[inline]
+fn resolved() -> Resolved {
+    let base = image::base() as usize;
+    let cached = RESOLVED.get();
+    if cached.base == base && base != 0 {
+        return cached;
+    }
+    let fresh = Resolved::load(base);
+    RESOLVED.set(fresh);
+    fresh
 }
 
 /// From the scope wrapper's BuildCache entry on the frame thread, before X4's body: true when the call was taken
 /// (deferred, or X4's gate is shut so its body would do nothing) and X4's body must not run.
 pub(crate) fn defer(component: usize, depth: i64) -> bool {
-    if depth != DEFER_DEPTH || !COLLECT.load(Relaxed) {
+    if depth != DEFER_DEPTH || !COLLECT.get() {
         return false;
     }
-    if !walk::gate_open(component) {
-        GATE_SKIPS.fetch_add(1, Relaxed);
+    let res = RESOLVED.get();
+    if !res.gate_open(component) {
+        PASS_GATE_SKIPS.set(PASS_GATE_SKIPS.get() + 1);
         return true;
     }
     let n = COUNT.get();
     if n as usize >= CAP {
-        IN_PLACE.fetch_add(1, Relaxed);
+        PASS_IN_PLACE.set(PASS_IN_PLACE.get() + 1);
         return false;
     }
     // The queues after the join hold every removal of the deferred subtrees by construction: a subtree whose
     // specifications would not fit runs X4's own body here (X4 frees its lists and counts its ancestors down at once).
     let below = walk::specs_below(component);
     let Some(used) = walk::admit(BUDGET_USED.get(), below, walk::CAPACITY as u64) else {
-        HANDED_BACK.fetch_add(1, Relaxed);
+        PASS_HANDED_BACK.set(PASS_HANDED_BACK.get() + 1);
         if !BUDGET_HIT.get() {
             BUDGET_HIT.set(true);
             HANDED_PASSES.fetch_add(1, Relaxed);
         }
         return false;
     };
-    let key = walk::stack_key();
+    let (bank, now) = PASS.get();
+    let key = res.stack_key();
     let mut index = SNAPS_N.get();
     if index == 0 || LAST_KEY.get() != key {
         let mut snap = [SnapEntry::EMPTY; SNAP_MAX];
         let start = ARENA_N.get();
-        let Some((k, total, tcount)) = walk::from_globals(PASS.get().1, &mut snap) else {
-            IN_PLACE.fetch_add(1, Relaxed);
+        let Some((k, total, tcount)) = res.from_globals(now, &mut snap) else {
+            PASS_IN_PLACE.set(PASS_IN_PLACE.get() + 1);
             return false;
         };
         if index >= HEADS || start + k > ARENA {
-            IN_PLACE.fetch_add(1, Relaxed);
+            PASS_IN_PLACE.set(PASS_IN_PLACE.get() + 1);
             return false;
         }
         for (j, e) in snap[..k].iter().enumerate() {
@@ -235,13 +258,44 @@ pub(crate) fn defer(component: usize, depth: i64) -> bool {
         index += 1;
         SNAPS_N.set(index);
         LAST_KEY.set(key);
-        SNAPSHOTS.fetch_add(1, Relaxed);
+        PASS_SNAPSHOTS.set(PASS_SNAPSHOTS.get() + 1);
     }
-    JOBS.set_at(n as usize, (component, (index - 1) as u32));
+    let heavy = walk::is_heavy(component, bank, below);
+    JOBS.set_at(n as usize, (component, (index - 1) as u32, heavy));
     COUNT.set(n + 1);
     BUDGET_USED.set(used);
-    DEFERRED.fetch_add(1, Relaxed);
+    PASS_DEFERRED.set(PASS_DEFERRED.get() + 1);
     true
+}
+
+/// Flush the frame-thread-only per-pass defer counters once into the shared telemetry atomics.
+#[inline]
+fn flush_pass_counters() {
+    let d = PASS_DEFERRED.get();
+    if d != 0 {
+        PASS_DEFERRED.set(0);
+        DEFERRED.fetch_add(d, Relaxed);
+    }
+    let g = PASS_GATE_SKIPS.get();
+    if g != 0 {
+        PASS_GATE_SKIPS.set(0);
+        GATE_SKIPS.fetch_add(g, Relaxed);
+    }
+    let p = PASS_IN_PLACE.get();
+    if p != 0 {
+        PASS_IN_PLACE.set(0);
+        IN_PLACE.fetch_add(p, Relaxed);
+    }
+    let s = PASS_SNAPSHOTS.get();
+    if s != 0 {
+        PASS_SNAPSHOTS.set(0);
+        SNAPSHOTS.fetch_add(s, Relaxed);
+    }
+    let h = PASS_HANDED_BACK.get();
+    if h != 0 {
+        PASS_HANDED_BACK.set(0);
+        HANDED_BACK.fetch_add(h, Relaxed);
+    }
 }
 
 /// From the scope wrapper around an outermost BuildCache pass on the frame thread: X4's pass (`call`), with the
@@ -259,22 +313,23 @@ pub(crate) fn outer(bank: u64, now: f64, call: impl FnOnce() -> u64) -> u64 {
         LOAD_SKIPS.fetch_add(1, Relaxed);
         return call();
     }
-    let start = os::now_ns();
-    let mode = if p != 0 && sites_plain() {
+    let res = resolved();
+    let start = os::performance_counter() as u64;
+    let mode = if res.sites_plain() {
         if p == 2 { 3 } else { 1 }
     } else {
-        if p != 0 {
-            SITE_REFUSALS.fetch_add(1, Relaxed);
-        }
+        SITE_REFUSALS.fetch_add(1, Relaxed);
         0
     };
     let result = match mode {
-        1 => writer(bank as u32, now, call, false),
-        3 => writer(bank as u32, now, call, true),
+        1 => writer(bank as u32, now, &res, call, false),
+        3 => writer(bank as u32, now, &res, call, true),
         _ => call(),
     };
+    let elapsed = (os::performance_counter() as u64).wrapping_sub(start);
     PASS_N[mode].fetch_add(1, Relaxed);
-    PASS_NS[mode].fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    PASS_TICKS[mode].fetch_add(elapsed, Relaxed);
+    step_breakdown::record_bcache_qpc(elapsed);
     result
 }
 
@@ -292,9 +347,32 @@ fn settled(live: bool, tick: u64) -> bool {
     tick >= SETTLE_UNTIL.get()
 }
 
+/// Build an LPT-first parallel claim permutation: heavy subtrees first, light subtrees second,
+/// preserving relative order within each bucket. Every original index `0..count` appears exactly once.
+fn build_lpt_order(count: usize, is_heavy: impl Fn(usize) -> bool, mut emit: impl FnMut(usize, u32)) {
+    let mut k = 0usize;
+    for i in 0..count {
+        if is_heavy(i) {
+            emit(k, i as u32);
+            k += 1;
+        }
+    }
+    for i in 0..count {
+        if !is_heavy(i) {
+            emit(k, i as u32);
+            k += 1;
+        }
+    }
+}
+
+/// Populate the static `ORDER` claim table for a parallel pass of `count` jobs (heavy subtrees first).
+fn prepare_parallel_order(count: u32) {
+    build_lpt_order(count as usize, |i| JOBS.at(i).2, |slot, job| ORDER.set_at(slot, job));
+}
+
 /// Mode 1: X4's pass with the deferral, then the deferred subtrees on the job threads and here, joined. `serial`
 /// (X4MP_BANK_PAR 2, row index 3): the same, no helper queued: the frame thread drains every job in the same order.
-fn writer(bank: u32, now: f64, call: impl FnOnce() -> u64, serial: bool) -> u64 {
+fn writer(bank: u32, now: f64, res: &Resolved, call: impl FnOnce() -> u64, serial: bool) -> u64 {
     let block = tls::x4_block();
     if block.is_null() || block.offset(thread_state::INITIALIZED).load_plain::<u8>() == 0 {
         REFUSED.fetch_add(1, Relaxed);
@@ -307,42 +385,58 @@ fn writer(bank: u32, now: f64, call: impl FnOnce() -> u64, serial: bool) -> u64 
     SNAPS_N.set(0);
     BUDGET_USED.set(0);
     BUDGET_HIT.set(false);
-    COLLECT.store(true, Release);
-    let result = guard::finally(call, || COLLECT.store(false, Release));
+    COLLECT.set(true);
+    let result = guard::finally(call, || COLLECT.set(false));
+    flush_pass_counters();
     let count = COUNT.get();
     if count == 0 {
         return result;
     }
-    let start = os::now_ns();
-    CONTEXT.set([
-        block.offset(thread_state::GAME_TIME).load_plain(),
-        block.offset(thread_state::PREVIOUS_TIME).load_plain(),
-        block.offset(thread_state::RNG_STATE).load_plain(),
-        u64::from(block.offset(thread_state::VIEW_SELECTOR).load_plain::<u32>()),
-    ]);
-    let generation = GENERATION.fetch_add(1, Relaxed).wrapping_add(1).max(1);
-    let fork = forks(count, serial);
-    pose_guard::during(pose_guard::User::BankWriter, || {
-        WORK.open(generation, count);
-        guard::finally(
-            || {
-                if fork {
-                    submit(generation, count);
-                }
-                OWNER.fetch_add(drain(), Relaxed);
-            },
-            join,
-        );
-    });
+    let start = os::performance_counter() as u64;
+    let n_helpers = helpers_for(count, serial);
+    if n_helpers == 0 {
+        // Fast serial path (tiny pass < MIN_FORK or serial mode): zero thread-pool, Work, pose_guard, or join overhead.
+        OWNER.fetch_add(drain_serial(count, res), Relaxed);
+    } else {
+        CONTEXT.set([
+            block.offset(thread_state::GAME_TIME).load_plain(),
+            block.offset(thread_state::PREVIOUS_TIME).load_plain(),
+            block.offset(thread_state::RNG_STATE).load_plain(),
+            u64::from(block.offset(thread_state::VIEW_SELECTOR).load_plain::<u32>()),
+        ]);
+        prepare_parallel_order(count);
+        let generation = GENERATION.fetch_add(1, Relaxed).wrapping_add(1).max(1);
+        pose_guard::during(pose_guard::User::BankWriter, || {
+            WORK.open(generation, count);
+            guard::finally(
+                || {
+                    submit(generation, count, n_helpers);
+                    OWNER.fetch_add(drain(res), Relaxed);
+                },
+                join,
+            );
+        });
+    }
     walk::apply_queued();
-    walk::free_queued();
-    JOBS_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+    walk::free_queued(res);
+    JOBS_TICKS.fetch_add((os::performance_counter() as u64).wrapping_sub(start), Relaxed);
     result
 }
 
+/// Number of helper threads to queue for `count` deferred jobs (0 below `MIN_FORK` or in serial mode).
+#[inline]
+fn helpers_for(count: u32, serial: bool) -> u32 {
+    if serial || count < MIN_FORK {
+        0
+    } else {
+        (count / JOBS_PER_HELPER).clamp(1, HELPERS)
+    }
+}
+
 /// Helpers are queued for a pass of `count` jobs (never in the serial mode).
+#[cfg(test)]
 fn forks(count: u32, serial: bool) -> bool {
-    !serial && count >= MIN_FORK
+    helpers_for(count, serial) > 0
 }
 
 /// Active thread-ID slots currently inside `bank_writer::drain()` (`Walk::build`).
@@ -381,24 +475,46 @@ fn walk_tid_leave(slot: Option<usize>) {
     }
 }
 
-/// Run claimed jobs until none is left.
-fn drain() -> u64 {
+/// Drain every deferred job `0..count` directly on the frame thread in exact X4 order (no `Work` atomics).
+fn drain_serial(count: u32, res: &Resolved) -> u64 {
+    let (bank, now) = PASS.get();
+    let tid_slot = walk_tid_enter(os::thread_id());
+    guard::finally(
+        || {
+            let mut walk = Walk::for_pass(bank, now, res);
+            for job_idx in 0..count {
+                let (component, s, _) = JOBS.at(job_idx as usize);
+                let (start, len, total, tcount) = SNAPS.at(s as usize);
+                walk.run_job(component, job_idx, s, start as usize, len as usize, total, tcount, |k| {
+                    ARENA_E.at(k)
+                });
+            }
+            walk.flush_stats();
+        },
+        || walk_tid_leave(tid_slot),
+    );
+    u64::from(count)
+}
+
+/// Run claimed jobs until none is left (reuses one `Walk` state per thread across the pass).
+fn drain(res: &Resolved) -> u64 {
     let (bank, now) = PASS.get();
     let count = COUNT.get();
     let mut done = 0;
     let tid_slot = walk_tid_enter(os::thread_id());
     guard::finally(
         || {
-            while let Some(i) = WORK.take(count) {
-                let (component, s) = JOBS.at(i);
+            let mut walk = Walk::for_pass(bank, now, res);
+            while let Some(slot) = WORK.take(count) {
+                let job_idx = ORDER.at(slot);
+                let (component, s, _) = JOBS.at(job_idx as usize);
                 let (start, len, total, tcount) = SNAPS.at(s as usize);
-                let mut snap = [SnapEntry::EMPTY; SNAP_MAX];
-                for (j, e) in snap.iter_mut().enumerate().take(len as usize) {
-                    *e = ARENA_E.at(start as usize + j);
-                }
-                Walk::new(bank, now, &snap[..len as usize], total, tcount, i as u32).build(component);
+                walk.run_job(component, job_idx, s, start as usize, len as usize, total, tcount, |k| {
+                    ARENA_E.at(k)
+                });
                 done += 1;
             }
+            walk.flush_stats();
         },
         || walk_tid_leave(tid_slot),
     );
@@ -435,8 +551,9 @@ extern "C" fn helper(token: *mut c_void) {
                 block.offset(words[2]).store_plain(w[2]);
                 block.offset(words[3]).store_plain(w[3] as u32);
             };
+            let res = RESOLVED.get();
             put(CONTEXT.get());
-            let k = guard::finally(drain, || put(saved));
+            let k = guard::finally(|| drain(&res), || put(saved));
             WORKER.fetch_add(k, Relaxed);
             USED.fetch_add(u64::from(k != 0), Relaxed);
         },
@@ -444,8 +561,8 @@ extern "C" fn helper(token: *mut c_void) {
     );
 }
 
-/// Queue helper jobs on X4's job thread manager (the path pass's thunk and payload).
-fn submit(generation: u32, count: u32) {
+/// Queue up to `n_helpers` helper jobs on X4's job thread manager (the path pass's thunk and payload).
+fn submit(generation: u32, count: u32, n_helpers: u32) {
     let manager = image::load_value::<usize>(&job_thread_manager::global::INSTANCE) as *mut c_void;
     if manager.is_null() {
         REFUSED.fetch_add(1, Relaxed);
@@ -456,7 +573,8 @@ fn submit(generation: u32, count: u32) {
     let mut payload = [0usize; job_thread_manager::proposed::PAYLOAD_BYTES as usize / size_of::<usize>()];
     payload[0] = generation as usize;
     payload[1] = helper as *const () as usize;
-    for _ in 0..HELPERS.min(count.saturating_sub(1)) {
+    let mut queued = 0u64;
+    for _ in 0..n_helpers.min(count.saturating_sub(1)) {
         if WORK.next.load(Relaxed) >= count {
             break;
         }
@@ -464,18 +582,31 @@ fn submit(generation: u32, count: u32) {
             REFUSED.fetch_add(1, Relaxed);
             break;
         }
-        QUEUED.fetch_add(1, Relaxed);
+        queued += 1;
+    }
+    if queued != 0 {
+        QUEUED.fetch_add(queued, Relaxed);
     }
 }
 
-/// Close the pass and wait for every admitted helper.
+/// Close the pass and wait for every admitted helper (brief pause spin before OS yield to avoid tail stalls).
 fn join() {
     WORK.close();
-    let tail = os::now_ns();
-    while !WORK.joined() {
-        thread::switch_to_thread();
+    if WORK.joined() {
+        return;
     }
-    JOIN_NS.fetch_add(os::now_ns().saturating_sub(tail), Relaxed);
+    let tail = os::performance_counter() as u64;
+    let mut spins = 0u32;
+    while !WORK.joined() {
+        if spins < JOIN_SPINS {
+            core::hint::spin_loop();
+            spins += 1;
+        } else {
+            thread::switch_to_thread();
+            spins = 0;
+        }
+    }
+    JOIN_TICKS.fetch_add((os::performance_counter() as u64).wrapping_sub(tail), Relaxed);
 }
 
 /// Fields bw_* (the perf status row), once the switch was read.
@@ -483,11 +614,12 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     if PAR.load(Relaxed) == UNREAD {
         return;
     }
+    let freq = step_breakdown::qpc_freq();
     let par = PAR.load(Relaxed);
     row.u64("bw_par", if par == UNREAD { 0 } else { u64::from(par) });
     for (i, name) in ["bw_off", "bw_on", "bw_ver", "bw_ser"].into_iter().enumerate() {
         row.key_join(name, "_n").append_u64(PASS_N[i].load(Relaxed));
-        row.key_join(name, "_ns").append_u64(PASS_NS[i].load(Relaxed));
+        row.key_join(name, "_ns").append_u64(step_breakdown::qpc_to_ns(PASS_TICKS[i].load(Relaxed), freq));
     }
     row.u64("bw_passes", PASSES.load(Relaxed));
     row.u64("bw_deferred", DEFERRED.load(Relaxed));
@@ -505,8 +637,8 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         row.key("bw_status").append_text("refused:unmapped:").append_text(n::RVAS[u as usize - 1].0);
     }
     row.u64("bw_unmapped_refusals", UNMAPPED_REFUSALS.load(Relaxed));
-    row.u64("bw_jobs_ns", JOBS_NS.load(Relaxed));
-    row.u64("bw_join_ns", JOIN_NS.load(Relaxed));
+    row.u64("bw_jobs_ns", step_breakdown::qpc_to_ns(JOBS_TICKS.load(Relaxed), freq));
+    row.u64("bw_join_ns", step_breakdown::qpc_to_ns(JOIN_TICKS.load(Relaxed), freq));
     row.u64("bw_bodies", walk::BODIES.load(Relaxed));
     row.u64("bw_calls", walk::CALLS.load(Relaxed));
     row.u64("bw_limits", walk::LIMITS.load(Relaxed));
@@ -626,7 +758,7 @@ mod tests {
         assert!(settled(true, 3001 + SETTLE_TICKS));
     }
 
-    /// Value 1 forks from MIN_FORK jobs; value 2 never does.
+    /// Value 1 forks from MIN_FORK jobs and scales helpers cleanly; value 2 never does.
     #[test]
     fn serial_queues_no_helper() {
         // X4MP_BANK_PAR 1 forks from MIN_FORK jobs on; 2 never does, at any size.
@@ -634,6 +766,24 @@ mod tests {
         assert!(!forks(MIN_FORK - 1, false));
         assert!(!forks(MIN_FORK, true));
         assert!(!forks(CAP as u32, true));
+        // Adaptive helper scaling: small parallel batches don't wake all 7 helpers; full galaxy passes do.
+        assert_eq!(helpers_for(0, false), 0);
+        assert_eq!(helpers_for(MIN_FORK - 1, false), 0);
+        assert_eq!(helpers_for(MIN_FORK, false), 1);
+        assert_eq!(helpers_for(32, false), 2);
+        assert_eq!(helpers_for(48, false), 3);
+        assert_eq!(helpers_for(112, false), HELPERS);
+        assert_eq!(helpers_for(350, false), HELPERS);
+        assert_eq!(helpers_for(350, true), 0);
+    }
+
+    /// LPT ordering puts heavy subtrees first while preserving every job index exactly once for deterministic frees.
+    #[test]
+    fn lpt_order_schedules_heavy_subtrees_first_as_bijection() {
+        let heavy = [false, true, false, false, true, false, true, false];
+        let mut order = [0u32; 8];
+        build_lpt_order(heavy.len(), |i| heavy[i], |slot, job| order[slot] = job);
+        assert_eq!(order, [1, 4, 6, 0, 2, 3, 5, 7]);
     }
 
     /// Value 2's frame thread alone drains every job once, in value 1's claim order.

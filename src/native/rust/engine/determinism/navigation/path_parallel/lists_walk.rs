@@ -21,16 +21,38 @@ pub(super) const BATCH_MEMBERS: usize = 8;
 /// UpdateBatch's full updates when path_budget gives none.
 const FULL_DEFAULT: u64 = 100;
 
-/// The node after `node` in a batch's ring, the sentinel skipped.
-fn after(node: usize, sentinel: usize) -> usize {
-    let next = Address::new(node).offset(NODE_NEXT).load_plain::<usize>();
-    if next == sentinel { Address::new(sentinel).offset(NODE_NEXT).load_plain::<usize>() } else { next }
+/// Compact hot cursor for one active batch in `rounds()` (avoids 6 parallel stack arrays and indirection).
+#[derive(Clone, Copy)]
+struct BatchCursor {
+    /// Current node in the batch's ring.
+    node: usize,
+    /// Batch sentinel node address.
+    sentinel: usize,
+    /// First real node after the sentinel (hoisted once in `heads()`).
+    sentinel_next: usize,
+    /// Next task write slot (`first + i`).
+    at: u32,
+    /// Remaining nodes to walk in this batch.
+    rem: u32,
+    /// Batch index (`0..MAX_BATCHES`).
+    batch: u16,
+    /// Batch kind byte (`0` or `1`).
+    kind: u8,
+    /// Current cheap flag (`0` full, `1` cheap; only used when `now == 0`).
+    cheap: u8,
 }
 
-/// The batches' heads laid out (first task, count, start node, chain); false when one does not fit the
-/// tables.
-fn heads(node_of: &mut [usize], sentinel_of: &mut [usize]) -> (bool, u32) {
+impl BatchCursor {
+    const EMPTY: Self =
+        Self { node: 0, sentinel: 0, sentinel_next: 0, at: 0, rem: 0, batch: 0, kind: 0, cheap: 0 };
+}
+
+/// The batches' heads laid out (first task, count, start node, chain) and compact active cursors built;
+/// false when one does not fit the tables.
+fn heads(cursors: &mut [BatchCursor; MAX_BATCHES]) -> (bool, u32, usize) {
+    let tick = gate::tick();
     let mut t = 0u32;
+    let mut active_len = 0usize;
     for b in 0..STATE.pass_batches.get() as usize {
         let mut j = STATE.jobs.at(b);
         let batch = Address::new(j.batch);
@@ -39,10 +61,11 @@ fn heads(node_of: &mut [usize], sentinel_of: &mut [usize]) -> (bool, u32) {
         let mut node = batch.offset(pathing_batch::RESUME_NODE).load_plain::<usize>();
         if sentinel == 0 || members > MAX_TASKS as u64 || u64::from(t) + members > MAX_TASKS as u64 {
             stage_set(c"walk_size");
-            return (false, t);
+            return (false, t, 0);
         }
+        let sentinel_next = Address::new(sentinel).offset(NODE_NEXT).load_plain::<usize>();
         if node == sentinel {
-            node = Address::new(sentinel).offset(NODE_NEXT).load_plain::<usize>();
+            node = sentinel_next;
         }
         j.start = node;
         j.first = t;
@@ -50,85 +73,119 @@ fn heads(node_of: &mut [usize], sentinel_of: &mut [usize]) -> (bool, u32) {
         j.cursor_after = 0;
         j.unmapped_first = u32::MAX;
         j.members = members;
-        j.chain = lockstep::seed(TRAVEL_DOMAIN, gate::tick(), u64::from(j.ordinal), 0, 0, 0);
+        j.chain = lockstep::seed(TRAVEL_DOMAIN, tick, u64::from(j.ordinal), 0, 0, 0);
         STATE.jobs.set_at(b, j);
-        node_of[b] = node;
-        sentinel_of[b] = sentinel;
+        if members != 0 {
+            if node != 0 {
+                prefetch(Address::new(node));
+            }
+            cursors[active_len] = BatchCursor {
+                node,
+                sentinel,
+                sentinel_next,
+                at: t,
+                rem: members as u32,
+                batch: b as u16,
+                kind: batch.load_plain::<u8>(),
+                cheap: 0,
+            };
+            active_len += 1;
+        }
         t += members as u32;
     }
-    (true, t)
+    (true, t, active_len)
 }
 
 /// One node of every active batch per round into the tasks, compacting exhausted batches out in order.
-fn rounds(node_of: &mut [usize], sentinel_of: &[usize]) -> bool {
+fn rounds(cursors: &mut [BatchCursor; MAX_BATCHES], mut active_len: usize) -> bool {
+    let now = STATE.now.get();
+    let tasks_base = Address::new(STATE.tables.tasks.get() as usize);
+    if now != 0 {
+        // Keyed-turns hot path (100% of MP ticks): `cheap` is decided in `leaders_and_turns`, never here.
+        while active_len != 0 {
+            let mut next_len = 0usize;
+            for a in 0..active_len {
+                let mut cur = cursors[a];
+                let node = cur.node;
+                let agent = if node == 0 {
+                    0
+                } else {
+                    Address::new(node).offset(pathing_list_node::proposed::AGENT).load_plain::<usize>()
+                };
+                if node == 0 || node == cur.sentinel || agent == 0 {
+                    stage_set(c"walk");
+                    return false;
+                }
+                tasks_base.offset(cur.at as usize * size_of::<Task>()).store_plain(Task {
+                    agent,
+                    node,
+                    list: List { head: 0, size: 0 },
+                    next: u32::MAX,
+                    batch: cur.batch,
+                    cheap: 0,
+                    mapped: 0,
+                });
+                let rem = cur.rem - 1;
+                if rem != 0 {
+                    let raw_next = Address::new(node).offset(NODE_NEXT).load_plain::<usize>();
+                    let next = if raw_next == cur.sentinel { cur.sentinel_next } else { raw_next };
+                    prefetch(Address::new(next));
+                    cur.node = next;
+                    cur.at += 1;
+                    cur.rem = rem;
+                    cursors[next_len] = cur;
+                    next_len += 1;
+                }
+            }
+            active_len = next_len;
+        }
+        return true;
+    }
     let n_full = match c_api::pbud_n() {
         0 => FULL_DEFAULT,
         n => u64::from(n),
     };
-    let batches = STATE.pass_batches.get() as usize;
-    let now = STATE.now.get();
-    let tasks_base = Address::new(STATE.tables.tasks.get() as usize);
-    let mut first_of = [0u32; MAX_BATCHES];
-    let mut count_of = [0u32; MAX_BATCHES];
-    let mut kind_of = [0u8; MAX_BATCHES];
-    let mut active = [0usize; MAX_BATCHES];
-    let mut active_len = 0usize;
-    for b in 0..batches {
-        let j = STATE.jobs.at(b);
-        first_of[b] = j.first;
-        count_of[b] = j.count;
-        kind_of[b] = Address::new(j.batch).load_plain::<u8>();
-        if j.count != 0 {
-            active[active_len] = b;
-            active_len += 1;
-        }
-    }
-    let mut cheap_of = [0u8; MAX_BATCHES];
     let mut i = 0u32;
     while active_len != 0 {
         let mut next_len = 0usize;
         for a in 0..active_len {
-            let b = active[a];
-            let sentinel = sentinel_of[b];
-            let mut node = node_of[b];
-            if node == sentinel {
-                node = Address::new(sentinel).offset(NODE_NEXT).load_plain::<usize>();
-            }
+            let mut cur = cursors[a];
+            let node = cur.node;
             let agent = if node == 0 {
                 0
             } else {
                 Address::new(node).offset(pathing_list_node::proposed::AGENT).load_plain::<usize>()
             };
-            if node == 0 || node == sentinel || agent == 0 {
+            if node == 0 || node == cur.sentinel || agent == 0 {
                 stage_set(c"walk");
                 return false;
             }
-            let at = first_of[b] + i;
-            let cheap = cheap_of[b];
-            tasks_base.offset(at as usize * size_of::<Task>()).store_plain(Task {
+            let cheap = cur.cheap;
+            tasks_base.offset(cur.at as usize * size_of::<Task>()).store_plain(Task {
                 agent,
                 node,
                 list: List { head: 0, size: 0 },
                 next: u32::MAX,
-                batch: b as u16,
+                batch: cur.batch,
                 cheap,
                 mapped: 0,
             });
-            let next = after(node, sentinel);
-            if now == 0
-                && cheap == 0
-                && (kind_of[b] == 0 || i > KIND1_KEPT)
-                && u64::from(i) >= n_full.wrapping_sub(1)
-            {
-                cheap_of[b] = 1;
+            let raw_next = Address::new(node).offset(NODE_NEXT).load_plain::<usize>();
+            let next = if raw_next == cur.sentinel { cur.sentinel_next } else { raw_next };
+            if cheap == 0 && (cur.kind == 0 || i > KIND1_KEPT) && u64::from(i) >= n_full.wrapping_sub(1) {
+                cur.cheap = 1;
+                let b = usize::from(cur.batch);
                 let mut j = STATE.jobs.at(b);
                 j.cursor_after = next;
                 STATE.jobs.set_at(b, j);
             }
-            node_of[b] = next;
-            if i + 1 < count_of[b] {
+            let rem = cur.rem - 1;
+            if rem != 0 {
                 prefetch(Address::new(next));
-                active[next_len] = b;
+                cur.node = next;
+                cur.at += 1;
+                cur.rem = rem;
+                cursors[next_len] = cur;
                 next_len += 1;
             }
         }
@@ -143,11 +200,10 @@ fn rounds(node_of: &mut [usize], sentinel_of: &[usize]) -> bool {
 pub fn walk_lists() -> bool {
     let q0 = os::performance_counter();
     let walked = guard::catch(Filter::Any, || {
-        let mut node_of = [0usize; MAX_BATCHES];
-        let mut sentinel_of = [0usize; MAX_BATCHES];
-        let (ok, t) = heads(&mut node_of, &mut sentinel_of);
+        let mut cursors = [BatchCursor::EMPTY; MAX_BATCHES];
+        let (ok, t, active_len) = heads(&mut cursors);
         STATE.now.set(period());
-        (ok && rounds(&mut node_of, &sentinel_of), t)
+        (ok && rounds(&mut cursors, active_len), t)
     });
     let t = match walked {
         Ok((true, t)) => t,

@@ -70,8 +70,22 @@ static INPUT: Cell<Batch> = Cell::new(Batch::EMPTY);
 static NEXT: [AtomicUsize; KINDS] = [const { AtomicUsize::new(0) }; KINDS];
 /// Number of helpers started, including any that could not be woken this step.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
+/// Number of helpers actually woken for the batch currently in flight (`<= COUNT`).
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// Worker-0 thread ID once pinned to the presentation lane (`0` before start or after stop).
+static PRES_PINNED_TID: AtomicU32 = AtomicU32::new(0);
 /// One generation at a time: a second submit before the join is refused.
 static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Thread ID of pool worker 0 after its presentation-lane pin (0 when not running).
+pub(super) fn pres_pinned_tid() -> u32 {
+    PRES_PINNED_TID.load(Ordering::Acquire)
+}
+
+/// Choose how many helpers to wake for `total_chunks` disjoint chunks given `pool_size` workers.
+pub(super) fn active_workers_for(total_chunks: usize, pool_size: usize) -> usize {
+    if pool_size == 0 { 0 } else { total_chunks.clamp(1, pool_size) }
+}
 
 /// GetThreadTimes returns kernel + user in units of 100 ns.
 fn cpu() -> Option<u64> {
@@ -103,10 +117,15 @@ fn drain(batch: &Batch, kind: usize) -> Cost {
 }
 
 /// Stagger first choices so a large path batch cannot queue all radar and AI work behind it.
+/// Worker 0 serves every single-chunk picture job and pins itself once to the presentation lane.
 extern "system" fn worker(argument: Address) -> u32 {
     let i = argument.value() - 1;
     let slot = &WORKERS[i];
     let (Some(wake), Some(done)) = (slot.wake.get(), slot.done.get()) else { return 1 };
+    if i == 0 {
+        let _ = x4::perf_hooks::pin_pres_thread();
+        PRES_PINNED_TID.store(os::thread_id(), Ordering::Release);
+    }
     while wake.wait(WAIT_FOREVER) == WAIT_SIGNALLED {
         match slot.state.load(Ordering::Acquire) {
             EXIT => return 0,
@@ -154,20 +173,27 @@ pub(super) fn size() -> usize {
     COUNT.load(Ordering::Acquire)
 }
 
-/// Serialize the two producers. Drain a partial launch before returning control to an input owner.
+/// Serialize the two producers. Wake only `min(total_chunks, size())` helpers so single-chunk picture jobs
+/// wake solely worker 0 (pinned to the presentation core) without contending against `PATH_PARALLEL`.
 pub(super) fn submit(batch: Batch) -> bool {
-    if size() == 0 || BUSY.swap(true, Ordering::AcqRel) {
+    let total_workers = size();
+    if total_workers == 0 || BUSY.swap(true, Ordering::AcqRel) {
         return false;
     }
+    let active = active_workers_for(batch.total_chunks(), total_workers);
     INPUT.set(batch);
     for cursor in &NEXT {
         cursor.store(0, Ordering::Relaxed);
     }
-    for slot in &WORKERS[..size()] {
+    ACTIVE.store(active, Ordering::Release);
+    for (idx, slot) in WORKERS[..active].iter().enumerate() {
         slot.state.store(RUN, Ordering::Release);
         if !slot.wake.get().is_some_and(Handle::set) {
             slot.state.store(IDLE, Ordering::Release);
+            ACTIVE.store(idx, Ordering::Release);
             join();
+            ACTIVE.store(0, Ordering::Release);
+            BUSY.store(false, Ordering::Release);
             return false;
         }
     }
@@ -185,10 +211,11 @@ fn wait(slot: &Worker) -> bool {
     true
 }
 
-/// Complete every outstanding worker even after a fault. A failed join never permits apply.
+/// Complete every woken worker for the active batch even after a fault. A failed join never permits apply.
 pub(super) fn join() -> bool {
+    let active = ACTIVE.load(Ordering::Acquire).min(size());
     let mut ok = true;
-    for slot in &WORKERS[..size()] {
+    for slot in &WORKERS[..active] {
         ok &= wait(slot);
     }
     ok
@@ -196,12 +223,14 @@ pub(super) fn join() -> bool {
 
 /// Reduce after the wait timer has stopped, off the measured wait path.
 pub(super) fn costs() -> [Cost; KINDS] {
+    let active = ACTIVE.load(Ordering::Acquire).min(size());
     let mut total = [Cost::default(); KINDS];
-    for slot in &WORKERS[..size()] {
+    for slot in &WORKERS[..active] {
         for (dst, src) in total.iter_mut().zip(slot.costs.get()) {
             dst.add(src);
         }
     }
+    ACTIVE.store(0, Ordering::Release);
     BUSY.store(false, Ordering::Release);
     total
 }
@@ -229,7 +258,63 @@ pub(super) fn stop() -> bool {
     }
     if ok {
         COUNT.store(0, Ordering::Release);
+        ACTIVE.store(0, Ordering::Release);
+        PRES_PINNED_TID.store(0, Ordering::Release);
         BUSY.store(false, Ordering::Release);
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::perf::background::Job;
+
+    /// Thread ID observed by the single-chunk worker wakeup test.
+    static SINGLE_TID: AtomicU32 = AtomicU32::new(0);
+    /// Invocation counter for the single-chunk worker wakeup test.
+    static SINGLE_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    /// Record worker thread ID on a 1-chunk picture-like batch.
+    fn single_chunk_job(first: usize, end: usize) {
+        if first == 0 && end == 1 {
+            SINGLE_TID.store(os::thread_id(), Ordering::Release);
+            SINGLE_CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Targeted worker wakeup wakes only 1 worker for a single-chunk picture job and scales up to pool size.
+    #[test]
+    fn targeted_wakeup_clamps_to_chunks_and_pool_size() {
+        assert_eq!(active_workers_for(1, 0), 0);
+        assert_eq!(active_workers_for(0, 7), 1);
+        assert_eq!(active_workers_for(1, 7), 1);
+        assert_eq!(active_workers_for(2, 7), 2);
+        assert_eq!(active_workers_for(7, 7), 7);
+        assert_eq!(active_workers_for(32, 7), 7);
+        assert_eq!(active_workers_for(5, 3), 3);
+    }
+
+    /// End-to-end pool test: single-chunk jobs execute exclusively on worker 0 (pinned tid), and full fixture passes.
+    #[test]
+    fn single_chunk_runs_on_worker_zero_and_fixture_passes() {
+        assert!(super::super::tests::selftest());
+        SINGLE_TID.store(0, Ordering::Release);
+        SINGLE_CALLS.store(0, Ordering::Relaxed);
+        assert!(start(4));
+        let mut batch = Batch::EMPTY;
+        batch.tick = 99;
+        batch.jobs[4] = Some(Job { width: 1, run: single_chunk_job, items: 1 });
+        assert_eq!(batch.total_chunks(), 1);
+        assert!(submit(batch));
+        assert_eq!(ACTIVE.load(Ordering::Acquire), 1);
+        assert!(join());
+        let total = costs();
+        assert_eq!(total[4].chunks, 1);
+        assert_eq!(SINGLE_CALLS.load(Ordering::Relaxed), 1);
+        assert_ne!(SINGLE_TID.load(Ordering::Acquire), 0);
+        assert_eq!(SINGLE_TID.load(Ordering::Acquire), pres_pinned_tid());
+        assert!(stop());
+        assert_eq!(pres_pinned_tid(), 0);
+    }
 }
