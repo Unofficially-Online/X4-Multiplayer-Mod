@@ -1,6 +1,7 @@
 //! Step 3, after the key stage: the agents' events into X4's command queue in the map's order (ascending runtime
 //! ID), under the queue's lock; the lock made a read lock (C: ppass_event_order, ppass_splice, ppass_keyed).
 use core::mem::offset_of;
+use core::sync::atomic::AtomicU32;
 
 use x4::data::event_system;
 use x4::sync::X4Lock;
@@ -12,6 +13,30 @@ use super::state::STATE;
 use super::types::{
     EVENTS, Event, LIST_SIZE, List, MANAGER_LOCK, NODE_NEXT, NODE_PREV, OBJECT, OBJECT_ID, TASK_LIST, Task,
 };
+
+/// Lock-free fast-list capacity for tasks that emitted waypoint events during `PHASE_KEYS` (usually 0..5).
+const EVENT_FAST_CAP: usize = 256;
+/// Non-zero when `agent_sync` tracked emitted events into `EVENT_LIST` for this pass.
+static EVENT_TRACKED: AtomicU32 = AtomicU32::new(0);
+/// Number of tasks that emitted events during `PHASE_KEYS` (> `EVENT_FAST_CAP` falls back to full scan).
+static EVENT_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Task indices with non-empty event lists written disjointly by key-stage workers.
+static EVENT_LIST: [AtomicU32; EVENT_FAST_CAP] = [const { AtomicU32::new(0) }; EVENT_FAST_CAP];
+
+/// Reset per-pass event tracking on the pathing thread before `PHASE_KEYS` starts.
+pub fn reset_events() {
+    EVENT_COUNT.store(0, Ordering::Relaxed);
+    EVENT_TRACKED.store(1, Ordering::Release);
+}
+
+/// Record one task `i` that emitted waypoint events during `PHASE_KEYS` (lock-free, overflow-safe).
+#[inline]
+pub fn record_event(i: u32) {
+    let slot = EVENT_COUNT.fetch_add(1, Ordering::Relaxed) as usize;
+    if slot < EVENT_FAST_CAP {
+        EVENT_LIST[slot].store(i, Ordering::Release);
+    }
+}
 
 /// C's ppass_event_order: by runtime ID, then by task.
 fn event_order(p: &Event, q: &Event) -> i32 {
@@ -54,32 +79,54 @@ fn move_list(list: Address, queue: Address) {
     list.offset(LIST_SIZE).store_plain::<u64>(0);
 }
 
-/// The tasks with events, keyed by their agents' runtime IDs, into `events`; their count. More than the table
-/// holds: the first EVENTS in task order (counted as a failure).
-fn collect(events: &mut [Event]) -> usize {
+/// Append one task's event entry from `tasks_base` if its list is non-empty.
+#[inline]
+fn push_task_event(tasks_base: Address, i: u32, events: &mut [Event], n: &mut usize) -> bool {
+    let task = tasks_base.offset(i as usize * size_of::<Task>());
+    if task.offset(TASK_LIST + LIST_SIZE).load_plain::<u64>() == 0 {
+        return true;
+    }
+    if *n == EVENTS {
+        c_api::fail(c"pass_events");
+        return false;
+    }
+    let agent = Address::new(task.offset(offset_of!(Task, agent)).load_plain::<usize>());
+    let object = agent.offset(OBJECT).load_plain::<usize>();
+    let key = if object == 0 { 0 } else { Address::new(object).offset(OBJECT_ID).load_plain::<u64>() };
+    events[*n] = Event { key, task: i, pad: 0 };
+    *n += 1;
+    true
+}
+
+/// The tasks with events, keyed by their agents' runtime IDs, into `events`; their count. Uses the lock-free
+/// event collector when populated (skipping a 10,000-task scan on the common 0-event pass), falling back to a
+/// hoisted full scan on overflow or standalone calls.
+fn collect(events: &mut [Event], tasks_base: Address) -> usize {
+    let tracked = EVENT_TRACKED.swap(0, Ordering::Acquire) != 0;
+    let recorded = EVENT_COUNT.load(Ordering::Acquire) as usize;
     let mut n = 0;
-    for i in 0..c_api::task_count() {
-        let task = c_api::task_at(i);
-        if task.offset(TASK_LIST + LIST_SIZE).load_plain::<u64>() == 0 {
-            continue;
+    if tracked && recorded <= EVENT_FAST_CAP {
+        for slot in EVENT_LIST.iter().take(recorded) {
+            let i = slot.load(Ordering::Acquire);
+            if !push_task_event(tasks_base, i, events, &mut n) {
+                break;
+            }
         }
-        if n == EVENTS {
-            c_api::fail(c"pass_events");
+        return n;
+    }
+    for i in 0..c_api::task_count() {
+        if !push_task_event(tasks_base, i, events, &mut n) {
             break;
         }
-        let agent = Address::new(task.offset(offset_of!(Task, agent)).load_plain::<usize>());
-        let object = agent.offset(OBJECT).load_plain::<usize>();
-        let key = if object == 0 { 0 } else { Address::new(object).offset(OBJECT_ID).load_plain::<u64>() };
-        events[n] = Event { key, task: i, pad: 0 };
-        n += 1;
     }
     n
 }
 
 /// The events of step 2 into the command queue, ascending runtime ID, under X4's lock (C: ppass_splice).
 fn splice() {
+    let tasks_base = c_api::tasks_table();
     STATE.events.with_mut(|events| {
-        let n = collect(events);
+        let n = collect(events, tasks_base);
         let events = &mut events[..n];
         if n > 1 {
             x4::crt::sort(events, event_order);
@@ -88,7 +135,7 @@ fn splice() {
         X4Lock::at(image::address(event_system::global::COMMAND_QUEUE_LOCK.rva)).plain(|| {
             c_api::queue_dirty();
             for event in events.iter() {
-                move_list(c_api::task_at(event.task).offset(TASK_LIST), queue);
+                move_list(tasks_base.offset(event.task as usize * size_of::<Task>() + TASK_LIST), queue);
             }
         });
     });
@@ -108,4 +155,27 @@ pub fn keyed(fault: bool) -> bool {
     }
     downgrade(c_api::manager().offset(MANAGER_LOCK));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EVENT_COUNT, EVENT_FAST_CAP, EVENT_LIST, EVENT_TRACKED, record_event, reset_events};
+    use x4::Ordering;
+
+    /// Event collector tracks emitted task indices up to `EVENT_FAST_CAP` and signals overflow cleanly.
+    #[test]
+    fn event_collector_tracks_and_detects_overflow() {
+        reset_events();
+        assert_eq!(EVENT_TRACKED.load(Ordering::Acquire), 1);
+        record_event(19);
+        record_event(3);
+        assert_eq!(EVENT_COUNT.load(Ordering::Acquire), 2);
+        assert_eq!(EVENT_LIST[0].load(Ordering::Acquire), 19);
+        assert_eq!(EVENT_LIST[1].load(Ordering::Acquire), 3);
+        for i in 0..EVENT_FAST_CAP as u32 {
+            record_event(i);
+        }
+        assert!(EVENT_COUNT.load(Ordering::Acquire) as usize > EVENT_FAST_CAP);
+        EVENT_TRACKED.store(0, Ordering::Release);
+    }
 }

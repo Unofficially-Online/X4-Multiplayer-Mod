@@ -27,15 +27,6 @@ pub fn item_order(p: &Item, q: &Item) -> i32 {
     if p.id < q.id { -1 } else { i32::from(p.id > q.id) }
 }
 
-/// Byte `pass` of an item: the key's bytes from the lowest, then the class's low byte.
-fn radix_byte(item: &Item, pass: usize) -> usize {
-    if pass < 8 {
-        ((item.id >> (8 * pass)) & u64::from(u8::MAX)) as usize
-    } else {
-        (item.klass.value() & u32::from(u8::MAX)) as usize
-    }
-}
-
 /// Sort the first `n` items by class, then key (stable; passes whose bytes are all equal are skipped).
 pub fn sort_items(items: &mut [Item], n: usize) {
     TABLES.counts.with_mut(|counts| {
@@ -44,9 +35,16 @@ pub fn sort_items(items: &mut [Item], n: usize) {
             row.fill(0);
         }
         for item in &items[..n] {
-            for (pass, row) in counts.iter_mut().enumerate() {
-                row[radix_byte(item, pass)] += 1;
-            }
+            let id = item.id;
+            counts[0][(id & 0xff) as usize] += 1;
+            counts[1][((id >> 8) & 0xff) as usize] += 1;
+            counts[2][((id >> 16) & 0xff) as usize] += 1;
+            counts[3][((id >> 24) & 0xff) as usize] += 1;
+            counts[4][((id >> 32) & 0xff) as usize] += 1;
+            counts[5][((id >> 40) & 0xff) as usize] += 1;
+            counts[6][((id >> 48) & 0xff) as usize] += 1;
+            counts[7][((id >> 56) & 0xff) as usize] += 1;
+            counts[8][(item.klass.value() & 0xff) as usize] += 1;
         }
         TABLES.sort_tmp.with_mut(|tmp| {
             let mut in_items = true;
@@ -63,10 +61,21 @@ pub fn sort_items(items: &mut [Item], n: usize) {
                 }
                 let (from, to): (&mut [Item], &mut [Item]) =
                     if in_items { (&mut *items, &mut *tmp) } else { (&mut *tmp, &mut *items) };
-                for item in &from[..n] {
-                    let v = radix_byte(item, pass);
-                    to[at[v] as usize] = *item;
-                    at[v] += 1;
+                if pass < 8 {
+                    let shift = 8 * pass;
+                    for item in &from[..n] {
+                        let v = ((item.id >> shift) & 0xff) as usize;
+                        let pos = at[v] as usize;
+                        at[v] = (pos + 1) as u32;
+                        to[pos] = *item;
+                    }
+                } else {
+                    for item in &from[..n] {
+                        let v = (item.klass.value() & 0xff) as usize;
+                        let pos = at[v] as usize;
+                        at[v] = (pos + 1) as u32;
+                        to[pos] = *item;
+                    }
                 }
                 in_items = !in_items;
             }
@@ -134,4 +143,36 @@ pub fn collect(manager: Address, nav_vtable: Address, count: &mut u32, skipped: 
     STATE.timings.sort_us.set(elapsed_us(sort_start, sort_end));
     STATE.order.valid.set(true);
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Address;
+
+    use super::{Class, Item, item_order, sort_items};
+
+    /// Unrolled 9-pass LSD radix sort matches reference `item_order` across all classes and full 64-bit IDs.
+    #[test]
+    fn sort_items_matches_reference_order() {
+        let mut items = [Item::ZERO; 128];
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for (i, slot) in items.iter_mut().enumerate() {
+            s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let klass = match i % 3 {
+                0 => Class::SAVED,
+                1 => Class::CREATED,
+                _ => Class::LOCAL,
+            };
+            *slot = Item { id: s, controller: Address::new(0x1000 + i * 8), klass, pad: [0; 4] };
+        }
+        let mut expected = items;
+        expected.sort_by(|a, b| match item_order(a, b) {
+            x if x < 0 => core::cmp::Ordering::Less,
+            x if x > 0 => core::cmp::Ordering::Greater,
+            _ => core::cmp::Ordering::Equal,
+        });
+        let n = items.len();
+        sort_items(&mut items, n);
+        assert!(items == expected);
+    }
 }

@@ -11,6 +11,7 @@ use x4::{Address, CText, Ordering, image};
 
 use super::c_api;
 use super::counts_write::{bank, count_of, count_offset};
+use super::events_splice::reset_events;
 use super::lock_take::{lock, unlock};
 use super::state::STATE;
 use super::types::{
@@ -204,6 +205,7 @@ fn own_pass(manager: Address) -> bool {
         return false;
     }
     let moved = counts.moved.get();
+    reset_events();
     c_api::set_manager(manager);
     let run = c_api::ppar_pass(manager);
     c_api::set_manager(Address::new(0));

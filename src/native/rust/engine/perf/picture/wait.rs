@@ -1,13 +1,35 @@
 //! An earlier join for the real render call. Positional effects can retire during Move even
 //! when the previous view bank stays put. Finish the callback before returning to Move.
 //! The value-only camera/HUD pass still uses the normal post-wait generation.
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use x4::{Cell, Row, gate, os};
 
 use super::events_lock as events;
 use super::{early, picture_read, stats};
 use crate::presentation::render::render_display;
+
+/// Cached `X4MP_PICTURE_RING` switch (`super::UNREAD` before first read, `1` on, `0` off).
+static RING_SWITCH: AtomicU32 = AtomicU32::new(super::UNREAD);
+
+/// Read and cache whether `X4MP_PICTURE_RING=1` is enabled in the environment.
+fn ring_enabled() -> bool {
+    let value = RING_SWITCH.load(Ordering::Acquire);
+    if value != super::UNREAD {
+        return value == 1;
+    }
+    let mut text = [0u8; 4];
+    let n = crate::perf::switches::setting(c"X4MP_PICTURE_RING", &mut text);
+    let on = n == 1 && text[0] == b'1';
+    RING_SWITCH.store(u32::from(on), Ordering::Release);
+    on
+}
+
+/// True when the presentation window (rather than the synchronous path wait) owns this step's `GameRender`.
+/// Enables `X4MP_PICTURE_WINDOW` + `X4MP_PICTURE_RING=1` both with extra frames on (`ring_defers`) and at locked 60 Hz (`fps == 0`).
+pub(super) fn window_owns_picture(ring_defers: bool, window_installed: bool, ring_on: bool) -> bool {
+    ring_defers || (window_installed && ring_on)
+}
 
 /// The parked experimental placement. Never run GameRender again in the ordinary batch.
 pub(super) const MODE: u32 = 3;
@@ -73,11 +95,11 @@ pub fn prepare(dispatch: impl FnOnce(fn(usize, usize)) -> Option<(u64, u64)>) ->
     if tick <= 1 || !stats::healthy() {
         return true;
     }
-    // X4MP_PICTURE_RING with extra frames on: the path wait is no presentation window (its display overlays
-    // would sit in the published bank the pathing jobs read). The picture is the window's
-    // (X4MP_PICTURE_WINDOW: after slot 3's bank swap, perf/background/window.rs) or else slot 10's own.
-    if render_display::ring_defers() {
-        let counter = if crate::perf::background::window_installed() { &WINDOWED } else { &DEFERRED };
+    // Defer to the presentation window (or slot 10) when the ring defers due to extra frames, OR when
+    // X4MP_PICTURE_WINDOW is installed alongside X4MP_PICTURE_RING=1 (including locked 60 Hz with fps == 0).
+    let win_installed = crate::perf::background::window_installed();
+    if window_owns_picture(render_display::ring_defers(), win_installed, ring_enabled()) {
+        let counter = if win_installed { &WINDOWED } else { &DEFERRED };
         counter.fetch_add(1, Ordering::Relaxed);
         return true;
     }
@@ -152,7 +174,11 @@ pub(crate) fn window_input() -> bool {
         return false;
     }
     let tick = gate::tick();
-    if tick <= 1 || !stats::healthy() || !render_display::ring_defers() {
+    let win_installed = crate::perf::background::window_installed();
+    if tick <= 1
+        || !stats::healthy()
+        || !window_owns_picture(render_display::ring_defers(), win_installed, ring_enabled())
+    {
         return false;
     }
     if !claim(&LAST, tick) {
@@ -205,7 +231,7 @@ pub(crate) fn window_output(keep: bool, cost: Option<(u64, u64)>, wall: u64) -> 
     true
 }
 
-/// Exercise the phase mapping and duplicate protection without touching a session.
+/// Exercise the phase mapping, window-ownership gating, and duplicate protection without touching a session.
 pub(super) fn selftest() -> bool {
     let last = AtomicU64::new(0);
     [0, 1, 2, MODE, SCOPED, super::UNREAD].map(super::bucket) == [0, 1, 2, 1, 1, 0]
@@ -217,4 +243,27 @@ pub(super) fn selftest() -> bool {
         && !super::frames_switch(0, 0)
         && !super::frames_switch(1, b'0')
         && !super::frames_switch(2, b'1')
+        && !window_owns_picture(false, false, false)
+        && !window_owns_picture(false, true, false)
+        && window_owns_picture(false, true, true)
+        && window_owns_picture(true, false, true)
+        && window_owns_picture(true, true, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Presentation window owns GameRender whenever `X4MP_PICTURE_RING=1` and the window is installed (even at fps==0),
+    /// while safely refusing to open without `X4MP_PICTURE_RING=1`.
+    #[test]
+    fn window_ownership_supports_locked_60hz_and_requires_ring() {
+        assert!(!window_owns_picture(false, false, false));
+        assert!(!window_owns_picture(false, true, false));
+        assert!(!window_owns_picture(false, false, true));
+        assert!(window_owns_picture(false, true, true));
+        assert!(window_owns_picture(true, false, true));
+        assert!(window_owns_picture(true, true, true));
+        assert!(selftest());
+    }
 }

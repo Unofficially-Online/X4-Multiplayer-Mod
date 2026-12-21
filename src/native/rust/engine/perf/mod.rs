@@ -14,6 +14,7 @@ pub mod picture;
 pub(crate) mod pose_guard;
 pub(crate) mod pres_hooks;
 pub(crate) mod rows;
+pub(crate) mod step_breakdown;
 pub(crate) mod switches;
 
 /// Advance per-step performance bypasses (`m2_bypasses`, `m3_bypasses`, `oos_stride`, `bubble_remerge`)
@@ -22,6 +23,7 @@ pub(crate) fn step_begin(tick: u64) {
     if tick == 0 || x4::gate::boot_phase() != 3 {
         return;
     }
+    step_breakdown::begin_step(tick);
     if m2_bypasses::requested() {
         let _ = m2_bypasses::ensure_installed();
     }

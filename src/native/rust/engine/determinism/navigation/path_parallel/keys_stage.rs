@@ -5,20 +5,23 @@
 //! ppar_keys_range, ppar_keys_work, ppar_tail_work).
 use core::mem::offset_of;
 
-use x4::data::{formation, navigation_agent};
+use x4::data::{formation, linear_flight_control_model, navigation_agent};
 use x4::guard::{self, Filter};
 use x4::mem::prefetch;
-use x4::{Address, perf_hooks};
+use x4::{Address, image, perf_hooks};
 
+use super::super::path_pass;
 use super::c_api;
 use super::state::STATE;
 use super::tables_make::fail_at;
-use super::types::{IdentityFn, KEY_CHUNK, LOOK, List, Node, Task, Token};
+use super::types::{IdentityFn, KEY_CHUNK, LOOK, List, MAX_BATCHES, Node, Task, Token};
 
 /// The pipeline's ring of per-task values (four stages of LOOK tasks).
 const RING: usize = 4 * LOOK as usize;
 /// The runtime ID in an object.
 const OBJECT_ID: usize = 8;
+/// Agent timestamp offset read by `QUEUE_WAYPOINT_EVENTS` (`+0x4b8`).
+const AGENT_SYNC_TIME_4B8: usize = 0x4b8;
 /// Balanced key/tail stage chunk width under `X4MP_OWN_PATH=2` (proven optimal vs 128/512 on live soak3).
 const FAST_KEY_CHUNK: u32 = 256;
 /// Minimum task count before switching from `KEY_CHUNK` to `FAST_KEY_CHUNK` under `X4MP_OWN_PATH=2`.
@@ -39,6 +42,8 @@ struct Ring {
     object: [usize; RING],
     /// Its formation (0: none).
     formation: [usize; RING],
+    /// Its flight model (0: none or not queried).
+    model: [usize; RING],
     /// Its runtime ID (0: none).
     runtime: [u64; RING],
     /// Its formation's members' vector start (0: no members).
@@ -65,6 +70,12 @@ struct KeyCtx {
     own_pass: bool,
     /// True in `X4MP_OWN_PATH=2` live passes (outer `guard::catch` already guards plain loads).
     fast_reads: bool,
+    /// Address of `U::Path::LinearFlightControlModel` vtable when `fast_reads` is active (0: unchecked).
+    linear_vtable: usize,
+    /// Direct Rust `path_pass` sync context when `own_pass` and Rust `path_pass` share this pass.
+    sync_fast: Option<path_pass::agent_sync::SyncFast>,
+    /// Hoisted `Job.third` flag per batch (`0..pass_batches`) to avoid per-task C FFI lookups.
+    batch_third: [u8; MAX_BATCHES],
 }
 
 impl KeyCtx {
@@ -73,6 +84,28 @@ impl KeyCtx {
         let tables = &STATE.tables;
         let identity = STATE.tests.identity.get();
         let fast_reads = perf_hooks::m2_own_path_mode() == 2 && identity.is_none();
+        let pass_mgr = c_api::pass_manager();
+        let own_pass = !pass_mgr.is_null();
+        let linear_vtable = if fast_reads
+            && !image::base().is_null()
+            && image::mapped(linear_flight_control_model::global::VTABLE.rva)
+        {
+            image::address(linear_flight_control_model::global::VTABLE.rva).value()
+        } else {
+            0
+        };
+        let sync_fast = if own_pass && fast_reads && path_pass::c_api::manager() == pass_mgr {
+            Some(path_pass::agent_sync::SyncFast::capture())
+        } else {
+            None
+        };
+        let mut batch_third = [0u8; MAX_BATCHES];
+        if sync_fast.is_some() {
+            let n = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
+            for (b, slot) in batch_third.iter_mut().enumerate().take(n) {
+                *slot = STATE.jobs.at(b).third;
+            }
+        }
         Self {
             tasks: Address::new(tables.tasks.get() as usize),
             ids: Address::new(tables.ids.get() as usize),
@@ -81,8 +114,11 @@ impl KeyCtx {
             heads: Address::new(tables.task_heads.get() as usize),
             identity,
             dock_mode: c_api::dock_mode(),
-            own_pass: !c_api::pass_manager().is_null(),
+            own_pass,
             fast_reads,
+            linear_vtable,
+            sync_fast,
+            batch_third,
         }
     }
 
@@ -93,12 +129,19 @@ impl KeyCtx {
     }
 }
 
-/// Stage 1 of task `s`: its agent's object and formation lines asked for.
+/// Stage 1 of task `s`: its agent's object, formation, and sync lines asked for.
 #[inline]
 fn stage_lines(ctx: &KeyCtx, s: u32) {
     let agent = Address::new(ctx.task_at(s).load_plain::<usize>());
     prefetch(agent.offset(navigation_agent::COMPONENT));
     prefetch(agent.offset(navigation_agent::FORMATION));
+    if let Some(ref sf) = ctx.sync_fast
+        && sf.inline_sync
+    {
+        prefetch(agent.offset(sf.write_eta_off));
+        prefetch(agent.offset(AGENT_SYNC_TIME_4B8));
+        prefetch(agent.offset(sf.read_time_off));
+    }
 }
 
 /// Stage 2 of task `i`: its object, flight model prefetch, and formation; their lines asked for.
@@ -120,12 +163,14 @@ fn stage_object(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     if formation != 0 {
         prefetch(Address::new(formation).offset(formation::MEMBERS));
     }
+    let mut model = 0usize;
     if ctx.dock_mode != 0 || ctx.own_pass {
-        let model = agent.offset(navigation_agent::FLIGHT_MODEL).load_plain::<usize>();
+        model = agent.offset(navigation_agent::FLIGHT_MODEL).load_plain::<usize>();
         if model != 0 {
             prefetch(Address::new(model));
         }
     }
+    ring.model[r] = model;
 }
 
 /// Stage 3 of task `i`: its runtime ID (its identity entry asked for) and its formation's members' vector.
@@ -185,9 +230,18 @@ fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
     let list = k.offset(offset_of!(Task, list));
     list.offset(offset_of!(List, head)).store_plain::<usize>(head.value());
     list.offset(offset_of!(List, size)).store_plain::<u64>(0);
-    super::dock_group::key_with_mode(i, Address::new(agent), ctx.dock_mode);
+    let known_linear = ctx.linear_vtable != 0
+        && ring.model[r] != 0
+        && Address::new(ring.model[r]).load_plain::<usize>() == ctx.linear_vtable;
+    super::dock_group::key_with_mode_fast(i, Address::new(agent), ctx.dock_mode, known_linear);
     if ctx.own_pass {
-        c_api::pass_agent(k.as_c().cast());
+        if let Some(ref sf) = ctx.sync_fast {
+            let batch = usize::from(k.offset(offset_of!(Task, batch)).load_plain::<u16>());
+            let third = if batch < MAX_BATCHES { ctx.batch_third[batch] } else { 0 };
+            path_pass::agent_sync::agent_fast(i, k, Address::new(agent), third, known_linear, sf);
+        } else {
+            c_api::pass_agent(k.as_c().cast());
+        }
     }
 }
 
@@ -195,7 +249,13 @@ fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
 pub fn keys_range(lo: u32, hi: u32) -> bool {
     guard::catch(Filter::Any, || {
         let ctx = KeyCtx::capture();
-        let mut ring = Ring { object: [0; RING], formation: [0; RING], runtime: [0; RING], begin: [0; RING] };
+        let mut ring = Ring {
+            object: [0; RING],
+            formation: [0; RING],
+            model: [0; RING],
+            runtime: [0; RING],
+            begin: [0; RING],
+        };
         for s in lo..hi + 3 * LOOK {
             if s < hi {
                 stage_lines(&ctx, s);

@@ -24,6 +24,7 @@ pub fn status(row: &mut Row<'_>) {
     row.u64("map_kept", STATE.map_kept.load(Relaxed));
     row.u64("floor", STATE.floor.load(Relaxed));
     row.u64("stride", STATE.hud_stride.load(Relaxed));
+    row.u64("mstride", STATE.map_stride_now.load(Relaxed));
     let per_us = (STATE.per_ms.load(Relaxed) / 1000).max(1) as u64;
     for (kind, keys) in STATE.kinds.iter().zip(KEYS.iter()) {
         let vt = kind.vt.load(Relaxed);

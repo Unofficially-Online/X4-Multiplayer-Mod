@@ -111,6 +111,7 @@ pub(crate) fn write(row: &mut Row<'_>) {
     append_whole(row, OPTIONAL_ROOM_GUARD, super::picture::fields);
     // Prioritize bank_writer (`bw_*` + `pg_*`) before optional tail modules so it is never crowded out at 2048 B.
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::step_breakdown::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
@@ -139,6 +140,7 @@ pub(crate) fn write(row: &mut Row<'_>) {
 pub(crate) fn write_wave2(row: &mut Row<'_>) {
     row.text("w2", "on");
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::step_breakdown::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
     }

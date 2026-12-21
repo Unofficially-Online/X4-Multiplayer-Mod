@@ -102,7 +102,8 @@ fn dual_ccd_7950x_isolates_sim_and_presentation() {
     assert_eq!(plan.background_mask.count_ones(), 4);
 }
 
-/// Intel 8P+8E pins MoveWorker + sim workers to P-cores (1 thread/core) and Presentation + background to E-cores.
+/// Intel 8P+8E (13700K) pins MoveWorker + sim to P-cores 0..6, Presentation to dedicated P-core 7 (both HT siblings),
+/// and background housekeeping to E-cores — never pinning Presentation to an E-core.
 #[test]
 fn intel_8p8e_hybrid_pins_sim_to_p_cores_and_ui_to_e_cores() {
     let topo = make_intel_8p8e();
@@ -115,15 +116,21 @@ fn intel_8p8e_hybrid_pins_sim_to_p_cores_and_ui_to_e_cores() {
     assert!(plan.is_assigned());
     assert!(plan.is_subset_of(full_mask));
 
-    // MoveWorker + 7 sim workers occupy 1 logical thread per physical P-core; MoveWorker's HT sibling is spared.
+    // MoveWorker + 6 sim workers occupy 1 logical thread per physical P-core (P0..P6); core 0 included in sim_lane_mask.
     assert_eq!(plan.move_worker_mask, 1u64 << 0);
     assert_eq!(plan.sim_workers_mask & !p_mask, 0);
     assert_eq!(plan.sim_workers_mask & topo.smt_siblings_of(0), 0);
-    assert_eq!(plan.sim_workers_mask.count_ones(), 7);
+    assert_eq!(plan.sim_workers_mask.count_ones(), 6);
+    assert_eq!(plan.sim_lane_mask(), 0x1555);
+    assert_eq!(plan.sim_lane_mask() & e_mask, 0);
 
-    // Presentation + background stay strictly on E-cores.
-    assert_eq!(plan.presentation_mask & !e_mask, 0);
-    assert_eq!(plan.background_mask & !e_mask, 0);
+    // Presentation gets dedicated P-core 7 (both SMT siblings: CPUs 14 & 15), completely disjoint from sim and E-cores.
+    assert_eq!(plan.presentation_mask, (1u64 << 14) | (1u64 << 15));
+    assert_eq!(plan.presentation_mask & !p_mask, 0);
+    assert_eq!(plan.presentation_mask & plan.sim_lane_mask(), 0);
+
+    // Background housekeeping runs strictly on all 8 E-cores.
+    assert_eq!(plan.background_mask, e_mask);
     assert_eq!(plan.presentation_mask & plan.background_mask, 0);
 
     // When process_mask removes all E-cores, hybrid degrades to homogeneous spare P-cores without leaking bits.
@@ -133,9 +140,10 @@ fn intel_8p8e_hybrid_pins_sim_to_p_cores_and_ui_to_e_cores() {
     assert!(p_only.is_subset_of(p_mask));
     assert_eq!(p_only.presentation_mask & p_only.move_worker_mask, 0);
     assert_eq!(p_only.presentation_mask & p_only.sim_workers_mask, 0);
+    assert_eq!(p_only.presentation_mask, (1u64 << 14) | (1u64 << 15));
 }
 
-/// Homogeneous 8-core pins MoveWorker to core 0 (sparing its SMT sibling), sim to cores 1..6, Presentation to core 7.
+/// Homogeneous 8-core (5800X/9700X/7800X3D) keeps core 0 in sim_lane_mask and gives both SMT siblings of core 7 to Presentation.
 #[test]
 fn homogeneous_8c_dedicates_move_and_presentation_cores() {
     let topo = make_homogeneous_8c();
@@ -148,8 +156,15 @@ fn homogeneous_8c_dedicates_move_and_presentation_cores() {
     assert_eq!(plan.move_worker_mask, 1u64 << 0);
     assert_eq!(plan.sim_workers_mask & topo.smt_siblings_of(0), 0);
     assert_eq!(plan.sim_workers_mask.count_ones(), 6);
-    assert_eq!(plan.presentation_mask, 1u64 << 14);
-    assert_eq!(plan.presentation_mask & plan.sim_workers_mask, 0);
+    assert_eq!(plan.sim_lane_mask(), 0x1555);
+    assert_eq!(plan.presentation_mask, (1u64 << 14) | (1u64 << 15));
+    assert_eq!(plan.presentation_mask & plan.sim_lane_mask(), 0);
+    // Zero SMT overlap between Presentation and any simulation core.
+    for bit_idx in 0..16u8 {
+        if (plan.sim_lane_mask() & (1u64 << bit_idx)) != 0 {
+            assert_eq!(plan.presentation_mask & topo.smt_siblings_of(bit_idx), 0);
+        }
+    }
     assert_eq!(plan.background_mask, 1u64 << 15);
 }
 
@@ -328,7 +343,116 @@ fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     assert_eq!(counter.load(Relaxed), 2);
 }
 
-/// Linux sysfs `shared_cpu_list` parser decodes single CPUs, ranges, Dual-CCD lists, and rejects invalid syntax.
+/// Encode one synthetic `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationProcessorCore` record (48 bytes).
+fn encode_core_record(relation: u32, efficiency_class: u8, mask: u64, group: u16) -> [u8; 48] {
+    let mut rec = [0u8; 48];
+    rec[0..4].copy_from_slice(&relation.to_le_bytes());
+    rec[4..8].copy_from_slice(&48u32.to_le_bytes());
+    rec[8] = u8::from(mask.count_ones() > 1);
+    rec[9] = efficiency_class;
+    rec[30..32].copy_from_slice(&1u16.to_le_bytes());
+    rec[32..40].copy_from_slice(&mask.to_le_bytes());
+    rec[40..42].copy_from_slice(&group.to_le_bytes());
+    rec
+}
+
+/// Host `RelationProcessorCore` parser decodes Intel 13700K (8P+8E) and 13620H (6P+4E) `EfficiencyClass` + SMT masks.
+#[test]
+fn relation_processor_core_parsing_detects_hybrid_13700k_and_single_ccx_smt() {
+    // Synthetic Intel i7-13700K: 8 HT P-cores (EfficiencyClass=1, CPUs 0..15) + 8 E-cores (EfficiencyClass=0, CPUs 16..23).
+    let mut buf = [0u8; 48 * 18];
+    let mut off = 0usize;
+    // Non-core record ignored.
+    buf[off..off + 48].copy_from_slice(&encode_core_record(2, 1, 0x00ff, 0));
+    off += 48;
+    // Group 1 core record ignored.
+    buf[off..off + 48].copy_from_slice(&encode_core_record(0, 1, 0x0003, 1));
+    off += 48;
+    for p in 0u8..8 {
+        let mask = (1u64 << (p * 2)) | (1u64 << (p * 2 + 1));
+        buf[off..off + 48].copy_from_slice(&encode_core_record(0, 1, mask, 0));
+        off += 48;
+    }
+    for e in 0u8..8 {
+        let mask = 1u64 << (16 + e);
+        buf[off..off + 48].copy_from_slice(&encode_core_record(0, 0, mask, 0));
+        off += 48;
+    }
+
+    let mut records = [x4::thread::ProcessorCoreRecord::default(); 32];
+    let n = x4::thread::parse_processor_core_records(&buf[..off], &mut records);
+    assert_eq!(n, 16);
+
+    let full_mask: u64 = (1u64 << 24) - 1;
+    let topo = CpuTopology::from_host_topology(24, &[full_mask], &records[..n]);
+    assert_eq!(topo.classify(full_mask), TopologyKind::Hybrid);
+    let plan = topo.plan(full_mask);
+    assert_eq!(plan.sim_lane_mask(), 0x1555);
+    assert_eq!(plan.presentation_mask, 0xc000);
+    assert_eq!(plan.background_mask, 0xff_0000);
+
+    // Arrow Lake Core Ultra (8P non-HT + 16E): top 2 P-cores dedicated to Presentation, 6 P-cores for sim, 16 E-cores for bg.
+    let mut ultra_records = [x4::thread::ProcessorCoreRecord::default(); 24];
+    for p in 0u8..8 {
+        ultra_records[p as usize] = x4::thread::ProcessorCoreRecord { mask: 1u64 << p, efficiency_class: 1 };
+    }
+    for e in 0u8..16 {
+        ultra_records[8 + e as usize] =
+            x4::thread::ProcessorCoreRecord { mask: 1u64 << (8 + e), efficiency_class: 0 };
+    }
+    let ultra = CpuTopology::from_host_topology(24, &[full_mask], &ultra_records);
+    assert_eq!(ultra.classify(full_mask), TopologyKind::Hybrid);
+    let uplan = ultra.plan(full_mask);
+    assert_eq!(uplan.sim_lane_mask(), 0x003f);
+    assert_eq!(uplan.presentation_mask, 0x00c0);
+    assert_eq!(uplan.background_mask, 0xff_ff00);
+
+    // Live host query sanity check: non-overlapping valid masks on this machine.
+    let mut host_cores = [x4::thread::ProcessorCoreRecord::default(); 64];
+    let host_n = x4::thread::query_processor_cores(&mut host_cores);
+    let mut union = 0u64;
+    for rec in &host_cores[..host_n] {
+        assert_ne!(rec.mask, 0);
+        assert_eq!(union & rec.mask, 0);
+        union |= rec.mask;
+    }
+
+    // Intel i7-13620H (6P HT CPUs 0..11 + 4E CPUs 12..15): sim on P0..P4, Presentation on P5 (10,11), bg on E0..E3.
+    let mut r13620h = [x4::thread::ProcessorCoreRecord::default(); 10];
+    for p in 0u8..6 {
+        r13620h[p as usize] = x4::thread::ProcessorCoreRecord {
+            mask: (1u64 << (p * 2)) | (1u64 << (p * 2 + 1)),
+            efficiency_class: 1,
+        };
+    }
+    for e in 0u8..4 {
+        r13620h[6 + e as usize] =
+            x4::thread::ProcessorCoreRecord { mask: 1u64 << (12 + e), efficiency_class: 0 };
+    }
+    let topo_13620h = CpuTopology::from_host_topology(16, &[0xffff], &r13620h);
+    assert_eq!(topo_13620h.classify(0xffff), TopologyKind::Hybrid);
+    let p_13620h = topo_13620h.plan(0xffff);
+    assert_eq!(p_13620h.sim_lane_mask(), 0x0155);
+    assert_eq!(p_13620h.presentation_mask, 0x0c00);
+    assert_eq!(p_13620h.background_mask, 0xf000);
+
+    // Ryzen 5 8400F (6c/12t single-CCX): sim on cores 0..4 primaries (0x0155), Presentation on core 5 pair (0x0c00).
+    let mut r8400f = [x4::thread::ProcessorCoreRecord::default(); 6];
+    for c in 0u8..6 {
+        r8400f[c as usize] = x4::thread::ProcessorCoreRecord {
+            mask: (1u64 << (c * 2)) | (1u64 << (c * 2 + 1)),
+            efficiency_class: 0,
+        };
+    }
+    let topo_8400f = CpuTopology::from_host_topology(12, &[0x0fff], &r8400f);
+    assert_eq!(topo_8400f.classify(0x0fff), TopologyKind::Homogeneous);
+    let p_8400f = topo_8400f.plan(0x0fff);
+    assert_eq!(p_8400f.sim_lane_mask(), 0x0155);
+    assert_eq!(p_8400f.presentation_mask, 0x0c00);
+    assert_eq!(p_8400f.presentation_mask & p_8400f.sim_lane_mask(), 0);
+}
+
+/// Feed parsed AMD Dual-CCD masks (e.g. Ryzen 7950X3D) into CpuTopology::from_l3_masks.
 #[test]
 fn linux_cpu_list_parsing_and_multi_ccd_topology() {
     assert_eq!(x4::thread::parse_linux_cpu_list(b"0-7\n"), 0x00ff);

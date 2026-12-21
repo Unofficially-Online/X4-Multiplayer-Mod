@@ -6,9 +6,9 @@ use core::sync::atomic::Ordering::SeqCst;
 use x4::hook::Code;
 use x4::{Address, CText, image, net, os, patch};
 
-use super::frame_skip::{Prepare, forget, parse_stride, prepare};
+use super::frame_skip::{Prepare, forget, parse_map_stride, parse_stride, prepare};
 use super::state::STATE;
-use super::types::{MODE_MASK, MODE_OFF};
+use super::types::{DEFAULT_MAP_STRIDE, MAP_STRIDE_AUTO, MODE_MASK, MODE_OFF};
 use super::x4_needs::{HOLOMAP_VTABLE, PREPARE, PREPARE_SLOT};
 
 /// The vtable entry in the running build.
@@ -45,6 +45,14 @@ pub fn install(flags: u32) -> bool {
     let mut buf = [0u8; 8];
     let len = net::environment_variable(c"X4MP_HOLO_HUD_STRIDE", &mut buf) as usize;
     STATE.hud_stride.store(parse_stride(&buf[..len.min(buf.len())]), SeqCst);
+    let mut map_buf = [0u8; 8];
+    let map_len = net::environment_variable(c"X4MP_HOLO_MAP_STRIDE", &mut map_buf) as usize;
+    let map_cfg = parse_map_stride(&map_buf[..map_len.min(map_buf.len())]);
+    STATE.map_stride_cfg.store(map_cfg, SeqCst);
+    STATE.map_stride_now.store(
+        if map_cfg == MAP_STRIDE_AUTO { DEFAULT_MAP_STRIDE } else { map_cfg },
+        SeqCst,
+    );
     forget();
     STATE.mode.store(mode, SeqCst);
     if !patch::swap_entry(entry(), PREPARE.entry(), ours()) {

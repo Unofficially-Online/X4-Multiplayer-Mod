@@ -95,6 +95,11 @@ impl Batch {
         self.jobs.iter().flatten().any(|job| job.items != 0)
     }
 
+    /// Total disjoint chunks across all kinds in this batch (caps how many pool workers need waking).
+    fn total_chunks(self) -> usize {
+        self.jobs.iter().flatten().map(|job| job.chunks()).sum()
+    }
+
     /// Check every result before the first live write. Never apply just the kinds that finished early.
     fn complete(&self, tick: u64, costs: &[pool::Cost; KINDS]) -> bool {
         tick == self.tick

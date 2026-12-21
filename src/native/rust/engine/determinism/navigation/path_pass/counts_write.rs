@@ -38,22 +38,26 @@ pub fn count_offset(bank: u32) -> usize {
     bank as usize * STRIDE as usize + COUNT_AT
 }
 
-/// The agent of task `i`.
-fn agent_of(i: u32) -> Address {
-    Address::new(c_api::task_at(i).offset(offset_of!(Task, agent)).load_plain::<usize>())
+/// The agent of task `i` using hoisted `tasks_base`.
+#[inline]
+fn agent_at(tasks_base: Address, i: u32) -> Address {
+    Address::new(
+        tasks_base.offset(i as usize * size_of::<Task>() + offset_of!(Task, agent)).load_plain::<usize>(),
+    )
 }
 
 /// The counts of tasks `lo..hi` written; false when one faulted (the rest not written).
 pub fn tail_range(lo: u32, hi: u32) -> bool {
     guard::catch(Filter::Any, || {
+        let tasks_base = c_api::tasks_table();
         let at = count_offset(bank());
         for i in lo..hi {
             if i + LOOK < hi {
-                let ahead = agent_of(i + LOOK);
+                let ahead = agent_at(tasks_base, i + LOOK);
                 mem::prefetch(ahead.offset(PATH_FIRST));
                 mem::prefetch(ahead.offset(at));
             }
-            let agent = agent_of(i);
+            let agent = agent_at(tasks_base, i);
             agent.offset(at).store_plain::<u64>(count_of(agent));
         }
     })

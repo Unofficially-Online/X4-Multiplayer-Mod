@@ -82,3 +82,11 @@ pub fn unwind_rvas(skip: u32, out: &mut [u32]) -> usize {
     let found = crate::os::capture_rtl(skip, &mut raw[..take]);
     image_rvas(&raw[..found], out)
 }
+
+/// Run debug-only unwind cache and live Windows terminal-frame self-tests (called by `engine` unit tests).
+#[cfg(debug_assertions)]
+pub fn self_test_unwind_cache() {
+    learn::self_test();
+    #[cfg(windows)]
+    walk::verify_live_terminal_frame();
+}

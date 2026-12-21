@@ -3,8 +3,10 @@
 //!
 //! Eliminates cross-NUMA `lock xadd` refcount bounces on the shared Sector/Zone context object,
 //! indirect vcalls, SEH frames, 30-slot fixture scans, `ThreadContext::clear`, RNG hashing, and
-//! hint/dock FFI on solo linear-model ships whose update is purely a double-buffered state copy.
-use core::sync::atomic::AtomicU8;
+//! hint/dock FFI on solo and formation linear-model ships whose update is purely a double-buffered
+//! state copy (plus X4's verified `UpdateFormationState` for formation leaders/members).
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicU8, AtomicUsize};
 
 use x4::data::{
     component, linear_flight_control_model, navigation_agent, pathing_manager, universe_id, universe_id_map,
@@ -15,6 +17,165 @@ use x4::{Address, Ordering, image, net, perf_hooks};
 use super::super::agent::{FIXTURE_SLOTS, fixture_agents};
 use super::c_api;
 use super::state::STATE;
+
+/// X4's `NavigationAgent::UpdateFormationState(agent, time)` (`0x140e954d0` / `0xe953b0`).
+pub type UpdateFormationStateFn = extern "C" fn(*mut c_void, f64);
+
+/// Number of distinct per-guard fallback buckets reported in `fc_fb=`.
+pub const FAST_CHEAP_GUARDS: usize = 9;
+/// Guard 0: fixture ship (`agent_update` fixture tracking).
+pub const FB_FIXTURE: usize = 0;
+/// Guard 1: dock-flagged task (`pdock_flag[i] != 0`).
+pub const FB_DOCK: usize = 1;
+/// Guard 2: null or non-`LinearFlightControlModel` flight model.
+pub const FB_MODEL: usize = 2;
+/// Guard 3: formation leader/member when `UpdateFormationState` is unavailable.
+pub const FB_FORMATION: usize = 3;
+/// Guard 4: pending write transition, `+0xf7a`, `+0x6a0`, or `+0xf48` non-zero.
+pub const FB_AUX: usize = 4;
+/// Guard 5: read formation-bank pending event bytes (`+0x5b..+0x5c`) non-zero.
+pub const FB_FBANK: usize = 5;
+/// Guard 6: `|*(f32*)(agent + 0xf34)| >= 1e-4`.
+pub const FB_F34: usize = 6;
+/// Guard 7: active waypoint expired or pending waypoint immediate wake.
+pub const FB_WAYPOINT: usize = 7;
+/// Guard 8: context ID zero, `AutoIDMap` miss, or component not live / refcount < 2.
+pub const FB_CONTEXT: usize = 8;
+
+/// Outcome of `try_fast_cheap_linear`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FastCheapOutcome {
+    /// Solo linear-model ship handled fully in Rust.
+    HitSolo,
+    /// Formation leader/member handled in Rust + X4's verified `UpdateFormationState`.
+    HitFormation,
+    /// Fell back cleanly without mutating `agent`, tagged with guard index `FB_*`.
+    Fallback(usize),
+}
+
+/// Direct-mapped per-worker L1 cache of validated Sector/Zone context runtime IDs (`128 * 8 = 1 KiB`).
+///
+/// During `PHASE_GROUPS`, world mutations are locked out (`component_view_cache::READERS` held, commands
+/// deferred to `COMMAND_QUEUE`), so any context component verified live with `ref_count >= 4` stays live
+/// for the entire ~1 ms pass. Caching validated IDs eliminates repeated `AutoIDMap` pointer chases and
+/// MESI cache-line snoops against fallback workers executing `lock xadd` on the same Sector/Zone refcount.
+pub(super) struct ContextCache {
+    ids: [u64; CTX_CACHE_LEN],
+}
+
+/// Number of slots in `ContextCache` (power of two; covers ~100 active X4 sectors in 1 KiB of L1d).
+const CTX_CACHE_LEN: usize = 128;
+/// Index mask for `ContextCache`.
+const CTX_CACHE_MASK: usize = CTX_CACHE_LEN - 1;
+/// Minimum component refcount required to populate `ContextCache` (conservatively above `COMPONENT_REF_COUNT_MIN`).
+const CTX_CACHE_MIN_REFCOUNT: i32 = 4;
+
+impl ContextCache {
+    /// Empty per-worker cache (zeroed once at the start of `work()`).
+    #[inline]
+    pub const fn new() -> Self {
+        Self { ids: [0; CTX_CACHE_LEN] }
+    }
+
+    /// Direct-mapped slot index for a non-zero `UniverseID`.
+    #[inline]
+    fn slot(context_id: u64) -> usize {
+        let lo = context_id as usize;
+        (lo ^ (lo >> 7)) & CTX_CACHE_MASK
+    }
+
+    /// True if `context_id` was already validated live during this pass on this worker.
+    #[inline]
+    pub fn contains(&self, context_id: u64) -> bool {
+        self.ids[Self::slot(context_id)] == context_id
+    }
+
+    /// Record a validated live `context_id` in this worker's L1 cache.
+    #[inline]
+    pub fn insert(&mut self, context_id: u64) {
+        self.ids[Self::slot(context_id)] = context_id;
+    }
+}
+
+/// Offset of the `cheap == 1` `UpdateFormationState` call sequence inside `navigation_agent.update`.
+const UPDATE_FORM_WINDOW_OFF: usize = 0xe2f;
+/// Length of the verified instruction window around `call UpdateFormationState` (`+0xe2f..+0xe4c`).
+const UPDATE_FORM_WINDOW_LEN: usize = 0x1d;
+/// Length of the verified `UpdateFormationState` prologue (`push rbx; sub rsp, 0x20; mov eax, [rip+W]`).
+const UPDATE_FORM_PROLOGUE_LEN: usize = 12;
+
+/// Cached verified `UpdateFormationState` address: `0` unprobed, `1` unavailable, `> 1` fn address.
+static UPDATE_FORM_FN_CACHE: AtomicUsize = AtomicUsize::new(0);
+
+/// Verify the `cheap == 1` `call UpdateFormationState` window in `navigation_agent.update` and its prologue
+/// against `write_bank_addr`, returning the target address when every opcode and global reference matches.
+pub(super) fn verify_update_formation_bytes(
+    window: &[u8; UPDATE_FORM_WINDOW_LEN],
+    window_addr: usize,
+    read_target_prologue: impl FnOnce(usize) -> Option<[u8; UPDATE_FORM_PROLOGUE_LEN]>,
+    write_bank_addr: usize,
+) -> Option<usize> {
+    // +0xe2f: mov rcx, r13; call can_cheap
+    if window[0..4] != [0x49, 0x8b, 0xcd, 0xe8] {
+        return None;
+    }
+    // +0xe37..+0xe46: test al, al; je +0x15; test bl, bl; je +0x11; movaps xmm1, xmm9; mov rcx, r13; call rel32
+    const EXPECTED_MID: [u8; 16] = [
+        0x84, 0xc0, 0x74, 0x15, 0x84, 0xdb, 0x74, 0x11, 0x41, 0x0f, 0x28, 0xc9, 0x49, 0x8b, 0xcd, 0xe8,
+    ];
+    if window[8..24] != EXPECTED_MID || window[28] != 0xe9 {
+        return None;
+    }
+    let rel = i32::from_le_bytes([window[24], window[25], window[26], window[27]]);
+    let call_end = window_addr.wrapping_add(28);
+    let target = call_end.wrapping_add(rel as isize as usize);
+    let prologue = read_target_prologue(target)?;
+    // 40 53 48 83 ec 20 8b 05 <rel32_w>: push rbx; sub rsp, 0x20; mov eax, [rip + STATE_BUFFER_INDEX_WRITE]
+    if prologue[0..8] != [0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x8b, 0x05] {
+        return None;
+    }
+    let rel_w = i32::from_le_bytes([prologue[8], prologue[9], prologue[10], prologue[11]]);
+    let resolved_w = target.wrapping_add(12).wrapping_add(rel_w as isize as usize);
+    if resolved_w != write_bank_addr {
+        return None;
+    }
+    Some(target)
+}
+
+/// Resolve and cache X4's `UpdateFormationState(agent, time)` from `navigation_agent.update` (Windows x64 only).
+fn resolve_update_formation_state() -> Option<UpdateFormationStateFn> {
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        None
+    }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let cached = UPDATE_FORM_FN_CACHE.load(Ordering::Relaxed);
+        if cached != 0 {
+            return (cached > 1).then(|| Address::new(cached).as_c_fn::<UpdateFormationStateFn>()).flatten();
+        }
+        let update_entry = navigation_agent::function::UPDATE.entry();
+        let write_bank_addr = image::address(pathing_manager::global::STATE_BUFFER_INDEX_WRITE.rva).value();
+        let window_addr = update_entry.offset(UPDATE_FORM_WINDOW_OFF);
+        let mut window = [0u8; UPDATE_FORM_WINDOW_LEN];
+        let resolved = if !update_entry.is_null() && window_addr.read_slice(&mut window) {
+            verify_update_formation_bytes(
+                &window,
+                window_addr.value(),
+                |target| {
+                    let mut prologue = [0u8; UPDATE_FORM_PROLOGUE_LEN];
+                    Address::new(target).read_slice(&mut prologue).then_some(prologue)
+                },
+                write_bank_addr,
+            )
+        } else {
+            None
+        };
+        let store_val = resolved.filter(|&a| a > 1).unwrap_or(1);
+        UPDATE_FORM_FN_CACHE.store(store_val, Ordering::Relaxed);
+        (store_val > 1).then(|| Address::new(store_val).as_c_fn::<UpdateFormationStateFn>()).flatten()
+    }
+}
 
 /// Bytes per `NavigationAgent` pathing-state bank (`0x1a0`).
 const STATE_BANK_SIZE: usize = navigation_agent::proposed::STATE_BANK_SIZE as usize;
@@ -114,6 +275,8 @@ pub(super) struct FastCheapCtx {
     pub fixture_agents: [usize; FIXTURE_SLOTS],
     /// Number of valid entries in `fixture_agents`.
     pub fixture_count: usize,
+    /// Runtime-verified X4 `NavigationAgent::UpdateFormationState(agent, time)` for formation ships.
+    pub update_formation_state: Option<UpdateFormationStateFn>,
 }
 
 impl FastCheapCtx {
@@ -129,6 +292,7 @@ impl FastCheapCtx {
         linear_vtable: 0,
         fixture_agents: [0; FIXTURE_SLOTS],
         fixture_count: 0,
+        update_formation_state: None,
     };
 
     /// Capture all pass-level guards once per worker before claiming groups.
@@ -154,7 +318,11 @@ impl FastCheapCtx {
         let linear_vtable = image::address(linear_flight_control_model::global::VTABLE.rva).value();
         let mut fixtures = [0usize; FIXTURE_SLOTS];
         let fixture_count = fixture_agents(&mut fixtures);
-        Self::from_parts(bank_read, bank_write, id_map, linear_vtable, fixtures, fixture_count)
+        let mut ctx = Self::from_parts(bank_read, bank_write, id_map, linear_vtable, fixtures, fixture_count);
+        if ctx.enabled {
+            ctx.update_formation_state = resolve_update_formation_state();
+        }
+        ctx
     }
 
     /// Construct a `FastCheapCtx` from explicit bank indices, globals, and fixture agents.
@@ -187,6 +355,7 @@ impl FastCheapCtx {
             linear_vtable,
             fixture_agents: fixtures,
             fixture_count: fixture_count.min(FIXTURE_SLOTS),
+            update_formation_state: None,
         }
     }
 }
@@ -236,31 +405,33 @@ pub(super) fn id_map_lookup_readonly(id_map: Address, id: u64, required_flags: u
     if obj.is_null() { None } else { Some(obj) }
 }
 
-/// Attempt the bit-identical `cheap == 1` linear-model update in Rust.
+/// Attempt the bit-identical `cheap == 1` linear-model update in Rust (for both solo ships and, when
+/// `ctx.update_formation_state` is verified, formation leaders and members).
 ///
-/// Performs every read-only guard before writing a single byte to `agent`; returns `false` on any
-/// mismatch so the caller falls back cleanly to `(ctx.update)(...)`.
+/// Performs every read-only guard before writing a single byte to `agent`; returns `Fallback(guard)` on any
+/// mismatch so the caller records the exact guard reason and falls back cleanly to `(ctx.update)(...)`.
 #[inline]
 pub(super) fn try_fast_cheap_linear(
     ctx: &FastCheapCtx,
+    ctx_cache: &mut ContextCache,
     time: f64,
     dock_flagged: impl FnOnce() -> bool,
     agent: usize,
-) -> bool {
+) -> FastCheapOutcome {
     if !ctx.enabled || agent == 0 {
-        return false;
+        return FastCheapOutcome::Fallback(FB_MODEL);
     }
 
     // 1. Fixture agents always take the full `agent_update` wrapper for deterministic fixture tracking.
     for &fixture in &ctx.fixture_agents[..ctx.fixture_count] {
         if fixture == agent {
-            return false;
+            return FastCheapOutcome::Fallback(FB_FIXTURE);
         }
     }
 
     // 2. Dock-flagged tasks must run through `pdock_enter`/`pdock_leave` and X4's steering path.
     if dock_flagged() {
-        return false;
+        return FastCheapOutcome::Fallback(FB_DOCK);
     }
 
     let a = Address::new(agent);
@@ -268,14 +439,14 @@ pub(super) fn try_fast_cheap_linear(
     // 3. Flight model must be `U::Path::LinearFlightControlModel`.
     let model = a.offset(navigation_agent::FLIGHT_MODEL).load_plain::<Address>();
     if model.is_null() || model.load_plain::<usize>() != ctx.linear_vtable {
-        return false;
+        return FastCheapOutcome::Fallback(FB_MODEL);
     }
 
-    // 4. Solo ship only (no formation parent or formation group).
-    if a.offset(AGENT_FORMATION_PARENT).load_plain::<usize>() != 0
-        || a.offset(navigation_agent::FORMATION).load_plain::<usize>() != 0
-    {
-        return false;
+    // 4. Formation ships require verified `UpdateFormationState(agent, time)`.
+    let has_formation = a.offset(AGENT_FORMATION_PARENT).load_plain::<usize>() != 0
+        || a.offset(navigation_agent::FORMATION).load_plain::<usize>() != 0;
+    if has_formation && ctx.update_formation_state.is_none() {
+        return FastCheapOutcome::Fallback(FB_FORMATION);
     }
 
     // 5. No pending write transition, flag `+0xf7a`, or active aux state at `+0x6a0` / `+0xf48`.
@@ -284,19 +455,19 @@ pub(super) fn try_fast_cheap_linear(
         || a.offset(AGENT_FIELD_6A0).load_plain::<u64>() != 0
         || a.offset(AGENT_FIELD_F48).load_plain::<u64>() != 0
     {
-        return false;
+        return FastCheapOutcome::Fallback(FB_AUX);
     }
 
     // 6. Formation-bank pending event bytes (`+0xe6b` and `+0xe6c` for bank 0) both zero.
     let r_fbank = a.offset(ctx.read_fbank_off);
     if r_fbank.offset(FBANK_EVENTS_5B_OFF).load_plain::<u16>() != 0 {
-        return false;
+        return FastCheapOutcome::Fallback(FB_FBANK);
     }
 
     // 7. NaN-safe match of x86 `comiss |f|, 1e-4` + `jb`: reject when `|f| >= 1e-4`.
     let abs_f34 = f32::from_bits(a.offset(AGENT_FIELD_F34).load_plain::<u32>() & 0x7fff_ffff);
     if abs_f34 >= SPEED_THRESHOLD {
-        return false;
+        return FastCheapOutcome::Fallback(FB_F34);
     }
 
     // 8. Waypoint / pending-waypoint expiry and wake checks.
@@ -304,11 +475,11 @@ pub(super) fn try_fast_cheap_linear(
     let wp_end = a.offset(AGENT_PATH_FIRST_END).load_plain::<usize>();
     if wp_begin != wp_end {
         if wp_begin == 0 {
-            return false;
+            return FastCheapOutcome::Fallback(FB_WAYPOINT);
         }
         let exp = Address::new(wp_begin).offset(WAYPOINT_EXPIRY_OFF).load_plain::<f64>();
         if exp > EXPIRY_SENTINEL && !(exp >= time) {
-            return false;
+            return FastCheapOutcome::Fallback(FB_WAYPOINT);
         }
     } else {
         let pend_begin = a.offset(navigation_agent::PATH_PENDING).load_plain::<usize>();
@@ -318,30 +489,36 @@ pub(super) fn try_fast_cheap_linear(
                 || Address::new(pend_begin).offset(PENDING_WP_FLAG_OFF).load_plain::<u8>() != 0
                 || a.offset(AGENT_FIELD_F60).load_plain::<u64>() != 0)
         {
-            return false;
+            return FastCheapOutcome::Fallback(FB_WAYPOINT);
         }
     }
 
-    // 9. Context component must be live in `AutoIDMap` with refcount >= 2 (zero atomics).
+    // 9. Context component must be live in `AutoIDMap` with refcount >= 2 (cached per worker in L1d).
     let context_id = a.offset(AGENT_CONTEXT_ID).load_plain::<u64>();
     if context_id == 0 {
-        return false;
+        return FastCheapOutcome::Fallback(FB_CONTEXT);
     }
-    let Some(obj) =
-        id_map_lookup_readonly(ctx.id_map, context_id, universe_id_map::proposed::FIND_COMPONENT_FLAG)
-    else {
-        return false;
-    };
-    if obj.offset(component::REFERENCE_STATE).load_plain::<u32>() != COMPONENT_REF_STATE_LIVE
-        || obj.offset(component::REFERENCE_COUNT).load_plain::<i32>() < COMPONENT_REF_COUNT_MIN
-    {
-        return false;
+    if !ctx_cache.contains(context_id) {
+        let Some(obj) =
+            id_map_lookup_readonly(ctx.id_map, context_id, universe_id_map::proposed::FIND_COMPONENT_FLAG)
+        else {
+            return FastCheapOutcome::Fallback(FB_CONTEXT);
+        };
+        if obj.offset(component::REFERENCE_STATE).load_plain::<u32>() != COMPONENT_REF_STATE_LIVE {
+            return FastCheapOutcome::Fallback(FB_CONTEXT);
+        }
+        let ref_count = obj.offset(component::REFERENCE_COUNT).load_plain::<i32>();
+        if ref_count < COMPONENT_REF_COUNT_MIN {
+            return FastCheapOutcome::Fallback(FB_CONTEXT);
+        }
+        if ref_count >= CTX_CACHE_MIN_REFCOUNT {
+            ctx_cache.insert(context_id);
+        }
     }
 
     // ---- All read-only guards passed: apply bit-identical writes ----
     let r_state = a.offset(ctx.read_state_off);
     let w_state = a.offset(ctx.write_state_off);
-    let w_fbank = a.offset(ctx.write_fbank_off);
 
     w_state.offset(STATE_STATUS_OFF).store_plain::<u32>(3);
     w_state.offset(STATE_VALID_OFF).store_plain::<u32>(1);
@@ -364,6 +541,14 @@ pub(super) fn try_fast_cheap_linear(
         w_state.offset(STATE_PAIR_C29_OFF).store_plain::<u16>(0);
     }
 
+    if has_formation {
+        if let Some(update_fbank) = ctx.update_formation_state {
+            update_fbank(agent as *mut c_void, time);
+            return FastCheapOutcome::HitFormation;
+        }
+    }
+
+    let w_fbank = a.offset(ctx.write_fbank_off);
     w_fbank.store_plain::<u64>(0);
     w_fbank.offset(FBANK_FLAG_5A_OFF).store_plain::<u8>(0);
     let f30 = a.offset(AGENT_PENDING_EVENTS).load_plain::<u16>();
@@ -372,7 +557,7 @@ pub(super) fn try_fast_cheap_linear(
         a.offset(AGENT_PENDING_EVENTS).store_plain::<u16>(0);
     }
 
-    true
+    FastCheapOutcome::HitSolo
 }
 
 #[cfg(test)]
@@ -609,23 +794,37 @@ mod tests {
         assert_eq!(id_map_lookup_readonly(map, mk(0x0010, 9), 4), None);
     }
 
-    /// Helper: assert `try_fast_cheap_linear` returns `false` and leaves every single byte of `agent` untouched.
-    fn assert_fallback_untouched(h: &Harness, ctx: &FastCheapCtx, time: f64, dock_flagged: bool) {
+    /// Helper: assert `try_fast_cheap_linear` falls back with `expected_guard` and leaves `agent` untouched.
+    fn assert_fallback_untouched(
+        h: &Harness,
+        ctx: &FastCheapCtx,
+        time: f64,
+        dock_flagged: bool,
+        expected_guard: usize,
+    ) {
         let before = h.agent;
-        assert!(!try_fast_cheap_linear(ctx, time, || dock_flagged, h.agent_addr()));
+        let mut cache = ContextCache::new();
+        assert_eq!(
+            try_fast_cheap_linear(ctx, &mut cache, time, || dock_flagged, h.agent_addr()),
+            FastCheapOutcome::Fallback(expected_guard)
+        );
         assert_eq!(h.agent, before, "fallback must not modify any byte of agent");
     }
 
-    /// Every single per-task read-only guard falls back cleanly without mutating a single byte of `agent`.
+    /// Every single per-task read-only guard falls back cleanly with the exact guard code and without mutating `agent`.
     #[test]
     fn every_guard_falls_back_without_mutating_agent() {
         // 0. Disabled context & null agent.
         {
             let mut h = Harness::new(0, 1);
             h.bind();
-            assert_fallback_untouched(&h, &FastCheapCtx::DISABLED, 100.0, false);
+            assert_fallback_untouched(&h, &FastCheapCtx::DISABLED, 100.0, false, FB_MODEL);
             let ctx = h.ctx(0, 1);
-            assert!(!try_fast_cheap_linear(&ctx, 100.0, || false, 0));
+            let mut cache = ContextCache::new();
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, 0),
+                FastCheapOutcome::Fallback(FB_MODEL)
+            );
         }
 
         // 1. Fixture agent match.
@@ -643,7 +842,7 @@ mod tests {
                 fixtures,
                 2,
             );
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_FIXTURE);
         }
 
         // 2. Dock flag set.
@@ -651,7 +850,7 @@ mod tests {
             let mut h = Harness::new(0, 1);
             h.bind();
             let ctx = h.ctx(0, 1);
-            assert_fallback_untouched(&h, &ctx, 100.0, true);
+            assert_fallback_untouched(&h, &ctx, 100.0, true, FB_DOCK);
         }
 
         // 3. Null model & wrong model vtable.
@@ -660,20 +859,20 @@ mod tests {
             h.bind();
             let ctx = h.ctx(0, 1);
             h.write_usize(navigation_agent::FLIGHT_MODEL, 0);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_MODEL);
 
             h.bind();
             h.model[0] = 0x142c4_e9c8; // SteeringFlightControlModel
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_MODEL);
         }
 
-        // 4. Formation pointers (+0xf18, +0xf20).
+        // 4. Formation pointers (+0xf18, +0xf20) fall back when UpdateFormationState is unavailable.
         for off in [AGENT_FORMATION_PARENT, navigation_agent::FORMATION] {
             let mut h = Harness::new(0, 1);
             h.bind();
             let ctx = h.ctx(0, 1);
             h.write_usize(off, 0x1234_5678);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_FORMATION);
         }
 
         // 5. write_trans_off, +0xf7a, +0x6a0, +0xf48.
@@ -682,19 +881,19 @@ mod tests {
             h.bind();
             let ctx = h.ctx(0, 1);
             h.write_u64(ctx.write_trans_off, 1);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_AUX);
             h.write_u64(ctx.write_trans_off, 0);
 
             h.write_u8(AGENT_FLAG_F7A, 1);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_AUX);
             h.write_u8(AGENT_FLAG_F7A, 0);
 
             h.write_u64(AGENT_FIELD_6A0, 1);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_AUX);
             h.write_u64(AGENT_FIELD_6A0, 0);
 
             h.write_u64(AGENT_FIELD_F48, 1);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_AUX);
         }
 
         // 6. Formation-bank pending events (+0x5b low byte and +0x5c high byte).
@@ -703,7 +902,7 @@ mod tests {
             h.bind();
             let ctx = h.ctx(0, 1);
             h.write_u16(ctx.read_fbank_off + FBANK_EVENTS_5B_OFF, val);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_FBANK);
         }
 
         // 7. Float threshold at +0xf34 (`|f| >= 1e-4` falls back; `< 1e-4` and NaN pass).
@@ -712,14 +911,18 @@ mod tests {
             h.bind();
             let ctx = h.ctx(0, 1);
             h.write_u32(AGENT_FIELD_F34, reject.to_bits());
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_F34);
         }
         for accept in [0.0f32, -0.0f32, 9.999e-5f32, -9.999e-5f32, f32::NAN, -f32::NAN] {
             let mut h = Harness::new(0, 1);
             h.bind();
             let ctx = h.ctx(0, 1);
+            let mut cache = ContextCache::new();
             h.write_u32(AGENT_FIELD_F34, accept.to_bits());
-            assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
         }
 
         // 8a. Active waypoint expiry checks.
@@ -730,18 +933,25 @@ mod tests {
             // Expired: exp > -0.9999 && exp < time.
             h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8]
                 .copy_from_slice(&99.999f64.to_le_bytes());
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_WAYPOINT);
             // Null wp_begin with wp_begin != wp_end.
             h.write_usize(navigation_agent::PATH_FIRST, 0);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_WAYPOINT);
             // Exact boundary exp == time passes; exp == NaN passes.
             h.bind();
+            let mut cache = ContextCache::new();
             h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8]
                 .copy_from_slice(&100.0f64.to_le_bytes());
-            assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
             h.waypoint[WAYPOINT_EXPIRY_OFF..WAYPOINT_EXPIRY_OFF + 8]
                 .copy_from_slice(&f64::NAN.to_le_bytes());
-            assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
         }
 
         // 8b. Empty active path + pending waypoint checks.
@@ -757,16 +967,20 @@ mod tests {
 
             // Pending flag != 0 falls back.
             h.pending_wp[PENDING_WP_FLAG_OFF] = 1;
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_WAYPOINT);
             h.pending_wp[PENDING_WP_FLAG_OFF] = 0;
 
             // +0xf60 != 0 falls back.
             h.write_u64(AGENT_FIELD_F60, 42);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_WAYPOINT);
             h.write_u64(AGENT_FIELD_F60, 0);
 
             // Both zero passes.
-            assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+            let mut cache = ContextCache::new();
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
         }
 
         // 9. Context ID / AutoIDMap / component ref_state & ref_count checks.
@@ -776,17 +990,17 @@ mod tests {
             let ctx = h.ctx(0, 1);
 
             h.write_u64(AGENT_CONTEXT_ID, 0);
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_CONTEXT);
 
             h.write_u64(AGENT_CONTEXT_ID, h.context_id ^ (1 << 25)); // wrong generation
-            assert_fallback_untouched(&h, &ctx, 100.0, false);
+            assert_fallback_untouched(&h, &ctx, 100.0, false, FB_CONTEXT);
             h.write_u64(AGENT_CONTEXT_ID, h.context_id);
 
             // ref_state != 2
             for bad_state in [0u32, 1, 3] {
                 h.context_obj[component::REFERENCE_STATE..component::REFERENCE_STATE + 4]
                     .copy_from_slice(&bad_state.to_le_bytes());
-                assert_fallback_untouched(&h, &ctx, 100.0, false);
+                assert_fallback_untouched(&h, &ctx, 100.0, false, FB_CONTEXT);
             }
             h.context_obj[component::REFERENCE_STATE..component::REFERENCE_STATE + 4]
                 .copy_from_slice(&2u32.to_le_bytes());
@@ -795,12 +1009,25 @@ mod tests {
             for bad_rc in [-1i32, 0, 1] {
                 h.context_obj[component::REFERENCE_COUNT..component::REFERENCE_COUNT + 4]
                     .copy_from_slice(&bad_rc.to_le_bytes());
-                assert_fallback_untouched(&h, &ctx, 100.0, false);
+                assert_fallback_untouched(&h, &ctx, 100.0, false, FB_CONTEXT);
             }
-            // Exact boundary ref_count == 2 passes.
+            // Exact boundary ref_count == 2 passes uncached; ref_count >= 4 populates ContextCache.
+            let mut cache = ContextCache::new();
             h.context_obj[component::REFERENCE_COUNT..component::REFERENCE_COUNT + 4]
                 .copy_from_slice(&2i32.to_le_bytes());
-            assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
+            assert!(!cache.contains(h.context_id));
+
+            h.context_obj[component::REFERENCE_COUNT..component::REFERENCE_COUNT + 4]
+                .copy_from_slice(&4i32.to_le_bytes());
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
+            assert!(cache.contains(h.context_id));
         }
     }
 
@@ -811,6 +1038,7 @@ mod tests {
             let mut h = Harness::new(bank_read, bank_write);
             h.bind();
             let ctx = h.ctx(bank_read, bank_write);
+            let mut cache = ContextCache::new();
 
             // Set non-zero c29 pair (both bytes non-zero -> must be cleared) and non-zero +0xf30.
             h.write_u16(ctx.write_state_off + STATE_PAIR_C29_OFF, 0x0201);
@@ -840,7 +1068,10 @@ mod tests {
                 .copy_from_slice(&0x0403u16.to_le_bytes());
             expected[AGENT_PENDING_EVENTS..AGENT_PENDING_EVENTS + 2].copy_from_slice(&0u16.to_le_bytes());
 
-            assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+                FastCheapOutcome::HitSolo
+            );
             assert_eq!(h.agent, expected, "byte mismatch for bank_read={bank_read}, bank_write={bank_write}");
         }
     }
@@ -852,6 +1083,7 @@ mod tests {
         let mut h = Harness::new(0, 1);
         h.bind();
         let ctx = h.ctx(0, 1);
+        let mut cache = ContextCache::new();
 
         // Non-zero r_state + 0xb8 skips the 0x00..0x60, 0x90..0xb0, +0xb0, +0xb8 copy.
         h.write_u64(ctx.read_state_off + STATE_TARGET_FLAG_OFF, 0x99);
@@ -869,13 +1101,99 @@ mod tests {
         expected[wf + FBANK_FLAG_5A_OFF] = 0;
         expected[wf + FBANK_EVENTS_5B_OFF..wf + FBANK_EVENTS_5B_OFF + 2].copy_from_slice(&0u16.to_le_bytes());
 
-        assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+        assert_eq!(
+            try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+            FastCheapOutcome::HitSolo
+        );
         assert_eq!(h.agent, expected);
 
         // Also test only high byte of c29 non-zero -> must stay untouched!
         h.write_u16(ctx.write_state_off + STATE_PAIR_C29_OFF, 0x0100);
         expected[w + STATE_PAIR_C29_OFF..w + STATE_PAIR_C29_OFF + 2].copy_from_slice(&0x0100u16.to_le_bytes());
-        assert!(try_fast_cheap_linear(&ctx, 100.0, || false, h.agent_addr()));
+        assert_eq!(
+            try_fast_cheap_linear(&ctx, &mut cache, 100.0, || false, h.agent_addr()),
+            FastCheapOutcome::HitSolo
+        );
         assert_eq!(h.agent, expected);
+    }
+
+    /// Formation leaders and members invoke `update_formation_state(agent, time)` after applying `w_state` writes.
+    #[test]
+    fn formation_ships_use_verified_formation_updater() {
+        use core::sync::atomic::{AtomicU64, AtomicUsize};
+
+        static LAST_AGENT: AtomicUsize = AtomicUsize::new(0);
+        static LAST_TIME_BITS: AtomicU64 = AtomicU64::new(0);
+
+        extern "C" fn mock_update_formation(agent: *mut c_void, time: f64) {
+            LAST_AGENT.store(agent as usize, Ordering::Relaxed);
+            LAST_TIME_BITS.store(time.to_bits(), Ordering::Relaxed);
+            // Stamp a sentinel in write formation bank 1 (+0xe70) to prove callback ran and solo path didn't overwrite it.
+            Address::new(agent as usize).offset(0xe70).store_plain::<u64>(0xfeed_face_cafe_beef);
+        }
+
+        for off in [AGENT_FORMATION_PARENT, navigation_agent::FORMATION] {
+            let mut h = Harness::new(0, 1);
+            h.bind();
+            h.write_usize(off, 0x1234_5678);
+            let mut ctx = h.ctx(0, 1);
+            ctx.update_formation_state = Some(mock_update_formation);
+            let mut cache = ContextCache::new();
+
+            LAST_AGENT.store(0, Ordering::Relaxed);
+            LAST_TIME_BITS.store(0, Ordering::Relaxed);
+
+            assert_eq!(
+                try_fast_cheap_linear(&ctx, &mut cache, 42.5, || false, h.agent_addr()),
+                FastCheapOutcome::HitFormation
+            );
+            assert_eq!(LAST_AGENT.load(Ordering::Relaxed), h.agent_addr());
+            assert_eq!(f64::from_bits(LAST_TIME_BITS.load(Ordering::Relaxed)), 42.5);
+            let wf = u64::from_le_bytes(h.agent[0xe70..0xe78].try_into().unwrap());
+            assert_eq!(wf, 0xfeed_face_cafe_beef);
+            // State bank writes must also have applied.
+            let status = u32::from_le_bytes(h.agent[ctx.write_state_off + STATE_STATUS_OFF..ctx.write_state_off + STATE_STATUS_OFF + 4].try_into().unwrap());
+            assert_eq!(status, 3);
+        }
+    }
+
+    /// `verify_update_formation_bytes` accepts exact X4 634655 / 9.00 opcodes and rejects any mismatch.
+    #[test]
+    fn verify_update_formation_bytes_validates_opcodes_and_write_bank() {
+        let window_addr = 0x140e9_019fusize;
+        let target_addr = 0x140e9_54d0usize;
+        let write_bank_addr = 0x142f4_b6f4usize;
+
+        let mut window = [0u8; UPDATE_FORM_WINDOW_LEN];
+        window[0..4].copy_from_slice(&[0x49, 0x8b, 0xcd, 0xe8]);
+        window[4..8].copy_from_slice(&0xffff_4839u32.to_le_bytes());
+        window[8..24].copy_from_slice(&[
+            0x84, 0xc0, 0x74, 0x15, 0x84, 0xdb, 0x74, 0x11, 0x41, 0x0f, 0x28, 0xc9, 0x49, 0x8b, 0xcd, 0xe8,
+        ]);
+        let rel = (target_addr as isize - (window_addr + 28) as isize) as i32;
+        window[24..28].copy_from_slice(&rel.to_le_bytes());
+        window[28] = 0xe9;
+
+        let mut prologue = [0u8; UPDATE_FORM_PROLOGUE_LEN];
+        prologue[0..8].copy_from_slice(&[0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x8b, 0x05]);
+        let rel_w = (write_bank_addr as isize - (target_addr + 12) as isize) as i32;
+        prologue[8..12].copy_from_slice(&rel_w.to_le_bytes());
+
+        assert_eq!(
+            verify_update_formation_bytes(&window, window_addr, |_| Some(prologue), write_bank_addr),
+            Some(target_addr)
+        );
+        // Wrong write-bank global address -> rejected.
+        assert_eq!(
+            verify_update_formation_bytes(&window, window_addr, |_| Some(prologue), write_bank_addr + 4),
+            None
+        );
+        // Mutated opcode -> rejected.
+        let mut bad = window;
+        bad[10] ^= 1;
+        assert_eq!(
+            verify_update_formation_bytes(&bad, window_addr, |_| Some(prologue), write_bank_addr),
+            None
+        );
     }
 }
