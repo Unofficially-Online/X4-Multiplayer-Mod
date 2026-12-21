@@ -18,7 +18,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import game, gamedata
+from . import game, gamedata, perflog
 
 ROOT = Path(__file__).resolve().parents[3]
 DEV = ROOT / 'tools/dev'
@@ -244,8 +244,10 @@ def new_session(o, log=print):
             + (f"; left out: {'; '.join(slot['world_omitted'])}"[:400] if slot.get('world_omitted') else ''))
     capture = session_start.build_capture(spec, None, out / 'capture-overlay')
     save = out / 'session-save.xml.gz'
-    outcome = session.capture_snapshot(save, o.base_start, o.game, o.lanes, o.timeout, log=log, steam_fix=o.steam_fix,
-                                       overlay=capture, display=o.display, focus=o.focus, import_start=import_start)
+    with perflog.span('host', 'new_session_capture', start=o.base_start, players=o.players, mode=o.mode) as cap_span:
+        outcome = session.capture_snapshot(save, o.base_start, o.game, o.lanes, o.timeout, log=log, steam_fix=o.steam_fix,
+                                           overlay=capture, display=o.display, focus=o.focus, import_start=import_start)
+        cap_span['outcome'] = outcome
     if outcome != 'saved':
         raise SystemExit(f'the capture of {o.base_start} ended {outcome}; nothing registered')
     try:
@@ -268,7 +270,8 @@ def new_session(o, log=print):
     cmd += ['--relations', o.relations] if o.relations else []
     for item in o.sets:
         cmd += ['--set', item]
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    with perflog.span('host', 'overlay_build', players=o.players, mode=o.mode):
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])
         sys.stderr.write(result.stderr[-3000:])

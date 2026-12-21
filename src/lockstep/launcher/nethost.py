@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hoststarts, loadview, lobby, mods, netdropin, netfiles, netkit, netlan, netplay, netprep, resyncline, session
+from . import hoststarts, loadview, lobby, mods, netdropin, netfiles, netkit, netlan, netplay, netprep, perflog, resyncline, session
 
 MAPPING_LEASE_S = 3600
 VLAN_HOLD_S = 8                # the start waits at most this long for joiners' virtual-LAN check-ins (vlan_hold)
@@ -95,7 +95,9 @@ class HostJob(netplay.Job):
             master_pre, note_pre = self.flow.master()
             master_asked = True
             if master_pre is not None:
-                self.net_row('master health', time.monotonic() - asked, 'redone')
+                dt = time.monotonic() - asked
+                self.net_row('master health', dt, 'redone')
+                perflog.record('host', 'master_health', dt * 1000.0, ok=True)
             if master_lobby_first(master_pre):
                 self.run_lobby_first(began, master_pre, note_pre)
                 return
@@ -134,7 +136,9 @@ class HostJob(netplay.Job):
             asked = time.monotonic()
             master, note = self.flow.master()
             if master is not None:
-                self.net_row('master health', time.monotonic() - asked, 'redone')
+                dt = time.monotonic() - asked
+                self.net_row('master health', dt, 'redone')
+                perflog.record('host', 'master_health', dt * 1000.0, ok=True)
         self.check()
         listed = time.time()
         if master is not None:
@@ -920,11 +924,14 @@ class HostJob(netplay.Job):
         """This game's prepared-game fingerprint (prepfinger.of_session), said in the log; None when it cannot be made
         (the joiners then check against the recipe only, and say that the host sent none)."""
         from . import prepfinger
+        t0 = time.monotonic()
         try:
             found = prepfinger.of_session(files, self.config.release)
         except Exception as error:   # noqa: BLE001 - the game goes on; the joiners check against the recipe
+            perflog.record('host', 'fingerprint', (time.monotonic() - t0) * 1000.0, ok=False, err=type(error).__name__)
             self.flow.log(f'netplay: the prepared game\'s fingerprint could not be made: {type(error).__name__}: {error}')
             return None
+        perflog.record('host', 'fingerprint', (time.monotonic() - t0) * 1000.0, ok=True)
         self.flow.log(f'netplay: prepared game {prepfinger.line(found)}')
         return found
 
@@ -1074,10 +1081,13 @@ class HostJob(netplay.Job):
         if kept is not None and kept.pings is not None:
             pings = dict(kept.pings)
             self.net_row('site pings', 0, 'reused')
+            perflog.record('host', 'site_pings', 0.0, reused=True, sites=len(pings))
         else:
             began = time.monotonic()
             pings = netplay.site_pings(master, self.net, self.flow.log)
-            self.net_row('site pings', time.monotonic() - began, 'redone')
+            dt = time.monotonic() - began
+            self.net_row('site pings', dt, 'redone')
+            perflog.record('host', 'site_pings', dt * 1000.0, reused=False, sites=len(pings or ()))
             self.net_note(pings=dict(pings or {}))
         # x4ls server --ping-target (opt-in): a drop-in game asks for the master's measured window (adaptive=True is that
         # ask for a game with open slots, relays.recipe_settings 'measured'), with every site's ping raised to the target:
@@ -1126,7 +1136,9 @@ class HostJob(netplay.Job):
         except errors as error:
             raise netplay.JobFailed('The master server did not take the game:', netplay.error_why(error)) from None
         game = checked_created(created)
-        self.net_row('create_game', time.monotonic() - began, 'redone')
+        dt_create = time.monotonic() - began
+        self.net_row('create_game', dt_create, 'redone')
+        perflog.record('host', 'create_game', dt_create * 1000.0, pending=bool(pending), players=total)
         game['rejoin'] = isinstance(created, dict) and bool(created.get('rejoin'))   # its relay can restart the game (0.26.3)
         # a join game's slots joined again while it runs (sync-4): the join resync's players come back through it
         game['slots_back'] = isinstance(created, dict) and created.get('rejoin_slots') == 1
@@ -1160,7 +1172,8 @@ class HostJob(netplay.Job):
                     open_note=getattr(self, 'open_note', ''))
         if not pending:
             self.x4_ready()   # X4 started beside the ports, the registration and the upload (x4_beside): ready before the start
-        start = self.wait_for_master_start(game, lobby_host, files)
+        with perflog.span('host', 'lobby_wait_to_start', players=total, mode='master'):
+            start = self.wait_for_master_start(game, lobby_host, files)
         return start, game
 
     def continues(self, master):
@@ -1248,18 +1261,27 @@ class HostJob(netplay.Job):
             began = time.monotonic()
             ok = kept.check()
             if ok:
-                self.net_row('port mapping', time.monotonic() - began, 'reused' if kept.mapping is not None else 'skipped')
+                dt = time.monotonic() - began
+                self.net_row('port mapping', dt, 'reused' if kept.mapping is not None else 'skipped')
                 self.net_row('probe', 0, 'reused')
+                perflog.record('host', 'port_mapping', dt * 1000.0, reused=True, mapped=kept.mapping is not None)
+                perflog.record('host', 'net_probe', 0.0, reused=True,
+                               direct=bool((kept.reach or {}).get('tcp') and (kept.reach or {}).get('udp')))
                 self.adopt_net(kept, reused=True)
                 return kept.mapping, dict(kept.reach)
             self.flow.log('resync net: the kept port mapping did not renew: mapped and probed again')
             kept.drop()
         began = time.monotonic()
         mapping, stop = self.map_ports(port, tcp_port, keep=on)
-        self.net_row('port mapping', time.monotonic() - began, 'redone')
+        dt_map = time.monotonic() - began
+        self.net_row('port mapping', dt_map, 'redone')
+        perflog.record('host', 'port_mapping', dt_map * 1000.0, reused=False, mapped=mapping is not None)
         began = time.monotonic()
         reach = self.reachable(master, port, tcp_port)
-        self.net_row('probe', time.monotonic() - began, 'redone')
+        dt_probe = time.monotonic() - began
+        self.net_row('probe', dt_probe, 'redone')
+        perflog.record('host', 'net_probe', dt_probe * 1000.0, reused=False,
+                       direct=bool(reach.get('tcp') and reach.get('udp')))
         if on:
             self.adopt_net(netkeep.Kept((port, tcp_port), mapping, stop, self.mapping_release, reach=reach))
         return mapping, reach
@@ -1375,6 +1397,8 @@ class HostJob(netplay.Job):
         plain = f'Uploading the session for the other players ({size >> 20} MB)...'
         self.show('preparing', plain)
         sent = 0
+        upload_t0 = time.monotonic()
+        packed_save = Path(paths[netkit.SESSION_SAVE]).name != netkit.SESSION_SAVE
         try:
             for name, path in paths.items():
                 self.check()
@@ -1388,10 +1412,14 @@ class HostJob(netplay.Job):
                     if name == netkit.SESSION_SAVE:
                         note_uplink(Path(path).stat().st_size, time.monotonic() - began)
                 except errors as error:
+                    perflog.record('host', 'upload_session', (time.monotonic() - upload_t0) * 1000.0,
+                                   bytes=sent, packed=packed_save, ok=False, err=type(error).__name__)
                     if name == netkit.SESSION_SAVE and getattr(error, 'code', '') == 'too_large':
                         raise netplay.JobFailed(*too_large_lines(saved, Path(path).stat().st_size, None),
                                                 f'The server says: {netplay.error_why(error)}') from None
                     raise netplay.JobFailed(f'The upload of {name} failed:', netplay.error_why(error)) from None
+            perflog.record('host', 'upload_session', (time.monotonic() - upload_t0) * 1000.0,
+                           bytes=sent, packed=packed_save, ok=True)
         finally:
             (folder / savepack_name()).unlink(missing_ok=True)
 
@@ -1845,6 +1873,7 @@ class HostJob(netplay.Job):
                 'names': dict((self.saved or {}).get('names') or {}),
                 'new_slots': self.new_slot_rows(files) if files is not None else {},
                 'open_note': getattr(self, 'open_note', ''), 'open': opened}
+        lobby_wait_t0 = time.monotonic()
         while True:
             self.check()
             lobby_host.poll()
@@ -1908,6 +1937,8 @@ class HostJob(netplay.Job):
                       away=lobby_host.away_rows() or None, slot_info=getattr(lobby_host, 'slot_info', None) or None,
                       slot_move=True, **host_notice(game))
             self.sleep(LOOP_S)
+        perflog.record('host', 'lobby_wait_to_start', (time.monotonic() - lobby_wait_t0) * 1000.0,
+                       mode='lan', players=total, pending=pending)
         gone = lobby_host.gone_at_start() if joinable else ()
         if gone:
             lobby_host.gone = set(gone)   # (all_on_page: the common load's players only)

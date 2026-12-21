@@ -44,6 +44,8 @@ import threading
 import time
 from urllib.parse import unquote
 
+from . import perflog
+
 SAVED = re.compile(r'NATIVE_GATE PERIODIC_SAVE saved tick=(\d+) file=(\S+) bytes=(\d+) sha256=([0-9a-f]{64}) ms=(\d+)')
 FAILED = re.compile(r'NATIVE_GATE ERROR PERIODIC_SAVE_FAILED tick=(\d+) state=(\S+) why=(\S+)')
 NAME = re.compile(r'c(\d+)-t(\d+)\.xml(?:\.gz)?$')
@@ -470,6 +472,8 @@ class Gzipper:
         _low_priority()
         while True:
             path, tag, description = self.jobs.get()
+            gz_t0 = time.monotonic()
+            tag_kind = tag[0] if isinstance(tag, tuple) and tag else 'save'
             try:
                 if isinstance(tag, tuple) and tag and tag[0] == 'retag_periodic':
                     patched = patch_save_xml_name(path, description, level=1)
@@ -484,7 +488,12 @@ class Gzipper:
                 else:
                     gz, sha, size = self.work(path, self.level)
                     result = (tag, path, gz, sha, size, None)
+                if result[2] is not None:
+                    perflog.record('save', f'{tag_kind}_gzip', (time.monotonic() - gz_t0) * 1000.0,
+                                   bytes=result[4] or 0, ok=True)
             except (OSError, EOFError, ValueError) as error:
+                perflog.record('save', f'{tag_kind}_gzip', (time.monotonic() - gz_t0) * 1000.0,
+                               ok=False, err=type(error).__name__)
                 result = (tag, path, None, None, None, str(error))
             with self.lock:
                 self.done.append(result)
@@ -676,6 +685,16 @@ class Collector:
                     patched = patch_save_xml_name(target, desc, level=1)
                     if patched is not None:
                         record['file_sha256'], record['file_bytes'] = patched[1], patched[2]
+                if item['kind'] == 'player':
+                    phase_name = ('desync_save' if (item.get('save_file') == 'desync'
+                                                    or str(item['name']).startswith('desync-'))
+                                  else 'player_save')
+                else:
+                    phase_name = 'milestone_save'
+                ms_val = float(item['ms']) if item['ms'] else max(0.0, (time.time() - item.get('announced', time.time())) * 1000.0)
+                perflog.record('save', phase_name, ms_val,
+                               bytes=record.get('file_bytes') or item['bytes'], tick=item['tick'],
+                               verified=bool(ok), local=bool(item.get('local')), retries=int(item.get('tries', 0)))
             self.write_sidecar(item['name'], item['kind'])
             self.log(f"{'save' if item['kind'] == 'player' else 'milestone'} {item['name']} (tick {item['tick']}), client {item['client']}: "
                      + (f'kept as {target.name}' if keep else 'its hash noted') + ('' if ok else ", SHA-256 DIFFERS from the gate's"))
@@ -797,6 +816,8 @@ class Collector:
             _sidecar_path(target).write_text(json.dumps(data, indent=1, sort_keys=True) + '\n', encoding='utf-8')
             self.log(f"save of tick {item['tick']} (minute {record['minute']:g}), client {item['client']}: {target.name}, "
                      f"{record['bytes'] / 1e6:.1f} MB, written in {item['ms'] / 1000:.1f} s" + ('' if ok else ', SHA-256 DIFFERS from the gate\'s'))
+            perflog.record('save', 'periodic_save', float(item['ms']), bytes=file_bytes, tick=item['tick'],
+                           verified=bool(ok), retries=int(item.get('tries', 0)))
             if target.name.endswith('.xml'):
                 self.zipper.add(target, ('periodic', item['tick'], item['client']), description=desc)
             elif retag_async:

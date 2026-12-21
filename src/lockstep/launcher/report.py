@@ -54,14 +54,14 @@ BARRIER_KEEP = 2 * MIB            # ... and one larger than this keeps only the 
 NOTE_MAX_BYTES = 150
 RUNS_KEPT = 2                     # the newest game folders
 RUN_NAME = re.compile(r'\d{8}-\d{6}(?:-(?:lobby|join|hotjoin)\d+(?:-\d+)?)?')
-TEXT_SUFFIXES = ('.log', '.txt', '.json')
+TEXT_SUFFIXES = ('.log', '.txt', '.json', '.jsonl')
 SKIPPED_PARTS = {'saves', 'save', 'netplay', 'installed', 'upload', 'join', 'snapshot'}
 LAST_GAME = 'netplay-last-game.json'
 LAST_GAME_S = 6 * 3600            # a game this old is not offered for a report's game id any more
 KINDS = ('manual', 'error', 'ended', 'desync', 'session')
 CUT_MARK = '\n[... X4 Online report: {left} bytes of the middle are left out ...]\n'
 # The order in a run folder: what tells most first, so the cap cuts the least useful.
-FIRST = ('summary.json', 'launcher.log', 'desync-status.json', 'desyncs.log', 'errors.log', 'x4lan-crash.txt',
+FIRST = ('summary.json', 'perf-timings.jsonl', 'launcher.log', 'desync-status.json', 'desyncs.log', 'errors.log', 'x4lan-crash.txt',
          'relay.log', 'native-barrier.json')
 # The gate's desync rings (log-1, 12 Dec): written beside a running X4's log only at a desync (diagnostics/damage_ring.h), each
 # under DESYNC_FILE_MAX; a desync report and the game's report take them with the log.
@@ -774,7 +774,7 @@ def report_summary(bundle, sources, meta, tick=None, desync=None, files=None):
         log = next((Path(path) for name, path in sources.live if str(name).endswith(LOG_NAME)), None)
         snapshot = sources.session[1] if len(sources.session) > 1 else None
         found = reportsummary.make(bundle.machine, meta, run, log, tick, bundle.config_sha,
-                                   reportsummary.base_save(snapshot), desync)
+                                   reportsummary.base_save(snapshot), desync, local=sources.local)
         if files is not None:
             found['files'] = files
         return found
@@ -791,9 +791,16 @@ def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEP
     add_machine(bundle, sources, meta)
     local = Path(sources.local)
     tick = sources.desync_tick if isinstance(sources.desync_tick, int) else None
-    for name in ('helper.log', 'helper-lobby.log'):
+    for name in ('helper.log', 'helper-lobby.log', 'perf-timings.jsonl'):
         if (local / name).is_file():
             bundle.add_file(name, local / name)
+    try:
+        from . import perflog
+        install_perf = perflog.read_install_perf(local)
+        if install_perf:
+            bundle.add_text('install-perf.json', json.dumps(install_perf, indent=1, sort_keys=True) + '\n')
+    except Exception:   # noqa: BLE001 - perf files never block a report
+        pass
     current = Path(sources.current).resolve() if sources.current is not None else None
     for path, run in ((path, run) for run in newest_runs(sources.runs, runs_kept, sources.current)
                       for path in run_files(run)):
@@ -839,7 +846,7 @@ def collect(sources, out_zip, meta, scrubber, cap=REPORT_MAX, runs_kept=RUNS_KEP
 
 DESYNC_PART_MAX = 8 * MIB         # one part of a desync report (sent while the game runs, throttled)
 DESYNC_FILE_MAX = 2 * MIB         # ... a game folder's text file in it keeps at most this much (its end)
-DESYNC_RUN_FILES = ('desync-status.json', 'desyncs.log', 'errors.log', 'launcher.log', 'relay.log', 'native-barrier.json')
+DESYNC_RUN_FILES = ('desync-status.json', 'perf-timings.jsonl', 'desyncs.log', 'errors.log', 'launcher.log', 'relay.log', 'native-barrier.json')
 
 
 def collect_desync(sources, out_zip, meta, scrubber, tick, part=1, sent=(), window_at=None, cap=DESYNC_PART_MAX):

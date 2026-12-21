@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from . import chatlog, exitwhy, extension, game, hangstacks, instance, ownsettings, priority, profile, savetext, steam, timelines
+from . import chatlog, exitwhy, extension, game, hangstacks, instance, ownsettings, perflog, priority, profile, savetext, steam, timelines
 from . import saves as periodic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -1498,6 +1498,8 @@ def run(o: Options, log=print):
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
     run_dir = o.runs / time.strftime('%Y%m%d-%H%M%S')
     run_dir.mkdir(parents=True)
+    perflog.set_run_dir(run_dir)
+    perflog.set_local_dir(Path(o.runs).parent)
     absent = replay_absent(o.relay_args) | set(o.gone_at_start)   # (a join game's slots nobody plays at the start)
     if replay_inputs_env(o.relay_args):
         log('journal replay: X4LAN_REPLAY_INPUTS=1 for every client'
@@ -1749,6 +1751,9 @@ def run(o: Options, log=print):
             re.search(r'completed=(\d+) reason=3\b', result.get('line', '')) and \
             int(re.search(r'completed=(\d+)', result['line']).group(1)) >= o.checkpoint_at - 1:
         result['outcome'] = 'checkpointed'
+    perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
+    if perf_rollup:
+        result['perf'] = perf_rollup
     (run_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     log(f"{result['outcome']}: {run_dir}")
     return result
@@ -1789,6 +1794,8 @@ def join(o: JoinOptions, log=print):
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
     run_dir = o.run_dir or o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-join{o.slot}')
     run_dir.mkdir(parents=True, exist_ok=bool(o.run_dir))
+    perflog.set_run_dir(run_dir)
+    perflog.set_local_dir(Path(o.runs).parent)
     state = {'run': str(run_dir), 'views': [], 'pids': [], 'relay_pid': None, 'launcher': os.getpid()}   # live while it runs
     save_state(o, state)
     # a hot join's view is hj<slot>, never a lobby lane's c<lane>: a second player's lobby on this PC takes lane views
@@ -1868,6 +1875,9 @@ def join(o: JoinOptions, log=print):
             steam.restore(o.state / 'steam-fix.json')
     result.update(overlay=str(o.overlay), snapshot=str(o.snapshot) if o.snapshot else None, slot=o.slot, relay=o.relay,
                   run_dir=str(run_dir))
+    perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
+    if perf_rollup:
+        result['perf'] = perf_rollup
     (run_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     log(f"{result['outcome']}: {run_dir}")
     return result
@@ -1911,6 +1921,8 @@ def join_running(o: JoinOptions, log=print):
         raise NotInPlace('the running X4 cannot take this overlay in place')
     run_dir = o.run_dir or o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-join{o.slot}')
     run_dir.mkdir(parents=True, exist_ok=True)
+    perflog.set_run_dir(run_dir)
+    perflog.set_local_dir(Path(o.runs).parent)
     play = Options(clients=o.clients, overlay=o.overlay, snapshot=o.snapshot, tick_hz=o.tick_hz, width=o.width,
                    height=o.height, timeout=o.timeout, play=True, close_when_over=o.close_when_over,
                    ended_waits=o.player_closes, client_hook=o.client_hook, own_window=o.own_settings is not None)
@@ -1923,6 +1935,9 @@ def join_running(o: JoinOptions, log=print):
     result = monitor_play(play, run_dir, None, [(running.lane, running.profile_id, running.proc)], log,
                           **({'log_from': {running.lane: kept}} if kept is not None else {}))
     result.update(overlay=str(o.overlay), snapshot=None, slot=o.slot, relay=o.relay, run_dir=str(run_dir), in_place=True)
+    perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
+    if perf_rollup:
+        result['perf'] = perf_rollup
     (run_dir / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     log(f"{result['outcome']}: {run_dir}")
     return result
@@ -2395,6 +2410,63 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
     # The host left a netplay game (the relay's HOST_LEFT): this PC's relay serves the others while they save, so the
     # host's launcher waits for it after its own X4 closed (o.host_left_s, and 15 s more), until the relay is done.
     host_left = {'at': None, 'over': False, 'said': False}
+    load_perf = {'monitor_t0': time.monotonic(), 'read_t0': None, 'build_t0': None, 'tick0_at': None, 'tick1_done': False,
+                 'hotjoin': {}}
+    load_first_re = re.compile(r"Loading saved game '[^']*', first pass")
+    load_second_re = re.compile(r"Loading saved game '[^']*', second pass")
+    gate_tick_re = re.compile(r'NATIVE_GATE (?:WORLD_HASH|TICK|[A-Z_]+) .*?\btick=(\d+)')
+    hj_catchup_re = re.compile(r'NATIVE_GATE JOIN slot=(\d+) catching_up first_report=(\d+)')
+    hj_handover_re = re.compile(r'NATIVE_GATE JOIN slot=(\d+) handover tick=(\d+) .*?\bjoiner_rate=([0-9.]+) expected_pause_s=([0-9.]+)')
+    hj_joined_re = re.compile(r'NATIVE_GATE JOIN slot=(\d+) joined(?: tick=(\d+) catch_up_s=([0-9.]+))?')
+
+    def note_load_tick(tick_val):
+        now_m = time.monotonic()
+        if tick_val == 0 and load_perf['tick0_at'] is None:
+            load_perf['tick0_at'] = now_m
+            if load_perf['build_t0'] is not None:
+                perflog.record('load', 'build_pass', (now_m - load_perf['build_t0']) * 1000.0)
+            base_t0 = load_perf['read_t0'] if load_perf['read_t0'] is not None else load_perf['monitor_t0']
+            perflog.record('load', 'load_to_tick0', (now_m - base_t0) * 1000.0)
+        elif tick_val >= 1 and not load_perf['tick1_done']:
+            load_perf['tick1_done'] = True
+            if load_perf['tick0_at'] is not None:
+                perflog.record('load', 'tick0_to_tick1', (now_m - load_perf['tick0_at']) * 1000.0)
+            base_t0 = load_perf['read_t0'] if load_perf['read_t0'] is not None else load_perf['monitor_t0']
+            perflog.record('load', 'total_to_playable', (now_m - base_t0) * 1000.0)
+
+    def note_relay_perf(line):
+        if 'NATIVE_GATE JOIN slot=' not in line:
+            return
+        now_m = time.monotonic()
+        m = hj_catchup_re.search(line)
+        if m:
+            load_perf['hotjoin'][int(m.group(1))] = {'first_report': int(m.group(2)), 't0': now_m}
+            return
+        m = hj_handover_re.search(line)
+        if m:
+            entry = load_perf['hotjoin'].setdefault(int(m.group(1)), {})
+            entry.update(handover_tick=int(m.group(2)), tps=float(m.group(3)),
+                         expected_pause_ms=float(m.group(4)) * 1000.0, handover_at=now_m)
+            return
+        m = hj_joined_re.search(line)
+        if m:
+            slot_n = int(m.group(1))
+            entry = load_perf['hotjoin'].pop(slot_n, {})
+            h_tick = int(m.group(2)) if m.group(2) else entry.get('handover_tick')
+            catch_ms = float(m.group(3)) * 1000.0 if m.group(3) else (
+                (now_m - entry['t0']) * 1000.0 if 't0' in entry else 0.0)
+            ticks_n = (h_tick - entry['first_report']) if (h_tick is not None and 'first_report' in entry) else None
+            tps_val = entry.get('tps')
+            if tps_val is None and ticks_n is not None and catch_ms > 0:
+                tps_val = round(ticks_n / (catch_ms / 1000.0), 2)
+            pause_ms = ((now_m - entry['handover_at']) * 1000.0 if 'handover_at' in entry
+                        else entry.get('expected_pause_ms', 0.0))
+            meta = {'slot': slot_n, 'pause_ms': round(max(0.0, pause_ms), 1)}
+            if ticks_n is not None and ticks_n >= 0:
+                meta['ticks'] = ticks_n
+            if tps_val is not None:
+                meta['tps'] = round(float(tps_val), 2)
+            perflog.record('hotjoin', 'hotjoin_catchup', catch_ms, **meta)
 
     def serving_the_others():
         if not (o.host_left_s and host_left['at'] and not host_left['over'] and relay is not None and relay.poll() is None):
@@ -2466,12 +2538,16 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                 for line in relay_tail.lines():
                     if armed_at is None and line.startswith('NATIVE_GATE tick=0 '):
                         armed_at = time.time()
+                        note_load_tick(0)
                         if o.focus and not o.never_focus and clients:   # a person's session: its window in front
                             try:
                                 if bring_to_front(min(clients, key=lambda c: c[0])[2].pid):
                                     log('client window brought to the front for play')
                             except Exception:   # noqa: BLE001 - a window that went away
                                 pass
+                    elif not load_perf['tick1_done'] and line.startswith('NATIVE_GATE tick=1 '):
+                        note_load_tick(1)
+                    note_relay_perf(line)
                     if o.relay_hook:
                         o.relay_hook(line)
                     if line.startswith('NATIVE_GATE HOST_LEFT ') and host_left['at'] is None:
@@ -2511,6 +2587,18 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     tiled = tile([proc.pid for _, _, proc in clients], o.width, o.height, 2, o.display, o.tile_skip) == len(clients)
                 for k, _, proc in clients:
                     for line in tails[k].lines():
+                        if 'Loading saved game' in line:
+                            now_m = time.monotonic()
+                            if load_perf['read_t0'] is None and load_first_re.search(line):
+                                load_perf['read_t0'] = now_m
+                            elif load_perf['build_t0'] is None and load_second_re.search(line):
+                                load_perf['build_t0'] = now_m
+                                if load_perf['read_t0'] is not None:
+                                    perflog.record('load', 'read_pass', (now_m - load_perf['read_t0']) * 1000.0)
+                        if not load_perf['tick1_done'] and 'tick=' in line and 'NATIVE_GATE' in line:
+                            gt = gate_tick_re.search(line)
+                            if gt:
+                                note_load_tick(int(gt.group(1)))
                         if armed_at is None and 'NATIVE_GATE WORLD_HASH tick=' in line:
                             armed_at = time.time()
                         keeper.line(k, line, save_folders[k])

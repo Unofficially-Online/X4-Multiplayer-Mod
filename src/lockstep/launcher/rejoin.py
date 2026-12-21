@@ -46,6 +46,8 @@ from pathlib import Path
 import re
 import time
 
+from . import perflog
+
 RECENT_S = 600         # no automatic restart within this long of this launcher's previous one (a restart takes about
                        # 4 minutes: a game that splits again within some 6 minutes of coming back is a loop)
 WINDOW_S = 1800        # at most MAX_RESTARTS automatic restarts in this many seconds (this launcher, every round)
@@ -341,12 +343,14 @@ def resync_step(log, what, clock=None, end=False):
     if t0 is None or what in RESYNC_SEEN:
         return
     RESYNC_SEEN.add(what)
+    elapsed_ms = ((clock or time.monotonic)() - t0) * 1000.0
     if resync_rows_on():
         try:
-            log(f'resync: {what} {int(round(((clock or time.monotonic)() - t0) * 1000))}')
+            log(f'resync: {what} {int(round(elapsed_ms))}')
         except Exception:   # noqa: BLE001 - a timing row is never worth the resync
             pass
     if end:
+        perflog.record('resync', 'total_ms', elapsed_ms, inplace=('in_place' in RESYNC_SEEN))
         RESYNC_T0[0] = None
 
 
@@ -720,6 +724,7 @@ class Watch:
         self.save_word = None    # host: the gate's newest word of a desync save: ('asked'|'saved'|kind, tick, why, clock)
         self.save_said = None    # host: the refusal the page was told (said once a reason)
         self.refusal = None      # host: X4's refusal of the press's save in words (save_refusal), once its row came
+        self.save_retries = 0    # host: count of X4 save refusal / retry notices during this resync
         self.word_at = None      # join: the clock of the relay's '1' (the host's resync under way: its seconds on the page)
         self.word_said = None    # join: the seconds the page was last told (every WORD_TELL_S)
 
@@ -843,6 +848,7 @@ class Watch:
                 self.press_mark = newest['tick'] if newest is not None else -1
                 self.press_clock, self.press_prev, self.press_polls = self.clock(), self.press_used, 0
                 self.save_said = self.refusal = None
+                self.save_retries = 0
         elif self.phase in ('joining', 'joincheck'):
             self.log('rejoin: the host cancelled the join resync: the players sent back join on by themselves; nothing more')
             self.phase, self.manual, self.cancel = 'cancelled', False, True
@@ -872,6 +878,8 @@ class Watch:
             return
         found = SAVE_TROUBLE.search(line)
         if found:
+            if found.group(1) in ('FAILED', 'RETRY', 'WAITS'):
+                self.save_retries += 1
             self.save_word = ('gave_up' if found.group(1) == 'GAVE_UP' else 'refused', int(found.group(2)), found.group(3), now)
 
     def own_floor(self, now):
@@ -1255,6 +1263,8 @@ class Watch:
             if self.phase == 'ending':
                 pending = bool(keeper is not None and (keeper.milestone_pending or keeper.zipping()))
                 if not pending or now - self.since > JOIN_SAVE_WAIT_S:
+                    perflog.record('resync', 'end_session_ms', max(0.0, (now - self.since) * 1000.0),
+                                   role='join', inplace=bool(self.inplace))
                     self.phase = 'over'
             return
         if self.share is not None and self.phase == 'play' and (self.shared_at is None or now - self.shared_at >= 10):
@@ -1281,6 +1291,9 @@ class Watch:
                 self.restarting, self.restart_failed, self.saved = False, True, None
                 self.give_up('relay')
                 return
+            save_elapsed_ms = max(0.0, (now - self.since) * 1000.0)
+            perflog.record('resync', 'save_ms', save_elapsed_ms,
+                           retries=self.save_retries, fallback=bool(self.fallback), manual=bool(self.manual))
             self.phase, self.since = 'ending', now
             self.mark('told_end')
             self.log(f"rejoin: restart from {self.saved['save'].name} (save {self.saved['id']}, tick {self.saved['tick']}): "
@@ -1315,6 +1328,9 @@ class Watch:
                     newest = desync_save(self.run_dir)
                     self.before = newest['tick'] if newest is not None else -1
             self.mark('saving')
+            ref_t = self.times.get('desync') if 'desync' in self.times else self.times.get('pressed')
+            if ref_t is not None:
+                perflog.record('resync', 'desync_to_save', max(0.0, (now - ref_t) * 1000.0), manual=bool(self.manual))
             self.log(f'rejoin: out of sync at step {self.desync}: the game is saved and restarted for everyone' if self.desync is not None
                      else 'rejoin: in sync, the host asked a resync: the game is saved and restarted for everyone')
             self.show('saving', TEXT['saving_restart' if self.restart_now else 'saving'], True)
@@ -1373,6 +1389,9 @@ class Watch:
             if not self.told(word):
                 self.give_up('relay')
                 return
+            save_elapsed_ms = max(0.0, (now - self.since) * 1000.0)
+            perflog.record('resync', 'save_ms', save_elapsed_ms,
+                           retries=self.save_retries, fallback=bool(self.fallback), manual=bool(self.manual))
             self.phase, self.since = 'ending', now
             self.mark('told_end')
             self.log(f"rejoin: saved as {self.saved['save'].name} (save {self.saved['id']}, tick {self.saved['tick']}): "
@@ -1400,6 +1419,8 @@ class Watch:
             client_done = self.ended or gone or now - self.since > 20
             relay_done = self.relay_over or not self.own_relay or gone or now - self.since > END_WAIT_S
             if client_done and relay_done:
+                perflog.record('resync', 'end_session_ms', max(0.0, (now - self.since) * 1000.0),
+                               role='host', inplace=bool(self.inplace))
                 self.phase = 'over'
                 HISTORY.append(now)
 

@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import extension, game, hoststarts, instance, loadview, lobby, mods, netkit, netplay, netprep, priority, profile, progress, rejoin, session, steam, timelines
+from . import extension, game, hoststarts, instance, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -623,6 +623,8 @@ class LobbyGame:
         self.files = []
         self.generation = 0
         self.started_at = None     # when the X4 of this generation was started (its log is read from then: lobby.Request)
+        self.spawn_t0 = None       # monotonic start of X4 spawn (perflog launch.x4_spawn_to_lobby_ready)
+        self.menu_logged = False
         self.busy = False      # stopped or starting on purpose: its exit is not the player closing X4
         self.started_once = False
         self.start_files = set()   # the extension's files when X4 started (note_start)
@@ -941,12 +943,17 @@ class LobbyGame:
 
     def start(self, form):
         """X4 with this form: the view made again, the extension installed, the profile wiped and staged."""
+        spawn_t0 = time.monotonic()
+        was_open = False
         with self.lock:
             self.busy = True
+            was_open = self.proc is not None and self.proc.poll() is None
             try:
                 what = f'the session {Path(form.overlay).name}' if form.overlay else 'the Multiplayer page'
                 self.stop_process(f'it starts again with {what}')
                 self.started_at = time.time()
+                self.spawn_t0 = spawn_t0
+                self.menu_logged = False
                 self.played, self.again, self.log_from = 0, False, None   # a new X4 process: its own DLL first
                 self.foreign = False
                 self.ids_spent = False
@@ -965,6 +972,10 @@ class LobbyGame:
                 self.busy = False
                 raise
         self.wait_start_menu()
+        menu_ms = (time.monotonic() - spawn_t0) * 1000.0
+        perflog.record('launch', 'x4_spawn_to_start_menu', menu_ms, restart=was_open)
+        if getattr(self.o, 'rejoin', None):
+            perflog.record('resync', 'reload_or_restart_ms', menu_ms, inplace=False)
         progress.event('x4_menu')
         with self.lock:
             self.busy = False
@@ -1442,12 +1453,16 @@ class LobbyBackend(netplay.Backend):
         mode = mode or self.o.mode or netkit.HOST_SESSION_MODE
         base_start = base_start or self.o.base_start or netkit.HOST_SESSION_START
         asked = time.time()
+        asked_mono = time.monotonic()
         cached = netkit.cached_session(self.kit, players, mode, base_start, open_slots, story,
                                        install=getattr(self.game, 'install', None), log=self.log)
         if cached is not None:
             self.log(f'host: kept session reused {int((time.time() - asked) * 1000)} ms ({Path(getattr(cached, 'overlay', '') or '.').parent.name})')
             netprep.note_hosted(self.kit, players, mode, base_start, open_slots, story)
-            return netkit.current_session(self.kit, cached, self.log)   # an older release's: built by this one
+            out = netkit.current_session(self.kit, cached, self.log)   # an older release's: built by this one
+            perflog.record('host', 'new_session_total', (time.monotonic() - asked_mono) * 1000.0,
+                           cache_hit=True, start=base_start, players=players)
+            return out
         self.log(f'host: kept session missing: made now (about {int(netkit.capture_seconds(self.kit))} s on this PC)')
         opened = f' (drop-in slots {", ".join(map(str, open_slots))})' if open_slots else ''
         if base_start != netkit.HOST_SESSION_START:
@@ -1460,6 +1475,9 @@ class LobbyBackend(netplay.Backend):
                                         lanes=self.o.lanes, beside=beside, story=story,
                                         **({'same_x4': same} if same is not None else {}))
             netprep.note_hosted(self.kit, players, mode, base_start, open_slots, story)
+            perflog.record('host', 'new_session_total', (time.monotonic() - asked_mono) * 1000.0,
+                           cache_hit=False, start=base_start, players=players,
+                           same_x4=same is not None, beside=bool(beside))
             return files
         notice = None
         if self.game.open() and same_x4_on() and getattr(self.game, 'target', None) is not None:
@@ -1676,19 +1694,25 @@ class LobbyBackend(netplay.Backend):
         job never closes, restarts or changes X4 (lobbyfix-1, 11 Dec: a Continue cancelled at once closed X4 30 s
         later, for its story overlay)."""
         form = Form(files.overlay, files.snapshot, files.players)
+        t0 = time.monotonic()
         if self.game.runs(form):
             self.note_played(files)
+            perflog.record('load', 'x4_launch_or_reload', (time.monotonic() - t0) * 1000.0,
+                           inplace=True, already_running=True)
             return
         extension.verify_overlay(files.overlay)
         progress(0.1)
         if check is not None:
             check()
-        if not self.game.take(form):
+        took_inplace = self.game.take(form)
+        if not took_inplace:
             if check is not None:
                 check()
             if self.game.open():   # every restart that remains is said by its reason (host-norestart-1)
                 getattr(self, 'log', print)(f'host: X4 restart: {self.game.restart_why(form) or "the session could not be taken in place"}')
             self.game.start(form)
+        perflog.record('load', 'x4_launch_or_reload', (time.monotonic() - t0) * 1000.0,
+                       inplace=bool(took_inplace), already_running=False)
         self.note_played(files)
         progress(1.0)
 
@@ -1910,6 +1934,8 @@ def run_once(o, log=print, kept=None):
         o.runs = game.default_runs(session.ROOT)
     run_dir = o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-lobby{o.lane}')
     run_dir.mkdir(parents=True)
+    perflog.set_run_dir(run_dir)
+    perflog.set_local_dir(Path(o.runs).parent)
     log = run_log(run_dir, log)
     o.state.mkdir(parents=True, exist_ok=True)
     if not getattr(o, 'page_preview', None):   # the launcher's progress window (progress.py), one feed for every round
@@ -2389,6 +2415,10 @@ def wait_for_page(lobby_game, deadline, log, poll_s=0.5):
     while True:
         row = page_ran(path, start=log_start(lobby_game))
         if row is not None:
+            if getattr(lobby_game, 'spawn_t0', None) is not None and not getattr(lobby_game, 'menu_logged', False):
+                lobby_game.menu_logged = True
+                perflog.record('launch', 'x4_spawn_to_lobby_ready',
+                               (time.monotonic() - lobby_game.spawn_t0) * 1000.0, ready=row.endswith('READY'))
             if time.time() - waited >= 1:
                 log(f'lobby: X4 built its menu ({row.split()[-1]}) {time.time() - waited:.0f} s after the start: '
                     'the session\'s config now')
@@ -2409,6 +2439,10 @@ def page_up(lobby_game, wait_s, log, check=None, poll_s=0.5):
     while True:
         row = page_ran(path, start=log_start(lobby_game))
         if row is not None:
+            if getattr(lobby_game, 'spawn_t0', None) is not None and not getattr(lobby_game, 'menu_logged', False):
+                lobby_game.menu_logged = True
+                perflog.record('launch', 'x4_spawn_to_lobby_ready',
+                               (time.monotonic() - lobby_game.spawn_t0) * 1000.0, ready=row.endswith('READY'))
             if time.time() - began >= 1:
                 log(f'lobby: the page is up {time.time() - began:.0f} s after X4\'s start menu')
             return row.endswith('READY')
@@ -2567,7 +2601,10 @@ def hand_over(o, flow, lobby_game, result, log):
             if not host_end_seen(lobby_game, result.get('log_start', log_start(lobby_game)), log):
                 why = 'X4 did not confirm the end of the saved session'
         if why is None:
+            menu_t0 = time.monotonic()
             why = to_start_menu(o, lobby_game, log, since=result.get('log_start'), to_page=is_to_page)
+            if why is None and is_rejoin:
+                perflog.record('resync', 'reload_or_restart_ms', (time.monotonic() - menu_t0) * 1000.0, inplace=True)
         if why is None and is_rejoin:
             rejoin.resync_step(log, 'start_menu')
         if why is None and after_menu:
@@ -3078,6 +3115,9 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
         if o.steam_fix and (o.state / 'steam-fix.json').exists():
             steam.restore(o.state / 'steam-fix.json')   # as at every round's end: the next round fixes it again
         result.update(overlay=str(lobby_game.form.overlay if lobby_game.form else ''), run_dir=str(run_dir), inplace=True)
+        perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
+        if perf_rollup:
+            result['perf'] = perf_rollup
         (run_dir / 'summary.json').write_text(json.dumps(result, indent=2, default=str) + '\n')
         why_kept = 'the Multiplayer page' if result.get('to_page') and not result.get('rejoin') else 'the continued game'
         log(f"{result['outcome']}: {run_dir} (X4 pid {lobby_game.proc.pid} stays open for {why_kept})")
@@ -3101,5 +3141,8 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
     if o.steam_fix and (o.state / 'steam-fix.json').exists():
         steam.restore(o.state / 'steam-fix.json')
     result.update(overlay=str(lobby_game.form.overlay if lobby_game.form else ''), run_dir=str(run_dir))
+    perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
+    if perf_rollup:
+        result['perf'] = perf_rollup
     (run_dir / 'summary.json').write_text(json.dumps(result, indent=2, default=str) + '\n')
     log(f"{result['outcome']}: {run_dir}")

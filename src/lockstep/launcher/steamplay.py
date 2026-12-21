@@ -40,7 +40,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import game, lobby, nethost, netjoin, netkit, netplay, netprep, progress, session, steamlib
+from . import game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, steamlib
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW
@@ -485,16 +485,20 @@ def second(kit, snapshot=None, extra=()):
     It opens in the disposable profile on the Multiplayer page: a kit with a server's Start and starts of the running
     game; a release kit's netplay page (snapshot None). extra: more x4ls lobby arguments (helper.pyw --steam-play's)."""
     kit = Path(kit)
+    perflog.set_local_dir(kit / 'repo' / '.local')
     identity = identity_of(kit)
     # the window the icon opened at the click (helper.pyw: progress.icon_stage), or one opened now (a test, an older
     # starter): it shows every step from here and says what went wrong instead of a message box
     stage = progress.STAGE or progress.icon_stage(kit)
     base = [str(kit_python(kit)), 'repo/tools/x4ls.py']
     progress.stage_step(stage, 'checking', 'Steam running and signed in, X4 found, the installed files complete.')
+    t_second = time.monotonic()
     check = subprocess.run([*base, 'doctor'], cwd=kit, capture_output=True, text=True, creationflags=HIDDEN)
     out = kit / 'repo' / '.local' / f'second-{os.getpid()}.log'
     out.parent.mkdir(parents=True, exist_ok=True)
     if check.returncode:
+        perflog.record('launch', 'second_window_launch', (time.monotonic() - t_second) * 1000.0,
+                       ok=False, err='doctor_failed', path=kit / 'repo' / '.local')
         output = (check.stdout + check.stderr).strip()
         try:
             out.write_text(output + '\n', encoding='utf-8')
@@ -516,6 +520,8 @@ def second(kit, snapshot=None, extra=()):
     if stage is not None:   # the lobby writes the same file and keeps the same window (progress.go_on)
         env = stage.child_env()
         stage.pause()
+    perflog.record('launch', 'second_window_launch', (time.monotonic() - t_second) * 1000.0,
+                   ok=True, path=kit / 'repo' / '.local')
     with out.open('w', encoding='utf-8', errors='replace') as f:
         code = subprocess.run(command, cwd=kit, stdout=f, stderr=subprocess.STDOUT, creationflags=HIDDEN,
                               env=env).returncode
@@ -996,6 +1002,37 @@ NOT_FOUND_YET = ('X4 Online has not found X4: Foundations on this PC yet. When y
                  'to go on: install X4 through Steam, or choose the folder where X4 is.')
 
 
+def install_perf(kit, argv):
+    """helper.pyw --install-perf ... (RecordInstallPerf MSI custom action): writes repo/.local/install-perf.json
+    with MSI stage timings. Always exits 0 and never raises."""
+    try:
+        local = Path(kit) / 'repo' / '.local'
+        version = argument_after(argv, '--version')
+        older = argument_after(argv, '--upgrade')
+        raw_files = argument_after(argv, '--files')
+        file_count = int(raw_files) if raw_files.isdigit() else 0
+        note = local / INSTALLED_VERSION
+        try:
+            words = note.read_text(encoding='utf-8').split()
+        except OSError:
+            words = []
+        previous = words[0] if words else ''
+        perflog.record_msi_install(
+            local,
+            version=version,
+            upgrade=bool(older),
+            from_version=previous,
+            file_count=file_count,
+            t_start=argument_after(argv, '--t-start'),
+            t_stop=argument_after(argv, '--t-stop'),
+            t_keep=argument_after(argv, '--t-keep'),
+            t_files=argument_after(argv, '--t-files'),
+        )
+    except BaseException:   # noqa: BLE001 - never fail an MSI install
+        pass
+    return 0
+
+
 def installed(kit, argv, start=None, folders=None, locate=None):
     """helper.pyw --installed <version> [--upgrade <older product>] (the installer's last step, only when someone watches
     the install: tools/make_playtest_msi.py ShowInstalled): a window of the launcher's own says the version (updated from
@@ -1033,6 +1070,7 @@ def installed(kit, argv, start=None, folders=None, locate=None):
     try:
         progress.write_snapshot(path, data)
         (start or progress.start_window)(path, 0)
+        perflog.update_msi_post(local, 'show_installed', from_version=previous)
     except (OSError, ValueError):
         return 1
     return 0
@@ -1060,6 +1098,8 @@ def main(kit, snapshot=None, argv=None):
     argv = sys.argv[1:] if argv is None else argv
     kit = Path(kit)
     identity = identity_of(kit)
+    if '--install-perf' in argv:
+        return install_perf(kit, argv)
     if '--installed' in argv:
         return installed(kit, argv)
     if '--steam-play' in argv:
@@ -1093,6 +1133,9 @@ def main(kit, snapshot=None, argv=None):
     owner = first_instance(identity.pipe)
     if owner is None:   # one is running already: nothing to do, and nothing to say
         return 0
+    boot_t0 = time.monotonic()
+    local = kit / 'repo' / '.local'
+    perflog.set_local_dir(local)
     if identity is RELEASE:
         helper = NetHelper(kit, prefix=identity.pipe, prepare=netprep.prepare_on())   # the last hosted game, ahead
     else:
@@ -1100,7 +1143,11 @@ def main(kit, snapshot=None, argv=None):
     try:
         install = game.find_install()
         helper.install = install   # passed down: the host starts, the continue's game data, the sessions made here
-        changed = install_menu(kit / 'steam-menu', install, identity)
+        with perflog.span('launch', 'steam_menu_sync', path=local) as menu_span:
+            t_menu = time.monotonic()
+            changed = install_menu(kit / 'steam-menu', install, identity)
+            menu_span['changed'] = bool(changed)
+        perflog.update_msi_post(local, 'steam_setup', ms=(time.monotonic() - t_menu) * 1000.0)
         helper.log(f'menu extension {"installed" if changed else "up to date"} in {install}')
         if isinstance(helper, NetHelper):   # the PC's facts for problem reports (machine.json), in the background
             from . import netlobby
@@ -1110,6 +1157,8 @@ def main(kit, snapshot=None, argv=None):
         # it when they click the X4 Online icon: its window says what is wrong and offers "Choose the X4 folder".
         helper.log(f'menu extension not installed: {error}')
         return 1
+    perflog.record('launch', 'helper_boot', (time.monotonic() - boot_t0) * 1000.0, path=local)
+    perflog.update_msi_post(local, 'helper_start')
     helper.run()   # silent: the player sees Multiplayer in X4's main menu, and a message box only for a problem
     return 0
 
@@ -1495,7 +1544,9 @@ class HostHandOver(netplay.Job):
         files = netkit.cached_session(kit, total, mode, start, opened, story, install=getattr(helper, 'install', None),
                                       log=self.flow.log)
         if files is not None:
-            self.flow.log(f'host: kept session reused {int((time.time() - asked) * 1000)} ms ({Path(getattr(files, 'overlay', '') or '.').parent.name})')
+            hit_ms = (time.time() - asked) * 1000.0
+            self.flow.log(f'host: kept session reused {int(hit_ms)} ms ({Path(getattr(files, "overlay", "") or ".").parent.name})')
+            perflog.record('host', 'new_session_total', hit_ms, cache_hit=True, start=start, players=total, mode=mode)
             netprep.note_hosted(kit, total, mode, start, opened, story)
             self.step('the kept session: built by this release')
             netkit.current_session(kit, files, self.flow.log)
@@ -1514,7 +1565,8 @@ class HostHandOver(netplay.Job):
                       'It closes itself when the game is saved. X4 stays here meanwhile, then restarts once, straight '
                       'into the game.', 'Cancel stops it.', netkit.miss_text(kit), progress={'what': 'session', 'done': 0.0})
             try:
-                helper.make_session_beside(total, opened, self.session_progress, self.cancelled, start, story, mode)
+                with perflog.span('host', 'new_session_total', cache_hit=False, start=start, players=total, mode=mode):
+                    helper.make_session_beside(total, opened, self.session_progress, self.cancelled, start, story, mode)
             except netkit.KitError as error:
                 self.check()   # cancelled: nothing more to do
                 if not netkit.retry_alone(error):   # refused before its capture X4 started: X4 closed changes nothing

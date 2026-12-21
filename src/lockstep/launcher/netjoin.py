@@ -20,7 +20,7 @@ from pathlib import Path
 import shutil
 
 from . import game as x4game   # "game" is the joined game in this module
-from . import customstarts, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan, netplay, netprep, resyncline, session
+from . import customstarts, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan, netplay, netprep, perflog, resyncline, session
 
 ANSWER_WAIT_S = 10            # the host's lobby answers a hello within this
 ONE_ADDRESS_TIMEOUT_S = 8     # a typed address or an invite code may be across the internet or a VPN
@@ -374,6 +374,9 @@ class JoinJob(netplay.Job):
                                     'before the resync).', 'Press Try again once the host says its game is ready.')
         if not isinstance(info, dict) or not netplay.GAME_ID.fullmatch(str(info.get('game_id') or '')):
             raise netplay.JobFailed('The master server sent no game for this code.')
+        if self.rejoining() is not None:
+            perflog.record('resync', 'rejoin_wait_ms', (time.monotonic() - began) * 1000.0,
+                           stage='lookup', mode='master')
         return info
 
     def find_listed(self, master, game_id):
@@ -427,15 +430,21 @@ class JoinJob(netplay.Job):
                 raise netplay.JobFailed('The master server\'s answer to the join is not one this launcher understands.')
             if (joined or {}).get('session_pending') is True and not old:
                 resync_row(self.flow.log, 'joined')
+                perflog.record('join', 'claim_slot', (time.monotonic() - began) * 1000.0,
+                               mode='master', attempts=attempt, pending=True)
                 return {'ticket': ticket, 'slot': slot, 'files': {}, 'late': (joined or {}).get('late') is True,
                         'vlan': vlan_of(joined), 'session_pending': True,
                         'manifest': joined.get('manifest') if isinstance(joined.get('manifest'), dict) else None}
             whole = all(isinstance(files.get(name), dict) for name in netkit.SESSION_FILES)
             stale = whole and str(files[netkit.SESSION_SAVE].get('sha256') or '') in old
             if whole and not stale:
+                wait_ms = (time.monotonic() - began) * 1000.0
                 if attempt > 1:
                     self.flow.log(f'netplay: the host\'s session is uploaded: joined after {int(time.monotonic() - began)} s')
                 resync_row(self.flow.log, 'joined')
+                perflog.record('join', 'claim_slot', wait_ms, mode='master', attempts=attempt)
+                if self.rejoining() is not None and attempt > 1:
+                    perflog.record('resync', 'rejoin_wait_ms', wait_ms, stage='upload_wait', mode='master')
                 return {'ticket': ticket, 'slot': slot, 'files': files, 'late': (joined or {}).get('late') is True,
                         'vlan': vlan_of(joined)}
             self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})
@@ -485,15 +494,20 @@ class JoinJob(netplay.Job):
         total = sum(int(files[name].get('size') or 0) for name in netkit.SESSION_FILES) or 1
         before = 0
         kept = []   # the files of this game already here from an earlier join of it (the quiet path: said in one line)
+        dl_t0 = time.monotonic()
+        dl_bytes = 0
         for name in (netkit.RECIPE, netkit.SESSION_JSON, netkit.SESSION_SAVE):
             spec = files[name]
             size = int(spec.get('size') or 0)
             dest = folder / name
             own = packed_save_spec(folder, spec) if name == netkit.SESSION_SAVE else None
             if own is not None:   # the host packed its save for the upload (savepack): unpacked here, the very same bytes
-                if dest.is_file() and netkit.sha256_file(dest) == own['sha256']:
+                already = dest.is_file() and netkit.sha256_file(dest) == own['sha256']
+                if already:
                     kept.append(name)
                 self.packed_save(master, game, folder, spec, own, byte_progress(self, 'download', before, total, size))
+                if not already:
+                    dl_bytes += size
                 files = {**files, name: own}
                 before += size
                 continue
@@ -505,6 +519,7 @@ class JoinJob(netplay.Job):
                 self.fetch_clean(name, dest, lambda: master.download(
                     game['game_id'], game['ticket'], name, dest, spec.get('sha256'), size,
                     progress=byte_progress(self, 'download', before, total, size)), errors)
+                dl_bytes += size
             before += size
             if name == netkit.SESSION_JSON:   # before the save's download: this player's own place is taken now
                 session_json = session_of(dest)
@@ -513,6 +528,8 @@ class JoinJob(netplay.Job):
                     why = returning_place_refusal(dest, game['slot'], set)
                     self.leave(game)   # the place is free again at once for the player it belongs to
                     raise PlaceTaken(*why)
+        perflog.record('join', 'download_session', (time.monotonic() - dl_t0) * 1000.0,
+                       bytes=dl_bytes, cache_hit=(dl_bytes == 0), mode='master')
         if kept:
             self.flow.log(f'netplay: the session files of this game are here already from an earlier join of it '
                           f'({", ".join(kept)}; save SHA-256 {str(files[netkit.SESSION_SAVE].get("sha256") or "")[:16]}, '
@@ -557,6 +574,7 @@ class JoinJob(netplay.Job):
         stop the join. X4MP_PREPARED_CHECK=enforce: a difference deletes the prepared copy, fetches and builds it again
         (again()), compares again; still different: a refusal on the page, never a load."""
         from . import prepfinger
+        t_check = time.monotonic()
         if not prepfinger.check_on():
             try:
                 why, mine = self.prepared_difference(files, game)
@@ -564,10 +582,14 @@ class JoinJob(netplay.Job):
                     game['prepared_mine'] = mine
                 self.prepared_files = files
                 self.prepared_line(game, why, mine)
+                perflog.record('join', 'prepared_check', (time.monotonic() - t_check) * 1000.0,
+                               equal=(why is None), enforce=False)
                 if why is not None:
                     self.flow.log(f'netplay: the prepared-game check only logs: loaded all the same '
                                   f'({prepfinger.SWITCH_ENV}={prepfinger.ENFORCE} would fetch again and refuse)')
             except Exception as error:   # log only: the check never stops a join
+                perflog.record('join', 'prepared_check', (time.monotonic() - t_check) * 1000.0,
+                               ok=False, err=type(error).__name__, enforce=False)
                 self.flow.log(f'netplay: prepared games equal: not known (the check failed: {type(error).__name__}: '
                               f'{error}); loaded all the same')
             return files
@@ -577,6 +599,8 @@ class JoinJob(netplay.Job):
                 game['prepared_mine'] = mine
                 self.prepared_files = files
                 self.prepared_line(game, why, mine)
+                perflog.record('join', 'prepared_check', (time.monotonic() - t_check) * 1000.0,
+                               equal=True, enforce=True, attempts=attempt)
                 return files
             self.flow.log(f'netplay: prepared games equal: no: {why}' +
                           (': deleted, fetched and built again' if attempt == 1 else ' (after fetching and building again)'))
@@ -584,6 +608,8 @@ class JoinJob(netplay.Job):
                 break
             self.drop_prepared(files, why)
             files = again()
+        perflog.record('join', 'prepared_check', (time.monotonic() - t_check) * 1000.0,
+                       equal=False, enforce=True, ok=False)
         raise netplay.JobFailed(f'This PC could not prepare the same game as the host: {why}.',
                                 'Nothing was loaded. Try again; if it stays, send a problem report.')
 
@@ -738,13 +764,14 @@ class JoinJob(netplay.Job):
                           f'in {time.monotonic() - began:.1f} s, its SHA-256 the session\'s')
 
     def checked_session(self, folder, expected):
-        recipe = netkit.check_session_files(folder, netkit.sha256_file(self.config.kit.gate_dll), expected)
-        self.check_dlcs(Path(folder) / netkit.SESSION_SAVE)
-        self.check_mods(recipe, Path(folder) / netkit.SESSION_SAVE)
-        self.show('preparing', 'Building the overlay for this game, here, with this PC\'s own release...',
-                  progress={'what': 'overlay', 'done': 0.0})
-        return netkit.joined_session(self.config.kit, folder, recipe, progress=lambda done: self.progress('overlay', done),
-                                     log=self.flow.log)
+        with perflog.span('join', 'overlay_prepare'):
+            recipe = netkit.check_session_files(folder, netkit.sha256_file(self.config.kit.gate_dll), expected)
+            self.check_dlcs(Path(folder) / netkit.SESSION_SAVE)
+            self.check_mods(recipe, Path(folder) / netkit.SESSION_SAVE)
+            self.show('preparing', 'Building the overlay for this game, here, with this PC\'s own release...',
+                      progress={'what': 'overlay', 'done': 0.0})
+            return netkit.joined_session(self.config.kit, folder, recipe, progress=lambda done: self.progress('overlay', done),
+                                         log=self.flow.log)
 
     def check_dlcs(self, save):
         """The host's world and this PC's X4 run the same official DLCs (docs/NETPLAY.md "Same DLCs"), else the join stops
@@ -1218,6 +1245,8 @@ class JoinJob(netplay.Job):
                 self.show('joining', 'Restarting after the desync: waiting for the host to open the continued game...',
                           f'Asking again every {every} s, for at most {int(waiting[1] - time.monotonic())} s more.')
                 self.sleep(every)
+        if self.rejoining() is not None:
+            perflog.record('resync', 'rejoin_wait_ms', (time.monotonic() - began) * 1000.0, stage='lan_open', mode='lan')
         if joined is None:   # the host's game is the master's: joined by its code (refused)
             return
         sock, lines, game, files = joined
@@ -1283,6 +1312,7 @@ class JoinJob(netplay.Job):
         # no address on the page's lines (a video or stream shows them; the log keeps it): 0.25.1 showed the host's
         self.show('joining', 'Joining the host\'s game...')
         timeout = ONE_ADDRESS_TIMEOUT_S if len(target.addresses) == 1 else netlan.CONNECT_TIMEOUT_S
+        t_claim = time.monotonic()
         sock, address, tcp_port = self.reach_host(target.addresses, timeout)
         self.lan_port = tcp_port
         self.on_end(sock.close)
@@ -1304,6 +1334,7 @@ class JoinJob(netplay.Job):
         if not answer.get('ok'):
             self.refused(answer, sock, address, tcp_port)
             return None
+        perflog.record('join', 'claim_slot', (time.monotonic() - t_claim) * 1000.0, mode='lan')
         game = self.admitted(answer, address)
         self.step_sender = netplay.StepSender(lambda step: lobby.send(sock, {'step': step}), (OSError,), self.flow.log,
                                               inline=True)
@@ -1401,6 +1432,8 @@ class JoinJob(netplay.Job):
         folder = netkit.joined_folder(self.config.kit, files[netkit.RECIPE]['sha256'], files[netkit.SESSION_SAVE]['sha256'])
         total = sum(int(files[name].get('size') or 0) for name in netkit.SESSION_FILES) or 1
         before = 0
+        dl_t0 = time.monotonic()
+        dl_bytes = 0
         for name in (netkit.RECIPE, netkit.SESSION_JSON, netkit.SESSION_SAVE):
             spec = files[name]
             size = int(spec.get('size') or 0)
@@ -1411,7 +1444,10 @@ class JoinJob(netplay.Job):
                 self.fetch_clean(name, dest, lambda: netfiles.fetch(
                     address, port, game['token'], game['slot'], name, dest, str(spec.get('sha256')),
                     progress=byte_progress(self, 'download', before, total, size)), (netfiles.FetchError,), source='the host')
+                dl_bytes += size
             before += size
+        perflog.record('join', 'download_session', (time.monotonic() - dl_t0) * 1000.0,
+                       bytes=dl_bytes, cache_hit=(dl_bytes == 0), mode='lan')
         return self.checked_session(folder, files)
 
     def wait_for_lan_start(self, lines, game, files):

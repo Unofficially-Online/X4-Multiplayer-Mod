@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-from . import lobby, session
+from . import lobby, perflog, session
 
 RELEASE_FILE = 'release.json'
 SESSION_JSON = 'session.json'
@@ -443,8 +443,9 @@ def build_from_template(kit, template_save, template_session, spec, players, mod
             'mods': mods.active_record(),
         }
         validate_recipe(recipe)
-        build_overlay(recipe, save_dest, kit.gate_dll, work / SHIPPED_FOLDER, progress=progress, log=log, run=run,
-                      joiner=False)
+        with perflog.span('host', 'overlay_build', players=int(players), mode=mode, template=True):
+            build_overlay(recipe, save_dest, kit.gate_dll, work / SHIPPED_FOLDER, progress=progress, log=log, run=run,
+                          joiner=False)
         shutil.rmtree(work / 'overlay.base', ignore_errors=True)
         (work / 'build-session.json').unlink(missing_ok=True)
     except BaseException:
@@ -1041,6 +1042,7 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
     key = milestone_key(kit, milestone, keep_flight, players if more else None, new_start if more else None, open_slots)
     final = kit.sessions / key
     form = (players, open_slots, new_start if more else None, bool(keep_flight), session, overlay)
+    t_prep = time.monotonic()
     with preparing(key, log):
         made = AHEAD_FORMS.pop(str(final), None)   # made ahead (prepare_ahead): taken only for the very same call
         if (final / 'overlay' / RECIPE).is_file() and (final / SESSION_SAVE).is_file():
@@ -1051,10 +1053,14 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
                     log(f'continue: the session made ahead at the save is taken ({key})')
                     from . import rejoin
                     rejoin.resync_step(log, 'taken')
+                perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - t_prep) * 1000.0,
+                               cache_hit=True, ahead=bool(made is not None), players=players)
                 return files
             shutil.rmtree(final)
         files = make_milestone_session(kit, milestone, players, open_slots, progress, log, prepare, session, overlay,
                                        keep_flight, new_start, game, more, key, final)
+        perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - t_prep) * 1000.0,
+                       cache_hit=False, ahead=bool(ahead), players=players)
         if ahead:
             AHEAD_FORMS[str(final)] = form
         return files
@@ -1234,7 +1240,10 @@ def make_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_S
         shutil.rmtree(work, ignore_errors=True)
         error = KitError('The session could not be made: ' + ' | '.join(line for line in tail[-3:] if line))
         error.capture_started = capture_started
-        log(f'host: capture failed {int((time.time() - started) * 1000)} ms (its capture X4 '
+        dt_ms = (time.time() - started) * 1000.0
+        perflog.record('host', 'new_session_capture', dt_ms, players=players, start=base_start,
+                       mode=mode, beside=bool(beside), ok=False)
+        log(f'host: capture failed {int(dt_ms)} ms (its capture X4 '
             + ('had started)' if capture_started else 'never started)'))
         raise error
     if final.exists():
@@ -1243,6 +1252,8 @@ def make_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_S
     portable_session(final)   # its files named the work folder, which is gone now
     mark_built(kit, final)
     seconds = time.time() - started
+    perflog.record('host', 'new_session_capture', seconds * 1000.0, players=players, start=base_start,
+                   mode=mode, beside=bool(beside), ok=True)
     log(f'host: capture {int(seconds * 1000)} ms ({key}; beside an open X4: {"yes" if beside else "no"})')
     note_capture_seconds(kit, seconds)
     prune_sessions(kit, keep_also=(final.name,), log=log)
@@ -1463,7 +1474,8 @@ def rebuild_session(kit, folder, log=print, run=None):
     for leftover in (fresh, folder / 'overlay.new.base', folder / 'overlay.old'):
         shutil.rmtree(leftover, ignore_errors=True)
     log(f'netplay: the kept session {folder.name} was built by another release: its overlay is built again with this one')
-    build_overlay(recipe, folder / SESSION_SAVE, kit.gate_dll, fresh, log=log, run=run)
+    with perflog.span('host', 'overlay_build', rebuild=True):
+        build_overlay(recipe, folder / SESSION_SAVE, kit.gate_dll, fresh, log=log, run=run)
     shutil.rmtree(folder / 'overlay.new.base', ignore_errors=True)
     (folder / 'build-session.json').unlink(missing_ok=True)
     old_manifest = folder / SHIPPED_FOLDER / OVERLAY_MANIFEST

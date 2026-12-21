@@ -272,12 +272,15 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
             rows = [(action, condition, 1510 if action == 'RemoveExistingProducts' else number)
                     for action, condition, number in rows]
             if helper:   # nothing of the kit in use when Windows looks (InstallValidate, 1400); no kit Python: nothing runs
-                rows += [('ConfirmUninstall', CONFIRM_UNINSTALL_CONDITION, 1385),
-                         ('StopRunning', KIT_PYTHON, 1390)]
+                rows += [('PerfStart', 'NOT REMOVE', 1380),
+                         ('ConfirmUninstall', CONFIRM_UNINSTALL_CONDITION, 1385),
+                         ('StopRunning', KIT_PYTHON, 1390),
+                         ('PerfAfterStop', 'NOT REMOVE', 1395)]
             if helper and release_kit:
                 # before the older release goes: its kept host sessions set aside (its removal would delete the
                 # ready-made ones it installed; the new helper takes back those of its gate DLL)
-                rows += [('KeepSessions', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE)]
+                rows += [('KeepSessions', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE),
+                         ('PerfAfterKeep', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE + 5)]
                 # an upgrade's removal only stops the old helper; a real uninstall also takes X4 Online out of Steam and
                 # removes the game views. The last step of an install shows the launcher's own window "X4 Online is
                 # installed" (the version, where the icon is, a "Start X4 Online now" button): whenever the install
@@ -286,9 +289,14 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
                 # (msiexec /qn: UILevel 2) shows nothing, and nothing starts X4 by itself.
                 rows += [('StopHelper', 'REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 1600),
                          ('UninstallHelper', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 1601),
+                         ('PerfAfterFiles', 'NOT REMOVE', 6610),
+                         ('RecordInstallPerf', 'NOT REMOVE', 6640),
                          ('StartHelper', 'NOT REMOVE', 6650), ('ShowInstalled', SHOW_INSTALLED_CONDITION, 6660)]
             elif helper:
-                rows += [('StopHelper', 'REMOVE="ALL"', 1600), ('StartHelper', 'NOT REMOVE', 6650)]
+                rows += [('StopHelper', 'REMOVE="ALL"', 1600),
+                         ('PerfAfterFiles', 'NOT REMOVE', 6610),
+                         ('RecordInstallPerf', 'NOT REMOVE', 6640),
+                         ('StartHelper', 'NOT REMOVE', 6650)]
         msilib.add_data(db, table, rows)
 
 
@@ -304,12 +312,25 @@ KEEP_SESSIONS_CODE = ("import pathlib as p;r=p.Path(r'[INSTALLDIR]sessions');"
                       "list(d.rename(str(d)+'.kept') for d in sorted(r.glob('host-*')) if d.is_dir() and not d.name.endswith('.kept'))")
 
 
-def add_helper_actions(msilib, db, product, run_helper, release_kit=False):
+def record_install_perf_command(run_helper, file_count=0):
+    """Post-install timing recorder (Type 34 | 0x40: synchronous, result ignored): writes repo/.local/install-perf.json
+    with MSI stage durations (zero PII, zero script host, works on first install, upgrade, and silent install)."""
+    return (f'{run_helper} --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
+            f'--files {int(file_count)} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
+            '--t-keep "[PERF_KEEP]" --t-files "[PERF_FILES]"')
+
+
+def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_count=0):
     msilib.add_data(db, 'CustomAction', [
+        # Type 51 (SetProperty): in-process MSI timestamp stamps, zero external processes, zero AV heuristics.
+        ('PerfStart', 51, 'PERF_START', '[Time]'),
+        ('PerfAfterStop', 51, 'PERF_STOP', '[Time]'),
+        ('PerfAfterFiles', 51, 'PERF_FILES', '[Time]'),
         # Type 34 (no 0x40): synchronous + check exit code, so clicking No (exit 1) cancels the uninstall cleanly.
         ('ConfirmUninstall', 34, 'LocalAppDataFolder', confirm_uninstall_command(product.name)),
         ('StopRunning', 34 | 0x40, 'LocalAppDataFolder', stop_command(product.name)),   # waits; result does not matter
         ('StopHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove'),    # waits for it; its result does not matter
+        ('RecordInstallPerf', 34 | 0x40, 'INSTALLDIR', record_install_perf_command(run_helper, file_count)),
         # Started and left running, through Explorer and the Start menu entry: what the installer starts itself
         # inherits its redirection guard and cannot follow the folder links of a game view (Win32 error 448 in X4).
         ('StartHelper', 34 | 0xC0, 'INSTALLDIR',
@@ -319,6 +340,7 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False):
         msilib.add_data(db, 'CustomAction', [
             ('KeepSessions', 34 | 0x40, 'INSTALLDIR',
              '"[INSTALLDIR]python' + BS + 'pythonw.exe" -c "' + KEEP_SESSIONS_CODE + '"'),
+            ('PerfAfterKeep', 51, 'PERF_KEEP', '[Time]'),
             # --ui: a silent removal (msiexec /qn) shows no message box when Steam cannot be closed
             ('UninstallHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove --uninstall --ui [UILevel]'),
             # the window "X4 Online is installed", as the installer's last step: through Explorer and an installed
@@ -451,7 +473,6 @@ def build(kit, out, name=None, version=None):
     run_helper = '"[INSTALLDIR]python' + BS + 'pythonw.exe" "[INSTALLDIR]helper.pyw"'
     add_sequences(msilib, sequence, db, helper, release_kit=release is not None)
     if helper:
-        add_helper_actions(msilib, db, product, run_helper, release_kit=release is not None)
         add_kit_python_search(msilib, db, product)
     add_properties(msilib, db, product)
 
@@ -485,6 +506,8 @@ def build(kit, out, name=None, version=None):
                 add(child, entry.path, path + '/')
 
     add(install, kit)
+    if helper:
+        add_helper_actions(msilib, db, product, run_helper, release_kit=release is not None, file_count=files)
     add_cleanup(msilib, db, install, folders)
     folders.clear()   # its folders hold the database open
     add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release_kit=release is not None)

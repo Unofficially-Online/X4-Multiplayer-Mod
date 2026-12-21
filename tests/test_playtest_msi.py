@@ -202,8 +202,15 @@ class Installer(unittest.TestCase):
             self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
                              [('1', 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'X4MultiplayerPlaytest', run + ' --quiet'),
                               ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
+            perf_target = (run + ' --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
+                           f'--files {made["files"]} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
+                           '--t-keep "[PERF_KEEP]" --t-files "[PERF_FILES]"')
             self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning' AND `Action` <> 'ConfirmUninstall'")),
-                             [('StartHelper', '226', 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]' + msi.NAME + '.lnk"'),
+                             [('PerfAfterFiles', '51', 'PERF_FILES', '[Time]'),
+                              ('PerfAfterStop', '51', 'PERF_STOP', '[Time]'),
+                              ('PerfStart', '51', 'PERF_START', '[Time]'),
+                              ('RecordInstallPerf', '98', 'INSTALLDIR', perf_target),
+                              ('StartHelper', '226', 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]' + msi.NAME + '.lnk"'),
                               ('StopHelper', '98', 'INSTALLDIR', run + ' --remove')])
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source` FROM `CustomAction` WHERE `Action` = 'ConfirmUninstall'"),
                              [('34', 'LocalAppDataFolder')])
@@ -350,8 +357,16 @@ class Installer(unittest.TestCase):
                               ('ProgramMenuFolder', 'X4ONREM|Remove X4 Online', '[SystemFolder]msiexec.exe', '/x [ProductCode]'),
                               ('ProgramMenuFolder', 'X4ONSEC|X4 Online (second window)', pythonw, '"[INSTALLDIR]second.pyw"')])
             keep = '"[INSTALLDIR]python\\pythonw.exe" -c "' + msi.KEEP_SESSIONS_CODE + '"'
+            perf_target = (run + ' --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
+                           f'--files {made["files"]} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
+                           '--t-keep "[PERF_KEEP]" --t-files "[PERF_FILES]"')
             self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning' AND `Action` <> 'ConfirmUninstall'")),
                              [('KeepSessions', keep),
+                              ('PerfAfterFiles', '[Time]'),
+                              ('PerfAfterKeep', '[Time]'),
+                              ('PerfAfterStop', '[Time]'),
+                              ('PerfStart', '[Time]'),
+                              ('RecordInstallPerf', perf_target),
                               ('ShowInstalled', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (installed).lnk"'),
                               ('StartHelper', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]X4 Online.lnk"'),
                               ('StopHelper', run + ' --remove'),

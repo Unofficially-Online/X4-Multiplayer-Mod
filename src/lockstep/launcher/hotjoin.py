@@ -38,7 +38,7 @@ import sys
 import threading
 import time
 
-from . import game, joinfiles, profile
+from . import game, joinfiles, perflog, profile
 
 ROOT = Path(__file__).resolve().parents[3]
 DEV = ROOT / 'tools/dev'
@@ -167,11 +167,21 @@ class HostJoins:
         self.service, self.save_dirs, self.log, self.wait_s = service, dict(save_dirs), log, wait_s
         self.offered, self.failed, self.threads = {}, {}, []
         self.ready = ReadyJoins()
+        self._req_at = {}   # slot -> monotonic timestamp of requested/queued
 
     def line(self, line):
         if not JOIN_NOTICE.match(line):
             return
         self.log(f'relay: {line}')
+        m_req = re.match(r'NATIVE_GATE JOIN slot=(\d+) (requested|queued)\b', line)
+        if m_req:
+            self._req_at.setdefault(int(m_req.group(1)), time.monotonic())
+        m_saved = SAVED.match(line)
+        if m_saved:
+            slot_s, bytes_s = int(m_saved.group(1)), int(m_saved.group(4))
+            req_t0 = self._req_at.pop(slot_s, None)
+            save_ms = (time.monotonic() - req_t0) * 1000.0 if req_t0 is not None else 0.0
+            perflog.record('save', 'hotjoin_save', save_ms, bytes=bytes_s, slot=slot_s)
         chosen = self.ready.line(line)   # the relay's ready row: every saver's SAVED row is not the joiner's package
         if not chosen:
             return
@@ -188,9 +198,12 @@ class HostJoins:
             self.log(f'join slot {slot}: saver {saver} does not play on this PC; its files cannot be served from here')
             return
         package, save = Path(folder) / 'mpjoin' / f'j{tick}.x4join', Path(folder) / 'mpjoin' / f'j{tick}.xml.gz'
-        deadline = time.monotonic() + self.wait_s
+        wait_t0 = time.monotonic()
+        deadline = wait_t0 + self.wait_s
         while not (package.is_file() and save.is_file()) and time.monotonic() < deadline:
             time.sleep(0.5)
+        perflog.record('hotjoin', 'hotjoin_saver_wait', (time.monotonic() - wait_t0) * 1000.0,
+                       slot=slot, ok=bool(package.is_file() and save.is_file()))
         join = join_tools()
         try:
             loaded = join.read_package(package.read_bytes())
@@ -200,9 +213,13 @@ class HostJoins:
             # alone takes that), then the raw one and the save.
             started = time.monotonic()
             try:
+                raw_bytes = package.stat().st_size
                 packed = joinfiles.gzip_file(package, package.with_name(package.name + '.gz'))
+                gz_bytes = packed.stat().st_size
                 self.service.offer(packed.name, packed)
-                self.log(f'join slot {slot}: package packed to {packed.stat().st_size >> 20} MB in {time.monotonic() - started:.1f} s')
+                perflog.record('hotjoin', 'hotjoin_compress', (time.monotonic() - started) * 1000.0,
+                               raw_bytes=raw_bytes, gz_bytes=gz_bytes, slot=slot)
+                self.log(f'join slot {slot}: package packed to {gz_bytes >> 20} MB in {time.monotonic() - started:.1f} s')
             except OSError as error:
                 self.log(f'join slot {slot}: the package is served unpacked ({error})')
             self.service.offer(package.name, package, package_sha)
@@ -329,7 +346,8 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
     own = sock is None
     sock = sock or socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(interval)
-    seen, deadline = None, time.monotonic() + wait_s
+    seen, req_t0 = None, time.monotonic()
+    deadline = req_t0 + wait_s
     try:
         while time.monotonic() < deadline:
             sock.sendto(join.message('NGJOIN', token, slot, nonce), (host, port))
@@ -348,10 +366,14 @@ def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=
                 log(f"join: {seen}" + (f" (save tick {state['tick']})" if state['tick'] else '') +
                     (f" {state['detail']}" if state['detail'] not in ('-', '') else ''))
             if state['state'] == 'failed':
+                perflog.record('hotjoin', 'hotjoin_request', (time.monotonic() - req_t0) * 1000.0,
+                               slot=slot, ok=False)
                 raise SystemExit(f"the relay refused the join: {state['detail']}")
             if state['state'] == 'saved':
                 if not joinfiles.HEX64.fullmatch(state['package_sha']) or state['tick'] <= 0:
                     raise SystemExit(f'the relay announced no usable package: {state}')
+                perflog.record('hotjoin', 'hotjoin_request', (time.monotonic() - req_t0) * 1000.0,
+                               slot=slot, ok=True)
                 return state
             if state['state'] not in STATES:
                 raise SystemExit(f"unknown join state {state['state']!r}")
@@ -400,6 +422,9 @@ def fetch_files(host, port, token, slot, state, folder, log=print, offer_wait_s=
         raise SystemExit('the join package is not the one the relay announced')
     save = folder / f'j{tick}.xml.gz'
     joinfiles.fetch(host, port, token, slot, save.name, save, expect_sha=loaded['header']['save_sha'], progress=progress, **more)
+    total_bytes = (package.stat().st_size if package.is_file() else 0) + (save.stat().st_size if save.is_file() else 0)
+    perflog.record('hotjoin', 'hotjoin_download', (time.monotonic() - started) * 1000.0,
+                   bytes=total_bytes, compressed=(how == 'gz'), slot=slot)
     return save, package, loaded
 
 
@@ -424,7 +449,8 @@ def build_joiner_overlay(host_overlay, save, package, package_sha, out, log=prin
     cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py'),
            *tools.joiner_command(recipe, save, dll, out, package, package_sha, session)]
     log(f'joiner overlay: {out}')
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    with perflog.span('join', 'overlay_prepare', early=(package is None)):
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])
         sys.stderr.write(result.stderr[-3000:])

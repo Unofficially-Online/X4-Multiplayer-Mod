@@ -13,7 +13,7 @@ from pathlib import Path
 import threading
 import time
 
-from . import joinfiles
+from . import joinfiles, perflog
 
 POLL_S = 0.5
 FILES_WAIT_S = 90      # the relay announces a join once the saver's X4 wrote it; the files are there by then
@@ -90,28 +90,48 @@ class JoinSender:
         folder = self.save_dir / 'mpjoin'
         package = folder / f'j{tick}.x4join'
         save = folder / f'j{tick}.xml.gz'
-        deadline = time.monotonic() + self.files_wait_s
+        wait_t0 = time.monotonic()
+        deadline = wait_t0 + self.files_wait_s
         while not (package.is_file() and save.is_file()):
             if time.monotonic() > deadline:
+                perflog.record('hotjoin', 'hotjoin_saver_wait', (time.monotonic() - wait_t0) * 1000.0,
+                               slot=slot, ok=False)
                 raise OSError(f'this PC\'s X4 wrote no join files for tick {tick} in {self.files_wait_s} s ({folder})')
             if self.stopped.wait(0.5):
                 raise OSError('the session ended')
+        perflog.record('hotjoin', 'hotjoin_saver_wait', (time.monotonic() - wait_t0) * 1000.0,
+                       slot=slot, ok=True)
         started = time.monotonic()
         how = 'raw'
         packed = folder / f'j{tick}.x4join.gz'
+        raw_bytes = package.stat().st_size
+        sent_pkg_bytes = raw_bytes
+        compressed = False
         try:
+            comp_t0 = time.monotonic()
             joinfiles.gzip_file(package, packed)
+            gz_bytes = packed.stat().st_size
+            perflog.record('hotjoin', 'hotjoin_compress', (time.monotonic() - comp_t0) * 1000.0,
+                           raw_bytes=raw_bytes, gz_bytes=gz_bytes, slot=slot)
+            up_t0 = time.monotonic()
             self.master.upload(self.game_id, self.auth, packed.name, packed)
-            how = f'compressed to {packed.stat().st_size >> 20} MB'
+            sent_pkg_bytes = gz_bytes
+            compressed = True
+            how = f'compressed to {gz_bytes >> 20} MB'
         except self.errors as error:
             if getattr(error, 'code', '') not in PACKED_REFUSED:
                 raise   # gone, no longer asked, or the network: not a reason to send 190 MB instead
             self.log(f'netplay: the master did not take the compressed package ({error}); sending it raw')
+            up_t0 = time.monotonic()
             self.master.upload(self.game_id, self.auth, package.name, package)
         except OSError as error:
             self.log(f'netplay: the package was not compressed ({error}); sending it raw')
+            up_t0 = time.monotonic()
             self.master.upload(self.game_id, self.auth, package.name, package)
         self.master.upload(self.game_id, self.auth, save.name, save)
+        save_bytes = save.stat().st_size
+        perflog.record('hotjoin', 'hotjoin_upload', (time.monotonic() - up_t0) * 1000.0,
+                       bytes=sent_pkg_bytes + save_bytes, compressed=compressed, slot=slot)
         self.log(f'netplay: join of slot {slot}: tick {tick}\'s files sent to the master (package '
                  f'{package.stat().st_size >> 20} MB {how}, save {save.stat().st_size >> 20} MB, '
                  f'{time.monotonic() - started:.0f} s)')

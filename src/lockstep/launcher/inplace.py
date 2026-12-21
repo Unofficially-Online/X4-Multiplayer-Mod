@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import extension, profile
+from . import extension, perflog, profile
 
 SWITCH = 'X4LS_PLAY_INPLACE'
 DEFAULT_COPIES = 32
@@ -305,27 +305,40 @@ def next_game(result, gate_dll, clients, views, port, token, n_clients, tails, l
         return None
     saved = (result.get('rejoin') or {}) if isinstance(result, dict) else {}
     since = int(clock())
+    prep_t0 = time.monotonic()
     step('preparing', since=since, expect=expect_s(saved.get('save')), tick=saved.get('tick'))
     try:
         made = rejoin.play_continue(result, gate_dll, log=log, prepare=prepare)
     except SystemExit as error:
+        perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - prep_t0) * 1000.0,
+                       inplace=True, ok=False, err='continue_failed')
         log(f'resync in place: the continued game could not be made: {error}')
         return None
     if not made:
+        perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - prep_t0) * 1000.0,
+                       inplace=True, ok=False, err='no_save')
         return None
     try:
         stage(made[0], made[1], clients, views, port, token, n_clients, tails, log)
         if sync_seed:
             sync_seeds(clients, views, made[1], log=log)
     except (SystemExit, OSError) as error:
+        perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - prep_t0) * 1000.0,
+                       inplace=True, ok=False, err=type(error).__name__)
         log(f'resync in place refused: {error}')
         return None
+    perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - prep_t0) * 1000.0,
+                   inplace=True, ok=True)
     try:
         mb = Path(saved.get('save')).stat().st_size / 2 ** 20
     except (OSError, TypeError):
         mb = 0
     LAST_PREPARE.update(s=max(1, int(clock()) - since), mb=mb)
     step('menu')
-    if to_menu_and_arm(clients, log, on_due=lambda due: step('loading', load_at=due)) is None:
+    reload_t0 = time.monotonic()
+    due = to_menu_and_arm(clients, log, on_due=lambda d: step('loading', load_at=d))
+    perflog.record('resync', 'reload_or_restart_ms', (time.monotonic() - reload_t0) * 1000.0,
+                   inplace=True, ok=due is not None)
+    if due is None:
         return None
     return made
