@@ -178,6 +178,7 @@ class Request:
     starts: tuple = ()      # CONTINUE: ((slot, gamestart), ...) each new player's own start (add-player 3, 9 Dec)
     open_slots: tuple = ()  # CONTINUE: the new players' slots joined while the game runs (drop-in), sorted
     to: int = 0             # MOVE|<slot>|<to>: the host puts the joiner of slot into slot `to` (swap when taken; slotui-1)
+    fresh: bool = False     # JOIN*: rejoiner opted to start fresh instead of resuming previous ship/slot (Step 5)
 
     @property
     def joins(self):
@@ -390,16 +391,23 @@ def parse_request(text):
         return parse_host(fields)
     if kind == 'CONTINUE':
         return parse_continue(fields)
+    if kind == 'JOIN':
+        start_pick, fresh, ok = parse_join_modifiers(fields)
+        if not ok:
+            return None
+        return Request('JOIN', start=start_pick, fresh=fresh)
     if kind == 'JOINCODE':
-        code = fields.strip()
-        if not code or len(code) > JOIN_TEXT_MAX:
+        head, start_pick, fresh, ok = split_join_modifiers(fields)
+        code = head.strip()
+        if not ok or not code or len(code) > JOIN_TEXT_MAX:
             return None
-        return Request('JOINCODE', text=code)
+        return Request('JOINCODE', text=code, start=start_pick, fresh=fresh)
     if kind == 'JOINGAME':
-        game_id = fields.strip()
-        if not GAME_ID.fullmatch(game_id):
+        head, start_pick, fresh, ok = split_join_modifiers(fields)
+        game_id = head.strip()
+        if not ok or not GAME_ID.fullmatch(game_id):
             return None
-        return Request('JOINGAME', game_id=game_id)
+        return Request('JOINGAME', game_id=game_id, start=start_pick, fresh=fresh)
     if kind == 'STEAMPLAY':
         if fields.strip() not in ('0', '1'):
             return None
@@ -429,11 +437,50 @@ def parse_request(text):
             return None
         return Request('CHANGESAVESDIR', text=chosen)
     if kind == 'JOINLAN':
-        index_text = fields.strip()
-        if not index_text.isdigit() or not 1 <= int(index_text) <= LAN_SHOWN_MAX:
+        head, start_pick, fresh, ok = split_join_modifiers(fields)
+        index_text = head.strip()
+        if not ok or not index_text.isdigit() or not 1 <= int(index_text) <= LAN_SHOWN_MAX:
             return None
-        return Request('JOINLAN', index=int(index_text))
+        return Request('JOINLAN', index=int(index_text), start=start_pick, fresh=fresh)
     return None
+
+
+def parse_join_modifiers(raw):
+    """Parse trailing join modifiers 'start=<id>|fresh=1' -> (start, fresh, ok). Fail-closed on bad start/flags."""
+    start, fresh = '', False
+    parts = [p.strip() for p in str(raw or '').split('|') if p.strip()]
+    if not parts:
+        return '', False, False
+    for part in parts:
+        if part.startswith('start='):
+            val = part[6:].strip()
+            if not START_ID.fullmatch(val):
+                return '', False, False
+            start = val
+        elif part in ('fresh=1', 'fresh=0'):
+            fresh = part == 'fresh=1'
+        else:
+            return '', False, False
+    return start, fresh, True
+
+
+def split_join_modifiers(fields):
+    """Split '<head>[|start=<id>][|fresh=1]' -> (head, start, fresh, ok). Plain text without modifiers is unchanged."""
+    parts = str(fields or '').split('|')
+    head = parts[0]
+    if len(parts) == 1:
+        return head, '', False, True
+    start, fresh, ok = parse_join_modifiers('|'.join(parts[1:]))
+    return head, start, fresh, ok
+
+
+def join_modifier_suffix(request):
+    out = ''
+    if getattr(request, 'start', ''):
+        out += f'|start={request.start}'
+    if getattr(request, 'fresh', False):
+        out += '|fresh=1'
+    return out
 
 
 def restart_fields(kind, game, seconds):
@@ -461,12 +508,14 @@ def request_text(request):
         more += f'|starts={continue_starts_text(request.starts)}' if request.starts else ''
         more += f"|open={','.join(map(str, request.open_slots))}" if request.open_slots else ''
         return f'CONTINUE|{1 if request.public else 0}|{request.save}|{clean_name(request.name)}{slot}{more}'
+    if request.kind == 'JOIN':
+        return 'JOIN' + join_modifier_suffix(request)
     if request.kind == 'JOINCODE':
-        return f'JOINCODE|{request.text}'
+        return f'JOINCODE|{request.text}' + join_modifier_suffix(request)
     if request.kind == 'JOINGAME':
-        return f'JOINGAME|{request.game_id}'
+        return f'JOINGAME|{request.game_id}' + join_modifier_suffix(request)
     if request.kind == 'JOINLAN':
-        return f'JOINLAN|{request.index}'
+        return f'JOINLAN|{request.index}' + join_modifier_suffix(request)
     if request.kind == 'JOINSLOT':
         return f'JOIN{request.slot}'
     if request.kind == 'KICK':
@@ -745,6 +794,8 @@ class SessionStart:
     window: int | None = None  # a drop-in game's measured fixed window k (the master's start: relay.lookahead)
     stand_in: tuple = ()  # a continued game started without these saved players: this PC's relay stands in for them
     host_slot: int = 1    # the slot of the PC that hosts: 1, or in a continued game the player who continued it there
+    join_start: str = ''  # per-joiner picked gamestart id (Step 5)
+    join_fresh: bool = False  # rejoiner opted to start fresh (Step 5)
     open_slots: tuple = ()  # the session's drop-in slots (this PC's own relay runs the join path for them: start_relay)
     files_port: int = 0   # a late start on a host's own relay: the TCP port of its join files (its lobby); 0: the relay's
     # A slot is a slot (a session with rejoin slots, slots_on): the rejoin slots nobody plays at the Start; this PC's own

@@ -238,7 +238,7 @@ class Views(unittest.TestCase):
         drawn = self.show(lua, g, state_of(preview('idle-host-starts')))
         self.clean(g)
         dropdowns = drawn.of_type('dropdown')
-        start, company, relations, seta, p2p, visibility, players, drop_in = dropdowns
+        _join_start, start, company, relations, seta, p2p, visibility, players, drop_in = dropdowns
         self.assertEqual([o.text for o in fake.lua_list(seta.options)],
                          ['SETA: all players vote', 'SETA: a majority votes', 'SETA: the host decides', 'SETA off'])
         self.assertEqual(g.props_of(seta.properties).startOption, 'all')
@@ -307,7 +307,7 @@ class Views(unittest.TestCase):
         lua, g = self.start(extra=MODULES)
         drawn = self.show(lua, g, state_of(preview('idle-host-starts')))
         self.clean(g)
-        start, company, relations, seta, p2p, visibility, players, drop_in = drawn.of_type('dropdown')
+        _join_start, start, company, relations, seta, p2p, visibility, players, drop_in = drawn.of_type('dropdown')
         props = g.props_of(drop_in.properties)
         self.assertEqual((bool(props.active), props.startOption, props.mouseOverText), (False, '0', 'Drop-in joins are turned off in this version while we fix them'))
         self.assertEqual([o.id for o in fake.lua_list(players.options)], [str(k) for k in range(2, 9)])

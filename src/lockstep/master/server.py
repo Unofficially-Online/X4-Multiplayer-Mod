@@ -453,7 +453,24 @@ class Master:
             want = body.get('slot')   # a player coming back into its own slot of a running join game (sync-4)
             want = want if games.is_int(want) and 1 <= want <= game.players_max else None
             fresh = body.get('fresh') is True
+            raw_start = body.get('start')
+            start_pick = ''
+            if raw_start is not None and raw_start != '':
+                if not isinstance(raw_start, str) or not games.GAMESTART.fullmatch(raw_start):
+                    raise ApiError(400, 'bad_start', 'start: invalid gamestart id')
+                allowed = set(game.allowed_starts)
+                if not allowed and isinstance(game.manifest, dict) and isinstance(game.manifest.get('starts'), list):
+                    allowed = {str(s) for s in game.manifest['starts'] if isinstance(s, str)}
+                if allowed and raw_start not in allowed and raw_start != game.gamestart:
+                    raise ApiError(400, 'bad_start', f'start {raw_start!r} is not available in this game')
+                start_pick = raw_start
             retaken = self.retake(game, launcher)
+            if fresh and name_key:
+                # Rejoiner chose 'Start Fresh': release their old vacated/unoccupied slot ownership so they do not
+                # reclaim their old ship (or if they recycle a slot, it is marked fresh for clean starter spawn).
+                for old_s, old_k in list(game.slot_keys.items()):
+                    if old_k == name_key and old_s not in game.players and old_s != game.host_slot:
+                        game.slot_keys.pop(old_s, None)
             slot = game.free_slot(name_key, want=want, fresh=fresh)
             if slot is None:
                 if game.state == 'started' and not game.open_slots and not game.rejoin_slots and not game.vacated_slots:
@@ -464,7 +481,8 @@ class Master:
             reclaimed = bool(name_key and game.slot_keys.get(slot) == name_key and not fresh)
             recycled = bool(was_vacated and not reclaimed)
             player = games.Player(slot=slot, ticket=secrets.token_hex(16), host=False, ip=ip, joined=time.time(), seen=now,
-                                  name=games.clean_player_name(body.get('name')), launcher=launcher, beat_s=beat_s)
+                                  name=games.clean_player_name(body.get('name')), launcher=launcher, beat_s=beat_s,
+                                  start=start_pick, fresh=fresh)
             game.players[slot] = player
             game.gone_slots.discard(slot)   # a join game's slot taken again (rejoin_slots/vacated): played from now on
             game.vacated_slots.pop(slot, None)
@@ -493,6 +511,10 @@ class Master:
             answer['late'] = True
             if recycled:
                 answer['recycled'] = True
+        if start_pick:
+            answer['start'] = start_pick
+        if fresh:
+            answer['fresh'] = True
         if vlan:   # the host's virtual-LAN addresses, to a ticket holder only (docs/NETPLAY.md "The connection path")
             answer['vlan'] = vlan
         return answer

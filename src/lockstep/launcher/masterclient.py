@@ -527,17 +527,23 @@ class MasterClient:
             raise MasterError('bad_code', 'That is not a join code (8 letters and digits, like K7QX-3FNA).', 0)
         return self._call('GET', f'/codes/{_segment(normalized)}')
 
-    def join(self, game_id, release, code=None, name_key=None, name='', launcher='', beat_s=None, slot=None):
+    def join(self, game_id, release, code=None, name_key=None, name='', launcher='', beat_s=None, slot=None,
+             start=None, fresh=False):
         """{ticket, slot, files: {name: {size, sha256}}}; 409 incompatible / full / started. name_key: the key of this
         player's chat name (savedgames.name_key): a continued game gives it the slot it had, when that one is free.
         name: the chat name itself, shown in every player's lobby (9 Dec; an older master ignores it).
         launcher: this launcher's id (netplay.Flow.launcher_id): a join of it retakes a slot an earlier join of it holds;
         beat_s: its heartbeat period before its ready (a master frees a silent joiner's slot after 3 missed beats);
         an older master ignores both (lobbyfix-3, 12 Dec). slot: the slot this player played in a running join game
-        (the join resync, sync-4): given back when it is free; the answer's late: true says the game runs."""
+        (the join resync, sync-4): given back when it is free; the answer's late: true says the game runs.
+        start: optional per-joiner gamestart id (Step 5); fresh: True to start fresh instead of reclaiming old slot."""
         body = {'release': release}
         if slot:
             body['slot'] = int(slot)
+        if start:
+            body['start'] = str(start)
+        if fresh:
+            body['fresh'] = True
         if launcher:
             body['launcher'] = launcher
         if beat_s:

@@ -3040,6 +3040,8 @@ def late_join(o, flow, lobby_game, start, log):
         same_pc = others_running(lobby_game) if in_place else session.x4_running()   # another player's X4 on this PC
         files_port = int(getattr(start, 'files_port', 0) or 0)   # a host's own relay: its join files from its lobby port
         return hotjoin.HotJoinOptions(relay=f'{start.relay_host}:{start.port}', token=start.token, slot=start.slot,
+                                      start=getattr(start, 'join_start', '') or None,
+                                      fresh=bool(getattr(start, 'join_fresh', False)),
                                       adaptive=bool(getattr(start, 'adaptive', False)), window=start.window,
                                       files=f'{start.relay_host}:{files_port}' if files_port else None,
                                       overlay=Path(start.overlay).resolve(), offer_wait=LATE_OFFER_WAIT_S, width=o.width,

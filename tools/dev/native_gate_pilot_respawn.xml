@@ -309,5 +309,49 @@
     </do_else>
    </actions>
   </cue>
+  <!-- Deterministic per-joiner start / start-fresh spawn at handover tick H (Step 5): updates the slot's start macro/sector
+       when a custom start is chosen and spawns a fresh starter ship with fixed seed on every client simultaneously. -->
+  <cue name="FreshStart" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_PilotRespawn'" control="'FreshStart'"/></conditions>
+   <actions>
+    <set_value name="$a" exact="event.param3"/>
+    <set_value name="$n" exact="@State.$slots.{'$s' + $a.$slotname}"/>
+    <do_if value="typeof $n == datatype.table">
+     <set_value name="$macro" exact="$n.$macro"/>
+     <set_value name="$sector" exact="$n.$sector"/>
+     <do_if value="@$a.$macro and @macro.{$a.$macro}">
+      <set_value name="$macro" exact="macro.{$a.$macro}"/>
+      <set_value name="$n.$macro" exact="$macro"/>
+     </do_if>
+     <do_if value="@$a.$sector and @macro.{$a.$sector}">
+      <find_sector name="$picked_sec" macro="macro.{$a.$sector}"/>
+      <do_if value="@$picked_sec.exists">
+       <set_value name="$sector" exact="$picked_sec"/>
+       <set_value name="$n.$sector" exact="$sector"/>
+      </do_if>
+     </do_if>
+     <set_value name="$ship" exact="null"/>
+     <create_ship name="$ship" macro="$macro" sector="$sector" seed="$a.$seed">
+      <owner exact="$n.$owner" overridenpc="true"/>
+      <loadout><level exact="1.0"/><variation exact="0"/></loadout>
+      <pilot><select faction="faction.argon" tags="tag.aipilot"/></pilot>
+      <position x="($a.$x)m" y="($a.$y)m" z="($a.$z)m"/>
+      <rotation yaw="($a.$yaw)deg" pitch="($a.$pitch)deg" roll="($a.$roll)deg"/>
+     </create_ship>
+     <do_if value="@$ship.isoperational">
+      <set_value name="$n.$suit" exact="null"/>
+      <set_value name="$stay" exact="if @$a.$staydocked == 1 and not $ship.isplayerowned and not $ship.iscapitalship then 1 else 0"/>
+      <create_order object="$ship" id="'Wait'" default="true">
+       <param name="allowdocked" value="$stay == 1 or ($ship.isplayerowned and not $ship.iscapitalship)"/>
+      </create_order>
+      <debug_text text="'[X4LAN] PILOT_FRESH_START slot=%s macro=%s sector=%s fresh=%s time=%s'.[$a.$slotname, $ship.macro.id, @$ship.sector.macro.id, @$a.$fresh, player.age]"/>
+      <raise_lua_event name="'X4LAN_PilotRespawn.Ship' + $a.$slotname" param="$ship"/>
+     </do_if>
+     <do_else>
+      <debug_text text="'[X4LAN] PILOT_FRESH_START slot=%s refused=create_failed'.[$a.$slotname]"/>
+     </do_else>
+    </do_if>
+   </actions>
+  </cue>
  </cues>
 </mdscript>

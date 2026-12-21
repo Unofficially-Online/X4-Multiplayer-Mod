@@ -850,5 +850,218 @@ class Step4KeptReturnAuditFixTests(unittest.TestCase):
         self.assertIsNone(flow.config.rejoin)
 
 
+class Step5StartPickerProtocolTests(unittest.TestCase):
+    """Step 5: deterministic OP_START_PICK wire record (Python + LuaJIT bit-for-bit) and relay NGJOIN validation."""
+
+    def test_op_start_pick_python_and_luajit_bit_for_bit_parity(self):
+        from lupa.luajit21 import LuaRuntime
+        sys.path.insert(0, str(ROOT / 'tools' / 'dev'))
+        import native_gate_join as ngj
+
+        hex_py = ngj.encode_record(ngj.OP_START_PICK, 3, 2500, start='x4ep1_gamestart_terran1', fresh=True)
+        dec_py = ngj.decode_record(hex_py)
+        self.assertEqual(dec_py, {'op': 'start_pick', 'slot': 3, 'tick': 2500, 'start': 'x4ep1_gamestart_terran1', 'fresh': True})
+
+        # Fail-closed on invalid start IDs
+        for bad_start in ('BAD_UPPER', '../escape', 'a b', 'x' * 65):
+            with self.assertRaises(ngj.JoinError):
+                ngj.encode_record(ngj.OP_START_PICK, 2, 100, start=bad_start)
+
+        # LuaJIT parity & client apply
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute((ROOT / 'tools/dev/native_gate_join_core.lua').read_text(encoding='utf-8'))
+        hex_lua = lua.eval("X4LAN_JOIN_CORE.encode({op='start_pick',slot=3,tick=2500,start='x4ep1_gamestart_terran1',fresh=true})")
+        self.assertEqual(hex_lua, hex_py)
+        dec_lua = lua.eval(f"X4LAN_JOIN_CORE.decode('{hex_py}')")
+        self.assertEqual((dec_lua['op'], dec_lua['slot'], dec_lua['tick'], dec_lua['start'], dec_lua['fresh']),
+                         ('start_pick', 3, 2500, 'x4ep1_gamestart_terran1', True))
+
+        # Apply through X4LAN_JOIN_CORE.client: valid slot invokes callback; spoofed slot refused!
+        events = []
+        logs = []
+        client = lua.eval("""
+            function(log_fn, pick_fn)
+                return X4LAN_JOIN_CORE.client({
+                    slot=1, log=function(s) log_fn(s) end, arm=function() return true end,
+                    result=function() return nil end, handover=function() end,
+                    start_pick=function(k, h, s, f) pick_fn(k, h, s, f) end
+                })
+            end
+        """)(logs.append, lambda k, h, s, f: events.append((k, h, s, f)))
+        # Slot 3 carries slot 3's OP_START_PICK -> accepted
+        inputs = lua.table_from(['', '', hex_py])
+        client.apply(2490, inputs, 3)
+        self.assertEqual(events, [(3, 2500, 'x4ep1_gamestart_terran1', True)])
+        # Slot 2 tries to spoof slot 3's OP_START_PICK -> refused!
+        spoof = lua.table_from(['', hex_py, ''])
+        client.apply(2491, spoof, 3)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(client.refusals, 1)
+
+    def test_relay_ngjoin_validates_start_and_schedules_op_start_pick_before_handover(self):
+        import struct
+        sys.path.insert(0, str(ROOT / 'tools' / 'dev'))
+        import native_gate_join as ngj
+
+        token = 'b' * 32
+        barrier = ngj.AdaptiveJoinBarrier(
+            token, absent=(2,), clients=2, tick_hz=30, kmin=1, kmax=2, ticks=500,
+            samples=2, measure_seconds=0.5,
+            join_options={'savers': [1], 'lead': 2, 'handover_lead': 2, 'handover_gap': 10},
+        )
+        barrier.allowed_starts = frozenset({'x4ep1_gamestart_discover', 'x4ep1_gamestart_terran1'})
+        # Boot tick 0 + RTT probe so protocol-5 schedule is established
+        p1 = ('127.0.0.1', 5001)
+        g0 = struct.pack('>d', 100.0).hex()
+        barrier.receive(f'NGSTATE|5|{token}|1|0|{g0}|{g0}|{"d" * 64}|2|0|'.encode('ascii'), p1, 1.0)
+        now = 1.0
+        for _ in range(3):
+            now += 0.1
+            for dest, pkt in barrier.poll(now):
+                f = pkt.decode('ascii').split('|')
+                if f[0] == 'NGPING':
+                    barrier.receive(f'NGPONG|5|{token}|{f[3]}|{f[4]}|0'.encode('ascii'), dest, now + 0.01)
+        now += 0.6
+        barrier.poll(now)
+        self.assertTrue(barrier.schedule.entries)
+
+        # Invalid/unknown start -> refused fail-closed with bad_start!
+        bad_msg = ngj.message('NGJOIN', token, 2, '1' * 16, 'not_a_valid_start', '0')
+        out_bad = barrier.receive(bad_msg, ('127.0.0.1', 5002), now + 0.1)
+        self.assertEqual(len(out_bad), 1)
+        self.assertIn(b'|failed|0|0|0|-|bad_start', out_bad[0][1])
+
+        # Valid start + fresh=1 -> accepted, stored on JoinCoordinator, and scheduled deterministically before HANDOVER!
+        ok_msg = ngj.message('NGJOIN', token, 2, '2' * 16, 'x4ep1_gamestart_terran1', '1')
+        out_ok = barrier.receive(ok_msg, ('127.0.0.1', 5002), now + 0.2)
+        self.assertIn(b'|queued|', out_ok[0][1])
+        self.assertEqual(barrier.join.start_pick, 'x4ep1_gamestart_terran1')
+        self.assertTrue(barrier.join.fresh)
+
+        # Simulate catch-up ready for handover -> verifies OP_START_PICK scheduled at placed and OP_HANDOVER at placed+1
+        barrier.join.state = 'catching_up'
+        barrier.join.joiner_tick = barrier.released
+        barrier.join.catchup_started = now + 0.2
+        scheduled = []
+        orig_sched = barrier.schedule_control
+        def capture_sched(slot, rec, at=None):
+            scheduled.append((slot, ngj.decode_record(rec), at))
+            return orig_sched(slot, rec, at)
+        barrier.schedule_control = capture_sched
+        barrier.join.consider_handover(now + 1.0)
+        self.assertEqual(len(scheduled), 2)
+        self.assertEqual(scheduled[0][1]['op'], 'start_pick')
+        self.assertEqual(scheduled[0][1]['start'], 'x4ep1_gamestart_terran1')
+        self.assertTrue(scheduled[0][1]['fresh'])
+        self.assertEqual(scheduled[1][1]['op'], 'handover')
+        self.assertEqual(scheduled[1][2], scheduled[0][2] + 1)
+        self.assertEqual(scheduled[0][1]['tick'], scheduled[1][1]['tick'])
+
+
+class Step5MasterAndLanStartPickerTests(master_support.MasterCase):
+    """Step 5: Master & LAN start picker validation, returning player Resume vs Start Fresh."""
+
+    def test_master_join_start_picker_fail_closed_and_returning_resume_vs_fresh(self):
+        from lockstep.master import relays
+        created = self.call('POST', '/api/v1/games',
+                            {'release': master_support.RELEASE, 'name': 'StartPicker', 'players_max': 4,
+                             'open_slots': [2, 3, 4], 'public': True, 'want': 'relay', 'adaptive': True,
+                             'gamestart': 'x4ep1_gamestart_discover', 'session_sha256': 'a' * 64},
+                            ip='198.51.100.1')
+        self.assertEqual(created.status, 200, created.body)
+        gid = created.json['game_id']
+        stored = self.master.games[gid]
+        stored.state = 'started'
+        stored.allowed_starts = ('x4ep1_gamestart_discover', 'x4ep1_gamestart_terran1', 'x4ep1_gamestart_fight')
+        alice_key = 'a' * 32
+
+        # Invalid start format -> 400 bad_start
+        bad1 = self.call('POST', f'/api/v1/games/{gid}/join',
+                         {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key,
+                          'start': 'BAD!START'}, ip='198.51.100.10')
+        self.assertEqual(bad1.status, 400)
+        # Unknown start not in allowed_starts -> 400 bad_start
+        bad2 = self.call('POST', f'/api/v1/games/{gid}/join',
+                         {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key,
+                          'start': 'x4ep1_gamestart_nonexistent'}, ip='198.51.100.10')
+        self.assertEqual(bad2.status, 400)
+
+        # Hot-joiner Alice picks a different start than host -> accepted on slot 2!
+        r1 = self.call('POST', f'/api/v1/games/{gid}/join',
+                       {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key,
+                        'start': 'x4ep1_gamestart_terran1'}, ip='198.51.100.10')
+        self.assertEqual(r1.status, 200, r1.body)
+        self.assertEqual(r1.json['slot'], 2)
+        self.assertEqual(r1.json.get('start'), 'x4ep1_gamestart_terran1')
+
+        # Alice disconnects -> slot 2 is vacated (owned by alice_key)
+        stored.players.pop(2, None)
+        stored.vacated_slots[2] = time.monotonic()
+
+        # Alice rejoins with default Resume (fresh=False) -> reclaims her OWN slot 2!
+        r_resume = self.call('POST', f'/api/v1/games/{gid}/join',
+                             {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key},
+                             ip='198.51.100.11')
+        self.assertEqual(r_resume.status, 200, r_resume.body)
+        self.assertEqual(r_resume.json['slot'], 2)
+        self.assertFalse(r_resume.json.get('fresh', False))
+
+        # Alice disconnects again and rejoins with Start Fresh + new start -> gets fresh dormant slot 3!
+        stored.players.pop(2, None)
+        stored.vacated_slots[2] = time.monotonic()
+        r_fresh = self.call('POST', f'/api/v1/games/{gid}/join',
+                            {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key,
+                             'fresh': True, 'start': 'x4ep1_gamestart_fight'},
+                            ip='198.51.100.12')
+        self.assertEqual(r_fresh.status, 200, r_fresh.body)
+        self.assertEqual(r_fresh.json['slot'], 3)
+        self.assertTrue(r_fresh.json.get('fresh'))
+        self.assertEqual(r_fresh.json.get('start'), 'x4ep1_gamestart_fight')
+        self.assertNotIn(2, stored.slot_keys)   # old slot claim cleanly released!
+
+
+class Step5LauncherAndLobbyLuaTests(unittest.TestCase):
+    """Step 5: netplay request parsing, netcli --start/--fresh, and native_gate_lobby.lua Join UI."""
+
+    def test_netplay_parse_request_and_netcli_join_modifiers(self):
+        # Round-trip all join kinds with start + fresh
+        for text, kind, start, fresh in (
+            ('JOINCODE|K7QX-3FNA|start=x4ep1_gamestart_terran1|fresh=1', 'JOINCODE', 'x4ep1_gamestart_terran1', True),
+            ('JOINGAME|0123456789abcdef|start=x4ep1_gamestart_fight', 'JOINGAME', 'x4ep1_gamestart_fight', False),
+            ('JOINLAN|2|fresh=1', 'JOINLAN', '', True),
+            ('JOIN|start=x4ep1_gamestart_discover|fresh=1', 'JOIN', 'x4ep1_gamestart_discover', True),
+        ):
+            req = netplay.parse_request(text)
+            self.assertIsNotNone(req, text)
+            self.assertEqual((req.kind, req.start, req.fresh), (kind, start, fresh))
+            self.assertEqual(netplay.request_text(req), text)
+
+        # Fail-closed on bad start / unknown modifier
+        self.assertIsNone(netplay.parse_request('JOINCODE|K7QX-3FNA|start=BAD!'))
+        self.assertIsNone(netplay.parse_request('JOINCODE|K7QX-3FNA|bogus=1'))
+        self.assertIsNone(netplay.parse_request('JOINGAME|0123456789abcdef|fresh=2'))
+
+        # netcli.join_request with --start and --fresh
+        ns = argparse.Namespace(code='K7QX-3FNA', address=None, game_id=None, start='x4ep1_gamestart_terran1', fresh=True)
+        self.assertEqual(netcli.join_request(ns), 'JOINCODE|K7QX-3FNA|start=x4ep1_gamestart_terran1|fresh=1')
+        bad_ns = argparse.Namespace(code='K7QX-3FNA', address=None, game_id=None, start='INVALID!', fresh=False)
+        with self.assertRaises(SystemExit):
+            netcli.join_request(bad_ns)
+
+    def test_native_gate_lobby_lua_join_start_and_fresh_suffix(self):
+        import test_native_gate_lobby_page as lobby_page
+        page = lobby_page.Page()
+        lua, g = page.start()
+        # Default: join_suffix is empty -> backward compatible
+        self.assertEqual(lua.eval('X4LAN_LOBBY.join_suffix()'), '')
+        lua.execute("X4LAN_LOBBY.state = {phase = 'idle', lines = {}}")
+        lua.execute("X4LAN_LOBBY.form.code = 'K7QX-3FNA'")
+        lua.execute("X4LAN_LOBBY.form.join_start = 'x4ep1_gamestart_terran1'")
+        lua.execute("X4LAN_LOBBY.form.join_fresh = true")
+        self.assertEqual(lua.eval('X4LAN_LOBBY.join_suffix()'), '|start=x4ep1_gamestart_terran1|fresh=1')
+        lua.execute("X4LAN_LOBBY.join_typed()")
+        self.assertIn('JOINCODE|K7QX-3FNA|start=x4ep1_gamestart_terran1|fresh=1', page.requests(g))
+
+
 if __name__ == '__main__':
     unittest.main()

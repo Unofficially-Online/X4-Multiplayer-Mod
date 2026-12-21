@@ -152,9 +152,14 @@ def join_request(args):
     chosen = [value for value in (args.code, args.address, args.game_id) if value]
     if len(chosen) != 1:
         raise SystemExit('x4ls join takes one of --code, --address or --game-id')
+    start = getattr(args, 'start', None) or ''
+    if start and not netplay.START_ID.fullmatch(start):
+        raise SystemExit(f'--start: invalid gamestart id {start!r}')
+    fresh = bool(getattr(args, 'fresh', False))
+    suffix = (f'|start={start}' if start else '') + ('|fresh=1' if fresh else '')
     if args.game_id:
-        return f'JOINGAME|{args.game_id}'
-    return f'JOINCODE|{args.code or args.address}'
+        return f'JOINGAME|{args.game_id}{suffix}'
+    return f'JOINCODE|{args.code or args.address}{suffix}'
 
 
 def host_request(args):

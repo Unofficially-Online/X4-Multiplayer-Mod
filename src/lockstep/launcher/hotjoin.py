@@ -309,6 +309,7 @@ class HotJoinOptions:
     client_hook: object = None   # every line of the joiner's X4 log (session.Options.client_hook: the desync report)
     files: str | None = None     # HOST:PORT of the join file service when it is not at the relay's port number (a LAN or
                                  # direct game's own relay: the host's TCP lobby, 11 Dec); None: the relay's HOST:PORT
+    fresh: bool = False          # rejoiner opted to start fresh / pick a new start (Step 5)
 
 
 def files_address(o, host, port):
@@ -322,18 +323,24 @@ def files_address(o, host, port):
     return fhost, int(fport)
 
 
-def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None):
+def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None, start=None, fresh=False):
     """NGJOIN until the relay answers saved (or failed): the state's fields as a dict. Raises SystemExit. nonce: resume the
-    join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy)."""
+    join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy).
+    start / fresh: optional per-joiner gamestart pick and start-fresh flag (Step 5)."""
     join = join_tools()
+    if start and not re.fullmatch(r'[a-z0-9_]{1,64}', str(start)):
+        raise SystemExit(f'--start: invalid gamestart id {start!r}')
     nonce = nonce or secrets.token_hex(8)
     own = sock is None
     sock = sock or socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(interval)
     seen, deadline = None, time.monotonic() + wait_s
+    msg_args = [slot, nonce]
+    if start or fresh:
+        msg_args += [str(start) if start else '-', '1' if fresh else '0']
     try:
         while time.monotonic() < deadline:
-            sock.sendto(join.message('NGJOIN', token, slot, nonce), (host, port))
+            sock.sendto(join.message('NGJOIN', token, *msg_args), (host, port))
             try:
                 data, _ = sock.recvfrom(2048)
             except (socket.timeout, ConnectionResetError):
@@ -529,7 +536,7 @@ class EarlyJoin:
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         t1 = time.monotonic()
-        state = request(host, port, o.token, slot, o.wait, log, nonce=nonce)
+        state = request(host, port, o.token, slot, o.wait, log, nonce=nonce, start=o.start, fresh=o.fresh)
         state['relay'] = o.relay
         state_file = self.folder / 'join/state.json'
         state_file.write_text(json.dumps(state, indent=1) + '\n')
@@ -635,8 +642,15 @@ def hot_join(o, log=print):
     recipe = recipe_tools().read_recipe(o.overlay)
     if recipe is None:
         raise SystemExit(f'{o.overlay}: not a play overlay with a recipe (tools/build_play_overlay.py)')
-    if o.slot is None:   # --start: the slots that play it, the first one the relay still holds open
-        candidates = slots_for_start(recipe, o.start)
+    if o.start and not re.fullmatch(r'[a-z0-9_]{1,64}', str(o.start)):
+        raise SystemExit(f'--start: invalid gamestart id {o.start!r}')
+    if o.slot is None:   # --start: prefer slots pre-assigned to that start, else any joinable open/rejoin slot!
+        try:
+            candidates = slots_for_start(recipe, o.start)
+        except SystemExit:
+            candidates = joinable_slots(recipe)
+            if not candidates:
+                raise
     elif o.slot not in joinable_slots(recipe):
         raise SystemExit(f'{o.overlay}: slot {o.slot} is not a joinable slot of this overlay (build_play_overlay.py --open '
                          'or --rejoin)')
@@ -660,7 +674,7 @@ def hot_join(o, log=print):
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         try:
-            state = request(host, port, o.token, slot, o.wait, log, nonce=nonce)
+            state = request(host, port, o.token, slot, o.wait, log, nonce=nonce, start=o.start, fresh=o.fresh)
         except SystemExit as error:   # a slot another player took: the next one with the same start
             if 'slot_not_absent' not in str(error) or index + 1 == len(candidates):
                 raise SystemExit(f'{error}' + (f' (every open slot that plays {o.start} is taken)'

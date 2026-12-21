@@ -422,8 +422,13 @@ class JoinJob(netplay.Job):
                 if launcher:   # an earlier join of this launcher that died half-way gives its slot back (lobbyfix-3)
                     extra.update(launcher=launcher, beat_s=JOIN_BEAT_S)
                 kept = self.kept_slot()
-                if kept:   # the join resync: back into the host's running game, in the slot this player played
+                if kept and not self.fresh_join():   # the join resync: back into the host's running game, in the slot this player played
                     extra['slot'] = kept
+                picked = self.chosen_start()
+                if picked:
+                    extra['start'] = picked
+                if self.fresh_join():
+                    extra['fresh'] = True
                 joined = master.join(game_id, self.config.release, code=code, **extra)
             except errors as error:
                 full = joined_full_line(error)
@@ -489,6 +494,14 @@ class JoinJob(netplay.Job):
         """True when this join request explicitly asks for a fresh start rather than reclaiming a kept slot."""
         req = getattr(self, 'request', None)
         return bool(getattr(req, 'fresh', False))
+
+    def chosen_start(self):
+        """Optional per-joiner gamestart id requested by this join ('' for session default)."""
+        req = getattr(self, 'request', None)
+        val = str(getattr(req, 'start', '') or '').strip()
+        if val and not netplay.START_ID.fullmatch(val):
+            raise netplay.JobFailed(f'Invalid gamestart id {val!r}.')
+        return val
 
     def rejoin_game_id(self):
         """The round after a restart after a desync: the id of the game the round before played ('' otherwise)."""
@@ -1071,9 +1084,10 @@ class JoinJob(netplay.Job):
         return netplay.SessionStart(slot=game['slot'], clients=files.players, relay_host=relay_host, port=start['port'],
                                     token=start['token'], arm_at=start['load_at'], overlay=files.overlay,
                                     snapshot=files.snapshot, mode=start['mode'], late=bool(game.get('late')),
-                                    adaptive=not game.get('late') and netplay.start_adaptive(start, files.overlay),
+                                    adaptive=netplay.start_adaptive(start, files.overlay),
                                     window=start.get('window'), host_slot=game.get('host_slot', 1), files_port=files_port,
-                                    arm_shift=shift, path=start.get('path') or '')
+                                    arm_shift=shift, path=start.get('path') or '',
+                                    join_start=self.chosen_start(), join_fresh=self.fresh_join())
 
     @staticmethod
     def lobby_port(start, game):
@@ -1321,6 +1335,11 @@ class JoinJob(netplay.Job):
         name = netplay.clean_name(self.flow.chat_name())
         if name:   # shown in every player's lobby (9 Dec; an older host ignores it)
             hello['name'] = name
+        picked = self.chosen_start()
+        if picked:
+            hello['start'] = picked
+        if self.fresh_join():
+            hello['fresh'] = True
         try:
             lines, answer = netlan.ask(sock, hello, ANSWER_WAIT_S)
         except OSError as error:
@@ -1571,8 +1590,9 @@ class JoinJob(netplay.Job):
             self.flow.log(f'netplay: player {slot} joins the host\'s running game (drop-in)')
         return netplay.SessionStart(slot=slot, clients=files.players, relay_host=game['address'], port=port, token=token,
                                     arm_at=arm_at, overlay=files.overlay, snapshot=files.snapshot, mode='lan',
-                                    adaptive=not late and session.adaptive_window(files.overlay), host_slot=host_slot,
-                                    late=late, files_port=files_port)
+                                    adaptive=session.adaptive_window(files.overlay), host_slot=host_slot,
+                                    late=late, files_port=files_port,
+                                    join_start=self.chosen_start(), join_fresh=self.fresh_join())
 
 
 def listed_shas(listed):

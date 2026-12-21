@@ -65,6 +65,7 @@ import collections
 import hashlib
 import hmac
 import json
+import re
 import math
 from pathlib import Path
 import struct
@@ -76,11 +77,14 @@ import native_gate_inputs as mux  # noqa: E402
 PROTOCOL = 1
 HEX = frozenset('0123456789abcdef')
 RECORD_VERSION = 1
-OP_SAVE_AT, OP_SAVED, OP_FAILED, OP_HANDOVER, OP_ABORT = 1, 2, 3, 4, 5
-OPS = {OP_SAVE_AT: 'save_at', OP_SAVED: 'saved', OP_FAILED: 'failed', OP_HANDOVER: 'handover', OP_ABORT: 'abort'}
+OP_SAVE_AT, OP_SAVED, OP_FAILED, OP_HANDOVER, OP_ABORT, OP_START_PICK = 1, 2, 3, 4, 5, 6
+OPS = {OP_SAVE_AT: 'save_at', OP_SAVED: 'saved', OP_FAILED: 'failed', OP_HANDOVER: 'handover', OP_ABORT: 'abort',
+       OP_START_PICK: 'start_pick'}
+START_ID_RE = re.compile(r'^[a-z0-9_]{1,64}$')
 _HEAD = struct.Struct('<BBBI')
 _BODY = {OP_SAVE_AT: struct.Struct('<BQ'), OP_SAVED: struct.Struct('<Q32s16s'), OP_FAILED: struct.Struct('<B'),
          OP_HANDOVER: struct.Struct(''), OP_ABORT: struct.Struct('<B')}
+_START_PICK_HEAD = struct.Struct('<BB')
 # FAILED/ABORT reasons (session/join/join.h JOIN_WHY_*; the same numbers in native_gate_join_core.lua).
 REASONS = {1: 'not_armed', 2: 'not_possible', 3: 'save_failed', 4: 'file_missing', 5: 'capture', 6: 'unsupported_module',
            7: 'package_write', 8: 'busy', 9: 'timeout', 10: 'mismatch', 11: 'saver_disagree', 12: 'joiner_lost',
@@ -92,7 +96,7 @@ class JoinError(ValueError):
     """A strict refusal; str(error) is the reason token."""
 
 
-def encode_record(op, slot, tick, mask=0, nonce=0, size=0, package=b'', portable=b'', reason=0):
+def encode_record(op, slot, tick, mask=0, nonce=0, size=0, package=b'', portable=b'', reason=0, start='', fresh=False):
     if op not in OPS or not 1 <= slot <= 8 or not 0 <= tick <= 0xffffffff:
         raise JoinError('record_field')
     head = _HEAD.pack(RECORD_VERSION, op, slot, tick)
@@ -108,6 +112,15 @@ def encode_record(op, slot, tick, mask=0, nonce=0, size=0, package=b'', portable
         if reason not in REASONS:
             raise JoinError('record_field')
         body = _BODY[op].pack(reason)
+    elif op == OP_START_PICK:
+        if not isinstance(start, str):
+            raise JoinError('record_field')
+        if start and not START_ID_RE.fullmatch(start):
+            raise JoinError('record_field')
+        raw = start.encode('ascii')
+        if len(raw) > 64:
+            raise JoinError('record_field')
+        body = _START_PICK_HEAD.pack(1 if fresh else 0, len(raw)) + raw
     else:
         body = b''
     return (head+body).hex()
@@ -125,11 +138,27 @@ def decode_record(text):
         raise JoinError('join_version')
     if op not in OPS:
         raise JoinError('record_op')
-    if len(b) != _HEAD.size+_BODY[op].size:
-        raise JoinError('record_length')
     if not 1 <= slot <= 8:
         raise JoinError('record_field')
     out = {'op': OPS[op], 'slot': slot, 'tick': tick}
+    if op == OP_START_PICK:
+        if len(b) < _HEAD.size + _START_PICK_HEAD.size:
+            raise JoinError('record_length')
+        flags, slen = _START_PICK_HEAD.unpack_from(b, _HEAD.size)
+        if flags not in (0, 1) or slen > 64 or len(b) != _HEAD.size + _START_PICK_HEAD.size + slen:
+            raise JoinError('record_length')
+        raw = b[_HEAD.size + _START_PICK_HEAD.size:]
+        try:
+            start = raw.decode('ascii')
+        except UnicodeDecodeError:
+            raise JoinError('record_field') from None
+        if start and not START_ID_RE.fullmatch(start):
+            raise JoinError('record_field')
+        out['fresh'] = bool(flags & 1)
+        out['start'] = start
+        return out
+    if len(b) != _HEAD.size+_BODY[op].size:
+        raise JoinError('record_length')
     fields = _BODY[op].unpack_from(b, _HEAD.size)
     if op == OP_SAVE_AT:
         out['mask'], out['nonce'] = fields
@@ -1630,6 +1659,8 @@ class JoinCoordinator:
         self.busy_retries = 0         # SAVE_ATs asked again after a saver's FAILED busy
         self.retry_after = None       # a busy's save tick: the next SAVE_AT waits until it has passed (retry_due)
         self.retry_answered = set()   # the savers whose record of that tick came in
+        self.start_pick = ''          # optional per-joiner gamestart id (Step 5)
+        self.fresh = False            # optional rejoiner 'start fresh' flag (Step 5)
         self.address, self.last_seen, self.notices = None, None, []
 
     def notice(self, text):
@@ -1894,20 +1925,29 @@ class JoinCoordinator:
             self.fail(f'pause_too_long:no_progress_gap_{gap}' if not rate else f'pause_too_long:gap_{gap}_rate_{rate:.1f}', now)
             return
         placed = self.b.next_standin_tick()
-        self.handover = placed+lead
+        has_pick = bool(self.start_pick or self.fresh)
+        handover_placed = placed + 1 if has_pick else placed
+        self.handover = handover_placed + lead
         sched = getattr(self.b, 'schedule', None)
         while sched is not None and hasattr(sched, 'entries') and sched.entries and sched.quiet(self.handover):
             self.handover += 1
         paced, self.pace, self.pace_anchor = self.pace, None, None   # the session's own pace again up to H
+        if has_pick:
+            pick_rec = encode_record(OP_START_PICK, self.slot, self.handover, start=self.start_pick, fresh=self.fresh)
+            if hasattr(self.b, 'schedule_control'):
+                self.b.schedule_control(self.slot, pick_rec, placed)
+            else:
+                self.b.schedule(self.slot, pick_rec, placed)
         if hasattr(self.b, 'schedule_control'):
-            self.b.schedule_control(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), placed)
+            self.b.schedule_control(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), handover_placed)
         else:
-            self.b.schedule(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), placed)
+            self.b.schedule(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), handover_placed)
         self.b.handover_at(self.slot, self.handover)
         self.state, self.decision = 'handover', decision
-        self.notice(f'handover tick={self.handover} placed={placed} gap={gap} joiner_rate={rate:.1f} '
+        self.notice(f'handover tick={self.handover} placed={handover_placed} gap={gap} joiner_rate={rate:.1f} '
                     f'expected_pause_s={0.0 if gap <= self.handover_gap and rate > hz else pause:.1f} why={decision} '
-                    f'catch_up_s={waited:.1f}'+(f' paced_steps_per_s={paced:.1f}' if paced else ''))
+                    f'catch_up_s={waited:.1f}' + (f' paced_steps_per_s={paced:.1f}' if paced else '')
+                    + (f' start_pick={self.start_pick or "-"} fresh={1 if self.fresh else 0}' if has_pick else ''))
 
     def joined(self, now):
         self.state = 'joined'
@@ -2240,11 +2280,39 @@ class JoinBarrier(_barrier_base()):
         return notices
 
     # -- the launcher --
+    def _parse_ngjoin(self, data):
+        """Parse NGJOIN|1|token|slot|nonce[|start[|fresh]] -> (slot, nonce, start, fresh, error) or None."""
+        try:
+            parts = data.decode('ascii').split('|')
+        except UnicodeDecodeError:
+            return None
+        if len(parts) not in (5, 6, 7) or parts[0] != 'NGJOIN' or parts[1] != str(PROTOCOL):
+            return None
+        if not hmac.compare_digest(parts[2], self.token):
+            return None
+        if not parts[3].isdigit() or len(parts[4]) != 16 or set(parts[4]) - HEX:
+            return None
+        slot, nonce = int(parts[3]), parts[4]
+        start = ''
+        fresh = False
+        if len(parts) >= 6 and parts[5] not in ('', '-'):
+            start = parts[5]
+            allowed = getattr(self, 'allowed_starts', None)
+            if not START_ID_RE.fullmatch(start) or (allowed and start not in allowed):
+                return slot, nonce, '', False, 'bad_start'
+        if len(parts) == 7:
+            if parts[6] not in ('0', '1'):
+                return slot, nonce, '', False, 'bad_start'
+            fresh = parts[6] == '1'
+        return slot, nonce, start, fresh, None
+
     def join_request(self, data, address, now):
-        f = parse(data, self.token, 'NGJOIN', 2)
-        if not f or not f[0].isdigit() or len(f[1]) != 16 or set(f[1])-HEX:
+        parsed = self._parse_ngjoin(data)
+        if parsed is None:
             return []
-        slot, nonce = int(f[0]), f[1]
+        slot, nonce, start, fresh, err = parsed
+        if err:
+            return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', err))]
         if self.join and self.join.slot == slot and self.join.nonce == nonce:
             pass                                       # a poll: answer with the current state
         elif self.join and self.join.state not in ('joined', 'failed'):
@@ -2253,6 +2321,8 @@ class JoinBarrier(_barrier_base()):
             return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'slot_not_absent'))]
         else:
             self.join = JoinCoordinator(self, slot, nonce, **self.join_options)
+            self.join.start_pick = start
+            self.join.fresh = fresh
             self.joins.append(self.join)
             self.join.start(now)
         return [(address, message('NGJOINSTATE', self.token, *self.join.answer()))]
@@ -2626,10 +2696,12 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
         return [s for s in self.slots if s not in self.dropped and s not in stand]
 
     def join_request(self, data, address, now):
-        f = parse(data, self.token, 'NGJOIN', 2)
-        if not f or not f[0].isdigit() or len(f[1]) != 16 or set(f[1])-HEX:
+        parsed = JoinBarrier._parse_ngjoin(self, data)
+        if parsed is None:
             return []
-        slot, nonce = int(f[0]), f[1]
+        slot, nonce, start, fresh, err = parsed
+        if err:
+            return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', err))]
         if self.join and self.join.slot == slot and self.join.nonce == nonce:
             pass
         elif not self.schedule.entries or (self.join and self.join.state not in ('joined', 'failed')):
@@ -2638,6 +2710,8 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
             return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'slot_not_absent'))]
         else:
             self.join = JoinCoordinator(self, slot, nonce, **self.join_options)
+            self.join.start_pick = start
+            self.join.fresh = fresh
             self.joins.append(self.join)
             self.join.start(now)
         return [(address, message('NGJOINSTATE', self.token, *self.join.answer()))]

@@ -175,7 +175,9 @@ def main(argv=None):
     j.add_argument('--window', type=int, default=None, metavar='K',
                    help="a drop-in game's measured fixed window (the host's join line prints it); default: the overlay's")
     j.add_argument('--start', metavar='GAMESTART',
-                   help='hot join: take an open slot that plays this start instead of naming a slot (see --starts)')
+                   help='hot join: pick this gamestart when joining (works on any open/rejoin slot; see --starts)')
+    j.add_argument('--fresh', action='store_true',
+                   help='rejoin: start fresh with a new starter ship/start instead of resuming your previous ship')
     j.add_argument('--starts', action='store_true', help='list the open slots of --overlay with the start each one plays, and stop')
     j.add_argument('--clients', type=int, help='with --arm-at: the session\'s slots (a hot join reads them from the overlay)')
     j.add_argument('--arm-at', type=int, metavar='UTC_SECOND',
@@ -607,6 +609,7 @@ def main(argv=None):
         if args.snapshot or args.clients:
             raise SystemExit('a hot join (no --arm-at) takes no --snapshot or --clients: the join save and the slots come from the session')
         result = hotjoin.hot_join(hotjoin.HotJoinOptions(relay=args.relay, token=args.token, slot=args.slot, start=args.start,
+                                                         fresh=bool(getattr(args, 'fresh', False)),
                                                          window=args.window,
                                                          overlay=args.overlay,
                                                          wait=args.wait, nonce=args.nonce, width=width, height=height, game=args.game,

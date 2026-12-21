@@ -66,6 +66,8 @@ class Player:
     beat_s: float = 0.0      # the heartbeat period its join announced (0: an older launcher, player_idle_s applies)
     card: dict | None = None # its custom start card (its ready's 'card', 17 Dec; None: none or an older launcher). Data
                              # passed to the host only; the host's launcher checks it against its own rules and game data
+    start: str = ''          # per-joiner chosen gamestart id (Step 5; '': session default)
+    fresh: bool = False      # rejoiner opted to start fresh instead of resuming previous ship/slot (Step 5)
 
 
 @dataclass
@@ -112,6 +114,7 @@ class Game:
     recycle_grace_s: float = 0.0  # optional grace period (s) before a different player recycles a vacated slot
     leaving_joins: set = field(default_factory=set)  # gone slots whose player left during its join: free if it fails
     gamestart: str = ''      # the session's start (a gamestart id) as the host named it, for the list; '' unknown
+    allowed_starts: tuple = ()  # optional whitelist of valid gamestart ids for per-joiner start picker (Step 5)
     adaptive: bool = False   # the host's session can run the adaptive window (relay mode: the master's relay runs it)
     slot_keys: dict = field(default_factory=dict)    # a continued game: slot -> key of its saved player's chat name
     # A continued game (9 Dec, slot select): slot -> the chat name of the player who last played it (the host's saved

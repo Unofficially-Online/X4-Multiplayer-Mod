@@ -457,6 +457,13 @@ class GameHost:
         why = game.build_refusal(game.local_build(), hello.get('x4'))
         if why:
             return why
+        raw_start = hello.get('start')
+        if raw_start is not None and raw_start != '':
+            if not isinstance(raw_start, str) or not re.fullmatch(r'[a-z0-9_]{1,64}', raw_start):
+                return 'invalid gamestart id'
+            allowed = getattr(self, 'allowed_starts', None)
+            if allowed and raw_start not in allowed:
+                return f'start {raw_start} is not available in this game'
         if not self.free_slots():
             if getattr(self, 'late_start', None) is not None:
                 if self.join_game():
@@ -493,6 +500,11 @@ class GameHost:
         answer = {'ok': True, 'slot': slot, 'clients': self.clients, 'token': self.token, 'kit': self.kit}
         if getattr(self, 'late_start', None) is not None and slot in self.late_slots():
             answer['late'] = True   # the game runs: this player joins it (its X4 takes no common load)
+        raw_start = hello.get('start') if isinstance(hello, dict) else None
+        if isinstance(raw_start, str) and raw_start:
+            answer['start'] = raw_start
+        if isinstance(hello, dict) and hello.get('fresh') is True:
+            answer['fresh'] = True
         key = hello.get('name_key') if isinstance(hello, dict) else None
         was_vacated = slot in getattr(self, 'vacated', {})
         getattr(self, 'vacated', {}).pop(slot, None)
