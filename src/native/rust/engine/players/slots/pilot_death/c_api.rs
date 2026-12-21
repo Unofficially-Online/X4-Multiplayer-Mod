@@ -549,6 +549,9 @@ x4::c_api! {
         fn pdeath_take_events() -> CText = arm::take_events();
         fn pdeath_suit_ship(k: c_uint, runtime: u64) -> c_int = flag(arm::suit_ship(k, runtime));
         fn pdeath_ship(k: c_uint, runtime: u64) -> c_int = flag(arm::ship(k, runtime));
+        fn pdeath_in_suit(k: c_uint) -> c_int = flag(dying::in_active_suit(k));
+        fn pdeath_suit_die(k: c_uint, due: u64, method: c_uint, fast: c_int) -> c_int =
+            flag(arm::suit_die(k, due, method, fast != 0));
     }
     lua {
         lua_shared_listeners = lua_export::shared_listeners;
@@ -565,6 +568,9 @@ x4::c_api! {
         lua_pilot_death_home = lua_export::pilot_death_home;
         lua_pilot_death_range = lua_export::pilot_death_range;
         lua_pilot_death_out = lua_export::pilot_death_out;
+        lua_pilot_death_in_suit = lua_export::pilot_death_in_suit;
+        lua_pilot_death_suit_die = lua_export::pilot_death_suit_die;
+        lua_pilot_death_respawn = lua_export::pilot_death_respawn;
         lua_pilot_suit_wares = lua_export::pilot_suit_wares;
         lua_pilot_death_status = lua_export::pilot_death_status;
     }
@@ -591,6 +597,15 @@ x4::c_api! {
         fn slot_out(k: c_uint) -> c_uint = "pdeath_slots[k - 1].out";
         fn slot_stays(k: c_uint) -> c_uint = "pdeath_slots[k - 1].stays";
         fn slot_homes_gone(k: c_uint) -> c_uint = "pdeath_slots[k - 1].gone";
+        fn slot_no_stay(k: c_uint) -> c_uint = "pdeath_slots[k - 1].no_stay";
+        fn no_stay_set(k: c_uint, on: c_uint) = "(void)(pdeath_slots[k - 1].no_stay = on)";
+        fn slot_suit_die_tick(k: c_uint) -> u64 = "pdeath_slots[k - 1].suit_die_tick";
+        fn slot_suit_die_method(k: c_uint) -> c_uint = "pdeath_slots[k - 1].suit_die_method";
+        fn slot_suit_die_fast(k: c_uint) -> c_uint = "pdeath_slots[k - 1].suit_die_fast";
+        fn suit_die_set(k: c_uint, due: u64, method: c_uint, fast: c_uint) =
+            "(void)(pdeath_slots[k - 1].suit_die_tick = due, pdeath_slots[k - 1].suit_die_method = method, pdeath_slots[k - 1].suit_die_fast = fast)";
+        fn suit_die_clear(k: c_uint) =
+            "(void)(pdeath_slots[k - 1].suit_die_tick = 0, pdeath_slots[k - 1].suit_die_method = 0, pdeath_slots[k - 1].suit_die_fast = 0)";
         // The stay: a dead slot k alive in its death suit, out of a ship with no home (as after its airlock).
         fn stay_live(k: c_uint) = "(void)(pdeath_slots[k - 1].state = PDEATH_ALIVE)";
         fn stay_out(k: c_uint) = "(void)(pdeath_slots[k - 1].lost = pdeath_slots[k - 1].in_suit = 0)";
@@ -1844,7 +1859,9 @@ x4::c_api! {
             seat_tick: seat_tick, ship: ship, suit_tick: suit_tick, suit: suit, in_suit: in_suit, lost: lost,
             losses: losses, out: out, home: home, ask: ask, ranged: ranged, range: range,
             dock_tick: dock_tick,
-            arrive: arrive, arrive_room: arrive_room, stays: stays, gone: gone
+            arrive: arrive, arrive_room: arrive_room, stays: stays, gone: gone,
+            suit_die_tick: suit_die_tick, no_stay: no_stay, suit_die_method: suit_die_method,
+            suit_die_fast: suit_die_fast
         };
         #[c_typedef] type pvehk_did_site = DidSite {
             site: site, target: target, block: block, stub: stub, vtable: vtable, size: size, sha: sha,

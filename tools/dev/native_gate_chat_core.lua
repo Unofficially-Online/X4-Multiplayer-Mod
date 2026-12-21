@@ -20,8 +20,8 @@
 X4LAN_CHAT_CORE={}
 local K=X4LAN_CHAT_CORE
 K.VERSION=1
-K.WIRE={say=1,me=2,name=3}
-K.WIRE_NAMES={'say','me','name'}
+K.WIRE={say=1,me=2,name=3,respawn=4}
+K.WIRE_NAMES={'say','me','name','respawn'}
 K.TEXT_CHARS,K.TEXT_BYTES=200,400
 K.NAME_CHARS,K.NAME_BYTES=24,64
 K.PART_HEAD,K.PART_DATA,K.PARTS_MAX=4,48,12
@@ -106,14 +106,15 @@ function K.default_name(slot) return 'Player '..tostring(slot) end
 -- A log row's field: bytes outside A-Z a-z 0-9 . _ ~ - as %XX (no space, so no row of the probe's can be imitated).
 function K.pct(s) return (tostring(s):gsub('[^%w%._~%-]',function(c) return string.format('%%%02X',c:byte()) end)) end
 
--- One message's bytes (hex), or nil and why. kind: 'say', 'me' or 'name'.
+-- One message's bytes (hex), or nil and why. kind: 'say', 'me', 'name' or 'respawn'.
 function K.encode_message(kind,name,text)
  local wire=K.WIRE[kind]
  if not wire then return nil,'kind' end
+ local bodyless=kind=='name' or kind=='respawn'
  name=K.clean_name(name)
- text=kind=='name' and '' or K.clean(text)
+ text=bodyless and '' or K.clean(text)
  if name=='' then return nil,'name' end
- if kind~='name' and text=='' then return nil,'empty' end
+ if not bodyless and text=='' then return nil,'empty' end
  return string.format('%02x%02x',wire,#name)..tohex(name)..tohex(text)
 end
 -- Message hex -> {kind, name, text} (cleaned again: a receiver keeps the rules whatever another client sent) or nil,why.
@@ -123,11 +124,12 @@ function K.decode_message(hex)
  local kind=K.WIRE_NAMES[wire]
  if not kind then return nil,'message_kind' end
  if 2+n>#hex/2 then return nil,'message_length' end
+ local bodyless=kind=='name' or kind=='respawn'
  local name=K.clean_name(fromhex(hex:sub(5,4+2*n)))
  local text=K.clean(fromhex(hex:sub(5+2*n)))
  if name=='' then return nil,'message_name' end
- if kind~='name' and text=='' then return nil,'message_empty' end
- if kind=='name' and text~='' then return nil,'message_text' end
+ if not bodyless and text=='' then return nil,'message_empty' end
+ if bodyless and text~='' then return nil,'message_text' end
  return {kind=kind,name=name,text=text}
 end
 -- A message (hex) as its parts (hex, the section payloads in order), or nil and why.
@@ -262,8 +264,8 @@ end
 -- The join package's text of the history: printable hex (session/join/join.h join_lua_put takes ASCII 32..126 only).
 -- Count u8, each entry tick u32 | slot u8 | kind u8 (1 say, 2 me, 3 name, 4 joined, 5 died) | name length u8 | name | text
 -- length u16 | text (died: K.death_text), then the slots' current names: count u8, each length u8 | name. Little endian.
-local HISTORY_KIND={say=1,me=2,name=3,joined=4,died=5}
-local HISTORY_NAMES={'say','me','name','joined','died'}
+local HISTORY_KIND={say=1,me=2,name=3,joined=4,died=5,respawn=6}
+local HISTORY_NAMES={'say','me','name','joined','died','respawn'}
 local function le(v,n) local out={};for _=1,n do out[#out+1]=string.format('%02x',v%256);v=math.floor(v/256) end;return table.concat(out) end
 function K.history_text(history,names,slots)
  local parts={string.format('%02x',#history)}
@@ -339,9 +341,10 @@ function K.section(o)
  -- This client's line (or name change) for the wire. Returns true (and 'cut' when the text was shortened) or false and why:
  -- 'empty', 'name', 'busy' (K.PENDING_MAX lines wait), 'rate' (K.SEND_MAX in K.SEND_WINDOW_S).
  function S.say(kind,text,name)
+  local bodyless=kind=='name' or kind=='respawn'
   name=K.clean_name(name or S.name_of(S.slot))
   if name=='' then return false,'name' end
-  if kind~='name' and K.clean(text)=='' then return false,'empty' end
+  if not bodyless and K.clean(text)=='' then return false,'empty' end
   local t=now()
   while S.sent_at[1] and t-S.sent_at[1]>=K.SEND_WINDOW_S do table.remove(S.sent_at,1) end
   if #S.sent_at>=K.SEND_MAX then return false,'rate' end
@@ -352,7 +355,7 @@ function K.section(o)
   local parts=assert(K.parts(S.next_id,message))
   S.pending[#S.pending+1]={id=S.next_id,parts=parts,at=1,kind=kind}
   S.sent_at[#S.sent_at+1]=t
-  local cut=kind~='name' and K.clean(text)~=K.clean(text,1e9,1e9)
+  local cut=not bodyless and K.clean(text)~=K.clean(text,1e9,1e9)
   return true,cut and 'cut' or nil
  end
  function S.busy() return S.current~=nil or #S.pending>0 end

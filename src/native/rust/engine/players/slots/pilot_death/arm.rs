@@ -103,3 +103,63 @@ pub fn ship(k: u32, runtime: u64) -> bool {
     c_api::respawn_id_set(k, runtime);
     true
 }
+
+/// Pure schedule check for suit death / /respawn acceptance (unit-tested).
+pub fn suit_die_accept(
+    in_suit: bool,
+    delay: u32,
+    issued: u64,
+    existing_due: u64,
+    due_tick: u64,
+    fast: bool,
+) -> bool {
+    if !in_suit || due_tick == 0 || due_tick <= issued {
+        return false;
+    }
+    if fast && delay == 0 {
+        return false;
+    }
+    if existing_due != 0 && (!fast || due_tick >= existing_due) {
+        return false;
+    }
+    true
+}
+
+/// Schedule a spacesuit death (oxygen / hull floor) or /respawn for slot k at `due_tick`.
+pub fn suit_die(k: u32, due_tick: u64, method: u32, fast: bool) -> bool {
+    if !suit_die_accept(
+        super::dying::in_active_suit(k),
+        c_api::delay(),
+        c_api::issued(),
+        c_api::slot_suit_die_tick(k),
+        due_tick,
+        fast,
+    ) {
+        return false;
+    }
+    c_api::suit_die_set(k, due_tick, method, u32::from(fast));
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::suit_die_accept;
+
+    #[test]
+    fn suit_die_schedule_rules() {
+        // Requires being in a suit and due_tick > issued.
+        assert!(!suit_die_accept(false, 300, 100, 0, 115, false));
+        assert!(!suit_die_accept(true, 300, 100, 0, 100, false));
+        assert!(!suit_die_accept(true, 300, 100, 0, 0, false));
+        assert!(suit_die_accept(true, 300, 100, 0, 115, false));
+        // Normal oxygen suit-death still works when delay == 0 (leaves slot dead without stop 163/161).
+        assert!(suit_die_accept(true, 0, 100, 0, 115, false));
+        // /respawn (fast) requires delay > 0 so a replacement ship can be created.
+        assert!(!suit_die_accept(true, 0, 100, 0, 101, true));
+        assert!(suit_die_accept(true, 300, 100, 0, 101, true));
+        // Duplicate suit_die ignored; earlier /respawn may override a later oxygen death.
+        assert!(!suit_die_accept(true, 300, 100, 115, 110, false));
+        assert!(!suit_die_accept(true, 300, 100, 115, 115, true));
+        assert!(suit_die_accept(true, 300, 100, 115, 101, true));
+    }
+}

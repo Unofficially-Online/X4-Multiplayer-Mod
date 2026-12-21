@@ -128,6 +128,7 @@ local function line_of(e)
   return {segments={{e.text,slot_color(e.slot)},{' is now called ','text_lowlight'},name,{'.','text_lowlight'}},color='text_lowlight'}
  end
  if e.kind=='joined' then return {segments={name,{' joined the game.','text_lowlight'}},color='text_lowlight'} end
+ if e.kind=='respawn' then return {segments={name,{' respawned.','text_lowlight'}},color='text_lowlight'} end
  if e.kind=='died' and e.death then
   local d,segments=e.death,{}
   for _,p in ipairs(K.death_line(d,e.name,d.by and M.section and M.section.name_of(d.by))) do
@@ -184,8 +185,15 @@ local function add(line)
  M.changed=true
 end
 -- Every applied line and tick event (the section's on_entry: inside the step's apply, so only tables here).
-function M.on_entry(e)
- if e.kind=='me' and type(e.text)=='string' and e.text:sub(1,#M.RESTART_ME)==M.RESTART_ME then M.restart_line(e) end
+-- restored=true when replaying chat history on a hot-joiner (never re-trigger restart/respawn actions).
+function M.on_entry(e,restored)
+ if not restored then
+  if e.kind=='me' and type(e.text)=='string' and e.text:sub(1,#M.RESTART_ME)==M.RESTART_ME then M.restart_line(e) end
+  if e.kind=='respawn' and M.gate and type(M.gate.pilot_death_respawn)=='function' and type(e.tick)=='number' then
+   local ok,res=pcall(M.gate.pilot_death_respawn,e.slot,e.tick+1)
+   log('CHAT_RESPAWN tick='..tostring(e.tick)..' slot='..tostring(e.slot)..' ok='..tostring(ok)..' accepted='..tostring(res))
+  end
+ end
  add(line_of(e))
 end
 -- A system line of this client only (not in the history: it is not the same on every client). show_s: shown this long
@@ -462,6 +470,32 @@ function M.poll_controls()
  end
  if M.unstuck_due and not M.input then M.unstuck_due=nil;M.unstuck_run() end
 end
+-- /respawn (alias /suicide): deterministically respawn a player stranded in a spacesuit into a replacement
+-- starter ship. Travels as chat wire kind 'respawn' so every client schedules slot k's respawn at tick+1
+-- identically (pilot_death::suit_die_turn with no_stay=1, fast=1). Only allowed while in a spacesuit.
+function M.respawn(rest)
+ if rest~='' then M.notice('Type /respawn on its own.');return false,'arguments' end
+ if not M.started then return false,'not_started' end
+ if M.ended then M.notice('The session has ended: nobody receives this.');return false,'ended' end
+ if not (M.gate and type(M.gate.pilot_death_respawn)=='function') then
+  M.notice('Respawn is unavailable.');return false,'unavailable'
+ end
+ if M.cfg and M.cfg.native_gate_pilot_death and (tonumber(M.cfg.native_gate_pilot_respawn) or 0)<=0 then
+  M.notice('Respawn is turned off in this session.');return false,'disabled'
+ end
+ if type(M.gate.pilot_death_in_suit)=='function' then
+  local ok,suited=pcall(M.gate.pilot_death_in_suit,M.slot)
+  if ok and suited~=1 then
+   M.notice('You can only use /respawn while in a spacesuit.');return false,'not_in_suit'
+  end
+ end
+ local ok,why=M.section.say('respawn',nil,M.name)
+ if not ok then
+  if why=='rate' or why=='busy' then M.notice('Slow down: at most '..K.SEND_MAX..' lines in '..K.SEND_WINDOW_S..' seconds.') end
+  return false,why
+ end
+ return true,'respawn'
+end
 -- What the edit box sends: a line, or a command.
 function M.submit(text)
  text=K.clean(text)
@@ -476,6 +510,7 @@ function M.submit(text)
  if command=='ahead' then return M.ahead(rest) end
  if command=='resync' then return M.resync(rest) end
  if command=='unstuck' then return M.unstuck(rest) end
+ if command=='respawn' or command=='suicide' then return M.respawn(rest) end
  if command=='restart' then return M.restart(rest) end
  if command=='talk' or command=='transporter' then
   -- Consume locally, after Enter has closed the edit box. No player, room or destination from chat.
@@ -486,7 +521,7 @@ function M.submit(text)
  -- a test session's test missions (tools/dev/native_gate_test_missions.lua; absent in a player's session)
  if (command=='testmission' or command=='tm') and X4LAN_TEST_MISSIONS and X4LAN_TEST_MISSIONS.chat then return X4LAN_TEST_MISSIONS.chat(rest,M) end
  if command=='help' or command=='?' or command=='' then
-  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <your name>, /chatkey <key> (the key that opens the chat), /talk beside someone, /transporter on a station pad, /unstuck when your keys stop moving you, /resync (the host: saves and restarts the game for everyone), /restart (the host: saves now and restarts everyone from it; /restart -1, -2: back to an earlier save).')
+  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /chatkey <key>, /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys stop moving you, /resync (host: save & restart), /restart (-1, -2: earlier save).')
   return true,'help'
  end
  M.notice('Unknown command /'..command..'. Try /help.')
@@ -1463,9 +1498,14 @@ function M.death_frame(tick,events)
  if not (M.started and M.section and M.deaths) or type(tick)~='number' then return end
  if tick%M.SECTOR_EVERY==0 then M.note_sectors() end
  if type(events)=='string' then
+  local respawned={}
   for kind,k in events:gmatch('(%a+):(%d+)') do
-   if kind=='die' or kind=='lost' then
-    M.pending_deaths[#M.pending_deaths+1]={slot=tonumber(k),tick=tick,lost=kind=='lost'}
+   if kind=='respawn' then respawned[tonumber(k)]=true end
+  end
+  for kind,k in events:gmatch('(%a+):(%d+)') do
+   local slot=tonumber(k)
+   if (kind=='die' and not respawned[slot]) or kind=='lost' then
+    M.pending_deaths[#M.pending_deaths+1]={slot=slot,tick=tick,lost=kind=='lost'}
    end
   end
  end
@@ -1579,7 +1619,7 @@ function M.start(o)
  if cfg.native_gate_join and type(X4LAN_JOIN_CORE)=='table' and type(X4LAN_JOIN_CORE.provide)=='function' then
   X4LAN_JOIN_CORE.provide('chat',M.section.state_text,function(text)
    M.section.restore_text(text)
-   for _,e in ipairs(M.section.restored or {}) do M.on_entry(e) end
+   for _,e in ipairs(M.section.restored or {}) do M.on_entry(e,true) end
   end)
  end
  -- A chosen name is told to the others at the start, so that every client knows it (death lines, and the session's saves:

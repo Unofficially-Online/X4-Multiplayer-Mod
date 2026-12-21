@@ -220,6 +220,49 @@ pub fn pilot_death_out(lua: &mut Lua) -> i32 {
     1
 }
 
+/// Whole number tick in 1..=2^53-1 (exact Lua integer).
+fn tick_of(value: f64) -> Option<u64> {
+    let ok = value.is_finite() && floor(value) == value && value >= 1.0 && value < EXACT_IDS as f64;
+    ok.then_some(value as u64)
+}
+
+/// Whole number kill method in 0..=255.
+fn method_of(value: f64) -> Option<u32> {
+    let ok = value.is_finite() && floor(value) == value && value >= 0.0 && value <= 255.0;
+    ok.then_some(to_u32_c(value))
+}
+
+/// gate.pilot_death_in_suit(slot): 1 while slot 1..N is alive in a spacesuit, else 0.
+pub fn pilot_death_in_suit(lua: &mut Lua) -> i32 {
+    let ok = c_api::accept_ui() != 0
+        && slot_of(lua.number(1), 1.0).is_some_and(super::dying::in_active_suit);
+    lua.push_flag(ok);
+    1
+}
+
+/// gate.pilot_death_suit_die(slot, due_tick, method): schedule a spacesuit death (oxygen / hull floor) for
+/// slot 1..N at `due_tick` with kill method `method` (15 = suffocated; 0 = default). 1 accepted, 0 refused.
+pub fn pilot_death_suit_die(lua: &mut Lua) -> i32 {
+    let ok = c_api::accept_ui() != 0
+        && slot_of(lua.number(1), 1.0)
+            .zip(tick_of(lua.number(2)))
+            .zip(method_of(lua.number(3)))
+            .is_some_and(|((slot, due), method)| arm::suit_die(slot, due, method, false));
+    lua.push_flag(ok);
+    1
+}
+
+/// gate.pilot_death_respawn(slot, due_tick): schedule a prompt /respawn for suited slot 1..N at `due_tick`.
+/// 1 accepted, 0 refused.
+pub fn pilot_death_respawn(lua: &mut Lua) -> i32 {
+    let ok = c_api::accept_ui() != 0
+        && slot_of(lua.number(1), 1.0)
+            .zip(tick_of(lua.number(2)))
+            .is_some_and(|(slot, due)| arm::suit_die(slot, due, 0, true));
+    lua.push_flag(ok);
+    1
+}
+
 /// gate.pilot_suit_wares(slot): the suit macro of slot 2..N's own player and "ware:count,..." (what X4's
 /// eject would build its spacesuit from), or nil and why.
 pub fn pilot_suit_wares(lua: &mut Lua) -> i32 {

@@ -101,14 +101,14 @@ class WireTests(unittest.TestCase):
     def test_messages_and_parts_alike_in_lua_and_python(self):
         lua, K = core()
         for kind, name, text in (('say', 'Vex', 'Hello there, ready?'), ('me', 'Lior', 'waves'), ('name', 'Kael', ''),
-                                 ('say', 'ä' * 24, '🚀' * 100), ('say', 'Bob', 'x' * 200)):
+                                 ('respawn', 'Mira', ''), ('say', 'ä' * 24, '🚀' * 100), ('say', 'Bob', 'x' * 200)):
             with self.subTest(kind=kind, text=text[:10]):
                 message = K.encode_message(kind, name, text)
                 self.assertEqual(message, ref.encode_message(kind, name, text))
                 parts = items(K.parts(9, message))
                 self.assertEqual(parts, ref.parts(9, message))
                 self.assertTrue(all(len(p) // 2 <= ref.PART_HEAD + ref.PART_DATA for p in parts))
-                self.assertEqual(ref.join_parts(parts), {'kind': kind, 'name': ref.clean_name(name), 'text': '' if kind == 'name' else ref.clean(text)})
+                self.assertEqual(ref.join_parts(parts), {'kind': kind, 'name': ref.clean_name(name), 'text': '' if kind in ('name', 'respawn') else ref.clean(text)})
                 for p in parts:
                     self.assertEqual(dict(K.decode_part(p)), ref.decode_part(p))
 
@@ -122,8 +122,9 @@ class WireTests(unittest.TestCase):
                 with self.assertRaises(ref.Refused) as error:
                     ref.decode_part(part)
                 self.assertEqual(str(error.exception), why)
-        for message, why in (('09', 'message_length'), ('0403' + '414243', 'message_kind'), ('0105' + '41', 'message_length'),
-                             ('0100' + '41', 'message_name'), ('0103' + '414243', 'message_empty'), ('0303' + '414243' + '42', 'message_text')):
+        for message, why in (('09', 'message_length'), ('0503' + '414243', 'message_kind'), ('0105' + '41', 'message_length'),
+                             ('0100' + '41', 'message_name'), ('0103' + '414243', 'message_empty'), ('0303' + '414243' + '42', 'message_text'),
+                             ('0403' + '414243' + '42', 'message_text')):
             with self.subTest(message=message):
                 self.assertEqual(K.decode_message(message), (None, why))
                 with self.assertRaises(ref.Refused) as error:
@@ -658,6 +659,55 @@ class HudTests(unittest.TestCase):
         y.run("X4LAN_CHAT.submit('/unstuck')")
         y.update()
         self.assertIn('Controls reset is unavailable.', ' '.join(y.plain()))
+
+    def test_respawn_and_suicide_commands_lockstep_and_guards(self):
+        """/respawn (alias /suicide) requires being in a spacesuit, sends wire kind 'respawn' so every client
+        schedules pilot_death_respawn(slot, tick+1) identically, never re-triggers on hot-join history restore,
+        and is documented in /help."""
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False},
+                                      'native_gate_pilot_death': True, 'native_gate_pilot_respawn': 300})
+        x.run("""
+          in_suit=0; respawns={}
+          gate.pilot_death_in_suit=function(k) return in_suit end
+          gate.pilot_death_respawn=function(k,due) respawns[#respawns+1]=k..'@'..due return 1 end
+        """)
+        x.run("X4LAN_CHAT.submit('/respawn now')")
+        x.update()
+        self.assertIn('Type /respawn on its own.', x.plain()[-1])
+        self.assertEqual(x.lua.eval('#section.pending'), 0)
+        x.run("X4LAN_CHAT.submit('/respawn')")
+        x.update()
+        self.assertIn('You can only use /respawn while in a spacesuit.', x.plain()[-1])
+        self.assertEqual(x.lua.eval('#section.pending'), 0)
+        # In a spacesuit: /respawn and /suicide both queue wire kind 'respawn'.
+        x.run("in_suit=1; X4LAN_CHAT.submit('/respawn'); X4LAN_CHAT.submit('/SUICIDE')")
+        kinds = x.lua.eval("(function() local o={} for _,p in ipairs(section.pending) do o[#o+1]=p.kind end return table.concat(o,',') end)()")
+        self.assertEqual(kinds, 'respawn,respawn')
+        # Applying a 'respawn' wire message at tick 500 invokes pilot_death_respawn(2, 501) and prints "<Name> respawned.".
+        x.lines_from(2, 'respawn', 'Mira', '', tick=500)
+        x.update()
+        self.assertEqual(x.lua.eval("table.concat(respawns,',')"), '2@501')
+        self.assertIn('Mira respawned.', x.plain()[-1])
+        self.assertTrue(any('CHAT_RESPAWN tick=500 slot=2 ok=true accepted=1' in line for line in x.logs()))
+        # Restored history entry (hot-joiner) shows in chat but MUST NOT re-trigger pilot_death_respawn.
+        x.run("X4LAN_CHAT.on_entry({tick=500,slot=2,kind='respawn',name='Mira',text=''}, true)")
+        self.assertEqual(x.lua.eval("table.concat(respawns,',')"), '2@501')
+        # Disabled respawn config refuses cleanly.
+        off = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False},
+                                        'native_gate_pilot_death': True, 'native_gate_pilot_respawn': 0})
+        off.run("gate.pilot_death_in_suit=function() return 1 end; gate.pilot_death_respawn=function() return 0 end; X4LAN_CHAT.submit('/respawn')")
+        off.update()
+        self.assertIn('Respawn is turned off in this session.', off.plain()[-1])
+        # /help mentions /respawn.
+        x.run("X4LAN_CHAT.submit('/help')")
+        x.update()
+        self.assertIn('/respawn', ' '.join(x.plain()))
+        # chatlog formats kind=respawn cleanly.
+        with tempfile.TemporaryDirectory() as d:
+            clog = chatlog.ChatLog(d, clock=lambda: 'T')
+            row = '[X4LAN] NATIVE_GATE CHAT tick=500 slot=2 kind=respawn name=Mira text='
+            self.assertEqual(clog.line(1, row), 'T  tick 500  Mira (player 2) respawned.')
+            self.assertIsNone(clog.line(2, row))
 
     def test_a_line_shows_on_the_hud_low_on_the_left_fades_and_goes(self):
         x = FakeX4(self)

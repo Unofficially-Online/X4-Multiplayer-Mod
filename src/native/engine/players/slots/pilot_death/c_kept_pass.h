@@ -77,6 +77,35 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
         if (k >= 2 && pstart[k].kind && !pstart_pass(k, tick)) {
             return 0;
         }
+        if (d->suit_die_tick && tick >= d->suit_die_tick) {
+            const unsigned method = d->suit_die_method;
+            const int fast = d->suit_die_fast != 0;
+            d->suit_die_tick = 0;
+            d->suit_die_method = 0;
+            d->suit_die_fast = 0;
+            if (pdeath_in_suit(k)) {
+                if (method && s->runtime) {
+                    pdeath_cause_t *c = &pdeath_causes[k - 1];
+                    c->tick = tick;
+                    c->ship = s->runtime;
+                    c->killer = 0;
+                    c->method = method;
+                    ++c->count;
+                    InterlockedIncrement64(&pdeath_causes_noted);
+                }
+                d->no_stay = 1;
+                if (!pdeath_die(k, tick)) {
+                    return 0;
+                }
+                if (fast) {
+                    if (pdeath_delay) {
+                        d->create_tick = tick;
+                        d->seat_tick = tick + PDEATH_SEAT_LAG;
+                    }
+                    pdeath_event("respawn", k);
+                }
+            }
+        }
         if (k == 1 && pveh_left(s, d, tick, controller)) {
             continue; /* out of its spacesuit by a teleport into a ship: no death */
         }
@@ -117,13 +146,13 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
         if (!s->dead) {
             continue;
         }
-        if (k == 1 && (pdeath_suit & PDEATH_SUIT_STAY) && !pdeath_stay_first(tick, controller)) {
+        if (k == 1 && (pdeath_suit & PDEATH_SUIT_STAY) && !d->no_stay && !pdeath_stay_first(tick, controller)) {
             return 0;
         }
         if (!s->dead) {
             continue; /* the stay: slot 1 in X4's eject suit */
         }
-        if (pdeath_suit && k >= 2 && !pdeath_suit_pass(k, tick)) {
+        if (pdeath_suit && k >= 2 && !d->no_stay && !pdeath_suit_pass(k, tick)) {
             return 0;
         }
         if (!pdeath_delay) {
@@ -227,6 +256,23 @@ static int pdeath_ship(unsigned k, uint64_t runtime) {
         return 0;
     }
     pdeath_slots[k - 1].ship = runtime;
+    return 1;
+}
+/* Schedule a spacesuit death (oxygen / hull floor) or /respawn for slot k at `due`. */
+static int pdeath_suit_die(unsigned k, uint64_t due, unsigned method, int fast) {
+    if (!pdeath_in_suit(k) || !due || due <= stats.issued) {
+        return 0;
+    }
+    if (fast && !pdeath_delay) {
+        return 0;
+    }
+    pdeath_slot *d = &pdeath_slots[k - 1];
+    if (d->suit_die_tick && (!fast || due >= d->suit_die_tick)) {
+        return 0;
+    }
+    d->suit_die_tick = due;
+    d->suit_die_method = method;
+    d->suit_die_fast = fast ? 1u : 0u;
     return 1;
 }
 #endif

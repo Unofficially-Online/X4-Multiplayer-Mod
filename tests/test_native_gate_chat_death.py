@@ -399,6 +399,21 @@ class HudTests(unittest.TestCase):
         self.assertEqual(len(z.died_rows()), 1)
         self.assertIn('cause=player by=2', z.died_rows()[0])
 
+    def test_suffocation_and_respawn_death_lines(self):
+        # Spacesuit oxygen exhaustion (method=15) prints "<Name> ran out of air"; /respawn (die:k,respawn:k)
+        # suppresses the duplicate "died" line because the 'respawn' chat line already announced it.
+        x = DeathX4(self)
+        x.run("section.names[2]='Mira'; causes[2]={tick=200,method=15,killer=0,ship=2002,dead=2002}")
+        x.tick(200, 'die:2')
+        self.assertEqual(len(x.died_rows()), 1)
+        self.assertIn('cause=air', x.died_rows()[0])
+        self.assertTrue(x.died_rows()[0].endswith('text=Mira%20ran%20out%20of%20air'))
+        # /respawn emits die:2,respawn:2 -> no duplicate died line even after DEATH_WAIT ticks.
+        x.tick(250, 'die:2,respawn:2,create:2')
+        for t in range(251, 270):
+            x.tick(t)
+        self.assertEqual(len(x.died_rows()), 1)
+
 
 class WiringTests(unittest.TestCase):
     def test_the_probe_hands_every_tick_and_its_events_to_the_chat(self):

@@ -32,6 +32,8 @@ def describe(row, fields):
         line = f'tick {tick}  * {name} (player {slot}) {said}'
     elif kind == 'name':
         line = f'tick {tick}  {text(fields.get("old")) or said} (player {slot}) is now called {name}.'
+    elif kind == 'respawn':
+        line = f'tick {tick}  {name} (player {slot}) respawned.'
     else:
         line = f'tick {tick}  {name} (player {slot}): {said}'
     return (row, tick, slot, kind, name, said), line

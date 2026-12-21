@@ -12,13 +12,15 @@
      walking slot 2..N leaving its living ship through the airlock, then in that ship's sector):
      a spacesuit of the slot's own player's suit macro for a dead slot 2..N, equipped as X4's eject equips its own
      player's (a loadout of that player's own suit wares), created as stock does for an entity
-     (scenario_transport_refugees), minimum hull 100% as X4's own eject, oxygen paused; the gate seats the
+     (scenario_transport_refugees), 1% hull floor so weapon damage cannot trigger X4's hull==0 kill/game-over
+     before the Air watchdog catches oxygen exhaustion or hull <= 1.5% -> starter-ship respawn; the gate seats the
      slot's player in it. X4's eject builds slot 1's. -->
 <mdscript name="X4LAN_PilotRespawn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
  <cues>
   <cue name="State">
    <actions>
     <set_value name="$slots" exact="table[]"/>
+    <set_value name="$suit1_dying" exact="null"/>
    </actions>
   </cue>
   <cue name="Note" instantiate="true">
@@ -134,9 +136,10 @@
      </do_else>
     </do_if>
     <do_if value="@$suit.isoperational">
-     <set_object_min_hull object="$suit" exact="100"/>
-     <pause_spacesuit_oxygen object="$suit"/>
-     <set_value name="$n.$suit" exact="$suit"/>   <!-- the slot's suit, for the Air cue -->
+     <!-- 1% hull floor keeps X4's hull==0 kill/game-over path (vfunc150/vfunc9) from firing before the
+          deterministic suit-death watchdog catches hull <= 1.5% or oxygen exhaustion -> starter-ship respawn. -->
+     <set_object_min_hull object="$suit" exact="1"/>
+     <set_value name="$n.$suit" exact="$suit"/>   <!-- the slot's suit, for the Air watchdog cue -->
      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT slot=%s macro=%s owner=%s sector=%s time=%s'.[$a.$slotname, $suit.macro.id, $suit.owner.id, @$suit.sector.macro.id, player.age]"/>
      <raise_lua_event name="'X4LAN_PilotRespawn.Suit' + $a.$slotname" param="$suit"/>
      <!-- The default weapon groups with the first primary group active (the gate then restores the groups the player
@@ -165,74 +168,98 @@
     </do_else>
    </actions>
   </cue>
-  <!-- Slot 1 in its own spacesuit (X4's eject built it; the gate adopts it: PILOT_DEATH suit1). A slot 2..N's suit, built
-       above, has its oxygen paused and a hull floor, because a player killed otherwise than with its ship stops the
-       session for everyone (stop 163). Slot 1's had neither: a suit left floating for half an hour ran out of oxygen and
-       ended a two-player session (14 Nov, tick 81864, both clients). The same two actions for it, on every client at the
-       tick of the adoption. A stopgap like the others' until a death in a suit is a respawn. -->
+  <!-- Slot 1 in its own spacesuit (X4's eject or airlock; the gate adopts it: PILOT_DEATH suit1). Lower the
+       hull floor to 1% so weapon/hazard damage cannot trigger X4's hull==0 game over (stop 163), while oxygen
+       depletes naturally and the Air watchdog catches oxygen exhaustion or hull <= 1.5% -> starter-ship respawn. -->
   <cue name="SuitOne" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_PilotRespawn'" control="'SuitOne'"/></conditions>
    <actions>
     <do_if value="@player.occupiedship.isclass.spacesuit">
-     <set_object_min_hull object="player.occupiedship" exact="100"/>
-     <pause_spacesuit_oxygen object="player.occupiedship"/>
-     <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_ONE macro=%s time=%s'.[player.occupiedship.macro.id, player.age]"/>
+     <set_object_min_hull object="player.occupiedship" exact="1"/>
+     <do_if value="player.occupiedship != @State.$suit1_dying and (@player.occupiedship.oxygenempty or @player.occupiedship.oxygenpercentage le 1 or @player.occupiedship.oxygentimeremaining le 3s)">
+      <pause_spacesuit_oxygen object="player.occupiedship"/>
+      <set_value name="State.$suit1_dying" exact="player.occupiedship"/>
+      <raise_lua_event name="'X4LAN_PilotRespawn.SuitDie1'" param="'%s|%s'.[(@event.param3.$tick)i, 15]"/>
+      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_DIE slot=1 cause=oxygen pct=%s rem=%s time=%s'.[@player.occupiedship.oxygenpercentage, @player.occupiedship.oxygentimeremaining, player.age]"/>
+     </do_if>
+     <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_ONE macro=%s oxygen=%s time=%s'.[player.occupiedship.macro.id, @player.occupiedship.oxygenpercentage, player.age]"/>
     </do_if>
     <do_else>
      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_ONE refused=not_in_a_suit time=%s'.[player.age]"/>
     </do_else>
    </actions>
   </cue>
-  <!-- A slot 2..N in the suit built above. The pause in the Suit cue does not last: X4 starts a suit's oxygen again
-       when the suit comes into use (SpaceSuit 0x7f6110: start = now, pause time = -1, the two oxygen events queued
-       again; reached from three of the suit's own vfuncs), and when the supply is over X4 removes the suit, hull floor
-       or not. Two people, 14 Nov: player 2's suit, made and paused at 65.2 s, was gone at 1865.3 s, half an hour to the
-       tick, and both gates stopped (161 controller_lost). So the probe raises this once the slot is in the suit
-       (PILOT_DEATH suited) and once more two seconds on; the action does nothing to a suit that is already paused. -->
+  <!-- A slot 2..N in its spacesuit (MD Suit cue, or a continued session's saved suit): keep the 1% hull floor
+       and track $n.$suit for the Air watchdog without pausing oxygen (oxygen depletes naturally and triggers
+       a clean suffocation -> starter-ship respawn before X4 can remove the suit). -->
   <cue name="SuitAir" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_PilotRespawn'" control="'SuitAir'"/></conditions>
    <actions>
     <do_if value="@event.param3.$object.isclass.spacesuit">
-     <set_object_min_hull object="event.param3.$object" exact="100"/>
-     <pause_spacesuit_oxygen object="event.param3.$object"/>
-     <!-- the suit the slot is in now, for the Air cue (a continued session's was not built by the Suit cue) -->
+     <set_object_min_hull object="event.param3.$object" exact="1"/>
+     <!-- the suit the slot is in now, for the Air watchdog (a continued session's was not built by the Suit cue) -->
      <do_if value="typeof @State.$slots.{'$s' + event.param3.$slotname} == datatype.table">
       <set_value name="State.$slots.{'$s' + event.param3.$slotname}.$suit" exact="event.param3.$object"/>
      </do_if>
-     <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_AIR slot=%s time=%s'.[event.param3.$slotname, player.age]"/>
+     <do_if value="@event.param3.$object.oxygenempty or @event.param3.$object.oxygenpercentage le 1 or @event.param3.$object.oxygentimeremaining le 3s">
+      <pause_spacesuit_oxygen object="event.param3.$object"/>
+      <do_if value="typeof @State.$slots.{'$s' + event.param3.$slotname} == datatype.table">
+       <set_value name="State.$slots.{'$s' + event.param3.$slotname}.$suit" exact="null"/>
+      </do_if>
+      <raise_lua_event name="'X4LAN_PilotRespawn.SuitDie' + event.param3.$slotname" param="'%s|%s'.[(@event.param3.$tick)i, 15]"/>
+      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_DIE slot=%s cause=oxygen pct=%s rem=%s time=%s'.[event.param3.$slotname, @event.param3.$object.oxygenpercentage, @event.param3.$object.oxygentimeremaining, player.age]"/>
+     </do_if>
+     <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_AIR slot=%s oxygen=%s time=%s'.[event.param3.$slotname, @event.param3.$object.oxygenpercentage, player.age]"/>
     </do_if>
     <do_else>
      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_AIR slot=%s refused=no_suit time=%s'.[event.param3.$slotname, player.age]"/>
     </do_else>
    </actions>
   </cue>
-  <!-- The suits' oxygen, every 30 s (the probe raises this on every client at the ticks that divide by 900). A pause
-       alone does not hold: X4 queues a suit's oxygen events again at times of its own (SpaceSuit 0x7f6110 with the old
-       start: the pause time is cleared, the start is kept), so a paused suit ran on from then; seen 14 Nov: player 2's
-       suit, paused at 67.4 s, read unpaused after player 1 had left its own ship. So every suit a player is in is
-       filled up and paused here: player 1's own (X4's player is in it) and each one the Suit cue built that still
-       exists. Nothing in the engine is changed; with 30 s between two of these a suit never falls below 98 %. -->
+  <!-- Spacesuit oxygen & hull watchdog (raised every 30 ticks while any slot is in a suit, with {tick=tick}):
+       allows oxygen to deplete naturally and catches oxygen <= 1% / <= 3s remaining (or hull <= 1.5% on the
+       1% hull floor) BEFORE X4 fires OxygenEmptyEvent or hull==0 game over (stop 163 / stop 161), pausing
+       oxygen ONLY once caught and raising SuitDie<slot> so every client transitions slot k into a clean
+       starter-ship respawn on the exact same tick. -->
   <cue name="Air" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_PilotRespawn'" control="'Air'"/></conditions>
    <actions>
-    <set_value name="$count" exact="0"/>
-    <do_if value="@player.occupiedship.isclass.spacesuit">
-     <set_object_min_hull object="player.occupiedship" exact="100"/>
-     <set_spacesuit_oxygen object="player.occupiedship" percent="100"/>
-     <pause_spacesuit_oxygen object="player.occupiedship"/>
-     <set_value name="$count" operation="add"/>
-    </do_if>
-    <do_for_each name="$key" valuename="$n" in="State.$slots">
-     <do_if value="@$n.$suit.isoperational">
-      <set_object_min_hull object="$n.$suit" exact="100"/>
-      <set_spacesuit_oxygen object="$n.$suit" percent="100"/>
-      <pause_spacesuit_oxygen object="$n.$suit"/>
-      <set_value name="$count" operation="add"/>
+    <set_value name="$tick" exact="(@event.param3.$tick)i"/>
+    <do_if value="@player.occupiedship.isclass.spacesuit and player.occupiedship != @State.$suit1_dying">
+     <set_object_min_hull object="player.occupiedship" exact="1"/>
+     <do_if value="@player.occupiedship.oxygenempty or @player.occupiedship.oxygenpercentage le 1 or @player.occupiedship.oxygentimeremaining le 3s">
+      <pause_spacesuit_oxygen object="player.occupiedship"/>
+      <set_value name="State.$suit1_dying" exact="player.occupiedship"/>
+      <raise_lua_event name="'X4LAN_PilotRespawn.SuitDie1'" param="'%s|%s'.[$tick, 15]"/>
+      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_DIE slot=1 cause=oxygen pct=%s rem=%s time=%s'.[@player.occupiedship.oxygenpercentage, @player.occupiedship.oxygentimeremaining, player.age]"/>
      </do_if>
-    </do_for_each>
-    <do_if value="$count">
-     <debug_text text="'[X4LAN] PILOT_RESPAWN_AIR suits=%s time=%s'.[$count, player.age]"/>
+     <do_elseif value="@player.occupiedship.hullpercentage le 1.5">
+      <pause_spacesuit_oxygen object="player.occupiedship"/>
+      <set_value name="State.$suit1_dying" exact="player.occupiedship"/>
+      <raise_lua_event name="'X4LAN_PilotRespawn.SuitDie1'" param="'%s|%s'.[$tick, 0]"/>
+      <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_DIE slot=1 cause=hull hull=%s time=%s'.[@player.occupiedship.hullpercentage, player.age]"/>
+     </do_elseif>
     </do_if>
+    <do_all exact="7" counter="$i">
+     <set_value name="$slot" exact="$i + 1"/>
+     <set_value name="$n" exact="@State.$slots.{'$s' + $slot}"/>
+     <do_if value="typeof $n == datatype.table and @$n.$suit.isoperational and @$n.$suit.isclass.spacesuit">
+      <set_value name="$suit" exact="$n.$suit"/>
+      <set_object_min_hull object="$suit" exact="1"/>
+      <do_if value="@$suit.oxygenempty or @$suit.oxygenpercentage le 1 or @$suit.oxygentimeremaining le 3s">
+       <pause_spacesuit_oxygen object="$suit"/>
+       <set_value name="$n.$suit" exact="null"/>
+       <raise_lua_event name="'X4LAN_PilotRespawn.SuitDie' + $slot" param="'%s|%s'.[$tick, 15]"/>
+       <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_DIE slot=%s cause=oxygen pct=%s rem=%s time=%s'.[$slot, @$suit.oxygenpercentage, @$suit.oxygentimeremaining, player.age]"/>
+      </do_if>
+      <do_elseif value="@$suit.hullpercentage le 1.5">
+       <pause_spacesuit_oxygen object="$suit"/>
+       <set_value name="$n.$suit" exact="null"/>
+       <raise_lua_event name="'X4LAN_PilotRespawn.SuitDie' + $slot" param="'%s|%s'.[$tick, 0]"/>
+       <debug_text text="'[X4LAN] PILOT_RESPAWN_SUIT_DIE slot=%s cause=hull hull=%s time=%s'.[$slot, @$suit.hullpercentage, player.age]"/>
+      </do_elseif>
+     </do_if>
+    </do_all>
    </actions>
   </cue>
   <cue name="Respawn" instantiate="true">
@@ -260,9 +287,13 @@
     </do_elseif>
     <do_if value="@$ship.isoperational">
      <do_if value="$a.$slotname == '1'">
+      <set_value name="State.$suit1_dying" exact="null"/>
       <teleport_player object="$ship" control="true" instant="true" force="true"/>
      </do_if>
      <do_else>
+      <do_if value="typeof $n == datatype.table">
+       <set_value name="$n.$suit" exact="null"/>
+      </do_if>
       <!-- Stay docked as player 1's ship (native_gate_slot_ship_stay_docked; native_gate_player_identity.xml): in own
            companies the stock default of the Wait's 'allowdocked' reads the slot's faction as not the player's. -->
       <set_value name="$stay" exact="if @$a.$staydocked == 1 and not $ship.isplayerowned and not $ship.iscapitalship then 1 else 0"/>

@@ -58703,6 +58703,26 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4pdeath_layout_pdeath_slot(23u) != (uint64_t)(offsetof(pdeath_slot, suit_die_tick))) {
+        printf("rust shells: players/slots/pilot_death: pdeath_slot: offsetof(pdeath_slot, suit_die_tick) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pdeath_layout_pdeath_slot(24u) != (uint64_t)(offsetof(pdeath_slot, no_stay))) {
+        printf("rust shells: players/slots/pilot_death: pdeath_slot: offsetof(pdeath_slot, no_stay) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pdeath_layout_pdeath_slot(25u) != (uint64_t)(offsetof(pdeath_slot, suit_die_method))) {
+        printf("rust shells: players/slots/pilot_death: pdeath_slot: offsetof(pdeath_slot, suit_die_method) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pdeath_layout_pdeath_slot(26u) != (uint64_t)(offsetof(pdeath_slot, suit_die_fast))) {
+        printf("rust shells: players/slots/pilot_death: pdeath_slot: offsetof(pdeath_slot, suit_die_fast) differs\n");
+        abort();
+    }
+    ++checked;
     if (x4pdeath_layout_pvehk_did_site(0u) != (uint64_t)(sizeof(pvehk_did_site))) {
         printf("rust shells: players/slots/pilot_death: pvehk_did_site: sizeof(pvehk_did_site) differs\n");
         abort();

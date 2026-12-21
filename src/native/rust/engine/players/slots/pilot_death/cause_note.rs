@@ -30,6 +30,20 @@ fn runtime_id(object: *mut c_void) -> Option<u64> {
     Component::from_ptr(object).and_then(Component::runtime_id)
 }
 
+/// Whether an incoming kill event with `method` should overwrite a slot's recorded cause for `id`.
+/// A synthetic/cleanup `KILL_METHOD_REMOVED` (13) must not clobber a real cause (such as suffocation = 15)
+/// already noted for that same ship/suit.
+pub fn should_record(
+    existing_count: u32,
+    existing_ship: u64,
+    existing_method: u32,
+    ship: u64,
+    method: u32,
+) -> bool {
+    let removed = x4::data::component::proposed::KILL_METHOD_REMOVED;
+    !(method == removed && existing_count != 0 && existing_ship == ship && existing_method != removed)
+}
+
 /// X4's KillEvent of `own` (determinism/random/death.h): noted when armed, a ship's own kill, and the ship is
 /// a slot's (now, or at its last death or loss).
 pub fn note(own: *mut c_void, source: *mut c_void, method: u32, killer: *mut c_void) {
@@ -46,6 +60,9 @@ pub fn note(own: *mut c_void, source: *mut c_void, method: u32, killer: *mut c_v
     };
     if !gate::on_frame_thread() {
         c_api::causes_elsewhere_add();
+        return;
+    }
+    if !should_record(c_api::cause_count(k), c_api::cause_ship(k), c_api::cause_method(k), id, method) {
         return;
     }
     c_api::cause_set(k, c_api::issued(), id, runtime_id(killer).unwrap_or(0), method);
@@ -77,4 +94,21 @@ pub fn copy_to(k: u32, out: *mut CauseRecord, dead_ship: *mut u64) -> bool {
         c_api::cause_copy(k, out, dead_ship);
     }
     has
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_record;
+
+    #[test]
+    fn removed_does_not_clobber_suffocated_for_same_suit() {
+        let removed = x4::data::component::proposed::KILL_METHOD_REMOVED;
+        let suffocated = 15;
+        assert!(should_record(0, 0, 0, 0x777, suffocated));
+        assert!(!should_record(1, 0x777, suffocated, 0x777, removed));
+        // A different ship/suit or a real kill method still records normally.
+        assert!(should_record(1, 0x777, suffocated, 0x888, removed));
+        assert!(should_record(1, 0x777, removed, 0x777, suffocated));
+        assert!(should_record(1, 0x777, removed, 0x777, removed));
+    }
 }

@@ -53134,6 +53134,45 @@ X4_API unsigned x4pdeath_c_slot_homes_gone(unsigned k) {
     (void)k;
     return pdeath_slots[k - 1].gone;
 }
+X4_API unsigned x4pdeath_c_slot_no_stay(unsigned k);
+X4_API unsigned x4pdeath_c_slot_no_stay(unsigned k) {
+    (void)k;
+    return pdeath_slots[k - 1].no_stay;
+}
+X4_API void x4pdeath_c_no_stay_set(unsigned k, unsigned on);
+X4_API void x4pdeath_c_no_stay_set(unsigned k, unsigned on) {
+    (void)k;
+    (void)on;
+    (void)(pdeath_slots[k - 1].no_stay = on);
+}
+X4_API uint64_t x4pdeath_c_slot_suit_die_tick(unsigned k);
+X4_API uint64_t x4pdeath_c_slot_suit_die_tick(unsigned k) {
+    (void)k;
+    return pdeath_slots[k - 1].suit_die_tick;
+}
+X4_API unsigned x4pdeath_c_slot_suit_die_method(unsigned k);
+X4_API unsigned x4pdeath_c_slot_suit_die_method(unsigned k) {
+    (void)k;
+    return pdeath_slots[k - 1].suit_die_method;
+}
+X4_API unsigned x4pdeath_c_slot_suit_die_fast(unsigned k);
+X4_API unsigned x4pdeath_c_slot_suit_die_fast(unsigned k) {
+    (void)k;
+    return pdeath_slots[k - 1].suit_die_fast;
+}
+X4_API void x4pdeath_c_suit_die_set(unsigned k, uint64_t due, unsigned method, unsigned fast);
+X4_API void x4pdeath_c_suit_die_set(unsigned k, uint64_t due, unsigned method, unsigned fast) {
+    (void)k;
+    (void)due;
+    (void)method;
+    (void)fast;
+    (void)(pdeath_slots[k - 1].suit_die_tick = due, pdeath_slots[k - 1].suit_die_method = method, pdeath_slots[k - 1].suit_die_fast = fast);
+}
+X4_API void x4pdeath_c_suit_die_clear(unsigned k);
+X4_API void x4pdeath_c_suit_die_clear(unsigned k) {
+    (void)k;
+    (void)(pdeath_slots[k - 1].suit_die_tick = 0, pdeath_slots[k - 1].suit_die_method = 0, pdeath_slots[k - 1].suit_die_fast = 0);
+}
 X4_API void x4pdeath_c_stay_live(unsigned k);
 X4_API void x4pdeath_c_stay_live(unsigned k) {
     (void)k;

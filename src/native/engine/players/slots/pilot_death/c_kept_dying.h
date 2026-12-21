@@ -47,9 +47,20 @@ static int pdeath_dying(const pilot_slot *s) {
     }
     return read_local(s->found + PDEATH_HULL, &hull, 8) && fabs(hull) < PDEATH_HULL_EPSILON;
 }
+static int pdeath_in_suit(unsigned k) {
+    if (!pdeath_armed || k < 1 || k > pilot_slot_count) {
+        return 0;
+    }
+    if (pilot_slots[k - 1].dead || pdeath_slots[k - 1].lost) {
+        return 0;
+    }
+    return k == 1 ? pveh_in_suit != 0 : pdeath_slots[k - 1].out == 2;
+}
 static int pdeath_die(unsigned k, uint64_t tick) {
     pilot_slot *s = &pilot_slots[k - 1];
     pdeath_slot *d = &pdeath_slots[k - 1];
+    const int in_suit_now = k == 1 ? (pveh_in_suit != 0) : (d->out == 2 || d->in_suit != 0);
+    const int skip_stay = in_suit_now || d->no_stay != 0;
     pdeath_cause_ships[k - 1] = s->runtime; /* its KillEvent may come after this pass (the death lines) */
     if (k == 1) {
         /* the stock callback's half of leaving flight control, on every client (pstk_space only records) */
@@ -65,14 +76,20 @@ static int pdeath_die(unsigned k, uint64_t tick) {
         pnat_controller = NULL;
         pnat_ship = NULL;
         pfoot_void_leave(tick); /* a GET_UP X4 had not taken yet: the eject took the player into its suit */
+        pveh_in_suit = 0;
+        d->suit_tick = 0;
     } else {
         pslot_slot *x = &pslots[k];
+        unsigned char *const suit = x->ship;
         unsigned char lifecycle = 1;
+        const int suit_live = in_suit_now && suit && s->found == suit &&
+                              read_local(suit + PDEATH_LIFECYCLE, &lifecycle, 1) && !lifecycle;
         if (!pfbody_release_slot(k)) {
             pdeath_why = pfbody_why;
             return 0;
         } /* the body off its room before the seat ends */
         if (x->seated) {
+            lifecycle = 1;
             if (s->found == x->ship && read_local(x->ship + PDEATH_LIFECYCLE, &lifecycle, 1) && !lifecycle &&
                 pslot_controller_has(x->ship, 0, x->controller) == 1) {
                 if (!pslot_release(k)) {
@@ -84,6 +101,24 @@ static int pdeath_die(unsigned k, uint64_t tick) {
                 pslot_retire(k);
                 ++pdeath_retired;
             }
+        }
+        if (suit_live) {
+            void **vtable = NULL;
+            double now = 0;
+            if (pnat_fn.time(&now) && read_local(suit, &vtable, 8) && vtable) {
+                ((hitn_kill_fn)vtable[PDEATH_KILL_SLOT])(suit, PDEATH_KILL_REMOVED, NULL, now);
+            }
+        }
+        if (in_suit_now) {
+            d->in_suit = 0;
+            d->suit_tick = 0;
+            d->suit = 0;
+            d->out = 0;
+            d->home = 0;
+            d->ask = d->ranged = 0;
+            d->dock_tick = 0;
+            d->arrive = 0;
+            d->arrive_room = NULL;
         }
         pstk_slot_frames[k - 1].flight = 0;
         pstk_slot_frames[k - 1].flight_known = 1;
@@ -107,12 +142,16 @@ static int pdeath_die(unsigned k, uint64_t tick) {
     d->dead_tick = tick;
     ++d->deaths;
     d->ship = 0;
+    d->suit_die_tick = 0;
+    d->suit_die_method = 0;
+    d->suit_die_fast = 0;
+    d->no_stay = (unsigned)skip_stay;
     if (pdeath_delay) {
         d->create_tick = tick + pdeath_delay;
         d->seat_tick = d->create_tick + PDEATH_SEAT_LAG;
     }
     pdeath_event("die", k);
-    if (pdeath_suit && k >= 2) {
+    if (pdeath_suit && k >= 2 && !skip_stay) {
         d->suit_tick = tick + PDEATH_SUIT_LAG;
         d->suit = 0;
         d->in_suit = 0;
@@ -251,21 +290,37 @@ static int pdeath_seat(unsigned k, unsigned char *controller) {
     if (!d->ship) {
         return pdeath_fail("respawn_no_ship");
     }
-    if (k >= 2 && d->in_suit) {
+    if (k >= 2 && (d->in_suit || d->out == 2)) {
         /* Out of the suit first, and it goes as the player's old suit goes after a teleport (7052f0). */
         unsigned char *suit = pslots[k].ship;
+        unsigned char lifecycle = 1;
+        const int live = suit && pdeath_find(pdeath_map, pslots[k].runtime, 4) == suit &&
+                         read_local(suit + PDEATH_LIFECYCLE, &lifecycle, 1) && !lifecycle;
         void **vtable = NULL;
         double now = 0;
         if (!pfbody_release_slot(k)) {
             pdeath_why = pfbody_why;
             return 0;
         } /* a dead slot has no body; for the order (pvehk_pass) */
-        if (pslots[k].seated && !pslot_release(k)) {
-            pdeath_why = pslot_why;
-            return 0;
+        if (pslots[k].seated) {
+            if (live && pslot_controller_has(suit, 0, pslots[k].controller) == 1) {
+                if (!pslot_release(k)) {
+                    pdeath_why = pslot_why;
+                    return 0;
+                }
+            } else {
+                pslot_retire(k);
+            }
         }
         d->in_suit = 0;
-        if (pnat_fn.time(&now) && read_local(suit, &vtable, 8) && vtable) {
+        d->out = 0;
+        d->home = 0;
+        d->suit = 0;
+        d->ask = d->ranged = 0;
+        d->dock_tick = 0;
+        d->arrive = 0;
+        d->arrive_room = NULL;
+        if (live && pnat_fn.time(&now) && read_local(suit, &vtable, 8) && vtable) {
             ((hitn_kill_fn)vtable[PDEATH_KILL_SLOT])(suit, PDEATH_KILL_REMOVED, NULL, now);
         }
     }
@@ -300,12 +355,20 @@ static int pdeath_seat(unsigned k, unsigned char *controller) {
             return 0;
         }
     }
+    if (k == 1) {
+        d->suit_tick = 0;
+        pveh_in_suit = 0;
+    }
     memset(&pfire_slots[k - 1], 0, sizeof(pfire_slots[k - 1]));
     /* The local controls stayed active through the death: the edge the new flight control needs. */
     if (pstk_capturing && pstk_capture_slot == k && pstk_local_active == 1) {
         pstk_record_event(PSTK_SPACE, 8, 1u);
     }
     pdeath_dead &= ~(1u << (k - 1));
+    d->no_stay = 0;
+    d->suit_die_tick = 0;
+    d->suit_die_method = 0;
+    d->suit_die_fast = 0;
     d->state = PDEATH_ALIVE;
     ++d->respawns;
     d->lost = 0; /* a stranded slot has a ship again */
