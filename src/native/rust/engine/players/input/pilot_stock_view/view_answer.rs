@@ -1,7 +1,7 @@
 //! The views and the four stubs X4 calls through the trampolines (C: pview_count, pview_pack, pview_of_slot,
 //! pview_now, pview_fov_stub .. pview_floating_stub). A stub runs with X4's register and stack state (Win64 ABI) on
 //! whatever thread makes the read.
-use x4::{gate, os};
+use x4::{Address, data, gate, os};
 
 use super::c_api;
 use super::types::{ENGINE, FOV, PILOT_SLOTS, SHIP, TICK_MASK, WEAPON};
@@ -78,9 +78,32 @@ pub fn cockpit_stub() -> u8 {
     now().cockpit
 }
 
+/// Local camera's external-view bit during presentation on the UI thread outside any slot scope:
+/// `*(Universe + 0x3d0) + 0x868 != 0`. Unreadable or null camera counts as cockpit (0).
+fn local_external() -> u8 {
+    let mut universe = Address::NULL;
+    let mut camera = Address::NULL;
+    let mut mode: i32 = 0;
+    if c_api::read_local(c_api::universe_slot(), &mut universe)
+        && !universe.is_null()
+        && c_api::read_local(universe.offset(data::universe::proposed::PLAYER_CAMERA), &mut camera)
+        && !camera.is_null()
+        && c_api::read_local(camera.offset(data::camera::MODE), &mut mode)
+    {
+        u8::from(mode != 0)
+    } else {
+        0
+    }
+}
+
 /// The ship's external-view test: the view is not in the cockpit.
+/// Inside presentation on the UI thread (`pres_open != 0` and `pstk_scope_slot == 0`), read this
+/// client's local camera mode so Client k's own view controls cockpit rendering instead of Slot 1's.
 pub fn external_stub() -> u8 {
     count(SHIP);
+    if gate::on_frame_thread() && c_api::scope_slot() == 0 && c_api::present_open() != 0 {
+        return local_external();
+    }
     u8::from(now().cockpit == 0)
 }
 

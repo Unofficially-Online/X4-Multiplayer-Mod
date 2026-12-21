@@ -291,6 +291,109 @@ static void tcvo_check_pair(unsigned char *region, const unsigned sites[2], unsi
     assert(cvo_pair_pins(sites, target) && cvo_pair_intact(&pair, sites));
     image = saved;
 }
+static int tcvo_stand_orig_calls, tcvo_stand_up_calls;
+static unsigned char tcvo_stand_may_val = 1, tcvo_stand_up_a, tcvo_stand_up_b;
+static void *tcvo_stand_up_self;
+static void tcvo_stand_orig_stub(void *self, void *source) {
+    (void)self;
+    (void)source;
+    ++tcvo_stand_orig_calls;
+}
+static unsigned char tcvo_stand_may_stub(void *self) {
+    (void)self;
+    return tcvo_stand_may_val;
+}
+static void tcvo_stand_up_stub(void *self, unsigned char a, unsigned char b) {
+    ++tcvo_stand_up_calls;
+    tcvo_stand_up_self = self;
+    tcvo_stand_up_a = a;
+    tcvo_stand_up_b = b;
+}
+static void tcvo_stand_hook_test(unsigned char *region) {
+    const int armed_was = cvo_armed;
+    const unsigned owner_was = cvo_owner;
+    const int state_was = tcvo_state_value, cur_was = tcvo_current_value;
+    int (*const reader_was)(int *, int *) = cvo_state;
+    void **slot = cvo_stand_slot(region);
+    void *const orig_ptr = (void *)X4B(region, CVO_GET_UP_FN);
+    *slot = orig_ptr;
+    cvo_stand_installed = 0;
+    cvo_stand_original = NULL;
+    assert(cvo_stand_install_at(region) && cvo_stand_installed && cvo_stand_intact_at(region));
+    assert(*slot == (void *)cvo_get_up_event && (void *)cvo_stand_original == orig_ptr);
+    *slot = orig_ptr;
+    assert(!cvo_stand_intact_at(region));
+    *slot = (void *)cvo_get_up_event;
+    assert(cvo_stand_intact_at(region));
+
+    /* Test cvo_blocks_stand + cvo_get_up_event across states and owners. */
+    cvo_state = tcvo_state;
+    cvo_stand_may_fn = tcvo_stand_may_stub;
+    cvo_stand_up_fn_ptr = tcvo_stand_up_stub;
+    cvo_stand_original = tcvo_stand_orig_stub;
+    tcvo_stand_orig_calls = tcvo_stand_up_calls = 0;
+    tcvo_stand_may_val = 1;
+    void *p1 = (void *)(uintptr_t)0x1111;
+    void *other = (void *)(uintptr_t)0x2222;
+
+    /* Unarmed: forwards directly to original. */
+    cvo_armed = 0;
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_orig_calls == 1 && tcvo_stand_up_calls == 0);
+
+    /* Armed: idle never blocks any slot. */
+    cvo_armed = 1;
+    cvo_owner = 2;
+    tcvo_state_value = CVO_IDLE;
+    tcvo_current_value = 0;
+    assert(!cvo_blocks_stand(1) && !cvo_blocks_stand(2));
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_up_calls == 1 && tcvo_stand_up_self == p1 && tcvo_stand_up_a == 1 && tcvo_stand_up_b == 0);
+
+    /* Slot 2 owns conversation (state 4 speech and state 6 suspended Faction Rep menu):
+     * Slot 1 is NOT blocked; Slot 2 IS blocked. */
+    tcvo_state_value = 4;
+    tcvo_current_value = 1;
+    assert(!cvo_blocks_stand(1) && cvo_blocks_stand(2) && !cvo_blocks_stand(3));
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_up_calls == 2);
+    tcvo_state_value = 6;
+    assert(!cvo_blocks_stand(1) && cvo_blocks_stand(2) && !cvo_blocks_stand(3));
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_up_calls == 3);
+
+    /* Slot 1 owns conversation (state 5 and state 6): Slot 1 IS blocked; Slot 2 is NOT blocked. */
+    cvo_owner = 1;
+    tcvo_state_value = 5;
+    assert(cvo_blocks_stand(1) && !cvo_blocks_stand(2));
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_up_calls == 3);
+    tcvo_state_value = 6;
+    assert(cvo_blocks_stand(1) && !cvo_blocks_stand(2));
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_up_calls == 3);
+
+    /* source != self and may_stand == 0 both prevent stand_up even when idle. */
+    tcvo_state_value = CVO_IDLE;
+    cvo_get_up_event(p1, other);
+    assert(tcvo_stand_up_calls == 3);
+    tcvo_stand_may_val = 0;
+    cvo_get_up_event(p1, p1);
+    assert(tcvo_stand_up_calls == 3);
+
+    /* Restore cleanly puts original pointer back into vtable slot 537. */
+    cvo_stand_original = (cvo_get_up_fn)orig_ptr;
+    cvo_stand_restore_at(region);
+    assert(!cvo_stand_installed && *slot == orig_ptr);
+    cvo_stand_may_fn = NULL;
+    cvo_stand_up_fn_ptr = NULL;
+    cvo_stand_original = NULL;
+    cvo_armed = armed_was;
+    cvo_owner = owner_was;
+    cvo_state = reader_was;
+    tcvo_state_value = state_was;
+    tcvo_current_value = cur_was;
+}
 static void test_conversation_owner(void) {
     const int armed = cvo_armed, installed = cvo_installed, mpp = mpp_armed;
     const unsigned owner = cvo_owner, scope = pstk_scope_slot, generating = mpp_generating;
@@ -468,6 +571,7 @@ static void test_conversation_owner(void) {
         }
         assert(region);
         tcvo_start_slot(region);
+        tcvo_stand_hook_test(region);
         tcvo_check_pair(region, cvo_mode_sites, CVO_SETUP);
         tcvo_check_pair(region, cvo_end_sites, CVO_END_LOOK);
         for (unsigned i = 0; i < CVO_EVENTS; i++) {

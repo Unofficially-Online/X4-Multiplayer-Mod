@@ -2003,7 +2003,171 @@ static void test_pilot_slots_mine(void) {
     m->test_ship = NULL;
 }
 
+static int test_pres_cockpit_orig_calls;
+static unsigned char test_pres_cockpit_orig_ret;
+static unsigned char test_pres_cockpit_orig_stub(void *ship, void *camera) {
+    (void)ship;
+    (void)camera;
+    ++test_pres_cockpit_orig_calls;
+    return test_pres_cockpit_orig_ret;
+}
+static unsigned char *test_pres_cockpit_floor_comp_val, *test_pres_cockpit_fpc_val;
+static unsigned char *test_pres_cockpit_resolve_stub(const uint64_t *id) {
+    return (id && *id == 0x5555ULL) ? test_pres_cockpit_floor_comp_val : NULL;
+}
+static unsigned char *test_pres_cockpit_fpc_stub(unsigned k) {
+    return k == 2u ? test_pres_cockpit_fpc_val : NULL;
+}
+static unsigned char test_pres_cockpit_is_ship_yes(void *c, int cls) {
+    (void)c;
+    return cls == PRES_SHIP_CLASS_ID ? 1 : 0;
+}
+static unsigned char test_pres_cockpit_is_ship_no(void *c, int cls) {
+    (void)c;
+    (void)cls;
+    return 0;
+}
+static void test_pres_ship_cockpit(void) {
+    unsigned char *saved_base = pnat_base;
+    const unsigned saved_slot = pres_slot;
+    const LONG saved_open = InterlockedCompareExchange(&pres_open, 0, 0);
+    const DWORD saved_thread = ui_thread;
+    const pslot_slot saved_s2 = pslots[2];
+    static unsigned char *region;
+    if (!region) {
+        region = VirtualAlloc(NULL, 0x3900000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    }
+    assert(region);
+    pnat_base = region;
+    ui_thread = GetCurrentThreadId();
+
+    /* Populate all 7 ship vtables slot 836 with X4B(region, 0x7d4d40). */
+    void *const orig = (void *)X4B(region, PRES_SHIP_HIDE_EXTERIOR_FN);
+    for (unsigned i = 0; i < PRES_SHIP_VTABLE_COUNT; i++) {
+        void **slot = (void **)(X4B(region, pres_ship_vtables[i]) + 8u * PRES_SHIP_HIDE_EXTERIOR_SLOT);
+        *slot = orig;
+    }
+    assert(pres_cockpit_install() && pres_cockpit_installed_mask == ((1u << PRES_SHIP_VTABLE_COUNT) - 1u) &&
+           pres_cockpit_intact());
+    for (unsigned i = 0; i < PRES_SHIP_VTABLE_COUNT; i++) {
+        void **slot = (void **)(X4B(region, pres_ship_vtables[i]) + 8u * PRES_SHIP_HIDE_EXTERIOR_SLOT);
+        assert(*slot == (void *)pres_ship_hide_exterior);
+    }
+
+    /* Setup universe, main camera, Xenon ship (trigger_inside), plain ship (no trigger_inside). */
+    static unsigned char uni[0x400], cam[0x900], other_cam[0x100], xenon_ship[0x200], plain_ship[0x200];
+    static unsigned char xenon_macro[0x100], plain_macro[0x100], plain_tmpl[0x200], conn_in[0x120], conn_out[0x120];
+    static unsigned char p1_obj[0x200], room_obj[0x200], fpc_obj[0x400], part_in[0x120], part_out[0x120];
+    static void *vt_ship[0x250], *vt_room[0x250];
+    memset(uni, 0, sizeof(uni));
+    memset(cam, 0, sizeof(cam));
+    memset(xenon_ship, 0, sizeof(xenon_ship));
+    memset(plain_ship, 0, sizeof(plain_ship));
+    memset(xenon_macro, 0, sizeof(xenon_macro));
+    memset(plain_macro, 0, sizeof(plain_macro));
+    memset(plain_tmpl, 0, sizeof(plain_tmpl));
+    memset(conn_in, 0, sizeof(conn_in));
+    memset(conn_out, 0, sizeof(conn_out));
+    memset(p1_obj, 0, sizeof(p1_obj));
+    memset(room_obj, 0, sizeof(room_obj));
+    memset(fpc_obj, 0, sizeof(fpc_obj));
+    memset(part_in, 0, sizeof(part_in));
+    memset(part_out, 0, sizeof(part_out));
+    vt_ship[PRES_SHIP_IS_A_SLOT] = (void *)test_pres_cockpit_is_ship_yes;
+    vt_room[PRES_SHIP_IS_A_SLOT] = (void *)test_pres_cockpit_is_ship_no;
+    *(void **)xenon_ship = vt_ship;
+    *(void **)plain_ship = vt_ship;
+    *(void **)room_obj = vt_room;
+    *(void **)p1_obj = vt_room;
+    *(void **)(room_obj + PRES_PARENT) = xenon_ship;
+    *(void **)(p1_obj + PRES_PARENT) = room_obj;
+    *(void **)(uni + PRES_CAMERA) = cam;
+    *(void **)(uni + VPS_SINGLETON) = p1_obj;
+    *(void **)(X4B(region, VPL_UNIVERSE)) = uni;
+
+    /* Connections: xenon_ship has trigger_inside via macro+0xc8; plain_ship has only non-inside via tmpl+0x1b8. */
+    *(uint64_t *)(conn_in + PRES_SHIP_CONN_FLAGS) = PRES_SHIP_TRIGGER_INSIDE_BIT;
+    void *xenon_conns[2] = {conn_out, conn_in};
+    uintptr_t xenon_vec[2] = {(uintptr_t)xenon_conns, (uintptr_t)(xenon_conns + 2)};
+    *(void **)(xenon_macro + PRES_SHIP_MACRO_CONNS) = xenon_vec;
+    *(void **)(xenon_ship + PRES_SHIP_MACRO) = xenon_macro;
+
+    void *plain_conns[1] = {conn_out};
+    uintptr_t plain_vec[2] = {(uintptr_t)plain_conns, (uintptr_t)(plain_conns + 1)};
+    *(void **)(plain_tmpl + PRES_SHIP_TMPL_CONNS) = plain_vec;
+    *(void **)(plain_macro + PRES_SHIP_MACRO_TMPL) = plain_tmpl;
+    *(void **)(plain_ship + PRES_SHIP_MACRO) = plain_macro;
+
+    pres_cockpit_original = test_pres_cockpit_orig_stub;
+    pres_cockpit_resolve_test = test_pres_cockpit_resolve_stub;
+    pres_cockpit_fpc_test = test_pres_cockpit_fpc_stub;
+    test_pres_cockpit_orig_calls = 0;
+    test_pres_cockpit_orig_ret = 1;
+
+    /* Outside pres_open: forwards directly to original. */
+    pres_slot = 2;
+    InterlockedExchange(&pres_open, 0);
+    assert(pres_ship_hide_exterior(xenon_ship, cam) == 1 && test_pres_cockpit_orig_calls == 1);
+
+    /* Inside pres_open on Client 2, seated in Xenon ship, cockpit mode (mode == 0). */
+    memset(&pslots[2], 0, sizeof(pslots[2]));
+    pslots[2].seated = 1;
+    pslots[2].walking = 0;
+    pslots[2].ship = xenon_ship;
+    InterlockedExchange(&pres_open, 1);
+    *(int *)(cam + PRES_MODE) = 0;
+    assert(pres_ship_hide_exterior(xenon_ship, NULL) == 1);
+    assert(pres_ship_hide_exterior(xenon_ship, cam) == 1); /* cached hit */
+    assert(pres_ship_hide_exterior(xenon_ship, other_cam) == 0); /* foreign camera */
+    assert(pres_ship_hide_exterior(plain_ship, cam) == 0); /* different ship */
+    *(int *)(cam + PRES_MODE) = 1;
+    assert(pres_ship_hide_exterior(xenon_ship, cam) == 0); /* external camera mode */
+    *(int *)(cam + PRES_MODE) = 0;
+
+    /* Seated in plain ship without trigger_inside -> returns 0. */
+    pslots[2].ship = plain_ship;
+    assert(pres_ship_hide_exterior(plain_ship, cam) == 0);
+    /* Add trigger_inside on template connection after invalidating cache -> returns 1. */
+    *(uint64_t *)(conn_out + PRES_SHIP_CONN_FLAGS) = PRES_SHIP_TRIGGER_INSIDE_BIT;
+    pres_cockpit_cached_ship = NULL;
+    assert(pres_ship_hide_exterior(plain_ship, cam) == 1);
+
+    /* Walking inside xenon_ship: checks Slot 2's walking FPC floor_id + floor_part bit 32 + GetShip match. */
+    pslots[2].walking = 1;
+    pslots[2].ship = xenon_ship;
+    *(uint64_t *)(part_in + PRES_SHIP_PART_FLAGS) = PRES_SHIP_TRIGGER_INSIDE_BIT;
+    *(uint64_t *)(fpc_obj + PRES_SHIP_FPC_FLOOR_ID) = 0x5555ULL;
+    *(void **)(fpc_obj + PRES_SHIP_FPC_FLOOR_PART) = part_in;
+    test_pres_cockpit_fpc_val = fpc_obj;
+    test_pres_cockpit_floor_comp_val = room_obj;
+    assert(pres_ship_hide_exterior(xenon_ship, cam) == 1);
+    assert(pres_ship_hide_exterior(plain_ship, cam) == 0);
+    *(void **)(fpc_obj + PRES_SHIP_FPC_FLOOR_PART) = part_out;
+    assert(pres_ship_hide_exterior(xenon_ship, cam) == 0);
+    *(void **)(fpc_obj + PRES_SHIP_FPC_FLOOR_PART) = part_in;
+    test_pres_cockpit_floor_comp_val = plain_ship;
+    assert(pres_ship_hide_exterior(xenon_ship, cam) == 0);
+
+    /* Clean restore of all 7 ship vtables. */
+    pres_cockpit_original = (pres_ship_hide_fn)orig;
+    pres_cockpit_uninstall();
+    assert(!pres_cockpit_installed_mask && !pres_cockpit_cached_ship);
+    for (unsigned i = 0; i < PRES_SHIP_VTABLE_COUNT; i++) {
+        void **slot = (void **)(X4B(region, pres_ship_vtables[i]) + 8u * PRES_SHIP_HIDE_EXTERIOR_SLOT);
+        assert(*slot == orig);
+    }
+    pres_cockpit_resolve_test = NULL;
+    pres_cockpit_fpc_test = NULL;
+    pres_cockpit_original = NULL;
+    pslots[2] = saved_s2;
+    InterlockedExchange(&pres_open, saved_open);
+    pres_slot = saved_slot;
+    ui_thread = saved_thread;
+    pnat_base = saved_base;
+}
+
 static void test_pilot_slots(void) {
+    test_pres_ship_cockpit();
     test_pslot_seat_settle();
     pstk_focus_forced = 1;
     unsigned char *saved_image_base = pnat_base;

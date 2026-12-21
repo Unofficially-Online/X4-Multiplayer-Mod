@@ -1789,22 +1789,30 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                 int (*const state_before)(int *, int *) = cvo_state;
                 *(int *)(talk + X4_OFF_CONVERSATION_MANAGER_STATE) = 5;
                 cvo_armed = 1;
-                cvo_state = test_pfoot_dialog;
+                cvo_state = NULL;
                 cvo_owner = 1;
-                assert(pvehk_home_key(3, undock) && test_ptele_tp_count == 4 && ptele_picker_take());
+                /* Another player's conversation (active state 5 or suspended menu state 6) must NOT block
+                 * Slot 3 from teleporting directly to its docked ship. */
+                assert(pvehk_home_key(3, undock) && test_ptele_tp_count == 5 && ptele_keys_busy == 1 &&
+                       !ptele_picker_take());
+                *(int *)(talk + X4_OFF_CONVERSATION_MANAGER_STATE) = 6;
+                assert(pvehk_home_key(3, undock) && test_ptele_tp_count == 6 && ptele_keys_busy == 1 &&
+                       !ptele_picker_take());
+                /* Slot 3's own conversation DOES block Slot 3. */
                 cvo_owner = 3;
-                assert(pvehk_home_key(3, undock) && !ptele_picker_take());
+                assert(pvehk_home_key(3, undock) && test_ptele_tp_count == 6 && ptele_keys_busy == 2 &&
+                       !ptele_picker_take());
                 cvo_armed = armed_before;
                 cvo_owner = owner_before;
                 cvo_state = state_before;
                 memset(pnat_base + PFSLOT_CONVERSATION, 0, 8);
             }
             pslots[2].walking = 0;
-            assert(!pvehk_home_key(2, undock) && test_ptele_tp_count == 4);
+            assert(!pvehk_home_key(2, undock) && test_ptele_tp_count == 6);
             pslots[2].walking = 1; /* seated: X4's own handler */
             {
                 char row[4096];
-                assert(ptele_status(row, sizeof(row)) && strstr(row, " undock=10/4/2/1/3"));
+                assert(ptele_status(row, sizeof(row)) && strstr(row, " undock=11/6/2/1/2"));
             }
             ptele_teleport_to = tp_was;
             ptele_may = may_was;

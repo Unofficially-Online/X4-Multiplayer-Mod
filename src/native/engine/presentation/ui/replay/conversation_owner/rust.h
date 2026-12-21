@@ -124,6 +124,10 @@ int x4cvo_cvo_other_speaking(unsigned slot);
 static inline int cvo_other_speaking(unsigned slot) {
     return x4cvo_cvo_other_speaking(slot);
 }
+int x4cvo_cvo_blocks_stand(unsigned slot);
+static inline int cvo_blocks_stand(unsigned slot) {
+    return x4cvo_cvo_blocks_stand(slot);
+}
 unsigned x4cvo_cvo_event_slot_now(void);
 static inline unsigned cvo_event_slot_now(void) {
     return x4cvo_cvo_event_slot_now();
@@ -212,6 +216,7 @@ uint64_t x4cvo_cvo_dispatch_3(void *e, void *l, void *s, double t);
 #include "presentation/ui/replay/conversation_owner/c_kept_wrappers.h"
 #include "presentation/ui/replay/conversation_owner/c_kept_slots.h"
 #include "presentation/ui/replay/conversation_owner/c_kept_screen.h"
+#include "presentation/ui/replay/conversation_owner/c_kept_stand.h"
 #include "presentation/ui/replay/conversation_owner/c_kept_mode.h"
 #include "presentation/ui/replay/conversation_owner/c_kept_join.h"
 #endif /* X4_RUST_SHELL_CONVERSATION_OWNER_H */

@@ -120,6 +120,7 @@ static void pres_unhook(void) {
     pres_source_uninstall();
     pres_play_uninstall();
     ptran_uninstall();
+    pres_cockpit_uninstall();
     psctx_installed = 0;
     psctx_ship_id = 0; /* pres_stop ended the own ship's set on the frame thread first */
     if (pres_ui_installed && pres_entry_swap((void *)pres_ui_move, (void *)pres_fn.ui_move)) {
@@ -127,7 +128,7 @@ static void pres_unhook(void) {
     }
     pres_restored = !pres_ui_installed && !pres_refill_installed && !pres_pick_installed &&
                     !pres_sound_installed && !pres_source_installed && !pres_play_installed &&
-                    !ptran_installed;
+                    !ptran_installed && !pres_cockpit_installed_mask;
 }
 static int pres_start(uint64_t tick) {
     pslot_slot *s = &pslots[pres_slot];
@@ -167,6 +168,7 @@ static int pres_start(uint64_t tick) {
     if (ptran_on && !ptran_install()) {
         return pres_fail("transit_site"); /* a gate this slot passed: the player's cockpit effect */
     }
+    (void)pres_cockpit_install();
     psctx_installed = psctx;
     psctx_ship_id = 0;
     psctx_why = "-"; /* the own ship's sound set (followed by pres_pass) */
@@ -282,6 +284,9 @@ static int pres_pass(uint64_t tick) {
         }
         if (memcmp(X4B(pnat_base, PRES_PICK_CALL), pres_pick_patched, 5)) {
             return pres_fail("pick_site_lost");
+        }
+        if (!pres_cockpit_intact()) {
+            return pres_fail("cockpit_vtable_lost");
         }
         peye_update(&pslots[pres_slot]);
         if (!pres_anchor_check()) {

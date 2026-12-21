@@ -141,10 +141,25 @@ static int cvo_own_choices(unsigned slot) {
     return slot >= 2 && cvo_armed && cvo_owner == slot && cvo_state && cvo_state(&state, &current) &&
            state == 5 && current;
 }
+static int uimis_conv_state(int *state, int *current);
 static int cvo_other_speaking(unsigned slot) {
     int state = -1, current = 0;
     return slot && cvo_armed && cvo_owner && cvo_owner != slot && cvo_state && cvo_state(&state, &current) &&
            current && state >= 3 && state <= 5;
+}
+/* Whether an active or suspended conversation blocks `slot` from standing up or teleporting to its ship.
+ * Idle or unreadable manager never blocks; another slot's owned conversation (including state 6 menus)
+ * does not block `slot`. */
+static int cvo_blocks_stand(unsigned slot) {
+    int state = CVO_IDLE, current = 0;
+    const int ok = cvo_state ? cvo_state(&state, &current) : uimis_conv_state(&state, &current);
+    if (!ok || state == CVO_IDLE) {
+        return 0;
+    }
+    if (cvo_armed && slot && cvo_owner && cvo_owner != slot) {
+        return 0;
+    }
+    return 1;
 }
 static unsigned cvo_event_slot;
 static unsigned cvo_event_slot_now(void) {
@@ -290,6 +305,7 @@ static int cvo_foreign(void) {
     return cvo_armed && cvo_owner && cvo_owner != stats.slot;
 }
 #include "presentation/ui/replay/conversation_owner/c_kept_screen.h" /* both builds */
+#include "presentation/ui/replay/conversation_owner/c_kept_stand.h" /* both builds */
 static int cvo_screen_install(void) {
     void **dialog = (void **)(X4P(CVO_DIALOG_VTABLE) + 8u * CVO_DIALOG_SLOT);
     cvo_dialog_original = (cvo_dialog_fn)*dialog;
@@ -332,12 +348,12 @@ static void cvo_restore(void) {
     cvo_end_restore();
     cvo_mode_restore();
     cvc_restore();
+    cvo_stand_restore_at(image);
     cvo_start_restore_at(image);
     cvo_screen_restore();
     cvo_restore_at(image);
     cvo_armed = 0;
 }
-static int uimis_conv_state(int *state, int *current);
 static void cvo_arm_look(void) {
     cvo_mode_reset();
     if (!cvo_mode_install()) {
@@ -399,6 +415,7 @@ static int cvo_arm(void) {
             cvo_unscoped = cvo_leave_failed = cvo_refused = 0;
     cvo_dialogs_shown = cvo_dialogs_hidden = cvo_menus_shown = cvo_menus_hidden = 0;
     cvc_install(); /* a menu opened on one client cancels nobody else's conversation */
+    (void)cvo_stand_install_at(image);
     cvo_arm_look();
     cvo_why = "-";
     cvo_armed = 1;
@@ -410,7 +427,7 @@ static int cvo_check(void) {
         return 1;
     }
     if (cvo_installed && cvo_intact_at(image) && cvo_screen_intact() && cvc_intact() &&
-        cvo_start_intact_at(image) && cvo_mode_intact() && cvo_end_intact()) {
+        cvo_stand_intact_at(image) && cvo_start_intact_at(image) && cvo_mode_intact() && cvo_end_intact()) {
         return 1;
     }
     cvo_why = "slot_changed";

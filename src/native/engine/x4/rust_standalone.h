@@ -3703,6 +3703,12 @@ void x4cvo_c_cancel_why(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
+void x4cvo_c_conv_state(void);
+void x4cvo_c_conv_state(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
 void x4cvo_c_conversation_family_c(void);
 void x4cvo_c_conversation_family_c(void) {
     __builtin_trap();
@@ -4005,6 +4011,24 @@ void x4cvo_c_slot_swap_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
 void x4cvo_c_slot_word_c(void);
 void x4cvo_c_slot_word_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
+void x4cvo_c_stand_install_c(void);
+void x4cvo_c_stand_install_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
+void x4cvo_c_stand_intact_c(void);
+void x4cvo_c_stand_intact_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
+void x4cvo_c_stand_restore(void);
+void x4cvo_c_stand_restore(void) {
     __builtin_trap();
 }
 #endif
@@ -50707,6 +50731,12 @@ void x4pfslot_c_async_fail(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_SLOTS
+void x4pfslot_c_blocks_stand(void);
+void x4pfslot_c_blocks_stand(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_SLOTS
 void x4pfslot_c_body_release(void);
 void x4pfslot_c_body_release(void) {
     __builtin_trap();
@@ -63439,6 +63469,12 @@ void x4ptele_c_async_fail(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
+void x4ptele_c_blocks_stand(void);
+void x4ptele_c_blocks_stand(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_body_armed(void);
 void x4ptele_c_body_armed(void) {
     __builtin_trap();
@@ -63657,12 +63693,6 @@ void x4ptele_c_issued(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_leave_named(void);
 void x4ptele_c_leave_named(void) {
-    __builtin_trap();
-}
-#endif
-#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
-void x4ptele_c_other_speaking(void);
-void x4ptele_c_other_speaking(void) {
     __builtin_trap();
 }
 #endif
@@ -65529,6 +65559,12 @@ void x4pview_c_pilot_slot_count(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_STOCK_VIEW
 void x4pview_c_portable(void);
 void x4pview_c_portable(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_STOCK_VIEW
+void x4pview_c_present_open(void);
+void x4pview_c_present_open(void) {
     __builtin_trap();
 }
 #endif

@@ -251,7 +251,7 @@ x4::c_api! {
         fn set_moved_note() = "(void)(pslot_moved_note = ptele_moved)";
         fn set_fade_site() = "(void)(ptele_fade_site = 1)";
         fn scope_slot() -> c_uint = "pstk_scope_slot";
-        fn other_speaking(slot: c_uint) -> c_int = "cvo_other_speaking(slot)";
+        fn blocks_stand(slot: c_uint) -> c_int = "cvo_blocks_stand(slot)";
         fn capture_slot() -> c_uint = "pstk_capture_slot";
         fn p1() -> Address = "pslot_p1";
         fn slot_mask() -> c_uint = "pslot_mask";

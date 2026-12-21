@@ -106,6 +106,7 @@ x4::c_api! {
         fn cvo_owner_now() -> c_uint = owner_take::owner_now();
         fn cvo_own_choices(slot: c_uint) -> c_int = flag(owner_take::own_choices(slot));
         fn cvo_other_speaking(slot: c_uint) -> c_int = flag(owner_take::other_speaking(slot));
+        fn cvo_blocks_stand(slot: c_uint) -> c_int = flag(owner_take::blocks_stand(slot));
         fn cvo_event_slot_now() -> c_uint = events_dispatch::event_slot();
         fn cvo_mode_slot() -> c_uint = owner_take::mode_slot();
         fn cvo_end_scope(k: c_uint, scope: c_uint, ui: c_int) -> c_int =
@@ -159,6 +160,10 @@ x4::c_api! {
         fn scope_slot() -> c_uint = "pstk_scope_slot";
         fn conversation_family_c() -> c_int = "(uirep_families & UIREP_FAMILY_CONVERSATION) != 0";
         fn manager_state_reader() -> Option<extern "C" fn(&mut c_int, &mut c_int) -> c_int> = "uimis_conv_state";
+        fn conv_state(state: &mut c_int, current: &mut c_int) -> c_int = "uimis_conv_state(state, current)";
+        fn stand_install_c() -> c_int = "cvo_stand_install_at(image)";
+        fn stand_restore() = "cvo_stand_restore_at(image)";
+        fn stand_intact_c() -> c_int = "cvo_stand_intact_at(image)";
         fn pins_hold_c() -> c_int = "cvo_pins(image, (uintptr_t)image)";
         fn screen_pins_hold_c() -> c_int = "cvo_screen_pins(image, (uintptr_t)image)";
         fn slot_word_c(at: Address, i: c_uint) -> Address = "(unsigned char *)*cvo_slot(at, i)";
@@ -238,6 +243,7 @@ x4::c_api! {
         "presentation/ui/replay/conversation_owner/c_kept_wrappers.h";
         "presentation/ui/replay/conversation_owner/c_kept_slots.h";
         "presentation/ui/replay/conversation_owner/c_kept_screen.h";
+        "presentation/ui/replay/conversation_owner/c_kept_stand.h";
         "presentation/ui/replay/conversation_owner/c_kept_mode.h";
         "presentation/ui/replay/conversation_owner/c_kept_join.h";
     }

@@ -1,7 +1,7 @@
 //! Standing up: slot k's replayed GET_UP in its scope (X4's checks, the seat's release, the first-person controller,
 //! its first update, X4's placement), the stand-up's seed and settle poses, and a walker's lost ship.
 use x4::Address;
-use x4::data::{conversation_manager, first_person_controller, movement_controller, player, walking_bank};
+use x4::data::{first_person_controller, movement_controller, player, walking_bank};
 use x4::guard::{self, Filter};
 
 use super::bank_apply;
@@ -128,13 +128,9 @@ pub fn stand(k: u32, now: f64, placing: bool, placed: &mut Placed) -> bool {
     true
 }
 
-/// The conversation manager is busy (not idle), as X4's GetUpEvent handler asks first; unreadable counts as idle.
-fn conversation_busy() -> bool {
-    let Some(manager) = read_object(at(conversation_manager::global::INSTANCE.rva)) else {
-        return false;
-    };
-    let idle = conversation_manager::proposed::STATE_IDLE as i32;
-    matches!(manager.offset(conversation_manager::STATE).read::<i32>(), Some(state) if state != idle)
+/// The conversation manager blocks slot `k` from standing up (another player's owned conversation does not).
+fn conversation_busy(k: u32) -> bool {
+    c_api::blocks_stand(k) != 0
 }
 
 /// The seat's controller released in scope k, as pilot_slots' release does at the stop: X4's release under X4's
@@ -196,7 +192,7 @@ pub fn get_up(k: u32, now: f64, value: u32) -> bool {
         bump(&walk.ignored);
         return true;
     }
-    if conversation_busy() {
+    if conversation_busy(k) {
         bump(&walk.kept);
         return true;
     }

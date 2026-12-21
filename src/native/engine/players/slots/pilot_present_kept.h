@@ -29,6 +29,7 @@
 #ifndef X4MP_RUST_PILOT_PRESENT /* Rust: pilot_present/anchor_apply.rs, anchor_restore.rs */
 #include "players/slots/pilot_present/anchor.h"
 #endif
+#include "players/slots/pilot_present/ship_cockpit.h"
 #include "players/slots/pilot_present/lifecycle.h"
 #ifndef X4MP_RUST_PILOT_PRESENT /* Rust: pilot_present/status_write.rs */
 #include "players/slots/pilot_present/status.h"
