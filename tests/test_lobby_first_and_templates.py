@@ -318,7 +318,8 @@ class LobbyFirstFlowTests(unittest.TestCase):
                            dlcs={'ego_dlc_terran': '900'})
         joiner.backend.clipboard = invite.replace(addr, '127.0.0.1')
         joiner.request('JOIN')
-        self.assertTrue(fakes.wait_for(lambda: host.state.view()[3].get('can_start') is True, 15),
+        self.assertTrue(fakes.wait_for(
+            lambda: len(host.state.view()[3].get('players') or ()) == 2 and host.state.view()[3].get('can_start') is True, 15),
                         (host.state.lines, joiner.state.lines, joiner.logs[-8:]))
         self.assertEqual(host.backend.hosted, [])
         self.assertEqual(joiner.backend.installed, [])

@@ -75,6 +75,14 @@ unsigned x4trate_trate_note(const trate_entry *e, uint64_t completed);
 static inline unsigned trate_note(const trate_entry *e, uint64_t completed) {
     return x4trate_trate_note(e, completed);
 }
+void x4trate_trate_join_snapshot(uint64_t *epoch, uint64_t *start, unsigned *hz, int *armed, int *pending);
+static inline void trate_join_snapshot(uint64_t *epoch, uint64_t *start, unsigned *hz, int *armed, int *pending) {
+    x4trate_trate_join_snapshot(epoch, start, hz, armed, pending);
+}
+int x4trate_trate_join_adopt(uint64_t epoch, uint64_t start, unsigned hz, int pending);
+static inline int trate_join_adopt(uint64_t epoch, uint64_t start, unsigned hz, int pending) {
+    return x4trate_trate_join_adopt(epoch, start, hz, pending);
+}
 double x4trate_gate_tick_dt_at(uint64_t tick);
 static inline double gate_tick_dt_at(uint64_t tick) {
     return x4trate_gate_tick_dt_at(tick);

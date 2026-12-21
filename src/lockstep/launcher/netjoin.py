@@ -241,6 +241,12 @@ class JoinJob(netplay.Job):
         self.ready(game)
         start = self.wait_for_master_start(game, files, hint)
         files = game.get('files') or files   # the host made the session on Start / remade it (session_remade)
+        if files is not None and isinstance(getattr(files, 'recipe', None), dict):
+            recipe_open = tuple(sorted(int(k) for k in (files.recipe.get('open') or ())))
+            if recipe_open:
+                game['open'] = recipe_open
+            if files.recipe.get('rejoin'):
+                game['joinable'] = True
         hosted_name = netplay.clean_name((game.get('info') or {}).get('name') or '')
         if hosted_name:
             self.flow.session_info['game_name'] = hosted_name
@@ -376,6 +382,10 @@ class JoinJob(netplay.Job):
                                     'before the resync).', 'Press Try again once the host says its game is ready.')
         if not isinstance(info, dict) or not netplay.GAME_ID.fullmatch(str(info.get('game_id') or '')):
             raise netplay.JobFailed('The master server sent no game for this code.')
+        kept_gid = self.kept_game_id()
+        if kept_gid and str(info.get('game_id') or '') != kept_gid:
+            raise netplay.JobFailed("The host's kept game has ended and this code now names a different round.",
+                                    'Press Join again to join the new round.')
         if self.rejoining() is not None:
             perflog.record('resync', 'rejoin_wait_ms', (time.monotonic() - began) * 1000.0,
                            stage='lookup', mode='master')
@@ -417,8 +427,13 @@ class JoinJob(netplay.Job):
                 if launcher:   # an earlier join of this launcher that died half-way gives its slot back (lobbyfix-3)
                     extra.update(launcher=launcher, beat_s=JOIN_BEAT_S)
                 kept = self.kept_slot()
-                if kept:   # the join resync: back into the host's running game, in the slot this player played
+                if kept and not self.fresh_join():   # the join resync: back into the host's running game, in the slot this player played
                     extra['slot'] = kept
+                picked = self.chosen_start()
+                if picked:
+                    extra['start'] = picked
+                if self.fresh_join():
+                    extra['fresh'] = True
                 joined = master.join(game_id, self.config.release, code=code, **extra)
             except errors as error:
                 full = joined_full_line(error)
@@ -430,6 +445,12 @@ class JoinJob(netplay.Job):
             files = (joined or {}).get('files')
             if not netplay.HEX32.fullmatch(ticket) or not isinstance(slot, int) or not isinstance(files, dict):
                 raise netplay.JobFailed('The master server\'s answer to the join is not one this launcher understands.')
+            if kept and not self.fresh_join() and slot != kept:
+                self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})
+                raise netplay.JobFailed(
+                    f'Player {kept}, your slot in the kept game, is no longer available '
+                    f'(the server offered player {slot} instead).',
+                    'Press Join again if you want to take another open slot.')
             if (joined or {}).get('session_pending') is True and not old:
                 resync_row(self.flow.log, 'joined')
                 perflog.record('join', 'claim_slot', (time.monotonic() - began) * 1000.0,
@@ -474,6 +495,24 @@ class JoinJob(netplay.Job):
         """The round after a join resync (rejoin.next_info): the slot this player played in the host's kept game, else 0."""
         info = getattr(self.config, 'rejoin', None)
         return int(info.get('kept_slot') or 0) if isinstance(info, dict) and info.get('kept') else 0
+
+    def kept_game_id(self):
+        """The round after a join resync: the game_id of the host's kept game ('' if unknown or not a kept return)."""
+        info = getattr(self.config, 'rejoin', None)
+        return str(info.get('kept_game_id') or '') if isinstance(info, dict) and info.get('kept') else ''
+
+    def fresh_join(self):
+        """True when this join request explicitly asks for a fresh start rather than reclaiming a kept slot."""
+        req = getattr(self, 'request', None)
+        return bool(getattr(req, 'fresh', False))
+
+    def chosen_start(self):
+        """Optional per-joiner gamestart id requested by this join ('' for session default)."""
+        req = getattr(self, 'request', None)
+        val = str(getattr(req, 'start', '') or '').strip()
+        if val and not netplay.START_ID.fullmatch(val):
+            raise netplay.JobFailed(f'Invalid gamestart id {val!r}.')
+        return val
 
     def rejoin_game_id(self):
         """The round after a restart after a desync: the id of the game the round before played ('' otherwise)."""
@@ -1074,9 +1113,10 @@ class JoinJob(netplay.Job):
         return netplay.SessionStart(slot=game['slot'], clients=files.players, relay_host=relay_host, port=start['port'],
                                     token=start['token'], arm_at=start['load_at'], overlay=files.overlay,
                                     snapshot=files.snapshot, mode=start['mode'], late=bool(game.get('late')),
-                                    adaptive=not game.get('late') and netplay.start_adaptive(start, files.overlay),
+                                    adaptive=netplay.start_adaptive(start, files.overlay),
                                     window=start.get('window'), host_slot=game.get('host_slot', 1), files_port=files_port,
-                                    arm_shift=shift, path=start.get('path') or '')
+                                    arm_shift=shift, path=start.get('path') or '',
+                                    join_start=self.chosen_start(), join_fresh=self.fresh_join())
 
     @staticmethod
     def lobby_port(start, game):
@@ -1178,7 +1218,7 @@ class JoinJob(netplay.Job):
         the master (the game's own Leave stops this PC's gate). A common-load player of a drop-in game may be asked
         to save a join (netdropin.JoinSender)."""
         self.wait_until_running(start, code=game.get('code') or None, host=False, network=game.get('network'))
-        if game.get('open') and not start.late and start.mode == 'relay' and game.get('watch') is not None:
+        if (game.get('open') or game.get('joinable')) and start.mode == 'relay' and game.get('watch') is not None:
             self.send_joins(game)
         share = self.load_share(start, game)
         while not self.flow.session_over.is_set():
@@ -1327,6 +1367,11 @@ class JoinJob(netplay.Job):
         name = netplay.clean_name(self.flow.chat_name())
         if name:   # shown in every player's lobby (9 Dec; an older host ignores it)
             hello['name'] = name
+        picked = self.chosen_start()
+        if picked:
+            hello['start'] = picked
+        if self.fresh_join():
+            hello['fresh'] = True
         try:
             lines, answer = netlan.ask(sock, hello, ANSWER_WAIT_S)
         except OSError as error:
@@ -1583,8 +1628,9 @@ class JoinJob(netplay.Job):
             self.flow.log(f'netplay: player {slot} joins the host\'s running game (drop-in)')
         return netplay.SessionStart(slot=slot, clients=files.players, relay_host=game['address'], port=port, token=token,
                                     arm_at=arm_at, overlay=files.overlay, snapshot=files.snapshot, mode='lan',
-                                    adaptive=not late and session.adaptive_window(files.overlay), host_slot=host_slot,
-                                    late=late, files_port=files_port)
+                                    adaptive=session.adaptive_window(files.overlay), host_slot=host_slot,
+                                    late=late, files_port=files_port,
+                                    join_start=self.chosen_start(), join_fresh=self.fresh_join())
 
 
 def listed_shas(listed):

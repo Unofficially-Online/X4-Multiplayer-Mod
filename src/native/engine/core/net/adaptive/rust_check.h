@@ -66,6 +66,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_quiet_check), unsig
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_frame), unsigned (const char *packet, size_t length, char *reply, size_t capacity)), "c_api.rs function adapt_frame: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_forward_configure), int (int on)), "c_api.rs function adapt_forward_configure: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_configure), int (unsigned kmax)), "c_api.rs function adapt_configure: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_join_snapshot), int (uint64_t *entry_start, uint64_t *cursor, unsigned *kmax, unsigned *epoch, unsigned *lag, unsigned *pilot, unsigned *mask, unsigned *follows, unsigned *forward)), "c_api.rs function adapt_join_snapshot: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_join_adopt), int (uint64_t base_tick, uint64_t entry_start, uint64_t cursor, unsigned epoch, unsigned lag, unsigned pilot, unsigned mask, unsigned follows)), "c_api.rs function adapt_join_adopt: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_status), int (char *out, size_t capacity)), "c_api.rs function adapt_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_push), void (lua_State *l)), "c_api.rs function adapt_push: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_first_wait), int(lua_State *)), "c_api.rs lua lua_first_wait: not a Lua method");

@@ -542,6 +542,7 @@ static int pslot_arm_using(unsigned mask) {
     pslot_leave_slot = 0;
     pslot_leave_parent_id = pslot_leave_at_id = 0;
     pslot_unseat_kept = 0;
+    pslot_absent_lost_mask = 0;
     prat_reset();
     ppat_reset();
     pslot_armed = 1;

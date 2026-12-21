@@ -9,11 +9,6 @@ static int join_load(const char *path, const char *sha_hex, int mode) {
         !world_identity_installed || wire_version != 3 || peer_on() || wcg.armed) {
         return join_fail_rx(JOIN_WHY_NOT_ARMED, "phase");
     }
-#ifdef LOCKSTEP_ADAPTIVE
-    if (wire_adaptive) {
-        return join_fail_rx(JOIN_WHY_NOT_ARMED, "adaptive");
-    }
-#endif
     WCHAR wide[MAX_PATH];
     unsigned char *data = NULL;
     size_t size = 0;
@@ -38,11 +33,25 @@ static int join_load(const char *path, const char *sha_hex, int mode) {
         return join_fail_rx(JOIN_WHY_MISMATCH, why);
     }
     /* The dynamic step rate (core/tick_rate.h): the package holds the rate of step T, any rate of this
-     * client's range. */
+     * client's range. Protocol-5 adaptive packages carry JOIN_SEC_ADAPT and match adapt_kmax instead of fixed
+     * wire_lookahead. */
     const int join_rate_ok =
             t.gate.tick_hz == gate_tick_hz || (trate_armed && gate_tick_hz_valid(t.gate.tick_hz) &&
                                                t.gate.tick_hz >= trate_min && t.gate.tick_hz <= trate_max);
-    if (t.gate.clients != wire_clients || t.gate.lookahead != wire_lookahead || !join_rate_ok ||
+    int join_window_ok = 0;
+#ifdef LOCKSTEP_ADAPTIVE
+    if (wire_adaptive) {
+        join_window_ok = t.nadapt == 1 && t.adapt[0].protocol_version == 5u && t.adapt[0].kmax == adapt_kmax &&
+                         t.adapt[0].lag >= 1u && t.adapt[0].lag <= adapt_kmax + 1u;
+    } else {
+        join_window_ok = !(t.nadapt == 1 && t.adapt[0].protocol_version == 5u) &&
+                         t.gate.lookahead == wire_lookahead;
+    }
+#else
+    join_window_ok = !(t.nadapt == 1 && t.adapt[0].protocol_version == 5u) &&
+                     t.gate.lookahead == wire_lookahead;
+#endif
+    if (t.gate.clients != wire_clients || !join_window_ok || !join_rate_ok ||
         t.gate.wire_version != wire_version) {
         join_tables_free(&t);
         return join_fail_rx(JOIN_WHY_MISMATCH, "session_shape");
@@ -77,7 +86,15 @@ static int join_load(const char *path, const char *sha_hex, int mode) {
             }
             gate_tick_hz = t.gate.tick_hz;
         }
-        trate_fresh = 1;
+        if (t.nadapt == 1 && (t.adapt[0].flags & JOIN_ADAPT_FLAG_TRATE_ARMED)) {
+            if (!trate_join_adopt(t.adapt[0].tick_rate_epoch, t.adapt[0].tick_rate_start, t.gate.tick_hz,
+                                  (t.adapt[0].flags & JOIN_ADAPT_FLAG_TRATE_PENDING) != 0)) {
+                join_tables_free(&t);
+                return join_fail_rx(JOIN_WHY_MISMATCH, "tick_rate_epoch");
+            }
+        } else {
+            trate_fresh = 1;
+        }
     }
     join_rx.t = t;
     join_rx.mode = mode;

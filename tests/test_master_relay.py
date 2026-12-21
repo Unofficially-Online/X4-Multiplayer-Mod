@@ -49,7 +49,6 @@ class RecipeTests(unittest.TestCase):
         bad = [(b'not json', 2, ()), (b'[]', 2, ()), (recipe(players=3), 2, ()), (recipe(open_slots=[2]), 2, ()),
                (recipe(window=(40, 1 << 24)), 2, ()), (recipe(window=(50, 50)), 2, ()),
                (recipe(sets=['native_gate_tick_hz=121']), 2, ()),
-               (recipe(open_slots=[2], sets=['native_gate_lookahead=adaptive']), 2, (2,)),
                (recipe(sets=['native_gate_lookahead=0']), 2, ()), (recipe(sets=['native_gate_wire_crypto=true']), 2, ()),
                (recipe(sets=['native_gate_peer_window=2']), 2, ()), (recipe(sets=[7]), 2, ()),
                (recipe().replace(b'x4ls-play-recipe', b'something-else'), 2, ())]
@@ -89,11 +88,15 @@ class AdaptiveRecipeTests(unittest.TestCase):
             self.assertIn(part, text)
         self.assertNotIn('--lookahead 1 ', text + ' ')
 
-    def test_without_the_ask_or_with_drop_in_slots_the_window_stays_fixed(self):
-        for data, players, opened, asked in ((recipe(), 2, (), False), (recipe(players=3, open_slots=[3]), 3, (3,), True),
-                                            (recipe(sets=['native_gate_lookahead=2']), 2, (), True)):
+    def test_without_the_ask_or_with_fixed_window_stays_fixed(self):
+        for data, players, opened, asked in ((recipe(), 2, (), False),
+                                             (recipe(sets=['native_gate_lookahead=2']), 2, (), True)):
             settings = relays.recipe_settings(data, players, opened, adaptive=asked)
             self.assertFalse(settings.adaptive)
+        # Drop-in games with adaptive=True now run protocol 5 adaptive with open_slots preserved!
+        dropin = relays.recipe_settings(recipe(players=3, open_slots=[3]), 3, (3,), adaptive=True)
+        self.assertTrue(dropin.adaptive)
+        self.assertEqual(dropin.open_slots, (3,))
         mixed = recipe().replace(b'"mixed_platform": false', b'"mixed_platform": true')
         self.assertFalse(relays.recipe_settings(mixed, 2, (), adaptive=True).adaptive)
         # a recipe built adaptive runs it whether asked or not
@@ -163,14 +166,13 @@ class RelayGameTests(MasterCase):
         self.assertTrue(running.settings.adaptive)
         self.assertIn('--adaptive', relays.relay_command(running.settings, 1, 'a' * 32, running.run_dir, '127.0.0.1', [], 'x'))
 
-    def test_a_drop_in_game_of_a_host_that_asks_takes_a_measured_window(self):
+    def test_a_drop_in_game_of_a_host_that_asks_runs_protocol_5_adaptive_with_join(self):
         game, tickets, start = self.start_game(players=2, open_slots=(2,), present_ips=(), adaptive=True, pings={'local': 150})
         relay = start['relay']
-        self.assertNotIn('adaptive', relay)                       # protocol 4: the hot join path
-        self.assertEqual(relay['lookahead'], session.window_for_rtt(150))
+        self.assertIs(relay.get('adaptive'), True)                # protocol 5 adaptive window + hot-join!
         running = self.master.games[game['game_id']].relay
         text = ' '.join(relays.relay_command(running.settings, 1, 'a' * 32, running.run_dir, '127.0.0.1', [], 'x'))
-        self.assertIn(f'--lookahead {session.window_for_rtt(150)}', text)
+        self.assertIn('--adaptive', text)
         self.assertIn('--join', text)
 
     def test_the_relay_site_is_listed_measured_and_named_in_the_start(self):

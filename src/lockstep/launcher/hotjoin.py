@@ -320,11 +320,13 @@ class HotJoinOptions:
                               # few seconds longer at the handover); default: once X4 waits in its start menu
     fetch_delay: float = 0.0  # DIAGNOSTIC: seconds added after the download (a slow link: the early joiner's restart)
     window: int | None = None  # the game's measured fixed window (its host's join line, the master's start); None: the overlay's
+    adaptive: bool = False    # protocol 5 adaptive window (session.adaptive_tail); auto-adopted from session record when True
     running: object = None    # an X4 that already runs plays the slot (session.join_running; netlobby.InPlaceJoin): an
                               # early join only, and session.NotInPlace before anything changed when it cannot take it
     client_hook: object = None   # every line of the joiner's X4 log (session.Options.client_hook: the desync report)
     files: str | None = None     # HOST:PORT of the join file service when it is not at the relay's port number (a LAN or
                                  # direct game's own relay: the host's TCP lobby, 11 Dec); None: the relay's HOST:PORT
+    fresh: bool = False          # rejoiner opted to start fresh / pick a new start (Step 5)
 
 
 def files_address(o, host, port):
@@ -338,19 +340,25 @@ def files_address(o, host, port):
     return fhost, int(fport)
 
 
-def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None):
+def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None, start=None, fresh=False):
     """NGJOIN until the relay answers saved (or failed): the state's fields as a dict. Raises SystemExit. nonce: resume the
-    join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy)."""
+    join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy).
+    start / fresh: optional per-joiner gamestart pick and start-fresh flag (Step 5)."""
     join = join_tools()
+    if start and not re.fullmatch(r'[a-z0-9_]{1,64}', str(start)):
+        raise SystemExit(f'--start: invalid gamestart id {start!r}')
     nonce = nonce or secrets.token_hex(8)
     own = sock is None
     sock = sock or socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(interval)
     seen, req_t0 = None, time.monotonic()
     deadline = req_t0 + wait_s
+    msg_args = [slot, nonce]
+    if start or fresh:
+        msg_args += [str(start) if start else '-', '1' if fresh else '0']
     try:
         while time.monotonic() < deadline:
-            sock.sendto(join.message('NGJOIN', token, slot, nonce), (host, port))
+            sock.sendto(join.message('NGJOIN', token, *msg_args), (host, port))
             try:
                 data, _ = sock.recvfrom(2048)
             except (socket.timeout, ConnectionResetError):
@@ -554,7 +562,10 @@ class EarlyJoin:
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         t1 = time.monotonic()
-        state = request(host, port, o.token, slot, o.wait, log, nonce=nonce)
+        req_kw = {'nonce': nonce}
+        if o.start or o.fresh:
+            req_kw.update(start=o.start, fresh=o.fresh)
+        state = request(host, port, o.token, slot, o.wait, log, **req_kw)
         state['relay'] = o.relay
         state_file = self.folder / 'join/state.json'
         state_file.write_text(json.dumps(state, indent=1) + '\n')
@@ -609,12 +620,12 @@ def early_join(o, slot, recipe, log=print):
                                             game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
                                             steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
                                             player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
-                                            never_focus=o.never_focus, tile_skip=o.tile_skip, window=o.window,
+                                            never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
                                             client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
                                             config_extra=o.config_extra), log)
 
 
-def session_window(host, port, token, slot, window, runs, log=print):
+def session_window(host, port, token, slot, window, runs, log=print, adaptive=False):
     """The window this joiner runs: the host's measured one from its session record (joinfiles.SESSION_NAME) when
     --window is not given; a different --window is refused here, before X4 starts (the admission would refuse it as
     session_shape after the load: friendsaves, 5 Dec 2026). A host without the record (an older launcher): window as given."""
@@ -623,6 +634,9 @@ def session_window(host, port, token, slot, window, runs, log=print):
     Path(runs).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=runs) as folder:
         record = joinfiles.fetch_session(host, port, token, slot, folder)
+    if record and record.get('adaptive') and window is None:
+        log('join: the host runs protocol 5 adaptive window (its session record): this joiner takes it')
+        return None
     host_window = record.get('window') if record else None
     if host_window is None or type(host_window) is not int:
         return window
@@ -633,6 +647,16 @@ def session_window(host, port, token, slot, window, runs, log=print):
         raise SystemExit(f"--window {window} is not the host's window {host_window}: leave --window out (the joiner takes the "
                          "host's) or give the one the host's join line prints")
     return window
+
+
+def session_adaptive(host, port, token, slot, runs):
+    """True when the host's session record advertises protocol 5 adaptive window."""
+    import tempfile
+    from . import joinfiles
+    Path(runs).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runs) as folder:
+        record = joinfiles.fetch_session(host, port, token, slot, folder)
+    return bool(record and record.get('adaptive'))
 
 
 def hot_join(o, log=print):
@@ -647,8 +671,17 @@ def hot_join(o, log=print):
     recipe = recipe_tools().read_recipe(o.overlay)
     if recipe is None:
         raise SystemExit(f'{o.overlay}: not a play overlay with a recipe (tools/build_play_overlay.py)')
-    if o.slot is None:   # --start: the slots that play it, the first one the relay still holds open
-        candidates = slots_for_start(recipe, o.start)
+    if o.start and not re.fullmatch(r'[a-z0-9_]{1,64}', str(o.start)):
+        raise SystemExit(f'--start: invalid gamestart id {o.start!r}')
+    preassigned_start = False
+    if o.slot is None:   # --start: prefer slots pre-assigned to that start, else any joinable open/rejoin slot!
+        try:
+            candidates = slots_for_start(recipe, o.start)
+            preassigned_start = True
+        except SystemExit:
+            candidates = joinable_slots(recipe)
+            if not candidates:
+                raise
     elif o.slot not in joinable_slots(recipe):
         raise SystemExit(f'{o.overlay}: slot {o.slot} is not a joinable slot of this overlay (build_play_overlay.py --open '
                          'or --rejoin)')
@@ -658,19 +691,24 @@ def hot_join(o, log=print):
     if session.x4_running() and not o.same_pc and o.running is None:
         raise SystemExit('X4 is running; close it first')
     port = int(port)
-    o.window = session_window(*files_address(o, host, port), o.token, candidates[0], o.window, o.runs, log)
+    if not o.adaptive and o.window is None:
+        if session_adaptive(*files_address(o, host, port), o.token, candidates[0], o.runs):
+            o.adaptive = True
+    if not o.adaptive:
+        o.window = session_window(*files_address(o, host, port), o.token, candidates[0], o.window, o.runs, log)
     session_data = recipe.get('session') or {}
     if o.early and len(candidates) == 1 and str(session_data.get('seed', '')).isdigit():
         return early_join(o, candidates[0], recipe, log)
-    if o.running is not None:   # nothing asked or changed yet: the caller starts an X4 of its own
-        raise session.NotInPlace('an X4 that runs already takes an early join only (one slot, a session with a seed)')
     state = None
     for index, slot in enumerate(candidates):
         nonce = o.nonce or previous_nonce(o.runs, slot, o.relay)
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         try:
-            state = request(host, port, o.token, slot, o.wait, log, nonce=nonce)
+            req_kw = {'nonce': nonce}
+            if (o.start and not preassigned_start) or o.fresh:
+                req_kw.update(start=o.start, fresh=o.fresh)
+            state = request(host, port, o.token, slot, o.wait, log, **req_kw)
         except SystemExit as error:   # a slot another player took: the next one with the same start
             if 'slot_not_absent' not in str(error) or index + 1 == len(candidates):
                 raise SystemExit(f'{error}' + (f' (every open slot that plays {o.start} is taken)'
@@ -695,11 +733,19 @@ def hot_join(o, log=print):
     except BaseException:   # X4 never loads this join: the relay hears it at once (give_up)
         give_up(host, port, o.token, o.slot, state, state_file, log)
         raise
-    return session.join(session.JoinOptions(relay=o.relay, token=o.token, slot=o.slot, clients=recipe['players'],
-                                            arm_at=None, overlay=overlay, snapshot=save, width=o.width, height=o.height,
-                                            game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
-                                            steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
-                                            player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
-                                            never_focus=o.never_focus, tile_skip=o.tile_skip, window=o.window,
-                                            client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
-                                            config_extra=o.config_extra), log)
+    seed = None
+    if o.running is not None:
+        seed = int(session_data['seed']) if str(session_data.get('seed', '')).isdigit() else session.snapshot_seed(save)
+    try:
+        return session.join(session.JoinOptions(relay=o.relay, token=o.token, slot=o.slot, clients=recipe['players'],
+                                                arm_at=None, overlay=overlay, snapshot=save, width=o.width, height=o.height,
+                                                game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
+                                                steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
+                                                player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
+                                                never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
+                                                running=o.running, seed=seed,
+                                                client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
+                                                config_extra=o.config_extra), log)
+    except session.NotInPlace:
+        give_up(host, port, o.token, o.slot, state, state_file, log)
+        raise

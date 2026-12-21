@@ -407,7 +407,7 @@ class ManualWatchTests(HostWatchTests):
 
     def test_a_kept_x4_plays_the_drop_in_join_only_with_its_switch(self):
         from lockstep.launcher import netlobby
-        self.assertFalse(netlobby.again_join_on({}))
+        self.assertTrue(netlobby.again_join_on({}))
         self.assertTrue(netlobby.again_join_on({'X4MP_INPLACE_JOIN': '1'}))
         self.assertTrue(netlobby.again_join_on({'X4MP_ZERO_RESTART': '1'}))
         self.assertFalse(netlobby.again_join_on({'X4MP_INPLACE_JOIN': '0'}))
@@ -465,9 +465,11 @@ class ManualWatchTests(HostWatchTests):
             w.request(True)
             w.poll()
             self.assertEqual(self.words, ['1'], kwargs)                     # today's full resync
-        self.assertFalse(rejoin.join_resync_on({}))
+        self.assertTrue(rejoin.join_resync_on({}))
         self.assertTrue(rejoin.join_resync_on({'X4MP_JOIN_RESYNC': '1'}))
         self.assertTrue(rejoin.join_resync_on({'X4LS_JOIN_RESYNC': '1'}))
+        self.assertFalse(rejoin.join_resync_on({'X4MP_JOIN_RESYNC': '0'}))
+        self.assertFalse(rejoin.join_resync_on({'X4MP_HOTJOIN_RESYNC': '0'}))
         w = self.join_watch()                                               # a /restart is never a join resync
         w.request(True, restart=True)
         self.words.clear()

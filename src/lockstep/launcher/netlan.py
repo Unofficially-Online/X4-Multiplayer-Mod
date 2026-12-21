@@ -121,7 +121,8 @@ class GameHost:
         # the game runs, to a returning player by its name key first (slot_for), and kept so until the relay takes a join.
         self.rejoin_slots = frozenset()
         self.gone = set()
-        self.held_by = {}          # rejoin slot -> name key of the player who played it (its own slot when it returns)
+        self.vacated = {}          # slot -> monotonic time when dropped on relay (reclaimable by name_key / recyclable LRU)
+        self.held_by = {}          # open/rejoin slot -> name key of the player who played it (its own slot when it returns)
         self.told = None
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -189,11 +190,14 @@ class GameHost:
             self.played.add(slot)
 
     def relay_drop(self, slot):
-        """This PC's relay dropped `slot` (its DROP row: gone, kicked, never loaded): a join game's rejoin slot is free for
-        a late start from now on (its player's own first, by name key). Other slots: nothing (an ordinary game)."""
-        if slot not in getattr(self, 'rejoin_slots', ()) or getattr(self, 'late_start', None) is None:
+        """This PC's relay dropped `slot` (its DROP row: gone, kicked, never loaded): any rejoin or open slot is vacated
+        and free for a late start from now on (its previous player first by name_key, else recycled once dormant slots
+        are full)."""
+        droppable = set(getattr(self, 'rejoin_slots', ())) | set(getattr(self, 'open_slots', ()))
+        if slot == getattr(self, 'host_slot', 1) or slot not in droppable or getattr(self, 'late_start', None) is None:
             return
         self.gone.add(slot)
+        self.vacated[slot] = time.monotonic()
         self.played.discard(slot)
         self.late_given.pop(slot, None)
         player = self.players.pop(slot, None)   # a lobby connection of the dropped player (it rejoins with a new one)
@@ -453,6 +457,13 @@ class GameHost:
         why = game.build_refusal(game.local_build(), hello.get('x4'))
         if why:
             return why
+        raw_start = hello.get('start')
+        if raw_start is not None and raw_start != '':
+            if not isinstance(raw_start, str) or not re.fullmatch(r'[a-z0-9_]{1,64}', raw_start):
+                return 'invalid gamestart id'
+            allowed = getattr(self, 'allowed_starts', None)
+            if allowed and raw_start not in allowed:
+                return f'start {raw_start} is not available in this game'
         if not self.free_slots():
             if getattr(self, 'late_start', None) is not None:
                 if self.join_game():
@@ -463,17 +474,25 @@ class GameHost:
         return None
 
     def slot_for(self, hello):
-        """A joiner's slot: in a continued game the one its chat name had (the hello's name_key), when free; else the
-        first free slot no saved player's name holds (a new player's place: add-player, 9 Dec), else the first free one."""
+        """A joiner's slot: returning player by name_key first (unless fresh=True), then never-used dormant open slots,
+        then oldest vacated/recyclable slot."""
         free = self.free_slots()
         key = hello.get('name_key') if isinstance(hello, dict) else None
+        fresh = isinstance(hello, dict) and hello.get('fresh') is True
         held_by = getattr(self, 'held_by', {})
-        if isinstance(key, str) and key:
-            for slot in free:   # a continued game's saved player, or a join game's player who comes back
+        vacated = getattr(self, 'vacated', {})
+        if isinstance(key, str) and key and not fresh:
+            for slot in free:   # a continued game's saved player, or a returning player reclaiming their own slot
                 if self.slot_keys.get(slot) == key or held_by.get(slot) == key:
                     return slot
-        return next((slot for slot in free if not self.slot_keys.get(slot) and not held_by.get(slot)),
-                    next((slot for slot in free if not self.slot_keys.get(slot)), free[0]))
+        dormant = [slot for slot in free if slot not in vacated and not self.slot_keys.get(slot) and not held_by.get(slot)]
+        if dormant:
+            return dormant[0]
+        unowned = [slot for slot in free if not self.slot_keys.get(slot) and slot not in vacated]
+        if unowned:
+            return unowned[0]
+        recyclable = sorted((vacated.get(slot, 0.0), slot) for slot in free)
+        return recyclable[0][1]
 
     def admit(self, lines, ip, local, hello):
         slot = self.slot_for(hello)
@@ -481,9 +500,19 @@ class GameHost:
         answer = {'ok': True, 'slot': slot, 'clients': self.clients, 'token': self.token, 'kit': self.kit}
         if getattr(self, 'late_start', None) is not None and slot in self.late_slots():
             answer['late'] = True   # the game runs: this player joins it (its X4 takes no common load)
+        raw_start = hello.get('start') if isinstance(hello, dict) else None
+        if isinstance(raw_start, str) and raw_start:
+            answer['start'] = raw_start
+        if isinstance(hello, dict) and hello.get('fresh') is True:
+            answer['fresh'] = True
         key = hello.get('name_key') if isinstance(hello, dict) else None
-        if slot in getattr(self, 'rejoin_slots', ()) and isinstance(key, str) and key:
-            self.held_by[slot] = key   # its own slot when it comes back after a drop
+        was_vacated = slot in getattr(self, 'vacated', {})
+        getattr(self, 'vacated', {}).pop(slot, None)
+        if slot in (set(getattr(self, 'rejoin_slots', ())) | set(getattr(self, 'open_slots', ()))):
+            if isinstance(key, str) and key:
+                self.held_by[slot] = key   # its own slot when it comes back after a drop
+            elif was_vacated:
+                self.held_by.pop(slot, None)
         if self.session_pending and not legacy:
             answer['session_pending'] = True
             if self.manifest is not None:

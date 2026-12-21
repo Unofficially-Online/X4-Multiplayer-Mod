@@ -16,6 +16,7 @@ the join files) lives in the game's data folder and goes with the game."""
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -64,6 +65,7 @@ class RelaySettings:
     host_slot: int = 1       # relay --host-slot: a continued game hosted by its player K (hostslot, 7 Dec)
     stand_in: tuple = ()     # relay --stand-in: a continued game's saved players nobody joined, parked from tick 0
     p2p: bool = False        # relay --adaptive-p2p: an adaptive game whose recipe sets native_gate_p2p=true (the host's switch)
+    rejoin_slots: tuple = () # relay --rejoin: active slots 2..N that may drop/resync and hot-join back in place
 
     @property
     def present(self):
@@ -146,6 +148,12 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
         raise RecipeError('the recipe\'s open slots are not slot numbers')
     if sorted(set(opened)) != sorted(open_slots):
         raise RecipeError('the recipe\'s open slots are not the game\'s')
+    rejoined = recipe.get('rejoin', [])
+    if not isinstance(rejoined, list) or not all(type(slot) is int for slot in rejoined):
+        raise RecipeError('the recipe\'s rejoin slots are not slot numbers')
+    rejoined = sorted(set(rejoined))
+    if rejoined and (min(rejoined) < 2 or max(rejoined) > players or set(rejoined) & set(opened)):
+        raise RecipeError('the recipe\'s rejoin slots are out of range or overlap open slots')
     window = recipe.get('window')
     if not isinstance(window, list) or len(window) != 2 or not all(type(tick) is int for tick in window):
         raise RecipeError('the recipe has no pilot window')
@@ -161,21 +169,23 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
             raise RecipeError(f'{key} needs a relay option the master does not run')
     tick_hz = int_setting(sets, 'native_gate_tick_hz', TICK_RATES)
     tick_dynamic = tick_dynamic_setting(sets, tick_hz, bool(recipe.get('mixed_platform')))
-    # A drop-in game is protocol 4 (hot join), a mixed Windows/Linux one has no protocol 5 in the Linux gate, and a fixed
-    # window the recipe sets is what its clients run: the host's request is then not taken (its players' configs follow
-    # the start, which does not say adaptive).
+    # Hot-joinable games now support protocol 5 adaptive window + dynamic tick-rate via X4MJ SEC_ADAPT.
+    # Only mixed Windows/Linux games (no protocol 5 in the Linux gate) or recipes that explicitly pin a fixed
+    # lookahead stay on fixed protocol 4.
     recipe_window = set_value(sets, 'native_gate_lookahead')
-    fixed_only = bool(opened) or bool(recipe.get('mixed_platform'))
+    fixed_only = bool(recipe.get('mixed_platform'))
     if recipe_window == 'adaptive' and fixed_only:
-        raise RecipeError('an adaptive window needs a game without drop-in slots on one platform')
+        raise RecipeError('an adaptive window needs a game on one platform')
     if recipe_window == 'adaptive' or (adaptive and recipe_window is None and not fixed_only):
-        return RelaySettings(players=players, open_slots=(), ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz,
+        return RelaySettings(players=players, open_slots=tuple(sorted(set(opened))),
+                             ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz,
                              lookahead=session.adaptive_kmax(tick_dynamic=tick_dynamic), adaptive=True, tick_dynamic=tick_dynamic,
-                             p2p=set_value(sets, 'native_gate_p2p') == 'true')
+                             p2p=set_value(sets, 'native_gate_p2p') == 'true', rejoin_slots=tuple(rejoined))
     lookahead = int_setting(sets, 'native_gate_lookahead', range(1, LOOKAHEAD_MAX + 1))
     return RelaySettings(players=players, open_slots=tuple(sorted(set(opened))),
                          ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz, lookahead=lookahead, tick_dynamic=tick_dynamic,
-                         measured=bool(adaptive and opened and recipe_window is None and not recipe.get('mixed_platform')))
+                         measured=bool(adaptive and opened and recipe_window is None and not recipe.get('mixed_platform')),
+                         rejoin_slots=tuple(rejoined))
 
 
 def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, stall_drop_s=session.PLAY_STALL_DROP_S,
@@ -195,9 +205,11 @@ def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, s
     command += ['--allow-file', str(allow_file), '--journal-mb', str(JOURNAL_MB)]
     if getattr(settings, 'p2p', False) and settings.adaptive and '--adaptive-forward' in command and '--adaptive-p2p' not in command:
         command.append('--adaptive-p2p')   # the players' direct connections: the relay names the peers (no recipe folder here)
-    if settings.open_slots:
+    rejoin_slots = tuple(getattr(settings, 'rejoin_slots', ()) or ())
+    if settings.open_slots or rejoin_slots:
         given = ('--join-max-pause', '--join-catchup-limit')
-        command += hotjoin.relay_join_args(list(settings.open_slots), settings.present, given=given, observe=True)
+        command += hotjoin.relay_join_args(list(settings.open_slots), settings.present, given=given, observe=True,
+                                           rejoin=list(rejoin_slots))
         command += ['--join-max-pause', str(serve.join_pause_limit(0)), '--join-catchup-limit', str(join_catchup)]
     return command
 
@@ -223,6 +235,15 @@ def resync(relay, info):
         pass
 
 
+def resync_slot(relay, slot, info):
+    """The host asks for a single-player hot-join resync: one line 'resync-slot K <info>' for the relay."""
+    try:
+        with (Path(relay.run_dir) / CONTROL_FILE).open('a', encoding='ascii') as f:
+            f.write(f'resync-slot {int(slot)} {info}\n')
+    except OSError:
+        pass
+
+
 def serves_after_host(status_file):
     """The relay's status says the host left and the others are saving (relay --end-with-host, docs/NETPLAY.md "When the
     host leaves"): its game's end (the host's delete, its heartbeat gone) waits for it before the relay stops."""
@@ -233,6 +254,9 @@ def serves_after_host(status_file):
     return isinstance(status, dict) and bool(status.get('host_left')) and not status.get('failure') and not status.get('done')
 
 
+DROP_ROW = re.compile(r'NATIVE_GATE DROP slot=(\d+) tick=(\d+)')
+
+
 class MasterDropIn(serve.DropIn):
     """serve.DropIn without a lobby connection: the allow list, the open slots the relay reports taken, and the join
     files (verified, then served by joinfiles.FileService on the relay's port). Where serve asks the saver's launcher
@@ -241,24 +265,35 @@ class MasterDropIn(serve.DropIn):
     def __init__(self, run_dir, token, bind, port, open_slots, addresses, log):
         super().__init__(None, run_dir, token, bind, port, open_slots, addresses, log)
         self.poll_lock = threading.Lock()   # the sweep and a player's leave both read the relay's rows (one reader)
+        self.dropped_slots = set()          # slots dropped by the relay (NATIVE_GATE DROP): drained by Master.sync_relay_drops
 
     def poll(self):
-        """Follow the relay's join rows; True when a saver has a join to send (the lobby answers change)."""
+        """Follow the relay's join and drop rows; True when a saver has a join to send or a slot was vacated."""
         with self.poll_lock:
             return self._poll()
 
     def _poll(self):
         asked = False
         for line in self.relay_log.lines():
+            dropped = DROP_ROW.match(line)
+            if dropped:
+                slot = int(dropped.group(1))
+                with self.lock:
+                    self.taken.pop(slot, None)
+                    self.dropped_slots.add(slot)
+                self.log(f'relay: {line.strip()[:200]}')
+                asked = True
+                continue
             row = serve.JOIN_ROW.match(line)
             if not row:
                 continue
             slot = int(row.group(1))
             state = row.group(2)
-            if state in serve.TAKEN:
-                self.taken[slot] = state
-            elif state == 'failed':
-                self.taken.pop(slot, None)
+            with self.lock:
+                if state in serve.TAKEN:
+                    self.taken[slot] = state
+                elif state == 'failed':
+                    self.taken.pop(slot, None)
             self.log(f'relay: {line.strip()[:200]}')
             # The relay's ready row, not every saver's SAVED row: each present slot saves at T and writes its own package
             # (hotjoin.ReadyJoins; v0.26.5: the last SAVED row, the slower saver's, was taken, and the joiner refused it).
@@ -269,6 +304,13 @@ class MasterDropIn(serve.DropIn):
                     self.asked[tick] = (slot, saver, package_sha)
                 asked = True
         return asked
+
+    def take_drops(self):
+        """Drain slots the relay reported dropped (NATIVE_GATE DROP), sorted."""
+        with self.lock:
+            out = sorted(self.dropped_slots)
+            self.dropped_slots.clear()
+            return out
 
     def offer_packed(self, path):
         """A compressed package the master checked (server.unpack_join): offered before the raw one, so that a joiner
@@ -357,8 +399,9 @@ class RelayGame:
     def start(self):
         """Start the relay and wait until it listens; RelayError (and nothing left running) when it does not."""
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        if self.settings.open_slots:
-            self.dropin = MasterDropIn(self.run_dir, self.token, self.bind, self.port, self.settings.open_slots,
+        joinable = sorted({*self.settings.open_slots, *self.settings.rejoin_slots})
+        if joinable:
+            self.dropin = MasterDropIn(self.run_dir, self.token, self.bind, self.port, joinable,
                                        sorted(self.allowed), self.log)
         else:
             self.allow_file.write_text('', encoding='ascii')

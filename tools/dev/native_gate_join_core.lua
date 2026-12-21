@@ -11,8 +11,8 @@
 X4LAN_JOIN_CORE={}
 local K=X4LAN_JOIN_CORE
 K.VERSION=1
-K.OP={save_at=1,saved=2,failed=3,handover=4,abort=5}
-K.OPNAME={'save_at','saved','failed','handover','abort'}
+K.OP={save_at=1,saved=2,failed=3,handover=4,abort=5,start_pick=6}
+K.OPNAME={'save_at','saved','failed','handover','abort','start_pick'}
 K.REASONS={'not_armed','not_possible','save_failed','file_missing','capture','unsupported_module','package_write','busy','timeout',
  'mismatch','saver_disagree','joiner_lost','pause_too_long','refused_by_relay','platform','dropped'}
 K.SIZE={16,63,8,7,8}
@@ -37,6 +37,12 @@ function K.encode(r)
   local code;for i,name in ipairs(K.REASONS) do if name==r.reason then code=i end end
   if not code then return nil,'record_field' end
   h=h..string.format('%02x',code)
+ elseif op==K.OP.start_pick then
+  local s=r.start or ''
+  if type(s)~='string' or #s>64 or (s~='' and not s:match('^[a-z0-9_]+$')) then return nil,'record_field' end
+  local out={string.format('%02x%02x',r.fresh and 1 or 0,#s)}
+  for i=1,#s do out[#out+1]=string.format('%02x',s:byte(i)) end
+  h=h..table.concat(out)
  end
  return h
 end
@@ -46,9 +52,21 @@ function K.decode(h)
  if byte(h,1)~=K.VERSION then return nil,'join_version' end
  local op=byte(h,2)
  if not K.OPNAME[op] then return nil,'record_op' end
- if #h~=2*K.SIZE[op] then return nil,'record_length' end
  local r={op=K.OPNAME[op],slot=byte(h,3),tick=u(h,4,4)}
  if r.slot<1 or r.slot>8 then return nil,'record_field' end
+ if op==K.OP.start_pick then
+  if #h<18 then return nil,'record_length' end
+  local flags,slen=byte(h,8),byte(h,9)
+  if (flags~=0 and flags~=1) or slen>64 or #h~=2*(9+slen) then return nil,'record_length' end
+  local chars={}
+  for i=1,slen do chars[i]=string.char(byte(h,9+i)) end
+  local s=table.concat(chars)
+  if s~='' and not s:match('^[a-z0-9_]+$') then return nil,'record_field' end
+  r.fresh=(flags==1)
+  r.start=s
+  return r
+ end
+ if #h~=2*K.SIZE[op] then return nil,'record_length' end
  if op==K.OP.save_at then
   r.mask=byte(h,8)
   local n={};for i=16,9,-1 do n[#n+1]=h:sub(2*i-1,2*i) end
@@ -77,7 +95,7 @@ function K.client(o)
  assert(integer(o.slot,1,8) and type(o.log)=='function' and type(o.arm)=='function' and type(o.result)=='function' and
   type(o.handover)=='function','join client needs slot, log, arm, result and handover')
  -- save_ticks[T]: a SAVE_AT for save tick T was applied here (every client, in the mask or not: native_gate_world_hash_join).
- local C={armed=nil,outbox=nil,handovers={},aborted={},refusals=0,saves=0,save_ticks={}}  -- not 'refused': the multiplexer's optional callback name
+ local C={armed=nil,outbox=nil,handovers={},aborted={},start_picks={},refusals=0,saves=0,save_ticks={}}  -- not 'refused': the multiplexer's optional callback name
  local function refuse(tick,slot,why) C.refusals=C.refusals+1;o.log('JOIN_REFUSED tick='..tick..' slot='..slot..' reason='..why) end
  function C.apply(tick,inputs,clients)
   local receipt={}
@@ -86,7 +104,7 @@ function K.client(o)
    if hex and hex~='' then
     local r,why=K.decode(hex)
     if not r then refuse(tick,s,why)
-    elseif (r.op=='save_at' or r.op=='handover' or r.op=='abort') and r.slot~=s then refuse(tick,s,'control_outside_its_slot')
+    elseif (r.op=='save_at' or r.op=='handover' or r.op=='abort' or r.op=='start_pick') and r.slot~=s then refuse(tick,s,'control_outside_its_slot')
     elseif (r.op=='saved' or r.op=='failed') and r.slot==s then refuse(tick,s,'saver_record_in_joining_slot')
     else
      receipt[#receipt+1]=s..':'..r.op..':'..r.slot..':'..r.tick
@@ -111,6 +129,11 @@ function K.client(o)
       C.handovers[r.slot]=r.tick
       o.log(string.format('JOIN_HANDOVER tick=%d k=%d at=%d',tick,r.slot,r.tick))
       o.handover(r.slot,r.tick)
+     elseif r.op=='start_pick' then
+      C.start_picks[r.slot]={tick=r.tick,start=r.start or '',fresh=r.fresh==true}
+      o.log(string.format('JOIN_START_PICK tick=%d k=%d at=%d start=%s fresh=%d',tick,r.slot,r.tick,
+       (r.start and r.start~='') and r.start or '-',r.fresh and 1 or 0))
+      if o.start_pick then o.start_pick(r.slot,r.tick,r.start or '',r.fresh==true) end
      elseif r.op=='abort' then
       C.aborted[r.slot]=r.reason
       o.log(string.format('JOIN_ABORT tick=%d k=%d reason=%s',tick,r.slot,r.reason))

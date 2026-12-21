@@ -23,15 +23,15 @@ const SHA_BYTES: usize = 32;
 /// A section head's bytes: kind 4, count 4, bytes 8, SHA-256 32 (C's 48).
 const SECTION_HEAD_BYTES: usize = 48;
 
-/// The most sections a header may announce (C's literal 104 in the magic check).
-const SECTIONS_MAX: u32 = 104;
+/// The most sections a header may announce (C's literal 105 in the magic check).
+const SECTIONS_MAX: u32 = 105;
 
 /// The fixture actors whose views the GATE record holds (C's 12).
 const FIXTURE_ACTORS: u32 = 12;
 
 /// The last section each package version may hold, newest first (C's `last`); version 1 ends at LUA.
 const LAST_SECTION: [(u32, Part); 12] = [
-    (13, Part::Viewm),
+    (13, Part::Adapt),
     (12, Part::Gravq),
     (11, Part::Gravs),
     (10, Part::Bullet),
@@ -114,6 +114,7 @@ fn parts_by_kind() -> [Option<Part>; 128] {
     }
     parts[Part::Rrcs.kind() as usize] = Some(Part::Rrcs);
     parts[Part::Viewm.kind() as usize] = Some(Part::Viewm);
+    parts[Part::Adapt.kind() as usize] = Some(Part::Adapt);
     parts
 }
 
@@ -243,6 +244,11 @@ pub fn parse(data: &[u8], tables: TablesOut, why: &mut CText) -> bool {
         *why = CText::of(c"viewm_shape");
         return false;
     }
+    let adapt = tables.adapt_records(); // ADAPT: optional 1-record protocol-5 / dynamic tick-rate state
+    if !adapt.is_empty() && !adapt_shape(adapt) {
+        *why = CText::of(c"adapt_shape");
+        return false;
+    }
     if let Some(reason) = shapes_check::shapes(tables, version) {
         *why = reason;
         return false;
@@ -274,6 +280,26 @@ fn recycle_shape(payload: &[u8]) -> bool {
     padding.len() < 16 && padding.iter().all(|&b| b == 0)
 }
 
+/// Optional ADAPT section holds exactly one valid protocol-4/5 adaptive + dynamic tick-rate snapshot.
+fn adapt_shape(records: &[super::records::AdaptRecord]) -> bool {
+    if records.len() != 1 {
+        return false;
+    }
+    let a = &records[0];
+    if (a.protocol_version != 4 && a.protocol_version != 5) || (a.flags & !0xf) != 0 || a.follows > 1 {
+        return false;
+    }
+    if a.protocol_version == 5 {
+        return (1..=24).contains(&a.kmax)
+            && (1..=1_000_000).contains(&a.epoch)
+            && (1..=a.kmax + 1).contains(&a.lag)
+            && a.k == a.lag - 1
+            && (1..=30).contains(&a.pilot_delay)
+            && (20..=120).contains(&a.tick_hz);
+    }
+    true
+}
+
 #[cfg(test)]
 mod recycle_tests {
     /// Accept only the shortest zero padding for the saved recycling state.
@@ -288,5 +314,38 @@ mod recycle_tests {
         assert!(super::recycle_shape(&records));
         records[31] = 1;
         assert!(!super::recycle_shape(&records));
+    }
+
+    #[test]
+    fn validate_adapt_section_shape() {
+        use super::super::records::AdaptRecord;
+        let ok5 = AdaptRecord {
+            entry_start: 100,
+            cursor: 105,
+            tick_rate_epoch: 2,
+            tick_rate_start: 60,
+            protocol_version: 5,
+            kmax: 8,
+            epoch: 3,
+            k: 4,
+            lag: 5,
+            pilot_delay: 6,
+            dropped_mask: 0,
+            follows: 1,
+            tick_hz: 60,
+            flags: 0x3,
+        };
+        assert!(super::adapt_shape(&[ok5]));
+        assert!(!super::adapt_shape(&[]));
+        assert!(!super::adapt_shape(&[ok5, ok5]));
+        assert!(!super::adapt_shape(&[AdaptRecord { k: 3, ..ok5 }])); // k != lag - 1
+        assert!(!super::adapt_shape(&[AdaptRecord { epoch: 0, ..ok5 }]));
+        assert!(!super::adapt_shape(&[AdaptRecord { lag: 10, k: 9, ..ok5 }])); // lag > kmax + 1
+        assert!(!super::adapt_shape(&[AdaptRecord { pilot_delay: 31, ..ok5 }]));
+        assert!(!super::adapt_shape(&[AdaptRecord { tick_hz: 10, ..ok5 }]));
+        assert!(!super::adapt_shape(&[AdaptRecord { flags: 0x10, ..ok5 }]));
+        assert!(!super::adapt_shape(&[AdaptRecord { protocol_version: 3, ..ok5 }]));
+        let ok4 = AdaptRecord { protocol_version: 4, epoch: 0, pilot_delay: 0, flags: 0x2, ..ok5 };
+        assert!(super::adapt_shape(&[ok4]));
     }
 }

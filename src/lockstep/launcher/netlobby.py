@@ -273,12 +273,16 @@ AGAIN_JOIN_SWITCH = 'X4MP_INPLACE_JOIN'   # '1': an X4 kept from the last round 
 
 
 def again_join_on(environ=None):
-    """Whether a kept X4 plays a drop-in join / join-resync in place (X4MP_INPLACE_JOIN=1 or X4MP_ZERO_RESTART=1)."""
+    """Whether a kept X4 plays a drop-in join / join-resync in place (default ON; opt-out X4MP_INPLACE_JOIN=0 or
+    X4MP_ZERO_RESTART=0)."""
     env = os.environ if environ is None else environ
     raw = str(env.get(AGAIN_JOIN_SWITCH, '')).strip()
     if raw:
         return raw == '1'
-    return zero_restart_on(env)
+    zr = str(env.get(ZERO_RESTART_SWITCH, '')).strip()
+    if zr:
+        return zr == '1'
+    return True
 
 
 def inplace_on(environ=None):
@@ -905,10 +909,10 @@ class LobbyGame:
         except x4mem.Refused as error:
             raise SystemExit(f'its seed cannot be told ({error})') from None
 
-    def take_join(self, overlay, slot, port, token, clients, relay_host, seed, window=None):
-        """A drop-in join played by this X4 without a restart (session.join_running): the early joiner's overlay (its
-        save comes later, staged by hotjoin.EarlyJoin) as take() takes a session, the session's config (slot, relay, no arm
-        time). The page runs them when the flow says 'session'. False, with nothing changed, when it cannot."""
+    def take_join(self, overlay, slot, port, token, clients, relay_host, seed, window=None, adaptive=False, snapshot=None):
+        """A drop-in join played by this X4 without a restart (session.join_running): either an early joiner's overlay
+        (save staged later by hotjoin.EarlyJoin) or a late hot-joiner's overlay + save (snapshot staged immediately).
+        False, with nothing changed, when it cannot."""
         with self.lock:
             if self.proc is None or self.proc.poll() is not None or self.target is None:
                 return False
@@ -922,8 +926,10 @@ class LobbyGame:
                 return False
             try:
                 files = self.install_in_place(overlay, seed)
+                if snapshot is not None:
+                    profile.stage(self.profile_id, Path(snapshot), game=self.view)
                 config = lobby.session_config(overlay, files, slot, port, token, clients, self.profile_id, None, relay_host,
-                                              adaptive=False, window=window,   # a drop-in join: protocol 4 (hot join)
+                                              adaptive=bool(adaptive), window=window,
                                               chat_name=player_name(self.o, self.profile_id)[0] or None,
                                               chat_keys=chat_key_lines(self.o, self.profile_id, self.log),
                                               timelines=timelines.own_line(self.log), hosted_rows=self.hosted_rows)
@@ -937,7 +943,7 @@ class LobbyGame:
                 self.log(f'lobby: the drop-in join starts X4 again: {type(error).__name__}: {error}')
                 return False
             self.files = files
-            self.form = Form(overlay, None, clients)
+            self.form = Form(overlay, Path(snapshot) if snapshot is not None else None, clients)
             self.log(f'lobby: X4 pid {self.proc.pid} plays the drop-in slot {slot} in place: no restart')
             return True
 
@@ -3006,19 +3012,25 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
         flow.state.stick(restart=state)
     # the save this game was continued from: a /restart takes it while the run has no save of its own
     origin = rejoin.origin_entry(getattr(start, 'snapshot', None), log) if role == 'host' else None
-    # the join resync (rejoin.JOIN_SWITCH): a join game on this PC's own relay sends the other players back into it
+    # Hot-join resync (rejoin.JOIN_SWITCH / HOTJOIN_RESYNC_ENV): any non-host rejoin/open slot on this PC's relay
+    # OR on the master's relay (via info['tell_slot']) can be dropped alone and hot-joined back in place!
     join_slots, tell_slot = (), None
-    if role == 'host' and relay is not None and not info.get('off') and info.get('join_ok', True) is not False:
+    if role == 'host' and not info.get('off') and info.get('join_ok', True) is not False:
         host_slot = getattr(start, 'host_slot', 1) or 1
-        join_slots = tuple(k for k in recipe_rejoin(getattr(start, 'overlay', None)) if k != host_slot) \
-            if getattr(start, 'overlay', None) else ()
-        tell_slot = control_slot_teller(run_dir / session.RELAY_CONTROL, log) if join_slots else None
+        rejoin_set = set(recipe_rejoin(getattr(start, 'overlay', None))) if getattr(start, 'overlay', None) else set()
+        open_set = {int(k) for k in (getattr(start, 'open_slots', ()) or info.get('open') or ()) if str(k).isdigit()}
+        join_slots = tuple(sorted(k for k in (rejoin_set | open_set) if k != host_slot))
+        if join_slots:
+            if relay is not None:
+                tell_slot = control_slot_teller(run_dir / session.RELAY_CONTROL, log)
+            elif callable(info.get('tell_slot')):
+                tell_slot = info['tell_slot']
     return rejoin.Watch(role, run_dir, start.arm_at, log, tell=tell, where=info.get('where'),
                         show=show, own_relay=relay is not None, off=info.get('off'), share=share, origin=origin,
                         echo=role == 'host' and bool(info.get('echo')),
                         origin_walk=role == 'host' and rejoin.by_restart(getattr(start, 'snapshot', None)),
                         on_saved=getattr(getattr(flow, 'backend', None), 'prepare_ahead', None) if role == 'host' else None,
-                        join_slots=join_slots, tell_slot=tell_slot)
+                        join_slots=join_slots, tell_slot=tell_slot, player_names=info.get('names'))
 
 
 class InPlaceJoin:
@@ -3035,8 +3047,9 @@ class InPlaceJoin:
         # reads from here on (J5 14 Dec: it took the old 'session ended (resync)' row for the drop-in's end at once)
         self.log_from = log_size(lobby_game.log_path) if getattr(lobby_game, 'again', False) else None
 
-    def take(self, overlay, slot, port, token, clients, relay_host, seed, window=None):
-        return self.game.take_join(overlay, slot, port, token, clients, relay_host, seed, window=window)
+    def take(self, overlay, slot, port, token, clients, relay_host, seed, window=None, adaptive=False, snapshot=None):
+        return self.game.take_join(overlay, slot, port, token, clients, relay_host, seed, window=window,
+                                   adaptive=adaptive, snapshot=snapshot)
 
     def started(self):   # the page runs the session's config and files (the probe waits in the start menu)
         self.flow.session_running(run_dir=None, tick=lambda: 0)
@@ -3075,7 +3088,9 @@ def late_join(o, flow, lobby_game, start, log):
         same_pc = others_running(lobby_game) if in_place else session.x4_running()   # another player's X4 on this PC
         files_port = int(getattr(start, 'files_port', 0) or 0)   # a host's own relay: its join files from its lobby port
         return hotjoin.HotJoinOptions(relay=f'{start.relay_host}:{start.port}', token=start.token, slot=start.slot,
-                                      window=start.window,
+                                      start=getattr(start, 'join_start', '') or None,
+                                      fresh=bool(getattr(start, 'join_fresh', False)),
+                                      adaptive=bool(getattr(start, 'adaptive', False)), window=start.window,
                                       files=f'{start.relay_host}:{files_port}' if files_port else None,
                                       overlay=Path(start.overlay).resolve(), offer_wait=LATE_OFFER_WAIT_S, width=o.width,
                                       height=o.height, game=o.game, lanes=o.lanes, runs=o.runs,

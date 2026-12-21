@@ -66,4 +66,8 @@ static unsigned char *volatile *pslot_post_cell[PILOT_SLOTS + 1]; /* the entry s
 static unsigned char *pslot_post_saved[PILOT_SLOTS + 1]; /* what the entry held before */
 static volatile LONG64 pslot_post_swaps, pslot_post_same, pslot_post_taken, pslot_post_unreadable,
         pslot_post_lost;
+/* Absent/recycled slot whose ship was destroyed before enroll_late: bit k-1 hands it to pilot_death's respawn
+ * instead of stopping with 161 (absent_ship_lost) when pilot_death respawn is armed. */
+static int pslot_respawn_armed;
+static unsigned pslot_absent_lost_mask;
 static volatile LONG64 pslot_post_held, pslot_post_dropped;

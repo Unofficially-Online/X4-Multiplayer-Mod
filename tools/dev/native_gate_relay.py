@@ -1286,8 +1286,18 @@ class Barrier:
                     if not self.diverged:
                         self.split_start = tick   # the newest split's first step (NGSYNC's split field)
                     if not self.diverged or tick-self.last_notice >= DESYNC_REPEAT:
+                        extra = ''
+                        if len(self.slots) >= 3:
+                            extra = f' active={len(self.slots)}'
+                            by_digest = {}
+                            for s in self.slots:
+                                by_digest.setdefault(rows[s]['digest'], []).append(s)
+                            host_group = len(by_digest.get(rows[1]['digest'], ()))
+                            best_other = max((len(g) for d, g in by_digest.items() if d != rows[1]['digest']), default=0)
+                            if best_other > host_group:
+                                extra += ' host_outlier=1'
                         self.notices.append(f'NATIVE_GATE DESYNC tick={tick} slots={",".join(map(str, differing))} '
-                                            f'first={self.mismatches[0]} mismatches={len(self.mismatches)}')
+                                            f'first={self.mismatches[0]} mismatches={len(self.mismatches)}{extra}')
                         self.last_notice = tick
                     self.diverged = True
             else:
@@ -2513,8 +2523,8 @@ def main():
     if args.peer_window is not None and args.adaptive: p.error('--peer-window extends protocol 4; --adaptive is protocol 5')
     # The crypto relay drops every unsealed datagram, NGPHELLO too; a sealed address exchange is not built yet.
     if args.peer_window is not None and args.wire_crypto: p.error('--peer-window with --wire-crypto: the sealed peer address exchange is not built')
-    if args.join and (args.adaptive or args.wire_crypto or args.live_inputs or args.peer_window is not None):
-        p.error('--join covers protocols 3 and 4 without --adaptive, --wire-crypto, --live-inputs or --peer-window')
+    if args.join and (args.wire_crypto or args.live_inputs or args.peer_window is not None):
+        p.error('--join covers protocols 3, 4 and 5 (--adaptive) without --wire-crypto, --live-inputs or --peer-window')
     if (args.absent or args.join_savers or args.rejoin or args.join_observe) and not args.join:
         p.error('--absent, --join-savers, --rejoin and --join-observe need --join')
     if args.rejoin and not args.stall_drop_ms: p.error('--rejoin needs --stall-drop-ms')
@@ -2605,27 +2615,68 @@ def main():
                 print('NATIVE_GATE RELAY REPLAY forward=off (a replay serves the journal: no forwarded copies)', flush=True)
         elif args.replay_plan:
             p.error('--replay-plan needs --replay-journal')
-        try:
-            barrier = (JournalReplayBarrier if replay else AdaptiveBarrier)(args.token, **replay, ticks=args.ticks, hold_tick=args.hold_tick,
-                                      hold_seconds=args.hold_seconds, relative_real=args.relative_real,
-                                      observe=args.observe, clients=args.clients, remote=bool(allowed), kmax=args.lookahead,
-                                      kmin=args.adaptive_min, tick_hz=args.tick_hz, target_hz=args.adaptive_target_hz,
-                                      samples=args.adaptive_samples, margin_ms=args.adaptive_margin_ms,
-                                      measure_seconds=args.adaptive_measure_seconds, changes=args.adaptive_changes,
-                                      decrease=args.adaptive_decrease, headroom=args.adaptive_headroom,
-                                      interval_seconds=args.adaptive_interval, stall_report_ms=args.stall_report_ms,
-                                      stall_drop_ms=args.stall_drop_ms, slack=args.adaptive_slack,
-                                      pilot_max=args.adaptive_pilot_max, raise_settle=args.adaptive_raise_settle,
-                                      forward=args.adaptive_forward, forward_max=args.adaptive_forward_window, early=args.adaptive_early, delay=args.adaptive_delay,
-                                      delay_pace_loss=None if args.adaptive_delay_pace_loss < 0 else args.adaptive_delay_pace_loss,
-                                      busy_drop_ms=args.stall_busy_ms if args.stall_drop_ms else 0.0,
-                                      grace_ms=args.stall_grace_ms if args.stall_drop_ms else 0.0,
-                                      **({'load_alive_drop_ms': args.load_alive_drop_ms}
-                                         if args.load_alive_drop_ms is not None else {}),
-                                      **({'stand_in': stand_in} if stand_in else {}),
-                                      **({'rate_120hz': True} if rate_120hz else {}),
-                                      **({'p2p': True, 'p2p_pairs': p2p_pairs} if args.adaptive_p2p and not replay else {}))
-        except ValueError as error: p.error(f'--adaptive: {error}')
+        if args.join:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from native_gate_join import AdaptiveJoinBarrier
+            if replay:
+                p.error('--adaptive --join cannot combine with --replay-journal')
+            try:
+                absent = [int(v) for v in args.absent.split(',') if v.strip()]
+                savers = [int(v) for v in args.join_savers.split(',') if v.strip()]
+                rejoin = [int(v) for v in args.rejoin.split(',') if v.strip()]
+                gone = [int(v) for v in args.gone_at_start.split(',') if v.strip()]
+                barrier = AdaptiveJoinBarrier(
+                    args.token, absent=absent, rejoin=rejoin, gone_at_start=gone, load_drop_ms=args.load_drop_ms,
+                    ticks=args.ticks, hold_tick=args.hold_tick, hold_seconds=args.hold_seconds,
+                    relative_real=args.relative_real, observe=args.observe, clients=args.clients, remote=bool(allowed),
+                    kmax=args.lookahead, kmin=args.adaptive_min, tick_hz=args.tick_hz, target_hz=args.adaptive_target_hz,
+                    samples=args.adaptive_samples, margin_ms=args.adaptive_margin_ms,
+                    measure_seconds=args.adaptive_measure_seconds, changes=args.adaptive_changes,
+                    decrease=args.adaptive_decrease, headroom=args.adaptive_headroom,
+                    interval_seconds=args.adaptive_interval, stall_report_ms=args.stall_report_ms,
+                    stall_drop_ms=args.stall_drop_ms, slack=args.adaptive_slack,
+                    pilot_max=args.adaptive_pilot_max, raise_settle=args.adaptive_raise_settle,
+                    forward=args.adaptive_forward, forward_max=args.adaptive_forward_window, early=args.adaptive_early,
+                    delay=args.adaptive_delay,
+                    delay_pace_loss=None if args.adaptive_delay_pace_loss < 0 else args.adaptive_delay_pace_loss,
+                    busy_drop_ms=args.stall_busy_ms if args.stall_drop_ms else 0.0,
+                    grace_ms=args.stall_grace_ms if args.stall_drop_ms else 0.0,
+                    **({'load_alive_drop_ms': args.load_alive_drop_ms} if args.load_alive_drop_ms is not None else {}),
+                    **({'stand_in': stand_in} if stand_in else {}),
+                    **({'rate_120hz': True} if rate_120hz else {}),
+                    **({'p2p': True, 'p2p_pairs': p2p_pairs} if args.adaptive_p2p else {}),
+                    join_options={'lead': args.join_lead, 'handover_gap': args.join_handover_gap,
+                                  'handover_lead': args.join_handover_lead, 'max_pause': args.join_max_pause,
+                                  'catchup_limit': args.join_catchup_limit, 'joiner_timeout': args.join_joiner_timeout,
+                                  'converge_limit': args.join_converge_limit, 'catchup_pace': args.join_catchup_pace,
+                                  'savers': savers or None, 'observe': args.join_observe,
+                                  'save_at': args.join_save_at or None})
+            except ValueError as error: p.error(f'--adaptive --join: {error}')
+            print(f'NATIVE_GATE RELAY JOIN absent={",".join(map(str, sorted(barrier.absent))) or "none"} protocol=5'
+                  + (f' rejoin={",".join(map(str, sorted(barrier.rejoin))) or "none"} stall_drop_ms={args.stall_drop_ms:g}'
+                     if args.stall_drop_ms else '')+(' join_observe=1 diagnostic=join_observe' if args.join_observe else ''), flush=True)
+        else:
+            try:
+                barrier = (JournalReplayBarrier if replay else AdaptiveBarrier)(args.token, **replay, ticks=args.ticks, hold_tick=args.hold_tick,
+                                          hold_seconds=args.hold_seconds, relative_real=args.relative_real,
+                                          observe=args.observe, clients=args.clients, remote=bool(allowed), kmax=args.lookahead,
+                                          kmin=args.adaptive_min, tick_hz=args.tick_hz, target_hz=args.adaptive_target_hz,
+                                          samples=args.adaptive_samples, margin_ms=args.adaptive_margin_ms,
+                                          measure_seconds=args.adaptive_measure_seconds, changes=args.adaptive_changes,
+                                          decrease=args.adaptive_decrease, headroom=args.adaptive_headroom,
+                                          interval_seconds=args.adaptive_interval, stall_report_ms=args.stall_report_ms,
+                                          stall_drop_ms=args.stall_drop_ms, slack=args.adaptive_slack,
+                                          pilot_max=args.adaptive_pilot_max, raise_settle=args.adaptive_raise_settle,
+                                          forward=args.adaptive_forward, forward_max=args.adaptive_forward_window, early=args.adaptive_early, delay=args.adaptive_delay,
+                                          delay_pace_loss=None if args.adaptive_delay_pace_loss < 0 else args.adaptive_delay_pace_loss,
+                                          busy_drop_ms=args.stall_busy_ms if args.stall_drop_ms else 0.0,
+                                          grace_ms=args.stall_grace_ms if args.stall_drop_ms else 0.0,
+                                          **({'load_alive_drop_ms': args.load_alive_drop_ms}
+                                             if args.load_alive_drop_ms is not None else {}),
+                                          **({'stand_in': stand_in} if stand_in else {}),
+                                          **({'rate_120hz': True} if rate_120hz else {}),
+                                          **({'p2p': True, 'p2p_pairs': p2p_pairs} if args.adaptive_p2p and not replay else {}))
+            except ValueError as error: p.error(f'--adaptive: {error}')
         if args.adaptive_p2p and replay:
             print('NATIVE_GATE RELAY REPLAY p2p=off (a replay serves the journal: no direct copies)', flush=True)
         elif p2p_pairs:

@@ -527,16 +527,17 @@ def early_switch(environ):
 
 PILOT_EARLY = early_switch(os.environ)
 # Overlay settings that need a fixed window (the probe refuses them with native_gate_lookahead = 'adaptive', or they are
-# protocol 3/4 only: hot join, wire crypto, peer links), and a mixed Windows/Linux session (no protocol 5 in the Linux gate).
+# protocol 3/4 only: wire crypto, peer links), and a mixed Windows/Linux session (no protocol 5 in the Linux gate).
+# Hot join (native_gate_join) supports protocol 5 adaptive window + dynamic tick-rate via X4MJ SEC_ADAPT.
 FIXED_WINDOW_KEYS = ('native_gate_lookahead', 'native_gate_lookahead_max', 'native_gate_pilot_delay',
                      'native_gate_pilot_predict', 'native_gate_player_orders', 'native_gate_wire_crypto',
-                     'native_gate_peer_window', 'native_gate_join')
+                     'native_gate_peer_window')
 
 
 def adaptive_window(overlay, open_slots=(), solo=None):
     """Whether a play session of this overlay runs the adaptive window (relay --adaptive, clients
     native_gate_lookahead = 'adaptive'). X4LS_FIXED_WINDOW=1 keeps the fixed window (a comparison run)."""
-    if open_slots or solo is not None or os.environ.get('X4LS_FIXED_WINDOW'):
+    if solo is not None or os.environ.get('X4LS_FIXED_WINDOW'):
         return False
     overlay = Path(overlay)
     try:
@@ -545,8 +546,8 @@ def adaptive_window(overlay, open_slots=(), solo=None):
         text = (overlay / 'ui/config.lua.append').read_text()
     except (OSError, ValueError):
         return False
-    if not isinstance(recipe, dict) or recipe.get('open') or recipe.get('rejoin') or recipe.get('mixed_platform'):
-        return False   # (a join game, open or rejoin slots: protocol 4's join path, a fixed window)
+    if not isinstance(recipe, dict) or recipe.get('mixed_platform'):
+        return False
     return fixed_window_reason(text) is None
 
 
@@ -1576,7 +1577,8 @@ def run(o: Options, log=print):
             served = sorted({*opened, *o.rejoin_slots})
             files = joinfiles.FileService(token, o.bind, port, allow=o.allow_from, slots=served).start()
             files.offer(joinfiles.SESSION_NAME, joinfiles.write_session(run_dir / 'join-session.json', o.window, o.clients,
-                                                                        o.tick_hz or overlay_tick_hz(o.overlay)))   # a joiner's window
+                                                                        o.tick_hz or overlay_tick_hz(o.overlay),
+                                                                        adaptive=bool(o.adaptive)))   # a joiner's window/protocol
             save_dirs = {k: profile.profile_dir(profile.PROFILES[k - 1]) / 'save' for k in local}
             hosting = hotjoin.HostJoins(files, save_dirs, log)
             o.relay_hook = hosting.line
@@ -1902,22 +1904,25 @@ def join_view(lanes, slot, arm_at=None):
 def join_running(o: JoinOptions, log=print):
     """join's slot played by an X4 that already runs: x4ls lobby's X4 in the multiplayer profile, waiting on its
     Multiplayer page with a session of the same release (netlobby.InPlaceJoin). o.running gives:
-      take(overlay, slot, port, token, clients, relay_host, seed) -> bool: the overlay's runtime files and the session's
-        config into its extension (False: its start-time files or its seed differ: NotInPlace, nothing changed);
+      take(overlay, slot, port, token, clients, relay_host, seed[, snapshot=...]) -> bool: the overlay's runtime files,
+        optional join snapshot, and the session's config into its extension (False: NotInPlace, nothing changed);
       started(): the page runs the config and the overlay's files (the probe, in the start menu);
-      view, profile_id, proc, lane: what the early join and the monitor need (its log is x4ls-c<lane>.log).
-    No X4 starts, no view is made and none is removed: the lobby owns them. An early join only (o.early): the probe waits
-    in the start menu for the staged join files."""
+      view, profile_id, proc, lane: what the early/late join and the monitor need (its log is x4ls-c<lane>.log).
+    No X4 starts, no view is made and none is removed: the lobby owns them. Supports both early joins (o.early stages
+    files while X4 waits in the start menu) and late hot-joins (o.snapshot staged directly into the running X4)."""
     host, _, port = o.relay.rpartition(':')
     if not IPV4.fullmatch(host) or not port.isdigit() or not 0 < int(port) < 65536:
         raise SystemExit('--relay must be HOST:PORT with a dotted IPv4 host')
     if not re.fullmatch(r'[0-9a-f]{32}', o.token):
         raise SystemExit('--token must be the 32 hex digits the host printed')
-    if not 2 <= o.slot <= o.clients <= len(profile.PROFILES) or o.early is None or o.seed is None:
-        raise NotInPlace("an X4 that runs already takes an early join of a slot 2..clients with the session's seed only")
+    if not 2 <= o.slot <= o.clients <= len(profile.PROFILES) or o.seed is None or (o.early is None and o.snapshot is None):
+        raise NotInPlace("an X4 that runs already takes a join of slot 2..clients with the session's seed and save")
     running = o.running
     extension.verify_overlay(o.overlay)
-    if not running.take(o.overlay, o.slot, int(port), o.token, o.clients, host, o.seed, window=o.window):
+    take_kwargs = {'window': o.window, 'adaptive': o.adaptive}
+    if o.snapshot is not None:
+        take_kwargs['snapshot'] = o.snapshot
+    if not running.take(o.overlay, o.slot, int(port), o.token, o.clients, host, o.seed, **take_kwargs):
         raise NotInPlace('the running X4 cannot take this overlay in place')
     run_dir = o.run_dir or o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-join{o.slot}')
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1927,14 +1932,16 @@ def join_running(o: JoinOptions, log=print):
                    height=o.height, timeout=o.timeout, play=True, close_when_over=o.close_when_over,
                    ended_waits=o.player_closes, client_hook=o.client_hook, own_window=o.own_settings is not None)
     log(f'client {o.slot}: the running X4 pid {running.proc.pid} (profile {running.profile_id}) plays it, relay '
-        f'{host}:{port}; it waits in its start menu for the join files')
+        f'{host}:{port}; ' + ('it waits in its start menu for the join files' if o.early is not None else 'loading join save in place'))
     running.started()
-    o.early(running.view, running.profile_id, running.proc, log)
+    if o.early is not None:
+        o.early(running.view, running.profile_id, running.proc, log)
     play.alive_to = (host, int(port), o.token, {running.lane: o.slot})   # busy is not gone (Alive)
     kept = getattr(running, 'log_from', None)   # a kept X4's earlier session rows are not this join's (InPlaceJoin)
     result = monitor_play(play, run_dir, None, [(running.lane, running.profile_id, running.proc)], log,
                           **({'log_from': {running.lane: kept}} if kept is not None else {}))
-    result.update(overlay=str(o.overlay), snapshot=None, slot=o.slot, relay=o.relay, run_dir=str(run_dir), in_place=True)
+    result.update(overlay=str(o.overlay), snapshot=str(o.snapshot) if o.snapshot is not None else None,
+                  slot=o.slot, relay=o.relay, run_dir=str(run_dir), in_place=True)
     perf_rollup = perflog.summarize_report(run_dir, Path(o.runs).parent)
     if perf_rollup:
         result['perf'] = perf_rollup

@@ -2023,20 +2023,20 @@ class DropIn(FlowCase):
         self.assertEqual(game['name'], '1+1-player game')
 
     def test_a_server_game_asks_for_the_window_of_its_ping_target(self):
-        # x4ls server --ping-target 200: the drop-in game asks for the master's measured window (adaptive=True) with every
-        # site's ping raised to the target; without the target it keeps today's k=1 (no ask, the measured pings as they are)
+        # x4ls server --ping-target 200: every site's ping is raised to the target (without it, measured pings stay as they are);
+        # with Step 2 adaptive hot-join support, drop-in server games request protocol-5 adaptive=True in both cases.
         import os
         base = self.root
-        for target, asked in (('200', True), ('', False)):
+        for target, raised in (('200', True), ('', False)):
             self.root = base / f'srv{target or 0}'
             self.root.mkdir()
             master = fakes.FakeMaster()
-            with mock.patch.dict(os.environ, {'X4LS_SERVER_PING_TARGET': target}),                     mock.patch.object(netplay, 'site_pings', return_value={'eu': 31.0}):
+            with mock.patch.dict(os.environ, {'X4LS_SERVER_PING_TARGET': target}), mock.patch.object(netplay, 'site_pings', return_value={'eu': 31.0}):
                 host, _ = self.drop_in_host(master, request='HOST|0|1+1|Srv')
                 self.assertIsNotNone(host.take_start(timeout=10), host.logs[-5:])
             game = next(iter(master.games.values()))
-            self.assertEqual(game['adaptive'], asked, target)
-            self.assertEqual(game['pings'], {'eu': 200.0} if asked else {'eu': 31.0}, target)
+            self.assertTrue(game['adaptive'], target)
+            self.assertEqual(game['pings'], {'eu': 200.0} if raised else {'eu': 31.0}, target)
             # the next host takes the same port: this one ends first (on Linux a port still held is refused)
             host.end_session()
             host.cancel()

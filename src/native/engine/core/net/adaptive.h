@@ -40,6 +40,9 @@
 /* ---- State ---- */
 
 #include "core/net/adaptive/types.h"
+#ifndef JOIN_UNSEALED_OK
+#define JOIN_UNSEALED_OK(source) (0)
+#endif
 static unsigned adapt_kmax; /* largest window this client follows (rings hold kmax+1) */
 static unsigned adapt_epoch, adapt_mask; /* entries held; dropped slots so far */
 static adapt_entry adapt_entries[ADAPT_ENTRIES];
@@ -490,15 +493,23 @@ static unsigned adapt_permit_receive(const char *reply, size_t length, uint64_t 
     }
     const char *own = "";
     if (!gap) {
-        const lookahead_report *r = &lookahead_reports[source % LOOKAHEAD_RING];
-        if (source >= tick || source > completed || tick - source > adapt_kmax + 1 || !r->used ||
-            r->tick != source) {
-            adapt_why = "source_window";
-            return LOOKAHEAD_STOP_AHEAD;
-        }
-        own = r->blob;
-        if (adapt_replay) {
+        if (JOIN_UNSEALED_OK(source)) {
+            if (source >= tick || tick - source > adapt_kmax + 1) {
+                adapt_why = "source_window";
+                return LOOKAHEAD_STOP_AHEAD;
+            }
             own = gate_proposal_any;
+        } else {
+            const lookahead_report *r = &lookahead_reports[source % LOOKAHEAD_RING];
+            if (source >= tick || source > completed || tick - source > adapt_kmax + 1 || !r->used ||
+                r->tick != source) {
+                adapt_why = "source_window";
+                return LOOKAHEAD_STOP_AHEAD;
+            }
+            own = r->blob;
+            if (adapt_replay) {
+                own = gate_proposal_any;
+            }
         }
     }
     char prefix[224];
@@ -910,6 +921,58 @@ static int adapt_configure(unsigned kmax) {
     char replay[8] = {0};
     adapt_replay =
             GetEnvironmentVariableA("X4LAN_REPLAY_INPUTS", replay, sizeof(replay)) == 1 && replay[0] == '1';
+    return 1;
+}
+/* Hot-join (X4MJ JOIN_SEC_ADAPT): snapshot live protocol-5 adaptive state at save tick T. 1 when active. */
+static __attribute__((unused)) int adapt_join_snapshot(uint64_t *entry_start, uint64_t *cursor,
+                                                       unsigned *kmax, unsigned *epoch, unsigned *lag,
+                                                       unsigned *pilot, unsigned *mask, unsigned *follows,
+                                                       unsigned *forward) {
+    if (!wire_adaptive || !adapt_epoch) {
+        return 0;
+    }
+    const adapt_entry *e = adapt_e(adapt_epoch - 1);
+    *entry_start = e->start;
+    *cursor = adapt_cursor;
+    *kmax = adapt_kmax;
+    *epoch = adapt_epoch;
+    *lag = e->lag;
+    *pilot = e->pilot;
+    *mask = adapt_mask;
+    *follows = adapt_follows ? 1u : 0u;
+    *forward = adapt_forward ? 1u : 0u;
+    return 1;
+}
+/* Hot-join admission (X4MJ JOIN_SEC_ADAPT): restore the session's live protocol-5 schedule at tick base_tick
+ * so the joiner replays ticks T+1..L under the exact same adaptive transitions. 1 accepted, 0 refused. */
+static __attribute__((unused)) int adapt_join_adopt(uint64_t base_tick, uint64_t entry_start,
+                                                    uint64_t cursor, unsigned epoch, unsigned lag,
+                                                    unsigned pilot, unsigned mask, unsigned follows) {
+    if (!wire_adaptive || !epoch || epoch > ADAPT_EPOCH_MAX || lag < 1 || lag > adapt_kmax + 1 ||
+        pilot < adapt_pilot_min(lag) || pilot > ADAPT_PILOT_MAX || follows > 1u) {
+        adapt_why = "join_adapt";
+        return 0;
+    }
+    const adapt_entry e = {entry_start, lag, pilot};
+    if (!adapt_pilot_adopt(&e)) {
+        adapt_why = "join_pilot_delay";
+        return 0;
+    }
+    memset(adapt_entries, 0, sizeof(adapt_entries));
+    memset(adapt_permits, 0, sizeof(adapt_permits));
+    *adapt_e(epoch - 1) = e;
+    adapt_epoch = epoch;
+    adapt_cursor = cursor;
+    adapt_mask = stats.slot >= 1 && stats.slot <= GATE_CLIENTS_MAX ? (mask & ~(1u << (stats.slot - 1))) : mask;
+    adapt_follows = follows ? 1 : 0;
+    if (adapt_follows) {
+#ifdef ADAPT_WITH_PILOT
+        pilot_quiet_of = adapt_quiet;
+        pilot_delay_of = adapt_lag;
+#endif
+    }
+    wire_lookahead = lag - 1;
+    adapt_final = base_tick;
     return 1;
 }
 static int adapt_status(char *out, size_t capacity) {

@@ -964,8 +964,9 @@ class JoinerSideTests(unittest.TestCase):
         from lockstep.launcher import netjoin
         started = tm.mock.Mock(code='started', status=409)
         started.__str__ = lambda self: 'the game has started and takes no more players'
-        # 0.27.0, lobby joins only (netplay.DROP_IN_JOINS off): one line, no hint at places that join while it runs
-        self.assertEqual(netjoin.joined_full_line(started), (tn.netplay.STARTED_LINE,))
+        # Lobby joins only (netplay.DROP_IN_JOINS off): one line, no hint at places that join while it runs
+        with tm.mock.patch.object(tn.netplay, 'DROP_IN_JOINS', False):
+            self.assertEqual(netjoin.joined_full_line(started), (tn.netplay.STARTED_LINE,))
         with tm.mock.patch.object(tn.netplay, 'DROP_IN_JOINS', True):
             line, hint = netjoin.joined_full_line(started)
         self.assertEqual(line, 'This game is running and takes no new players.')

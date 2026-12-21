@@ -66,6 +66,8 @@ class Player:
     beat_s: float = 0.0      # the heartbeat period its join announced (0: an older launcher, player_idle_s applies)
     card: dict | None = None # its custom start card (its ready's 'card', 17 Dec; None: none or an older launcher). Data
                              # passed to the host only; the host's launcher checks it against its own rules and game data
+    start: str = ''          # per-joiner chosen gamestart id (Step 5; '': session default)
+    fresh: bool = False      # rejoiner opted to start fresh instead of resuming previous ship/slot (Step 5)
 
 
 @dataclass
@@ -108,8 +110,11 @@ class Game:
     ended_at: float = 0.0    # monotonic
     end_reason: str = ''
     gone_slots: set = field(default_factory=set)     # slots whose player left after the start (not given out again)
+    vacated_slots: dict = field(default_factory=dict)  # slot -> monotonic time: played open/rejoin slot vacated on relay (reclaimable/recyclable)
+    recycle_grace_s: float = 0.0  # optional grace period (s) before a different player recycles a vacated slot
     leaving_joins: set = field(default_factory=set)  # gone slots whose player left during its join: free if it fails
     gamestart: str = ''      # the session's start (a gamestart id) as the host named it, for the list; '' unknown
+    allowed_starts: tuple = ()  # optional whitelist of valid gamestart ids for per-joiner start picker (Step 5)
     adaptive: bool = False   # the host's session can run the adaptive window (relay mode: the master's relay runs it)
     slot_keys: dict = field(default_factory=dict)    # a continued game: slot -> key of its saved player's chat name
     # A continued game (9 Dec, slot select): slot -> the chat name of the player who last played it (the host's saved
@@ -152,12 +157,14 @@ class Game:
         self.stamp += 1
         self.changed.notify_all()
 
-    def free_slot(self, name_key=None, want=None):
+    def free_slot(self, name_key=None, want=None, fresh=False, now=None):
         """The slot a new player gets now, or None: before the start the slots of the common load first, then the open
-        ones (their players join the running game); after the start only open slots nobody has had. A continued game
-        (slot_keys) gives a player whose name key is a slot's that slot when it is free (the player's own ship back);
-        anyone else gets the first free slot no saved player's name holds (a new player's place: a save continued by more
-        players than it has, add-player 9 Dec), else the first free one, as before."""
+        ones (their players join the running game); after the start:
+          1. Explicit `want` slot if free & reclaimable (when not `fresh`).
+          2. Returning player's own vacated/rejoin slot matched by `name_key` (when not `fresh`) — preserves ship/progress.
+          3. Never-used dormant open slots (zero collision with departed players).
+          4. Recyclable vacated/rejoin slots once all dormant open slots are taken (oldest vacated first, respecting
+             `recycle_grace_s`)."""
         taken = set(self.players) | self.gone_slots
         if self.state == 'lobby' and name_key and self.slot_keys:
             for slot in self.present_slots:
@@ -173,17 +180,25 @@ class Game:
                     return slot
             return None
         if self.state == 'started':
-            back = [slot for slot in self.rejoin_slots if slot not in self.players]   # a join game's: left ones too
-            if want in back:   # a player coming back into the slot it played (the join resync: its own ship)
+            now = time.monotonic() if now is None else now
+            back = [slot for slot in self.rejoin_slots if slot not in self.players]
+            vacated = [slot for slot in sorted(self.vacated_slots) if slot not in self.players and slot != self.host_slot]
+            reclaimable = sorted(set(back) | set(vacated))
+            if want in reclaimable and not fresh:
                 return want
-            for slot in self.open_slots:
-                if slot not in taken:
-                    return slot
-            if name_key and self.slot_keys:
-                for slot in back:
+            if name_key and self.slot_keys and not fresh:
+                for slot in reclaimable:
                     if self.slot_keys.get(slot) == name_key:
                         return slot
-            return back[0] if back else None
+            for slot in self.open_slots:
+                if slot not in taken and slot not in self.vacated_slots:
+                    return slot
+            recyclable = sorted(
+                (self.vacated_slots.get(slot, 0.0), slot)
+                for slot in reclaimable
+                if slot not in self.vacated_slots or (now - self.vacated_slots[slot]) >= self.recycle_grace_s
+            )
+            return recyclable[0][1] if recyclable else None
         return None
 
     def joinable_count(self):
@@ -191,8 +206,10 @@ class Game:
         if self.state == 'lobby':
             return sum(1 for slot in range(1, self.players_max + 1) if slot not in taken)
         if self.state == 'started':
-            return sum(1 for slot in self.open_slots if slot not in taken) + \
-                sum(1 for slot in self.rejoin_slots if slot not in self.players and slot not in self.open_slots)
+            dormant = {slot for slot in self.open_slots if slot not in taken and slot not in self.vacated_slots}
+            reclaimable = {slot for slot in set(self.rejoin_slots) | set(self.vacated_slots)
+                           if slot not in self.players and slot != self.host_slot}
+            return len(dormant | reclaimable)
         return 0
 
 

@@ -501,6 +501,16 @@ static int join_admit(void) {
         return join_fail_rx(JOIN_WHY_CAPTURE, "pilot_absent");
     }
     join_admit_mpp(); /* the missions-per-player table, before step T+1's claims */
+#ifdef LOCKSTEP_ADAPTIVE
+    if (wire_adaptive) {
+        if (join_rx.t.nadapt != 1 ||
+            !adapt_join_adopt(join_rx.t.gate.tick, join_rx.t.adapt[0].entry_start, join_rx.t.adapt[0].cursor,
+                              join_rx.t.adapt[0].epoch, join_rx.t.adapt[0].lag, join_rx.t.adapt[0].pilot_delay,
+                              join_rx.t.adapt[0].dropped_mask, join_rx.t.adapt[0].follows)) {
+            return join_fail_rx(JOIN_WHY_MISMATCH, "adaptive");
+        }
+    }
+#endif
     stats.issued = stats.completed = stats.report_tick = join_rx.t.gate.tick;
     stats.game = want;
     stats.real = want_real;

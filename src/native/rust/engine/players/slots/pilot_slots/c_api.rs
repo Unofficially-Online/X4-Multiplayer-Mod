@@ -876,6 +876,9 @@ x4::c_api! {
         fn mine_pilot_install() = "pmine_install()";
         fn mine_pilot_restore() -> c_int = "pmine_uninstall()";
         fn first_absent_add() = "(void)++pslot_first_absent";
+        fn respawn_armed() -> c_int = "pslot_respawn_armed";
+        fn absent_lost_mark(k: c_uint) = "(void)(pslot_absent_lost_mask |= (1u << (k - 1)))";
+        fn absent_lost_clear() = "(void)(pslot_absent_lost_mask = 0)";
     }
     constants {
         PILOT_SLOTS = PLAYER_SLOTS;

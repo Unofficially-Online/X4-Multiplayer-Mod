@@ -308,7 +308,8 @@ static int join_package_build(join_tables *t, join_buf *b) {
     }
     unsigned char header[96];
     uint32_t version = JOIN_PACKAGE_VERSION,
-             count = JOIN_SECTIONS(JOIN_PACKAGE_VERSION) + (t->nrrcs ? 1u : 0u) + (t->nviewm ? 1u : 0u);
+             count = JOIN_SECTIONS(JOIN_PACKAGE_VERSION) + (t->nrrcs ? 1u : 0u) + (t->nviewm ? 1u : 0u) +
+                     (t->nadapt ? 1u : 0u);
     uint64_t zero = 0;
     if (t->version != JOIN_PACKAGE_VERSION) {
         return 0; /* the world side table is part of every package this build writes */
@@ -432,6 +433,9 @@ static int join_package_build(join_tables *t, join_buf *b) {
     }
     if (t->nviewm) { /* only with VIEWM */
         join_section(b, JOIN_SEC_VIEWM, t->nviewm, t->viewm, (uint64_t)t->nviewm * sizeof(*t->viewm));
+    }
+    if (t->nadapt) { /* only with ADAPT (protocol 5 adaptive / dynamic tick-rate state) */
+        join_section(b, JOIN_SEC_ADAPT, t->nadapt, t->adapt, (uint64_t)t->nadapt * sizeof(*t->adapt));
     }
     unsigned char sha[32];
     if (!b->failed) {

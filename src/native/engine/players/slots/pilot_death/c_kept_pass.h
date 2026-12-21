@@ -58,13 +58,27 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
         if (!(pstk_slot_mask >> (k - 1) & 1u)) {
             continue;
         }
-        /* absent (hot join): its ship is nobody's until seated; a loss before stops at the seat (161) */
+        /* absent (hot join): its ship is nobody's until seated; a loss before either respawns (pslot_absent_lost_mask)
+         * when pilot_death respawn is armed or stops at the seat (161) when respawn is disabled. */
         if (!pilot_slot_enrolled(k, tick) ||
-            (pilot_slot_absent(k) && !pslots[k].seated && !pilot_slots[k - 1].dead)) {
+            (pilot_slot_absent(k) && !pslots[k].seated && !pilot_slots[k - 1].dead &&
+             !(pslot_absent_lost_mask >> (k - 1) & 1u))) {
             continue;
         }
         pilot_slot *s = &pilot_slots[k - 1];
         pdeath_slot *d = &pdeath_slots[k - 1];
+        if (k >= 2 && (pslot_absent_lost_mask >> (k - 1) & 1u)) {
+            pslot_absent_lost_mask &= ~(1u << (k - 1));
+            d->no_stay = 1;
+            if (!pdeath_die(k, tick)) {
+                return 0;
+            }
+            if (pdeath_delay) {
+                d->create_tick = tick;
+                d->seat_tick = tick + PDEATH_SEAT_LAG;
+            }
+            pdeath_event("respawn", k);
+        }
         pvehk_watch_row(k, tick);
         /* a save with X4's player in its own suit: slot 1 is in it from the start, as after an eject */
         if (k == 1 && tick == take + 2 && !pveh_in_suit && !s->dead && !d->lost && controller && pnat_ship) {
@@ -212,6 +226,8 @@ static int pdeath_arm_using(unsigned delay, int suit) {
     pvehk_equip_faults = 0;
     psuit_lists = psuit_launchers = 0;
     psuit_faults = 0;
+    pslot_respawn_armed = delay ? 1 : 0;
+    pslot_absent_lost_mask = 0;
     pdeath_armed = 1;
     return 1;
 }

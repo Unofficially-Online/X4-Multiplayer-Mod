@@ -275,9 +275,11 @@ class FakeMaster:
         game['stamp'] += 1
         return {}
 
-    def api_start(self, game_id, secret, stand_in=(), page=False, reached=()):
+    def api_start(self, game_id, secret, stand_in=(), page=False, reached=(), open_slots=()):
         game = self.games[game_id]
         assert secret == game['secret']
+        if open_slots:
+            game['open_slots'] = tuple(sorted(set(game.get('open_slots') or ()) | set(open_slots)))
         game['stand_in'] = tuple(stand_in)
         game['host_page'] = page   # the host's page is up (a launcher since 9 Dec)
         game['reached'] = list(reached)
@@ -291,8 +293,8 @@ class FakeMaster:
             mode, path = 'direct', 'vlan'
         else:
             relay = {'host': RELAY_HOST, 'port': 47200, 'token': secrets.token_hex(16)}
-            if game['adaptive'] and not game['open_slots']:
-                relay['adaptive'] = True   # the master's relay runs the adaptive window (relays.recipe_settings)
+            if game['adaptive']:
+                relay['adaptive'] = True   # the master's relay runs protocol 5 adaptive window (even with open slots)
             mode = 'relay'
         game['start'] = {'load_at': int(time.time()) + 30, 'relay': relay, 'mode': mode, **({'path': path} if path else {})}
         game['state'] = 'starting'

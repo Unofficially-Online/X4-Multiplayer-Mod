@@ -452,6 +452,7 @@ end
 local join_client,join_joiner,join_restored
 -- Diagnostic native_gate_pilot_dump_handover = N: slot k's ship, controller, agent and solver bytes (PILOT_DUMP rows) from H-1
 -- to H+N around a HANDOVER(k, H), on every client (the handover split, hj21: the joiner's own slot ship turned from H on).
+local pending_start_pick={}   -- slot -> {start=<id>, fresh=<bool>, at=<H>} received deterministically via OP_START_PICK
 local pilot_handover_dump={}
 local join_money_at={}    -- tick -> slot whose held start money goes back to the coop wallet (pilot_view.join_money)
 local story_at={}         -- tick -> slot whose start story begins (pilot_view.story): 30 ticks after its handover
@@ -888,6 +889,22 @@ if cfg.native_gate_join then
      assert(gate.pilot_seat_live_pose and gate.pilot_seat_live_pose(1)==1,'pilot seat live pose refused')
     end
     assert(gate.pilot_handover(k,h)==1,'pilot handover refused k='..k..' H='..h..' '..tostring(gate.pilot_why and gate.pilot_why()))
+    local sp=pending_start_pick[k]
+    if sp then
+     pending_start_pick[k]=nil
+     local cat=type(cfg.native_gate_start_catalog)=='table' and sp.start~='' and cfg.native_gate_start_catalog[sp.start] or nil
+     local args={slotname=tostring(k),seed=9000+100*k+(h%1000),fresh=sp.fresh and 1 or 0,
+      staydocked=cfg.native_gate_slot_ship_stay_docked==true and 1 or 0,
+      x=0,y=1000*k,z=0,yaw=0,pitch=0,roll=0}
+     if type(cat)=='table' then
+      args.macro=cat.macro;args.sector=cat.sector
+      args.x=tonumber(cat.x) or 0;args.y=tonumber(cat.y) or 0;args.z=tonumber(cat.z) or 0
+      args.yaw=tonumber(cat.yaw) or 0;args.pitch=tonumber(cat.pitch) or 0;args.roll=tonumber(cat.roll) or 0
+     end
+     AddUITriggeredEvent('X4LAN_PilotRespawn','FreshStart',args)
+     DebugError(string.format('[X4LAN] NATIVE_GATE JOIN_START_APPLY slot=%d tick=%d start=%s fresh=%d',k,h,
+      sp.start~='' and sp.start or '-',sp.fresh and 1 or 0))
+    end
     join_money_at[h+10]=k       -- in coop its start's money reaches the shared wallet now (pilot_view.join_money)
     kit_inventory_at[h+12]=k    -- ...and its start's inventory its own player (pilot_view.kit_inventory)
     if X4LAN_CONTINUE_HANDOVER then X4LAN_CONTINUE_HANDOVER(k,h) end   -- ...and a continued game's saved inventory (H+12, H+14;
@@ -904,9 +921,13 @@ if cfg.native_gate_join then
    end
   end,
   abort=function(k)
+   pending_start_pick[k]=nil
    if X4LAN_MAP_FRESH then X4LAN_MAP_FRESH.clear(k) end   -- every client: the player left, its map asks for nothing
    if (absent[k] or rejoin[k]) and k<=PILOT_SLOTS_MAX and gate.pilot_absent_state and gate.pilot_absent_state() then assert(gate.pilot_abort(k)==1,'pilot abort refused k='..k) end
    if X4LAN_CHAT and X4LAN_CHAT.started then pcall(X4LAN_CHAT.join_aborted,k,join_client and join_client.aborted[k]) end
+  end,
+  start_pick=function(k,h,start_id,fresh)
+   pending_start_pick[k]={at=h,start=start_id or '',fresh=fresh==true}
   end,
   -- Every client of the session, at the same record (players/slots/pilot_join.h): the cockpit bodies leave their rooms around
   -- the save at T, so X4's save holds one player (W1b). Without armed pilot modules there is nothing to take off.
@@ -7724,7 +7745,7 @@ do
   end
   local status=gate.mpp_status and tostring(gate.mpp_status()):match('^(armed=%S+ owners=%S+ hash=%S+ claims=%S+ gone=%S+)') or '-'
   local row='name='..cont.name..' heard='..#M.owners..' of='..tostring(M.owners_end)..' claimed='..ok..' refused='..refused..
-   ' unreadable='..unreadable..' missions='..tostring(M.asked or 0)..'/'..#M.matched..' ask_failed='..tostring(M.ask_failed or 0)..
+   ' unreadable='..unreadable..' missions='..tostring(M.missions_asked or 0)..'/'..#M.matched..' ask_failed='..tostring(M.ask_failed or 0)..
    ' mission_claimed='..mok..
    ' mission_refused='..mrefused..' mission_unowned='..mnone..' at='..tick..' '..status..' first='..table.concat(first,',')..
    ' missions_first='..(#mfirst>0 and table.concat(mfirst,',') or '-')..' ended='..ended..' offers='..tostring(M.offers_asked or 0)..' offer_claimed='..ook..
@@ -7733,7 +7754,7 @@ do
   -- shared script) stays nobody's unless its mission was matched: said in the row, not on screen. A readable one
   -- refused, a short dump, a missing answer or a matched mission refused is loud.
   if M.owners_end==nil or M.owners_end~=#M.owners or refused>0 or mrefused>0 or (M.ask_failed or 0)>0 or
-     #M.matched~=(M.asked or 0)-(M.ask_failed or 0) then
+     #M.matched~=(M.missions_asked or 0)-(M.ask_failed or 0) then
    ticklog.loud('SAVE_OWNERS_FAILED','restored '..row,'the missions of the continued game could not all be given back (see the log)')
   else ticklog.write('SAVE_OWNERS restored '..row) end
   M.check_missions(tick)
@@ -7979,7 +8000,7 @@ do
    M.asks[j]=id;asked=asked+1
    if M.signal('x4lan_owners_match',ConvertStringToLuaID(id),j)~='signalled' then failed=failed+1 end
   end
-  M.asked,M.ask_failed,M.offers_asked=asked,failed,#offers
+  M.missions_asked,M.ask_failed,M.offers_asked=asked,failed,#offers
   ticklog.write('SAVE_OWNERS match name='..M.cont.name..' asked='..asked..' failed='..failed..' at='..tick..' offers='..#offers)
  end
  function M.continue_frame(tick)

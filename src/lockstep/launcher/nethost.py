@@ -229,8 +229,9 @@ class HostJob(netplay.Job):
             start_obj, game = self.host_lan(None, lobby_host, name, public, note,
                                             players=total, opened=opened, manifest=manifest)
         files = game.get('files')
+        effective_open = drop_in(files) if files is not None else tuple(game.get('open') or opened)
         self.flow.log(f'host: listed, joined and started {ms_since(listed)} ms (press to here {ms_since(began)} ms)')
-        if files is not None and (opened or rejoin_of(files)) and start_obj.relay is not None:
+        if files is not None and (effective_open or rejoin_of(files)) and start_obj.relay is not None:
             self.serve_drop_ins(start_obj, lobby_host, files)
         self.flow.session_info['rejoin'] = self.rejoin_info(start_obj, game)
         self.flow.begin_session(start_obj)
@@ -318,6 +319,16 @@ class HostJob(netplay.Job):
         """Option B (master): build session ONCE on Host Start, install in host X4, upload 3 files ONCE, and wait
         for joiners to fetch & re-ready (auto-starting without a second Start click). Returns True while waiting."""
         rows = (answer or {}).get('players')
+        if (netplay.auto_open_on(self.config) and not game.get('continued') and self.own_slot() == 1
+                and not game.get('joinable')):
+            present = {int(row['slot']) for row in (rows or ()) if isinstance(row, dict) and row.get('slot')} | {self.own_slot()}
+            promoted = netplay.dormant_open_slots(game['players_max'], present, game['open'], self.own_slot())
+            if promoted != tuple(game['open']):
+                game['open'] = promoted
+                game['auto_open_promoted'] = promoted
+                lobby_host.open_slots = frozenset(promoted)
+                self.flow.log(f'netplay: seamless hot-join: reserving unfilled slot(s) {", ".join(map(str, promoted))} '
+                              'as dormant open slots (zero ships/CPU until a player joins)')
         taken, picks, want = self.collect_lobby_picks(game, rows)
         names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
                           for k in sorted(set(taken) | set(picks)))
@@ -368,6 +379,16 @@ class HostJob(netplay.Job):
         """Option B (LAN): build session ONCE on Host Start, install in host X4, offer files, and broadcast
         files_ready to connected joiners so they fetch, install, and re-ready before the host sends start."""
         rows = lobby_host.rows(with_cards=True)
+        if (netplay.auto_open_on(self.config) and not game.get('continued') and self.own_slot() == 1
+                and not game.get('joinable')):
+            present = {int(row['slot']) for row in (rows or ()) if isinstance(row, dict) and row.get('slot')} | {self.own_slot()}
+            promoted = netplay.dormant_open_slots(game['players_max'], present, game['open'], self.own_slot())
+            if promoted != tuple(game['open']):
+                game['open'] = promoted
+                game['auto_open_promoted'] = promoted
+                lobby_host.open_slots = frozenset(promoted)
+                self.flow.log(f'netplay: seamless hot-join (LAN): reserving unfilled slot(s) {", ".join(map(str, promoted))} '
+                              'as dormant open slots (zero ships/CPU until a player joins)')
         taken, picks, want = self.collect_lobby_picks(game, rows)
         names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
                           for k in sorted(set(taken) | set(picks)))
@@ -616,7 +637,8 @@ class HostJob(netplay.Job):
             tick_hz = session.overlay_tick_hz(files.overlay)
         except (OSError, ValueError):
             tick_hz = None   # the joiner reads the window only (hotjoin.session_window)
-        service.offer(joinfiles.SESSION_NAME, joinfiles.write_session(record, start.window, start.clients, tick_hz))
+        service.offer(joinfiles.SESSION_NAME, joinfiles.write_session(
+            record, start.window, start.clients, tick_hz, adaptive=bool(getattr(start, 'adaptive', False))))
         lobby_host.join_files = service
         if folder is None:
             self.flow.log('netplay: this launcher has no save folder: the drop-in joins cannot be served from here')
@@ -676,8 +698,18 @@ class HostJob(netplay.Job):
                 except errors as error:
                     self.flow.log(f'netplay: the master did not take the restart\'s word: {netplay.error_why(error)}')
                     return False
+
+            def tell_slot(slot, word):
+                try:
+                    master.resync(game['game_id'], game['secret'], word, slot=int(slot))
+                    return True
+                except errors as error:
+                    self.flow.log(f'netplay: the master did not take the hot-join resync for slot {slot}: '
+                                  f'{netplay.error_why(error)}')
+                    return False
             if start.relay is None:
                 info['tell'] = tell   # the master's relay hears it through the master
+                info['tell_slot'] = tell_slot
             else:
                 # direct mode: this PC's relay is told through its control file (netlobby.rejoin_watch); the master hears
                 # the word too, so the ended game's code waits for the continued game (restart_keep_s) and a joiner that
@@ -1102,14 +1134,12 @@ class HostJob(netplay.Job):
             own = self.own_slot()
             start_field = ({'gamestart': self.base_start} if (pending and getattr(self, 'base_start', ''))
                            else (game_start_field(files) if not pending else {}))
-            adaptive_flag = (not opened) if pending else session.adaptive_window(files.overlay)
+            adaptive_flag = (not os.environ.get('X4LS_FIXED_WINDOW')) if pending else session.adaptive_window(files.overlay)
             extra = {'session_pending': True, 'manifest': manifest} if pending else {}
             return master.create_game(name, public, self.config.release, total, '' if pending else files.sha256,
                                       open_slots=opened,
                                       want='direct' if joinable else 'relay' if (opened and not own_relay) or only else 'auto',
                                       direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None, lan=lan,
-                                      # drop-in games keep k=1 (0.23): the measured window (k=6 at 150 ms) diverged a
-                                      # joiner from T+1 in its first live run (1 Dec), so the host does not ask for it
                                       adaptive=adaptive_flag or served is not None,
                                       pings=served if served is not None else pings, **start_field,
                                       **({'slot_keys': self.slot_keys()} if self.slot_keys() else {}),
@@ -1559,17 +1589,22 @@ class HostJob(netplay.Job):
                 resync_row(self.flow.log, 'takeover_pending')
             if full:
                 resync_row(self.flow.log, 'all_ready')
-            # Partial lobby start: any game without drop-in/rejoin slots may start with unfilled slots parked via
-            # stand_in once every joined player is ready (continued games may also start alone; fresh games require
-            # at least one other joined player so an accidental click doesn't close the lobby before friends join).
-            partial_ok = (not game['open'] and not game.get('joinable') and all_joined_ready
-                          and (bool(game.get('continued')) or bool(others)))
-            if ((command is not None and command.kind == 'START' and not pending and (full or partial_ok))
+            # Partial lobby start:
+            # - With seamless hot-join on a fresh lobby-first game, host can start immediately with whoever is ready
+            #   (even alone): unfilled slots up to players_max are promoted to dormant open hot-join slots on Start.
+            # - Otherwise, any game without drop-in/rejoin slots may start with unfilled slots parked via stand_in
+            #   once every joined player is ready (continued games may start alone; fresh games need >= 1 other player).
+            auto_open = (netplay.auto_open_on(self.config) and not game.get('continued') and self.own_slot() == 1
+                         and bool(game.get('session_pending')) and not game.get('joinable'))
+            partial_ok = ((not game['open'] and not game.get('joinable') and all_joined_ready
+                           and (bool(game.get('continued')) or bool(others)))
+                          or (auto_open and all_joined_ready))
+            if ((command is not None and command.kind == 'START' and not pending and (full or partial_ok or auto_open))
                     or self.start_after_due(game, netplay.away_rows(answer), {row['slot'] for row in players})):
                 game['start_asked'] = True
             short = bool(not full and partial_ok and game.get('start_asked') and not pending)
-            game['stand_in'] = missing_slots(players, game['players_max'], game['open']) if short else ()
-            if short and not others and not game['open']:
+            game['stand_in'] = () if auto_open else (missing_slots(players, game['players_max'], game['open']) if short else ())
+            if short and not others and not game['open'] and not auto_open:
                 # The host alone (a continued game nobody else came to): its own relay on this PC, every other
                 # player parked; no network and no master needed.
                 return self.alone_start(game, lobby_host, files)
@@ -1689,6 +1724,8 @@ class HostJob(netplay.Job):
         reached = lobby_host.reached() if game['network'].get('vlan') and callable(getattr(lobby_host, 'reached', None)) else []
         if reached:   # the joiners that reached this PC over a virtual LAN before the start (The connection path)
             extra['reached'] = reached
+        if game.get('auto_open_promoted'):
+            extra['open_slots'] = list(game['auto_open_promoted'])
         try:
             if game.get('stand_in'):   # unfilled slots parked via stand_in
                 master.start(game['game_id'], game['secret'], stand_in=game['stand_in'], **extra)
@@ -1708,7 +1745,8 @@ class HostJob(netplay.Job):
             return 'refused'
 
     def master_start(self, start, game, lobby_host, files):
-        if game['open'] and start['mode'] != 'relay' and not netplay.dropin_direct(self.config):
+        if (game['open'] and start['mode'] != 'relay' and not netplay.dropin_direct(self.config)
+                and not game.get('auto_open_promoted')):
             raise netplay.JobFailed('The master server started this drop-in game without its relay.',
                                     'Drop-in joins need the master\'s relay: host it again.')
         if files.recipe.get('rejoin') and start['mode'] != 'direct':   # a join game: never on the server's relay (S3)
@@ -1917,9 +1955,13 @@ class HostJob(netplay.Job):
                     and self.all_back(lobby_host.free_slots(), all(p.ready for p in lobby_host.players.values()))):
                 command = netplay.Request('START')   # the round after a resync: everyone of the ended round is back
             all_lan_ready = all(player.ready for player in lobby_host.players.values())
-            partial_lan = (not opened and not joinable and all_lan_ready
-                           and (bool(game.get('continued')) or bool(lobby_host.players)))
-            if command is not None and command.kind == 'START' and not pending_takeover and (full or partial_lan or joinable):
+            auto_open_lan = (netplay.auto_open_on(self.config) and not game.get('continued') and self.own_slot() == 1
+                             and bool(game.get('session_pending')) and not joinable)
+            partial_lan = ((not opened and not joinable and all_lan_ready
+                            and (bool(game.get('continued')) or bool(lobby_host.players)))
+                           or (auto_open_lan and all_lan_ready))
+            if (command is not None and command.kind == 'START' and not pending_takeover
+                    and (full or partial_lan or joinable or auto_open_lan)):
                 game['start_asked'] = True
             start_go = (
                 (full and (game.get('start_asked') or getattr(self.config, 'auto_start', False)))
@@ -1929,8 +1971,9 @@ class HostJob(netplay.Job):
             )
             if start_go and game.get('session_pending'):
                 files = self.build_pending_lan_session(game, lobby_host, token)
+                opened = tuple(game.get('open') or ())
                 if not any(not p.legacy for p in lobby_host.present_players().values()):
-                    if partial_lan and not full and not joinable:
+                    if partial_lan and not full and not joinable and not opened:
                         game['stand_in'] = tuple(lobby_host.free_slots())
                     break
                 continue
@@ -2016,7 +2059,8 @@ class HostJob(netplay.Job):
         the session's config the page hears 'loading' (it runs the config on 'session'); the players check in at this
         PC's lobby exactly then, so the lobby is followed all the while."""
         host_left = False
-        if game.get('open') and start.mode == 'relay' and game.get('watch') is not None:
+        if ((game.get('open') or game.get('joinable') or getattr(start, 'open_slots', ()))
+                and start.mode == 'relay' and game.get('watch') is not None):
             self.send_joins(game)
         share = self.load_share(game)
         while not self.flow.session_over.is_set():

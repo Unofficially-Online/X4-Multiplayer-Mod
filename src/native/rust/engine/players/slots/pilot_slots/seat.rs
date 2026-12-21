@@ -503,6 +503,10 @@ pub fn enroll_late(tick: u64, take: u64) -> bool {
         }
         if tick.wrapping_add(1) == e && c_api::slot_seated(k) == 0 {
             if c_api::resolve_resolved(k - 1) == 0 || c_api::resolve_object(k - 1).is_null() {
+                if c_api::respawn_armed() != 0 {
+                    c_api::absent_lost_mark(k);
+                    continue;
+                }
                 return fail(c"absent_ship_lost");
             }
             if !seat_live(k) {

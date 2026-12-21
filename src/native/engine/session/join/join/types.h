@@ -216,6 +216,8 @@ typedef struct {
     uint32_t nrrcs;
     join_viewm_rec *viewm;
     uint32_t nviewm;
+    join_adapt_rec *adapt;
+    uint32_t nadapt;
     unsigned char save_sha[32];
     uint64_t save_bytes;
     uint32_t flags, version;

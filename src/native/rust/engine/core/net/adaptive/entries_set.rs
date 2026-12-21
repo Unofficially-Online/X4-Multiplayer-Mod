@@ -3,13 +3,14 @@
 use x4::CText;
 
 use super::c_api::{
-    issued_tick, opred_delay_adopted, pearly_ready, pilot_config_valid, pilot_delay_covers_wire,
-    pilot_wire_armed, predict_armed, set_pilot_delay, set_pilot_delay_follows_lag, set_window_k,
+    issued_tick, opred_delay_adopted, own_slot, pearly_ready, pilot_config_valid, pilot_delay_covers_wire,
+    pilot_early, pilot_wire_armed, predict_armed, protocol5_on, set_pilot_delay, set_pilot_delay_follows_lag,
+    set_window_k,
 };
 use super::entries_verify::entry_valid;
 use super::schedule_resolve::{entry, first_affected, set_entry};
 use super::state::STATE;
-use super::types::{Entry, STOP_PILOT, STOP_PLAN};
+use super::types::{CLIENTS, EPOCH_MAX, Entry, PILOT_MAX, Permit, STOP_PILOT, STOP_PLAN};
 
 /// Records why a permit or entry was refused (C's adapt_why).
 pub fn refuse(why: &'static core::ffi::CStr) {
@@ -72,4 +73,81 @@ pub fn adopt(e: &Entry, completed: u64) -> u32 {
         set_window_k(e.lag.wrapping_sub(1));
     }
     0
+}
+
+/// Hot-join (X4MJ JOIN_SEC_ADAPT): snapshot live protocol-5 adaptive state at save tick T (C's adapt_join_snapshot).
+#[allow(clippy::too_many_arguments)]
+pub fn join_snapshot(
+    entry_start: &mut u64,
+    cursor: &mut u64,
+    kmax: &mut u32,
+    epoch: &mut u32,
+    lag: &mut u32,
+    pilot: &mut u32,
+    mask: &mut u32,
+    follows: &mut u32,
+    forward: &mut u32,
+) -> bool {
+    let ep = STATE.epoch.get();
+    if !protocol5_on() || ep == 0 {
+        return false;
+    }
+    let e = entry(ep - 1);
+    *entry_start = e.start;
+    *cursor = STATE.cursor.get();
+    *kmax = STATE.kmax.get();
+    *epoch = ep;
+    *lag = e.lag;
+    *pilot = e.pilot;
+    *mask = STATE.dropped_mask.get();
+    *follows = u32::from(STATE.follows.get() != 0);
+    *forward = u32::from(STATE.forward.get() != 0);
+    true
+}
+
+/// Hot-join admission (X4MJ JOIN_SEC_ADAPT): restore live protocol-5 schedule at `base_tick` (C's adapt_join_adopt).
+#[allow(clippy::too_many_arguments)]
+pub fn join_adopt(
+    base_tick: u64,
+    entry_start: u64,
+    cursor: u64,
+    epoch: u32,
+    lag: u32,
+    pilot: u32,
+    mask: u32,
+    follows: u32,
+) -> bool {
+    let min_pilot = if pilot_early() { lag } else { lag.wrapping_add(1) };
+    if !protocol5_on()
+        || epoch == 0
+        || epoch > EPOCH_MAX
+        || lag < 1
+        || lag > STATE.kmax.get().wrapping_add(1)
+        || pilot < min_pilot
+        || pilot > PILOT_MAX
+        || follows > 1
+    {
+        refuse(c"join_adapt");
+        return false;
+    }
+    let e = Entry { start: entry_start, lag, pilot };
+    if !pilot_adopt(&e) {
+        refuse(c"join_pilot_delay");
+        return false;
+    }
+    STATE.entries.with_mut(|all| all.fill(Entry::EMPTY));
+    STATE.permits.with_mut(|all| all.fill(Permit::EMPTY));
+    set_entry(epoch - 1, e);
+    STATE.epoch.set(epoch);
+    STATE.cursor.set(cursor);
+    let slot = own_slot();
+    let clean_mask = if (1..=CLIENTS as u32).contains(&slot) { mask & !(1u32 << (slot - 1)) } else { mask };
+    STATE.dropped_mask.set(clean_mask);
+    STATE.follows.set(i32::from(follows != 0));
+    if follows != 0 {
+        set_pilot_delay_follows_lag();
+    }
+    set_window_k(lag.wrapping_sub(1));
+    STATE.final_tick.set(base_tick);
+    true
 }

@@ -1266,7 +1266,19 @@ local MAX_STARTS_SHOWN = 20               -- the Start dropdown's options at mos
 -- form: what the player chose or typed on the page; it outlives redraws (X4 draws the page anew for every state).
 -- form.start: the start chosen in the Start dropdown (a gamestart id of state.host_starts); nil: the state's default.
 local form = {public = false, players = MIN_PLAYERS, open = 0, name = '', code = '', start = nil, company = 'shared',
-  seta = 'all', relations = 'friendly', report_note = '', report_names = false, saves = {}}
+  seta = 'all', relations = 'friendly', report_note = '', report_names = false, saves = {},
+  join_start = '', join_fresh = false}
+
+local function join_suffix()
+  local out = ''
+  if type(form.join_start) == 'string' and form.join_start ~= '' then
+    out = out .. '|start=' .. form.join_start
+  end
+  if form.join_fresh then
+    out = out .. '|fresh=1'
+  end
+  return out
+end
 -- The form's Company: one company the players share (coop) or a company of each player's own (factions mode); HOST's
 -- last field company=shared|own (netplay.parse_host).
 local COMPANY_CHOICES = {
@@ -2055,7 +2067,7 @@ local function add_games(rows, list, kind)
       end
       local function join()
         if can_join() then
-          request(join_request)
+          request(join_request .. join_suffix())
         end
       end
       local tip = joinable and 'Join this game' or 'This game cannot be joined from here'
@@ -2094,10 +2106,12 @@ local function host()
     .. relations .. lobby.others_field(start) .. lobby.slots_field() .. lobby.p2p_field())
 end
 
+lobby.join_suffix = join_suffix
+
 local function join_typed()
   local text = field(form.code, MAX_CODE_BYTES)
   if text ~= '' and free() then
-    request('JOINCODE|' .. text)
+    request('JOINCODE|' .. text .. join_suffix())
   end
 end
 lobby.host = host
@@ -3210,7 +3224,7 @@ local function join_rows(rows)
     'Join the game of the code typed above')
   local function join_clipboard()
     if free() then
-      request('JOIN')
+      request('JOIN' .. join_suffix())
     end
   end
   rows[#rows + 1] = button('x4lan_lobby_join', 'Join with the code on the clipboard', 'Join', join_clipboard, free,
@@ -4060,7 +4074,7 @@ local function game_row(list_table, game, kind, index)
   if joinable then
     UI.button(row, 6, 1, lobby.taken_label('Join', facts.request), function()
       if free() then
-        request(facts.request)
+        request(facts.request .. join_suffix())
       end
     end, free(), 'Join this game', action_error('x4lan_lobby_' .. kind .. '_' .. facts.key))
   else
@@ -4138,7 +4152,7 @@ end
 
 local function join_clipboard()
   if free() then
-    request('JOIN')
+    request('JOIN' .. join_suffix())
   end
 end
 
@@ -4156,7 +4170,7 @@ local function counts_text()
     return count(form.players, 'player', 'players') .. ' load the game together. ' .. DROP_IN_OFF .. '.'
   end
   if open == 0 then
-    return count(form.players, 'player', 'players') .. ' load the game together.'
+    return 'Up to ' .. form.players .. ' players: start anytime — unfilled slots stay open for hot-joining.'
   end
   return 'Up to ' .. total .. ' players: ' .. (form.players == 1 and 'you start alone' or (form.players .. ' load together'))
     .. ', ' .. count(open, 'more joins', 'more join') .. ' while the game runs.'
@@ -4172,6 +4186,17 @@ local function start_choices()
   local current = chosen_start()
   return choices_list, current and current.id or nil
 end
+
+local function join_start_choices()
+  local choices = {{id = '', text = "Default (host's start)", icon = '', displayremoveoption = false}}
+  for _, entry in ipairs(host_starts()) do
+    if not entry.refused then
+      choices[#choices + 1] = {id = entry.id, text = start_name(entry), icon = '', displayremoveoption = false}
+    end
+  end
+  return choices
+end
+lobby.join_start_choices = join_start_choices
 
 -- The Host form's mods in the page's own table (lobby.mod_rows' rows, as X4 draws its menus): a row per mod On (or per
 -- match of the open list, with Find a mod above it), then Add a mod ... or Done.
@@ -4274,6 +4299,24 @@ local function forms_table(form_table, width)
   UI.button(row, 1, 3, lobby.taken_label('Use the code on my clipboard', 'JOIN'), join_clipboard, free(), 'Copy the code the host sent you, then press this',
     action_error('x4lan_lobby_join'))
   UI.button(row, 4, 1, lobby.taken_label('Join', 'JOINCODE'), join_typed, free(), 'Join the game of the code typed above', action_error('x4lan_lobby_joincode'))
+  local jstarts = join_start_choices()
+  if #jstarts > 1 then
+    row = form_table:addRow({id = 'x4lan_lobby_join_start'}, {})
+    UI.text(row, 1, 1, 'Join start', free() and 'label' or 'inactive')
+    UI.dropdown(row, 2, 3, jstarts, form.join_start or '', function(id)
+      form.join_start = tostring(id or '')
+      lobby.redraw_next = true
+    end, free(), "Optional gamestart when hot-joining or starting fresh (Default uses the host's start)", 'join_start')
+  end
+  row = form_table:addRow({id = 'x4lan_lobby_join_fresh'}, {})
+  UI.text(row, 1, 1, 'Rejoin mode', free() and 'label' or 'inactive')
+  UI.button(row, 2, 3, form.join_fresh and 'Start fresh (new ship / start)' or 'Resume existing ship (default)',
+    function()
+      if free() then
+        form.join_fresh = not form.join_fresh
+        lobby.redraw_next = true
+      end
+    end, free(), 'Default resumes your existing ship/progress when rejoining; toggle to start fresh with a new starter ship')
   form_table:addEmptyRow(UI.SECTION / 2)
   UI.line(form_table, cols, 1)
   UI.section(form_table, cols, 'Host a game', lobby.version_text(), 1, 2)
@@ -4384,7 +4427,9 @@ local function forms_table(form_table, width)
     form.public = id == 'public'
   end, free(), VISIBILITY_TIP)
   row = form_table:addRow({id = 'x4lan_lobby_players'}, {})
-  UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, 'How many players load the game together, you included')
+  local players_tip = drop_in_on() and 'Maximum players (up to 8). Start anytime — unfilled slots stay open for mid-game hot-joining.'
+    or 'How many players load the game together, you included'
+  UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, players_tip)
   UI.dropdown(row, 2, 1, player_choices(), tostring(form.players), function(id)
     local value = tonumber(id)
     if value and value >= 1 and value <= MAX_PLAYERS then

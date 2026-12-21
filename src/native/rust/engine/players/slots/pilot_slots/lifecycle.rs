@@ -424,6 +424,7 @@ fn arm_clear(mask: u32) {
     c_api::leave_slot_set(0);
     c_api::leave_ids_set(0, 0);
     c_api::unseat_kept_clear();
+    c_api::absent_lost_clear();
     c_api::room_attention_reset();
     c_api::player_attention_reset();
 }

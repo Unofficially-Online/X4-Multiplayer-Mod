@@ -207,6 +207,36 @@ static __attribute__((unused)) unsigned trate_note(const trate_entry *e, uint64_
     trate_pending = 1;
     return 0;
 }
+/* Hot-join (X4MJ JOIN_SEC_ADAPT): snapshot live dynamic tick-rate state at save tick T. */
+static __attribute__((unused)) void trate_join_snapshot(uint64_t *epoch, uint64_t *start, unsigned *hz,
+                                                        int *armed, int *pending) {
+    *armed = trate_armed ? 1 : 0;
+    *pending = trate_pending ? 1 : 0;
+    *hz = gate_tick_hz;
+    *epoch = trate_epoch;
+    *start = trate_epoch ? trate_ring[trate_epoch % TRATE_RING].start : 0;
+}
+/* Hot-join admission: restore the session's live dynamic tick-rate epoch at save tick T. 1 accepted, 0 refused. */
+static __attribute__((unused)) int trate_join_adopt(uint64_t epoch, uint64_t start, unsigned hz, int pending) {
+    if (!trate_armed || !gate_tick_hz_valid(hz) || hz < trate_min || hz > trate_max) {
+        return 0;
+    }
+    if (!epoch) {
+        trate_epoch = 0;
+        trate_pending = 0;
+        trate_fresh = 0;
+        return 1;
+    }
+    if (!start) {
+        return 0;
+    }
+    trate_entry e = {epoch, start, hz};
+    trate_ring[epoch % TRATE_RING] = e;
+    trate_epoch = epoch;
+    trate_pending = pending ? 1 : 0;
+    trate_fresh = 0;
+    return 1;
+}
 
 /* ---- Applying an entry ---- */
 

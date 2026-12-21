@@ -577,17 +577,23 @@ class MasterClient:
             raise MasterError('bad_code', 'That is not a join code (8 letters and digits, like K7QX-3FNA).', 0)
         return self._call('GET', f'/codes/{_segment(normalized)}')
 
-    def join(self, game_id, release, code=None, name_key=None, name='', launcher='', beat_s=None, slot=None):
+    def join(self, game_id, release, code=None, name_key=None, name='', launcher='', beat_s=None, slot=None,
+             start=None, fresh=False):
         """{ticket, slot, files: {name: {size, sha256}}}; 409 incompatible / full / started. name_key: the key of this
         player's chat name (savedgames.name_key): a continued game gives it the slot it had, when that one is free.
         name: the chat name itself, shown in every player's lobby (9 Dec; an older master ignores it).
         launcher: this launcher's id (netplay.Flow.launcher_id): a join of it retakes a slot an earlier join of it holds;
         beat_s: its heartbeat period before its ready (a master frees a silent joiner's slot after 3 missed beats);
         an older master ignores both (lobbyfix-3, 12 Dec). slot: the slot this player played in a running join game
-        (the join resync, sync-4): given back when it is free; the answer's late: true says the game runs."""
+        (the join resync, sync-4): given back when it is free; the answer's late: true says the game runs.
+        start: optional per-joiner gamestart id (Step 5); fresh: True to start fresh instead of reclaiming old slot."""
         body = {'release': release}
         if slot:
             body['slot'] = int(slot)
+        if start:
+            body['start'] = str(start)
+        if fresh:
+            body['fresh'] = True
         if launcher:
             body['launcher'] = launcher
         if beat_s:
@@ -636,8 +642,10 @@ class MasterClient:
             body['card'] = card
         return self._call('POST', f'/games/{_segment(game_id)}/ready', body=body, auth=ticket)
 
-    def start(self, game_id, secret, stand_in=(), page=False, reached=()):
+    def start(self, game_id, secret, stand_in=(), page=False, reached=(), open_slots=()):
         """stand_in: a continued game's slots nobody joined (the host's relay stands in for them; a direct game only).
+        open_slots: unfilled lobby slots promoted to dormant hot-join slots at Start time (seamless hot-join; an older
+        master ignores it).
         page: the host's X4 shows the Multiplayer page (as ready's page; an older master ignores it).
         reached: the reach keys of the joiners that checked in at this PC's lobby before the start (16 Dec, "The
         connection path": a master since then runs the game on this PC's relay when every joiner did; an older one
@@ -647,6 +655,8 @@ class MasterClient:
             body['page'] = True
         if reached:
             body['reached'] = sorted(str(key) for key in reached)
+        if open_slots:
+            body['open_slots'] = sorted(int(slot) for slot in open_slots)
         if stand_in:
             body['stand_in'] = sorted(int(slot) for slot in stand_in)
         return self._call('POST', f'/games/{_segment(game_id)}/start', body=body, auth=secret)
@@ -673,11 +683,14 @@ class MasterClient:
         """The host removes the player of `slot` (a master before 0.26.3 answers not_found)."""
         return self._call('POST', f'/games/{_segment(game_id)}/kick', body={'secret': secret, 'slot': int(slot)}, auth=secret)
 
-    def resync(self, game_id, secret, info=''):
-        """After a desync the host restarts the game for everyone: a relay-mode game's relay hears 'resync <info>'
-        (info: up to 120 of 0-9 a-f : , -). Only a master whose create answered rejoin: 1 has it (an older one answers
-        not_found)."""
-        return self._call('POST', f'/games/{_segment(game_id)}/resync', body={'secret': secret, 'info': info}, auth=secret)
+    def resync(self, game_id, secret, info='', slot=None):
+        """After a desync the host restarts the game for everyone (or resyncs one slot in place when `slot` is set):
+        a relay-mode game's relay hears 'resync <info>' or 'resync-slot K <info>' (info: up to 120 of 0-9 a-f : , -).
+        Only a master whose create answered rejoin: 1 has it (an older one answers not_found)."""
+        body = {'secret': secret, 'info': info}
+        if slot is not None:
+            body['slot'] = int(slot)
+        return self._call('POST', f'/games/{_segment(game_id)}/resync', body=body, auth=secret)
 
     def delete(self, game_id, secret):
         return self._call('DELETE', f'/games/{_segment(game_id)}', body={'secret': secret}, auth=secret)

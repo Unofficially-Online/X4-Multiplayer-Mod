@@ -1448,13 +1448,26 @@ def is_late_hull(saved):
 
 
 def pool_factions(save):
-    """The pool factions (x4lan_player<k>) a save has: {k}."""
+    """The pool factions (x4lan_player<k>) a save has: {k}.
+
+    Handles any attribute order (e.g. `<faction active="1" known="1" id="x4lan_player3">`), single or double quotes,
+    and tags spanning multiple lines."""
     found = set()
-    pattern = re.compile(rb'<faction\b[^>]*\bid="x4lan_player([1-8])"')
+    pattern = re.compile(rb'<faction\b[^>]*\bid=["\']x4lan_player([1-8])["\']')
+    pending = b''
     with gz_lines(save) as source:
         for line in source:
-            if b'x4lan_player' in line:
-                found.update(int(m.group(1)) for m in pattern.finditer(line))
+            if pending:
+                pending += b' ' + line.strip()
+                if b'>' in line:
+                    found.update(int(m.group(1)) for m in pattern.finditer(pending))
+                    pending = b''
+                continue
+            if b'<faction' in line:
+                if b'>' not in line:
+                    pending = line.strip()
+                elif b'x4lan_player' in line:
+                    found.update(int(m.group(1)) for m in pattern.finditer(line))
     return found
 
 

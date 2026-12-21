@@ -180,6 +180,7 @@ class Request:
     starts: tuple = ()      # CONTINUE: ((slot, gamestart), ...) each new player's own start (add-player 3, 9 Dec)
     open_slots: tuple = ()  # CONTINUE: the new players' slots joined while the game runs (drop-in), sorted
     to: int = 0             # MOVE|<slot>|<to>: the host puts the joiner of slot into slot `to` (swap when taken; slotui-1)
+    fresh: bool = False     # JOIN*: rejoiner opted to start fresh instead of resuming previous ship/slot (Step 5)
 
     @property
     def joins(self):
@@ -392,16 +393,23 @@ def parse_request(text):
         return parse_host(fields)
     if kind == 'CONTINUE':
         return parse_continue(fields)
+    if kind == 'JOIN':
+        start_pick, fresh, ok = parse_join_modifiers(fields)
+        if not ok:
+            return None
+        return Request('JOIN', start=start_pick, fresh=fresh)
     if kind == 'JOINCODE':
-        code = fields.strip()
-        if not code or len(code) > JOIN_TEXT_MAX:
+        head, start_pick, fresh, ok = split_join_modifiers(fields)
+        code = head.strip()
+        if not ok or not code or len(code) > JOIN_TEXT_MAX:
             return None
-        return Request('JOINCODE', text=code)
+        return Request('JOINCODE', text=code, start=start_pick, fresh=fresh)
     if kind == 'JOINGAME':
-        game_id = fields.strip()
-        if not GAME_ID.fullmatch(game_id):
+        head, start_pick, fresh, ok = split_join_modifiers(fields)
+        game_id = head.strip()
+        if not ok or not GAME_ID.fullmatch(game_id):
             return None
-        return Request('JOINGAME', game_id=game_id)
+        return Request('JOINGAME', game_id=game_id, start=start_pick, fresh=fresh)
     if kind == 'STEAMPLAY':
         if fields.strip() not in ('0', '1'):
             return None
@@ -431,11 +439,50 @@ def parse_request(text):
             return None
         return Request('CHANGESAVESDIR', text=chosen)
     if kind == 'JOINLAN':
-        index_text = fields.strip()
-        if not index_text.isdigit() or not 1 <= int(index_text) <= LAN_SHOWN_MAX:
+        head, start_pick, fresh, ok = split_join_modifiers(fields)
+        index_text = head.strip()
+        if not ok or not index_text.isdigit() or not 1 <= int(index_text) <= LAN_SHOWN_MAX:
             return None
-        return Request('JOINLAN', index=int(index_text))
+        return Request('JOINLAN', index=int(index_text), start=start_pick, fresh=fresh)
     return None
+
+
+def parse_join_modifiers(raw):
+    """Parse trailing join modifiers 'start=<id>|fresh=1' -> (start, fresh, ok). Fail-closed on bad start/flags."""
+    start, fresh = '', False
+    parts = [p.strip() for p in str(raw or '').split('|') if p.strip()]
+    if not parts:
+        return '', False, False
+    for part in parts:
+        if part.startswith('start='):
+            val = part[6:].strip()
+            if not START_ID.fullmatch(val):
+                return '', False, False
+            start = val
+        elif part in ('fresh=1', 'fresh=0'):
+            fresh = part == 'fresh=1'
+        else:
+            return '', False, False
+    return start, fresh, True
+
+
+def split_join_modifiers(fields):
+    """Split '<head>[|start=<id>][|fresh=1]' -> (head, start, fresh, ok). Plain text without modifiers is unchanged."""
+    parts = str(fields or '').split('|')
+    head = parts[0]
+    if len(parts) == 1:
+        return head, '', False, True
+    start, fresh, ok = parse_join_modifiers('|'.join(parts[1:]))
+    return head, start, fresh, ok
+
+
+def join_modifier_suffix(request):
+    out = ''
+    if getattr(request, 'start', ''):
+        out += f'|start={request.start}'
+    if getattr(request, 'fresh', False):
+        out += '|fresh=1'
+    return out
 
 
 def restart_fields(kind, game, seconds):
@@ -463,12 +510,14 @@ def request_text(request):
         more += f'|starts={continue_starts_text(request.starts)}' if request.starts else ''
         more += f"|open={','.join(map(str, request.open_slots))}" if request.open_slots else ''
         return f'CONTINUE|{1 if request.public else 0}|{request.save}|{clean_name(request.name)}{slot}{more}'
+    if request.kind == 'JOIN':
+        return 'JOIN' + join_modifier_suffix(request)
     if request.kind == 'JOINCODE':
-        return f'JOINCODE|{request.text}'
+        return f'JOINCODE|{request.text}' + join_modifier_suffix(request)
     if request.kind == 'JOINGAME':
-        return f'JOINGAME|{request.game_id}'
+        return f'JOINGAME|{request.game_id}' + join_modifier_suffix(request)
     if request.kind == 'JOINLAN':
-        return f'JOINLAN|{request.index}'
+        return f'JOINLAN|{request.index}' + join_modifier_suffix(request)
     if request.kind == 'JOINSLOT':
         return f'JOIN{request.slot}'
     if request.kind == 'KICK':
@@ -747,6 +796,8 @@ class SessionStart:
     window: int | None = None  # a drop-in game's measured fixed window k (the master's start: relay.lookahead)
     stand_in: tuple = ()  # a continued game started without these saved players: this PC's relay stands in for them
     host_slot: int = 1    # the slot of the PC that hosts: 1, or in a continued game the player who continued it there
+    join_start: str = ''  # per-joiner picked gamestart id (Step 5)
+    join_fresh: bool = False  # rejoiner opted to start fresh (Step 5)
     open_slots: tuple = ()  # the session's drop-in slots (this PC's own relay runs the join path for them: start_relay)
     files_port: int = 0   # a late start on a host's own relay: the TCP port of its join files (its lobby); 0: the relay's
     # A slot is a slot (a session with rejoin slots, slots_on): the rejoin slots nobody plays at the Start; this PC's own
@@ -810,6 +861,9 @@ class FlowConfig:
     # the master) is a join game: every slot 2..N may be empty at the Start, drop and be joined (again) while it runs
     # (SLOTS_ENV=1: slots_on). Off by default until the live proof.
     slots: bool = False
+    # Seamless hot-join (feat/seamless-hotjoin): unfilled lobby slots up to players_max automatically become dormant
+    # open hot-join slots at Start time (absent_mask, zero ships/CPU until enroll_late()). Opt-out via X4MP_AUTO_OPEN=0.
+    auto_open: bool = True
 
 
 RELAY_ONLY_ENV = 'X4MP_RELAY_ONLY'
@@ -826,21 +880,46 @@ def slots_on(config, environ=None):
     return bool(getattr(config, 'slots', False)) or environ.get(SLOTS_ENV, '').strip() == '1'
 
 
-# Lobby joins only (owner, 17 Dec, 0.27.0): every player joins in the lobby before the host starts; nobody joins a
-# running game. Off: a HOST with drop-in slots or a CONTINUE with open= is refused, a join at a running game gets
-# STARTED_LINE (the master's 'started', a LAN host's 'takes no more players'), and the page (lobby.drop_in, state field
-# drop_in) offers no drop-in slots. Every drop-in path stays: True turns them on again, the page's choices with them.
-# The host's Resync (the same players back into the continued game) is no drop-in and is not touched.
-DROP_IN_JOINS = False
-DROP_IN_ENV = 'X4MP_DROP_IN'   # 1: drop-in joins on this PC anyway (test rigs, x4ls server), as DROP_IN_JOINS = True
+# Seamless hot-join (on by default): players may join in the lobby OR drop into any open slot while the game runs.
+# Setting DROP_IN_JOINS = False or X4MP_DROP_IN=0 restores lobby-only mode (every player joins before the host starts).
+# The host's Resync (the same players back into the continued game) is never refused either way.
+DROP_IN_JOINS = True
+DROP_IN_ENV = 'X4MP_DROP_IN'   # '0': lobby joins only (opt out); '1': force drop-in joins on
+AUTO_OPEN_ENV = 'X4MP_AUTO_OPEN'   # '0': opt out of automatic dormant open slots for unfilled lobby slots
 STARTED_LINE = 'This game has already started. In this version players join in the lobby before the host starts.'
 DROP_IN_OFF_LINE = 'Drop-in slots are off in this version: every player joins in the lobby before the host starts.'
 
 
 def drop_in_on(environ=None):
-    """True when this launcher offers joins while a game runs (DROP_IN_JOINS, or DROP_IN_ENV=1 on this PC)."""
+    """True when this launcher offers joins while a game runs (default True; X4MP_DROP_IN=0 or DROP_IN_JOINS=False opts out)."""
     environ = os.environ if environ is None else environ
-    return bool(DROP_IN_JOINS) or environ.get(DROP_IN_ENV, '').strip() == '1'
+    raw = environ.get(DROP_IN_ENV, '').strip().lower()
+    if raw in ('0', 'off', 'no', 'false'):
+        return False
+    if raw == '1':
+        return True
+    return bool(DROP_IN_JOINS)
+
+
+def auto_open_on(config=None, environ=None):
+    """True when unfilled lobby slots automatically become dormant open hot-join slots on Start (zero CPU / zero ships
+    spawned until enroll_late()). Disabled when drop-in joins are off, config.auto_open is False, or X4MP_AUTO_OPEN=0."""
+    environ = os.environ if environ is None else environ
+    if not drop_in_on(environ):
+        return False
+    if config is not None and getattr(config, 'auto_open', True) is False:
+        return False
+    return environ.get(AUTO_OPEN_ENV, '').strip().lower() not in ('0', 'off', 'no', 'false')
+
+
+def dormant_open_slots(players_max, present_slots, existing_open=(), host_slot=1):
+    """Slots 1..players_max not occupied by a lobby player become dormant open hot-join slots (never host_slot)."""
+    present = {int(k) for k in present_slots} | {int(host_slot)}
+    opened = {int(k) for k in (existing_open or ()) if 2 <= int(k) <= players_max and int(k) != host_slot}
+    for k in range(2, int(players_max) + 1):
+        if k != host_slot and k not in present:
+            opened.add(k)
+    return tuple(sorted(opened))
 
 
 # A join game (rejoin slots) runs on this PC's own relay only: the server's relay as deployed does not run rejoin slots.
@@ -2325,12 +2404,15 @@ class Flow:
             return
         if request.kind == 'CANCEL' and job is not None and self.state.phase in ('loading', 'session'):
             # the start is out and the others load: this player leaves, the game is not taken away from them
+            self.clear_rejoin()
             job.commands.put(Request('LEAVE'))
             return
         if request.kind == 'CANCEL':
             self.cancel()
             return
         if request.kind in ('START', 'READY', 'LEAVE', 'KICK', 'SLOT', 'MOVE', 'ALLOW'):
+            if request.kind == 'LEAVE':
+                self.clear_rejoin()
             if job is not None:
                 job.commands.put(request)
             return
