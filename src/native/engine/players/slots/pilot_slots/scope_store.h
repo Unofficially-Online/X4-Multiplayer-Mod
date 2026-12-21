@@ -296,7 +296,8 @@ static int pslot_leave(unsigned k) {
             (void)read_local(pslot_at(s) + 8, &pslot_leave_at_id, 8);
         }
     }
-    if (vector[0] != (void *)&s->vector[0] || vector[1] != (void *)&s->vector[s->post + 1]) {
+    const unsigned held = s->ship ? s->post + 1 : 0;
+    if (vector[0] != (void *)&s->vector[0] || vector[1] != (void *)&s->vector[held]) {
         ok = 0;
         if (!bad) {
             bad = "vector";

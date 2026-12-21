@@ -47,7 +47,7 @@ pub fn path_transforms(lua: &mut Lua) -> i32 {
 /// gate.path_transforms_status(): the module's status row, or nil.
 pub fn path_transforms_status(lua: &mut Lua) -> i32 {
     // 768 was cut at the widest with 'all+outside' and its two counts.
-    let mut out = [0u8; 1024];
+    let mut out = [0u8; 1536];
     lua.push_status_row(c"path_transforms_status", &mut out, |row| {
         if c_api::accept_ui() { status_write(row) } else { 0 }
     });
