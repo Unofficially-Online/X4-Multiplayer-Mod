@@ -1550,6 +1550,133 @@ static void test_pilot_stock(void) {
         pstk_capture_slot = saved_capture;
         pmag_pins_state = 0;
     }
+    /* Weapon-group UI-flag decode, local capture suppression, and replay bypass (0xaf1db0). */
+    {
+        unsigned char *wg_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        assert(wg_page);
+        unsigned char wg_holder[16], wg_ui_obj[0x80];
+        memset(wg_holder, 0, sizeof(wg_holder));
+        memset(wg_ui_obj, 0, sizeof(wg_ui_obj));
+        void *ui_ptr = wg_ui_obj;
+        memcpy(wg_holder + 8, &ui_ptr, 8);
+        void *holder_ptr = wg_holder;
+        memcpy(wg_page + 0x100, &holder_ptr, 8);
+        void *act_fn = (void *)test_pstk_action;
+        memcpy(wg_page + 0x108, &act_fn, 8);
+        unsigned n = 0;
+        /* +0x00: mov [rsp+8], rbx; mov [rsp+0x18], rdi; push rbp; mov rbp, rsp; sub rsp, 0x50 */
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x89;
+        wg_page[n++] = 0x5c;
+        wg_page[n++] = 0x24;
+        wg_page[n++] = 0x08;
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x89;
+        wg_page[n++] = 0x7c;
+        wg_page[n++] = 0x24;
+        wg_page[n++] = 0x18;
+        wg_page[n++] = 0x55;
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x8b;
+        wg_page[n++] = 0xec;
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x83;
+        wg_page[n++] = 0xec;
+        wg_page[n++] = 0x50;
+        /* +0x12: mov rbx, [rip + disp32] (-> +0x100) */
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x8b;
+        wg_page[n++] = 0x1d;
+        int32_t disp = 0x100 - 0x19;
+        memcpy(wg_page + n, &disp, 4);
+        n += 4;
+        /* +0x19: mov r8, [rbx+8]; test r8, r8; je +0xb; cmp byte [r8+0x74], 0; jne +0xc */
+        wg_page[n++] = 0x4c;
+        wg_page[n++] = 0x8b;
+        wg_page[n++] = 0x43;
+        wg_page[n++] = 0x08;
+        wg_page[n++] = 0x4d;
+        wg_page[n++] = 0x85;
+        wg_page[n++] = 0xc0;
+        wg_page[n++] = 0x74;
+        wg_page[n++] = 0x0b;
+        wg_page[n++] = 0x41;
+        wg_page[n++] = 0x80;
+        wg_page[n++] = 0x78;
+        wg_page[n++] = 0x74;
+        wg_page[n++] = 0x00;
+        wg_page[n++] = 0x0f;
+        wg_page[n++] = 0x85;
+        int32_t jne_disp = 0x0c;
+        memcpy(wg_page + n, &jne_disp, 4);
+        n += 4;
+        /* +0x2d: call [rip + disp32] (-> +0x108 test_pstk_action), 6 nops */
+        wg_page[n++] = 0xff;
+        wg_page[n++] = 0x15;
+        int32_t call_disp = 0x108 - 0x33;
+        memcpy(wg_page + n, &call_disp, 4);
+        n += 4;
+        for (unsigned k = 0; k < 6; k++) {
+            wg_page[n++] = 0x90;
+        }
+        /* +0x39: add rsp, 0x50; pop rbp; mov rbx, [rsp+8]; mov rdi, [rsp+0x18]; ret */
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x83;
+        wg_page[n++] = 0xc4;
+        wg_page[n++] = 0x50;
+        wg_page[n++] = 0x5d;
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x8b;
+        wg_page[n++] = 0x5c;
+        wg_page[n++] = 0x24;
+        wg_page[n++] = 0x08;
+        wg_page[n++] = 0x48;
+        wg_page[n++] = 0x8b;
+        wg_page[n++] = 0x7c;
+        wg_page[n++] = 0x24;
+        wg_page[n++] = 0x18;
+        wg_page[n++] = 0xc3;
+        DWORD old_prot = 0, ign_prot = 0;
+        assert(VirtualProtect(wg_page, 0x1000, PAGE_EXECUTE_READ, &old_prot));
+        FlushInstructionCache(GetCurrentProcess(), wg_page, 0x1000);
+        const void *saved_wg = pstk_handler_ptrs[PSTK_WGROUP_HANDLER];
+        unsigned saved_families = uirep_families;
+        int saved_cap = pstk_capturing, saved_focus = pstk_focus_forced;
+        LONG saved_live = InterlockedExchange(&pnat_live, 1);
+        pstk_handler_ptrs[PSTK_WGROUP_HANDLER] = wg_page;
+        assert(pstk_wgroup_ui_flag() == &wg_ui_obj[0x74]);
+        test_pnat_insert(map, 0x8, wg_page);
+        uirep_families |= UIREP_FAMILY_WEAPONS;
+        pstk_capturing = 1;
+        pstk_focus_forced = 1;
+        memset(&pstk_build, 0, sizeof(pstk_build));
+        /* Local menu open: capture suppressed. */
+        wg_ui_obj[0x74] = 1;
+        pstk_dispatch(PSTK_ACTION, map, 0x8, 0);
+        assert(pstk_build.count == 0);
+        /* Local menu closed: capture succeeds. */
+        wg_ui_obj[0x74] = 0;
+        pstk_dispatch(PSTK_ACTION, map, 0x8, 0);
+        assert(pstk_build.count == 1 && pstk_build.events[0].kind == PSTK_ACTION &&
+               pstk_build.events[0].id == 0x8);
+        /* Replay while local menu is open: bypass clears flag during call and restores it after. */
+        wg_ui_obj[0x74] = 1;
+        test_pstk_call_count = 0;
+        pstk_replay_walk(map, PSTK_ACTION, 0x8, 0);
+        assert(test_pstk_call_count == 1 && test_pstk_calls[0].what == 'a' && test_pstk_calls[0].id == 0x8 &&
+               wg_ui_obj[0x74] == 1);
+        /* Fail-soft on unverified bytes. */
+        assert(VirtualProtect(wg_page, 0x1000, PAGE_READWRITE, &ign_prot));
+        wg_page[0x12] ^= 1;
+        assert(pstk_wgroup_ui_flag() == NULL);
+        InterlockedExchange(&pnat_live, saved_live);
+        pstk_handler_ptrs[PSTK_WGROUP_HANDLER] = saved_wg;
+        uirep_families = saved_families;
+        pstk_capturing = saved_cap;
+        pstk_focus_forced = saved_focus;
+        memset(&pstk_build, 0, sizeof(pstk_build));
+        VirtualFree(wg_page, 0, MEM_RELEASE);
+    }
     pnat_armed = 0;
     pnat_mode = 0;
     pstk_capturing = 0;
@@ -1712,6 +1839,13 @@ static void test_pilot_stock_image(const char *path) {
             assert(X4REL(cases[i] + 20u, rel) == PIB_KEYS + i);
         }
     }
+    /* Weapon-groups handler (0xaf1db0) entry sequence decoded by pstk_wgroup_ui_flag_from. */
+    assert(test_pnat_file_bytes(f, sections, count, 0xaf1db0u + 0x12u, 23, bytes) && bytes[0] == 0x48 &&
+           bytes[1] == 0x8b && bytes[2] == 0x1d && bytes[7] == 0x4c && bytes[8] == 0x8b && bytes[9] == 0x43 &&
+           bytes[10] == 0x08 && bytes[11] == 0x4d && bytes[12] == 0x85 && bytes[13] == 0xc0 &&
+           bytes[14] == 0x74 && bytes[15] == 0x0b && bytes[16] == 0x41 && bytes[17] == 0x80 &&
+           bytes[18] == 0x78 && bytes[19] == 0x74 && bytes[20] == 0x00 && bytes[21] == 0x0f &&
+           bytes[22] == 0x85);
     fclose(f);
     printf("pinned native image pilot stock verified (%u functions, d88710 call order, aim slot and call site, view sites)\n",
            pins);

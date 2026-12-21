@@ -71,9 +71,9 @@ static int oc_id(const unsigned char *object, unsigned at, const char **text, si
     *length = (size_t)size;
     return *text != NULL;
 }
-/* The comparator's type-0x47/0x50 answer: -1 no answer, else whether a sorts before b by id. */
+/* The comparator's type-0x47/0x49/0x50 answer: -1 no answer, else whether a sorts before b by id. */
 static int oc_id_less(int type, const unsigned char *a, const unsigned char *b) {
-    unsigned at = type == OC_TYPE_WARE ? OC_WARE_ID : OC_MACRO_ID;
+    unsigned at = (type == OC_TYPE_WARE || type == OC_TYPE_FACTION) ? OC_WARE_ID : OC_MACRO_ID;
     const char *ta, *tb;
     size_t na, nb;
     if (!oc_id(a, at, &ta, &na) || !oc_id(b, at, &tb, &nb)) {
@@ -93,10 +93,10 @@ static uint64_t oc_less(const unsigned char *a, const unsigned char *b) {
     uint64_t x = *(const uint64_t *)(a + X4_OFF_VALUE_SCRIPT_VALUE_PAYLOAD),
              y = *(const uint64_t *)(b + X4_OFF_VALUE_SCRIPT_VALUE_PAYLOAD);
     int native = x < y, type = *(const int *)a;
-    if ((type == OC_TYPE_WARE || type == OC_TYPE_MACRO) && x != y) {
+    if ((type == OC_TYPE_WARE || type == OC_TYPE_FACTION || type == OC_TYPE_MACRO) && x != y) {
         if (type == OC_TYPE_WARE) {
             ++oc_less_ware;
-        } else {
+        } else if (type == OC_TYPE_MACRO) {
             ++oc_less_macro;
         }
         int by_id =
@@ -104,7 +104,7 @@ static uint64_t oc_less(const unsigned char *a, const unsigned char *b) {
         if (by_id >= 0 && by_id != native) {
             if (type == OC_TYPE_WARE) {
                 ++oc_inverted_ware;
-            } else {
+            } else if (type == OC_TYPE_MACRO) {
                 ++oc_inverted_macro;
             }
             if (oc_mode == OC_CANONICAL) {

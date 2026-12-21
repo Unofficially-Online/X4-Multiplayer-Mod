@@ -159,6 +159,7 @@ impl Build {
     }
 
     /// A full receipt stops the module but still leaves the build visible in the ring.
+    /// Zero-tile, zero-geometry no-op builds stay in the diagnostic ring but are excluded from the receipt.
     fn remember(self, has_tls: bool) {
         c::join_builds.set(c::join_builds.get().wrapping_add(1));
         if has_tls {
@@ -166,11 +167,13 @@ impl Build {
         } else {
             c::tls_missing.set(c::tls_missing.get().wrapping_add(1));
         }
-        if c::join_count.get() >= JOIN_MAX {
-            c::fail(c"join_full");
-        } else {
-            c::add_join_id(self.id);
-            c::add_join_kind(self.kind as u8);
+        if c::tiles.get() != 0 || c::geoms.get() != 0 {
+            if c::join_count.get() >= JOIN_MAX {
+                c::fail(c"join_full");
+            } else {
+                c::add_join_id(self.id);
+                c::add_join_kind(self.kind as u8);
+            }
         }
     }
 

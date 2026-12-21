@@ -111,6 +111,7 @@ static uint64_t test_nmesh_fake_generate(void *cache, uint64_t id) {
         Sleep(1);
     }
     Sleep(2);
+    nmesh_b.tiles = 1;
     test_nmesh_record(id);
     return 1;
 }
@@ -118,6 +119,7 @@ static uint64_t test_nmesh_fake_regenerate(void *cache, uint64_t id, void *param
     assert(cache == test_nmesh_cache && params == (void *)test_nmesh_cache);
     test_nmesh_busy_wait(cache, id);
     Sleep(1);
+    nmesh_b.tiles = 1;
     test_nmesh_record(id | 0x8000);
     return 1;
 }
@@ -127,7 +129,7 @@ static uint64_t test_nmesh_fake_regenerate(void *cache, uint64_t id, void *param
  * that many ticks the build's K. */
 static volatile LONG test_nmesh_async_fakes;
 static unsigned test_nma_geoms[0x1000];
-static volatile LONG test_nma_work_ms;
+static volatile LONG test_nma_work_ms, test_nma_skip_tiles;
 /* A build held in the background until the join of test_nma_release_at has opened (then 20 ms more): that
  * join finds it due and not done, whatever the machine's load. */
 static HANDLE test_nma_hold;
@@ -295,14 +297,16 @@ static uint64_t test_nma_regenerate(void *cache, uint64_t id, void *params) {
     nmesh_gather(&handle, list, bounds, obstacles, config);
     Sleep((DWORD)InterlockedCompareExchange(&test_nma_work_ms, 0, 0));
     test_nma_held();
-    for (int x = 0; x < 3; x++) {
-        int size = 0;
-        __attribute__((aligned(16))) unsigned char rc[0x40] = {0};
-        void *data = nmesh_tile_rebuild(x, 7, NULL, &size, NULL, rc, NULL, NULL, NULL);
-        if (data) {
-            test_nma_op(9, x, 7);
-            free(data);
-        } /* swapped at once: what X4's rebuild does when the hook hands it the tile */
+    if (!InterlockedCompareExchange(&test_nma_skip_tiles, 0, 0)) {
+        for (int x = 0; x < 3; x++) {
+            int size = 0;
+            __attribute__((aligned(16))) unsigned char rc[0x40] = {0};
+            void *data = nmesh_tile_rebuild(x, 7, NULL, &size, NULL, rc, NULL, NULL, NULL);
+            if (data) {
+                test_nma_op(9, x, 7);
+                free(data);
+            } /* swapped at once: what X4's rebuild does when the hook hands it the tile */
+        }
     }
     double time;
     memcpy(&time, test_nmesh_tls_block + NMESH_TLS_TIME, 8);
@@ -1308,6 +1312,24 @@ static void test_nav_mesh_async(void) {
         test_nma_join(t);
     }
     assert(test_nma_npub == 8 && test_nma_pub[7].join_tick == 137);
+    /* Zero-tile, zero-geometry no-op regenerate: logged in NAV_MESH_ROW, excluded from NMESH_A1 receipt. */
+    {
+        char before_receipt[64], after_receipt[64];
+        const uint64_t builds_before = nmesh_receipt_builds, hash_before = nmesh_receipt;
+        const LONG64 rows_before = nmesh_rows;
+        assert(nmesh_frame_text(before_receipt, sizeof(before_receipt)));
+        test_nma_geoms[0x944] = 0;
+        InterlockedExchange(&test_nma_skip_tiles, 1);
+        test_nmesh_request(0x944, 1);
+        test_nma_join(138);
+        InterlockedExchange(&test_nma_skip_tiles, 0);
+        assert(nmesh_rows == rows_before + 1 && nmesh_receipt_builds == builds_before &&
+               nmesh_receipt == hash_before && nmesh_frame_text(after_receipt, sizeof(after_receipt)) &&
+               !strcmp(before_receipt, after_receipt));
+        assert(nmesh_row_text((uint64_t)rows_before, text, sizeof(text)) &&
+               strstr(text, "kind=regenerate ") && strstr(text, " joined=1 ") &&
+               strstr(text, " tiles=0 ") && strstr(text, " geoms=0 "));
+    }
     /* A deferral as in 'sync': a busy ID is held at its join, built at the next one it is not busy at. */
     InterlockedExchange(&test_nmesh_busy_id, 0x971);
     test_nma_geoms[0x971] = 0;
