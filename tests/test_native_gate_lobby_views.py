@@ -342,8 +342,9 @@ class Views(unittest.TestCase):
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|1|0123456789abcdef|Saturday')
 
     def test_continue_a_game_with_more_players(self):
-        """add-player (9 Dec): under each game a Players dropdown (the save's count up to 8); with more, the new players'
-        start and the note; Continue carries |players=N[|start=ID]."""
+        """Compact saved-games list + single selected-game panel with collapsed Save options: Options is collapsed by
+        default; clicking Show reveals one Players dropdown (the save's count up to 8) for the selected game; with more,
+        the new players' start and the note appear; Continue carries |players=N[|start=ID]."""
         lua, g = self.start(extra=MODULES)
         row = preview('idle-saved-games')
         drawn = self.show(lua, g, state_of(row))
@@ -352,8 +353,15 @@ class Views(unittest.TestCase):
         def players_dropdowns(drawn):
             return [c for c in drawn.of_type('dropdown') if fake.lua_list(c.options)
                     and str(fake.lua_list(c.options)[0].text).endswith('players (as saved)')]
+        # Options are collapsed by default so no Players dropdown clutters the start view.
+        self.assertEqual(len(players_dropdowns(drawn)), 0)
+        drawn.press('Show')
+        self.assertTrue(g.X4LAN_LOBBY.redraw_next)
+        drawn = self.show(lua, g, state_of(row))
+        self.clean(g)
+
         found = players_dropdowns(drawn)
-        self.assertEqual(len(found), 3)
+        self.assertEqual(len(found), 1)
         first = found[0]
         self.assertEqual([o.id for o in fake.lua_list(first.options)], [str(k) for k in range(2, 9)])
         self.assertNotIn('Anyone new joins with the same code.', ' | '.join(drawn.texts()))
@@ -382,24 +390,66 @@ class Views(unittest.TestCase):
         self.assertTrue(str(lobby.saved_line(game, auto)).endswith('saved 2026-12-11 23:36 (desync)'))
 
     def test_continue_a_game_offers_every_save_of_a_game_and_continues_the_chosen_one(self):
-        """The start view's Continue a game with each game's saves (preview idle-saved-games: tonight's "X4 game" above the
-        one of 1 Dec, each with the time of its newest save): a dropdown per game, newest chosen; the chosen save's line
-        and Continue follow the choice, which outlives a new state and goes back to the newest when its save is gone."""
+        """The start view's Continue a game renders a compact 1-row-per-game list plus a single selected-game panel
+        below (preview idle-saved-games: tonight's "X4 game", "Friday coop", and 1 Dec "X4 game"): selecting a game
+        shows its checkpoint dropdown (newest chosen) and Continue button; choices outlive switching games and new
+        states, falling back to newest if the chosen save disappears; single-save games omit the Checkpoint dropdown."""
         lua, g = self.start(extra=MODULES)
         row = preview('idle-saved-games')
         drawn = self.show(lua, g, state_of(row))
         self.clean(g)
         texts = drawn.texts()
-        self.assertEqual([t for t in texts if t in ('X4 game', 'Friday coop')], ['X4 game', 'Friday coop', 'X4 game'])
+        # 3 compact list rows + the selected game's header below the divider
+        self.assertEqual([t for t in texts if t in ('X4 game', 'Friday coop')],
+                         ['X4 game', 'Friday coop', 'X4 game', 'X4 game'])
         self.assertEqual([t for t in texts if t in ('Today 12:08', 'Yesterday 22:40', '1 Dec 19:33')],
                          ['Today 12:08', 'Yesterday 22:40', '1 Dec 19:33'])    # each game's last save beside its name
 
         def save_dropdowns(drawn):
             return [c for c in drawn.of_type('dropdown') if fake.lua_list(c.options)
                     and len(str(fake.lua_list(c.options)[0].id)) == 16]
+
+        def continues(drawn):
+            return [c for c in drawn.of_type('button') if str(c.label) == 'Continue']
+
+        def pick_buttons(drawn):
+            return [c for c in drawn.of_type('button') if str(c.label) in ('Select', 'Selected')]
+
+        # Only ONE Continue button and ONE Checkpoint dropdown (for the selected game)
+        self.assertEqual(len(continues(drawn)), 1)
         dropdowns = save_dropdowns(drawn)
-        self.assertEqual(len(dropdowns), 3)
-        tonight, friday, before = dropdowns
+        self.assertEqual(len(dropdowns), 1)
+        tonight = dropdowns[0]
+        self.assertEqual([o.text for o in fake.lua_list(tonight.options)],
+                         ['Saved: The_Void · 2 players', 'Autosave · 2 players'])
+        props = g.props_of(tonight.properties)
+        self.assertEqual((props.startOption, bool(props.active)), ('dc0ef418260250da', True))
+        self.assertIsNotNone(tonight.text2_properties)   # the time on the right, as X4's own dropdowns with a price
+        self.assertIn('played 0:18 · saved 2026-12-03 12:08 (The_Void)', ' | '.join(texts))
+
+        continues(drawn)[0].handlers.onClick()
+        self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')      # the newest by default
+
+        # Select game 2 (Friday coop) and check its checkpoints & fallback on invalid save id
+        pick_buttons(drawn)[1].handlers.onClick()
+        drawn = self.show(lua, g, state_of(row))
+        self.clean(g)
+        friday = save_dropdowns(drawn)[0]
+        self.assertEqual([(o.text, o.text2) for o in fake.lua_list(friday.options)][2:5],
+                         [('Autosave · Ana, Tobi, Lior', 'played 5:45 · Yesterday 22:20'),
+                          ('Saved: Before th... · 3 players', 'played 4:37 · Yesterday 21:12'),
+                          ('Milestone: Fight ch... · Ana, Tobi', 'played 1:30 · 28 Nov 20:05')])
+        self.assertEqual((g.props_of(friday.properties).startOption, bool(g.props_of(friday.properties).active)),
+                         ('0123456789abcdef', True))
+        friday.handlers.onDropDownConfirmed(None, 'ffffffffffffffff')     # not one of its saves
+        continues(drawn)[0].handlers.onClick()
+        self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|0123456789abcdef|Friday coop')
+
+        # Select game 3 (1 Dec "X4 game"), inspect options, pick an earlier autosave, and continue it
+        pick_buttons(drawn)[2].handlers.onClick()
+        drawn = self.show(lua, g, state_of(row))
+        self.clean(g)
+        before = save_dropdowns(drawn)[0]
         options = fake.lua_list(before.options)
         self.assertEqual([o.id for o in options], ['0b64f7efb5c9bfa2', '6ad259f6f154f860', '0cc9c9d917ed141b', 'a1124097a4231776'])
         # kind, name and players on the left ("2 players" for slots without names), played and when on the right; what
@@ -410,52 +460,44 @@ class Views(unittest.TestCase):
                           ('Milestone: cadet com... · 2 players', 'played 0:06 · 1 Dec 19:18')])
         self.assertIn('cadet complete: the distress call (25,000 Cr)', options[2].mouseovertext)
         self.assertIn('Player 1, Player 2 · played 0:06 · saved 2026-12-01 19:18', options[2].mouseovertext)
-        self.assertEqual([(o.text, o.text2) for o in fake.lua_list(friday.options)][2:5],
-                         [('Autosave · Ana, Tobi, Lior', 'played 5:45 · Yesterday 22:20'),
-                          ('Saved: Before th... · 3 players', 'played 4:37 · Yesterday 21:12'),
-                          ('Milestone: Fight ch... · Ana, Tobi', 'played 1:30 · 28 Nov 20:05')])
-        self.assertEqual([o.text for o in fake.lua_list(tonight.options)], ['Saved: The_Void · 2 players', 'Autosave · 2 players'])
-        for dropdown, newest in zip(dropdowns, ('dc0ef418260250da', '0123456789abcdef', '0b64f7efb5c9bfa2')):
-            props = g.props_of(dropdown.properties)
-            self.assertEqual((props.startOption, bool(props.active)), (newest, True))
-        self.assertIsNotNone(tonight.text2_properties)   # the time on the right, as X4's own dropdowns with a price
-        self.assertIn('played 0:18 · saved 2026-12-03 12:08 (The_Void)', ' | '.join(texts))
+        self.assertEqual((g.props_of(before.properties).startOption, bool(g.props_of(before.properties).active)),
+                         ('0b64f7efb5c9bfa2', True))
 
-        def continues(drawn):
-            return [c for c in drawn.of_type('button') if str(c.label) == 'Continue']
-        continues(drawn)[0].handlers.onClick()
-        self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')      # the newest by default
-        # the 1 Dec game's earlier autosave: chosen, the page drawn again with its line, Continue sends it
         before.handlers.onDropDownConfirmed(None, '6ad259f6f154f860')
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
         drawn = self.show(lua, g, state_of(row))
         self.clean(g)
-        self.assertEqual(g.props_of(save_dropdowns(drawn)[2].properties).startOption, '6ad259f6f154f860')
+        self.assertEqual(g.props_of(save_dropdowns(drawn)[0].properties).startOption, '6ad259f6f154f860')
         self.assertIn('played 0:10 · saved 2026-12-01 19:22 (Autosave)', ' | '.join(drawn.texts()))
-        continues(drawn)[2].handlers.onClick()
+        continues(drawn)[0].handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|6ad259f6f154f860|X4 game')
-        continues(drawn)[0].handlers.onClick()                                              # the other games keep theirs
+
+        # Switching to game 1 keeps game 1's own choice, and switching back to game 3 keeps its choice
+        pick_buttons(drawn)[0].handlers.onClick()
+        drawn = self.show(lua, g, state_of(row))
+        continues(drawn)[0].handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')
-        save_dropdowns(drawn)[1].handlers.onDropDownConfirmed(None, 'ffffffffffffffff')     # not one of its saves
-        continues(drawn)[1].handlers.onClick()
-        self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|0123456789abcdef|Friday coop')
-        # a new state keeps the choice while the save is listed; without it, the newest again
+        pick_buttons(drawn)[2].handlers.onClick()
         drawn = self.show(lua, g, state_of(row, 2))
-        continues(drawn)[2].handlers.onClick()
+        continues(drawn)[0].handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|6ad259f6f154f860|X4 game')
+
+        # Without the chosen save in the new state, it falls back to the newest save again
         gone = json.loads(json.dumps(row))
         gone['saved_games'][2]['list'] = [s for s in gone['saved_games'][2]['list'] if s['id'] != '6ad259f6f154f860']
         drawn = self.show(lua, g, state_of(gone, 3))
         self.clean(g)
-        continues(drawn)[2].handlers.onClick()
+        continues(drawn)[0].handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|0b64f7efb5c9bfa2|X4 game')
-        # a game with one save: its dropdown shows it, greyed out (nothing to choose)
+
+        # A game with only one save omits the Checkpoint dropdown (clean, no redundant greyed-out dropdown)
         single = json.loads(json.dumps(row))
         single['saved_games'] = [dict(single['saved_games'][0], list=single['saved_games'][0]['list'][:1])]
         drawn = self.show(lua, g, state_of(single, 4))
         self.clean(g)
-        props = g.props_of(save_dropdowns(drawn)[0].properties)
-        self.assertEqual((props.startOption, bool(props.active)), ('dc0ef418260250da', False))
+        self.assertEqual(len(save_dropdowns(drawn)), 0)
+        continues(drawn)[0].handlers.onClick()
+        self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')
 
     def test_steam_and_single_player(self):
         lua, g = self.start("{netplay = true, single = true}")
