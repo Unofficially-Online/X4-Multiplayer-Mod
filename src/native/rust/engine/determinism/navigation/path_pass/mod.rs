@@ -7,9 +7,9 @@
 
 pub mod c_api;
 
-mod agent_sync;
+pub(super) mod agent_sync;
 mod counts_write;
-mod events_splice;
+pub(super) mod events_splice;
 mod lock_take;
 mod lua_export;
 mod pass_run;

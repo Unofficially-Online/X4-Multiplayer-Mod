@@ -15,7 +15,7 @@ use super::keyed_turns::keyed_cheap_fast;
 use super::map_find::{find_at, map_get_at, map_put_at, slot_at, slot_of_masked, union_at};
 use super::state::STATE;
 use super::tables_make::{TOKEN_AUX, token_index, us};
-use super::types::{Group, MAP, MAX_BATCHES, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
+use super::types::{Group, MAP, MAX_BATCHES, MAX_TASKS, ORDER_REVERSE, ORDER_SIZE, Slot, Task};
 
 /// FNV-1a's offset basis.
 const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -23,12 +23,14 @@ const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 /// The map's smallest size.
 const MAP_SMALLEST: u32 = 1024;
-/// How far ahead the map's slots are asked for.
-const MAP_AHEAD: u32 = 8;
+/// How far ahead the map's slots are asked for (16 hides L3/NUMA latency on Threadripper/Zen3).
+const MAP_AHEAD: u32 = 16;
 /// Power-of-two ring length holding precomputed map slot hashes `MAP_AHEAD` steps ahead.
-const SLOT_RING_LEN: usize = 16;
+const SLOT_RING_LEN: usize = 32;
 /// Mask for indexing the precomputed slot ring buffer.
 const SLOT_RING_MASK: usize = SLOT_RING_LEN - 1;
+/// Number of `u64` words in the L1-resident `FULL_BITS` bitset covering `MAX_TASKS`.
+const FULL_WORDS: usize = MAX_TASKS / 64;
 /// Relative cost weight of a full update vs a cheap update for LPT group scheduling (`X4MP_OWN_PATH=2`).
 const FULL_WORK_WEIGHT: u32 = 4;
 /// L1-resident direct counting buckets (`0..128`) for `radix_schedule`; larger keys use the sorted overflow tail.
@@ -36,6 +38,9 @@ const RADIX_BUCKETS: usize = 128;
 
 /// Active token address for helper-overlapped parallel `batch_hashes` (0 when synchronous).
 static ACTIVE_HASH_TOKEN: Cell<usize> = Cell::new(0);
+/// Compact per-task `is_full` (`cheap == 0`) bitset populated by `leaders_and_turns` and read by `groups_build`
+/// (pathing thread only; 1.25 KiB for 10,000 tasks — avoids a 400 KiB rescan of `ppar_tasks` in `groups_build`).
+static FULL_BITS: Cell<[u64; FULL_WORDS]> = Cell::new([0; FULL_WORDS]);
 
 /// FNV-1a over `bytes` from `hash` (C's path_det_fnv).
 #[inline]
@@ -188,6 +193,8 @@ fn map_and_unkeyed(t: u32) -> u64 {
         slot_ring[(k as usize) & SLOT_RING_MASK] = s;
         prefetch(map_base.offset(s as usize * size_of::<Slot>()));
     }
+    let batches = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
+    let mut unmapped_first = [u32::MAX; MAX_BATCHES];
     let mut unmapped = 0u64;
     for i in 0..t {
         if i + MAP_AHEAD < t {
@@ -204,13 +211,20 @@ fn map_and_unkeyed(t: u32) -> u64 {
         map_put_at(map_base, mask, epoch, slot_ring[(i as usize) & SLOT_RING_MASK], agent, i);
         if mapped == 0 || !all {
             let b = usize::from(k_addr.offset(offset_of!(Task, batch)).load_plain::<u16>());
-            let mut j = STATE.jobs.at(b);
             unmapped += 1;
-            if j.unmapped_first == u32::MAX {
-                j.unmapped_first = i;
-                STATE.jobs.set_at(b, j);
+            if unmapped_first[b] == u32::MAX {
+                unmapped_first[b] = i;
             } else {
-                union_at(parent_base, j.unmapped_first, i);
+                union_at(parent_base, unmapped_first[b], i);
+            }
+        }
+    }
+    if unmapped != 0 {
+        for (b, &first) in unmapped_first.iter().enumerate().take(batches) {
+            if first != u32::MAX {
+                let mut j = STATE.jobs.at(b);
+                j.unmapped_first = first;
+                STATE.jobs.set_at(b, j);
             }
         }
     }
@@ -260,48 +274,72 @@ fn leaders_and_turns(t: u32) -> (u64, u32) {
         }
     }
     let (mut members, mut full) = (0u64, 0u32);
-    for i in 0..t {
-        if i + MAP_AHEAD < t {
-            let ahead = i + MAP_AHEAD;
-            let ahead_leader = leaders_base.offset(ahead as usize * 8).load_plain::<usize>();
-            if ahead_leader != 0 {
-                let s = slot_of_masked(ahead_leader, mask);
-                slot_ring[(ahead as usize) & SLOT_RING_MASK] = s;
-                prefetch(map_base.offset(s as usize * size_of::<Slot>()));
+    // 1-entry register cache skips repeated hash probes & `ids[leader]` loads across adjacent wingmen.
+    let mut last_leader_agent = 0usize;
+    let mut last_leader_task: Option<u32> = None;
+    let mut last_leader_id = 0u64;
+    let full_words = (t as usize).div_ceil(64).min(FULL_WORDS);
+    FULL_BITS.with_mut(|bits| {
+        bits[..full_words].fill(0);
+        for i in 0..t {
+            if i + MAP_AHEAD < t {
+                let ahead = i + MAP_AHEAD;
+                let ahead_leader = leaders_base.offset(ahead as usize * 8).load_plain::<usize>();
+                if ahead_leader != 0 {
+                    let s = slot_of_masked(ahead_leader, mask);
+                    slot_ring[(ahead as usize) & SLOT_RING_MASK] = s;
+                    prefetch(map_base.offset(s as usize * size_of::<Slot>()));
+                }
+            }
+            let leader_agent = leaders_base.offset(i as usize * 8).load_plain::<usize>();
+            let leader = if leader_agent != 0 {
+                if leader_agent == last_leader_agent {
+                    last_leader_task
+                } else {
+                    let found = map_get_at(
+                        map_base,
+                        mask,
+                        epoch,
+                        slot_ring[(i as usize) & SLOT_RING_MASK],
+                        leader_agent,
+                    );
+                    last_leader_agent = leader_agent;
+                    last_leader_task = found;
+                    last_leader_id = match found {
+                        Some(lt) if now != 0 => {
+                            ids_base.offset(lt as usize * size_of::<u64>()).load_plain::<u64>()
+                        }
+                        _ => 0,
+                    };
+                    found
+                }
+            } else {
+                None
+            };
+            if let Some(leader) = leader {
+                union_at(parent_base, i, leader);
+                members += 1;
+            }
+            let k = tasks_base.offset(i as usize * size_of::<Task>());
+            let cheap = if now != 0 {
+                let key = if leader.is_some() && last_leader_id != 0 {
+                    last_leader_id
+                } else {
+                    ids_base.offset(i as usize * size_of::<u64>()).load_plain::<u64>()
+                };
+                let batch_idx = usize::from(k.offset(offset_of!(Task, batch)).load_plain::<u16>());
+                let c = keyed_cheap_fast(key, batch_kind[batch_idx], now, tick_turn);
+                k.offset(offset_of!(Task, cheap)).store_plain::<u8>(c);
+                c
+            } else {
+                k.offset(offset_of!(Task, cheap)).load_plain::<u8>()
+            };
+            if cheap == 0 {
+                full += 1;
+                bits[(i as usize) >> 6] |= 1u64 << (i & 63);
             }
         }
-        let leader_agent = leaders_base.offset(i as usize * 8).load_plain::<usize>();
-        let leader = if leader_agent != 0 {
-            map_get_at(map_base, mask, epoch, slot_ring[(i as usize) & SLOT_RING_MASK], leader_agent)
-        } else {
-            None
-        };
-        if let Some(leader) = leader {
-            union_at(parent_base, i, leader);
-            members += 1;
-        }
-        let k = tasks_base.offset(i as usize * size_of::<Task>());
-        let cheap = if now != 0 {
-            let key = match leader {
-                Some(leader) => {
-                    let lid = ids_base.offset(leader as usize * size_of::<u64>()).load_plain::<u64>();
-                    if lid != 0 {
-                        lid
-                    } else {
-                        ids_base.offset(i as usize * size_of::<u64>()).load_plain::<u64>()
-                    }
-                }
-                None => ids_base.offset(i as usize * size_of::<u64>()).load_plain::<u64>(),
-            };
-            let batch_idx = usize::from(k.offset(offset_of!(Task, batch)).load_plain::<u16>());
-            let c = keyed_cheap_fast(key, batch_kind[batch_idx], now, tick_turn);
-            k.offset(offset_of!(Task, cheap)).store_plain::<u8>(c);
-            c
-        } else {
-            k.offset(offset_of!(Task, cheap)).load_plain::<u8>()
-        };
-        full += u32::from(cheap == 0);
-    }
+    });
     (members, full)
 }
 
@@ -314,39 +352,38 @@ fn groups_build(t: u32) -> (u32, u32) {
     let groups_base = Address::new(STATE.tables.groups.get() as usize);
     let mut g = 0u32;
     let mut largest = 0u32;
-    for i in 0..t {
-        let is_full = u32::from(
-            tasks_base.offset(i as usize * size_of::<Task>() + offset_of!(Task, cheap)).load_plain::<u8>()
-                == 0,
-        );
-        let r = find_at(parent_base, i);
-        if r == i {
-            word(root_group, i).store_plain::<u32>(g);
-            groups_base.offset(g as usize * size_of::<Group>()).store_plain(Group {
-                first: i,
-                last: i,
-                count: 1,
-                pad: is_full,
-            });
-            if largest == 0 {
-                largest = 1;
+    FULL_BITS.with_mut(|bits| {
+        for i in 0..t {
+            let is_full = ((bits[(i as usize) >> 6] >> (i & 63)) & 1) as u32;
+            let r = find_at(parent_base, i);
+            if r == i {
+                word(root_group, i).store_plain::<u32>(g);
+                groups_base.offset(g as usize * size_of::<Group>()).store_plain(Group {
+                    first: i,
+                    last: i,
+                    count: 1,
+                    pad: is_full,
+                });
+                if largest == 0 {
+                    largest = 1;
+                }
+                g += 1;
+                continue;
             }
-            g += 1;
-            continue;
+            let at = groups_base.offset(word(root_group, r).load_plain::<u32>() as usize * size_of::<Group>());
+            let mut group = at.load_plain::<Group>();
+            tasks_base
+                .offset(group.last as usize * size_of::<Task>() + offset_of!(Task, next))
+                .store_plain::<u32>(i);
+            group.last = i;
+            group.count += 1;
+            group.pad += is_full;
+            if group.count > largest {
+                largest = group.count;
+            }
+            at.store_plain(group);
         }
-        let at = groups_base.offset(word(root_group, r).load_plain::<u32>() as usize * size_of::<Group>());
-        let mut group = at.load_plain::<Group>();
-        tasks_base
-            .offset(group.last as usize * size_of::<Task>() + offset_of!(Task, next))
-            .store_plain::<u32>(i);
-        group.last = i;
-        group.count += 1;
-        group.pad += is_full;
-        if group.count > largest {
-            largest = group.count;
-        }
-        at.store_plain(group);
-    }
+    });
     (g, largest)
 }
 

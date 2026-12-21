@@ -66,13 +66,18 @@ pub struct PlacementPlan {
     pub move_worker_mask: u64,
     /// Logical CPUs pinned to parallel simulation workers (same CCD / P-cores as `MoveWorker`).
     pub sim_workers_mask: u64,
-    /// Logical CPUs pinned to the Presentation / UI thread (isolated CCD / E-cores / dedicated core).
+    /// Logical CPUs pinned to the Presentation / UI thread (dedicated P-core / isolated CCD / dedicated physical core).
     pub presentation_mask: u64,
-    /// Logical CPUs pinned to background housekeeping and telemetry tasks.
+    /// Logical CPUs pinned to background housekeeping and telemetry tasks (E-cores on hybrid CPUs).
     pub background_mask: u64,
 }
 
 impl PlacementPlan {
+    /// Combined simulation-lane mask (`move_worker_mask | sim_workers_mask`) so `MoveWorker` never loses core 0.
+    pub const fn sim_lane_mask(&self) -> u64 {
+        self.move_worker_mask | self.sim_workers_mask
+    }
+
     /// Bitwise union of all assigned role masks.
     pub const fn all_mask(&self) -> u64 {
         self.move_worker_mask | self.sim_workers_mask | self.presentation_mask | self.background_mask
@@ -129,6 +134,38 @@ impl CpuTopology {
 
     /// Build a topology table from a host logical CPU count and group-0 L3 cache bitmasks.
     pub fn from_l3_masks(logical_count: u32, l3_masks: &[u64]) -> Self {
+        Self::from_host_topology(logical_count, l3_masks, &[])
+    }
+
+    /// Build a topology table from host logical CPU count, group-0 L3 masks, and `RelationProcessorCore` records.
+    pub fn from_host_topology(
+        logical_count: u32,
+        l3_masks: &[u64],
+        core_records: &[x4::thread::ProcessorCoreRecord],
+    ) -> Self {
+        // Deterministically sort non-empty physical core records by their lowest logical CPU bit.
+        let mut sorted = [x4::thread::ProcessorCoreRecord::default(); MAX_LOGICAL_CPUS];
+        let mut core_len = 0usize;
+        for &rec in core_records {
+            if rec.mask == 0 || core_len >= MAX_LOGICAL_CPUS {
+                continue;
+            }
+            sorted[core_len] = rec;
+            core_len += 1;
+        }
+        let mut i = 1;
+        while i < core_len {
+            let key = sorted[i];
+            let key_lo = key.mask.trailing_zeros();
+            let mut j = i;
+            while j > 0 && sorted[j - 1].mask.trailing_zeros() > key_lo {
+                sorted[j] = sorted[j - 1];
+                j -= 1;
+            }
+            sorted[j] = key;
+            i += 1;
+        }
+
         let mut topo = Self::new();
         let count = (logical_count as usize).min(MAX_LOGICAL_CPUS);
         for id in 0..count {
@@ -141,7 +178,16 @@ impl CpuTopology {
                     break;
                 }
             }
-            topo.push(CoreInfo { logical_id, physical_core: logical_id, l3_group, efficiency_class: 0 });
+            let mut physical_core = logical_id;
+            let mut efficiency_class = 0u8;
+            for (phys_idx, rec) in sorted[..core_len].iter().enumerate() {
+                if (rec.mask & cpu_bit) != 0 {
+                    physical_core = phys_idx as u8;
+                    efficiency_class = rec.efficiency_class;
+                    break;
+                }
+            }
+            topo.push(CoreInfo { logical_id, physical_core, l3_group, efficiency_class });
         }
         topo
     }
@@ -308,6 +354,20 @@ fn mask_of(cores: &[CoreInfo]) -> u64 {
     mask
 }
 
+/// Bitmask of `core` together with all of its SMT siblings inside `allowed`.
+fn full_core_mask(allowed: &[CoreInfo], core: CoreInfo) -> u64 {
+    bit(core.logical_id) | smt_siblings_in(allowed, core)
+}
+
+/// Bitwise OR of all logical CPUs (primary plus SMT siblings) across `primaries`.
+fn full_cores_mask(allowed: &[CoreInfo], primaries: &[CoreInfo]) -> u64 {
+    let mut mask = 0u64;
+    for &core in primaries {
+        mask |= full_core_mask(allowed, core);
+    }
+    mask
+}
+
 /// Plan `MoveWorker` + sim workers on primary cores of the simulation domain, sparing `MoveWorker`'s SMT sibling.
 fn assign_sim_domain(allowed: &[CoreInfo], primaries: &[CoreInfo]) -> (u64, u64) {
     let move_core = primaries[0];
@@ -362,7 +422,8 @@ fn plan_multi_ccd(allowed: &[CoreInfo]) -> PlacementPlan {
     PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
 }
 
-/// Intel hybrid planner: `MoveWorker` + sim workers on P-cores (1 thread/core), Presentation + background on E-cores.
+/// Intel hybrid planner: `MoveWorker` + sim workers on P-cores (1 thread/core), Presentation on dedicated
+/// P-core(s) when >= 3 P-cores exist (never pinned to a single E-core), and background housekeeping on E-cores.
 fn plan_hybrid(allowed: &[CoreInfo]) -> PlacementPlan {
     let mut max_eff = 0u8;
     for core in allowed {
@@ -370,13 +431,28 @@ fn plan_hybrid(allowed: &[CoreInfo]) -> PlacementPlan {
     }
     let (p_buf, p_len) = collect_primaries(allowed, |c| c.efficiency_class == max_eff);
     let (e_buf, e_len) = collect_primaries(allowed, |c| c.efficiency_class < max_eff);
-    let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, &p_buf[..p_len]);
-    let (presentation_mask, background_mask) = assign_secondary_domain(allowed, &e_buf[..e_len]);
+    let p_cores = &p_buf[..p_len];
+    let e_cores = &e_buf[..e_len];
 
-    PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+    if p_len >= 3 {
+        // Dedicate the top physical P-core pair (or top 2 non-HT P-cores on >= 6P Arrow Lake) to Presentation,
+        // keeping MoveWorker + sim workers strictly on the remaining P-cores and offloading background to E-cores.
+        let top_has_smt = smt_siblings_in(allowed, p_cores[p_len - 1]) != 0;
+        let pres_p_count = if !top_has_smt && p_len >= 6 { 2 } else { 1 };
+        let sim_p_len = p_len - pres_p_count;
+        let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, &p_cores[..sim_p_len]);
+        let presentation_mask = full_cores_mask(allowed, &p_cores[sim_p_len..]);
+        let background_mask = full_cores_mask(allowed, e_cores);
+        PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+    } else {
+        let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, p_cores);
+        let (presentation_mask, background_mask) = assign_secondary_domain(allowed, e_cores);
+        PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+    }
 }
 
-/// Single-CCD homogeneous planner: core 0 for `MoveWorker` (SMT spared), last core for Presentation, middle for sim.
+/// Single-CCD homogeneous planner: core 0 for `MoveWorker` (SMT spared), middle physical cores for sim,
+/// and the last physical core (both SMT siblings together, zero SMT conflict with sim) for Presentation.
 fn plan_homogeneous(allowed: &[CoreInfo]) -> PlacementPlan {
     let (prim_buf, prim_len) = collect_primaries(allowed, |_| true);
     let primaries = &prim_buf[..prim_len];
@@ -386,7 +462,7 @@ fn plan_homogeneous(allowed: &[CoreInfo]) -> PlacementPlan {
     match primaries.len() {
         n if n >= 3 => {
             let pres_core = primaries[n - 1];
-            let presentation_mask = bit(pres_core.logical_id);
+            let presentation_mask = full_core_mask(allowed, pres_core);
             let sim_workers_mask = mask_of(&primaries[1..n - 1]);
             let pres_sib = smt_siblings_in(allowed, pres_core);
             let background_mask = if pres_sib != 0 { pres_sib } else { presentation_mask };

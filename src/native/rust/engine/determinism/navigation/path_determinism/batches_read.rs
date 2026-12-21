@@ -13,8 +13,10 @@ use super::state::{STATE, TABLES};
 use super::types::{CAPACITY, Member};
 use x4::data::{pathing_batch, pathing_batch_node};
 
-/// How far ahead of the walk the previous walk's addresses are prefetched.
-const PREFETCH_AHEAD: u32 = 8;
+/// How far ahead of the walk the first prefetch wave (`node`, `agent`, `object+controller`) runs.
+const PREFETCH_FAR: u32 = 12;
+/// How far ahead of the walk the second prefetch wave (`object+id`, `controller`) runs.
+const PREFETCH_NEAR: u32 = 6;
 
 /// The batch vectors RunPass walks, each (begin, end): the first, then the flight-model-kind-3 one.
 const VECTORS: [(usize, usize); 2] = [
@@ -76,29 +78,39 @@ struct Running {
     walk: u64,
 }
 
-/// Prefetch the previous walk's member `k + 8`, a good guess of this walk's.
-fn prefetch_ahead(k: u32, previous: u32) {
-    if k + PREFETCH_AHEAD >= previous {
-        return;
+/// Staggered two-wave prefetch of the previous walk's addresses directly from `seq` (zero 64-byte copies,
+/// 3 cache lines per wave so L1/L2 line-fill buffers do not overflow).
+#[inline]
+fn prefetch_ahead(seq: &[Member], k: u32, previous: u32) {
+    let far = k + PREFETCH_FAR;
+    if far < previous {
+        let ahead = &seq[far as usize];
+        x4::mem::prefetch(ahead.node);
+        if !ahead.agent.is_null() {
+            x4::mem::prefetch(ahead.agent.offset(navigation_agent::COMPONENT));
+        }
+        if !ahead.object.is_null() {
+            x4::mem::prefetch(ahead.object.offset(positional::MOVEMENT_CONTROLLER));
+        }
     }
-    let ahead = TABLES.seq.at((k + PREFETCH_AHEAD) as usize);
-    x4::mem::prefetch(ahead.node);
-    if !ahead.agent.is_null() {
-        x4::mem::prefetch(ahead.agent.offset(navigation_agent::COMPONENT));
-    }
-    if !ahead.object.is_null() {
-        x4::mem::prefetch(ahead.object);
-        x4::mem::prefetch(ahead.object.offset(positional::MOVEMENT_CONTROLLER));
-    }
-    if !ahead.controller.is_null() {
-        x4::mem::prefetch(ahead.controller);
-        x4::mem::prefetch(ahead.controller.offset(navigation_controller::AGENT));
+    let near = k + PREFETCH_NEAR;
+    if near < previous {
+        let ahead = &seq[near as usize];
+        if !ahead.object.is_null() {
+            x4::mem::prefetch(ahead.object);
+        }
+        if !ahead.controller.is_null() {
+            x4::mem::prefetch(ahead.controller);
+            x4::mem::prefetch(ahead.controller.offset(navigation_controller::AGENT));
+        }
     }
 }
 
 /// One member: admit it, key it, compare it with the previous walk's and record it (C's loop body).
+#[inline]
 fn member_record(
     scope: &Scope,
+    seq: &mut [Member],
     r: &mut Running,
     node: Address,
     cursor: Address,
@@ -138,7 +150,8 @@ fn member_record(
             r.players += 1;
         }
     }
-    let e = TABLES.seq.at(r.k as usize);
+    let idx = r.k as usize;
+    let e = &seq[idx];
     // The link checks above still run for every controller. Take the exact hit branches of saved()
     // (same generation, or immutable sealed KEY_SAVED entry) when the full previous record still matches.
     let key_current = e.generation == r.generation
@@ -156,20 +169,22 @@ fn member_record(
     if retain {
         r.retained += 1;
         if r.collect == 1 {
-            r.missing += u64::from(e.saved == 0);
-            r.made += u64::from(e.saved != 0 && u32::from(e.klass) == c_api::KEY_CREATED);
-            r.walk = walk_member(r.walk, e.saved ^ u64::from(node == cursor));
+            let saved_id = e.saved;
+            r.missing += u64::from(saved_id == 0);
+            r.made += u64::from(saved_id != 0 && u32::from(e.klass) == c_api::KEY_CREATED);
+            r.walk = walk_member(r.walk, saved_id ^ u64::from(node == cursor));
             r.k += 1;
             return;
         }
     }
+    let prev_e = *e;
     let mut key = 0u64;
     let mut klass = c_api::KEY_NONE;
     let mut sealed_miss = 0u8;
     if admitted != 0 {
         key = saved(
-            &e,
-            STATE.keys.generation.get(),
+            &prev_e,
+            r.generation,
             agent,
             object,
             id,
@@ -189,34 +204,32 @@ fn member_record(
     // The same member with the same key as in the previous walk (a generation change alone keeps the list).
     if r.unchanged
         && (r.k >= previous
-            || e.node != node
-            || e.agent != agent
-            || e.object != object
-            || e.controller != controller
-            || e.runtime != id
-            || u32::from(e.admitted) != admitted
-            || e.saved != key
-            || u32::from(e.klass) != klass)
+            || prev_e.node != node
+            || prev_e.agent != agent
+            || prev_e.object != object
+            || prev_e.controller != controller
+            || prev_e.runtime != id
+            || u32::from(prev_e.admitted) != admitted
+            || prev_e.saved != key
+            || u32::from(prev_e.klass) != klass)
     {
         r.unchanged = false;
     }
-    TABLES.seq.set_at(
-        r.k as usize,
-        Member {
-            node,
-            agent,
-            object,
-            controller,
-            runtime: id,
-            saved: key,
-            admitted: admitted as u16,
-            klass: klass as u16,
-            generation: STATE.keys.generation.get(),
-            sealed_miss,
-            pad: [0; 7],
-        },
-    );
-    if retain && TABLES.seq.at(r.k as usize) != e {
+    let next_member = Member {
+        node,
+        agent,
+        object,
+        controller,
+        runtime: id,
+        saved: key,
+        admitted: admitted as u16,
+        klass: klass as u16,
+        generation: r.generation,
+        sealed_miss,
+        pad: [0; 7],
+    };
+    seq[idx] = next_member;
+    if retain && next_member != prev_e {
         STATE.walk.mismatches.bump();
     }
     r.walk = walk_member(r.walk, key ^ u64::from(node == cursor));
@@ -225,53 +238,56 @@ fn member_record(
 
 /// The two batch vectors, every batch's ring of members (C's __try body).
 fn batches_walk(scope: &Scope, r: &mut Running, manager: Address, nav_vtable: Address, previous: u32) {
-    for (begin_at, end_at) in VECTORS {
-        if !r.ok {
-            break;
-        }
-        let begin = scope.read::<Address>(manager.offset(begin_at));
-        let end = scope.read::<Address>(manager.offset(end_at));
-        if end < begin
-            || !end.value().wrapping_sub(begin.value()).is_multiple_of(pathing_batch::proposed::SIZE as usize)
-        {
-            r.ok = false;
-            break;
-        }
-        let mut batch = begin;
-        while batch < end && r.ok {
-            let members = scope.read::<u64>(batch.offset(pathing_batch::proposed::MEMBER_COUNT));
-            let sentinel = scope.read::<Address>(batch.offset(pathing_batch::proposed::SENTINEL));
-            let mut cursor = scope.read::<Address>(batch.offset(pathing_batch::RESUME_NODE));
-            let after = match STATE.walk.cursor_after.get() {
-                Some(cursor_after) => c_api::cursor_after(cursor_after, batch),
-                None => Address::NULL,
-            };
-            if !after.is_null() {
-                cursor = after;
+    TABLES.seq.with_mut(|seq| {
+        for (begin_at, end_at) in VECTORS {
+            if !r.ok {
+                break;
             }
-            if sentinel.is_null() || members > CAPACITY as u64 {
+            let begin = scope.read::<Address>(manager.offset(begin_at));
+            let end = scope.read::<Address>(manager.offset(end_at));
+            if end < begin
+                || !end.value().wrapping_sub(begin.value()).is_multiple_of(pathing_batch::proposed::SIZE as usize)
+            {
                 r.ok = false;
                 break;
             }
-            let mut node = scope.read::<Address>(sentinel.offset(pathing_batch_node::proposed::NEXT.offset));
-            r.walk = walk_step(r.walk, members);
-            let mut i = 0u64;
-            while i < members {
-                if node == sentinel || r.k as usize >= CAPACITY {
+            let mut batch = begin;
+            while batch < end && r.ok {
+                let members = scope.read::<u64>(batch.offset(pathing_batch::proposed::MEMBER_COUNT));
+                let sentinel = scope.read::<Address>(batch.offset(pathing_batch::proposed::SENTINEL));
+                let mut cursor = scope.read::<Address>(batch.offset(pathing_batch::RESUME_NODE));
+                let after = match STATE.walk.cursor_after.get() {
+                    Some(cursor_after) => c_api::cursor_after(cursor_after, batch),
+                    None => Address::NULL,
+                };
+                if !after.is_null() {
+                    cursor = after;
+                }
+                if sentinel.is_null() || members > CAPACITY as u64 {
                     r.ok = false;
                     break;
                 }
-                prefetch_ahead(r.k, previous);
-                member_record(scope, r, node, cursor, nav_vtable, previous);
-                i += 1;
-                node = scope.read::<Address>(node.offset(pathing_batch_node::proposed::NEXT.offset));
+                let mut node = scope.read::<Address>(sentinel.offset(pathing_batch_node::proposed::NEXT.offset));
+                r.walk = walk_step(r.walk, members);
+                let mut i = 0u64;
+                while i < members {
+                    if node == sentinel || r.k as usize >= CAPACITY {
+                        r.ok = false;
+                        break;
+                    }
+                    prefetch_ahead(seq, r.k, previous);
+                    let next_node = scope.read::<Address>(node.offset(pathing_batch_node::proposed::NEXT.offset));
+                    member_record(scope, seq, r, node, cursor, nav_vtable, previous);
+                    i += 1;
+                    node = next_node;
+                }
+                if r.ok && node != sentinel {
+                    r.ok = false; // The member count must close the ring.
+                }
+                batch = batch.offset(pathing_batch::proposed::SIZE as usize);
             }
-            if r.ok && node != sentinel {
-                r.ok = false; // The member count must close the ring.
-            }
-            batch = batch.offset(pathing_batch::proposed::SIZE as usize);
         }
-    }
+    });
 }
 
 /// Walk the batches into the member table; false when the layout did not hold or a read faulted.

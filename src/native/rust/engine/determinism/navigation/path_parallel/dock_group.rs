@@ -10,6 +10,14 @@ use super::map_find::{find, union};
 static PASS_TRACKED: AtomicU32 = AtomicU32::new(0);
 /// Count of tasks classified non-zero by `key_with_mode` during the current pass (0 in the common case).
 static PASS_FLAGGED: AtomicU32 = AtomicU32::new(0);
+/// Whether the most recent merged pass had any dock-flagged task (1 conservatively until `merge` proves 0).
+static LAST_PASS_FLAGGED: AtomicU32 = AtomicU32::new(1);
+
+/// True when the current pass may have at least one dock-flagged task.
+#[inline]
+pub fn last_pass_had_flagged() -> bool {
+    LAST_PASS_FLAGGED.load(Ordering::Relaxed) != 0
+}
 
 /// Reset per-pass dock flag tracking on the pathing thread before `PHASE_KEYS` begins.
 pub fn reset_pass_tracking() {
@@ -28,9 +36,11 @@ fn classify(active: bool, asked: impl FnOnce() -> bool) -> u8 {
     }
 }
 
-/// Classify one task in the key stage using pre-fetched `mode`, skipping FFI mode queries per task.
-pub fn key_with_mode(i: u32, agent: Address, mode: i32) {
-    if mode == 0 {
+/// Classify one task in the key stage using pre-fetched `mode`, skipping `pdock_model` SEH reads when the
+/// caller already verified the agent's model is not `SteeringFlightControlModel`.
+#[inline]
+pub fn key_with_mode_fast(i: u32, agent: Address, mode: i32, known_not_steering: bool) {
+    if mode == 0 || known_not_steering {
         c_api::dock_set(i, 0);
         c_api::dock_steer(i, 0);
         return;
@@ -46,6 +56,12 @@ pub fn key_with_mode(i: u32, agent: Address, mode: i32) {
     if value != 0 {
         PASS_FLAGGED.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// Classify one task in the key stage using pre-fetched `mode`, skipping FFI mode queries per task.
+#[allow(dead_code)]
+pub fn key_with_mode(i: u32, agent: Address, mode: i32) {
+    key_with_mode_fast(i, agent, mode, false);
 }
 
 /// Classify one task in the key stage. A pending waypoint can claim a slot in this very pass.
@@ -94,9 +110,11 @@ pub fn merge(t: u32) {
     let mode = c_api::dock_mode();
     let skip = fast_skip_empty_merge();
     if mode == 0 {
+        LAST_PASS_FLAGGED.store(0, Ordering::Relaxed);
         return;
     }
     if skip {
+        LAST_PASS_FLAGGED.store(0, Ordering::Relaxed);
         c_api::dock_counts(0, 0, 0);
         return;
     }
@@ -108,6 +126,7 @@ pub fn merge(t: u32) {
         true
     };
     let (count, risk, merged) = group(t, mode == 1, flagged, find, union);
+    LAST_PASS_FLAGGED.store(count, Ordering::Relaxed);
     c_api::dock_counts(count, risk, merged);
 }
 

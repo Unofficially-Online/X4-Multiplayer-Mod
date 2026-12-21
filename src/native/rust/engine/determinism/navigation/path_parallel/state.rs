@@ -155,6 +155,10 @@ pub struct Counters {
     pub fast_cheap_hits: AtomicI64,
     /// Cheap updates that fell back to X4's `navigation_agent.update`.
     pub fast_cheap_fallbacks: AtomicI64,
+    /// Cheap formation updates handled via verified `UpdateFormationState` fast path.
+    pub fast_cheap_form_hits: AtomicI64,
+    /// Per-guard fallback counts (`fix:dock:mdl:frm:aux:fbk:f34:wp:ctx`).
+    pub fast_cheap_fb: [AtomicI64; 9],
 }
 
 /// The pathing thread's counters and timings, after each pass.
@@ -307,6 +311,8 @@ pub static STATE: State = State {
         hints: AtomicI64::new(0),
         fast_cheap_hits: AtomicI64::new(0),
         fast_cheap_fallbacks: AtomicI64::new(0),
+        fast_cheap_form_hits: AtomicI64::new(0),
+        fast_cheap_fb: [const { AtomicI64::new(0) }; 9],
     },
     timings: Timings {
         passes: Cell::new(0),

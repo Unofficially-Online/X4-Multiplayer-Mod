@@ -12,7 +12,10 @@ use x4::thread::{switch_to_thread, yield_processor};
 use x4::{Address, Ordering, gate, lockstep, os, perf_hooks};
 
 use super::c_api;
-use super::fast_cheap::{FastCheapCtx, try_fast_cheap_linear};
+use super::dock_group;
+use super::fast_cheap::{
+    ContextCache, FAST_CHEAP_GUARDS, FastCheapCtx, FastCheapOutcome, try_fast_cheap_linear,
+};
 use super::keyed_turns::by_key;
 use super::keys_stage::{keys_work, tail_work};
 use super::state::STATE;
@@ -102,6 +105,8 @@ struct WorkCtx {
     lean: bool,
     /// Hoisted `dock_mode() != 0`.
     dock_on: bool,
+    /// Hoisted `dock_on && dock_group::last_pass_had_flagged()` (avoids per-task `dock_flag` FFI when 0 flagged).
+    dock_any: bool,
     /// Base of `ppar_tasks`.
     tasks: Address,
     /// Base of `ppar_ids`.
@@ -117,10 +122,14 @@ struct WorkCtx {
 /// Worker-local fast-path hit/fallback counts flushed once at the end of `work()`.
 #[derive(Default)]
 struct WorkerStats {
-    /// Cheap linear-model updates completed by `try_fast_cheap_linear`.
+    /// Cheap linear-model updates completed by `try_fast_cheap_linear` (solo + formation).
     fast_hits: i64,
+    /// Subset of `fast_hits` handled via verified `UpdateFormationState` for formation leaders/members.
+    fast_form_hits: i64,
     /// Cheap updates that fell back to `(ctx.update)(...)`.
     fast_fallbacks: i64,
+    /// Per-guard fallback reasons (`FB_*`) flushed once per worker.
+    fast_fb: [i64; FAST_CHEAP_GUARDS],
 }
 
 impl WorkCtx {
@@ -137,6 +146,7 @@ impl WorkCtx {
             }
         }
         let tables = &STATE.tables;
+        let dock_on = c_api::dock_mode() != 0;
         Self {
             tls,
             update,
@@ -145,7 +155,8 @@ impl WorkCtx {
             now: STATE.now.get(),
             actor_all,
             lean: c_api::lean_mode() != 0,
-            dock_on: c_api::dock_mode() != 0,
+            dock_on,
+            dock_any: dock_on && dock_group::last_pass_had_flagged(),
             tasks: Address::new(tables.tasks.get() as usize),
             ids: Address::new(tables.ids.get() as usize),
             klass: Address::new(tables.klass.get() as usize),
@@ -173,7 +184,7 @@ fn prefetch_agent(agent: usize, cheap_singleton: bool) {
     prefetch(a.offset(navigation_agent::STATE_BANKS));
     if cheap_singleton {
         prefetch(a.offset(navigation_agent::FORMATION_BANKS));
-        prefetch(a.offset(navigation_agent::COMPONENT));
+        prefetch(a.offset(navigation_agent::FLIGHT_MODEL));
     } else {
         prefetch(a.offset(navigation_agent::COMPONENT));
         prefetch(a.offset(navigation_agent::FORMATION));
@@ -262,37 +273,71 @@ fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap
 
 /// Execute one task `i` using hoisted `ctx` (fast-pathing `cheap == 1` linear-model ships when eligible).
 #[inline]
-fn run_one_task(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, stats: &mut WorkerStats) -> i64 {
+fn run_one_task(
+    ctx: &WorkCtx,
+    ctx_cache: &mut ContextCache,
+    i: u32,
+    k_addr: Address,
+    agent: usize,
+    stats: &mut WorkerStats,
+) -> i64 {
     let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
     if cheap != 0 && ctx.fast_cheap.enabled {
-        if try_fast_cheap_linear(&ctx.fast_cheap, ctx.time, || ctx.dock_on && c_api::dock_flag(i) != 0, agent) {
-            stats.fast_hits += 1;
-            return 0;
+        match try_fast_cheap_linear(
+            &ctx.fast_cheap,
+            ctx_cache,
+            ctx.time,
+            || ctx.dock_any && c_api::dock_flag(i) != 0,
+            agent,
+        ) {
+            FastCheapOutcome::HitSolo => {
+                stats.fast_hits += 1;
+                return 0;
+            }
+            FastCheapOutcome::HitFormation => {
+                stats.fast_hits += 1;
+                stats.fast_form_hits += 1;
+                return 0;
+            }
+            FastCheapOutcome::Fallback(guard) => {
+                stats.fast_fallbacks += 1;
+                stats.fast_fb[guard] += 1;
+            }
         }
-        stats.fast_fallbacks += 1;
     }
     run_one_task_slow(ctx, i, k_addr, agent, cheap)
 }
 
 /// The tasks of one group updated in turn (keyed: in key order) using hoisted `ctx`; returns hints issued.
 #[inline]
-fn run_tasks(ctx: &WorkCtx, group: Group, stats: &mut WorkerStats) -> i64 {
+fn run_tasks(ctx: &WorkCtx, ctx_cache: &mut ContextCache, group: Group, stats: &mut WorkerStats) -> i64 {
     if group.count <= 1 {
         let i = group.first;
         let k_addr = ctx.task_at(i);
         let agent = k_addr.load_plain::<usize>();
         let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
         if cheap != 0 && ctx.fast_cheap.enabled {
-            if try_fast_cheap_linear(
+            match try_fast_cheap_linear(
                 &ctx.fast_cheap,
+                ctx_cache,
                 ctx.time,
-                || ctx.dock_on && c_api::dock_flag(i) != 0,
+                || ctx.dock_any && c_api::dock_flag(i) != 0,
                 agent,
             ) {
-                stats.fast_hits += 1;
-                return 0;
+                FastCheapOutcome::HitSolo => {
+                    stats.fast_hits += 1;
+                    return 0;
+                }
+                FastCheapOutcome::HitFormation => {
+                    stats.fast_hits += 1;
+                    stats.fast_form_hits += 1;
+                    return 0;
+                }
+                FastCheapOutcome::Fallback(guard) => {
+                    stats.fast_fallbacks += 1;
+                    stats.fast_fb[guard] += 1;
+                }
             }
-            stats.fast_fallbacks += 1;
         }
         ThreadContext::clear(ctx.tls);
         return run_one_task_slow(ctx, i, k_addr, agent, cheap);
@@ -309,7 +354,7 @@ fn run_tasks(ctx: &WorkCtx, group: Group, stats: &mut WorkerStats) -> i64 {
             prefetch(next_task);
             prefetch_agent(next_task.load_plain::<usize>(), false);
         }
-        hinted += run_one_task(ctx, i, k_addr, agent, stats);
+        hinted += run_one_task(ctx, ctx_cache, i, k_addr, agent, stats);
         i = next;
     }
     hinted
@@ -389,6 +434,7 @@ pub fn work(t: Address) -> u32 {
             let mut local_ran = 0u32;
             let mut local_hinted = 0i64;
             let mut local_stats = WorkerStats::default();
+            let mut ctx_cache = ContextCache::new();
             if coalesce {
                 let mut tier = ChunkTier::Multi;
                 let mut chunk = 1i32;
@@ -412,7 +458,7 @@ pub fn work(t: Address) -> u32 {
                         let g = schedule.offset(idx as usize * size_of::<u32>()).load_plain::<u32>();
                         let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
                         tier = advance_tier(tier, group);
-                        local_hinted += run_tasks(&ctx, group, &mut local_stats);
+                        local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
                     }
                     local_ran += (end - start) as u32;
                     chunk = next_chunk_size(tier, total - end);
@@ -429,7 +475,7 @@ pub fn work(t: Address) -> u32 {
                     }
                     let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
                     let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
-                    local_hinted += run_tasks(&ctx, group, &mut local_stats);
+                    local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
                     local_ran += 1;
                     done_at.increment_i32();
                 }
@@ -449,8 +495,16 @@ pub fn work(t: Address) -> u32 {
     if stats.fast_hits != 0 {
         STATE.counters.fast_cheap_hits.fetch_add(stats.fast_hits, Ordering::Relaxed);
     }
+    if stats.fast_form_hits != 0 {
+        STATE.counters.fast_cheap_form_hits.fetch_add(stats.fast_form_hits, Ordering::Relaxed);
+    }
     if stats.fast_fallbacks != 0 {
         STATE.counters.fast_cheap_fallbacks.fetch_add(stats.fast_fallbacks, Ordering::Relaxed);
+        for (idx, &count) in stats.fast_fb.iter().enumerate() {
+            if count != 0 {
+                STATE.counters.fast_cheap_fb[idx].fetch_add(count, Ordering::Relaxed);
+            }
+        }
     }
     let q1 = os::performance_counter();
     if ran != 0 {

@@ -245,11 +245,19 @@ pub fn parse_linux_cpu_list(text: &[u8]) -> u64 {
     mask
 }
 
-/// Format `/sys/devices/system/cpu/cpu{cpu}/cache/index3/shared_cpu_list\0` into `out`, returning its byte length.
+/// One physical processor core descriptor within processor group 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProcessorCoreRecord {
+    /// Bitmask of logical processors (SMT siblings) belonging to this physical core in group 0.
+    pub mask: u64,
+    /// Relative performance tier from the OS (`EfficiencyClass` on Windows: higher = P-core, lower = E-core).
+    pub efficiency_class: u8,
+}
+
+/// Format `/sys/devices/system/cpu/cpu{cpu}/{suffix}\0` into `out`, returning its byte length.
 #[cfg(unix)]
-fn format_sysfs_l3_path(cpu: u32, out: &mut [u8; 96]) -> usize {
+fn format_sysfs_cpu_path(cpu: u32, suffix: &[u8], out: &mut [u8; 96]) -> usize {
     const PREFIX: &[u8] = b"/sys/devices/system/cpu/cpu";
-    const SUFFIX: &[u8] = b"/cache/index3/shared_cpu_list\0";
     let mut digits = [0u8; 10];
     let mut at = digits.len();
     let mut value = cpu;
@@ -267,8 +275,162 @@ fn format_sysfs_l3_path(cpu: u32, out: &mut [u8; 96]) -> usize {
     pos += PREFIX.len();
     out[pos..pos + num.len()].copy_from_slice(num);
     pos += num.len();
-    out[pos..pos + SUFFIX.len()].copy_from_slice(SUFFIX);
-    pos + SUFFIX.len()
+    out[pos..pos + suffix.len()].copy_from_slice(suffix);
+    pos + suffix.len()
+}
+
+/// Read a Linux sysfs CPU list file into a group-0 64-bit bitmask (`0` on error or missing file).
+#[cfg(unix)]
+fn read_sysfs_cpu_list(path: &[u8]) -> u64 {
+    use crate::platform::libc;
+
+    let mut buf = [0u8; 128];
+    // SAFETY: `path` is NUL-terminated ASCII stack/static storage; `O_RDONLY | O_CLOEXEC` opens read-only.
+    let fd = unsafe { libc::open(path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return 0;
+    }
+    // SAFETY: `fd` is a valid open descriptor and `buf` is live writable stack storage.
+    let got = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+    // SAFETY: `fd` was opened above and is closed exactly once here.
+    unsafe { libc::close(fd) };
+    if got <= 0 {
+        return 0;
+    }
+    parse_linux_cpu_list(&buf[..got as usize])
+}
+
+/// Parse `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationProcessorCore` bytes into group-0 core records.
+pub fn parse_processor_core_records(bytes: &[u8], out: &mut [ProcessorCoreRecord]) -> usize {
+    const RELATION_PROCESSOR_CORE: u32 = 0;
+    const AT_SIZE: usize = 4;
+    const AT_EFFICIENCY: usize = 9;
+    const AT_GROUP_COUNT: usize = 30;
+    const AT_GROUP_MASK: usize = 32;
+    const GROUP_AFFINITY_SIZE: usize = 16;
+    const MIN_RECORD: usize = AT_GROUP_MASK + GROUP_AFFINITY_SIZE;
+
+    if out.is_empty() {
+        return 0;
+    }
+    let mut offset = 0usize;
+    let mut count = 0usize;
+    while offset + 8 <= bytes.len() && count < out.len() {
+        let record = &bytes[offset..];
+        let relation = u32::from_le_bytes([record[0], record[1], record[2], record[3]]);
+        let length = u32::from_le_bytes([
+            record[AT_SIZE],
+            record[AT_SIZE + 1],
+            record[AT_SIZE + 2],
+            record[AT_SIZE + 3],
+        ]) as usize;
+        if length < 8 || offset.saturating_add(length) > bytes.len() {
+            break;
+        }
+        if relation == RELATION_PROCESSOR_CORE && length >= MIN_RECORD {
+            let efficiency_class = record[AT_EFFICIENCY];
+            let group_count =
+                u16::from_le_bytes([record[AT_GROUP_COUNT], record[AT_GROUP_COUNT + 1]]) as usize;
+            let entries = group_count.max(1);
+            for g in 0..entries {
+                let base = AT_GROUP_MASK + g * GROUP_AFFINITY_SIZE;
+                if base + 10 > length {
+                    break;
+                }
+                let group = u16::from_le_bytes([record[base + 8], record[base + 9]]);
+                let mask = u64::from_le_bytes([
+                    record[base],
+                    record[base + 1],
+                    record[base + 2],
+                    record[base + 3],
+                    record[base + 4],
+                    record[base + 5],
+                    record[base + 6],
+                    record[base + 7],
+                ]);
+                if group == 0 && mask != 0 && !out[..count].iter().any(|r| r.mask == mask) {
+                    out[count] = ProcessorCoreRecord { mask, efficiency_class };
+                    count += 1;
+                    break;
+                }
+            }
+        }
+        offset += length;
+    }
+    count
+}
+
+/// Query physical core SMT masks and `EfficiencyClass` (`RelationProcessorCore` on Windows, sysfs on Unix).
+pub fn query_processor_cores(out: &mut [ProcessorCoreRecord]) -> usize {
+    #[cfg(windows)]
+    {
+        const RELATION_PROCESSOR_CORE: u32 = 0;
+        const MAX_BYTES: u32 = 1 << 20;
+
+        if out.is_empty() {
+            return 0;
+        }
+        let mut size = 0u32;
+        crate::os::logical_processor_information(RELATION_PROCESSOR_CORE, None, &mut size);
+        if size == 0 || size > MAX_BYTES {
+            return 0;
+        }
+        let Some(block) = crate::os::heap_alloc(size as usize) else {
+            return 0;
+        };
+        let ptr = block.value() as *mut u8;
+        let len = size as usize;
+        // SAFETY: `block` is a live process-heap allocation of `len` bytes owned exclusively by this call.
+        let buffer = unsafe {
+            core::ptr::write_bytes(ptr, 0, len);
+            core::slice::from_raw_parts_mut(ptr, len)
+        };
+        let ok = crate::os::logical_processor_information(RELATION_PROCESSOR_CORE, Some(buffer), &mut size);
+        let found = if ok {
+            let written = (size as usize).min(buffer.len());
+            parse_processor_core_records(&buffer[..written], out)
+        } else {
+            0
+        };
+        crate::os::heap_free(block);
+        found
+    }
+    #[cfg(unix)]
+    {
+        if out.is_empty() {
+            return 0;
+        }
+        let p_mask = read_sysfs_cpu_list(b"/sys/devices/cpu_core/cpus\0");
+        let e_mask = read_sysfs_cpu_list(b"/sys/devices/cpu_atom/cpus\0");
+        let hybrid = p_mask != 0 && e_mask != 0;
+        let limit = logical_processor_count().min(64);
+        let mut count = 0usize;
+        let mut path = [0u8; 96];
+        for cpu in 0..limit {
+            if count >= out.len() {
+                break;
+            }
+            let _ = format_sysfs_cpu_path(cpu, b"/topology/thread_siblings_list\0", &mut path);
+            let mask = read_sysfs_cpu_list(&path);
+            if mask != 0 && !out[..count].iter().any(|r| r.mask == mask) {
+                let efficiency_class = if hybrid && (mask & p_mask) != 0 { 1 } else { 0 };
+                out[count] = ProcessorCoreRecord { mask, efficiency_class };
+                count += 1;
+            }
+        }
+        count
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = out;
+        0
+    }
+}
+
+/// Format `/sys/devices/system/cpu/cpu{cpu}/cache/index3/shared_cpu_list\0` into `out`, returning its byte length.
+#[cfg(unix)]
+fn format_sysfs_l3_path(cpu: u32, out: &mut [u8; 96]) -> usize {
+    format_sysfs_cpu_path(cpu, b"/cache/index3/shared_cpu_list\0", out)
 }
 
 /// Parse `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationCache` bytes into unique group-0 L3 masks.
