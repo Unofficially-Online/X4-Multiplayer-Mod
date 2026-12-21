@@ -176,6 +176,7 @@ static void hown_frame(void); /* presentation/render/head_own.h, before the firs
 static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn refresh, uint32_t *counter,
                      const unsigned char *contexts, const unsigned char *flight,
                      pilot_authority_fn authority) {
+    (void)authority;
     int present = controller != NULL;
     uint64_t take = pilot_start - PILOT_SUPPRESS_LEAD;
     /* Refresh the local camera owner on the actual frame thread before entering any player scope. */
@@ -243,7 +244,10 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
         return pnat_start_controls(tick, take, present, refresh, counter, contexts, flight);
     }
     if (tick == take + 1) {
-        if (!pilot_controls_check(refresh, counter, contexts, flight, authority, controller, present)) {
+        /* Pass NULL (matching pnat_start_controls): go_live runs before pnat_install_on patches
+         * AGENT_HAS_AUTHORITY (0xd8dd50), and unpatched 0xd8dd50 returns 0 when Flight Assist is OFF
+         * even though flight == 0 and controls are parked. */
+        if (!pilot_controls_check(refresh, counter, contexts, flight, NULL, NULL, present)) {
             return pnat_fail("authority_lost");
         }
         /* The stock slot must be the ship every client sits in: X4's player at its controls, or at a

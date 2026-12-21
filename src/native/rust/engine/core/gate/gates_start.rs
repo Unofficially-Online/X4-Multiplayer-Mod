@@ -159,6 +159,7 @@ pub fn start_gate(
         restore_dt();
         return 17;
     }
+    c_api::disable_udp_connreset_c();
     if c_api::receive_timeout_c(RECEIVE_TIMEOUT_MS) != 0 {
         stops_finish::finish(77);
         return 77;

@@ -325,6 +325,21 @@ static int crash_note_arm(const char *note, const char *log) {
     }
     return 1;
 }
+/* Disarm during an in-place AGAIN unhook: stop further VEH/EXIT_NOTE lines from this spent DLL copy. */
+static void crash_note_disarm(void) {
+    const LONG was_armed = InterlockedExchange(&crash_note_armed, 0);
+    PVOID vectored = crash_note_vectored;
+    if (vectored) {
+        crash_note_vectored = NULL;
+        RemoveVectoredExceptionHandler(vectored);
+    }
+    if (was_armed) {
+        LPTOP_LEVEL_EXCEPTION_FILTER now = SetUnhandledExceptionFilter(crash_note_previous);
+        if (now != crash_note_filter) {
+            SetUnhandledExceptionFilter(now);
+        }
+    }
+}
 #else
 #include "diagnostics/crash_note/rust.h"
 #endif

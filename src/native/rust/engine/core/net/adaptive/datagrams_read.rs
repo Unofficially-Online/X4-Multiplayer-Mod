@@ -2,7 +2,9 @@
 //! answered with NGPONG and the hold time, NGGO), the socket drained without blocking, and the wait for the next
 //! tick's permit. Time values decide only stops, resends and the pong's hold, never which inputs a tick gets.
 use x4::data::timer;
-use x4::net::{is_transient_recv_error, recv_error_label};
+use x4::net::{
+    RECV_TRANSIENT_LIMIT, is_idle_recv_error, is_recoverable_recv_error, recv_error_label,
+};
 use x4::{Row, image, math};
 
 use super::c_api::count_ready;
@@ -110,13 +112,33 @@ fn answer_ping(nonce: u64, held_us: u64) {
     }
 }
 
-/// A failed receive's stop: transient OS/ICMP errors go on (0), fatal ones stop (8) with a diagnostic label.
-fn receive_error_stop(error: i32) -> u32 {
-    if is_transient_recv_error(error) {
+/// Classify a failed UDP `recv` against the consecutive recoverable-error streak:
+/// idle poll results return 0 without advancing `streak`; recoverable OS/ICMP errors retry up to
+/// `RECV_TRANSIENT_LIMIT` consecutive errors before escalating to `STOP_SOCKET`; fatal errors stop at once.
+fn classify_recv_error(error: i32, streak: &mut u32) -> u32 {
+    if is_idle_recv_error(error) {
         return 0;
     }
-    refuse(recv_error_label(error));
+    if is_recoverable_recv_error(error) {
+        *streak = streak.saturating_add(1);
+        if *streak < RECV_TRANSIENT_LIMIT {
+            return 0;
+        }
+    }
     STOP_SOCKET
+}
+
+/// A failed receive's stop: idle and bounded recoverable OS/ICMP errors go on (0), fatal ones stop (8)
+/// with a diagnostic label and the numeric OS error code recorded in `STATE.recv_err`.
+fn receive_error_stop(error: i32) -> u32 {
+    let mut streak = STATE.recv_err_streak.get();
+    let stop = classify_recv_error(error, &mut streak);
+    STATE.recv_err_streak.set(streak);
+    if stop != 0 {
+        STATE.recv_err.set(error);
+        refuse(recv_error_label(error));
+    }
+    stop
 }
 
 /// Every datagram already queued, without blocking and at most DRAIN_MAX per call (C's adapt_drain); a ping's hold
@@ -140,6 +162,7 @@ pub fn drain(reply: &mut [u8]) -> u32 {
         let Ok(count) = usize::try_from(relay_recv(reply)) else {
             return receive_error_stop(x4::net::last_error());
         };
+        STATE.recv_err_streak.set(0);
         let reason = read_datagram(reply, count, elapsed_us(STATE.empty_qpc.get(), now));
         if reason != 0 {
             return reason;
@@ -214,6 +237,7 @@ pub fn wait(reply: &mut [u8]) -> u32 {
             STATE.idle.bump();
             continue;
         };
+        STATE.recv_err_streak.set(0);
         let reason = read_datagram(reply, count, 0);
         if reason != 0 {
             return reason;
@@ -231,25 +255,41 @@ fn first_permit_only() {
     assert_eq!(wait_limit(1, 300000, 1000), 300000);
 }
 
-/// Checks transient UDP receive errors continue while fatal errors still stop with STOP_SOCKET.
+/// Checks idle and recoverable UDP receive errors retry up to RECV_TRANSIENT_LIMIT while fatal errors stop.
 #[test]
 fn transient_recv_errors_continue_fatal_ones_stop() {
     use x4::net::{
-        WSAECONNRESET, WSAEHOSTUNREACH, WSAEINTR, WSAEMSGSIZE, WSAENETRESET, WSAENETUNREACH, WSAENOBUFS,
-        WSAENOTSOCK, WSAETIMEDOUT, WSAEWOULDBLOCK,
+        WSAECONNABORTED, WSAECONNREFUSED, WSAECONNRESET, WSAEHOSTUNREACH, WSAEINTR, WSAEMSGSIZE,
+        WSAENETDOWN, WSAENETRESET, WSAENETUNREACH, WSAENOBUFS, WSAENOTSOCK, WSAETIMEDOUT, WSAEWOULDBLOCK,
+        is_transient_recv_error,
     };
-    for transient in [
-        WSAETIMEDOUT,
-        WSAEWOULDBLOCK,
-        WSAEINTR,
+    for idle in [WSAETIMEDOUT, WSAEWOULDBLOCK, WSAEINTR] {
+        assert!(is_transient_recv_error(idle));
+        let mut streak = RECV_TRANSIENT_LIMIT - 1;
+        assert_eq!(classify_recv_error(idle, &mut streak), 0);
+        assert_eq!(streak, RECV_TRANSIENT_LIMIT - 1);
+    }
+    for recoverable in [
+        WSAEMSGSIZE,
+        WSAENETDOWN,
         WSAENETUNREACH,
         WSAENETRESET,
+        WSAECONNABORTED,
+        WSAECONNRESET,
         WSAENOBUFS,
+        WSAECONNREFUSED,
         WSAEHOSTUNREACH,
     ] {
-        assert!(is_transient_recv_error(transient));
+        assert!(is_transient_recv_error(recoverable));
+        let mut streak = 0;
+        for _ in 1..RECV_TRANSIENT_LIMIT {
+            assert_eq!(classify_recv_error(recoverable, &mut streak), 0);
+        }
+        assert_eq!(classify_recv_error(recoverable, &mut streak), STOP_SOCKET);
     }
-    for fatal in [0, WSAEMSGSIZE, WSAECONNRESET, WSAENOTSOCK] {
+    for fatal in [0, WSAENOTSOCK] {
         assert!(!is_transient_recv_error(fatal));
+        let mut streak = 0;
+        assert_eq!(classify_recv_error(fatal, &mut streak), STOP_SOCKET);
     }
 }

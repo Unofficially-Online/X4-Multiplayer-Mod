@@ -72,6 +72,8 @@ static uint64_t adapt_fwd_runs, adapt_fwd_checked, adapt_fwd_received, adapt_fwd
 static uint64_t adapt_pings, adapt_gaps, adapt_idle, adapt_resends, adapt_stale, adapt_duplicates,
         adapt_ahead_max;
 static const char *adapt_why = "none";
+static int adapt_recv_err = -1;
+static unsigned adapt_recv_err_streak;
 static uint64_t adapt_replay_own;
 static void adapt_reset(void) {
     memset(adapt_entries, 0, sizeof(adapt_entries));
@@ -83,6 +85,8 @@ static void adapt_reset(void) {
     adapt_pings = adapt_gaps = adapt_ready = adapt_idle = adapt_resends = adapt_stale = adapt_duplicates =
             adapt_ahead_max = 0;
     adapt_why = "none";
+    adapt_recv_err = -1;
+    adapt_recv_err_streak = 0;
     QueryPerformanceCounter(&adapt_empty);
     memset(adapt_fwds, 0, sizeof(adapt_fwds));
     memset(adapt_runs, 0, sizeof(adapt_runs));
@@ -740,6 +744,39 @@ static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
     }
     return adapt_permit_receive(reply, (size_t)count, stats.completed);
 }
+/* A failed UDP receive: idle errors return 0; recoverable OS/ICMP errors retry up to 64 consecutive
+ * errors before stopping with 8; fatal errors stop immediately and record the diagnostic label and code. */
+static const char *adapt_recv_error_label(int error) {
+    switch (error) {
+    case WSAEMSGSIZE: return "socket_msgsize";
+    case WSAENETDOWN: return "socket_netdown";
+    case WSAENETUNREACH: return "socket_netunreach";
+    case WSAENETRESET: return "socket_netreset";
+    case WSAECONNABORTED: return "socket_connaborted";
+    case WSAECONNRESET: return "socket_connreset";
+    case WSAENOBUFS: return "socket_nobufs";
+    case WSAECONNREFUSED: return "socket_connrefused";
+    case WSAEHOSTUNREACH: return "socket_hostunreach";
+    case WSAENOTSOCK: return "socket_notsock";
+    case 0: return "socket_zero";
+    default: return "socket";
+    }
+}
+static unsigned adapt_recv_error_stop(int error) {
+    if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR) {
+        return 0u;
+    }
+    if (error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH || error == WSAENETRESET ||
+        error == WSAECONNABORTED || error == WSAECONNRESET || error == WSAENOBUFS ||
+        error == WSAECONNREFUSED || error == WSAEHOSTUNREACH) {
+        if (++adapt_recv_err_streak < 64u) {
+            return 0u;
+        }
+    }
+    adapt_recv_err = error;
+    adapt_why = adapt_recv_error_label(error);
+    return 8u;
+}
 /* Every datagram already queued, without blocking; a ping's hold is the time since the queue was empty. */
 static unsigned adapt_drain(char *reply, size_t capacity) {
     for (unsigned i = 0; i < 4 * LOOKAHEAD_RING; i++) {
@@ -755,12 +792,9 @@ static unsigned adapt_drain(char *reply, size_t capacity) {
         }
         int count = recv(connection, reply, (int)capacity - 1, 0);
         if (count < 0) {
-            int error = WSAGetLastError();
-            int transient = error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR ||
-                            error == WSAENETUNREACH || error == WSAENETRESET || error == WSAENOBUFS ||
-                            error == WSAEHOSTUNREACH;
-            return transient ? 0u : 8u;
+            return adapt_recv_error_stop(WSAGetLastError());
         }
+        adapt_recv_err_streak = 0;
         unsigned reason = adapt_datagram(reply, count, ft_us(adapt_empty, now));
         if (reason) {
             return reason;
@@ -839,17 +873,15 @@ static unsigned adapt_wait(char *reply, size_t capacity) {
         int recv_error = count < 0 ? WSAGetLastError() : 0;
         swatch_waited(); /* diagnostics/watches/step_watch.h: the relay's wait */
         if (count < 0) {
-            int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
-                            recv_error == WSAEINTR || recv_error == WSAENETUNREACH ||
-                            recv_error == WSAENETRESET || recv_error == WSAENOBUFS ||
-                            recv_error == WSAEHOSTUNREACH;
-            if (!transient) {
-                return 8;
+            unsigned stop = adapt_recv_error_stop(recv_error);
+            if (stop) {
+                return stop;
             }
             QueryPerformanceCounter(&adapt_empty);
             ++adapt_idle;
             continue;
         }
+        adapt_recv_err_streak = 0;
         reason = adapt_datagram(reply, count, 0);
         if (reason) {
             return reason;
@@ -992,6 +1024,9 @@ static int adapt_status(char *out, size_t capacity) {
             (unsigned long long)adapt_fwd_checked, (unsigned long long)adapt_fwd_received,
             (unsigned long long)adapt_fwd_dupes, (unsigned long long)adapt_fwd_stale, adapt_why, adapt_replay,
             (unsigned long long)adapt_replay_own);
+    if (n > 0 && (size_t)n < capacity && adapt_recv_err >= 0) {
+        n += snprintf(out + n, capacity - (size_t)n, " recv_err=%d", adapt_recv_err);
+    }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
 #else

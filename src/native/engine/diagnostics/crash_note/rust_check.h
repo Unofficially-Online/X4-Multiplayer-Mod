@@ -29,6 +29,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_write), void (
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_teardown_seen), int (void)), "c_api.rs function crash_note_teardown_seen: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_process_exit), void (void)), "c_api.rs function crash_note_process_exit: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_arm), int (const char *note, const char *log)), "c_api.rs function crash_note_arm: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_disarm), void (void)), "c_api.rs function crash_note_disarm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_filter), long (EXCEPTION_POINTERS *info)), "c_api.rs function crash_note_filter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_first_chance), long (EXCEPTION_POINTERS *info)), "c_api.rs function crash_note_first_chance: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_crash_note), int(lua_State *)), "c_api.rs lua lua_crash_note: not a Lua method");

@@ -45,6 +45,9 @@
 #define X4_GATE_UNIT 1
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
 #include <windows.h>
 #include <bcrypt.h>
 #include <stdint.h>
@@ -1128,6 +1131,7 @@ static int lua_view_slots(lua_State *L) {
 static int imr_unhook_session(int used_now, int active_now, int menu) {
     const int left = imr_unhook(used_now, active_now, menu);
     if (left >= 0) {
+        crash_note_disarm();
         sl_setup_after_unhook();
     }
     return left;

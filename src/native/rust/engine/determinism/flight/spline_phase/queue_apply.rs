@@ -8,10 +8,11 @@ use super::c_api;
 use super::queue_read::read_queued;
 use super::state::STATE;
 
-/// A failure: the stage named, the failure counted (the next tick check stops the gate); false.
+/// A failure: the first failure stage is preserved, the failure counted (the next tick check stops the gate); false.
 fn fail(why: &'static CStr) -> bool {
-    STATE.watch.stage.set(CText::of(why));
-    STATE.watch.failures.fetch_add(1, Ordering::SeqCst);
+    if STATE.watch.failures.fetch_add(1, Ordering::SeqCst) == 0 {
+        STATE.watch.stage.set(CText::of(why));
+    }
     false
 }
 

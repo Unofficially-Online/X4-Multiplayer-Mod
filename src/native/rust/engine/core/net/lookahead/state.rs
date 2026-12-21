@@ -36,6 +36,8 @@ pub struct State {
     pub redundant: Cell<u32>,
     /// Copies of older reports sent along with new ones (send_new; never reset, as C).
     pub copies: Cell<u64>,
+    /// Consecutive recoverable UDP recv errors without a received datagram (bounded by RECV_TRANSIENT_LIMIT).
+    pub recv_err_streak: Cell<u32>,
 }
 
 /// The one state.
@@ -52,4 +54,5 @@ pub static STATE: State = State {
     dropped_mask: Cell::new(0),
     redundant: Cell::new(REDUNDANT),
     copies: Cell::new(0),
+    recv_err_streak: Cell::new(0),
 };

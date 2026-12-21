@@ -107,6 +107,12 @@ static int start_gate(unsigned slot, unsigned port, const char *token, unsigned 
         restore_dt();
         return 17;
     }
+    {
+        /* No WSAECONNRESET on later receives after an ICMP port unreachable (matches nat_net.h). */
+        BOOL off = FALSE;
+        DWORD unused = 0;
+        WSAIoctl(connection, SIO_UDP_CONNRESET, &off, sizeof(off), NULL, 0, &unused, NULL, NULL);
+    }
     struct sockaddr_in remote;
     memset(&remote, 0, sizeof(remote));
     remote.sin_family = AF_INET;

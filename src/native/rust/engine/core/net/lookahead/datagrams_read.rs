@@ -1,7 +1,7 @@
 //! The receive side: one datagram read into a stop reason, the socket drained without blocking every frame, and the
 //! wait for the next tick's permit. Time values decide only stops and resends, never which inputs a tick gets.
 use x4::data::timer;
-use x4::net::is_transient_recv_error;
+use x4::net::{RECV_TRANSIENT_LIMIT, is_idle_recv_error, is_recoverable_recv_error};
 use x4::{image, math};
 
 use super::c_api::{
@@ -48,9 +48,19 @@ pub fn read_datagram(reply: &mut [u8], count: usize) -> u32 {
     }
 }
 
-/// A failed receive's stop: transient OS/ICMP errors go on (0), fatal ones stop (8).
+/// A failed receive's stop: idle and bounded recoverable OS/ICMP errors go on (0), fatal ones stop (8).
 fn receive_error_stop(error: i32) -> u32 {
-    if is_transient_recv_error(error) { 0 } else { STOP_SOCKET }
+    if is_idle_recv_error(error) {
+        return 0;
+    }
+    if is_recoverable_recv_error(error) {
+        let streak = STATE.recv_err_streak.get().saturating_add(1);
+        STATE.recv_err_streak.set(streak);
+        if streak < RECV_TRANSIENT_LIMIT {
+            return 0;
+        }
+    }
+    STOP_SOCKET
 }
 
 /// Every datagram already queued, without blocking and at most DRAIN_MAX per call (C's lookahead_drain): held
@@ -64,6 +74,7 @@ pub fn drain(reply: &mut [u8]) -> u32 {
         let Ok(count) = usize::try_from(wire_recv(reply)) else {
             return receive_error_stop(x4::net::last_error());
         };
+        STATE.recv_err_streak.set(0);
         let stop = crypto_stop();
         if stop != 0 {
             return stop; // wire crypto: an authentic datagram with invalid content
@@ -143,6 +154,7 @@ pub fn wait(reply: &mut [u8]) -> u32 {
             STATE.idle.bump();
             continue;
         };
+        STATE.recv_err_streak.set(0);
         let stop = crypto_stop();
         if stop != 0 {
             return stop;

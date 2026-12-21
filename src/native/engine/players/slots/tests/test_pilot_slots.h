@@ -839,11 +839,13 @@ static void test_crash_note(void) {
         test_crash_strings[2] = NULL;
         test_crash_pushed = -1;
         assert(lua_crash_note(NULL) == 1 && test_crash_pushed == 1 && crash_note_armed &&
-               crash_note_previous == test_crash_previous);
+               crash_note_previous == test_crash_previous && crash_note_vectored);
         test_crash_strings[1] = NULL;
         assert(lua_crash_note(NULL) == 1 && test_crash_pushed == 0);
-        SetUnhandledExceptionFilter(kept);
-        crash_note_armed = 0;
+        /* AGAIN unhook disarms this spent copy: clears armed, removes & nulls VEH, restores previous filter. */
+        crash_note_disarm();
+        assert(!crash_note_armed && !crash_note_vectored);
+        assert(SetUnhandledExceptionFilter(kept) == test_crash_previous);
         crash_note_entered = 0;
         crash_note_previous = NULL;
         crash_note_path[0][0] = 0;

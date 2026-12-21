@@ -76,6 +76,7 @@ static void test_spline_phase(void) {
     assert(WaitForSingleObject(scw_phase_event, 0) == WAIT_TIMEOUT);
     scw_failures = 0;
     tscw_steer_count = 0;
+    assert(SCW_DRAIN_MS == 25000u);
     scw_drain_ms = SCW_DRAIN_MS;
     /* the hold: open passes at once; closed waits for the phase; closed past its bound counts a failure and runs */
     SetEvent(scw_phase_event);
@@ -218,6 +219,13 @@ static void test_spline_phase_native_image(const char *path) {
     scw_restore();
     assert(!scw_installed && scw_restored && scw_state() == 0 && !strcmp(scw_stage, "restored") && !scw_any &&
            scw_pins() && !scw_phase_on);
+    /* A failure stage (e.g. phase_drain_timeout) must survive scw_restore() instead of becoming "restored". */
+    assert(scw_phase_arm() && scw_installed && !strcmp(scw_stage, "armed"));
+    scw_stage = "phase_drain_timeout";
+    scw_failures = 1;
+    scw_restore();
+    assert(!scw_installed && scw_restored && !strcmp(scw_stage, "phase_drain_timeout") && !scw_phase_on);
+    scw_failures = 0;
     assert(scw_entry_state(1) == 0 &&
            !memcmp(X4P(SCW_STEER_ENTRY), scw_original, 7)); /* the steering entry restored too */
     CloseHandle(scw_phase_event);

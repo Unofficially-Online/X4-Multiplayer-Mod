@@ -73,6 +73,10 @@ pub struct State {
     pub ahead_max_ticks: Cell<u64>,
     /// Why the last refusal happened ("none" until one; every refusal).
     pub why: Cell<CText>,
+    /// Numeric WSAGetLastError()/errno of the fatal STOP_SOCKET recv error (-1 until one).
+    pub recv_err: Cell<c_int>,
+    /// Consecutive recoverable UDP recv errors without a received datagram (bounded by RECV_TRANSIENT_LIMIT).
+    pub recv_err_streak: Cell<c_uint>,
     /// Journal replay: permits whose own slot differed from the sealed proposal (receive_permit).
     pub replay_own: Cell<u64>,
     /// 1 when proposals also go direct to the other players (gate.adaptive_forward(2), UI thread before the start).
@@ -152,6 +156,8 @@ pub static STATE: State = State {
     duplicates: Cell::new(0),
     ahead_max_ticks: Cell::new(0),
     why: Cell::new(CText::of(c"none")),
+    recv_err: Cell::new(-1),
+    recv_err_streak: Cell::new(0),
     replay_own: Cell::new(0),
     p2p: Cell::new(0),
     p2p_socket: Cell::new(INVALID_SOCKET),

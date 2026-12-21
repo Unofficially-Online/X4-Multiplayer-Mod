@@ -40,6 +40,10 @@ pub fn write_status(row: &mut Row<'_>, capacity: usize) -> c_int {
     row.append_text(" fwd_stale=").append_u64(STATE.copies_stale.get());
     row.append_text(" why=").append_ctext(STATE.why.get());
     row.append_text(" replay=").append_int(replay_flag()).append_text("/").append_u64(STATE.replay_own.get());
+    let recv_err = STATE.recv_err.get();
+    if recv_err >= 0 {
+        row.append_text(" recv_err=").append_int(recv_err);
+    }
     super::paths_punch::write_status(row); // only with peer-to-peer paths armed
     let n = row.length();
     if n > 0 && (n as usize) < capacity { n } else { 0 }

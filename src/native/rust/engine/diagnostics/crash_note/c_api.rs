@@ -54,6 +54,7 @@ x4::c_api! {
         fn crash_note_process_exit() = exit_write::process_exit();
         fn crash_note_arm(note: *const c_char, log: *const c_char) -> c_int =
             note_arm::arm(CText::from_c(note), CText::from_c(log));
+        fn crash_note_disarm() = note_arm::disarm();
         fn crash_note_filter(info: *mut ExceptionPointers) -> c_long =
             crash_filter::run(ExceptionInfo::from_c(info).as_ref());
         fn crash_note_first_chance(info: *mut ExceptionPointers) -> c_long =

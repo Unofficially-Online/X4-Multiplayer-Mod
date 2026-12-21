@@ -63,6 +63,10 @@ int x4cnote_crash_note_arm(const char *note, const char *log);
 static inline int crash_note_arm(const char *note, const char *log) {
     return x4cnote_crash_note_arm(note, log);
 }
+void x4cnote_crash_note_disarm(void);
+static inline void crash_note_disarm(void) {
+    x4cnote_crash_note_disarm();
+}
 long x4cnote_crash_note_filter(EXCEPTION_POINTERS *info);
 static inline long crash_note_filter(EXCEPTION_POINTERS *info) {
     return x4cnote_crash_note_filter(info);

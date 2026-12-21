@@ -500,6 +500,12 @@ pub fn add_vectored(first: bool, handler: Handler) -> Option<Vectored> {
     core::ptr::NonNull::new(added).map(Vectored)
 }
 
+/// C's `RemoveVectoredExceptionHandler(handle)`: true when Windows removed the registration.
+pub fn remove_vectored(handle: Vectored) -> bool {
+    // SAFETY: a handle previously returned by AddVectoredExceptionHandler.
+    unsafe { crate::os::RemoveVectoredExceptionHandler(handle.0.as_ptr()) != 0 }
+}
+
 /// The exception a C filter would see at the caller (crash_note's EXIT_NOTE line): C's `RtlCaptureContext(&c)`, an
 /// EXCEPTION_RECORD zeroed but for ExceptionAddress = c.Rip, and `EXCEPTION_POINTERS info = {&r, &c}`; `body` gets
 /// it as a filter gets its own. Always inlined, so the context is the caller's.

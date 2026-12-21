@@ -48,6 +48,7 @@ unsafe extern "system" {
     pub(crate) fn LeaveCriticalSection(section: *mut c_void);
     pub(crate) fn TryEnterCriticalSection(section: *mut c_void) -> i32;
     pub(crate) fn AddVectoredExceptionHandler(first: u32, handler: *const c_void) -> *mut c_void;
+    pub(crate) fn RemoveVectoredExceptionHandler(handle: *mut c_void) -> u32;
     pub(crate) fn SetUnhandledExceptionFilter(
         filter: Option<crate::guard::Handler>,
     ) -> Option<crate::guard::Handler>;
@@ -73,8 +74,8 @@ unsafe extern "system" {
 pub(crate) use crate::platform::win32::{
     AddVectoredExceptionHandler, EnterCriticalSection, FlushInstructionCache, GetCurrentProcess,
     InitializeCriticalSection, LeaveCriticalSection, QueryPerformanceCounter, QueryPerformanceFrequency,
-    RaiseException, RtlCaptureContext, RtlCaptureStackBackTrace, RtlLookupFunctionEntry, RtlVirtualUnwind,
-    SetUnhandledExceptionFilter, TryEnterCriticalSection,
+    RaiseException, RemoveVectoredExceptionHandler, RtlCaptureContext, RtlCaptureStackBackTrace,
+    RtlLookupFunctionEntry, RtlVirtualUnwind, SetUnhandledExceptionFilter, TryEnterCriticalSection,
 };
 #[cfg(not(windows))]
 use crate::platform::win32::{GetCurrentThreadId, GetLastError, GetModuleHandleW, SetLastError};

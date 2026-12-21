@@ -899,6 +899,8 @@ x4::c_api! {
             "({ HMODULE m = 0; GetModuleHandleExW(f, (LPCWSTR)(void *)start_gate, &m) && m; })";
         fn sockets_start_c() -> c_int = "({ WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); })";
         fn connection_open_c() -> u64 = "(uint64_t)(connection = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP))";
+        fn disable_udp_connreset_c() =
+            "({ BOOL off = FALSE; DWORD unused = 0; WSAIoctl(connection, SIO_UDP_CONNRESET, &off, sizeof(off), NULL, 0, &unused, NULL, NULL); })";
         fn receive_timeout_c(ms: c_ulong) -> c_int =
             "setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms))";
         fn relay_connect_c(remote: *const u8) -> c_int =
@@ -1539,7 +1541,7 @@ x4::c_api! {
         fn wire_recv_c(reply: *mut c_char, capacity: c_int) -> c_int = "gate_wire_recv(reply, capacity)";
         fn swatch_waited_c() = "swatch_waited()";
         fn receive_failed_c() -> c_int =
-            "({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK; })";
+            "({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK && error != WSAEINTR && error != WSAEMSGSIZE && error != WSAENETDOWN && error != WSAENETUNREACH && error != WSAENETRESET && error != WSAECONNABORTED && error != WSAECONNRESET && error != WSAENOBUFS && error != WSAECONNREFUSED && error != WSAEHOSTUNREACH; })";
         fn wcg_stop_c() -> c_uint = "wcg.stop";
         fn join_own_c() -> CText = "join_own(stats.completed, blob_proposal)";
         fn permit_blobs_c(reply: *const c_char, count: usize, permit: *const c_char, own: CText) -> c_int =

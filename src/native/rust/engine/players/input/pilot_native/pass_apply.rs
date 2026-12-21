@@ -114,7 +114,10 @@ fn post_ship(tick: u64, controller: Address) -> Result<Post, ()> {
 
 /// start-2: the controls still parked, the stock slot occupied, every piece installed, then live.
 fn go_live(tick: u64, controller: Address, controls: &Controls, present: bool) -> bool {
-    if !controls.check(controller, present) {
+    // Pass Address::NULL (matching start_controls): go_live runs before install_on patches
+    // AGENT_HAS_AUTHORITY (0xd8dd50), and unpatched 0xd8dd50 returns 0 when Flight Assist is OFF
+    // even though flight == 0 and controls are parked.
+    if !controls.check(Address::NULL, present) {
         return fail(CText::of(c"authority_lost"));
     }
     let post = match post_ship(tick, controller) {

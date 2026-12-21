@@ -644,6 +644,10 @@ pub(crate) unsafe extern "C" fn AddVectoredExceptionHandler(
     fail(ERROR_CALL_NOT_IMPLEMENTED, null_mut())
 }
 
+pub(crate) unsafe extern "C" fn RemoveVectoredExceptionHandler(_handle: *mut c_void) -> u32 {
+    0
+}
+
 pub(crate) unsafe extern "C" fn SetUnhandledExceptionFilter(
     _filter: Option<crate::guard::Handler>,
 ) -> Option<crate::guard::Handler> {
@@ -2022,8 +2026,12 @@ fn socket_failed<T>(value: T) -> T {
         90 => 10040,  // EMSGSIZE
         98 => 10048,  // EADDRINUSE
         99 => 10049,  // EADDRNOTAVAIL
+        100 => 10050, // ENETDOWN
         101 => 10051, // ENETUNREACH
+        102 => 10052, // ENETRESET
+        103 => 10053, // ECONNABORTED
         104 => 10054, // ECONNRESET
+        105 => 10055, // ENOBUFS
         111 => 10061, // ECONNREFUSED
         113 => 10065, // EHOSTUNREACH
         error => 10000 + error,

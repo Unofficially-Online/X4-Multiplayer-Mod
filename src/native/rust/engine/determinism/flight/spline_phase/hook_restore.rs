@@ -26,7 +26,9 @@ pub fn restore() {
     if switch_entries(false) {
         STATE.installed.set(false);
         STATE.restored.set(true);
-        w.stage.set(CText::of(c"restored"));
+        if w.failures.load(Ordering::SeqCst) == 0 {
+            w.stage.set(CText::of(c"restored"));
+        }
     } else {
         w.stage.set(CText::of(c"restore_busy"));
     }

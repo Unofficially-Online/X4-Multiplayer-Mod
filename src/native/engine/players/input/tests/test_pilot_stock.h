@@ -612,9 +612,14 @@ static void test_pilot_stock(void) {
            !strcmp(pnat_stage, "stock_slot_not_occupied") && pilot_stop_reason() == PSTK_STOP_REASON);
     pnat_failed = 0;
     pilot_slots[0].player = 1;
+    /* Flight Assist OFF in a save/resync snapshot makes unpatched AGENT_HAS_AUTHORITY return 0;
+     * go_live (tick 8) must still succeed while controls are parked and flight == 0. */
+    test_pnat_assist_value = 0;
+    assert(pnat_authority_stock(controller) == 0);
     assert(pnat_pass(8, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock) &&
            pnat_installed && pnat_is_live() && !pilot_controls_owned && pstk_capture_start == 8 &&
            pstk_first_apply == 11 && !pstk_flight && pstk_flight_known);
+    test_pnat_assist_value = 1;
     /* Stock subset: no transform routers, no authority patch, no routed controller. */
     assert(*(void **)(region + PNAT_VTABLE + 48) == region + 0xd8a680 &&
            !memcmp(region + PNAT_AUTHORITY_RVA, pnat_patches[0].expected, 16) && !pnat_route_controller &&

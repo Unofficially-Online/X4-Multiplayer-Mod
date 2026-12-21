@@ -7465,6 +7465,12 @@ void x4gate_c_digest_text_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_disable_udp_connreset_c(void);
+void x4gate_c_disable_udp_connreset_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
 void x4gate_c_dks_installed_c(void);
 void x4gate_c_dks_installed_c(void) {
     __builtin_trap();

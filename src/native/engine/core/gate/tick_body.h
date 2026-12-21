@@ -1026,9 +1026,11 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             swatch_waited();
             if (count < 0) {
                 int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
-                                recv_error == WSAEINTR || recv_error == WSAENETUNREACH ||
-                                recv_error == WSAENETRESET || recv_error == WSAENOBUFS ||
-                                recv_error == WSAEHOSTUNREACH;
+                                recv_error == WSAEINTR || recv_error == WSAEMSGSIZE ||
+                                recv_error == WSAENETDOWN || recv_error == WSAENETUNREACH ||
+                                recv_error == WSAENETRESET || recv_error == WSAECONNABORTED ||
+                                recv_error == WSAECONNRESET || recv_error == WSAENOBUFS ||
+                                recv_error == WSAECONNREFUSED || recv_error == WSAEHOSTUNREACH;
                 if (!transient) {
                     finish(8);
                     break;

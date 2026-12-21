@@ -54,6 +54,8 @@ pub fn reset() {
     STATE.duplicates.set(0);
     STATE.ahead_max_ticks.set(0);
     STATE.why.set(CText::of(c"none"));
+    STATE.recv_err.set(-1);
+    STATE.recv_err_streak.set(0);
     STATE.empty_qpc.set(x4::os::performance_counter());
     STATE.copies.fill(Copies::EMPTY);
     STATE.runs.fill(Run::EMPTY);

@@ -48696,6 +48696,10 @@ X4_API uint64_t x4gate_c_connection_open_c(void);
 X4_API uint64_t x4gate_c_connection_open_c(void) {
     return (uint64_t)(connection = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
 }
+X4_API void x4gate_c_disable_udp_connreset_c(void);
+X4_API void x4gate_c_disable_udp_connreset_c(void) {
+    ({ BOOL off = FALSE; DWORD unused = 0; WSAIoctl(connection, SIO_UDP_CONNRESET, &off, sizeof(off), NULL, 0, &unused, NULL, NULL); });
+}
 X4_API int x4gate_c_receive_timeout_c(unsigned long ms);
 X4_API int x4gate_c_receive_timeout_c(unsigned long ms) {
     (void)ms;
@@ -51157,7 +51161,7 @@ X4_API void x4gate_c_swatch_waited_c(void) {
 }
 X4_API int x4gate_c_receive_failed_c(void);
 X4_API int x4gate_c_receive_failed_c(void) {
-    return ({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK; });
+    return ({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK && error != WSAEINTR && error != WSAEMSGSIZE && error != WSAENETDOWN && error != WSAENETUNREACH && error != WSAENETRESET && error != WSAECONNABORTED && error != WSAECONNRESET && error != WSAENOBUFS && error != WSAECONNREFUSED && error != WSAEHOSTUNREACH; });
 }
 X4_API unsigned x4gate_c_wcg_stop_c(void);
 X4_API unsigned x4gate_c_wcg_stop_c(void) {

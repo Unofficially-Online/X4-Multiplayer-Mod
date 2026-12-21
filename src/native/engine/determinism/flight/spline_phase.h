@@ -2,7 +2,7 @@
  * The calculator reads the live world whenever its thread gets to a job, so a busy PC computes a route
  * from another world than the others. The phase holds it, and the main thread drains both its queues.
  * Turn on: native_gate_spline_phase, on in every session.
- * Limits: a job held past 10 s runs anyway and is counted. A drain past 5 s stops the gate (199).
+ * Limits: a job held past 10 s runs anyway and is counted. A drain past 25 s stops the gate (199).
  * History: docs/native/history/spline_calc_watch.md (shared with its watches) */
 
 #ifndef X4MP_RUST_SPLINE_PHASE /* the C module; Rust: src/native/rust/engine */
@@ -101,8 +101,9 @@ static int scw_phase_drain(unsigned point) {
     }
     uint64_t count = 0;
     if (!scw_queue_count(&count)) {
-        scw_stage = "phase_queue";
-        InterlockedIncrement64(&scw_failures);
+        if (InterlockedIncrement64(&scw_failures) == 1) {
+            scw_stage = "phase_queue";
+        }
         return 0;
     }
     if (!count) {
@@ -118,8 +119,9 @@ static int scw_phase_drain(unsigned point) {
     for (;;) {
         if (!scw_queue_count(&count)) {
             ResetEvent(scw_phase_event);
-            scw_stage = "phase_queue";
-            InterlockedIncrement64(&scw_failures);
+            if (InterlockedIncrement64(&scw_failures) == 1) {
+                scw_stage = "phase_queue";
+            }
             return 0;
         }
         if (!count) {
@@ -127,8 +129,9 @@ static int scw_phase_drain(unsigned point) {
         }
         if (GetTickCount() - start > scw_drain_ms) {
             ResetEvent(scw_phase_event);
-            scw_stage = "phase_drain_timeout";
-            InterlockedIncrement64(&scw_failures);
+            if (InterlockedIncrement64(&scw_failures) == 1) {
+                scw_stage = "phase_drain_timeout";
+            }
             return 0;
         }
         SwitchToThread();
@@ -518,7 +521,9 @@ static void scw_restore(void) {
     if (scw_switch(0)) {
         scw_installed = 0;
         scw_restored = 1;
-        scw_stage = "restored";
+        if (!InterlockedCompareExchange64(&scw_failures, 0, 0)) {
+            scw_stage = "restored";
+        }
     } else {
         scw_stage = "restore_busy";
     }

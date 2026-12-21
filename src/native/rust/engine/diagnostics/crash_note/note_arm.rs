@@ -52,6 +52,24 @@ pub fn arm(note: CText, log: CText) -> c_int {
     1
 }
 
+/// Disarm this gate copy during an in-place AGAIN unhook: clear `armed`, remove our vectored handler,
+/// and restore the previous top-level filter if ours is still active.
+pub fn disarm() {
+    let arming = &STATE.arming;
+    let was_armed = arming.armed.swap(0, Ordering::SeqCst) != 0;
+    if let Some(vectored) = arming.vectored.get() {
+        arming.vectored.set(None);
+        let _ = guard::remove_vectored(vectored);
+    }
+    if was_armed {
+        let ours = c_api::filter_handler();
+        let now = guard::set_unhandled_filter(arming.previous.get());
+        if now != Some(ours) {
+            guard::set_unhandled_filter(now);
+        }
+    }
+}
+
 /// Path `index` (0 the note, 1 the log) set to `units` (UTF-16 with its 0).
 fn path_set(index: usize, units: &[u16]) {
     for (unit, &value) in units.iter().enumerate() {

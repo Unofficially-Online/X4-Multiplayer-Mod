@@ -20,38 +20,65 @@ pub const WSAEWOULDBLOCK: i32 = 10035;
 pub const WSAENOTSOCK: i32 = 10038;
 /// `WSAEMSGSIZE` of winsock2.h: datagram larger than the receive buffer.
 pub const WSAEMSGSIZE: i32 = 10040;
+/// `WSAENETDOWN` of winsock2.h: transient network-down error (interface reset / roam).
+pub const WSAENETDOWN: i32 = 10050;
 /// `WSAENETUNREACH` of winsock2.h: transient network-unreachable ICMP answer.
 pub const WSAENETUNREACH: i32 = 10051;
 /// `WSAENETRESET` of winsock2.h: transient network drop or reset.
 pub const WSAENETRESET: i32 = 10052;
+/// `WSAECONNABORTED` of winsock2.h: transient local software-caused connection abort.
+pub const WSAECONNABORTED: i32 = 10053;
 /// `WSAECONNRESET` of winsock2.h: remote UDP port returned ICMP port unreachable.
 pub const WSAECONNRESET: i32 = 10054;
 /// `WSAENOBUFS` of winsock2.h: transient OS socket buffer exhaustion.
 pub const WSAENOBUFS: i32 = 10055;
 /// `WSAETIMEDOUT` of winsock2.h: a blocking call's time-out ran out.
 pub const WSAETIMEDOUT: i32 = 10060;
+/// `WSAECONNREFUSED` of winsock2.h: remote UDP port returned ICMP unreachable / refused.
+pub const WSAECONNREFUSED: i32 = 10061;
 /// `WSAEHOSTUNREACH` of winsock2.h: transient host-unreachable ICMP answer.
 pub const WSAEHOSTUNREACH: i32 = 10065;
+/// Consecutive recoverable UDP `recv` errors allowed before escalating to fatal `STOP_SOCKET`.
+pub const RECV_TRANSIENT_LIMIT: u32 = 64;
 
-/// Whether a UDP `recv` error is transient and non-fatal (matches the relay's `RECV_TRANSIENT`).
-pub const fn is_transient_recv_error(error: i32) -> bool {
+/// Whether a UDP `recv` error is an expected idle / poll result (bounded by session timeout, not error streak).
+pub const fn is_idle_recv_error(error: i32) -> bool {
+    matches!(error, WSAETIMEDOUT | WSAEWOULDBLOCK | WSAEINTR)
+}
+
+/// Whether a UDP `recv` error is a recoverable OS/ICMP socket error that should retry up to `RECV_TRANSIENT_LIMIT`.
+pub const fn is_recoverable_recv_error(error: i32) -> bool {
     matches!(
         error,
-        WSAETIMEDOUT
-            | WSAEWOULDBLOCK
-            | WSAEINTR
+        WSAEMSGSIZE
+            | WSAENETDOWN
             | WSAENETUNREACH
             | WSAENETRESET
+            | WSAECONNABORTED
+            | WSAECONNRESET
             | WSAENOBUFS
+            | WSAECONNREFUSED
             | WSAEHOSTUNREACH
     )
+}
+
+/// Whether a UDP `recv` error is transient and non-fatal on a single datagram.
+pub const fn is_transient_recv_error(error: i32) -> bool {
+    is_idle_recv_error(error) || is_recoverable_recv_error(error)
 }
 
 /// Short diagnostic label for a fatal UDP `recv` error code.
 pub const fn recv_error_label(error: i32) -> &'static core::ffi::CStr {
     match error {
         WSAEMSGSIZE => c"socket_msgsize",
+        WSAENETDOWN => c"socket_netdown",
+        WSAENETUNREACH => c"socket_netunreach",
+        WSAENETRESET => c"socket_netreset",
+        WSAECONNABORTED => c"socket_connaborted",
         WSAECONNRESET => c"socket_connreset",
+        WSAENOBUFS => c"socket_nobufs",
+        WSAECONNREFUSED => c"socket_connrefused",
+        WSAEHOSTUNREACH => c"socket_hostunreach",
         WSAENOTSOCK => c"socket_notsock",
         0 => c"socket_zero",
         _ => c"socket",

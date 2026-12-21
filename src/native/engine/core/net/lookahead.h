@@ -35,6 +35,7 @@ static char lookahead_scratch[GATE_CLIENTS_MAX][GATE_BLOB_HEX_MAX + 1];
 static uint64_t lookahead_ready, lookahead_ahead_max, lookahead_idle, lookahead_resends, lookahead_stale,
         lookahead_duplicates;
 static unsigned lookahead_dropped; /* the drop mask of the permits taken so far */
+static unsigned lookahead_recv_err_streak;
 /* Canonical decimal (no sign, no leading zero) at s[0..n): digits used, or 0. */
 static size_t lookahead_decimal(const char *s, size_t n, uint64_t *out) {
     size_t i = 0;
@@ -60,6 +61,7 @@ static void lookahead_reset(void) {
     lookahead_ready = lookahead_ahead_max = lookahead_idle = lookahead_resends = lookahead_stale =
             lookahead_duplicates = 0;
     lookahead_dropped = 0;
+    lookahead_recv_err_streak = 0;
     peer_reset();
     sync_view_reset();
 }
@@ -333,6 +335,19 @@ static unsigned lookahead_datagram(char *reply, int count) {
            : accepted == -6 ? TRATE_STOP_REASON
                             : 0u;
 }
+static unsigned lookahead_recv_error_stop(int error) {
+    if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR) {
+        return 0u;
+    }
+    if (error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH || error == WSAENETRESET ||
+        error == WSAECONNABORTED || error == WSAECONNRESET || error == WSAENOBUFS ||
+        error == WSAECONNREFUSED || error == WSAEHOSTUNREACH) {
+        if (++lookahead_recv_err_streak < 64u) {
+            return 0u;
+        }
+    }
+    return 8u;
+}
 /* Every datagram already queued, without blocking and bounded per call: held permits are counted when they
  * arrive, and a relay stop is seen next frame. */
 static unsigned lookahead_drain(char *reply, size_t capacity) {
@@ -343,12 +358,9 @@ static unsigned lookahead_drain(char *reply, size_t capacity) {
         }
         int count = gate_wire_recv(reply, (int)capacity - 1);
         if (count < 0) {
-            int error = WSAGetLastError();
-            int transient = error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR ||
-                            error == WSAENETUNREACH || error == WSAENETRESET || error == WSAENOBUFS ||
-                            error == WSAEHOSTUNREACH;
-            return transient ? 0u : 8u;
+            return lookahead_recv_error_stop(WSAGetLastError());
         }
+        lookahead_recv_err_streak = 0;
         if (wcg.stop) {
             return wcg.stop; /* wire crypto: an authentic datagram with invalid content */
         }
@@ -417,16 +429,14 @@ static unsigned lookahead_wait(char *reply, size_t capacity) {
         int recv_error = count < 0 ? WSAGetLastError() : 0;
         swatch_waited();
         if (count < 0) {
-            int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
-                            recv_error == WSAEINTR || recv_error == WSAENETUNREACH ||
-                            recv_error == WSAENETRESET || recv_error == WSAENOBUFS ||
-                            recv_error == WSAEHOSTUNREACH;
-            if (!transient) {
-                return 8;
+            unsigned stop = lookahead_recv_error_stop(recv_error);
+            if (stop) {
+                return stop;
             }
             ++lookahead_idle;
             continue;
         }
+        lookahead_recv_err_streak = 0;
         if (wcg.stop) {
             return wcg.stop;
         }

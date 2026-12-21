@@ -31,6 +31,7 @@ pub fn reset() {
     STATE.stale.set(0);
     STATE.duplicates.set(0);
     STATE.dropped_mask.set(0);
+    STATE.recv_err_streak.set(0);
     peer_reset();
     sync_view_reset();
 }

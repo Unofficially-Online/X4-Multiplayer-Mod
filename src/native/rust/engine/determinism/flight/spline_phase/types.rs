@@ -32,7 +32,7 @@ pub const ENTRIES: usize = 2;
 /// A held job runs anyway after this long (SCW_PHASE_WAIT_MS).
 pub const PHASE_WAIT_MS: u32 = 10000;
 /// A drain longer than this stops the gate (SCW_DRAIN_MS).
-pub const DRAIN_MS: u32 = 5000;
+pub const DRAIN_MS: u32 = 25000;
 /// The reach a stub keeps from the end of rel32's range (C's `INT32_MIN + 0x2000`, `INT32_MAX - 0x2000`).
 pub const REACH_MARGIN: i64 = 0x2000;
 /// Switch attempts before giving up (the thread freezer may find a thread inside a window).
@@ -41,3 +41,8 @@ pub const SWITCH_ATTEMPTS: u32 = 200;
 pub const WAIT_OBJECT_0: u32 = 0;
 /// Maximum worker delay in the synthetic phase fixture.
 pub const DELAY_MAX_MS: u32 = 200;
+
+#[test]
+fn drain_timeout_allows_late_game_cpu_spikes() {
+    assert_eq!(DRAIN_MS, 25_000);
+}
