@@ -1843,13 +1843,9 @@ int x4pdeath_pvehk_seat(unsigned k, uint64_t runtime, const char *event);
 static inline int pvehk_seat(unsigned k, uint64_t runtime, const char *event) {
     return x4pdeath_pvehk_seat(k, runtime, event);
 }
-unsigned char *x4pdeath_pvehk_board_ship(unsigned k, unsigned char *room, uint64_t *runtime, int *passenger);
-static inline unsigned char *pvehk_board_ship(unsigned k, unsigned char *room, uint64_t *runtime, int *passenger) {
-    return x4pdeath_pvehk_board_ship(k, room, runtime, passenger);
-}
-int x4pdeath_pvehk_seat_passenger(unsigned k, unsigned char *ship, const char *event);
-static inline int pvehk_seat_passenger(unsigned k, unsigned char *ship, const char *event) {
-    return x4pdeath_pvehk_seat_passenger(k, ship, event);
+int x4pdeath_pvehk_seat_room(unsigned k, unsigned char *room, const char *event);
+static inline int pvehk_seat_room(unsigned k, unsigned char *room, const char *event) {
+    return x4pdeath_pvehk_seat_room(k, room, event);
 }
 int x4pdeath_pvehk_others_ship(unsigned k, unsigned char *ship);
 static inline int pvehk_others_ship(unsigned k, unsigned char *ship) {

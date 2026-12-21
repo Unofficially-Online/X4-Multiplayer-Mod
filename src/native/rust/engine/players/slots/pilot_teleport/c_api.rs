@@ -278,11 +278,11 @@ x4::c_api! {
         fn death_lost(k: c_uint) -> c_int = "pdeath_slots[k - 1].lost != 0";
         fn death_home_done(k: c_uint) = "(void)(pdeath_slots[k - 1].out = 0, pdeath_slots[k - 1].home = 0, pdeath_slots[k - 1].suit = 0, pdeath_slots[k - 1].ask = pdeath_slots[k - 1].ranged = 0, pdeath_slots[k - 1].dock_tick = 0, pdeath_slots[k - 1].arrive = 0, pdeath_slots[k - 1].arrive_room = NULL)";
         fn set_death_why(why: CText) = "(void)(pdeath_why = why)";
-        fn board_ship(k: c_uint, room: Address, runtime: *mut u64, passenger: *mut c_int) -> Address =
-            "pvehk_board_ship(k, room, runtime, passenger)";
+        fn death_home(k: c_uint) -> u64 = "pdeath_slots[k - 1].home";
+        fn home_ship(k: c_uint) -> Address = "pvehk_home_ship(k)";
+        fn under(component: Address, ship: Address) -> c_int = "uics_under(component, ship)";
         fn seat_as(k: c_uint, runtime: u64, event: CText, standing: c_int) -> c_int = "pvehk_seat_as(k, runtime, event, standing)";
-        fn seat_passenger(k: c_uint, ship: Address, event: CText) -> c_int =
-            "pvehk_seat_passenger(k, ship, event)";
+        fn seat_room(k: c_uint, room: Address, event: CText) -> c_int = "pvehk_seat_room(k, room, event)";
         fn vehicle_where(k: c_uint, object: &mut u64, room: &mut u64) = "pvehk_where(k, object, room)";
         fn control_of(object: Address, id: &mut u64, cls: &mut c_uint) = "pvehk_control_of(object, id, cls)";
         fn control_id(k: c_uint, started: c_int, id: u64, cls: c_uint) = "pvehk_control_id(k, started, id, cls)";

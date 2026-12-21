@@ -51,6 +51,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_leave), int (unsign
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_can_enter), int (unsigned k)), "c_api.rs function pslot_can_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_post_name), int (int index, char *out, size_t capacity)), "c_api.rs function pslot_post_name: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_post_index), int (const char *name)), "c_api.rs function pslot_post_index: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pslot_seat_room), int (unsigned k, uint8_t *room)), "c_api.rs function pslot_seat_room: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_seat_ship), int (unsigned k, uint8_t *ship)), "c_api.rs function pslot_seat_ship: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_seat), int (unsigned k)), "c_api.rs function pslot_seat: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_nav_settle_at), int (unsigned char *controller, double now, uint32_t bank, void (*refresh)(void *))), "c_api.rs function pslot_nav_settle_at: not the C prototype");

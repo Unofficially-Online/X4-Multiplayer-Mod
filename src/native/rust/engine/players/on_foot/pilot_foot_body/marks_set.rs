@@ -28,9 +28,12 @@ pub fn place_seat(k: u32) {
         || STATE.mark.get().is_none()
         || c_api::slot_seated(k) == 0
         || c_api::slot_player(k).is_null()
-        || c_api::slot_ship(k).is_null()
-        || !placed(c_api::slot_ship(k))
     {
+        return;
+    }
+    let ship = c_api::slot_ship(k);
+    let anchor = if ship.is_null() { c_api::slot_at(k) } else { ship };
+    if anchor.is_null() || !placed(anchor) {
         return;
     }
     if placed(c_api::slot_player(k)) {

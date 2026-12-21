@@ -38,6 +38,10 @@ static int pfslot_sit_down_at(unsigned k, int position) {
             return 1; /* the seat changes in the pass (pfslot_reseat) */
         }
     }
+    if (!s->ship) {
+        InterlockedIncrement64(&f->ignored);
+        return 1;
+    }
     /* A seat the ship's NPC pilot holds: the NPC is told to leave and the player stays on foot until its next
      * sit-down (players/slots/pilot_helm.h). */
     {

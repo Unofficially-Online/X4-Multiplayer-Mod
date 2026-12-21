@@ -100,8 +100,7 @@ static int peye_update(const pslot_slot *s) {
     {
         unsigned char *walker = pfslot_walking_fpc(pres_slot); /* slot k on foot: its own FPC's pose */
         if (walker) {
-            if (!s->seated || !s->ship || !s->room || !p1 || !read_local(p1 + PRES_PARENT, &room1, 8) ||
-                !room1) {
+            if (!s->seated || !pslot_at(s) || !p1 || !read_local(p1 + PRES_PARENT, &room1, 8) || !room1) {
                 return peye_set("skip:parent", 0);
             }
             peye_identity(peye_delta);

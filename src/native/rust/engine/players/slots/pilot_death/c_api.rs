@@ -532,10 +532,8 @@ x4::c_api! {
             flag(airlock_seat::seat(k, runtime, event, standing != 0));
         fn pvehk_seat(k: c_uint, runtime: u64, event: CText) -> c_int =
             flag(airlock_seat::seat(k, runtime, event, false));
-        fn pvehk_board_ship(k: c_uint, room: Address, runtime: *mut u64, passenger: *mut c_int) -> Address =
-            airlock_seat::board_ship(k, room, runtime, passenger);
-        fn pvehk_seat_passenger(k: c_uint, ship: Address, event: CText) -> c_int =
-            flag(airlock_seat::seat_passenger(k, ship, event));
+        fn pvehk_seat_room(k: c_uint, room: Address, event: CText) -> c_int =
+            flag(airlock_seat::seat_room(k, room, event));
         fn pvehk_others_ship(k: c_uint, ship: Address) -> c_int = flag(airlock::others_ship(k, ship));
         fn pvehk_aboard_of(k: c_uint, ship: Address, home: *const u8) -> Address =
             airlock::aboard_of(k, ship, Address::new(home as usize)).unwrap_or(Address::NULL);
@@ -1172,6 +1170,8 @@ x4::c_api! {
             "(void)pvehk_find(out, list, slot, flags, filter)";
         fn entry_original() -> Address = "(unsigned char *)pvehk_enter_original";
         fn entry_dead(k: c_uint) -> c_int = "pilot_slots[k - 1].dead";
+        fn entry_resolved(k: c_uint) -> c_int = "pilot_slots[k - 1].resolved";
+        fn slot_ship_dying(k: c_uint) -> c_int = "pslot_ship_dying(&pslots[k])";
         fn entry_board() -> c_int = "ptele_board_on()";
         fn entry_ship(room: Address) -> Address = "pveh_ship_from(room)";
         fn entry_others(k: c_uint, ship: Address) -> c_int = "pvehk_others_ship(k, ship)";
@@ -1470,7 +1470,7 @@ x4::c_api! {
                     pilot_slots[k - 1].player = 0, pilot_slots[k - 1].dead = 0,
                     pilot_slots[k - 1].seen = 0)";
         fn air_seat(k: c_uint) -> c_int = "pslot_seat(k)";
-        fn air_seat_ship(k: c_uint, ship: Address) -> c_int = "pslot_seat_ship(k, ship)";
+        fn air_seat_room(k: c_uint, room: Address) -> c_int = "pslot_seat_room(k, room)";
         fn air_seat_why() -> CText = "pslot_why";
         fn air_place(k: c_uint) = "pfbody_place_seat(k)";
         fn air_capturing() -> c_int = "pstk_capturing";

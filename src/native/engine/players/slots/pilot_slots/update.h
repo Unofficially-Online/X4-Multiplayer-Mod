@@ -430,8 +430,17 @@ static int pslot_authority(void *controller, unsigned char *answer) {
  * walk. */
 static int pslot_ship_dying(const pslot_slot *s) {
     double hull = 1.0;
-    if (!pdeath_armed || !s->ship) {
+    if (!pdeath_armed) {
         return 0;
+    }
+    if (!s->ship) {
+        unsigned char life = 1, in = 0;
+        const unsigned char *at = pslot_at(s);
+        if (!s->seated || !s->walking) {
+            return 0;
+        }
+        return !at || !x4_component_read_lifecycle_at(at, &life, 1) || life ||
+               !x4_component_read_in_universe_at(at, &in, 1) || !in;
     }
     return !pdeath_find || pdeath_find(pdeath_map, s->runtime, 4) != s->ship ||
            (read_local(s->ship + PDEATH_HULL, &hull, 8) && fabs(hull) < PDEATH_HULL_EPSILON);

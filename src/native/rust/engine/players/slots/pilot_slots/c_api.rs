@@ -178,6 +178,8 @@ x4::c_api! {
         fn pslot_post_name(index: c_int, out: *mut c_char, capacity: usize) -> c_int =
             flag(seat::post_name(index, Address::new(out.addr()), capacity));
         fn pslot_post_index(name: CText) -> c_int = seat::post_index(name);
+        fn pslot_seat_room(k: c_uint, room: *mut u8) -> c_int =
+            flag(seat::seat_room(k, Address::new(room.addr())));
         fn pslot_seat_ship(k: c_uint, ship: *mut u8) -> c_int =
             flag(seat::seat_ship(k, Address::new(ship.addr())));
         fn pslot_seat(k: c_uint) -> c_int = flag(seat::seat(k));

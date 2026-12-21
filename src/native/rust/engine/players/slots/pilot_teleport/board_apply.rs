@@ -1,8 +1,5 @@
 //! A suited slot's event at a ship is noted, and the death module's pass boards it the next tick: the suit off,
 //! seated without a take in the ship it left, on foot where X4 puts its player.
-use core::ptr;
-
-use x4::c::c_int;
 use x4::guard::{self, Filter};
 use x4::{Address, CText, Ordering, data};
 
@@ -37,8 +34,8 @@ pub fn note(slot: u32, event: &Teleport) -> Option<&'static str> {
         Some(id) if id != 0 && room_alive_and_placed(event.room) => id,
         _ => return Some("room"),
     };
-    if c_api::board_ship(slot, event.room, ptr::null_mut(), ptr::null_mut()).is_null() {
-        return Some("no_home");
+    if c_api::under(event.room, c_api::slot_ship(slot)) != 0 {
+        return Some("suit");
     }
     let noted = &STATE.slots[slot as usize];
     noted.board.set(1);
@@ -54,12 +51,12 @@ pub fn note(slot: u32, event: &Teleport) -> Option<&'static str> {
     None
 }
 
-/// The noted board can still be done: anchor ship, suit, slot and same room alive; X4's game time into `now`.
-fn still_due(slot: u32, room: Address, suit: Address, anchor: Address, now: &mut f64) -> Option<u64> {
-    if anchor.is_null()
-        || c_api::slot_seated(slot) == 0
+/// The noted board can still be done: suit, slot and same room alive (not inside suit); game time into `now`.
+fn still_due(slot: u32, room: Address, suit: Address, home: Address, now: &mut f64) -> Option<u64> {
+    if c_api::slot_seated(slot) == 0
         || suit.is_null()
-        || suit == anchor
+        || suit == home
+        || c_api::under(room, suit) != 0
         || c_api::slot_player(slot).is_null()
         || c_api::slot_dead(slot) != 0
         || c_api::death_lost(slot) != 0
@@ -89,15 +86,14 @@ fn kill_suit(suit: Address, now: f64) {
     c_api::call_kill(kill, suit, data::component::proposed::KILL_METHOD_REMOVED, now);
 }
 
-/// Seat untaken in the home ship (or destination ship as a passenger when no home ship), keeping the NPC pilot.
-fn seat_untaken(slot: u32, anchor: Address, seat_id: u64, passenger: bool) -> bool {
+/// Seat untaken in the home ship (keeping the NPC pilot), or shipless in `room` when no home ship exists.
+fn seat_untaken(slot: u32, home: Address, room: Address) -> bool {
+    if home.is_null() {
+        return c_api::seat_room(slot, room, CText::of(c"board")) != 0;
+    }
     c_api::set_seat_untaken(1);
     c_api::set_helm_board(1);
-    let seated = if passenger {
-        c_api::seat_passenger(slot, anchor, CText::of(c"board"))
-    } else {
-        c_api::seat_as(slot, seat_id, CText::of(c"board"), 1)
-    };
+    let seated = c_api::seat_as(slot, c_api::death_home(slot), CText::of(c"board"), 1);
     c_api::set_helm_board(0);
     c_api::set_seat_untaken(0);
     seated != 0
@@ -119,11 +115,9 @@ pub fn board(slot: u32) -> bool {
     noted.board.set(0);
     let room = noted.board_room.get();
     let suit = c_api::slot_ship(slot);
-    let mut seat_id = 0u64;
-    let mut passenger: c_int = 0;
-    let anchor = c_api::board_ship(slot, room, &mut seat_id, &mut passenger);
+    let home = c_api::home_ship(slot);
     let mut now = 0f64;
-    let Some(id) = still_due(slot, room, suit, anchor, &mut now) else {
+    let Some(id) = still_due(slot, room, suit, home, &mut now) else {
         STATE.counts.board_gone.fetch_add(1, Ordering::SeqCst);
         return true;
     };
@@ -140,7 +134,7 @@ pub fn board(slot: u32) -> bool {
         return refuse(c_api::slot_why());
     }
     kill_suit(suit, now);
-    if !seat_untaken(slot, anchor, seat_id, passenger != 0) {
+    if !seat_untaken(slot, home, room) {
         return false;
     }
     if c_api::slot_enter(slot) == 0 {

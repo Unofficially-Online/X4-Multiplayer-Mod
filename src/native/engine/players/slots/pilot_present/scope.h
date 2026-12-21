@@ -29,8 +29,10 @@ static int pres_enter(void) {
     if (!pres_active) {
         return 0;
     }
-    /* The seat's ship went in this frame (pilot_death.h): its room may be gone; the next pass ends it. */
-    if (pdeath_armed && s->seated && (!pdeath_find || pdeath_find(pdeath_map, s->runtime, 4) != s->ship)) {
+    /* The seat's ship (or shipless room) went in this frame (pilot_death.h): the next pass ends it. */
+    if (pdeath_armed && s->seated &&
+        (s->ship ? (!pdeath_find || pdeath_find(pdeath_map, s->runtime, 4) != s->ship)
+                 : (!s->walking || pslot_ship_dying(s)))) {
         InterlockedIncrement64(&pres_skipped);
         return 0;
     }

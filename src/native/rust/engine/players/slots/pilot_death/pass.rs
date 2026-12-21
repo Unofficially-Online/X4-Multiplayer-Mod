@@ -127,9 +127,18 @@ fn aboard_due(k: u32, tick: u64, controller: Address) -> bool {
         && tick <= until
 }
 
-/// A living slot's ship that is dying: who is aboard decides, a death or a loss. False: refused.
+/// A living slot's ship (or a shipless passenger's room) that is dying: death or loss. False: refused.
 fn alive_turn(k: u32, tick: u64, slot: *mut PilotSlot, controller: Address) -> bool {
-    if c_api::entry_dead(k) != 0 || c_api::slot_lost(k) != 0 || !dying::dying(slot) {
+    if c_api::entry_dead(k) != 0 || c_api::slot_lost(k) != 0 {
+        return true;
+    }
+    let room_dying = k >= 2
+        && c_api::entry_resolved(k) == 0
+        && c_api::seated(k) != 0
+        && c_api::walking(k) != 0
+        && c_api::seat_ship(k).is_null()
+        && c_api::slot_ship_dying(k) != 0;
+    if !dying::dying(slot) && !room_dying {
         return true;
     }
     if dying::off_seat(k, controller.as_c()) { dying::lose(k, tick) } else { dying::die(k, tick) }

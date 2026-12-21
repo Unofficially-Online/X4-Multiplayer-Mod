@@ -27,8 +27,8 @@ static const char *ptele_board_note(unsigned k, unsigned char *room, void *place
         !read_local(room + PFBODY_PLACED, &in, 1) || !in) {
         return "room";
     }
-    if (!pvehk_board_ship(k, room, NULL, NULL)) {
-        return "no_home";
+    if (uics_under(room, pslots[k].ship)) {
+        return "suit";
     }
     t->board = 1;
     t->board_flag = posted;
@@ -49,15 +49,13 @@ static int ptele_board(unsigned k) {
         return 1;
     }
     t->board = 0;
-    unsigned char *room = t->board_room, *suit = x->ship, life = 1, in = 0;
-    uint64_t id = 0, seat_id = 0;
-    int passenger = 0;
-    unsigned char *anchor = pvehk_board_ship(k, room, &seat_id, &passenger);
+    unsigned char *room = t->board_room, *suit = x->ship, *home = pvehk_home_ship(k), life = 1, in = 0;
+    uint64_t id = 0;
     void **vtable = NULL;
     double now = 0;
     int fault = 0;
-    if (!anchor || !x->seated || !suit || suit == anchor || !x->player || pilot_slots[k - 1].dead || d->lost ||
-        !room || !read_local(room + 8, &id, 8) || id != t->board_id ||
+    if (!x->seated || !suit || suit == home || uics_under(room, suit) || !x->player ||
+        pilot_slots[k - 1].dead || d->lost || !room || !read_local(room + 8, &id, 8) || id != t->board_id ||
         !read_local(room + PFBODY_LIFECYCLE, &life, 1) || life || !read_local(room + PFBODY_PLACED, &in, 1) ||
         !in || !pnat_fn.time(&now)) {
         InterlockedIncrement64(&ptele_board_gone);
@@ -83,15 +81,18 @@ static int ptele_board(unsigned k) {
     if (read_local(suit, &vtable, 8) && vtable) {
         ((hitn_kill_fn)vtable[PDEATH_KILL_SLOT])(suit, PDEATH_KILL_REMOVED, NULL, now);
     }
-    /* Seated without a take in the ship it left (or the destination ship as a passenger when no home ship),
+    /* Seated without a take in the ship it left (or shipless in the destination room when no home ship),
      * then on foot where X4 puts its own player: in its scope. */
-    pslot_seat_untaken = 1;
-    phelm_board = 1; /* on foot at once: the ship's NPC pilot keeps its seat (players/slots/pilot_helm.h) */
-    const int seated = passenger ? pvehk_seat_passenger(k, anchor, "board")
-                                 : pvehk_seat_as(k, seat_id, "board", 1);
-    phelm_board = 0;
-    pslot_seat_untaken = 0;
-    if (!seated) {
+    if (home) {
+        pslot_seat_untaken = 1;
+        phelm_board = 1; /* on foot at once: the ship's NPC pilot keeps its seat (players/slots/pilot_helm.h) */
+        const int seated = pvehk_seat_as(k, d->home, "board", 1);
+        phelm_board = 0;
+        pslot_seat_untaken = 0;
+        if (!seated) {
+            return 0;
+        }
+    } else if (!pvehk_seat_room(k, room, "board")) {
         return 0;
     }
     if (!pslot_enter(k)) {

@@ -1121,24 +1121,18 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             test_ptele_home[0][PDEATH_LIFECYCLE] = 1;
             pvehk_enter(P2, test_pslot3_ship[0], NULL, NULL, 0);
             assert(test_ptele_entered == 3 && pvehk_board_no_home == none + 1);
-            /* Without a home ship, a room with no live enclosing ship (e.g. station/detached room) is still held:no_home,
-             * whereas a room under a live walkable ship resolves that ship as a passenger anchor. */
-            void *kept_parent = NULL;
-            memcpy(&kept_parent, bridge + 0x70, 8);
-            memset(bridge + 0x70, 0, 8);
-            test_ptele_dispatch(P2, P2, bridge, place, 0, 1, 0);
-            assert(!ptele_slots[2].board); /* held: no_home */
-            memcpy(bridge + 0x70, &kept_parent, 8);
+            /* Boarding the spacesuit itself is refused as held:suit (not stowed onto itself). */
             {
-                uint64_t anchor_id = 0;
-                int passenger = 0;
-                assert(pvehk_board_ship(2, bridge, &anchor_id, &passenger) == test_ptele_carrier &&
-                       anchor_id == 0x3ca0u && passenger == 1);
+                const unsigned char placed_was = test_pslot3_ship[0][PFBODY_PLACED];
+                test_pslot3_ship[0][PFBODY_PLACED] = 1;
+                test_ptele_dispatch(P2, P2, test_pslot3_ship[0], place, 0, 1, 0);
+                assert(!ptele_slots[2].board);
+                test_pslot3_ship[0][PFBODY_PLACED] = placed_was;
             }
             test_ptele_home[0][PDEATH_LIFECYCLE] = 0;
             pvehk_enter_original = enter_was;
             const char *rows = ptele_take_rows();
-            assert(rows && strstr(rows, "held:no_home"));
+            assert(rows && strstr(rows, "held:suit"));
         }
         /* A ship X4 lets the suit into that is another player's (here slot 3's suit, for slot 2): no way in, the suit stays
          * (another player's ship is refused, as the claim's seat refuses it); X4's entry is not run. */
@@ -1250,9 +1244,9 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             char row[4096];
             assert(pdeath_status(row, sizeof(row)) && strstr(row, " enter="));
         }
-        /* Suited teleport with NO home ship onto another player's walkable ship (e.g. slot 1's M/L/XL ship):
-         * kills the suit identically, lands on foot in the destination bridge without taking controls and
-         * without claiming pilot_slots[1]. */
+        /* Suited teleport with NO home ship onto another player's walkable ship (slot 1's M/L/XL ship):
+         * kills the suit identically, lands on foot shipless (x->ship == NULL) in the destination bridge so
+         * slot 2 cannot steal slot 1's pilot chair and slot 1 is not locked out of its own chair. */
         {
             pslot_slot *x = &pslots[2];
             pfslot_slot *f = &pfslots[2];
@@ -1263,16 +1257,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             const pdeath_slot death_was = *d;
             const LONG64 noted_was = ptele_board_noted, done_was = ptele_board_done;
             unsigned char *const p1_ship_was = pdeath_player;
-            void *const c_take_was = test_ptele_carrier_vt[PSLOT_TAKE];
-            void *const c_rel_was = test_ptele_carrier_vt[PSLOT_RELEASE];
-            void *c_room_was = NULL;
-            memcpy(&c_room_was, test_ptele_carrier + PSLOT_ROOM, 8);
-            const unsigned char c_placed_was = test_ptele_carrier[PFBODY_PLACED];
 
-            test_ptele_carrier_vt[PSLOT_TAKE] = (void *)test_pslot3_take;
-            test_ptele_carrier_vt[PSLOT_RELEASE] = (void *)test_pslot3_release;
-            memcpy(test_ptele_carrier + PSLOT_ROOM, &bridge, 8);
-            test_ptele_carrier[PFBODY_PLACED] = 1;
             pdeath_player = test_ptele_carrier; /* slot 1's ship */
 
             assert(pslot_release(2) && !x->seated);
@@ -1292,10 +1277,18 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             test_ptele_dispatch(P2, P2, bridge, place, 0, 1, 0);
             assert(ptele_slots[2].board == 1);
             assert(pvehk_pass(2, take + 6) && !pstk_scope_slot && test_pslot_singleton() == p1);
-            assert(x->seated && x->ship == test_ptele_carrier && !x->controller && !x->docked && x->walking &&
-                   f->walking && *(void **)(P2 + 0x70) == bridge && !*(void **)(test_ptele_carrier + 0x200));
+            assert(x->seated && !x->ship && !x->room && x->walk_room == bridge && pslot_at(x) == bridge &&
+                   !x->controller && !x->docked && x->walking && f->walking &&
+                   *(void **)(P2 + 0x70) == bridge && !*(void **)(test_ptele_carrier + 0x200));
             assert(!pilot_slots[1].runtime && !pilot_slots[1].object && !pilot_slots[1].resolved &&
                    !pilot_slots[1].seen && !pilot_slots[1].dead);
+            assert(!uics_other_slot_seat(bridge)); /* slot 1 keeps its own pilot chair */
+            assert(pfslot_ship_here(2) == test_ptele_carrier && pfslot_sit_term(2, test_ptele_carrier));
+            assert(!uics_slot_airlock(2, UICS_CLASS_AIRLOCK, bridge));
+            assert(!pslot_ship_dying(x));
+            bridge[PFBODY_LIFECYCLE] = 1;
+            assert(pslot_ship_dying(x));
+            bridge[PFBODY_LIFECYCLE] = 0;
             assert(test_ptele_kills == kills_before + 1 &&
                    test_ptele_killed[kills_before] == test_pslot3_ship[0]);
             assert(!d->out && !d->home && !d->suit && !ptele_slots[2].board);
@@ -1312,10 +1305,6 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             ptele_board_noted = noted_was;
             ptele_board_done = done_was;
             pdeath_player = p1_ship_was;
-            test_ptele_carrier_vt[PSLOT_TAKE] = c_take_was;
-            test_ptele_carrier_vt[PSLOT_RELEASE] = c_rel_was;
-            memcpy(test_ptele_carrier + PSLOT_ROOM, &c_room_was, 8);
-            test_ptele_carrier[PFBODY_PLACED] = c_placed_was;
         }
         /* The claim chain's seat: slot 2 on foot in a ship it just claimed (X4 put it there as above), the ship it left
          * elsewhere. Unclaimed, an NPC's: nothing (no seat for it there). Claimed, its faction's: the seat changes in the
