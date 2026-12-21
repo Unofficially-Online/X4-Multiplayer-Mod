@@ -80827,6 +80827,24 @@ void x4ubld_c_player_faction(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
+void x4ubld_c_plot_install(void);
+void x4ubld_c_plot_install(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
+void x4ubld_c_plot_pins(void);
+void x4ubld_c_plot_pins(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
+void x4ubld_c_plot_run(void);
+void x4ubld_c_plot_run(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
 void x4ubld_c_push_part_c(void);
 void x4ubld_c_push_part_c(void) {
     __builtin_trap();
@@ -83985,6 +84003,18 @@ void x4uirep_c_plan_run_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
 void x4uirep_c_plan_status_c(void);
 void x4uirep_c_plan_status_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
+void x4uirep_c_plot_intact(void);
+void x4uirep_c_plot_intact(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_REPLAY
+void x4uirep_c_plot_restore(void);
+void x4uirep_c_plot_restore(void) {
     __builtin_trap();
 }
 #endif

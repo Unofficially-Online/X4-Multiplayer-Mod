@@ -12,8 +12,9 @@ use super::c_api::{self, Claim, RecordReader, What};
 use super::claims_refuse;
 use super::state::STATE;
 use super::types::{
-    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_LUA, RECORD_HEAD, RET_BOOL, RET_REASON, RET_STRUCT_REASON,
-    RET_U64, RET_VOID, RX_IDLE, RX_LUA, RX_READY, SLOTS, SLOTS_INVENTORY_ARG,
+    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_LUA, KIND_PLOT, PLOT_BOX_BYTES, PLOT_XFORM_BYTES,
+    RECORD_HEAD, RET_BOOL, RET_REASON, RET_STRUCT_REASON, RET_U64, RET_VOID, RX_IDLE, RX_LUA, RX_READY,
+    SLOTS, SLOTS_INVENTORY_ARG,
 };
 
 /// The longest reason text of a row (C's `char text[48]` with its zero).
@@ -143,6 +144,9 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
         }
         return step;
     }
+    if kind == KIND_PLOT {
+        return plot_run(slot, record, rx, data, n, what);
+    }
     let claim = c_api::claim(id);
     let mut a = [0u64; ARGS];
     let mut marks = Marks::NONE;
@@ -153,6 +157,77 @@ pub fn step(slot: u32, tick: u64, what: &What) -> Step {
         return Step::stop(if r.why.is_null() { c"ui_ref_mismatch" } else { c"ui_build_record" });
     }
     call_run(slot, id, claim, flags, record, &a, &marks, rx, what)
+}
+
+/// A native HoloMap build-plot move record decoded, skipped or run; its row into `what`.
+fn plot_run(slot: u32, record: usize, rx: Address, data: usize, n: u32, what: &What) -> Step {
+    STATE.arena_used.set(0);
+    let mut r = RecordReader::over(rx, data, n, true);
+    let mut gone = 0;
+    let (a1, station_id) = super::record_read::component(&mut r, record as u32, &mut gone);
+    let (a2, sector_id) =
+        if a1 < 0 { (a1, 0) } else { super::record_read::component(&mut r, record as u32, &mut gone) };
+    if a1 < 0 || a2 < 0 {
+        c_api::rx_mut(rx).state = RX_IDLE;
+        return Step::stop(if r.why.is_null() { c"ui_ref_mismatch" } else { c"ui_build_record" });
+    }
+    let mut plot_box = [0u8; PLOT_BOX_BYTES];
+    let mut transform = [0u8; PLOT_XFORM_BYTES];
+    super::record_read::bytes(&mut r, Some(&mut plot_box), PLOT_BOX_BYTES as u32);
+    super::record_read::bytes(&mut r, Some(&mut transform), PLOT_XFORM_BYTES as u32);
+    if !r.why.is_null() || r.at != n {
+        c_api::rx_mut(rx).state = RX_IDLE;
+        return Step::stop(c"ui_build_record");
+    }
+    let mut scoped = STATE.factions.get() != 0 && slot >= 2;
+    let mut skip = CText::NULL;
+    if scoped && c_api::trade_wanted() == 0 {
+        skip = CText::of(c"needs_trade");
+    } else if gone == 1 || station_id == 0 || sector_id == 0 {
+        skip = CText::of(c"gone");
+    } else if gone == 2 {
+        skip = CText::of(c"depends");
+    } else {
+        let object = c_api::component_of(station_id);
+        let own = if scoped { c_api::slot_faction(slot) } else { c_api::player_faction() };
+        if object.is_null() || c_api::component_of(sector_id).is_null() {
+            skip = CText::of(c"gone");
+        } else if own.is_null() || c_api::owner_of(object) != own {
+            skip = CText::of(c"owner");
+        }
+    }
+    if skip.is_null() && scoped {
+        let entered = c_api::scope_enter(slot);
+        if entered < 0 {
+            skip = CText::of(c"scope");
+        } else if entered == 0 {
+            scoped = false;
+        }
+    }
+    c_api::rx_mut(rx).record += 1;
+    if !skip.is_null() {
+        skipped(rx, record);
+        what.row().word("MoveBuildPlot").ctext("skipped", skip);
+        return Step::new(1);
+    }
+    let fault = catch(Filter::AccessViolation, || {
+        c_api::plot_run(station_id, sector_id, plot_box.as_ptr(), transform.as_ptr());
+    })
+    .is_err();
+    if scoped && c_api::scope_leave() == 0 && !fault {
+        return Step::stop(c"ui_trade_scope");
+    }
+    if fault {
+        return Step::stop(c"ui_fault");
+    }
+    let x = c_api::rx_mut(rx);
+    x.results[record] = 1;
+    x.ran[record] = 1;
+    fold(rx, 1, 1);
+    STATE.records_ran.fetch_add(1, SeqCst);
+    c_api::command_note(slot, station_id);
+    what.row().word("MoveBuildPlot");
+    Step::new(1)
 }
 
 /// The decoded call of record `record` (claim `id`) skipped or run; its row into `what`.

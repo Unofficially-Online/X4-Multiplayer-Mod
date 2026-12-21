@@ -44,6 +44,9 @@ _Static_assert(UIBUILD_BATCH_MAX <= UIBUILD_BATCH_CAP, "the short batch fits the
 #define UIBUILD_ARGS 12u
 #define UIBUILD_RING 32u
 #define UIBUILD_LUA_MAX 4u /* Lua records 1..4: native_gate_ui_build_core.lua K.LUA */
+#define UIBUILD_KIND_PLOT 'P' /* HoloMap BuildPlotPlacementMapBehavior::apply_build_plot_placement */
+#define UIBUILD_PLOT_BOX_BYTES 48u   /* +0x1100..+0x112f: half-extents, center offset, radius (3 x vec4) */
+#define UIBUILD_PLOT_XFORM_BYTES 64u /* +0x1140..+0x117f: sector-relative transform (4 x vec4) */
 #define UIBUILD_TOKEN 0x5842554c44000000ULL /* predicted build task IDs: | batch sequence << 8 | record */
 #define UIBUILD_STR_NEW 0xffu
 #define UIBUILD_STR_NULL 0xfeu

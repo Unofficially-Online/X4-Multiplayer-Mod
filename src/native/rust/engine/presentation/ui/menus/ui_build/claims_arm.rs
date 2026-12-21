@@ -35,7 +35,7 @@ pub fn pins() -> bool {
             return false;
         }
     }
-    true
+    c_api::plot_pins() != 0
 }
 
 /// The claims found in the guard's table and claimed, the counters reset: 1, or 0 with arm_why.
@@ -164,7 +164,11 @@ pub fn faction_ids(csv: Option<&[u8]>) -> bool {
 /// gate.ui_build(factions): the pins checked and X4's functions bound, then the arming above: 1, or 0 with arm_why.
 pub fn arm(factions: c_int) -> c_int {
     if STATE.armed.get() != 0 {
-        return arm_using(factions);
+        let ok = arm_using(factions);
+        if ok != 0 && c_api::families() & FAMILY_BUILD != 0 && c_api::plot_install() == 0 {
+            return refuse(CText::of(c"plot_hook"));
+        }
+        return ok;
     }
     if c_api::tick() != 0 {
         return refuse(CText::of(c"after_first_tick"));
@@ -191,5 +195,10 @@ pub fn arm(factions: c_int) -> c_int {
         c_api::construct_bind();
         STATE.construct_ready.set(1);
     }
-    arm_using(factions)
+    let ok = arm_using(factions);
+    if ok != 0 && c_api::families() & FAMILY_BUILD != 0 && c_api::plot_install() == 0 {
+        STATE.armed.set(0);
+        return refuse(CText::of(c"plot_hook"));
+    }
+    ok
 }

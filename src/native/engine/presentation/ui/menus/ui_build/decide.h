@@ -171,3 +171,50 @@ static int uibuild_add_lua(unsigned id, const unsigned char *payload, unsigned l
     *why = "too_long";
     return 0;
 }
+/* A native HoloMap build-plot move (BuildPlotPlacementMapBehavior::apply_build_plot_placement) captured in a
+ * local UI phase: station, target sector, plot box (48B) and sector-relative transform (64B) into the open
+ * batch. 1 = queued, 0 = refused (noted in the refusal ring). */
+static int uibuild_capture_plot(uint64_t station_id, uint64_t sector_id,
+                                const unsigned char *plot_box, const unsigned char *transform) {
+    if (!uibuild_armed || !(uirep_families & UIREP_FAMILY_BUILD)) {
+        return 0;
+    }
+    const unsigned slot = pstk_capture_slot;
+    if (uibuild_factions && slot >= 2 && !uitrade_wanted()) {
+        uibuild_note("MoveBuildPlot", "needs_trade");
+        return 0;
+    }
+    unsigned char *const object = uirep_component(station_id);
+    void *const own = uibuild_factions && slot >= 2 ? uitrade_slot_faction(slot) : *uitrade_player_faction();
+    if (!object || !own || uitrade_owner(object) != own) {
+        uibuild_note("MoveBuildPlot", object ? "owner" : "unmapped");
+        return 0;
+    }
+    if (!sector_id || !uirep_component(sector_id)) {
+        uibuild_note("MoveBuildPlot", "unmapped");
+        return 0;
+    }
+    uibuild_writer w;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        uibuild_writer_start(&w);
+        uibuild_component(&w, station_id, 0);
+        uibuild_component(&w, sector_id, 0);
+        uibuild_put(&w, plot_box, UIBUILD_PLOT_BOX_BYTES);
+        uibuild_put(&w, transform, UIBUILD_PLOT_XFORM_BYTES);
+        if (w.why) {
+            uibuild_note("MoveBuildPlot", w.why);
+            return 0;
+        }
+        const int appended = uibuild_append(UIBUILD_KIND_PLOT, 0, 0, w.b, w.n, &w);
+        if (appended > 0) {
+            InterlockedIncrement64(&uibuild_captured);
+            return 1;
+        }
+        if (appended == 0 || attempt || !uibuild_open_records) {
+            break;
+        }
+        uibuild_flush("full");
+    }
+    uibuild_note("MoveBuildPlot", "too_long");
+    return 0;
+}

@@ -625,6 +625,8 @@ x4::c_api! {
             };
         fn uibuild_add_lua(id: c_uint, payload: *const u8, length: c_uint, scoped: c_int, why: *mut *const c_char) -> c_int =
             with_why(why, |why| flag(calls_capture::add_lua(id, Address::new(payload as usize), length, scoped != 0, why)));
+        fn uibuild_capture_plot(station_id: u64, sector_id: u64, plot_box: *const u8, transform: *const u8) -> c_int =
+            flag(calls_capture::capture_plot(station_id, sector_id, Address::new(plot_box as usize), Address::new(transform as usize)));
         fn uibuild_pins() -> c_int = flag(claims_arm::pins());
         fn uibuild_arm_using(factions: c_int) -> c_int = claims_arm::arm_using(factions);
         fn uibuild_faction_ids(csv: *const c_char) -> c_int = flag(claims_arm::faction_ids(cstr(csv)));
@@ -714,6 +716,10 @@ x4::c_api! {
         fn claim_scoped_c(claim: *const Claim) -> c_int = "uibuild_claim_scoped(claim)";
         fn claim_crew_c(claim: *const Claim) -> c_int = "uibuild_claim_crew(claim)";
         fn plan_out_c(w: *mut Writer, container: u64, holomap: u64) = "uicons_plan_out(w, container, holomap)";
+        fn plot_pins() -> c_int = "uibuild_plot_pins()";
+        fn plot_install() -> c_int = "uibuild_plot_install()";
+        fn plot_run(station: u64, sector: u64, plot_box: *const u8, transform: *const u8) =
+            "uibuild_plot_run(station, sector, plot_box, transform)";
     }
     constants {
         UIBUILD_TASKS = x4_needs::TASKS;
@@ -735,6 +741,9 @@ x4::c_api! {
         UIBUILD_STRINGS_CAP = STRINGS_CAP;
         UIBUILD_RING = RING;
         UIBUILD_LUA_MAX = LUA_MAX;
+        UIBUILD_KIND_PLOT = KIND_PLOT;
+        UIBUILD_PLOT_BOX_BYTES = PLOT_BOX_BYTES;
+        UIBUILD_PLOT_XFORM_BYTES = PLOT_XFORM_BYTES;
         UIBUILD_FACTION_ID = FACTION_ID;
         UIBUILD_FACTION_ID_BYTES = FACTION_ID_BYTES;
         UIBUILD_ARENA_BYTES = ARENA_BYTES;
@@ -806,5 +815,9 @@ x4::c_api! {
         type uibuild_reader = RecordReader { b: b, n: n, at: at, why: why, rx: rx, run: run };
         type uibuild_actor = Actor { entity: entity, personcontrollable: person_controllable, seed: seed };
         type uibuild_xfer = Transfer { role: role, seed: seed, amount: amount };
+    }
+    c_includes {
+        // Kept C part: native HoloMap build-plot move hook (apply_build_plot_placement).
+        "presentation/ui/menus/ui_build/c_kept_plot.h";
     }
 }

@@ -158,6 +158,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_append), int (uns
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_writer_start), void (uibuild_writer *w)), "c_api.rs function uibuild_writer_start: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_claim_decide), int (unsigned index, const uint64_t *frame, uint64_t *ret)), "c_api.rs function uibuild_claim_decide: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_add_lua), int (unsigned id, const uint8_t *payload, unsigned length, int scoped, const char **why)), "c_api.rs function uibuild_add_lua: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_capture_plot), int (uint64_t station_id, uint64_t sector_id, const uint8_t *plot_box, const uint8_t *transform)), "c_api.rs function uibuild_capture_plot: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_pins), int (void)), "c_api.rs function uibuild_pins: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_arm_using), int (int factions)), "c_api.rs function uibuild_arm_using: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uibuild_faction_ids), int (const char *csv)), "c_api.rs function uibuild_faction_ids: not the C prototype");

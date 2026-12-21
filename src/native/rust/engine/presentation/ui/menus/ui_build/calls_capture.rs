@@ -15,9 +15,9 @@ use super::claims_refuse::{other_ship, slot_refusal};
 use super::refusal_note::note;
 use super::state::STATE;
 use super::types::{
-    ARGS, BATCH_MAX, FLAG_AFTER, FLAG_SCOPED, GUARD_MAX, HEAD, KIND_CALL, KIND_LUA, LUA_MAX, PRED_CHECK,
-    PRED_TOKEN, PRED_TRUE, RECORD_HEAD, RECORDS_MAX, RET_REASON, RET_STRUCT_REASON, SLOTS_INVENTORY_ARG,
-    TOKEN,
+    ARGS, BATCH_MAX, FAMILY_BUILD, FLAG_AFTER, FLAG_SCOPED, GUARD_MAX, HEAD, KIND_CALL, KIND_LUA, KIND_PLOT,
+    LUA_MAX, PLOT_BOX_BYTES, PLOT_XFORM_BYTES, PRED_CHECK, PRED_TOKEN, PRED_TRUE, RECORD_HEAD, RECORDS_MAX,
+    RET_REASON, RET_STRUCT_REASON, SLOTS_INVENTORY_ARG, TOKEN,
 };
 
 /// The claim that commits a plan (UIBUILD_PLAN_CLAIM).
@@ -246,5 +246,58 @@ pub fn add_lua(id: u32, payload: Address, length: u32, scoped: bool, why: &mut C
         let _ = flush();
     }
     *why = CText::of(c"too_long");
+    false
+}
+
+/// A native HoloMap build-plot move (BuildPlotPlacementMapBehavior::apply_build_plot_placement) captured in a
+/// local UI phase: station, target sector, plot box (48B) and sector-relative transform (64B) into the open batch.
+pub fn capture_plot(station: u64, sector: u64, plot_box: Address, transform: Address) -> bool {
+    if STATE.armed.get() == 0 || c_api::families() & FAMILY_BUILD == 0 {
+        return false;
+    }
+    let name = CText::of(c"MoveBuildPlot");
+    let slot = c_api::capture_slot();
+    if STATE.factions.get() != 0 && slot >= 2 && c_api::trade_wanted() == 0 {
+        note(name, CText::of(c"needs_trade"));
+        return false;
+    }
+    let object = c_api::component_of(station);
+    let own = if STATE.factions.get() != 0 && slot >= 2 {
+        c_api::slot_faction(slot)
+    } else {
+        c_api::player_faction()
+    };
+    if object.is_null() || own.is_null() || c_api::owner_of(object) != own {
+        note(name, CText::of(if object.is_null() { c"unmapped" } else { c"owner" }));
+        return false;
+    }
+    if sector == 0 || c_api::component_of(sector).is_null() {
+        note(name, CText::of(c"unmapped"));
+        return false;
+    }
+    let box_bytes = c_api::bytes_at(plot_box, PLOT_BOX_BYTES);
+    let xform_bytes = c_api::bytes_at(transform, PLOT_XFORM_BYTES);
+    let mut w = Writer::unstarted();
+    for attempt in 0..2 {
+        writer_start(&mut w);
+        super::record_write::component(&mut w, station, false);
+        super::record_write::component(&mut w, sector, false);
+        super::record_write::put(&mut w, box_bytes);
+        super::record_write::put(&mut w, xform_bytes);
+        if !w.why.is_null() {
+            note(name, w.why);
+            return false;
+        }
+        let appended = append(u32::from(KIND_PLOT), 0, 0, w.record(), w.n, Some(&w));
+        if appended > 0 {
+            STATE.captured.fetch_add(1, SeqCst);
+            return true;
+        }
+        if appended == 0 || attempt != 0 || STATE.open_records.get() == 0 {
+            break;
+        }
+        let _ = flush();
+    }
+    note(name, CText::of(c"too_long"));
     false
 }

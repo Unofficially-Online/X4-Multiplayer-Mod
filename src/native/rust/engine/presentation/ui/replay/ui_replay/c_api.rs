@@ -909,6 +909,8 @@ x4::c_api! {
         fn research_restore() = "rsch_restore()";
         fn mission_owners_restore() = "mpp_restore_hook()";
         fn conversation_restore() = "cvo_restore()";
+        fn plot_intact() -> c_int = "uibuild_plot_intact()";
+        fn plot_restore() = "uibuild_plot_restore()";
         fn guard_restore() = "uiguard_restore()";
         fn trade_restore() = "uitrade_restore()";
         fn settings_restore() = "pss_restore()";

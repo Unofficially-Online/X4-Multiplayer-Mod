@@ -6,8 +6,8 @@ use x4::{Address, CText};
 use super::arguments_decode::{Marks, decode};
 use super::c_api::{self, RecordReader};
 use super::types::{
-    ARGS, CLAIMS, FLAG_AFTER, FLAG_SCOPED, HEAD, KIND_CALL, KIND_LUA, LUA_MAX, RECORD_HEAD, RECORDS_MAX,
-    VERSION,
+    ARGS, CLAIMS, FAMILY_BUILD, FLAG_AFTER, FLAG_SCOPED, HEAD, KIND_CALL, KIND_LUA, KIND_PLOT, LUA_MAX,
+    PLOT_BOX_BYTES, PLOT_XFORM_BYTES, RECORD_HEAD, RECORDS_MAX, VERSION,
 };
 
 /// The batch of the received batch at `rx`, walked: true when well-formed, else false with `why`.
@@ -35,6 +35,7 @@ pub fn batch_ok(rx: Address, why: &mut CText) -> bool {
         if n > length.wrapping_sub(at)
             || (kind == KIND_CALL && flags & !FLAG_AFTER != 0)
             || (kind == KIND_LUA && flags & !FLAG_SCOPED != 0)
+            || (kind == KIND_PLOT && flags != 0)
         {
             *why = CText::of(c"ui_build_batch");
             return false;
@@ -42,6 +43,25 @@ pub fn batch_ok(rx: Address, why: &mut CText) -> bool {
         if kind == KIND_LUA {
             if id == 0 || id > LUA_MAX || c_api::families() & c_api::lua_family(id) == 0 {
                 *why = CText::of(c"ui_build_lua");
+                return false;
+            }
+        } else if kind == KIND_PLOT {
+            if id != 0 || c_api::families() & FAMILY_BUILD == 0 {
+                *why = CText::of(c"ui_build_claim");
+                return false;
+            }
+            let mut r = RecordReader::over(rx, at, n as u32, false);
+            let mut gone = 0;
+            if super::record_read::component(&mut r, record, &mut gone).0 < 0
+                || super::record_read::component(&mut r, record, &mut gone).0 < 0
+            {
+                *why = CText::of(c"ui_build_record");
+                return false;
+            }
+            super::record_read::bytes(&mut r, None, PLOT_BOX_BYTES as u32);
+            super::record_read::bytes(&mut r, None, PLOT_XFORM_BYTES as u32);
+            if !r.why.is_null() || r.at as usize != n {
+                *why = CText::of(c"ui_build_record");
                 return false;
             }
         } else if kind == KIND_CALL {

@@ -151,6 +151,21 @@ class Facts(unittest.TestCase):
         self.assertEqual(found['render']['at_desync']['eff_fps'], '55')
         self.assertEqual(found['render']['damage_ring']['rows'], '40')
 
+    def test_log_rows_defaults_stack_uses_latest_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # In-place resync in the same X4 process emits a second DEFAULTS_STACK row;
+            # report summaries must pick the latest session's digest, not the first.
+            in_head = LOG + '[X4LAN] NATIVE_GATE DEFAULTS_STACK digest=1122334455667788\n'
+            path = write(Path(tmp) / 'x4-resync-head.log', in_head)
+            found = machine.log_facts(path, head=4096, tail=1024)
+            self.assertEqual(found['defaults']['stack_digest'], '1122334455667788')
+            # Also when a later resync lands in the tail of a long log.
+            filler = ''.join(f'[General] row {n}\n' for n in range(4000))
+            in_tail = in_head + filler + '[X4LAN] NATIVE_GATE DEFAULTS_STACK digest=aabbccddeeff0011\n'
+            path2 = write(Path(tmp) / 'x4-resync-tail.log', in_tail)
+            found2 = machine.log_facts(path2, head=4096, tail=1024)
+            self.assertEqual(found2['defaults']['stack_digest'], 'aabbccddeeff0011')
+
 
 class Cache(unittest.TestCase):
     def setUp(self):

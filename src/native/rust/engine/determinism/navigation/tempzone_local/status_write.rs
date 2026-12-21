@@ -18,7 +18,7 @@ fn found(finder: Finder) -> i64 {
     STATE.counts.found[finder.value() as usize].load(Ordering::SeqCst)
 }
 
-/// installed intact on why sector=zone_at:N,objective:N refused=map:N,route:N x4=plot:N,findmake:N,other:N stamps
+/// installed intact on why sector=zone_at:N,objective:N refused=map:N,route:N,plot:N x4=findmake:N,other:N stamps
 /// found=zone_at:N,objective:N sim course=<sector hex>/<n> last=<caller>@<tick>, in C's order.
 pub fn status_write(row: &mut Row<'_>) {
     let last = STATE.counts.last_caller.load(Ordering::SeqCst);
@@ -32,9 +32,9 @@ pub fn status_write(row: &mut Row<'_>) {
     row.key("refused");
     row.append_text("map:").append_i64(creates(Caller::MAP));
     row.append_text(",route:").append_i64(creates(Caller::ROUTE));
+    row.append_text(",plot:").append_i64(creates(Caller::PLOT));
     row.key("x4");
-    row.append_text("plot:").append_i64(creates(Caller::PLOT));
-    row.append_text(",findmake:").append_i64(creates(Caller::FINDMAKE));
+    row.append_text("findmake:").append_i64(creates(Caller::FINDMAKE));
     row.append_text(",other:").append_i64(creates(Caller::OTHER));
     row.i64("stamps", STATE.counts.stamps_skipped.load(Ordering::SeqCst));
     row.key("found");

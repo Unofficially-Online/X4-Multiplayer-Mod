@@ -197,6 +197,12 @@ pub const REF_RESULT: u32 = 2;
 pub const KIND_CALL: u8 = b'N';
 /// A record's kind: a Lua record ('L').
 pub const KIND_LUA: u8 = b'L';
+/// A record's kind: a native HoloMap build-plot move ('P').
+pub const KIND_PLOT: u8 = b'P';
+/// The bytes of BuildPlotPlacementMapBehavior's plot box (+0x1100..+0x112f, UIBUILD_PLOT_BOX_BYTES).
+pub const PLOT_BOX_BYTES: usize = 48;
+/// The bytes of BuildPlotPlacementMapBehavior's sector-relative transform (+0x1140..+0x117f, UIBUILD_PLOT_XFORM_BYTES).
+pub const PLOT_XFORM_BYTES: usize = 64;
 /// A call record's flag: runs only if the record before answered nonzero (UIBUILD_FLAG_AFTER).
 pub const FLAG_AFTER: u32 = 1;
 /// A Lua record's flag: made inside a construction scope (UIBUILD_FLAG_SCOPED).

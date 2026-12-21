@@ -31,6 +31,7 @@ pub fn pass(tick: u64) -> bool {
     }
     if tick > c_api::pilot_stop() {
         STATE.stopped.set(1);
+        c_api::plot_restore();
         if !super::ui_half::restore() {
             return fail(CText::of(c"ui_half_restore"));
         }
@@ -65,7 +66,7 @@ pub fn pass(tick: u64) -> bool {
         STATE.stage_name.set(CText::of(c"live"));
         return guard_pass(tick);
     }
-    if !intact() {
+    if !intact() || c_api::plot_intact() == 0 {
         return fail(CText::of(c"ui_hook_lost"));
     }
     if tick > 0 {
@@ -88,6 +89,7 @@ pub fn restore() {
     c_api::research_restore();
     c_api::mission_owners_restore();
     c_api::conversation_restore();
+    c_api::plot_restore();
     c_api::guard_restore();
     c_api::trade_restore();
     c_api::settings_restore();

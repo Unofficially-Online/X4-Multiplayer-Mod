@@ -25,13 +25,32 @@ static int uibuild_batch_ok(uibuild_rx *x, const char **why) {
         }
         at += head;
         if (length > x->length - at || (kind == 'N' && flags & ~UIBUILD_FLAG_AFTER) ||
-            (kind == 'L' && flags & ~UIBUILD_FLAG_SCOPED)) {
+            (kind == 'L' && flags & ~UIBUILD_FLAG_SCOPED) || (kind == UIBUILD_KIND_PLOT && flags)) {
             *why = "ui_build_batch";
             return 0;
         }
         if (kind == 'L') {
             if (!id || id > UIBUILD_LUA_MAX || !(uirep_families & uibuild_lua_family[id])) {
                 *why = "ui_build_lua";
+                return 0;
+            }
+        } else if (kind == UIBUILD_KIND_PLOT) {
+            if (id || !(uirep_families & UIREP_FAMILY_BUILD)) {
+                *why = "ui_build_claim";
+                return 0;
+            }
+            uibuild_reader r = {x->buf + at, length, 0, NULL, x, 0};
+            uint64_t station_id = 0, sector_id = 0;
+            int gone = 0;
+            if (uibuild_gcomponent(&r, record, &station_id, &gone) < 0 ||
+                uibuild_gcomponent(&r, record, &sector_id, &gone) < 0) {
+                *why = "ui_build_record";
+                return 0;
+            }
+            uibuild_gbytes(&r, NULL, UIBUILD_PLOT_BOX_BYTES);
+            uibuild_gbytes(&r, NULL, UIBUILD_PLOT_XFORM_BYTES);
+            if (r.why || r.at != length) {
+                *why = "ui_build_record";
                 return 0;
             }
         } else if (kind == 'N') {

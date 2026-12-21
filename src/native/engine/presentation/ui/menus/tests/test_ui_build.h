@@ -749,6 +749,157 @@ static void tub_lane(void) {
 }
 #endif
 #endif
+/* ---- Build plot move hook (apply_build_plot_placement): local capture, epilogue reset, lockstep replay ---- */
+static unsigned tub_plot_apply_calls, tub_plot_dtor_calls;
+static uint64_t tub_plot_last_station, tub_plot_last_sector;
+static uint8_t tub_plot_last_valid;
+static int tub_plot_last_map_ok, tub_plot_last_holo_null;
+static unsigned char tub_plot_last_box[UIBUILD_PLOT_BOX_BYTES];
+static unsigned char tub_plot_last_xform[UIBUILD_PLOT_XFORM_BYTES];
+static void tub_plot_apply_fake(void *behavior) {
+    unsigned char *b = (unsigned char *)behavior;
+    ++tub_plot_apply_calls;
+    memcpy(&tub_plot_last_station, b + UIBUILD_PLOT_OFF_STATION, 8);
+    memcpy(&tub_plot_last_sector, b + UIBUILD_PLOT_OFF_SECTOR, 8);
+    tub_plot_last_valid = b[UIBUILD_PLOT_OFF_VALID];
+    void *holo = NULL;
+    memcpy(&holo, b + 0x10u, 8);
+    tub_plot_last_holo_null = holo == NULL;
+    void **map = (void **)(b + UIBUILD_PLOT_OFF_MAP);
+    tub_plot_last_map_ok = map[0] == (void *)map && map[4] == (void *)map;
+    memcpy(tub_plot_last_box, b + UIBUILD_PLOT_OFF_BOX, sizeof(tub_plot_last_box));
+    memcpy(tub_plot_last_xform, b + UIBUILD_PLOT_OFF_XFORM, sizeof(tub_plot_last_xform));
+    if (!tub_plot_last_valid || !tub_plot_last_station) {
+        /* Mimic X4 epilogue (0xe0375e): clear station_id and sector_id without mutating simulation. */
+        uint64_t z = 0;
+        memcpy(b + UIBUILD_PLOT_OFF_STATION, &z, 8);
+        memcpy(b + UIBUILD_PLOT_OFF_SECTOR, &z, 8);
+    }
+}
+static void tub_plot_dtor_fake(void *map) {
+    assert(map != NULL);
+    ++tub_plot_dtor_calls;
+}
+static unsigned char tub_plot_player_faction[16], tub_plot_other_faction[16];
+static void *tub_plot_owner_target;
+static void *tub_plot_owner_fake(void *object) {
+    return object == tub_components[3] ? tub_plot_owner_target : (void *)tub_plot_player_faction;
+}
+static void tub_test_plot_move(void) {
+    void *(*saved_owner)(void *) = uitrade_owner_fn;
+    void *saved_pf = *uitrade_player_faction();
+    uibuild_plot_apply_fn saved_apply = uibuild_plot_original_test;
+    uibuild_plot_dtor_fn saved_dtor = uibuild_plot_dtor_test;
+    uitrade_owner_fn = tub_plot_owner_fake;
+    *uitrade_player_faction() = (void *)tub_plot_player_faction;
+    uibuild_plot_original_test = tub_plot_apply_fake;
+    uibuild_plot_dtor_test = tub_plot_dtor_fake;
+
+    __attribute__((aligned(16))) unsigned char behavior[UIBUILD_PLOT_BEHAVIOR_SIZE];
+    unsigned char want_box[UIBUILD_PLOT_BOX_BYTES], want_xform[UIBUILD_PLOT_XFORM_BYTES];
+    for (unsigned i = 0; i < sizeof(want_box); i++) {
+        want_box[i] = (unsigned char)(0x20u + i);
+    }
+    for (unsigned i = 0; i < sizeof(want_xform); i++) {
+        want_xform[i] = (unsigned char)(0x80u + i);
+    }
+
+    /* 1. valid == 0 in local UI phase: passes through to epilogue reset, nothing queued. */
+    memset(behavior, 0, sizeof(behavior));
+    {
+        uint64_t st = 0x7003, sec = 0x7004;
+        memcpy(behavior + UIBUILD_PLOT_OFF_STATION, &st, 8);
+        memcpy(behavior + UIBUILD_PLOT_OFF_SECTOR, &sec, 8);
+        behavior[UIBUILD_PLOT_OFF_VALID] = 0;
+    }
+    tub_plot_apply_calls = tub_plot_dtor_calls = 0;
+    tub_plot_owner_target = (void *)tub_plot_player_faction;
+    tub_capture_phase(1);
+    uibuild_plot_hook(behavior);
+    tub_capture_phase(0);
+    assert(tub_plot_apply_calls == 1 && !tub_plot_last_valid && !uibuild_open_records);
+
+    /* 2. valid == 1, owned station in local UI phase: captured into open batch, local station_id cleared
+     *    before original epilogue runs (zero local simulation mutation). */
+    memset(behavior, 0, sizeof(behavior));
+    {
+        uint64_t st = 0x7003, sec = 0x7004;
+        memcpy(behavior + UIBUILD_PLOT_OFF_STATION, &st, 8);
+        memcpy(behavior + UIBUILD_PLOT_OFF_SECTOR, &sec, 8);
+        memcpy(behavior + UIBUILD_PLOT_OFF_BOX, want_box, sizeof(want_box));
+        memcpy(behavior + UIBUILD_PLOT_OFF_XFORM, want_xform, sizeof(want_xform));
+        behavior[UIBUILD_PLOT_OFF_VALID] = 1;
+    }
+    tub_plot_apply_calls = tub_plot_dtor_calls = 0;
+    tub_capture_phase(1);
+    uibuild_plot_hook(behavior);
+    tub_capture_phase(0);
+    assert(uibuild_open_records == 1 && tub_plot_apply_calls == 1 && tub_plot_last_station == 0 &&
+           tub_plot_dtor_calls == 0);
+
+    /* Flush, reassemble, and replay on two clients: both invoke apply_build_plot_placement with exact fields
+     * and destroy the temporary +0x10c0 map via dtor. */
+    assert(uibuild_flush("test"));
+    tub_take_queue();
+    uint64_t hash1 = 0;
+    for (int client = 0; client < 2; client++) {
+        tub_plot_apply_calls = tub_plot_dtor_calls = 0;
+        tub_plot_last_station = tub_plot_last_sector = 0;
+        tub_plot_last_valid = 0;
+        tub_plot_last_map_ok = tub_plot_last_holo_null = 0;
+        memset(tub_plot_last_box, 0, sizeof(tub_plot_last_box));
+        memset(tub_plot_last_xform, 0, sizeof(tub_plot_last_xform));
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        uibuild_frame_tick = 0;
+        assert(tub_apply(1, 505, NULL, NULL) == 1);
+        assert(tub_plot_apply_calls == 1 && tub_plot_dtor_calls == 1);
+        assert(tub_plot_last_station == 0x7003 && tub_plot_last_sector == 0x7004 && tub_plot_last_valid == 1);
+        assert(tub_plot_last_map_ok && tub_plot_last_holo_null);
+        assert(!memcmp(tub_plot_last_box, want_box, sizeof(want_box)));
+        assert(!memcmp(tub_plot_last_xform, want_xform, sizeof(want_xform)));
+        assert(strstr(tub_rows, "MoveBuildPlot|done|"));
+        if (client == 0) {
+            hash1 = uibuild_frame_hash;
+        } else {
+            assert(uibuild_frame_hash == hash1);
+        }
+    }
+
+    /* 3. Unowned station at apply: skipped deterministically with skipped=owner. */
+    tub_plot_owner_target = (void *)tub_plot_other_faction;
+    tub_plot_apply_calls = tub_plot_dtor_calls = 0;
+    memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+    assert(tub_apply(1, 506, NULL, NULL) == 1);
+    assert(tub_plot_apply_calls == 0 && tub_plot_dtor_calls == 0 &&
+           strstr(tub_rows, "MoveBuildPlot skipped=owner|done|"));
+
+    /* 4. Unowned station at capture: refused, NOT queued, and still clears local station_id (never mutates!). */
+    memset(behavior, 0, sizeof(behavior));
+    {
+        uint64_t st = 0x7003, sec = 0x7004;
+        memcpy(behavior + UIBUILD_PLOT_OFF_STATION, &st, 8);
+        memcpy(behavior + UIBUILD_PLOT_OFF_SECTOR, &sec, 8);
+        memcpy(behavior + UIBUILD_PLOT_OFF_BOX, want_box, sizeof(want_box));
+        memcpy(behavior + UIBUILD_PLOT_OFF_XFORM, want_xform, sizeof(want_xform));
+        behavior[UIBUILD_PLOT_OFF_VALID] = 1;
+    }
+    tub_plot_apply_calls = 0;
+    uibuild_ring_head = uibuild_ring_tail = 0;
+    tub_capture_phase(1);
+    uibuild_plot_hook(behavior);
+    tub_capture_phase(0);
+    assert(!uibuild_open_records && tub_plot_apply_calls == 1 && tub_plot_last_station == 0);
+    {
+        char ref[128];
+        assert(uibuild_refusals_text(ref, sizeof(ref)) > 0 && strstr(ref, "MoveBuildPlot:owner"));
+    }
+
+    uitrade_owner_fn = saved_owner;
+    *uitrade_player_faction() = saved_pf;
+    uibuild_plot_original_test = saved_apply;
+    uibuild_plot_dtor_test = saved_dtor;
+}
+
 static void test_ui_build(void) {
     unsigned char *saved_base = pnat_base, *saved_image = image;
     DWORD saved_ui = ui_thread;
@@ -1021,6 +1172,7 @@ static void test_ui_build(void) {
     assert(tub_apply(1, 504, NULL, NULL) == 1 &&
            strstr(tub_rows, "ReserveBuildPlot=0|PayBuildPlotSize skipped=depends"));
     tub_plot_answer = 0x7003;
+    tub_test_plot_move();
     /* ---- crew: the exchange answers with X4's own answer to the same call as a query, the apply runs it for real ---- */
     tub_reset_counts();
     tub_capture_phase(1);
@@ -1520,6 +1672,12 @@ static void test_ui_build_native_image(const char *path) {
     X4P(UIBUILD_PLOT_SIZE + 0x20)[0] ^= 1;
     assert(!uibuild_pins() && pin_failed_rva == UIBUILD_PLOT_SIZE);
     X4P(UIBUILD_PLOT_SIZE + 0x20)[0] ^= 1;
+    X4P(UIBUILD_PLOT_APPLY + 0x10)[0] ^= 1;
+    assert(!uibuild_pins() && pin_failed_rva == UIBUILD_PLOT_APPLY);
+    X4P(UIBUILD_PLOT_APPLY + 0x10)[0] ^= 1;
+    X4P(UIBUILD_PLOT_MAP_DTOR + 0x10)[0] ^= 1;
+    assert(!uibuild_pins() && pin_failed_rva == UIBUILD_PLOT_MAP_DTOR);
+    X4P(UIBUILD_PLOT_MAP_DTOR + 0x10)[0] ^= 1;
     assert(uibuild_pins());
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

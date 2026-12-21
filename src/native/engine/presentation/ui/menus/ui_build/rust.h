@@ -322,6 +322,10 @@ int x4ubld_uibuild_add_lua(unsigned id, const uint8_t *payload, unsigned length,
 static inline int uibuild_add_lua(unsigned id, const uint8_t *payload, unsigned length, int scoped, const char **why) {
     return x4ubld_uibuild_add_lua(id, payload, length, scoped, why);
 }
+int x4ubld_uibuild_capture_plot(uint64_t station_id, uint64_t sector_id, const uint8_t *plot_box, const uint8_t *transform);
+static inline int uibuild_capture_plot(uint64_t station_id, uint64_t sector_id, const uint8_t *plot_box, const uint8_t *transform) {
+    return x4ubld_uibuild_capture_plot(station_id, sector_id, plot_box, transform);
+}
 int x4ubld_uibuild_pins(void);
 static inline int uibuild_pins(void) {
     return x4ubld_uibuild_pins();
@@ -334,4 +338,8 @@ int x4ubld_uibuild_faction_ids(const char *csv);
 static inline int uibuild_faction_ids(const char *csv) {
     return x4ubld_uibuild_faction_ids(csv);
 }
+
+/* ---- C headers the Rust module still needs, in this order ---- */
+
+#include "presentation/ui/menus/ui_build/c_kept_plot.h"
 #endif /* X4_RUST_SHELL_UI_BUILD_H */

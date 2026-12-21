@@ -10,8 +10,8 @@
 /* How it works.
  * CreateTempZone's and the zone reference stamp's first instructions jump to stubs on the module's near page.
  * A local call: GetZoneAt and the mission objective's route get the sector itself (the course is plotted on
- * the sector with the offset); the map's order display and the route search get no zone; the build placement
- * and unknown callers get X4's zone (counted). A local lookup stamps nothing, and a temporary zone it found
+ * the sector with the offset); the map's order display, route search, and build plot placement get no zone;
+ * unknown callers get X4's zone (counted). A local lookup stamps nothing, and a temporary zone it found
  * for a course is answered as none, so a course never holds a zone of one client's alone. */
 
 /* Entry points (callers in core/gate.c unless named).
@@ -146,11 +146,11 @@ static void tzl_note(unsigned site) {
     InterlockedExchange(&tzl_last_site, (LONG)site);
     InterlockedExchange64(&tzl_last_tick, (LONG64)stats.issued);
 }
-/* CreateTempZone through this module: a local caller gets no zone (GetZoneAt: the sector; the build placement
- * and callers not known here: X4's); the objective route's find-or-create gets the sector in any context (it
- * runs for this client's own course in the simulation's frame too, every few seconds); the simulation X4's.
- * GetZoneAt's call right after its find was answered as none here (the hand-over, this thread) is this
- * client's own without asking again. */
+/* CreateTempZone through this module: a local caller gets no zone (GetZoneAt: the sector; map, route, and
+ * build plot placement: 0/refused; callers not known here: X4's); the objective route's find-or-create gets
+ * the sector in any context (it runs for this client's own course in the simulation's frame too, every few
+ * seconds); the simulation X4's. GetZoneAt's call right after its find was answered as none here (the
+ * hand-over, this thread) is this client's own without asking again. */
 static int64_t *tzl_create_impl(tzl_create_fn original, uintptr_t from, void *sector, int64_t *zone,
                                 const void *pose) {
     int objective = 0;
@@ -166,7 +166,7 @@ static int64_t *tzl_create_impl(tzl_create_fn original, uintptr_t from, void *se
             site = TZL_SITE_OBJECTIVE;
         }
         tzl_note(site);
-        if (site == TZL_SITE_PLOT || site == TZL_SITE_OTHER || site == TZL_SITE_FINDMAKE || !sector) {
+        if (site == TZL_SITE_OTHER || site == TZL_SITE_FINDMAKE || !sector) {
             return original(sector, zone, pose); /* X4's, counted */
         }
         if (site == TZL_SITE_ZONE_AT || site == TZL_SITE_OBJECTIVE) {
@@ -406,10 +406,10 @@ static int tzl_status(char *out, size_t capacity) {
     status_append_i64(&row, tzl_local_creates[TZL_SITE_MAP]);
     status_append_text(&row, ",route:");
     status_append_i64(&row, tzl_local_creates[TZL_SITE_ROUTE]);
-    status_key(&row, "x4");
-    status_append_text(&row, "plot:");
+    status_append_text(&row, ",plot:");
     status_append_i64(&row, tzl_local_creates[TZL_SITE_PLOT]);
-    status_append_text(&row, ",findmake:");
+    status_key(&row, "x4");
+    status_append_text(&row, "findmake:");
     status_append_i64(&row, tzl_local_creates[TZL_SITE_FINDMAKE]);
     status_append_text(&row, ",other:");
     status_append_i64(&row, tzl_local_creates[TZL_SITE_OTHER]);

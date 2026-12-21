@@ -89,6 +89,86 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
         }
         return 2;
     }
+    if (kind == UIBUILD_KIND_PLOT) {
+        uint64_t station_id = 0, sector_id = 0;
+        unsigned char plot_box[UIBUILD_PLOT_BOX_BYTES], transform[UIBUILD_PLOT_XFORM_BYTES];
+        int gone = 0;
+        uibuild_arena_used = 0;
+        uibuild_reader r = {data, n, 0, NULL, x, 1};
+        if (uibuild_gcomponent(&r, record, &station_id, &gone) < 0 ||
+            uibuild_gcomponent(&r, record, &sector_id, &gone) < 0) {
+            x->state = UIBUILD_RX_IDLE;
+            *why = r.why ? "ui_build_record" : "ui_ref_mismatch";
+            return -1;
+        }
+        uibuild_gbytes(&r, plot_box, UIBUILD_PLOT_BOX_BYTES);
+        uibuild_gbytes(&r, transform, UIBUILD_PLOT_XFORM_BYTES);
+        if (r.why || r.at != n) {
+            x->state = UIBUILD_RX_IDLE;
+            *why = "ui_build_record";
+            return -1;
+        }
+        const char *skip = NULL;
+        int scoped = uibuild_factions && slot >= 2;
+        if (scoped && !uitrade_wanted()) {
+            skip = "needs_trade";
+        } else if (gone == 1 || !station_id || !sector_id) {
+            skip = "gone";
+        } else if (gone == 2) {
+            skip = "depends";
+        } else {
+            unsigned char *const object = uirep_component(station_id);
+            void *const own = scoped ? uitrade_slot_faction(slot) : *uitrade_player_faction();
+            if (!object || !uirep_component(sector_id)) {
+                skip = "gone";
+            } else if (!own || uitrade_owner(object) != own) {
+                skip = "owner";
+            }
+        }
+        if (!skip && scoped) {
+            const int s = uitrade_scope_enter(slot);
+            if (s < 0) {
+                skip = "scope";
+            } else if (!s) {
+                scoped = 0;
+            }
+        }
+        ++x->record;
+        if (skip) {
+            x->ran[record] = 2;
+            uibuild_fold(x, 0, 2);
+            InterlockedIncrement64(&uibuild_records_skipped);
+            status_row row = status_begin(what, capacity);
+            status_separate(&row);
+            status_append_text(&row, "MoveBuildPlot");
+            status_text(&row, "skipped", skip);
+            return 1;
+        }
+        int fault = 0;
+        __try {
+            uibuild_plot_run(station_id, sector_id, plot_box, transform);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                     : EXCEPTION_CONTINUE_SEARCH) {
+            fault = 1;
+        }
+        if (scoped && !uitrade_scope_leave() && !fault) {
+            *why = "ui_trade_scope";
+            return -1;
+        }
+        if (fault) {
+            *why = "ui_fault";
+            return -1;
+        }
+        x->results[record] = 1;
+        x->ran[record] = 1;
+        uibuild_fold(x, 1, 1);
+        InterlockedIncrement64(&uibuild_records_ran);
+        mpp_cmd_note(slot, station_id);
+        status_row row = status_begin(what, capacity);
+        status_separate(&row);
+        status_append_text(&row, "MoveBuildPlot");
+        return 1;
+    }
     const uibuild_claim *c = &uibuild_claims[id];
     uint64_t a[UIBUILD_ARGS] = {0};
     uint32_t bits = 0;

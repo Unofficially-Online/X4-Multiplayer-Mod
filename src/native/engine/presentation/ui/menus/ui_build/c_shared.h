@@ -214,3 +214,10 @@ static volatile uint64_t *uicons_cid_counter(void);
 static void uicons_reset(void);
 static int uicons_pins(void);
 static void uicons_bind_image(void);
+/* presentation/ui/menus/ui_build/c_kept_plot.h: native HoloMap build-plot move hook, included at the end. */
+static int uibuild_plot_pins(void);
+static int uibuild_plot_install(void);
+static int uibuild_plot_intact(void);
+static void uibuild_plot_restore(void);
+static void uibuild_plot_run(uint64_t station_id, uint64_t sector_id,
+                             const unsigned char *plot_box, const unsigned char *transform);

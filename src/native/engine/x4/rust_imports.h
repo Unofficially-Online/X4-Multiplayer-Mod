@@ -12266,6 +12266,22 @@ X4_API void x4ubld_c_plan_out_c(uibuild_writer *w, uint64_t container, uint64_t 
     (void)holomap;
     uicons_plan_out(w, container, holomap);
 }
+X4_API int x4ubld_c_plot_pins(void);
+X4_API int x4ubld_c_plot_pins(void) {
+    return uibuild_plot_pins();
+}
+X4_API int x4ubld_c_plot_install(void);
+X4_API int x4ubld_c_plot_install(void) {
+    return uibuild_plot_install();
+}
+X4_API void x4ubld_c_plot_run(uint64_t station, uint64_t sector, const uint8_t *plot_box, const uint8_t *transform);
+X4_API void x4ubld_c_plot_run(uint64_t station, uint64_t sector, const uint8_t *plot_box, const uint8_t *transform) {
+    (void)station;
+    (void)sector;
+    (void)plot_box;
+    (void)transform;
+    uibuild_plot_run(station, sector, plot_box, transform);
+}
 #endif
 
 /* ---- presentation/ui/menus/ui_trade ---- */
@@ -27843,6 +27859,14 @@ X4_API void x4uirep_c_mission_owners_restore(void) {
 X4_API void x4uirep_c_conversation_restore(void);
 X4_API void x4uirep_c_conversation_restore(void) {
     cvo_restore();
+}
+X4_API int x4uirep_c_plot_intact(void);
+X4_API int x4uirep_c_plot_intact(void) {
+    return uibuild_plot_intact();
+}
+X4_API void x4uirep_c_plot_restore(void);
+X4_API void x4uirep_c_plot_restore(void) {
+    uibuild_plot_restore();
 }
 X4_API void x4uirep_c_guard_restore(void);
 X4_API void x4uirep_c_guard_restore(void) {

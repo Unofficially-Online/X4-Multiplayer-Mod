@@ -2096,6 +2096,9 @@ int64_t x4ubld_const_UIBUILD_STRINGS_MAX(void);
 int64_t x4ubld_const_UIBUILD_STRINGS_CAP(void);
 int64_t x4ubld_const_UIBUILD_RING(void);
 int64_t x4ubld_const_UIBUILD_LUA_MAX(void);
+int64_t x4ubld_const_UIBUILD_KIND_PLOT(void);
+int64_t x4ubld_const_UIBUILD_PLOT_BOX_BYTES(void);
+int64_t x4ubld_const_UIBUILD_PLOT_XFORM_BYTES(void);
 int64_t x4ubld_const_UIBUILD_FACTION_ID(void);
 int64_t x4ubld_const_UIBUILD_FACTION_ID_BYTES(void);
 int64_t x4ubld_const_UIBUILD_ARENA_BYTES(void);
@@ -24793,6 +24796,21 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ubld_const_UIBUILD_LUA_MAX() != X4_RUST_CONST_BITS(UIBUILD_LUA_MAX)) {
         printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_LUA_MAX differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ubld_const_UIBUILD_KIND_PLOT() != X4_RUST_CONST_BITS(UIBUILD_KIND_PLOT)) {
+        printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_KIND_PLOT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ubld_const_UIBUILD_PLOT_BOX_BYTES() != X4_RUST_CONST_BITS(UIBUILD_PLOT_BOX_BYTES)) {
+        printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_PLOT_BOX_BYTES differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ubld_const_UIBUILD_PLOT_XFORM_BYTES() != X4_RUST_CONST_BITS(UIBUILD_PLOT_XFORM_BYTES)) {
+        printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_PLOT_XFORM_BYTES differs from C's\n");
         abort();
     }
     ++checked;

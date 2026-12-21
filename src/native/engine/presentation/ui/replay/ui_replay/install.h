@@ -243,6 +243,8 @@ const char **x4uig_state_uiguard_why_text(void);
 #endif
 static int uiguard_pass(uint64_t tick);
 static void uiguard_restore(void);
+static int uibuild_plot_intact(void);
+static void uibuild_plot_restore(void);
 #ifndef X4MP_RUST_UI_REPLAY /* Rust: passes_run.rs */
 static int uirep_guard_pass(uint64_t tick) {
     return (uitrade_pass(tick) || uirep_fail(uitrade_why_text)) &&
@@ -274,6 +276,7 @@ static int uirep_pass(uint64_t tick) {
     }
     if (tick > pilot_stop) {
         uirep_stopped = 1;
+        uibuild_plot_restore();
         if (uirep_installed) {
             uirep_uninstall();
             if (!uirep_restored) {
@@ -302,7 +305,7 @@ static int uirep_pass(uint64_t tick) {
         uirep_stage_name = "live";
         return uirep_guard_pass(tick);
     }
-    if (!uirep_intact()) {
+    if (!uirep_intact() || !uibuild_plot_intact()) {
         return uirep_fail("ui_hook_lost");
     }
     ppar_ui_thread_pass(tick);
@@ -321,6 +324,7 @@ static void uirep_restore(void) {
     rsch_restore();
     mpp_restore_hook();
     cvo_restore();
+    uibuild_plot_restore();
     uiguard_restore();
     uitrade_restore();
     pss_restore();

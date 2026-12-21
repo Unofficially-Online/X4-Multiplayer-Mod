@@ -61,6 +61,7 @@
 #include "presentation/ui/menus/ui_build/records.h"
 #include "presentation/ui/menus/ui_build/apply_lua.h"
 #include "presentation/ui/menus/ui_build/control.h"
+#include "presentation/ui/menus/ui_build/c_kept_plot.h"
 #else
 #include "presentation/ui/menus/ui_build/rust.h"
 #endif

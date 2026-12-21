@@ -592,11 +592,11 @@ def log_facts(path, head=LOG_HEAD, tail=LOG_TAIL):
         keys = {'DEFAULTS_APPLIED': [], 'DEFAULTS_EXPLICIT': [], 'DEFAULTS_EXPLICIT_OFF': []}
         for kind, names in ROW_DEFAULT_KEYS.findall(after):
             keys[kind] += [name for name in names.split(',') if name]
-        stack = ROW_STACK.findall(after)
+        stack = ROW_STACK.findall(after) + ROW_STACK.findall(tail)
         found['defaults'] = {'version': version, 'applied': applied, 'explicit': explicit, 'off': off, 'skipped': skipped,
                              'explicit_keys': keys['DEFAULTS_EXPLICIT'], 'off_keys': keys['DEFAULTS_EXPLICIT_OFF'],
                              'skipped_keys': sorted(set(ROW_DEFAULT_SKIPPED.findall(after))),
-                             'stack_digest': stack[0] if stack else None, 'applied_keys': keys['DEFAULTS_APPLIED']}
+                             'stack_digest': stack[-1] if stack else None, 'applied_keys': keys['DEFAULTS_APPLIED']}
     render = {}
     for kind, fields in ROW_RENDER.findall(head) + ROW_RENDER.findall(tail):   # the last row of each kind
         render[RENDER_KEYS[kind]] = dict(list(FIELD.findall(fields))[:RENDER_FIELDS_MAX])

@@ -1,5 +1,5 @@
 //! CreateTempZone through this module: a local caller gets no zone (GetZoneAt and the objective route: the sector
-//! itself; the build placement and unknown callers: X4's, counted); the simulation's calls stay X4's.
+//! itself; map, route, and build plot placement: 0/refused; unknown callers: X4's, counted); the simulation's calls stay X4's.
 use x4::c::Word;
 use x4::data::component;
 use x4::{Address, Ordering, gate, image, os};
@@ -42,7 +42,7 @@ pub fn create_filter(from: Address, sector: Address, zone: Option<Word<i64>>) ->
     {
         let caller = if first == Caller::FINDMAKE && objective { Caller::OBJECTIVE } else { first };
         create_count(caller);
-        if caller == Caller::PLOT || caller == Caller::OTHER || caller == Caller::FINDMAKE || sector.is_null()
+        if caller == Caller::OTHER || caller == Caller::FINDMAKE || sector.is_null()
         {
             return Answer::X4;
         }

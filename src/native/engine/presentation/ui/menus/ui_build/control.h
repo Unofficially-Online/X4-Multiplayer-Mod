@@ -91,7 +91,7 @@ static int uibuild_pins(void) {
             return 0;
         }
     }
-    return 1;
+    return uibuild_plot_pins();
 }
 static void uibuild_reset_batches(void) {
     uibuild_reset_open();
@@ -191,7 +191,11 @@ static int uibuild_faction_ids(const char *csv) {
 /* gate.ui_build(factions): the pins checked and X4's functions bound, then the arming above. */
 static int uibuild_arm(int factions) {
     if (uibuild_armed) {
-        return uibuild_arm_using(factions);
+        int ok = uibuild_arm_using(factions);
+        if (ok && (uirep_families & UIREP_FAMILY_BUILD) && !uibuild_plot_install()) {
+            return uibuild_refuse("plot_hook");
+        }
+        return ok;
     }
     if (stats.issued) {
         return uibuild_refuse("after_first_tick");
@@ -218,5 +222,10 @@ static int uibuild_arm(int factions) {
         uicons_bind_image();
         uicons_ready = 1;
     }
-    return uibuild_arm_using(factions);
+    int ok = uibuild_arm_using(factions);
+    if (ok && (uirep_families & UIREP_FAMILY_BUILD) && !uibuild_plot_install()) {
+        uibuild_armed = 0;
+        return uibuild_refuse("plot_hook");
+    }
+    return ok;
 }

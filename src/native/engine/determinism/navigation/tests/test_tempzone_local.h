@@ -108,11 +108,17 @@ static void test_tempzone_local(void) {
     assert(tzl_create_impl(test_tzl_create, base + TZL_ROUTE_RET, sector, &zone, pose) == &zone && zone == 0);
     zone = 0x55;
     assert(tzl_create_impl(test_tzl_create, base + TZL_PLOT_RET, sector, &zone, pose) == &zone &&
-           zone == 0x7777); /* the build placement: X4's */
+           zone == 0); /* local build plot placement: refused (never mutates live simulation sector) */
     zone = 0x55;
     assert(tzl_create_impl(test_tzl_create, base + 0x1234, sector, &zone, pose) == &zone &&
            zone == 0x7777); /* unknown: X4's */
-    assert(test_tzl_created == 11 && tzl_course_seq == 1);
+    assert(test_tzl_created == 10 && tzl_course_seq == 1);
+    /* Simulation-frame replay of build plot placement (not local) goes through sim_creates -> X4's. */
+    test_tzl_is_local = 0;
+    zone = 0x55;
+    assert(tzl_create_impl(test_tzl_create, base + TZL_PLOT_RET, sector, &zone, pose) == &zone &&
+           zone == 0x7777 && test_tzl_created == 11 && tzl_sim_creates == 8);
+    test_tzl_is_local = 1;
     assert(tzl_local_creates[TZL_SITE_MAP] == 1 && tzl_local_creates[TZL_SITE_ROUTE] == 1 &&
            tzl_local_creates[TZL_SITE_PLOT] == 1 && tzl_local_creates[TZL_SITE_OTHER] == 1 &&
            tzl_local_creates[TZL_SITE_FINDMAKE] == 1);
@@ -131,7 +137,7 @@ static void test_tempzone_local(void) {
     assert(tzl_status(status, sizeof(status)) > 0);
     assert(strstr(
             status,
-            "installed=0 intact=1 on=1 why=- sector=zone_at:2,objective:2 refused=map:1,route:1 x4=plot:1,findmake:1,other:1 stamps=2 found=zone_at:0,objective:0 sim=8 course=729/1 last=zone_at@4321"));
+            "installed=0 intact=1 on=1 why=- sector=zone_at:2,objective:2 refused=map:1,route:1,plot:1 x4=findmake:1,other:1 stamps=2 found=zone_at:0,objective:0 sim=9 course=729/1 last=zone_at@4321"));
     /* A temporary zone FindZoneAt found (its stamp; the slot is FindZoneAt's): for this client's
      * GetZoneAt answered as none, and GetZoneAt's CreateTempZone call next is handed the sector even
      * where the caller test would now say otherwise (the hand-over, once); for the objective route's
