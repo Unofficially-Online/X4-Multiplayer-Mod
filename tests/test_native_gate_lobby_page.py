@@ -507,23 +507,33 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        first = self.row(g, 'x4lan_lobby_continue1')
+        # Compact list: 1 pick row per saved game, options collapsed by default, single Continue panel for selected game
+        self.assertIn('x4lan_lobby_continue_pick1', self.ids(g))
+        self.assertIn('x4lan_lobby_continue_pick3', self.ids(g))
+        self.assertNotIn('x4lan_lobby_continue_players', self.ids(g))   # options collapsed by default
+        first = self.row(g, 'x4lan_lobby_continue')
         self.assertEqual(first.name, 'X4 game (Today 12:08): Saved: The_Void, terran1 · Shared company · Player 1, Player 2 · '
                                      'played 0:18 · saved 2026-12-03 12:08 (The_Void)')   # no table of starts here: the id
-        picker = self.row(g, 'x4lan_lobby_continue_save3')
+        # Select game 3 from the compact list -> its checkpoints appear in the single details panel
+        self.row(g, 'x4lan_lobby_continue_pick3').callback()
+        self.assertTrue(g.X4LAN_LOBBY.redraw_next)
+        self.open(g)
+        picker = self.row(g, 'x4lan_lobby_continue_save')
         choices, current = picker.value()
         options = [choices[i] for i in range(1, len(choices) + 1)]
         self.assertEqual(current, '0b64f7efb5c9bfa2')
         self.assertEqual(options[1].text, 'Autosave · 2 players · played 0:10 · 1 Dec 19:22')
         self.assertIsNone(options[1].text2)
-        picker.callback('x4lan_lobby_continue_save3', '6ad259f6f154f860')
+        picker.callback('x4lan_lobby_continue_save', '6ad259f6f154f860')
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
         self.open(g)
-        self.assertEqual(self.row(g, 'x4lan_lobby_continue_save3').value()[1], '6ad259f6f154f860')
-        self.assertIn('played 0:10 · saved 2026-12-01 19:22 (Autosave)', self.row(g, 'x4lan_lobby_continue3').name)
-        self.row(g, 'x4lan_lobby_continue3').callback()
+        self.assertEqual(self.row(g, 'x4lan_lobby_continue_save').value()[1], '6ad259f6f154f860')
+        self.assertIn('played 0:10 · saved 2026-12-01 19:22 (Autosave)', self.row(g, 'x4lan_lobby_continue').name)
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|6ad259f6f154f860|X4 game')
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        self.row(g, 'x4lan_lobby_continue_pick1').callback()
+        self.open(g)
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')
         self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
 
@@ -548,7 +558,7 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        self.assertEqual(self.row(g, 'x4lan_lobby_continue_who1').name,
+        self.assertEqual(self.row(g, 'x4lan_lobby_continue_who').name,
                          'Player 1: PlayerOne (you), last played today 21:40 · Player 2: PlayerTwo, last played 1 Dec 10:00 · '
                          'Player 3: unknown (an older save)')
         name = self.row(g, 'x4lan_lobby_playername')
@@ -574,31 +584,36 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        self.assertNotIn('x4lan_lobby_continue_start1', self.ids(g))   # the saved players: no start to choose
-        players = self.row(g, 'x4lan_lobby_continue_players1')
+        self.assertNotIn('x4lan_lobby_continue_players', self.ids(g))   # options collapsed by default
+        self.row(g, 'x4lan_lobby_continue_options').callback()
+        self.open(g)
+        self.assertNotIn('x4lan_lobby_continue_start', self.ids(g))   # the saved players: no start to choose
+        players = self.row(g, 'x4lan_lobby_continue_players')
         choices, current = players.value()
         self.assertEqual(current, '2')
         self.assertEqual([choices[i].id for i in range(1, len(choices) + 1)], [str(k) for k in range(2, 9)])
         self.assertEqual((choices[1].text, choices[2].text, choices[7].text), ('2 players (as saved)', '3 players (1 new)', '8 players (6 new)'))
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game')   # as before
-        players.callback('x4lan_lobby_continue_players1', '9')        # beyond 8: not taken
-        players.callback('x4lan_lobby_continue_players1', '1')        # fewer than saved: not taken
+        players.callback('x4lan_lobby_continue_players', '9')        # beyond 8: not taken
+        players.callback('x4lan_lobby_continue_players', '1')        # fewer than saved: not taken
         self.assertEqual(players.value()[1], '2')
-        players.callback('x4lan_lobby_continue_players1', '3')
+        players.callback('x4lan_lobby_continue_players', '3')
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
         self.open(g)
-        start = self.row(g, 'x4lan_lobby_continue_start1')
+        start = self.row(g, 'x4lan_lobby_continue_start')
         starts, chosen = start.value()
         self.assertEqual(([starts[i].id for i in range(1, len(starts) + 1)], chosen),
                          (['own', 'x4ep1_gamestart_discover', 'x4ep1_gamestart_fight'], 'own'))
-        self.assertIn('Anyone new joins with the same code', self.row(g, 'x4lan_lobby_continue_new1').name)
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        self.assertIn('Anyone new joins with the same code', self.row(g, 'x4lan_lobby_continue_new').name)
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game|players=3')
-        start.callback('x4lan_lobby_continue_start1', 'x4ep1_gamestart_fight')
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        start.callback('x4lan_lobby_continue_start', 'x4ep1_gamestart_fight')
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game|players=3|start=x4ep1_gamestart_fight')
-        self.row(g, 'x4lan_lobby_continue3').callback()                 # another game: its own choice (the saved players)
+        self.row(g, 'x4lan_lobby_continue_pick3').callback()                 # another game: its own choice (the saved players)
+        self.open(g)
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game'.replace('dc0ef418260250da',
                          self.requests(g)[-1].split('|')[2]))
         self.assertNotIn('players=', self.requests(g)[-1])
@@ -624,29 +639,34 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        self.assertEqual(self.row(g, 'x4lan_lobby_continue_who1').name, 'Player 1: Ana (you) · Player 2: Ben')
-        self.row(g, 'x4lan_lobby_continue_players1').callback('x4lan_lobby_continue_players1', '4')
+        self.assertEqual(self.row(g, 'x4lan_lobby_continue_who').name, 'Player 1: Ana (you) · Player 2: Ben')
+        self.row(g, 'x4lan_lobby_continue_options').callback()
         self.open(g)
-        self.assertEqual(self.row(g, 'x4lan_lobby_continue_who1').name,
+        self.row(g, 'x4lan_lobby_continue_players').callback('x4lan_lobby_continue_players', '4')
+        self.open(g)
+        self.assertEqual(self.row(g, 'x4lan_lobby_continue_who').name,
                          'Player 1: Ana (you) · Player 2: Ben · Player 3: new · Player 4: new')
-        own = self.row(g, 'x4lan_lobby_continue_start1_4')
+        own = self.row(g, 'x4lan_lobby_continue_start_4')
         choices, chosen = own.value()
         self.assertEqual((choices[1].id, chosen), ('same', 'same'))
-        own.callback('x4lan_lobby_continue_start1_4', 'x4ep1_gamestart_fight')
-        join = self.row(g, 'x4lan_lobby_continue_join1')
+        own.callback('x4lan_lobby_continue_start_4', 'x4ep1_gamestart_fight')
+        join = self.row(g, 'x4lan_lobby_continue_join')
         self.assertEqual(join.value()[1], 'start')
-        self.assertFalse(join.selectable())                                # drop-in joins off in this version
-        join.callback('x4lan_lobby_continue_join1', 'running')
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        g.X4LAN_LOBBY.drop_in = False                                      # drop-in joins off
+        self.open(g)
+        join = self.row(g, 'x4lan_lobby_continue_join')
+        self.assertFalse(join.selectable())
+        join.callback('x4lan_lobby_continue_join', 'running')
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game|players=4|starts=4:x4ep1_gamestart_fight')
         g.X4LAN_LOBBY.drop_in = True                                       # the switch on: they may join while it runs
         self.open(g)
-        join = self.row(g, 'x4lan_lobby_continue_join1')
+        join = self.row(g, 'x4lan_lobby_continue_join')
         self.assertTrue(join.selectable())
-        join.callback('x4lan_lobby_continue_join1', 'running')
+        join.callback('x4lan_lobby_continue_join', 'running')
         self.open(g)
-        self.assertIn('Player 4: new, joins while the game runs', self.row(g, 'x4lan_lobby_continue_who1').name)
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        self.assertIn('Player 4: new, joins while the game runs', self.row(g, 'x4lan_lobby_continue_who').name)
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertEqual(self.requests(g)[-1],
                          'CONTINUE|0|dc0ef418260250da|X4 game|players=4|starts=4:x4ep1_gamestart_fight|open=3,4')
         from lockstep.launcher import netplay
@@ -670,19 +690,21 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        picker = self.row(g, 'x4lan_lobby_continue_slot1')
+        self.row(g, 'x4lan_lobby_continue_options').callback()
+        self.open(g)
+        picker = self.row(g, 'x4lan_lobby_continue_slot')
         choices, current = picker.value()
         self.assertEqual([choices[i].text for i in range(1, len(choices) + 1)], ['Player 1 (Ana)', 'Player 2 (Ben)', 'Player 3'])
         self.assertEqual(current, '2')                              # the save's own player
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertNotIn('slot=', self.requests(g)[-1])
-        picker.callback('x4lan_lobby_continue_slot1', '3')
+        picker.callback('x4lan_lobby_continue_slot', '3')
         self.open(g)
-        self.assertEqual(self.row(g, 'x4lan_lobby_continue_slot1').value()[1], '3')
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        self.assertEqual(self.row(g, 'x4lan_lobby_continue_slot').value()[1], '3')
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertTrue(self.requests(g)[-1].endswith('|slot=3'), self.requests(g)[-1])
-        picker.callback('x4lan_lobby_continue_slot1', '2')          # back to its own: no slot= again
-        self.row(g, 'x4lan_lobby_continue1').callback()
+        picker.callback('x4lan_lobby_continue_slot', '2')          # back to its own: no slot= again
+        self.row(g, 'x4lan_lobby_continue').callback()
         self.assertNotIn('slot=', self.requests(g)[-1])
         self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
 

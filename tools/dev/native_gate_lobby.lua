@@ -1267,6 +1267,7 @@ local MAX_STARTS_SHOWN = 20               -- the Start dropdown's options at mos
 -- form.start: the start chosen in the Start dropdown (a gamestart id of state.host_starts); nil: the state's default.
 local form = {public = false, players = MIN_PLAYERS, open = 0, name = '', code = '', start = nil, company = 'shared',
   seta = 'all', relations = 'friendly', report_note = '', report_names = false, saves = {},
+  selected_save_game = nil, save_options_open = false,
   join_start = '', join_fresh = false}
 
 local function join_suffix()
@@ -2615,6 +2616,35 @@ end
 function SAVES.key(game)
   return (type(game.game) == 'string' and game.game ~= '') and game.game or game.id
 end
+-- The game currently highlighted in the compact saved-games list (defaults to the newest game).
+function SAVES.selected(list)
+  if type(list) ~= 'table' or #list == 0 then
+    return nil, nil
+  end
+  local want = form.selected_save_game
+  if type(want) == 'string' and want ~= '' then
+    for index, game in ipairs(list) do
+      if SAVES.key(game) == want then
+        return game, index
+      end
+    end
+  end
+  return list[1], 1
+end
+function SAVES.select(game)
+  local key = SAVES.key(game)
+  if form.selected_save_game ~= key then
+    form.selected_save_game = key
+    lobby.redraw_next = true
+    return true
+  end
+  return false
+end
+function SAVES.has_options(game, save)
+  local ADD = SAVES.ADD
+  return (ADD and ADD.saved(game) > 0 and ADD.saved(game) < MAX_PLAYERS) or (tonumber(save and save.players) or 0) > 1
+end
+SAVES.OPTIONS_TIP = 'Show or hide advanced options for the selected save (player count, Play as slot, new-player start)'
 -- The save chosen in the game's dropdown, else (none chosen, or the list no longer has it) the game's newest.
 function SAVES.chosen(game)
   local saves = SAVES.of(game)
@@ -3010,81 +3040,97 @@ local function continue_rows(rows)
     return
   end
   rows[#rows + 1] = header('Continue a game')
+  local sel_game, sel_index = SAVES.selected(list)
   for index, game in ipairs(list) do
-    local save = SAVES.chosen(game)
-    rows[#rows + 1] = button('x4lan_lobby_continue' .. index, saved_title(game) .. ' (' .. SAVES.when(SAVES.of(game)[1])
-      .. '): ' .. SAVES.kind_name(save) .. ', ' .. saved_line(game, save), 'Continue', function() continue_game(game) end,
-      free, CONTINUE_TIP)
-    if ADD.saved(game) > 0 then   -- the save's players by slot with the name of who last played each (add-player 3)
-      rows[#rows + 1] = info('x4lan_lobby_continue_who' .. index, ADD.who(game, save))
-    end
-    if #SAVES.of(game) > 1 then
-      rows[#rows + 1] = {id = 'x4lan_lobby_continue_save' .. index, name = 'Save', valuetype = 'dropdown',
+    local is_sel = (index == sel_index)
+    local label = saved_title(game) .. ' (' .. SAVES.when(SAVES.of(game)[1]) .. ')'
+    rows[#rows + 1] = button('x4lan_lobby_continue_pick' .. index, label, is_sel and 'Selected' or 'Select',
+      function() SAVES.select(game) end, function() return free() and not is_sel end,
+      'Select this saved game to continue or inspect its checkpoints')
+  end
+  if sel_game then
+    local save = SAVES.chosen(sel_game)
+    rows[#rows + 1] = button('x4lan_lobby_continue', saved_title(sel_game) .. ' (' .. SAVES.when(SAVES.of(sel_game)[1])
+      .. '): ' .. SAVES.kind_name(save) .. ', ' .. saved_line(sel_game, save), 'Continue',
+      function() continue_game(sel_game) end, free, CONTINUE_TIP)
+    if #SAVES.of(sel_game) > 1 then
+      rows[#rows + 1] = {id = 'x4lan_lobby_continue_save', name = 'Save', valuetype = 'dropdown',
         value = function()
-          return SAVES.choices(game, true), SAVES.chosen(game).id
+          return SAVES.choices(sel_game, true), SAVES.chosen(sel_game).id
         end,
-        -- X4 calls this with the dropdown's choice; selecting the row itself calls it without one.
         callback = function(_, choice)
-          if SAVES.choose(game, choice) then
-            lobby.redraw_next = true   -- the Continue row names the chosen save
+          if SAVES.choose(sel_game, choice) then
+            lobby.redraw_next = true
           end
         end,
         selectable = free, mouseOverText = SAVES.TIP}
     end
-    if ADD.saved(game) > 0 and ADD.saved(game) < MAX_PLAYERS then
-      rows[#rows + 1] = {id = 'x4lan_lobby_continue_players' .. index, name = 'Players', valuetype = 'dropdown',
-        value = function() return ADD.choices(game) end,
-        callback = function(_, choice)
-          if ADD.choose_players(game, choice) then
-            lobby.redraw_next = true   -- the start of the new players shows with more players
-          end
-        end,
-        selectable = free, mouseOverText = ADD.TIP}
-      if ADD.players(game) > ADD.saved(game) then
-        rows[#rows + 1] = {id = 'x4lan_lobby_continue_start' .. index, name = 'New players start', valuetype = 'dropdown',
-          value = function() return ADD.start_choices(game) end,
-          callback = function(_, choice) ADD.choose_start(game, choice) end,
-          selectable = free, mouseOverText = ADD.START_TIP}
-        local slots = ADD.new_slots(game)
-        if #slots > 1 then
-          for _, k in ipairs(slots) do
-            rows[#rows + 1] = {id = 'x4lan_lobby_continue_start' .. index .. '_' .. k, name = 'Player ' .. k .. ' starts',
-              valuetype = 'dropdown', value = function() return ADD.slot_start_choices(game, k) end,
-              callback = function(_, choice) ADD.choose_slot_start(game, k, choice) end,
-              selectable = free, mouseOverText = ADD.SLOT_TIP}
+    if ADD.saved(sel_game) > 0 then
+      rows[#rows + 1] = info('x4lan_lobby_continue_who', ADD.who(sel_game, save))
+    end
+    local note_text = SAVES.note(sel_game, save)
+    if note_text ~= '' then
+      rows[#rows + 1] = info('x4lan_lobby_continue_note', note_text)
+    end
+    if SAVES.has_options(sel_game, save) then
+      local open = form.save_options_open == true
+      rows[#rows + 1] = button('x4lan_lobby_continue_options', 'Save options', open and 'Hide' or 'Show', function()
+        form.save_options_open = not (form.save_options_open == true)
+        lobby.redraw_next = true
+      end, free, SAVES.OPTIONS_TIP)
+      if open then
+        if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
+          rows[#rows + 1] = {id = 'x4lan_lobby_continue_players', name = 'Players', valuetype = 'dropdown',
+            value = function() return ADD.choices(sel_game) end,
+            callback = function(_, choice)
+              if ADD.choose_players(sel_game, choice) then
+                lobby.redraw_next = true
+              end
+            end,
+            selectable = free, mouseOverText = ADD.TIP}
+          if ADD.players(sel_game) > ADD.saved(sel_game) then
+            rows[#rows + 1] = {id = 'x4lan_lobby_continue_start', name = 'New players start', valuetype = 'dropdown',
+              value = function() return ADD.start_choices(sel_game) end,
+              callback = function(_, choice) ADD.choose_start(sel_game, choice) end,
+              selectable = free, mouseOverText = ADD.START_TIP}
+            local slots = ADD.new_slots(sel_game)
+            if #slots > 1 then
+              for _, k in ipairs(slots) do
+                rows[#rows + 1] = {id = 'x4lan_lobby_continue_start_' .. k, name = 'Player ' .. k .. ' starts',
+                  valuetype = 'dropdown', value = function() return ADD.slot_start_choices(sel_game, k) end,
+                  callback = function(_, choice) ADD.choose_slot_start(sel_game, k, choice) end,
+                  selectable = free, mouseOverText = ADD.SLOT_TIP}
+              end
+            end
+            rows[#rows + 1] = {id = 'x4lan_lobby_continue_join', name = 'New players join', valuetype = 'dropdown',
+              value = function() return ADD.join_choices(sel_game) end,
+              callback = function(_, choice)
+                if ADD.choose_join(sel_game, choice) then
+                  lobby.redraw_next = true
+                end
+              end,
+              selectable = ADD.join_free, mouseOverText = ADD.join_tip()}
+            rows[#rows + 1] = info('x4lan_lobby_continue_new', ADD.NOTE)
           end
         end
-        rows[#rows + 1] = {id = 'x4lan_lobby_continue_join' .. index, name = 'New players join', valuetype = 'dropdown',
-          value = function() return ADD.join_choices(game) end,
-          callback = function(_, choice)
-            if ADD.choose_join(game, choice) then
-              lobby.redraw_next = true   -- the players' line says when they join
-            end
-          end,
-          selectable = ADD.join_free, mouseOverText = ADD.join_tip()}   -- greyed while drop-in joins are off
-        rows[#rows + 1] = info('x4lan_lobby_continue_new' .. index, ADD.NOTE)
+        if (tonumber(save.players) or 0) > 1 then
+          rows[#rows + 1] = {id = 'x4lan_lobby_continue_slot', name = 'Play as', valuetype = 'dropdown',
+            value = function()
+              local chosen = SAVES.chosen(sel_game)
+              return SAVES.slot_choices(chosen), SAVES.play_as(sel_game) or tostring(tonumber(chosen.slot) or 1)
+            end,
+            callback = function(_, choice)
+              local slot = tonumber(choice)
+              if slot and slot >= 1 and slot <= MAX_PLAYERS then
+                local own = tonumber(SAVES.chosen(sel_game).slot)
+                SAVES.picked[tostring(sel_game.id)] = (slot ~= own) and tostring(math.floor(slot)) or nil
+                lobby.redraw_next = true
+              end
+            end,
+            selectable = free, mouseOverText = 'Which player of this save you play: your own by default; another one plays '
+              .. "that player's ship, missions and story (the others see whose it was)"}
+        end
       end
-    end
-    if (tonumber(save.players) or 0) > 1 then   -- the host's own player by default; any other slot of the save by choice
-      rows[#rows + 1] = {id = 'x4lan_lobby_continue_slot' .. index, name = 'Play as', valuetype = 'dropdown',
-        value = function()
-          local chosen = SAVES.chosen(game)
-          return SAVES.slot_choices(chosen), SAVES.play_as(game) or tostring(tonumber(chosen.slot) or 1)
-        end,
-        callback = function(_, choice)
-          local slot = tonumber(choice)
-          if slot and slot >= 1 and slot <= MAX_PLAYERS then
-            local own = tonumber(SAVES.chosen(game).slot)
-            SAVES.picked[tostring(game.id)] = (slot ~= own) and tostring(math.floor(slot)) or nil
-            lobby.redraw_next = true
-          end
-        end,
-        selectable = free, mouseOverText = 'Which player of this save you play: your own by default; another one plays '
-          .. "that player's ship, missions and story (the others see whose it was)"}
-    end
-    local note_text = SAVES.note(game, save)
-    if note_text ~= '' then
-      rows[#rows + 1] = info('x4lan_lobby_continue_note' .. index, note_text)
     end
   end
   rows[#rows + 1] = button('x4lan_lobby_opensaves', 'Saved games', 'Open saves folder', function()
@@ -4459,73 +4505,115 @@ local function forms_table(form_table, width)
     form_table:addEmptyRow(UI.SECTION / 2)
     UI.line(form_table, cols, 1)
     UI.section(form_table, cols, 'Continue a game')
+    local sel_game, sel_index = SAVES.selected(saved)
+    -- Compact list of saved games: 1 row per game (no repeated per-save dropdowns/options)
     for index, game in ipairs(saved) do
-      if index > 1 then
-        UI.spacer(form_table, 6)
-        UI.line(form_table, cols, 1)
-      end
+      local is_sel = (index == sel_index)
       local saves = SAVES.of(game)
-      local save = SAVES.chosen(game)
-      row = form_table:addRow({id = 'x4lan_lobby_continue' .. index}, {bgColor = UI.color('optionsmenu_cell_background')})
+      row = form_table:addRow({id = 'x4lan_lobby_continue_pick' .. index},
+        is_sel and {bgColor = UI.color('optionsmenu_cell_background')} or {})
       local title = field(game.name, MAX_NAME_BYTES)
+      UI.text(row, 1, 2, title ~= '' and title or DEFAULT_GAME_NAME,
+        free() and (is_sel and 'strong' or 'label') or 'inactive')
+      UI.text(row, 3, 1, SAVES.when(saves[1]),
+        free() and (is_sel and 'strong' or 'info') or 'inactive', {halign = 'right'}, SAVES.WHEN_TIP)
+      UI.button(row, 4, 1, is_sel and 'Selected' or 'Select', function()
+        SAVES.select(game)
+      end, free() and not is_sel, 'Select this saved game to continue or choose a checkpoint')
+    end
+    -- Single selected-game panel below the list
+    if sel_game then
+      local saves = SAVES.of(sel_game)
+      local save = SAVES.chosen(sel_game)
+      local title = field(sel_game.name, MAX_NAME_BYTES)
+      UI.spacer(form_table, 6)
+      UI.line(form_table, cols, 1)
+      row = form_table:addRow({id = 'x4lan_lobby_continue'}, {bgColor = UI.color('optionsmenu_cell_background')})
       UI.text(row, 1, 2, title ~= '' and title or DEFAULT_GAME_NAME, free() and 'strong' or 'inactive')
-      UI.text(row, 3, 1, SAVES.when(saves[1]), free() and 'strong' or 'inactive', {halign = 'right'}, SAVES.WHEN_TIP)
-      UI.button(row, 4, 1, lobby.taken_label('Continue', function(taken) return taken.game == game end),
-        function() lobby.continue_game(game) end, free(),
-        'Host this game again from the save chosen below (Visibility and Game name above): every player comes back to '
+      UI.button(row, 3, 2, lobby.taken_label('Continue', function(taken) return taken.game == sel_game end),
+        function() lobby.continue_game(sel_game) end, free(),
+        'Host the selected game from the chosen checkpoint (Visibility and Game name above): every player comes back to '
           .. 'their own ship and company', action_error('x4lan_lobby_continue'))
-      row = form_table:addRow({id = 'x4lan_lobby_continue_save' .. index}, {})
-      UI.dropdown(row, 1, cols, SAVES.choices(game), save.id, function(id)
-        if SAVES.choose(game, id) then
-          lobby.redraw_next = true   -- the line under it and the note follow the chosen save
-        end
-      end, free() and #saves > 1, SAVES.TIP)
-      row = form_table:addRow(false, {})
-      UI.text(row, 1, cols, lobby.saved_line(game, save), 'info')
-      local ADD = lobby.add
-      if ADD.saved(game) > 0 then   -- the save's players by slot, who last played each (add-player 3)
-        row = form_table:addRow(false, {})
-        UI.text(row, 1, cols, ADD.who(game, save), 'info')
-      end
-      if ADD.saved(game) > 0 and ADD.saved(game) < MAX_PLAYERS then
-        row = form_table:addRow({id = 'x4lan_lobby_continue_players' .. index}, {})
-        UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, ADD.TIP)
-        local choices, current = ADD.choices(game)
-        UI.dropdown(row, 2, cols - 1, choices, current, function(id)
-          if ADD.choose_players(game, id) then
+      if #saves > 1 then
+        row = form_table:addRow({id = 'x4lan_lobby_continue_save'}, {})
+        UI.text(row, 1, 1, 'Checkpoint', free() and 'label' or 'inactive', nil, SAVES.TIP)
+        UI.dropdown(row, 2, cols - 1, SAVES.choices(sel_game), save.id, function(id)
+          if SAVES.choose(sel_game, id) then
             lobby.redraw_next = true
           end
-        end, free(), ADD.TIP)
-        if ADD.players(game) > ADD.saved(game) then
-          row = form_table:addRow({id = 'x4lan_lobby_continue_start' .. index}, {})
-          UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
-          local starts, start = ADD.start_choices(game)
-          UI.dropdown(row, 2, cols - 1, starts, start, function(id) ADD.choose_start(game, id) end, free(), ADD.START_TIP)
-          local slots = ADD.new_slots(game)
-          if #slots > 1 then   -- each new player's own start (add-player 3)
-            for _, k in ipairs(slots) do
-              row = form_table:addRow({id = 'x4lan_lobby_continue_start' .. index .. '_' .. k}, {})
-              UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
-              local mine, chosen = ADD.slot_start_choices(game, k)
-              UI.dropdown(row, 2, cols - 1, mine, chosen, function(id) ADD.choose_slot_start(game, k, id) end, free(), ADD.SLOT_TIP)
-            end
-          end
-          row = form_table:addRow({id = 'x4lan_lobby_continue_join' .. index}, {})
-          UI.text(row, 1, 1, 'New players join', ADD.join_free() and 'label' or 'inactive', nil, ADD.join_tip())
-          local joins, join = ADD.join_choices(game)
-          UI.dropdown(row, 2, cols - 1, joins, join, function(id)
-            if ADD.choose_join(game, id) then
-              lobby.redraw_next = true
-            end
-          end, ADD.join_free(), ADD.join_tip())   -- greyed while drop-in joins are off (lobby.drop_in)
-          row = form_table:addRow(false, {})
-          UI.text(row, 1, cols, ADD.NOTE, 'info')
-        end
+        end, free(), SAVES.TIP)
       end
-      local note_text = SAVES.note(game, save)
+      row = form_table:addRow(false, {})
+      UI.text(row, 1, cols, lobby.saved_line(sel_game, save), 'info')
+      local ADD = lobby.add
+      if ADD.saved(sel_game) > 0 then
+        row = form_table:addRow(false, {})
+        UI.text(row, 1, cols, ADD.who(sel_game, save), 'info')
+      end
+      local note_text = SAVES.note(sel_game, save)
       if note_text ~= '' then
         row = form_table:addRow(false, {})
         UI.text(row, 1, cols, note_text, 'warning')
+      end
+      if SAVES.has_options(sel_game, save) then
+        local open = form.save_options_open == true
+        row = form_table:addRow({id = 'x4lan_lobby_continue_options'}, {})
+        UI.text(row, 1, 3, 'Save options', free() and 'label' or 'inactive', nil, SAVES.OPTIONS_TIP)
+        UI.button(row, 4, 1, open and 'Hide' or 'Show', function()
+          form.save_options_open = not (form.save_options_open == true)
+          lobby.redraw_next = true
+        end, free(), SAVES.OPTIONS_TIP)
+        if open then
+          if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
+            row = form_table:addRow({id = 'x4lan_lobby_continue_players'}, {})
+            UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, ADD.TIP)
+            local choices, current = ADD.choices(sel_game)
+            UI.dropdown(row, 2, cols - 1, choices, current, function(id)
+              if ADD.choose_players(sel_game, id) then
+                lobby.redraw_next = true
+              end
+            end, free(), ADD.TIP)
+            if ADD.players(sel_game) > ADD.saved(sel_game) then
+              row = form_table:addRow({id = 'x4lan_lobby_continue_start'}, {})
+              UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
+              local starts, start = ADD.start_choices(sel_game)
+              UI.dropdown(row, 2, cols - 1, starts, start, function(id) ADD.choose_start(sel_game, id) end, free(), ADD.START_TIP)
+              local slots = ADD.new_slots(sel_game)
+              if #slots > 1 then
+                for _, k in ipairs(slots) do
+                  row = form_table:addRow({id = 'x4lan_lobby_continue_start_' .. k}, {})
+                  UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
+                  local mine, chosen = ADD.slot_start_choices(sel_game, k)
+                  UI.dropdown(row, 2, cols - 1, mine, chosen, function(id) ADD.choose_slot_start(sel_game, k, id) end, free(), ADD.SLOT_TIP)
+                end
+              end
+              row = form_table:addRow({id = 'x4lan_lobby_continue_join'}, {})
+              UI.text(row, 1, 1, 'New players join', ADD.join_free() and 'label' or 'inactive', nil, ADD.join_tip())
+              local joins, join = ADD.join_choices(sel_game)
+              UI.dropdown(row, 2, cols - 1, joins, join, function(id)
+                if ADD.choose_join(sel_game, id) then
+                  lobby.redraw_next = true
+                end
+              end, ADD.join_free(), ADD.join_tip())
+              row = form_table:addRow(false, {})
+              UI.text(row, 1, cols, ADD.NOTE, 'info')
+            end
+          end
+          if (tonumber(save.players) or 0) > 1 then
+            row = form_table:addRow({id = 'x4lan_lobby_continue_slot'}, {})
+            UI.text(row, 1, 1, 'Play as', free() and 'label' or 'inactive', nil,
+              'Which player of this save you play: your own by default; another one plays that player\'s ship, missions and story')
+            UI.dropdown(row, 2, cols - 1, SAVES.slot_choices(save),
+              SAVES.play_as(sel_game) or tostring(tonumber(save.slot) or 1), function(id)
+                local slot = tonumber(id)
+                if slot and slot >= 1 and slot <= MAX_PLAYERS then
+                  local own = tonumber(SAVES.chosen(sel_game).slot)
+                  SAVES.picked[tostring(sel_game.id)] = (slot ~= own) and tostring(math.floor(slot)) or nil
+                  lobby.redraw_next = true
+                end
+              end, free())
+          end
+        end
       end
     end
     row = form_table:addRow({id = 'x4lan_lobby_opensaves'}, {})
