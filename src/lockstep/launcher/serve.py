@@ -120,9 +120,14 @@ class DropIn:
         self.relay_log = RelayLog(self.run_dir / 'relay.log')
         from .hotjoin import ReadyJoins
         self.ready = ReadyJoins()   # the relay's ready row names the joiner's package (not every saver's SAVED row)
-        self.service = joinfiles.FileService(token, bind, port, slots=open_slots)
-        self.service.allow = self.allowed   # a live set: a late joiner's address is added when the server admits it
-        self.service.start()
+        if self.admissions is not None:
+            self.service = joinfiles.FileService(token, bind, port, slots=open_slots, listen=False)
+            self.service.allow = self.allowed   # a live set: a late joiner's address is added when the server admits it
+            self.admissions.join_files = self.service
+        else:
+            self.service = joinfiles.FileService(token, bind, port, slots=open_slots)
+            self.service.allow = self.allowed
+            self.service.start()
 
     def admit(self, address):
         """A late joiner may send to the relay and fetch the join files."""
@@ -179,6 +184,8 @@ class DropIn:
 
     def close(self, keep=False):
         """The game is over: stop serving, and drop the join files (about 200 MB per join) unless they are to be kept."""
+        if getattr(self.admissions, 'join_files', None) is self.service:
+            self.admissions.join_files = None
         self.service.close()
         if not keep:
             for path in (self.run_dir / 'join').glob('j*.*'):
@@ -202,7 +209,7 @@ def run(o: ServeOptions, log=print):
         admissions.slots = present
         starts = hotjoin.open_starts(recipe)
     log(f'serve: kit {kit[:12]}, {clients} players' + (f' ({len(present)} to start, open slots {open_slots})' if open_slots else '')
-        + f', lobby on TCP {o.bind}:{port + 1}, relay on UDP {o.bind}:{port}')
+        + f', lobby on TCP {o.bind}:{port}, relay on UDP {o.bind}:{port}')
     played, games = 0, {}   # games: a game's id (the salt of its token) -> its folder
     live = {'salt': None, 'joins': None}
     host_sector = (recipe.get('session') or {}).get('player_sector')

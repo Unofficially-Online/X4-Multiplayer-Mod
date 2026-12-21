@@ -109,7 +109,7 @@ class LanDropIn(FlowCase):
         late = joiner.take_start(timeout=20)
         self.assertIsNotNone(late, (joiner.state.lines, joiner.logs[-6:]))
         self.assertEqual((late.slot, late.late, late.mode, late.relay_host, late.port, late.token, late.files_port),
-                         (2, True, 'lan', '127.0.0.1', self.port, start.token, self.port + 1))
+                         (2, True, 'lan', '127.0.0.1', self.port, start.token, self.port))
         self.assertFalse(late.adaptive)
         self.assertEqual(joiner.backend.installed, [])          # the hot join starts X4 with the join save
         command = self.builds[0]
@@ -144,7 +144,7 @@ class LanDropIn(FlowCase):
         normal = first.take_start(timeout=20)
         late = second.take_start(timeout=20)
         self.assertEqual((normal.slot, normal.late), (2, False))
-        self.assertEqual((late.slot, late.late, late.files_port), (3, True, self.port + 1))
+        self.assertEqual((late.slot, late.late, late.files_port), (3, True, self.port))
         self.assertEqual(len(first.backend.installed), 1)
         self.assertEqual(second.backend.installed, [])
 
@@ -160,15 +160,15 @@ class LanDropIn(FlowCase):
         host.relay_line(f'NATIVE_GATE JOIN slot=2 saved slot=1 tick=902 bytes=1 package={sha} portable={"a" * 32}')
         host.relay_line(f'NATIVE_GATE JOIN slot=2 ready saver=1 package={sha}')
         with tempfile.TemporaryDirectory() as tmp:
-            got_save, got_package, loaded = hotjoin.fetch_files('127.0.0.1', self.port + 1, start.token, 2,
+            got_save, got_package, loaded = hotjoin.fetch_files('127.0.0.1', self.port, start.token, 2,
                                                                 {'tick': 902, 'package_sha': sha}, Path(tmp), log=lambda *a: None)
             self.assertEqual((got_save.read_bytes(), got_package.read_bytes(), loaded['sha']), (save, package, sha))
-            record = joinfiles.fetch_session('127.0.0.1', self.port + 1, start.token, 2, tmp)
+            record = joinfiles.fetch_session('127.0.0.1', self.port, start.token, 2, tmp)
         self.assertEqual((record['window'], record['clients']), (None, 2))
         # the relay took the slot: it is held for good (no 'failed' row)
         self.assertTrue(fakes.wait_for(lambda: any('serving j902' in line for line in host.logs)), host.logs[-4:])
         with self.assertRaises(joinfiles.FetchError) as refused:   # another token's mac
-            joinfiles.fetch('127.0.0.1', self.port + 1, 'f' * 32, 2, 'j902.xml.gz', Path(self.root) / 'x', retries=0)
+            joinfiles.fetch('127.0.0.1', self.port, 'f' * 32, 2, 'j902.xml.gz', Path(self.root) / 'x', retries=0)
         self.assertIn('mac', str(refused.exception))
 
 
@@ -262,17 +262,17 @@ class DirectDropIn(FlowCase):
         self.assertIsNotNone(start, (host.state.lines, host.logs[-6:]))
         game = next(iter(master.games.values()))
         self.assertEqual((game['want'], game['direct'], game['open_slots']),
-                         ('auto', {'udp_port': self.port, 'tcp_port': self.port + 1}, (2,)))
+                         ('auto', {'udp_port': self.port, 'tcp_port': self.port}, (2,)))
         self.assertEqual(len(nat.mappings), 1)                  # the ports are mapped as for any direct game
         self.assertEqual((start.mode, start.open_slots), ('direct', (2,)))
         self.assertIsNotNone(start.relay)
-        game['lan'] = {'candidates': ['127.0.0.1'], 'udp_port': self.port, 'tcp_port': self.port + 1}
+        game['lan'] = {'candidates': ['127.0.0.1'], 'udp_port': self.port, 'tcp_port': self.port}
         joiner = self.flow('joiner', fakes.network(master))
         joiner.request('JOINCODE|K7QX-3FNA')
         late = joiner.take_start(timeout=30)
         self.assertIsNotNone(late, (joiner.state.lines, joiner.logs[-6:]))
         self.assertEqual((late.slot, late.late, late.mode, late.relay_host, late.files_port),
-                         (2, True, 'direct', '127.0.0.1', self.port + 1))
+                         (2, True, 'direct', '127.0.0.1', self.port))
         self.assertEqual(joiner.backend.installed, [])
 
     def test_without_the_switch_the_masters_relay_as_before(self):

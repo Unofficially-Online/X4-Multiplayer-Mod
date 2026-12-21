@@ -39,7 +39,7 @@ LINE_MAX_CHARS = 160
 GAMES_SHOWN_MAX = 20          # public games the state carries (the master lists up to 100; the page shows a screenful)
 LAN_SHOWN_MAX = 10
 RELAY_UDP_PORT = 47000        # the host's relay; its TCP lobby listens on the next port (NETPLAY.md, "Ports")
-LOBBY_TCP_PORT = RELAY_UDP_PORT + 1
+LOBBY_TCP_PORT = RELAY_UDP_PORT
 GAME_ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
 SAVE_ID = re.compile(r'[0-9a-f]{16}')   # CONTINUE: a saved game's save (savedgames.SAVE_ID)
 HEX32 = re.compile(r'[0-9a-f]{32}')
@@ -616,8 +616,8 @@ class JoinTarget:
 
 
 def parse_address(text):
-    """'10.20.0.5', '10.20.0.5:47001', 'host.example', 'host.example:47001' -> (host, TCP lobby port), or None. The
-    port is the host's lobby (TCP, the relay's port + 1); without one the default lobby port."""
+    """'10.20.0.5', '10.20.0.5:47000', 'host.example', 'host.example:47000' -> (host, TCP lobby port), or None. The
+    port is the host's lobby (TCP, same port as the UDP relay); without one the default lobby port."""
     host, colon, port_text = text.rpartition(':')
     if not colon:
         host = text
@@ -641,7 +641,7 @@ def join_target(text, normalize_code=None):
     invite = lobby.parse_invite(text)
     if invite:
         address, udp_port, token = invite
-        return JoinTarget('invite', addresses=((address, udp_port + 1),), token=token)
+        return JoinTarget('invite', addresses=((address, udp_port),), token=token)
     code = normalize_code(text) if normalize_code else None
     if code:
         return JoinTarget('code', code=code)
@@ -830,7 +830,7 @@ class FlowConfig:
     kit: object
     release: str
     master_url: str | None = None
-    port: int = RELAY_UDP_PORT    # the relay's UDP port when hosting; the lobby takes port + 1 (TCP)
+    port: int = RELAY_UDP_PORT    # the host's port (UDP relay and TCP lobby/files share this port)
     advertise: str = ''           # --bind: the address put into invite codes (the listeners bind 0.0.0.0 all the same)
     load_wait: int = 30           # seconds from the last ready player to the common load (LAN games)
     lan_discovery: bool = True

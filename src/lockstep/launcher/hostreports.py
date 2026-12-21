@@ -10,7 +10,7 @@ game's end), made on the player's PC and scrubbed there (report.Scrubber: the Wi
 addresses, Steam ids, e-mail addresses, tokens and the chat are taken out before anything leaves the PC). The game-end
 record also holds the X4 log's gate rows (status, desync, stop, timing rows), xz-compressed. Never a save.
 
-How it travels (direct and LAN games): the host's TCP lobby (the relay's port + 1, netlan.GameHost), which every player
+How it travels (direct and LAN games): the host's TCP lobby (the same port as the relay, netlan.GameHost), which every player
 of such a game reached already. One upload per connection:
   player -> host  {"hostreport": {v, game, slot, round, kind, tick, name, size, sha256, nonce, mac}}\\n
   host -> player  {"ok": true} | {"ok": false, "why": ..., "code": ...}

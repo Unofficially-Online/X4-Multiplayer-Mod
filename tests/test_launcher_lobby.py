@@ -119,11 +119,11 @@ class Launcher(unittest.TestCase):
         logs = []
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
-            port = probe.getsockname()[1] - 1
+            port = probe.getsockname()[1]
         host = lobby.Host('127.0.0.1', port, 'ab' * 16, 3, 'kit-1', logs.append)
 
         def hello(token='ab' * 16, kit='kit-1'):
-            s = socket.create_connection(('127.0.0.1', port + 1), timeout=5)
+            s = socket.create_connection(('127.0.0.1', port), timeout=5)
             lobby.send(s, {'token': token, 'kit': kit})
             return s
 
@@ -275,23 +275,21 @@ class Server(unittest.TestCase):
     KEY = 'a1' * 32
 
     def free_port(self):
-        """UDP port (the relay) and TCP port + 1 (the lobby), both free. Random ports below Windows' dynamic range: the
-        ephemeral TCP port minus one, as this helper took before, walks through the UDP blocks Hyper-V and WSL exclude
-        (about 100 ports each), so a run whose ephemeral counter sat in one failed all its tries (23 Nov)."""
+        """UDP and TCP port, both free. Random ports below Windows' dynamic range."""
         import random
         for _ in range(200):
             port = random.randint(20000, 44000)
             try:
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
                     udp.bind(('127.0.0.1', port))
-                    tcp.bind(('127.0.0.1', port + 1))
+                    tcp.bind(('127.0.0.1', port))
                 return port
             except OSError:
                 continue
         self.fail('no free port pair')
 
     def join(self, port, kit='kit-1', key=None):
-        s = socket.create_connection(('127.0.0.1', port + 1), timeout=5)
+        s = socket.create_connection(('127.0.0.1', port), timeout=5)
         s.settimeout(5)
         lines = lobby.Lines(s)
         return s, lines
@@ -462,7 +460,7 @@ class Server(unittest.TestCase):
                 for _ in range(2):
                     for _ in range(100):
                         try:
-                            s = socket.create_connection(('127.0.0.1', port + 1), timeout=5)
+                            s = socket.create_connection(('127.0.0.1', port), timeout=5)
                             break
                         except OSError:
                             time.sleep(0.05)

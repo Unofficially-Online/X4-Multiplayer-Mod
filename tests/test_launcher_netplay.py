@@ -79,12 +79,12 @@ class JoinTargets(unittest.TestCase):
         self.assertEqual(self.target('k7qx3fna'), netplay.JoinTarget('code', code='K7QX-3FNA'))
         token = 'ab' * 16
         self.assertEqual(self.target(f'here: X4MP-192.168.1.20-47000-{token} !'),
-                         netplay.JoinTarget('invite', addresses=(('192.168.1.20', 47001),), token=token))
-        self.assertEqual(self.target('10.20.0.5'), netplay.JoinTarget('address', addresses=(('10.20.0.5', 47001),)))
+                         netplay.JoinTarget('invite', addresses=(('192.168.1.20', 47000),), token=token))
+        self.assertEqual(self.target('10.20.0.5'), netplay.JoinTarget('address', addresses=(('10.20.0.5', 47000),)))
         self.assertEqual(self.target('10.20.0.5:47011, host.example.org;100.64.1.2'),
-                         netplay.JoinTarget('address', addresses=(('10.20.0.5', 47011), ('host.example.org', 47001),
-                                                                  ('100.64.1.2', 47001))))
-        self.assertEqual(self.target('gamebox'), netplay.JoinTarget('address', addresses=(('gamebox', 47001),)))   # MagicDNS
+                         netplay.JoinTarget('address', addresses=(('10.20.0.5', 47011), ('host.example.org', 47000),
+                                                                  ('100.64.1.2', 47000))))
+        self.assertEqual(self.target('gamebox'), netplay.JoinTarget('address', addresses=(('gamebox', 47000),)))   # MagicDNS
         self.assertEqual(self.target('just words').kind, 'invalid')       # spaces: no address list
 
     def test_what_is_not_joinable_says_why(self):
@@ -216,8 +216,8 @@ class HostWithMaster(FlowCase):
         self.assertEqual(fields['network']['ping_ms'], 38)
         self.assertFalse(fields['can_start'])
         game = next(iter(master.games.values()))
-        self.assertEqual(game['direct'], {'udp_port': self.port, 'tcp_port': self.port + 1})
-        self.assertEqual(game['lan'], {'candidates': ['192.168.10.5'], 'udp_port': self.port, 'tcp_port': self.port + 1})
+        self.assertEqual(game['direct'], {'udp_port': self.port, 'tcp_port': self.port})
+        self.assertEqual(game['lan'], {'candidates': ['192.168.10.5'], 'udp_port': self.port, 'tcp_port': self.port})
         self.assertEqual((game['name'], game['public'], game['release'], game['players_max']),
                          ('Friday night', True, self.RELEASE, 2))
         self.assertEqual(sorted(game['files']), ['play-recipe.json', 'session-save.xml.gz', 'session.json'])
@@ -225,7 +225,7 @@ class HostWithMaster(FlowCase):
             self.assertNotIn(str(self.root), game['files'][name].decode())
             self.assertNotIn(':\\\\', game['files'][name].decode())
         announcer = fakes.FakeAnnouncer.made[0]
-        self.assertEqual((announcer.fields['code'], announcer.fields['tcp_port'], announcer.started), ('K7QX-3FNA', self.port + 1, True))
+        self.assertEqual((announcer.fields['code'], announcer.fields['tcp_port'], announcer.started), ('K7QX-3FNA', self.port, True))
         slot = master.add_player(game['game_id'], ready=True)      # every slot ready: the host starts the game
         start = host.take_start(timeout=10)
         self.assertIsNotNone(start, host.logs[-5:])
@@ -233,15 +233,15 @@ class HostWithMaster(FlowCase):
         self.assertEqual(start.relay.port, self.port)
         self.assertEqual(start.relay.token, game['start']['relay']['token'])
         self.assertEqual(start.overlay, host.backend.host_files.overlay)
-        reached = netlan.check_in([('127.0.0.1', self.port + 1)], game['game_id'], slot)   # the joiner's check-in
+        reached = netlan.check_in([('127.0.0.1', self.port)], game['game_id'], slot)   # the joiner's check-in
         self.assertEqual(reached, '127.0.0.1')
-        self.assertIsNone(netlan.check_in([('127.0.0.1', self.port + 1)], game['game_id'], 7))   # not a player: refused
+        self.assertIsNone(netlan.check_in([('127.0.0.1', self.port)], game['game_id'], 7))   # not a player: refused
         # another X4 build is refused at the check-in (bug-join-12, 15 Dec): the host thread is 9.00, this one the hotfix
         import threading
         def build():
             return 'x4-634655' if threading.current_thread() is threading.main_thread() else 'x4-611726'
         with mock.patch.object(netlan.game, 'local_build', build):
-            self.assertIsNone(netlan.check_in([('127.0.0.1', self.port + 1)], game['game_id'], slot))
+            self.assertIsNone(netlan.check_in([('127.0.0.1', self.port)], game['game_id'], slot))
         self.assertTrue(any('same X4 build' in line for line in host.logs), host.logs[-5:])
         self.assertEqual(start.relay.allow_file.read_text().split(), ['127.0.0.1'])
         self.wait_phase(host, 'loading')                           # config.lua is not written yet: not 'session'
@@ -343,7 +343,7 @@ class HostWithMaster(FlowCase):
         self.assertEqual(master.games, {})
         self.assertTrue(nat.mappings[0].released)
         with socket.socket() as again:                              # the lobby's port is free again
-            again.bind(('0.0.0.0', self.port + 1))
+            again.bind(('0.0.0.0', self.port))
 
     def test_a_kit_session_for_other_players_is_refused(self):
         own = self.session_files(2)
@@ -972,7 +972,7 @@ class HostOnTheLan(FlowCase):
         host.request('HOST|0|2|')
         self.wait_phase(host, 'hosting')
         joiner = self.flow('joiner', fakes.network(None), master_url=None)
-        joiner.request(f'JOINCODE|127.0.0.1:{self.port + 1}')       # an address: no token
+        joiner.request(f'JOINCODE|127.0.0.1:{self.port}')       # an address: no token
         self.wait_phase(joiner, 'error')
         self.assertIn('The host refused', joiner.state.lines[0])
         self.assertIn('invite code', joiner.state.lines[1])
@@ -983,11 +983,11 @@ class HostOnTheLan(FlowCase):
         self.wait_phase(host, 'hosting')
         self.assertEqual(fakes.FakeAnnouncer.made[0].fields['code'], '-')
         other = self.flow('other', fakes.network(None), master_url=None, release='fedcba987654-000000000000')
-        other.request(f'JOINCODE|127.0.0.1:{self.port + 1}')
+        other.request(f'JOINCODE|127.0.0.1:{self.port}')
         self.wait_phase(other, 'error')
         self.assertIn('release', other.state.lines[1])
         joiner = self.flow('joiner', fakes.network(None), master_url=None)
-        joiner.request(f'JOINCODE|127.0.0.1:{self.port + 1}')
+        joiner.request(f'JOINCODE|127.0.0.1:{self.port}')
         self.wait_phase(joiner, 'waiting', 20)
         self.assertTrue(fakes.wait_for(lambda: '2 of 3' in ' '.join(host.state.lines)), host.state.lines)
         self.assertIsNone(host.take_start(timeout=0.5))             # three slots: the third is not there
@@ -1275,7 +1275,7 @@ class PreparedGame(FlowCase):
         self.assertIsNotNone(host.take_start(timeout=10), host.logs[-5:])
         theirs = host.job.prepared
         answers = []
-        reached = netlan.check_in([('127.0.0.1', self.port + 1)], game['game_id'], slot, answers=answers,
+        reached = netlan.check_in([('127.0.0.1', self.port)], game['game_id'], slot, answers=answers,
                                   prepared=dict(theirs, save='f' * 64))
         self.assertEqual(reached, '127.0.0.1')
         self.assertEqual(answers[0]['prepared'], theirs)
@@ -1384,7 +1384,7 @@ class SameDlcs(FlowCase):
         self.wait_phase(host, 'hosting')
         joiner = self.flow('joiner', fakes.network(None), master_url=None)
         joiner.backend.installed_dlcs = lambda: installed
-        joiner.request(f'JOINCODE|127.0.0.1:{self.port + 1}')
+        joiner.request(f'JOINCODE|127.0.0.1:{self.port}')
         return joiner
 
     def test_the_same_dlcs_join(self):
@@ -1719,7 +1719,7 @@ class JoinWithMaster(FlowCase):
 
     def test_direct_mode_checks_in_on_this_subnet_first(self):
         master, host, game = self.hosted(reachable=True)
-        game['lan'] = {'candidates': ['10.1.2.3', '192.168.10.7'], 'udp_port': self.port, 'tcp_port': self.port + 1}
+        game['lan'] = {'candidates': ['10.1.2.3', '192.168.10.7'], 'udp_port': self.port, 'tcp_port': self.port}
         joiner = self.flow('joiner', fakes.network(master))
         tried = []
 
@@ -1731,7 +1731,7 @@ class JoinWithMaster(FlowCase):
             joiner.request('JOINCODE|K7QX-3FNA')
             start = joiner.take_start(timeout=20)
         self.assertIsNotNone(start, joiner.state.lines)
-        self.assertEqual(tried, [('192.168.10.7', self.port + 1), ('10.1.2.3', self.port + 1), (fakes.HOST_PUBLIC, self.port + 1)])
+        self.assertEqual(tried, [('192.168.10.7', self.port), ('10.1.2.3', self.port), (fakes.HOST_PUBLIC, self.port)])
         self.assertEqual((start.mode, start.relay_host), ('direct', '192.168.10.7'))
 
     def test_direct_mode_without_any_answering_address_fails_clearly(self):
@@ -2466,7 +2466,7 @@ class LanLobby(unittest.TestCase):
         self.folder.cleanup()
 
     def hello(self, message):
-        sock = socket.create_connection(('127.0.0.1', self.port + 1), timeout=5)
+        sock = socket.create_connection(('127.0.0.1', self.port), timeout=5)
         lines = lobby.Lines(sock)
         lobby.send(sock, message)
         for _ in range(200):

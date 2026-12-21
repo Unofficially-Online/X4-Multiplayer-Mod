@@ -29,14 +29,14 @@ ARM = 1765400000
 
 
 def free_port():
-    """A UDP relay port whose TCP lobby port (port + 1) is free on the loopback address."""
+    """A port free for the host's TCP lobby on loopback."""
     for _ in range(50):
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
-            port = probe.getsockname()[1] - 1
+            port = probe.getsockname()[1]
         try:
             with socket.socket() as again:
-                again.bind(('0.0.0.0', port + 1))
+                again.bind(('0.0.0.0', port))
             return port
         except OSError:
             continue
@@ -110,7 +110,7 @@ class HostRecordsCase(FlowCase):
         if host:
             flow.session_info['rejoin'] = {'role': 'host', 'game_id': GAME}
         else:
-            flow.session_info['rejoin'] = {'role': 'join', 'game_id': GAME, 'address': '127.0.0.1', 'tcp_port': port + 1}
+            flow.session_info['rejoin'] = {'role': 'join', 'game_id': GAME, 'address': '127.0.0.1', 'tcp_port': port}
         start = netplay.SessionStart(slot=slot, clients=3, relay_host='127.0.0.1', port=port or 0, token=TOKEN,
                                      arm_at=ARM, overlay=Path('.'), snapshot=Path('.'), mode='direct')
         flow.begin_session(start)
@@ -284,7 +284,7 @@ class HostileSenders(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def target(self, token=TOKEN, slot=2, name='Mara'):
-        return hostreports.Target((('127.0.0.1', self.lobby.port + 1),), token, ARM, GAME, slot, name)
+        return hostreports.Target((('127.0.0.1', self.lobby.port),), token, ARM, GAME, slot, name)
 
     def stored(self):
         return sorted(str(path.relative_to(self.root)) for path in self.root.rglob('*.zip')
@@ -333,12 +333,12 @@ class HostileSenders(unittest.TestCase):
         hello = hostreports.hello_for(self.target(), 'desync', 5, size, sha)
         forged = dict(hello, slot=3)   # another slot under player 2's signature
         for message, code in ((forged, 'mac'), ({'v': 1}, 'mac'), ('text', 'request')):
-            with socket.create_connection(('127.0.0.1', self.lobby.port + 1), timeout=5) as sock:
+            with socket.create_connection(('127.0.0.1', self.lobby.port), timeout=5) as sock:
                 hostreports.send(sock, {'hostreport': message})
                 answer = hostreports.read_answer(sock, 5)
             self.assertEqual((answer['ok'], answer['code']), (False, code), message)
         for expect in (True, False):   # the same hello twice: the second is a replay
-            with socket.create_connection(('127.0.0.1', self.lobby.port + 1), timeout=5) as sock:
+            with socket.create_connection(('127.0.0.1', self.lobby.port), timeout=5) as sock:
                 hostreports.send(sock, {'hostreport': hello})
                 answer = hostreports.read_answer(sock, 5)
                 if answer['ok']:
@@ -358,7 +358,7 @@ class HostileSenders(unittest.TestCase):
         self.lobby.stop.set()
         self.lobby.thread.join(2)
         self.inbox.linger(self.lobby.host, seconds=30)
-        with socket.create_connection(('127.0.0.1', self.lobby.port + 1), timeout=5) as sock:
+        with socket.create_connection(('127.0.0.1', self.lobby.port), timeout=5) as sock:
             _lines, answer = netlan.ask(sock, {'join': 1, 'release': RELEASE, 'kit': None, 'token': None}, 5)
         # 'over' and never the ended game's code (resync-1: L3a's joiners looked that code up and never came back;
         # tests/test_launcher_resync_rejoin.py replays it with a master game's lobby)
@@ -376,7 +376,7 @@ class HostileSenders(unittest.TestCase):
     def test_an_unreachable_host_waits_then_goes(self):
         local = self.root / 'player'
         outbox = hostreports.Outbox(local, log=self.logs.append)
-        dead = hostreports.Target((('127.0.0.1', free_port() + 1),), TOKEN, ARM, GAME, 3, 'Mara')
+        dead = hostreports.Target((('127.0.0.1', free_port()),), TOKEN, ARM, GAME, 3, 'Mara')
         made = record_zip(local / 'made.zip', {'report.json': '{}'})
         path = outbox.add(dead, made, 'desync', 9)
         with mock.patch.object(hostreports, 'RETRY_S', (0,)):

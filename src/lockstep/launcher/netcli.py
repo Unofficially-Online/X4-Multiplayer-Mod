@@ -43,7 +43,7 @@ def add_netplay_options(parser, with_port=True):
                              'X4 controls bind is swapped for a free one, said in one start line)')
     if with_port:
         parser.add_argument('--port', type=int, default=netplay.RELAY_UDP_PORT,
-                            help="the relay's UDP port when hosting; the lobby listens on TCP port + 1")
+                            help="the host's port (UDP for the relay and TCP for the lobby/files)")
         parser.add_argument('--bind', default='',
                             help='hosting: the address put into invite codes (listeners bind every interface anyway)')
 
@@ -135,7 +135,7 @@ def add_join_options(join):
     """x4ls join's netplay forms (the relay, server and hot join forms stay as they are)."""
     join.add_argument('--code', help='netplay: a join code (K7QX-3FNA) or a long LAN invite code (X4MP-...)')
     join.add_argument('--address', metavar='HOST[:PORT][,...]',
-                      help='netplay: the host\'s address (LAN, VLAN, VPN); the port is its lobby (TCP, default 47001)')
+                      help='netplay: the host\'s address (LAN, VLAN, VPN); the port is its lobby (TCP, default 47000)')
     join.add_argument('--game-id', metavar='ID', help='netplay: a game of the public list (x4ls games)')
     add_netplay_options(join, with_port=False)
     join.add_argument('--lane', type=int, default=0)

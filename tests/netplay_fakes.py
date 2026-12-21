@@ -646,13 +646,12 @@ class FakeBackend(netplay.Backend):
 
 
 def free_port_pair():
-    """A UDP port P and the TCP ports P and P + 1, all free on this PC (a host's relay, file service and lobby)."""
+    """A UDP and TCP port P, free on this PC (a host's relay, file service and lobby all share P)."""
     for _ in range(200):
         port = random.randrange(20000, 60000)
         try:
-            with socket.socket() as tcp, socket.socket() as tcp_next, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
                 tcp.bind(('0.0.0.0', port))
-                tcp_next.bind(('0.0.0.0', port + 1))
                 udp.bind(('0.0.0.0', port))
             return port
         except OSError:

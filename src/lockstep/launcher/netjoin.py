@@ -262,7 +262,7 @@ class JoinJob(netplay.Job):
         lan = start.mode == 'lan'
         info = game.get('info') if isinstance(game.get('info'), dict) else {}
         lan_info = info.get('lan') if isinstance(info.get('lan'), dict) else {}
-        tcp_port = game.get('tcp_port') or lan_info.get('tcp_port') or (start.port + 1)
+        tcp_port = game.get('tcp_port') or lan_info.get('tcp_port') or start.port
         return {'role': 'join', 'mode': start.mode, 'slot': start.slot, 'code': '' if lan else str(game.get('code') or ''),
                 'token': str(game.get('token') or '') if lan else '', 'game_id': str(game.get('game_id') or ''),
                 'address': start.relay_host if start.mode in ('direct', 'lan') else '', 'tcp_port': int(tcp_port or 0),
@@ -1253,10 +1253,10 @@ class JoinJob(netplay.Job):
             send = lambda step: sender.put(step['what'], step.get('done'), None, step.get('why'))   # noqa: E731
         ask = None
         if start.mode == 'lan' and start.token:
-            ask = loadview.ask_host([(start.relay_host, int(game.get('tcp_port') or start.port + 1))], start.token, start.slot)
+            ask = loadview.ask_host([(start.relay_host, int(game.get('tcp_port') or start.port))], start.token, start.slot)
         elif start.mode == 'direct' and game.get('game_id'):
             lan = (game.get('info') or {}).get('lan') if isinstance((game.get('info') or {}).get('lan'), dict) else {}
-            ask = loadview.ask_host([(start.relay_host, int(lan.get('tcp_port') or start.port + 1))], game['game_id'], start.slot)
+            ask = loadview.ask_host([(start.relay_host, int(lan.get('tcp_port') or start.port))], game['game_id'], start.slot)
         return loadview.Share(send=send, watch=game.get('watch'), ask=ask, log=self.flow.log)
 
     def send_joins(self, game):
@@ -1623,7 +1623,7 @@ class JoinJob(netplay.Job):
         late = start.get('late') is True   # a drop-in slot (11 Dec): the running game, the join files from the lobby port
         files_port = start.get('files_port') if late else 0
         if late and not (isinstance(files_port, int) and 0 < files_port < 65536):
-            files_port = getattr(self, 'lan_port', 0) or port + 1
+            files_port = getattr(self, 'lan_port', 0) or port
         if late:
             self.flow.log(f'netplay: player {slot} joins the host\'s running game (drop-in)')
         return netplay.SessionStart(slot=slot, clients=files.players, relay_host=game['address'], port=port, token=token,

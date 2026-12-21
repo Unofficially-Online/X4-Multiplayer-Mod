@@ -882,11 +882,14 @@ class Mapping:
         self._take(entries)
 
     def _take(self, entries):
-        by_protocol = {entry['protocol']: entry for entry in entries}
-        self.udp_port = by_protocol['udp']['external_port']
-        self.tcp_port = by_protocol['tcp']['external_port']
-        self.internal_udp_port = by_protocol['udp']['internal_port']
-        self.internal_tcp_port = by_protocol['tcp']['internal_port']
+        udp = next(entry for entry in entries if entry['protocol'] == 'udp')
+        tcps = [entry for entry in entries if entry['protocol'] == 'tcp']
+        tcp = tcps[0]
+        self.udp_port = udp['external_port']
+        self.tcp_port = tcp['external_port']
+        self.internal_udp_port = udp['internal_port']
+        self.internal_tcp_port = tcp['internal_port']
+        self.extra_tcp_ports = {entry['internal_port']: entry['external_port'] for entry in tcps}
         leases = [entry['lease'] for entry in entries if entry['lease']]
         self.lease = min(leases) if leases else 0
 
@@ -922,14 +925,18 @@ class Mapping:
                 f'tcp {self.internal_tcp_port}->{self.tcp_port}, lease {self.lease})')
 
 
-def _map_with(backend, udp_port, tcp_port, lease):
-    """Both ports with one backend, or MappingRefused with nothing left mapped."""
+def _map_with(backend, udp_port, tcp_port, lease, extra_tcp_ports=()):
+    """Map UDP + primary TCP (plus any distinct extra TCP ports) with one backend, or MappingRefused cleanly."""
     backend.prepare()
     if backend.external_ip is not None and is_private(backend.external_ip):
         raise MappingRefused('double_nat')
+    wanted = [('udp', udp_port), ('tcp', tcp_port)]
+    for extra in extra_tcp_ports:
+        if extra and extra != tcp_port and ('tcp', extra) not in wanted:
+            wanted.append(('tcp', extra))
     entries = []
     try:
-        for protocol, internal_port in (('udp', udp_port), ('tcp', tcp_port)):
+        for protocol, internal_port in wanted:
             entries.append(backend.add(protocol, internal_port, lease))
             if backend.external_ip is not None and is_private(backend.external_ip):
                 raise MappingRefused('double_nat')
@@ -940,7 +947,7 @@ def _map_with(backend, udp_port, tcp_port, lease):
     return Mapping(backend, entries)
 
 
-def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons):
+def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons, extra_tcp_ports=()):
     locations = discover_igds(timeout, _address(ssdp, SSDP_MULTICAST[1]), interfaces)
     if not locations:
         reasons.append('upnp: no gateway answered the search')
@@ -959,7 +966,8 @@ def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway
             continue
         for service, control in services:
             try:
-                return _map_with(UpnpBackend(control, service, timeout), udp_port, tcp_port, lease)
+                return _map_with(UpnpBackend(control, service, timeout), udp_port, tcp_port, lease,
+                                 extra_tcp_ports=extra_tcp_ports)
             except MappingRefused as refusal:
                 reasons.append(f'upnp: {refusal.reason}')
             except OSError as error:
@@ -968,14 +976,8 @@ def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway
 
 
 def map_ports(udp_port, tcp_port, lease=3600, timeout=3.0, log=None, *, gateway=None, ssdp=None, interfaces=None,
-              methods=METHODS, state_file=STATE_FILE, reasons=None):
-    """Maps UDP udp_port and TCP tcp_port on the router (PCP, NAT-PMP, UPnP IGD in turn): a Mapping, or None.
-
-    timeout bounds each step (one UDP exchange, the SSDP search, one HTTP request). The reasons each method failed go
-    to log (one line) and, when given, into the list `reasons`. Tests and diagnostics name the targets: gateway (the
-    PCP/NAT-PMP server, 'ip', 'ip:port' or a tuple; default the default gateway's 5351), ssdp (where M-SEARCH goes;
-    default 239.255.255.250:1900 on every interface), interfaces (netifs rows for the SSDP sources), methods, and
-    state_file (the PCP nonces; None keeps none)."""
+              methods=METHODS, state_file=STATE_FILE, reasons=None, extra_tcp_ports=()):
+    """Maps UDP udp_port and TCP tcp_port (plus optional extra_tcp_ports) on the router (PCP, NAT-PMP, UPnP IGD)."""
     say = log or (lambda text: None)
     reasons = reasons if reasons is not None else []
     gateway_address = _address(gateway, PCP_PORT)
@@ -991,7 +993,8 @@ def map_ports(udp_port, tcp_port, lease=3600, timeout=3.0, log=None, *, gateway=
             reasons.append('pcp: no default gateway')
         else:
             try:
-                mapping = _map_with(PcpBackend(gateway_address, timeout, store), udp_port, tcp_port, lease)
+                mapping = _map_with(PcpBackend(gateway_address, timeout, store), udp_port, tcp_port, lease,
+                                    extra_tcp_ports=extra_tcp_ports)
             except MappingRefused as refusal:
                 reasons.append(f'pcp: {refusal.reason}')
                 natpmp_worth_trying = refusal.version0
@@ -1004,18 +1007,24 @@ def map_ports(udp_port, tcp_port, lease=3600, timeout=3.0, log=None, *, gateway=
             reasons.append('natpmp: skipped (the gateway did not answer PCP as a NAT-PMP router)')
         else:
             try:
-                mapping = _map_with(NatPmpBackend(gateway_address, timeout), udp_port, tcp_port, lease)
+                mapping = _map_with(NatPmpBackend(gateway_address, timeout), udp_port, tcp_port, lease,
+                                    extra_tcp_ports=extra_tcp_ports)
             except MappingRefused as refusal:
                 reasons.append(f'natpmp: {refusal.reason}')
             except OSError as error:
                 reasons.append(f'natpmp: {error}')
     if mapping is None and 'upnp' in methods:
-        mapping = _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons)
+        mapping = _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons,
+                                 extra_tcp_ports=extra_tcp_ports)
     if mapping is None:
         say('NAT no port mapping: ' + '; '.join(reasons))
         return None
+    extra_text = ''
+    extras = {p: ext for p, ext in getattr(mapping, 'extra_tcp_ports', {}).items() if p != tcp_port}
+    if extras:
+        extra_text = ' extra_tcp ' + ','.join(f'{i}->{e}' for i, e in sorted(extras.items()))
     say(f'NAT mapped {mapping.method} via {mapping.gateway}: external {mapping.external_ip} udp {mapping.udp_port} '
-        f'tcp {mapping.tcp_port} lease {mapping.lease}')
+        f'tcp {mapping.tcp_port}{extra_text} lease {mapping.lease}')
     return mapping
 
 

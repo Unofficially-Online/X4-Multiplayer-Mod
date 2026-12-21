@@ -198,8 +198,8 @@ class NetHelperPipes(PipeHelperCase):
         name = 'D' * 60                                            # hex 44 44 ...: 120 opens of t4 in a row
         self.assertRegex(self.spell('JOINCODE|' + name), READYING)
         self.assertTrue(fakes.wait_for(lambda: self.started))
-        self.assertEqual(self.fetched[0].addresses, ((name, 47001),))
-        self.assertEqual(self.started, [f'JOINCODE|{name}:47001'])   # a host name, at the default lobby port
+        self.assertEqual(self.fetched[0].addresses, ((name, 47000),))
+        self.assertEqual(self.started, [f'JOINCODE|{name}:47000'])   # a host name, at the default lobby port
 
     def test_browse_here_join_from_the_lan_and_the_clipboard(self):
         self.x4_open[0] = False

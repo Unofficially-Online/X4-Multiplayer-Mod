@@ -46,7 +46,7 @@ CODE = re.compile(r'X4MP-((?:\d{1,3}\.){3}\d{1,3})-(\d{1,5})-([0-9a-f]{32})')
 class LobbyOptions:
     overlay: Path | None = None    # a kit with a server: its overlay and snapshot; netplay: the kit's own session, if any
     snapshot: Path | None = None
-    port: int = 47000          # the relay's UDP port on the host; the lobby listens on TCP port + 1
+    port: int = 47000          # the relay's UDP port on the host; the lobby shares TCP port
     bind: str = ''             # the host's address the other PCs reach (default: this PC's primary IPv4 address)
     lane: int = 1              # which local view and disposable profile this X4 uses (0: the first free one)
     load_wait: int = 30        # seconds from the last player's arrival to the common load
@@ -431,7 +431,7 @@ def send_file(server, kit, path, game, slot, name=None):
     j<T>.xml.gz) a saver hands over for a joiner. Returns the name the server stored it under."""
     address, port, key = server
     size = Path(path).stat().st_size
-    with socket.create_connection((address, port + 1), timeout=10) as sock:
+    with socket.create_connection((address, port), timeout=10) as sock:
         sock.settimeout(120)
         lines = Lines(sock)
         nonce = str((lines.wait(10) or {}).get('nonce', ''))
@@ -503,7 +503,7 @@ def ask_server(server, kit, what):
     (admit this PC to the running game: the answer's 'running' has the session's salt). The answer, or None."""
     address, port, key = server
     try:
-        with socket.create_connection((address, port + 1), timeout=6) as sock:
+        with socket.create_connection((address, port), timeout=6) as sock:
             sock.settimeout(6)
             lines = Lines(sock)
             nonce = str((lines.wait(6) or {}).get('nonce', ''))
@@ -613,23 +613,30 @@ class Host:
         self.join_done = None    # ... and what is called with each stored join file
         self.status = None       # a server: () -> what a launcher's 'status' question is answered with
         self.running = None      # a drop-in server while its game runs: (address) -> the 'running' answer for a late joiner
+        self.join_files = None   # a drop-in server's joinfiles.FileService(listen=False), multiplexed on TCP port
         # The game's X4 build (game.build_name): the host's own; a server without an X4 of its own takes its first player's.
         self.x4 = game.local_build()
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.server.bind((address, port + 1))
+        self.server.bind((address, port))
         self.server.listen(8)
         self.server.setblocking(False)
+        self.probing = []        # [(sock, peer, since)] waiting briefly to see if a client sends X4JF
         self.pending, self.players, self.told = [], {}, None   # [(Lines, ip, since, nonce)], {slot: (Lines, ip)}
 
     def release(self):
         """Let the players go (their sockets close); the listening socket stays."""
+        for sock, *_ in self.probing:
+            try:
+                sock.close()
+            except OSError:
+                pass
         for lines, *_ in [*self.pending, *self.players.values()]:
             try:
                 lines.sock.close()
             except OSError:
                 pass
-        self.pending, self.players, self.told = [], {}, None
+        self.probing, self.pending, self.players, self.told = [], [], {}, None
 
     def close(self):
         self.release()
@@ -661,6 +668,18 @@ class Host:
             self.x4 = hello.get('x4') or game.LEGACY_BUILD
         return None
 
+    def _begin_lobby(self, sock, peer):
+        sock.setblocking(True)
+        sock.settimeout(5)
+        nonce = secrets.token_hex(16) if self.key else None
+        try:
+            if nonce:
+                send(sock, {'nonce': nonce})
+        except OSError:
+            sock.close()
+            return
+        self.pending.append((Lines(sock), peer[0], time.time(), nonce))
+
     def poll(self):
         """Accept and admit; True when every slot is taken."""
         while select.select([self.server], [], [], 0)[0]:
@@ -668,16 +687,57 @@ class Host:
                 sock, peer = self.server.accept()
             except OSError:
                 break
-            sock.setblocking(True)
-            sock.settimeout(5)
-            nonce = secrets.token_hex(16) if self.key else None
-            try:
-                if nonce:
-                    send(sock, {'nonce': nonce})
-            except OSError:
-                sock.close()
+            if self.join_files is not None:
+                sock.setblocking(False)
+                self.probing.append((sock, peer, time.monotonic()))
                 continue
-            self.pending.append((Lines(sock), peer[0], time.time(), nonce))
+            self._begin_lobby(sock, peer)
+        now_m = time.monotonic()
+        for entry in list(self.probing):
+            sock, peer, since = entry
+            if self.join_files is None:
+                self.probing.remove(entry)
+                self._begin_lobby(sock, peer)
+                continue
+            readable = False
+            try:
+                readable = bool(select.select([sock], [], [], 0)[0])
+            except (OSError, ValueError):
+                self.probing.remove(entry)
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                continue
+            if readable:
+                try:
+                    head = sock.recv(4, socket.MSG_PEEK)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    self.probing.remove(entry)
+                    sock.close()
+                    continue
+                if not head:
+                    self.probing.remove(entry)
+                    sock.close()
+                    continue
+                if head == b'X4JF':
+                    self.probing.remove(entry)
+                    sock.setblocking(True)
+                    self.join_files.serve_connection(sock, peer)
+                    continue
+                if b'X4JF'.startswith(head) and now_m - since < 0.25:
+                    continue
+                self.probing.remove(entry)
+                self._begin_lobby(sock, peer)
+            elif self.key and now_m - since >= 0.15:
+                # Server-key lobby clients wait for {'nonce': ...} before speaking; joinfiles sends X4JF immediately.
+                self.probing.remove(entry)
+                self._begin_lobby(sock, peer)
+            elif not self.key and now_m - since > 10:
+                self.probing.remove(entry)
+                sock.close()
         for entry in list(self.pending):
             lines, ip, since, nonce = entry
             for hello in lines.poll():
@@ -1113,12 +1173,12 @@ def lobby_run(o: LobbyOptions, log=print):
                 try:
                     host = Host(address, o.port, token, clients, kit, log)
                 except OSError as error:
-                    show('idle', *idle, f'Cannot host: TCP port {o.port + 1} ({error}).')   # no address on the page: a stream shows it
+                    show('idle', *idle, f'Cannot host: TCP port {o.port} ({error}).')   # no address on the page: a stream shows it
                     continue
                 note = invite(address, o.port, token)
                 if typed:
                     clipboard_set(note)
-                log(f'lobby: hosting on {address}, UDP {o.port} (the session) and TCP {o.port + 1} (the lobby); invite code:\n  {note}')
+                log(f'lobby: hosting on {address}, port {o.port} (TCP+UDP); invite code:\n  {note}')
             elif text and text.startswith('JOIN') and not host and not peer:
                 code = (server[0], server[1], None) if server else parse_invite(text[5:])
                 if not code:
@@ -1128,7 +1188,7 @@ def lobby_run(o: LobbyOptions, log=print):
                 show('joining', f'Joining {"the server" if server else "the host"}...')
                 answer = None
                 try:
-                    sock = socket.create_connection((address, port + 1), timeout=8)
+                    sock = socket.create_connection((address, port), timeout=8)
                     sock.settimeout(8)
                     lines = Lines(sock)
                     if server:   # the server sends a nonce first; the answer proves the kit's key
@@ -1141,7 +1201,7 @@ def lobby_run(o: LobbyOptions, log=print):
                         raise OSError('no answer')
                 except OSError as error:
                     show('idle', *idle, f'Could not reach {"the server" if server else "the host"} ({error}).')
-                    log(f'lobby: could not join {address}:{port + 1}: {error}')
+                    log(f'lobby: could not join {address}:{port}: {error}')
                     continue
                 if isinstance(answer, dict) and answer.get('ok') and 'running' in answer:
                     sock.close()   # this X4 is in the menu for a common load; a running game is joined by x4ls join
@@ -1161,7 +1221,7 @@ def lobby_run(o: LobbyOptions, log=print):
             if host:
                 full = host.poll()
                 names = ', '.join(f'player {k}' for k in sorted(host.players)) or 'nobody yet'
-                show('hosting', f'Hosting on this PC (UDP {o.port}, TCP {o.port + 1}).',
+                show('hosting', f'Hosting on this PC (port {o.port}, TCP+UDP).',
                      f'Invite code (on the clipboard): {note}', f'Joined: {names} ({len(host.players) + 1} of {clients}).',
                      'The game loads when every player has joined.', invite=note)
                 if full:

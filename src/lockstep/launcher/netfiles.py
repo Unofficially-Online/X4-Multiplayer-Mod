@@ -60,9 +60,12 @@ def request_line(token, slot, name, offset=0, nonce=None):
 
 
 class FileHost:
-    """The host's side. allow: a set the host's lobby adds admitted addresses to (read live); slots: the joiners'."""
+    """The host's side. allow: a set the host's lobby adds admitted addresses to (read live); slots: the joiners'.
 
-    def __init__(self, token, port, allow, slots, bind='0.0.0.0'):
+    listen=False creates a socketless service handed connections multiplexed on the host's single TCP port
+    (netlan.GameHost peeking X4NS)."""
+
+    def __init__(self, token, port, allow, slots, bind='0.0.0.0', listen=True):
         if not HEX32.fullmatch(token):
             raise ValueError('the game token is 32 hex digits')
         self.token = token
@@ -74,18 +77,33 @@ class FileHost:
         self.active = 0
         self.served = []
         service = self
-
-        class Handler(socketserver.BaseRequestHandler):
-            def handle(self):
-                service.handle(self.request, self.client_address)
-
-        class Server(socketserver.ThreadingTCPServer):
-            allow_reuse_address = True
-            daemon_threads = True
-
-        self.server = Server((bind, port), Handler)
-        self.port = self.server.server_address[1]
+        self.server = None
         self.thread = None
+        if listen:
+            class Handler(socketserver.BaseRequestHandler):
+                def handle(self):
+                    service.handle(self.request, self.client_address)
+
+            class Server(socketserver.ThreadingTCPServer):
+                allow_reuse_address = True
+                daemon_threads = True
+
+            self.server = Server((bind, port), Handler)
+            self.port = self.server.server_address[1]
+        else:
+            self.port = int(port)
+
+    def serve_connection(self, sock, address):
+        """Serve one already-accepted connection in a daemon thread (used when multiplexed on netlan.GameHost)."""
+        def run():
+            try:
+                self.handle(sock, address)
+            finally:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        threading.Thread(target=run, name='x4mp-session-file', daemon=True).start()
 
     def offer(self, name, path):
         if not NAMES.fullmatch(name):
@@ -97,11 +115,15 @@ class FileHost:
         return entry[1], entry[2]
 
     def start(self):
+        if self.server is None:
+            return self
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': 0.2}, daemon=True)
         self.thread.start()
         return self
 
     def close(self):
+        if self.server is None:
+            return
         self.server.shutdown()
         self.server.server_close()
 

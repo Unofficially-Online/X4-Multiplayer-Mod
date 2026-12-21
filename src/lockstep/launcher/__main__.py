@@ -216,7 +216,7 @@ def main(argv=None):
                                       'choose Join and runs the relay (no X4 needed; Linux or Windows)')
     sv.add_argument('--overlay', type=Path, required=True, help="the kit's play overlay")
     sv.add_argument('--server-file', type=Path, required=True, metavar='server.json', help="the kit's server.json (address, port, key)")
-    sv.add_argument('--bind', default='0.0.0.0', help='the address the lobby (TCP port + 1) and the relay (UDP port) listen on')
+    sv.add_argument('--bind', default='0.0.0.0', help='the address the lobby (TCP) and relay (UDP) listen on')
     sv.add_argument('--load-wait', type=int, default=45, metavar='SECONDS', help='from the last player joining to the common load')
     sv.add_argument('--stall-drop', type=float, default=15, metavar='SECONDS')
     sv.add_argument('--idle-end', type=int, default=420, metavar='SECONDS', help='a game without a step for this long is over')

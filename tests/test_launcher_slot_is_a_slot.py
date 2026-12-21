@@ -280,7 +280,7 @@ class JoinGameLanFlow(FlowCase):
         joiner.request('JOIN')
         late = joiner.take_start(timeout=20)
         self.assertIsNotNone(late, (joiner.state.lines, joiner.logs[-6:]))
-        self.assertEqual((late.slot, late.late, late.files_port), (2, True, self.port + 1))
+        self.assertEqual((late.slot, late.late, late.files_port), (2, True, self.port))
         self.assertEqual(joiner.backend.installed, [])       # no common load: the hot join starts X4 with the join save
         command = self.builds[-1]
         self.assertEqual(command[command.index('--rejoin') + 1], '2,3')   # the joiner's overlay: the same rejoin slots

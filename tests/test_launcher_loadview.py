@@ -245,15 +245,15 @@ class HostLobbyAnswers(unittest.TestCase):
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         try:
-            ask = loadview.ask_host([('127.0.0.1', port + 1)], 'ab' * 16, 2)
+            ask = loadview.ask_host([('127.0.0.1', port)], 'ab' * 16, 2)
             rows = ask(loadview.step_for('build', 4, 40))
             got = {row['slot']: row for row in rows}
             self.assertEqual(loadview.parse_step(got[2]['step'])[0], 'build')
             self.assertEqual(loadview.parse_step(got[1]['step'])[0], 'menu')
-            self.assertIsNone(loadview.ask_host([('127.0.0.1', port + 1)], 'cd' * 16, 2)(None))   # wrong key: refused
-            self.assertIsNone(loadview.ask_host([('127.0.0.1', port + 1)], 'ab' * 16, 1)(None))   # the host's own slot
-            self.assertIsNone(loadview.ask_host([('127.0.0.1', port + 1)], 'é' * 4, 2)(None))     # not ASCII: refused, no error
-            self.assertEqual(len(loadview.ask_host([('127.0.0.1', port + 1)], 'ab' * 16, 3)(None)), 3)   # the host still answers
+            self.assertIsNone(loadview.ask_host([('127.0.0.1', port)], 'cd' * 16, 2)(None))   # wrong key: refused
+            self.assertIsNone(loadview.ask_host([('127.0.0.1', port)], 'ab' * 16, 1)(None))   # the host's own slot
+            self.assertIsNone(loadview.ask_host([('127.0.0.1', port)], 'é' * 4, 2)(None))     # not ASCII: refused, no error
+            self.assertEqual(len(loadview.ask_host([('127.0.0.1', port)], 'ab' * 16, 3)(None)), 3)   # the host still answers
         finally:
             stop.set()
             thread.join(2)
