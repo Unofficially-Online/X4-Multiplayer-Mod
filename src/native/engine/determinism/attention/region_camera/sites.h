@@ -133,7 +133,23 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {X4_ZONE_RENDER_NETWORK_SITE,
          X4_RVA_MASS_TRAFFIC_RENDER_NETWORK,
          RC_TRAFFIC_PASS,
-         {0, 0, 0} RC_PAD_ZERO}};
+         {0, 0, 0} RC_PAD_ZERO},
+        {0xedfa93u,
+         0x14ddc90u,
+         RC_FIELD_FILL,
+         {0, 0, 0} RC_PAD_ZERO}, /* ResourceObjectField::vfunc18 FloatState (yield roll) */
+        {0xeef06bu,
+         0xedd610u,
+         RC_FIELD_FILL,
+         {0, 0, 0} RC_PAD_ZERO}, /* RegionStore::OnResourceAreaActivated -> ResourceObjectField activation */
+        {0xedd6a0u,
+         0x14ddc90u,
+         RC_FIELD_FILL,
+         {0x49, 0x89, 0xd8, 0x4d, 0x89, 0xf9} RC_PAD_ZERO}, /* mov r8, rbx; mov r9, r15 (record, area) */
+        {0xedd8a8u,
+         0x14ddc90u,
+         RC_FIELD_FILL,
+         {0x49, 0x89, 0xd8, 0x4d, 0x89, 0xf9} RC_PAD_ZERO}}; /* mov r8, rbx; mov r9, r15 (object node, area) */
 /* Jumps (7-byte instructions replaced by jmp rel32 + 66 90 into a thunk that resumes at a later address). */
 static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {0x78854au,
@@ -532,7 +548,19 @@ static const rc_pin_t rc_pins[RC_PINS] = {
         {RCF_QUIET_WALK, 0x547u, RC_QUIET_CELLS RC_PADS_ZERO,
          "ab9d4193bf744e4b984aec20fcff6b434e8e78761147c350f5d8c7a121322fb1"},
         {RCF_QUIET_BOUNDS, 0x1bu, RC_QUIET_CELLS RC_PADS_ZERO,
-         "dbe61a15eeac04d8a15ad65e9ab72e27ddf4340a5df1384cd9f526fada43627d"}};
+         "dbe61a15eeac04d8a15ad65e9ab72e27ddf4340a5df1384cd9f526fada43627d"},
+        /* field_fill yield & resource-area activation: vfunc18, 0xeeee60 (split around exact_reciprocal 0xeef026),
+         * 0xedd610, Random::FloatState. */
+        {0xedfa60u, 0x84u, RC_FIELD_FILL RC_PADS_ZERO,
+         "eb574ef0de1540836221d157ae6bf97cf4ca15939ab38087c9533643edcd6122"},
+        {0xeeee60u, 0x1c6u, RC_FIELD_FILL RC_PADS_ZERO,
+         "cf73edacec4138f8c1b77602194cf50848af6ae58571f132a755dec58ea5e271"},
+        {0xeef02eu, 0x134u, RC_FIELD_FILL RC_PADS_ZERO,
+         "7d5646a063f6f3c28dcc454f110250cf7699dc7e72677213ce161adb78ff2052"},
+        {0xedd610u, 0x6efu, RC_FIELD_FILL RC_PADS_ZERO,
+         "32b468da33e5eec0327713813528ffbb085ffee7a436c38fcd8c0afc5f49ea23"},
+        {0x14ddc90u, 0x78u, RC_FIELD_FILL RC_PADS_ZERO,
+         "584854a7bdbf956043c7756157888674152bd0ffc0a307c00f29537332e8780e"}};
 static const char *const rc_group_names[RC_GROUPS] = {
         "region",        "fields",       "traffic",       "effects",       "effect_rows", "highway",
         "scenes",        "context",      "policy",        "shape_refresh", "mining",      "xs_detail",

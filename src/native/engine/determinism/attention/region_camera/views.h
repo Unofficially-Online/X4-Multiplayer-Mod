@@ -127,7 +127,9 @@ static int rc_fill_frame_tls(void *viewpoint, uint64_t tick, unsigned char *tls)
         EnterCriticalSection((LPCRITICAL_SECTION)(entry + 0x8f0));
         unsigned char *const cell = *(unsigned char **)(entry + 0x8e0);
         if (cell && !(*(uint32_t *)(cell + 0x1e4) & 0x20000u)) {
+            rc_yield_ctx.yield_armed = 0;
             c.refresh(entry);
+            rc_yield_ctx.yield_armed = 0;
             InterlockedIncrement64(&rc_fill_cells);
             if (insert && ((char (*)(void *, int32_t, int))rc_fill_slot(cell, 0x1580))(
                                   cell, *(int32_t *)(cell + 0x1ec), 0)) {

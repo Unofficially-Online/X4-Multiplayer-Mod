@@ -3,6 +3,10 @@
 /* field_fill's defines and call table: region_camera/types.h (both builds). */
 #ifndef X4MP_RUST_REGION_CAMERA
 static const rc_fill_calls_t *rc_fill_test; /* tests only: replaces the native functions */
+static rc_shape_rand_fn rc_yield_float_native; /* tests only: replaces Random::FloatState 0x14ddc90 */
+static rc_area_activate_fn rc_area_activate_native; /* tests only: replaces 0xedd610 */
+static rc_area_transform_fn rc_area_transform_native; /* tests only: replaces 0x3dde10 */
+static _Thread_local rc_yield_ctx_t rc_yield_ctx;
 /* Both builds take the test table by value when present. */
 static int rc_fill_view; /* 'view': the fill runs; 'block': only the render pass's insert is closed */
 static volatile LONG64 rc_fill_frames, rc_fill_cells, rc_fill_nodes, rc_fill_spawned;
@@ -22,22 +26,30 @@ static rc_fill_calls_t rc_fill_calls(void) {
     return c;
 }
 /* A node's resource area on a word from its position: the same whatever walks the dirty fields and on
- * whichever thread. */
+ * whichever thread. When an area is found, arm the thread-local yield seed for the vfunc18 roll that
+ * immediately follows in x4_region_entry_refresh (0xee6da1). */
 static void *rc_fill_area_tls(unsigned char *tls, void *sector, float *pos, void *wares, char a, char b,
                               char c, char d, unsigned e, float *factor) {
     const rc_fill_calls_t calls = rc_fill_calls();
     if (!tls) {
+        rc_yield_ctx.yield_armed = 0;
         return calls.area(sector, pos, wares, a, b, c, d, e, factor);
     }
     uint32_t bits[3];
     memcpy(bits, pos, sizeof(bits));
-    const uint64_t word =
-            lockstep_seed(RC_FILL_AREA_DOMAIN, ((uint64_t)bits[0] << 32) | bits[1], bits[2], 0, 0, 0);
+    const uint64_t hi = ((uint64_t)bits[0] << 32) | bits[1];
+    const uint64_t word = lockstep_seed(RC_FILL_AREA_DOMAIN, hi, bits[2], 0, 0, 0);
     uint64_t saved;
     memcpy(&saved, tls + 0x318, 8);
     memcpy(tls + 0x318, &word, 8);
     void *const area = calls.area(sector, pos, wares, a, b, c, d, e, factor);
     memcpy(tls + 0x318, &saved, 8);
+    if (area) {
+        rc_yield_ctx.yield_seed = lockstep_seed(RC_FILL_YIELD_DOMAIN, hi, bits[2], 0, 0, 0);
+        rc_yield_ctx.yield_armed = 1;
+    } else {
+        rc_yield_ctx.yield_armed = 0;
+    }
     return area;
 }
 static void *rc_fill_area(void *sector, float *pos, void *wares, char a, char b, char c, char d, unsigned e,
@@ -46,11 +58,120 @@ static void *rc_fill_area(void *sector, float *pos, void *wares, char a, char b,
     void **tls = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
     return rc_fill_area_tls(tls ? (unsigned char *)tls[0] : NULL, sector, pos, wares, a, b, c, d, e, factor);
 }
+/* Stub 71 (0xedfa93 in ResourceObjectField::vfunc18 0xedfa60): consume the armed position/item yield seed on
+ * a local RNG word so heap-pointer field/list order never leaks through TLS+0x318. */
+static float rc_fill_yield_float(void *state, float range) {
+    InterlockedIncrement64(&rc_stub_calls[RC_FILL_YIELD_CALL]);
+    const rc_shape_rand_fn native =
+            rc_yield_float_native ? rc_yield_float_native
+                                  : (rc_shape_rand_fn)(void *)(X4P(rc_calls[RC_FILL_YIELD_CALL].target));
+    if (rc_yield_ctx.yield_armed) {
+        rc_yield_ctx.yield_armed = 0;
+        uint64_t word = rc_yield_ctx.yield_seed;
+        return native(&word, range);
+    }
+    return native(state, range);
+}
+/* Stub 72 (0xeef06b in 0xeeee60): wrap ResourceObjectField resource-area activation (0xedd610) with per-item
+ * context and preserve TLS+0x318 so entry+0x10 Field* heap order cannot leak between fields or past the event. */
+static void rc_area_activate_tls(unsigned char *tls, void *field, void *area, void *list_ptr, void *cell,
+                                 void *aabb) {
+    const rc_area_activate_fn native =
+            rc_area_activate_native ? rc_area_activate_native
+                                    : (rc_area_activate_fn)(void *)(X4P(rc_calls[RC_AREA_ACTIVATE_CALL].target));
+    const rc_yield_ctx_t prev = rc_yield_ctx;
+    rc_yield_ctx_t next;
+    memset(&next, 0, sizeof(next));
+    if (area && aabb) {
+        next.area_active = 1;
+        next.area_tick = stats.issued;
+        memcpy(&next.area_sector, (const unsigned char *)area + 0x38, sizeof(next.area_sector));
+        memcpy(next.area_pos, (const unsigned char *)area + 0x40, sizeof(next.area_pos));
+        memcpy(next.cell_pos, (const unsigned char *)aabb + 0x10, sizeof(next.cell_pos));
+    }
+    rc_yield_ctx = next;
+    uint64_t saved = 0;
+    if (tls) {
+        memcpy(&saved, tls + 0x318, 8);
+    }
+    native(field, area, list_ptr, cell, aabb);
+    if (tls) {
+        memcpy(tls + 0x318, &saved, 8);
+    }
+    rc_yield_ctx = prev;
+}
+static void rc_area_activate(void *field, void *area, void *list_ptr, void *cell, void *aabb) {
+    InterlockedIncrement64(&rc_stub_calls[RC_AREA_ACTIVATE_CALL]);
+    void **tls = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    rc_area_activate_tls(tls ? (unsigned char *)tls[0] : NULL, field, area, list_ptr, cell, aabb);
+}
+/* Keyed probability + armed yield seed for one item in 0xedd610, independent of field/list heap order. */
+static float rc_area_item_prob(void *state, float range, const uint32_t item_pos[3], uint64_t prob_domain,
+                               uint64_t yield_domain) {
+    const rc_shape_rand_fn native =
+            rc_yield_float_native ? rc_yield_float_native
+                                  : (rc_shape_rand_fn)(void *)(X4P(rc_calls[RC_FILL_YIELD_CALL].target));
+    const uint64_t a = ((uint64_t)item_pos[0] << 32) | item_pos[1];
+    const uint64_t b = ((uint64_t)item_pos[2] << 32) | rc_yield_ctx.cell_pos[0];
+    const uint64_t c = ((uint64_t)rc_yield_ctx.cell_pos[1] << 32) | rc_yield_ctx.cell_pos[2];
+    const uint64_t d = ((uint64_t)rc_yield_ctx.area_pos[0] << 32) | rc_yield_ctx.area_pos[1];
+    const uint64_t e = ((uint64_t)rc_yield_ctx.area_pos[2] << 32) ^ rc_yield_ctx.area_tick;
+    uint64_t prob_word = lockstep_seed(prob_domain, a, b, c, d, e);
+    rc_yield_ctx.yield_seed = lockstep_seed(yield_domain, a, b, c, d, e);
+    rc_yield_ctx.yield_armed = 1;
+    (void)state;
+    return native(&prob_word, range);
+}
+/* Stub 73 (0xedd6a0 in 0xedd610 Loop 1): unspawned record probability roll; arms vfunc18 yield seed. */
+static float rc_area_rec_prob(void *state, float range, void *node, void *area) {
+    InterlockedIncrement64(&rc_stub_calls[RC_AREA_REC_PROB_CALL]);
+    if (!rc_yield_ctx.area_active || !node || !area) {
+        rc_yield_ctx.yield_armed = 0;
+        const rc_shape_rand_fn native =
+                rc_yield_float_native ? rc_yield_float_native
+                                      : (rc_shape_rand_fn)(void *)(X4P(rc_calls[RC_AREA_REC_PROB_CALL].target));
+        return native(state, range);
+    }
+    uint32_t rec_pos[3];
+    memcpy(rec_pos, (const unsigned char *)node + 0x10, sizeof(rec_pos));
+    return rc_area_item_prob(state, range, rec_pos, RC_AREA_REC_PROB_DOMAIN, RC_AREA_REC_YIELD_DOMAIN);
+}
+/* Stub 74 (0xedd8a8 in 0xedd610 Loop 2): spawned live object probability roll; arms vfunc18 yield seed. */
+static float rc_area_obj_prob(void *state, float range, void *node, void *area) {
+    InterlockedIncrement64(&rc_stub_calls[RC_AREA_OBJ_PROB_CALL]);
+    if (!rc_yield_ctx.area_active || !node || !area) {
+        rc_yield_ctx.yield_armed = 0;
+        const rc_shape_rand_fn native =
+                rc_yield_float_native ? rc_yield_float_native
+                                      : (rc_shape_rand_fn)(void *)(X4P(rc_calls[RC_AREA_OBJ_PROB_CALL].target));
+        return native(state, range);
+    }
+    void *obj = NULL;
+    memcpy(&obj, (const unsigned char *)node + 0x10, sizeof(obj));
+    if (!obj) {
+        rc_yield_ctx.yield_armed = 0;
+        const rc_shape_rand_fn native =
+                rc_yield_float_native ? rc_yield_float_native
+                                      : (rc_shape_rand_fn)(void *)(X4P(rc_calls[RC_AREA_OBJ_PROB_CALL].target));
+        return native(state, range);
+    }
+    const rc_area_transform_fn transform =
+            rc_area_transform_native ? rc_area_transform_native
+                                     : (rc_area_transform_fn)(void *)(X4P(RCF_QUIET_TRANSFORM));
+    __declspec(align(16)) float m[16];
+    memcpy(m, rc_identity, sizeof(m));
+    transform(obj, m, rc_yield_ctx.area_sector, 0);
+    uint32_t obj_pos[3];
+    memcpy(obj_pos, m, sizeof(obj_pos));
+    return rc_area_item_prob(state, range, obj_pos, RC_AREA_OBJ_PROB_DOMAIN, RC_AREA_OBJ_YIELD_DOMAIN);
+}
 /* The render pass's refresh: with the fill running it has done this frame's already. */
 static void rc_fill_render_refresh(void *entry) {
     InterlockedIncrement64(&rc_stub_calls[RC_FILL_REFRESH_CALL]);
     if (!rc_fill_view) {
+        rc_yield_ctx.yield_armed = 0;
         rc_fill_calls().refresh(entry);
+        rc_yield_ctx.yield_armed = 0;
     }
 }
 static void *rc_fill_slot(void *object, unsigned offset) {

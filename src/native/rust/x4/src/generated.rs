@@ -36800,6 +36800,12 @@ pub mod field {
             /// unverified: a field's object removal (RCF_FIELD_REMOVE_OBJECT)
             pub const REMOVE_OBJECT_EDC9A0: Function =
                 Function::new(0xedc9a0, 0x0, c"", c"field.remove_object_edc9a0");
+            /// unverified: U::Regions::ResourceObjectField::vfunc18 yield roll (group field_fill)
+            pub const RESOURCE_OBJECT_FIELD_YIELD: Function =
+                Function::new(0xedfa60, 0x84, c"eb574ef0de1540836221d157ae6bf97cf4ca15939ab38087c9533643edcd6122", c"field.resource_object_field_yield");
+            /// unverified: U::Regions::ResourceObjectField resource-area activation pass (group field_fill)
+            pub const RESOURCE_OBJECT_FIELD_AREA_ACTIVATE: Function =
+                Function::new(0xedd610, 0x6ef, c"32b468da33e5eec0327713813528ffbb085ffee7a436c38fcd8c0afc5f49ea23", c"field.resource_object_field_area_activate");
         }
         pub mod pin {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -36845,6 +36851,33 @@ pub mod field {
                 &[],
                 None,
                 0xeed700,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 71: e8 call of Random::FloatState (0x14ddc90) in ResourceObjectField::vfunc18 (group field_fill)
+            pub const RESOURCE_OBJECT_FIELD_YIELD_FLOAT_SITE: Site = Site::new(
+                0xedfa93,
+                &[],
+                Some(&crate::generated::field::proposed::function::RESOURCE_OBJECT_FIELD_YIELD),
+                0x14ddc90,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 73: e8 call of Random::FloatState (0x14ddc90) for unspawned records (group field_fill)
+            pub const RESOURCE_OBJECT_FIELD_AREA_RECORD_PROB_SITE: Site = Site::new(
+                0xedd6a0,
+                &[],
+                Some(&crate::generated::field::proposed::function::RESOURCE_OBJECT_FIELD_AREA_ACTIVATE),
+                0x14ddc90,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 74: e8 call of Random::FloatState (0x14ddc90) for spawned objects (group field_fill)
+            pub const RESOURCE_OBJECT_FIELD_AREA_OBJECT_PROB_SITE: Site = Site::new(
+                0xedd8a8,
+                &[],
+                Some(&crate::generated::field::proposed::function::RESOURCE_OBJECT_FIELD_AREA_ACTIVATE),
+                0x14ddc90,
                 SiteKind::Call,
                 0x00,
             );
@@ -52412,6 +52445,27 @@ pub mod region_store {
             /// unverified: a cell given up (mark region_entry_reset)
             pub const ENTRY_RESET: Function =
                 Function::new(0xee5eb0, 0x0, c"", c"region_store.entry_reset");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: pin 0x1c6 bytes of 0xeeee60 before exact_reciprocal window at 0xeef026 (group field_fill)
+            pub const AREA_ACTIVATE_HEAD_BLOCK: Function =
+                Function::new(0xeeee60, 0x1c6, c"cf73edacec4138f8c1b77602194cf50848af6ae58571f132a755dec58ea5e271", c"region_store.area_activate_head_block");
+            /// unverified: pin 0x134 bytes of 0xeeee60 after exact_reciprocal window at 0xeef026 (group field_fill)
+            pub const AREA_ACTIVATE_TAIL_BLOCK: Function =
+                Function::new(0xeef02e, 0x134, c"7d5646a063f6f3c28dcc454f110250cf7699dc7e72677213ce161adb78ff2052", c"region_store.area_activate_tail_block");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: call 72: e8 call of ResourceObjectField area activation 0xedd610 (group field_fill)
+            pub const AREA_ACTIVATE_FIELD_SITE: Site = Site::new(
+                0xeef06b,
+                &[],
+                None,
+                0xedd610,
+                SiteKind::Call,
+                0x00,
+            );
         }
     }
 }

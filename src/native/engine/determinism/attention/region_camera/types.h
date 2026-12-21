@@ -32,8 +32,8 @@ _Static_assert(VIEW_MAX == 8u && RC_K_BLOCK(VIEW_MAX) == RC_PAGE_SIZE, "one stan
 #endif
 /* policy thunks on the stub page, RC_THUNK_SIZE apart, after the calls' 0x20 bytes each */
 #ifndef X4MP_RUST_REGION_CAMERA
-#define RC_THUNKS 0x900u
-#define RC_JUMP_STUBS 0x1000u /* jump thunks (rc_jumps) on the stub page, 0x80 apart */
+#define RC_THUNKS 0xa00u
+#define RC_JUMP_STUBS 0x1100u /* jump thunks (rc_jumps) on the stub page, 0x80 apart */
 #define RC_MINING_STOP 166u
 #define RC_XS_STOP 167u
 #define RC_PROBE_STOP 168u
@@ -113,10 +113,14 @@ enum {
 #define RC_EFFECT_DISTANCE 0.5f
 #define RC_SITES 26u
 #include "x4/ui/traffic_hook.h"
-#define RC_CALLS 71u
+#define RC_CALLS 75u
 #define RC_SCAN_CALL 68u /* 0xee92ff in 0xee7290's candidate loop: 0x768f40(region, &position) (field_scan) */
 #define RC_FILL_AREA_CALL 42u /* 0xee6d32 in the refresh 0xee6a80: 0x78a690, a node's resource area */
 #define RC_FILL_REFRESH_CALL 43u /* 0xeeb98a in the render pass 0xeeb650: the refresh 0xee6a80 */
+#define RC_FILL_YIELD_CALL 71u /* 0xedfa93 in ResourceObjectField::vfunc18 0xedfa60: FloatState 0x14ddc90 */
+#define RC_AREA_ACTIVATE_CALL 72u /* 0xeef06b in 0xeeee60: ResourceObjectField area activation 0xedd610 */
+#define RC_AREA_REC_PROB_CALL 73u /* 0xedd6a0 in 0xedd610: FloatState 0x14ddc90 (unspawned records) */
+#define RC_AREA_OBJ_PROB_CALL 74u /* 0xedd8a8 in 0xedd610: FloatState 0x14ddc90 (spawned objects) */
 #define RC_VIEW_STEP_CALL 41u /* 0x9fe48b in UniverseFrameUpdate: Scene::Step of B */
 #define RC_VIEW_ANCHOR_CALL 54u /* 0x97e4f9 in 0x97dff0: Scene anchor 0xbd410(scene, &zone, rebase) */
 #define RC_SOUND_CALL 39u /* 39 0x14eefdf FloatState, 40 0x14eeee5 the choice 0x14f2550, both in 0x14eed60 */
@@ -144,7 +148,7 @@ enum {
 #define RC_ZONE_TEST_CALL 12u /* 0x83f26f in 0x83ef20: 0x3e35d0, component vs camera (view caches) */
 /* 0x8ab419 in 0x8ab1e0: 0x979ef0, the camera in the frame zone (view caches) */
 #define RC_LANE_CAMERA_CALL 13u
-#define RC_PINS 163u
+#define RC_PINS 168u
 #define RC_THUNK_SITES 10u
 #define RC_CONTEXT_CALL 11u /* index of SetParent's 0x97dff0 call in rc_calls */
 #define RC_EFFECT_ROW_RING 65536u
@@ -256,8 +260,24 @@ typedef float (*rc_rsim_distance_fn)(void *, float *, void *, uint32_t, uint64_t
 #define RC_FILL_ENTRIES 8192u
 #define RC_FILL_DOMAIN 0x58344c4649454c44ULL
 #define RC_FILL_AREA_DOMAIN 0x58344c4641524541ULL
+#define RC_FILL_YIELD_DOMAIN 0x58344c465949454cULL
+#define RC_AREA_REC_PROB_DOMAIN 0x58344c415250524fULL
+#define RC_AREA_REC_YIELD_DOMAIN 0x58344c4152594c44ULL
+#define RC_AREA_OBJ_PROB_DOMAIN 0x58344c414f50524fULL
+#define RC_AREA_OBJ_YIELD_DOMAIN 0x58344c414f594c44ULL
+typedef void (*rc_area_activate_fn)(void *, void *, void *, void *, void *);
+typedef void (*rc_area_transform_fn)(void *, float *, void *, unsigned char);
 #endif
 #ifndef X4MP_RUST_REGION_CAMERA /* the shells define it while the module is Rust (c_api.rs layouts) */
+typedef struct {
+    uint64_t yield_seed;
+    uint64_t area_tick;
+    void *area_sector;
+    uint32_t cell_pos[3];
+    uint32_t area_pos[3];
+    uint32_t yield_armed;
+    uint32_t area_active;
+} rc_yield_ctx_t;
 typedef struct {
     void (*position)(void *record, float *out, void *zone, void *cell, unsigned char late);
     void *(*emplace)(void *tree, void *out, void *hint, void **key, void *record);

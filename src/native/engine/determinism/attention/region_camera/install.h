@@ -212,7 +212,11 @@ static void *rc_stub_target(unsigned i) {
                                      (void *)rc_ev_entry,
                                      (void *)fsc_density,
                                      (void *)tk_distance,
-                                     (void *)tp_render};
+                                     (void *)tp_render,
+                                     (void *)rc_fill_yield_float,
+                                     (void *)rc_area_activate,
+                                     (void *)rc_area_rec_prob,
+                                     (void *)rc_area_obj_prob};
     return i < RC_CALLS ? targets[i] : NULL;
 }
 /* Bytes before the stub's jump: the call's move, if any. */

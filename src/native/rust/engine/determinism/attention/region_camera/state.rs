@@ -15,8 +15,8 @@ use x4::{Address, AtomicI32, AtomicI64, AtomicU32, CText, Cell};
 use super::highway::highway_rows_log::HwRow;
 use super::stores::store_cells_count::FsCell;
 use super::types::{
-    CALLS, EFFECT_ROWS, FILL_ENTRIES, FS_LISTED, HWROW_RING, JUMPS, PICK_ROWS, PROBE_SITES, SHAPE_KEYS,
-    SITES, STANDINS, stop,
+    AreaActivateFn, AreaTransformFn, CALLS, EFFECT_ROWS, FILL_ENTRIES, FS_LISTED, HWROW_RING, JUMPS,
+    PICK_ROWS, PROBE_SITES, SHAPE_KEYS, SITES, STANDINS, stop,
 };
 
 /// X4's camera offset of an effect (C's rc_effect_native's type: 0x9fcb90).
@@ -294,6 +294,12 @@ pub struct State {
     pub hw_now_test: Cell<*const f64>,
     /// Optional test functions copied before filling the field.
     pub fill_test: Cell<*const FillCalls>,
+    /// Tests only: FloatState in place of X4's 0x14ddc90 for yield/area activation (C's rc_yield_float_native).
+    pub yield_float_native: Cell<Option<RandFn>>,
+    /// Tests only: ResourceObjectField area activation in place of X4's 0xedd610 (C's rc_area_activate_native).
+    pub area_activate_native: Cell<Option<AreaActivateFn>>,
+    /// Tests only: published transform in place of X4's 0x3dde10 (C's rc_area_transform_native).
+    pub area_transform_native: Cell<Option<AreaTransformFn>>,
     /// field_fill 'view' (the fill runs) or 'block' (only the render pass's insert closed) (C's rc_fill_view).
     pub fill_view: Cell<i32>,
     /// Fill frames run (Interlocked; C's rc_fill_frames).
@@ -490,6 +496,9 @@ pub static STATE: State = State {
     hw_set_native: Cell::new(None),
     hw_now_test: Cell::new(core::ptr::null()),
     fill_test: Cell::new(core::ptr::null()),
+    yield_float_native: Cell::new(None),
+    area_activate_native: Cell::new(None),
+    area_transform_native: Cell::new(None),
     fill_view: Cell::new(0),
     fill_frames: AtomicI64::new(0),
     fill_cells: AtomicI64::new(0),

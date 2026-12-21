@@ -38,6 +38,8 @@ const RBP_TO_R8: [u8; 6] = [0x49, 0x89, 0xe8, 0, 0, 0];
 const RSI_TO_R8: [u8; 6] = [0x49, 0x89, 0xf0, 0, 0, 0];
 /// Field scan frame and field in R8 and R9.
 const SCAN_ARGUMENTS: [u8; 6] = [0x49, 0x89, 0xe0, 0x4d, 0x89, 0xe9];
+/// RBX (record/object node) to R8 and R15 (resource area) to R9.
+const RBX_TO_R8_R15_TO_R9: [u8; 6] = [0x49, 0x89, 0xd8, 0x4d, 0x89, 0xf9];
 
 /// Loads in the order of the policy thunks. Read-only after initialization.
 #[rustfmt::skip]
@@ -150,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 71]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 75]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -251,6 +253,10 @@ pub static CALL_SITES: Cell<[CallSite; 71]> = Cell::new([
         group::TRAFFIC_ROWS, NO_MOVE),
     direct(0x0084_2a58, data::mass_traffic::proposed::function::RENDER_NETWORK.rva,
         group::TRAFFIC_PASS, NO_MOVE),
+    call(&data::field::proposed::site::RESOURCE_OBJECT_FIELD_YIELD_FLOAT_SITE, group::FIELD_FILL, NO_MOVE),
+    call(&data::region_store::proposed::site::AREA_ACTIVATE_FIELD_SITE, group::FIELD_FILL, NO_MOVE),
+    call(&data::field::proposed::site::RESOURCE_OBJECT_FIELD_AREA_RECORD_PROB_SITE, group::FIELD_FILL, RBX_TO_R8_R15_TO_R9),
+    call(&data::field::proposed::site::RESOURCE_OBJECT_FIELD_AREA_OBJECT_PROB_SITE, group::FIELD_FILL, RBX_TO_R8_R15_TO_R9),
 ]);
 
 /// Jumps in the order checked by the ownership pass. Read-only after initialization.
@@ -310,7 +316,7 @@ pub static JUMP_SITES: Cell<[JumpSite; 10]> = Cell::new([
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 163]> = Cell::new([
+pub static PINS: Cell<[Pin; 168]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -480,6 +486,11 @@ pub static PINS: Cell<[Pin; 163]> = Cell::new([
     pin(&data::lib::proposed::pin::RETURN_FALSE, group::FIELD_SCAN),
     pin(&data::region::proposed::pin::GENERATE_ENTRY_QUIET_WALK_BLOCK, group::QUIET_CELLS),
     pin(&data::region::proposed::pin::GET_BOUNDS, group::QUIET_CELLS),
+    pin(&data::field::proposed::function::RESOURCE_OBJECT_FIELD_YIELD, group::FIELD_FILL),
+    pin(&data::region_store::proposed::pin::AREA_ACTIVATE_HEAD_BLOCK, group::FIELD_FILL),
+    pin(&data::region_store::proposed::pin::AREA_ACTIVATE_TAIL_BLOCK, group::FIELD_FILL),
+    pin(&data::field::proposed::function::RESOURCE_OBJECT_FIELD_AREA_ACTIVATE, group::FIELD_FILL),
+    pin(&data::random::proposed::pin::FLOAT_RANGE_WHOLE, group::FIELD_FILL),
 ]);
 
 /// Names used by the status row. Read-only after initialization.

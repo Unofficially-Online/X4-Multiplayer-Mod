@@ -66811,6 +66811,12 @@ void x4rahead_c_zone(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_REGION_CAMERA
+void x4rc_c_YIELD_CTX_at(void);
+void x4rc_c_YIELD_CTX_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_REGION_CAMERA
 void x4rc_c_accept_ui(void);
 void x4rc_c_accept_ui(void) {
     __builtin_trap();

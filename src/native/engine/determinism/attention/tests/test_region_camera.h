@@ -3028,6 +3028,79 @@ static void test_ff_consume(void) {
         *(uint64_t *)(test_ff_fields[k] + 0x78) = 0;
     }
 }
+static uint64_t test_ff_yield_word;
+static float test_ff_yield_float(void *state, float range) {
+    uint64_t w = 0;
+    memcpy(&w, state, 8);
+    test_ff_yield_word = w;
+    w += 1;
+    memcpy(state, &w, 8);
+    return ((float)(uint32_t)test_ff_yield_word / 4294967296.0f) * range;
+}
+static unsigned char test_ff_obj_a[0x40], test_ff_obj_b[0x40];
+static void test_ff_area_transform(void *obj, float *out, void *sector, unsigned char late) {
+    (void)sector;
+    (void)late;
+    if (obj == test_ff_obj_a) {
+        out[0] = 11.0f;
+        out[1] = 22.0f;
+        out[2] = 33.0f;
+    } else {
+        out[0] = 44.0f;
+        out[1] = 55.0f;
+        out[2] = 66.0f;
+    }
+}
+static int test_ff_activate_order;
+static float test_ff_activate_out[4];
+static uint64_t test_ff_activate_words[4];
+static void test_ff_area_activate_cb(void *field, void *area, void *list_ptr, void *cell, void *aabb) {
+    (void)field;
+    (void)list_ptr;
+    (void)cell;
+    (void)aabb;
+    /* Simulate 2 unspawned records and 2 live objects visited in either forward or reversed heap order. */
+    unsigned char rec0[0x30] = {0}, rec1[0x30] = {0};
+    const float r0[3] = {1.5f, -2.5f, 3.5f}, r1[3] = {7.5f, 8.5f, -9.5f};
+    memcpy(rec0 + 0x10, r0, 12);
+    memcpy(rec1 + 0x10, r1, 12);
+    unsigned char obj0[0x20] = {0}, obj1[0x20] = {0};
+    void *pa = test_ff_obj_a, *pb = test_ff_obj_b;
+    memcpy(obj0 + 0x10, &pa, 8);
+    memcpy(obj1 + 0x10, &pb, 8);
+    uint64_t tls_word = test_ff_activate_order ? 0xaaaa1111ULL : 0xbbbb2222ULL;
+    memcpy(test_ff_tls + 0x318, &tls_word, 8);
+    if (!test_ff_activate_order) {
+        test_ff_activate_out[0] = rc_area_rec_prob(test_ff_tls + 0x318, 1.0f, rec0, area);
+        test_ff_activate_words[0] = test_ff_yield_word;
+        test_ff_activate_out[1] = rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_words[1] = test_ff_yield_word;
+        (void)rc_area_rec_prob(test_ff_tls + 0x318, 1.0f, rec1, area);
+        (void)rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_out[2] = rc_area_obj_prob(test_ff_tls + 0x318, 1.0f, obj0, area);
+        test_ff_activate_words[2] = test_ff_yield_word;
+        test_ff_activate_out[3] = rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_words[3] = test_ff_yield_word;
+        (void)rc_area_obj_prob(test_ff_tls + 0x318, 1.0f, obj1, area);
+        (void)rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+    } else {
+        (void)rc_area_rec_prob(test_ff_tls + 0x318, 1.0f, rec1, area);
+        (void)rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_out[0] = rc_area_rec_prob(test_ff_tls + 0x318, 1.0f, rec0, area);
+        test_ff_activate_words[0] = test_ff_yield_word;
+        test_ff_activate_out[1] = rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_words[1] = test_ff_yield_word;
+        (void)rc_area_obj_prob(test_ff_tls + 0x318, 1.0f, obj1, area);
+        (void)rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_out[2] = rc_area_obj_prob(test_ff_tls + 0x318, 1.0f, obj0, area);
+        test_ff_activate_words[2] = test_ff_yield_word;
+        test_ff_activate_out[3] = rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        test_ff_activate_words[3] = test_ff_yield_word;
+    }
+    /* Deliberately dirty TLS+0x318 inside 0xedd610 so we verify rc_area_activate_tls restores it. */
+    uint64_t dirty = 0xdeadbeefcafebabeULL;
+    memcpy(test_ff_tls + 0x318, &dirty, 8);
+}
 static void test_rc_field_fill(void) {
     static const rc_fill_calls_t calls = {test_ff_position, test_ff_emplace, test_ff_node, test_ff_construct,
                                           test_ff_release,  test_ff_refresh, test_ff_area};
@@ -3294,6 +3367,68 @@ static void test_rc_field_fill(void) {
     assert(rc_fill_area_tls(NULL, test_ff_zone, pos, test_ff_view, 1, 2, 3, 4, 5, test_ff_at) ==
                    test_ff_cell[0] &&
            test_ff_area_word == other_word);
+    /* Bug A (0xee6da1 -> 0xedfa93): rc_fill_area_tls arms a position-keyed yield seed consumed once by
+     * rc_fill_yield_float without mutating TLS+0x318; NULL tls or render refresh clears the armed flag. */
+    {
+        rc_yield_float_native = test_ff_yield_float;
+        uint64_t caller_word = 0x1122334455667788ULL;
+        memcpy(test_ff_tls + 0x318, &caller_word, 8);
+        assert(rc_fill_area_tls(test_ff_tls, test_ff_zone, pos, test_ff_view, 1, 2, 3, 4, 5, test_ff_at) ==
+               test_ff_cell[0]);
+        const float y1 = rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        const uint64_t expected_yword =
+                lockstep_seed(RC_FILL_YIELD_DOMAIN, ((uint64_t)bits[0] << 32) | bits[1], bits[2], 0, 0, 0);
+        assert(test_ff_yield_word == expected_yword);
+        memcpy(&after, test_ff_tls + 0x318, 8);
+        assert(after == caller_word);
+        /* A second un-armed call falls through to caller_word and advances it. */
+        (void)rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        assert(test_ff_yield_word == caller_word);
+        memcpy(&after, test_ff_tls + 0x318, 8);
+        assert(after == caller_word + 1);
+        /* Different incoming TLS+0x318 still yields bit-identical result for the same pos. */
+        uint64_t diff_word = 0x9988776655443322ULL;
+        memcpy(test_ff_tls + 0x318, &diff_word, 8);
+        assert(rc_fill_area_tls(test_ff_tls, test_ff_zone, pos, test_ff_view, 1, 2, 3, 4, 5, test_ff_at) ==
+               test_ff_cell[0]);
+        const float y2 = rc_fill_yield_float(test_ff_tls + 0x318, 0.5f);
+        assert(memcmp(&y1, &y2, 4) == 0 && test_ff_yield_word == expected_yword);
+        memcpy(&after, test_ff_tls + 0x318, 8);
+        assert(after == diff_word);
+        /* Bug B (0xeef06b -> 0xedd610 -> 0xedd6a0 / 0xedd8a8 / 0xedfa93): order-independent across records
+         * and live objects, domain-separated between prob and yield, and restores TLS+0x318 on exit. */
+        rc_area_activate_native = test_ff_area_activate_cb;
+        rc_area_transform_native = test_ff_area_transform;
+        unsigned char area[0x90] = {0}, aabb[0x30] = {0};
+        void *fake_sector = test_ff_zone;
+        const float area_pos[3] = {100.0f, -200.0f, 300.0f}, cell_pos[3] = {500.0f, 600.0f, 700.0f};
+        memcpy(area + 0x38, &fake_sector, 8);
+        memcpy(area + 0x40, area_pos, 12);
+        memcpy(aabb + 0x10, cell_pos, 12);
+        const uint64_t saved_issued = stats.issued;
+        stats.issued = 118800;
+        const uint64_t saved_tls_before = 0xabcdef0123456789ULL;
+        memcpy(test_ff_tls + 0x318, &saved_tls_before, 8);
+        test_ff_activate_order = 0;
+        rc_area_activate_tls(test_ff_tls, test_ff_fields[0], area, test_ff_tree[0], test_ff_cell[0], aabb);
+        memcpy(&after, test_ff_tls + 0x318, 8);
+        assert(after == saved_tls_before);
+        float fwd_out[4];
+        uint64_t fwd_words[4];
+        memcpy(fwd_out, test_ff_activate_out, sizeof(fwd_out));
+        memcpy(fwd_words, test_ff_activate_words, sizeof(fwd_words));
+        assert(fwd_words[0] != fwd_words[1] && fwd_words[2] != fwd_words[3] && fwd_words[0] != fwd_words[2]);
+        test_ff_activate_order = 1;
+        rc_area_activate_tls(test_ff_tls, test_ff_fields[0], area, test_ff_tree[0], test_ff_cell[0], aabb);
+        memcpy(&after, test_ff_tls + 0x318, 8);
+        assert(after == saved_tls_before);
+        assert(memcmp(fwd_out, test_ff_activate_out, sizeof(fwd_out)) == 0);
+        assert(memcmp(fwd_words, test_ff_activate_words, sizeof(fwd_words)) == 0);
+        stats.issued = saved_issued;
+        rc_area_activate_native = NULL;
+        rc_area_transform_native = NULL;
+        rc_yield_float_native = NULL;
+    }
     /* The render pass's refresh: nothing while the fill runs, the native one in 'block'. */
     test_ff_refreshes = 0;
     rc_fill_view = 1;

@@ -31338,6 +31338,14 @@ X4_API unsigned x4rc_c_stop_reason(void);
 X4_API unsigned x4rc_c_stop_reason(void) {
     return rc_stop;
 }
+X4_API size_t x4rc_c_YIELD_CTX_at(void);
+X4_API size_t x4rc_c_YIELD_CTX_at(void) {
+    rc_yield_ctx_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(rc_yield_ctx), __typeof__(*typed)),
+                   "c_api.rs c_vars YIELD_CTX: not the type of rc_yield_ctx");
+    (void)typed;
+    return (size_t)((unsigned char *)&(rc_yield_ctx) - x4c_tls_block());
+}
 #endif
 
 /* ---- determinism/physics/body_pose ---- */

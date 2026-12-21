@@ -4218,8 +4218,17 @@ int64_t x4rc_const_RC_MINING(void);
 int64_t x4rc_const_RC_XS(void);
 int64_t x4rc_const_RC_FILL_AREA_CALL(void);
 int64_t x4rc_const_RC_FILL_REFRESH_CALL(void);
+int64_t x4rc_const_RC_FILL_YIELD_CALL(void);
+int64_t x4rc_const_RC_AREA_ACTIVATE_CALL(void);
+int64_t x4rc_const_RC_AREA_REC_PROB_CALL(void);
+int64_t x4rc_const_RC_AREA_OBJ_PROB_CALL(void);
 int64_t x4rc_const_RC_FILL_AREA_DOMAIN(void);
 int64_t x4rc_const_RC_FILL_DOMAIN(void);
+int64_t x4rc_const_RC_FILL_YIELD_DOMAIN(void);
+int64_t x4rc_const_RC_AREA_REC_PROB_DOMAIN(void);
+int64_t x4rc_const_RC_AREA_REC_YIELD_DOMAIN(void);
+int64_t x4rc_const_RC_AREA_OBJ_PROB_DOMAIN(void);
+int64_t x4rc_const_RC_AREA_OBJ_YIELD_DOMAIN(void);
 int64_t x4rc_const_RC_FILL_ENTRIES(void);
 int64_t x4rc_const_RC_FV_OFFSET_CALL(void);
 int64_t x4rc_const_RC_FV_GTR_CALL(void);
@@ -4239,6 +4248,7 @@ uint64_t x4rc_layout_rc_pin_t(uint32_t index);
 uint64_t x4rc_layout_rc_effect_row_t(uint32_t index);
 uint64_t x4rc_layout_rc_pose_entry(uint32_t index);
 uint64_t x4rc_layout_rc_pose_copy(uint32_t index);
+uint64_t x4rc_layout_rc_yield_ctx_t(uint32_t index);
 uint64_t x4rc_layout_rc_fill_calls_t(uint32_t index);
 uint64_t x4rc_layout_rc_pick_row_t(uint32_t index);
 uint64_t x4rc_layout_rc_fs_cell_t(uint32_t index);
@@ -42656,6 +42666,26 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4rc_const_RC_FILL_YIELD_CALL() != X4_RUST_CONST_BITS(RC_FILL_YIELD_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_FILL_YIELD_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_ACTIVATE_CALL() != X4_RUST_CONST_BITS(RC_AREA_ACTIVATE_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_ACTIVATE_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_REC_PROB_CALL() != X4_RUST_CONST_BITS(RC_AREA_REC_PROB_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_REC_PROB_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_OBJ_PROB_CALL() != X4_RUST_CONST_BITS(RC_AREA_OBJ_PROB_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_OBJ_PROB_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4rc_const_RC_FILL_AREA_DOMAIN() != X4_RUST_CONST_BITS(RC_FILL_AREA_DOMAIN)) {
         printf("rust shells: determinism/attention/region_camera: RC_FILL_AREA_DOMAIN differs from C's\n");
         abort();
@@ -42663,6 +42693,31 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4rc_const_RC_FILL_DOMAIN() != X4_RUST_CONST_BITS(RC_FILL_DOMAIN)) {
         printf("rust shells: determinism/attention/region_camera: RC_FILL_DOMAIN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_FILL_YIELD_DOMAIN() != X4_RUST_CONST_BITS(RC_FILL_YIELD_DOMAIN)) {
+        printf("rust shells: determinism/attention/region_camera: RC_FILL_YIELD_DOMAIN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_REC_PROB_DOMAIN() != X4_RUST_CONST_BITS(RC_AREA_REC_PROB_DOMAIN)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_REC_PROB_DOMAIN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_REC_YIELD_DOMAIN() != X4_RUST_CONST_BITS(RC_AREA_REC_YIELD_DOMAIN)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_REC_YIELD_DOMAIN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_OBJ_PROB_DOMAIN() != X4_RUST_CONST_BITS(RC_AREA_OBJ_PROB_DOMAIN)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_OBJ_PROB_DOMAIN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_AREA_OBJ_YIELD_DOMAIN() != X4_RUST_CONST_BITS(RC_AREA_OBJ_YIELD_DOMAIN)) {
+        printf("rust shells: determinism/attention/region_camera: RC_AREA_OBJ_YIELD_DOMAIN differs from C's\n");
         abort();
     }
     ++checked;
@@ -42963,6 +43018,46 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4rc_layout_rc_pose_copy(4u) != (uint64_t)(offsetof(rc_pose_copy, e))) {
         printf("rust shells: determinism/attention/region_camera: rc_pose_copy: offsetof(rc_pose_copy, e) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(0u) != (uint64_t)(sizeof(rc_yield_ctx_t))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: sizeof(rc_yield_ctx_t) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(1u) != (uint64_t)(offsetof(rc_yield_ctx_t, yield_seed))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, yield_seed) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(2u) != (uint64_t)(offsetof(rc_yield_ctx_t, area_tick))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, area_tick) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(3u) != (uint64_t)(offsetof(rc_yield_ctx_t, area_sector))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, area_sector) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(4u) != (uint64_t)(offsetof(rc_yield_ctx_t, cell_pos))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, cell_pos) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(5u) != (uint64_t)(offsetof(rc_yield_ctx_t, area_pos))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, area_pos) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(6u) != (uint64_t)(offsetof(rc_yield_ctx_t, yield_armed))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, yield_armed) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_yield_ctx_t(7u) != (uint64_t)(offsetof(rc_yield_ctx_t, area_active))) {
+        printf("rust shells: determinism/attention/region_camera: rc_yield_ctx_t: offsetof(rc_yield_ctx_t, area_active) differs\n");
         abort();
     }
     ++checked;

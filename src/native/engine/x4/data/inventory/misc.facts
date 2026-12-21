@@ -1523,6 +1523,11 @@ site move_cutscene_load_site  0xedc5eb  in=move  kind=load  modrm=0x0d  target=0
 site move_camera_offset_site  0xedc629  in=move  kind=call  target=0x97a300  status=proposed  -- 0xedc540: call Camera::GetOffset 0x97a300(camera, &offset, time, zone) (original: call rel32 to 0x97a300) (RCF_FV_OFFSET_SITE)
 site move_transform_site  0xedc734  in=move  kind=call  target=0x3db8a0  status=verified  -- 0xedc540: call 0x3db8a0(object, &out, time, zone, 0), the stub takes the field (mov r8, rsi) (original: call rel32 to 0x3db8a0) (RCF_FV_GTR_SITE)
 site remove_object_return_record_site  0xedca2f  kind=call  target=0xeed700  status=proposed  -- 0xedc9a0: call 0xeed700(store, field, object, cluster) (original: call rel32 to 0xeed700) (RCF_FS_RETURN_SITE)
+function resource_object_field_yield  0xedfa60  pin=0x84  status=proposed  -- U::Regions::ResourceObjectField::vfunc18 yield roll (group field_fill)
+site resource_object_field_yield_float_site  0xedfa93  in=resource_object_field_yield  kind=call  target=0x14ddc90  status=proposed  -- call 71: e8 call of Random::FloatState (0x14ddc90) in ResourceObjectField::vfunc18 (group field_fill)
+function resource_object_field_area_activate  0xedd610  pin=0x6ef  status=proposed  -- U::Regions::ResourceObjectField resource-area activation pass (group field_fill)
+site resource_object_field_area_record_prob_site  0xedd6a0  in=resource_object_field_area_activate  kind=call  target=0x14ddc90  status=proposed  -- call 73: e8 call of Random::FloatState (0x14ddc90) for unspawned records (group field_fill)
+site resource_object_field_area_object_prob_site  0xedd8a8  in=resource_object_field_area_activate  kind=call  target=0x14ddc90  status=proposed  -- call 74: e8 call of Random::FloatState (0x14ddc90) for spawned objects (group field_fill)
 global keep_radius_factor  0x2cbe600  status=verified  -- the 1.0201 Field::vfunc10 multiplies the radius' square by (RCF_FV_FACTOR)
 
 class field_generate_frame

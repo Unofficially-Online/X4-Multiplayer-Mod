@@ -146,7 +146,9 @@ pub fn frame_tls(viewpoint: Address, tick: u64, tls: Address) -> bool {
             if cell.is_null() || cell.offset(CELL_FLAGS).load_plain::<u32>() & FLAG_SKIP != 0 {
                 return;
             }
+            super::super::fill::resource_areas_compute::clear_yield_armed();
             c.refresh.expect("rc_fill_calls().refresh")(opaque(entry));
+            super::super::fill::resource_areas_compute::clear_yield_armed();
             STATE.fill_cells.fetch_add(1, Ordering::SeqCst);
             if !insert || !cell_places(cell) {
                 return;

@@ -12216,6 +12216,12 @@ static const x4_function x4_fn_field_remove_object_edc9a0 = {0xedc9a0u, 0x0u, ""
 #define X4_OFF_FIELD_PENDING_ROOT 0x58u /* checked: the pending tree's root */
 #define X4_OFF_FIELD_PENDING_LEFTMOST 0x70u /* checked: the pending tree's leftmost node */
 #define X4_OFF_FIELD_PENDING_COUNT 0x78u /* checked: the pending tree's size, uint64 */
+/* unverified: U::Regions::ResourceObjectField::vfunc18 yield roll (group field_fill) */
+#define X4_RVA_FIELD_RESOURCE_OBJECT_FIELD_YIELD 0xedfa60u
+static const x4_function x4_fn_field_resource_object_field_yield = {0xedfa60u, 0x84u, "eb574ef0de1540836221d157ae6bf97cf4ca15939ab38087c9533643edcd6122", "field.resource_object_field_yield"};
+/* unverified: U::Regions::ResourceObjectField resource-area activation pass (group field_fill) */
+#define X4_RVA_FIELD_RESOURCE_OBJECT_FIELD_AREA_ACTIVATE 0xedd610u
+static const x4_function x4_fn_field_resource_object_field_area_activate = {0xedd610u, 0x6efu, "32b468da33e5eec0327713813528ffbb085ffee7a436c38fcd8c0afc5f49ea23", "field.resource_object_field_area_activate"};
 /* checked: the 1.0201 Field::vfunc10 multiplies the radius' square by (RCF_FV_FACTOR) */
 #define X4_RVA_FIELD_KEEP_RADIUS_FACTOR 0x2cbe600u
 
@@ -18032,6 +18038,12 @@ static const x4_function x4_fn_region_store_exclude_cells = {0xeed4c0u, 0x231u, 
 /* unverified: pin 0x4da bytes from 0xeed700 (group field_stores) */
 #define X4_RVA_REGION_STORE_RETURN_RECORD 0xeed700u
 static const x4_function x4_fn_region_store_return_record = {0xeed700u, 0x4dau, "192af0b12b8333960c858dc6205e8059b35c1b4e8f5ee280dd1ef036c57f108b", "region_store.return_record"};
+/* unverified: pin 0x1c6 bytes of 0xeeee60 before exact_reciprocal window at 0xeef026 (group field_fill) */
+#define X4_RVA_REGION_STORE_AREA_ACTIVATE_HEAD_BLOCK 0xeeee60u
+static const x4_function x4_pin_region_store_area_activate_head_block = {0xeeee60u, 0x1c6u, "cf73edacec4138f8c1b77602194cf50848af6ae58571f132a755dec58ea5e271", "region_store.area_activate_head_block"};
+/* unverified: pin 0x134 bytes of 0xeeee60 after exact_reciprocal window at 0xeef026 (group field_fill) */
+#define X4_RVA_REGION_STORE_AREA_ACTIVATE_TAIL_BLOCK 0xeef02eu
+static const x4_function x4_pin_region_store_area_activate_tail_block = {0xeef02eu, 0x134u, "7d5646a063f6f3c28dcc454f110250cf7699dc7e72677213ce161adb78ff2052", "region_store.area_activate_tail_block"};
 #define X4_RVA_REGION_STORE_ENTRY_RESET 0xee5eb0u /* unverified: a cell given up (mark region_entry_reset) */
 static const x4_function x4_fn_region_store_entry_reset = {0xee5eb0u, 0x0u, "", "region_store.entry_reset"};
 /* unverified: the levels tree's leftmost node (header: the store) */
@@ -37131,6 +37143,15 @@ static const x4_site x4_site_field_move_transform_site = {0xedc734u, 0u, NULL, &
 /* unverified: 0xedc9a0: call 0xeed700(store, field, object, cluster) (original: call rel32 to 0xeed700) (RCF_FS_RETURN_SITE) */
 #define X4_RVA_FIELD_REMOVE_OBJECT_RETURN_RECORD_SITE 0xedca2fu
 static const x4_site x4_site_field_remove_object_return_record_site = {0xedca2fu, 0u, NULL, NULL, 0xeed700u, X4_SITE_CALL, 0x00};
+/* unverified: call 71: e8 call of Random::FloatState (0x14ddc90) in ResourceObjectField::vfunc18 (group field_fill) */
+#define X4_RVA_FIELD_RESOURCE_OBJECT_FIELD_YIELD_FLOAT_SITE 0xedfa93u
+static const x4_site x4_site_field_resource_object_field_yield_float_site = {0xedfa93u, 0u, NULL, &x4_fn_field_resource_object_field_yield, 0x14ddc90u, X4_SITE_CALL, 0x00};
+/* unverified: call 73: e8 call of Random::FloatState (0x14ddc90) for unspawned records (group field_fill) */
+#define X4_RVA_FIELD_RESOURCE_OBJECT_FIELD_AREA_RECORD_PROB_SITE 0xedd6a0u
+static const x4_site x4_site_field_resource_object_field_area_record_prob_site = {0xedd6a0u, 0u, NULL, &x4_fn_field_resource_object_field_area_activate, 0x14ddc90u, X4_SITE_CALL, 0x00};
+/* unverified: call 74: e8 call of Random::FloatState (0x14ddc90) for spawned objects (group field_fill) */
+#define X4_RVA_FIELD_RESOURCE_OBJECT_FIELD_AREA_OBJECT_PROB_SITE 0xedd8a8u
+static const x4_site x4_site_field_resource_object_field_area_object_prob_site = {0xedd8a8u, 0u, NULL, &x4_fn_field_resource_object_field_area_activate, 0x14ddc90u, X4_SITE_CALL, 0x00};
 static inline x4_field x4_field_none(void) {
     x4_field none = {0};
     return none;
@@ -51416,6 +51437,9 @@ static inline int x4_region_spawn_source_is_handle(x4_region_spawn_source handle
 
 /* ---- region_store: sites, tables and accessors ---- */
 
+/* unverified: call 72: e8 call of ResourceObjectField area activation 0xedd610 (group field_fill) */
+#define X4_RVA_REGION_STORE_AREA_ACTIVATE_FIELD_SITE 0xeef06bu
+static const x4_site x4_site_region_store_area_activate_field_site = {0xeef06bu, 0u, NULL, NULL, 0xedd610u, X4_SITE_CALL, 0x00};
 static inline x4_region_store x4_region_store_none(void) {
     x4_region_store none = {0};
     return none;

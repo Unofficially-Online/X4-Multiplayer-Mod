@@ -1,7 +1,7 @@
 //! Region camera's numbers the Rust parts use: the page layout and the groups (region_camera/types.h), compared
 //! with C's macros at every test program's start (c_api.rs `constants`); and the two records of the fill and
 //! store passes the shells define for C (c_api.rs `layouts`; the shell generator reads this folder's top files).
-use core::ffi::{c_char, c_uint};
+use core::ffi::{c_char, c_uint, c_void};
 
 use x4::c::Opaque;
 
@@ -173,10 +173,28 @@ pub const HWROW_RING: usize = 65536;
 pub const FILL_AREA_CALL: u32 = 42;
 /// Stub of the render pass's refresh call 0xeeb98a (0xee6a80; C's RC_FILL_REFRESH_CALL).
 pub const FILL_REFRESH_CALL: u32 = 43;
+/// Stub of ResourceObjectField::vfunc18's FloatState call 0xedfa93 (0x14ddc90; C's RC_FILL_YIELD_CALL).
+pub const FILL_YIELD_CALL: u32 = 71;
+/// Stub of 0xeeee60's ResourceObjectField area activation call 0xeef06b (0xedd610; C's RC_AREA_ACTIVATE_CALL).
+pub const AREA_ACTIVATE_CALL: u32 = 72;
+/// Stub of 0xedd610's Loop 1 unspawned record FloatState call 0xedd6a0 (0x14ddc90; C's RC_AREA_REC_PROB_CALL).
+pub const AREA_REC_PROB_CALL: u32 = 73;
+/// Stub of 0xedd610's Loop 2 spawned object FloatState call 0xedd8a8 (0x14ddc90; C's RC_AREA_OBJ_PROB_CALL).
+pub const AREA_OBJ_PROB_CALL: u32 = 74;
 /// The resource area's random word domain (C's RC_FILL_AREA_DOMAIN).
 pub const FILL_AREA_DOMAIN: u64 = 0x5834_4c46_4152_4541;
 /// field_fill's random word domain of a frame (C's RC_FILL_DOMAIN).
 pub const FILL_DOMAIN: u64 = 0x5834_4c46_4945_4c44;
+/// Position-keyed yield domain for ResourceObjectField::vfunc18 in x4_region_entry_refresh (C's RC_FILL_YIELD_DOMAIN).
+pub const FILL_YIELD_DOMAIN: u64 = 0x5834_4c46_5949_454c;
+/// Per-record probability domain in 0xedd610 Loop 1 (C's RC_AREA_REC_PROB_DOMAIN).
+pub const AREA_REC_PROB_DOMAIN: u64 = 0x5834_4c41_5250_524f;
+/// Per-record yield domain in 0xedd610 Loop 1 (C's RC_AREA_REC_YIELD_DOMAIN).
+pub const AREA_REC_YIELD_DOMAIN: u64 = 0x5834_4c41_5259_4c44;
+/// Per-object probability domain in 0xedd610 Loop 2 (C's RC_AREA_OBJ_PROB_DOMAIN).
+pub const AREA_OBJ_PROB_DOMAIN: u64 = 0x5834_4c41_4f50_524f;
+/// Per-object yield domain in 0xedd610 Loop 2 (C's RC_AREA_OBJ_YIELD_DOMAIN).
+pub const AREA_OBJ_YIELD_DOMAIN: u64 = 0x5834_4c41_4f59_4c44;
 /// The active list's entries one fill copies (C's RC_FILL_ENTRIES).
 pub const FILL_ENTRIES: usize = 8192;
 /// The rows of field_stores' table of cells with content (C's RC_FS_CELLS; open addressing, a power of 2).
@@ -219,7 +237,7 @@ pub const SHADOW2: usize = 2048;
 /// Second pair of stand-in cameras (RC_CAMERAS2).
 pub const CAMERAS2: usize = 12288;
 /// Call sites checked for ownership (RC_CALLS).
-pub const CALLS: u32 = 71;
+pub const CALLS: u32 = 75;
 /// Jump sites checked for ownership (RC_JUMPS).
 pub const JUMPS: u32 = 10;
 
@@ -243,15 +261,15 @@ pub const INSTALL_WAITS: u64 = 600;
 /// Effect settings shadow on the stand-in page.
 pub const SETTINGS_SHADOW: usize = 0x40;
 /// Policy thunks start here on the stub page.
-pub const THUNKS: usize = 0x900;
+pub const THUNKS: usize = 0xa00;
 /// Jump thunks follow the policy thunks.
-pub const JUMP_STUBS: usize = 0x1000;
+pub const JUMP_STUBS: usize = 0x1100;
 /// Space per call stub.
 pub const CALL_STRIDE: u32 = 0x20;
 /// Space per jump stub.
 pub const JUMP_STRIDE: u32 = 0x80;
 /// Number of ranges verified by the pin checker.
-pub const PIN_COUNT: usize = 163;
+pub const PIN_COUNT: usize = 168;
 
 /// Size in bytes of the shared data page.
 pub const PAGE_SIZE: usize = 0x16000;
@@ -288,6 +306,54 @@ pub type RefreshFn = extern "C" fn(Opaque);
 /// A node's resource area (sector, pos, wares, a, b, c, d, e, factor) (C's area, 0x78a690).
 pub type AreaFn =
     extern "C" fn(Opaque, *mut f32, Opaque, c_char, c_char, c_char, c_char, c_uint, *mut f32) -> Opaque;
+/// X4's ResourceObjectField resource-area activation 0xedd610 (field, area, list_ptr, cell, aabb).
+pub type AreaActivateFn = extern "C" fn(Opaque, Opaque, Opaque, Opaque, Opaque);
+/// X4's published transform 0x3dde10 (object, out_posrot, sector, late).
+pub type AreaTransformFn = extern "C" fn(Opaque, *mut f32, Opaque, u8);
+
+/// Per-thread context scoping position/item-keyed yield and resource-area activation draws (C's rc_yield_ctx_t).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct YieldCtx {
+    /// Armed yield seed consumed by the next ResourceObjectField::vfunc18 FloatState draw.
+    pub yield_seed: u64,
+    /// Lockstep tick captured at 0xeef06b entry.
+    pub area_tick: u64,
+    /// Sector pointer (`[area + 0x38]`) captured at 0xeef06b entry.
+    pub area_sector: *mut c_void,
+    /// Cell center position bits (`[aabb + 0x10]`) captured at 0xeef06b entry.
+    pub cell_pos: [u32; 3],
+    /// Resource area position bits (`[area + 0x40]`) captured at 0xeef06b entry.
+    pub area_pos: [u32; 3],
+    /// Non-zero when `yield_seed` is armed for the next 0xedfa93 draw.
+    pub yield_armed: u32,
+    /// Non-zero while inside 0xedd610.
+    pub area_active: u32,
+}
+
+impl Default for YieldCtx {
+    fn default() -> Self {
+        Self {
+            yield_seed: 0,
+            area_tick: 0,
+            area_sector: core::ptr::null_mut(),
+            cell_pos: [0; 3],
+            area_pos: [0; 3],
+            yield_armed: 0,
+            area_active: 0,
+        }
+    }
+}
+
+x4::plain_struct!(YieldCtx {
+    yield_seed,
+    area_tick,
+    area_sector,
+    cell_pos,
+    area_pos,
+    yield_armed,
+    area_active,
+});
 
 /// The call table (C's rc_fill_calls_t, field for field).
 #[repr(C)]

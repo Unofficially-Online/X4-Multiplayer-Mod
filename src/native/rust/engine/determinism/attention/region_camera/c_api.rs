@@ -57,14 +57,16 @@ use super::stores::{
 use super::traffic_keep;
 use super::types;
 use super::types::{
-    BANK, CAMERA_IN_MANAGER, CAMERA_IN_UNIVERSE, CAMERA_SIZE, CAMERAS, EFFECT_CAMERA_CALL, EFFECT_ROWS,
-    FILL_AREA_CALL, FILL_AREA_DOMAIN, FILL_DOMAIN, FILL_ENTRIES, FILL_REFRESH_CALL, FS_CELLS,
-    FS_EXCLUDE_CALL, FS_GENERATE_CALL, FS_REMOVED_CALL, FS_RETURN_CALL, FS_RUN_CALL, FS_STORE_BYTES, FV_FAR,
-    FV_GTR_CALL, FV_OFFSET_CALL, HWROW_CALL, HWROW_RING, MANAGER, MANAGER2, PLAYER_IN_UNIVERSE, POSE_DEPTH,
-    PROBE_CALL, PROBE_SITES, RSIM_CLUSTER_CALL, RSIM_EFFECT_CALL, RSIM_POSITION_CALL, RSIM_SECTOR_CALL,
-    SHADOW, SHAPE_INTERVAL_CALL, SHAPE_KEYS, SHAPE_RNG_DOMAIN, SHAPE_UPDATE_CALL, SITES, SOUND_CALL,
-    STANDINS, THUNK_SIZE, XS_DISTANCE_CALL, XS_EXTERNAL_CALL, XS_TARGET_CALL, call, group, object, row_group,
-    slot,
+    AREA_ACTIVATE_CALL, AREA_OBJ_PROB_CALL, AREA_OBJ_PROB_DOMAIN, AREA_OBJ_YIELD_DOMAIN,
+    AREA_REC_PROB_CALL, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN, BANK, CAMERA_IN_MANAGER,
+    CAMERA_IN_UNIVERSE, CAMERA_SIZE, CAMERAS, EFFECT_CAMERA_CALL, EFFECT_ROWS, FILL_AREA_CALL,
+    FILL_AREA_DOMAIN, FILL_DOMAIN, FILL_ENTRIES, FILL_REFRESH_CALL, FILL_YIELD_CALL, FILL_YIELD_DOMAIN,
+    FS_CELLS, FS_EXCLUDE_CALL, FS_GENERATE_CALL, FS_REMOVED_CALL, FS_RETURN_CALL, FS_RUN_CALL,
+    FS_STORE_BYTES, FV_FAR, FV_GTR_CALL, FV_OFFSET_CALL, HWROW_CALL, HWROW_RING, MANAGER, MANAGER2,
+    PLAYER_IN_UNIVERSE, POSE_DEPTH, PROBE_CALL, PROBE_SITES, RSIM_CLUSTER_CALL, RSIM_EFFECT_CALL,
+    RSIM_POSITION_CALL, RSIM_SECTOR_CALL, SHADOW, SHAPE_INTERVAL_CALL, SHAPE_KEYS, SHAPE_RNG_DOMAIN,
+    SHAPE_UPDATE_CALL, SITES, SOUND_CALL, STANDINS, THUNK_SIZE, XS_DISTANCE_CALL, XS_EXTERNAL_CALL,
+    XS_TARGET_CALL, YieldCtx, call, group, object, row_group, slot,
 };
 use super::views::{effect_views_resolve, field_fill_apply, field_views_filter};
 use super::x4_needs::{CALL_SITES, FIELD_ADDRESSES, GROUP_NAMES, JUMP_SITES, LOADS, PINS, traffic_once};
@@ -396,6 +398,10 @@ pub fn stub_target(i: u32) -> Address {
         types::SCAN_CALL => entry_fsc_density(),
         69 => entry_tk_distance(),
         70 => entry_tp_render(),
+        71 => Address::new(c_functions::rc_fill_yield_float as *const () as usize),
+        72 => Address::new(c_functions::rc_area_activate as *const () as usize),
+        73 => Address::new(c_functions::rc_area_rec_prob as *const () as usize),
+        74 => Address::new(c_functions::rc_area_obj_prob as *const () as usize),
         _ => Address::NULL,
     }
 }
@@ -408,9 +414,9 @@ x4::c_api! {
         rc_k_shadow: [c_uint; VIEW_MAX] = SHADOWS;
         rc_k_cameras: [c_uint; VIEW_MAX] = PAIRS;
         rc_sites: [LoadSite; 26] = LOADS;
-        rc_calls: [CallSite; 71] = CALL_SITES;
+        rc_calls: [CallSite; 75] = CALL_SITES;
         rc_jumps: [JumpSite; 10] = JUMP_SITES;
-        rc_pins: [Pin; 163] = PINS;
+        rc_pins: [Pin; 168] = PINS;
         rc_group_names: [*const c_char; 26] = GROUP_NAMES;
         rc_gone: Volatile<c_long> = STATE.gone;
         rc_universe: Volatile<*mut c_void> = STATE.universe;
@@ -566,6 +572,11 @@ x4::c_api! {
         rc_hw_set_native: Option<extern "C" fn(Opaque, f32)> = STATE.hw_set_native;
         rc_hw_now_test: *const f64 = STATE.hw_now_test;
         rc_fill_test: *const FillCalls = STATE.fill_test;
+        rc_yield_float_native: Option<extern "C" fn(*mut c_void, f32) -> f32> = STATE.yield_float_native;
+        rc_area_activate_native: Option<extern "C" fn(Opaque, Opaque, Opaque, Opaque, Opaque)> =
+            STATE.area_activate_native;
+        rc_area_transform_native: Option<extern "C" fn(Opaque, *mut f32, Opaque, u8)> =
+            STATE.area_transform_native;
         rc_fill_view: c_int = STATE.fill_view;
         rc_fill_frames: Volatile<i64> = STATE.fill_frames;
         rc_fill_cells: Volatile<i64> = STATE.fill_cells;
@@ -789,6 +800,16 @@ x4::c_api! {
             resource_areas_compute::area_tls(Address::new(tls as usize), sector, Address::new(pos as usize), area_args(wares, [a, b, c, d], e, factor));
         #[hook] fn rc_fill_area(sector: Opaque, pos: *mut f32, wares: Opaque, a: c_char, b: c_char, c: c_char, d: c_char, e: c_uint, factor: *mut f32) -> Opaque =
             resource_areas_compute::area(sector, Address::new(pos as usize), area_args(wares, [a, b, c, d], e, factor));
+        #[hook] fn rc_fill_yield_float(state: *mut c_void, range: f32) -> f32 =
+            resource_areas_compute::yield_float(state, range);
+        fn rc_area_activate_tls(tls: *mut u8, field: Opaque, area: Opaque, list_ptr: Opaque, cell: Opaque, aabb: Opaque) =
+            resource_areas_compute::area_activate_tls(Address::new(tls as usize), field, area, list_ptr, cell, aabb);
+        #[hook] fn rc_area_activate(field: Opaque, area: Opaque, list_ptr: Opaque, cell: Opaque, aabb: Opaque) =
+            resource_areas_compute::area_activate(field, area, list_ptr, cell, aabb);
+        #[hook] fn rc_area_rec_prob(state: *mut c_void, range: f32, node: Opaque, area: Opaque) -> f32 =
+            resource_areas_compute::area_rec_prob(state, range, node, area);
+        #[hook] fn rc_area_obj_prob(state: *mut c_void, range: f32, node: Opaque, area: Opaque) -> f32 =
+            resource_areas_compute::area_obj_prob(state, range, node, area);
         #[hook] fn rc_fill_render_refresh(entry: Opaque) = resource_areas_compute::render_refresh(entry);
         fn rc_fill_slot(object: Opaque, offset: c_uint) -> *mut c_void =
             field_objects_apply::slot(address(object), offset).as_c().cast();
@@ -1136,6 +1157,9 @@ x4::c_api! {
         fn uncovered() -> c_uint = "rc_uncovered_now";
         fn stop_reason() -> c_uint = "rc_stop";
     }
+    c_vars {
+        #[thread_own] YIELD_CTX: YieldCtx = "rc_yield_ctx";
+    }
     constants {
         #[c_define = "(X4_RVA_MASS_TRAFFIC_SWITCH_ON_PASS + 0x31au)"] RC_LT_SITE = traffic_once::SITE;
         QC_CHECK = lua_export::CHECK;
@@ -1304,8 +1328,17 @@ x4::c_api! {
         #[c_define] RC_XS = row_group::XS;
         #[c_define] RC_FILL_AREA_CALL = FILL_AREA_CALL;
         #[c_define] RC_FILL_REFRESH_CALL = FILL_REFRESH_CALL;
+        #[c_define] RC_FILL_YIELD_CALL = FILL_YIELD_CALL;
+        #[c_define] RC_AREA_ACTIVATE_CALL = AREA_ACTIVATE_CALL;
+        #[c_define] RC_AREA_REC_PROB_CALL = AREA_REC_PROB_CALL;
+        #[c_define] RC_AREA_OBJ_PROB_CALL = AREA_OBJ_PROB_CALL;
         #[c_define] RC_FILL_AREA_DOMAIN = FILL_AREA_DOMAIN;
         #[c_define] RC_FILL_DOMAIN = FILL_DOMAIN;
+        #[c_define] RC_FILL_YIELD_DOMAIN = FILL_YIELD_DOMAIN;
+        #[c_define] RC_AREA_REC_PROB_DOMAIN = AREA_REC_PROB_DOMAIN;
+        #[c_define] RC_AREA_REC_YIELD_DOMAIN = AREA_REC_YIELD_DOMAIN;
+        #[c_define] RC_AREA_OBJ_PROB_DOMAIN = AREA_OBJ_PROB_DOMAIN;
+        #[c_define] RC_AREA_OBJ_YIELD_DOMAIN = AREA_OBJ_YIELD_DOMAIN;
         #[c_define] RC_FILL_ENTRIES = FILL_ENTRIES;
         #[c_define] RC_FV_OFFSET_CALL = FV_OFFSET_CALL;
         #[c_define] RC_FV_GTR_CALL = FV_GTR_CALL;
@@ -1332,6 +1365,10 @@ x4::c_api! {
         };
         #[c_typedef] type rc_pose_entry = PoseEntry { object: object, id: id, n: n, chain: chain, m: m };
         #[c_typedef] type rc_pose_copy = PoseCopy { time: time, tick: tick, count: count, e: e };
+        #[c_typedef] type rc_yield_ctx_t = YieldCtx {
+            yield_seed: yield_seed, area_tick: area_tick, area_sector: area_sector, cell_pos: cell_pos,
+            area_pos: area_pos, yield_armed: yield_armed, area_active: area_active
+        };
         #[c_typedef] type rc_fill_calls_t = FillCalls { position: position, emplace: emplace, node: node, construct: construct, release: release, refresh: refresh, area: area };
         #[c_typedef] type rc_pick_row_t = PickRow {
             tick: tick, key: key, runtime: runtime, site: site, a: a, b: b, pend: pend, two: two,

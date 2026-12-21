@@ -231,13 +231,13 @@
 #define RC_SETTINGS_SHADOW 0x40ull
 #endif
 #ifndef RC_THUNKS
-#define RC_THUNKS 0x900ull
+#define RC_THUNKS 0xa00ull
 #endif
 #ifndef RC_JUMP_STUBS
-#define RC_JUMP_STUBS 0x1000ull
+#define RC_JUMP_STUBS 0x1100ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 163ull
+#define RC_PINS 168ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,7 +255,7 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 71u
+#define RC_CALLS 75u
 #endif
 #ifndef RC_JUMPS
 #define RC_JUMPS 10u
@@ -488,11 +488,38 @@
 #ifndef RC_FILL_REFRESH_CALL
 #define RC_FILL_REFRESH_CALL 43u
 #endif
+#ifndef RC_FILL_YIELD_CALL
+#define RC_FILL_YIELD_CALL 71u
+#endif
+#ifndef RC_AREA_ACTIVATE_CALL
+#define RC_AREA_ACTIVATE_CALL 72u
+#endif
+#ifndef RC_AREA_REC_PROB_CALL
+#define RC_AREA_REC_PROB_CALL 73u
+#endif
+#ifndef RC_AREA_OBJ_PROB_CALL
+#define RC_AREA_OBJ_PROB_CALL 74u
+#endif
 #ifndef RC_FILL_AREA_DOMAIN
 #define RC_FILL_AREA_DOMAIN 0x58344c4641524541ull
 #endif
 #ifndef RC_FILL_DOMAIN
 #define RC_FILL_DOMAIN 0x58344c4649454c44ull
+#endif
+#ifndef RC_FILL_YIELD_DOMAIN
+#define RC_FILL_YIELD_DOMAIN 0x58344c465949454cull
+#endif
+#ifndef RC_AREA_REC_PROB_DOMAIN
+#define RC_AREA_REC_PROB_DOMAIN 0x58344c415250524full
+#endif
+#ifndef RC_AREA_REC_YIELD_DOMAIN
+#define RC_AREA_REC_YIELD_DOMAIN 0x58344c4152594c44ull
+#endif
+#ifndef RC_AREA_OBJ_PROB_DOMAIN
+#define RC_AREA_OBJ_PROB_DOMAIN 0x58344c414f50524full
+#endif
+#ifndef RC_AREA_OBJ_YIELD_DOMAIN
+#define RC_AREA_OBJ_YIELD_DOMAIN 0x58344c414f594c44ull
 #endif
 #ifndef RC_FILL_ENTRIES
 #define RC_FILL_ENTRIES 8192ull
@@ -538,6 +565,7 @@ typedef struct rc_pin_t rc_pin_t;
 typedef struct rc_effect_row_t rc_effect_row_t;
 typedef struct rc_pose_entry rc_pose_entry;
 typedef struct rc_pose_copy rc_pose_copy;
+typedef struct rc_yield_ctx_t rc_yield_ctx_t;
 typedef struct rc_fill_calls_t rc_fill_calls_t;
 typedef struct rc_pick_row_t rc_pick_row_t;
 typedef struct rc_fs_cell_t rc_fs_cell_t;
@@ -600,6 +628,15 @@ struct rc_pose_copy {
     uint32_t count;
     rc_pose_entry e[8ull];
 };
+struct rc_yield_ctx_t {
+    uint64_t yield_seed;
+    uint64_t area_tick;
+    void *area_sector;
+    uint32_t cell_pos[3];
+    uint32_t area_pos[3];
+    uint32_t yield_armed;
+    uint32_t area_active;
+};
 struct rc_fill_calls_t {
     void (*position)(void *, float *, void *, void *, uint8_t);
     void *(*emplace)(void *, void *, void *, void **, void *);
@@ -632,6 +669,10 @@ struct rc_fs_cell_t {
     int32_t owner;
 };
 
+/* ---- The module's thread-locals (zero at a thread's start), read in place by the Rust ---- */
+
+static _Thread_local rc_yield_ctx_t rc_yield_ctx;
+
 /* ---- State: the Rust fields under the C names ---- */
 
 rc_field_address_t (*x4rc_state_rc_field_addresses(void))[74];
@@ -644,11 +685,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[71];
+rc_call_t (*x4rc_state_rc_calls(void))[75];
 #define rc_calls (*x4rc_state_rc_calls())
 rc_jump_t (*x4rc_state_rc_jumps(void))[10];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[163];
+rc_pin_t (*x4rc_state_rc_pins(void))[168];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -954,6 +995,12 @@ const double **x4rc_state_rc_hw_now_test(void);
 #define rc_hw_now_test (*x4rc_state_rc_hw_now_test())
 const rc_fill_calls_t **x4rc_state_rc_fill_test(void);
 #define rc_fill_test (*x4rc_state_rc_fill_test())
+float (*(*x4rc_state_rc_yield_float_native(void)))(void *, float);
+#define rc_yield_float_native (*x4rc_state_rc_yield_float_native())
+void (*(*x4rc_state_rc_area_activate_native(void)))(void *, void *, void *, void *, void *);
+#define rc_area_activate_native (*x4rc_state_rc_area_activate_native())
+void (*(*x4rc_state_rc_area_transform_native(void)))(void *, float *, void *, uint8_t);
+#define rc_area_transform_native (*x4rc_state_rc_area_transform_native())
 int *x4rc_state_rc_fill_view(void);
 #define rc_fill_view (*x4rc_state_rc_fill_view())
 volatile int64_t *x4rc_state_rc_fill_frames(void);
@@ -1373,6 +1420,18 @@ static inline void *rc_fill_area_tls(uint8_t *tls, void *sector, float *pos, voi
 }
 void *x4rc_rc_fill_area(void *sector, float *pos, void *wares, char a, char b, char c, char d, unsigned e, float *factor);
 #define rc_fill_area x4rc_rc_fill_area
+float x4rc_rc_fill_yield_float(void *state, float range);
+#define rc_fill_yield_float x4rc_rc_fill_yield_float
+void x4rc_rc_area_activate_tls(uint8_t *tls, void *field, void *area, void *list_ptr, void *cell, void *aabb);
+static inline void rc_area_activate_tls(uint8_t *tls, void *field, void *area, void *list_ptr, void *cell, void *aabb) {
+    x4rc_rc_area_activate_tls(tls, field, area, list_ptr, cell, aabb);
+}
+void x4rc_rc_area_activate(void *field, void *area, void *list_ptr, void *cell, void *aabb);
+#define rc_area_activate x4rc_rc_area_activate
+float x4rc_rc_area_rec_prob(void *state, float range, void *node, void *area);
+#define rc_area_rec_prob x4rc_rc_area_rec_prob
+float x4rc_rc_area_obj_prob(void *state, float range, void *node, void *area);
+#define rc_area_obj_prob x4rc_rc_area_obj_prob
 void x4rc_rc_fill_render_refresh(void *entry);
 #define rc_fill_render_refresh x4rc_rc_fill_render_refresh
 void *x4rc_rc_fill_slot(void *object, unsigned offset);
