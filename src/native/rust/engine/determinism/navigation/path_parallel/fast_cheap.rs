@@ -237,7 +237,7 @@ const EXPIRY_SENTINEL: f64 = -0.9999;
 /// Cached `X4MP_FAST_CHEAP_LINEAR` switch: `0` unread, `1` disabled (default on stable), `2` enabled (`"1"`).
 static FAST_CHEAP_ENV: AtomicU8 = AtomicU8::new(0);
 
-/// Return `true` only when `X4MP_FAST_CHEAP_LINEAR=1` is explicitly set in the process environment.
+/// Return `false` only when `X4MP_FAST_CHEAP_LINEAR=0` is explicitly set in the process environment (experimental default ON).
 #[inline]
 fn fast_cheap_env_enabled() -> bool {
     let cached = FAST_CHEAP_ENV.load(Ordering::Relaxed);
@@ -246,8 +246,8 @@ fn fast_cheap_env_enabled() -> bool {
     }
     let mut buf = [0u8; 4];
     let len = net::environment_variable(c"X4MP_FAST_CHEAP_LINEAR", &mut buf);
-    let enabled = len == 1 && buf[0] == b'1';
-    let val = if enabled { 2 } else { 1 };
+    let disabled = len == 1 && buf[0] == b'0';
+    let val = if disabled { 1 } else { 2 };
     FAST_CHEAP_ENV.store(val, Ordering::Relaxed);
     val == 2
 }

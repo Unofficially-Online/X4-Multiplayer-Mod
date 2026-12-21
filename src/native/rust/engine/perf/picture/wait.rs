@@ -240,7 +240,7 @@ pub(super) fn selftest() -> bool {
         && !claim(&last, 2)
         && claim(&last, 3)
         && super::frames_switch(1, b'1')
-        && !super::frames_switch(0, 0)
+        && super::frames_switch(0, 0)
         && !super::frames_switch(1, b'0')
         && !super::frames_switch(2, b'1')
         && !window_owns_picture(false, false, false)

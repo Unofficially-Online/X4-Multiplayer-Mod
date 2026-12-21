@@ -174,9 +174,11 @@ const REFUSAL_ROOM: usize = 560;
 /// The largest mode X4MP_PICTURE_WINDOW takes.
 const MODE_MAX: u8 = 6;
 
-/// '1' on, '2' after the UI move, '3' one scope owner, '4' '3' + the join before the sample + the pose lock,
-/// '5' '4' opened at the UI move's exit, '6' unified presentation split with ui_thread; else off.
+/// Unset defaults to mode 5 on experimental (`0` disables); `'1'..='6'` selects that mode; else off.
 fn switch_value(length: u32, first: u8) -> u32 {
+    if length == 0 {
+        return 5;
+    }
     if length == 1 && (b'1'..=b'0' + MODE_MAX).contains(&first) { u32::from(first - b'0') } else { 0 }
 }
 
@@ -661,7 +663,7 @@ pub(super) fn selftest() -> bool {
         && switch_value(1, b'5') == 5
         && switch_value(1, b'6') == 6
         && switch_value(1, b'7') == 0
-        && !switch_on(0, 0)
+        && switch_value(0, 0) == 5
         && !switch_on(1, b'0')
         && !switch_on(2, b'1')
         && mode_shared(6)

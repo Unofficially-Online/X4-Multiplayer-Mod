@@ -27,10 +27,10 @@ const UNREAD: u32 = u32::MAX;
 /// Cached switch mode (`0`, `1`, `2`, or `UNREAD`).
 static MODE: AtomicU32 = AtomicU32::new(UNREAD);
 
-/// Parse `X4MP_PRES_HOOKS` (`0..=2`), defaulting to `0` (off on stable) when unset; invalid values fail closed to `0`.
+/// Parse `X4MP_PRES_HOOKS` (`0..=2`), defaulting to `2` (active on experimental) when unset; invalid values fail closed to `0`.
 pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
     if len == 0 {
-        return 0;
+        return 2;
     }
     let digit = first.wrapping_sub(b'0');
     if len == 1 && digit <= 2 { u32::from(digit) } else { 0 }
