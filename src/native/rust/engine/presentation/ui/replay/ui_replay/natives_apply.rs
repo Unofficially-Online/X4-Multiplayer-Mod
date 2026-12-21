@@ -40,7 +40,12 @@ pub fn resolve(bytes: &[u8; REF]) -> (Resolved, u64, Address) {
     if object.is_null() {
         return (Resolved::Gone, runtime, object);
     }
-    if refs_encode::check_of(runtime) == check {
+    let now = refs_encode::check_of(runtime);
+    if now == check {
+        (Resolved::Found(object), runtime, object)
+    } else if check == 0 && now != 0 {
+        // Captured mid-tick on a freshly spawned object (e.g. a lockbox drop/crate) before created_frame
+        // assigned its deterministic portable ID at the end of the capture tick.
         (Resolved::Found(object), runtime, object)
     } else {
         (Resolved::Mismatch, runtime, object)

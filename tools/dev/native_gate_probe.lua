@@ -7332,9 +7332,23 @@ do
  function ticklog.save_request(file,name,from,tick)
   if not M.spec then return false end   -- no session overlay: the guard refuses it as before
   tick=tonumber(tick) or ticklog.ui_events.tick or 0
-  -- the session has ended (a stop: the gate no longer steps, no save can be made; 10 Dec the owner saw "(not local)"):
-  -- plain words, and who can bring everyone back (the probe's X4LAN_ENDED_SAVE, set at the session's end)
+  -- the session has ended (a stop: the gate no longer steps): take a local save via ticklog.local_save so the player's
+  -- manual Save still works and shows up in Continue / Restart; fall back to X4LAN_ENDED_SAVE text only if saving is impossible.
   if type(X4LAN_ENDED_SAVE)=='function' then
+   if M.spec and M.spec.save and ticklog.local_save then
+    local f=tostring(file or 'save')
+    if not f:match('^[%w_]+$') or #f>32 then f='save' end
+    local lbl=tostring(name or f):gsub('[^%w_%-]','_'):gsub('^_+',''):sub(1,40)
+    if lbl=='' then lbl=f end
+    local ok_ls,write=pcall(ticklog.local_save,tick,lbl,name or 'ended session save')
+    local saved_ok,sname=false,nil
+    if ok_ls and type(write)=='function' then saved_ok,sname=pcall(write) end
+    if saved_ok and sname then
+     ticklog.write('PLAYER_SAVE ended_local name='..tostring(sname)..' from='..tostring(from)..' at='..tick)
+     ticklog.notice('Saved locally at step '..tick..' (available in Continue and Restart).')
+     return true
+    end
+   end
    local okt,text=pcall(X4LAN_ENDED_SAVE)
    ticklog.write('PLAYER_SAVE refused why=ended from='..tostring(from)..' at='..tick)
    ticklog.notice(okt and type(text)=='string' and text or 'The session has ended: nothing can be saved now.')
