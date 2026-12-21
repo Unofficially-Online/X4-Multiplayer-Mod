@@ -4,7 +4,7 @@
 //! Turn on: native_gate_pilot_foot (on by default; needs stock piloting and the UI guard). Stop reason 185.
 //! Limits: K3's code patch (compare-and-swap of an X4 code word) stays C (c_kept.h) until the core has one.
 //! History: docs/native/history/pilot_foot.md
-mod bank_compute;
+pub(crate) mod bank_compute;
 mod c_api;
 mod check_resolve;
 mod clock_apply;

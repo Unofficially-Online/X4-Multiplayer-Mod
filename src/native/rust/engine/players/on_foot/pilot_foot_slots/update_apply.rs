@@ -1,12 +1,11 @@
 //! The walking update: X4's re-pointed per-frame call updates its own player's first-person controller, then every
 //! walking slot's in its scope.
 use x4::Address;
-use x4::data::walking_bank;
 use x4::guard::{self, Filter};
 
 use super::state::{STATE, bump, slot};
 use super::types::{FIRST_SLOT, LAST_SLOT};
-use super::{at, bank_apply, c_api, fail_async_with};
+use super::{bank_apply, c_api, fail_async_with};
 
 /// Every walking slot's controller updated in its scope, after X4's own player's (pfslot_update_walkers).
 pub fn update_walkers() {
@@ -47,14 +46,19 @@ fn before_window(issued: u64, start: u64) -> bool {
     issued < start
 }
 
+/// The FIRST_PERSON byte forced into the walking bank before the replay window opens: always 0 so stale
+/// resync globals or pre-window local focus cannot diverge between clients.
+fn pre_window_active() -> u8 {
+    0
+}
+
 /// The re-pointed call in X4's frame update (X4 calls it, frame thread): X4's update of the singleton's FPC, then
 /// every walking slot's (pfslot_update).
 pub fn update(fpc: Address) {
     if c_api::frame_thread() != 0 && c_api::scope_slot() == 0 {
         c_api::rescene(fpc);
         if before_window(c_api::issued(), c_api::pilot_start()) {
-            let active = at(walking_bank::global::FIRST_PERSON.rva).load_plain::<u8>();
-            bank_apply::start(active);
+            bank_apply::start(pre_window_active());
             bump(&STATE.early);
         }
     }
@@ -71,13 +75,14 @@ pub fn update(fpc: Address) {
 #[cfg(test)]
 /// Boundary cases for this module.
 mod tests {
-    use super::before_window;
+    use super::{before_window, pre_window_active};
 
-    /// Discard stale input only until the replay window opens.
+    /// Discard stale input only until the replay window opens, and force FIRST_PERSON to 0 before the window.
     #[test]
     fn keep_input_at_the_first_replayed_tick() {
         assert!(before_window(9, 10));
         assert!(!before_window(10, 10));
         assert!(!before_window(11, 10));
+        assert_eq!(pre_window_active(), 0);
     }
 }

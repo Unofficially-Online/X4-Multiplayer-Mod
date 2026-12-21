@@ -1556,6 +1556,51 @@ static void test_pilot_foot(void) {
     test_pstk_call_count = 0;
     pfoot_context((int)PFOOT_CONTEXT, 0);
     assert(test_pstk_count('F') == 1);
+    /* Walking bank canonicalization at install(): stale FIRST_PERSON=1 and player +0x6a0d=1 from a prior
+     * in-place resync round or pre-window focus asymmetry are cleared to 0 (matching pfoot_on == 0) while
+     * client-local CONTEXTS_REQUESTED, SEAT_COUNT and input +0x9063 stay untouched; a focused slot 1
+     * walking start emits an initial SPACE / CONTEXT_FIRST_PERSON / 1 edge so replay turns both clients on. */
+    {
+        uint32_t seat_count = 2;
+        double tap = 0.0;
+        pfoot_on = 0;
+        pfoot_state = PFOOT_WALKING;
+        pfoot_local_fp = -1;
+        memset(&pstk_build, 0, sizeof(pstk_build));
+        region[PFOOT_ACTIVE] = 1;
+        region[PFOOT_FP_REQUESTED] = 1;
+        memcpy(region + PFOOT_COUNTER, &seat_count, 4);
+        region[PFOOT_BANK + 0x4b] = 1;
+        test_pnat_player[PFOOT_PLAYER_FLAG] = 1;
+        input[PFOOT_INPUT_FLAG] = 0;
+        assert(pfoot_pass() && pfoot_installed && !region[PFOOT_ACTIVE] && !region[PFOOT_BANK + 0x4b] &&
+               !test_pnat_player[PFOOT_PLAYER_FLAG] && region[PFOOT_FP_REQUESTED] == 1 &&
+               !memcmp(region + PFOOT_COUNTER, &seat_count, 4) && !pfoot_local_fp && !pstk_build.count);
+        memcpy(&tap, region + PFOOT_TAP_TIME, 8);
+        assert(tap == -1.0);
+        const uint64_t hash_unfocused = pfoot_bank_hash();
+        pfoot_uninstall();
+        assert(!pfoot_installed && pfoot_restored);
+        /* Focused slot 1 walking start: bank & player flag canonicalized to 0 (identical hash), local_fp=1,
+         * and initial FIRST_PERSON=1 edge emitted into slot 1's capture buffer. */
+        const LONG64 rec_before = pfoot_edges_recorded;
+        region[PFOOT_ACTIVE] = 1;
+        test_pnat_player[PFOOT_PLAYER_FLAG] = 1;
+        input[PFOOT_INPUT_FLAG] = 1;
+        pstk_capturing = 1;
+        pstk_capture_slot = 1;
+        assert(pfoot_pass() && pfoot_installed && !region[PFOOT_ACTIVE] &&
+               !test_pnat_player[PFOOT_PLAYER_FLAG] && pfoot_local_fp == 1 &&
+               pfoot_bank_hash() == hash_unfocused && pstk_build.count == 1 &&
+               pstk_build.events[0].kind == PSTK_SPACE && pstk_build.events[0].id == PFOOT_CONTEXT &&
+               pstk_build.events[0].value == 1 && pfoot_edges_recorded == rec_before + 1);
+        pfoot_uninstall();
+        assert(!pfoot_installed && pfoot_restored);
+        memset(&pstk_build, 0, sizeof(pstk_build));
+        input[PFOOT_INPUT_FLAG] = 0;
+        region[PFOOT_FP_REQUESTED] = 0;
+        memset(region + PFOOT_COUNTER, 0, 4);
+    }
     pnat_armed = 0;
     pnat_mode = 0;
     pstk_capturing = 0;

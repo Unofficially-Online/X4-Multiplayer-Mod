@@ -4,8 +4,9 @@
 use x4::Address;
 use x4::data::input;
 
-use super::state::STATE;
-use super::types::VECTOR_LIMIT;
+use super::bank_compute;
+use super::state::{STATE, count};
+use super::types::{FootState, VECTOR_LIMIT, kind};
 use super::{c_api, input_object, look_swap, read_pointer};
 
 /// Every entry of the input object's context vector holding `from` becomes `to`: the number swapped, -1 if one
@@ -39,6 +40,18 @@ fn original() -> Address {
     c_api::context_original_address()
 }
 
+/// Whether installing on slot 1's own client must emit an initial FIRST_PERSON=1 edge because X4 already
+/// activated FIRST_PERSON during pre-window load while the canonical bank starts at 0.
+fn should_emit_initial_fp_edge(
+    local_on: bool,
+    replayed_on: bool,
+    state: FootState,
+    capturing: bool,
+    capture_slot: u32,
+) -> bool {
+    local_on && !replayed_on && state == FootState::WALKING && capturing && capture_slot == 1
+}
+
 /// Every entry swapped and the look patch on: true, or false with nothing changed (pfoot_install).
 pub fn install() -> bool {
     let input_of = input_object();
@@ -60,8 +73,21 @@ pub fn install() -> bool {
     STATE.entries.set(swapped as u32);
     STATE.installed.set(true);
     STATE.restored.set(false);
+    let active = u8::from(STATE.on.is_set());
+    bank_compute::canonicalize(active);
     let flag = input_of.offset(input::proposed::FIRST_PERSON_CONTEXT).load_plain::<u8>();
-    STATE.local_fp.set(i32::from(flag != 0));
+    let local_on = flag != 0;
+    STATE.local_fp.set(i32::from(local_on));
+    if should_emit_initial_fp_edge(
+        local_on,
+        STATE.on.is_set(),
+        STATE.state.get(),
+        c_api::capturing() != 0,
+        c_api::capture_slot(),
+    ) && c_api::record_event(kind::SPACE, input::proposed::CONTEXT_FIRST_PERSON, 1) != 0
+    {
+        count(&STATE.edges_recorded);
+    }
     true
 }
 
@@ -101,5 +127,31 @@ pub fn uninstall() {
         STATE.restored.set(true);
     } else {
         STATE.restored.set(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FootState, should_emit_initial_fp_edge};
+
+    /// Focused slot 1 starting on foot must emit an initial FIRST_PERSON=1 edge so replay propagates
+    /// FIRST_PERSON=1 deterministically to all clients after install() canonicalizes the bank to 0.
+    #[test]
+    fn focused_slot1_walking_start_emits_initial_first_person_edge() {
+        assert!(should_emit_initial_fp_edge(true, false, FootState::WALKING, true, 1));
+    }
+
+    /// Unfocused starts, non-walking starts, remote/joiner slots, non-capturing clients, and already-on
+    /// replay states must never emit a synthetic FIRST_PERSON=1 edge.
+    #[test]
+    fn non_focused_or_non_slot1_walking_starts_do_not_emit_initial_edge() {
+        assert!(!should_emit_initial_fp_edge(false, false, FootState::WALKING, true, 1));
+        assert!(!should_emit_initial_fp_edge(true, true, FootState::WALKING, true, 1));
+        assert!(!should_emit_initial_fp_edge(true, false, FootState::WALKING, false, 1));
+        assert!(!should_emit_initial_fp_edge(true, false, FootState::WALKING, true, 2));
+        assert!(!should_emit_initial_fp_edge(true, false, FootState::SEATED, true, 1));
+        assert!(!should_emit_initial_fp_edge(true, false, FootState::DOCKED, true, 1));
+        assert!(!should_emit_initial_fp_edge(true, false, FootState::POST, true, 1));
+        assert!(!should_emit_initial_fp_edge(true, false, FootState::LEAVING, true, 1));
     }
 }

@@ -50,7 +50,12 @@ static int pfoot_install(void) {
     pfoot_entries = (unsigned)n;
     pfoot_installed = 1;
     pfoot_restored = 0;
+    pfoot_canonicalize_bank(pfoot_on ? 1u : 0u);
     pfoot_local_fp = input[PFOOT_INPUT_FLAG] ? 1 : 0;
+    if (pfoot_local_fp && !pfoot_on && pfoot_state == PFOOT_WALKING && pstk_capturing &&
+        pstk_capture_slot == 1 && pstk_record_event(PSTK_SPACE, PFOOT_CONTEXT, 1u)) {
+        InterlockedIncrement64(&pfoot_edges_recorded);
+    }
     return 1;
 }
 /* Every pass: an entry pushed since is swapped too; then none of X4's is left and at least one is ours. */
