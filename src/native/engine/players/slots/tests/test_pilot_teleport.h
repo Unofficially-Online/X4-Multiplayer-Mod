@@ -1256,7 +1256,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             const pilot_slot pilot_was = pilot_slots[1];
             const pdeath_slot death_was = *d;
             const LONG64 noted_was = ptele_board_noted, done_was = ptele_board_done;
-            unsigned char *const p1_ship_was = pdeath_player;
+            const void *const p1_ship_was = pdeath_player;
 
             pdeath_player = test_ptele_carrier; /* slot 1's ship */
 
@@ -1280,6 +1280,10 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             assert(x->seated && !x->ship && !x->room && x->walk_room == bridge && pslot_at(x) == bridge &&
                    !x->controller && !x->docked && x->walking && f->walking &&
                    *(void **)(P2 + 0x70) == bridge && !*(void **)(test_ptele_carrier + 0x200));
+            /* Shipless scope enter/leave keeps empty controlled-object vector (regression: R-68QQ seat_leave:vector). */
+            assert(*(void **)(P2 + 0x308) == (void *)&x->vector[0] &&
+                   *(void **)(P2 + 0x310) == (void *)&x->vector[0] &&
+                   pslot_enter(2) && pslot_leave(2) && !pslot_leave_last);
             assert(!pilot_slots[1].runtime && !pilot_slots[1].object && !pilot_slots[1].resolved &&
                    !pilot_slots[1].seen && !pilot_slots[1].dead);
             assert(!uics_other_slot_seat(bridge)); /* slot 1 keeps its own pilot chair */

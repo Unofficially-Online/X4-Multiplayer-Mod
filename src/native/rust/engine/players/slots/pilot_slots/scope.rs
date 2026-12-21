@@ -228,7 +228,8 @@ pub fn leave(k: u32) -> bool {
         let at_id = if at.is_null() { 0 } else { runtime_id_of(at) };
         c_api::leave_ids_set(parent_id, at_id);
     }
-    let held = c_api::record_vector(s, c_api::record_post(s) + 1);
+    let held_index = if c_api::record_ship(s).is_null() { 0 } else { c_api::record_post(s) + 1 };
+    let held = c_api::record_vector(s, held_index);
     if vector[0] != c_api::record_vector(s, 0) || vector[1] != held {
         fail_with(VECTOR);
     }
