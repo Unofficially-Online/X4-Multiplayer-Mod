@@ -213,11 +213,15 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
         } else {
             ++nmesh_tls_missing;
         }
-        if (nmesh_join_count >= NMESH_JOIN_MAX) {
-            nmesh_fail("join_full");
-        } else {
-            nmesh_join_ids[nmesh_join_count] = id;
-            nmesh_join_kinds[nmesh_join_count++] = (uint8_t)kind;
+        /* A zero-tile, zero-geometry no-op build changes nothing in the navmesh: log its row but do not
+         * fold it into the NMESH_A1 receipt. */
+        if (nmesh_b.tiles || nmesh_b.geoms) {
+            if (nmesh_join_count >= NMESH_JOIN_MAX) {
+                nmesh_fail("join_full");
+            } else {
+                nmesh_join_ids[nmesh_join_count] = id;
+                nmesh_join_kinds[nmesh_join_count++] = (uint8_t)kind;
+            }
         }
     } else {
         ++nmesh_free_builds;

@@ -18,6 +18,8 @@ pub const WINDOW_TICKS: u64 = 600;
 pub const CANDIDATE_BYTES: usize = equipment_candidate::SIZE as usize;
 /// The script value type of a ware (C's OC_TYPE_WARE).
 pub const TYPE_WARE: i32 = value::SCRIPT_VALUE_TYPE_WARE as i32;
+/// The script value type of a faction (C's OC_TYPE_FACTION; same +0x10 std::string ID layout as ware).
+pub const TYPE_FACTION: i32 = 0x49;
 /// The script value type of a macro (C's OC_TYPE_MACRO).
 pub const TYPE_MACRO: i32 = value::SCRIPT_VALUE_TYPE_MACRO as i32;
 /// The boot phase in which the session's frames are admitted.

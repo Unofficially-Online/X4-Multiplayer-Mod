@@ -4,7 +4,7 @@ use x4::data::{r#macro, value, ware};
 
 use super::ids_read::read_id;
 use super::state::STATE;
-use super::types::{Mode, TYPE_MACRO, TYPE_WARE};
+use super::types::{Mode, TYPE_FACTION, TYPE_MACRO, TYPE_WARE};
 
 /// C's memcmp over `length` bytes read in place: the first differing bytes' difference, 0 when equal.
 fn compare_bytes(a: Address, b: Address, length: usize) -> i32 {
@@ -18,10 +18,10 @@ fn compare_bytes(a: Address, b: Address, length: usize) -> i32 {
     0
 }
 
-/// Whether ware or macro `a` sorts before `b` by ID (C's oc_id_less): None when either ID is unreadable or both IDs
-/// are the same text.
+/// Whether ware, faction or macro `a` sorts before `b` by ID (C's oc_id_less): None when either ID is unreadable or
+/// both IDs are the same text.
 fn resolve_id_less(kind: i32, a: Address, b: Address) -> Option<bool> {
-    let at = if kind == TYPE_WARE { ware::ID } else { r#macro::NAME };
+    let at = if kind == TYPE_WARE || kind == TYPE_FACTION { ware::ID } else { r#macro::NAME };
     let (text_a, length_a) = read_id(a, at)?;
     let (text_b, length_b) = read_id(b, at)?;
     let c = compare_bytes(text_a, text_b, length_a.min(length_b));
@@ -32,17 +32,18 @@ fn resolve_id_less(kind: i32, a: Address, b: Address) -> Option<bool> {
 }
 
 /// Called through the comparator's stub with two script values of the same type: 1 when `a` sorts before `b`.
-/// X4's payload order, or for two different wares/macros their ID order in 'canonical' (counted in both modes).
+/// X4's payload order, or for two different wares/factions/macros their ID order in 'canonical'.
 pub fn resolve_less(a: Address, b: Address) -> u64 {
     let x = a.offset(value::SCRIPT_VALUE_PAYLOAD).load_plain::<u64>();
     let y = b.offset(value::SCRIPT_VALUE_PAYLOAD).load_plain::<u64>();
     let native = x < y;
     let kind = a.offset(value::proposed::SCRIPT_VALUE_TYPE).load_plain::<i32>();
     let is_ware = kind == TYPE_WARE;
-    if (is_ware || kind == TYPE_MACRO) && x != y {
+    let is_macro = kind == TYPE_MACRO;
+    if (is_ware || is_macro || kind == TYPE_FACTION) && x != y {
         if is_ware {
             STATE.less_ware.bump();
-        } else {
+        } else if is_macro {
             STATE.less_macro.bump();
         }
         let by_id = resolve_id_less(kind, Address::new(x as usize), Address::new(y as usize));
@@ -51,7 +52,7 @@ pub fn resolve_less(a: Address, b: Address) -> u64 {
         {
             if is_ware {
                 STATE.inverted_ware.bump();
-            } else {
+            } else if is_macro {
                 STATE.inverted_macro.bump();
             }
             if STATE.mode.get() == Mode::CANONICAL {

@@ -54,6 +54,36 @@ static unsigned char *pstk_throttle_two_way(unsigned kind, int id, unsigned char
     }
     return input;
 }
+/* Weapon groups handler (0xaf1db0 / 634655 0xaf1ed0) skips when a local UI menu is open:
+ *   +0x12: mov rbx, [rip + disp32] -> mov r8, [rbx + 8] -> test r8, r8 -> je +0xb -> cmp byte [r8 + 0x74], 0 -> jne.
+ * Decode the UI-open flag address dynamically from the handler's own instructions so both 611726 and 634655 work. */
+static unsigned char *pstk_wgroup_ui_flag_from(const void *handler) {
+    if (!handler) {
+        return NULL;
+    }
+    unsigned char code[23];
+    if (!read_local((const unsigned char *)handler + 0x12, code, sizeof(code))) {
+        return NULL;
+    }
+    if (code[0] != 0x48 || code[1] != 0x8b || code[2] != 0x1d || code[7] != 0x4c || code[8] != 0x8b ||
+        code[9] != 0x43 || code[10] != 0x08 || code[11] != 0x4d || code[12] != 0x85 || code[13] != 0xc0 ||
+        code[14] != 0x74 || code[15] != 0x0b || code[16] != 0x41 || code[17] != 0x80 || code[18] != 0x78 ||
+        code[19] != 0x74 || code[20] != 0x00 || code[21] != 0x0f || code[22] != 0x85) {
+        return NULL;
+    }
+    int32_t disp = 0;
+    memcpy(&disp, code + 3, 4);
+    const unsigned char *slot = (const unsigned char *)handler + 0x19 + disp;
+    unsigned char *rbx = NULL, *r8 = NULL, probe = 0;
+    if (!read_local(slot, &rbx, 8) || !rbx || !read_local(rbx + 8, &r8, 8) || !r8 ||
+        !read_local(r8 + 0x74, &probe, 1)) {
+        return NULL;
+    }
+    return r8 + 0x74;
+}
+static unsigned char *pstk_wgroup_ui_flag(void) {
+    return pstk_wgroup_ui_flag_from(pstk_handler_ptrs[PSTK_WGROUP_HANDLER]);
+}
 /* Every handler X4 holds for one id, in X4's order. */
 static void pstk_walk(unsigned char *header, unsigned kind, int id, uint32_t value) {
     pnat_node *upper = NULL, *n = pnat_first((pnat_node *)header, id, &upper);
@@ -93,6 +123,17 @@ static void pstk_replay_walk(unsigned char *header, unsigned kind, int id, uint3
             pfoot_replay_state(n->handler, id, (unsigned char)value);
         } else if (pmag_key_walk(n->handler, kind, id, value)) {
             /* another player's magnet key: X4's case without the notice */
+        } else if (n->handler && n->handler == pstk_handler_ptrs[PSTK_WGROUP_HANDLER]) {
+            /* Weapon-group replay must execute even when this client has a local UI menu open. */
+            unsigned char *ui_flag = pstk_wgroup_ui_flag_from(n->handler);
+            unsigned char was_ui = ui_flag ? *ui_flag : 0;
+            if (was_ui) {
+                *ui_flag = 0;
+            }
+            pstk_call(n->handler, kind, id, value);
+            if (was_ui) {
+                *ui_flag = was_ui;
+            }
         } else {
             pstk_call(n->handler, kind, id, value);
         }

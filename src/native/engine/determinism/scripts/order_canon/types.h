@@ -17,6 +17,7 @@
 #define OC_STUB_PICK 0x00u /* the stubs' places on our page */
 #define OC_STUB_LESS 0x40u
 #define OC_TYPE_WARE X4_VALUE_SCRIPT_VALUE_TYPE_WARE /* script value types */
+#define OC_TYPE_FACTION 0x49
 #define OC_TYPE_MACRO X4_VALUE_SCRIPT_VALUE_TYPE_MACRO
 #define OC_WARE_ID X4_OFF_WARE_ID /* the ID string in a ware and in a macro */
 #define OC_MACRO_ID X4_OFF_MACRO_NAME

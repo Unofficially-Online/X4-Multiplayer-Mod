@@ -18,9 +18,42 @@ static uint64_t test_oc_pick(void *a, void *b, void *c, void *d, void *e, void *
 }
 __asm__(".text\n"
         "test_oc_enter:\n push %rbx\n push %rdi\n push %r12\n mov %rdx,%rbx\n mov %r8,%rdi\n jmp *%rcx\n"
-        "test_oc_back:\n movzx %al,%eax\n pop %r12\n pop %rdi\n pop %rbx\n ret\n");
+        "test_oc_back:\n movzx %al,%eax\n pop %r12\n pop %rdi\n pop %rbx\n ret\n"
+        "test_oc_prod1_enter:\n"
+        " push %rbx\n push %rbp\n push %rsi\n push %rdi\n push %r12\n"
+        " mov 0x50(%rsp),%r12\n"
+        " movsd (%r12),%xmm0\n movsd 8(%r12),%xmm1\n"
+        " mov %rcx,%rsi\n mov %r9,%rbx\n mov %rdx,%r8\n xor %ecx,%ecx\n"
+        " mov $0x1122334455667788,%rax\n mov $0x2233445566778899,%rdx\n"
+        " mov $0x33445566778899aa,%r9\n mov $0x445566778899aabb,%r10\n mov $0x5566778899aabbcc,%r11\n"
+        " jmp *%rsi\n"
+        "test_oc_prod1_back:\n"
+        " mov %rax,0x10(%r12)\n mov %rdx,0x18(%r12)\n mov %r8,0x20(%r12)\n"
+        " mov %r9,0x28(%r12)\n mov %r10,0x30(%r12)\n mov %r11,0x38(%r12)\n"
+        " movsd %xmm1,0x40(%r12)\n"
+        " movzx %cl,%eax\n"
+        " pop %r12\n pop %rdi\n pop %rsi\n pop %rbp\n pop %rbx\n ret\n"
+        "test_oc_prod2_enter:\n"
+        " push %rbx\n push %rbp\n push %rsi\n push %rdi\n push %r12\n"
+        " mov 0x50(%rsp),%r12\n"
+        " movsd (%r12),%xmm0\n movsd 8(%r12),%xmm1\n"
+        " mov %rcx,%rsi\n mov %rdx,%r10\n mov %r8,%rbx\n xor %r8d,%r8d\n"
+        " mov $0x1122334455667788,%rcx\n mov $0x2233445566778899,%rdx\n"
+        " mov $0x33445566778899aa,%r9\n mov $0x5566778899aabbcc,%r11\n"
+        " jmp *%rsi\n"
+        "test_oc_prod2_back:\n"
+        " mov %rcx,0x10(%r12)\n mov %rdx,0x18(%r12)\n mov %r9,0x20(%r12)\n"
+        " mov %r10,0x28(%r12)\n mov %r11,0x30(%r12)\n movsd %xmm1,0x40(%r12)\n"
+        " movzx %al,%eax\n"
+        " pop %r12\n pop %rdi\n pop %rsi\n pop %rbp\n pop %rbx\n ret\n");
 extern uint64_t test_oc_enter(const void *stub, const void *a, const void *b);
 extern char test_oc_back[];
+extern uint64_t test_oc_prod1_enter(const void *stub, const void *vec, const void *unused, const void *mod_b,
+                                    void *ctx);
+extern char test_oc_prod1_back[];
+extern uint64_t test_oc_prod2_enter(const void *stub, const void *vec, const void *rbx_end, const void *unused,
+                                    void *ctx);
+extern char test_oc_prod2_back[];
 typedef struct {
     unsigned char pad[0x10];
     char sso[16];
@@ -125,6 +158,16 @@ static void test_order_canon(void) {
     b.value = (uint64_t)(uintptr_t)&tll_macros[1];
     assert(oc_less((unsigned char *)&a, (unsigned char *)&b) == 0 &&
            oc_less((unsigned char *)&b, (unsigned char *)&a) == 1); /* repair after cargo */
+    /* Faction (type 0x49) shares ware's +0x10 std::string ID layout. */
+    a.type = b.type = OC_TYPE_FACTION;
+    a.value = (uint64_t)(uintptr_t)wa;
+    b.value = (uint64_t)(uintptr_t)wb;
+    oc_mode = OC_OBSERVE;
+    assert((int)oc_less((unsigned char *)&a, (unsigned char *)&b) == raw);
+    oc_mode = OC_CANONICAL;
+    assert(oc_less((unsigned char *)&a, (unsigned char *)&b) == 0 &&
+           oc_less((unsigned char *)&b, (unsigned char *)&a) == 1);
+    assert(oc_less((unsigned char *)&a, (unsigned char *)&a) == 0);
     a.type = b.type = 0xa;
     a.value = 7;
     b.value = 9;
@@ -160,6 +203,76 @@ static void test_order_canon(void) {
     a.value = (uint64_t)(uintptr_t)wa;
     b.value = (uint64_t)(uintptr_t)wb;
     assert(test_oc_enter(page, &b, &a) == 1 && test_oc_enter(page, &a, &b) == 0);
+    /* UpdateProduction equal-time tie-breaker stubs (Site 1 -> cl, Site 2 -> al) run for real. */
+    {
+        struct {
+            uint64_t vtable, id;
+        } mods[2] = {{0, 0x77001}, {0, 0x77002}};
+        /* Give lower-address mods[0] a higher runtime id (and in canonical mode, higher portable key)
+         * than mods[1], inverting raw pointer order. */
+        mods[0].id = 0x900020;
+        mods[1].id = 0x900010;
+        struct {
+            const void *mod;
+            double time;
+        } vec[1] = {{&mods[0], 100.0}};
+        struct {
+            const void *mod;
+            double time;
+        } popped[1] = {{&mods[1], 100.0}};
+        struct {
+            double t0, t1;
+            uint64_t r0, r1, r2, r3, r4, r5;
+            double xmm1_after;
+        } ctx;
+        assert(VirtualProtect(page, 0x1000, PAGE_READWRITE, &old));
+        oc_prod_write_stub(page + 0x100, test_oc_prod1_back, 0);
+        oc_prod_write_stub(page + 0x200, test_oc_prod2_back, 1);
+        assert(VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &ignored));
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        oc_mode = OC_CANONICAL;
+        /* Fast path: t0 > t1 -> 1; t0 < t1 -> 0; NaN -> 0. */
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.t0 = 200.0;
+        ctx.t1 = 100.0;
+        assert(test_oc_prod1_enter(page + 0x100, vec, NULL, &mods[1], &ctx) == 1);
+        assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 1);
+        ctx.t0 = 50.0;
+        ctx.t1 = 100.0;
+        assert(test_oc_prod1_enter(page + 0x100, vec, NULL, &mods[1], &ctx) == 0);
+        assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 0);
+        ctx.t0 = __builtin_nan("");
+        ctx.t1 = 100.0;
+        assert(test_oc_prod1_enter(page + 0x100, vec, NULL, &mods[1], &ctx) == 0);
+        assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 0);
+        /* Equal-time tie path: mods[0] has lower addr than mods[1] but higher id -> canonical returns 1. */
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.t0 = 100.0;
+        ctx.t1 = 100.0;
+        assert(test_oc_prod1_enter(page + 0x100, vec, NULL, &mods[1], &ctx) == 1);
+        assert(ctx.r0 == 0x1122334455667788ull && ctx.r1 == 0x2233445566778899ull &&
+               ctx.r2 == (uint64_t)(uintptr_t)vec && ctx.r3 == 0x33445566778899aaull &&
+               ctx.r4 == 0x445566778899aabbull && ctx.r5 == 0x5566778899aabbccull &&
+               ctx.xmm1_after == 100.0);
+        memset(&ctx, 0, sizeof(ctx));
+        ctx.t0 = 100.0;
+        ctx.t1 = 100.0;
+        assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 1);
+        assert(ctx.r0 == 0x1122334455667788ull && ctx.r1 == 0x2233445566778899ull &&
+               ctx.r2 == 0x33445566778899aaull && ctx.r3 == (uint64_t)(uintptr_t)vec &&
+               ctx.r4 == 0x5566778899aabbccull && ctx.xmm1_after == 100.0);
+        /* Reverse direction: mods[1] vs mods[0] -> 0; observe mode falls back to pointer order (0). */
+        vec[0].mod = &mods[1];
+        popped[0].mod = &mods[0];
+        assert(test_oc_prod1_enter(page + 0x100, vec, NULL, &mods[0], &ctx) == 0);
+        assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 0);
+        vec[0].mod = &mods[0];
+        popped[0].mod = &mods[1];
+        oc_mode = OC_OBSERVE;
+        assert(test_oc_prod1_enter(page + 0x100, vec, NULL, &mods[1], &ctx) == 0);
+        assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 0);
+        oc_mode = OC_CANONICAL;
+    }
     VirtualFree(page, 0, MEM_RELEASE);
     assert(oc_status(out, sizeof(out)) > 0 && strstr(out, "mode=canonical frame=187 ") &&
            strstr(out, " window=150-200 "));
@@ -342,10 +455,14 @@ static void test_order_canon_native_image(const char *path) {
     unsigned char *saved_page = oc_page;
     oc_page = NULL;
     assert(oc_pins());
-    /* The comparator's dispatch: types 0x47 and 0x50 reach the unsigned compare; its epilogue reads al only. */
-    for (int type = OC_TYPE_WARE; type; type = type == OC_TYPE_WARE ? OC_TYPE_MACRO : 0) {
-        unsigned char k = X4P(0xccab14 + type)[0];
-        assert(x4_rva900(*(uint32_t *)(X4P(0xccaad8) + 4u * k)) == OC_LESS_SITE);
+    assert(oc_prod_site_state(0) == 0 && oc_prod_site_state(1) == 0);
+    /* The comparator's dispatch: types 0x47, 0x49 and 0x50 reach the unsigned compare; its epilogue reads al only. */
+    {
+        static const int types[3] = {OC_TYPE_WARE, OC_TYPE_FACTION, OC_TYPE_MACRO};
+        for (unsigned i = 0; i < 3; i++) {
+            unsigned char k = X4P(0xccab14 + types[i])[0];
+            assert(x4_rva900(*(uint32_t *)(X4P(0xccaad8) + 4u * k)) == OC_LESS_SITE);
+        }
     }
     assert(!memcmp(X4P(OC_LESS_BACK), "\x48\x8b\x5c\x24\x60\x48\x8b\x74\x24\x68\x48\x83\xc4\x50\x5f\xc3",
                    16));

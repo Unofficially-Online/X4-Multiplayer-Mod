@@ -168,6 +168,23 @@ static void pstk_dispatch_record(unsigned kind, int id, uint32_t value) {
     }
 }
 
+/* True when every handler X4 holds for (kind, id) is the weapon-groups handler (0xaf1db0). */
+static int pstk_wgroup_only(unsigned char *map, unsigned kind, int id) {
+    const void *wg = pstk_handler_ptrs[PSTK_WGROUP_HANDLER];
+    if (!wg || !map) {
+        return 0;
+    }
+    pnat_node *upper = NULL, *n = pnat_first((pnat_node *)(map + 0x40 * kind), id, &upper);
+    if (!n || n == upper) {
+        return 0;
+    }
+    for (; n != upper; n = pnat_next(n)) {
+        if (n->handler != wg) {
+            return 0;
+        }
+    }
+    return 1;
+}
 /* A dispatch on this client: presentation ids run (a presenting client acts as its own slot's player), replay
  * ids are recorded (the capturing client) or dropped, refused ids are logged. map: the dispatcher's
  * argument. */
@@ -217,6 +234,13 @@ static void pstk_dispatch(unsigned kind, unsigned char *map, int id, uint32_t va
         }
         pnat_refuse(kind, id, shown);
         return;
+    }
+    /* Do not capture weapon-group keys while a local UI menu is open: stock X4 ignores them there. */
+    if (pstk_capturing && pstk_wgroup_only(map, kind, id)) {
+        unsigned char *ui_flag = pstk_wgroup_ui_flag();
+        if (ui_flag && *ui_flag) {
+            return;
+        }
     }
     pstk_dispatch_record(kind, id, value);
 }
