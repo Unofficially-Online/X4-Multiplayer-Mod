@@ -380,6 +380,10 @@ class JoinJob(netplay.Job):
                                     'before the resync).', 'Press Try again once the host says its game is ready.')
         if not isinstance(info, dict) or not netplay.GAME_ID.fullmatch(str(info.get('game_id') or '')):
             raise netplay.JobFailed('The master server sent no game for this code.')
+        kept_gid = self.kept_game_id()
+        if kept_gid and str(info.get('game_id') or '') != kept_gid:
+            raise netplay.JobFailed("The host's kept game has ended and this code now names a different round.",
+                                    'Press Join again to join the new round.')
         return info
 
     def find_listed(self, master, game_id):
@@ -431,6 +435,12 @@ class JoinJob(netplay.Job):
             files = (joined or {}).get('files')
             if not netplay.HEX32.fullmatch(ticket) or not isinstance(slot, int) or not isinstance(files, dict):
                 raise netplay.JobFailed('The master server\'s answer to the join is not one this launcher understands.')
+            if kept and not self.fresh_join() and slot != kept:
+                self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})
+                raise netplay.JobFailed(
+                    f'Player {kept}, your slot in the kept game, is no longer available '
+                    f'(the server offered player {slot} instead).',
+                    'Press Join again if you want to take another open slot.')
             if (joined or {}).get('session_pending') is True and not old:
                 resync_row(self.flow.log, 'joined')
                 return {'ticket': ticket, 'slot': slot, 'files': {}, 'late': (joined or {}).get('late') is True,
@@ -469,6 +479,16 @@ class JoinJob(netplay.Job):
         """The round after a join resync (rejoin.next_info): the slot this player played in the host's kept game, else 0."""
         info = getattr(self.config, 'rejoin', None)
         return int(info.get('kept_slot') or 0) if isinstance(info, dict) and info.get('kept') else 0
+
+    def kept_game_id(self):
+        """The round after a join resync: the game_id of the host's kept game ('' if unknown or not a kept return)."""
+        info = getattr(self.config, 'rejoin', None)
+        return str(info.get('kept_game_id') or '') if isinstance(info, dict) and info.get('kept') else ''
+
+    def fresh_join(self):
+        """True when this join request explicitly asks for a fresh start rather than reclaiming a kept slot."""
+        req = getattr(self, 'request', None)
+        return bool(getattr(req, 'fresh', False))
 
     def rejoin_game_id(self):
         """The round after a restart after a desync: the id of the game the round before played ('' otherwise)."""

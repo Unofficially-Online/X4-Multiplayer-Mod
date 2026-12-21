@@ -654,8 +654,6 @@ def hot_join(o, log=print):
     session_data = recipe.get('session') or {}
     if o.early and len(candidates) == 1 and str(session_data.get('seed', '')).isdigit():
         return early_join(o, candidates[0], recipe, log)
-    if o.running is not None:   # nothing asked or changed yet: the caller starts an X4 of its own
-        raise session.NotInPlace('an X4 that runs already takes an early join only (one slot, a session with a seed)')
     state = None
     for index, slot in enumerate(candidates):
         nonce = o.nonce or previous_nonce(o.runs, slot, o.relay)
@@ -687,11 +685,19 @@ def hot_join(o, log=print):
     except BaseException:   # X4 never loads this join: the relay hears it at once (give_up)
         give_up(host, port, o.token, o.slot, state, state_file, log)
         raise
-    return session.join(session.JoinOptions(relay=o.relay, token=o.token, slot=o.slot, clients=recipe['players'],
-                                            arm_at=None, overlay=overlay, snapshot=save, width=o.width, height=o.height,
-                                            game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
-                                            steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
-                                            player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
-                                            never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
-                                            client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
-                                            config_extra=o.config_extra), log)
+    seed = None
+    if o.running is not None:
+        seed = int(session_data['seed']) if str(session_data.get('seed', '')).isdigit() else session.snapshot_seed(save)
+    try:
+        return session.join(session.JoinOptions(relay=o.relay, token=o.token, slot=o.slot, clients=recipe['players'],
+                                                arm_at=None, overlay=overlay, snapshot=save, width=o.width, height=o.height,
+                                                game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
+                                                steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
+                                                player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
+                                                never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
+                                                running=o.running, seed=seed,
+                                                client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
+                                                config_extra=o.config_extra), log)
+    except session.NotInPlace:
+        give_up(host, port, o.token, o.slot, state, state_file, log)
+        raise

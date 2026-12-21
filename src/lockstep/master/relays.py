@@ -65,6 +65,7 @@ class RelaySettings:
     host_slot: int = 1       # relay --host-slot: a continued game hosted by its player K (hostslot, 7 Dec)
     stand_in: tuple = ()     # relay --stand-in: a continued game's saved players nobody joined, parked from tick 0
     p2p: bool = False        # relay --adaptive-p2p: an adaptive game whose recipe sets native_gate_p2p=true (the host's switch)
+    rejoin_slots: tuple = () # relay --rejoin: active slots 2..N that may drop/resync and hot-join back in place
 
     @property
     def present(self):
@@ -147,6 +148,12 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
         raise RecipeError('the recipe\'s open slots are not slot numbers')
     if sorted(set(opened)) != sorted(open_slots):
         raise RecipeError('the recipe\'s open slots are not the game\'s')
+    rejoined = recipe.get('rejoin', [])
+    if not isinstance(rejoined, list) or not all(type(slot) is int for slot in rejoined):
+        raise RecipeError('the recipe\'s rejoin slots are not slot numbers')
+    rejoined = sorted(set(rejoined))
+    if rejoined and (min(rejoined) < 2 or max(rejoined) > players or set(rejoined) & set(opened)):
+        raise RecipeError('the recipe\'s rejoin slots are out of range or overlap open slots')
     window = recipe.get('window')
     if not isinstance(window, list) or len(window) != 2 or not all(type(tick) is int for tick in window):
         raise RecipeError('the recipe has no pilot window')
@@ -173,11 +180,12 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
         return RelaySettings(players=players, open_slots=tuple(sorted(set(opened))),
                              ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz,
                              lookahead=session.adaptive_kmax(tick_dynamic=tick_dynamic), adaptive=True, tick_dynamic=tick_dynamic,
-                             p2p=set_value(sets, 'native_gate_p2p') == 'true')
+                             p2p=set_value(sets, 'native_gate_p2p') == 'true', rejoin_slots=tuple(rejoined))
     lookahead = int_setting(sets, 'native_gate_lookahead', range(1, LOOKAHEAD_MAX + 1))
     return RelaySettings(players=players, open_slots=tuple(sorted(set(opened))),
                          ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz, lookahead=lookahead, tick_dynamic=tick_dynamic,
-                         measured=bool(adaptive and opened and recipe_window is None and not recipe.get('mixed_platform')))
+                         measured=bool(adaptive and opened and recipe_window is None and not recipe.get('mixed_platform')),
+                         rejoin_slots=tuple(rejoined))
 
 
 def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, stall_drop_s=session.PLAY_STALL_DROP_S,
@@ -197,9 +205,10 @@ def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, s
     command += ['--allow-file', str(allow_file), '--journal-mb', str(JOURNAL_MB)]
     if getattr(settings, 'p2p', False) and settings.adaptive and '--adaptive-forward' in command and '--adaptive-p2p' not in command:
         command.append('--adaptive-p2p')   # the players' direct connections: the relay names the peers (no recipe folder here)
-    if settings.open_slots:
+    if settings.open_slots or settings.rejoin_slots:
         given = ('--join-max-pause', '--join-catchup-limit')
-        command += hotjoin.relay_join_args(list(settings.open_slots), settings.present, given=given, observe=True)
+        command += hotjoin.relay_join_args(list(settings.open_slots), settings.present, given=given, observe=True,
+                                           rejoin=list(settings.rejoin_slots))
         command += ['--join-max-pause', str(serve.join_pause_limit(0)), '--join-catchup-limit', str(join_catchup)]
     return command
 
@@ -221,6 +230,15 @@ def resync(relay, info):
     try:
         with (Path(relay.run_dir) / CONTROL_FILE).open('a', encoding='ascii') as f:
             f.write(f'resync {info}\n')
+    except OSError:
+        pass
+
+
+def resync_slot(relay, slot, info):
+    """The host asks for a single-player hot-join resync: one line 'resync-slot K <info>' for the relay."""
+    try:
+        with (Path(relay.run_dir) / CONTROL_FILE).open('a', encoding='ascii') as f:
+            f.write(f'resync-slot {int(slot)} {info}\n')
     except OSError:
         pass
 
@@ -380,8 +398,9 @@ class RelayGame:
     def start(self):
         """Start the relay and wait until it listens; RelayError (and nothing left running) when it does not."""
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        if self.settings.open_slots:
-            self.dropin = MasterDropIn(self.run_dir, self.token, self.bind, self.port, self.settings.open_slots,
+        joinable = sorted({*self.settings.open_slots, *self.settings.rejoin_slots})
+        if joinable:
+            self.dropin = MasterDropIn(self.run_dir, self.token, self.bind, self.port, joinable,
                                        sorted(self.allowed), self.log)
         else:
             self.allow_file.write_text('', encoding='ascii')

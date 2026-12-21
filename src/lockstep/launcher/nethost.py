@@ -692,8 +692,18 @@ class HostJob(netplay.Job):
                 except errors as error:
                     self.flow.log(f'netplay: the master did not take the restart\'s word: {netplay.error_why(error)}')
                     return False
+
+            def tell_slot(slot, word):
+                try:
+                    master.resync(game['game_id'], game['secret'], word, slot=int(slot))
+                    return True
+                except errors as error:
+                    self.flow.log(f'netplay: the master did not take the hot-join resync for slot {slot}: '
+                                  f'{netplay.error_why(error)}')
+                    return False
             if start.relay is None:
                 info['tell'] = tell   # the master's relay hears it through the master
+                info['tell_slot'] = tell_slot
             else:
                 # direct mode: this PC's relay is told through its control file (netlobby.rejoin_watch); the master hears
                 # the word too, so the ended game's code waits for the continued game (restart_keep_s) and a joiner that

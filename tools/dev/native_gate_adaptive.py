@@ -595,8 +595,17 @@ class AdaptiveBarrier(Barrier):
                         # NGSYNC field 14 times this split. Field 6 still names the session's first difference.
                         self.split_start = tick
                     if not self.diverged or tick-self.last_notice >= 600:
+                        extra = f' active={len(slots)}'
+                        if len(slots) >= 3:
+                            by_digest = {}
+                            for s in slots:
+                                by_digest.setdefault(rows[s]['digest'], []).append(s)
+                            host_group = len(by_digest.get(rows[first]['digest'], ()))
+                            best_other = max((len(g) for d, g in by_digest.items() if d != rows[first]['digest']), default=0)
+                            if best_other > host_group:
+                                extra += ' host_outlier=1'
                         self.notices.append(f'NATIVE_GATE DESYNC tick={tick} slots={",".join(map(str, differing))} '
-                                            f'first={self.mismatches[0]} mismatches={len(self.mismatches)}')
+                                            f'first={self.mismatches[0]} mismatches={len(self.mismatches)}{extra}')
                         self.last_notice = tick
                     self.diverged = True
             else:

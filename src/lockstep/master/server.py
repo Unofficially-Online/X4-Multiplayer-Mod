@@ -965,6 +965,9 @@ class Master:
             data = Path(stored.path).read_bytes()
             settings = relays.recipe_settings(data, game.players_max, game.open_slots, adaptive=game.adaptive)
             settings.host_slot, settings.stand_in = game.host_slot, tuple(game.stand_in)   # (hostslot, 7 Dec)
+            if settings.rejoin_slots:
+                with self.lock:
+                    game.rejoin_slots |= set(settings.rejoin_slots)
             if settings.measured:
                 # A drop-in game (protocol 4, hot join) of a host that asks: the window measured from the present
                 # players' round trips to this site, fixed for the game (session.window_for_rtt); every joiner adopts it.
@@ -1195,21 +1198,36 @@ class Master:
 
     def api_resync(self, handler, route, query):
         """After a desync the host's launcher restarts the game for everyone (docs/NETPLAY.md "Restart after a desync
-        (master)"): a relay-mode game's relay hears 'resync <info>' in its control file. A direct game's relay is the
-        host's: its launcher tells it itself."""
+        (master)"): a relay-mode game's relay hears 'resync <info>' in its control file, or 'resync-slot K <info>'
+        when `slot` is given for single-player hot-join resync (keeping the running game alive)."""
         body = handler.read_json()
         info = self.parse(games.parse_resync, body)
+        raw_slot = body.get('slot') if isinstance(body, dict) else None
+        slot = None
+        if raw_slot is not None:
+            if type(raw_slot) is not int or not 1 <= raw_slot <= games.PLAYERS_MAX:
+                raise ApiError(400, 'bad_request', f'slot must be an integer 1..{games.PLAYERS_MAX}')
+            slot = raw_slot
         with self.lock:
             game = self.game_or_404(route['game'])
             if not self.matches(self.credentials(handler, body), game.secret):
                 raise ApiError(403, 'forbidden', 'only the host restarts the game')
+            if slot is not None and (slot > game.players_max or slot == game.host_slot):
+                raise ApiError(400, 'bad_request', 'slot must be a non-host player slot of this game')
             relay = game.relay
-            if games.RESYNC_SAVED.match(info):
+            if slot is None and games.RESYNC_SAVED.match(info):
                 game.restarting = True   # its code waits for its restart (continues) restart_keep_s after its end
         if relay is not None:
-            relays.resync(relay, info)
-        self.log(f'master: game {game.game_id}: the host restarts it after a desync ({info or "no info"})'
-                 + ('' if relay is not None else '; no relay here'))
+            if slot is not None:
+                relays.resync_slot(relay, slot, info)
+            else:
+                relays.resync(relay, info)
+        if slot is not None:
+            self.log(f'master: game {game.game_id}: hot-join resync for slot {slot} ({info or "no info"})'
+                     + ('' if relay is not None else '; no relay here'))
+        else:
+            self.log(f'master: game {game.game_id}: the host restarts it after a desync ({info or "no info"})'
+                     + ('' if relay is not None else '; no relay here'))
         return {}
 
     def api_delete(self, handler, route, query):
@@ -1367,7 +1385,7 @@ class Master:
                         ending.append((game, f'the host sent nothing for {self.limits.player_idle_s:g} s'))
                         continue
                     self.drop_idle_players(game, now)
-                elif game.open_slots and game.relay:
+                elif (game.open_slots or game.rejoin_slots) and game.relay:
                     self.drop_idle_players(game, now)
                 if game.relay:
                     followed.append(game)

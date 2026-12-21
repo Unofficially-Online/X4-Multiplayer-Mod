@@ -455,16 +455,17 @@ function M.note_out(sync)
     digests[#digests + 1] = tostring(slot) .. ':' .. tostring(hex)
   end
   table.sort(digests)
+  M.last_digests = #digests > 0 and table.concat(digests, ',') or nil
   log(string.format('SYNCVIEW_OUT first=%d compared=%s mismatches=%d diverged=%s digests=%s', sync.first,
     tostring(sync.compared or '-'), tonumber(sync.mismatches) or 0, tostring(sync.diverged == true),
-    #digests > 0 and table.concat(digests, ',') or '-'))
+    M.last_digests or '-'))
   if type(X4LAN_STATUS_ROWS) == 'function' then   -- the module statuses a hosted game's log left out until now (the probe)
     pcall(X4LAN_STATUS_ROWS, 'desync')
   end
 end
 
 -- The verdict of a split, once per change (X4LAN_SPLIT_JUDGE): SYNCVIEW_SPLIT kind=<checking|healed|apart> start=<step>
--- last=<step> steps=<n> [why=<stays|flicker|census|often>]. The launcher reads it in this client's log (rejoin.py: the host's
+-- last=<step> steps=<n> [why=<stays|flicker|census|often>] [digests=<slot:hex,...>]. The launcher reads it in this client's log (rejoin.py: the host's
 -- page; netplay.py: the desync report's second part only for a real desync). A log row only.
 function M.note_split(kind)
   local st = M.split_state or {}
@@ -472,8 +473,9 @@ function M.note_split(kind)
   if type(s) ~= 'table' then
     return
   end
-  log(string.format('SYNCVIEW_SPLIT kind=%s start=%s last=%s steps=%s%s', kind, tostring(s.start), tostring(s.last or s.start),
-    tostring(s.steps or '-'), s.why and (' why=' .. s.why) or ''))
+  local dg = (kind == 'apart' and M.last_digests) and (' digests=' .. M.last_digests) or ''
+  log(string.format('SYNCVIEW_SPLIT kind=%s start=%s last=%s steps=%s%s%s', kind, tostring(s.start), tostring(s.last or s.start),
+    tostring(s.steps or '-'), s.why and (' why=' .. s.why) or '', dg))
 end
 
 function M.hz_now()   -- the step rate now (the dynamic step rate moves it: core/tick_rate.h)

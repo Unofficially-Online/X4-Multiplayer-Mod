@@ -2343,12 +2343,15 @@ class Flow:
             return
         if request.kind == 'CANCEL' and job is not None and self.state.phase in ('loading', 'session'):
             # the start is out and the others load: this player leaves, the game is not taken away from them
+            self.clear_rejoin()
             job.commands.put(Request('LEAVE'))
             return
         if request.kind == 'CANCEL':
             self.cancel()
             return
         if request.kind in ('START', 'READY', 'LEAVE', 'KICK', 'SLOT', 'MOVE', 'ALLOW'):
+            if request.kind == 'LEAVE':
+                self.clear_rejoin()
             if job is not None:
                 job.commands.put(request)
             return

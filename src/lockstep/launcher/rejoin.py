@@ -70,6 +70,10 @@ RECENT_SWITCH = 'X4LS_RESTART_RECENT_S'  # test rigs: another RECENT_S (laptop_r
 
 SYNCVIEW_OUT = re.compile(r'SYNCVIEW_OUT first=(\d+)')
 RELAY_DESYNC = re.compile(r'NATIVE_GATE DESYNC tick=(\d+) .*?first=(\d+)')
+DESYNC_SLOTS = re.compile(r'\bslots=([0-9,]+)')
+DESYNC_ACTIVE = re.compile(r'\bactive=(\d+)')
+DESYNC_HOST_OUTLIER = re.compile(r'\bhost_outlier=1\b')
+DIGESTS_FIELD = re.compile(r'\bdigests=([0-9a-fA-F:,]+)')
 WORD = re.compile(r'RESYNC_WORD slot=(\d+) word=(\S+)')
 END_SEEN = re.compile(r'RESYNC_END_SEEN slot=(\d+) where=(\S+)')
 ENDED = re.compile(r'SESSION_ENDED slot=\S+ cause=resync ')
@@ -204,6 +208,10 @@ ECHO_S = 15   # a game with drop-in slots on the master's relay: the host's own 
 # page says so). Off by default (JOIN_SWITCH=1 on the host's PC) until proven live on two and three players.
 JOIN_SWITCH = 'X4MP_JOIN_RESYNC'
 JOIN_RIG_SWITCH = 'X4LS_JOIN_RESYNC'
+HOTJOIN_RESYNC_ENV = 'X4MP_HOTJOIN_RESYNC'   # '0': disable automatic single-player hot-join resync (default ON)
+SLOT_RESYNC_MAX = 3          # loop guard: at most 3 automatic hot-join resyncs per slot in SLOT_RESYNC_WINDOW_S
+SLOT_RESYNC_WINDOW_S = 600   # 10 minutes
+SLOT_RESYNC_COOLDOWN_S = 60  # minimum cooldown between automatic hot-join resyncs of the same slot
 JOIN_WAIT_S = 300      # from the word, or a slot's last step of its join, to the next step (J2 13 Dec: a join that went
                        # on step by step - X4 restarted, a 203 MB join save, 2 min load, catch-up at 7.7 steps/s - was
                        # given up at 300 s from the word while it was handed over); at most JOIN_WAIT_MAX_S in all
@@ -215,11 +223,29 @@ RELAY_DROP = re.compile(r'NATIVE_GATE DROP slot=(\d+) ')
 RELAY_REJOIN = re.compile(r'NATIVE_GATE RESYNC_REJOIN slot=(\d+) ')
 
 
-def join_resync_on(environ=None):
-    """True when the host's Resync is a join resync (JOIN_SWITCH=1, or JOIN_RIG_SWITCH=1 for rigs) where the game allows
-    it (Watch: a join game on this PC's relay); off by default."""
+def _env_off(value):
+    return str(value or '').strip().lower() in ('0', 'false', 'no', 'off')
+
+
+def hotjoin_resync_on(environ=None):
+    """True when confirmed single/minority non-host desyncs automatically hot-join the diverged slot(s) back in place
+    (default ON; opt-out X4MP_HOTJOIN_RESYNC=0)."""
     environ = os.environ if environ is None else environ
-    return any(str(environ.get(name, '')).strip() == '1' for name in (JOIN_SWITCH, JOIN_RIG_SWITCH))
+    raw = str(environ.get(HOTJOIN_RESYNC_ENV, '')).strip()
+    if raw:
+        return not _env_off(raw)
+    return True
+
+
+def join_resync_on(environ=None):
+    """True when hot-join resync is enabled where the game allows it (default ON; opt-out X4MP_JOIN_RESYNC=0,
+    X4LS_JOIN_RESYNC=0, or X4MP_HOTJOIN_RESYNC=0)."""
+    environ = os.environ if environ is None else environ
+    for name in (JOIN_SWITCH, JOIN_RIG_SWITCH, HOTJOIN_RESYNC_ENV):
+        raw = str(environ.get(name, '')).strip()
+        if raw:
+            return not _env_off(raw)
+    return True
 
 
 def auto_mode(environ=None):
@@ -645,7 +671,7 @@ class Watch:
 
     def __init__(self, role, run_dir, session_start, log=print, tell=None, where=None, show=None, own_relay=False,
                  clock=time.time, off=None, origin=None, share=None, origin_walk=False, echo=False, on_saved=None,
-                 join_slots=(), tell_slot=None, join_on=None):
+                 join_slots=(), tell_slot=None, join_on=None, player_names=None, hotjoin_auto_on=None):
         self.role = role
         self.run_dir = Path(run_dir)
         self.session_start = session_start
@@ -703,7 +729,15 @@ class Watch:
         self.join_slots = tuple(sorted(int(k) for k in join_slots or ()))
         self.tell_slot = tell_slot
         self.join_on = join_resync_on() if join_on is None else bool(join_on)
+        self.hotjoin_auto_on = hotjoin_resync_on() if hotjoin_auto_on is None else bool(hotjoin_auto_on)
+        self.player_names = {int(k): str(v) for k, v in (player_names or {}).items() if str(k).isdigit() and v}
         self.joins = {}          # slot -> the relay's newest JOIN state of its rejoin ('told' before the first)
+        self.join_target_slots = ()   # slots targeted by the active hot-join resync (subset of join_slots)
+        self.auto_joining = False     # True when the active hot-join resync was auto-triggered on single-slot desync
+        self.slot_resync_history = {} # slot -> list of timestamps for per-slot auto hot-join loop guard
+        self.diverged_slots = ()      # non-host slots differing from slot 1 in the newest DESYNC / SYNCVIEW_OUT
+        self.active_slots = 0         # active slots compared in the newest DESYNC / SYNCVIEW_OUT
+        self.host_outlier = False     # True when 3+ players are active and slot 1 is a minority outlier
         self.join_failed = None  # why the join resync gave way to the full resync (once per press)
         self.joined_at = None    # the clock of the last slot's 'joined' (JOIN_CHECK_S counts from it)
         self.join_splits = 0     # self.splits when the last slot joined: a newer DESYNC row is a split after the join
@@ -724,6 +758,32 @@ class Watch:
         self.word_said = None    # join: the seconds the page was last told (every WORD_TELL_S)
 
     # ---- input ----
+    def note_digests(self, line):
+        """Parse optional digests=1:<hex>,2:<hex>,... from SYNCVIEW_OUT or SYNCVIEW_SPLIT into diverged_slots / host_outlier."""
+        m = DIGESTS_FIELD.search(line)
+        if not m:
+            return
+        digests = {}
+        for part in m.group(1).split(','):
+            s_txt, sep, hx = part.partition(':')
+            if sep and s_txt.isdigit() and hx:
+                digests[int(s_txt)] = hx.lower()
+        if len(digests) < 2 or 1 not in digests:
+            return
+        host_d = digests[1]
+        differing = tuple(sorted(s for s, d in digests.items() if s != 1 and d != host_d))
+        self.active_slots = len(digests)
+        self.diverged_slots = differing
+        if len(digests) >= 3:
+            by_d = {}
+            for s, d in digests.items():
+                by_d.setdefault(d, []).append(s)
+            host_group = len(by_d.get(host_d, ()))
+            best_other = max((len(g) for d, g in by_d.items() if d != host_d), default=0)
+            self.host_outlier = best_other > host_group
+        else:
+            self.host_outlier = False
+
     def client_line(self, k, line):
         # X4 rebuilt its graphics device (a lost device) with NVIDIA Streamline active: the second setup fails (the gate's
         # guard keeps it from the released DLL, lockstep_streamline.h). Streamline being loaded is no reason to restart
@@ -740,9 +800,12 @@ class Watch:
                 steps = found.group(4)
                 self.client_split = {'kind': found.group(1), 'start': int(found.group(2)),
                                      'steps': int(steps) if steps.isdigit() else 1, 'why': found.group(5) or ''}
+                self.note_digests(line)
             return
         if 'SYNCVIEW_OUT' in line:
             found = SYNCVIEW_OUT.search(line)
+            if found:
+                self.note_digests(line)
             if found and self.desync is None:
                 self.desync = int(found.group(1))
                 self.split_at = self.clock()
@@ -779,6 +842,13 @@ class Watch:
         if found:
             self.split_tick = int(found.group(1))
             self.splits += 1
+            sm = DESYNC_SLOTS.search(line)
+            if sm:
+                self.diverged_slots = tuple(sorted(int(s) for s in sm.group(1).split(',') if s.isdigit()))
+            am = DESYNC_ACTIVE.search(line)
+            if am:
+                self.active_slots = int(am.group(1))
+            self.host_outlier = bool(DESYNC_HOST_OUTLIER.search(line))
             if self.split_at is None:
                 self.split_at = self.clock()
             if self.open is None and self.verdict != 'apart':   # a new split (an unsettled one goes on: CHECK_MAX_S)
@@ -1151,22 +1221,60 @@ class Watch:
 
     # ---- the join resync (host) ----
     def join_possible(self):
-        """The host's press may take the join path: the switch on, a join game on this PC's relay with other slots, the
-        press's own resync (not a /restart), and not given up already for this press."""
-        return bool(self.role == 'host' and self.join_on and self.join_slots and callable(self.tell_slot) and self.own_relay
+        """Hot-join resync is available: switch on, joinable non-host slots exist, tell_slot callable (own relay or
+        master relay), not a /restart, and not already fallen back for this split."""
+        return bool(self.role == 'host' and self.join_on and self.join_slots and callable(self.tell_slot)
                     and not self.restart_now and not self.restarting and self.join_failed is None)
 
-    def join_start(self, now):
+    def slot_resync_allowed(self, slot, now):
+        """Per-slot loop guard for automatic hot-join resync: max SLOT_RESYNC_MAX per SLOT_RESYNC_WINDOW_S + cooldown."""
+        hist = [t for t in self.slot_resync_history.get(slot, ()) if now - t < SLOT_RESYNC_WINDOW_S]
+        self.slot_resync_history[slot] = hist
+        if len(hist) >= SLOT_RESYNC_MAX:
+            return False
+        if hist and now - max(hist) < SLOT_RESYNC_COOLDOWN_S:
+            return False
+        return True
+
+    def single_slot_targets(self, now):
+        """Confirmed non-host diverged slot(s) eligible for automatic instant hot-join resync, or () if ineligible.
+        Ineligible on: unconfirmed/healed 1-tick blips, host minority outlier (3+ players), all-player split,
+        per-slot loop guard tripped, or hotjoin_auto_on disabled."""
+        if not self.hotjoin_auto_on or not self.join_possible() or self.off:
+            return ()
+        if self.desync is None or self.heal_verdict(now) != 'apart':
+            return ()
+        if self.host_outlier:
+            return ()
+        targets = tuple(k for k in self.diverged_slots if k in self.join_slots)
+        if not targets or len(targets) != len(self.diverged_slots):
+            return ()
+        active = self.active_slots or (len(self.join_slots) + 1)
+        if active >= 3 and len(targets) * 2 >= active:
+            return ()   # half or more diverged (everyone split or no clear in-sync majority): fall back to full resync
+        if not all(self.slot_resync_allowed(k, now) for k in targets):
+            return ()
+        return targets
+
+    def slot_label(self, slot):
+        return self.player_names.get(int(slot)) or f'Player {int(slot)}'
+
+    def join_start(self, now, slots=None, auto=False):
+        targets = tuple(sorted(int(k) for k in (self.join_slots if slots is None else slots)))
+        if not targets:
+            return
         word = kept_word(self.where() if callable(self.where) else where_word())
         # the press's own save (X4 makes it at the press, rejoin.lua start) is newer than this: a full resync after a
         # failed join takes it (J1 13 Dec: taken only after the fallback, it counted as an older save and no new one came)
         if self.before is None:
             self.before = self.press_mark   # the newest desync save at the request (own_floor: the press's row first)
-        self.joins = {k: 'told' for k in self.join_slots}
+        self.join_target_slots = targets
+        self.auto_joining = bool(auto)
+        self.joins = {k: 'told' for k in targets}
         self.join_moved = None
         self.phase, self.since, self.joined_at = 'joining', now, None
         self.mark('join_told')
-        for k in self.join_slots:
+        for k in targets:
             try:
                 ok = bool(self.tell_slot(k, word))
             except Exception as error:   # noqa: BLE001 - a relay that cannot be told: the full resync
@@ -1175,18 +1283,26 @@ class Watch:
             if not ok:
                 self.join_fall_back(f'the relay was not told for player {k}')
                 return
-        names = ', '.join(map(str, self.join_slots))
-        self.log(f'rejoin: join resync: the host keeps playing; player{"s" if len(self.join_slots) > 1 else ""} {names} '
-                 f'leave{"" if len(self.join_slots) > 1 else "s"} and load the host\'s game ({word})')
-        self.show('joining', TEXT['join_resync'].format(players=names), True, join={str(k): 'told' for k in self.join_slots})
+        names = ', '.join(map(str, targets))
+        who = ', '.join(self.slot_label(k) for k in targets)
+        self.log(f'rejoin: join resync{" (auto)" if auto else ""}: the host keeps playing; '
+                 f'player{"s" if len(targets) > 1 else ""} {names} leave{"" if len(targets) > 1 else "s"} '
+                 f'and load the host\'s game ({word})')
+        extra = {'join': {str(k): 'told' for k in targets}}
+        if auto:
+            extra['news'] = f'{who} desynced — rejoining automatically...'
+        self.show('joining', TEXT['join_resync'].format(players=names), True, **extra)
 
     def join_progress(self):
-        self.show(self.phase, TEXT['join_resync'].format(players=', '.join(map(str, self.join_slots))), True,
+        targets = self.join_target_slots or self.join_slots
+        self.show(self.phase, TEXT['join_resync'].format(players=', '.join(map(str, targets))), True,
                   join={str(k): v for k, v in sorted(self.joins.items())})
 
     def join_fall_back(self, why):
         """The join resync did not bring the game back: today's full resync runs now (the press stands)."""
         self.join_failed = why
+        self.auto_joining = False
+        self.join_target_slots = ()
         self.mark('join_fallback')
         self.log(f'rejoin: join resync: {why}: the full resync runs now')
         self.show('saving', TEXT['join_fallback'].format(why=why), True)
@@ -1224,7 +1340,8 @@ class Watch:
                 # a new press, a new split: as from the start (the join path again)
                 self.phase, self.manual, self.desync, self.since = 'play', False, None, None
                 self.verdict, self.open, self.apart, self.split_at = None, None, None, None
-                self.join_failed, self.joins = None, {}
+                self.join_failed, self.joins, self.join_target_slots, self.auto_joining = None, {}, (), False
+                self.diverged_slots, self.host_outlier = (), False
 
     def give_up(self, why):
         self.phase = 'failed'
@@ -1290,8 +1407,22 @@ class Watch:
             self.join_poll(now)
             return
         if self.phase == 'play' and self.manual and self.join_possible() and not self.off:
-            self.join_start(now)
+            targets = None
+            if (self.diverged_slots and not self.host_outlier
+                    and all(k in self.join_slots for k in self.diverged_slots)):
+                active = self.active_slots or (len(self.join_slots) + 1)
+                if active <= 2 or len(self.diverged_slots) * 2 < active:
+                    targets = self.diverged_slots
+            self.join_start(now, slots=targets, auto=False)
             return
+        # Automatic instant single/minority non-host hot-join resync once a split is confirmed 'apart'
+        if self.phase in ('play', 'off') and not self.manual and self.desync is not None and not self.off:
+            targets = self.single_slot_targets(now)
+            if targets:
+                for k in targets:
+                    self.slot_resync_history.setdefault(k, []).append(now)
+                self.join_start(now, slots=targets, auto=True)
+                return
         if self.phase == 'play' and (self.desync is not None or self.manual):
             ok, why = (False, self.off) if self.off else allowed(now, self.session_start, manual=self.manual)
             if not ok:
@@ -1481,7 +1612,9 @@ def next_info(result, info, log=print):
     where = (r or {}).get('where') if isinstance(r, dict) else None
     if not isinstance(where, dict) or not where.get('kept'):
         return info
-    info = dict(info, game_id='', save_sha256='', save_listed_sha256='', kept=True, kept_slot=int(info.get('slot') or 0))
+    kept_gid = str(info.get('game_id') or '')
+    info = dict(info, game_id='', save_sha256='', save_listed_sha256='', kept=True,
+                kept_slot=int(info.get('slot') or 0), kept_game_id=kept_gid)
     log(f"rejoin: join resync: the host's game was kept: this PC joins it again as player {info['kept_slot']} while it runs")
     return info
 

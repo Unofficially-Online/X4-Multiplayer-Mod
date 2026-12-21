@@ -1286,8 +1286,17 @@ class Barrier:
                     if not self.diverged:
                         self.split_start = tick   # the newest split's first step (NGSYNC's split field)
                     if not self.diverged or tick-self.last_notice >= DESYNC_REPEAT:
+                        extra = f' active={len(self.slots)}'
+                        if len(self.slots) >= 3:
+                            by_digest = {}
+                            for s in self.slots:
+                                by_digest.setdefault(rows[s]['digest'], []).append(s)
+                            host_group = len(by_digest.get(rows[1]['digest'], ()))
+                            best_other = max((len(g) for d, g in by_digest.items() if d != rows[1]['digest']), default=0)
+                            if best_other > host_group:
+                                extra += ' host_outlier=1'
                         self.notices.append(f'NATIVE_GATE DESYNC tick={tick} slots={",".join(map(str, differing))} '
-                                            f'first={self.mismatches[0]} mismatches={len(self.mismatches)}')
+                                            f'first={self.mismatches[0]} mismatches={len(self.mismatches)}{extra}')
                         self.last_notice = tick
                     self.diverged = True
             else:

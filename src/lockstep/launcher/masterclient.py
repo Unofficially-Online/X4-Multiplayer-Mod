@@ -627,11 +627,14 @@ class MasterClient:
         """The host removes the player of `slot` (a master before 0.26.3 answers not_found)."""
         return self._call('POST', f'/games/{_segment(game_id)}/kick', body={'secret': secret, 'slot': int(slot)}, auth=secret)
 
-    def resync(self, game_id, secret, info=''):
-        """After a desync the host restarts the game for everyone: a relay-mode game's relay hears 'resync <info>'
-        (info: up to 120 of 0-9 a-f : , -). Only a master whose create answered rejoin: 1 has it (an older one answers
-        not_found)."""
-        return self._call('POST', f'/games/{_segment(game_id)}/resync', body={'secret': secret, 'info': info}, auth=secret)
+    def resync(self, game_id, secret, info='', slot=None):
+        """After a desync the host restarts the game for everyone (or resyncs one slot in place when `slot` is set):
+        a relay-mode game's relay hears 'resync <info>' or 'resync-slot K <info>' (info: up to 120 of 0-9 a-f : , -).
+        Only a master whose create answered rejoin: 1 has it (an older one answers not_found)."""
+        body = {'secret': secret, 'info': info}
+        if slot is not None:
+            body['slot'] = int(slot)
+        return self._call('POST', f'/games/{_segment(game_id)}/resync', body=body, auth=secret)
 
     def delete(self, game_id, secret):
         return self._call('DELETE', f'/games/{_segment(game_id)}', body={'secret': secret}, auth=secret)

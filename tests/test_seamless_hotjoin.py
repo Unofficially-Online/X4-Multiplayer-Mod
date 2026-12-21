@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -595,6 +596,258 @@ class Step3AuditFixesTests(unittest.TestCase):
         probe_text = (ROOT / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
         self.assertIn('M.missions_asked,M.ask_failed,M.offers_asked=asked,failed,#offers', probe_text)
         self.assertNotIn('M.asked,M.ask_failed,M.offers_asked=asked,failed,#offers', probe_text)
+
+
+class Step4LateInPlaceJoinTests(unittest.TestCase):
+    """Step 4: late hot-joins (not just early joins) run in-place via session.join_running without restarting X4."""
+
+    def test_session_join_running_accepts_late_snapshot_without_early_hook(self):
+        from lockstep.launcher import session
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / 'overlay'
+            (overlay / 'ui').mkdir(parents=True)
+            save = root / 'j100.xml.gz'
+            save.write_bytes(b'fake-save')
+            calls = []
+
+            class FakeRunning:
+                def __init__(self):
+                    self.view = root / 'view'
+                    self.profile_id = 'p2'
+                    self.proc = types.SimpleNamespace(pid=4242)
+                    self.lane = 1
+                    self.log_from = None
+
+                def take(self, ov, slot, port, token, clients, host, seed, window=None, adaptive=False, snapshot=None):
+                    calls.append(('take', Path(ov), slot, port, clients, host, seed, adaptive, Path(snapshot) if snapshot else None))
+                    return True
+
+                def started(self):
+                    calls.append(('started',))
+
+            running = FakeRunning()
+            opts = session.JoinOptions(
+                relay='127.0.0.1:47700', token='a' * 32, slot=2, clients=4, arm_at=None,
+                overlay=overlay, snapshot=save, runs=root / 'runs', running=running, seed=123456, adaptive=True,
+            )
+            with mock.patch.object(session.extension, 'verify_overlay', lambda ov: None), \
+                 mock.patch.object(session, 'monitor_play', lambda play, run_dir, r, procs, log, **kw: {'outcome': 'ok'}):
+                res = session.join_running(opts, log=lambda *a: None)
+            self.assertTrue(res['in_place'])
+            self.assertEqual(res['snapshot'], str(save))
+            self.assertEqual(calls[0][0], 'take')
+            self.assertEqual(calls[0][2], 2)
+            self.assertEqual(calls[0][6], 123456)
+            self.assertTrue(calls[0][7])
+            self.assertEqual(calls[0][8], save)
+            self.assertEqual(calls[1], ('started',))
+
+
+class Step4AutoSingleSlotResyncTests(unittest.TestCase):
+    """Step 4: instant automatic single-slot hot-join resync on confirmed apart desync, with loop guard & fallback."""
+
+    def _clock(self, start=1000.0):
+        box = [start]
+        def fn():
+            return box[0]
+        fn.box = box
+        return fn
+
+    def test_confirmed_single_slot_apart_desync_auto_rejoins_only_outlier_slot(self):
+        from lockstep.launcher import rejoin
+        clock = self._clock(1000.0)
+        told_slots = []
+        shown = []
+        with tempfile.TemporaryDirectory() as tmp:
+            w = rejoin.Watch(
+                'host', Path(tmp), 900.0, log=lambda *a: None,
+                tell=lambda word: True,
+                where=lambda: rejoin.where_word('ABCD-EFGH', 47741, ['192.0.2.10']),
+                show=lambda val: shown.append(val),
+                own_relay=True, clock=clock,
+                join_slots=(2, 3),
+                tell_slot=lambda k, word: told_slots.append((k, word)) or True,
+                join_on=True, hotjoin_auto_on=True,
+                player_names={2: 'Bob', 3: 'Cara'},
+            )
+            # 1-tick blip: slot 2 differs then heals -> MUST NOT trigger auto hot-join resync
+            w.relay_line('NATIVE_GATE DESYNC tick=50 slots=2 first=50 mismatches=1 active=3')
+            w.poll()
+            self.assertEqual(told_slots, [])
+            clock.box[0] += 0.5
+            w.relay_line('NATIVE_GATE RESYNC tick=51 mismatches=1')
+            clock.box[0] += rejoin.HEAL_S + 0.1
+            w.poll()
+            self.assertEqual(told_slots, [])
+            self.assertEqual(w.phase, 'off')
+
+            # Confirmed persistent split on slot 2 only (slots 1 & 3 stay in sync) -> auto hot-join ONLY slot 2!
+            clock.box[0] += 10.0
+            w.relay_line('NATIVE_GATE DESYNC tick=200 slots=2 first=50 mismatches=2 active=3')
+            w.poll()
+            self.assertEqual(told_slots, [])   # still 'checking'
+            clock.box[0] += rejoin.CHECK_S + 0.5
+            w.poll()
+            self.assertEqual(w.phase, 'joining')
+            self.assertEqual([k for k, _w in told_slots], [2])   # slot 3 untouched!
+            self.assertIn('0', told_slots[0][1])                 # kept word
+            self.assertEqual(w.join_target_slots, (2,))
+            self.assertTrue(any('Bob desynced — rejoining automatically...' in str(s.get('news', '')) for s in shown))
+
+            # Slot 2 catches up and joins cleanly -> joincheck -> back in sync
+            w.relay_line('NATIVE_GATE JOIN slot=2 joined tick=280 catch_up_s=15.0 digest_mismatches=0')
+            w.poll()
+            self.assertEqual(w.phase, 'joincheck')
+            clock.box[0] += rejoin.JOIN_CHECK_S + 1.0
+            w.poll()
+            self.assertEqual(w.phase, 'play')
+            self.assertEqual(w.join_count, 1)
+
+    def test_master_relay_syncview_digests_and_host_outlier_guard(self):
+        from lockstep.launcher import rejoin
+        clock = self._clock(2000.0)
+        told_slots = []
+        with tempfile.TemporaryDirectory() as tmp:
+            # Master relay (own_relay=False) with tell_slot wired: host outlier in 3-player game MUST NOT drop 2 & 3!
+            w = rejoin.Watch(
+                'host', Path(tmp), 1900.0, log=lambda *a: None,
+                tell=lambda word: True, own_relay=False, clock=clock,
+                join_slots=(2, 3), tell_slot=lambda k, word: told_slots.append((k, word)) or True,
+                join_on=True, hotjoin_auto_on=True,
+            )
+            w.client_line(1, 'SYNCVIEW_OUT first=300 compared=300 mismatches=1 diverged=true digests=1:aaaa,2:bbbb,3:bbbb')
+            w.client_line(1, 'SYNCVIEW_SPLIT kind=apart start=300 last=360 steps=60 why=stays digests=1:aaaa,2:bbbb,3:bbbb')
+            w.poll()
+            self.assertTrue(w.host_outlier)
+            self.assertEqual(told_slots, [])   # host is outlier: do not drop in-sync peers 2 & 3!
+
+            # Single non-host outlier on master relay -> triggers auto hot-join for slot 3 only!
+            w2 = rejoin.Watch(
+                'host', Path(tmp), 1900.0, log=lambda *a: None,
+                tell=lambda word: True, own_relay=False, clock=clock,
+                join_slots=(2, 3), tell_slot=lambda k, word: told_slots.append((k, word)) or True,
+                join_on=True, hotjoin_auto_on=True,
+            )
+            w2.client_line(1, 'SYNCVIEW_OUT first=400 compared=400 mismatches=1 diverged=true digests=1:aaaa,2:aaaa,3:cccc')
+            w2.client_line(1, 'SYNCVIEW_SPLIT kind=apart start=400 last=460 steps=60 why=stays digests=1:aaaa,2:aaaa,3:cccc')
+            w2.poll()
+            self.assertEqual([k for k, _w in told_slots], [3])
+
+    def test_loop_guard_cooldown_and_max_per_window_and_opt_out(self):
+        from lockstep.launcher import rejoin
+        self.assertTrue(rejoin.hotjoin_resync_on({}))
+        self.assertFalse(rejoin.hotjoin_resync_on({'X4MP_HOTJOIN_RESYNC': '0'}))
+        clock = self._clock(5000.0)
+        told_slots = []
+        with tempfile.TemporaryDirectory() as tmp:
+            w = rejoin.Watch(
+                'host', Path(tmp), 4900.0, log=lambda *a: None,
+                tell=lambda word: True, own_relay=True, clock=clock,
+                join_slots=(2,), tell_slot=lambda k, word: told_slots.append((k, word)) or True,
+                join_on=True, hotjoin_auto_on=True,
+            )
+            # Run SLOT_RESYNC_MAX auto resyncs spaced past cooldown
+            for i in range(rejoin.SLOT_RESYNC_MAX):
+                tick = 100 + i * 500
+                w.relay_line(f'NATIVE_GATE DESYNC tick={tick} slots=2 first={tick} mismatches={i + 1} active=2')
+                clock.box[0] += rejoin.CHECK_S + 0.5
+                w.poll()
+                self.assertEqual(len(told_slots), i + 1)
+                w.relay_line(f'NATIVE_GATE JOIN slot=2 joined tick={tick + 50} catch_up_s=5.0 digest_mismatches=0')
+                w.poll()
+                clock.box[0] += rejoin.JOIN_CHECK_S + 1.0
+                w.poll()
+                clock.box[0] += rejoin.SLOT_RESYNC_COOLDOWN_S + 1.0
+            # 4th split within 10 minutes: loop guard blocks automatic hot-join resync!
+            w.relay_line('NATIVE_GATE DESYNC tick=3000 slots=2 first=3000 mismatches=4 active=2')
+            clock.box[0] += rejoin.CHECK_S + 0.5
+            w.poll()
+            self.assertEqual(len(told_slots), rejoin.SLOT_RESYNC_MAX)
+
+
+class Step4MasterSingleSlotResyncTests(master_support.MasterCase):
+    """Step 4: master POST /api/v1/games/{id}/resync with optional slot=K writes resync-slot without restarting game."""
+
+    def test_master_api_resync_with_slot_writes_resync_slot_and_keeps_game_running(self):
+        from lockstep.master import relays
+        created = self.call('POST', '/api/v1/games',
+                            {'release': master_support.RELEASE, 'name': 'ResyncHost', 'players_max': 3,
+                             'open_slots': [2, 3], 'public': True, 'want': 'relay', 'adaptive': True,
+                             'session_sha256': 'a' * 64},
+                            ip='198.51.100.1')
+        self.assertEqual(created.status, 200, created.body)
+        gid, secret = created.json['game_id'], created.json['secret']
+        stored = self.master.games[gid]
+        with tempfile.TemporaryDirectory() as tmp:
+            relay_dir = Path(tmp) / 'relay-resync'
+            relay_dir.mkdir(parents=True, exist_ok=True)
+            stored.relay = types.SimpleNamespace(run_dir=relay_dir)
+            try:
+                # Single-slot resync writes 'resync-slot 2 ...' and does NOT set game.restarting
+                res = self.call('POST', f'/api/v1/games/{gid}/resync',
+                                {'secret': secret, 'info': '2:-:-:0', 'slot': 2}, ip='198.51.100.1')
+                self.assertEqual(res.status, 200, res.body)
+                self.assertFalse(stored.restarting)
+                ctrl = (relay_dir / relays.CONTROL_FILE).read_text(encoding='ascii')
+                self.assertIn('resync-slot 2 2:-:-:0\n', ctrl)
+                # Host slot itself is rejected cleanly
+                bad = self.call('POST', f'/api/v1/games/{gid}/resync',
+                                {'secret': secret, 'info': '2:-:-:0', 'slot': 1}, ip='198.51.100.1')
+                self.assertEqual(bad.status, 400)
+            finally:
+                stored.relay = None
+
+
+class Step4KeptReturnAuditFixTests(unittest.TestCase):
+    """Audit Fix #2 (#10): kept-return verifies kept_game_id, rejects substituted slot, and CANCEL clears kept state."""
+
+    def test_kept_return_rejects_different_successor_game_id_and_substituted_slot(self):
+        from lockstep.launcher import netjoin, netplay, rejoin
+        orig = {'role': 'join', 'game_id': 'aaaa1111', 'slot': 2, 'save_sha256': 'a' * 64}
+        kept = rejoin.next_info({'rejoin': {'role': 'join', 'where': {'kept': True}}}, orig, lambda t: None)
+        self.assertEqual(kept['kept_game_id'], 'aaaa1111')
+        self.assertEqual(kept['kept_slot'], 2)
+
+        def make_job(info):
+            job = netjoin.JoinJob.__new__(netjoin.JoinJob)
+            cfg = netplay.FlowConfig(kit=None, release='r', rejoin=info)
+            job.flow = types.SimpleNamespace(
+                config=cfg, net={},
+                log=lambda *a: None, name_key=lambda: 'k' * 32, chat_name=lambda: 'Bob', launcher_id=lambda: 'l1'
+            )
+            job.show = lambda *a, **kw: None
+            job.check = lambda: None
+            job.sleep = lambda s: None
+            return job
+
+        # Successor round with different game_id after host code transfer -> refused cleanly!
+        job = make_job(kept)
+        code_master = types.SimpleNamespace(code=lambda c: {'game_id': 'bbbb2222', 'name': 'Successor'})
+        with self.assertRaises(netplay.JobFailed) as err:
+            job.look_up(code_master, 'ABCD-EFGH', None, None)
+        self.assertIn('different round', ' '.join(err.exception.lines))
+
+        # Master substitutes slot 3 when returning to kept slot 2 -> leaves slot 3 and refuses!
+        left = []
+        job2 = make_job(kept)
+        job2.leave = lambda g: left.append(g['ticket'])
+        files = {name: {'size': 1, 'sha256': 'c' * 64} for name in ('session.xml.gz', 'play-recipe.json', 'session.json')}
+        sub_master = types.SimpleNamespace(
+            join=lambda gid, rel, code=None, **extra: {'ticket': '1' * 32, 'slot': 3, 'files': files, 'late': True}
+        )
+        with self.assertRaises(netplay.JobFailed) as err2:
+            job2.master_join(sub_master, 'aaaa1111', 'ABCD-EFGH')
+        self.assertIn('slot in the kept game', ' '.join(err2.exception.lines))
+        self.assertEqual(left, ['1' * 32])
+
+    def test_cancel_clears_kept_rejoin_state_in_loading_and_idle(self):
+        from lockstep.launcher import netplay
+        cfg = netplay.FlowConfig(kit=None, release='r', rejoin={'kept': True, 'kept_slot': 2, 'kept_game_id': 'aaaa1111'})
+        flow = netplay.Flow.__new__(netplay.Flow)
+        flow.config = cfg
+        flow.clear_rejoin()
+        self.assertIsNone(flow.config.rejoin)
 
 
 if __name__ == '__main__':
