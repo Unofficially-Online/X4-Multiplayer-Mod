@@ -395,11 +395,83 @@ class BugfixRegressionTests(unittest.TestCase):
             watch.relay_line('NATIVE_GATE DROP slot=3 reason=stall')
             res = {'rejoin': watch.result()}
             self.assertEqual(res['rejoin']['dropped'], [3])
-            info = rejoin.next_info(res, {'role': 'host', 'parked': []}, log=lambda *a: None)
+            info = rejoin.next_info(res, {'role': 'host', 'slot': 1, 'parked': []}, log=lambda *a: None)
             self.assertEqual(info['parked'], [3])
             # If slot 3 later rejoined via hotjoin, it is no longer dropped:
             watch.relay_line('NATIVE_GATE JOIN slot=3 joined')
             self.assertNotIn('dropped', watch.result())
+            # Drops emitted during resync teardown (manual/saving/ending/relay_over) must NOT park active players:
+            watch.manual = True
+            watch.relay_line('NATIVE_GATE DROP slot=2 reason=left')
+            self.assertNotIn('dropped', watch.result())
+            watch.manual = False
+            watch.phase = 'ending'
+            watch.relay_line('NATIVE_GATE DROP slot=2 reason=left')
+            self.assertNotIn('dropped', watch.result())
+            # Host's own slot is never parked even if present in dropped:
+            info_self = rejoin.next_info({'rejoin': {'role': 'host', 'dropped': [1, 2]}},
+                                         {'role': 'host', 'slot': 1, 'parked': []}, log=lambda *a: None)
+            self.assertEqual(info_self['parked'], [2])
+
+    def test_in_session_does_not_park_on_direct_or_resync_teardown(self):
+        import threading
+        from types import SimpleNamespace
+        from lockstep.launcher import nethost, netplay
+
+        def run_one_tick(relay_plan, watch_obj):
+            flow = SimpleNamespace(
+                config=SimpleNamespace(rejoin=None, port=47000),
+                session_over=threading.Event(),
+                session_started=threading.Event(),
+                session_info={'rejoin': {'role': 'host', 'slot': 1, 'parked': []}, 'rejoin_watch': watch_obj},
+                lobby_news=lambda *a, **kw: None,
+                check_local_desync=lambda: None,
+                log=lambda *a, **kw: None,
+                state=SimpleNamespace(set=lambda *a, **kw: None, stick=lambda *a, **kw: None),
+                host_inbox=None,
+            )
+            flow.session_started.set()
+            job = object.__new__(nethost.HostJob)
+            job.flow = flow
+            job.cancelled = threading.Event()
+            job.command = lambda: None
+            job.show = lambda *a, **kw: flow.session_over.set()
+            job.sleep = lambda *a, **kw: None
+            job.load_share = lambda g: SimpleNamespace(tick=lambda p: None)
+            start = netplay.SessionStart(
+                slot=1, clients=2, relay_host='127.0.0.1', port=47000, token='tok',
+                arm_at=0, overlay=Path('.'), snapshot=Path('.'), mode='direct' if relay_plan else 'relay',
+                relay=relay_plan, stand_in=(),
+            )
+            game = {
+                'watch': SimpleNamespace(latest=lambda: {'players': [{'slot': 1, 'host': True, 'ready': True}]}),
+                'players': [{'slot': 1, 'host': True, 'ready': True}, {'slot': 2, 'host': False, 'ready': True}],
+                'open': [],
+                'network': {'mode': start.mode},
+            }
+            lobby_host = SimpleNamespace(checkin_slots=set(), poll=lambda: None, rows=lambda: [])
+            job.in_session(start, game, lobby_host)
+            return flow.session_info['rejoin']['parked']
+
+        # Direct mode (start.relay is not None): master player list never parks slot 2 (R-ZPBH/R-PKH8).
+        plan = netplay.RelayPlan(port=47000, token='tok', allow_file=Path('allow.txt'))
+        self.assertEqual(run_one_tick(plan, SimpleNamespace(phase='play', manual=False, restarting=False)), [])
+        # Relay mode during active resync teardown: frozen, does NOT park slot 2.
+        self.assertEqual(run_one_tick(None, SimpleNamespace(phase='play', manual=True, restarting=False)), [])
+        self.assertEqual(run_one_tick(None, SimpleNamespace(phase='ending', manual=False, restarting=False)), [])
+        # Relay mode during normal gameplay (no resync): genuinely absent slot 2 IS parked.
+        self.assertEqual(run_one_tick(None, SimpleNamespace(phase='play', manual=False, restarting=False)), [2])
+
+    def test_all_back_waits_for_knocked_or_away_slot(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import nethost
+        job = object.__new__(nethost.HostJob)
+        job.flow = SimpleNamespace(config=SimpleNamespace(rejoin={'parked': [2]}), log=lambda *a, **kw: None, host_inbox=None)
+        job.knocked_slots = lambda: {2}
+        self.assertFalse(job.all_back([2], True))
+        job.knocked_slots = lambda: set()
+        self.assertFalse(job.all_back([2], True, away=[{'slot': 2, 'step': {'what': 'download'}}]))
+        self.assertTrue(job.all_back([2], True, away=[]))
 
 
 if __name__ == '__main__':

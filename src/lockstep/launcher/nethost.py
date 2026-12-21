@@ -1508,7 +1508,8 @@ class HostJob(netplay.Job):
             all_joined_ready = all(row['ready'] for row in others)
             full = len(ready) == game['players_max'] - len(game['open']) - 1
             if (not full and game.get('continued') and not game['open'] and not game.get('start_asked')
-                    and self.all_back(missing_slots(players, game['players_max'], game['open']), all_joined_ready)):
+                    and self.all_back(missing_slots(players, game['players_max'], game['open']), all_joined_ready,
+                                      netplay.away_rows(answer))):
                 game['start_asked'] = True   # the round after a resync: everyone of the ended round is back and ready
             start = (answer or {}).get('start')
             if start:
@@ -1600,12 +1601,14 @@ class HostJob(netplay.Job):
             return frozenset()
         return frozenset(int(k) for k in rejoin.get('parked') or () if str(k).isdigit())
 
-    def all_back(self, missing, ready):
+    def all_back(self, missing, ready, away=()):
         """The round after a restart (a resync, in place or with X4 started again): True once every player who was in the
         ended round is back and ready, and only slots that round played without are missing: the continued game then
         starts by itself (no Start click; those slots stay parked as before). A player of the ended round who is not
         back keeps the rule of before (START_AFTER_S, the hold for a launcher on its way back)."""
-        parked = self.parked_before()
+        coming = {row['slot'] for row in away or () if isinstance(row, dict) and isinstance(row.get('slot'), int)
+                  and (row.get('step') or {}).get('what') not in (None, 'error')}
+        parked = self.parked_before() - self.knocked_slots() - coming
         if not (parked and ready and missing and set(missing) <= parked):
             return False
         if not getattr(self, '_back_said', False):
@@ -1979,7 +1982,7 @@ class HostJob(netplay.Job):
         the master hears a heartbeat. Ends when the backend says the session is over. Until the backend has written
         the session's config the page hears 'loading' (it runs the config on 'session'); the players check in at this
         PC's lobby exactly then, so the lobby is followed all the while."""
-        left = False
+        host_left = False
         if game.get('open') and start.mode == 'relay' and game.get('watch') is not None:
             self.send_joins(game)
         share = self.load_share(game)
@@ -1992,7 +1995,15 @@ class HostJob(netplay.Job):
                 lobby_host.checkin_slots = {row['slot'] for row in players if not row['host']}
                 self.flow.lobby_news(answer)
                 game['beat'] = 'session'   # what the heartbeat tells the master from now on
-                if (self.flow.session_started.is_set() and isinstance(answer, dict)
+                # Only update parked slots from master's roster in relay mode (direct/LAN uses local relay's
+                # authoritative RELAY_DROP in rejoin.Watch), and freeze once resync/teardown starts so joiners
+                # calling master.leave() on RESYNC_END_SEEN are never misclassified as parked (R-ZPBH/R-PKH8).
+                watch = self.flow.session_info.get('rejoin_watch')
+                resync_active = (watch is not None and (getattr(watch, 'phase', 'play') != 'play'
+                                                        or bool(getattr(watch, 'manual', False))
+                                                        or bool(getattr(watch, 'restarting', False))))
+                if (start.relay is None and not host_left and not resync_active
+                        and self.flow.session_started.is_set() and isinstance(answer, dict)
                         and isinstance(answer.get('players'), list)):
                     present_slots = {row['slot'] for row in players}
                     if start.slot in present_slots:
@@ -2012,7 +2023,7 @@ class HostJob(netplay.Job):
             self.flow.check_local_desync()
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
-                left = True
+                host_left = True
                 self.flow.log('netplay: the host left its game; the relay goes on for the others until the session ends')
             if command is not None and command.kind == 'KICK':
                 self.kick(game, None, command.slot, running=True)
@@ -2026,7 +2037,7 @@ class HostJob(netplay.Job):
                           session_network_line(start, game), *parked_lines(start, game), **fields)
                 self.sleep(LOOP_S)
                 continue
-            lines = ['You left the session; it goes on for the others.' if left else
+            lines = ['You left the session; it goes on for the others.' if host_left else
                      f'You are player {start.slot} of {start.clients}, the host.', session_network_line(start, game),
                      *parked_lines(start, game)]
             if game.get('open'):
