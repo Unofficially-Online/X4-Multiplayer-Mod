@@ -1286,8 +1286,9 @@ class Barrier:
                     if not self.diverged:
                         self.split_start = tick   # the newest split's first step (NGSYNC's split field)
                     if not self.diverged or tick-self.last_notice >= DESYNC_REPEAT:
-                        extra = f' active={len(self.slots)}'
+                        extra = ''
                         if len(self.slots) >= 3:
+                            extra = f' active={len(self.slots)}'
                             by_digest = {}
                             for s in self.slots:
                                 by_digest.setdefault(rows[s]['digest'], []).append(s)

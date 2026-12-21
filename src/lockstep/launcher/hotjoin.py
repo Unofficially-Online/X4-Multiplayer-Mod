@@ -536,7 +536,10 @@ class EarlyJoin:
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         t1 = time.monotonic()
-        state = request(host, port, o.token, slot, o.wait, log, nonce=nonce, start=o.start, fresh=o.fresh)
+        req_kw = {'nonce': nonce}
+        if o.start or o.fresh:
+            req_kw.update(start=o.start, fresh=o.fresh)
+        state = request(host, port, o.token, slot, o.wait, log, **req_kw)
         state['relay'] = o.relay
         state_file = self.folder / 'join/state.json'
         state_file.write_text(json.dumps(state, indent=1) + '\n')
@@ -644,9 +647,11 @@ def hot_join(o, log=print):
         raise SystemExit(f'{o.overlay}: not a play overlay with a recipe (tools/build_play_overlay.py)')
     if o.start and not re.fullmatch(r'[a-z0-9_]{1,64}', str(o.start)):
         raise SystemExit(f'--start: invalid gamestart id {o.start!r}')
+    preassigned_start = False
     if o.slot is None:   # --start: prefer slots pre-assigned to that start, else any joinable open/rejoin slot!
         try:
             candidates = slots_for_start(recipe, o.start)
+            preassigned_start = True
         except SystemExit:
             candidates = joinable_slots(recipe)
             if not candidates:
@@ -674,7 +679,10 @@ def hot_join(o, log=print):
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         try:
-            state = request(host, port, o.token, slot, o.wait, log, nonce=nonce, start=o.start, fresh=o.fresh)
+            req_kw = {'nonce': nonce}
+            if (o.start and not preassigned_start) or o.fresh:
+                req_kw.update(start=o.start, fresh=o.fresh)
+            state = request(host, port, o.token, slot, o.wait, log, **req_kw)
         except SystemExit as error:   # a slot another player took: the next one with the same start
             if 'slot_not_absent' not in str(error) or index + 1 == len(candidates):
                 raise SystemExit(f'{error}' + (f' (every open slot that plays {o.start} is taken)'

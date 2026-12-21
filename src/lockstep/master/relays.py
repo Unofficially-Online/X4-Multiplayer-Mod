@@ -205,10 +205,11 @@ def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, s
     command += ['--allow-file', str(allow_file), '--journal-mb', str(JOURNAL_MB)]
     if getattr(settings, 'p2p', False) and settings.adaptive and '--adaptive-forward' in command and '--adaptive-p2p' not in command:
         command.append('--adaptive-p2p')   # the players' direct connections: the relay names the peers (no recipe folder here)
-    if settings.open_slots or settings.rejoin_slots:
+    rejoin_slots = tuple(getattr(settings, 'rejoin_slots', ()) or ())
+    if settings.open_slots or rejoin_slots:
         given = ('--join-max-pause', '--join-catchup-limit')
         command += hotjoin.relay_join_args(list(settings.open_slots), settings.present, given=given, observe=True,
-                                           rejoin=list(settings.rejoin_slots))
+                                           rejoin=list(rejoin_slots))
         command += ['--join-max-pause', str(serve.join_pause_limit(0)), '--join-catchup-limit', str(join_catchup)]
     return command
 

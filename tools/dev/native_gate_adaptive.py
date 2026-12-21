@@ -595,8 +595,9 @@ class AdaptiveBarrier(Barrier):
                         # NGSYNC field 14 times this split. Field 6 still names the session's first difference.
                         self.split_start = tick
                     if not self.diverged or tick-self.last_notice >= 600:
-                        extra = f' active={len(slots)}'
+                        extra = ''
                         if len(slots) >= 3:
+                            extra = f' active={len(slots)}'
                             by_digest = {}
                             for s in slots:
                                 by_digest.setdefault(rows[s]['digest'], []).append(s)
