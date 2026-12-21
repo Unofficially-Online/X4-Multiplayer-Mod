@@ -149,7 +149,17 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {0xedd8a8u,
          0x14ddc90u,
          RC_FIELD_FILL,
-         {0x49, 0x89, 0xd8, 0x4d, 0x89, 0xf9} RC_PAD_ZERO}}; /* mov r8, rbx; mov r9, r15 (object node, area) */
+         {0x49, 0x89, 0xd8, 0x4d, 0x89, 0xf9} RC_PAD_ZERO}, /* mov r8, rbx; mov r9, r15 (object node, area) */
+        {0x8ab442u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* UpdateObject: frame_zone -> owner/zone */
+        {0x8bef21u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* MemberGetPlace: owner -> zone */
+        {0x8b4bafu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b4880 */
+        {0x8b604au, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b5b20 */
+        {0x8b7e2au, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b79a0 (a) */
+        {0x8b7e78u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b79a0 (b) */
+        {0x8b962cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b9520 (a) */
+        {0x8b970du, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b9520 (b) */
+        {0x8b98dbu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b9520 (c) */
+        {0x8b0baau, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* BuildLanes callee 0x8b09c0 */
 /* Jumps (7-byte instructions replaced by jmp rel32 + 66 90 into a thunk that resumes at a later address). */
 static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {0x78854au,
@@ -560,7 +570,22 @@ static const rc_pin_t rc_pins[RC_PINS] = {
         {0xedd610u, 0x6efu, RC_FIELD_FILL RC_PADS_ZERO,
          "32b468da33e5eec0327713813528ffbb085ffee7a436c38fcd8c0afc5f49ea23"},
         {0x14ddc90u, 0x78u, RC_FIELD_FILL RC_PADS_ZERO,
-         "584854a7bdbf956043c7756157888674152bd0ffc0a307c00f29537332e8780e"}};
+         "584854a7bdbf956043c7756157888674152bd0ffc0a307c00f29537332e8780e"},
+        /* Mass Traffic simulation 0x3dde10 sites (UpdateObject, MemberGetPlace, BuildLanes callees; all disjoint from exact_reciprocal). */
+        {0x8ab426u, 0x49u, RC_POLICY RC_PADS_ZERO,
+         "b474fab8ab89e41dbdb33db8607d7c7adeea88ec9b5a1dd1417071f5aeabec0f"},
+        {0x8bee50u, 0x133u, RC_POLICY RC_PADS_ZERO,
+         "c137eecd080158b493609dd027eb36241721197418eb0a59570f3ed2e9cd8dd2"},
+        {0x8b4b8au, 0x4fu, RC_POLICY RC_PADS_ZERO,
+         "c582900fe5ac0fa1dadb57fed851f959e2662789f1656a20c34c876bf42685fc"},
+        {0x8b5ff0u, 0x77u, RC_POLICY RC_PADS_ZERO,
+         "8ff2be4dcf443ce32bdce2346fda7ac825c99f714a79ac275863a6edc8615315"},
+        {0x8b7e10u, 0x97u, RC_POLICY RC_PADS_ZERO,
+         "05e3d159d64654a7dbceca1f59a735309e530464a0460c8401cdfa9bcf0c84f7"},
+        {0x8b9520u, 0x56du, RC_POLICY RC_PADS_ZERO,
+         "405872863767442e5dbfe032a2699d7731a55476ceedecfc064e40a3b3802d6a"},
+        {0x8b0b8au, 0x4du, RC_POLICY RC_PADS_ZERO,
+         "335d428d6575dadfeca2d115bc09bae69acbc125b24056d921e7ea64ad3eda6b"}};
 static const char *const rc_group_names[RC_GROUPS] = {
         "region",        "fields",       "traffic",       "effects",       "effect_rows", "highway",
         "scenes",        "context",      "policy",        "shape_refresh", "mining",      "xs_detail",

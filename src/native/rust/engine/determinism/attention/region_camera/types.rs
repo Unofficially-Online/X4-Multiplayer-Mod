@@ -74,6 +74,8 @@ pub mod call {
     pub const ACTIVATE: u32 = 14;
     /// The lane build's objects with cached waypoints (C's RC_COLLECT_CALL).
     pub const COLLECT: u32 = 17;
+    /// First of ten Mass Traffic simulation 0x3dde10 calls (UpdateObject, MemberGetPlace, BuildLanes; C's RC_TRAFFIC_REL_CALL).
+    pub const TRAFFIC_REL: u32 = 75;
 }
 
 /// Camera mode using the latched views (C's RC_VIEW).
@@ -237,7 +239,7 @@ pub const SHADOW2: usize = 2048;
 /// Second pair of stand-in cameras (RC_CAMERAS2).
 pub const CAMERAS2: usize = 12288;
 /// Call sites checked for ownership (RC_CALLS).
-pub const CALLS: u32 = 75;
+pub const CALLS: u32 = 85;
 /// Jump sites checked for ownership (RC_JUMPS).
 pub const JUMPS: u32 = 10;
 
@@ -261,15 +263,15 @@ pub const INSTALL_WAITS: u64 = 600;
 /// Effect settings shadow on the stand-in page.
 pub const SETTINGS_SHADOW: usize = 0x40;
 /// Policy thunks start here on the stub page.
-pub const THUNKS: usize = 0xa00;
+pub const THUNKS: usize = 0xc00;
 /// Jump thunks follow the policy thunks.
-pub const JUMP_STUBS: usize = 0x1100;
+pub const JUMP_STUBS: usize = 0x1300;
 /// Space per call stub.
 pub const CALL_STRIDE: u32 = 0x20;
 /// Space per jump stub.
 pub const JUMP_STRIDE: u32 = 0x80;
 /// Number of ranges verified by the pin checker.
-pub const PIN_COUNT: usize = 168;
+pub const PIN_COUNT: usize = 175;
 
 /// Size in bytes of the shared data page.
 pub const PAGE_SIZE: usize = 0x16000;

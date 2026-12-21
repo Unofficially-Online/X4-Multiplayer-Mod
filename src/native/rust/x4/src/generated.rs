@@ -44489,6 +44489,12 @@ pub mod mass_traffic {
             /// unverified: pin 0x700 bytes from 0x8aba40 (group traffic_rows)
             pub const RENDER_OBJECT: Function =
                 Function::new(0x8aba40, 0x700, c"121569ed9b1be54a3c25a88056ea5ef97e4913319e2ad826d0d06821cc93fc2a", c"mass_traffic.render_object");
+            /// unverified: pin 0x56d bytes from 0x8b9520 around BuildLanes calls 0x3dde10 at 0x8b962c/0x8b970d/0x8b98db (group policy)
+            pub const BUILD_LANES_8B9520: Function =
+                Function::new(0x8b9520, 0x56d, c"405872863767442e5dbfe032a2699d7731a55476ceedecfc064e40a3b3802d6a", c"mass_traffic.build_lanes_8b9520");
+            /// unverified: pin 0x133 bytes from 0x8bee50 around MemberGetPlace call 0x3dde10 at 0x8bef21 (group policy)
+            pub const MEMBER_GET_PLACE: Function =
+                Function::new(0x8bee50, 0x133, c"c137eecd080158b493609dd027eb36241721197418eb0a59570f3ed2e9cd8dd2", c"mass_traffic.member_get_place");
             /// unverified: pin 0x2cf bytes from 0x8c0180 (group traffic_pass)
             pub const SHIP_UPDATE_FILTERS: Function =
                 Function::new(0x8c0180, 0x2cf, c"a53207497e887ccba90982cec7470a1a2fc91a27721ed4442af314728a7e6568", c"mass_traffic.ship_update_filters");
@@ -44501,6 +44507,9 @@ pub mod mass_traffic {
         }
         pub mod pin {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: pin 0x49 bytes from 0x8ab426 around 0x8ab442 call 0x3dde10, before exact_reciprocal 0x8ab520 (group policy)
+            pub const UPDATE_OBJECT_TRANSFORM_BLOCK: Function =
+                Function::new(0x8ab426, 0x49, c"b474fab8ab89e41dbdb33db8607d7c7adeea88ec9b5a1dd1417071f5aeabec0f", c"mass_traffic.update_object_transform_block");
             /// unverified: pin 0x3c1 bytes from 0x8ac140 (group traffic_rows)
             pub const RENDER_OBJECT_WINDOW_BLOCK: Function =
                 Function::new(0x8ac140, 0x3c1, c"248ebfaa1a8a04e42d095e9197ff79136a9775555664cc4b955fc545acecf001", c"mass_traffic.render_object_window_block");
@@ -44510,6 +44519,18 @@ pub mod mass_traffic {
             /// unverified: pin 0x133 bytes from 0x8acc09 (group traffic_rows)
             pub const RENDER_OBJECT_TAIL_BLOCK: Function =
                 Function::new(0x8acc09, 0x133, c"5d11eae47fbb3ad9db4fcb4b652901479acbbd51e50dd94853c5eac9ffacd88d", c"mass_traffic.render_object_tail_block");
+            /// unverified: pin 0x4d bytes around BuildLanes callee 0x8b09c0 call 0x3dde10 at 0x8b0baa (group policy)
+            pub const BUILD_LANES_8B09C0_TRANSFORM_BLOCK: Function =
+                Function::new(0x8b0b8a, 0x4d, c"335d428d6575dadfeca2d115bc09bae69acbc125b24056d921e7ea64ad3eda6b", c"mass_traffic.build_lanes_8b09c0_transform_block");
+            /// unverified: pin 0x4f bytes around BuildLanes callee 0x8b4880 call 0x3dde10 at 0x8b4baf, before exact_reciprocal 0x8b5542 (group policy)
+            pub const BUILD_LANES_8B4880_TRANSFORM_BLOCK: Function =
+                Function::new(0x8b4b8a, 0x4f, c"c582900fe5ac0fa1dadb57fed851f959e2662789f1656a20c34c876bf42685fc", c"mass_traffic.build_lanes_8b4880_transform_block");
+            /// unverified: pin 0x77 bytes around BuildLanes callee 0x8b5b20 call 0x3dde10 at 0x8b604a, before exact_reciprocal 0x8b6ec9 (group policy)
+            pub const BUILD_LANES_8B5B20_TRANSFORM_BLOCK: Function =
+                Function::new(0x8b5ff0, 0x77, c"8ff2be4dcf443ce32bdce2346fda7ac825c99f714a79ac275863a6edc8615315", c"mass_traffic.build_lanes_8b5b20_transform_block");
+            /// unverified: pin 0x97 bytes around BuildLanes callee 0x8b79a0 calls 0x3dde10 at 0x8b7e2a/0x8b7e78, before exact_reciprocal 0x8b830c (group policy)
+            pub const BUILD_LANES_8B79A0_TRANSFORM_BLOCK: Function =
+                Function::new(0x8b7e10, 0x97, c"05e3d159d64654a7dbceca1f59a735309e530464a0460c8401cdfa9bcf0c84f7", c"mass_traffic.build_lanes_8b79a0_transform_block");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -44600,6 +44621,15 @@ pub mod mass_traffic {
                 &[],
                 Some(&crate::generated::mass_traffic::proposed::function::UPDATE_OBJECT),
                 0x979ef0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 75: e8 call of 0x3dde10 into owner/zone frame in UpdateObject, group policy
+            pub const UPDATE_OBJECT_TRANSFORM_SITE: Site = Site::new(
+                0x8ab442,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::UPDATE_OBJECT),
+                0x3dde10,
                 SiteKind::Call,
                 0x00,
             );
@@ -44726,6 +44756,87 @@ pub mod mass_traffic {
                 &[],
                 Some(&crate::generated::mass_traffic::proposed::function::RENDER_OBJECT),
                 0xfb36d0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 84: e8 call of 0x3dde10 in BuildLanes callee 0x8b09c0, group policy
+            pub const BUILD_LANES_TRANSFORM8_SITE: Site = Site::new(
+                0x8b0baa,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 77: e8 call of 0x3dde10 in BuildLanes callee 0x8b4880, group policy
+            pub const BUILD_LANES_TRANSFORM1_SITE: Site = Site::new(
+                0x8b4baf,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 78: e8 call of 0x3dde10 in BuildLanes callee 0x8b5b20, group policy
+            pub const BUILD_LANES_TRANSFORM2_SITE: Site = Site::new(
+                0x8b604a,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 79: e8 call of 0x3dde10 in BuildLanes callee 0x8b79a0, group policy
+            pub const BUILD_LANES_TRANSFORM3_SITE: Site = Site::new(
+                0x8b7e2a,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 80: e8 call of 0x3dde10 in BuildLanes callee 0x8b79a0, group policy
+            pub const BUILD_LANES_TRANSFORM4_SITE: Site = Site::new(
+                0x8b7e78,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 81: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy
+            pub const BUILD_LANES_TRANSFORM5_SITE: Site = Site::new(
+                0x8b962c,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::BUILD_LANES_8B9520),
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 82: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy
+            pub const BUILD_LANES_TRANSFORM6_SITE: Site = Site::new(
+                0x8b970d,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::BUILD_LANES_8B9520),
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 83: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy
+            pub const BUILD_LANES_TRANSFORM7_SITE: Site = Site::new(
+                0x8b98db,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::BUILD_LANES_8B9520),
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 76: e8 call of 0x3dde10 in MemberGetPlace, group policy
+            pub const MEMBER_GET_PLACE_TRANSFORM_SITE: Site = Site::new(
+                0x8bef21,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::MEMBER_GET_PLACE),
+                0x3dde10,
                 SiteKind::Call,
                 0x00,
             );

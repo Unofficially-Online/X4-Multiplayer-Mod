@@ -161,6 +161,22 @@ static void test_rcp_gtr(void *self, float *out, double time, void *ancestor, un
         }
     }
 }
+static void *test_rcp_traffic_rel_native(void *a, float *out, void *b, unsigned char flag) {
+    (void)a;
+    (void)b;
+    (void)flag;
+    ++test_rcp_native_calls;
+    out[0] = -9;
+    return out;
+}
+static void test_rcp_gtr_rot(void *self, float *out, double time, void *ancestor, unsigned char flag) {
+    (void)time;
+    (void)ancestor;
+    (void)flag;
+    static const float ta[16] = {1000, 10, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0},
+                       tb[16] = {1000, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0};
+    memcpy(out, self == test_rcp_ship_b ? ta : tb, 64);
+}
 static void test_rcp_zone_native(void *component, float *out, void *camera) {
     (void)component;
     (void)camera;
@@ -1484,8 +1500,8 @@ static void test_region_camera(void) {
         rc_pick_rows_from = 0;
         rc_pick_rows = RC_PICK_ROWS + 4;
         assert(rc_pick_row(1, prow, sizeof(prow)) > 0 && !strcmp(prow, "index=1 evicted=1"));
-        /* View point 2's zone test and lane camera from the simulation's transforms at the thread's game time;
-         * view point 1's through the original helpers; both logged with their vector (sites 0x103, 0x104). */
+        /* View points 1 and 2's zone test and lane camera from the simulation's transforms at the thread's game time;
+         * non-standin (foreign) cameras through the original helpers; all logged with their vector (sites 0x103, 0x104). */
         {
             rc_gtr_native = test_rcp_gtr;
             rc_zone_test_native = test_rcp_zone_native;
@@ -1497,6 +1513,7 @@ static void test_region_camera(void) {
             double now = 0;
             memcpy(&now, (unsigned char *)tls[0] + 0x300, 8);
             void *cam2 = *rc_manager2_camera(), *cam1 = *rc_manager_camera();
+            static unsigned char foreign_cam[0x100];
             __declspec(align(16)) float v[16];
             memset(v, 0x7f, sizeof(v));
             rc_zone_test(test_rcp_zone_b, v, cam2);
@@ -1505,30 +1522,87 @@ static void test_region_camera(void) {
                    test_rcp_gtr_ancestor[1] == test_rcp_cluster && test_rcp_gtr_time[0] == now);
             assert(v[0] == -5 && v[1] == -6 && v[2] == -7 && v[3] == 0 && v[4] == 1 && v[9] == 1 &&
                    v[14] == 1 && !test_rcp_native_calls); /* zone minus ship */
+            /* View point 1 (cam1, k = 0) ALSO routes through rc_gtr (never published view caches). */
+            memset(v, 0x7f, sizeof(v));
             rc_zone_test(test_rcp_zone_b, v, cam1);
-            assert(test_rcp_native_calls == 1 && v[0] == -1 && test_rcp_gtr_calls == 2);
+            assert(test_rcp_gtr_calls == 4 && test_rcp_gtr_self[2] == test_rcp_zone_b &&
+                   test_rcp_gtr_ancestor[2] == test_rcp_cluster && test_rcp_gtr_self[3] == test_rcp_ship_a &&
+                   test_rcp_gtr_ancestor[3] == test_rcp_cluster && v[0] == 100 && v[1] == 20 && v[2] == 3 &&
+                   v[3] == 0 && !test_rcp_native_calls);
+            /* Foreign camera (not on rc_page) falls back to native. */
+            rc_zone_test(test_rcp_zone_b, v, foreign_cam);
+            assert(test_rcp_native_calls == 1 && v[0] == -1 && test_rcp_gtr_calls == 4);
             memset(v, 0x7f, sizeof(v));
             assert(rc_lane_camera(cam2, v, test_rcp_zone_b) == v && v[0] == 5 && v[1] == 6 && v[2] == 7 &&
-                   v[4] == 1 && v[9] == 1 && v[14] == 1 && test_rcp_gtr_calls == 3 &&
-                   test_rcp_gtr_self[2] == test_rcp_ship_b && test_rcp_gtr_ancestor[2] == test_rcp_zone_b);
-            assert(rc_lane_camera(cam1, v, test_rcp_zone_b) == v && v[0] == -4 && test_rcp_native_calls == 2);
+                   v[4] == 1 && v[9] == 1 && v[14] == 1 && test_rcp_gtr_calls == 5 &&
+                   test_rcp_gtr_self[4] == test_rcp_ship_b && test_rcp_gtr_ancestor[4] == test_rcp_zone_b);
+            /* View point 1 (cam1, k = 0) lane camera routes through rc_gtr. */
+            memset(v, 0x7f, sizeof(v));
+            assert(rc_lane_camera(cam1, v, test_rcp_zone_b) == v && v[0] == 0 && v[1] == 0 && v[2] == 0 &&
+                   v[4] == 1 && v[9] == 1 && v[14] == 1 && test_rcp_gtr_calls == 6 &&
+                   test_rcp_gtr_self[5] == test_rcp_ship_a && test_rcp_gtr_ancestor[5] == test_rcp_zone_b &&
+                   test_rcp_native_calls == 1);
+            assert(rc_lane_camera(foreign_cam, v, test_rcp_zone_b) == v && v[0] == -4 &&
+                   test_rcp_native_calls == 2);
             /* Through the executable stubs, as the patched calls reach them. */
             memset(v, 0x7f, sizeof(v));
             ((void (*)(void *, float *, void *))(void *)rc_stub(RC_ZONE_TEST_CALL))(test_rcp_zone_b, v, cam2);
-            assert(v[0] == -5 && test_rcp_gtr_calls == 5);
-            ((void *(*)(void *, float *, void *))(void *)rc_stub(RC_LANE_CAMERA_CALL))(cam2, v,
+            assert(v[0] == -5 && test_rcp_gtr_calls == 8);
+            ((void *(*)(void *, float *, void *))(void *)rc_stub(RC_LANE_CAMERA_CALL))(cam1, v,
                                                                                        test_rcp_zone_b);
-            assert(v[0] == 5 && test_rcp_gtr_calls == 6);
-            /* Policy off: the originals for every camera. */
+            assert(v[0] == 0 && test_rcp_gtr_calls == 9);
+            /* Policy off: the originals for every camera (both cam1 and cam2). */
             rc_policy = 0;
             rc_zone_test(test_rcp_zone_b, v, cam2);
-            assert(test_rcp_native_calls == 3 && test_rcp_gtr_calls == 6);
+            rc_zone_test(test_rcp_zone_b, v, cam1);
+            assert(test_rcp_native_calls == 4 && test_rcp_gtr_calls == 9);
             rc_policy = 1;
             char prow[192];
-            assert(rc_pick_rows == 7 && rc_pick_row(0, prow, sizeof(prow)) > 0 &&
+            assert(rc_pick_rows == 10 && rc_pick_row(0, prow, sizeof(prow)) > 0 &&
                    strstr(prow, " site=103 two=1 ") && strstr(prow, " pos=-5.000,-6.000,-7.000"));
-            assert(rc_pick_row(3, prow, sizeof(prow)) > 0 && strstr(prow, " site=104 two=0 ") &&
+            assert(rc_pick_row(1, prow, sizeof(prow)) > 0 && strstr(prow, " site=103 two=0 ") &&
+                   strstr(prow, " pos=100.000,20.000,3.000"));
+            assert(rc_pick_row(4, prow, sizeof(prow)) > 0 && strstr(prow, " site=104 two=0 ") &&
+                   strstr(prow, " pos=0.000,0.000,0.000"));
+            assert(rc_pick_row(5, prow, sizeof(prow)) > 0 && strstr(prow, " site=104 two=0 ") &&
                    strstr(prow, " pos=-4.000,"));
+            /* Mass Traffic simulation 0x3dde10 sites (calls 75..84): compose incoming PosRot from `a` into `b`
+             * via rc_gtr + rc_pose_forward + rc_pose_relative; a == b is a no-op; policy off or disjoint cluster
+             * falls back to native. */
+            rc_traffic_rel_native = test_rcp_traffic_rel_native;
+            rc_gtr_native = test_rcp_gtr_rot;
+            test_rcp_native_calls = 0;
+            static const float incoming[16] = {5, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+            static const float expected_rel[16] = {15, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+            memcpy(v, incoming, sizeof(v));
+            assert(rc_traffic_rel0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v &&
+                   !memcmp(v, expected_rel, sizeof(v)) && test_rcp_native_calls == 0);
+            /* Through executable stubs for all 10 sites. */
+            for (unsigned idx = 0; idx < 10u; idx++) {
+                memcpy(v, incoming, sizeof(v));
+                const LONG64 before = rc_stub_calls[RC_TRAFFIC_REL_CALL + idx];
+                void *ret = ((void *(*)(void *, float *, void *, unsigned char))(void *)rc_stub(
+                        RC_TRAFFIC_REL_CALL + idx))(test_rcp_ship_b, v, test_rcp_zone_b, 0);
+                assert(ret == v && !memcmp(v, expected_rel, sizeof(v)) &&
+                       rc_stub_calls[RC_TRAFFIC_REL_CALL + idx] == before + 1);
+            }
+            /* a == b leaves `v` untouched without calling native. */
+            memcpy(v, incoming, sizeof(v));
+            assert(rc_traffic_rel1(test_rcp_zone_b, v, test_rcp_zone_b, 0) == v &&
+                   !memcmp(v, incoming, sizeof(v)) && test_rcp_native_calls == 0);
+            /* Disjoint / unreadable cluster falls back to native. */
+            static unsigned char orphan[0x100];
+            memset(orphan, 0, sizeof(orphan));
+            memcpy(v, incoming, sizeof(v));
+            assert(rc_traffic_rel2(test_rcp_ship_b, v, orphan, 0) == v && v[0] == -9 &&
+                   test_rcp_native_calls == 1);
+            /* Policy off falls back to native. */
+            rc_policy = 0;
+            memcpy(v, incoming, sizeof(v));
+            assert(rc_traffic_rel0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9 &&
+                   test_rcp_native_calls == 2);
+            rc_policy = 1;
+            rc_traffic_rel_native = NULL;
             rc_gtr_native = NULL;
             rc_zone_test_native = NULL;
             rc_lane_camera_native = NULL;

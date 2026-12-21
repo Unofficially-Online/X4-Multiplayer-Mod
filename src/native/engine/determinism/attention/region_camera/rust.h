@@ -231,13 +231,13 @@
 #define RC_SETTINGS_SHADOW 0x40ull
 #endif
 #ifndef RC_THUNKS
-#define RC_THUNKS 0xa00ull
+#define RC_THUNKS 0xc00ull
 #endif
 #ifndef RC_JUMP_STUBS
-#define RC_JUMP_STUBS 0x1100ull
+#define RC_JUMP_STUBS 0x1300ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 168ull
+#define RC_PINS 175ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,7 +255,7 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 75u
+#define RC_CALLS 85u
 #endif
 #ifndef RC_JUMPS
 #define RC_JUMPS 10u
@@ -409,6 +409,9 @@
 #endif
 #ifndef RC_COLLECT_CALL
 #define RC_COLLECT_CALL 17u
+#endif
+#ifndef RC_TRAFFIC_REL_CALL
+#define RC_TRAFFIC_REL_CALL 75u
 #endif
 #ifndef RC_CAMERAS
 #define RC_CAMERAS 0x1000ull
@@ -685,11 +688,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[75];
+rc_call_t (*x4rc_state_rc_calls(void))[85];
 #define rc_calls (*x4rc_state_rc_calls())
 rc_jump_t (*x4rc_state_rc_jumps(void))[10];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[168];
+rc_pin_t (*x4rc_state_rc_pins(void))[175];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -841,6 +844,8 @@ void *(*(*x4rc_state_rc_collect_native(void)))(void *, void **);
 #define rc_collect_native (*x4rc_state_rc_collect_native())
 void *(*(*x4rc_state_rc_lane_camera_native(void)))(void *, float *, void *);
 #define rc_lane_camera_native (*x4rc_state_rc_lane_camera_native())
+void *(*(*x4rc_state_rc_traffic_rel_native(void)))(void *, float *, void *, uint8_t);
+#define rc_traffic_rel_native (*x4rc_state_rc_traffic_rel_native())
 int *x4rc_state_rc_fill_views(void);
 #define rc_fill_views (*x4rc_state_rc_fill_views())
 unsigned *x4rc_state_rc_fv_highway(void);
@@ -1202,6 +1207,26 @@ void x4rc_rc_zone_test(void *component, float *out, void *camera);
 #define rc_zone_test x4rc_rc_zone_test
 void *x4rc_rc_lane_camera(void *camera, float *out, void *frame_zone);
 #define rc_lane_camera x4rc_rc_lane_camera
+void *x4rc_rc_traffic_rel0(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel0 x4rc_rc_traffic_rel0
+void *x4rc_rc_traffic_rel1(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel1 x4rc_rc_traffic_rel1
+void *x4rc_rc_traffic_rel2(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel2 x4rc_rc_traffic_rel2
+void *x4rc_rc_traffic_rel3(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel3 x4rc_rc_traffic_rel3
+void *x4rc_rc_traffic_rel4(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel4 x4rc_rc_traffic_rel4
+void *x4rc_rc_traffic_rel5(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel5 x4rc_rc_traffic_rel5
+void *x4rc_rc_traffic_rel6(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel6 x4rc_rc_traffic_rel6
+void *x4rc_rc_traffic_rel7(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel7 x4rc_rc_traffic_rel7
+void *x4rc_rc_traffic_rel8(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel8 x4rc_rc_traffic_rel8
+void *x4rc_rc_traffic_rel9(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel9 x4rc_rc_traffic_rel9
 void x4rc_rc_activate_pass(void *traffic);
 #define rc_activate_pass x4rc_rc_activate_pass
 void x4rc_rc_activate_update_a(void *traffic);

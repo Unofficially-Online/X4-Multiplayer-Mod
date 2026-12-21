@@ -4190,6 +4190,7 @@ int64_t x4rc_const_RC_ZONE_TEST_CALL(void);
 int64_t x4rc_const_RC_LANE_CAMERA_CALL(void);
 int64_t x4rc_const_RC_ACTIVATE_CALL(void);
 int64_t x4rc_const_RC_COLLECT_CALL(void);
+int64_t x4rc_const_RC_TRAFFIC_REL_CALL(void);
 int64_t x4rc_const_RC_CAMERAS(void);
 int64_t x4rc_const_RC_EFFECT_ROW_RING(void);
 int64_t x4rc_const_RC_EFFECT_CAMERA_CALL(void);
@@ -42523,6 +42524,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4rc_const_RC_COLLECT_CALL() != X4_RUST_CONST_BITS(RC_COLLECT_CALL)) {
         printf("rust shells: determinism/attention/region_camera: RC_COLLECT_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_TRAFFIC_REL_CALL() != X4_RUST_CONST_BITS(RC_TRAFFIC_REL_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_TRAFFIC_REL_CALL differs from C's\n");
         abort();
     }
     ++checked;

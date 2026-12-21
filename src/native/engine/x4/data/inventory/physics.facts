@@ -276,10 +276,17 @@ function zone_update_b  0x831390  status=proposed  -- pin 0xa8 bytes from 0x8313
 function update  0x831440  status=proposed  -- pin 0x6ed bytes from 0x831440 (group policy)
 function test_near_camera  0x83ef20  status=proposed  -- pin 0x4b0 bytes from 0x83ef20 (group traffic)
 function update_object  0x8ab1e0  pin=0x240  status=proposed  -- pin 0x240 bytes from 0x8ab1e0 (group traffic)
+pin update_object_transform_block  0x8ab426  len=0x49  in=update_object  status=proposed  -- pin 0x49 bytes from 0x8ab426 around 0x8ab442 call 0x3dde10, before exact_reciprocal 0x8ab520 (group policy)
 function render_object  0x8aba40  pin=0x700  status=proposed  -- pin 0x700 bytes from 0x8aba40 (group traffic_rows)
 pin render_object_window_block  0x8ac140  len=0x3c1  in=render_object  status=proposed  -- pin 0x3c1 bytes from 0x8ac140 (group traffic_rows)
 pin render_object_queue_block  0x8ac509  len=0x700  in=render_object  status=proposed  -- pin 0x700 bytes from 0x8ac509 (group traffic_rows)
 pin render_object_tail_block  0x8acc09  len=0x133  in=render_object  status=proposed  -- pin 0x133 bytes from 0x8acc09 (group traffic_rows)
+pin build_lanes_8b09c0_transform_block  0x8b0b8a  len=0x4d  status=proposed  -- pin 0x4d bytes around BuildLanes callee 0x8b09c0 call 0x3dde10 at 0x8b0baa (group policy)
+pin build_lanes_8b4880_transform_block  0x8b4b8a  len=0x4f  status=proposed  -- pin 0x4f bytes around BuildLanes callee 0x8b4880 call 0x3dde10 at 0x8b4baf, before exact_reciprocal 0x8b5542 (group policy)
+pin build_lanes_8b5b20_transform_block  0x8b5ff0  len=0x77  status=proposed  -- pin 0x77 bytes around BuildLanes callee 0x8b5b20 call 0x3dde10 at 0x8b604a, before exact_reciprocal 0x8b6ec9 (group policy)
+pin build_lanes_8b79a0_transform_block  0x8b7e10  len=0x97  status=proposed  -- pin 0x97 bytes around BuildLanes callee 0x8b79a0 calls 0x3dde10 at 0x8b7e2a/0x8b7e78, before exact_reciprocal 0x8b830c (group policy)
+function build_lanes_8b9520  0x8b9520  status=proposed  -- pin 0x56d bytes from 0x8b9520 around BuildLanes calls 0x3dde10 at 0x8b962c/0x8b970d/0x8b98db (group policy)
+function member_get_place  0x8bee50  status=proposed  -- pin 0x133 bytes from 0x8bee50 around MemberGetPlace call 0x3dde10 at 0x8bef21 (group policy)
 function ship_update_filters  0x8c0180  status=proposed  -- pin 0x2cf bytes from 0x8c0180 (group traffic_pass)
 function make_real_ship  0x8bfb40  pin=0  status=proposed  -- makes a mass traffic member a real ship, from the reuse cache (comment only)
 function draw  0xfb36d0  pin=0  status=proposed  -- the draw the traffic pass stub replaces (original target of call 53)
@@ -297,6 +304,7 @@ site update_object_universe_load_site  0x8ab2a7  in=update_object  kind=load  mo
 site update_object_cutscene_load_site  0x8ab359  in=update_object  kind=load  modrm=0x05  target=0x3d19900  status=verified  -- mov r64,[rip+d32] load of the cutscene manager 0x3d19900 (group traffic)
 site update_object_active_camera_site  0x8ab40a  in=update_object  status=proposed  -- call 2: e8 call of x4_camera_get_active (0x9f9eb0), group traffic (stub moves 0x4c,0x89,0xe1 first)
 site update_object_camera_transform_site  0x8ab419  in=update_object  kind=call  target=0x979ef0  status=proposed  -- call 13: e8 call of x4_camera_get_cached_transform (0x979ef0), group policy
+site update_object_transform_site  0x8ab442  in=update_object  kind=call  target=0x3dde10  status=proposed  -- call 75: e8 call of 0x3dde10 into owner/zone frame in UpdateObject, group policy
 site render_object_transform_site  0x8abbb4  in=render_object  kind=call  target=0x3dde10  status=proposed  -- call 47: e8 call of x4_component_world_transform (0x3dde10), group traffic_pass
 site render_hook_site  0x8abd6f  in=render_object  status=proposed  -- movaps xmm2,xmm12; mov rdx,rsi before the slot-16 hook call: a jump to the hook stub (TP_HOOK_SITE)
 const render_object_hook_resume  0x8abd76  status=proposed  -- where the thunk resumes in X4
@@ -313,6 +321,15 @@ site render_object_ship_filters_site  0x8ac642  in=render_object  kind=call  tar
 site render_object_transform3_site  0x8ac6a3  in=render_object  kind=call  target=0x3dde10  status=proposed  -- call 49: e8 call of x4_component_world_transform (0x3dde10), group traffic_pass
 site render_object_filter2_site  0x8ac8fc  in=render_object  kind=call  target=0x6e59b0  status=proposed  -- call 51: e8 call of x4_mass_traffic_place_filter (0x6e59b0), group traffic_pass
 site render_object_draw_site  0x8acc2c  in=render_object  kind=call  target=0xfb36d0  status=proposed  -- call 53: e8 call of x4_mass_traffic_draw (0xfb36d0), group traffic_pass
+site build_lanes_transform8_site  0x8b0baa  kind=call  target=0x3dde10  status=proposed  -- call 84: e8 call of 0x3dde10 in BuildLanes callee 0x8b09c0, group policy
+site build_lanes_transform1_site  0x8b4baf  kind=call  target=0x3dde10  status=proposed  -- call 77: e8 call of 0x3dde10 in BuildLanes callee 0x8b4880, group policy
+site build_lanes_transform2_site  0x8b604a  kind=call  target=0x3dde10  status=proposed  -- call 78: e8 call of 0x3dde10 in BuildLanes callee 0x8b5b20, group policy
+site build_lanes_transform3_site  0x8b7e2a  kind=call  target=0x3dde10  status=proposed  -- call 79: e8 call of 0x3dde10 in BuildLanes callee 0x8b79a0, group policy
+site build_lanes_transform4_site  0x8b7e78  kind=call  target=0x3dde10  status=proposed  -- call 80: e8 call of 0x3dde10 in BuildLanes callee 0x8b79a0, group policy
+site build_lanes_transform5_site  0x8b962c  in=build_lanes_8b9520  kind=call  target=0x3dde10  status=proposed  -- call 81: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy
+site build_lanes_transform6_site  0x8b970d  in=build_lanes_8b9520  kind=call  target=0x3dde10  status=proposed  -- call 82: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy
+site build_lanes_transform7_site  0x8b98db  in=build_lanes_8b9520  kind=call  target=0x3dde10  status=proposed  -- call 83: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy
+site member_get_place_transform_site  0x8bef21  in=member_get_place  kind=call  target=0x3dde10  status=proposed  -- call 76: e8 call of 0x3dde10 in MemberGetPlace, group policy
 global ship_cache  0x2f5f190  status=verified  -- reuse cache tree, macro to ship (comment only)
 global lock  0x3949b28  status=audited  -- the lock of the mass traffic
 

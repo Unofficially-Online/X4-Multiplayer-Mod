@@ -1,4 +1,5 @@
-/* Region camera, part: the policy's mass traffic calls: zone test, activation, collection, lane camera. */
+/* Region camera, part: the policy's mass traffic calls: zone test, activation, collection, lane camera, and
+ * simulation relative transforms (0x3dde10). */
 #ifndef X4MP_RUST_REGION_CAMERA
 static uint64_t tp_thread_word(void);
 static void tp_build_dump(unsigned char *traffic); /* determinism/attention/traffic_rows.h */
@@ -16,24 +17,35 @@ static int rc_camera_k(const void *camera) {
     return 0;
 }
 /* A stand-in camera other than view point 1's. */
-static int rc_is_camera2(const void *camera) {
+static inline int rc_is_camera2(const void *camera) {
     return rc_camera_k(camera) != 0;
+}
+/* The stand-in index 0..7 a camera of our page belongs to (either buffer); -1 for any other camera. */
+static int rc_standin_k(const void *camera) {
+    if (!rc_page || !camera) {
+        return -1;
+    }
+    if (camera == rc_page + rc_k_cameras[0] || camera == rc_page + rc_k_cameras[0] + RC_CAMERA_SIZE) {
+        return 0;
+    }
+    const int k = rc_camera_k(camera);
+    return k ? k : -1;
 }
 typedef void (*rc_zone_test_fn)(void *, float *, void *);
 static rc_zone_test_fn rc_zone_test_native; /* tests only: replaces 0x3e35d0 */
-/* 0x83ef20's zone test (0x83f26f): view point 2 from the simulation's transforms. */
+/* 0x83ef20's zone test (0x83f26f): every stand-in (including view point 1) from the simulation's transforms. */
 static void rc_zone_test(void *component, float *out, void *camera) {
     InterlockedIncrement64(&rc_stub_calls[RC_ZONE_TEST_CALL]);
-    const int k = rc_policy ? rc_camera_k(camera) : 0, two = k != 0;
-    void *vp2 = NULL, *cluster = k ? rc_k_cluster_of((unsigned)k) : NULL;
-    if (two) {
-        memcpy(&vp2, (unsigned char *)camera + 0x770, 8);
+    const int k = rc_policy ? rc_standin_k(camera) : -1, two = k > 0;
+    void *vp = NULL, *cluster = k == 0 ? rc_view_sector : k > 0 ? rc_k_cluster_of((unsigned)k) : NULL;
+    if (k >= 0) {
+        memcpy(&vp, (unsigned char *)camera + 0x770, 8);
     }
-    if (two && vp2 && cluster && component) {
+    if (k >= 0 && vp && cluster && component) {
         __declspec(align(16)) float a[16], b[16];
         double now = rc_thread_time();
         rc_gtr(component, a, now, cluster);
-        rc_gtr(vp2, b, now, cluster);
+        rc_gtr(vp, b, now, cluster);
         memcpy(out, a, 64);
         out[0] = a[0] - b[0];
         out[1] = a[1] - b[1];
@@ -91,17 +103,17 @@ static void *rc_collect(void *traffic, void **vector) {
 }
 typedef void *(*rc_lane_camera_fn)(void *, float *, void *);
 static rc_lane_camera_fn rc_lane_camera_native; /* tests only: replaces 0x979ef0 */
-/* 0x8ab1e0's camera in the frame zone (0x8ab419): view point 2's own transform there. */
+/* 0x8ab1e0's camera in the frame zone (0x8ab419): every stand-in's own transform there (including view point 1). */
 static void *rc_lane_camera(void *camera, float *out, void *frame_zone) {
     InterlockedIncrement64(&rc_stub_calls[RC_LANE_CAMERA_CALL]);
-    void *vp2 = NULL, *result = out;
-    const int two = rc_policy && rc_is_camera2(camera);
-    if (two) {
-        memcpy(&vp2, (unsigned char *)camera + 0x770, 8);
+    void *vp = NULL, *result = out;
+    const int k = rc_policy ? rc_standin_k(camera) : -1, two = k > 0;
+    if (k >= 0) {
+        memcpy(&vp, (unsigned char *)camera + 0x770, 8);
     }
-    if (two && vp2 && frame_zone) {
+    if (k >= 0 && vp && frame_zone) {
         __declspec(align(16)) float m[16];
-        rc_gtr(vp2, m, rc_thread_time(), frame_zone);
+        rc_gtr(vp, m, rc_thread_time(), frame_zone);
         memcpy(out, m, 64);
     } else {
         result = (rc_lane_camera_native
@@ -113,5 +125,61 @@ static void *rc_lane_camera(void *camera, float *out, void *frame_zone) {
         rc_pick_note_pos(0x104u, frame_zone, RC_OBJ_R12, two, out);
     }
     return result;
+}
+typedef void *(*rc_traffic_rel_fn)(void *, float *, void *, unsigned char);
+static rc_traffic_rel_fn rc_traffic_rel_native; /* tests only: replaces 0x3dde10 */
+/* Mass traffic simulation 0x3dde10(a, out, b, flag) (calls 75..84): compose incoming `out` from `a`'s frame
+ * into `b`'s frame using simulation transforms in their common Cluster. */
+static void *rc_traffic_rel(unsigned call, void *a, float *out, void *b, unsigned char flag) {
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    if (rc_policy && !rc_world_gone() && out) {
+        if (a == b) {
+            return out;
+        }
+        void *const cluster = a && b ? rc_ancestor(a, 0xf) : NULL;
+        if (cluster && rc_ancestor(b, 0xf) == cluster) {
+            __declspec(align(16)) float incoming[16], ta[16], tb[16], composed[16], result[16];
+            memcpy(incoming, out, sizeof(incoming));
+            const double now = rc_thread_time();
+            rc_gtr(a, ta, now, cluster);
+            rc_gtr(b, tb, now, cluster);
+            rc_pose_forward(composed, incoming, ta);
+            rc_pose_relative(result, composed, tb);
+            memcpy(out, result, sizeof(result));
+            return out;
+        }
+    }
+    return (rc_traffic_rel_native ? rc_traffic_rel_native
+                                  : (rc_traffic_rel_fn)(void *)(X4P(rc_calls[call].target)))(a, out, b, flag);
+}
+static void *rc_traffic_rel0(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL, a, out, b, flag);
+}
+static void *rc_traffic_rel1(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 1u, a, out, b, flag);
+}
+static void *rc_traffic_rel2(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 2u, a, out, b, flag);
+}
+static void *rc_traffic_rel3(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 3u, a, out, b, flag);
+}
+static void *rc_traffic_rel4(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 4u, a, out, b, flag);
+}
+static void *rc_traffic_rel5(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 5u, a, out, b, flag);
+}
+static void *rc_traffic_rel6(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 6u, a, out, b, flag);
+}
+static void *rc_traffic_rel7(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 7u, a, out, b, flag);
+}
+static void *rc_traffic_rel8(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 8u, a, out, b, flag);
+}
+static void *rc_traffic_rel9(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 9u, a, out, b, flag);
 }
 #endif

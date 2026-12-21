@@ -152,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 75]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 85]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -257,6 +257,16 @@ pub static CALL_SITES: Cell<[CallSite; 75]> = Cell::new([
     call(&data::region_store::proposed::site::AREA_ACTIVATE_FIELD_SITE, group::FIELD_FILL, NO_MOVE),
     call(&data::field::proposed::site::RESOURCE_OBJECT_FIELD_AREA_RECORD_PROB_SITE, group::FIELD_FILL, RBX_TO_R8_R15_TO_R9),
     call(&data::field::proposed::site::RESOURCE_OBJECT_FIELD_AREA_OBJECT_PROB_SITE, group::FIELD_FILL, RBX_TO_R8_R15_TO_R9),
+    call(&data::mass_traffic::proposed::site::UPDATE_OBJECT_TRANSFORM_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::MEMBER_GET_PLACE_TRANSFORM_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM1_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM2_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM3_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM4_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM5_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM6_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM7_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM8_SITE, group::POLICY, NO_MOVE),
 ]);
 
 /// Jumps in the order checked by the ownership pass. Read-only after initialization.
@@ -316,7 +326,7 @@ pub static JUMP_SITES: Cell<[JumpSite; 10]> = Cell::new([
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 168]> = Cell::new([
+pub static PINS: Cell<[Pin; 175]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -491,6 +501,13 @@ pub static PINS: Cell<[Pin; 168]> = Cell::new([
     pin(&data::region_store::proposed::pin::AREA_ACTIVATE_TAIL_BLOCK, group::FIELD_FILL),
     pin(&data::field::proposed::function::RESOURCE_OBJECT_FIELD_AREA_ACTIVATE, group::FIELD_FILL),
     pin(&data::random::proposed::pin::FLOAT_RANGE_WHOLE, group::FIELD_FILL),
+    pin(&data::mass_traffic::proposed::pin::UPDATE_OBJECT_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::function::MEMBER_GET_PLACE, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B4880_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B5B20_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B79A0_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::function::BUILD_LANES_8B9520, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B09C0_TRANSFORM_BLOCK, group::POLICY),
 ]);
 
 /// Names used by the status row. Read-only after initialization.

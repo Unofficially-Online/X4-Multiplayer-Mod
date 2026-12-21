@@ -31,6 +31,8 @@ pub type ActivateFn = extern "C" fn(Opaque);
 pub type CollectFn = extern "C" fn(Opaque, *mut Opaque) -> Opaque;
 /// X4's camera in a frame zone (C's rc_lane_camera_fn).
 pub type LaneCameraFn = extern "C" fn(Opaque, *mut f32, Opaque) -> Opaque;
+/// X4's published-cache relative transform 0x3dde10(component, out, target_space, flag) (C's rc_traffic_rel_fn).
+pub type TrafficRelFn = extern "C" fn(Opaque, *mut f32, Opaque, u8) -> Opaque;
 
 /// X4's GetTransformRelativeTo(self, out PosRot, time, ancestor, 0) (C's rc_gtr_fn).
 pub type GtrFn = extern "C" fn(Opaque, *mut f32, f64, Opaque, u8);
@@ -142,6 +144,8 @@ pub struct State {
     pub collect_native: Cell<Option<CollectFn>>,
     /// Tests only: the lane camera in place of X4's (C's rc_lane_camera_native).
     pub lane_camera_native: Cell<Option<LaneCameraFn>>,
+    /// Tests only: 0x3dde10 in place of X4's at Mass Traffic simulation sites (C's rc_traffic_rel_native).
+    pub traffic_rel_native: Cell<Option<TrafficRelFn>>,
     /// field_fill 'views' (every view point; C's rc_fill_views).
     pub fill_views: Cell<i32>,
     /// Field::vfunc10 in progress with view point 1 in a highway (C's rc_fv_highway).
@@ -420,6 +424,7 @@ pub static STATE: State = State {
     activate_native: Cell::new(None),
     collect_native: Cell::new(None),
     lane_camera_native: Cell::new(None),
+    traffic_rel_native: Cell::new(None),
     fill_views: Cell::new(0),
     fv_highway: Cell::new(0),
     fv_thread: Cell::new(0),

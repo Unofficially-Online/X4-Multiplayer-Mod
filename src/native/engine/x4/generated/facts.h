@@ -14800,6 +14800,9 @@ static const x4_function x4_fn_mass_traffic_test_near_camera = {0x83ef20u, 0x4b0
 /* unverified: pin 0x240 bytes from 0x8ab1e0 (group traffic) */
 #define X4_RVA_MASS_TRAFFIC_UPDATE_OBJECT 0x8ab1e0u
 static const x4_function x4_fn_mass_traffic_update_object = {0x8ab1e0u, 0x240u, "245598f2ae57a46151b0923a7aa9e06d4bd166f343b87e591e8b50e8dbd98f94", "mass_traffic.update_object"};
+/* unverified: pin 0x49 bytes from 0x8ab426 around 0x8ab442 call 0x3dde10, before exact_reciprocal 0x8ab520 (group policy) */
+#define X4_RVA_MASS_TRAFFIC_UPDATE_OBJECT_TRANSFORM_BLOCK 0x8ab426u
+static const x4_function x4_pin_mass_traffic_update_object_transform_block = {0x8ab426u, 0x49u, "b474fab8ab89e41dbdb33db8607d7c7adeea88ec9b5a1dd1417071f5aeabec0f", "mass_traffic.update_object_transform_block"};
 /* unverified: pin 0x700 bytes from 0x8aba40 (group traffic_rows) */
 #define X4_RVA_MASS_TRAFFIC_RENDER_OBJECT 0x8aba40u
 static const x4_function x4_fn_mass_traffic_render_object = {0x8aba40u, 0x700u, "121569ed9b1be54a3c25a88056ea5ef97e4913319e2ad826d0d06821cc93fc2a", "mass_traffic.render_object"};
@@ -14812,6 +14815,24 @@ static const x4_function x4_pin_mass_traffic_render_object_queue_block = {0x8ac5
 /* unverified: pin 0x133 bytes from 0x8acc09 (group traffic_rows) */
 #define X4_RVA_MASS_TRAFFIC_RENDER_OBJECT_TAIL_BLOCK 0x8acc09u
 static const x4_function x4_pin_mass_traffic_render_object_tail_block = {0x8acc09u, 0x133u, "5d11eae47fbb3ad9db4fcb4b652901479acbbd51e50dd94853c5eac9ffacd88d", "mass_traffic.render_object_tail_block"};
+/* unverified: pin 0x4d bytes around BuildLanes callee 0x8b09c0 call 0x3dde10 at 0x8b0baa (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B09C0_TRANSFORM_BLOCK 0x8b0b8au
+static const x4_function x4_pin_mass_traffic_build_lanes_8b09c0_transform_block = {0x8b0b8au, 0x4du, "335d428d6575dadfeca2d115bc09bae69acbc125b24056d921e7ea64ad3eda6b", "mass_traffic.build_lanes_8b09c0_transform_block"};
+/* unverified: pin 0x4f bytes around BuildLanes callee 0x8b4880 call 0x3dde10 at 0x8b4baf, before exact_reciprocal 0x8b5542 (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B4880_TRANSFORM_BLOCK 0x8b4b8au
+static const x4_function x4_pin_mass_traffic_build_lanes_8b4880_transform_block = {0x8b4b8au, 0x4fu, "c582900fe5ac0fa1dadb57fed851f959e2662789f1656a20c34c876bf42685fc", "mass_traffic.build_lanes_8b4880_transform_block"};
+/* unverified: pin 0x77 bytes around BuildLanes callee 0x8b5b20 call 0x3dde10 at 0x8b604a, before exact_reciprocal 0x8b6ec9 (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B5B20_TRANSFORM_BLOCK 0x8b5ff0u
+static const x4_function x4_pin_mass_traffic_build_lanes_8b5b20_transform_block = {0x8b5ff0u, 0x77u, "8ff2be4dcf443ce32bdce2346fda7ac825c99f714a79ac275863a6edc8615315", "mass_traffic.build_lanes_8b5b20_transform_block"};
+/* unverified: pin 0x97 bytes around BuildLanes callee 0x8b79a0 calls 0x3dde10 at 0x8b7e2a/0x8b7e78, before exact_reciprocal 0x8b830c (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B79A0_TRANSFORM_BLOCK 0x8b7e10u
+static const x4_function x4_pin_mass_traffic_build_lanes_8b79a0_transform_block = {0x8b7e10u, 0x97u, "05e3d159d64654a7dbceca1f59a735309e530464a0460c8401cdfa9bcf0c84f7", "mass_traffic.build_lanes_8b79a0_transform_block"};
+/* unverified: pin 0x56d bytes from 0x8b9520 around BuildLanes calls 0x3dde10 at 0x8b962c/0x8b970d/0x8b98db (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B9520 0x8b9520u
+static const x4_function x4_fn_mass_traffic_build_lanes_8b9520 = {0x8b9520u, 0x56du, "405872863767442e5dbfe032a2699d7731a55476ceedecfc064e40a3b3802d6a", "mass_traffic.build_lanes_8b9520"};
+/* unverified: pin 0x133 bytes from 0x8bee50 around MemberGetPlace call 0x3dde10 at 0x8bef21 (group policy) */
+#define X4_RVA_MASS_TRAFFIC_MEMBER_GET_PLACE 0x8bee50u
+static const x4_function x4_fn_mass_traffic_member_get_place = {0x8bee50u, 0x133u, "c137eecd080158b493609dd027eb36241721197418eb0a59570f3ed2e9cd8dd2", "mass_traffic.member_get_place"};
 /* unverified: pin 0x2cf bytes from 0x8c0180 (group traffic_pass) */
 #define X4_RVA_MASS_TRAFFIC_SHIP_UPDATE_FILTERS 0x8c0180u
 static const x4_function x4_fn_mass_traffic_ship_update_filters = {0x8c0180u, 0x2cfu, "a53207497e887ccba90982cec7470a1a2fc91a27721ed4442af314728a7e6568", "mass_traffic.ship_update_filters"};
@@ -45060,6 +45081,9 @@ static const x4_site x4_site_mass_traffic_update_object_active_camera_site = {0x
 /* unverified: call 13: e8 call of x4_camera_get_cached_transform (0x979ef0), group policy */
 #define X4_RVA_MASS_TRAFFIC_UPDATE_OBJECT_CAMERA_TRANSFORM_SITE 0x8ab419u
 static const x4_site x4_site_mass_traffic_update_object_camera_transform_site = {0x8ab419u, 0u, NULL, &x4_fn_mass_traffic_update_object, 0x979ef0u, X4_SITE_CALL, 0x00};
+/* unverified: call 75: e8 call of 0x3dde10 into owner/zone frame in UpdateObject, group policy */
+#define X4_RVA_MASS_TRAFFIC_UPDATE_OBJECT_TRANSFORM_SITE 0x8ab442u
+static const x4_site x4_site_mass_traffic_update_object_transform_site = {0x8ab442u, 0u, NULL, &x4_fn_mass_traffic_update_object, 0x3dde10u, X4_SITE_CALL, 0x00};
 /* unverified: call 47: e8 call of x4_component_world_transform (0x3dde10), group traffic_pass */
 #define X4_RVA_MASS_TRAFFIC_RENDER_OBJECT_TRANSFORM_SITE 0x8abbb4u
 static const x4_site x4_site_mass_traffic_render_object_transform_site = {0x8abbb4u, 0u, NULL, &x4_fn_mass_traffic_render_object, 0x3dde10u, X4_SITE_CALL, 0x00};
@@ -45102,6 +45126,33 @@ static const x4_site x4_site_mass_traffic_render_object_filter2_site = {0x8ac8fc
 /* unverified: call 53: e8 call of x4_mass_traffic_draw (0xfb36d0), group traffic_pass */
 #define X4_RVA_MASS_TRAFFIC_RENDER_OBJECT_DRAW_SITE 0x8acc2cu
 static const x4_site x4_site_mass_traffic_render_object_draw_site = {0x8acc2cu, 0u, NULL, &x4_fn_mass_traffic_render_object, 0xfb36d0u, X4_SITE_CALL, 0x00};
+/* unverified: call 84: e8 call of 0x3dde10 in BuildLanes callee 0x8b09c0, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM8_SITE 0x8b0baau
+static const x4_site x4_site_mass_traffic_build_lanes_transform8_site = {0x8b0baau, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 77: e8 call of 0x3dde10 in BuildLanes callee 0x8b4880, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM1_SITE 0x8b4bafu
+static const x4_site x4_site_mass_traffic_build_lanes_transform1_site = {0x8b4bafu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 78: e8 call of 0x3dde10 in BuildLanes callee 0x8b5b20, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM2_SITE 0x8b604au
+static const x4_site x4_site_mass_traffic_build_lanes_transform2_site = {0x8b604au, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 79: e8 call of 0x3dde10 in BuildLanes callee 0x8b79a0, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM3_SITE 0x8b7e2au
+static const x4_site x4_site_mass_traffic_build_lanes_transform3_site = {0x8b7e2au, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 80: e8 call of 0x3dde10 in BuildLanes callee 0x8b79a0, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM4_SITE 0x8b7e78u
+static const x4_site x4_site_mass_traffic_build_lanes_transform4_site = {0x8b7e78u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 81: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM5_SITE 0x8b962cu
+static const x4_site x4_site_mass_traffic_build_lanes_transform5_site = {0x8b962cu, 0u, NULL, &x4_fn_mass_traffic_build_lanes_8b9520, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 82: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM6_SITE 0x8b970du
+static const x4_site x4_site_mass_traffic_build_lanes_transform6_site = {0x8b970du, 0u, NULL, &x4_fn_mass_traffic_build_lanes_8b9520, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 83: e8 call of 0x3dde10 in BuildLanes callee 0x8b9520, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_TRANSFORM7_SITE 0x8b98dbu
+static const x4_site x4_site_mass_traffic_build_lanes_transform7_site = {0x8b98dbu, 0u, NULL, &x4_fn_mass_traffic_build_lanes_8b9520, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 76: e8 call of 0x3dde10 in MemberGetPlace, group policy */
+#define X4_RVA_MASS_TRAFFIC_MEMBER_GET_PLACE_TRANSFORM_SITE 0x8bef21u
+static const x4_site x4_site_mass_traffic_member_get_place_transform_site = {0x8bef21u, 0u, NULL, &x4_fn_mass_traffic_member_get_place, 0x3dde10u, X4_SITE_CALL, 0x00};
 static inline x4_mass_traffic x4_mass_traffic_none(void) {
     x4_mass_traffic none = {0};
     return none;
