@@ -1,8 +1,8 @@
 //! Client-2 `PresContext` read-hooks (`X4MP_PRES_HOOKS=0|1|2`, default `2` active):
-//! isolates Client `2..N` presentation helper reads via 19 verified function-entry hooks plus 13
-//! mid-function `StubBytes::saving` hooks (98.62% of `cs1` hits + `fpc_get_pose` + active guidance)
-//! paired with a published-bank-only `pilot_eye`/`pilot_walk_camera` view scope so Client 2's
-//! `GameRender` offload runs cleanly off `MoveWorker` without mutating `slot 1`'s SIM state.
+//! isolates Client `2..N` presentation helper reads via 20 verified function-entry hooks plus 16
+//! mid-function `StubBytes::saving` hooks (98.62% of `cs1` hits + `fpc_get_pose` + active guidance +
+//! docking guidance) paired with a published-bank-only `pilot_eye`/`pilot_walk_camera` view scope so
+//! Client 2's `GameRender` offload runs cleanly off `MoveWorker` without mutating `slot 1`'s SIM state.
 pub(crate) mod dispatch;
 pub(crate) mod mid;
 pub(crate) mod sites;
@@ -67,7 +67,7 @@ pub(crate) fn refused_total() -> u64 {
     sites::refused_count() + mid::refused_count()
 }
 
-/// Atomically install all 33 hooks (19 entry + 14 mid-function) when enabled; fails closed (all or none).
+/// Atomically install all 36 hooks (20 entry + 16 mid-function) when enabled; fails closed (all or none).
 pub(crate) fn install() -> bool {
     if mode() == 0 {
         return true;
@@ -85,7 +85,7 @@ pub(crate) fn install() -> bool {
     true
 }
 
-/// Return `true` only when `X4MP_PRES_HOOKS=2`, all 33 hooks are installed, and `prh_refused == 0`.
+/// Return `true` only when `X4MP_PRES_HOOKS=2`, all 36 hooks are installed, and `prh_refused == 0`.
 pub(crate) fn active_for_client2() -> bool {
     mode() == 2 && sites::all_installed() && mid::all_installed() && refused_total() == 0
 }

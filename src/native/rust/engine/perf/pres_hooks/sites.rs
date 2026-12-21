@@ -22,7 +22,7 @@ pub(super) type Raw5 = extern "C" fn(usize, usize, usize, usize, usize) -> usize
 pub(super) type Raw6 = extern "C" fn(usize, usize, usize, usize, usize, usize) -> usize;
 /// `FirstPersonController::GetPose` x64 calling convention (`time: f64` in `xmm2`).
 pub(super) type PoseFn = extern "C" fn(usize, usize, f64, u8);
-/// Near page holding each site's wrapper jump and leaf trampoline (`19 * 64 = 1216 <= 4096` bytes).
+/// Near page holding each site's wrapper jump and leaf trampoline (`20 * 64 = 1280 <= 4096` bytes).
 type Page = CodePage<4096>;
 /// Stolen prologue bytes buffer (at most 8 bytes, within a single 16-byte CAS block).
 type Head = [u8; 8];
@@ -31,9 +31,9 @@ type Head = [u8; 8];
 const STRIDE: u32 = 64;
 /// Offset from a site's wrapper jump to its stolen-bytes trampoline.
 const BACK: u32 = 16;
-/// Total verified function-entry hooks in the entry table (16 Tier-1 + 2 Tier-3 + FPC GetPose).
-pub(super) const SITES: usize = 19;
-/// Bitmask with every function-entry site bit set (`(1 << 19) - 1 = 0x7_ffff`).
+/// Total verified function-entry hooks in the entry table (16 Tier-1 + 2 Tier-3 + FPC GetPose + docking guidance).
+pub(super) const SITES: usize = 20;
+/// Bitmask with every function-entry site bit set (`(1 << 20) - 1 = 0xf_ffff`).
 pub(super) const ALL_MASK: u32 = (1u32 << SITES) - 1;
 
 /// Census field-set bitmask constants for `Spec::set_mask`.
@@ -105,8 +105,10 @@ pub(super) const IDX_GET_LOCAL_TRANSFORM: usize = 16;
 pub(super) const IDX_ANCESTOR_TRANSFORM_CHECK: usize = 17;
 /// `FirstPersonController::GetPose` (`0xd81ec0`, vtable-free helper `pilot_eye` live pose).
 pub(super) const IDX_FPC_GET_POSE: usize = 18;
+/// `Player::CanShowDockingGuidance` (`0x7304b0`, docking guidance predicate using `player + 0x70` and `0x2f4b7d8`).
+pub(super) const IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE: usize = 19;
 
-/// The 18 verified Client-2 presentation entry hooks (9.00 RVAs; mapped via `build_table.h`).
+/// The 20 verified Client-2 presentation entry hooks (9.00 RVAs; mapped via `build_table.h`).
 pub(super) const SPECS: [Spec; SITES] = [
     Spec {
         rva: 0x7d4900,
@@ -297,6 +299,16 @@ pub(super) const SPECS: [Spec; SITES] = [
         digest_900: c"e069ac706f3e3c40be0ebbfe5a7b66ea6e4e2fbbab6e757afce5f656428d1ef4",
         digest_634: c"e069ac706f3e3c40be0ebbfe5a7b66ea6e4e2fbbab6e757afce5f656428d1ef4",
         name: "fpc_get_pose",
+    },
+    Spec {
+        rva: 0x7304b0,
+        len: 5,
+        arity: 4,
+        set_mask: SET1 | SET3,
+        cs1_hits: 0,
+        digest_900: c"178a4ec681b3d6d77d436a8184395e4357d111f97a093393616e9f2c6bdb8683",
+        digest_634: c"178a4ec681b3d6d77d436a8184395e4357d111f97a093393616e9f2c6bdb8683",
+        name: "player_can_show_docking_guidance",
     },
 ];
 
