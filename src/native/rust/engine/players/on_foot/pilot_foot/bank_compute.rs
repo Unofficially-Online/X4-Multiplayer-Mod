@@ -53,6 +53,7 @@ pub fn bank_clear_own(bank: &mut [u8; BANK_BYTES]) {
 
 /// Reset the non-local bytes of a walking bank copy to X4's clean start state with `FIRST_PERSON = active`,
 /// preserving client-local CONTEXTS_REQUESTED and SEAT_COUNT.
+#[cfg(test)]
 pub fn canonicalize_bank_bytes(bank: &mut [u8; BANK_BYTES], active: u8) {
     for &(field, size) in &BANK_START {
         let offset = bank_offset(field.rva);
