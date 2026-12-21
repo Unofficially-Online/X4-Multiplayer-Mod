@@ -168,6 +168,12 @@ static void test_offer_discovery(void) {
         players_was[k] = pslots[k].player;
         pslots[k].player = NULL;
     }
+    const uint32_t saved_slot = stats.slot;
+    const unsigned saved_pres_slot = pres_slot;
+    const LONG saved_probe = InterlockedCompareExchange(&rid_probe_frame, 0, 0);
+    stats.slot = 0;
+    pres_slot = 0;
+    InterlockedExchange(&rid_probe_frame, 0);
     pstk_scope_slot = 0;
     mpp_active_open = 0;
     pres_open = 0;
@@ -229,6 +235,26 @@ static void test_offer_discovery(void) {
     ofd_pass(3 * OFD_PERIOD + OFD_PHASE);
     assert(tofd_original_calls == 4 && tofd_events[1] == 1 && tofd_known[1][0] == 0xa1 && !tofd_known_n[0] &&
            !tofd_known_n[2]);
+    /* Local presentation on client 3 reads P_3's offer memory (not P_1's) and hides foreign offers on both map and menu;
+     * client 1 hides slot 3's offer; canonical probe frames stay unfiltered across clients. */
+    tofd_seen_answer = 0;
+    pres_slot = 3;
+    InterlockedExchange(&pres_open, 1);
+    assert(ofd_entry(a1) == 1); /* remembered in P_3 even when not seen right now */
+    tofd_owner_of_a1 = 1;
+    tofd_known[0][tofd_known_n[0]++] = 0xa1;
+    assert(ofd_entry(a1) == 0); /* slot 1's offer hidden from client 3 even though P_1 remembers it */
+    InterlockedExchange(&pres_open, 0);
+    pres_slot = 0;
+    stats.slot = 1;
+    assert(ofd_entry(a1) == 1); /* client 1 sees its own remembered offer */
+    tofd_owner_of_a1 = 3;
+    tofd_seen_answer = 1;
+    assert(ofd_entry(a1) == 0); /* client 1 hides slot 3's offer even within seen radius */
+    InterlockedExchange(&rid_probe_frame, 1);
+    assert(ofd_entry(a1) == 1); /* canonical probe frame sees all offers identically */
+    InterlockedExchange(&rid_probe_frame, 0);
+    stats.slot = 0;
     tofd_forget();
     tofd_owner_of_a1 = 8;
     tofd_original_calls = 0;
@@ -296,6 +322,9 @@ static void test_offer_discovery(void) {
     ofd_why = "off";
     mpp_armed = armed_was;
     ofd_installed = installed_was;
+    stats.slot = saved_slot;
+    pres_slot = saved_pres_slot;
+    InterlockedExchange(&rid_probe_frame, saved_probe);
     memcpy(X4P(OFD_UNIVERSE), &kept_universe, 8);
     memcpy(X4P(UIMIS_MISSION_MANAGER), &kept_manager, 8);
     pnat_base = base;

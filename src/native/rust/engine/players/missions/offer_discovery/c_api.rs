@@ -122,6 +122,16 @@ pub fn scope_enter(k: u32) -> bool {
     scope_enter_c(k) != 0
 }
 
+/// A client's presentation scope is open (pres_open, interlocked).
+pub fn present_open() -> bool {
+    present_open_c() != 0
+}
+
+/// The probe's own canonical frame runs now (rid_probe_frame, interlocked).
+pub fn probe_frame() -> bool {
+    probe_frame_c() != 0
+}
+
 /// ofd_entry for C: the entry as an address.
 fn entry_c(entry: *mut c_void) -> u8 {
     dispatch(Address::new(entry as usize))
@@ -192,6 +202,11 @@ x4::c_api! {
         fn missions_armed_c() -> c_int = "mpp_armed";
         fn issued() -> u64 = "stats.issued";
         fn scope_or_frame_open_c() -> c_int = "pstk_scope_slot || mpp_active_open || pres_open || mpp_a1_open";
+        fn scope_slot() -> c_uint = "pstk_scope_slot";
+        fn present_open_c() -> c_int = "InterlockedCompareExchange(&pres_open, 0, 0) != 0";
+        fn present_slot() -> c_uint = "(unsigned)pres_slot";
+        fn local_slot() -> c_uint = "(unsigned)stats.slot";
+        fn probe_frame_c() -> c_int = "InterlockedCompareExchange(&rid_probe_frame, 0, 0) != 0";
         fn on_frame_thread_c() -> c_int = "ofd_frame_test >= 0 ? ofd_frame_test : pslot_frame_thread()";
         fn manager() -> Address = "uimis_manager(UIMIS_MISSION_MANAGER)";
         fn slot_player(k: c_uint) -> Address = "pslots[k].player";

@@ -40603,6 +40603,12 @@ void x4ofd_c_listed_count(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_local_slot(void);
+void x4ofd_c_local_slot(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
 void x4ofd_c_manager(void);
 void x4ofd_c_manager(void) {
     __builtin_trap();
@@ -40705,6 +40711,24 @@ void x4ofd_c_patched_set_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_present_open_c(void);
+void x4ofd_c_present_open_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_present_slot(void);
+void x4ofd_c_present_slot(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_probe_frame_c(void);
+void x4ofd_c_probe_frame_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
 void x4ofd_c_read_local_c(void);
 void x4ofd_c_read_local_c(void) {
     __builtin_trap();
@@ -40737,6 +40761,12 @@ void x4ofd_c_scope_leave(void) {
 #ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
 void x4ofd_c_scope_or_frame_open_c(void);
 void x4ofd_c_scope_or_frame_open_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_scope_slot(void);
+void x4ofd_c_scope_slot(void) {
     __builtin_trap();
 }
 #endif

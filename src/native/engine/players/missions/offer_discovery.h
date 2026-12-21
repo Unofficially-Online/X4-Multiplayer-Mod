@@ -45,12 +45,31 @@ static unsigned char *ofd_player(void) {
     }
     return player;
 }
-/* The routine's answer without its changes: X4's checks in X4's order. */
+static unsigned ofd_owner(const unsigned char *entry);
+/* Which slot's presentation asks now, or 0 in a simulation scope, canonical probe frame, or unbound slot. */
+static unsigned ofd_viewer(void) {
+    if (pstk_scope_slot || InterlockedCompareExchange(&rid_probe_frame, 0, 0) != 0) {
+        return 0u;
+    }
+    if (InterlockedCompareExchange(&pres_open, 0, 0) != 0) {
+        return pres_slot >= 2u && pres_slot <= PILOT_SLOTS ? pres_slot : 0u;
+    }
+    return stats.slot >= 1u && stats.slot <= PILOT_SLOTS ? (unsigned)stats.slot : 0u;
+}
+/* The routine's answer without its changes: X4's checks in X4's order, with this client's slot's own owner filter
+ * and offer memory during local presentation. */
 static unsigned char ofd_listed(unsigned char *entry) {
     uint64_t valid = 0;
     unsigned char *place = NULL;
     if (!entry || !read_local(entry + OFD_ENTRY_VALID, &valid, 8) || !valid) {
         return 0;
+    }
+    const unsigned viewer = ofd_viewer();
+    if (viewer) {
+        const unsigned owner = ofd_owner(entry);
+        if (owner && owner != viewer) {
+            return 0;
+        }
     }
     if (read_local(entry + OFD_ENTRY_PLACE, &place, 8) && place) {
         unsigned char *vtable = NULL;
@@ -67,7 +86,7 @@ static unsigned char ofd_listed(unsigned char *entry) {
     if (!(ofd_ancestor_test ? ofd_ancestor_test : (ofd_fn)(void *)(X4P(OFD_ANCESTOR)))(entry)) {
         return 0;
     }
-    unsigned char *player = ofd_player();
+    unsigned char *player = viewer >= 2u && pslots[viewer].player ? pslots[viewer].player : ofd_player();
     if (player) {
         unsigned char *memory = player + OFD_MEMORY, *vtable = NULL;
         ofd_has_fn has = NULL;
