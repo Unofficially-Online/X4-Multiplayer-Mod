@@ -4,8 +4,8 @@
 use crate::core::net::wire::PERMIT_MAX;
 
 use super::c_api::{
-    STOP_AHEAD, STOP_CONFLICT, STOP_RATE_REFUSED, clients, decode_decimal, mark_permit_time, own_slot,
-    permit_blobs, rate_field, rate_note, replay_on, report_blob, report_holds,
+    STOP_AHEAD, STOP_CONFLICT, STOP_RATE_REFUSED, clients, decode_decimal, join_unsealed_ok, mark_permit_time,
+    own_slot, permit_blobs, rate_field, rate_note, replay_on, report_blob, report_holds,
 };
 use super::copies_resolve::{confirm, copy_row, text_of};
 use super::entries_set::{adopt, refuse};
@@ -155,15 +155,23 @@ fn check_permit(reply: &[u8], f: &Fields, completed: u64) -> u32 {
     let mut own = OwnProposal::Empty;
     let report_slot = (f.source % RING as u64) as usize;
     if !f.gap {
-        if f.source >= f.tick
-            || f.source > completed
-            || f.tick - f.source > u64::from(STATE.kmax.get()) + 1
-            || !report_holds(report_slot, f.source)
-        {
-            refuse(c"source_window");
-            return STOP_AHEAD;
+        if join_unsealed_ok(f.source) {
+            if f.source >= f.tick || f.tick - f.source > u64::from(STATE.kmax.get()) + 1 {
+                refuse(c"source_window");
+                return STOP_AHEAD;
+            }
+            own = OwnProposal::Any;
+        } else {
+            if f.source >= f.tick
+                || f.source > completed
+                || f.tick - f.source > u64::from(STATE.kmax.get()) + 1
+                || !report_holds(report_slot, f.source)
+            {
+                refuse(c"source_window");
+                return STOP_AHEAD;
+            }
+            own = if replay_on() { OwnProposal::Any } else { OwnProposal::Sealed(report_slot) };
         }
-        own = if replay_on() { OwnProposal::Any } else { OwnProposal::Sealed(report_slot) };
     }
     if f.at >= PREFIX_BYTES {
         return 0;

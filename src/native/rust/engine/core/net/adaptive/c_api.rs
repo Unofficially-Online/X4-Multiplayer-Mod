@@ -11,7 +11,7 @@ use crate::core::net::wire::PERMIT_MAX;
 use super::copies_decode::receive_copy;
 use super::copies_resolve::window;
 use super::datagrams_read::{drain, read_datagram, wait, wait_limit};
-use super::entries_set::adopt;
+use super::entries_set::{adopt, join_adopt, join_snapshot};
 use super::entries_verify::entry_valid;
 use super::lua_export;
 use super::permits_apply::{held, quiet_check, take};
@@ -288,6 +288,23 @@ x4::c_api! {
             frame(packet_of(packet, length), reply_buffer(reply, capacity));
         fn adapt_forward_configure(on: c_int) -> c_int = flag(arm_forward(on != 0));
         fn adapt_configure(kmax: c_uint) -> c_int = flag(arm(kmax));
+        fn adapt_join_snapshot(entry_start: *mut u64, cursor: *mut u64, kmax: *mut c_uint, epoch: *mut c_uint,
+                               lag: *mut c_uint, pilot: *mut c_uint, mask: *mut c_uint, follows: *mut c_uint,
+                               forward: *mut c_uint) -> c_int =
+            flag(join_snapshot(
+                slice_mut(entry_start, 1).first_mut().expect("entry_start"),
+                slice_mut(cursor, 1).first_mut().expect("cursor"),
+                slice_mut(kmax, 1).first_mut().expect("kmax"),
+                slice_mut(epoch, 1).first_mut().expect("epoch"),
+                slice_mut(lag, 1).first_mut().expect("lag"),
+                slice_mut(pilot, 1).first_mut().expect("pilot"),
+                slice_mut(mask, 1).first_mut().expect("mask"),
+                slice_mut(follows, 1).first_mut().expect("follows"),
+                slice_mut(forward, 1).first_mut().expect("forward"),
+            ));
+        fn adapt_join_adopt(base_tick: u64, entry_start: u64, cursor: u64, epoch: c_uint, lag: c_uint,
+                            pilot: c_uint, mask: c_uint, follows: c_uint) -> c_int =
+            flag(join_adopt(base_tick, entry_start, cursor, epoch, lag, pilot, mask, follows));
         fn adapt_status(out: *mut c_char, capacity: usize) -> c_int = status_c(out, capacity);
         fn adapt_push(l: *mut lua_State) = lua_export::push_poll_fields(&mut Lua::from_c(l.cast()));
     }
@@ -367,6 +384,7 @@ x4::c_api! {
         fn opred_delay_adopted() = "opred_delay_adopted()";
         fn set_pilot_delay_follows_lag() = "(void)(pilot_delay_of = adapt_lag, pilot_quiet_of = adapt_quiet)";
         fn pilot_drop_note(mask: u32, tick: u64) = "pilot_drop_note(mask, tick)";
+        fn join_unsealed_ok_c(source: u64) -> c_int = "JOIN_UNSEALED_OK(source)";
     }
     constants {
         ADAPT_ENTRIES = ENTRIES;
@@ -398,4 +416,9 @@ x4::c_api! {
 /// adapt_replay: a journal replay (test only; C's variable, adaptive/c_shared.h).
 pub fn replay_on() -> bool {
     replay_on_c() != 0
+}
+
+/// JOIN_UNSEALED_OK(source): a hot-joiner's replay permit before its handover tick (C's join_unsealed_ok).
+pub fn join_unsealed_ok(source: u64) -> bool {
+    join_unsealed_ok_c(source) != 0
 }

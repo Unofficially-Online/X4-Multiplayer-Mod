@@ -359,11 +359,13 @@ def fetch(host, port, token, slot, name, dest, expect_sha=None, retries=5, progr
     raise last or FetchError(f'{name}: no attempt left')
 
 
-def write_session(path, window, clients, tick_hz):
+def write_session(path, window, clients, tick_hz, adaptive=False):
     """The host's session record (the module text) at path, for FileService.offer(SESSION_NAME, path)."""
     import json
-    Path(path).write_text(json.dumps({'window': window, 'clients': clients, 'tick_hz': tick_hz}, sort_keys=True) + '\n',
-                          encoding='utf-8')
+    data = {'window': window, 'clients': clients, 'tick_hz': tick_hz}
+    if adaptive:
+        data['adaptive'] = True
+    Path(path).write_text(json.dumps(data, sort_keys=True) + '\n', encoding='utf-8')
     return Path(path)
 
 

@@ -47,6 +47,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(trate_configure), int (do
 _Static_assert(__builtin_types_compatible_p(__typeof__(trate_reset), void (void)), "c_api.rs function trate_reset: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(trate_field), int (const char *s, size_t n, trate_entry *e)), "c_api.rs function trate_field: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(trate_note), unsigned (const trate_entry *e, uint64_t completed)), "c_api.rs function trate_note: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(trate_join_snapshot), void (uint64_t *epoch, uint64_t *start, unsigned *hz, int *armed, int *pending)), "c_api.rs function trate_join_snapshot: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(trate_join_adopt), int (uint64_t epoch, uint64_t start, unsigned hz, int pending)), "c_api.rs function trate_join_adopt: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(gate_tick_dt_at), double (uint64_t tick)), "c_api.rs function gate_tick_dt_at: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(trate_step), unsigned (uint64_t tick, int64_t freq)), "c_api.rs function trate_step: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(trate_count), void (void)), "c_api.rs function trate_count: not the C prototype");

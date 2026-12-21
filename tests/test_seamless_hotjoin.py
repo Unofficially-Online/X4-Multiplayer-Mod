@@ -170,5 +170,259 @@ class Step1LobbyFirstAutoOpenFlow(FlowCase):
                 master.close()
 
 
+class Step2AdaptiveHotJoinTests(unittest.TestCase):
+    """Step 2: X4MJ SEC_ADAPT + protocol-5 AdaptiveJoinBarrier (adaptive window + dynamic tick-rate hot-join)."""
+
+    def _gate_dict(self, tick=50, slot=1, wire_version=5, lookahead=2, tick_hz=30):
+        return {
+            'tick': tick, 'game': 0x3ff0000000000000, 'real': 0x4000000000000000,
+            'wire_version': wire_version, 'clients': 3, 'lookahead': lookahead, 'tick_hz': tick_hz,
+            'slot': slot, 'md_seq': 1, 'rid_next': 100, 'created_generation': 1, 'created_live': 0,
+            'identities': 0, 'ctx_count': 0, 'wake_count': 0, 'vec_index': 0, 'vec0': 0, 'vec1': 0,
+            'md_count': 0, 'md_void': 0, 'md_release': 0, 'md_queued': 0, 'unsupported': 0,
+            'digest': 'a' * 64, 'portable': '0' * 32, 'save_us': 100, 'capture_us': 100,
+            'ambiguous': 0, 'flags': 0, 'fixture': '0' * 12, 'flight': [0] * 12, 'cid': 0, 'unpaused': 0,
+        }
+
+    def test_x4mj_sec_adapt_round_trip_and_shape_validation(self):
+        sys.path.insert(0, str(ROOT / 'tools/dev'))
+        import native_gate_join as ngj
+        adapt_rec = (
+            12,   # entry_start
+            48,   # cursor
+            2,    # tick_rate_epoch
+            40,   # tick_rate_start
+            5,    # protocol_version
+            8,    # kmax
+            3,    # epoch
+            2,    # k
+            3,    # lag (k + 1)
+            4,    # pilot_delay
+            0,    # dropped_mask
+            1,    # follows
+            45,   # tick_hz
+            ngj.ADAPT_FLAG_ADAPTIVE | ngj.ADAPT_FLAG_TRATE_ARMED,
+        )
+        pkg = ngj.write_package(self._gate_dict(tick=50, tick_hz=45), {ngj.SEC_ADAPT: [adapt_rec]})
+        loaded = ngj.read_package(pkg)
+        self.assertEqual(loaded['header']['version'], 13)
+        self.assertEqual(loaded['sections']['adapt'], [adapt_rec])
+
+        # Fail-closed shape checks
+        bad_records = [
+            [(0, 0, 0, 0, 3, 8, 1, 2, 3, 4, 0, 0, 30, 1)],         # bad protocol_version=3
+            [(0, 0, 0, 0, 5, 8, 1, 2, 4, 4, 0, 0, 30, 1)],         # lag != k + 1
+            [(0, 0, 0, 0, 5, 8, 0, 2, 3, 4, 0, 0, 30, 1)],         # epoch=0
+            [(0, 0, 0, 0, 5, 8, 1, 2, 3, 0, 0, 0, 30, 1)],         # pilot_delay=0
+            [(0, 0, 0, 0, 5, 8, 1, 2, 3, 4, 0, 0, 15, 1)],         # tick_hz out of 20..120
+            [(0, 0, 0, 0, 5, 8, 1, 2, 3, 4, 0, 0, 30, 0x10)],      # unknown flag bit
+            [adapt_rec, adapt_rec],                                # more than 1 record
+        ]
+        for bad in bad_records:
+            bad_pkg = ngj.write_package(self._gate_dict(), {ngj.SEC_ADAPT: bad})
+            with self.assertRaises(ngj.JoinError) as ctx:
+                ngj.read_package(bad_pkg)
+            self.assertEqual(str(ctx.exception), 'adapt_shape')
+
+    def test_adaptive_join_barrier_protocol5_hotjoin_with_dynamic_rate_and_schedule(self):
+        import struct
+        sys.path.insert(0, str(ROOT / 'tools/dev'))
+        import native_gate_join as ngj
+
+        token = 'a' * 32
+        b = ngj.AdaptiveJoinBarrier(
+            token, absent=(3,), clients=3, ticks=200, kmax=8, kmin=1, tick_hz=30,
+            samples=2, measure_seconds=1.0, changes=True, stall_drop_ms=15000.0, hold_seconds=0.0,
+            join_options={'lead': 4, 'handover_gap': 5, 'handover_lead': 4, 'savers': [1]},
+        )
+        b.enable_tick_dynamic(20, 60)
+        p1, p2, p3 = ('127.0.0.1', 5001), ('127.0.0.1', 5002), ('127.0.0.1', 5003)
+        digest = 'b' * 64
+        game_t = 100.0
+        real_t = 200.0
+        clocks = {0: (game_t, real_t)}
+
+        def state_pkt(slot, tick, epoch, blob=''):
+            g, r = clocks[tick]
+            return f'NGSTATE|5|{token}|{slot}|{tick}|{struct.pack(">d", g).hex()}|{struct.pack(">d", r).hex()}|{digest}|3|{epoch}|{blob}'.encode('ascii')
+
+        def step_clocks(tick):
+            dt = 1.0 / b.rate_at(tick)
+            pg, pr = clocks[tick - 1]
+            clocks[tick] = (pg + dt, pr + dt)
+
+        now = 10.0
+        # Tick 0 reports from present slots 1 and 2 + RTT measurement -> plan epoch 1
+        b.receive(state_pkt(1, 0, 0), p1, now)
+        b.receive(state_pkt(2, 0, 0), p2, now)
+        for _ in range(3):
+            now += 0.1
+            for dest, pkt in b.poll(now):
+                parts = pkt.decode('ascii').split('|')
+                if parts[0] == 'NGPING':
+                    slot, nonce = parts[3], parts[4]
+                    b.receive(f'NGPONG|5|{token}|{slot}|{nonce}|0'.encode('ascii'), dest, now + 0.02)
+        now += 0.2
+        b.poll(now)
+        self.assertEqual(len(b.schedule), 1)
+        self.assertEqual(b.released, 0)
+
+        # Advance 10 ticks, then trigger a dynamic tick-rate change to 45 Hz
+        epoch_seen = {1: 1, 2: 1}
+        for t in range(1, 12):
+            now += 0.03
+            step_clocks(t)
+            for s, addr in ((1, p1), (2, p2)):
+                for _, pkt in b.receive(state_pkt(s, t, epoch_seen[s]), addr, now):
+                    f = pkt.decode('ascii').split('|')
+                    if f[0] == 'NGGO':
+                        epoch_seen[s] = max(epoch_seen[s], int(f[6]))
+        b.rate.add(25, 45)  # dynamic tick-rate switch at tick 25 -> 45 Hz
+
+        # Joiner (slot 3) asks to join via NGJOIN
+        nonce = '0123456789abcdef'
+        ans = b.receive(ngj.message('NGJOIN', token, 3, nonce), p3, now)
+        self.assertEqual(len(ans), 1)
+        self.assertIn(b'|queued|', ans[0][1])
+        save_tick = b.join.save_tick
+        self.assertGreater(save_tick, 12)
+
+        # Advance session past save_tick; slot 1 sends SAVED after save_tick
+        saved_sent = False
+        for t in range(12, save_tick + 6):
+            now += 0.03
+            step_clocks(t)
+            blob1 = ''
+            if t == save_tick + 2 and not saved_sent:
+                rec = ngj.encode_record(ngj.OP_SAVED, 3, save_tick, size=4096, package=b'\x11' * 32, portable=b'\x22' * 16)
+                blob1 = ngj.record_blob(rec)
+                saved_sent = True
+            for s, addr, blob in ((1, p1, blob1), (2, p2, '')):
+                for _, pkt in b.receive(state_pkt(s, t, epoch_seen[s], blob), addr, now):
+                    f = pkt.decode('ascii').split('|')
+                    if f[0] == 'NGGO':
+                        epoch_seen[s] = max(epoch_seen[s], int(f[6]))
+        self.assertEqual(b.join.state, 'saved', b.take_notices())
+
+        # Joiner boots at save_tick and catches up on protocol 5 (receiving replayed permits including rate field!)
+        jt = save_tick
+        replayed = []
+        while jt <= b.released:
+            now += 0.01
+            pkts = b.receive(state_pkt(3, jt, 1), p3, now)
+            replayed.extend(pkt.decode('ascii') for _, pkt in pkts)
+            b.poll(now)
+            jt += 1
+        self.assertTrue(any(p.startswith(f'NGGO|5|{token}|3|') for p in replayed))
+        self.assertIn(b.join.state, ('catching_up', 'handover'))
+
+        # Advance present slots + joiner to handover tick H and beyond
+        while b.join.handover is None:
+            now += 0.03
+            t = b.released + 1
+            step_clocks(t)
+            b.receive(state_pkt(1, t, epoch_seen[1]), p1, now)
+            b.receive(state_pkt(2, t, epoch_seen[2]), p2, now)
+            b.receive(state_pkt(3, jt, 1), p3, now)
+            jt += 1
+            b.poll(now)
+
+        H = b.join.handover
+        while jt < H:
+            if jt > b.released:
+                now += 0.03
+                t = b.released + 1
+                step_clocks(t)
+                b.receive(state_pkt(1, t, epoch_seen[1]), p1, now)
+                b.receive(state_pkt(2, t, epoch_seen[2]), p2, now)
+            b.receive(state_pkt(3, jt, 1), p3, now)
+            jt += 1
+        # At tick H: slot 3 hands over and becomes a full protocol-5 client!
+        while b.released < H:
+            now += 0.03
+            t = b.released + 1
+            step_clocks(t)
+            b.receive(state_pkt(1, t, epoch_seen[1]), p1, now)
+            b.receive(state_pkt(2, t, epoch_seen[2]), p2, now)
+            if t == H:
+                b.receive(state_pkt(3, H, 1), p3, now)
+        self.assertEqual(b.join.state, 'joined')
+        self.assertNotIn(3, b.absent)
+        self.assertEqual(b.dropped, {})  # protocol-5 monotonic drop mask stayed 0!
+        self.assertFalse(b.failed)
+
+        # Next tick after handover: all 3 slots step together on protocol 5
+        t = H + 1
+        step_clocks(t)
+        now += 0.03
+        b.receive(state_pkt(1, t, epoch_seen[1]), p1, now)
+        b.receive(state_pkt(2, t, epoch_seen[2]), p2, now)
+        out = b.receive(state_pkt(3, t, 1), p3, now)
+        self.assertEqual(b.released, t)
+        self.assertTrue(any(p.startswith(f'NGGO|5|{token}|3|'.encode('ascii')) for _, p in out))
+        self.assertFalse(b.failed)
+
+    def test_adaptive_join_barrier_rejoin_drop_keeps_mask_clean(self):
+        import struct
+        sys.path.insert(0, str(ROOT / 'tools/dev'))
+        import native_gate_join as ngj
+
+        token = 'c' * 32
+        b = ngj.AdaptiveJoinBarrier(
+            token, absent=(), rejoin=(2,), clients=2, ticks=100, kmax=8, kmin=1, tick_hz=30,
+            samples=2, measure_seconds=1.0, stall_drop_ms=2000.0, stall_report_ms=500.0,
+        )
+        p1, p2 = ('127.0.0.1', 6001), ('127.0.0.1', 6002)
+        digest = 'd' * 64
+
+        def state_pkt(slot, tick, epoch):
+            v = 100.0 + tick / 30.0
+            return f'NGSTATE|5|{token}|{slot}|{tick}|{struct.pack(">d", v).hex()}|{struct.pack(">d", v).hex()}|{digest}|2|{epoch}|'.encode('ascii')
+
+        now = 10.0
+        b.receive(state_pkt(1, 0, 0), p1, now)
+        b.receive(state_pkt(2, 0, 0), p2, now)
+        for _ in range(3):
+            now += 0.1
+            for dest, pkt in b.poll(now):
+                f = pkt.decode('ascii').split('|')
+                if f[0] == 'NGPING':
+                    b.receive(f'NGPONG|5|{token}|{f[3]}|{f[4]}|0'.encode('ascii'), dest, now + 0.01)
+        now += 0.2
+        b.poll(now)
+        self.assertEqual(b.released, 0)
+
+        # Slot 2 stalls at tick 1 -> dropped as rejoinable stand-in (NOT in permanent protocol-5 mask!)
+        now += 0.05
+        b.receive(state_pkt(1, 1, 1), p1, now)
+        now += 3.0
+        out = b.poll(now)
+        self.assertIn(2, b.absent)
+        self.assertIn(2, b.rejoin_dropped)
+        self.assertEqual(b.dropped, {})  # monotonic mask untouched -> slot 2 can hot-join back!
+        self.assertTrue(any(p.startswith(b'NGDROP|5|') for _, p in out))
+        self.assertEqual(b.released, 1)
+
+        # Slot 2 can immediately request NGJOIN again!
+        ans = b.receive(ngj.message('NGJOIN', token, 2, 'fedcba9876543210'), ('127.0.0.1', 6099), now)
+        self.assertIn(b'|queued|', ans[0][1])
+
+    def test_master_relay_command_combines_adaptive_and_join(self):
+        from lockstep.master import relays
+        recipe_bytes = json.dumps({
+            'kind': 'x4ls-play-recipe', 'version': 1, 'players': 4, 'mode': 'coop',
+            'window': [0, 3600], 'open': [3, 4], 'set': [], 'mixed_platform': False,
+        }).encode('utf-8')
+        settings = relays.recipe_settings(recipe_bytes, 4, (3, 4), adaptive=True)
+        self.assertTrue(settings.adaptive)
+        self.assertEqual(settings.open_slots, (3, 4))
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = relays.relay_command(settings, 47300, 'e' * 32, Path(tmp), '0.0.0.0', ['198.51.100.1'], Path(tmp) / 'allow.txt')
+        text = ' '.join(cmd)
+        self.assertIn('--adaptive', text)
+        self.assertIn('--join --absent 3,4 --join-savers 1,2', text)
+        self.assertIn('--tick-dynamic', text)
+
+
 if __name__ == '__main__':
     unittest.main()

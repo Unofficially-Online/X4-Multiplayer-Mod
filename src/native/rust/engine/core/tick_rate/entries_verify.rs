@@ -76,3 +76,38 @@ fn check_copy(entry: &Entry) -> c_uint {
     }
     0
 }
+
+/// Hot-join (X4MJ JOIN_SEC_ADAPT): snapshot live dynamic tick-rate state at save tick T (C's trate_join_snapshot).
+pub fn join_snapshot(epoch: &mut u64, start: &mut u64, hz: &mut c_uint, armed: &mut i32, pending: &mut i32) {
+    let ep = STATE.epoch.get();
+    *armed = i32::from(STATE.armed.get() != 0);
+    *pending = i32::from(STATE.pending.get() != 0);
+    *hz = tick_hz();
+    *epoch = ep;
+    *start = if ep != 0 { held(ep).start } else { 0 };
+}
+
+/// Hot-join admission: restore live dynamic tick-rate epoch at save tick T (C's trate_join_adopt).
+pub fn join_adopt(epoch: u64, start: u64, hz: c_uint, pending: i32) -> bool {
+    if STATE.armed.get() == 0
+        || !tick_hz_valid(hz)
+        || hz < STATE.min_hz.get()
+        || hz > STATE.max_hz.get()
+    {
+        return false;
+    }
+    if epoch == 0 {
+        STATE.epoch.set(0);
+        STATE.pending.set(0);
+        STATE.fresh.set(0);
+        return true;
+    }
+    if start == 0 {
+        return false;
+    }
+    hold(Entry { epoch, start, hz });
+    STATE.epoch.set(epoch);
+    STATE.pending.set(i32::from(pending != 0));
+    STATE.fresh.set(0);
+    true
+}

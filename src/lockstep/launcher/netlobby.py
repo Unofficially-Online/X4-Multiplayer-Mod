@@ -903,7 +903,7 @@ class LobbyGame:
         except x4mem.Refused as error:
             raise SystemExit(f'its seed cannot be told ({error})') from None
 
-    def take_join(self, overlay, slot, port, token, clients, relay_host, seed, window=None):
+    def take_join(self, overlay, slot, port, token, clients, relay_host, seed, window=None, adaptive=False):
         """A drop-in join played by this X4 without a restart (session.join_running): the early joiner's overlay (its
         save comes later, staged by hotjoin.EarlyJoin) as take() takes a session, the session's config (slot, relay, no arm
         time). The page runs them when the flow says 'session'. False, with nothing changed, when it cannot."""
@@ -921,7 +921,7 @@ class LobbyGame:
             try:
                 files = self.install_in_place(overlay, seed)
                 config = lobby.session_config(overlay, files, slot, port, token, clients, self.profile_id, None, relay_host,
-                                              adaptive=False, window=window,   # a drop-in join: protocol 4 (hot join)
+                                              adaptive=bool(adaptive), window=window,
                                               chat_name=player_name(self.o, self.profile_id)[0] or None,
                                               chat_keys=chat_key_lines(self.o, self.profile_id, self.log),
                                               timelines=timelines.own_line(self.log), hosted_rows=self.hosted_rows)
@@ -2987,8 +2987,8 @@ class InPlaceJoin:
         # reads from here on (J5 14 Dec: it took the old 'session ended (resync)' row for the drop-in's end at once)
         self.log_from = log_size(lobby_game.log_path) if getattr(lobby_game, 'again', False) else None
 
-    def take(self, overlay, slot, port, token, clients, relay_host, seed, window=None):
-        return self.game.take_join(overlay, slot, port, token, clients, relay_host, seed, window=window)
+    def take(self, overlay, slot, port, token, clients, relay_host, seed, window=None, adaptive=False):
+        return self.game.take_join(overlay, slot, port, token, clients, relay_host, seed, window=window, adaptive=adaptive)
 
     def started(self):   # the page runs the session's config and files (the probe waits in the start menu)
         self.flow.session_running(run_dir=None, tick=lambda: 0)
@@ -3027,7 +3027,7 @@ def late_join(o, flow, lobby_game, start, log):
         same_pc = others_running(lobby_game) if in_place else session.x4_running()   # another player's X4 on this PC
         files_port = int(getattr(start, 'files_port', 0) or 0)   # a host's own relay: its join files from its lobby port
         return hotjoin.HotJoinOptions(relay=f'{start.relay_host}:{start.port}', token=start.token, slot=start.slot,
-                                      window=start.window,
+                                      adaptive=bool(getattr(start, 'adaptive', False)), window=start.window,
                                       files=f'{start.relay_host}:{files_port}' if files_port else None,
                                       overlay=Path(start.overlay).resolve(), offer_wait=LATE_OFFER_WAIT_S, width=o.width,
                                       height=o.height, game=o.game, lanes=o.lanes, runs=o.runs,

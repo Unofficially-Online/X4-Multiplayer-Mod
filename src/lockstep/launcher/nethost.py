@@ -631,7 +631,8 @@ class HostJob(netplay.Job):
             tick_hz = session.overlay_tick_hz(files.overlay)
         except (OSError, ValueError):
             tick_hz = None   # the joiner reads the window only (hotjoin.session_window)
-        service.offer(joinfiles.SESSION_NAME, joinfiles.write_session(record, start.window, start.clients, tick_hz))
+        service.offer(joinfiles.SESSION_NAME, joinfiles.write_session(
+            record, start.window, start.clients, tick_hz, adaptive=bool(getattr(start, 'adaptive', False))))
         lobby_host.join_files = service
         if folder is None:
             self.flow.log('netplay: this launcher has no save folder: the drop-in joins cannot be served from here')
@@ -1111,14 +1112,12 @@ class HostJob(netplay.Job):
             own = self.own_slot()
             start_field = ({'gamestart': self.base_start} if (pending and getattr(self, 'base_start', ''))
                            else (game_start_field(files) if not pending else {}))
-            adaptive_flag = (not opened) if pending else session.adaptive_window(files.overlay)
+            adaptive_flag = (not os.environ.get('X4LS_FIXED_WINDOW')) if pending else session.adaptive_window(files.overlay)
             extra = {'session_pending': True, 'manifest': manifest} if pending else {}
             return master.create_game(name, public, self.config.release, total, '' if pending else files.sha256,
                                       open_slots=opened,
                                       want='direct' if joinable else 'relay' if (opened and not own_relay) or only else 'auto',
                                       direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None, lan=lan,
-                                      # drop-in games keep k=1 (0.23): the measured window (k=6 at 150 ms) diverged a
-                                      # joiner from T+1 in its first live run (1 Dec), so the host does not ask for it
                                       adaptive=adaptive_flag or served is not None,
                                       pings=served if served is not None else pings, **start_field,
                                       **({'slot_keys': self.slot_keys()} if self.slot_keys() else {}),

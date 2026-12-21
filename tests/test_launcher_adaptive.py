@@ -61,14 +61,15 @@ class WhichSessionsTests(unittest.TestCase):
                  'predict': 'X4LAN_CONFIG.native_gate_pilot_predict = true\n',
                  'orders': 'X4LAN_CONFIG.native_gate_player_orders = true\n',
                  'crypto': "X4LAN_CONFIG.native_gate_wire_crypto = 'x4c1:abc'\n",
-                 'peer': 'X4LAN_CONFIG.native_gate_peer_window = 2\n',
-                 'join': 'X4LAN_CONFIG.native_gate_join = {absent={2}}\n'}
+                 'peer': 'X4LAN_CONFIG.native_gate_peer_window = 2\n'}
         for name, extra in fixed.items():
             self.assertFalse(session.adaptive_window(self.make(name, extra)), name)
-        self.assertFalse(session.adaptive_window(self.make('open', recipe={'open': [2]})))
+        # Hot-joinable games now support protocol 5 adaptive window (X4MJ SEC_ADAPT)
+        self.assertTrue(session.adaptive_window(self.make('join', 'X4LAN_CONFIG.native_gate_join = {absent={2}}\n')))
+        self.assertTrue(session.adaptive_window(self.make('open', recipe={'open': [2]})))
         self.assertFalse(session.adaptive_window(self.make('mixed', recipe={'mixed_platform': True})))
         plain = self.make('plain')
-        self.assertFalse(session.adaptive_window(plain, open_slots=(2,)))
+        self.assertTrue(session.adaptive_window(plain, open_slots=(2,)))
         self.assertFalse(session.adaptive_window(plain, solo=1))
         os.environ['X4LS_FIXED_WINDOW'] = '1'
         self.assertFalse(session.adaptive_window(plain))
@@ -239,7 +240,7 @@ class DropInWindowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             drop_in = overlay(Path(folder) / 'd', 'X4LAN_CONFIG.native_gate_join = {absent={2}}\n', recipe={'open': [2]})
             self.assertTrue(session.measured_window_ok(drop_in))
-            self.assertFalse(session.adaptive_window(drop_in))
+            self.assertTrue(session.adaptive_window(drop_in))
             own = overlay(Path(folder) / 'o', 'X4LAN_CONFIG.native_gate_lookahead = 2\n', recipe={'open': [2]})
             self.assertFalse(session.measured_window_ok(own))
             mixed = overlay(Path(folder) / 'm', recipe={'open': [2], 'mixed_platform': True})
@@ -269,7 +270,9 @@ class NetplayStartTests(unittest.TestCase):
             self.assertTrue(netplay.start_adaptive(self.start('relay', adaptive=True), path))
             self.assertFalse(netplay.start_adaptive(self.start('relay', adaptive='yes'), path))
             drop_in = overlay(Path(folder) / 'n', recipe={'open': [2]})
-            self.assertFalse(netplay.start_adaptive(self.start('relay', adaptive=True), drop_in))
+            self.assertTrue(netplay.start_adaptive(self.start('relay', adaptive=True), drop_in))
+            mixed = overlay(Path(folder) / 'm', recipe={'open': [2], 'mixed_platform': True})
+            self.assertFalse(netplay.start_adaptive(self.start('relay', adaptive=True), mixed))
 
     def test_the_host_asks_the_master_only_when_it_can(self):
         client = masterclient.MasterClient.__new__(masterclient.MasterClient)

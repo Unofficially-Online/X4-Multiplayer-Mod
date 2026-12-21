@@ -165,7 +165,8 @@ enum {
     JOIN_SEC_SMOV,
     JOIN_SEC_BAYF,
     JOIN_SEC_RRCS,
-    JOIN_SEC_VIEWM
+    JOIN_SEC_VIEWM,
+    JOIN_SEC_ADAPT
 };
 /* Package versions: each version added sections (docs/native/history/join.md). An older package is still
  * read; a strict joiner refuses it (package_v1 .. package_v11). */
@@ -1083,6 +1084,32 @@ typedef struct {
     unsigned char motion[2][0x20];
 } join_viewm_rec;
 _Static_assert(sizeof(join_viewm_rec) == 72, "join VIEWM record layout (native_gate_join.py)");
+/* ADAPT (section 105, OPTIONAL in v13): live protocol-5 adaptive window + dynamic tick-rate state at save tick T.
+ * Allows hot-joining any running protocol-5 adaptive + dynamic tick-rate session without downgrading to fixed
+ * protocol 4. Not in the portable digest (identical across every saver at T). */
+enum {
+    JOIN_ADAPT_FLAG_ADAPTIVE = 1u,
+    JOIN_ADAPT_FLAG_TRATE_ARMED = 2u,
+    JOIN_ADAPT_FLAG_TRATE_PENDING = 4u,
+    JOIN_ADAPT_FLAG_FORWARD = 8u
+};
+typedef struct {
+    uint64_t entry_start;
+    uint64_t cursor;
+    uint64_t tick_rate_epoch;
+    uint64_t tick_rate_start;
+    uint32_t protocol_version;
+    uint32_t kmax;
+    uint32_t epoch;
+    uint32_t k;
+    uint32_t lag;
+    uint32_t pilot_delay;
+    uint32_t dropped_mask;
+    uint32_t follows;
+    uint32_t tick_hz;
+    uint32_t flags;
+} join_adapt_rec;
+_Static_assert(sizeof(join_adapt_rec) == 72, "join ADAPT record layout (native_gate_join.py)");
 
 /* PCSV: every PlayerController's own motion solver, in SOLVER's record. */
 /* OMGS: each steering ship's two omega-switched controllers, by (portable ID, which). */

@@ -543,6 +543,8 @@ pub enum Part {
     Rrcs,
     /// Optional published motion of the view blocks (JOIN_SEC_VIEWM).
     Viewm,
+    /// Optional live protocol-5 adaptive + dynamic tick-rate state (JOIN_SEC_ADAPT).
+    Adapt,
 }
 
 /// One section as the package writes it: C's kind, its count, its bytes and the payload (C's join_section
@@ -666,6 +668,7 @@ impl Part {
             Part::Bayf => part_bayf_kind_c(),
             Part::Rrcs => part_rrcs_kind_c(),
             Part::Viewm => part_viewm_kind_c(),
+            Part::Adapt => part_adapt_kind_c(),
         }
     }
 
@@ -776,6 +779,7 @@ impl Part {
             Part::Bayf => part_bayf_record_c(),
             Part::Rrcs => part_rrcs_record_c(),
             Part::Viewm => part_viewm_record_c(),
+            Part::Adapt => part_adapt_record_c(),
         }
     }
 }
@@ -916,6 +920,7 @@ impl TablesOut {
             Part::Bayf => hold_bayf_c(self.0, block, count),
             Part::Rrcs => hold_rrcs_c(self.0, block, count),
             Part::Viewm => hold_viewm_c(self.0, block, count),
+            Part::Adapt => hold_adapt_c(self.0, block, count),
         }
     }
 }
@@ -1049,6 +1054,8 @@ record_tables! {
     bayf_records: BayfRecord = records_bayf_c;
     /// The VIEWM records (t->viewm, t->nviewm; optional).
     viewm_records: ViewmRecord = records_viewm_c;
+    /// The ADAPT records (t->adapt, t->nadapt; optional).
+    adapt_records: AdaptRecord = records_adapt_c;
     /// The DEFR records (t->defr, t->ndefr).
     defr_records: DefrRecord = records_defr_c;
     /// The DKEY records (t->dkey, t->ndkey).
@@ -1300,6 +1307,7 @@ impl Tables {
             Part::Bayf => section_bayf_c(self.0, &mut kind, &mut count, &mut bytes),
             Part::Rrcs => section_rrcs_c(self.0, &mut kind, &mut count, &mut bytes),
             Part::Viewm => section_viewm_c(self.0, &mut kind, &mut count, &mut bytes),
+            Part::Adapt => section_adapt_c(self.0, &mut kind, &mut count, &mut bytes),
         };
         SectionView { kind, count, bytes, payload: slice(at, bytes as usize) }
     }
@@ -3530,6 +3538,7 @@ x4::c_api! {
         fn records_smov_c(t: *mut JoinTables, count: &mut u32) -> *const SmovRecord = "(*count = t->nsmov, t->smov)";
         fn records_bayf_c(t: *mut JoinTables, count: &mut u32) -> *const BayfRecord = "(*count = t->nbayf, t->bayf)";
         fn records_viewm_c(t: *mut JoinTables, count: &mut u32) -> *const ViewmRecord = "(*count = t->nviewm, t->viewm)";
+        fn records_adapt_c(t: *mut JoinTables, count: &mut u32) -> *const AdaptRecord = "(*count = t->nadapt, t->adapt)";
         fn records_defr_c(t: *mut JoinTables, count: &mut u32) -> *const DefrRecord = "(*count = t->ndefr, t->defr)";
         fn records_dkey_c(t: *mut JoinTables, count: &mut u32) -> *const DkeyRecord = "(*count = t->ndkey, t->dkey)";
         fn records_spwn_c(t: *mut JoinTables, count: &mut u32) -> *const SpwnRecord = "(*count = t->nspwn, t->spwn)";
@@ -3976,6 +3985,10 @@ x4::c_api! {
         fn part_viewm_record_c() -> usize = "sizeof(join_viewm_rec)";
         fn hold_viewm_c(t: *mut JoinTables, block: *mut u8, count: u32) =
             "(void)(t->viewm = (void *)block, t->nviewm = count)";
+        fn part_adapt_kind_c() -> u32 = "JOIN_SEC_ADAPT";
+        fn part_adapt_record_c() -> usize = "sizeof(join_adapt_rec)";
+        fn hold_adapt_c(t: *mut JoinTables, block: *mut u8, count: u32) =
+            "(void)(t->adapt = (void *)block, t->nadapt = count)";
         fn tables_real_c(t: *const JoinTables) -> u64 = "t->gate.real";
         fn tables_save_sha_c(t: *const JoinTables) -> *const u8 = "t->save_sha";
         fn tables_save_bytes_c(t: *const JoinTables) -> u64 = "t->save_bytes";
@@ -4209,6 +4222,8 @@ x4::c_api! {
             "(*kind = JOIN_SEC_RRCS, *count = t->nrrcs, *bytes = (uint64_t)((uint64_t)t->nrrcs * sizeof(*t->rrcs)), (const unsigned char *)(t->rrcs))";
         fn section_viewm_c(t: *const JoinTables, kind: &mut u32, count: &mut u32, bytes: &mut u64) -> *const u8 =
             "(*kind = JOIN_SEC_VIEWM, *count = t->nviewm, *bytes = (uint64_t)((uint64_t)t->nviewm * sizeof(*t->viewm)), (const unsigned char *)(t->viewm))";
+        fn section_adapt_c(t: *const JoinTables, kind: &mut u32, count: &mut u32, bytes: &mut u64) -> *const u8 =
+            "(*kind = JOIN_SEC_ADAPT, *count = t->nadapt, *bytes = (uint64_t)((uint64_t)t->nadapt * sizeof(*t->adapt)), (const unsigned char *)(t->adapt))";
         fn tables_gravq_c(t: *const JoinTables, i: u32) -> *const u8 = "(const unsigned char *)&t->gravq[i]";
         fn cap_fail_write_c() = "(void)join_fail_cap(JOIN_WHY_PACKAGE_WRITE, \"write\")";
     }
@@ -4417,6 +4432,11 @@ x4::c_api! {
         type join_smov_rec = SmovRecord { portable: portable, xf: xf };
         type join_bayf_rec = BayfRecord { portable: portable, flag: flag, pad: pad };
         type join_viewm_rec = ViewmRecord { portable: portable, motion: motion };
+        type join_adapt_rec = AdaptRecord { entry_start: entry_start, cursor: cursor, tick_rate_epoch: tick_rate_epoch,
+                                            tick_rate_start: tick_rate_start, protocol_version: protocol_version,
+                                            kmax: kmax, epoch: epoch, k: k, lag: lag, pilot_delay: pilot_delay,
+                                            dropped_mask: dropped_mask, follows: follows, tick_hz: tick_hz,
+                                            flags: flags };
         type join_evqt_rec = EvqtRecord { portable: portable, cls: cls, type: event_type, index: index, flags: flags,
                                           time: time };
     }

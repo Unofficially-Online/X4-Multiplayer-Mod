@@ -35,14 +35,14 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     memcpy(&flags, data + 84, 4);
     memcpy(&reserved, data + 88, 8);
     if (memcmp(data, "X4MPJN01", 8) || version < 1 || version > JOIN_PACKAGE_VERSION || reserved ||
-        count > 104) {
+        count > 105) {
         return 0;
     }
     memcpy(t->save_sha, data + 40, 32);
     memcpy(&t->save_bytes, data + 72, 8);
     t->flags = flags;
     t->version = version;
-    const uint32_t last = version >= 13   ? JOIN_SEC_VIEWM
+    const uint32_t last = version >= 13   ? JOIN_SEC_ADAPT
                           : version >= 12 ? JOIN_SEC_GRAVQ
                           : version >= 11 ? JOIN_SEC_GRAVS
                           : version >= 10 ? JOIN_SEC_BULLET
@@ -182,7 +182,8 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
                                        sizeof(join_smov_rec),
                                        sizeof(join_bayf_rec),
                                        sizeof(join_rrcs_rec),
-                                       sizeof(join_viewm_rec)};
+                                       sizeof(join_viewm_rec),
+                                       sizeof(join_adapt_rec)};
         *why = "section_shape";
         if (kind == JOIN_SEC_MODULES || kind == JOIN_SEC_LUA) {
             uint32_t lines = 0;
@@ -530,6 +531,9 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
             } else if (kind == JOIN_SEC_VIEWM) {
                 t->viewm = copy;
                 t->nviewm = n;
+            } else if (kind == JOIN_SEC_ADAPT) {
+                t->adapt = copy;
+                t->nadapt = n;
             } else {
                 t->ctx = copy;
                 t->nctx = n;
@@ -575,9 +579,10 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
         return 0; /* v12: SPLM .. GRAVQ */
     }
     if (version >= 13 &&
-        ((seen & ~((unsigned __int128)1 << JOIN_SEC_RRCS) & ~((unsigned __int128)1 << JOIN_SEC_VIEWM)) >>
+        ((seen & ~((unsigned __int128)1 << JOIN_SEC_RRCS) & ~((unsigned __int128)1 << JOIN_SEC_VIEWM) &
+          ~((unsigned __int128)1 << JOIN_SEC_ADAPT)) >>
          JOIN_SEC_JOBE) != (((unsigned __int128)1 << (JOIN_SEC_BAYF - JOIN_SEC_JOBE + 1)) - 1u)) {
-        return 0; /* v13: JOBE .. BAYF, all 67 (RRCS and VIEWM optional) */
+        return 0; /* v13: JOBE .. BAYF, all 67 (RRCS, VIEWM and ADAPT optional) */
     }
     size_t rrcs_bytes;
     if (t->nrrcs && !join_rrcs_bytes(t, &rrcs_bytes)) {
@@ -587,6 +592,18 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     for (uint32_t i = 0; i < t->nviewm; i++) { /* VIEWM: by portable ID, each once */
         if (!t->viewm[i].portable || (i && t->viewm[i - 1].portable >= t->viewm[i].portable)) {
             *why = "viewm_shape";
+            return 0;
+        }
+    }
+    if (t->nadapt) { /* ADAPT: exactly one record with valid protocol-5/tick-rate fields */
+        const join_adapt_rec *a = &t->adapt[0];
+        if (t->nadapt != 1 || (a->protocol_version != 4u && a->protocol_version != 5u) ||
+            (a->flags & ~0xfu) != 0 || a->follows > 1u ||
+            (a->protocol_version == 5u &&
+             (a->kmax < 1u || a->kmax > 24u || !a->epoch || a->epoch > 1000000u || a->lag < 1u ||
+              a->lag > a->kmax + 1u || a->k != a->lag - 1u || a->pilot_delay < 1u || a->pilot_delay > 30u ||
+              a->tick_hz < 20u || a->tick_hz > 120u))) {
+            *why = "adapt_shape";
             return 0;
         }
     }

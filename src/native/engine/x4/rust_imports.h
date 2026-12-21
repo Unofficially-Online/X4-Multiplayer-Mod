@@ -13427,6 +13427,11 @@ X4_API void x4ad_c_pilot_drop_note(uint32_t mask, uint64_t tick) {
     (void)tick;
     pilot_drop_note(mask, tick);
 }
+X4_API int x4ad_c_join_unsealed_ok_c(uint64_t source);
+X4_API int x4ad_c_join_unsealed_ok_c(uint64_t source) {
+    (void)source;
+    return JOIN_UNSEALED_OK(source);
+}
 #endif
 
 /* ---- session/join/join_pctl ---- */
@@ -21682,6 +21687,12 @@ X4_API const join_viewm_rec *x4join_c_records_viewm_c(join_tables *t, uint32_t *
     (void)count;
     return (*count = t->nviewm, t->viewm);
 }
+X4_API const join_adapt_rec *x4join_c_records_adapt_c(join_tables *t, uint32_t *count);
+X4_API const join_adapt_rec *x4join_c_records_adapt_c(join_tables *t, uint32_t *count) {
+    (void)t;
+    (void)count;
+    return (*count = t->nadapt, t->adapt);
+}
 X4_API const join_defr_rec *x4join_c_records_defr_c(join_tables *t, uint32_t *count);
 X4_API const join_defr_rec *x4join_c_records_defr_c(join_tables *t, uint32_t *count) {
     (void)t;
@@ -23419,6 +23430,21 @@ X4_API void x4join_c_hold_viewm_c(join_tables *t, uint8_t *block, uint32_t count
     (void)count;
     (void)(t->viewm = (void *)block, t->nviewm = count);
 }
+X4_API uint32_t x4join_c_part_adapt_kind_c(void);
+X4_API uint32_t x4join_c_part_adapt_kind_c(void) {
+    return JOIN_SEC_ADAPT;
+}
+X4_API size_t x4join_c_part_adapt_record_c(void);
+X4_API size_t x4join_c_part_adapt_record_c(void) {
+    return sizeof(join_adapt_rec);
+}
+X4_API void x4join_c_hold_adapt_c(join_tables *t, uint8_t *block, uint32_t count);
+X4_API void x4join_c_hold_adapt_c(join_tables *t, uint8_t *block, uint32_t count) {
+    (void)t;
+    (void)block;
+    (void)count;
+    (void)(t->adapt = (void *)block, t->nadapt = count);
+}
 X4_API uint64_t x4join_c_tables_real_c(const join_tables *t);
 X4_API uint64_t x4join_c_tables_real_c(const join_tables *t) {
     (void)t;
@@ -24364,6 +24390,14 @@ X4_API const uint8_t *x4join_c_section_viewm_c(const join_tables *t, uint32_t *k
     (void)count;
     (void)bytes;
     return (*kind = JOIN_SEC_VIEWM, *count = t->nviewm, *bytes = (uint64_t)((uint64_t)t->nviewm * sizeof(*t->viewm)), (const unsigned char *)(t->viewm));
+}
+X4_API const uint8_t *x4join_c_section_adapt_c(const join_tables *t, uint32_t *kind, uint32_t *count, uint64_t *bytes);
+X4_API const uint8_t *x4join_c_section_adapt_c(const join_tables *t, uint32_t *kind, uint32_t *count, uint64_t *bytes) {
+    (void)t;
+    (void)kind;
+    (void)count;
+    (void)bytes;
+    return (*kind = JOIN_SEC_ADAPT, *count = t->nadapt, *bytes = (uint64_t)((uint64_t)t->nadapt * sizeof(*t->adapt)), (const unsigned char *)(t->adapt));
 }
 X4_API const uint8_t *x4join_c_tables_gravq_c(const join_tables *t, uint32_t i);
 X4_API const uint8_t *x4join_c_tables_gravq_c(const join_tables *t, uint32_t i) {

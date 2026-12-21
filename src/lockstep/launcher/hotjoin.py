@@ -303,6 +303,7 @@ class HotJoinOptions:
                               # few seconds longer at the handover); default: once X4 waits in its start menu
     fetch_delay: float = 0.0  # DIAGNOSTIC: seconds added after the download (a slow link: the early joiner's restart)
     window: int | None = None  # the game's measured fixed window (its host's join line, the master's start); None: the overlay's
+    adaptive: bool = False    # protocol 5 adaptive window (session.adaptive_tail); auto-adopted from session record when True
     running: object = None    # an X4 that already runs plays the slot (session.join_running; netlobby.InPlaceJoin): an
                               # early join only, and session.NotInPlace before anything changed when it cannot take it
     client_hook: object = None   # every line of the joiner's X4 log (session.Options.client_hook: the desync report)
@@ -583,12 +584,12 @@ def early_join(o, slot, recipe, log=print):
                                             game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
                                             steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
                                             player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
-                                            never_focus=o.never_focus, tile_skip=o.tile_skip, window=o.window,
+                                            never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
                                             client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
                                             config_extra=o.config_extra), log)
 
 
-def session_window(host, port, token, slot, window, runs, log=print):
+def session_window(host, port, token, slot, window, runs, log=print, adaptive=False):
     """The window this joiner runs: the host's measured one from its session record (joinfiles.SESSION_NAME) when
     --window is not given; a different --window is refused here, before X4 starts (the admission would refuse it as
     session_shape after the load: friendsaves, 5 Dec 2026). A host without the record (an older launcher): window as given."""
@@ -597,6 +598,9 @@ def session_window(host, port, token, slot, window, runs, log=print):
     Path(runs).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=runs) as folder:
         record = joinfiles.fetch_session(host, port, token, slot, folder)
+    if record and record.get('adaptive') and window is None:
+        log('join: the host runs protocol 5 adaptive window (its session record): this joiner takes it')
+        return None
     host_window = record.get('window') if record else None
     if host_window is None or type(host_window) is not int:
         return window
@@ -607,6 +611,16 @@ def session_window(host, port, token, slot, window, runs, log=print):
         raise SystemExit(f"--window {window} is not the host's window {host_window}: leave --window out (the joiner takes the "
                          "host's) or give the one the host's join line prints")
     return window
+
+
+def session_adaptive(host, port, token, slot, runs):
+    """True when the host's session record advertises protocol 5 adaptive window."""
+    import tempfile
+    from . import joinfiles
+    Path(runs).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runs) as folder:
+        record = joinfiles.fetch_session(host, port, token, slot, folder)
+    return bool(record and record.get('adaptive'))
 
 
 def hot_join(o, log=print):
@@ -632,7 +646,11 @@ def hot_join(o, log=print):
     if session.x4_running() and not o.same_pc and o.running is None:
         raise SystemExit('X4 is running; close it first')
     port = int(port)
-    o.window = session_window(*files_address(o, host, port), o.token, candidates[0], o.window, o.runs, log)
+    if not o.adaptive and o.window is None:
+        if session_adaptive(*files_address(o, host, port), o.token, candidates[0], o.runs):
+            o.adaptive = True
+    if not o.adaptive:
+        o.window = session_window(*files_address(o, host, port), o.token, candidates[0], o.window, o.runs, log)
     session_data = recipe.get('session') or {}
     if o.early and len(candidates) == 1 and str(session_data.get('seed', '')).isdigit():
         return early_join(o, candidates[0], recipe, log)
@@ -674,6 +692,6 @@ def hot_join(o, log=print):
                                             game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
                                             steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
                                             player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
-                                            never_focus=o.never_focus, tile_skip=o.tile_skip, window=o.window,
+                                            never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
                                             client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
                                             config_extra=o.config_extra), log)

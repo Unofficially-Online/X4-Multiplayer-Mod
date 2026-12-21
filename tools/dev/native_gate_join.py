@@ -183,6 +183,7 @@ SEC_SMOV = 101   # v13: a drifting wreck's parts' static movement controllers (s
 SEC_BAYF = 102   # v13: a docking bay's flag +0x36c where it is not 1 (session/join/join.h join_bayf_rec)
 SEC_RRCS = 103   # Optional shared ID recycling state at the join tick.
 SEC_VIEWM = 104  # Optional (v13): the published motion of the components' view blocks (session/join/join.h join_viewm_rec); native_gate_join_viewm
+SEC_ADAPT = 105  # Optional (v13): protocol-5 adaptive window + dynamic tick-rate state at T (session/join/join.h join_adapt_rec)
 SECTION_NAMES = {SEC_GATE: 'gate', SEC_IDS: 'ids', SEC_WAKE: 'wake', SEC_WAKEVEC: 'wakevec', SEC_MDHEAP: 'mdheap',
                  SEC_MODULES: 'modules', SEC_CTX: 'ctx', SEC_LUA: 'lua', SEC_HEALTH: 'health', SEC_POSE: 'pose',
                  SEC_SHIELD: 'shield', SEC_NAV: 'nav', SEC_ATTN: 'attn', SEC_KEYS: 'keys', SEC_PATH: 'path', SEC_REGION: 'region',
@@ -191,7 +192,7 @@ SECTION_NAMES = {SEC_GATE: 'gate', SEC_IDS: 'ids', SEC_WAKE: 'wake', SEC_WAKEVEC
                  SEC_GRAV: 'grav', SEC_GRAVC: 'gravc', SEC_GRAVS: 'gravs', SEC_SPLM: 'splm', SEC_SPLME: 'splme',
                  SEC_SPLMSEG: 'splmseg', SEC_GRAVN: 'gravn', SEC_GRAVP: 'gravp',
                  SEC_GRAVQ: 'gravq', SEC_JOBE: 'jobe',
-                 SEC_EVQT: 'evqt', SEC_GRAVD: 'gravd', SEC_VIEWK: 'viewk', SEC_VIEWKC: 'viewkc', SEC_VIEWF: 'viewf', SEC_VIEWP: 'viewp', SEC_SHOOT: 'shoot', SEC_ATTK: 'attk', SEC_LIVEF: 'livef', SEC_SPEC: 'spec', SEC_NAVC: 'navc', SEC_JOBS: 'jobs', SEC_GONE: 'gone', SEC_BODY: 'body', SEC_BUPD: 'bupd', SEC_LDC: 'ldc', SEC_NAVT: 'navt', SEC_NMESH: 'nmesh', SEC_NOCT: 'noct', SEC_AGTT: 'agtt', SEC_AGCB: 'agcb', SEC_PBNK: 'pbnk', SEC_PEND: 'pend', SEC_GRAVB: 'gravb', SEC_VIEWL: 'viewl', SEC_IKV: 'ikv', SEC_RCNT: 'rcnt', SEC_ECOS: 'ecos', SEC_SHPW: 'shpw', SEC_TRDN: 'trdn', SEC_NPCA: 'npca', SEC_JOBG: 'jobg', SEC_CODE: 'code', SEC_ENGR: 'engr', SEC_SHGR: 'shgr', SEC_BNDS: 'bnds', SEC_OMGS: 'omgs', SEC_RESV: 'resv', SEC_PCSV: 'pcsv', SEC_CONN: 'conn', SEC_WARP: 'warp', SEC_ARES: 'ares', SEC_LSTN: 'lstn', SEC_UNDK: 'undk', SEC_SRCS: 'srcs', SEC_FOBJ: 'fobj', SEC_CUEI: 'cuei', SEC_ANIS: 'anis', SEC_ANIL: 'anil', SEC_ZREF: 'zref', SEC_SREF: 'sref', SEC_PMOD: 'pmod', SEC_NEED: 'need', SEC_ACCT: 'acct', SEC_KIDS: 'kids', SEC_DOOR: 'door', SEC_DRON: 'dron', SEC_REFP: 'refp', SEC_SPWN: 'spwn', SEC_DKEY: 'dkey', SEC_DEFR: 'defr', SEC_BCLK: 'bclk', SEC_HWCF: 'hwcf', SEC_TURT: 'turt', SEC_SMOV: 'smov', SEC_BAYF: 'bayf', SEC_RRCS: 'rrcs', SEC_VIEWM: 'viewm'}
+                 SEC_EVQT: 'evqt', SEC_GRAVD: 'gravd', SEC_VIEWK: 'viewk', SEC_VIEWKC: 'viewkc', SEC_VIEWF: 'viewf', SEC_VIEWP: 'viewp', SEC_SHOOT: 'shoot', SEC_ATTK: 'attk', SEC_LIVEF: 'livef', SEC_SPEC: 'spec', SEC_NAVC: 'navc', SEC_JOBS: 'jobs', SEC_GONE: 'gone', SEC_BODY: 'body', SEC_BUPD: 'bupd', SEC_LDC: 'ldc', SEC_NAVT: 'navt', SEC_NMESH: 'nmesh', SEC_NOCT: 'noct', SEC_AGTT: 'agtt', SEC_AGCB: 'agcb', SEC_PBNK: 'pbnk', SEC_PEND: 'pend', SEC_GRAVB: 'gravb', SEC_VIEWL: 'viewl', SEC_IKV: 'ikv', SEC_RCNT: 'rcnt', SEC_ECOS: 'ecos', SEC_SHPW: 'shpw', SEC_TRDN: 'trdn', SEC_NPCA: 'npca', SEC_JOBG: 'jobg', SEC_CODE: 'code', SEC_ENGR: 'engr', SEC_SHGR: 'shgr', SEC_BNDS: 'bnds', SEC_OMGS: 'omgs', SEC_RESV: 'resv', SEC_PCSV: 'pcsv', SEC_CONN: 'conn', SEC_WARP: 'warp', SEC_ARES: 'ares', SEC_LSTN: 'lstn', SEC_UNDK: 'undk', SEC_SRCS: 'srcs', SEC_FOBJ: 'fobj', SEC_CUEI: 'cuei', SEC_ANIS: 'anis', SEC_ANIL: 'anil', SEC_ZREF: 'zref', SEC_SREF: 'sref', SEC_PMOD: 'pmod', SEC_NEED: 'need', SEC_ACCT: 'acct', SEC_KIDS: 'kids', SEC_DOOR: 'door', SEC_DRON: 'dron', SEC_REFP: 'refp', SEC_SPWN: 'spwn', SEC_DKEY: 'dkey', SEC_DEFR: 'defr', SEC_BCLK: 'bclk', SEC_HWCF: 'hwcf', SEC_TURT: 'turt', SEC_SMOV: 'smov', SEC_BAYF: 'bayf', SEC_RRCS: 'rrcs', SEC_VIEWM: 'viewm', SEC_ADAPT: 'adapt'}
 WORLD_SECTIONS = (SEC_HEALTH, SEC_POSE)         # version 2 and later, always both
 WORLD3_SECTIONS = (SEC_SHIELD, SEC_NAV, SEC_ATTN, SEC_KEYS)   # version 3, always all four
 WORLD4_SECTIONS = (SEC_PATH, SEC_REGION)                      # version 4, always both
@@ -375,6 +376,9 @@ VIEWKC = struct.Struct('<QQII')   # VIEWKC: component, child (portable IDs), vie
 VIEWK_UNMAPPED, VIEWK_UNREAD, VIEWK_CHILDREN = 1, 2, 65536
 VIEWF = struct.Struct('<QIIII')   # VIEWF: component, its view flags and published attention (current view, the other)
 VIEWM = struct.Struct('<Q32s32s')   # VIEWM: a component's published motion, the current view's and the other's
+ADAPT = struct.Struct('<4Q10I')     # ADAPT (optional, v13): entry_start, cursor, tick_rate_epoch, tick_rate_start, protocol_version, kmax, epoch, k, lag, pilot_delay, dropped_mask, follows, tick_hz, flags
+ADAPT_FLAG_ADAPTIVE, ADAPT_FLAG_TRATE_ARMED, ADAPT_FLAG_TRATE_PENDING, ADAPT_FLAG_FORWARD = 1, 2, 4, 8
+assert ADAPT.size == 72
 VIEWP = struct.Struct('<Q64s')   # VIEWP: a zone-held component, its settled published pose
 # SHOOT: a weapon, its last shot time, its controller's +0x28 +0x40 +0x48 +0x50 +0x58 (double bits), aim, controller vtable RVA,
 # the weapon's +0x30c..+0x30e, the controller's +0x84 +0x85, has a controller, padding
@@ -462,7 +466,7 @@ RECORDS = {SEC_IDS: IDS, SEC_CTX: CTX, SEC_WAKE: WAKE, SEC_WAKEVEC: WAKEVEC, SEC
            SEC_FLIGHT: FLIGHT, SEC_SPLINE: SPLINE, SEC_AGENT: AGENT, SEC_ROUTE: ROUTE, SEC_PARAM: PARAM, SEC_DOCK: DOCK,
            SEC_STEER: STEER, SEC_STEERPT: ROUTE, SEC_SOLVER: SOLVER, SEC_BULLET: BULLET, SEC_GRAV: GRAV, SEC_GRAVC: GRAVC,
            SEC_GRAVS: GRAVS, SEC_SPLM: SPLM, SEC_SPLME: SPLME, SEC_SPLMSEG: SPLINE, SEC_GRAVN: GRAVN,
-           SEC_GRAVP: GRAVP, SEC_GRAVQ: GRAVQ, SEC_JOBE: JOBE, SEC_EVQT: EVQT, SEC_GRAVD: GRAVD, SEC_VIEWK: VIEWK, SEC_VIEWKC: VIEWKC, SEC_VIEWF: VIEWF, SEC_VIEWP: VIEWP, SEC_SHOOT: SHOOT, SEC_ATTK: ATTK, SEC_LIVEF: LIVEF, SEC_SPEC: SPEC, SEC_NAVC: NAVC, SEC_JOBS: JOBS, SEC_GONE: GONE, SEC_BODY: BODY, SEC_BUPD: BUPD, SEC_LDC: LDC, SEC_NAVT: NAVT, SEC_NMESH: NMESH, SEC_NOCT: NOCT, SEC_AGTT: AGTT, SEC_AGCB: AGCB, SEC_PBNK: PBNK, SEC_PEND: PEND, SEC_GRAVB: GRAVB, SEC_VIEWL: VIEWL, SEC_IKV: IKV, SEC_RCNT: RCNT, SEC_ECOS: ECOS, SEC_SHPW: SHPW, SEC_TRDN: TRDN, SEC_NPCA: NPCA, SEC_JOBG: JOBG, SEC_CODE: CODE, SEC_ENGR: ENGR, SEC_SHGR: SHGR, SEC_BNDS: BNDS, SEC_OMGS: OMGS, SEC_RESV: RESV, SEC_PCSV: SOLVER, SEC_CONN: CONN, SEC_WARP: WARP, SEC_ARES: ARES, SEC_LSTN: LSTN, SEC_UNDK: UNDK, SEC_SRCS: SRCS, SEC_FOBJ: FOBJ, SEC_CUEI: CUEI, SEC_ANIS: ANIS, SEC_ANIL: ANIL, SEC_ZREF: ZREF, SEC_SREF: SREF, SEC_PMOD: PMOD, SEC_NEED: NEED, SEC_ACCT: ACCT, SEC_KIDS: KIDS, SEC_DOOR: DOOR, SEC_DRON: DRON, SEC_REFP: REFP, SEC_SPWN: SPWN, SEC_DKEY: DKEY, SEC_DEFR: DEFR, SEC_BCLK: BCLK, SEC_HWCF: HWCF, SEC_TURT: TURT, SEC_SMOV: SMOV, SEC_BAYF: BAYF, SEC_VIEWM: VIEWM}
+           SEC_GRAVP: GRAVP, SEC_GRAVQ: GRAVQ, SEC_JOBE: JOBE, SEC_EVQT: EVQT, SEC_GRAVD: GRAVD, SEC_VIEWK: VIEWK, SEC_VIEWKC: VIEWKC, SEC_VIEWF: VIEWF, SEC_VIEWP: VIEWP, SEC_SHOOT: SHOOT, SEC_ATTK: ATTK, SEC_LIVEF: LIVEF, SEC_SPEC: SPEC, SEC_NAVC: NAVC, SEC_JOBS: JOBS, SEC_GONE: GONE, SEC_BODY: BODY, SEC_BUPD: BUPD, SEC_LDC: LDC, SEC_NAVT: NAVT, SEC_NMESH: NMESH, SEC_NOCT: NOCT, SEC_AGTT: AGTT, SEC_AGCB: AGCB, SEC_PBNK: PBNK, SEC_PEND: PEND, SEC_GRAVB: GRAVB, SEC_VIEWL: VIEWL, SEC_IKV: IKV, SEC_RCNT: RCNT, SEC_ECOS: ECOS, SEC_SHPW: SHPW, SEC_TRDN: TRDN, SEC_NPCA: NPCA, SEC_JOBG: JOBG, SEC_CODE: CODE, SEC_ENGR: ENGR, SEC_SHGR: SHGR, SEC_BNDS: BNDS, SEC_OMGS: OMGS, SEC_RESV: RESV, SEC_PCSV: SOLVER, SEC_CONN: CONN, SEC_WARP: WARP, SEC_ARES: ARES, SEC_LSTN: LSTN, SEC_UNDK: UNDK, SEC_SRCS: SRCS, SEC_FOBJ: FOBJ, SEC_CUEI: CUEI, SEC_ANIS: ANIS, SEC_ANIL: ANIL, SEC_ZREF: ZREF, SEC_SREF: SREF, SEC_PMOD: PMOD, SEC_NEED: NEED, SEC_ACCT: ACCT, SEC_KIDS: KIDS, SEC_DOOR: DOOR, SEC_DRON: DRON, SEC_REFP: REFP, SEC_SPWN: SPWN, SEC_DKEY: DKEY, SEC_DEFR: DEFR, SEC_BCLK: BCLK, SEC_HWCF: HWCF, SEC_TURT: TURT, SEC_SMOV: SMOV, SEC_BAYF: BAYF, SEC_VIEWM: VIEWM, SEC_ADAPT: ADAPT}
 GATE_FIELDS = ('tick', 'game', 'real', 'wire_version', 'clients', 'lookahead', 'tick_hz', 'slot', 'md_seq', 'rid_next',
                'created_generation', 'created_live', 'identities', 'ctx_count', 'wake_count', 'vec_index', 'vec0', 'vec1',
                'md_count', 'md_void', 'md_release', 'md_queued', 'unsupported', 'digest', 'portable', 'save_us',
@@ -958,7 +962,7 @@ def read_package(data):
     if hashlib.sha256(data[:-32]).digest() != data[-32:]:
         raise JoinError('package_sha')
     magic, version, count, tick, game, real, save_sha, save_bytes, slot, flags, reserved = HEADER.unpack_from(data)
-    if magic != MAGIC or version not in PACKAGE_VERSIONS or reserved or count > 104:
+    if magic != MAGIC or version not in PACKAGE_VERSIONS or reserved or count > 105:
         raise JoinError('package_magic')
     header = {'tick': tick, 'game': game, 'real': real, 'save_sha': save_sha.hex(), 'save_bytes': save_bytes, 'slot': slot,
               'flags': flags, 'sections': count, 'version': version}
@@ -969,7 +973,7 @@ def read_package(data):
             raise JoinError('section_truncated')
         kind, records, size, digest = SECTION.unpack_from(data, at)
         at += SECTION.size
-        if kind not in SECTION_NAMES or (kind > last and not (kind in (SEC_RRCS, SEC_VIEWM) and version >= 13)) or SECTION_NAMES[kind] in sections or \
+        if kind not in SECTION_NAMES or (kind > last and not (kind in (SEC_RRCS, SEC_VIEWM, SEC_ADAPT) and version >= 13)) or SECTION_NAMES[kind] in sections or \
                 size > end-at:
             raise JoinError('section_head')
         payload = data[at:at+size]
@@ -1048,6 +1052,8 @@ def read_package(data):
         raise JoinError('viewp_shape')
     if any(not r[0] or (i and sections['viewm'][i-1][0] >= r[0]) for i, r in enumerate(sections.get('viewm', []))):   # OPTIONAL
         raise JoinError('viewm_shape')
+    if 'adapt' in sections and not adapt_shape(sections['adapt']):   # OPTIONAL: protocol-5 adaptive + dynamic tick-rate state
+        raise JoinError('adapt_shape')
     if version >= 13 and any(not r[0] or (i and sections['shoot'][i-1][0] >= r[0]) or r[11] > 1 or (not r[8]) != (not r[11])
                              or max(r[9]) > 1 or max(r[10]) > 1 or any(r[12]) or (not r[11] and r[13]) for i, r in enumerate(sections['shoot'])):
         raise JoinError('shoot_shape')
@@ -1303,6 +1309,18 @@ def portable_digest(sections):
     return hashlib.sha256(portable_text(sections).encode('ascii')).digest()[:16].hex()
 
 
+def adapt_shape(records):
+    """session/join/join/package_read.h join_adapt_shape: optional 1-record protocol-4/5 adaptive + dynamic tick-rate snapshot."""
+    if len(records) != 1:
+        return False
+    _entry_start, _cursor, _tr_epoch, _tr_start, proto, kmax, epoch, k, lag, pilot, _mask, follows, tick_hz, flags = records[0]
+    if proto not in (4, 5) or flags & ~0xf or follows > 1:
+        return False
+    if proto == 5:
+        return 1 <= kmax <= 24 and 1 <= epoch <= 1000000 and 1 <= lag <= kmax + 1 and k == lag - 1 and 1 <= pilot <= 30 and 20 <= tick_hz <= 120
+    return True
+
+
 def hwcf_shape(records):
     """HWCF as session/join/join_world.h join_hwcf_shape: by highway, each once; count records of index 0.. (one of count 0 for none)."""
     i, previous = 0, None
@@ -1552,15 +1570,16 @@ def handover_pause(gap_ticks, lead_ticks, live_hz, joiner_steps_per_second):
 
 
 def _state_fields(data, token):
-    """(slot, tick, game hex, real hex, digest, blob, version) of an authenticated NGSTATE 3/4 report, else None."""
+    """(slot, tick, game hex, real hex, digest, blob, version) of an authenticated NGSTATE 3/4/5 report, else None."""
     try:
         f = data.decode('ascii').split('|')
     except UnicodeError:
         return None
-    if len(f) not in (10, 11) or f[0] != 'NGSTATE' or f[1] not in ('3', '4') or not hmac.compare_digest(f[2], token):
+    if len(f) not in (10, 11) or f[0] != 'NGSTATE' or f[1] not in ('3', '4', '5') or not hmac.compare_digest(f[2], token):
         return None
     version = int(f[1])
-    if len(f) != 7+version or not f[3].isdigit() or not f[4].isdigit():
+    expected = 10 if version == 3 else 11
+    if len(f) != expected or not f[3].isdigit() or not f[4].isdigit():
         return None
     if any(len(v) != n or set(v)-HEX for v, n in ((f[5], 16), (f[6], 16), (f[7], 64))) or not mux.HEX.fullmatch(f[-1]):
         return None
@@ -1623,24 +1642,39 @@ class JoinCoordinator:
         self.pace = self.pace_anchor = None
         self.notice(f'failed reason={reason} state={before}')
         if before in ('queued', 'saved', 'catching_up', 'handover'):
-            self.b.schedule(self.slot, encode_record(OP_ABORT, self.slot, max(self.b.released, 0),
-                                                      reason=REASON_CODES.get(reason.split(':')[0], REASON_CODES['refused_by_relay'])))
+            if hasattr(self.b, 'schedule_control'):
+                self.b.schedule_control(self.slot, encode_record(OP_ABORT, self.slot, max(self.b.released, 0),
+                                                                 reason=REASON_CODES.get(reason.split(':')[0], REASON_CODES['refused_by_relay'])))
+            else:
+                self.b.schedule(self.slot, encode_record(OP_ABORT, self.slot, max(self.b.released, 0),
+                                                         reason=REASON_CODES.get(reason.split(':')[0], REASON_CODES['refused_by_relay'])))
         self.b.absent.add(self.slot)   # slot k stays (or becomes again) a stand-in: the session goes on without it
         self.b.handovers.pop(self.slot, None)
 
     # ---- the request and the save ----
+    def _lookahead(self):
+        return self.b.current_lookahead() if hasattr(self.b, 'current_lookahead') else self.b.lookahead
+
     def start(self, now):
         """Place SAVE_AT in slot k's next stand-in blob; the save tick leaves room for the record to reach every
         client (permit P+1+k) and for its probe to arm the gate before step T ends."""
         placed = self.b.next_standin_tick()
-        self.save_tick = max(placed+1+self.b.lookahead+self.lead, self.save_at or 0)
+        self.save_tick = max(placed+1+self._lookahead()+self.lead, self.save_at or 0)
         # The dynamic step rate (native_gate_tick_rate.py): the package holds the rate of step T, and the joiner's admission
         # takes step T+1's time from it, so T+1 is never the first step of a pending rate entry.
         rate = getattr(self.b, 'rate', None)
         if rate and any(start == self.save_tick+1 for _, start, _ in rate.entries[-1:]):
             self.save_tick += 1
+        sched = getattr(self.b, 'schedule', None)
+        while sched is not None and hasattr(sched, 'entries') and sched.entries and sched.quiet(self.save_tick):
+            self.save_tick += 1
+            if rate and any(start == self.save_tick+1 for _, start, _ in rate.entries[-1:]):
+                self.save_tick += 1
         mask = sum(1 << (s-1) for s in self.savers)
-        self.b.schedule(self.slot, encode_record(OP_SAVE_AT, self.slot, self.save_tick, mask=mask, nonce=int(self.nonce, 16)), placed)
+        if hasattr(self.b, 'schedule_control'):
+            self.b.schedule_control(self.slot, encode_record(OP_SAVE_AT, self.slot, self.save_tick, mask=mask, nonce=int(self.nonce, 16)), placed)
+        else:
+            self.b.schedule(self.slot, encode_record(OP_SAVE_AT, self.slot, self.save_tick, mask=mask, nonce=int(self.nonce, 16)), placed)
         self.state, self.started = 'queued', now
         self.notice(f'queued save_tick={self.save_tick} placed={placed} savers={",".join(map(str, self.savers))}')
 
@@ -1654,7 +1688,7 @@ class JoinCoordinator:
         old = self.retry_after
         if old is None or self.state != 'queued':
             return
-        waited = self.b.released > old+self.b.lookahead+4*self.lead+SAVED_WAIT_S*self.b.tick_hz
+        waited = self.b.released > old+self._lookahead()+4*self.lead+SAVED_WAIT_S*self.b.tick_hz
         if self.b.next_standin_tick() > old and (waited or all(s in self.retry_answered for s in self.savers)):
             self.retry_after, self.retry_answered = None, set()
             self.start(now)
@@ -1700,7 +1734,7 @@ class JoinCoordinator:
         # some seconds after T while the session steps on, so the wait counts SAVED_WAIT_S on top of the lead.
         self.retry_due(now)
         if (self.state == 'queued' and self.retry_after is None
-                and self.b.released > self.save_tick+self.b.lookahead+4*self.lead+SAVED_WAIT_S*self.b.tick_hz
+                and self.b.released > self.save_tick+self._lookahead()+4*self.lead+SAVED_WAIT_S*self.b.tick_hz
                 and any(s not in self.saved for s in self.file_savers)):
             self.fail('timeout:no_saved_record', now)
         if self.state in ('saved', 'catching_up', 'handover') and self.last_seen is not None and now-self.last_seen > self.joiner_timeout:
@@ -1725,7 +1759,8 @@ class JoinCoordinator:
             return []
         if self.address is not None and address != self.address:
             return []
-        if version != (4 if self.b.lookahead else 3):
+        expected_v = self.b.expected_protocol() if hasattr(self.b, 'expected_protocol') else (4 if self.b.lookahead else 3)
+        if version != expected_v:
             self.fail(f'mismatch:protocol_{version}', now)
             return [(address, f'NGSTOP|{version}|{self.b.token}|{slot}|{tick}'.encode('ascii'))]
         if self.joiner_tick is None and tick != self.save_tick:
@@ -1767,6 +1802,8 @@ class JoinCoordinator:
             while len(self.progress) > 2 and self.progress[1][0] < now-RATE_WINDOW_S:
                 del self.progress[0]
         self.last_seen = now
+        if hasattr(self.b, 'replay_permits_for'):
+            return [(address, pkt) for pkt in self.b.replay_permits_for(slot, tick, first, self.handover)]
         permits = range(tick+1, tick+2+self.b.lookahead) if first else (tick+1+self.b.lookahead,)
         out = []
         for permit in permits:
@@ -1827,7 +1864,7 @@ class JoinCoordinator:
         if self.handover is not None or self.joiner_tick is None:
             return
         gap = self.b.released-self.joiner_tick
-        lead = self.b.lookahead+1+self.handover_lead
+        lead = self._lookahead()+1+self.handover_lead
         rate, hz = self.rate(), (self.pace or self.b.tick_hz)
         # Since the catch-up began (not progress[0]: that list keeps only the recent reports, so a joiner no faster than the
         # session would never reach --join-catchup-limit and never be handed over; rj2, rj3).
@@ -1858,8 +1895,14 @@ class JoinCoordinator:
             return
         placed = self.b.next_standin_tick()
         self.handover = placed+lead
+        sched = getattr(self.b, 'schedule', None)
+        while sched is not None and hasattr(sched, 'entries') and sched.entries and sched.quiet(self.handover):
+            self.handover += 1
         paced, self.pace, self.pace_anchor = self.pace, None, None   # the session's own pace again up to H
-        self.b.schedule(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), placed)
+        if hasattr(self.b, 'schedule_control'):
+            self.b.schedule_control(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), placed)
+        else:
+            self.b.schedule(self.slot, encode_record(OP_HANDOVER, self.slot, self.handover), placed)
         self.b.handover_at(self.slot, self.handover)
         self.state, self.decision = 'handover', decision
         self.notice(f'handover tick={self.handover} placed={placed} gap={gap} joiner_rate={rate:.1f} '
@@ -2221,6 +2264,385 @@ class JoinBarrier(_barrier_base()):
         lockstep_runtime_ids.h rrc_join_close; live 10 Dec, v0.26.5: a refused package left them held until RRC_JOIN_HOLD,
         18,000 steps, the relay waiting its joiner timeout of 900 s for a first report). Only the join's own nonce, and only
         before the joiner reports (queued, saved): a joiner that replays is followed by its reports."""
+        f = parse(data, self.token, 'NGJOINCANCEL', 2)
+        if not f or not f[0].isdigit() or len(f[1]) != 16 or set(f[1])-HEX:
+            return []
+        slot, nonce = int(f[0]), f[1]
+        if not self.join or self.join.slot != slot or self.join.nonce != nonce:
+            return []
+        if self.join.state in ('queued', 'saved'):
+            self.join.fail('joiner_lost:cancelled', now)
+        return [(address, message('NGJOINSTATE', self.token, *self.join.answer()))]
+
+    def summary(self, light=False):
+        out = super().summary(light)
+        out['join'] = [{'slot': j.slot, 'state': j.state, 'failure': j.failure, 'save_tick': j.save_tick, 'saver': j.saver,
+                        'saved': j.saved, 'handover': j.handover, 'joiner_tick': j.joiner_tick, 'joiner_rate': round(j.rate(), 2),
+                        **({'diagnostic': 'join_observe', 'digest_mismatches': j.digest_mismatches,
+                            'first_digest_mismatch': j.first_digest_mismatch} if j.observe else {})}
+                       for j in self.joins]
+        out['absent'] = sorted(self.absent)
+        if self.stall_drop:
+            out['drop'] = {'stall_report_ms': 1000*self.stall_report, 'stall_drop_ms': 1000*self.stall_drop,
+                           'rejoin': sorted(self.rejoin), 'stalls': self.stalls, 'drops': self.drops}
+        return out
+
+
+def _adaptive_barrier_base():
+    from native_gate_adaptive import AdaptiveBarrier
+    return AdaptiveBarrier
+
+
+class AdaptiveJoinBarrier(_adaptive_barrier_base()):
+    """Protocol-5 adaptive window + dynamic tick-rate barrier with hot-join support (native_gate_relay.py --adaptive --join).
+
+    Combines AdaptiveBarrier (protocol 5 schedule changes, dynamic tick rate, forwarding, P2P, RTT pings) with
+    JoinBarrier's stand-in rows and JoinCoordinator:
+    - Absent/open/rejoinable slots use stand-in rows (carrying OP_SAVE_AT, OP_HANDOVER, OP_ABORT in their blobs) and
+      NEVER set bits in protocol-5's monotonic drop mask, so they can be joined and rejoined any number of times.
+    - Schedule changes are held while a join is queued (so save_tick stays non-quiet) or in handover (so handover tick H
+      stays non-quiet), and forwarding pauses during an active join.
+    - During catch-up, replay_permits_for replays the exact permits the session received (preserving every adaptive
+      window change, gap permit, and dynamic tick-rate transition)."""
+
+    def __init__(self, token, absent=(), join_options=None, rejoin=(), gone_at_start=(), load_drop_ms=0.0, **kw):
+        super().__init__(token, **kw)
+        self.absent = set(absent)
+        if not self.absent <= set(self.slots) or len(self.absent) >= self.clients:
+            raise ValueError('absent slots must leave at least one present slot')
+        self.rejoin, self.absent_at_start = set(rejoin), frozenset(self.absent)
+        if not self.rejoin <= set(self.slots)-{1} or self.rejoin & self.absent:
+            raise ValueError('rejoin slots must be 2..N and not absent')
+        if self.rejoin and not self.stall_drop:
+            raise ValueError('rejoin slots need a stall drop bound')
+        self.rejoin_dropped = {}    # slot -> first stand-in tick of its current droppable/rejoinable drop
+        self.dropped_peers = {}     # slot -> dropped client's old address (answered NGDROP|5)
+        self.drops = []
+        self.controls = {}          # (tick, slot) -> blob for an absent slot's stand-in row
+        self.handovers = {}         # slot -> H
+        self.join, self.joins, self.join_options = None, [], dict(join_options or {})
+        savers = self.join_options.get('savers')
+        if savers and not set(savers) <= set(self.slots)-self.absent-set(self.dropped):
+            raise ValueError('savers must be present slots')
+        self.filled = -1
+        self._scanned = -1
+        self.permit_released_by = {}   # permit -> report tick that released it
+        self.load_drop = load_drop_ms/1000.0
+        gone = sorted(set(gone_at_start))
+        if not set(gone) <= self.rejoin:
+            raise ValueError('slots gone at the start must be rejoin slots')
+        if gone and len(gone) >= len([s for s in self.slots if s not in self.absent and s not in self.dropped]):
+            raise ValueError('slots gone at the start must leave at least one present slot')
+        if load_drop_ms and not self.rejoin:
+            raise ValueError('a load drop needs rejoin slots')
+        for slot in gone:
+            self._drop_join_slot(slot, 0, 0.0, 0.0)
+
+    def expected_protocol(self):
+        return 5
+
+    def current_lookahead(self):
+        return self.schedule.entries[-1][1]-1 if self.schedule.entries else self.kmax
+
+    def _join_active(self):
+        return bool(self.join and self.join.state in ('queued', 'saved', 'catching_up', 'handover'))
+
+    def standing(self, tick):
+        """Slots using stand-in rows at tick (open/absent/rejoin-dropped before handover)."""
+        return [s for s in self.slots if s not in self.dropped and
+                (tick < self.handovers[s] if s in self.handovers else s in self.absent)]
+
+    def active(self, tick=None):
+        """Slots currently played (neither permanently dropped in mask nor standing-in)."""
+        stand = set(self.standing(tick)) if tick is not None else self.absent
+        return tuple(s for s in super().active(tick) if s not in stand)
+
+    def forward_window(self):
+        if self._join_active():
+            return 0
+        return super().forward_window()
+
+    def next_standin_tick(self):
+        tick = max(self.filled+1, 0)
+        while self.schedule.entries and self.schedule.quiet(tick):
+            tick += 1
+        return tick
+
+    def schedule_control(self, slot, record_hex, tick=None):
+        tick = self.next_standin_tick() if tick is None else tick
+        while (tick, slot) in self.controls or (self.schedule.entries and self.schedule.quiet(tick)):
+            tick += 1
+        self.controls[(tick, slot)] = record_blob(record_hex)
+        return tick
+
+    def handover_at(self, slot, tick):
+        self.handovers[slot] = tick
+
+    def reference_row(self, tick):
+        rows = self.states.get(tick, {})
+        present = [s for s in self.active(tick) if s in rows]
+        if tick > self.released or not present:
+            return None
+        return rows[min(present)]
+
+    def fill(self, tick):
+        rows = self.states.get(tick, {})
+        stand = self.standing(tick)
+        present = [s for s in self.active(tick)]
+        if not present or not all(s in rows for s in present):
+            return False
+        ref = rows[min(present)]
+        for s in stand:
+            if s in rows:
+                continue
+            rows[s] = {'game': ref['game'], 'real': ref['real'], 'digest': ref['digest'],
+                       'blob': self.controls.pop((tick, s), ''), 'epoch': len(self.schedule), 'standin': True}
+        self.filled = max(self.filled, tick)
+        return True
+
+    def issue(self, tick, now):
+        issued = super().issue(tick, now)
+        for permit in issued:
+            self.permit_released_by[permit] = tick
+        return issued
+
+    def forget(self, tick, keep_rows):
+        super().forget(tick, keep_rows)
+        self.permit_released_by.pop(tick, None)
+
+    def prune(self, released):
+        if self._join_active() and self.join.save_tick is not None:
+            released = min(released, max(-1, self.join.save_tick - self.kmax - 4))
+        if released >= 0:
+            super().prune(released)
+
+    def replay_permits_for(self, slot, tick, first, handover):
+        """Exact protocol-5 permits for a joining slot reporting `tick` (preserving all schedule & tick-rate transitions)."""
+        out = []
+        if first:
+            permit = tick + 1
+            while permit < self.next_permit and permit in self.meta:
+                rel = self.permit_released_by.get(permit)
+                if rel is None or rel > tick:
+                    break
+                if handover is not None and rel >= handover:
+                    break
+                out.append(self.packet('NGGO', slot, permit))
+                permit += 1
+            return out
+        if handover is not None and tick >= handover:
+            return out
+        for permit in self.released_by.get(tick, ()):
+            out.append(self.packet('NGGO', slot, permit))
+        return out
+
+    def policy(self, now):
+        if self.join and self.join.state in ('queued', 'handover'):
+            return
+        super().policy(now)
+
+    def droppable(self, slot):
+        return slot != self.host_slot and (slot in self.rejoin or slot in self.absent_at_start)
+
+    def _drop_join_slot(self, slot, tick, now, waited):
+        """Drop a droppable/rejoinable slot into stand-in mode with OP_ABORT(dropped), keeping protocol-5 mask clean."""
+        present = [s for s in self.active(tick) if s != slot]
+        ref = min(present) if present else None
+        self.rejoin_dropped[slot] = tick
+        self.left.pop(slot, None)
+        (getattr(self, 'resync_slots_told', None) or {}).pop(slot, None)
+        record = {'slot': slot, 'tick': tick, 'waited_ms': round(1000*waited, 1), 'at': self.wall_at()}
+        base = self.states.get(0, {})
+        if ref is not None and slot in base and ref in base and base[slot]['real'] != base[ref]['real']:
+            record['real_base_was'] = base[slot]['real']
+            base[slot] = dict(base[slot], real=base[ref]['real'])
+        address = self.peers.pop(slot, None)
+        if address is not None:
+            self.dropped_peers[slot] = address
+        if self._join_active():
+            if self.join.slot == slot:
+                self.join.fail('joiner_lost:dropped', now)
+            elif slot in self.join.savers and slot not in self.join.saved:
+                self.join.fail('refused_by_relay:saver_dropped', now)
+            self.notices += self.join.notices
+            self.join.notices = []
+        self.absent.add(slot)
+        self.handovers.pop(slot, None)
+        if (tick, slot) not in self.controls:
+            self.schedule_control(slot, encode_record(OP_ABORT, slot, tick, reason=REASON_CODES['dropped']), tick)
+        self.drops.append(record)
+        self.notices.append(f'NATIVE_GATE DROP slot={slot} tick={tick} waited_ms={1000*waited:.0f} '
+                            f'remaining={",".join(map(str, self.active())) or "none"} at={record["at"]}')
+        return [(address, f'NGDROP|5|{self.token}|{slot}|{tick}'.encode('ascii'))] if address is not None else []
+
+    def handover_waits(self, slot, now, waited):
+        j = self.join
+        if not j or j.slot != slot or j.state != 'handover' or not j.progress:
+            return False
+        return now-j.progress[-1][0] < self.stall_drop and waited < j.max_pause
+
+    def stall(self, now):
+        tick, waited, missing = self.stalled(now)
+        if not missing:
+            return []
+        droppable_missing = [s for s in missing if self.droppable(s)]
+        if not droppable_missing:
+            return super().stall(now)
+        out, dropped = [], False
+        loading = tick == 0 and not self.schedule.entries
+        for s in missing:
+            if waited >= self.stall_report and (s, tick) not in self.stall_seen:
+                self.stall_seen.add((s, tick))
+                at = self.wall_at()
+                self.stalls.append({'slot': s, 'tick': tick, 'reported_ms': round(1000*waited, 1), 'at': at})
+                self.notices.append(f'NATIVE_GATE STALL slot={s} tick={tick} waited_ms={1000*waited:.0f} at={at}')
+        for s in droppable_missing:
+            if loading:
+                bound = self.load_drop or self.load_bound(s, now)[0]
+                due = s in self.left or (self.load_drop and waited >= bound)
+            else:
+                due = s in self.left or (self.stall_drop and waited >= self.stall_drop
+                                         and not self.handover_waits(s, now, waited)
+                                         and not self.busy_holds(s, tick, now, waited))
+            if due:
+                out += self._drop_join_slot(s, tick, now, waited)
+                dropped = True
+        if dropped:
+            self.load_measure(now)
+            out += self.advance(now)
+            return out
+        # Handle any non-droppable missing slots via base stall logic
+        if any(not self.droppable(s) for s in missing):
+            return super().stall(now)
+        return out
+
+    def kick(self, slot, now):
+        if self.droppable(slot):
+            if slot in self.absent or slot in self.dropped or self.failed or self.done:
+                return []
+            reported = [t for t, rows in self.states.items() if slot in rows]
+            tick = max(self.released+1, max(reported)+1 if reported else 0)
+            address = self.peers.get(slot)
+            self.kicked.add(slot)
+            self.notices.append(f'NATIVE_GATE KICK slot={slot} tick={tick} at={self.wall_at()}')
+            out = self._drop_join_slot(slot, tick, now, 0.0)
+            if address is not None and hasattr(self, 'sync_text'):
+                out = [(address, self.sync_text(slot)+_relay().SYNC_KICKED)] + out
+            self.load_measure(now)
+            return out+self.advance(now)
+        return super().kick(slot, now)
+
+    def receive(self, data, address, now):
+        if data.startswith(b'NGJOIN|'):
+            return self.join_request(data, address, now)
+        if data.startswith(b'NGJOINCANCEL|'):
+            return self.join_cancel(data, address, now)
+        if data.startswith(b'NGSTATE|'):
+            fields = _state_fields(data, self.token)
+            if fields and (fields[0] in self.absent or fields[0] in self.handovers):
+                slot, tick = fields[0], fields[1]
+                h = self.handovers.get(slot)
+                joining = self.join and self.join.slot == slot and self.join.state in ('saved', 'catching_up', 'handover')
+                if slot in self.rejoin_dropped and address == self.dropped_peers.get(slot) and not joining:
+                    said = [(address, self.sync_text(slot)+_relay().SYNC_KICKED)] if slot in self.kicked else []
+                    return said + [(address, f'NGDROP|5|{self.token}|{slot}|{self.rejoin_dropped[slot]}'.encode('ascii'))]
+                if h is None or tick < h:
+                    return self.join.joiner_report(*fields, address, now) if joining else []
+                if slot in self.absent:
+                    if not (joining and self.join.state == 'handover'):
+                        return []
+                    self.absent.discard(slot)
+                    self.rejoin_dropped.pop(slot, None)
+                    self.dropped_peers.pop(slot, None)
+                    self.kicked.discard(slot)
+                    self.join.joined(now)
+        out = super().receive(data, address, now)
+        self.after_release(now)
+        return out
+
+    def advance(self, now):
+        out = []
+        while not self.failed and not self.done:
+            tick = self.released+1
+            if tick > self.limit or not self.complete(tick):
+                break
+            if tick == 0 and not self.schedule.entries:
+                if not self.measured(now):
+                    break
+                self.plan(now)
+                if self.failed:
+                    break
+            self.fill(tick)
+            self.check(tick)
+            if self.failed or tick == self.limit:
+                self.done = not self.failed
+                return out+[(self.peers[s], self.packet('NGSTOP', s, tick)) for s in self.active() if s in self.peers]
+            if tick == self.hold_tick and now-self.arrivals[tick] < self.hold_seconds:
+                break
+            if self.join and not self.join.release_due(tick, now):
+                break
+            self.released = tick
+            self.released_at[tick] = now
+            out += [(self.peers[s], self.packet('NGGO', s, permit)) for permit in self.issue(tick, now)
+                    for s in self.active() if s in self.peers]
+        return out
+
+    def after_release(self, now):
+        if not self.join:
+            return
+        for tick in range(self._scanned+1, self.released+1):
+            for s, row in sorted(self.states.get(tick, {}).items()):
+                if row.get('standin') or not row.get('blob'):
+                    continue
+                try:
+                    record = blob_record(row['blob'])
+                except JoinError as error:
+                    self.join.notice(f'unreadable_record slot={s} tick={tick} reason={error}')
+                    continue
+                if record:
+                    self.join.saver_record(s, record, tick, now)
+            self._scanned = tick
+        self.join.poll(now)
+
+    def poll(self, now):
+        if self.join:
+            self.join.poll(now)
+            self.notices += self.join.notices
+            self.join.notices = []
+        out = super().poll(now)
+        if self.join and self.join.pace is not None:
+            out += self.advance(now)
+        return out
+
+    def take_notices(self):
+        notices = super().take_notices()
+        if self.join:
+            notices += self.join.notices
+            self.join.notices = []
+        return notices
+
+    def resync_slots(self):
+        stand = set(self.standing(self.released+1)) if self.released >= 0 else set(self.absent)
+        return [s for s in self.slots if s not in self.dropped and s not in stand]
+
+    def join_request(self, data, address, now):
+        f = parse(data, self.token, 'NGJOIN', 2)
+        if not f or not f[0].isdigit() or len(f[1]) != 16 or set(f[1])-HEX:
+            return []
+        slot, nonce = int(f[0]), f[1]
+        if self.join and self.join.slot == slot and self.join.nonce == nonce:
+            pass
+        elif not self.schedule.entries or (self.join and self.join.state not in ('joined', 'failed')):
+            return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'busy'))]
+        elif slot not in self.absent or slot in self.dropped or self.failed or self.done:
+            return [(address, message('NGJOINSTATE', self.token, slot, nonce, 'failed', 0, 0, 0, '-', 'slot_not_absent'))]
+        else:
+            self.join = JoinCoordinator(self, slot, nonce, **self.join_options)
+            self.joins.append(self.join)
+            self.join.start(now)
+        return [(address, message('NGJOINSTATE', self.token, *self.join.answer()))]
+
+    def join_cancel(self, data, address, now):
         f = parse(data, self.token, 'NGJOINCANCEL', 2)
         if not f or not f[0].isdigit() or len(f[1]) != 16 or set(f[1])-HEX:
             return []

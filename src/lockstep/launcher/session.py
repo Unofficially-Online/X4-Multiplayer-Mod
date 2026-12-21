@@ -527,16 +527,17 @@ def early_switch(environ):
 
 PILOT_EARLY = early_switch(os.environ)
 # Overlay settings that need a fixed window (the probe refuses them with native_gate_lookahead = 'adaptive', or they are
-# protocol 3/4 only: hot join, wire crypto, peer links), and a mixed Windows/Linux session (no protocol 5 in the Linux gate).
+# protocol 3/4 only: wire crypto, peer links), and a mixed Windows/Linux session (no protocol 5 in the Linux gate).
+# Hot join (native_gate_join) supports protocol 5 adaptive window + dynamic tick-rate via X4MJ SEC_ADAPT.
 FIXED_WINDOW_KEYS = ('native_gate_lookahead', 'native_gate_lookahead_max', 'native_gate_pilot_delay',
                      'native_gate_pilot_predict', 'native_gate_player_orders', 'native_gate_wire_crypto',
-                     'native_gate_peer_window', 'native_gate_join')
+                     'native_gate_peer_window')
 
 
 def adaptive_window(overlay, open_slots=(), solo=None):
     """Whether a play session of this overlay runs the adaptive window (relay --adaptive, clients
     native_gate_lookahead = 'adaptive'). X4LS_FIXED_WINDOW=1 keeps the fixed window (a comparison run)."""
-    if open_slots or solo is not None or os.environ.get('X4LS_FIXED_WINDOW'):
+    if solo is not None or os.environ.get('X4LS_FIXED_WINDOW'):
         return False
     overlay = Path(overlay)
     try:
@@ -545,8 +546,8 @@ def adaptive_window(overlay, open_slots=(), solo=None):
         text = (overlay / 'ui/config.lua.append').read_text()
     except (OSError, ValueError):
         return False
-    if not isinstance(recipe, dict) or recipe.get('open') or recipe.get('rejoin') or recipe.get('mixed_platform'):
-        return False   # (a join game, open or rejoin slots: protocol 4's join path, a fixed window)
+    if not isinstance(recipe, dict) or recipe.get('mixed_platform'):
+        return False
     return fixed_window_reason(text) is None
 
 
@@ -1574,7 +1575,8 @@ def run(o: Options, log=print):
             served = sorted({*opened, *o.rejoin_slots})
             files = joinfiles.FileService(token, o.bind, port, allow=o.allow_from, slots=served).start()
             files.offer(joinfiles.SESSION_NAME, joinfiles.write_session(run_dir / 'join-session.json', o.window, o.clients,
-                                                                        o.tick_hz or overlay_tick_hz(o.overlay)))   # a joiner's window
+                                                                        o.tick_hz or overlay_tick_hz(o.overlay),
+                                                                        adaptive=bool(o.adaptive)))   # a joiner's window/protocol
             save_dirs = {k: profile.profile_dir(profile.PROFILES[k - 1]) / 'save' for k in local}
             hosting = hotjoin.HostJoins(files, save_dirs, log)
             o.relay_hook = hosting.line
@@ -1907,7 +1909,7 @@ def join_running(o: JoinOptions, log=print):
         raise NotInPlace("an X4 that runs already takes an early join of a slot 2..clients with the session's seed only")
     running = o.running
     extension.verify_overlay(o.overlay)
-    if not running.take(o.overlay, o.slot, int(port), o.token, o.clients, host, o.seed, window=o.window):
+    if not running.take(o.overlay, o.slot, int(port), o.token, o.clients, host, o.seed, window=o.window, adaptive=o.adaptive):
         raise NotInPlace('the running X4 cannot take this overlay in place')
     run_dir = o.run_dir or o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-join{o.slot}')
     run_dir.mkdir(parents=True, exist_ok=True)

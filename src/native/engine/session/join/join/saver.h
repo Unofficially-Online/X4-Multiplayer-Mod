@@ -12,7 +12,7 @@ static int join_arm(uint64_t tick, unsigned slot_k, unsigned mask, const char *f
         return 0;
     }
 #ifdef LOCKSTEP_ADAPTIVE
-    if (wire_adaptive) {
+    if (wire_adaptive && !adapt_epoch) {
         return 0;
     }
 #endif
@@ -442,6 +442,46 @@ static void join_boundary(uint64_t completed) {
             join_tables_free(&t);
             join_fail_cap(JOIN_WHY_CAPTURE, "rrcs");
             return;
+        }
+    }
+    /* Protocol-5 adaptive window + dynamic tick-rate snapshot at save tick T (JOIN_SEC_ADAPT). */
+    {
+        uint64_t a_start = 0, a_cursor = 0, tr_epoch = 0, tr_start = 0;
+        unsigned a_kmax = 0, a_epoch = 0, a_lag = 0, a_pilot = 0, a_mask = 0, a_follows = 0, a_fwd = 0,
+                 tr_hz = gate_tick_hz;
+        int tr_armed = 0, tr_pending = 0;
+        int has_adapt = 0;
+#ifdef LOCKSTEP_ADAPTIVE
+        has_adapt = adapt_join_snapshot(&a_start, &a_cursor, &a_kmax, &a_epoch, &a_lag, &a_pilot, &a_mask,
+                                        &a_follows, &a_fwd);
+#endif
+        trate_join_snapshot(&tr_epoch, &tr_start, &tr_hz, &tr_armed, &tr_pending);
+        if (has_adapt || tr_armed) {
+            join_adapt_rec *ar = calloc(1, sizeof(*ar));
+            if (!ar) {
+                join_tables_free(&t);
+                join_fail_cap(JOIN_WHY_CAPTURE, "adapt");
+                return;
+            }
+            ar->entry_start = a_start;
+            ar->cursor = a_cursor;
+            ar->tick_rate_epoch = tr_epoch;
+            ar->tick_rate_start = tr_start;
+            ar->protocol_version = has_adapt ? 5u : 4u;
+            ar->kmax = has_adapt ? a_kmax : wire_lookahead;
+            ar->epoch = a_epoch;
+            ar->k = has_adapt ? (a_lag - 1u) : wire_lookahead;
+            ar->lag = has_adapt ? a_lag : (wire_lookahead + 1u);
+            ar->pilot_delay = a_pilot;
+            ar->dropped_mask = a_mask;
+            ar->follows = a_follows;
+            ar->tick_hz = tr_hz;
+            ar->flags = (has_adapt ? JOIN_ADAPT_FLAG_ADAPTIVE : 0u) |
+                        (tr_armed ? JOIN_ADAPT_FLAG_TRATE_ARMED : 0u) |
+                        (tr_pending ? JOIN_ADAPT_FLAG_TRATE_PENDING : 0u) |
+                        (a_fwd ? JOIN_ADAPT_FLAG_FORWARD : 0u);
+            t.adapt = ar;
+            t.nadapt = 1;
         }
     }
     join_cap.health = t.nhealth;

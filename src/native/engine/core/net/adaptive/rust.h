@@ -146,6 +146,14 @@ int x4ad_adapt_configure(unsigned kmax);
 static inline int adapt_configure(unsigned kmax) {
     return x4ad_adapt_configure(kmax);
 }
+int x4ad_adapt_join_snapshot(uint64_t *entry_start, uint64_t *cursor, unsigned *kmax, unsigned *epoch, unsigned *lag, unsigned *pilot, unsigned *mask, unsigned *follows, unsigned *forward);
+static inline int adapt_join_snapshot(uint64_t *entry_start, uint64_t *cursor, unsigned *kmax, unsigned *epoch, unsigned *lag, unsigned *pilot, unsigned *mask, unsigned *follows, unsigned *forward) {
+    return x4ad_adapt_join_snapshot(entry_start, cursor, kmax, epoch, lag, pilot, mask, follows, forward);
+}
+int x4ad_adapt_join_adopt(uint64_t base_tick, uint64_t entry_start, uint64_t cursor, unsigned epoch, unsigned lag, unsigned pilot, unsigned mask, unsigned follows);
+static inline int adapt_join_adopt(uint64_t base_tick, uint64_t entry_start, uint64_t cursor, unsigned epoch, unsigned lag, unsigned pilot, unsigned mask, unsigned follows) {
+    return x4ad_adapt_join_adopt(base_tick, entry_start, cursor, epoch, lag, pilot, mask, follows);
+}
 int x4ad_adapt_status(char *out, size_t capacity);
 static inline int adapt_status(char *out, size_t capacity) {
     return x4ad_adapt_status(out, capacity);

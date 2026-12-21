@@ -79,6 +79,17 @@ x4::c_api! {
             entries_decode::field(text_of(s, n), slice_mut(e, 1).first_mut().expect("e"));
         fn trate_note(e: *const Entry, completed: u64) -> c_uint =
             entries_verify::note(&{ *refer(e).expect("e") }, completed);
+        fn trate_join_snapshot(epoch: *mut u64, start: *mut u64, hz: *mut c_uint, armed: *mut c_int,
+                               pending: *mut c_int) =
+            entries_verify::join_snapshot(
+                slice_mut(epoch, 1).first_mut().expect("epoch"),
+                slice_mut(start, 1).first_mut().expect("start"),
+                slice_mut(hz, 1).first_mut().expect("hz"),
+                slice_mut(armed, 1).first_mut().expect("armed"),
+                slice_mut(pending, 1).first_mut().expect("pending"),
+            );
+        fn trate_join_adopt(epoch: u64, start: u64, hz: c_uint, pending: c_int) -> c_int =
+            flag(entries_verify::join_adopt(epoch, start, hz, pending));
         fn gate_tick_dt_at(tick: u64) -> f64 = entries_apply::dt_at(tick);
         fn trate_step(tick: u64, freq: i64) -> c_uint = entries_apply::step(tick, freq);
         fn trate_count() = steps_count::count();

@@ -207,6 +207,12 @@ void x4ad_c_issued_tick(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_ADAPTIVE
+void x4ad_c_join_unsealed_ok_c(void);
+void x4ad_c_join_unsealed_ok_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_ADAPTIVE
 void x4ad_c_mark_permit_time(void);
 void x4ad_c_mark_permit_time(void) {
     __builtin_trap();
@@ -19591,6 +19597,12 @@ void x4join_c_hold_acct_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_JOIN
+void x4join_c_hold_adapt_c(void);
+void x4join_c_hold_adapt_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_JOIN
 void x4join_c_hold_agcb_c(void);
 void x4join_c_hold_agcb_c(void) {
     __builtin_trap();
@@ -20451,6 +20463,18 @@ void x4join_c_part_acct_kind_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_JOIN
 void x4join_c_part_acct_record_c(void);
 void x4join_c_part_acct_record_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_JOIN
+void x4join_c_part_adapt_kind_c(void);
+void x4join_c_part_adapt_kind_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_JOIN
+void x4join_c_part_adapt_record_c(void);
+void x4join_c_part_adapt_record_c(void) {
     __builtin_trap();
 }
 #endif
@@ -21709,6 +21733,12 @@ void x4join_c_records_acct_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_JOIN
+void x4join_c_records_adapt_c(void);
+void x4join_c_records_adapt_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_JOIN
 void x4join_c_records_agcb_c(void);
 void x4join_c_records_agcb_c(void) {
     __builtin_trap();
@@ -22323,6 +22353,12 @@ void x4join_c_schedule_leftmost_at_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_JOIN
 void x4join_c_section_acct_c(void);
 void x4join_c_section_acct_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_JOIN
+void x4join_c_section_adapt_c(void);
+void x4join_c_section_adapt_c(void) {
     __builtin_trap();
 }
 #endif

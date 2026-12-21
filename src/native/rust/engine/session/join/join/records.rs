@@ -317,6 +317,40 @@ pub struct ViewmRecord {
     pub motion: [[u8; 0x20]; 2],
 }
 
+/// An ADAPT record (optional, JOIN_SEC_ADAPT = 105): live protocol-5 adaptive window + dynamic tick-rate state at T.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AdaptRecord {
+    /// Active adaptive schedule entry start tick.
+    pub entry_start: u64,
+    /// Next non-quiet proposal tick after T.
+    pub cursor: u64,
+    /// Active dynamic tick-rate epoch at T (0 if none).
+    pub tick_rate_epoch: u64,
+    /// Active dynamic tick-rate entry start tick at T.
+    pub tick_rate_start: u64,
+    /// Protocol version: 5 (adaptive) or 4 (fixed).
+    pub protocol_version: u32,
+    /// Adaptive window ceiling (kmax).
+    pub kmax: u32,
+    /// Adaptive schedule epoch at T.
+    pub epoch: u32,
+    /// Active window k = lag - 1 at T.
+    pub k: u32,
+    /// Active lag at T.
+    pub lag: u32,
+    /// Active pilot delay at T.
+    pub pilot_delay: u32,
+    /// Protocol-5 dropped slots mask at T.
+    pub dropped_mask: u32,
+    /// 1 if pilot delay follows lag.
+    pub follows: u32,
+    /// Active tick_hz at T.
+    pub tick_hz: u32,
+    /// Flags: bit0=adaptive, bit1=trate_armed, bit2=trate_pending, bit3=forward.
+    pub flags: u32,
+}
+
 /// A SHOOT record: a weapon's shoot controller and shot state.
 #[repr(C)]
 #[derive(Clone, Copy)]

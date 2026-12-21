@@ -161,15 +161,16 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
             raise RecipeError(f'{key} needs a relay option the master does not run')
     tick_hz = int_setting(sets, 'native_gate_tick_hz', TICK_RATES)
     tick_dynamic = tick_dynamic_setting(sets, tick_hz, bool(recipe.get('mixed_platform')))
-    # A drop-in game is protocol 4 (hot join), a mixed Windows/Linux one has no protocol 5 in the Linux gate, and a fixed
-    # window the recipe sets is what its clients run: the host's request is then not taken (its players' configs follow
-    # the start, which does not say adaptive).
+    # Hot-joinable games now support protocol 5 adaptive window + dynamic tick-rate via X4MJ SEC_ADAPT.
+    # Only mixed Windows/Linux games (no protocol 5 in the Linux gate) or recipes that explicitly pin a fixed
+    # lookahead stay on fixed protocol 4.
     recipe_window = set_value(sets, 'native_gate_lookahead')
-    fixed_only = bool(opened) or bool(recipe.get('mixed_platform'))
+    fixed_only = bool(recipe.get('mixed_platform'))
     if recipe_window == 'adaptive' and fixed_only:
-        raise RecipeError('an adaptive window needs a game without drop-in slots on one platform')
+        raise RecipeError('an adaptive window needs a game on one platform')
     if recipe_window == 'adaptive' or (adaptive and recipe_window is None and not fixed_only):
-        return RelaySettings(players=players, open_slots=(), ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz,
+        return RelaySettings(players=players, open_slots=tuple(sorted(set(opened))),
+                             ticks=window[1] + session.PLAY_TAIL_TICKS, tick_hz=tick_hz,
                              lookahead=session.adaptive_kmax(tick_dynamic=tick_dynamic), adaptive=True, tick_dynamic=tick_dynamic,
                              p2p=set_value(sets, 'native_gate_p2p') == 'true')
     lookahead = int_setting(sets, 'native_gate_lookahead', range(1, LOOKAHEAD_MAX + 1))

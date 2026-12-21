@@ -175,7 +175,9 @@ pub fn build(tables: TablesOut, buf: PackageBuf) -> bool {
     header[8..12].copy_from_slice(&PACKAGE_VERSION.to_le_bytes());
     let recycle = gate.section(Part::Rrcs);
     let motion = gate.section(Part::Viewm);
-    let count = sections_count() + u32::from(recycle.count != 0) + u32::from(motion.count != 0);
+    let adapt = gate.section(Part::Adapt);
+    let count =
+        sections_count() + u32::from(recycle.count != 0) + u32::from(motion.count != 0) + u32::from(adapt.count != 0);
     header[12..16].copy_from_slice(&count.to_le_bytes());
     header[16..24].copy_from_slice(&gate.tick().to_le_bytes());
     header[24..32].copy_from_slice(&gate.game_bits().to_le_bytes());
@@ -195,6 +197,9 @@ pub fn build(tables: TablesOut, buf: PackageBuf) -> bool {
     }
     if motion.count != 0 {
         put_section(buf, motion.kind, motion.count, motion.bytes, motion.payload); // only with VIEWM
+    }
+    if adapt.count != 0 {
+        put_section(buf, adapt.kind, adapt.count, adapt.bytes, adapt.payload); // only with ADAPT
     }
     if !buf.failed() {
         let mut sha = [0u8; 32];

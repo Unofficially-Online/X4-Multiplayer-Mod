@@ -293,8 +293,8 @@ class FakeMaster:
             mode, path = 'direct', 'vlan'
         else:
             relay = {'host': RELAY_HOST, 'port': 47200, 'token': secrets.token_hex(16)}
-            if game['adaptive'] and not game['open_slots']:
-                relay['adaptive'] = True   # the master's relay runs the adaptive window (relays.recipe_settings)
+            if game['adaptive']:
+                relay['adaptive'] = True   # the master's relay runs protocol 5 adaptive window (even with open slots)
             mode = 'relay'
         game['start'] = {'load_at': int(time.time()) + 30, 'relay': relay, 'mode': mode, **({'path': path} if path else {})}
         game['state'] = 'starting'

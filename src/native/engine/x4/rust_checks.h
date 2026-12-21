@@ -3097,6 +3097,7 @@ uint64_t x4join_layout_join_turt_rec(uint32_t index);
 uint64_t x4join_layout_join_smov_rec(uint32_t index);
 uint64_t x4join_layout_join_bayf_rec(uint32_t index);
 uint64_t x4join_layout_join_viewm_rec(uint32_t index);
+uint64_t x4join_layout_join_adapt_rec(uint32_t index);
 uint64_t x4join_layout_join_evqt_rec(uint32_t index);
 int64_t x4rwalk_const_RWALK_CHECK_MAX(void);
 int64_t x4rwalk_const_RWALK_OFF(void);
@@ -33661,6 +33662,81 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4join_layout_join_viewm_rec(2u) != (uint64_t)(offsetof(join_viewm_rec, motion))) {
         printf("rust shells: session/join/join: join_viewm_rec: offsetof(join_viewm_rec, motion) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(0u) != (uint64_t)(sizeof(join_adapt_rec))) {
+        printf("rust shells: session/join/join: join_adapt_rec: sizeof(join_adapt_rec) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(1u) != (uint64_t)(offsetof(join_adapt_rec, entry_start))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, entry_start) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(2u) != (uint64_t)(offsetof(join_adapt_rec, cursor))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, cursor) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(3u) != (uint64_t)(offsetof(join_adapt_rec, tick_rate_epoch))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, tick_rate_epoch) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(4u) != (uint64_t)(offsetof(join_adapt_rec, tick_rate_start))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, tick_rate_start) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(5u) != (uint64_t)(offsetof(join_adapt_rec, protocol_version))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, protocol_version) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(6u) != (uint64_t)(offsetof(join_adapt_rec, kmax))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, kmax) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(7u) != (uint64_t)(offsetof(join_adapt_rec, epoch))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, epoch) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(8u) != (uint64_t)(offsetof(join_adapt_rec, k))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, k) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(9u) != (uint64_t)(offsetof(join_adapt_rec, lag))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, lag) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(10u) != (uint64_t)(offsetof(join_adapt_rec, pilot_delay))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, pilot_delay) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(11u) != (uint64_t)(offsetof(join_adapt_rec, dropped_mask))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, dropped_mask) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(12u) != (uint64_t)(offsetof(join_adapt_rec, follows))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, follows) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(13u) != (uint64_t)(offsetof(join_adapt_rec, tick_hz))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, tick_hz) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4join_layout_join_adapt_rec(14u) != (uint64_t)(offsetof(join_adapt_rec, flags))) {
+        printf("rust shells: session/join/join: join_adapt_rec: offsetof(join_adapt_rec, flags) differs\n");
         abort();
     }
     ++checked;
