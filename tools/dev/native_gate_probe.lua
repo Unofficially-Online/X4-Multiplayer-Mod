@@ -5026,12 +5026,19 @@ local function death_answer(name,slot,hand)
   -- The slot's seat in what MD built comes some ticks later as a gate event (suited, insuit, live): raised there.
  end)
 end
+local DEATH_SUIT_DIE_LAG=15
 local function death_arm(delay,start,suit)
  death.delay,death.start,death.suit=delay,start,suit
  if suit then pilot_view.death_last={} end
  for slot=1,#cfg.native_gate_pilot_slots do
   if delay>0 then death_answer('X4LAN_PilotRespawn.Ship',slot,gate.pilot_death_ship) end
   if suit then death_answer('X4LAN_PilotRespawn.Suit',slot,gate.pilot_death_suit) end
+  RegisterEvent('X4LAN_PilotRespawn.SuitDie'..slot,function(_,param)
+   local t,method=tostring(param or ''):match('^(%d+)|(%d+)$')
+   t,method=tonumber(t),tonumber(method)
+   local accepted=t and method and gate.pilot_death_suit_die and gate.pilot_death_suit_die(slot,t+DEATH_SUIT_DIE_LAG,method) or 0
+   log('PILOT_RESPAWN_SUIT_DIE slot='..slot..' tick='..tostring(t)..' method='..tostring(method)..' accepted='..tostring(accepted))
+  end)
  end
 end
 -- A slot's spacesuit, as X4's eject builds its own player's: up from where the ship died, its pose kept.
@@ -5068,43 +5075,52 @@ local function death_note(slot)
  AddUITriggeredEvent('X4LAN_PilotRespawn','Note',{slotname=tostring(slot),object=ConvertStringToLuaID(tostring(runtime)),
   home=home and ConvertStringToLuaID(string.format('%.0f',home)) or nil})
 end
--- A slot in its suit: the oxygen pause and the hull floor (native_gate_pilot_respawn.xml SuitOne for slot 1's own suit,
--- SuitAir for the suit MD built for a slot 2..N), raised on every client at the tick the gate reports the slot in its
--- suit and once more DEATH_AIR_AGAIN ticks later: X4 starts a suit's oxygen again when the suit comes into use, which
--- undid the pause made at the suit's creation (14 Nov: player 2's suit was removed after half an hour, stop 161).
+-- A slot in its suit: the 1% hull floor and suit registration (native_gate_pilot_respawn.xml SuitOne for slot 1's own
+-- suit, SuitAir for slots 2..N), raised on every client at the tick the gate reports the slot in its suit and once more
+-- DEATH_AIR_AGAIN ticks later. Oxygen depletes naturally; the Air watchdog runs every DEATH_AIR_EVERY ticks (1 s) while
+-- any slot is in a suit, catching oxygen exhaustion or hull <= 1.5% before X4 can fire stop 163 / stop 161.
 local DEATH_AIR_AGAIN=60
--- ...and for good every DEATH_AIR_EVERY ticks (the Air cue fills up and pauses every suit a player is in): X4 clears a
--- suit's pause at times of its own. By the tick alone, so a client that joined later raises it at the same ticks.
-local DEATH_AIR_EVERY=900
-local function death_air(slot)
- if slot==1 then AddUITriggeredEvent('X4LAN_PilotRespawn','SuitOne',{})
+local DEATH_AIR_EVERY=30
+local function death_air(slot,tick)
+ if slot==1 then AddUITriggeredEvent('X4LAN_PilotRespawn','SuitOne',{tick=tick})
  elseif death.suit_id[slot] then
-  AddUITriggeredEvent('X4LAN_PilotRespawn','SuitAir',{slotname=tostring(slot),object=ConvertStringToLuaID(death.suit_id[slot])})
+  AddUITriggeredEvent('X4LAN_PilotRespawn','SuitAir',{slotname=tostring(slot),object=ConvertStringToLuaID(death.suit_id[slot]),tick=tick})
  end
 end
 local function death_frame(tick)
- if death.suit and tick%DEATH_AIR_EVERY==0 then AddUITriggeredEvent('X4LAN_PilotRespawn','Air',{}) end
+ if tick%DEATH_AIR_EVERY==0 then
+  local any_suit=false
+  if gate.pilot_death_in_suit then
+   for slot=1,#cfg.native_gate_pilot_slots do
+    if gate.pilot_death_in_suit(slot)==1 then any_suit=true break end
+   end
+  elseif death.suit then any_suit=true end
+  if any_suit then AddUITriggeredEvent('X4LAN_PilotRespawn','Air',{tick=tick}) end
+ end
  for slot=1,#cfg.native_gate_pilot_slots do
-  if death.air[slot]==tick then death.air[slot]=nil death_air(slot) end
+  if death.air[slot]==tick then death.air[slot]=nil death_air(slot,tick) end
  end
  if (death.delay>0 or death.suit) and tick==death.start then for slot=1,#cfg.native_gate_pilot_slots do death_note(slot) end end
  local events=gate.pilot_death_frame()
  if events then
   ticklog.write('PILOT_DEATH tick='..tick..' '..events) -- rare, and the report's first question: not held by the status stride
-  -- Slot 1 adopted its own spacesuit (the kinds below are letters only; this one ends in a digit): its oxygen and hull
-  -- floor as a slot 2..N's suit has them (death_air), raised on every client at this tick; back in a seat: no second one.
-  if events:find('suit1:1',1,true) then death_air(1) death.air[1]=tick+DEATH_AIR_AGAIN end
+  -- Slot 1 adopted its own spacesuit (the kinds below are letters only; this one ends in a digit): 1% hull floor and
+  -- initial oxygen check (SuitOne), raised on every client at this tick; back in a seat: no second one.
+  if events:find('suit1:1',1,true) then death_air(1,tick) death.air[1]=tick+DEATH_AIR_AGAIN end
   if events:find('seat1:1',1,true) or events:find('left1:1',1,true) then death.air[1]=nil end   -- left1: out of the suit into a ship on foot
   for kind,slot in events:gmatch('(%a+):(%d+)') do
    slot=tonumber(slot)
    if kind=='suit' then death_suit(slot)
    elseif kind=='out' then death_suit(slot,gate.pilot_ship(slot))   -- through the airlock (players/slots/pilot_death.h pvehk_*): a suit at its ship
    elseif kind=='suited' or kind=='home' or kind=='board' or (kind=='stay' and slot>=2) then   -- board: out of its suit on foot in a ship (players/slots/pilot_teleport.h)
-    if kind=='suited' or kind=='stay' then   -- stay: a dead slot 2..N lives on in its death suit (its oxygen and hull floor as a suited one's)
+    if kind=='suited' or kind=='stay' then   -- stay: a dead slot 2..N lives on in its death suit
      -- a continued session's slot starts in its saved suit: no MD answer named it here
      if not death.suit_id[slot] and gate.pilot_ship(slot) then death.suit_id[slot]=string.format('%.0f',gate.pilot_ship(slot)) end
-     death_air(slot) death.air[slot]=tick+DEATH_AIR_AGAIN
-    else death.air[slot]=nil end
+     death_air(slot,tick) death.air[slot]=tick+DEATH_AIR_AGAIN
+    else death.air[slot]=nil death.suit_id[slot]=nil end
+   elseif kind=='die' then
+    death.air[slot]=nil
+    if slot>=2 then death.suit_id[slot]=nil end
    elseif kind=='create' then
     local pose=assert(death.poses[slot],'pilot respawn: no start pose for slot '..slot)
     death.built[slot]=(death.built[slot] or 0)+1
@@ -5116,9 +5132,12 @@ local function death_frame(tick)
      x=pose.x,y=pose.y+1000*death.built[slot],z=pose.z,yaw=pose.yaw,pitch=pose.pitch,roll=pose.roll,
      staydocked=cfg.native_gate_slot_ship_stay_docked==true and 1 or 0})
    elseif kind=='live' or kind=='insuit' then
-    if kind=='live' and tostring(cfg.slot)=='p'..slot then
-     -- The new ship starts from nothing held: the aim script sends its axes and its stop again.
-     stock_aim_state.stopped=false;stock_aim_state.axes[1]=0;stock_aim_state.axes[2]=0
+    if kind=='live' then
+     if slot>=2 then death.suit_id[slot]=nil end
+     if tostring(cfg.slot)=='p'..slot then
+      -- The new ship starts from nothing held: the aim script sends its axes and its stop again.
+      stock_aim_state.stopped=false;stock_aim_state.axes[1]=0;stock_aim_state.axes[2]=0
+     end
     end
    end
   end

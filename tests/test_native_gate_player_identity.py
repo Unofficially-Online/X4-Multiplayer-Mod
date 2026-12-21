@@ -1386,13 +1386,20 @@ class PlayersBuilderTests(unittest.TestCase):
         self.assertEqual(creates[2].find('pilot/select').get('tags'), 'tag.aipilot')
         respawn = [c for c in root.find('cues') if c.get('name') == 'Respawn'][0]
         self.assertEqual(respawn.find('.//create_order').get('id'), "'Wait'")
-        self.assertEqual(root.find('.//set_object_min_hull').get('exact'), '100')   # as X4's own eject
-        self.assertEqual(root.find('.//pause_spacesuit_oxygen').get('object'), '$suit')
+        # Real spacesuit oxygen depletion: 1% hull floor (prevents X4 hull==0 game over stop 163),
+        # no unconditional pause_spacesuit_oxygen on Suit creation, no 100% oxygen refill, and Air
+        # watches oxygen/hull to raise SuitDie<slot> before X4's OxygenEmptyEvent fires.
+        self.assertEqual(suit.find('.//set_object_min_hull').get('exact'), '1')
+        self.assertIsNone(suit.find('.//pause_spacesuit_oxygen'))
+        self.assertIsNone(root.find('.//set_spacesuit_oxygen'))
+        air = [c for c in root.find('cues') if c.get('name') == 'Air'][0]
+        self.assertTrue(any('SuitDie1' in e.get('name', '') for e in air.findall('.//raise_lua_event')))
+        self.assertTrue(any('SuitDie' in e.get('name', '') and '$slot' in e.get('name', '') for e in air.findall('.//raise_lua_event')))
         teleport = root.find('.//teleport_player')
         self.assertEqual((teleport.get('control'), teleport.get('instant'), teleport.get('force')), ('true', 'true', 'true'))
         probe = (DEV / 'native_gate_probe.lua').read_text(encoding='utf-8')
         for name in ("'X4LAN_PilotRespawn','Note'", "'X4LAN_PilotRespawn','Respawn'", "'X4LAN_PilotRespawn','Suit'", "'X4LAN_PilotRespawn.Ship'", "'X4LAN_PilotRespawn.Suit'",
-                     'gate.pilot_suit_wares(slot)'):
+                     "'X4LAN_PilotRespawn.SuitDie'", 'gate.pilot_suit_wares(slot)'):
             self.assertIn(name, probe)
 
     def test_hit_claims_choice_replaces_the_base(self):

@@ -57,6 +57,18 @@ int x4pdeath_lua_pilot_death_out(lua_State *L);
 static int lua_pilot_death_out(lua_State *L) {
     return x4pdeath_lua_pilot_death_out(L);
 }
+int x4pdeath_lua_pilot_death_in_suit(lua_State *L);
+static int lua_pilot_death_in_suit(lua_State *L) {
+    return x4pdeath_lua_pilot_death_in_suit(L);
+}
+int x4pdeath_lua_pilot_death_suit_die(lua_State *L);
+static int lua_pilot_death_suit_die(lua_State *L) {
+    return x4pdeath_lua_pilot_death_suit_die(L);
+}
+int x4pdeath_lua_pilot_death_respawn(lua_State *L);
+static int lua_pilot_death_respawn(lua_State *L) {
+    return x4pdeath_lua_pilot_death_respawn(L);
+}
 int x4pdeath_lua_pilot_suit_wares(lua_State *L);
 static int lua_pilot_suit_wares(lua_State *L) {
     return x4pdeath_lua_pilot_suit_wares(L);

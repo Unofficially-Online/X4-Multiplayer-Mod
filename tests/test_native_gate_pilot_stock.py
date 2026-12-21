@@ -150,7 +150,7 @@ class StockClient:
           AddUITriggeredEvent=function(screen,control,param) ui_events[#ui_events+1]={screen=screen,control=control,param=param} end
           ConvertStringToLuaID=function(s) return 'lua:'..s end
           ConvertIDTo64Bit=function(id) return id end
-          GetComponentData=function() return 100,100 end
+          GetComponentData=function() return 100,100,100 end
           local ffi={cdef=function() end,typeof=function() return true end,string=function(s) return s end,new=function() return {} end,
             C={GetObjectPositionInSector=function() return {x=1,y=2,z=3,yaw=math.pi,pitch=0,roll=0} end,IsComponentOperational=function() return true end,
               GetSaveFolderPath=function() return 'fake/45841/save' end,GetCurrentGameTime=function() return 7 end,
@@ -453,6 +453,36 @@ class StockProbeTests(unittest.TestCase):
         self.assertIn('native_gate_pilot_death_stay needs native_gate_pilot_death_suit', stock_failures(stock_config(**both, native_gate_pilot_death_suit=None, native_gate_pilot_death_stay='true')))
         self.assertIn('native_gate_pilot_death_stay must be true or false',
                       stock_failures(stock_config(**both, native_gate_pilot_death_suit='true', native_gate_pilot_death_stay="'yes'")))
+
+    def test_suit_die_event_and_air_watchdog_gating(self):
+        # X4LAN_PilotRespawn.SuitDie<slot> schedules gate.pilot_death_suit_die(slot, tick + 15, method);
+        # Air watchdog only fires on tick % 30 == 0 when at least one slot is in a spacesuit.
+        client = StockClient(2, slots_all=True, native_gate_pilot_death=True, native_gate_pilot_death_suit=True,
+                             native_gate_pilot_present=True, native_gate_pilot_ship_state=True,
+                             native_gate_pilot_death_stay=True, native_gate_pilot_respawn=300)
+        self.assertEqual(client.errors(), [], client.values('logs')[-3:])
+        lua = client.lua
+        lua.execute("""
+          suited_slots={[1]=0,[2]=0}; suit_dies={}
+          gate.pilot_death_in_suit=function(k) return suited_slots[k] or 0 end
+          gate.pilot_death_suit_die=function(k,due,m) suit_dies[#suit_dies+1]=k..'@'..due..':'..m return 1 end
+        """)
+        inputs = ['', '']
+        # No slot in suit: tick 30 does NOT raise Air.
+        for tick in range(1, 31):
+            client.tick(tick, inputs)
+        air_count = lua.eval("(function() local n=0 for _,e in ipairs(ui_events) do if e.control=='Air' then n=n+1 end end return n end)()")
+        self.assertEqual(air_count, 0)
+        # Slot 2 enters suit: tick 60 raises Air with tick=60.
+        lua.execute("suited_slots[2]=1")
+        for tick in range(31, 61):
+            client.tick(tick, inputs)
+        air_events = lua.eval("(function() local o={} for _,e in ipairs(ui_events) do if e.control=='Air' then o[#o+1]=e.param.tick end end return table.concat(o,',') end)()")
+        self.assertEqual(air_events, '60')
+        # MD SuitDie2 fires with '60|15' -> schedules gate.pilot_death_suit_die(2, 75, 15).
+        lua.execute("registered['X4LAN_PilotRespawn.SuitDie2'](nil,'60|15')")
+        self.assertEqual(lua.eval("table.concat(suit_dies,',')"), '2@75:15')
+        self.assertTrue(any('PILOT_RESPAWN_SUIT_DIE slot=2 tick=60 method=15 accepted=1' in line for line in client.values('logs')))
 
     def test_scripted_fire_can_be_one_slot(self):
         lua = StockClient(1, slots_all=True).lua

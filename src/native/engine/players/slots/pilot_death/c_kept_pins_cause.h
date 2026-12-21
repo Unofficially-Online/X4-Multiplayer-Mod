@@ -167,6 +167,9 @@ static void pdeath_cause_note(void *self, void *source, unsigned method, void *k
             by = 0;
         }
         pdeath_cause_t *c = &pdeath_causes[k - 1];
+        if (method == PDEATH_KILL_REMOVED && c->count && c->ship == id && c->method != PDEATH_KILL_REMOVED) {
+            return;
+        }
         c->tick = stats.issued;
         c->ship = id;
         c->killer = by;

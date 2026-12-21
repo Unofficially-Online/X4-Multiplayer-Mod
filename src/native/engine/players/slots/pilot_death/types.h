@@ -39,6 +39,10 @@ typedef struct {
     unsigned char *arrive_room; /* in its suit: X4 asked to put its player into a ship (this room, or none) */
     unsigned stays;      /* deaths it lived on from in its suit where it died (the suit rule's stay bit) */
     unsigned gone;       /* out in its suit, its ship destroyed: the home cleared */
+    uint64_t suit_die_tick;   /* scheduled suit death or /respawn tick (0: none), identical on every client */
+    unsigned no_stay;         /* skip spacesuit stay on this death: go straight to ship respawn */
+    unsigned suit_die_method; /* X4 kill method for scheduled suit death (15: suffocated; 0: default) */
+    unsigned suit_die_fast;   /* 1: /respawn (prompt create_tick = tick); 0: normal delay */
 } pdeath_slot;
 #endif
 /* The last kill of a slot's ship as X4's KillEvent named it (the cause's part; the chat's death lines). */

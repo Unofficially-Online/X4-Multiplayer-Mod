@@ -75,6 +75,14 @@ pub struct DeathSlot {
     pub stays: c_uint,
     /// Out in its suit, its ship destroyed: the home cleared (no ship to return to).
     pub gone: c_uint,
+    /// Scheduled suit death or /respawn tick (0: none), agreed across every client.
+    pub suit_die_tick: u64,
+    /// Skip spacesuit stay on this death: go straight to replacement ship respawn.
+    pub no_stay: c_uint,
+    /// X4 kill method for a scheduled suit death (15: suffocated; 0: default).
+    pub suit_die_method: c_uint,
+    /// 1: /respawn (prompt create_tick = tick); 0: normal respawn delay.
+    pub suit_die_fast: c_uint,
 }
 
 impl DeathSlot {
@@ -102,6 +110,10 @@ impl DeathSlot {
         arrive_room: Address::NULL,
         stays: 0,
         gone: 0,
+        suit_die_tick: 0,
+        no_stay: 0,
+        suit_die_method: 0,
+        suit_die_fast: 0,
     };
 }
 

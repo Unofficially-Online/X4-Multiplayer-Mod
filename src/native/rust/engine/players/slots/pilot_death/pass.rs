@@ -62,6 +62,9 @@ fn slot_turn(k: u32, tick: u64, take: u64, controller: Address) -> Turn {
     if k >= 2 && c_api::start_kind(k) != 0 && c_api::start_pass(k, tick) == 0 {
         return Turn::Refused;
     }
+    if !suit_die_turn(k, tick) {
+        return Turn::Refused;
+    }
     if k == 1 && vehicle1::left(slot, death, tick, controller.as_c()) {
         return Turn::Next; // out of its spacesuit by a teleport into a ship: no death
     }
@@ -154,16 +157,50 @@ fn home_gone(k: u32) {
     }
 }
 
+/// Consume a scheduled spacesuit death (oxygen exhaustion / hull floor) or /respawn at its due tick.
+fn suit_die_turn(k: u32, tick: u64) -> bool {
+    let due = c_api::slot_suit_die_tick(k);
+    if due == 0 || tick < due {
+        return true;
+    }
+    let method = c_api::slot_suit_die_method(k);
+    let fast = c_api::slot_suit_die_fast(k) != 0;
+    c_api::suit_die_clear(k);
+    if !dying::in_active_suit(k) {
+        return true;
+    }
+    if method != 0 {
+        let suit_id = c_api::slot_runtime(k);
+        if suit_id != 0 {
+            c_api::cause_set(k, tick, suit_id, 0, method);
+            c_api::causes_noted_add();
+        }
+    }
+    c_api::no_stay_set(k, 1);
+    if !dying::die(k, tick) {
+        return false;
+    }
+    if fast {
+        if c_api::delay() != 0 {
+            c_api::respawn_ticks(k, tick, tick.wrapping_add(dying::SEAT_LAG));
+        }
+        event(CText::of(c"respawn"), k);
+    }
+    true
+}
+
 /// A dead slot: its suit, then after the delay MD's new ship and the seat. With the stay bit slot 1 lives on
-/// in X4's eject suit and slots 2..N in theirs (respawn::suit_pass): the delay's new ship is then never made.
+/// in X4's eject suit and slots 2..N in theirs (respawn::suit_pass): the delay's new ship is then never made,
+/// unless `no_stay` is set (suit death or /respawn).
 fn dead_turn(k: u32, tick: u64, controller: Address) -> Turn {
-    if k == 1 && dying::stays() && !respawn::stay_first(tick, controller) {
+    let no_stay = c_api::slot_no_stay(k) != 0;
+    if k == 1 && dying::stays() && !no_stay && !respawn::stay_first(tick, controller) {
         return Turn::Refused;
     }
     if c_api::entry_dead(k) == 0 {
         return Turn::Next;
     }
-    if c_api::suit() != 0 && k >= 2 && !respawn::suit_pass(k, tick) {
+    if c_api::suit() != 0 && k >= 2 && !no_stay && !respawn::suit_pass(k, tick) {
         return Turn::Refused;
     }
     if c_api::delay() == 0 {

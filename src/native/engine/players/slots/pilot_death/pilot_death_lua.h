@@ -191,6 +191,32 @@ static int lua_pilot_death_out(lua_State *L) {
                                 slot <= PILOT_SLOTS && pvehk_ask((unsigned)slot, stats.issued));
     return 1;
 }
+/* gate.pilot_death_in_suit(slot): 1 while slot 1..N is alive in a spacesuit, else 0. */
+static int lua_pilot_death_in_suit(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1);
+    p_lua_pushnumber(L, accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 1 &&
+                                slot <= PILOT_SLOTS && pdeath_in_suit((unsigned)slot));
+    return 1;
+}
+/* gate.pilot_death_suit_die(slot, due_tick, method): schedule a spacesuit death at due_tick. */
+static int lua_pilot_death_suit_die(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1), due = p_lua_tonumber(L, 2), method = p_lua_tonumber(L, 3);
+    int ok = accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 1 && slot <= PILOT_SLOTS &&
+             isfinite(due) && floor(due) == due && due >= 1.0 && due < (double)(1ULL << 53) &&
+             isfinite(method) && floor(method) == method && method >= 0.0 && method <= 255.0 &&
+             pdeath_suit_die((unsigned)slot, (uint64_t)due, (unsigned)method, 0);
+    p_lua_pushnumber(L, ok);
+    return 1;
+}
+/* gate.pilot_death_respawn(slot, due_tick): schedule a prompt /respawn for suited slot 1..N at due_tick. */
+static int lua_pilot_death_respawn(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1), due = p_lua_tonumber(L, 2);
+    int ok = accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 1 && slot <= PILOT_SLOTS &&
+             isfinite(due) && floor(due) == due && due >= 1.0 && due < (double)(1ULL << 53) &&
+             pdeath_suit_die((unsigned)slot, (uint64_t)due, 0u, 1);
+    p_lua_pushnumber(L, ok);
+    return 1;
+}
 /* gate.pilot_suit_wares(slot): what X4's eject would build slot 2..N's spacesuit from (psuit_wares): the suit
  * macro of the slot's own player and "ware:count,..." by ware id (the wares tagged equipment it holds, the
  * suit's built-in engine), or nil and why. Read only; the probe hands it to MD's Suit cue with the event. */

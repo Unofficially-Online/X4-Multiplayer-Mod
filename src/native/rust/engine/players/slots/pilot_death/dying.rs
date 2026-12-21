@@ -19,6 +19,22 @@ pub fn stays() -> bool {
     c_api::suit() & SUIT_STAY != 0
 }
 
+/// Slot k is currently alive and flying a spacesuit (slot 1: pveh_in_suit; slots 2..N: out == 2).
+pub fn in_active_suit(k: u32) -> bool {
+    if c_api::armed() == 0 || k == 0 || k > c_api::slot_count() {
+        return false;
+    }
+    if c_api::entry_dead(k) != 0 || c_api::slot_lost(k) != 0 {
+        return false;
+    }
+    if k == 1 { c_api::in_suit() != 0 } else { c_api::slot_out(k) == 2 }
+}
+
+/// Pure decision helper: whether a slot dying now skips spacesuit stay and goes straight to ship respawn.
+pub fn should_skip_stay(in_suit_now: bool, no_stay: bool) -> bool {
+    in_suit_now || no_stay
+}
+
 /// A ship must have been seen before its disappearance or near-zero hull counts as death.
 pub fn dying(slot: *const PilotSlot) -> bool {
     if c_api::pilot_seen(slot) == 0 {
@@ -122,24 +138,53 @@ fn leave_first(tick: u64) -> bool {
 /// Save the cause ship before any release can fail, then record death and a possible suit request.
 pub fn die(k: u32, tick: u64) -> bool {
     let slot = c_api::pilot(k);
+    let in_suit_now = if k == 1 {
+        c_api::in_suit() != 0
+    } else {
+        c_api::slot_out(k) == 2 || c_api::slot_in_suit(k) != 0
+    };
+    let skip_stay = should_skip_stay(in_suit_now, c_api::slot_no_stay(k) != 0);
     c_api::cause_ship_set(k, c_api::slot_runtime(k));
     if k == 1 {
         if !leave_first(tick) {
             return false;
         }
+        c_api::vehicle_suit(0);
         c_api::suit_due_clear(1); // a new death of slot 1 may ask for its own suit again (respawn::stay_first)
     } else {
+        let suit = c_api::occupied_ship(k);
+        let suit_live = in_suit_now
+            && !suit.is_null()
+            && c_api::pilot_found(slot) == suit
+            && suit.offset(component::LIFECYCLE).read::<u8>() == Some(0);
         if !end_seat(k, slot) {
             return false;
+        }
+        if suit_live {
+            let mut now = 0.0;
+            if c_api::death_time(&mut now) != 0
+                && let Some(table) = suit.read::<Address>().filter(|p| !p.is_null())
+            {
+                x4_needs::remove_suit(suit, table, now);
+            }
+        }
+        if in_suit_now {
+            c_api::suited_set(k, 0);
+            c_api::air_cancel_due(k);
+            c_api::air_returned(k);
+            c_api::air_reset(k);
+            c_api::air_clear_arrival(k);
         }
         leave_view(k);
     }
     end_fire(slot, k);
     mark_dead(k, tick);
     c_api::death_count(k);
+    c_api::suit_die_clear(k);
+    c_api::no_stay_set(k, u32::from(skip_stay));
     schedule(k, tick);
     event(CText::of(c"die"), k);
-    if c_api::suit() != 0 && k >= 2 {
+    if c_api::suit() != 0 && k >= 2 && !skip_stay {
         c_api::request_suit(k, tick.wrapping_add(SUIT_LAG));
         event(CText::of(c"suit"), k);
     }
@@ -178,4 +223,17 @@ pub fn lose(k: u32, tick: u64) -> bool {
         event(CText::of(c"suit"), k);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_skip_stay;
+
+    #[test]
+    fn suit_death_or_no_stay_skips_stay() {
+        assert!(!should_skip_stay(false, false));
+        assert!(should_skip_stay(true, false));
+        assert!(should_skip_stay(false, true));
+        assert!(should_skip_stay(true, true));
+    }
 }

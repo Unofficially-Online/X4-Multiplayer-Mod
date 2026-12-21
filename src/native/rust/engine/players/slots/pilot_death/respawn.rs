@@ -154,14 +154,32 @@ pub fn stay_first(tick: u64, controller: Address) -> bool {
 }
 
 /// Release body and seat before retiring the suit through its original virtual call.
+/// Handles both waiting death suits (`in_suit != 0`) and `stay`-adopted / airlock suits (`out == 2`),
+/// retiring cleanly instead of failing when the suit is already dead or detached.
 fn leave_suit(k: u32) -> bool {
     let suit = c_api::occupied_ship(k);
-    if !dying::release_body(k) || (c_api::seated(k) != 0 && !dying::release_seat(k)) {
+    let live = !suit.is_null()
+        && c_api::find_ship(c_api::occupied_id(k)) == suit
+        && suit.offset(component::LIFECYCLE).read::<u8>() == Some(0);
+    if !dying::release_body(k) {
         return false;
     }
+    if c_api::seated(k) != 0 {
+        if live && c_api::controller_present(k) == 1 {
+            if !dying::release_seat(k) {
+                return false;
+            }
+        } else {
+            c_api::retire(k);
+        }
+    }
     c_api::suited_set(k, 0);
+    c_api::air_returned(k);
+    c_api::air_reset(k);
+    c_api::air_clear_arrival(k);
     let mut now = 0.0;
-    if c_api::death_time(&mut now) != 0
+    if live
+        && c_api::death_time(&mut now) != 0
         && let Some(table) = suit.read::<Address>().filter(|p| !p.is_null())
     {
         x4_needs::remove_suit(suit, table, now);
@@ -190,7 +208,7 @@ pub fn seat(k: u32, controller: Address) -> bool {
     if c_api::respawn_id(k) == 0 {
         return fail(CText::of(c"respawn_no_ship"));
     }
-    if k >= 2 && c_api::slot_in_suit(k) != 0 && !leave_suit(k) {
+    if k >= 2 && (c_api::slot_in_suit(k) != 0 || c_api::slot_out(k) == 2) && !leave_suit(k) {
         return false;
     }
     c_api::renew(slot, c_api::respawn_id(k));
@@ -211,12 +229,15 @@ pub fn seat(k: u32, controller: Address) -> bool {
     }
     if k == 1 {
         c_api::suit_due_clear(1); // its own suit's ask (stay_first): a living slot 1 waits for none
+        c_api::vehicle_suit(0); // stay_first sets vehicle_suit(1) right after seat(1) when adopting a suit
     }
     c_api::fire_clear(k);
     if c_api::capturing() != 0 && c_api::capture_slot() == k && c_api::local_active() == 1 {
         c_api::record_space();
     }
     c_api::dead_set(c_api::dead() & !(1 << (k - 1)));
+    c_api::no_stay_set(k, 0);
+    c_api::suit_die_clear(k);
     c_api::mark_live(k);
     event(CText::of(c"live"), k);
     true

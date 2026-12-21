@@ -824,6 +824,10 @@ struct pdeath_slot {
     unsigned char *arrive_room;
     unsigned stays;
     unsigned gone;
+    uint64_t suit_die_tick;
+    unsigned no_stay;
+    unsigned suit_die_method;
+    unsigned suit_die_fast;
 };
 struct pvehk_did_site {
     uint32_t site;
@@ -1898,6 +1902,14 @@ static inline int pdeath_suit_ship(unsigned k, uint64_t runtime) {
 int x4pdeath_pdeath_ship(unsigned k, uint64_t runtime);
 static inline int pdeath_ship(unsigned k, uint64_t runtime) {
     return x4pdeath_pdeath_ship(k, runtime);
+}
+int x4pdeath_pdeath_in_suit(unsigned k);
+static inline int pdeath_in_suit(unsigned k) {
+    return x4pdeath_pdeath_in_suit(k);
+}
+int x4pdeath_pdeath_suit_die(unsigned k, uint64_t due, unsigned method, int fast);
+static inline int pdeath_suit_die(unsigned k, uint64_t due, unsigned method, int fast) {
+    return x4pdeath_pdeath_suit_die(k, due, method, fast);
 }
 
 /* ---- C headers the Rust module still needs, in this order ---- */

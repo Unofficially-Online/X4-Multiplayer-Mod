@@ -12,12 +12,12 @@ import re
 import sys
 
 VERSION = 1
-WIRE = {'say': 1, 'me': 2, 'name': 3}
+WIRE = {'say': 1, 'me': 2, 'name': 3, 'respawn': 4}
 WIRE_NAMES = {v: k for k, v in WIRE.items()}
 TEXT_CHARS, TEXT_BYTES = 200, 400
 NAME_CHARS, NAME_BYTES = 24, 64
 PART_HEAD, PART_DATA, PARTS_MAX = 4, 48, 12
-HISTORY_KIND = {'say': 1, 'me': 2, 'name': 3, 'joined': 4, 'died': 5}
+HISTORY_KIND = {'say': 1, 'me': 2, 'name': 3, 'joined': 4, 'died': 5, 'respawn': 6}
 HISTORY_NAMES = {v: k for k, v in HISTORY_KIND.items()}
 HEX = re.compile(r'(?:[0-9a-f]{2})*')
 SPACE = {9, 10, 11, 12, 13, 0x85, 0xa0, 0x2028, 0x2029}
@@ -109,10 +109,11 @@ def pct(text):
 def encode_message(kind, name, text=''):
     if kind not in WIRE:
         raise Refused('kind')
-    name, text = clean_name(name), ('' if kind == 'name' else clean(text))
+    bodyless = kind in ('name', 'respawn')
+    name, text = clean_name(name), ('' if bodyless else clean(text))
     if not name:
         raise Refused('name')
-    if kind != 'name' and not text:
+    if not bodyless and not text:
         raise Refused('empty')
     n = name.encode('utf-8')
     return bytes([WIRE[kind], len(n)]).hex() + n.hex() + text.encode('utf-8').hex()
@@ -128,12 +129,13 @@ def decode_message(text):
     n = b[1]
     if 2 + n > len(b):
         raise Refused('message_length')
+    bodyless = kind in ('name', 'respawn')
     name, body = clean_name(b[2:2 + n]), clean(b[2 + n:])
     if not name:
         raise Refused('message_name')
-    if kind != 'name' and not body:
+    if not bodyless and not body:
         raise Refused('message_empty')
-    if kind == 'name' and body:
+    if bodyless and body:
         raise Refused('message_text')
     return {'kind': kind, 'name': name, 'text': body}
 
