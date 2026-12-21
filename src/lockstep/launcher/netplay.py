@@ -412,7 +412,7 @@ def parse_request(text):
         if len(note.encode('utf-8')) > 3 * REPORT_NOTE_MAX_BYTES:
             return None
         return Request('REPORT', on=names.strip() == '1', about=about.strip(), text=note.strip())
-    if kind in ('AUTOREPORT', 'HOSTREPORT'):
+    if kind in ('AUTOREPORT', 'HOSTREPORT', 'SAVEREPORT'):
         if fields.strip() not in ('0', '1'):
             return None
         return Request(kind, on=fields.strip() == '1')
@@ -499,7 +499,7 @@ def request_text(request):
         return f'STEAMPLAY|{1 if request.on else 0}'
     if request.kind == 'REPORT':
         return f'REPORT|{1 if request.on else 0}|{request.about}|{request.text}'
-    if request.kind in ('AUTOREPORT', 'HOSTREPORT'):
+    if request.kind in ('AUTOREPORT', 'HOSTREPORT', 'SAVEREPORT'):
         return f'{request.kind}|{1 if request.on else 0}'
     return request.kind
 
@@ -2287,6 +2287,9 @@ class Flow:
         if request.kind == 'HOSTREPORT':
             self.set_host_reports(request.on)
             return
+        if request.kind == 'SAVEREPORT':
+            self.set_save_reports(request.on)
+            return
         if request.kind == 'OPENHOSTREPORTS':
             self.open_host_reports()
             return
@@ -3045,6 +3048,7 @@ class Flow:
         if folder is None:   # a launcher without logs to send: no setting, no notice
             return
         self.publish_report_auto()
+        self.publish_report_save()
         if folder is not None:
             threading.Thread(target=self.auto_sender, name='netplay-auto-report', daemon=True).start()
 
@@ -3076,6 +3080,23 @@ class Flow:
         last = settings.get('last')
         if isinstance(last, dict) and last.get('code'):
             self.state.stick(report_last={'code': str(last['code']), 'kind': str(last.get('kind') or ''), 'auto': True})
+
+    def publish_report_save(self):
+        self.state.stick(report_save={'on': self.report_settings.get('save') is not False})
+
+    def save_reports_on(self):
+        """Whether automatic save & input journal replay transfer is allowed now (opt-out setting + auto on + not refused)."""
+        settings = getattr(self, 'report_settings', None) or {}
+        return bool(settings.get('auto')) and settings.get('save') is not False and not self.auto_refused()
+
+    def set_save_reports(self, on):
+        """SAVEREPORT|0/1: the page's "Send save & inputs for replay tests"."""
+        from . import report
+        self.report_settings['save'] = bool(on)
+        report.save_settings(self.report_folder(), self.report_settings)
+        self.log(f'netplay: save & input replay reports {"on" if on else "off"}')
+        self.publish_report_save()
+        self.auto_wake.set()
 
     def set_auto_reports(self, on):
         """AUTOREPORT|0/1: the page's "Send logs automatically" (and the notice counts as seen)."""
@@ -3131,10 +3152,13 @@ class Flow:
         elif isinstance(self.desync_tick, int):
             sources = replace(sources, desync_tick=self.desync_tick)
 
+        save_enabled = self.save_reports_on()
+
         def make():
             report.low_priority()
             try:
-                report.queue_report(sources, meta, self.config.master_url or '', log=self.log)
+                report.queue_report(sources, meta, self.config.master_url or '', log=self.log,
+                                    save_enabled=save_enabled)
             except Exception as error:   # noqa: BLE001 - an automatic report never disturbs the game
                 self.log(f'netplay: the automatic report was not made: {type(error).__name__}: {error}')
             self.auto_wake.set()
@@ -3389,7 +3413,8 @@ class Flow:
             sent = report.send_queue(folder, master, log=self.log, errors=master_error_types(self.net),
                                      may_send=lambda: not self.playing() and not rejoin.resync_running()
                                      and (self.report_settings['auto'] or not auto),
-                                     logs=logs, only=lambda entry: auto or bool(entry.get('manual')))
+                                     logs=logs, only=lambda entry: auto or bool(entry.get('manual')),
+                                     saves_allowed=self.save_reports_on)
         finally:
             self.auto_sending = False
         if sent:

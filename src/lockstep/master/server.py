@@ -165,6 +165,9 @@ class Master:
         self.log_rates = RateLimiter(limits.log_parts_per_hour / 3600.0, limits.log_parts_burst,
                                      limits.global_log_parts_per_hour / 3600.0,
                                      max(limits.log_parts_burst, limits.global_log_parts_per_hour / 10))
+        self.save_rates = RateLimiter(limits.save_parts_per_hour / 3600.0, limits.save_parts_burst,
+                                      limits.global_save_parts_per_hour / 3600.0,
+                                      max(limits.save_parts_burst, limits.global_save_parts_per_hour / 10))
         self.reports = None        # reports.ReportStore, made at start (data/reports survives restarts)
         first, last = options.relay_ports
         self.pool = relays.RelayPool(first, last, options.bind, limits.relays_max)
@@ -995,8 +998,16 @@ class Master:
                 game = self.games.get(game_id)
                 release = game.release if game is not None else ''
                 players = len(game.players) if game is not None else 0
+                keep_replay = bool(getattr(game, 'report_save', True)) if game is not None else True
+                game_files = None
+                if game is not None:
+                    game_files = dict(game.files or getattr(game, 'ended_files', None) or {})
+                    if hasattr(game, 'ended_files'):
+                        game.ended_files = {}
             try:
-                self.reports.keep_relay(game_id, release, relay.run_dir, players, step, status)
+                self.reports.keep_relay(game_id, release, relay.run_dir, players, step, status,
+                                        game_dir=self.games_dir / game_id, keep_replay=keep_replay,
+                                        game_files=game_files)
             except OSError as error:
                 self.log(f'master: game {game_id}: relay files not kept ({error.__class__.__name__})')
 
@@ -1241,13 +1252,15 @@ class Master:
         except reports.ReportError as error:
             raise ApiError(error.status, error.code, error.why) from None
         relay_dir = None
+        keep_replay = True
         with self.lock:
             game = self.games.get(game_id) if game_id else None
             if game is not None and game.relay is not None:
                 relay_dir = game.relay.run_dir
+                keep_replay = bool(getattr(game, 'report_save', True))
         try:
             meta = store.store(handler.rfile, length, expect_sha, game_id, release, slot, kind, note, names, relay_dir,
-                               auto=auto, extra=extra)
+                               auto=auto, extra=extra, keep_replay=keep_replay)
         except reports.ReportError as error:
             raise ApiError(error.status, error.code, error.why) from None
         finally:
@@ -1277,6 +1290,35 @@ class Master:
             raise ApiError(error.status, error.code, error.why) from None
         try:
             return self.reports.store_log_part(part, handler.rfile, length, expect_sha)
+        except reports.ReportError as error:
+            raise ApiError(error.status, error.code, error.why) from None
+        finally:
+            handler.body_left = 0
+
+    def api_report_save_check(self, handler, route, query):
+        """GET /api/v1/reports/<code>/save?sha256=<64-hex>[&link=1] (authenticated with X-X4MP-Log-Token):
+        returns {have: bool, sha256: <hex>[, linked: true]} so the launcher skips uploading already-stored saves."""
+        try:
+            return self.reports.check_report_save(route.group('code'), handler.headers.get(LOG_TOKEN_HEADER, ''), query)
+        except reports.ReportError as error:
+            raise ApiError(error.status, error.code, error.why) from None
+
+    def api_report_save_upload(self, handler, route, query):
+        """POST /api/v1/reports/<code>/save?kind=<save|journal|recipe|session|relay_log>&index=<i>&count=<n>&bytes=<total>&sha256=<whole_sha>:
+        resumable chunked upload for replay files (X-X4MP-Log-Token, part SHA-256 in X-X4MP-Sha256)."""
+        length = handler.body_length(required=True)
+        expect_sha = handler.headers.get(SHA_HEADER, '').strip().lower()
+        if not files.SHA256.fullmatch(expect_sha):
+            raise ApiError(400, 'bad_sha256', f'the header {SHA_HEADER} must carry the SHA-256 of the bytes')
+        if not self.save_rates.allow(handler.ip):
+            raise ApiError(429, 'rate_limited', 'too many replay parts from your address; try again later')
+        try:
+            part = self.reports.check_save_part(route.group('code'), handler.headers.get(LOG_TOKEN_HEADER, ''),
+                                                length, query)
+        except reports.ReportError as error:
+            raise ApiError(error.status, error.code, error.why) from None
+        try:
+            return self.reports.store_save_part(part, handler.rfile, length, expect_sha)
         except reports.ReportError as error:
             raise ApiError(error.status, error.code, error.why) from None
         finally:
@@ -1468,6 +1510,7 @@ class Master:
             game.relay = None
             stored = game.bytes_stored
             game.bytes_stored = 0
+            game.ended_files = dict(game.files)
             game.files = {}
             game.join_sizes = {}
             game.touch()
@@ -1533,6 +1576,8 @@ ROUTES = (
     ('POST', re.compile(r'/api/v1/probe'), 'probe'),
     ('POST', re.compile(r'/api/v1/reports'), 'report'),
     ('POST', re.compile(r'/api/v1/reports/(?P<code>R-[A-Z0-9]{4})/log'), 'report_log'),
+    ('GET', re.compile(r'/api/v1/reports/(?P<code>R-[A-Z0-9]{4})/save'), 'report_save_check'),
+    ('POST', re.compile(r'/api/v1/reports/(?P<code>R-[A-Z0-9]{4})/save'), 'report_save_upload'),
     ('GET', re.compile(r'/api/v1/reports/game/(?P<game>[^/]+)'), 'game_reports'),
     ('GET', re.compile(r'/'), 'page'),
 )

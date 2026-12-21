@@ -429,8 +429,12 @@ function UI.report_words(report)
 end
 
 UI.AUTO_TIP = 'On (the default; the mod is pre-alpha and these reports are how problems are found): after every game, '
-  .. 'and at a desync, X4 Online sends that game\'s logs and report to the developers by itself (no saves, personal data '
-  .. 'removed). Off: only when you press Send report.'
+  .. 'and at a desync, X4 Online sends that game\'s logs and report to the developers by itself (personal data removed; '
+  .. 'saves and input journals are controlled separately below). Off: only when you press Send report.'
+
+UI.SAVE_TIP = 'On (the default): the starting save and input journal of a session may be kept by the developers '
+  .. '(deduplicated; personal chat and IP addresses removed) to replay games in automated tests. Off: no saves or '
+  .. 'input journals are kept or sent.'
 
 UI.HOST_TIP = 'On (the default): when something goes wrong, and at each game\'s end, your game\'s logs for that moment go '
   .. 'to this game\'s host (names and paths taken out; never a save). Off: nothing goes to the host.'
@@ -556,6 +560,14 @@ function UI.report_section(ftable, cols, col, info)
     UI.button(row, col + left, span - left, auto.on and 'On' or 'Off', function()
       info.send('AUTOREPORT|' .. (auto.on and '0' or '1'))
     end, info.active ~= false, UI.AUTO_TIP, nil, auto.on and 'text_positive' or nil)
+  end
+  local save = type(state.report_save) == 'table' and state.report_save or nil
+  if save then   -- opt-out save & input journal transfer for automated replay tests
+    row = ftable:addRow({id = 'x4lan_report_save'}, {})
+    UI.text(row, col, left, 'Send save & inputs for replay tests', 'label', nil, UI.SAVE_TIP)
+    UI.button(row, col + left, span - left, save.on and 'On' or 'Off', function()
+      info.send('SAVEREPORT|' .. (save.on and '0' or '1'))
+    end, info.active ~= false, UI.SAVE_TIP, nil, save.on and 'text_positive' or nil)
   end
   for _, item in ipairs(UI.host_report_rows(state)) do
     if item.kind == 'text' then
@@ -3506,6 +3518,12 @@ local function report_rows(rows, why)
     rows[#rows + 1] = button('x4lan_report_auto', 'Send logs automatically', auto.on and 'On' or 'Off', function()
       request('AUTOREPORT|' .. (auto.on and '0' or '1'))
     end, true, UI.AUTO_TIP)
+  end
+  local save = type(lobby.state.report_save) == 'table' and lobby.state.report_save or nil
+  if save then
+    rows[#rows + 1] = button('x4lan_report_save', 'Send save & inputs for replay tests', save.on and 'On' or 'Off', function()
+      request('SAVEREPORT|' .. (save.on and '0' or '1'))
+    end, true, UI.SAVE_TIP)
   end
   for _, item in ipairs(UI.host_report_rows(lobby.state)) do
     if item.kind == 'text' then

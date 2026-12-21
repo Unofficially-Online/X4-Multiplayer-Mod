@@ -375,7 +375,7 @@ class MasterClient:
     def create_game(self, name, public, release, players_max, session_sha256='', open_slots=(), want='auto',
                     direct=None, lan=None, gamestart='', adaptive=False, pings=None, slot_keys=None, host_starts=True,
                     host_slot=1, continues=None, host_name='', slot_names=None, new_slots=(), rejoin_slots=(), vlan=None,
-                    session_pending=False, manifest=None):
+                    session_pending=False, manifest=None, report_save=True):
         """{game_id, code, secret, host_ticket, slot} (and host_slot from a master since 7 Dec). gamestart: the session's start, for the public list (a master
         before 26 Nov leaves it out). adaptive: the session can run the adaptive window, so the master's relay may run it
         (a master before 1 Dec ignores it and runs the fixed window; its start then does not say adaptive).
@@ -424,6 +424,8 @@ class MasterClient:
             body['rejoin_slots'] = sorted(int(slot) for slot in rejoin_slots)
         if vlan:
             body['vlan'] = dict(vlan)
+        if report_save is False:
+            body['report_save'] = False
         _add_x4_build(body)
         return self._call('POST', '/games', body=body)
 
@@ -504,6 +506,50 @@ class MasterClient:
         answer = self._answer(response.status, raw)
         if answer.get('index') != int(index) or answer.get('name') != name:
             raise MasterError('bad_answer', 'the server did not confirm the part of the log', response.status)
+        return answer
+
+    def has_report_save(self, code, token, sha256, link=False):
+        """GET /api/v1/reports/<code>/save?sha256=<hex>[&link=1]: checks whether the master already holds the
+        deduplicated save; with link=True, links the report's replay-bundle.json in the same request."""
+        query = {'sha256': str(sha256).lower()}
+        if link:
+            query['link'] = '1'
+        headers = {LOG_TOKEN_HEADER: token}
+        request = self._request('GET', f'/reports/{_segment(code)}/save', query=query, headers=headers)
+        response = self._open(request)
+        try:
+            with response:
+                raw = response.read(ANSWER_MAX + 1)
+        except (OSError, http.client.HTTPException) as error:
+            raise MasterError('unreachable', str(error), 0) from error
+        answer = self._answer(response.status, raw)
+        if not isinstance(answer.get('have'), bool):
+            raise MasterError('bad_answer', 'the server did not confirm whether it has the save', response.status)
+        return answer
+
+    def send_save_part(self, code, token, kind, index, count, path, offset, length, total, whole_sha, rate=None,
+                       timeout=120):
+        """One part of a report's replay file (save, journal, recipe, session, relay_log) to
+        POST /reports/<code>/save: {code, kind, index, have, count, complete[, already_have]}."""
+        with Path(path).open('rb') as handle:
+            handle.seek(offset)
+            data = handle.read(length)
+        query = {'kind': str(kind), 'index': int(index), 'count': int(count),
+                 'bytes': int(total), 'sha256': str(whole_sha).lower()}
+        headers = {'Content-Type': 'application/octet-stream', 'Content-Length': str(len(data)),
+                   SHA256_HEADER: hashlib.sha256(data).hexdigest(), LOG_TOKEN_HEADER: token}
+        source = io.BytesIO(data)
+        request = self._request('POST', f'/reports/{_segment(code)}/save', query=query, headers=headers,
+                                data=Throttled(source, rate) if rate else source)
+        response = self._open(request, timeout)
+        try:
+            with response:
+                raw = response.read(ANSWER_MAX + 1)
+        except (OSError, http.client.HTTPException) as error:
+            raise MasterError('unreachable', str(error), 0) from error
+        answer = self._answer(response.status, raw)
+        if answer.get('kind') != kind:
+            raise MasterError('bad_answer', 'the server did not confirm the replay part', response.status)
         return answer
 
     def game_reports(self, game_id):

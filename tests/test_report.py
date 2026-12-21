@@ -473,13 +473,13 @@ class Queue(unittest.TestCase):
     def test_settings_default_on(self):
         # developer sending on by default again (0.27.0); problem data to the host (hostreports.py) on unless turned off
         self.assertEqual(report.load_settings(self.local), {'auto': True, 'notice_release': '', 'last': None,
-                                                            'host': True})
+                                                            'host': True, 'save': True})
         self.assertFalse((self.local / report.SETTINGS).exists())   # nothing written without a file
         report.save_settings(self.local, {'auto': True, 'notice_release': 'r1', 'last': None})
         self.assertTrue(report.load_settings(self.local)['auto'])
         self.assertEqual(json.loads((self.local / report.SETTINGS).read_text(encoding='utf-8')),
                          {'version': report.SETTINGS_VERSION, 'send': True, 'notice_release': 'r1', 'last': None,
-                          'host': True})
+                          'host': True, 'save': True})
         report.save_settings(self.local, {'auto': True, 'notice_release': 'r1', 'last': None, 'host': False})
         self.assertFalse(report.load_settings(self.local)['host'])
         report.save_settings(self.local, {'auto': False, 'notice_release': 'r1', 'last': None})
@@ -492,10 +492,11 @@ class Queue(unittest.TestCase):
         (self.local / report.SETTINGS).write_text(json.dumps(old), encoding='utf-8')
         settings = report.load_settings(self.local)
         self.assertTrue(settings['auto'])
-        self.assertEqual((settings['notice_release'], settings['last'], settings['host']), ('x', {'code': 'R-AB01'}, False))
+        self.assertEqual((settings['notice_release'], settings['last'], settings['host'], settings['save']),
+                         ('x', {'code': 'R-AB01'}, False, True))
         self.assertEqual(json.loads((self.local / report.SETTINGS).read_text(encoding='utf-8')),
                          {'version': report.SETTINGS_VERSION, 'send': True, 'notice_release': 'x',
-                          'last': {'code': 'R-AB01'}, 'host': False})
+                          'last': {'code': 'R-AB01'}, 'host': False, 'save': True})
         # releases before 0.26.5.1 wrote 'auto': true: on, and the old key is dropped
         (self.local / report.SETTINGS).write_text(json.dumps({'auto': True, 'notice_release': 'x', 'last': None}),
                                                   encoding='utf-8')
