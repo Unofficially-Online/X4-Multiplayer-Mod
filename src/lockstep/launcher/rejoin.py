@@ -798,7 +798,7 @@ class Watch:
             self.relay_over = True
             self.mark('relay_end')
         dropped = RELAY_DROP.match(line)
-        if dropped:
+        if dropped and self.phase == 'play' and not self.manual and not self.restarting and not self.relay_over:
             self.dropped_slots.add(int(dropped.group(1)))
         joined_back = RELAY_JOIN.match(line)
         if joined_back and joined_back.group(2) == 'joined':
@@ -1471,7 +1471,8 @@ def next_info(result, info, log=print):
     if not isinstance(info, dict):
         return info
     if isinstance(r, dict) and r.get('role') == 'host':
-        dropped = [int(k) for k in r.get('dropped') or () if str(k).isdigit()]
+        host_slot = int(info.get('slot') or 0)
+        dropped = [int(k) for k in r.get('dropped') or () if str(k).isdigit() and int(k) != host_slot]
         if dropped:
             parked = sorted({int(k) for k in info.get('parked') or () if str(k).isdigit()} | set(dropped))
             info = dict(info, parked=parked)
