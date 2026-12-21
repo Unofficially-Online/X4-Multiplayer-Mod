@@ -40,6 +40,7 @@ pub fn call_enter(k: u32) -> bool {
         || !(2..=SLOTS_U32).contains(&k)
         || c_api::slot_player(k).is_null()
         || c_api::scope_slot() != 0
+        || c_api::reentry_clear() == 0
     {
         count(&STATE.counts.call_refused);
         return false;

@@ -4,7 +4,8 @@
 
 /* A replayed call of slot k: 1 inside slot k's scope now (mpp_call_leave after the call), 0 refused. */
 static int mpp_call_enter(unsigned k) {
-    if (!mpp_armed || k < 2 || k > PILOT_SLOTS || !pslots[k].player || pstk_scope_slot) {
+    if (!mpp_armed || k < 2 || k > PILOT_SLOTS || !pslots[k].player || pstk_scope_slot ||
+        !vpl_reentry_clear(pnat_base)) {
         InterlockedIncrement64(&mpp_call_refused);
         return 0;
     }

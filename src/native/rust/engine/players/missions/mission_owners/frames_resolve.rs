@@ -224,8 +224,10 @@ fn enter_owner(cue_at: Address) -> u32 {
         let faction = if faction_enter(k) { FRAME_FACTION } else { 0 };
         return k | FRAME_OWNED | FRAME_SWITCH | (scope << FRAME_OUTER_SHIFT) | extra | faction;
     }
-    // No player of slot k yet, or not seated (no store to enter): the frame runs outside every scope.
-    if c_api::slot_player(k).is_null() || c_api::slot_length(k) == 0 {
+    // No player of slot k yet, not seated (no store to enter), or inside X4's PlayerController update
+    // reentry guard (R-K63G/R-GHJS: synchronous ObjectSignalledEvent from player_controller.environment):
+    // the frame runs outside every scope instead of triggering pilot_slots stop reason=161.
+    if c_api::slot_player(k).is_null() || c_api::slot_length(k) == 0 || c_api::reentry_clear() == 0 {
         count(&STATE.counts.refused);
         return extra;
     }
