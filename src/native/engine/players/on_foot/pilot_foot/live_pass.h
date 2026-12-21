@@ -129,6 +129,7 @@ static void pfoot_k1_reconcile(void) {
             flight) {
             InterlockedIncrement64(&pfoot_k1_fixed);
         }
+        pfoot_k1_getup(); /* ...the GET_UP key's context after another slot's edge (pfoot_k1_getup) */
         pfoot_k1_ui(); /* ...the UI's half is put right after another slot's edge (pfoot_k1_ui) */
         pres_plan_canon(); /* ...and its game plan (players/slots/pilot_present.h) */
         return;

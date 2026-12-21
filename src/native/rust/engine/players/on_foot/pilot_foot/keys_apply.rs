@@ -8,7 +8,7 @@ use x4::guard::{self, Filter};
 use super::requests_read::context_held;
 use super::spaces_resolve::own_or_slot_walking;
 use super::state::{STATE, count};
-use super::types::LAST_SLOT;
+use super::types::{FootState, LAST_SLOT};
 use super::{at, base, c_api, canonical_player, input_object, read_object, read_pointer};
 
 /// X4's UI controller as its first-person functions find it ([[game client] + cell]); None unreadable.
@@ -48,7 +48,22 @@ pub fn manager() {
     count(&STATE.k1_manager_fixed);
 }
 
-/// Every pass on a client of slot 2..N: the get-up key's context as its own slot's seat wants it
+/// Whether slot `k` wants CONTEXT_GET_UP held: None while slot 1 is leaving or for out-of-range slots.
+pub(crate) fn getup_wanted(k: u32, slot1_state: FootState, slot_k_seated: bool) -> Option<bool> {
+    if k == 1 {
+        match slot1_state {
+            FootState::SEATED | FootState::DOCKED | FootState::POST => Some(true),
+            FootState::WALKING => Some(false),
+            _ => None,
+        }
+    } else if (2..=LAST_SLOT).contains(&k) {
+        Some(slot_k_seated)
+    } else {
+        None
+    }
+}
+
+/// Every pass outside any scope: the get-up key's context as this client's own slot's seat wants it
 /// (pfoot_k1_getup).
 pub fn getup() {
     let k = c_api::capture_slot();
@@ -58,10 +73,12 @@ pub fn getup() {
     else {
         return;
     };
-    if !(2..=LAST_SLOT).contains(&k) {
+    if c_api::scope_slot() != 0 {
         return;
     }
-    let want = c_api::slot_seated(k) != 0;
+    let Some(want) = getup_wanted(k, STATE.state.get(), k >= 2 && c_api::slot_seated(k) != 0) else {
+        return;
+    };
     let held = context_held(input::proposed::CONTEXT_GET_UP, input::proposed::REQUESTER_PLAYER_CONTROLLER);
     if held < 0 {
         count(&STATE.k1_getup_unreadable);
@@ -159,4 +176,35 @@ pub fn ui() {
         return;
     }
     count(&STATE.k1_ui_fixed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FootState, LAST_SLOT, getup_wanted};
+
+    /// Slot 1 seated, docked, or at a secondary post must keep CONTEXT_GET_UP active.
+    #[test]
+    fn slot1_seated_states_request_getup_context() {
+        assert_eq!(getup_wanted(1, FootState::SEATED, false), Some(true));
+        assert_eq!(getup_wanted(1, FootState::DOCKED, false), Some(true));
+        assert_eq!(getup_wanted(1, FootState::POST, false), Some(true));
+    }
+
+    /// Slot 1 walking withdraws CONTEXT_GET_UP; slot 1 leaving defers to X4's stand-up transition.
+    #[test]
+    fn slot1_walking_withdraws_and_leaving_defers() {
+        assert_eq!(getup_wanted(1, FootState::WALKING, true), Some(false));
+        assert_eq!(getup_wanted(1, FootState::LEAVING, true), None);
+    }
+
+    /// Slots 2..N follow their seat state and invalid slot numbers are ignored.
+    #[test]
+    fn guest_slots_follow_seat_and_invalid_slots_ignore() {
+        assert_eq!(getup_wanted(0, FootState::SEATED, true), None);
+        assert_eq!(getup_wanted(LAST_SLOT + 1, FootState::SEATED, true), None);
+        for k in 2..=LAST_SLOT {
+            assert_eq!(getup_wanted(k, FootState::WALKING, true), Some(true));
+            assert_eq!(getup_wanted(k, FootState::SEATED, false), Some(false));
+        }
+    }
 }
