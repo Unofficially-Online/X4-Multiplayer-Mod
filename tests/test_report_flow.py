@@ -639,6 +639,47 @@ class DesyncReports(FlowCase):
         self.assertIn('live/client2/x4lan-census-t3600.txt', files)
         self.assertIn('2 census records', self.fields(flow)['report']['what'])
 
+    def test_reporter_username_and_steam_user_sent_by_default_and_can_be_opted_out(self):
+        self.assertEqual(netplay.parse_request('REPORTNAME|0'), netplay.Request('REPORTNAME', on=False))
+        self.assertEqual(netplay.parse_request('REPORTNAME|1'), netplay.Request('REPORTNAME', on=True))
+        self.assertEqual(netplay.request_text(netplay.Request('REPORTNAME', on=False)), 'REPORTNAME|0')
+        flow, backend = self.player(2)
+        backend.player_name = lambda: ('SteamPilot', 'steam')
+        flow.publish_report_name()
+        self.assertEqual(self.fields(flow)['report_name'], {'on': True, 'name': 'SteamPilot'})
+        flow.log_identity(slot=2, role='join')
+        self.assertTrue(any('netplay: identity steam=SteamPilot name=SteamPilot slot=2 role=join' in line for line in self.logs))
+        # Default ON: live desync report includes username + steam_user in upload extra and report.json
+        flow.client_line(2, SYNC_OUT)
+        self.assertTrue(wait_for(lambda: len(self.master.sent) == 1))
+        self.assertEqual((self.master.more[0]['extra'] or {}).get('player'), 'SteamPilot')
+        self.assertEqual((self.master.more[0]['extra'] or {}).get('steam_user'), 'SteamPilot')
+        self.assertEqual(self.master.more[0]['report'].get('player'), 'SteamPilot')
+        self.assertEqual(self.master.more[0]['report'].get('steam_user'), 'SteamPilot')
+        # Opt out: persisted in report-settings.json, omitted from subsequent reports
+        flow.request('REPORTNAME|0')
+        self.assertEqual(self.fields(flow)['report_name'], {'on': False, 'name': 'SteamPilot'})
+        self.assertFalse(report.load_settings(backend.local)['report_name'])
+        flow.request('REPORT|0|session|still broken')
+        self.assertTrue(wait_for(lambda: len(self.master.sent) == 2))
+        self.assertIsNone((self.master.more[1]['extra'] or {}).get('player'))
+        self.assertIsNone((self.master.more[1]['extra'] or {}).get('steam_user'))
+        self.assertNotIn('player', self.master.more[1]['report'])
+        self.assertNotIn('steam_user', self.master.more[1]['report'])
+        # Opt back in with distinct custom display name + Steam username: both are sent and logged
+        backend.player_name = lambda: ('CustomNick', 'page')
+        backend.steam_username = lambda: 'SteamPilot'
+        flow.log_identity(slot=2, role='host')
+        self.assertTrue(any('netplay: identity steam=SteamPilot name=CustomNick slot=2 role=host' in line for line in self.logs))
+        flow.request('REPORTNAME|1')
+        self.assertTrue(report.load_settings(backend.local)['report_name'])
+        flow.request('REPORT|0|session|re-enabled')
+        self.assertTrue(wait_for(lambda: len(self.master.sent) == 3))
+        self.assertEqual((self.master.more[2]['extra'] or {}).get('player'), 'CustomNick')
+        self.assertEqual((self.master.more[2]['extra'] or {}).get('steam_user'), 'SteamPilot')
+        self.assertEqual(self.master.more[2]['report'].get('player'), 'CustomNick')
+        self.assertEqual(self.master.more[2]['report'].get('steam_user'), 'SteamPilot')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -206,6 +206,8 @@ class JoinJob(netplay.Job):
 
     def run(self):
         netprep.stop(self.config.kit, 'a game is joined', log=self.flow.log, check=self.check)   # no capture beside a game
+        if callable(getattr(self.flow, 'log_identity', None)):
+            self.flow.log_identity(role='join')
         kind, value, entry = self.flow.join_plan(self.request)
         if kind == 'invalid':
             raise netplay.JobFailed(value)

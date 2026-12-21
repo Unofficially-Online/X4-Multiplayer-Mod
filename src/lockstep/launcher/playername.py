@@ -184,6 +184,28 @@ def resolve(given='', profile_name='', path=None, own_lobby=True, steam=None):
     return '', 'none'
 
 
+def steam_username(own_lobby=True):
+    """This PC's Steam display name (PersonaName) when Steam lookup is enabled, else ''."""
+    if not steam_enabled(own_lobby):
+        return ''
+    try:
+        return clean(steam_persona_name())
+    except Exception:   # noqa: BLE001
+        return ''
+
+
+def identity_line(name='', steam_name='', slot=None, prefix='netplay', role=''):
+    """One log line naming this player's Steam username and multiplayer display name."""
+    steam_s = clean(steam_name) or '-'
+    name_s = clean(name) or '-'
+    parts = [f'{prefix}: identity', f'steam={steam_s}', f'name={name_s}']
+    if slot is not None and int(slot or 0) > 0:
+        parts.append(f'slot={int(slot)}')
+    if role:
+        parts.append(f'role={role}')
+    return ' '.join(parts)
+
+
 def page_view(name, source):
     """The state's player_name for the page's "Your name" row: {name, source, from} (from: the words beside it)."""
     words = {'given': 'given at the start', 'page': 'your own', 'chat': 'chosen with /name', 'steam': 'from Steam',

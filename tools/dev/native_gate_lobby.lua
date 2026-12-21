@@ -382,7 +382,8 @@ end
 -- fields, and the section the Multiplayer page, its error view and the in-session page draw (UI.report_section).
 UI.REPORT_NOTE_BYTES = 150
 UI.REPORT_TIP = 'Sends the X4 Online logs of your last one or two games to the developers (text logs only: no saves, '
-  .. 'nothing of your own X4 profile). Your Windows user name, PC name and IP addresses are taken out first.'
+  .. 'nothing of your own X4 profile). Your Windows user name, PC name, Steam ID and IP addresses are taken out first; '
+  .. 'your display / Steam username is included unless turned off.'
 
 -- The request text: REPORT|<names 0/1>|<why>|<note> (the note one line, no '|', whole characters only).
 function UI.report_request(names, why, note)
@@ -429,8 +430,12 @@ function UI.report_words(report)
 end
 
 UI.AUTO_TIP = 'On (the default; the mod is pre-alpha and these reports are how problems are found): after every game, '
-  .. 'and at a desync, X4 Online sends that game\'s logs and report to the developers by itself (no saves, personal data '
-  .. 'removed). Off: only when you press Send report.'
+  .. 'and at a desync, X4 Online sends that game\'s logs and report to the developers by itself (no saves, paths/IPs '
+  .. 'removed; display / Steam username included unless turned off). Off: only when you press Send report.'
+
+UI.REPORT_NAME_TIP = 'On (the default): includes your multiplayer / Steam username in logs and problem reports so '
+  .. 'developers can identify reporters (never your Steam ID, Windows user name, PC name or IP). Off: usernames are '
+  .. 'scrubbed from reports.'
 
 UI.HOST_TIP = 'On (the default): when something goes wrong, and at each game\'s end, your game\'s logs for that moment go '
   .. 'to this game\'s host (names and paths taken out; never a save). Off: nothing goes to the host.'
@@ -556,6 +561,18 @@ function UI.report_section(ftable, cols, col, info)
     UI.button(row, col + left, span - left, auto.on and 'On' or 'Off', function()
       info.send('AUTOREPORT|' .. (auto.on and '0' or '1'))
     end, info.active ~= false, UI.AUTO_TIP, nil, auto.on and 'text_positive' or nil)
+  end
+  local rname = type(state.report_name) == 'table' and state.report_name or nil
+  if rname then   -- reporter username in logs & problem reports (on by default, opt-out)
+    local tip = UI.REPORT_NAME_TIP
+    if type(rname.name) == 'string' and rname.name ~= '' then
+      tip = tip .. ' Current name: ' .. rname.name .. '.'
+    end
+    row = ftable:addRow({id = 'x4lan_report_username'}, {})
+    UI.text(row, col, left, 'Include username in reports', 'label', nil, tip)
+    UI.button(row, col + left, span - left, rname.on and 'On' or 'Off', function()
+      info.send('REPORTNAME|' .. (rname.on and '0' or '1'))
+    end, info.active ~= false, tip, nil, rname.on and 'text_positive' or nil)
   end
   for _, item in ipairs(UI.host_report_rows(state)) do
     if item.kind == 'text' then
@@ -3506,6 +3523,16 @@ local function report_rows(rows, why)
     rows[#rows + 1] = button('x4lan_report_auto', 'Send logs automatically', auto.on and 'On' or 'Off', function()
       request('AUTOREPORT|' .. (auto.on and '0' or '1'))
     end, true, UI.AUTO_TIP)
+  end
+  local rname = type(lobby.state.report_name) == 'table' and lobby.state.report_name or nil
+  if rname then
+    local tip = UI.REPORT_NAME_TIP
+    if type(rname.name) == 'string' and rname.name ~= '' then
+      tip = tip .. ' Current name: ' .. rname.name .. '.'
+    end
+    rows[#rows + 1] = button('x4lan_report_username', 'Include username in reports', rname.on and 'On' or 'Off', function()
+      request('REPORTNAME|' .. (rname.on and '0' or '1'))
+    end, true, tip)
   end
   for _, item in ipairs(UI.host_report_rows(lobby.state)) do
     if item.kind == 'text' then

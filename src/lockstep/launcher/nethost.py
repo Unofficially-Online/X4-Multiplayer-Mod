@@ -76,6 +76,8 @@ class HostJob(netplay.Job):
     def run(self):
         legacy = self.request.kind == 'HOST' and self.request.players == 0
         lobby_only_check(self.request, self.config)
+        if callable(getattr(self.flow, 'log_identity', None)):
+            self.flow.log_identity(slot=self.own_slot(), role='host')
         self.saved = None   # CONTINUE: the save the game goes on from (savedgames.entry)
         # This PC's slot: 1, or in a continued game the player it was in that game (hostslot, 7 Dec: whoever continues a
         # save plays its own player, where it was; savedgames.own_slot). Slot 1 is then a joiner's like any other.

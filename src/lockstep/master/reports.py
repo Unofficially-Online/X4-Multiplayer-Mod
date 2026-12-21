@@ -24,12 +24,16 @@ import secrets
 import shutil
 import threading
 import time
+import unicodedata
 
 from . import files
 
 MIB = 1 << 20
 REPORT_MAX = 20 * MIB
 NOTE_MAX = 300                     # characters of the player's note (the page sends at most 150 bytes)
+PLAYER_CHARS = 24                  # the player's display / Steam name (matches playername.NAME_CHARS)
+PLAYER_BYTES = 40                  # matches playername.NAME_BYTES
+NOT_IN_PLAYER = set('|{}\\"')
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'   # no I, O, 0, 1: read aloud and typed without mix-ups
 CODE = re.compile(r'R-[A-HJ-NP-Z2-9]{4}')
 RELAY_CODE = re.compile(r'G-[0-9a-f]{16}')   # a relayed game's own files (keep_relay), one per game
@@ -68,6 +72,8 @@ class ReportMeta:
     date: str
     part: int = 0                  # a desync report's part (1: at the desync, 2: the census after it); 0: a whole report
     tick: int | None = None        # the game's first desync step the sender knew of
+    player: str = ''               # the reporter's display / Steam username (opt-out; '' when omitted or opted out)
+    steam_user: str = ''           # the reporter's Steam PersonaName when known and not opted out
     log_token: str = ''            # the sender's key for the parts of its whole log (meta.json only, never the index)
 
     def row(self):
@@ -79,6 +85,10 @@ class ReportMeta:
             row['part'] = self.part
         if self.tick is not None:
             row['tick'] = self.tick
+        if self.player:
+            row['player'] = self.player
+        if self.steam_user:
+            row['steam_user'] = self.steam_user
         return row
 
 
@@ -86,6 +96,22 @@ def clean_note(text):
     """The player's note as stored: printable characters only (newlines become spaces), at most NOTE_MAX."""
     text = ''.join(char if char.isprintable() else ' ' for char in str(text or ''))
     return ' '.join(text.split())[:NOTE_MAX]
+
+
+def clean_player(text):
+    """The reporter's username as stored: printable characters only (no control/bidi/|{}\"), at most PLAYER_CHARS
+    characters and PLAYER_BYTES UTF-8 bytes; '' for none."""
+    kept = []
+    for ch in str(text or ''):
+        if ch in NOT_IN_PLAYER:
+            continue
+        category = unicodedata.category(ch)
+        if ch.isspace():
+            kept.append(' ')
+        elif category[0] != 'C' and category not in ('Zl', 'Zp') and ch.isprintable():
+            kept.append(ch)
+    name = re.sub(r' +', ' ', ''.join(kept)).strip()[:PLAYER_CHARS].strip()
+    return name.encode('utf-8')[:PLAYER_BYTES].decode('utf-8', 'ignore').strip()
 
 
 def parse_query(query):
@@ -115,8 +141,9 @@ def parse_query(query):
 
 
 def parse_extra(query):
-    """{part, tick} of a desync report's upload (optional; a launcher of an older release sends neither): part 1..9,
-    tick the first desync step; ReportError 400 for a bad one."""
+    """{part, tick, player, steam_user} of a report's upload (all optional; older launchers send none): part 1..9,
+    tick the first desync step, player/steam_user the reporter's display/Steam username (opt-out); ReportError 400
+    for bad part/tick."""
     out = {}
     for key, top in (('part', 9), ('tick', 10 ** 9)):
         values = query.get(key)
@@ -127,6 +154,12 @@ def parse_extra(query):
         if value > top or value < (1 if key == 'part' else 0):
             raise ReportError(400, 'bad_request', f'{key}: a whole number up to {top}')
         out[key] = value
+    for key in ('player', 'steam_user'):
+        vals = query.get(key)
+        if vals:
+            cleaned = clean_player(vals[0])
+            if cleaned:
+                out[key] = cleaned
     return out
 
 
@@ -262,6 +295,8 @@ class ReportStore:
             meta = ReportMeta(code=code, at=now, game=game, release=release, slot=slot, kind=kind, note=note,
                               names=names, auto=auto, size=length, sha256=expect_sha, date=date,
                               part=int((extra or {}).get('part') or 0), tick=(extra or {}).get('tick'),
+                              player=clean_player((extra or {}).get('player') or ''),
+                              steam_user=clean_player((extra or {}).get('steam_user') or ''),
                               log_token=secrets.token_hex(16))
             (target / 'meta.json').write_text(json.dumps({**meta.row(), 'log_token': meta.log_token}, indent=2) + '\n',
                                               encoding='utf-8')
@@ -277,6 +312,8 @@ class ReportStore:
                     self.by_game.setdefault(game, []).append((now, slot, kind))
             self.log(f'master: report {code} stored ({length >> 10} KiB, game {game or "-"}, slot {slot}, {kind}'
                      + (f' part {meta.part}' if meta.part else '') + (f' step {meta.tick}' if meta.tick is not None else '')
+                     + (f', player {meta.player}' if meta.player else '')
+                     + (f', steam {meta.steam_user}' if meta.steam_user and meta.steam_user != meta.player else '')
                      + (', auto)' if auto else ')'))
             return meta
         finally:

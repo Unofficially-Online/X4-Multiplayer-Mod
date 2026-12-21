@@ -2065,6 +2065,10 @@ class NetHelper:
             if notice is not None:
                 notice.close()
 
+    def steam_username(self):
+        from . import playername
+        return playername.steam_username(own_lobby=True)
+
     def icon(self):
         """The library entry's icon: X4's own (its exe in the installation; nothing of it is copied)."""
         try:
@@ -2101,6 +2105,13 @@ class NetHelper:
     def run(self):
         pipes = TextPipes(self.prefix, self.answer, (*LEGACY_NAMES, *TEXT_NAMES), log=self.log)
         self.log(f'helper ready (pid {os.getpid()}, kit {self.kit_dir}, release {self.kit.release})')
+        try:
+            from . import playername
+            pname, psource = self.flow.player_name()
+            sname = pname if psource == 'steam' else self.steam_username()
+            self.log(playername.identity_line(name=pname, steam_name=sname, prefix='helper'))
+        except Exception:   # noqa: BLE001 - identity log never disrupts helper startup
+            pass
         steam_at = prepare_at = view_at = 0.0
         tidying = threading.Thread(target=self.tidy, name='netplay-tidy', daemon=True)
         tidying.start()   # the sessions an upgrade set aside put back (a rename; nothing is made or built at the start)

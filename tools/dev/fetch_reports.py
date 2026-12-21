@@ -86,14 +86,17 @@ def index_rows(target, data=DATA, run=subprocess.run):
     return rows
 
 
-def matching(rows, date='', release='', desyncs=False, auto=None, game=''):
+def matching(rows, date='', release='', desyncs=False, auto=None, game='', player=''):
     out = []
+    needle = player.strip().casefold()
     for row in rows:
         if date and row.get('date') != date:
             continue
         if release and row.get('release') != release:
             continue
         if game and row.get('game') != game:
+            continue
+        if needle and needle not in str(row.get('player') or '').casefold() and needle not in str(row.get('steam_user') or '').casefold():
             continue
         if desyncs and not (row.get('kind') == 'desync' or row.get('desync')):
             continue
@@ -123,8 +126,15 @@ def row_line(row, logs=()):
     elif row.get('part') or row.get('tick') is not None:
         extra = (f'  part {row.get("part")}' if row.get('part') else '') + \
             (f'  desync step {row.get("tick")}' if row.get('tick') is not None else '')
+    player = ''
+    if row.get('player'):
+        player = f'  by {row["player"]}'
+        if row.get('steam_user') and row['steam_user'] != row['player']:
+            player += f' (steam:{row["steam_user"]})'
+    elif row.get('steam_user'):
+        player = f'  by steam:{row["steam_user"]}'
     return (f'{row.get("date", "?")}  {row["code"]:<19} {row.get("kind", "?"):<8} {"auto" if row.get("auto") else "hand":<4} '
-            f'game {row.get("game") or "-":<16} slot {row.get("slot", 0)}  {row.get("release", "?")}  '
+            f'game {row.get("game") or "-":<16} slot {row.get("slot", 0)}{player}  {row.get("release", "?")}  '
             f'{int(row.get("size") or 0) >> 10} KiB{extra}{note}')
 
 
@@ -305,8 +315,15 @@ def summary(folder, out=print):
     inside = read_json(files / 'report.json') or {}
     out(f'== {meta.get("code", folder.name)}  {meta.get("kind", inside.get("kind", "?"))}'
         f'{" (auto)" if meta.get("auto") else ""}  {meta.get("date", "")}')
+    player = meta.get('player') or inside.get('player') or ''
+    steam_user = meta.get('steam_user') or inside.get('steam_user') or ''
+    who = ''
+    if player:
+        who = f'  player {player}' + (f' (steam: {steam_user})' if steam_user and steam_user != player else '')
+    elif steam_user:
+        who = f'  steam {steam_user}'
     out(f'release {meta.get("release") or inside.get("release")}  game {meta.get("game") or inside.get("game") or "-"}  '
-        f'slot {meta.get("slot", inside.get("slot"))}')
+        f'slot {meta.get("slot", inside.get("slot"))}{who}')
     if meta.get('note') or inside.get('note'):
         out(f'note: {meta.get("note") or inside.get("note")}')
     if inside.get('scrubbed'):
@@ -659,6 +676,7 @@ def main(argv=None, run=subprocess.run, out=print):
     listing.add_argument('--date', default='')
     listing.add_argument('--release', default='')
     listing.add_argument('--game', default='')
+    listing.add_argument('--player', default='', help='filter by reporter username or Steam name (case-insensitive substring)')
     listing.add_argument('--desyncs', action='store_true', help='desync reports and relay files of desynced games only')
     kind = listing.add_mutually_exclusive_group()
     kind.add_argument('--auto', action='store_true', help='automatic reports only')
@@ -698,7 +716,7 @@ def main(argv=None, run=subprocess.run, out=print):
     rows, logs = split_logs(index_rows(args.ssh, args.data, run))
     if args.command == 'list':
         auto = True if args.auto else False if args.manual else None
-        found = matching(rows, args.date, args.release, args.desyncs, auto, args.game)
+        found = matching(rows, args.date, args.release, args.desyncs, auto, args.game, args.player)
         for row in found[-args.last:]:
             out(row_line(row, logs.get(row['code'], ())))
         out(f'{len(found)} of {len(rows)} rows')

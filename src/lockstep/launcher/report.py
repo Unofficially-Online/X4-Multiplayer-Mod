@@ -81,6 +81,7 @@ EMAIL = re.compile(r'(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,
 TOKEN = re.compile(r'(?i)((?:token|secret|ticket)\W{0,3})([0-9a-f]{32})')
 CHAT_ROW = re.compile(r'NATIVE_GATE (?:CHAT|CHAT_EVENT|CHAT_LOCAL) ')
 CHAT_FIELD = re.compile(r'\b(name|old|text)=\S*')
+CHAT_TEXT_FIELD = re.compile(r'\btext=\S*')
 # A join code (master/codes.py: XXXX-XXXX of 32 letters and digits) and a LAN invite (lobby.CODE: X4MP-<ip>-<port>-<hex>):
 # what lets a stranger into the game. Never sent (the page logs a typed one: netplay.describe JOINCODE).
 JOIN_CODE = re.compile(r'(?<![A-Za-z0-9-])[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}(?![A-Za-z0-9-])')
@@ -134,12 +135,20 @@ def searched_name(name):
 class Scrubber:
     """Takes personal data out of a text (apply), counting what it took (counts)."""
 
-    def __init__(self, user_names=(), pc_names=(), home='', keep_ips=(), names=False, players=None, games=()):
+    def __init__(self, user_names=(), pc_names=(), home='', keep_ips=(), names=False, players=None, games=(),
+                 keep_usernames=False):
         self.home = str(home or '')
-        self.users = [word(name) for name in dict.fromkeys(user_names) if name and len(name) >= 2]
+        self.keep_usernames = bool(keep_usernames)
+        self.names = bool(names)
+        self.preserved_users = set()
+        if self.keep_usernames or self.names:
+            for pname in dict(players or {}):
+                if isinstance(pname, str) and pname.strip():
+                    self.preserved_users.add(pname.strip().casefold())
+        self.users = [word(name) for name in dict.fromkeys(user_names)
+                      if name and len(name) >= 2 and name.strip().casefold() not in self.preserved_users]
         self.pcs = [word(name) for name in dict.fromkeys(pc_names) if name and len(name) >= 2]
         self.keep = set(keep_ips)
-        self.names = names
         self.ips = {}
         self.counts = {}
         self.players = {}            # name -> its replacement (slot-K, name-N)
@@ -242,6 +251,8 @@ class Scrubber:
         if self.names or not CHAT_ROW.search(line):
             return line
         self.count('chat')
+        if self.keep_usernames:
+            return CHAT_TEXT_FIELD.sub('text=-', line)
         return CHAT_FIELD.sub(lambda m: f'{m.group(1)}=-', line)
 
     def apply(self, text):
@@ -252,13 +263,14 @@ class Scrubber:
             text, found = JOIN_CODE.subn('<code>', text)
             self.count('code', found)
         if not self.names:
-            self.learn_rows(text)
+            if not self.keep_usernames:
+                self.learn_rows(text)
             if 'NATIVE_GATE CHAT' in text:
                 text = '\n'.join(self.chat(line) for line in text.split('\n'))
             if 'COMPANY_NAME' in text:   # a company's name a player typed (factions mode)
                 text, found = COMPANY_ROW.subn(lambda m: f'{m.group(1)}company-{m.group(2)}', text)
                 self.count('player', found)
-            if 'native_gate_chat_name' in text:
+            if not self.keep_usernames and 'native_gate_chat_name' in text:
                 text, found = CHAT_NAME_SETTING.subn(lambda m: m.group(1) + "'<player>'", text)
                 self.count('player', found)
             if 'name=' in text:
@@ -274,7 +286,7 @@ class Scrubber:
                     self.count('user', found)
                     text = re.sub(re.escape(spelled), lambda _m: '%USERPROFILE%', text, flags=re.IGNORECASE)
         text = USERS_PATH.sub(self.users_path, text)
-        if not self.names:   # after the paths: a player called as the PC's user keeps %USERPROFILE% in a path
+        if not self.names and not self.keep_usernames:   # after the paths: a player called as the PC's user keeps %USERPROFILE% in a path
             text = self.scrub_players(text)
         for pattern in self.users:
             text, found = pattern.subn('<user>', text)
@@ -295,7 +307,7 @@ class Scrubber:
         return text
 
 
-def this_pc_scrubber(keep_ips=(), names=False, env=os.environ):
+def this_pc_scrubber(keep_ips=(), names=False, env=os.environ, keep_usernames=False, extra_players=()):
     """A Scrubber for this PC: its user name (USERNAME and the profile folder's name), its names, its home folder."""
     home = env.get('USERPROFILE') or os.path.expanduser('~')
     users = [env.get('USERNAME', ''), Path(home).name if home else '']
@@ -305,8 +317,9 @@ def this_pc_scrubber(keep_ips=(), names=False, env=os.environ):
     except Exception:   # noqa: BLE001 - no user name known: the paths are still scrubbed by their shape
         pass
     pcs = [env.get('COMPUTERNAME', ''), socket.gethostname().split('.')[0]]
+    players = {**{name: None for name in own_names(env)}, **{name: None for name in extra_players if name}, **KNOWN_PLAYERS}
     return Scrubber(user_names=users, pc_names=pcs, home=home if len(home) > 3 else '', keep_ips=keep_ips, names=names,
-                    players={**{name: None for name in own_names(env)}, **KNOWN_PLAYERS}, games=KNOWN_GAMES)
+                    players=players, games=KNOWN_GAMES, keep_usernames=keep_usernames)
 
 
 def own_names(env=os.environ):
@@ -712,17 +725,37 @@ class Bundle:
 
     def finish(self, meta, extra=None, summary=None):
         manifest = self.manifest
+        reporter_player = str(meta.get('player') or '').strip() if isinstance(meta.get('player'), str) else ''
+        reporter_steam = str(meta.get('steam_user') or '').strip() if isinstance(meta.get('steam_user'), str) else ''
         if summary is not None:   # small, never refused by the cap (written as report.json is)
             from . import reportsummary
-            self.writer.zip.writestr('summary.json', self.scrubber.apply(reportsummary.text(summary)))
+            clean_summary = {k: v for k, v in summary.items() if k not in ('player', 'steam_user')}
+            scrubbed_summary = self.scrubber.apply(reportsummary.text(clean_summary))
+            if reporter_player or reporter_steam:
+                sobj = json.loads(scrubbed_summary)
+                if reporter_player:
+                    sobj['player'] = reporter_player
+                if reporter_steam:
+                    sobj['steam_user'] = reporter_steam
+                scrubbed_summary = reportsummary.text(sobj)
+            self.writer.zip.writestr('summary.json', scrubbed_summary)
         manifest.scrubbed = dict(self.scrubber.counts)
+        clean_meta = {k: v for k, v in meta.items() if k not in ('player', 'steam_user')}
         report = {'kind': 'x4online-report', 'version': 1, 'made': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                  **meta, 'names_included': self.scrubber.names, 'scrubbed': manifest.scrubbed, 'files': manifest.files,
+                  **clean_meta, 'names_included': self.scrubber.names, 'scrubbed': manifest.scrubbed, 'files': manifest.files,
                   'left_out': manifest.left_out, 'runs': manifest.runs, **(extra or {}),
                   'system': {'os': platform.platform(terse=True), 'python': sys.version.split()[0]}}
-        # the player's note and the reasons of left_out (an error's path) through the scrubber too
-        self.writer.zip.writestr('report.json', self.scrubber.apply(json.dumps(report, indent=1, ensure_ascii=False,
-                                                                               default=str)))
+        # the player's note and the reasons of left_out (an error's path) through the scrubber too; the reporter's
+        # own display/Steam username (when not opted out) is kept cleanly on top-level 'player' / 'steam_user'
+        scrubbed_json = self.scrubber.apply(json.dumps(report, indent=1, ensure_ascii=False, default=str))
+        if reporter_player or reporter_steam:
+            obj = json.loads(scrubbed_json)
+            if reporter_player:
+                obj['player'] = reporter_player
+            if reporter_steam:
+                obj['steam_user'] = reporter_steam
+            scrubbed_json = json.dumps(obj, indent=1, ensure_ascii=False, default=str)
+        self.writer.zip.writestr('report.json', scrubbed_json)
         self.writer.close()
         manifest.zip_bytes = self.out.stat().st_size
         return manifest
@@ -954,11 +987,16 @@ def show_in_explorer(path):
 
 
 def send_with(master, path, meta, names=False, auto=False, rate=None):
-    """master.send_report for a report's meta: the desync's step and the part (a desync report) go along when known
-    (a master of an older release ignores them); rate: bytes a second at most (an upload while a game runs)."""
+    """master.send_report for a report's meta: the desync's step, the part (a desync report), and the reporter's
+    username / Steam name (opt-out) go along when known (a master of an older release ignores them); rate: bytes a
+    second at most (an upload while a game runs)."""
     more = {}
     extra = {name: meta[key] for key, name in (('part', 'part'), ('desync_tick', 'tick'))
              if isinstance(meta.get(key), int) and not isinstance(meta.get(key), bool)}
+    for key in ('player', 'steam_user'):
+        val = meta.get(key)
+        if isinstance(val, str) and val.strip():
+            extra[key] = val.strip()
     if extra:
         more['extra'] = extra
     if rate:
@@ -979,7 +1017,7 @@ class Outcome:
 
 
 def make_and_send(sources, meta, names=False, master=None, master_url='', work=None, log=print,
-                  desktop=None, show=None, errors=(OSError,)):
+                  desktop=None, show=None, errors=(OSError,), keep_usernames=None):
     """The whole Send report: collect into work/, send to `master` (a MasterClient or None). A server is configured
     (master_url) and did not answer or take it: the report is KEPT in the queue (.local/reports/queue, a 'manual' entry,
     send_queue sends it when the server answers: at the next start or within RETRY_S; 18 Dec, a Send report from a
@@ -991,7 +1029,10 @@ def make_and_send(sources, meta, names=False, master=None, master_url='', work=N
     work.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime('%Y%m%d-%H%M%S')
     zip_path = work / f'X4-Online-report-{stamp}.zip'
-    scrubber = this_pc_scrubber(keep_ips=master_addresses(master_url), names=names)
+    keep_names = bool(meta.get('player') or meta.get('steam_user')) if keep_usernames is None else bool(keep_usernames)
+    extras = [meta.get('player'), meta.get('steam_user')] if keep_names else ()
+    scrubber = this_pc_scrubber(keep_ips=master_addresses(master_url), names=names,
+                                keep_usernames=keep_names, extra_players=extras)
     manifest = collect(sources, zip_path, meta, scrubber)
     log(f'report: {zip_path.name} made ({manifest.summary()}; taken out: '
         f'{", ".join(f"{k} {v}" for k, v in sorted(manifest.scrubbed.items())) or "nothing"})')
@@ -1066,23 +1107,25 @@ def load_settings(folder):
     settings = {'auto': data.get('send') is True if current else True,
                 'notice_release': str(data.get('notice_release') or ''),
                 'last': data.get('last') if isinstance(data.get('last'), dict) else None,
-                'host': data.get('host') is not False}   # "Send problem data to the host" (hostreports.py): on unless turned off
+                'host': data.get('host') is not False,              # "Send problem data to the host" (hostreports.py): on unless turned off
+                'report_name': data.get('report_name') is not False}  # "Include username in reports": on unless turned off
     if found and not current:
         save_settings(folder, settings)   # the update: on, once, at the new version
     return settings
 
 
 def save_settings(folder, settings):
-    """The settings as load_settings gives them, written as {'version', 'send', 'notice_release', 'last', 'host'} (no
-    'auto' key). 'saved_auto' (a test rig's launcher, X4MP_AUTO_REPORTS=0: its 'auto' is off in memory only) is the
-    player's value to write instead, so a rig never turns a profile's sending off."""
+    """The settings as load_settings gives them, written as {'version', 'send', 'notice_release', 'last', 'host',
+    'report_name'} (no 'auto' key). 'saved_auto' (a test rig's launcher, X4MP_AUTO_REPORTS=0: its 'auto' is off in
+    memory only) is the player's value to write instead, so a rig never turns a profile's sending off."""
     if folder is None:
         return
     send = settings['saved_auto'] if 'saved_auto' in settings else settings.get('auto')
     data = {'version': SETTINGS_VERSION, 'send': send is True,
             'notice_release': str(settings.get('notice_release') or ''),
             'last': settings.get('last') if isinstance(settings.get('last'), dict) else None,
-            'host': settings.get('host') is not False}
+            'host': settings.get('host') is not False,
+            'report_name': settings.get('report_name') is not False}
     try:
         Path(folder).mkdir(parents=True, exist_ok=True)
         path = Path(folder) / SETTINGS
@@ -1352,7 +1395,11 @@ def pack_entry_logs(path, entry, log=print):
         if item.get('file') or item.get('gone'):
             continue
         target = log_file(path, k)
-        scrubber = seeded(this_pc_scrubber(keep_ips=set(keep), names=bool(entry.get('names'))), entry.get('ips'))
+        keep_names = bool(entry.get('keep_usernames'))
+        entry_meta = entry.get('meta') if isinstance(entry.get('meta'), dict) else {}
+        extras = [entry_meta.get('player'), entry_meta.get('steam_user')] if keep_names else ()
+        scrubber = seeded(this_pc_scrubber(keep_ips=set(keep), names=bool(entry.get('names')),
+                                           keep_usernames=keep_names, extra_players=extras), entry.get('ips'))
         began = time.time()
         try:
             if item.get('head') and (log_head(item['src']) != item['head']
@@ -1379,42 +1426,46 @@ def logs_left(entry):
     return [item for item in entry.get('logs') or () if not item.get('gone') and not item.get('done')]
 
 
-def queue_report(sources, meta, master_url='', log=print, logs=None):
+def queue_report(sources, meta, master_url='', log=print, logs=None, keep_usernames=None):
     """An auto report into the queue (.local/reports/queue/<time>-<kind>-<pid>.zip and its .json): made now, while the
     game folder is fresh, sent by send_queue when nobody plays. The chat never goes into an auto report. logs:
     report_logs' logs (default: those of sources), packed and sent after the zip."""
     kind = meta.get('kind') if meta.get('kind') in AUTO_KINDS else 'ended'
     zip_path = queue_path(queue_folder(sources.local), kind)
     keep = master_addresses(master_url)
-    scrubber = seeded(this_pc_scrubber(keep_ips=keep, names=False), sources.ips)
+    keep_names = bool(meta.get('player') or meta.get('steam_user')) if keep_usernames is None else bool(keep_usernames)
+    extras = [meta.get('player'), meta.get('steam_user')] if keep_names else ()
+    scrubber = seeded(this_pc_scrubber(keep_ips=keep, names=False, keep_usernames=keep_names, extra_players=extras), sources.ips)
     logs = report_logs(sources, dict(sources.log_from)) if logs is None else logs
 
     def make(path):
         manifest = collect(sources, path, {**meta, 'kind': kind, 'auto': True}, scrubber)
         return {'meta': {**meta, 'kind': kind}, 'made': time.time(), 'tries': 0, 'next_at': 0,
-                'what': manifest.summary(), 'keep_ips': sorted(keep), 'logs': pending_logs(logs),
-                'ips': scrubbed_ips(scrubber)}, manifest
+                'what': manifest.summary(), 'keep_ips': sorted(keep), 'keep_usernames': keep_names,
+                'logs': pending_logs(logs), 'ips': scrubbed_ips(scrubber)}, manifest
     manifest = make_queued(zip_path, make)
     log(f'report: auto report {zip_path.name} queued ({manifest.summary()}'
         + (f'; the whole X4 log{"s" if len(logs) > 1 else ""} after it' if logs else '') + ')')
     return zip_path
 
 
-def queue_desync(sources, meta, tick, part=1, sent=(), window_at=None, master_url='', log=print, logs=()):
+def queue_desync(sources, meta, tick, part=1, sent=(), window_at=None, master_url='', log=print, logs=(), keep_usernames=None):
     """One part of a desync report into the queue (collect_desync), to be sent at once (send_entry with a rate) while
     the game runs; one the master does not take now waits in the queue as any auto report. logs: report_logs' logs,
     packed now (pack_entry_logs) and sent after the zip. Returns (zip path, entry, info)."""
     zip_path = queue_path(queue_folder(sources.local), 'desync')
     keep = master_addresses(master_url)
-    scrubber = seeded(this_pc_scrubber(keep_ips=keep, names=False), sources.ips)
+    keep_names = bool(meta.get('player') or meta.get('steam_user')) if keep_usernames is None else bool(keep_usernames)
+    extras = [meta.get('player'), meta.get('steam_user')] if keep_names else ()
+    scrubber = seeded(this_pc_scrubber(keep_ips=keep, names=False, keep_usernames=keep_names, extra_players=extras), sources.ips)
     meta = {**meta, 'kind': 'desync', 'part': part, 'desync_tick': tick}
     entry = {}
 
     def make(path):
         manifest, info = collect_desync(sources, path, {**meta, 'auto': True}, scrubber, tick, part, sent, window_at)
         entry.update({'meta': meta, 'made': time.time(), 'tries': 0, 'next_at': 0, 'what': manifest.summary(),
-                      'live': True, 'census': info['census'], 'keep_ips': sorted(keep), 'logs': pending_logs(logs),
-                      'ips': scrubbed_ips(scrubber)})
+                      'live': True, 'census': info['census'], 'keep_ips': sorted(keep), 'keep_usernames': keep_names,
+                      'logs': pending_logs(logs), 'ips': scrubbed_ips(scrubber)})
         pack_entry_logs(path.with_suffix('.zip'), entry, log)
         return entry, (manifest, info)
     manifest, info = make_queued(zip_path, make)
@@ -1438,16 +1489,17 @@ def keep_manual(local, zip_path, meta, manifest, names=False, master_url=''):
     return target
 
 
-def queue_logs(local, code, token, meta, logs, names=False, master_url='', log=print):
+def queue_logs(local, code, token, meta, logs, names=False, master_url='', log=print, keep_usernames=None):
     """The whole logs of a report sent already (Send report): a queue entry with the code and no zip to send (an
     empty zip holds its place), so the queue sends them as any auto report's. Returns its path."""
     zip_path = queue_path(queue_folder(local), 'logs')
+    keep_names = bool(meta.get('player') or meta.get('steam_user')) if keep_usernames is None else bool(keep_usernames)
 
     def make(path):
         with zipfile.ZipFile(path, 'w'):
             pass
         return {'meta': meta, 'made': time.time(), 'tries': 0, 'next_at': 0, 'what': f'the whole log of {code}',
-                'code': code, 'log_token': token, 'manual': True, 'names': bool(names),
+                'code': code, 'log_token': token, 'manual': True, 'names': bool(names), 'keep_usernames': keep_names,
                 'keep_ips': sorted(master_addresses(master_url)), 'logs': pending_logs(logs)}, None
     make_queued(zip_path, make)
     log(f'report: the whole X4 log{"s" if len(logs) > 1 else ""} of {code} queued')

@@ -1283,6 +1283,10 @@ class LobbyBackend(netplay.Backend):
     def player_name(self):
         return player_name(self.o, self.game.profile_id)
 
+    def steam_username(self):
+        from . import playername
+        return playername.steam_username(own_lobby=getattr(self.o, 'own_lobby', not getattr(self.o, 'lane', 0)))
+
     def chat_keys_view(self):
         """The page's "Chat key" row (chatkeys.page_view): the keys that open this player's chat at the next start."""
         from . import chatkeys
@@ -1993,6 +1997,13 @@ def run_once(o, log=print, kept=None):
         flow.state.stick(restarted=f'Restarted into the multiplayer profile for {restarted}'[:netplay.LINE_MAX_CHARS])
     log(f'lobby: kit {kit.kind} {kit.root or session.ROOT}, release {kit.release}, master '
         f'{"none (LAN only)" if not o.master_url else "configured"}')
+    try:
+        from . import playername
+        pname, psource = player_name(o, lobby_game.profile_id)
+        sname = pname if psource == 'steam' else playername.steam_username(getattr(o, 'own_lobby', not getattr(o, 'lane', 0)))
+        log(playername.identity_line(name=pname, steam_name=sname))
+    except Exception:   # noqa: BLE001
+        pass
     pump = Pump(lobby_game, flow, o.state_mirror, log, kit=kit)
     relay = None
     relay_log = None

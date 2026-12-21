@@ -1590,6 +1590,18 @@ class ReportViews(unittest.TestCase):
     """Send report (docs/NETPLAY.md, "Problem reports") on the start, error and in-session views."""
     start, show, logs, requests, clean = Views.start, Views.show, Views.logs, Views.requests, Views.clean
 
+    def test_report_username_toggle_on_start_view(self):
+        lua, g = self.start()
+        drawn = self.show(lua, g, "{stamp = 1, phase = 'idle', lines = {}, "
+                                  "report_name = {on = true, name = 'SteamPilot'}}")
+        self.clean(g)
+        self.assertIn('Include username in reports', drawn.texts())
+        drawn.press('On')
+        drawn = self.show(lua, g, "{stamp = 2, phase = 'idle', lines = {}, "
+                                  "report_name = {on = false, name = 'SteamPilot'}}")
+        drawn.press('Off')
+        self.assertEqual(self.requests(g), ['REPORTNAME|0', 'REPORTNAME|1'])
+
     def test_send_report_and_the_automatic_setting_on_the_start_view(self):
         lua, g = self.start()
         state = ("{stamp = 1, phase = 'idle', lines = {}, report_auto = {on = true, notice = true, "

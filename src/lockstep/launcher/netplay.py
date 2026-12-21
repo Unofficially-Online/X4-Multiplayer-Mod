@@ -65,6 +65,8 @@ MOD_FOLDER = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\- ]{0,79}')
 # unless the player turns it off, since 0.27.0); REPORTNOTICE: the player has read the page's line about it (no line is
 # shown any more: kept for older pages). HOSTREPORT|<0/1>: the page's "Send problem data to the host" (hostreports.py: on
 # unless the player turns it off); OPENHOSTREPORTS: the host's folder of the players' records (Explorer).
+# REPORTNAME|<0/1>: the page's "Include username in reports" (on unless the player turns it off: attaches the player's
+# display / Steam username to problem reports and preserves usernames in reported logs).
 REPORT_KINDS = ('manual', 'error', 'ended', 'desync', 'session')
 REPORT_NOTE_MAX_BYTES = 150
 AUTO_REPORTS_VARIABLE = 'X4MP_AUTO_REPORTS'   # 0: no automatic reports in this launcher (test rigs), whatever the page says
@@ -412,7 +414,7 @@ def parse_request(text):
         if len(note.encode('utf-8')) > 3 * REPORT_NOTE_MAX_BYTES:
             return None
         return Request('REPORT', on=names.strip() == '1', about=about.strip(), text=note.strip())
-    if kind in ('AUTOREPORT', 'HOSTREPORT'):
+    if kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME'):
         if fields.strip() not in ('0', '1'):
             return None
         return Request(kind, on=fields.strip() == '1')
@@ -499,7 +501,7 @@ def request_text(request):
         return f'STEAMPLAY|{1 if request.on else 0}'
     if request.kind == 'REPORT':
         return f'REPORT|{1 if request.on else 0}|{request.about}|{request.text}'
-    if request.kind in ('AUTOREPORT', 'HOSTREPORT'):
+    if request.kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME'):
         return f'{request.kind}|{1 if request.on else 0}'
     return request.kind
 
@@ -1762,6 +1764,8 @@ class Flow:
             self.log(f'netplay: the name could not be kept: {error}')
             return
         self.show_player_name()
+        if getattr(self, 'report_settings', None) is not None and self.report_folder() is not None:
+            self.publish_report_name()
         threading.Thread(target=self.show_saved_games, name='netplay-saved-games', daemon=True).start()
 
     # the keys that open this player's chat (chatkeys.py): the page's "Chat key" row and CHATKEY|<text>
@@ -2286,6 +2290,9 @@ class Flow:
             return
         if request.kind == 'HOSTREPORT':
             self.set_host_reports(request.on)
+            return
+        if request.kind == 'REPORTNAME':
+            self.set_report_name(request.on)
             return
         if request.kind == 'OPENHOSTREPORTS':
             self.open_host_reports()
@@ -2961,10 +2968,12 @@ class Flow:
                         'kind': request.about or 'manual', 'note': report.clean_note(request.text),
                         'phase': self.state.phase, 'desync_tick': self.desync_tick,
                         'others_reported': sorted(self.others_reported)}
+                self.attach_report_identity(meta)
                 master, _note = self.master()
                 outcome = report.make_and_send(sources, meta, names=request.on, master=master,
                                                master_url=self.config.master_url or '', log=self.log,
-                                               errors=master_error_types(self.net))
+                                               errors=master_error_types(self.net),
+                                               keep_usernames=self.report_name_on())
                 result = self.report_result(outcome)
                 if outcome.state == 'sent':
                     self.send_whole_logs(sources, meta, outcome, request.on)
@@ -2985,7 +2994,8 @@ class Flow:
         if not logs or not outcome.token:
             return
         path = report.queue_logs(sources.local, outcome.code, outcome.token, {**meta, 'kind': 'manual'}, logs,
-                                 names=names, master_url=self.config.master_url or '', log=self.log)
+                                 names=names, master_url=self.config.master_url or '', log=self.log,
+                                 keep_usernames=self.report_name_on())
 
         def send():
             from . import rejoin
@@ -3045,6 +3055,7 @@ class Flow:
         if folder is None:   # a launcher without logs to send: no setting, no notice
             return
         self.publish_report_auto()
+        self.publish_report_name()
         if folder is not None:
             threading.Thread(target=self.auto_sender, name='netplay-auto-report', daemon=True).start()
 
@@ -3088,6 +3099,66 @@ class Flow:
         self.publish_report_auto()
         self.auto_wake.set()
 
+    def report_name_on(self):
+        settings = getattr(self, 'report_settings', None)
+        return not (isinstance(settings, dict) and settings.get('report_name') is False)
+
+    def steam_username(self):
+        name, source = self.player_name()
+        if source == 'steam' and name:
+            return name
+        read = getattr(self.backend, 'steam_username', None)
+        try:
+            return str(read() or '') if callable(read) else ''
+        except Exception:   # noqa: BLE001
+            return ''
+
+    def log_identity(self, slot=None, role=''):
+        from . import playername
+        name, source = self.player_name()
+        steam_name = name if source == 'steam' else self.steam_username()
+        self.log(playername.identity_line(name=name, steam_name=steam_name, slot=slot, role=role))
+
+    def publish_report_name(self):
+        settings = self.report_settings
+        name = self.player_name()[0] or self.steam_username() or ''
+        self.state.stick(report_name={'on': settings.get('report_name') is not False, 'name': name})
+
+    def set_report_name(self, on):
+        """REPORTNAME|0/1: the page's "Include username in reports" (on by default, opt-out)."""
+        from . import report
+        self.report_settings['report_name'] = bool(on)
+        report.save_settings(self.report_folder(), self.report_settings)
+        self.log(f'netplay: username in reports {"on" if on else "off"}')
+        self.publish_report_name()
+
+    def report_player_name(self):
+        """The reporter's multiplayer / Steam display username for reports, or '' when opted out or unnamed."""
+        from . import playername
+        if not self.report_name_on():
+            return ''
+        return playername.clean(self.player_name()[0] or self.steam_username() or '')
+
+    def report_steam_user(self):
+        """The reporter's Steam PersonaName for reports, or '' when opted out or unknown."""
+        from . import playername
+        if not self.report_name_on():
+            return ''
+        name, source = self.player_name()
+        if source == 'steam' and name:
+            return playername.clean(name)
+        return playername.clean(self.steam_username() or '')
+
+    def attach_report_identity(self, meta):
+        """Attach `player` and `steam_user` to report metadata when not opted out."""
+        pname = self.report_player_name()
+        suser = self.report_steam_user()
+        if pname:
+            meta['player'] = pname
+        if suser:
+            meta['steam_user'] = suser
+        return meta
+
     def seen_report_notice(self):
         from . import report
         self.report_settings['notice_release'] = str(self.config.release)
@@ -3120,6 +3191,7 @@ class Flow:
         meta = {'release': self.config.release, 'game': game.get('game_id') or '', 'slot': game.get('slot') or 0,
                 'kind': kind, 'note': '', 'phase': self.state.phase, 'desync_tick': self.desync_tick,
                 'others_reported': sorted(self.others_reported)}
+        self.attach_report_identity(meta)
         if kind == 'ended' and getattr(self, 'end_why', ''):   # X4 ended from outside (game_over): the why line
             meta['exit_why'] = self.end_why
         job = self.desync_job
@@ -3134,7 +3206,8 @@ class Flow:
         def make():
             report.low_priority()
             try:
-                report.queue_report(sources, meta, self.config.master_url or '', log=self.log)
+                report.queue_report(sources, meta, self.config.master_url or '', log=self.log,
+                                    keep_usernames=self.report_name_on())
             except Exception as error:   # noqa: BLE001 - an automatic report never disturbs the game
                 self.log(f'netplay: the automatic report was not made: {type(error).__name__}: {error}')
             self.auto_wake.set()
@@ -3211,9 +3284,10 @@ class Flow:
 
     def desync_meta(self, job):
         game = job.game
-        return {'release': self.config.release, 'game': game.get('game_id') or '', 'slot': game.get('slot') or 0,
+        meta = {'release': self.config.release, 'game': game.get('game_id') or '', 'slot': game.get('slot') or 0,
                 'note': '', 'phase': 'session', 'source': job.source, 'seen_at': round(job.seen_at, 3),
                 'sync_view': job.row, 'others_reported': sorted(self.others_reported)}
+        return self.attach_report_identity(meta)
 
     def desync_sources(self, job):
         sources = self.report_sources()
@@ -3235,7 +3309,8 @@ class Flow:
         try:
             whole = report.report_logs(sources) if logs else ()
             path, entry, info = report.queue_desync(sources, meta, job.tick, part, sorted(job.census_sent), window_at,
-                                                    self.config.master_url or '', log=self.log, logs=whole)
+                                                    self.config.master_url or '', log=self.log, logs=whole,
+                                                    keep_usernames=self.report_name_on())
             job.queued.append(path.name)
             job.ips = list(entry.get('ips') or job.ips)
             for item in entry.get('logs') or ():
@@ -3638,6 +3713,7 @@ class Flow:
 
     def begin_session(self, start):
         """A job's session starts: the backend takes it from starts."""
+        self.log_identity(slot=getattr(start, 'slot', None))
         try:
             self.host_session(start)
         except Exception as error:   # noqa: BLE001 - the records to the host never hold the game

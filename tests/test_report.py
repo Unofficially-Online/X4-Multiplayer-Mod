@@ -471,17 +471,19 @@ class Queue(unittest.TestCase):
         self.assertEqual(len(report.queued(self.local, now=time.time() + report.CLAIM_STALE_S + 5)), 1)   # it died
 
     def test_settings_default_on(self):
-        # developer sending on by default again (0.27.0); problem data to the host (hostreports.py) on unless turned off
+        # developer sending on by default again (0.27.0); host data & reporter username on unless turned off
         self.assertEqual(report.load_settings(self.local), {'auto': True, 'notice_release': '', 'last': None,
-                                                            'host': True})
+                                                            'host': True, 'report_name': True})
         self.assertFalse((self.local / report.SETTINGS).exists())   # nothing written without a file
         report.save_settings(self.local, {'auto': True, 'notice_release': 'r1', 'last': None})
         self.assertTrue(report.load_settings(self.local)['auto'])
         self.assertEqual(json.loads((self.local / report.SETTINGS).read_text(encoding='utf-8')),
                          {'version': report.SETTINGS_VERSION, 'send': True, 'notice_release': 'r1', 'last': None,
-                          'host': True})
-        report.save_settings(self.local, {'auto': True, 'notice_release': 'r1', 'last': None, 'host': False})
+                          'host': True, 'report_name': True})
+        report.save_settings(self.local, {'auto': True, 'notice_release': 'r1', 'last': None, 'host': False,
+                                          'report_name': False})
         self.assertFalse(report.load_settings(self.local)['host'])
+        self.assertFalse(report.load_settings(self.local)['report_name'])
         report.save_settings(self.local, {'auto': False, 'notice_release': 'r1', 'last': None})
         self.assertFalse(report.load_settings(self.local)['auto'])   # an off at the new version is kept
         self.assertFalse(report.load_settings(self.local)['auto'])   # and stays so at every later start
@@ -492,10 +494,11 @@ class Queue(unittest.TestCase):
         (self.local / report.SETTINGS).write_text(json.dumps(old), encoding='utf-8')
         settings = report.load_settings(self.local)
         self.assertTrue(settings['auto'])
+        self.assertTrue(settings['report_name'])
         self.assertEqual((settings['notice_release'], settings['last'], settings['host']), ('x', {'code': 'R-AB01'}, False))
         self.assertEqual(json.loads((self.local / report.SETTINGS).read_text(encoding='utf-8')),
                          {'version': report.SETTINGS_VERSION, 'send': True, 'notice_release': 'x',
-                          'last': {'code': 'R-AB01'}, 'host': False})
+                          'last': {'code': 'R-AB01'}, 'host': False, 'report_name': True})
         # releases before 0.26.5.1 wrote 'auto': true: on, and the old key is dropped
         (self.local / report.SETTINGS).write_text(json.dumps({'auto': True, 'notice_release': 'x', 'last': None}),
                                                   encoding='utf-8')
@@ -514,6 +517,59 @@ class Queue(unittest.TestCase):
         self.assertTrue(report.load_settings(self.local)['auto'])
         report.save_settings(self.local, {'auto': False, 'saved_auto': False})
         self.assertFalse(report.load_settings(self.local)['auto'])
+
+    def test_collect_preserves_usernames_when_enabled_and_scrubs_secrets_and_paths(self):
+        write(self.local / 'helper.log',
+              'helper: identity steam=SteamPilot name=PilotOne\n'
+              'kit C:\\Users\\alice\\AppData\\Local\\X4 Online lan 192.168.1.42 token=' + 'a' * 32 + '\n')
+        write(self.local / 'runs' / '20261201-120000-lobby1' / 'launcher.log',
+              'netplay: identity steam=SteamPilot name=PilotOne slot=1\n')
+        write(self.local / 'runs' / '20261201-120000-lobby1' / 'client1' / 'engine-output.log',
+              '[=ERROR=] NATIVE_GATE CHAT tick=5 slot=1 name=PilotOne text=secret%20chat\n')
+        # keep_usernames=True (default REPORTNAME=ON): preserves Steam/player usernames in logs, summary.json, report.json
+        scrubber_on = report.Scrubber(user_names=['alice'], home='C:\\Users\\alice',
+                                      players={'PilotOne': 1, 'SteamPilot': 1}, names=False, keep_usernames=True)
+        out_on = self.local / 'out_on.zip'
+        report.collect(report.Sources(local=self.local, runs=self.local / 'runs'), out_on,
+                       {'release': 'r1', 'game': 'g1', 'slot': 1, 'kind': 'desync',
+                        'player': 'PilotOne', 'steam_user': 'SteamPilot'}, scrubber_on)
+        with zipfile.ZipFile(out_on) as z:
+            hlog = z.read('helper.log').decode('utf-8')
+            self.assertIn('steam=SteamPilot name=PilotOne', hlog)
+            self.assertIn('%USERPROFILE%\\AppData\\Local\\X4 Online', hlog)
+            self.assertNotIn('alice', hlog)
+            self.assertNotIn('192.168.1.42', hlog)
+            self.assertIn('lan-1', hlog)
+            self.assertIn('token=<token>', hlog)
+            llog = z.read('runs/20261201-120000-lobby1/launcher.log').decode('utf-8')
+            self.assertIn('steam=SteamPilot name=PilotOne slot=1', llog)
+            x4log = z.read('runs/20261201-120000-lobby1/client1/engine-output.log').decode('utf-8')
+            self.assertIn('name=PilotOne text=-', x4log)
+            self.assertNotIn('secret', x4log)
+            about = json.loads(z.read('report.json'))
+            self.assertEqual(about['player'], 'PilotOne')
+            self.assertEqual(about['steam_user'], 'SteamPilot')
+            summary = json.loads(z.read('summary.json'))
+            self.assertEqual(summary['player'], 'PilotOne')
+            self.assertEqual(summary['steam_user'], 'SteamPilot')
+
+        # keep_usernames=False (REPORTNAME=OFF): scrubs Steam/player usernames in logs and omits from metadata
+        scrubber_off = report.Scrubber(user_names=['alice'], home='C:\\Users\\alice',
+                                       players={'PilotOne': 1, 'SteamPilot': 1}, names=False, keep_usernames=False)
+        out_off = self.local / 'out_off.zip'
+        report.collect(report.Sources(local=self.local, runs=self.local / 'runs'), out_off,
+                       {'release': 'r1', 'game': 'g1', 'slot': 1, 'kind': 'desync'}, scrubber_off)
+        with zipfile.ZipFile(out_off) as z:
+            hlog = z.read('helper.log').decode('utf-8')
+            self.assertNotIn('SteamPilot', hlog)
+            self.assertNotIn('PilotOne', hlog)
+            self.assertIn('slot-1', hlog)
+            about = json.loads(z.read('report.json'))
+            self.assertNotIn('player', about)
+            self.assertNotIn('steam_user', about)
+            summary = json.loads(z.read('summary.json'))
+            self.assertNotIn('player', summary)
+            self.assertNotIn('steam_user', summary)
 
     def test_what_a_game_end_was(self):
         run = self.local / 'runs' / '20261201-120000-lobby1'

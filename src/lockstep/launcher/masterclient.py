@@ -463,6 +463,10 @@ class MasterClient:
             value = (extra or {}).get(key)
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 query[key] = value
+        for key in ('player', 'steam_user'):
+            val = (extra or {}).get(key)
+            if isinstance(val, str) and val.strip():
+                query[key] = val.strip()
         headers = {'Content-Type': 'application/zip', 'Content-Length': str(size), SHA256_HEADER: digest}
         with path.open('rb') as raw_handle:
             handle = Throttled(raw_handle, rate) if rate else raw_handle

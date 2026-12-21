@@ -166,6 +166,10 @@ def make(machine, meta, run=None, log=None, tick=None, config_sha='', base=None,
                      'config_sha256': config_sha or None},
              'session': {'start': session.get('start'), 'base_save': base},
              'desync': {'first_step': tick, **(desync or {})} if tick is not None else None}
+    if isinstance(meta.get('player'), str) and meta['player'].strip():
+        found['player'] = meta['player'].strip()
+    if isinstance(meta.get('steam_user'), str) and meta['steam_user'].strip():
+        found['steam_user'] = meta['steam_user'].strip()
     found['session'].update(safe(joins_and_resyncs, run, default={}) or {})
     found['timing'] = safe(timing, run, log, tick, default={}) or {}
     from . import perflog

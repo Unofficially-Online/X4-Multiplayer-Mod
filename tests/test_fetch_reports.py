@@ -120,6 +120,16 @@ class FetchReports(unittest.TestCase):
         self.assertEqual(self.out[-1], '2 of 4 rows')
         self.assertIn('step 229, desync True, first 1', self.out[1])
 
+    def test_player_and_steam_username_in_list_and_filter(self):
+        rows = [
+            {**ROWS[0], 'player': 'PilotOne', 'steam_user': 'SteamPilot'},
+            ROWS[1],
+        ]
+        self.assertEqual([r['code'] for r in fetch.matching(rows, player='pilot')], ['R-AAAA'])
+        self.assertEqual([r['code'] for r in fetch.matching(rows, player='steampilot')], ['R-AAAA'])
+        self.assertIn('by PilotOne (steam:SteamPilot)', fetch.row_line(rows[0]))
+        self.assertNotIn(' by ', fetch.row_line(rows[1]))
+
     def test_get_by_code_unpacks_safely_and_sums_up(self):
         self.assertEqual(self.main('get', 'r-aaaa'), 0)
         folder = Path(self.tmp.name) / 'R-AAAA'

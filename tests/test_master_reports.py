@@ -116,6 +116,33 @@ class ReportApi(MasterCase):
         self.assertError(self.post(a_zip(), f'release={RELEASE}&kind=desync&part=x'), 400, 'bad_request')
         self.assertError(self.post(a_zip(), f'release={RELEASE}&kind=desync&tick=-5'), 400, 'bad_request')
 
+    def test_reporter_username_and_steam_user_stored_and_omitted_when_opted_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'r.zip'
+            path.write_bytes(a_zip())
+            client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}')
+            with_name = client.send_report(path, '0123456789abcdef', RELEASE, 1, 'desync', auto=True,
+                                           extra={'part': 1, 'tick': 42, 'player': 'Pilot One | bad',
+                                                  'steam_user': 'SteamPilot'})
+            meta = json.loads(next((self.data / 'reports').glob(f'*/{with_name["code"]}/meta.json')).read_text())
+            self.assertEqual(meta['player'], 'Pilot One bad')
+            self.assertEqual(meta['steam_user'], 'SteamPilot')
+            row = json.loads((self.data / 'reports' / 'index.jsonl').read_text().splitlines()[-1])
+            self.assertEqual(row['player'], 'Pilot One bad')
+            self.assertEqual(row['steam_user'], 'SteamPilot')
+            # HTTP game_reports never exposes usernames
+            listed = self.call('GET', '/api/v1/reports/game/0123456789abcdef').json
+            self.assertNotIn('Pilot', json.dumps(listed))
+            self.assertNotIn('SteamPilot', json.dumps(listed))
+            # Opt-out: no player or steam_user field in meta.json or index.jsonl
+            opted_out = client.send_report(path, '0123456789abcdef', RELEASE, 2, 'desync', auto=True)
+            meta2 = json.loads(next((self.data / 'reports').glob(f'*/{opted_out["code"]}/meta.json')).read_text())
+            self.assertNotIn('player', meta2)
+            self.assertNotIn('steam_user', meta2)
+            row2 = json.loads((self.data / 'reports' / 'index.jsonl').read_text().splitlines()[-1])
+            self.assertNotIn('player', row2)
+            self.assertNotIn('steam_user', row2)
+
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
