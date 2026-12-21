@@ -226,6 +226,32 @@ def stop_command(name):
     return '"[' + KIT_PYTHON + ']" -c "' + stop_code(name) + '"'
 
 
+def confirm_uninstall_code(name):
+    """ConfirmUninstall's Python (run by KITPYTHON on interactive, non-upgrade uninstalls): shows a native Windows
+    MessageBox with 'No' as the default button (MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 = 0x134). If the user clicks
+    anything other than Yes (IDYES = 6), exits 1 so Windows Installer aborts the uninstall before StopRunning or
+    InstallValidate touches the installation. Plain readable text; MSI formatted string (no [ ] { } or double quotes)."""
+    if any(ch in name for ch in '\'"[]{}\\'):
+        raise ValueError(f'a product name ConfirmUninstall cannot carry: {name!r}')
+    msg = (
+        f'Are you sure you want to uninstall {name}?\\n\\n'
+        f'To launch or update {name} instead, click No.\\n'
+        '(Your multiplayer saves are kept.)'
+    )
+    return (
+        'import sys,ctypes as c;'
+        f"sys.exit(0 if c.windll.user32.MessageBoxW(0,'{msg}','Uninstall {name}?',0x134)==6 else 1)"
+    )
+
+
+def confirm_uninstall_command(name):
+    return '"[' + KIT_PYTHON + ']" -c "' + confirm_uninstall_code(name) + '"'
+
+
+CONFIRM_UNINSTALL_CONDITION = KIT_PYTHON + ' AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND UILevel > 2'
+ALREADY_INSTALLED_CONDITION = 'NOT Installed OR REMOVE OR REINSTALL OR UPGRADINGPRODUCTCODE'
+
+
 def add_kit_python_search(msilib, db, product):
     """AppSearch (a standard action, 400: before StopRunning) sets KITPYTHON to the full path of
     %LOCALAPPDATA%\\<name>\\python\\pythonw.exe when that file exists, whether or not a product is registered for it."""
@@ -246,7 +272,8 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
             rows = [(action, condition, 1510 if action == 'RemoveExistingProducts' else number)
                     for action, condition, number in rows]
             if helper:   # nothing of the kit in use when Windows looks (InstallValidate, 1400); no kit Python: nothing runs
-                rows += [('StopRunning', KIT_PYTHON, 1390)]
+                rows += [('ConfirmUninstall', CONFIRM_UNINSTALL_CONDITION, 1385),
+                         ('StopRunning', KIT_PYTHON, 1390)]
             if helper and release_kit:
                 # before the older release goes: its kept host sessions set aside (its removal would delete the
                 # ready-made ones it installed; the new helper takes back those of its gate DLL)
@@ -279,6 +306,8 @@ KEEP_SESSIONS_CODE = ("import pathlib as p;r=p.Path(r'[INSTALLDIR]sessions');"
 
 def add_helper_actions(msilib, db, product, run_helper, release_kit=False):
     msilib.add_data(db, 'CustomAction', [
+        # Type 34 (no 0x40): synchronous + check exit code, so clicking No (exit 1) cancels the uninstall cleanly.
+        ('ConfirmUninstall', 34, 'LocalAppDataFolder', confirm_uninstall_command(product.name)),
         ('StopRunning', 34 | 0x40, 'LocalAppDataFolder', stop_command(product.name)),   # waits; result does not matter
         ('StopHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove'),    # waits for it; its result does not matter
         # Started and left running, through Explorer and the Start menu entry: what the installer starts itself
@@ -309,6 +338,15 @@ def add_properties(msilib, db, product):
         ('MSIRESTARTMANAGERCONTROL', 'Disable'),
         ('ARPCOMMENTS', product.comments),
     ])
+    # Block re-running the exact same already-installed MSI (e.g. double-clicking it in Downloads thinking it launches
+    # the game): with LIMITUI=1 Windows Installer otherwise enters maintenance/uninstall mode. Upgrades (new ProductCode
+    # or UPGRADINGPRODUCTCODE), explicit repairs (REINSTALL) and intentional uninstalls (REMOVE) proceed normally.
+    msilib.add_data(db, 'LaunchCondition', [(
+        ALREADY_INSTALLED_CONDITION,
+        f'{product.name} [ProductVersion] is already installed on this PC. '
+        f'To launch it, use the {product.name} icon on your Desktop or Start menu (or Play in Steam). '
+        'To uninstall, use Windows Settings > Apps > Installed apps.'
+    )])
     # any other installer of this product goes: VersionMin 0.0.0 inclusive (256) and NO VersionMax, so FindRelatedProducts
     # finds every installed one, older, newer and of the same three fields (a hotfix 0.26.5.1 over 0.26.5, which Windows
     # Installer compares as equal); each build has a new ProductCode, so it is always a replacement, never a repair

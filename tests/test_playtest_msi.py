@@ -202,9 +202,11 @@ class Installer(unittest.TestCase):
             self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
                              [('1', 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'X4MultiplayerPlaytest', run + ' --quiet'),
                               ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
-            self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning'")),
+            self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning' AND `Action` <> 'ConfirmUninstall'")),
                              [('StartHelper', '226', 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]' + msi.NAME + '.lnk"'),
                               ('StopHelper', '98', 'INSTALLDIR', run + ' --remove')])
+            self.assertEqual(self.rows(db, "SELECT `Type`, `Source` FROM `CustomAction` WHERE `Action` = 'ConfirmUninstall'"),
+                             [('34', 'LocalAppDataFolder')])
             # the stop before Windows looks for files in use (its long command line: test_the_stop_before_validation)
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source` FROM `CustomAction` WHERE `Action` = 'StopRunning'"),
                              [('98', 'LocalAppDataFolder')])
@@ -348,12 +350,30 @@ class Installer(unittest.TestCase):
                               ('ProgramMenuFolder', 'X4ONREM|Remove X4 Online', '[SystemFolder]msiexec.exe', '/x [ProductCode]'),
                               ('ProgramMenuFolder', 'X4ONSEC|X4 Online (second window)', pythonw, '"[INSTALLDIR]second.pyw"')])
             keep = '"[INSTALLDIR]python\\pythonw.exe" -c "' + msi.KEEP_SESSIONS_CODE + '"'
-            self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning'")),
+            self.assertEqual(sorted(self.rows(db, "SELECT `Action`, `Target` FROM `CustomAction` WHERE `Action` <> 'StopRunning' AND `Action` <> 'ConfirmUninstall'")),
                              [('KeepSessions', keep),
                               ('ShowInstalled', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (installed).lnk"'),
                               ('StartHelper', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]X4 Online.lnk"'),
                               ('StopHelper', run + ' --remove'),
                               ('UninstallHelper', run + ' --remove --uninstall --ui [UILevel]')])
+            # Accidental uninstall guards:
+            # 1) LaunchCondition blocks re-running the exact same already-installed MSI (LIMITUI maintenance trap).
+            lc = self.rows(db, 'SELECT `Condition`, `Description` FROM `LaunchCondition`')
+            self.assertEqual(len(lc), 1)
+            self.assertEqual(lc[0][0], msi.ALREADY_INSTALLED_CONDITION)
+            self.assertIn('already installed', lc[0][1])
+            for props, ok in (({}, True),                                          # fresh install
+                              ({'Installed': '1'}, False),                         # double-clicked same MSI again: blocked!
+                              ({'Installed': '1', 'REMOVE': 'ALL'}, True),         # intentional uninstall
+                              ({'Installed': '1', 'REINSTALL': 'ALL'}, True),      # explicit repair
+                              ({'Installed': '1', 'UPGRADINGPRODUCTCODE': '{NEW}'}, True)):  # upgrade removal
+                self.assertIs(msi_condition_holds(lc[0][0], props), ok, props)
+            # 2) ConfirmUninstall prompts with No as default (0x134) before StopRunning on interactive uninstalls only.
+            self.assertEqual(self.rows(db, "SELECT `Type`, `Source` FROM `CustomAction` WHERE `Action` = 'ConfirmUninstall'"),
+                             [('34', 'LocalAppDataFolder')])
+            self.assertIn('0x134', msi.confirm_uninstall_code('X4 Online'))
+            self.assertFalse(set('[]"') & set(msi.confirm_uninstall_code('X4 Online')))
+            self.assertFalse(set('{}') & set(msi.confirm_uninstall_code('X4 Online')))
             sequence = dict((action, condition) for action, condition in
                             self.rows(db, 'SELECT `Action`, `Condition` FROM `InstallExecuteSequence`'))
             self.assertEqual((sequence['StopHelper'], sequence['UninstallHelper'], sequence['ShowInstalled']),
@@ -389,6 +409,14 @@ class Installer(unittest.TestCase):
             self.assertLess(int(numbers['KeepSessions']), int(numbers['RemoveExistingProducts']))
             self.assertFalse(set('[]{}') & set(msi.KEEP_SESSIONS_CODE.replace('[INSTALLDIR]', '')))   # one property, nothing else
             # the stop before Windows looks for files in use, in an install, an upgrade and an uninstall; no script host
+            self.assertEqual(sequence['ConfirmUninstall'], msi.CONFIRM_UNINSTALL_CONDITION)
+            self.assertLess(int(numbers['AppSearch']), int(numbers['ConfirmUninstall']))
+            self.assertLess(int(numbers['ConfirmUninstall']), int(numbers['StopRunning']))
+            for props, run_confirm in (({'KITPYTHON': 'p', 'REMOVE': 'ALL', 'UILevel': 3}, True),   # interactive uninstall
+                                       ({'KITPYTHON': 'p', 'REMOVE': 'ALL', 'UILevel': 2}, False),  # silent uninstall
+                                       ({'KITPYTHON': 'p', 'REMOVE': 'ALL', 'UPGRADINGPRODUCTCODE': '{N}', 'UILevel': 3}, False),  # upgrade
+                                       ({'KITPYTHON': 'p', 'UILevel': 3}, False)):                  # install
+                self.assertIs(msi_condition_holds(sequence['ConfirmUninstall'], props), run_confirm, props)
             self.assertEqual(sequence['StopRunning'], 'KITPYTHON')
             self.assertLess(int(numbers['AppSearch']), int(numbers['StopRunning']))
             self.assertLess(int(numbers['StopRunning']), int(numbers['InstallValidate']))
