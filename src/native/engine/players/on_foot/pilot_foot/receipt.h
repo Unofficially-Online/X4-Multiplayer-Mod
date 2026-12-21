@@ -2,6 +2,31 @@
 
 /* ---- The bank and the receipt ---- */
 
+/* Canonicalize X4's walking bank and canonical player's FIRST_PERSON_CONTROLS byte to `active` without
+ * calling X4's context callback (preserving client-local CONTEXTS_REQUESTED, SEAT_COUNT, and +0x9063). */
+static void pfoot_canonicalize_bank(unsigned char active) {
+    unsigned char probe[PFOOT_BANK_SIZE], flag = 0, *universe = NULL, *player = NULL;
+    if (!pnat_base) {
+        return;
+    }
+    if (read_local(X4B(pnat_base, PFOOT_BANK), probe, sizeof(probe))) {
+        static const struct {
+            unsigned at, size;
+        } zero[] = {{0x40, 8}, {0x48, 4}, {0x4c, 8}, {0x54, 4}, {0x58, 8}, {0x60, 4},
+                    {0x64, 8}, {0x6c, 4}, {0x78, 4}, {0x84, 8}, {0x8c, 4}, {0x90, 1}};
+        for (unsigned i = 0; i < sizeof(zero) / sizeof(*zero); i++) {
+            memset(X4B(pnat_base, 0x38f4e00u + zero[i].at), 0, zero[i].size);
+        }
+        double minus = -1.0;
+        memcpy(X4B(pnat_base, PFOOT_TAP_TIME), &minus, 8);
+        X4B(pnat_base, PFOOT_ACTIVE)[0] = active;
+    }
+    if (read_local(X4B(pnat_base, 0x3d198f8u), &universe, 8) && universe &&
+        read_local(universe + 0x230, &player, 8) && player &&
+        read_local(player + PFOOT_PLAYER_FLAG, &flag, 1)) {
+        player[PFOOT_PLAYER_FLAG] = active;
+    }
+}
 /* The walking bank's hash without this client's own bytes, then the player's first-person flag. */
 static uint64_t pfoot_bank_hash(void) {
     unsigned char bank[PFOOT_BANK_SIZE], flag = 0, *player = NULL, *universe = NULL;

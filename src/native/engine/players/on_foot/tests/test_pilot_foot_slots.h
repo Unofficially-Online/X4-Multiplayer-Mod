@@ -456,7 +456,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(&clock, region + X4_RVA_WALKING_BANK_LAST_FORWARD_PRESS, 8);
         memcpy(&seen, region + X4_RVA_WALKING_BANK_LOOK_YAW, 4);
         assert(test_pfslot_updates == 1 && !test_pfslot_update_key[0] && !*forward && seen == 0.0f &&
-               clock == -1.0 && !*key && region[PFOOT_FP_REQUESTED] == 1 && region[PFOOT_ACTIVE] == 1 &&
+               clock == -1.0 && !*key && region[PFOOT_FP_REQUESTED] == 1 && !region[PFOOT_ACTIVE] &&
                !memcmp(region + PFOOT_COUNTER, &counter, 4) && pfslot_early == early + 1);
         memcpy(&seen, region + X4_RVA_WALKING_BANK_LOOK_PITCH, 4);
         assert(seen == 0.0f);
@@ -470,7 +470,8 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(region + X4_RVA_WALKING_BANK_LOOK_YAW, &look, 4);
         hooked(test_pfslot_fpc1);
         memcpy(&seen, region + X4_RVA_WALKING_BANK_LOOK_YAW, 4);
-        assert(test_pfslot_update_key[2] == 1 && seen == look && pfslot_early == early + 2);
+        assert(region[PFOOT_ACTIVE] == 1 && test_pfslot_update_key[2] == 1 && seen == look &&
+               pfslot_early == early + 2);
         {
             char row[1024], want[48];
             snprintf(want, sizeof(want), " early=%lld stand_seed=", (long long)(early + 2));

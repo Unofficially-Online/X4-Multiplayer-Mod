@@ -129,6 +129,7 @@ static int pfoot_docked_start(uint64_t tick, const unsigned char *controller, co
     return 1;
 }
 
+static void pfoot_canonicalize_bank(unsigned char active);
 /* take+1: a save made on foot starts walking. X4 loads its player walking, with its FirstPersonController and
  * no PlayerController, the same on every PC. 1 = PFOOT_WALKING taken. */
 static volatile LONG64 pfoot_walking_starts;
@@ -144,6 +145,9 @@ static int pfoot_walking_start(uint64_t tick, const unsigned char *controller, c
     pfoot_state = PFOOT_WALKING;
     pfoot_transition_tick = tick;
     pfoot_stage = "walking";
+    if (!pfoot_on) {
+        pfoot_canonicalize_bank(0);
+    }
     InterlockedIncrement64(&pfoot_walking_starts);
     return 1;
 }

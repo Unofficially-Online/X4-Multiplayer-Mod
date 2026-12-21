@@ -2,6 +2,7 @@
 use x4::data::{component, player};
 use x4::{Address, CText};
 
+use super::bank_compute;
 use super::posts_resolve::{aboard_at, post_aboard, post_player, ship_docks};
 use super::state::{STATE, count};
 use super::types::FootState;
@@ -65,6 +66,9 @@ pub fn walking_start(tick: u64, controller: Address, ship: Address) -> bool {
         _ => return false,
     }
     take(FootState::WALKING, tick, c"walking");
+    if !STATE.on.is_set() {
+        bank_compute::canonicalize(0);
+    }
     count(&STATE.walking_starts);
     true
 }
