@@ -2837,6 +2837,9 @@ def main():
             elif words == ['p2pcut'] and getattr(getattr(barrier, 'p2p', None), 'proxy', None) is not None:
                 print('NATIVE_GATE RELAY CONTROL p2pcut', flush=True)   # test only: the emulated direct links go quiet
                 barrier.p2p.proxy.cut()
+            elif words == ['p2prestore'] and getattr(getattr(barrier, 'p2p', None), 'proxy', None) is not None:
+                print('NATIVE_GATE RELAY CONTROL p2prestore', flush=True)   # test only: the emulated direct links return
+                barrier.p2p.proxy.restore()
             elif len(words) == 2 and words[0] == 'resync' and RESYNC_WORD.fullmatch(words[1]) and hasattr(barrier, 'resync_word'):
                 # (every barrier with the word: protocol 5's and the drop-in relay's JoinBarrier, 10 Dec: a game with
                 # drop-in slots refused the host's resync here)
