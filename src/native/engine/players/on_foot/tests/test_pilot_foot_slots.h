@@ -562,9 +562,27 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         pstk_slot_frames[1].r.events[0] = (pstk_event){PSTK_ACTION, PFOOT_GET_UP, 0};
         *(int *)(test_pfslot_conversation + 0x1a0) = 0;
         assert(pslot_replay(tick) && f->kept == 1 && !f->walking && s->controller == test_pslot_c2);
+        /* Armed conversation_owner: Slot 2's own conversation (including state 6 suspended menu) still blocks
+         * Slot 2, whereas Slot 1's conversation does NOT block Slot 2. */
+        {
+            const int armed_was = cvo_armed;
+            const unsigned owner_was = cvo_owner;
+            int (*const state_was)(int *, int *) = cvo_state;
+            cvo_armed = 1;
+            cvo_state = NULL;
+            *(int *)(test_pfslot_conversation + 0x1a0) = 6;
+            cvo_owner = 2;
+            assert(cvo_blocks_stand(2) && !cvo_blocks_stand(1));
+            assert(pslot_replay(tick) && f->kept == 2 && !f->walking && s->controller == test_pslot_c2);
+            cvo_owner = 1;
+            assert(!cvo_blocks_stand(2) && cvo_blocks_stand(1));
+            cvo_armed = armed_was;
+            cvo_owner = owner_was;
+            cvo_state = state_was;
+        }
         *(int *)(test_pfslot_conversation + 0x1a0) = 1;
         test_pfslot_may = 0;
-        assert(pslot_replay(tick) && f->kept == 2 && !f->walking && s->controller == test_pslot_c2);
+        assert(pslot_replay(tick) && f->kept == 3 && !f->walking && s->controller == test_pslot_c2);
         test_pfslot_may = 1;
     }
     /* The bodies' guard sees slot 2's GET_UP of this tick (players/on_foot/pilot_foot_body.h parks before the replay). */

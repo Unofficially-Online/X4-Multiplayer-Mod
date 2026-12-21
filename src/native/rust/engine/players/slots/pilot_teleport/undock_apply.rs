@@ -64,16 +64,9 @@ fn key_idle(slot: u32, now: &mut f64) -> bool {
         || c_api::time_now(now) == 0
 }
 
-/// A conversation runs: X4's conversation manager is there and its state is not idle.
-fn conversation_busy() -> bool {
-    let manager = image::address_in(c_api::image_base(), data::conversation_manager::global::INSTANCE.rva);
-    match manager.read::<Address>() {
-        Some(conversation) if !conversation.is_null() => {
-            matches!(conversation.offset(data::conversation_manager::STATE).read::<i32>(),
-                     Some(state) if state != data::conversation_manager::proposed::STATE_IDLE as i32)
-        }
-        _ => false,
-    }
+/// A conversation blocks `slot` from teleporting (another player's owned conversation does not).
+fn conversation_busy(slot: u32) -> bool {
+    c_api::blocks_stand(slot) != 0
 }
 
 /// X4's may-teleport and, on its yes, the UI's notice (client k's own UI only) and TeleportTo, inside C's one
@@ -140,10 +133,7 @@ pub fn undock_key(slot: u32) -> bool {
         STATE.counts.keys_none.fetch_add(1, Ordering::SeqCst);
         return true;
     }
-    if conversation_busy() {
-        if c_api::other_speaking(slot) != 0 {
-            picker_request(slot);
-        }
+    if conversation_busy(slot) {
         STATE.counts.keys_busy.fetch_add(1, Ordering::SeqCst);
         return true;
     }

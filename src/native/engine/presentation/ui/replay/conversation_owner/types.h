@@ -28,3 +28,14 @@ typedef void (*cvo_dialog_fn)(void *, void *, double);
 typedef uint64_t (*cvo_menu_fn)(void *, void *, void *, void *);
 
 #define CVO_MD_PENDING 30u
+
+/* ---- U::Player GetUpEvent vtable hook (slot 537 = 0x706cc0) ---- */
+
+#define CVO_PLAYER_VTABLE 0x2b329a8u
+#define CVO_GET_UP_SLOT 537u
+#define CVO_GET_UP_FN 0x706cc0u
+#define CVO_MAY_STAND_FN 0x716d80u
+#define CVO_STAND_UP_FN 0x716e20u
+typedef void (*cvo_get_up_fn)(void *, void *);
+typedef unsigned char (*cvo_may_stand_fn)(void *);
+typedef void (*cvo_stand_up_fn)(void *, unsigned char, unsigned char);

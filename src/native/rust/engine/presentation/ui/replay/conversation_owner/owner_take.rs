@@ -89,6 +89,30 @@ pub fn other_speaking(slot: u32) -> bool {
     owner != 0 && owner != slot && matches!(current_state(), Some(3..=5))
 }
 
+/// Pure decision for whether a conversation state blocks `slot` from standing up or teleporting.
+fn blocks_stand_decision(armed: bool, owner: u32, slot: u32, readable: bool, state: i32) -> bool {
+    if !readable || state == IDLE {
+        return false;
+    }
+    if armed && slot != 0 && owner != 0 && owner != slot {
+        return false;
+    }
+    true
+}
+
+/// Whether an active or suspended conversation blocks `slot` from standing up or teleporting to its ship
+/// (cvo_blocks_stand). Idle or unreadable manager never blocks; when armed and another slot owns the
+/// conversation (including state 6 suspended menus), `slot` is not blocked.
+pub fn blocks_stand(slot: u32) -> bool {
+    let mut state: c_int = IDLE;
+    let mut current: c_int = 0;
+    let readable = match STATE.state_reader.get() {
+        Some(reader) => reader(&mut state, &mut current) != 0,
+        None => c_api::conv_state(&mut state, &mut current) != 0,
+    };
+    blocks_stand_decision(STATE.armed.get() != 0, STATE.owner.get(), slot, readable, state)
+}
+
 /// The conversation's owner slot, 0 nobody or not armed: whose client shows its picture (cvo_owner_now).
 pub fn owner_now() -> u32 {
     if STATE.armed.get() != 0 { STATE.owner.get() } else { 0 }
@@ -182,7 +206,7 @@ pub fn look_guard() {
 
 #[cfg(test)]
 mod end_tests {
-    use super::end_scope;
+    use super::{blocks_stand_decision, end_scope};
 
     /// A menu cancel enters the guest's scope only when the UI has no other scope.
     #[test]
@@ -194,5 +218,32 @@ mod end_tests {
         assert_eq!(end_scope(2, 3, true, 3), 3);
         assert_eq!(end_scope(2, 0, false, 3), 0);
         assert_eq!(end_scope(4, 0, true, 3), 0);
+    }
+
+    /// Standing up is blocked only for the conversation's owner (or an unowned/unarmed busy manager).
+    #[test]
+    fn blocks_stand_respects_owner_and_state() {
+        // Idle or unreadable never blocks any slot.
+        assert!(!blocks_stand_decision(true, 1, 1, true, 1));
+        assert!(!blocks_stand_decision(true, 2, 2, true, 1));
+        assert!(!blocks_stand_decision(false, 0, 1, true, 1));
+        assert!(!blocks_stand_decision(true, 2, 2, false, 6));
+        // Slot 2 owns conversation (active speech state 4 and suspended menu state 6): blocks 2 only.
+        assert!(!blocks_stand_decision(true, 2, 1, true, 4));
+        assert!(blocks_stand_decision(true, 2, 2, true, 4));
+        assert!(!blocks_stand_decision(true, 2, 3, true, 4));
+        assert!(!blocks_stand_decision(true, 2, 1, true, 6));
+        assert!(blocks_stand_decision(true, 2, 2, true, 6));
+        assert!(!blocks_stand_decision(true, 2, 3, true, 6));
+        // Slot 1 owns conversation: blocks 1 only.
+        assert!(blocks_stand_decision(true, 1, 1, true, 5));
+        assert!(!blocks_stand_decision(true, 1, 2, true, 5));
+        assert!(blocks_stand_decision(true, 1, 1, true, 6));
+        assert!(!blocks_stand_decision(true, 1, 2, true, 6));
+        // Unowned or unarmed busy conversation blocks conservatively as stock X4 does.
+        assert!(blocks_stand_decision(true, 0, 1, true, 5));
+        assert!(blocks_stand_decision(true, 0, 2, true, 5));
+        assert!(blocks_stand_decision(false, 2, 1, true, 5));
+        assert!(blocks_stand_decision(false, 1, 2, true, 5));
     }
 }

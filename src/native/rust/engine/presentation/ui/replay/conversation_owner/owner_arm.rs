@@ -6,11 +6,12 @@ use super::state::{STATE, clear, set_why};
 use super::types::GRACE;
 use super::{c_api, screen_install, slots_install, starts_queue};
 
-/// X4's bytes back at the stop: the cancel, the screen, the four slots (cvo_restore).
+/// X4's bytes back at the stop: the cancel, the screen, the stand hook, the four slots (cvo_restore).
 pub fn restore() {
     c_api::end_restore();
     c_api::mode_restore();
     c_api::cancel_restore();
+    c_api::stand_restore();
     starts_queue::restore(c_api::image_base());
     screen_install::restore();
     slots_install::restore_at(c_api::image_base());
@@ -80,6 +81,7 @@ pub fn arm() -> bool {
     }
     // A menu opened on one client cancels nobody else's conversation.
     c_api::cancel_install();
+    let _ = c_api::stand_install_c();
     c_api::mode_reset();
     if c_api::mode_install() == 0 {
         c_api::mode_restore();
@@ -102,6 +104,7 @@ pub fn check() -> bool {
         && slots_install::intact_at(c_api::image_base())
         && screen_install::intact()
         && c_api::cancel_intact()
+        && c_api::stand_intact_c() != 0
         && starts_queue::intact(c_api::image_base())
         && c_api::mode_intact() != 0
         && c_api::end_intact() != 0

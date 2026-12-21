@@ -6682,6 +6682,11 @@ X4_API void x4pfslot_c_rescene(unsigned char *fpc) {
     (void)fpc;
     vsc_fpc_rescene(fpc);
 }
+X4_API int x4pfslot_c_blocks_stand(unsigned slot);
+X4_API int x4pfslot_c_blocks_stand(unsigned slot) {
+    (void)slot;
+    return cvo_blocks_stand(slot);
+}
 #endif
 
 /* ---- players/on_foot/pilot_foot_agent ---- */
@@ -18332,10 +18337,10 @@ X4_API unsigned x4ptele_c_scope_slot(void);
 X4_API unsigned x4ptele_c_scope_slot(void) {
     return pstk_scope_slot;
 }
-X4_API int x4ptele_c_other_speaking(unsigned slot);
-X4_API int x4ptele_c_other_speaking(unsigned slot) {
+X4_API int x4ptele_c_blocks_stand(unsigned slot);
+X4_API int x4ptele_c_blocks_stand(unsigned slot) {
     (void)slot;
-    return cvo_other_speaking(slot);
+    return cvo_blocks_stand(slot);
 }
 X4_API unsigned x4ptele_c_capture_slot(void);
 X4_API unsigned x4ptele_c_capture_slot(void) {
@@ -25481,6 +25486,24 @@ X4_API int x4cvo_c_conversation_family_c(void) {
 X4_API int (*x4cvo_c_manager_state_reader(void))(int *, int *);
 X4_API int (*x4cvo_c_manager_state_reader(void))(int *, int *) {
     return uimis_conv_state;
+}
+X4_API int x4cvo_c_conv_state(int *state, int *current);
+X4_API int x4cvo_c_conv_state(int *state, int *current) {
+    (void)state;
+    (void)current;
+    return uimis_conv_state(state, current);
+}
+X4_API int x4cvo_c_stand_install_c(void);
+X4_API int x4cvo_c_stand_install_c(void) {
+    return cvo_stand_install_at(image);
+}
+X4_API void x4cvo_c_stand_restore(void);
+X4_API void x4cvo_c_stand_restore(void) {
+    cvo_stand_restore_at(image);
+}
+X4_API int x4cvo_c_stand_intact_c(void);
+X4_API int x4cvo_c_stand_intact_c(void) {
+    return cvo_stand_intact_at(image);
 }
 X4_API int x4cvo_c_pins_hold_c(void);
 X4_API int x4cvo_c_pins_hold_c(void) {
@@ -42136,6 +42159,10 @@ X4_API uint64_t x4pview_c_issued(void) {
 X4_API unsigned x4pview_c_scope_slot(void);
 X4_API unsigned x4pview_c_scope_slot(void) {
     return pstk_scope_slot;
+}
+X4_API int x4pview_c_present_open(void);
+X4_API int x4pview_c_present_open(void) {
+    return (int)InterlockedCompareExchange(&pres_open, 0, 0);
 }
 X4_API unsigned long x4pview_c_main_thread_c(void);
 X4_API unsigned long x4pview_c_main_thread_c(void) {

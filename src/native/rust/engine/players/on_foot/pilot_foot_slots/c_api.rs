@@ -611,6 +611,7 @@ x4::c_api! {
         fn helm_armed() -> c_int = "phelm_armed";
         fn phelm_status(out: *mut c_char, capacity: usize) -> c_int = "phelm_status(out, capacity)";
         fn rescene(fpc: Address) = "vsc_fpc_rescene(fpc)";
+        fn blocks_stand(slot: c_uint) -> c_int = "cvo_blocks_stand(slot)";
     }
     constants {
         PILOT_SLOTS = LAST_SLOT;

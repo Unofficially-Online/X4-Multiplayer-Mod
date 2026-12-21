@@ -188,11 +188,10 @@ static int pfslot_get_up(unsigned k, double now, uint32_t value) {
         InterlockedIncrement64(&f->ignored);
         return 1;
     }
-    unsigned char may = 0, *conversation = NULL;
-    int fault = 0, state = 0;
-    /* As X4's GetUpEvent handler asks: the conversation manager idle, then may it stand up. */
-    if (read_local(X4B(pnat_base, PFSLOT_CONVERSATION), &conversation, 8) && conversation &&
-        read_local(conversation + 0x1a0, &state, 4) && state != 1) {
+    unsigned char may = 0;
+    int fault = 0;
+    /* As X4's GetUpEvent handler asks: the conversation manager allows slot k, then may it stand up. */
+    if (cvo_blocks_stand(k)) {
         InterlockedIncrement64(&f->kept);
         return 1;
     }

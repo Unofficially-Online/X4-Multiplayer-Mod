@@ -87,10 +87,23 @@ static unsigned char pview_cockpit_stub(void) {
     pview_now(&c, &f, &fov);
     return c;
 }
+/* Local camera's external-view bit during presentation on the UI thread outside any slot scope. */
+static unsigned char pview_local_external(void) {
+    unsigned char *universe = NULL, *camera = NULL;
+    int mode = 0;
+    if (read_local(X4B(pnat_base, PNAT_UNIVERSE), &universe, 8) && universe &&
+        read_local(universe + 0x3d0, &camera, 8) && camera && read_local(camera + 0x868, &mode, 4)) {
+        return mode != 0;
+    }
+    return 0;
+}
 static unsigned char pview_external_stub(void) {
     unsigned char c, f;
     float fov;
     pview_count(PVIEW_SHIP);
+    if (GetCurrentThreadId() == ui_thread && !pstk_scope_slot && InterlockedCompareExchange(&pres_open, 0, 0)) {
+        return pview_local_external();
+    }
     pview_now(&c, &f, &fov);
     return !c;
 }

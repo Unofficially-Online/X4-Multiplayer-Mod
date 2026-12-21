@@ -969,6 +969,45 @@ static void test_pilot_stock(void) {
         assert(pview_fov_stub() == 1.0f && !pview_floating_stub() && pview_of(1, &c, &f, &fov, &target) &&
                !target);
         stats.issued = 11;
+        /* During presentation on the UI thread outside a slot scope (pres_open != 0, pstk_scope_slot == 0),
+         * pview_external_stub reads the local camera mode instead of Slot 1's replayed view. */
+        {
+            static unsigned char test_pv_uni[0x400], test_pv_cam[0x900];
+            unsigned char *saved_uni = NULL;
+            memcpy(&saved_uni, region + PNAT_UNIVERSE, 8);
+            unsigned char *u = test_pv_uni, *cam = test_pv_cam;
+            memset(test_pv_uni, 0, sizeof(test_pv_uni));
+            memset(test_pv_cam, 0, sizeof(test_pv_cam));
+            memcpy(test_pv_uni + 0x3d0, &cam, 8);
+            memcpy(region + PNAT_UNIVERSE, &u, 8);
+            const LONG open_was = InterlockedCompareExchange(&pres_open, 0, 0);
+            const unsigned scope_was = pstk_scope_slot;
+            const DWORD thread_was = ui_thread;
+            ui_thread = GetCurrentThreadId();
+            /* Slot 1 replayed = cockpit (0), local camera = external (mode 1). */
+            *(int *)(test_pv_cam + 0x868) = 1;
+            pstk_scope_slot = 0;
+            InterlockedExchange(&pres_open, 0);
+            assert(pview_external_stub() == 0); /* outside presentation: replayed Slot 1 */
+            InterlockedExchange(&pres_open, 1);
+            assert(pview_external_stub() == 1); /* inside presentation: local camera external */
+            pstk_scope_slot = 1;
+            assert(pview_external_stub() == 0); /* inside slot scope: deterministic replayed Slot 1 */
+            pstk_scope_slot = 0;
+            /* Slot 1 replayed = external (1), local camera = cockpit (mode 0). */
+            pview_replay(1, 11, 1, 0, 0.5f, 0x1055);
+            *(int *)(test_pv_cam + 0x868) = 0;
+            InterlockedExchange(&pres_open, 0);
+            assert(pview_external_stub() == 1); /* outside presentation: replayed Slot 1 external */
+            InterlockedExchange(&pres_open, 1);
+            assert(pview_external_stub() == 0); /* inside presentation: local camera cockpit */
+            /* Restore Slot 1 replayed state and globals. */
+            pview_replay(1, 11, 1, 3, 0.5f, 0x1055);
+            InterlockedExchange(&pres_open, open_was);
+            pstk_scope_slot = scope_was;
+            ui_thread = thread_was;
+            memcpy(region + PNAT_UNIVERSE, &saved_uni, 8);
+        }
     }
     /* Fail closed: a missing record, flight control moved locally, a foreign handler under a replay id. */
     assert(!pnat_pass(12, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock) &&

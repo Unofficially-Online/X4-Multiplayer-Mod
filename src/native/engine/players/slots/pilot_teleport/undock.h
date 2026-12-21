@@ -64,8 +64,7 @@ static int ptele_below(const unsigned char *c, const unsigned char *above) {
  * none): 1 always (the key is this module's). */
 static int ptele_undock_key(unsigned k) {
     pslot_slot *s = &pslots[k];
-    unsigned char *conversation = NULL;
-    int state = 1, may = 0, fault = 0;
+    int may = 0, fault = 0;
     double now = 0;
     InterlockedIncrement64(&ptele_keys);
     if (!ptele_armed || !ptele_installed || ptele_failed || !ptele_teleport_to || !ptele_may || !s->seated ||
@@ -73,11 +72,7 @@ static int ptele_undock_key(unsigned k) {
         InterlockedIncrement64(&ptele_keys_none);
         return 1;
     }
-    if (read_local(X4B(pnat_base, PFSLOT_CONVERSATION), &conversation, 8) && conversation &&
-        read_local(conversation + 0x1a0, &state, 4) && state != 1) {
-        if (cvo_other_speaking(k)) {
-            ptele_picker_request(k);
-        }
+    if (cvo_blocks_stand(k)) {
         InterlockedIncrement64(&ptele_keys_busy);
         return 1;
     }

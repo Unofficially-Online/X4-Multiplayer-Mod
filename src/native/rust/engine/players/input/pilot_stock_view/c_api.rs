@@ -243,6 +243,7 @@ x4::c_api! {
         fn unportable() -> i64 = "pview_unportable";
         fn issued() -> u64 = "stats.issued";
         fn scope_slot() -> c_uint = "pstk_scope_slot";
+        fn present_open() -> c_int = "(int)InterlockedCompareExchange(&pres_open, 0, 0)";
         fn main_thread_c() -> c_ulong = "main_thread";
         fn rendering_in_slot_c() -> c_long = "render_rng_in_slot";
         fn slot_player() -> Address = "pview_slot_player";
