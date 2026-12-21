@@ -361,12 +361,12 @@ def session_of_overlay(overlay, snapshot):
 # in the start's own ship at its place, no capture fixture: native_gate_session_start.py); a session made before is
 # not reused (its players 2..N flew fixture fighters beside a battle, slot 1 warped off its start).
 HOST_SESSION_FORM = 'n'
-BASE_TEMPLATE_ENV = 'X4MP_BASE_TEMPLATE'   # '1': opt in to Option B+ base-start template reuse
+BASE_TEMPLATE_ENV = 'X4MP_BASE_TEMPLATE'   # '0': disable Option B+ base-start template reuse (fall back to capture)
 
 
 def base_template_on(environ=None):
-    """Whether Option B+ reusable base-start template saves are enabled (default OFF on stable; X4MP_BASE_TEMPLATE=1 enables)."""
-    return ((os.environ if environ is None else environ).get(BASE_TEMPLATE_ENV) or '0').strip() == '1'
+    """Whether Option B+ reusable base-start template saves are enabled (experimental default ON; X4MP_BASE_TEMPLATE=0 disables)."""
+    return ((os.environ if environ is None else environ).get(BASE_TEMPLATE_ENV) or '1').strip() != '0'
 
 
 def _session_start_tool():
