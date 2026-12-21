@@ -97,6 +97,8 @@ class GameHost:
         self.noted = set()         # slots whose prepared game the log compared (note_prepared)
         self.files = {}            # the session files a LAN joiner downloads: name -> {size, sha256}
         self.file_port = 0
+        self.external_port = 0       # router-mapped external UDP port (0 = self.port)
+        self.external_lobby_port = 0 # router-mapped external TCP lobby port (0 = self.port + 1)
         self.session_pending = False   # lobby-first (Option B): lobby open with manifest before session build
         self.manifest = None           # lightweight manifest ({dlcs, mods, base_start, mode, ...}) while pending
         self.players = {}          # slot -> Player
@@ -640,13 +642,14 @@ class GameHost:
         join game's slots nobody plays at the Start (gone_at_start): late slots from now on."""
         self.gone = set(getattr(self, 'gone', ())) | set(gone)
         opened = self.late_slots()
-        self.late_start = {'port': self.port, 'arm_at': arm_at, 'token': token}
+        ext_port = self.external_port or self.port
+        self.late_start = {'port': ext_port, 'arm_at': arm_at, 'token': token}
         for slot, player in list(self.players.items()):
             if slot in opened:
                 if player.ready:
                     self.tell_late(slot, player)
                 continue
-            start = {'host': player.local, 'port': self.port, 'arm_at': arm_at, 'slot': slot, 'token': token}
+            start = {'host': player.local, 'port': ext_port, 'arm_at': arm_at, 'slot': slot, 'token': token}
             if getattr(self, 'host_slot', 1) != 1:
                 start['host_slot'] = self.host_slot   # a continued game hosted by its player K (older joiners ignore it)
             self.answer(player.lines, {'start': start})
@@ -656,8 +659,9 @@ class GameHost:
         """A drop-in player's start: it joins the running game (late; hotjoin.hot_join against this PC's relay at the
         address it reached this lobby at), its join files from this lobby's port (files_port)."""
         late = self.late_start
+        ext_lobby = self.external_lobby_port or (self.port + 1)
         start = {'host': player.local, 'port': late['port'], 'arm_at': late['arm_at'], 'slot': slot, 'token': late['token'],
-                 'late': True, 'files_port': self.port + 1}
+                 'late': True, 'files_port': ext_lobby}
         if self.answer(player.lines, {'start': start}):
             self.late_given[slot] = time.monotonic()
             self.allow.add(player.ip)

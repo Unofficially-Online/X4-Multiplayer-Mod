@@ -1288,14 +1288,21 @@ class HostJob(netplay.Job):
         else:
             kept.drop()
 
-    def map_ports(self, port, tcp_port, keep=False):
+    def map_ports(self, port, tcp_port, keep=False, extra_tcp_ports=()):
         """(mapping or None, the event that stops its renewal or None). keep: the mapping is not released at the job's
         end (the caller parks it for a resync's next round: netkeep)."""
         nat = self.net.get('nat')
         if nat is None:
             return None, None
         try:
-            mapping = nat.map_ports(port, tcp_port, lease=MAPPING_LEASE_S, log=self.flow.log)
+            if extra_tcp_ports:
+                try:
+                    mapping = nat.map_ports(port, tcp_port, lease=MAPPING_LEASE_S, log=self.flow.log,
+                                            extra_tcp_ports=extra_tcp_ports)
+                except TypeError:
+                    mapping = nat.map_ports(port, tcp_port, lease=MAPPING_LEASE_S, log=self.flow.log)
+            else:
+                mapping = nat.map_ports(port, tcp_port, lease=MAPPING_LEASE_S, log=self.flow.log)
         except OSError as error:
             self.flow.log(f'netplay: no port mapping: {error}')
             return None, None
@@ -1826,17 +1833,54 @@ class HostJob(netplay.Job):
         total = int(players) if pending else files.players
         opened = tuple(sorted(opened or ())) if pending else drop_in(files)
         joinable = self.join_game(self.legacy) if pending else bool(rejoin_of(files))
-        address = self.config.advertise or lobby.local_address()
-        invite = lobby.invite(address, port, token)
+        # When hosting without the master server (offline / master unreachable), try automatic router port forwarding
+        # (PCP / NAT-PMP / UPnP IGD) for UDP port (relay), TCP port+1 (lobby), and TCP port (session file downloads)
+        # so friends over the internet can connect directly via the invite code without needing the master server.
+        mapping = None
+        nat_mod = self.net.get('nat')
+        self.lan_file_ext_port = 0
+        if not self.config.advertise and not netplay.no_direct() and nat_mod is not None:
+            self.show('preparing', 'Opening the game\'s ports on the router...')
+            mapping, _stop = self.map_ports(port, port + 1, extra_tcp_ports=(port,))
+        ext_ip = getattr(mapping, 'external_ip', None) if mapping is not None else None
+        is_priv = getattr(nat_mod, 'is_private', None)
+        ext_public = bool(ext_ip and (not callable(is_priv) or not is_priv(ext_ip)))
+        udp_ext = getattr(mapping, 'udp_port', None) if mapping is not None else None
+        tcp_ext = getattr(mapping, 'tcp_port', None) if mapping is not None else None
+        extras = getattr(mapping, 'extra_tcp_ports', None) if mapping is not None else None
+        file_ext = extras.get(port, port) if isinstance(extras, dict) else port
+        mapped_ok = bool(mapping is not None and ext_public and isinstance(udp_ext, int) and tcp_ext == udp_ext + 1)
+        if mapped_ok:
+            address = ext_ip
+            invite_port = udp_ext
+            lobby_host.external_port = udp_ext
+            lobby_host.external_lobby_port = tcp_ext
+            self.lan_file_ext_port = file_ext
+            network = {'mode': 'lan', 'mapping': mapping.method, 'public_ip_known': True,
+                       'offline_direct': True, 'udp_port': udp_ext, 'tcp_port': tcp_ext, 'file_port': file_ext,
+                       **({'drop_in': len(opened)} if opened else {})}
+            if netplay.firewall_allowed() is False:
+                network['firewall'] = 'blocked'
+        else:
+            address = self.config.advertise or lobby.local_address()
+            invite_port = port
+            network = {'mode': 'lan', 'mapping': 'none',
+                       **({'offline_lan_only': True} if not self.config.advertise else {}),
+                       **({'drop_in': len(opened)} if opened else {})}
+        invite = lobby.invite(address, invite_port, token)
         self.flow.copy_text = invite
         if typed:
             self.flow.backend.clipboard_set(invite)
         if not pending:
             self.offer_files(files, lobby_host, token)
         self.announce(public, '-', name, total)
-        self.flow.log(f'netplay: hosting on the LAN, UDP {port} (the session) and TCP {port + 1} (the lobby); invite code:\n  {invite}')
+        if mapped_ok:
+            self.flow.log(f'netplay: hosting directly without master via {mapping.method} port forwarding '
+                          f'(UDP {udp_ext}, TCP {tcp_ext}, files TCP {file_ext}); invite code:\n  {invite}')
+        else:
+            self.flow.log(f'netplay: hosting on the LAN, UDP {port} (the session) and TCP {port + 1} (the lobby); invite code:\n  {invite}')
         game = {'invite': invite, 'address': address, 'public': public, 'players_max': total, 'name': name,
-                'network': {'mode': 'lan', 'mapping': 'none', **({'drop_in': len(opened)} if opened else {})},
+                'network': network,
                 'joinable': joinable, 'session_pending': pending, 'manifest': manifest, 'files': files,
                 'code': invite, 'note': note,
                 'summary': dict(game_summary_pending(name, public, getattr(self, 'base_start', ''), total, opened)
@@ -1960,7 +2004,7 @@ class HostJob(netplay.Job):
         service.start()
         self.on_end(service.close)
         lobby_host.files = netkit.described_files(paths)
-        lobby_host.file_port = service.port
+        lobby_host.file_port = getattr(self, 'lan_file_ext_port', 0) or service.port
 
     # during the session
     def in_session(self, start, game, lobby_host):
@@ -2553,12 +2597,26 @@ def drop_in_session_line(game, players):
 
 def lan_lines(game, lobby_host, full=False):
     names = ', '.join(f'player {slot}' for slot in sorted(lobby_host.players)) or 'nobody yet'
+    net = game.get('network') or {}
     # no address on the page (a video or stream shows it): the invite code carries it, the log keeps it
-    lines = [f'Hosting on the local network (UDP {lobby_host.port}, TCP {lobby_host.port + 1}).',
+    if net.get('offline_direct'):
+        udp_p = net.get('udp_port') or lobby_host.port
+        tcp_p = net.get('tcp_port') or (lobby_host.port + 1)
+        file_p = net.get('file_port') or lobby_host.port
+        method = str(net.get('mapping') or 'router').upper()
+        header = (f'Hosting directly via {method} port forwarding '
+                  f'(UDP {udp_p}, TCP {tcp_p}, files TCP {file_p}).')
+    else:
+        header = f'Hosting on the local network (UDP {lobby_host.port}, TCP {lobby_host.port + 1}).'
+    lines = [header,
              f'Invite code (on the clipboard): {game["invite"]}',
              f'Joined: {names} ({len(lobby_host.players) + 1} of {lobby_host.clients}).',
              'Every player is ready: Start the game when you are.' if full else
              'Start the game once every player has joined and is ready.']
+    if net.get('offline_lan_only') and net.get('mode') == 'lan':
+        lines.append(f'Local network only: automatic port forwarding did not succeed '
+                     f'(enable UPnP/NAT-PMP, forward UDP {lobby_host.port} + TCP {lobby_host.port}-{lobby_host.port + 1}, '
+                     f'or use Tailscale/ZeroTier for internet friends).')
     opened = game.get('open') or ()
     if opened:   # 11 Dec: drop-in slots on this PC's own relay (no server)
         start = lobby_host.clients - len(opened)
