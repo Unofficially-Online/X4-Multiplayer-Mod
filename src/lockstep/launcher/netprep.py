@@ -68,10 +68,9 @@ LAST_HOSTED = 'last-hosted.json'   # in the kit's sessions/: the game this PC ho
 
 
 def prepare_on(environ=None):
-    """True (the default; X4MP_HOST_PREPARE_LAST=0 turns it off, as 9 Dec..18 Dec): the helper prepares the game this
-    PC hosted last (else the default game) while nobody hosts, joins or plays, when it is not kept yet: after an update
-    (another gate DLL, another key) the first Host of the same game then needs no capture (host-fast, 18 Dec)."""
-    return (os.environ if environ is None else environ).get(PREPARE_ENV, '1').strip() != '0'
+    """False by default (opt-in via X4MP_HOST_PREPARE_LAST=1): prevents the background helper from launching a
+    hidden second X4 window and popup 45 s after an install or update when the user dismissed the post-install notice."""
+    return (os.environ if environ is None else environ).get(PREPARE_ENV, '0').strip() == '1'
 
 
 def note_hosted(kit, players, mode, start, opened=(), story=None):

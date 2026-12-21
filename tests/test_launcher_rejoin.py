@@ -407,8 +407,9 @@ class ManualWatchTests(HostWatchTests):
 
     def test_a_kept_x4_plays_the_drop_in_join_only_with_its_switch(self):
         from lockstep.launcher import netlobby
-        self.assertTrue(netlobby.again_join_on({}))
+        self.assertFalse(netlobby.again_join_on({}))
         self.assertTrue(netlobby.again_join_on({'X4MP_INPLACE_JOIN': '1'}))
+        self.assertTrue(netlobby.again_join_on({'X4MP_ZERO_RESTART': '1'}))
         self.assertFalse(netlobby.again_join_on({'X4MP_INPLACE_JOIN': '0'}))
         self.assertFalse(netlobby.again_join_on({'X4MP_ZERO_RESTART': '0'}))
 

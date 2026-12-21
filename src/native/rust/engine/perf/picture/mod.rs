@@ -98,10 +98,10 @@ pub(super) fn mode_now() -> u32 {
     }
 }
 
-/// Parse `X4MP_PICTURE`: unset defaults to mode 4 (`wait::SCOPED`); `'0'` disables; `'1'..='4'` selects; invalid fails closed.
+/// Parse `X4MP_PICTURE`: unset or `'0'` disables on stable; `'1'..='4'` selects; invalid fails closed.
 pub(super) fn parse_mode(len: u32, first: u8) -> u32 {
     match (len, first) {
-        (0, _) => wait::SCOPED,
+        (0, _) => 0,
         (1, b'1') => 1,
         (1, b'2') => 2,
         (1, b'3') => wait::MODE,
@@ -242,10 +242,10 @@ pub(crate) fn presented() {
 mod switch_tests {
     use super::*;
 
-    /// `X4MP_PICTURE` defaults to mode 4 (`wait::SCOPED`), disables cleanly on `'0'`, and rejects malformed text.
+    /// `X4MP_PICTURE` defaults OFF on stable, accepts `'1'..='4'`, and rejects malformed text.
     #[test]
-    fn picture_switch_defaults_to_mode_four() {
-        assert_eq!(parse_mode(0, 0), wait::SCOPED);
+    fn picture_switch_defaults_off_and_parses_modes() {
+        assert_eq!(parse_mode(0, 0), 0);
         assert_eq!(parse_mode(1, b'0'), 0);
         assert_eq!(parse_mode(1, b'1'), 1);
         assert_eq!(parse_mode(1, b'2'), 2);

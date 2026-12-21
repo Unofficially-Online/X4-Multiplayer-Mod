@@ -163,7 +163,8 @@ class PrepareLast(unittest.TestCase):
         self.folder.cleanup()
 
     def test_the_target_is_the_last_hosted_game(self):
-        self.assertTrue(netprep.prepare_on({}))
+        self.assertFalse(netprep.prepare_on({}))
+        self.assertTrue(netprep.prepare_on({netprep.PREPARE_ENV: '1'}))
         self.assertFalse(netprep.prepare_on({netprep.PREPARE_ENV: '0'}))
         self.assertEqual(netprep.target(self.kit), (2, 'coop', netkit.HOST_SESSION_START, (), False))
         netprep.note_hosted(self.kit, 3, 'factions', 'x4ep1_gamestart_split2', (3,), True)

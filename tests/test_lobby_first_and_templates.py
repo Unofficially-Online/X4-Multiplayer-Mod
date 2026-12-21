@@ -160,10 +160,11 @@ class LobbyFirstFlowTests(unittest.TestCase):
         self.builds = []
         self._build_patch = mock.patch.object(netkit.subprocess, 'run', fakes.fake_build(self.builds))
         self._build_patch.start()
-        self._env_patch = mock.patch.dict(os.environ, {}, clear=False)
+        self._env_patch = mock.patch.dict(os.environ, {
+            nethost.LOBBY_FIRST_ENV: '1',
+            netkit.BASE_TEMPLATE_ENV: '1',
+        }, clear=False)
         self._env_patch.start()
-        os.environ.pop(nethost.LOBBY_FIRST_ENV, None)
-        os.environ.pop(netkit.BASE_TEMPLATE_ENV, None)
 
     def tearDown(self):
         for flow in self.flows:
@@ -297,7 +298,8 @@ class LobbyFirstFlowTests(unittest.TestCase):
         self.assertEqual(len(host.backend.hosted), 1)
         self.assertEqual(len(host.backend.installed), 1)
 
-        # Kill-switch X4MP_LOBBY_FIRST=0 disables lobby-first even on LAN
+        # Default OFF on stable; X4MP_LOBBY_FIRST=1 enables and =0 disables
+        self.assertFalse(nethost.lobby_first_on({}))
         os.environ[nethost.LOBBY_FIRST_ENV] = '0'
         self.assertFalse(nethost.lobby_first_on())
 
@@ -487,7 +489,9 @@ class OptionBPlusTemplateTests(unittest.TestCase):
             self.assertEqual(built.sha256, save_sha)
             self.assertEqual(built.recipe['session']['late_slots'], [2, 3])
             self.assertNotIn('continue', built.recipe['session'])
-            # Kill-switch X4MP_BASE_TEMPLATE=0 disables try_template_session
+            # Default OFF on stable; X4MP_BASE_TEMPLATE=1 enables and =0 disables try_template_session
+            self.assertFalse(netkit.base_template_on({}))
+            self.assertTrue(netkit.base_template_on({netkit.BASE_TEMPLATE_ENV: '1'}))
             with mock.patch.dict(os.environ, {netkit.BASE_TEMPLATE_ENV: '0'}):
                 self.assertFalse(netkit.base_template_on())
                 self.assertIsNone(netkit.try_template_session(kit, 3, mode='factions', base_start='x4ep1_gamestart_discover'))

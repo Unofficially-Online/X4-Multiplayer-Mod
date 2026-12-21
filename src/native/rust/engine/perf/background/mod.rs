@@ -170,13 +170,12 @@ pub(crate) fn requested() -> bool {
     selected()
 }
 
-/// Parse `X4MP_BACKGROUND`: unset or `'1'` enables the stage; `'0'` disables it; invalid text fails closed.
+/// Parse `X4MP_BACKGROUND`: `'1'` enables the stage; unset or `'0'` disables it; invalid text fails closed.
 pub(super) fn parse_selected(len: u32, first: u8) -> bool {
-    matches!((len, first), (0, _) | (1, b'1'))
+    matches!((len, first), (1, b'1'))
 }
 
-/// ON by default (Client-2 HUD parity solved via `X4MP_PRES_HOOKS=2` + `hud_boxes` helper scope);
-/// `X4MP_BACKGROUND=0` disables it (no helpers, clocks, or additional installed sites).
+/// OFF by default on stable (opt-in via `X4MP_BACKGROUND=1`; enabled by default on experimental builds).
 fn selected() -> bool {
     let mut value = [0; 4];
     parse_selected(switches::setting(c"X4MP_BACKGROUND", &mut value), value[0])
@@ -383,10 +382,10 @@ pub(crate) fn restore() -> bool {
 mod switch_tests {
     use super::*;
 
-    /// `X4MP_BACKGROUND` defaults ON (unset or `'1'`), disables cleanly on `'0'`, and fails closed on garbage.
+    /// `X4MP_BACKGROUND` defaults OFF on stable, enables cleanly on `'1'`, and fails closed on garbage.
     #[test]
-    fn background_switch_defaults_on_and_zero_disables() {
-        assert!(parse_selected(0, 0));
+    fn background_switch_defaults_off_and_one_enables() {
+        assert!(!parse_selected(0, 0));
         assert!(parse_selected(1, b'1'));
         assert!(!parse_selected(1, b'0'));
         assert!(!parse_selected(1, b'2'));

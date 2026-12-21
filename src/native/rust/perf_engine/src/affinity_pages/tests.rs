@@ -230,15 +230,15 @@ fn large_page_rounding_and_fallback_accounting() {
     assert_eq!(no_priv.lp_fallback(), 1);
 }
 
-/// Switch parser defaults to 2 (active), disables on `'0'`, accepts `0..=2`, rejects malformed strings, and restore succeeds.
+/// Switch parser defaults to 0 (off on stable), accepts `0..=2`, rejects malformed strings, and restore succeeds.
 #[test]
 fn switch_parsing_and_restore() {
-    assert_eq!(mode_of(0, 0, 2, 2), 2);
-    assert_eq!(mode_of(1, b'0', 2, 2), 0);
-    assert_eq!(mode_of(1, b'1', 2, 2), 1);
-    assert_eq!(mode_of(1, b'2', 2, 2), 2);
-    assert_eq!(mode_of(1, b'3', 2, 2), 0);
-    assert_eq!(mode_of(2, b'2', 2, 2), 0);
+    assert_eq!(mode_of(0, 0, 2, 0), 0);
+    assert_eq!(mode_of(1, b'0', 2, 0), 0);
+    assert_eq!(mode_of(1, b'1', 2, 0), 1);
+    assert_eq!(mode_of(1, b'2', 2, 0), 2);
+    assert_eq!(mode_of(1, b'3', 2, 0), 0);
+    assert_eq!(mode_of(2, b'2', 2, 0), 0);
     assert!(restore());
 }
 
@@ -298,9 +298,9 @@ fn host_l3_query_parsing_and_topology_building() {
     assert_eq!(fb_plan.sim_workers_mask & fb_plan.presentation_mask, 0);
 }
 
-/// `X4MP_CORE_ISOLATION` defaults to active (`2`), stays strictly inside `GetProcessAffinityMask`, and `pin_lane_with` tracks active pins.
+/// `X4MP_CORE_ISOLATION` defaults OFF (`0`) on stable, while plan stays strictly inside `GetProcessAffinityMask`.
 #[test]
-fn pin_threads_active_by_default_and_bounded_to_process_mask() {
+fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     let plan = init_from_host();
     let proc_mask = x4::os::process_affinity_mask(x4::os::current_process()).map(|(p, _)| p as u64);
     if x4::thread::logical_processor_count() > 0 {
@@ -313,16 +313,9 @@ fn pin_threads_active_by_default_and_bounded_to_process_mask() {
     // Zero affinity mask must always fail closed.
     assert!(!x4::thread::set_current_thread_affinity(0));
 
-    // With X4MP_CORE_ISOLATION unset (default 2), pinning activates within the host process affinity mask.
-    if x4::thread::logical_processor_count() > 0 {
-        assert!(pin_sim_thread());
-        assert!(pin_pres_thread());
-        assert!(pinned_sim_count() >= 1);
-        assert!(pinned_pres_count() >= 1);
-        if let Some(mask) = proc_mask {
-            let _ = x4::thread::set_current_thread_affinity(mask);
-        }
-    }
+    // With X4MP_CORE_ISOLATION unset (default 0 on stable), pinning stays off.
+    assert!(!pin_sim_thread());
+    assert!(!pin_pres_thread());
 
     // Verify lane-pinning helper gates on mode >= 1 and nonzero mask, updating counters only on success.
     let counter = AtomicU64::new(0);

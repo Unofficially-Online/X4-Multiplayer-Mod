@@ -283,11 +283,12 @@ class SameX4Capture(unittest.TestCase):
 
     def test_the_foreign_line_only_for_the_kept_capture_x4(self):
         # host-norestart-3 + Fix 1A: native_gate_again_foreign is enabled whenever `again` is true OR (`foreign` is
-        # true and capture-keep is on, which is now default ON unless disabled via SAME_X4_KEEP_ENV=0 or ZERO_RESTART=0).
+        # true and capture-keep is on via SAME_X4_KEEP_ENV=1 or X4MP_ZERO_RESTART=1).
         game = mock.Mock(foreign=True, again=False)
-        self.assertEqual(netlobby.foreign_lines(game, {}),
-                         'X4LAN_CONFIG.native_gate_again_foreign = true\n')
+        self.assertEqual(netlobby.foreign_lines(game, {}), '')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '1'}),
+                         'X4LAN_CONFIG.native_gate_again_foreign = true\n')
+        self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '1'}),
                          'X4LAN_CONFIG.native_gate_again_foreign = true\n')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '0'}), '')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '0'}), '')
@@ -331,17 +332,17 @@ class SameX4Capture(unittest.TestCase):
         self.assertEqual(self.shown, [])
         self.assertNotIn('session = true', (self.page.target / 'ui' / 'config.lua').read_text())
 
-    def test_zero_restart_default_on_and_kill_switch(self):
-        self.assertTrue(netlobby.zero_restart_on({}))
-        self.assertTrue(netlobby.same_x4_on({}))
-        self.assertTrue(netlobby.same_x4_keep({}))
-        self.assertTrue(netlobby.again_join_on({}))
-        kill = {netlobby.ZERO_RESTART_SWITCH: '0'}
-        self.assertFalse(netlobby.zero_restart_on(kill))
-        self.assertFalse(netlobby.same_x4_on(kill))
-        self.assertFalse(netlobby.same_x4_keep(kill))
-        self.assertFalse(netlobby.again_join_on(kill))
-        self.assertFalse(netlobby.same_x4_on({netlobby.SAME_X4_ENV: '0'}))
+    def test_zero_restart_default_off_and_opt_in(self):
+        self.assertFalse(netlobby.zero_restart_on({}))
+        self.assertFalse(netlobby.same_x4_on({}))
+        self.assertFalse(netlobby.same_x4_keep({}))
+        self.assertFalse(netlobby.again_join_on({}))
+        opt_in = {netlobby.ZERO_RESTART_SWITCH: '1'}
+        self.assertTrue(netlobby.zero_restart_on(opt_in))
+        self.assertTrue(netlobby.same_x4_on(opt_in))
+        self.assertTrue(netlobby.same_x4_keep(opt_in))
+        self.assertTrue(netlobby.again_join_on(opt_in))
+        self.assertFalse(netlobby.same_x4_on({netlobby.ZERO_RESTART_SWITCH: '1', netlobby.SAME_X4_ENV: '0'}))
         self.assertTrue(netlobby.same_x4_on({netlobby.ZERO_RESTART_SWITCH: '0', netlobby.SAME_X4_ENV: '1'}))
 
     def test_import_start_forwarded_and_cleaned_up_in_same_x4_capture(self):
@@ -385,10 +386,11 @@ class SameX4Capture(unittest.TestCase):
         self.page.played = 1
         self.assertIn('md/unknown_patch.xml is a patch path', self.page.refusal(self.overlay, session.SESSION_SEED))
         self.page.played, self.page.foreign = 0, True
-        self.assertIn('md/unknown_patch.xml is a patch path', self.page.refusal(self.overlay, session.SESSION_SEED))
-        # Once present at startup (start_files / placeholders): allowed!
-        self.page.start_files.add('md/unknown_patch.xml')
-        self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
+        with mock.patch.dict(os.environ, {netlobby.SAME_X4_KEEP_ENV: '1'}):
+            self.assertIn('md/unknown_patch.xml is a patch path', self.page.refusal(self.overlay, session.SESSION_SEED))
+            # Once present at startup (start_files / placeholders): allowed!
+            self.page.start_files.add('md/unknown_patch.xml')
+            self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
 
     def test_activate_chosen_mods_at_boot(self):
         install = self.folder.path / 'x4_install'

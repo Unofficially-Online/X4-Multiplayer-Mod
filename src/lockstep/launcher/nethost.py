@@ -37,12 +37,12 @@ def restart_line(kind):
 
 
 MAPPING_NAMES = {'upnp': 'upnp', 'upnp-igd': 'upnp', 'natpmp': 'natpmp', 'nat-pmp': 'natpmp', 'pcp': 'pcp'}
-LOBBY_FIRST_ENV = 'X4MP_LOBBY_FIRST'   # '0': disable Option B lobby-first (pre-build before opening lobby)
+LOBBY_FIRST_ENV = 'X4MP_LOBBY_FIRST'   # '1': opt in to Option B lobby-first (open lobby in <1 s, build on Start)
 
 
 def lobby_first_on(environ=None):
-    """Whether Option B lobby-first (open lobby in <1 s, build session once on Start) is enabled (default ON)."""
-    return ((os.environ if environ is None else environ).get(LOBBY_FIRST_ENV) or '1').strip() != '0'
+    """Whether Option B lobby-first (open lobby in <1 s, build session once on Start) is enabled (default OFF on stable)."""
+    return ((os.environ if environ is None else environ).get(LOBBY_FIRST_ENV) or '0').strip() == '1'
 
 
 def master_lobby_first(master):

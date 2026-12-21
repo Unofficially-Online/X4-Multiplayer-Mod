@@ -618,7 +618,8 @@ class SessionStart(unittest.TestCase):
         for env, in_place, prepared in (
             ({'X4MP_INPLACE_JOIN': '0'}, False, 0),
             ({'X4MP_ZERO_RESTART': '0'}, False, 0),
-            ({'X4MP_INPLACE_JOIN': ''}, True, 1),
+            ({'X4MP_INPLACE_JOIN': ''}, False, 0),
+            ({'X4MP_ZERO_RESTART': '1'}, True, 1),
             ({'X4MP_INPLACE_JOIN': '1'}, True, 1),
         ):
             game.again, game.held, runs, prepares, extras = True, 0, [], [], []

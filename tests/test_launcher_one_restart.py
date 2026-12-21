@@ -615,8 +615,9 @@ class MultiplayerProfile(Case):
         self.assertEqual(Path(game.form.overlay).parent.name,
                          netkit.host_session_key(kit, 3, 'coop', netkit.HOST_SESSION_START))
         self.assertEqual(self.restarts(logs), 0)
-        # Lobby-first default: opens hosting lobby immediately with 0 restarts
-        game2, logs2, _start2, flow2 = self.run_lobby(kit, 'HOST|0|3|Friday', timeout=3, page_first=True)
+        # Opt-in lobby-first mode: opens hosting lobby immediately with 0 restarts
+        with mock.patch.dict(netlobby.os.environ, {'X4MP_LOBBY_FIRST': '1'}):
+            game2, logs2, _start2, flow2 = self.run_lobby(kit, 'HOST|0|3|Friday', timeout=3, page_first=True)
         self.assertEqual(len(game2.launched), 1)
         self.assertEqual(flow2.state.phase, 'hosting')
         self.assertEqual(self.restarts(logs2), 0)
