@@ -1366,13 +1366,13 @@ class PlayersBuilderTests(unittest.TestCase):
         root = ET.fromstring(text)
         self.assertEqual(root.get('name'), 'X4LAN_PilotRespawn')
         controls = [cue.find('conditions/event_ui_triggered').get('control') for cue in root.find('cues') if cue.find('conditions') is not None]
-        self.assertEqual(controls, ["'Note'", "'Kill'", "'Suit'", "'SuitOne'", "'SuitAir'", "'Air'", "'Respawn'"])   # SuitOne, SuitAir, Air: the suits' oxygen   # Kill: the test op slot_kill (a hull at zero)
+        self.assertEqual(controls, ["'Note'", "'Kill'", "'Suit'", "'SuitOne'", "'SuitAir'", "'Air'", "'Respawn'", "'FreshStart'"])   # SuitOne, SuitAir, Air: the suits' oxygen   # Kill: the test op slot_kill (a hull at zero)   # FreshStart: hot-join /restart fresh start
         kill = [c for c in root.find('cues') if c.get('name') == 'Kill'][0]
         self.assertEqual(kill.find('.//set_object_hull').attrib, {'object': '$ship', 'exact': '0'})
         self.assertIsNone(kill.find('.//destroy_object'))   # the hull's own path (the eject), not a script kill
         creates = root.findall('.//create_ship')
-        # two suits: beside the living ship it leaves (its airlock, its transporter), or where a dead ship was
-        self.assertEqual([c.get('name') for c in creates], ['$suit', '$suit', '$ship', '$ship'])
+        # two suits (beside living ship / dead ship), two respawn ships (slot 1 / slots 2..N), plus FreshStart ship
+        self.assertEqual([c.get('name') for c in creates], ['$suit', '$suit', '$ship', '$ship', '$ship'])
         # the slot's own player's suit macro and a loadout of its own suit wares, as X4's eject builds a player's suit
         # (the gate's answer, handed over by the probe); stock's way to an entity's suit without it
         suit = [c for c in root.find('cues') if c.get('name') == 'Suit'][0]
