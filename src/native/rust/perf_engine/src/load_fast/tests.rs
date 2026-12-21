@@ -261,7 +261,7 @@ fn patch_hook_extracts_extension_relative_paths() {
     let n2 = extract_ext_rel_path(&w2[..l2], root, &mut out).expect("relative match");
     assert_eq!(&out[..n2], b"x4mp_core/md/setup.xml");
 
-    let (w3, l3) = to_wide::<128>(b"C:\\Users\\james\\Documents\\Egosoft\\X4\\save\\save_001.xml.gz");
+    let (w3, l3) = to_wide::<128>(b"C:\\Users\\player\\Documents\\Egosoft\\X4\\save\\save_001.xml.gz");
     assert!(extract_ext_rel_path(&w3[..l3], root, &mut out).is_none());
 
     let (w4, l4) = to_wide::<128>(b"extensions\\ego_dlc_terran\\..\\..\\save.xml");
@@ -324,7 +324,7 @@ fn patch_hook_verify_and_active_short_circuit() {
 
     let (w_hit, l_hit) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_terran\\libraries\\wares.xml");
     let (w_miss, l_miss) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_terran\\libraries\\absent.xml");
-    let (w_other, l_other) = to_wide::<128>(b"C:\\Users\\james\\save.xml.gz");
+    let (w_other, l_other) = to_wide::<128>(b"C:\\Users\\player\\save.xml.gz");
 
     // Verify mode (=1): calls OS query and confirms zero mismatches on exact parity.
     set_mode(MODE_VERIFY);
