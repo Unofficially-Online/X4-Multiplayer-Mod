@@ -99,14 +99,23 @@ static void pfoot_k1_manager(void) {
     }
     InterlockedIncrement64(&pfoot_k1_manager_fixed);
 }
-/* Every pass on a client of slot 2..N: the get-up key's context as its own slot's seat wants it. */
+/* Every pass outside any scope: the get-up key's context as this client's own slot's seat wants it. */
 static void pfoot_k1_getup(void) {
     const unsigned k = pstk_capture_slot;
     unsigned char *input = pfoot_input();
-    if (!pfoot_getup_request || !pfoot_context_withdraw || !input || k < 2 || k > PILOT_SLOTS) {
+    if (!pfoot_getup_request || !pfoot_context_withdraw || !input || pstk_scope_slot || k < 1 || k > PILOT_SLOTS) {
         return;
     }
-    const int want = vpl_slot_seated(k) != 0, held = pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u);
+    int want;
+    if (k == 1) {
+        if (pfoot_state == PFOOT_LEAVING) {
+            return;
+        }
+        want = pfoot_state == PFOOT_SEATED || pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST;
+    } else {
+        want = vpl_slot_seated(k) != 0;
+    }
+    const int held = pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u);
     int fault = 0;
     if (held < 0) {
         InterlockedIncrement64(&pfoot_k1_getup_unreadable);

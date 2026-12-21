@@ -81,6 +81,7 @@ pub fn reconcile() {
         if contexts_requested().load_plain::<u8>() != flight {
             count(&STATE.k1_fixed);
         }
+        keys_apply::getup(); // ...the GET_UP key's context after another slot's edge
         keys_apply::ui(); // ...the UI's half is put right after another slot's edge
         c_api::plan_canon(); // ...and its game plan (pilot_present)
         return;

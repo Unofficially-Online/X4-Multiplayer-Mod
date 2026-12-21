@@ -1162,16 +1162,46 @@ static void test_pilot_foot(void) {
             pfoot_k1_getup();
             assert(test_pfoot_getup_calls[0] == 1);
             pslots[2].seated = 1;
+            { /* slot 1 too: seated/docked/post restores lost CONTEXT_GET_UP, walking withdraws, leaving defers */
+                const unsigned saved_slot = pstk_capture_slot, saved_scope = pstk_scope_slot,
+                               saved_state = pfoot_state;
+                pstk_capture_slot = 1;
+                pfoot_state = PFOOT_SEATED;
+                memset(set, 0, 0x30);
+                pfoot_k1_getup();
+                assert(test_pfoot_getup_calls[1] == 2 && pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u) == 1);
+                pfoot_state = PFOOT_LEAVING;
+                memset(set, 0, 0x30);
+                pfoot_k1_getup();
+                assert(test_pfoot_getup_calls[1] == 2 && !pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u));
+                pfoot_state = PFOOT_DOCKED;
+                pfoot_k1_getup();
+                assert(test_pfoot_getup_calls[1] == 3 && pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u) == 1);
+                pfoot_state = PFOOT_WALKING;
+                pfoot_k1_getup();
+                assert(test_pfoot_getup_calls[0] == 2 && !pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u));
+                pfoot_state = PFOOT_POST;
+                pstk_scope_slot = 2;
+                pfoot_k1_getup(); /* inside another slot's scope: untouched */
+                assert(test_pfoot_getup_calls[1] == 3 && !pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u));
+                pstk_scope_slot = 0;
+                pfoot_k1_getup();
+                assert(test_pfoot_getup_calls[1] == 4 && pfoot_context_held(PFOOT_GETUP_CONTEXT, 6u) == 1);
+                memset(set, 0, 0x30);
+                pstk_capture_slot = saved_slot;
+                pstk_scope_slot = saved_scope;
+                pfoot_state = saved_state;
+            }
             {
                 uint64_t many = PFOOT_CONTEXT_WALK + 1u;
                 memcpy(set + 0x28, &many, 8);
                 pfoot_k1_getup(); /* not the shape this reads */
-                assert(test_pfoot_getup_calls[1] == 1 && pfoot_k1_getup_unreadable == bad + 1);
+                assert(test_pfoot_getup_calls[1] == 4 && pfoot_k1_getup_unreadable == bad + 1);
                 memset(set, 0, 0x30);
             }
             pfoot_getup_request = NULL;
             pfoot_k1_getup();
-            assert(test_pfoot_getup_calls[1] == 1); /* not pinned: X4's */
+            assert(test_pfoot_getup_calls[1] == 4); /* not pinned: X4's */
             {
                 char out[4096];
                 assert(pfoot_status(out, sizeof(out)) > 0 && strstr(out, " k1_gu="));
