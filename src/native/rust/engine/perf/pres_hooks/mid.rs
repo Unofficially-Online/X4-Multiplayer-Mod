@@ -20,7 +20,7 @@ use super::dispatch;
 
 /// Unary `extern "C"` helper signature called by `StubBytes::saving` (answer stored to `SavedRax`).
 pub(super) type MidFn = extern "C" fn(usize) -> usize;
-/// Near page holding all 13 saving stubs (`13 * 256 = 3328 <= 4096` bytes).
+/// Near page holding all 16 saving stubs (`16 * 256 = 4096 <= 4096` bytes).
 type Page = CodePage<4096>;
 /// Maximum bytes replaced inside one 16-byte CAS block.
 type PatchBytes = [u8; 16];
@@ -30,8 +30,8 @@ const STRIDE: u32 = 256;
 /// Maximum byte room for one prepared saving stub.
 const STUB_ROOM: usize = 192;
 /// Number of verified mid-function sites.
-pub(super) const MID_SITES: usize = 13;
-/// Bitmask with every mid-function site bit set (`(1 << 13) - 1 = 0x1fff`).
+pub(super) const MID_SITES: usize = 16;
+/// Bitmask with every mid-function site bit set (`(1 << 16) - 1 = 0xffff`).
 pub(super) const MID_ALL_MASK: u32 = (1u32 << MID_SITES) - 1;
 
 /// Which Rust helper a mid-function stub invokes through `StubBytes::saving`.
@@ -45,6 +45,8 @@ pub(super) enum MidHelper {
     StandingPosCmp,
     /// Returns Client 2's pre-captured active mission guidance record (`entry + 0x420`) on `0x775fe0`.
     ActiveGuidanceRecord,
+    /// Returns `0` when Client 2 controls no ship (on foot), else `pk_ptr` when `current == p1_ptr`.
+    PlayerIfControlled,
 }
 
 /// Static descriptor for one verified mid-function CAS site.
@@ -73,7 +75,7 @@ pub(super) struct MidSpec {
     pub(super) name: &'static str,
 }
 
-/// All 13 verified mid-function sites (Tier-2/3 renderers + `0x775fe0` guidance record).
+/// All 16 verified mid-function sites (Tier-2/3 renderers + `0x775fe0` guidance + docking bay guidance).
 pub(super) const MID_SPECS: [MidSpec; MID_SITES] = [
     // M0: 0x7d4ab0+0x51 (mov rbx, [rax]; xor edi, edi) -> 570,499 hits.
     MidSpec {
@@ -244,6 +246,45 @@ pub(super) const MID_SPECS: [MidSpec; MID_SITES] = [
         digest_634: c"d33aaa85efcae47713875b5cde2902fcf69199cd701a0f62d4c51f5455501676",
         name: "t2_775fe0_guidance",
     },
+    // M15: 0x535712 (DockingBay vfunc 693: mov rbx, [rbx+0x70]; test rbx, rbx).
+    MidSpec {
+        rva: 0x535712,
+        len: 7,
+        resume_off: 0,
+        cs1_hits: 0,
+        helper: MidHelper::PlayerParentOr,
+        load: &[0x48, 0x89, 0xd9],
+        tail: &[0x48, 0x89, 0xc3, 0x48, 0x85, 0xdb],
+        digest_900: c"823c5233364c1ea13943d31db9a197ce6fde99d39cfb32df8d222455a31a3a01",
+        digest_634: c"823c5233364c1ea13943d31db9a197ce6fde99d39cfb32df8d222455a31a3a01",
+        name: "t4_535712_dockbay_693_parent",
+    },
+    // M16: 0x535d70 (DockingBay vfunc 695: mov rbx, [rbx+0x70]; test rbx, rbx).
+    MidSpec {
+        rva: 0x535d70,
+        len: 7,
+        resume_off: 0,
+        cs1_hits: 0,
+        helper: MidHelper::PlayerParentOr,
+        load: &[0x48, 0x89, 0xd9],
+        tail: &[0x48, 0x89, 0xc3, 0x48, 0x85, 0xdb],
+        digest_900: c"f7cfded7d7a909bfd4b88414226edb9c3e7b6bc06beb81b7e21c96c352912136",
+        digest_634: c"f7cfded7d7a909bfd4b88414226edb9c3e7b6bc06beb81b7e21c96c352912136",
+        name: "t4_535d70_dockbay_695_parent",
+    },
+    // M17: 0x5365d5 (DockingBay::RenderDockingGuidance: mov rcx, [r14]; xor r12d, r12d; test rcx, rcx).
+    MidSpec {
+        rva: 0x5365d5,
+        len: 9,
+        resume_off: 0,
+        cs1_hits: 0,
+        helper: MidHelper::PlayerIfControlled,
+        load: &[0x49, 0x8b, 0x0e],
+        tail: &[0x48, 0x89, 0xc1, 0x45, 0x33, 0xe4, 0x48, 0x85, 0xc9],
+        digest_900: c"b42a0c9ca80d3da38ecc83865a8938531b219f71efc81fbf63e534d6ce7a2c53",
+        digest_634: c"605815a86bb0bdc3ca90cd31a84f3272090d0a841cc24f40ba10ae74cc5a2a40",
+        name: "t4_5365d5_dockbay_guidance_player",
+    },
 ];
 
 /// Live address and saved/patched byte sequences for one prepared mid-function site.
@@ -282,6 +323,7 @@ pub(super) fn helper_code(helper: MidHelper) -> Code {
         MidHelper::PlayerParentOr => Code::of::<MidFn>(dispatch::mid_player_parent_or_hook),
         MidHelper::StandingPosCmp => Code::of::<MidFn>(dispatch::mid_standing_pos_cmp_hook),
         MidHelper::ActiveGuidanceRecord => Code::of::<MidFn>(dispatch::mid_active_guidance_hook),
+        MidHelper::PlayerIfControlled => Code::of::<MidFn>(dispatch::mid_player_if_controlled_hook),
     }
 }
 

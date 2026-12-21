@@ -8,7 +8,7 @@ use core::sync::atomic::{
 
 use x4::data::{Component, app, camera, component, faction, player, player_controller, universe};
 use x4::hook::Code;
-use x4::{Address, Cell, call, image, os, registry};
+use x4::{Address, Cell, call, gate, image, mem, os, registry};
 
 use crate::players::slots::pilot_slots;
 
@@ -17,9 +17,9 @@ use super::sites::{
     IDX_ENTITY_CONTROLLED_OR_PARENT, IDX_ENTITY_FORWARD_CONTROLLED, IDX_FPC_GET_POSE,
     IDX_GET_LOCAL_TRANSFORM, IDX_GET_PLAYER_ANCESTOR_6D33, IDX_GET_PLAYER_ANCESTOR_58,
     IDX_GET_PLAYER_CONTROLLED_SHIP, IDX_GET_PLAYER_SOFT_TARGET, IDX_GET_PLAYER_SOFT_TARGET_OBJ,
-    IDX_IS_CAM_OR_PLAYER_SHIP, IDX_OWNED_BY_PLAYER_OR_SHIP, IDX_PLAYER_IS_SEATED,
-    IDX_SHOULD_RENDER_FOR_PLAYER, IDX_WALKABLE_ROOM, IDX_WEAPON_AIM_INDICATOR, PoseFn, Raw4, Raw5, Raw6,
-    SITES,
+    IDX_IS_CAM_OR_PLAYER_SHIP, IDX_OWNED_BY_PLAYER_OR_SHIP, IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE,
+    IDX_PLAYER_IS_SEATED, IDX_SHOULD_RENDER_FOR_PLAYER, IDX_WALKABLE_ROOM, IDX_WEAPON_AIM_INDICATOR, PoseFn,
+    Raw4, Raw5, Raw6, SITES,
 };
 
 /// Maximum concurrent presentation helper threads bound at once (zero heap allocation).
@@ -109,6 +109,10 @@ pub struct PresBinding {
     pub show_own_interior: bool,
     /// Set 3.2 (`0x2f4b828`) flight-control flag gating `Weapon::AimIndicatorWanted` (`0x81bb50`).
     pub input_flight_control: u8,
+    /// Client `k`'s autopilot target ship ID (`0x2f4b7d8` from `pslots[k].store`; `0` when autopilot is off).
+    pub autopilot_target: u64,
+    /// Pre-evaluated `Player::CanShowDockingGuidance` (`0x7304b0`) result captured on the frame thread (`0`/`1`).
+    pub can_show_docking_guidance: u8,
     /// Client `k`'s displayed mission guidance record pointer (`entry + 0x420`, `0` when none; `0x775fe0`).
     pub guidance_record_ptr: u64,
 }
@@ -142,6 +146,8 @@ impl PresBinding {
         show_own_exterior: true,
         show_own_interior: true,
         input_flight_control: 0,
+        autopilot_target: 0,
+        can_show_docking_guidance: 0,
         guidance_record_ptr: 0,
     };
 }
@@ -362,16 +368,16 @@ fn has_controlled_entry(player: Address) -> bool {
     false
 }
 
-/// Read Client `slot`'s per-slot `INPUT_FLIGHT_CONTROL` (`0x2f4b828`) byte from `pslots[slot].store`.
-fn read_slot_flight_control(record: *const pilot_slots::c_api::PslotSlot) -> u8 {
+/// Read a `Plain` value at `target` (9.00 RVA) from Client `slot`'s `pslots[slot].store`.
+fn read_slot_store<T: mem::Plain>(record: *const pilot_slots::c_api::PslotSlot, target: u32) -> Option<T> {
     if record.is_null() || pilot_slots::c_api::record_seated(record) == 0 {
-        return 0;
+        return None;
     }
-    let target = player_controller::global::INPUT_FLIGHT_CONTROL.rva;
     let length = pilot_slots::c_api::record_length(record);
     let store = pilot_slots::c_api::record_store(record);
+    let width = size_of::<T>() as u32;
     if store.is_null() || length == 0 {
-        return 0;
+        return None;
     }
     let mut offset = 0u32;
     for i in 0..pilot_slots::c_api::region_count() {
@@ -380,12 +386,104 @@ fn read_slot_flight_control(record: *const pilot_slots::c_api::PslotSlot) -> u8 
         }
         let region_off = pilot_slots::c_api::region_offset(i);
         let region_size = pilot_slots::c_api::region_size(i);
-        if region_off <= target && target < region_off + region_size && offset + region_size <= length {
-            return store.offset((offset + (target - region_off)) as usize).read::<u8>().unwrap_or(0);
+        if region_off <= target
+            && target.saturating_add(width) <= region_off.saturating_add(region_size)
+            && offset.saturating_add(region_size) <= length
+        {
+            return store.offset((offset + (target - region_off)) as usize).read::<T>();
         }
-        offset += region_size;
+        offset = offset.saturating_add(region_size);
     }
-    0
+    None
+}
+
+/// Read Client `slot`'s per-slot `INPUT_FLIGHT_CONTROL` (`0x2f4b828`) byte from `pslots[slot].store`.
+fn read_slot_flight_control(record: *const pilot_slots::c_api::PslotSlot) -> u8 {
+    read_slot_store::<u8>(record, player_controller::global::INPUT_FLIGHT_CONTROL.rva).unwrap_or(0)
+}
+
+/// Read Client `slot`'s per-slot `AUTOPILOT_SHIP_ID` (`0x2f4b7d8`) word from `pslots[slot].store`.
+fn read_slot_autopilot_target(record: *const pilot_slots::c_api::PslotSlot) -> u64 {
+    read_slot_store::<u64>(record, player::global::AUTOPILOT_SHIP_ID.rva).unwrap_or(0)
+}
+
+/// Gate controlled-ship resolution so an on-foot guest inside its own ship reports `0`.
+pub(super) const fn resolve_controlled_ship(
+    slot_walking: bool,
+    has_controlled: bool,
+    ship_ancestor_70: u64,
+) -> u64 {
+    if !slot_walking && has_controlled { ship_ancestor_70 } else { 0 }
+}
+
+/// Run `body` followed unconditionally by `cleanup` (SEH `__try/__finally` in DLL builds, `Drop` in unit tests).
+#[cfg(not(test))]
+fn run_finally<R: Default>(body: impl FnOnce() -> R, cleanup: impl FnOnce()) -> R {
+    x4::guard::finally(body, cleanup)
+}
+
+/// Run `body` followed unconditionally by `cleanup` using RAII `Drop` when `cstubs` has no C SEH runtime.
+#[cfg(test)]
+fn run_finally<R: Default>(body: impl FnOnce() -> R, cleanup: impl FnOnce()) -> R {
+    struct OnDrop<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for OnDrop<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+        }
+    }
+    let _guard = OnDrop(Some(cleanup));
+    body()
+}
+
+/// Pure core of frame-thread `0x7304b0` pre-evaluation, isolating Player 2 from Player 1's `0x2f4b7d8` autopilot.
+pub(super) fn eval_docking_guidance_with_autopilot<F, R, W>(
+    occupied_ship_ptr: u64,
+    autopilot_target: u64,
+    read_p1_autopilot: R,
+    write_p1_autopilot: W,
+    eval_x4: F,
+) -> u8
+where
+    R: FnOnce() -> Option<u64>,
+    W: Fn(u64),
+    F: FnOnce() -> usize,
+{
+    if autopilot_target != 0 || occupied_ship_ptr == 0 {
+        return 0;
+    }
+    let Some(p1_autopilot) = read_p1_autopilot() else {
+        return 0;
+    };
+    let result = if p1_autopilot == 0 {
+        eval_x4()
+    } else {
+        write_p1_autopilot(0);
+        run_finally(eval_x4, || write_p1_autopilot(p1_autopilot))
+    };
+    u8::from((result & 0xff) != 0)
+}
+
+/// Pre-evaluate `Player::CanShowDockingGuidance` (`0x7304b0`) for Client `slot` on the frame thread.
+fn capture_can_show_docking_guidance(
+    pk: Address,
+    occupied_ship_ptr: u64,
+    autopilot_target: u64,
+) -> u8 {
+    let autopilot_rva = player::global::AUTOPILOT_SHIP_ID.rva;
+    if !sites::all_installed() || !gate::on_frame_thread() || !image::mapped(autopilot_rva) {
+        return 0;
+    }
+    let original = sites::original4(IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE);
+    let autopilot_addr = image::address(autopilot_rva);
+    eval_docking_guidance_with_autopilot(
+        occupied_ship_ptr,
+        autopilot_target,
+        || autopilot_addr.read::<u64>(),
+        |value| autopilot_addr.store_plain(value),
+        || original(pk.value(), 0, 0, 0),
+    )
 }
 
 /// Evaluate whether `ship_ptr`'s direct owner (`component::slot::OWNER`) matches `g_PlayerFaction`.
@@ -494,8 +592,12 @@ pub(super) fn capture_binding(slot: u32) -> Option<PresBinding> {
     } else {
         0
     };
-    let controlled_ship_ptr =
-        if has_controlled_entry(pk) { walk_ancestor_class(parent_addr, 0x70) } else { 0 };
+    let slot_walking = !record.is_null() && pilot_slots::c_api::record_walking(record) != 0;
+    let controlled_ship_ptr = resolve_controlled_ship(
+        slot_walking,
+        has_controlled_entry(pk),
+        if !slot_walking { walk_ancestor_class(parent_addr, 0x70) } else { 0 },
+    );
 
     let target_id = pk.offset(PLAYER_SOFT_TARGET).read::<u64>().unwrap_or(0);
     let (soft_target_ptr, soft_target_obj_ptr) = if target_id != 0 {
@@ -521,8 +623,10 @@ pub(super) fn capture_binding(slot: u32) -> Option<PresBinding> {
     let show_own_exterior = eval_show_own(ext_override, camera_mode, state_flags, is_seated);
     let show_own_interior = eval_show_own(int_override, camera_mode, state_flags, is_seated);
     let input_flight_control = read_slot_flight_control(record);
+    let autopilot_target = read_slot_autopilot_target(record);
+    let can_show_docking_guidance =
+        capture_can_show_docking_guidance(pk, occupied_ship_ptr, autopilot_target);
     let ship_ptr = if record.is_null() { 0 } else { pilot_slots::c_api::record_ship(record).value() as u64 };
-    let slot_walking = !record.is_null() && pilot_slots::c_api::record_walking(record) != 0;
     let room_is =
         pilot_slots::c_api::slot_roomless(slot) == 0 || !pilot_slots::c_api::slot_walk_room(slot).is_null();
 
@@ -553,6 +657,8 @@ pub(super) fn capture_binding(slot: u32) -> Option<PresBinding> {
         show_own_exterior,
         show_own_interior,
         input_flight_control,
+        autopilot_target,
+        can_show_docking_guidance,
         guidance_record_ptr: crate::players::missions::mission_owners::display_guidance_record(slot),
     })
 }
@@ -684,6 +790,12 @@ pub(super) fn eval_predicate(
             }
         }
         IDX_WEAPON_AIM_INDICATOR if binding.input_flight_control == 0 => Some(0),
+        IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE
+            if arg_rcx != 0
+                && (arg_rcx as u64 == binding.p1_ptr || arg_rcx as u64 == binding.pk_ptr) =>
+        {
+            Some(usize::from(binding.autopilot_target == 0 && binding.can_show_docking_guidance != 0))
+        }
         _ => None,
     }
 }
@@ -709,6 +821,21 @@ pub(super) fn redirect_player_rcx(i: usize, binding: &PresBinding, arg_rcx: usiz
 pub(super) fn eval_mid_player_or(binding: &PresBinding, current: usize) -> usize {
     if current != 0 && current as u64 == binding.p1_ptr && binding.pk_ptr != 0 {
         binding.pk_ptr as usize
+    } else {
+        current
+    }
+}
+
+/// Pure Mode 2 player-pointer redirect for `M17` (`0x5365d5`): `0` when on foot, else `pk_ptr`.
+pub(super) fn eval_mid_player_if_controlled(binding: &PresBinding, current: usize) -> usize {
+    if current != 0 && current as u64 == binding.p1_ptr {
+        if binding.controlled_ship_ptr == 0 {
+            0
+        } else if binding.pk_ptr != 0 {
+            binding.pk_ptr as usize
+        } else {
+            current
+        }
     } else {
         current
     }
@@ -790,6 +917,21 @@ pub(super) extern "C" fn mid_active_guidance_hook(_unused: usize) -> usize {
         return binding.guidance_record_ptr as usize;
     }
     crate::players::missions::mission_owners::active_guidance_record() as usize
+}
+
+/// Mid-function helper called by `StubBytes::saving` on `M17` (`0x5365d5`): redirects `p1` to `0` (on foot) or `pk`.
+pub(super) extern "C" fn mid_player_if_controlled_hook(current: usize) -> usize {
+    let Some(binding) = BINDINGS.current() else {
+        return current;
+    };
+    if super::mode_now() != 2 {
+        return current;
+    }
+    let next = eval_mid_player_if_controlled(&binding, current);
+    if next != current {
+        MID_SERVED.fetch_add(1, Relaxed);
+    }
+    next
 }
 
 /// Dispatch one 4-argument hook call in Mode 1 (verify) or Mode 2 (active).
@@ -950,4 +1092,5 @@ wrappers4! {
     comp_ancestor_75_hook = IDX_COMP_ANCESTOR_75;
     comp_ancestor_58_hook = IDX_COMP_ANCESTOR_58;
     get_player_ancestor_6d33_hook = IDX_GET_PLAYER_ANCESTOR_6D33;
+    player_can_show_docking_guidance_hook = IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE;
 }
