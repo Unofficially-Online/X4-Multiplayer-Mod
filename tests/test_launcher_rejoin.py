@@ -1666,5 +1666,83 @@ class ProgressLineTests(unittest.TestCase):
             (run / 'relay.log').write_text('NATIVE_GATE tick=4000 failure=none done=False\n')
             self.assertTrue(session.progress(run, 30, time.time() - 200).endswith(', in sync'))
 
+class RetagAndStaleRejoinRegressionTests(unittest.TestCase):
+    """20 Dec live regression tests:
+    1) retag_periodic updates a save's sha256 after Watch picked the save; both Watch.result() and savedgames.find()
+       must still resolve it so Restart never fails with 'This saved game is not on this PC any more'.
+    2) Cancelling or returning to the Multiplayer page after a resync round clears stale rejoin/auto_start/start_after
+       so a subsequent manual Continue waits in the lobby normally instead of auto-starting alone."""
+
+    def test_retagged_save_id_resolves_in_watch_result_and_savedgames_find(self):
+        from lockstep.launcher import savedgames
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / 'runs'
+            run = runs / '20261220-214839-lobby1'
+            save_path = real_save(run / 'saves', 'c1-t39719', 39719, client=1)
+            sidecar = save_path.with_name('c1-t39719.json')
+            before = savedgames.entry(sidecar)
+            self.assertIsNotNone(before)
+            old_sha = before['sha256']
+            old_id = before['id']
+
+            control = run / 'relay-control.txt'
+            control.write_text('', encoding='ascii')
+            w = rejoin.play_watch(run, control, 0, lambda _: None, clock=Clock())
+            w.saved = before
+
+            # Simulate retag_periodic rewriting sidecar sha256 to the retagged .xml.gz hash while preserving xml_sha256
+            new_sha = '5a606301674c80ddf9f9114095242578ca43c24900f321d44530e844c55547ae'
+            data = json.loads(sidecar.read_text(encoding='utf-8'))
+            data.update(xml_sha256=old_sha, sha256=new_sha)
+            sidecar.write_text(json.dumps(data, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+
+            # Watch.result() re-reads the sidecar and emits the fresh post-retag save_id
+            res = w.result()
+            self.assertEqual(res['save_id'], new_sha[:16])
+
+            # savedgames.find() and game_of() resolve BOTH the new id and the pre-retag xml_sha256 id
+            self.assertEqual(savedgames.find(runs, new_sha[:16])['save'], save_path)
+            self.assertEqual(savedgames.find(runs, old_id)['save'], save_path)
+            self.assertIsNotNone(savedgames.game_of(runs, old_id))
+
+    def test_cancel_and_to_page_clear_stale_resync_auto_start(self):
+        import dataclasses
+        from lockstep.launcher import netlobby
+        cfg = netplay.FlowConfig(kit=None, release='test', auto_start=True, start_after=45, rejoin={'role': 'host', 'parked': [2]})
+        flow = netplay.Flow.__new__(netplay.Flow)
+        flow.config = cfg
+        flow.job = None
+        flow.restarting = False
+        flow.handover = None
+        flow.handover_before = None
+        flow.copy_text = ''
+        flow.state = type('S', (), {'phase': 'error'})()
+        flow.idle = lambda *a: None
+        flow.log = lambda _: None
+        flow.cancel()
+        self.assertIsNone(cfg.rejoin)
+        self.assertFalse(cfg.auto_start)
+        self.assertEqual(cfg.start_after, 0)
+
+        # Back to the Multiplayer page (to_page) also resets auto_start/start_after when leaving a resync round
+        @dataclasses.dataclass
+        class Opts:
+            request: str = ''
+            auto: str = ''
+            page_first: bool = False
+            restarted: str = ''
+            rejoin: dict | None = None
+            auto_start: bool = False
+            start_after: int = 0
+            player_closes: bool = True
+
+        o = Opts(rejoin={'role': 'host', 'parked': [2]}, auto_start=True, start_after=45)
+        nxt = netlobby.next_round_options(o, {'to_page': True, 'inplace': True}, log=lambda _: None)
+        self.assertIsNotNone(nxt)
+        self.assertIsNone(nxt.rejoin)
+        self.assertFalse(nxt.auto_start)
+        self.assertEqual(nxt.start_after, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

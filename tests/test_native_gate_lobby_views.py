@@ -1427,7 +1427,7 @@ class SessionPage(unittest.TestCase):
             lua.execute("cfg = {slot = 'p%d', native_gate_tick_hz = 30, host = '127.0.0.1', port = 47000, lobby = {files = {}, session = true}}"
                         "; ticklog = {save_clock = function(tick) return tick end}; requests = {}"
                         "; function DebugError(text) requests[#requests + 1] = text end"
-                        "; X4LAN_RESYNC_UI = {state = function() return {flagged = false} end, start = function() return true end}" % slot)
+                        "; X4LAN_RESYNC_UI = {state = function() return {flagged = false} end, start = function(mode) requests[#requests + 1] = '[X4LAN] LOBBY REQUEST RESYNC|' .. tostring(mode or '') return true end}" % slot)
             install, mp = lua.execute(MP_BLOCK + '\nreturn mp_menu.install, mp_menu')
             mp.restart.page = lua.eval(state_lua)
             mp.restart.read_at = None
@@ -1448,7 +1448,8 @@ class SessionPage(unittest.TestCase):
         self.assertFalse([r for r in fake.lua_list(g.requests) if 'RESTART' in r])
         g.clock = 102
         drawn.press('Yes, restart')
-        self.assertEqual([r for r in fake.lua_list(g.requests) if 'RESTART' in r], ['[X4LAN] LOBBY REQUEST RESTART'])
+        reqs = [r for r in fake.lua_list(g.requests) if 'RESTART' in r or 'RESYNC|restart' in r]
+        self.assertIn(reqs[0], ('[X4LAN] LOBBY REQUEST RESYNC|restart', '[X4LAN] LOBBY REQUEST RESTART'))
         lua, g, drawn = page(2, save)                   # a player: no button
         self.assertNotIn('Restart from the last save', drawn.buttons())
         lua, g, drawn = page(1, save, end=True)         # the ended page: one press

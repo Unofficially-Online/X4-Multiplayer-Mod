@@ -70,8 +70,13 @@ enum Ran {
 
 /// The soft target's set or clear on a component, the cycling hint kept as this client's UI left it.
 fn run_target(code: u32, data: &[u8], why: Why) -> Ran {
-    let object = match resolve(reference_at(data, 0)).0 {
+    let (resolved, _, object) = resolve(reference_at(data, 0));
+    let object = match resolved {
         Resolved::Mismatch => {
+            if !object.is_null() && !in_world(object) {
+                STATE.stale.fetch_add(1, Ordering::SeqCst);
+                return Ran::Applied;
+            }
             why.set(MISMATCH);
             return Ran::Stop;
         }

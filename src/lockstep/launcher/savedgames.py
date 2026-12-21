@@ -143,6 +143,8 @@ def entry(sidecar, save=None):
     if not isinstance(data, dict) or data.get('format') != SIDECAR_FORMAT or data.get('kind') not in KINDS:
         return None
     sha = data.get('sha256')
+    xml_sha = data.get('xml_sha256')
+    xml_id = xml_sha[:16] if isinstance(xml_sha, str) and re.fullmatch(r'[0-9a-f]{64}', xml_sha) else None
     file = Path(str(data.get('file') or '')).name
     if not (isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{64}', sha)) or not file:
         return None
@@ -189,7 +191,7 @@ def entry(sidecar, save=None):
     game_name = clean(game.get('name'))
     description = clean(data.get('description'), 120) or _saves.save_description(
         game_name, label, kind, data.get('save_file'))
-    return {'id': sha[:16], 'sha256': sha, 'save': save, 'sidecar': sidecar, 'kind': kind, 'label': label,
+    return {'id': sha[:16], 'xml_id': xml_id, 'sha256': sha, 'save': save, 'sidecar': sidecar, 'kind': kind, 'label': label,
             'description': description, 'save_file': data.get('save_file'),
             'game': game_id, 'game_name': game_name, 'start': str(session.get('base_start') or ''),
             'mode': session.get('mode') if session.get('mode') in ('coop', 'factions') else 'coop',
@@ -238,6 +240,7 @@ def find(runs, save_id):
         return None
     saves = scan(runs)
     return (next((e for e in saves if e['id'] == save_id), None)
+            or next((e for e in saves if e.get('xml_id') == save_id), None)
             or next((e for e in saves if e['game'] == save_id), None))
 
 
@@ -246,7 +249,7 @@ def game_of(runs, any_id):
     if not isinstance(any_id, str) or not any_id:
         return None
     for game in games(runs):
-        if game['id'] == any_id or any(s['id'] == any_id for s in game['saves']):
+        if game['id'] == any_id or any(s['id'] == any_id or s.get('xml_id') == any_id for s in game['saves']):
             return game
     return None
 

@@ -2354,6 +2354,7 @@ class Flow:
         # The first phase at once: the answer to a pipe's open is the state right after the request. The job is the
         # flow's before its thread runs, or what it shows first would not count as its own (Job.current).
         if request.kind == 'BROWSE':
+            self.clear_rejoin()
             self.state.set('browsing', ('Looking for games...',))
             job = BrowseJob(self, request)
             # the page's start view (its first BROWSE, Refresh): the saved games are read again too, so that a game
@@ -2512,6 +2513,13 @@ class Flow:
         kept = [text for text in lines if not str(text).startswith('Windows Firewall')][:LINES_MAX - 1]
         self.state.set(phase, [*kept, line], **fields)
 
+    def clear_rejoin(self):
+        """Drop ended-round auto-resync state once the player cancels, browses, or leaves a failed restart."""
+        if getattr(self.config, 'rejoin', None) is not None:
+            self.config.rejoin = None
+            self.config.auto_start = False
+            self.config.start_after = 0
+
     def cancel(self):
         """CANCEL: the job unwinds in its thread (it leaves or deletes its game there); the page is idle at once."""
         job = self.job
@@ -2521,6 +2529,7 @@ class Flow:
         self.handover = None
         self.handover_before = None
         self.restarting = False
+        self.clear_rejoin()
         if job is not None:
             job.cancel()
             self.unwinding = job   # its thread may still finish a step (a continue's build): the next host waits for it

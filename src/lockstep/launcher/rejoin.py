@@ -949,6 +949,7 @@ class Watch:
             return False
         e = saves[(back or 1) - 1]
         self.restarting, self.restart_failed, self.manual, self.cancel = True, False, True, False
+        self.restart_back = back
         self.saved, self.offer = e, None
         self.phase, self.since = 'restart', now
         self.mark('restart')
@@ -1266,6 +1267,15 @@ class Watch:
         if self.phase == 'restart':
             if self.stopped is None and now - self.since < RESTART_TELL_S:
                 return   # every client's notice first
+            if self.stopped is not None and getattr(self, 'restart_back', None) is None and keeper is not None:
+                local_pending = any(item.get('local') for item in getattr(keeper, 'milestone_pending', ()))
+                if local_pending and now - self.since < 25:
+                    return   # wait for the host's fresh stop/restart local save to finish settling
+                fresh_saves = self.saves()
+                if fresh_saves and (self.saved is None or fresh_saves[0]['tick'] > self.saved['tick']):
+                    self.saved = fresh_saves[0]
+                    self.log(f"rejoin: fresh stop save {self.saved['save'].name} (tick {self.saved['tick']}) ready: "
+                             'using it for restart instead of older autosave')
             word = self.where() if callable(self.where) else where_word()
             if not self.told(word) and self.stopped is None:
                 self.restarting, self.restart_failed, self.saved = False, True, None
@@ -1410,7 +1420,13 @@ class Watch:
         if self.streamline:
             out['streamline'] = True
         if self.saved is not None:
-            out.update(save_id=self.saved['id'], save=str(self.saved['save']), tick=self.saved['tick'])
+            saved = self.saved
+            if saved.get('sidecar'):
+                from . import savedgames
+                fresh = savedgames.entry(saved['sidecar'])
+                if fresh is not None:
+                    saved = fresh
+            out.update(save_id=saved['id'], save=str(saved['save']), tick=saved['tick'])
         if self.seen_where is not None:
             out['where'] = self.seen_where
         if self.join_count or self.join_failed:

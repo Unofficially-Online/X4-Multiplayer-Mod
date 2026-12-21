@@ -1869,7 +1869,9 @@ def next_round_options(o, result, log=print):
         log('lobby: back to the Multiplayer page: X4 starts again on the page')
         progress.begin('page')   # no X4 window until it is back on the page: the window says so
     changes = {'request': '', 'auto': '', 'page_first': False, 'restarted': ''}
-    if hasattr(o, 'rejoin'):
+    if getattr(o, 'rejoin', None) is not None:
+        changes.update(rejoin=None, auto_start=False, start_after=0)
+    elif hasattr(o, 'rejoin'):
         changes['rejoin'] = None
     return dataclasses.replace(o, **changes)
 

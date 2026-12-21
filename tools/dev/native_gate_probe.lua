@@ -14023,7 +14023,6 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
   if cfg.native_gate_world_hash_shields and (tick==1 or tick%rolling_slices==0) then
    ticklog.write('WORLD_SHIELDS_ROLLING tick='..tick..' '..gate.world_hash_shields_status())
   end
-  ticklog.ui_guard(tick)
   n=n+1;chunks[n]=world_hash_state;len=len+1+#world_hash_state
  elseif cfg.native_gate_world_hash_stride and (not satt_local or (join_client and join_client.capture_at and join_client.capture_at(tick))) then
   if tick==1 then
@@ -14063,7 +14062,6 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    if cfg.native_gate_world_hash_shields then log('WORLD_HASH_SHIELDS tick='..tick..' '..gate.world_hash_shields_status()) end
    if cfg.native_gate_area_jobs and gate.area_jobs_status then log('AREA_JOBS tick='..tick..' '..gate.area_jobs_status()) end
   end
-  ticklog.ui_guard(tick)
   local health=cfg.native_gate_world_health_ticks
   if health and health[1]<=tick and tick<=health[2] then
    for i=1,assert(gate.world_health(0),'world health unavailable') do
@@ -14089,6 +14087,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    n=n+1;chunks[n]=ns;len=len+1+#ns
   end
  end
+ ticklog.ui_guard(tick)
  if n>1 then data=table.concat(chunks,'|',1,n) end
  if profile then profile.mark('capture') end
  local digest_fn=gate.sha256 or X4LAN_SHA256.digest
@@ -14575,6 +14574,19 @@ local function mp_menu_end(cause,reason,resumed)
    if ok and type(write)=='function' then saved_ok,name=pcall(write) end
    w.saved=saved_ok and name or false
    log('IDS_END_SAVE slot='..tostring(cfg.slot)..' saved='..tostring(w.saved or '-')..' tick='..tick)
+  end
+ end
+ -- Any unexpected stop on the host: take a fresh local save at the stop tick so Restart resumes right here instead of an older autosave.
+ if not resumed and cause=='stop' and mp_menu_slot()==mp_host_slot() and type(ticklog)=='table' and ticklog.local_save then
+  local w=mp_menu.watch
+  if not w then w={};mp_menu.watch=w end
+  if w.saved==nil then
+   local tick=tonumber(mp_menu_state().issued) or 0
+   local ok,write=pcall(ticklog.local_save,tick,'stop','the session stopped')
+   local saved_ok,name=false,nil
+   if ok and type(write)=='function' then saved_ok,name=pcall(write) end
+   w.saved=saved_ok and name or false
+   log('STOP_END_SAVE slot='..tostring(cfg.slot)..' reason='..tostring(reason)..' saved='..tostring(w.saved or '-')..' tick='..tick)
   end
  end
  local title,text=mp_menu_end_words(cause,reason)
@@ -15291,6 +15303,27 @@ X4LAN_RESTART_UI={
    return false,'running'
   end
   mp_menu.restart.pressed=type(getElapsedTime)=='function' and tonumber((getElapsedTime())) or 0
+  -- Live session Restart (without -N rollback): save immediately via RESYNC|restart instead of rolling back to an older autosave.
+  if not back and not s.ended and type(X4LAN_RESYNC_UI)=='table' and type(X4LAN_RESYNC_UI.start)=='function' then
+   local ok_rs,done_rs=pcall(X4LAN_RESYNC_UI.start,'restart')
+   if ok_rs and done_rs then
+    log('RESTART_PRESSED slot='..tostring(mp_menu_slot())..' ended=false save=now back=- at='..tostring(mp_menu_state().issued))
+    return true
+   end
+  end
+  -- Ended session Restart (without -N rollback): take an immediate local save if none was written at stop.
+  if not back and s.ended and type(ticklog)=='table' and ticklog.local_save then
+   local w=mp_menu.watch
+   if not w then w={};mp_menu.watch=w end
+   if not w.saved then
+    local tick=tonumber(mp_menu_state().issued) or 0
+    local ok_ls,write=pcall(ticklog.local_save,tick,'restart','restarting the multiplayer game')
+    local saved_ok,name=false,nil
+    if ok_ls and type(write)=='function' then saved_ok,name=pcall(write) end
+    w.saved=saved_ok and name or false
+    log('RESTART_LOCAL_SAVE slot='..tostring(mp_menu_slot())..' saved='..tostring(w.saved or '-')..' tick='..tick)
+   end
+  end
   log('RESTART_PRESSED slot='..tostring(mp_menu_slot())..' ended='..tostring(s.ended)..' save='..tostring(s.save and s.save.tick or '-')..
    ' back='..tostring(back or '-')..' at='..tostring(mp_menu_state().issued))
   mp_menu_request(back and ('RESTART|back='..back) or 'RESTART')
