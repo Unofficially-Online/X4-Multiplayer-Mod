@@ -4111,7 +4111,7 @@ local function counts_text()
     return count(form.players, 'player', 'players') .. ' load the game together. ' .. DROP_IN_OFF .. '.'
   end
   if open == 0 then
-    return count(form.players, 'player', 'players') .. ' load the game together.'
+    return 'Up to ' .. form.players .. ' players: start anytime — unfilled slots stay open for hot-joining.'
   end
   return 'Up to ' .. total .. ' players: ' .. (form.players == 1 and 'you start alone' or (form.players .. ' load together'))
     .. ', ' .. count(open, 'more joins', 'more join') .. ' while the game runs.'
@@ -4339,7 +4339,9 @@ local function forms_table(form_table, width)
     form.public = id == 'public'
   end, free(), VISIBILITY_TIP)
   row = form_table:addRow({id = 'x4lan_lobby_players'}, {})
-  UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, 'How many players load the game together, you included')
+  local players_tip = drop_in_on() and 'Maximum players (up to 8). Start anytime — unfilled slots stay open for mid-game hot-joining.'
+    or 'How many players load the game together, you included'
+  UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, players_tip)
   UI.dropdown(row, 2, 1, player_choices(), tostring(form.players), function(id)
     local value = tonumber(id)
     if value and value >= 1 and value <= MAX_PLAYERS then

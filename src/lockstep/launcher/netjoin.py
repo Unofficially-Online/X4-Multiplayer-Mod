@@ -239,6 +239,12 @@ class JoinJob(netplay.Job):
         self.ready(game)
         start = self.wait_for_master_start(game, files, hint)
         files = game.get('files') or files   # the host made the session on Start / remade it (session_remade)
+        if files is not None and isinstance(getattr(files, 'recipe', None), dict):
+            recipe_open = tuple(sorted(int(k) for k in (files.recipe.get('open') or ())))
+            if recipe_open:
+                game['open'] = recipe_open
+            if files.recipe.get('rejoin'):
+                game['joinable'] = True
         hosted_name = netplay.clean_name((game.get('info') or {}).get('name') or '')
         if hosted_name:
             self.flow.session_info['game_name'] = hosted_name
@@ -1149,7 +1155,7 @@ class JoinJob(netplay.Job):
         the master (the game's own Leave stops this PC's gate). A common-load player of a drop-in game may be asked
         to save a join (netdropin.JoinSender)."""
         self.wait_until_running(start, code=game.get('code') or None, host=False, network=game.get('network'))
-        if game.get('open') and not start.late and start.mode == 'relay' and game.get('watch') is not None:
+        if (game.get('open') or game.get('joinable')) and start.mode == 'relay' and game.get('watch') is not None:
             self.send_joins(game)
         share = self.load_share(start, game)
         while not self.flow.session_over.is_set():

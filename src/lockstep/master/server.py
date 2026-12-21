@@ -813,6 +813,19 @@ class Master:
                 host.ready_at = time.time()
             if body.get('page') is True:   # the host's X4 shows the page (a launcher since 9 Dec)
                 host.page = True
+            # Seamless hot-join: a host starting a lobby with unfilled slots may promote them to dormant open_slots at
+            # Start time (never slot 1 or an already-occupied slot). Cleanly backward-compatible when omitted.
+            start_open = body.get('open_slots')
+            if start_open is not None:
+                if not (isinstance(start_open, list)
+                        and all(type(s) is int and 2 <= s <= game.players_max and s != game.host_slot
+                                and s not in game.players for s in start_open)
+                        and len(set(start_open)) == len(start_open)):
+                    raise ApiError(400, 'bad_request', 'open_slots: unoccupied slots 2..players_max')
+                if start_open and game.host_slot != 1:
+                    raise ApiError(400, 'bad_request', 'open_slots: a game with drop-in slots is hosted as slot 1')
+                if start_open:
+                    game.open_slots = tuple(sorted(set(game.open_slots) | set(start_open)))
             # A continued game may start without some saved players (stand_in: slots nobody joined): its relay stands in for
             # them from tick 0, the host's own in a direct game, this server's in relay mode (7 Dec: the relay's adaptive
             # window stands in too); those slots are given out no more.

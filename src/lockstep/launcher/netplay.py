@@ -808,6 +808,9 @@ class FlowConfig:
     # the master) is a join game: every slot 2..N may be empty at the Start, drop and be joined (again) while it runs
     # (SLOTS_ENV=1: slots_on). Off by default until the live proof.
     slots: bool = False
+    # Seamless hot-join (feat/seamless-hotjoin): unfilled lobby slots up to players_max automatically become dormant
+    # open hot-join slots at Start time (absent_mask, zero ships/CPU until enroll_late()). Opt-out via X4MP_AUTO_OPEN=0.
+    auto_open: bool = True
 
 
 RELAY_ONLY_ENV = 'X4MP_RELAY_ONLY'
@@ -824,21 +827,46 @@ def slots_on(config, environ=None):
     return bool(getattr(config, 'slots', False)) or environ.get(SLOTS_ENV, '').strip() == '1'
 
 
-# Lobby joins only (owner, 17 Dec, 0.27.0): every player joins in the lobby before the host starts; nobody joins a
-# running game. Off: a HOST with drop-in slots or a CONTINUE with open= is refused, a join at a running game gets
-# STARTED_LINE (the master's 'started', a LAN host's 'takes no more players'), and the page (lobby.drop_in, state field
-# drop_in) offers no drop-in slots. Every drop-in path stays: True turns them on again, the page's choices with them.
-# The host's Resync (the same players back into the continued game) is no drop-in and is not touched.
-DROP_IN_JOINS = False
-DROP_IN_ENV = 'X4MP_DROP_IN'   # 1: drop-in joins on this PC anyway (test rigs, x4ls server), as DROP_IN_JOINS = True
+# Seamless hot-join (on by default): players may join in the lobby OR drop into any open slot while the game runs.
+# Setting DROP_IN_JOINS = False or X4MP_DROP_IN=0 restores lobby-only mode (every player joins before the host starts).
+# The host's Resync (the same players back into the continued game) is never refused either way.
+DROP_IN_JOINS = True
+DROP_IN_ENV = 'X4MP_DROP_IN'   # '0': lobby joins only (opt out); '1': force drop-in joins on
+AUTO_OPEN_ENV = 'X4MP_AUTO_OPEN'   # '0': opt out of automatic dormant open slots for unfilled lobby slots
 STARTED_LINE = 'This game has already started. In this version players join in the lobby before the host starts.'
 DROP_IN_OFF_LINE = 'Drop-in slots are off in this version: every player joins in the lobby before the host starts.'
 
 
 def drop_in_on(environ=None):
-    """True when this launcher offers joins while a game runs (DROP_IN_JOINS, or DROP_IN_ENV=1 on this PC)."""
+    """True when this launcher offers joins while a game runs (default True; X4MP_DROP_IN=0 or DROP_IN_JOINS=False opts out)."""
     environ = os.environ if environ is None else environ
-    return bool(DROP_IN_JOINS) or environ.get(DROP_IN_ENV, '').strip() == '1'
+    raw = environ.get(DROP_IN_ENV, '').strip().lower()
+    if raw in ('0', 'off', 'no', 'false'):
+        return False
+    if raw == '1':
+        return True
+    return bool(DROP_IN_JOINS)
+
+
+def auto_open_on(config=None, environ=None):
+    """True when unfilled lobby slots automatically become dormant open hot-join slots on Start (zero CPU / zero ships
+    spawned until enroll_late()). Disabled when drop-in joins are off, config.auto_open is False, or X4MP_AUTO_OPEN=0."""
+    environ = os.environ if environ is None else environ
+    if not drop_in_on(environ):
+        return False
+    if config is not None and getattr(config, 'auto_open', True) is False:
+        return False
+    return environ.get(AUTO_OPEN_ENV, '').strip().lower() not in ('0', 'off', 'no', 'false')
+
+
+def dormant_open_slots(players_max, present_slots, existing_open=(), host_slot=1):
+    """Slots 1..players_max not occupied by a lobby player become dormant open hot-join slots (never host_slot)."""
+    present = {int(k) for k in present_slots} | {int(host_slot)}
+    opened = {int(k) for k in (existing_open or ()) if 2 <= int(k) <= players_max and int(k) != host_slot}
+    for k in range(2, int(players_max) + 1):
+        if k != host_slot and k not in present:
+            opened.add(k)
+    return tuple(sorted(opened))
 
 
 # A join game (rejoin slots) runs on this PC's own relay only: the server's relay as deployed does not run rejoin slots.

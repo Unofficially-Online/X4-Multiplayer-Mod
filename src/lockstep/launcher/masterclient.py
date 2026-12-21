@@ -586,8 +586,10 @@ class MasterClient:
             body['card'] = card
         return self._call('POST', f'/games/{_segment(game_id)}/ready', body=body, auth=ticket)
 
-    def start(self, game_id, secret, stand_in=(), page=False, reached=()):
+    def start(self, game_id, secret, stand_in=(), page=False, reached=(), open_slots=()):
         """stand_in: a continued game's slots nobody joined (the host's relay stands in for them; a direct game only).
+        open_slots: unfilled lobby slots promoted to dormant hot-join slots at Start time (seamless hot-join; an older
+        master ignores it).
         page: the host's X4 shows the Multiplayer page (as ready's page; an older master ignores it).
         reached: the reach keys of the joiners that checked in at this PC's lobby before the start (16 Dec, "The
         connection path": a master since then runs the game on this PC's relay when every joiner did; an older one
@@ -597,6 +599,8 @@ class MasterClient:
             body['page'] = True
         if reached:
             body['reached'] = sorted(str(key) for key in reached)
+        if open_slots:
+            body['open_slots'] = sorted(int(slot) for slot in open_slots)
         if stand_in:
             body['stand_in'] = sorted(int(slot) for slot in stand_in)
         return self._call('POST', f'/games/{_segment(game_id)}/start', body=body, auth=secret)

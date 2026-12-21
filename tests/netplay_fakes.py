@@ -275,9 +275,11 @@ class FakeMaster:
         game['stamp'] += 1
         return {}
 
-    def api_start(self, game_id, secret, stand_in=(), page=False, reached=()):
+    def api_start(self, game_id, secret, stand_in=(), page=False, reached=(), open_slots=()):
         game = self.games[game_id]
         assert secret == game['secret']
+        if open_slots:
+            game['open_slots'] = tuple(sorted(set(game.get('open_slots') or ()) | set(open_slots)))
         game['stand_in'] = tuple(stand_in)
         game['host_page'] = page   # the host's page is up (a launcher since 9 Dec)
         game['reached'] = list(reached)

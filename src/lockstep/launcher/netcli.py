@@ -104,8 +104,9 @@ def add_parsers(sub):
     server = sub.add_parser('server', help='a headless server: x4ls host unattended, this X4 is slot 1 and parked (draws '
                                            '1 step of every --draw), every other slot is a drop-in slot (docs/NETPLAY.md '
                                            '"Headless server")')
-    server.add_argument('--slots', type=int, default=4, metavar='N',
-                        help='slots of the game, the server\'s own slot 1 included: 2..8 (default 4: 3 players)')
+    server.add_argument('--slots', type=int, default=netplay.PLAYERS_MAX, metavar='N',
+                        help=f'slots of the game, the server\'s own slot 1 included: 2..{netplay.PLAYERS_MAX} (default {netplay.PLAYERS_MAX}: '
+                             f'{netplay.PLAYERS_MAX - 1} dormant hot-join slots)')
     server.add_argument('--draw', type=int, default=SERVER_DRAW_DEFAULT, metavar='N',
                         help=f'the server draws one step of every N (default {SERVER_DRAW_DEFAULT}: one frame a second); '
                              '0: none (a PC without a GPU: software Vulkan)')
