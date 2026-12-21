@@ -705,7 +705,7 @@ class JoinWatchTests(unittest.TestCase):
         token = 'cd' * 16
         lan = rejoin.next_round({'rejoin': r}, {'mode': 'lan', 'token': token, 'address': '192.0.2.21', 'tcp_port': 47861})
         target = netplay.join_target(netplay.parse_request(lan).text)
-        self.assertEqual((target.kind, target.addresses, target.token), ('invite', (('192.0.2.21', 47861),), token))
+        self.assertEqual((target.kind, target.addresses, target.token), ('invite', (('192.0.2.21', 47860),), token))
         direct = rejoin.next_round({'rejoin': r}, {'mode': 'direct', 'code': 'ABCDEFGH', 'address': '203.0.113.9'})
         self.assertEqual(direct, 'JOINCODE|203.0.113.9:47861,192.0.2.21:47861')
         self.assertEqual(rejoin.next_round({'rejoin': r}, {'mode': 'relay', 'code': 'OLDCODE1'}), 'JOINCODE|ABCDEFGH')

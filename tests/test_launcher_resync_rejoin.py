@@ -121,7 +121,7 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
         flow = self.flow(name, fakes.network(fakes.FakeMaster()))
         flow.backend.chat_name = lambda: chat
         flow.config.rejoin = {'role': 'join', 'mode': 'direct', 'slot': slot, 'code': OLD_CODE, 'game_id': OLD_ID,
-                              'address': '127.0.0.1', 'tcp_port': self.port + 1}
+                              'address': '127.0.0.1', 'tcp_port': self.port}
         request = netplay.parse_request(rejoin.join_text(flow.config.rejoin, {}))
         job = netjoin.JoinJob(flow, request)
         job.codes, job.shown = [], []
@@ -132,7 +132,7 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
     def test_the_ended_lobby_says_over_without_its_code_and_keeps_the_knock(self):
         kit = 'k' * 12
         self.ended_lobby(kit)
-        with socket.create_connection(('127.0.0.1', self.port + 1), timeout=5) as sock:
+        with socket.create_connection(('127.0.0.1', self.port), timeout=5) as sock:
             _lines, answer = netlan.ask(sock, {'join': 1, 'release': self.RELEASE, 'kit': kit, 'token': None,
                                                'name_key': rejoin.slot_key(2)}, 5)
         self.assertEqual(answer, {'ok': False, 'why': 'the game is over', 'over': True})   # no 'code': never the old one
@@ -166,7 +166,7 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
                 errors.append(error)
         threads = []
         for job, request in jobs:
-            self.assertEqual(request.text, f'127.0.0.1:{self.port + 1}')          # direct: the host's address, not a code
+            self.assertEqual(request.text, f'127.0.0.1:{self.port}')          # direct: the host's address, not a code
             job.sleep = next_round
             threads.append(threading.Thread(target=run, args=(job, request), daemon=True))
         for thread in threads:

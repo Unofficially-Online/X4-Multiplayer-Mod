@@ -160,8 +160,8 @@ class OfflinePortForwardTests(unittest.TestCase):
         return job, logs, shown, clip
 
     def test_host_lan_uses_public_ip_and_ports_when_router_mapping_succeeds(self):
-        mapped = FakeMapping(method='upnp', external_ip='203.0.113.88', udp_port=47002, tcp_port=47003,
-                             extra_tcp_ports={47001: 47003, 47000: 47004})
+        mapped = FakeMapping(method='upnp', external_ip='203.0.113.88', udp_port=47002, tcp_port=47002,
+                             extra_tcp_ports={47000: 47002})
         calls = []
         nat_stub = types.SimpleNamespace(
             map_ports=lambda u, t, lease=3600, log=None, extra_tcp_ports=(): (calls.append((u, t, extra_tcp_ports)) or mapped),
@@ -175,10 +175,10 @@ class OfflinePortForwardTests(unittest.TestCase):
             with self.assertRaises(netplay.Cancelled):
                 job.host_lan(None, lh, 'Test', False, '', players=2)
 
-        self.assertEqual(calls, [(47000, 47001, (47000,))])
+        self.assertEqual(calls, [(47000, 47000, ())])
         self.assertEqual(lh.external_port, 47002)
-        self.assertEqual(lh.external_lobby_port, 47003)
-        self.assertEqual(job.lan_file_ext_port, 47004)
+        self.assertEqual(lh.external_lobby_port, 47002)
+        self.assertEqual(job.lan_file_ext_port, 47002)
         parsed = lobby.parse_invite(clip[0])
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed[0], '203.0.113.88')
@@ -189,6 +189,7 @@ class OfflinePortForwardTests(unittest.TestCase):
         self.assertEqual(hosting[0][2]['network']['mapping'], 'upnp')
         self.assertTrue(hosting[0][2]['network']['offline_direct'])
         self.assertIn('UPNP port forwarding', hosting[0][1][0])
+        self.assertIn('47002, TCP+UDP', hosting[0][1][0])
 
     def test_host_lan_falls_back_with_clear_warning_when_mapping_fails(self):
         nat_stub = types.SimpleNamespace(
@@ -224,6 +225,63 @@ class OfflinePortForwardTests(unittest.TestCase):
             job.host_lan(None, lh, 'Test', False, '', players=2)
         self.assertEqual(called, [])
         self.assertEqual(lobby.parse_invite(clip[0])[0], '127.0.0.1')
+
+
+class SinglePortMultiplexTest(unittest.TestCase):
+    def test_single_tcp_port_serves_lobby_x4ns_and_x4jf(self):
+        import hashlib
+        import socket
+        import tempfile
+        import threading
+        import time
+        from lockstep.launcher import joinfiles, netfiles, netlan
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            session_file = root / 'session-save.xml.gz'
+            session_bytes = b'session-payload-' * 128
+            session_file.write_bytes(session_bytes)
+            join_file = root / 'j100.xml.gz'
+            join_bytes = b'join-payload-' * 128
+            join_file.write_bytes(join_bytes)
+            token = 'ab' * 16
+
+            with socket.socket() as probe:
+                probe.bind(('127.0.0.1', 0))
+                port = probe.getsockname()[1]
+
+            allow = netlan.AllowList(root / 'allow.txt')
+            host = netlan.GameHost(port, 3, 'rel-1', 'kit-1', allow, log=lambda *a: None, bind='127.0.0.1', token=token)
+            host.game_id = 'game-1'
+            host.checkin_slots = {2}
+            host.session_files = netfiles.FileHost(token, port, allow.addresses, slots=(2, 3), listen=False)
+            _size, session_sha = host.session_files.offer('session-save.xml.gz', session_file)
+            host.join_files = joinfiles.FileService(token, '127.0.0.1', port, allow=('127.0.0.1',), slots=(3,), listen=False)
+            join_sha = hashlib.sha256(join_bytes).hexdigest()
+            host.join_files.offer('j100.xml.gz', join_file, join_sha)
+
+            stop = threading.Event()
+            def poll_loop():
+                while not stop.is_set():
+                    host.poll()
+                    time.sleep(0.01)
+            t = threading.Thread(target=poll_loop, daemon=True)
+            t.start()
+            try:
+                # 1. JSON lobby check-in on TCP `port`
+                self.assertEqual(netlan.check_in([('127.0.0.1', port)], 'game-1', 2), '127.0.0.1')
+                # 2. X4NS session file download on the exact same TCP `port`
+                out_session = root / 'got-session.xml.gz'
+                netfiles.fetch('127.0.0.1', port, token, 2, 'session-save.xml.gz', out_session, expect_sha=session_sha)
+                self.assertEqual(out_session.read_bytes(), session_bytes)
+                # 3. X4JF hot-join file fetch on the exact same TCP `port`
+                out_join = root / 'got-j100.xml.gz'
+                joinfiles.fetch('127.0.0.1', port, token, 3, 'j100.xml.gz', out_join, expect_sha=join_sha)
+                self.assertEqual(out_join.read_bytes(), join_bytes)
+            finally:
+                stop.set()
+                t.join(5)
+                host.close()
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-"""The host's TCP lobby of a netplay game (the relay's port + 1, every interface) and the joiner's side of it.
+"""The host's TCP lobby of a netplay game (same port as the UDP relay, every interface) and the joiner's side of it.
 
 One JSON line comes in on each connection (lobby.send / lobby.Lines, as x4ls lobby's admissions always had):
 - a join of a game hosted without a master server: {'join': 1, 'release': R, 'kit': K or None, 'token': T or None}.
@@ -74,7 +74,7 @@ AWAY_S = 180   # a joiner who left for X4's restart or with an error is shown th
 
 
 class GameHost:
-    """The host's TCP lobby. port: the relay's UDP port; the lobby listens on TCP port + 1 of every interface
+    """The host's TCP lobby. port: the host port (UDP relay and TCP lobby/files share it on every interface
     (NETPLAY.md: no primary interface)."""
 
     def __init__(self, port, clients, release, kit, allow, log=print, bind='0.0.0.0', public=False, token='', host_slot=1):
@@ -98,7 +98,8 @@ class GameHost:
         self.files = {}            # the session files a LAN joiner downloads: name -> {size, sha256}
         self.file_port = 0
         self.external_port = 0       # router-mapped external UDP port (0 = self.port)
-        self.external_lobby_port = 0 # router-mapped external TCP lobby port (0 = self.port + 1)
+        self.external_lobby_port = 0 # router-mapped external TCP port (0 = self.port)
+        self.session_files = None    # netfiles.FileHost(listen=False) handed X4NS connections on this same TCP port
         self.session_pending = False   # lobby-first (Option B): lobby open with manifest before session build
         self.manifest = None           # lightweight manifest ({dlcs, mods, base_start, mode, ...}) while pending
         self.players = {}          # slot -> Player
@@ -127,7 +128,7 @@ class GameHost:
         self.told = None
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.server.bind((bind, port + 1))
+        self.server.bind((bind, port))
         self.server.listen(BACKLOG)
         self.server.setblocking(False)
 
@@ -306,12 +307,12 @@ class GameHost:
             self.pending.append((lobby.Lines(sock), peer[0], local, time.time()))
 
     def join_files_request(self, entry):
-        """A connection whose first bytes are a join file request (X4JF, joinfiles.py) goes to join_files. True when
-        the lobby must not read it now: handed over, or the first bytes of the tag are there and the rest is still on its
-        way (looked at again at the next poll; the hello wait still ends it). Looked at without reading (MSG_PEEK), so a
-        lobby message is read as before."""
+        """A connection whose first bytes are a hot-join file request (X4JF, joinfiles.py) or a session file request
+        (X4NS, netfiles.py) is handed off cleanly on this single TCP port using MSG_PEEK."""
         lines, ip, _local, since = entry
-        if getattr(self, 'join_files', None) is None or lines.buffer:
+        join_svc = getattr(self, 'join_files', None)
+        sess_svc = getattr(self, 'session_files', None)
+        if (join_svc is None and sess_svc is None) or lines.buffer:
             return False
         try:
             if not select.select([lines.sock], [], [], 0)[0]:
@@ -319,7 +320,15 @@ class GameHost:
             head = lines.sock.recv(4, socket.MSG_PEEK)
         except (OSError, ValueError):
             return False
-        if not head or head != b'X4JF'[:len(head)]:
+        if not head:
+            return False
+        targets = []
+        if join_svc is not None:
+            targets.append((b'X4JF', join_svc))
+        if sess_svc is not None:
+            targets.append((b'X4NS', sess_svc))
+        matches = [(tag, svc) for tag, svc in targets if head == tag[:len(head)]]
+        if not matches:
             return False
         if len(head) < 4:
             if time.time() - since > HELLO_WAIT_S:
@@ -327,7 +336,7 @@ class GameHost:
                 lines.sock.close()
             return True
         self.pending.remove(entry)
-        self.join_files.serve_connection(lines.sock, (ip, 0))
+        matches[0][1].serve_connection(lines.sock, (ip, 0))
         return True
 
     def read_hello(self, entry):
@@ -659,7 +668,7 @@ class GameHost:
         """A drop-in player's start: it joins the running game (late; hotjoin.hot_join against this PC's relay at the
         address it reached this lobby at), its join files from this lobby's port (files_port)."""
         late = self.late_start
-        ext_lobby = self.external_lobby_port or (self.port + 1)
+        ext_lobby = self.external_lobby_port or self.port
         start = {'host': player.local, 'port': late['port'], 'arm_at': late['arm_at'], 'slot': slot, 'token': late['token'],
                  'late': True, 'files_port': ext_lobby}
         if self.answer(player.lines, {'start': start}):

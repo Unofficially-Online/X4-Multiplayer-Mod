@@ -40,15 +40,10 @@ class FakeJoin:
 
 def free_port():
     for _ in range(50):
-        with socket.socket() as a, socket.socket() as b:
+        with socket.socket() as a:
             a.bind(('127.0.0.1', 0))
-            port = a.getsockname()[1]
-            try:
-                b.bind(('127.0.0.1', port + 1))
-                return port
-            except OSError:
-                continue
-    raise RuntimeError('no free port pair')
+            return a.getsockname()[1]
+    raise RuntimeError('no free port')
 
 
 class Server(unittest.TestCase):
@@ -100,7 +95,7 @@ class Server(unittest.TestCase):
         self.assertEqual(lobby.ask_server(self.server, 'kit-1', 'late'),
                          {'ok': False, 'why': 'no game is running on the server that can be joined'})
         # player 1: the common load; its launcher stays connected as the game's saver
-        sock = socket.create_connection(('127.0.0.1', self.port + 1), timeout=5)
+        sock = socket.create_connection(('127.0.0.1', self.port), timeout=5)
         sock.settimeout(5)
         saver = lobby.Lines(sock)
         lobby.send(sock, {'kit': 'kit-1', 'proof': lobby.key_proof(KEY, saver.wait(5)['nonce'], 'kit-1')})
@@ -122,7 +117,7 @@ class Server(unittest.TestCase):
         answer = lobby.ask_server(self.server, 'kit-1', 'late')
         self.assertEqual(answer['running']['salt'], SALT)
         # a second "Start the game" while the game runs is told that it runs (the launcher's page then says so)
-        again = socket.create_connection(('127.0.0.1', self.port + 1), timeout=5)
+        again = socket.create_connection(('127.0.0.1', self.port), timeout=5)
         again.settimeout(5)
         lines = lobby.Lines(again)
         lobby.send(again, {'kit': 'kit-1', 'proof': lobby.key_proof(KEY, lines.wait(5)['nonce'], 'kit-1')})
