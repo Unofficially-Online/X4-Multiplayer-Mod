@@ -2,9 +2,37 @@
 use x4::{Address, image, os};
 
 use super::c_api;
+use super::discovery_pass::owner;
 use super::types::{
-    ENTRY_PLACE, ENTRY_VALID, FLAG, IS_CLASS, MEMORY, MEMORY_HAS, PLACE_CLASS, PLAYER, UNIVERSE,
+    ENTRY_PLACE, ENTRY_VALID, FLAG, IS_CLASS, MEMORY, MEMORY_HAS, PILOT_SLOTS, PLACE_CLASS, PLAYER, UNIVERSE,
 };
+
+/// Which slot's presentation asks now, or 0 in a simulation scope, canonical probe frame, or unbound slot.
+pub(crate) fn presentation_viewer(
+    scope_slot: u32,
+    probe_frame: bool,
+    present_open: bool,
+    present_slot: u32,
+    local_slot: u32,
+) -> u32 {
+    if scope_slot != 0 || probe_frame {
+        return 0;
+    }
+    if present_open {
+        return if (2..=PILOT_SLOTS).contains(&present_slot) { present_slot } else { 0 };
+    }
+    if (1..=PILOT_SLOTS).contains(&local_slot) { local_slot } else { 0 }
+}
+
+/// Whether `viewer` (0 canonical) may list an offer owned by `offer_owner` (0 unowned).
+pub(crate) fn offer_visible_to(viewer: u32, offer_owner: u32) -> bool {
+    viewer == 0 || offer_owner == 0 || offer_owner == viewer
+}
+
+/// Whose offer memory to read: slot `viewer`'s own player (`P_k`) for guests, else X4's universe player.
+pub(crate) fn memory_player_for(viewer: u32, slot_player: Address, universe_player: Address) -> Address {
+    if (2..=PILOT_SLOTS).contains(&viewer) && !slot_player.is_null() { slot_player } else { universe_player }
+}
 
 /// X4's player as the routine reads it: the universe's player; null when a read fails.
 pub fn player() -> Address {
@@ -58,11 +86,21 @@ fn remembered(player: Address, entry: Address) -> bool {
         && c_api::call_has(has, memory, id) != 0
 }
 
-/// The routine's answer without its changes: X4's checks in X4's order (valid, the place, an ancestor space,
-/// already in the memory, else seen).
+/// The routine's answer without its changes: X4's checks in X4's order, with this client's slot's own owner filter
+/// and offer memory during local presentation.
 fn listed(entry: Address) -> u8 {
     let mut valid: u64 = 0;
     if entry.is_null() || !c_api::read_local(entry.offset(ENTRY_VALID), &mut valid) || valid == 0 {
+        return 0;
+    }
+    let viewer = presentation_viewer(
+        c_api::scope_slot(),
+        c_api::probe_frame(),
+        c_api::present_open(),
+        c_api::present_slot(),
+        c_api::local_slot(),
+    );
+    if viewer != 0 && !offer_visible_to(viewer, owner(entry)) {
         return 0;
     }
     if !place_allows(entry) {
@@ -71,7 +109,9 @@ fn listed(entry: Address) -> u8 {
     if c_api::ancestor(entry) == 0 {
         return 0;
     }
-    let player = player();
+    let slot_player =
+        if (2..=PILOT_SLOTS).contains(&viewer) { c_api::slot_player(viewer) } else { Address::NULL };
+    let player = memory_player_for(viewer, slot_player, player());
     if !player.is_null() && remembered(player, entry) {
         return 1;
     }
@@ -87,4 +127,61 @@ pub fn dispatch(entry: Address) -> u8 {
     }
     c_api::count_asked();
     listed(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Address;
+
+    use super::{PILOT_SLOTS, memory_player_for, offer_visible_to, presentation_viewer};
+
+    /// Local presentation resolves the viewing slot; simulation scopes and canonical probe frames return 0.
+    #[test]
+    fn presentation_viewer_separates_local_ui_from_canonical_and_sim_scopes() {
+        assert_eq!(presentation_viewer(0, false, false, 0, 1), 1);
+        assert_eq!(presentation_viewer(0, false, true, 2, 2), 2);
+        assert_eq!(presentation_viewer(0, false, false, 0, 2), 2);
+        assert_eq!(presentation_viewer(0, false, true, 3, 1), 3);
+        assert_eq!(presentation_viewer(0, false, false, 0, 0), 0);
+        assert_eq!(presentation_viewer(0, false, true, 1, 1), 0);
+        assert_eq!(presentation_viewer(0, false, true, PILOT_SLOTS + 1, 2), 0);
+        assert_eq!(presentation_viewer(0, false, false, 0, PILOT_SLOTS + 1), 0);
+        // Simulation scopes and the probe's canonical frame must stay unfiltered across all clients.
+        assert_eq!(presentation_viewer(2, false, true, 2, 2), 0);
+        assert_eq!(presentation_viewer(1, false, false, 0, 1), 0);
+        assert_eq!(presentation_viewer(0, true, false, 0, 1), 0);
+        assert_eq!(presentation_viewer(0, true, true, 2, 2), 0);
+    }
+
+    /// Local presentation hides foreign-owned offers so map icons match the Mission Offers menu filter.
+    #[test]
+    fn offer_visible_to_matches_mission_offers_menu_ownership() {
+        // Canonical / probe / sim (viewer == 0) sees all offers identically on every client.
+        assert!(offer_visible_to(0, 0));
+        assert!(offer_visible_to(0, 1));
+        assert!(offer_visible_to(0, 2));
+        // Host (slot 1) sees unowned and slot 1 offers, never slot 2+ offers.
+        assert!(offer_visible_to(1, 0));
+        assert!(offer_visible_to(1, 1));
+        assert!(!offer_visible_to(1, 2));
+        assert!(!offer_visible_to(1, 3));
+        // Guest (slot 2) sees unowned and slot 2 offers, never slot 1 or slot 3 offers.
+        assert!(offer_visible_to(2, 0));
+        assert!(!offer_visible_to(2, 1));
+        assert!(offer_visible_to(2, 2));
+        assert!(!offer_visible_to(2, 3));
+    }
+
+    /// Guests presenting read their own player's offer memory (P_k) rather than slot 1's (P_1).
+    #[test]
+    fn memory_player_uses_guest_player_during_guest_presentation() {
+        let p1 = Address::new(0x1000);
+        let p2 = Address::new(0x2000);
+        let p3 = Address::new(0x3000);
+        assert_eq!(memory_player_for(2, p2, p1), p2);
+        assert_eq!(memory_player_for(3, p3, p1), p3);
+        assert_eq!(memory_player_for(1, p2, p1), p1);
+        assert_eq!(memory_player_for(0, p2, p1), p1);
+        assert_eq!(memory_player_for(2, Address::NULL, p1), p1);
+    }
 }

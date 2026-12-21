@@ -41421,6 +41421,26 @@ X4_API int x4ofd_c_scope_or_frame_open_c(void);
 X4_API int x4ofd_c_scope_or_frame_open_c(void) {
     return pstk_scope_slot || mpp_active_open || pres_open || mpp_a1_open;
 }
+X4_API unsigned x4ofd_c_scope_slot(void);
+X4_API unsigned x4ofd_c_scope_slot(void) {
+    return pstk_scope_slot;
+}
+X4_API int x4ofd_c_present_open_c(void);
+X4_API int x4ofd_c_present_open_c(void) {
+    return InterlockedCompareExchange(&pres_open, 0, 0) != 0;
+}
+X4_API unsigned x4ofd_c_present_slot(void);
+X4_API unsigned x4ofd_c_present_slot(void) {
+    return (unsigned)pres_slot;
+}
+X4_API unsigned x4ofd_c_local_slot(void);
+X4_API unsigned x4ofd_c_local_slot(void) {
+    return (unsigned)stats.slot;
+}
+X4_API int x4ofd_c_probe_frame_c(void);
+X4_API int x4ofd_c_probe_frame_c(void) {
+    return InterlockedCompareExchange(&rid_probe_frame, 0, 0) != 0;
+}
 X4_API int x4ofd_c_on_frame_thread_c(void);
 X4_API int x4ofd_c_on_frame_thread_c(void) {
     return ofd_frame_test >= 0 ? ofd_frame_test : pslot_frame_thread();

@@ -9,7 +9,7 @@ use super::types::{FLAG, OFFERS_MAX, PERIOD, PHASE, PILOT_SLOTS};
 
 /// Whose offer this is (lua_mpp_owner's rule: the slot of its cue or nearest claimed ancestor), 0 nobody's or an
 /// unreadable ID; a test may answer in its place.
-fn owner(entry: Address) -> u32 {
+pub(super) fn owner(entry: Address) -> u32 {
     let mut id: u64 = 0;
     if !c_api::read_local(entry, &mut id) || id == 0 {
         return 0;
