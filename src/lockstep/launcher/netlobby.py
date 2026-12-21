@@ -101,9 +101,9 @@ SAME_X4_LINES = ('This X4 makes the new game itself now: you see it start, then 
 
 
 def zero_restart_on(environ=None):
-    """Whether zero-restart hosting, capture-keep, and drop-in join-resync in place are enabled (default off on stable;
-    set X4MP_ZERO_RESTART=1 to opt in, or use an experimental build)."""
-    return str((os.environ if environ is None else environ).get(ZERO_RESTART_SWITCH, '0')).strip() == '1'
+    """Whether zero-restart hosting, capture-keep, and drop-in join-resync in place are enabled (experimental default ON;
+    set X4MP_ZERO_RESTART=0 as an explicit kill-switch to disable all of them)."""
+    return str((os.environ if environ is None else environ).get(ZERO_RESTART_SWITCH, '1')).strip() != '0'
 
 
 def page_trimmable(game_):
