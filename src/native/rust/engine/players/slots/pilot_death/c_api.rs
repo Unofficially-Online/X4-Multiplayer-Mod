@@ -1545,6 +1545,9 @@ x4::c_api! {
             "pslot_controller_has(suit, 0, pslots[k].controller)";
         fn air_retire(k: c_uint) = "pslot_retire(k)";
         fn air_taken_add() = "(void)++pvehk_taken_in";
+        fn slot_respawn_armed_set(on: c_int) = "(void)(pslot_respawn_armed = on, pslot_absent_lost_mask = 0)";
+        fn absent_lost_has(k: c_uint) -> c_int = "((pslot_absent_lost_mask >> (k - 1)) & 1u) ? 1 : 0";
+        fn absent_lost_drop(k: c_uint) = "(void)(pslot_absent_lost_mask &= ~(1u << (k - 1)))";
     }
     constants {
         PILOT_SLOTS = PLAYER_SLOTS;

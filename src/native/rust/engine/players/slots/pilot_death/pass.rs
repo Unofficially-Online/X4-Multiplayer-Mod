@@ -45,16 +45,30 @@ pub fn pass(tick: u64, controller: Address) -> bool {
     true
 }
 
-/// A slot the pass looks at: enrolled, and an absent one (hot join) only once seated or dead.
+/// A slot the pass looks at: enrolled, and an absent one (hot join) once seated, dead, or awaiting lost-ship respawn.
 fn counted(k: u32, tick: u64) -> bool {
     c_api::slot_enrolled(k, tick) != 0
-        && (c_api::slot_absent(k) == 0 || c_api::seated(k) != 0 || c_api::entry_dead(k) != 0)
+        && (c_api::slot_absent(k) == 0
+            || c_api::seated(k) != 0
+            || c_api::entry_dead(k) != 0
+            || c_api::absent_lost_has(k) != 0)
 }
 
 /// One slot's turn of the pass, in C's order.
 fn slot_turn(k: u32, tick: u64, take: u64, controller: Address) -> Turn {
     let slot = c_api::pilot(k);
     let death = c_api::death_record(k);
+    if k >= 2 && c_api::absent_lost_has(k) != 0 {
+        c_api::absent_lost_drop(k);
+        c_api::no_stay_set(k, 1);
+        if !dying::die(k, tick) {
+            return Turn::Refused;
+        }
+        if c_api::delay() != 0 {
+            c_api::respawn_ticks(k, tick, tick.wrapping_add(dying::SEAT_LAG));
+        }
+        event(CText::of(c"respawn"), k);
+    }
     suit_launch::watch(k, tick);
     if k == 1 && tick == take.wrapping_add(2) {
         suit_at_start(tick, controller);

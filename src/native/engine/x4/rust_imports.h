@@ -44943,6 +44943,19 @@ X4_API void x4pslot_c_first_absent_add(void);
 X4_API void x4pslot_c_first_absent_add(void) {
     (void)++pslot_first_absent;
 }
+X4_API int x4pslot_c_respawn_armed(void);
+X4_API int x4pslot_c_respawn_armed(void) {
+    return pslot_respawn_armed;
+}
+X4_API void x4pslot_c_absent_lost_mark(unsigned k);
+X4_API void x4pslot_c_absent_lost_mark(unsigned k) {
+    (void)k;
+    (void)(pslot_absent_lost_mask |= (1u << (k - 1)));
+}
+X4_API void x4pslot_c_absent_lost_clear(void);
+X4_API void x4pslot_c_absent_lost_clear(void) {
+    (void)(pslot_absent_lost_mask = 0);
+}
 #endif
 
 /* ---- determinism/navigation/path_pass ---- */
@@ -56544,6 +56557,21 @@ X4_API void x4pdeath_c_air_retire(unsigned k) {
 X4_API void x4pdeath_c_air_taken_add(void);
 X4_API void x4pdeath_c_air_taken_add(void) {
     (void)++pvehk_taken_in;
+}
+X4_API void x4pdeath_c_slot_respawn_armed_set(int on);
+X4_API void x4pdeath_c_slot_respawn_armed_set(int on) {
+    (void)on;
+    (void)(pslot_respawn_armed = on, pslot_absent_lost_mask = 0);
+}
+X4_API int x4pdeath_c_absent_lost_has(unsigned k);
+X4_API int x4pdeath_c_absent_lost_has(unsigned k) {
+    (void)k;
+    return ((pslot_absent_lost_mask >> (k - 1)) & 1u) ? 1 : 0;
+}
+X4_API void x4pdeath_c_absent_lost_drop(unsigned k);
+X4_API void x4pdeath_c_absent_lost_drop(unsigned k) {
+    (void)k;
+    (void)(pslot_absent_lost_mask &= ~(1u << (k - 1)));
 }
 #endif
 

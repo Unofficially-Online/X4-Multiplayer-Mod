@@ -432,6 +432,7 @@ class Master:
         if not isinstance(release, str) or not games.RELEASE.fullmatch(release):
             raise ApiError(400, 'bad_request', 'release: the release string of release.json')
         given_code = body.get('code')
+        self.read_relay(route['game'])
         with self.lock:
             game = self.game_or_404(route['game'])
             if not game.public:
@@ -451,17 +452,26 @@ class Master:
             beat_s = float(beat_s) if type(beat_s) in (int, float) and 1 <= beat_s <= 60 else 0.0
             want = body.get('slot')   # a player coming back into its own slot of a running join game (sync-4)
             want = want if games.is_int(want) and 1 <= want <= game.players_max else None
+            fresh = body.get('fresh') is True
             retaken = self.retake(game, launcher)
-            slot = game.free_slot(name_key, want=want)
+            slot = game.free_slot(name_key, want=want, fresh=fresh)
             if slot is None:
-                if game.state == 'started' and not game.open_slots and not game.rejoin_slots:
+                if game.state == 'started' and not game.open_slots and not game.rejoin_slots and not game.vacated_slots:
                     raise ApiError(409, 'started', 'the game has started and takes no more players')
                 raise ApiError(409, 'full', 'every slot of the game is taken')
             now = time.monotonic()
+            was_vacated = slot in game.vacated_slots
+            reclaimed = bool(name_key and game.slot_keys.get(slot) == name_key and not fresh)
+            recycled = bool(was_vacated and not reclaimed)
             player = games.Player(slot=slot, ticket=secrets.token_hex(16), host=False, ip=ip, joined=time.time(), seen=now,
                                   name=games.clean_player_name(body.get('name')), launcher=launcher, beat_s=beat_s)
             game.players[slot] = player
-            game.gone_slots.discard(slot)   # a join game's slot taken again (rejoin_slots): played from now on
+            game.gone_slots.discard(slot)   # a join game's slot taken again (rejoin_slots/vacated): played from now on
+            game.vacated_slots.pop(slot, None)
+            if name_key:
+                game.slot_keys[slot] = name_key
+            elif recycled:
+                game.slot_keys.pop(slot, None)
             game.touch()
             self.saw(game, player, ip)
             listed = {name: {'size': stored.size, 'sha256': stored.sha256} for name, stored in game.files.items()}
@@ -469,7 +479,7 @@ class Master:
             vlan = dict(game.vlan) if game.vlan and self.options.vlan_path else None
             session_pending = bool(game.session_pending)
             manifest = dict(game.manifest) if isinstance(game.manifest, dict) else None
-        matched = ' (its saved slot)' if name_key and game.slot_keys.get(slot) == name_key else ''
+        matched = (' (reclaimed slot)' if reclaimed else ' (recycled vacated slot)' if recycled else '')
         if retaken is not None:
             self.log(f'master: game {game.game_id}: slot {retaken} retaken by its own launcher (its earlier join, which '
                      'never finished, is dropped)')
@@ -481,6 +491,8 @@ class Master:
                 answer['manifest'] = manifest
         if state == 'started':   # the game runs: this player joins it while it runs (an older launcher reads its open slots)
             answer['late'] = True
+            if recycled:
+                answer['recycled'] = True
         if vlan:   # the host's virtual-LAN addresses, to a ticket holder only (docs/NETPLAY.md "The connection path")
             answer['vlan'] = vlan
         return answer
@@ -1369,6 +1381,7 @@ class Master:
             with self.lock:
                 if changed:
                     game.touch()
+                self.sync_relay_drops(game)
                 self.free_failed_joins(game)
             if reason:
                 ending.append((game, reason))
@@ -1383,9 +1396,31 @@ class Master:
             relay = game.relay if game is not None else None
         if relay is not None:
             changed = relay.poll()
-            if changed:
-                with self.lock:
+            with self.lock:
+                if changed:
                     game.touch()
+                self.sync_relay_drops(game)
+
+    def sync_relay_drops(self, game):
+        """Under the lock: slots dropped by the relay (NATIVE_GATE DROP) are vacated and become reclaimable by their
+        previous owner (name_key) or recyclable by a new player once dormant open slots are exhausted."""
+        relay = game.relay
+        if relay is None or relay.dropin is None or game.state != 'started':
+            return
+        drops = relay.dropin.take_drops()
+        if not drops:
+            return
+        now = time.monotonic()
+        droppable = set(game.open_slots) | set(game.rejoin_slots)
+        for slot in drops:
+            if slot == game.host_slot or slot not in droppable:
+                continue
+            game.players.pop(slot, None)
+            game.gone_slots.discard(slot)
+            game.leaving_joins.discard(slot)
+            game.vacated_slots[slot] = now
+            game.touch()
+            self.log(f'master: game {game.game_id}: slot {slot} vacated on relay (reclaimable/recyclable)')
 
     @staticmethod
     def mid_join(game, slot):

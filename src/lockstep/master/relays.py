@@ -16,6 +16,7 @@ the join files) lives in the game's data folder and goes with the game."""
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -234,6 +235,9 @@ def serves_after_host(status_file):
     return isinstance(status, dict) and bool(status.get('host_left')) and not status.get('failure') and not status.get('done')
 
 
+DROP_ROW = re.compile(r'NATIVE_GATE DROP slot=(\d+) tick=(\d+)')
+
+
 class MasterDropIn(serve.DropIn):
     """serve.DropIn without a lobby connection: the allow list, the open slots the relay reports taken, and the join
     files (verified, then served by joinfiles.FileService on the relay's port). Where serve asks the saver's launcher
@@ -242,24 +246,35 @@ class MasterDropIn(serve.DropIn):
     def __init__(self, run_dir, token, bind, port, open_slots, addresses, log):
         super().__init__(None, run_dir, token, bind, port, open_slots, addresses, log)
         self.poll_lock = threading.Lock()   # the sweep and a player's leave both read the relay's rows (one reader)
+        self.dropped_slots = set()          # slots dropped by the relay (NATIVE_GATE DROP): drained by Master.sync_relay_drops
 
     def poll(self):
-        """Follow the relay's join rows; True when a saver has a join to send (the lobby answers change)."""
+        """Follow the relay's join and drop rows; True when a saver has a join to send or a slot was vacated."""
         with self.poll_lock:
             return self._poll()
 
     def _poll(self):
         asked = False
         for line in self.relay_log.lines():
+            dropped = DROP_ROW.match(line)
+            if dropped:
+                slot = int(dropped.group(1))
+                with self.lock:
+                    self.taken.pop(slot, None)
+                    self.dropped_slots.add(slot)
+                self.log(f'relay: {line.strip()[:200]}')
+                asked = True
+                continue
             row = serve.JOIN_ROW.match(line)
             if not row:
                 continue
             slot = int(row.group(1))
             state = row.group(2)
-            if state in serve.TAKEN:
-                self.taken[slot] = state
-            elif state == 'failed':
-                self.taken.pop(slot, None)
+            with self.lock:
+                if state in serve.TAKEN:
+                    self.taken[slot] = state
+                elif state == 'failed':
+                    self.taken.pop(slot, None)
             self.log(f'relay: {line.strip()[:200]}')
             # The relay's ready row, not every saver's SAVED row: each present slot saves at T and writes its own package
             # (hotjoin.ReadyJoins; v0.26.5: the last SAVED row, the slower saver's, was taken, and the joiner refused it).
@@ -270,6 +285,13 @@ class MasterDropIn(serve.DropIn):
                     self.asked[tick] = (slot, saver, package_sha)
                 asked = True
         return asked
+
+    def take_drops(self):
+        """Drain slots the relay reported dropped (NATIVE_GATE DROP), sorted."""
+        with self.lock:
+            out = sorted(self.dropped_slots)
+            self.dropped_slots.clear()
+            return out
 
     def offer_packed(self, path):
         """A compressed package the master checked (server.unpack_join): offered before the raw one, so that a joiner

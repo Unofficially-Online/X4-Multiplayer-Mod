@@ -424,5 +424,178 @@ class Step2AdaptiveHotJoinTests(unittest.TestCase):
         self.assertIn('--tick-dynamic', text)
 
 
+class Step3RecyclableVacatedSlotsTests(master_support.MasterCase):
+    """Step 3: returning players reclaim their own vacated slot by name_key; new players recycle vacated slots
+    once never-used dormant open slots are full; multi-rotation stability; audit fixes #1 and #3."""
+
+    def _start_dropin_game(self, players=4, open_slots=(2, 3, 4)):
+        created = self.call('POST', '/api/v1/games', {
+            'name': 'Persistent Server', 'public': True, 'release': master_support.RELEASE,
+            'players_max': players, 'session_sha256': master_support.SESSION_SHA,
+            'open_slots': list(open_slots), 'want': 'relay',
+        }, ip=master_support.HOST_IP)
+        self.assertEqual(created.status, 200, created.body)
+        game = created.json
+        recipe = json.dumps({
+            'kind': 'x4ls-play-recipe', 'version': 1, 'players': players, 'mode': 'coop',
+            'window': [0, 3600], 'open': list(open_slots), 'set': [],
+        }).encode('utf-8')
+        for name, data in (
+            ('session.json', b'{"players":4}'),
+            ('session-save.xml.gz', b'fake-save'),
+            ('play-recipe.json', recipe),
+        ):
+            r = self.call('PUT', f"/api/v1/games/{game['game_id']}/files/{name}", raw=data,
+                          headers={'X-X4MP-Auth': game['secret'], 'X-X4MP-SHA256': master_support.sha256(data)})
+            self.assertEqual(r.status, 200, r.body)
+        started = self.call('POST', f"/api/v1/games/{game['game_id']}/start",
+                            {'secret': game['secret']}, ip=master_support.HOST_IP)
+        self.assertEqual(started.status, 200, started.body)
+        stored = self.master.games[game['game_id']]
+        from lockstep.launcher import serve
+        stand_in = stored.relay.run_dir / 'stand-in-relay.log'
+        stand_in.write_text('', encoding='utf-8')
+        stored.relay.dropin.relay_log = serve.RelayLog(stand_in)
+        return game, stored, stand_in
+
+    def test_returning_player_reclaims_own_slot_and_new_player_recycles_when_dormant_full(self):
+        game, stored, relay_log = self._start_dropin_game(players=3, open_slots=(2, 3))
+        gid = game['game_id']
+        alice_key = 'a' * 32
+        bob_key = 'b' * 32
+        charlie_key = 'c' * 32
+
+        # Alice joins dormant slot 2
+        r_a1 = self.call('POST', f'/api/v1/games/{gid}/join',
+                         {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key},
+                         ip='198.51.100.10')
+        self.assertEqual(r_a1.status, 200, r_a1.body)
+        self.assertEqual(r_a1.json['slot'], 2)
+        with relay_log.open('a', encoding='utf-8') as f:
+            f.write('NATIVE_GATE JOIN slot=2 queued\nNATIVE_GATE JOIN slot=2 joined\n')
+        self.master.read_relay(gid)
+
+        # Alice disconnects and relay drops slot 2 -> slot 2 becomes vacated (NOT permanently gone!)
+        with relay_log.open('a', encoding='utf-8') as f:
+            f.write('NATIVE_GATE DROP slot=2 tick=120 waited_ms=0 remaining=1 at=2026-12-21T00:00:00Z\n')
+        self.master.read_relay(gid)
+        self.assertIn(2, stored.vacated_slots)
+        self.assertEqual(stored.slot_keys.get(2), alice_key)
+
+        # New player Bob joins while dormant slot 3 is still free -> Bob gets dormant slot 3 (Alice's slot 2 stays preserved!)
+        r_b = self.call('POST', f'/api/v1/games/{gid}/join',
+                        {'release': master_support.RELEASE, 'name': 'Bob', 'name_key': bob_key},
+                        ip='198.51.100.11')
+        self.assertEqual(r_b.status, 200, r_b.body)
+        self.assertEqual(r_b.json['slot'], 3)
+        self.assertFalse(r_b.json.get('recycled', False))
+        with relay_log.open('a', encoding='utf-8') as f:
+            f.write('NATIVE_GATE JOIN slot=3 queued\nNATIVE_GATE JOIN slot=3 joined\n')
+        self.master.read_relay(gid)
+
+        # Alice returns -> reclaims her OWN slot 2!
+        r_a2 = self.call('POST', f'/api/v1/games/{gid}/join',
+                         {'release': master_support.RELEASE, 'name': 'Alice', 'name_key': alice_key},
+                         ip='198.51.100.12')
+        self.assertEqual(r_a2.status, 200, r_a2.body)
+        self.assertEqual(r_a2.json['slot'], 2)
+        self.assertFalse(r_a2.json.get('recycled', False))
+        with relay_log.open('a', encoding='utf-8') as f:
+            f.write('NATIVE_GATE JOIN slot=2 queued\nNATIVE_GATE JOIN slot=2 joined\n')
+        self.master.read_relay(gid)
+
+        # Now Alice disconnects again (slot 2 vacated), and all dormant slots are taken;
+        # new player Charlie joins -> cleanly recycles vacated slot 2 and takes ownership of slot_keys[2]!
+        with relay_log.open('a', encoding='utf-8') as f:
+            f.write('NATIVE_GATE DROP slot=2 tick=240 waited_ms=0 remaining=1,3 at=2026-12-21T00:01:00Z\n')
+        self.master.read_relay(gid)
+
+        r_c = self.call('POST', f'/api/v1/games/{gid}/join',
+                        {'release': master_support.RELEASE, 'name': 'Charlie', 'name_key': charlie_key},
+                        ip='198.51.100.13')
+        self.assertEqual(r_c.status, 200, r_c.body)
+        self.assertEqual(r_c.json['slot'], 2)
+        self.assertTrue(r_c.json.get('recycled'))
+        self.assertEqual(stored.slot_keys.get(2), charlie_key)
+
+    def test_multi_rotation_join_drop_rejoin_and_grace_period(self):
+        game, stored, relay_log = self._start_dropin_game(players=3, open_slots=(2, 3))
+        gid = game['game_id']
+        # Fill both dormant slots
+        for idx, (slot, ip) in enumerate(((2, '198.51.100.20'), (3, '198.51.100.21'))):
+            r = self.call('POST', f'/api/v1/games/{gid}/join',
+                          {'release': master_support.RELEASE, 'name': f'P{idx}', 'name_key': f'{idx:032x}'}, ip=ip)
+            self.assertEqual(r.status, 200, r.body)
+            self.assertEqual(r.json['slot'], slot)
+            with relay_log.open('a', encoding='utf-8') as f:
+                f.write(f'NATIVE_GATE JOIN slot={slot} queued\nNATIVE_GATE JOIN slot={slot} joined\n')
+        self.master.read_relay(gid)
+
+        # Rotate 6 different players through slots 2 & 3 repeatedly
+        for rot in range(6):
+            slot = 2 if rot % 2 == 0 else 3
+            with relay_log.open('a', encoding='utf-8') as f:
+                f.write(f'NATIVE_GATE DROP slot={slot} tick={300 + rot * 50} waited_ms=0 remaining=1 at=2026-12-21T00:02:00Z\n')
+            self.master.read_relay(gid)
+            key = f'{100 + rot:032x}'
+            r = self.call('POST', f'/api/v1/games/{gid}/join',
+                          {'release': master_support.RELEASE, 'name': f'Rot{rot}', 'name_key': key},
+                          ip=f'198.51.100.{30 + rot}')
+            self.assertEqual(r.status, 200, r.body)
+            self.assertEqual(r.json['slot'], slot)
+            self.assertTrue(r.json.get('recycled'))
+            self.assertEqual(stored.slot_keys.get(slot), key)
+            with relay_log.open('a', encoding='utf-8') as f:
+                f.write(f'NATIVE_GATE JOIN slot={slot} queued\nNATIVE_GATE JOIN slot={slot} joined\n')
+            self.master.read_relay(gid)
+
+        # Respects optional recycle_grace_s for a *different* player while still letting owner reclaim immediately
+        stored.recycle_grace_s = 60.0
+        owner_key = stored.slot_keys[2]
+        with relay_log.open('a', encoding='utf-8') as f:
+            f.write('NATIVE_GATE DROP slot=2 tick=900 waited_ms=0 remaining=1,3 at=2026-12-21T00:05:00Z\n')
+        self.master.read_relay(gid)
+        # Stranger blocked during grace window
+        r_stranger = self.call('POST', f'/api/v1/games/{gid}/join',
+                               {'release': master_support.RELEASE, 'name': 'Stranger', 'name_key': 'f' * 32},
+                               ip='198.51.100.99')
+        self.assertEqual(r_stranger.status, 409)
+        # Returning owner reclaims immediately despite grace window!
+        r_owner = self.call('POST', f'/api/v1/games/{gid}/join',
+                            {'release': master_support.RELEASE, 'name': 'Owner', 'name_key': owner_key},
+                            ip='198.51.100.98')
+        self.assertEqual(r_owner.status, 200, r_owner.body)
+        self.assertEqual(r_owner.json['slot'], 2)
+
+
+class Step3AuditFixesTests(unittest.TestCase):
+    """Audit fixes #1 (M.asked collision in native_gate_probe.lua) and #3 (milestone.pool_factions XML attrs)."""
+
+    def test_milestone_pool_factions_handles_arbitrary_attribute_order_and_multiline(self):
+        import gzip
+        from lockstep.launcher import milestone
+        xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<savegame><universe><factions>\n'
+            b'<faction id="x4lan_player1" active="1" known="1"/>\n'
+            b'<faction active="1" known="1" id="x4lan_player2"/>\n'
+            b"<faction active='1' known='1' id='x4lan_player3'/>\n"
+            b'<faction active="1"\n'
+            b'         known="1"\n'
+            b'         id="x4lan_player4"/>\n'
+            b'</factions></universe></savegame>\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            save = Path(tmp) / 'save.xml.gz'
+            with gzip.open(save, 'wb') as f:
+                f.write(xml)
+            self.assertEqual(milestone.pool_factions(save), {1, 2, 3, 4})
+
+    def test_probe_save_debounce_does_not_collide_with_mission_match_count(self):
+        probe_text = (ROOT / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
+        self.assertIn('M.missions_asked,M.ask_failed,M.offers_asked=asked,failed,#offers', probe_text)
+        self.assertNotIn('M.asked,M.ask_failed,M.offers_asked=asked,failed,#offers', probe_text)
+
+
 if __name__ == '__main__':
     unittest.main()

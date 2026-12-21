@@ -491,6 +491,10 @@ static int pslot_enroll_late(uint64_t tick, uint64_t take) {
         if (tick + 1 == e && !pslots[k].seated) {
             pilot_slot *ps = &pilot_slots[k - 1];
             if (!ps->resolved || !ps->object) {
+                if (pslot_respawn_armed) {
+                    pslot_absent_lost_mask |= 1u << (k - 1);
+                    continue;
+                }
                 return pslot_fail("absent_ship_lost");
             }
             if (!pslot_seat_live(k)) {

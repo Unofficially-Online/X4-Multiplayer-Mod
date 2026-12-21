@@ -7724,7 +7724,7 @@ do
   end
   local status=gate.mpp_status and tostring(gate.mpp_status()):match('^(armed=%S+ owners=%S+ hash=%S+ claims=%S+ gone=%S+)') or '-'
   local row='name='..cont.name..' heard='..#M.owners..' of='..tostring(M.owners_end)..' claimed='..ok..' refused='..refused..
-   ' unreadable='..unreadable..' missions='..tostring(M.asked or 0)..'/'..#M.matched..' ask_failed='..tostring(M.ask_failed or 0)..
+   ' unreadable='..unreadable..' missions='..tostring(M.missions_asked or 0)..'/'..#M.matched..' ask_failed='..tostring(M.ask_failed or 0)..
    ' mission_claimed='..mok..
    ' mission_refused='..mrefused..' mission_unowned='..mnone..' at='..tick..' '..status..' first='..table.concat(first,',')..
    ' missions_first='..(#mfirst>0 and table.concat(mfirst,',') or '-')..' ended='..ended..' offers='..tostring(M.offers_asked or 0)..' offer_claimed='..ook..
@@ -7733,7 +7733,7 @@ do
   -- shared script) stays nobody's unless its mission was matched: said in the row, not on screen. A readable one
   -- refused, a short dump, a missing answer or a matched mission refused is loud.
   if M.owners_end==nil or M.owners_end~=#M.owners or refused>0 or mrefused>0 or (M.ask_failed or 0)>0 or
-     #M.matched~=(M.asked or 0)-(M.ask_failed or 0) then
+     #M.matched~=(M.missions_asked or 0)-(M.ask_failed or 0) then
    ticklog.loud('SAVE_OWNERS_FAILED','restored '..row,'the missions of the continued game could not all be given back (see the log)')
   else ticklog.write('SAVE_OWNERS restored '..row) end
   M.check_missions(tick)
@@ -7979,7 +7979,7 @@ do
    M.asks[j]=id;asked=asked+1
    if M.signal('x4lan_owners_match',ConvertStringToLuaID(id),j)~='signalled' then failed=failed+1 end
   end
-  M.asked,M.ask_failed,M.offers_asked=asked,failed,#offers
+  M.missions_asked,M.ask_failed,M.offers_asked=asked,failed,#offers
   ticklog.write('SAVE_OWNERS match name='..M.cont.name..' asked='..asked..' failed='..failed..' at='..tick..' offers='..#offers)
  end
  function M.continue_frame(tick)

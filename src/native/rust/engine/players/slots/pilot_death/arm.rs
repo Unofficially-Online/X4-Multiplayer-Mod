@@ -62,6 +62,7 @@ fn reset(delay: u32, suit: i32) {
     c_api::airlock_counts_clear();
     suit_state::kit_counts_clear();
     suit_state::suit_counts_clear();
+    c_api::slot_respawn_armed_set(i32::from(delay != 0));
     c_api::armed_set(1);
 }
 

@@ -43789,6 +43789,18 @@ void x4pdeath_c_aboards_add(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_absent_lost_drop(void);
+void x4pdeath_c_absent_lost_drop(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_absent_lost_has(void);
+void x4pdeath_c_absent_lost_has(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_accept_ui(void);
 void x4pdeath_c_accept_ui(void) {
     __builtin_trap();
@@ -47823,6 +47835,12 @@ void x4pdeath_c_slot_out(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_slot_player(void);
 void x4pdeath_c_slot_player(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_slot_respawn_armed_set(void);
+void x4pdeath_c_slot_respawn_armed_set(void) {
     __builtin_trap();
 }
 #endif
@@ -58975,6 +58993,18 @@ void x4pslot_c_abs_jump(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_absent_lost_clear(void);
+void x4pslot_c_absent_lost_clear(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_absent_lost_mark(void);
+void x4pslot_c_absent_lost_mark(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_accept_ui(void);
 void x4pslot_c_accept_ui(void) {
     __builtin_trap();
@@ -61245,6 +61275,12 @@ void x4pslot_c_resolve_resolved(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_resolve_why(void);
 void x4pslot_c_resolve_why(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_respawn_armed(void);
+void x4pslot_c_respawn_armed(void) {
     __builtin_trap();
 }
 #endif
