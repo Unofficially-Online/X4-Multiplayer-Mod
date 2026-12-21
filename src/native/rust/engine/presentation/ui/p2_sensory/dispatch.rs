@@ -58,6 +58,8 @@ static I23_AMBIENT_MUTED: AtomicU64 = AtomicU64::new(0);
 static I23_CTRL_DROPPED: AtomicU64 = AtomicU64::new(0);
 /// Diagnostic counter: #23 cross-sector random station noise starts dropped.
 static I23_NOISE_DROPPED: AtomicU64 = AtomicU64::new(0);
+/// Diagnostic counter: P1 impact/explosion controller rumble impulses zeroed on guest clients.
+static RUMBLE_SILENCED: AtomicU64 = AtomicU64::new(0);
 /// Diagnostic counter: simulation RNG word (`TLS+0x318`) restorations after asymmetric audio calls.
 static RNG_RESTORED: AtomicU64 = AtomicU64::new(0);
 
@@ -100,6 +102,7 @@ pub(super) fn reset() {
     I23_AMBIENT_MUTED.store(0, Relaxed);
     I23_CTRL_DROPPED.store(0, Relaxed);
     I23_NOISE_DROPPED.store(0, Relaxed);
+    RUMBLE_SILENCED.store(0, Relaxed);
     RNG_RESTORED.store(0, Relaxed);
 }
 
@@ -551,6 +554,30 @@ pub(super) extern "C" fn random_noise_hook(
     (h.start_sound_2)(manager, id, emitter, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14)
 }
 
+/// Pure rumble intensity gate for `EffectObject` impact rumble (`0xd7a460` -> `0xd478d0`):
+/// `0xd7a460` measures distance against P1's camera anchor, so guest clients zero its amplitude.
+fn effect_rumble_intensity(intensity: f32, own_slot: u32, active: bool) -> f32 {
+    if active && own_slot >= 2 { 0.0 } else { intensity }
+}
+
+/// Hook on `XIn::EnvelopeRumbleValueSource` ctor (`0xd478d0` / `0xd479f0`):
+/// zero rumble amplitude on guest clients so P1's combat hits/explosions never vibrate P2's controller.
+pub(super) extern "C" fn effect_rumble_ctor_hook(
+    this: usize,
+    envelope: usize,
+    intensity: f32,
+    start_time: f64,
+) -> usize {
+    let Some(orig) = sites::effect_rumble_trampoline() else {
+        return this;
+    };
+    let scaled = effect_rumble_intensity(intensity, laud_api::own_slot(), gate::active());
+    if scaled == 0.0 && intensity != 0.0 {
+        RUMBLE_SILENCED.fetch_add(1, Relaxed);
+    }
+    orig(this, envelope, scaled, start_time)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,5 +641,14 @@ mod tests {
         assert!(!same_sector_audible(0x100, 0x200));
         assert!(same_sector_audible(0, 0x200));
         assert!(same_sector_audible(0x100, 0));
+    }
+
+    /// Check P1 effect rumble is zeroed on guest slots while P1 and inactive sessions pass through unchanged.
+    #[test]
+    fn guest_effect_rumble_silenced_without_affecting_p1() {
+        assert_eq!(effect_rumble_intensity(0.75, 1, true), 0.75);
+        assert_eq!(effect_rumble_intensity(0.75, 2, true), 0.0);
+        assert_eq!(effect_rumble_intensity(0.75, 4, true), 0.0);
+        assert_eq!(effect_rumble_intensity(0.75, 2, false), 0.75);
     }
 }

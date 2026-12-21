@@ -1,7 +1,9 @@
 //! The main-thread frame boundary and the short wait made on the RegionManager thread. X4MP_TRAFFIC_NOWAIT
-//! (default 1; releases 1e842f988, 9ba4c85d2): 1 joins the region pass at the frame join and leaves the
-//! traffic pass's join to the end of the next step's path release (late_finish), while keeping the session's
-//! pass stride active; 2 runs with the synchronous wait; 0 turns nowait off.
+//! (test switch, default 0; releases 1e842f988, 9ba4c85d2): 0 joins both passes synchronously at the frame
+//! join (before nav_octree and runtime_ids, so MassTrafficUpdateTask cannot race noct_join via
+//! traffic_object.build_lanes -> Positional::slot 891); 1 joins the region pass at the frame join and leaves
+//! the traffic pass's join to the end of the next step's path release (late_finish), while keeping the
+//! session's pass stride active; 2 runs with the synchronous wait.
 //! Under `X4MP_SPLIT_ATTENTION=2` when the local player is strictly in a SOLO high-attention bubble (and
 //! `X4MP_SOLO_ASYNC_PASSES != 0`, default `1`), `REGION_PASS` (with `mt_pose_done == 1` and `RegionManager`
 //! routed to the local ephemeral `AutoIDMap` lane) and `MASS_TRAFFIC` may finish asynchronously without
@@ -302,12 +304,11 @@ fn need_park() -> bool {
         || (region.fields().mode.get() == SYNC && !region.task().is_null())
 }
 
-/// Parse `X4MP_TRAFFIC_NOWAIT`: unset defaults to `1` (deferred traffic join); `"0"` turns it off, `"1"` or
-/// `"2"` selects that mode, and any other non-empty text fails closed to `0`.
+/// Parse `X4MP_TRAFFIC_NOWAIT`: unset defaults to `0` (synchronous join before `noct_join` and `rid_frame`
+/// so `MassTrafficUpdateTask` cannot race nav-octree lookups across the join boundary); `"1"` or `"2"`
+/// opt into test nowait modes, and any other non-empty text fails closed to `0`.
 pub fn parse_nowait(length: u32, first: u8) -> u32 {
-    if length == 0 {
-        1
-    } else if length == 1 && matches!(first, b'0' | b'1' | b'2') {
+    if length == 1 && matches!(first, b'1' | b'2') {
         u32::from(first - b'0')
     } else {
         0
@@ -664,10 +665,11 @@ mod tests {
         parse_solo_async, region_solo_overlap_ok, solo_async_gate,
     };
 
-    /// Unset defaults to nowait mode 1, `"0"` disables it, `"1"`/`"2"` select explicitly, invalid fails closed.
+    /// Unset defaults to nowait off (`0`) so `MassTrafficUpdateTask` joins before `noct_join`;
+    /// `"1"`/`"2"` select explicit test modes, invalid fails closed to `0`.
     #[test]
-    fn nowait_defaults_on_and_honors_explicit_overrides() {
-        assert_eq!(parse_nowait(0, 0), 1);
+    fn nowait_defaults_off_and_honors_explicit_overrides() {
+        assert_eq!(parse_nowait(0, 0), 0);
         assert_eq!(parse_nowait(1, b'0'), 0);
         assert_eq!(parse_nowait(1, b'1'), 1);
         assert_eq!(parse_nowait(1, b'2'), 2);

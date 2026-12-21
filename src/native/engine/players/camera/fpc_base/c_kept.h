@@ -1,19 +1,23 @@
-/* FPC base, part kept in C: the UI camera's head and shake links (slot 49 swapped in X4's vtables, the
- * hooks telling the UI camera's calls apart by their return address: no core form yet, CORE-REQUESTS.md).
+/* FPC base, part kept in C: the UI camera's head, shake and hit-translation links (slot 49 swapped in X4's
+ * vtables, the hooks telling the UI camera's calls apart by their return address: no core form yet).
  * Included by the umbrella at this spot. */
 
-/* ---- The UI's camera: head and shake left out ---- */
+/* ---- The UI's camera: head, shake and hit-translation left out ---- */
 
 typedef void *(*fpcb_pose_fn)(void *link, float *out, double time, unsigned char replace);
 static const struct {
     unsigned vtable, pose;
-} fpcb_ui_links[2] = {{PWCAM_HEAD_VTABLE, FPCB_HEAD_POSE}, {PWCAM_SHAKE_VTABLE, FPCB_SHAKE_POSE}};
+} fpcb_ui_links[3] = {
+        {PWCAM_HEAD_VTABLE, FPCB_HEAD_POSE},
+        {PWCAM_SHAKE_VTABLE, FPCB_SHAKE_POSE},
+        {0x2bae460u, 0x989a10u}, /* U::TranslationCameraMovementController slot 49 (634655: 0x2bae990 / 0x989b30) */
+};
 /* Set at arming on the frame thread. */
-static fpcb_pose_fn fpcb_pose_of[2]; /* X4's slot 49 of the two classes */
+static fpcb_pose_fn fpcb_pose_of[3]; /* X4's slot 49 of the three classes */
 static uintptr_t fpcb_ui_back[2]; /* the UI camera's two calls of it: where they come back to */
 static unsigned char *const volatile *fpcb_ui_universe;
 static const int *fpcb_ui_none; /* X4's universe, no control position */
-static int fpcb_ui_installed;
+static int fpcb_ui_installed, fpcb_ui_trans_installed;
 /* Written by the canonical player's update, read by the UI thread (interlocked). */
 static volatile LONG fpcb_at_seat; /* the canonical player's base is its seat (its last call) */
 static volatile LONG64 fpcb_ui_kept, fpcb_ui_now, fpcb_ui_max;
@@ -67,7 +71,11 @@ static void *fpcb_head_pose(void *link, float *out, double time, unsigned char r
 static void *fpcb_shake_pose(void *link, float *out, double time, unsigned char replace) {
     return fpcb_ui_pose(1, link, out, time, replace, (uintptr_t)__builtin_return_address(0));
 }
-static void *const fpcb_ui_hooks[2] = {(void *)fpcb_head_pose, (void *)fpcb_shake_pose};
+static void *fpcb_trans_pose(void *link, float *out, double time, unsigned char replace) {
+    return fpcb_ui_pose(2, link, out, time, replace, (uintptr_t)__builtin_return_address(0));
+}
+static void *const fpcb_ui_hooks[3] = {(void *)fpcb_head_pose, (void *)fpcb_shake_pose,
+                                       (void *)fpcb_trans_pose};
 static int fpcb_ui_swap(unsigned which, void *from, void *to) {
     void *volatile *const slot =
             (void *volatile *)(void *)(X4B(pnat_base, fpcb_ui_links[which].vtable) + FPCB_POSE_SLOT * 8u);
@@ -94,6 +102,10 @@ static void fpcb_ui_restore(void) {
     if (!fpcb_ui_installed) {
         return;
     }
+    if (fpcb_ui_trans_installed) {
+        fpcb_ui_swap(2, fpcb_ui_hooks[2], (void *)fpcb_pose_of[2]);
+        fpcb_ui_trans_installed = 0;
+    }
     for (unsigned i = 0; i < 2; i++) {
         fpcb_ui_swap(i, fpcb_ui_hooks[i], (void *)fpcb_pose_of[i]);
     }
@@ -108,7 +120,7 @@ static void fpcb_ui_arm(void) {
     fpcb_ui_none = (const int *)(void *)(X4B(pnat_base, PEYE_POSITION_NONE));
     fpcb_ui_back[0] = (uintptr_t)(X4B(pnat_base, FPCB_UI_PLACE_BACK));
     fpcb_ui_back[1] = (uintptr_t)(X4B(pnat_base, FPCB_UI_TURN_BACK));
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < 3; i++) {
         fpcb_pose_of[i] = (fpcb_pose_fn)(void *)(X4B(pnat_base, fpcb_ui_links[i].pose));
     }
     if (!fpcb_ui_swap(0, (void *)fpcb_pose_of[0], fpcb_ui_hooks[0])) {
@@ -118,5 +130,6 @@ static void fpcb_ui_arm(void) {
         fpcb_ui_swap(0, fpcb_ui_hooks[0], (void *)fpcb_pose_of[0]);
         return;
     }
+    fpcb_ui_trans_installed = fpcb_ui_swap(2, (void *)fpcb_pose_of[2], fpcb_ui_hooks[2]);
     fpcb_ui_installed = 1;
 }

@@ -5,10 +5,17 @@ use x4::data::{
     ui_anchor_camera_movement_controller, ui_anchor_controller,
 };
 use x4::facts::{Function, Global, Slot};
-use x4::image;
+use x4::{Address, image};
 
 use super::c_api;
-use super::state::STATE;
+use super::state::{STATE, TRANSLATION_VTABLE};
+
+/// 9.00 RVA of `U::TranslationCameraMovementController` vtable (mapped to `0x2bae990` on 634655).
+const TRANSLATION_VTABLE_RVA: u32 = 0x2bae460;
+/// 9.00 RVA of `U::TranslationCameraMovementController` slot 49 (`Pose`, mapped to `0x989b30` on 634655).
+const TRANSLATION_POSE_RVA: u32 = 0x989a10;
+/// 9.00 RVA of `U::TranslationCameraMovementController` slot 54 (`Finished`, mapped to `0x977e00` on 634655).
+const TRANSLATION_FINISHED_RVA: u32 = 0x977ce0;
 
 /// The pinned functions in C's order (pwcam_pin_table); fpc_base patches one of them, so the hash sees X4's bytes.
 static PINS: [&Function; 14] = [
@@ -78,5 +85,25 @@ pub fn pins() -> bool {
         image::address(head_vtable.rva),
         image::address(shake_vtable.rva),
     ]);
+    // Also recognize U::TranslationCameraMovementController (combat hit camera jolt from 0xd7a63e)
+    // when its vtable and Pose/Finished slots match the running image.
+    let trans_vt = if image::mapped(TRANSLATION_VTABLE_RVA)
+        && image::mapped(TRANSLATION_POSE_RVA)
+        && image::mapped(TRANSLATION_FINISHED_RVA)
+    {
+        let vt = image::address(TRANSLATION_VTABLE_RVA);
+        let pose_entry = vt.offset(pose.offset()).read::<usize>();
+        let fin_entry = vt.offset(finished.offset()).read::<usize>();
+        if pose_entry == Some(image::address(TRANSLATION_POSE_RVA).value())
+            && fin_entry == Some(image::address(TRANSLATION_FINISHED_RVA).value())
+        {
+            vt
+        } else {
+            Address::NULL
+        }
+    } else {
+        Address::NULL
+    };
+    TRANSLATION_VTABLE.set(trans_vt);
     true
 }

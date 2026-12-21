@@ -60,6 +60,8 @@ pub(super) type StartSound2Fn = extern "C" fn(
 pub(super) type VoiceCanPlayFn = extern "C" fn(usize) -> u8;
 /// x64 calling convention for `AutoIDMap::Find(map, id, flags) -> object` (`0xced70`).
 pub(super) type IdMapFindFn = extern "C" fn(usize, u64, u32) -> usize;
+/// x64 calling convention for `XIn::EnvelopeRumbleValueSource` ctor (`0xd478d0` / `0xd479f0`).
+pub(super) type EffectRumbleCtorFn = extern "C" fn(usize, usize, f32, f64) -> usize;
 /// x64 calling convention for `Positional::GetRelativeTransformAndVelocity` (`0x3dc690`).
 pub(super) type RelXformVelFn =
     extern "C" fn(*mut c_void, *mut [f32; 16], *mut [f32; 8], f64, *mut c_void, u8, u8);
@@ -74,7 +76,7 @@ const STRIDE: u32 = 64;
 /// Offset from an entry site's wrapper jump to its stolen-bytes trampoline.
 const BACK: u32 = 16;
 /// Total verified P2 sensory hook sites.
-pub(super) const SITES: usize = 7;
+pub(super) const SITES: usize = 8;
 /// Bitmask with every site bit set.
 const ALL_MASK: u32 = (1u32 << SITES) - 1;
 
@@ -92,6 +94,8 @@ pub(super) const IDX_CTRL_MODE_SOUND_1: usize = 4;
 pub(super) const IDX_CTRL_MODE_SOUND_2: usize = 5;
 /// Site 6 (#23): `PlayRandomNoiseEvent`'s `call StartSound2` (`0x75a085` / `0x75a1a5`).
 pub(super) const IDX_RANDOM_NOISE_CALL: usize = 6;
+/// Site 7: `XIn::EnvelopeRumbleValueSource` ctor (`0xd478d0` / `0xd479f0`, called only by `EffectObject` impacts).
+pub(super) const IDX_EFFECT_RUMBLE_CTOR: usize = 7;
 
 /// Dual-pinned 16-byte SHA-256 digest of `Positional::GetRelativeTransformAndVelocity` (`0x3dc690` / `0x3dc7b0`).
 const DIGEST_REL_XFORM_VEL: &CStr = c"ce6d697642cf3c8f1c53668108aac07b488f39535de75b13a2def632d8e683d8";
@@ -182,6 +186,14 @@ pub(super) const SPECS: [Spec; SITES] = [
         digest_634: c"24abef8a29ee4ecfbf66d1fff7064b50b17df22b5e7fc1a6a3175fe8f19ce886",
         name: "i23_random_noise_call",
     },
+    Spec {
+        rva: 0xd478d0,
+        len: 5,
+        kind: Kind::Entry,
+        digest_900: c"f3bf9a2325339a1cb39d5f9572a5498431857de5b69363ee4f4eaf715caf777e",
+        digest_634: c"f3bf9a2325339a1cb39d5f9572a5498431857de5b69363ee4f4eaf715caf777e",
+        name: "effect_rumble_ctor",
+    },
 ];
 
 /// Live address and saved/patched byte sequences for one prepared site.
@@ -269,6 +281,7 @@ fn wrapper(i: usize) -> Option<Code> {
             dispatch::ctrl_mode_sound_hook as StartSoundFn as usize
         }
         IDX_RANDOM_NOISE_CALL => dispatch::random_noise_hook as StartSound2Fn as usize,
+        IDX_EFFECT_RUMBLE_CTOR => dispatch::effect_rumble_ctor_hook as EffectRumbleCtorFn as usize,
         _ => return None,
     };
     Code::from_c(ptr as *const c_void)
@@ -444,6 +457,13 @@ pub(super) fn is_piloting_trampoline() -> Option<IsPilotingFn> {
 #[inline]
 pub(super) fn missile_tracker_trampoline() -> Option<MissileTrackerFn> {
     let addr = HOOKS.get()?.page.address_at(IDX_MISSILE_TRACKER as u32 * STRIDE + BACK)?;
+    addr.as_c_fn()
+}
+
+/// Return the prepared entry trampoline for `IDX_EFFECT_RUMBLE_CTOR`.
+#[inline]
+pub(super) fn effect_rumble_trampoline() -> Option<EffectRumbleCtorFn> {
+    let addr = HOOKS.get()?.page.address_at(IDX_EFFECT_RUMBLE_CTOR as u32 * STRIDE + BACK)?;
     addr.as_c_fn()
 }
 

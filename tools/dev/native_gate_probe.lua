@@ -7176,6 +7176,7 @@ do
   if q.kind=='player' and q.slot==M.own and not again then
    ticklog.urgent('save_failed','the game could not be saved ('..tostring(why)..')')   -- the player's own save: one chat line
    if M.mine and M.mine.label==q.label then M.mine.state='failed' end
+   M.asked=nil
   end
  end
  -- Every mission of the world in the mission manager's order: {id=<decimal>, type=<its main type or '-'>, name=<its name
@@ -7381,6 +7382,9 @@ do
   if ok then
    M.asked=tick;M.mine={label=label,asked=tick,state='saving'}
    ticklog.notice('saving the game for every player...')
+   if X4LAN_CHAT and X4LAN_CHAT.started and X4LAN_CHAT.notice then
+    pcall(X4LAN_CHAT.notice,'Saving the game for everyone ('..label..')...','text_lowlight','save',8)
+   end
   else ticklog.urgent('save_failed',why=='not_local' and 'the game could not be saved at this moment: try again in a few seconds'
    or 'the game could not be saved now ('..tostring(why)..')') end
   return true
@@ -7561,13 +7565,21 @@ do
    -- left, long game) have their own lines.
    local person=not M.AUTO_SAVES[q.file]
    local served=M.mine and M.mine.state=='joined'
-   if served then M.mine.state='saved';M.mine.label=q.label;M.mine.tick=tonumber(t) end   -- another's save served
+   if served then M.mine.state='saved';M.mine.label=q.label;M.mine.tick=tonumber(t);M.asked=nil end   -- another's save served
    if q.slot==M.own then
-    ticklog.notice(person and ('Saved for everyone: '..q.label..' (Multiplayer page, Continue a game)') or 'game saved ('..q.label..')')
+    local msg=person and ('Saved for everyone: '..q.label..' (Multiplayer page, Continue a game)') or 'game saved ('..q.label..')'
+    ticklog.notice(msg)
+    if person and X4LAN_CHAT and X4LAN_CHAT.started and X4LAN_CHAT.notice then
+     pcall(X4LAN_CHAT.notice,msg,'text_positive','save',10)
+    end
     if M.mine and M.mine.label==q.label then M.mine.state='saved';M.mine.tick=tonumber(t) end
+    M.asked=nil
    elseif person then
-    ticklog.notice(M.who(q.slot)..' saved the game for everyone: '..q.label..(served and ' (your save is this one)' or '')..
-     ' (Multiplayer page, Continue a game)')
+    local msg=M.who(q.slot)..' saved the game for everyone: '..q.label..(served and ' (your save is this one)' or '')..' (Multiplayer page, Continue a game)'
+    ticklog.notice(msg)
+    if X4LAN_CHAT and X4LAN_CHAT.started and X4LAN_CHAT.notice then
+     pcall(X4LAN_CHAT.notice,msg,'text_positive','save',10)
+    end
    end
    -- after the host left: this save (the host-left one, or a person's that was on its way and served) ends the game here
    if q.file=='hostleft' or (ticklog.host_left_since and tonumber(t)>=ticklog.host_left_since) then

@@ -4,7 +4,7 @@ use x4::guard::{self, Filter};
 use x4::{Address, Ordering};
 
 use super::c_api;
-use super::state::STATE;
+use super::state::{STATE, TRANSLATION_VTABLE};
 use super::types::{AGE_LINKS_BOUND, known};
 
 /// Windows' EXCEPTION_ACCESS_VIOLATION: what C's call through a NULL vtable entry raises inside the ageing's guard.
@@ -45,11 +45,15 @@ pub fn leave() {
     age(camera); // the render ran without the chain: its shakes' age now
 }
 
-/// What the camera's render does first, for the shaking links: a finished one off through X4's detach. A fault
-/// stops the ageing for the session (pwcam_age).
+/// What the camera's render does first, for the shaking and hit-translation links: a finished one off
+/// through X4's detach. A fault stops the ageing for the session (pwcam_age).
 fn age(camera: Address) {
     let shake_vtable = STATE.vtables.get()[known::SHAKE];
-    if STATE.detach.get().is_none() || STATE.age_stopped.is_set() || shake_vtable.is_null() {
+    let trans_vtable = TRANSLATION_VTABLE.get();
+    if STATE.detach.get().is_none()
+        || STATE.age_stopped.is_set()
+        || (shake_vtable.is_null() && trans_vtable.is_null())
+    {
         return;
     }
     let chain = camera.offset(camera::MOVEMENT_CONTROLLER);
@@ -64,7 +68,9 @@ fn age(camera: Address) {
                 return;
             };
             let vtable = Address::new(vtable);
-            if vtable == shake_vtable && link_finished(scope, vtable, link) {
+            let is_effect = (!shake_vtable.is_null() && vtable == shake_vtable)
+                || (!trans_vtable.is_null() && vtable == trans_vtable);
+            if is_effect && link_finished(scope, vtable, link) {
                 // Where the chain holds this link: the camera's word or a link's next.
                 let mut at = chain;
                 let mut m = 0;

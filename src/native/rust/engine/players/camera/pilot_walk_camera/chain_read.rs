@@ -3,7 +3,7 @@
 use x4::Address;
 use x4::data::camera_movement_controller as link;
 
-use super::state::STATE;
+use super::state::{STATE, TRANSLATION_VTABLE};
 use super::types::{Chain, LINKS_BOUND, known};
 
 /// The word at `at` as C's `read_local(at, &word, 8)` leaves it in a word that held 0: the bytes read before a fault
@@ -14,26 +14,32 @@ fn read_word(at: Address) -> (bool, Address) {
     (ok, Address::new(usize::from_le_bytes(bytes)))
 }
 
-/// Whether `vtable` is one of the three known link classes' (C's `vt == v0 || vt == v1 || (v2 && vt == v2)`).
-fn is_known(vtable: Address, vtables: &[Address; 3]) -> bool {
-    vtable == vtables[known::UI_ANCHOR]
-        || vtable == vtables[known::HEAD]
-        || (!vtables[known::SHAKE].is_null() && vtable == vtables[known::SHAKE])
+/// Whether `vtable` is an effect link (shake or combat hit translation jolt).
+fn is_effect_link(vtable: Address, shake: Address, translation: Address) -> bool {
+    (!shake.is_null() && vtable == shake) || (!translation.is_null() && vtable == translation)
 }
 
-/// Walks the chain from `head` (pwcam_seated_chain): Seated when every link is a UI anchor, head or shake link,
-/// else the first other vtable as read.
+/// Whether `vtable` is one of the known link classes' (UI anchor, head, shake, or hit translation).
+fn is_known(vtable: Address, vtables: &[Address; 3], translation: Address) -> bool {
+    vtable == vtables[known::UI_ANCHOR]
+        || vtable == vtables[known::HEAD]
+        || is_effect_link(vtable, vtables[known::SHAKE], translation)
+}
+
+/// Walks the chain from `head` (pwcam_seated_chain): Seated when every link is a UI anchor, head, shake, or
+/// translation link, else the first other vtable as read.
 pub fn seated_chain(head: Address) -> Chain {
     let vtables = STATE.vtables.get();
+    let translation = TRANSLATION_VTABLE.get();
     let mut link = head;
     let mut shake = false;
     let mut n = 0;
     while !link.is_null() && n < LINKS_BOUND {
         let (read, vtable) = read_word(link);
-        if !read || !is_known(vtable, &vtables) {
+        if !read || !is_known(vtable, &vtables, translation) {
             return Chain::Other(vtable);
         }
-        if !vtables[known::SHAKE].is_null() && vtable == vtables[known::SHAKE] {
+        if is_effect_link(vtable, vtables[known::SHAKE], translation) {
             shake = true;
         }
         let (read, next) = read_word(link.offset(link::proposed::NEXT));
@@ -66,4 +72,22 @@ pub fn head_at(head: Address) -> i32 {
         n += 1;
     }
     -1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A combat hit-translation controller (`U::TranslationCameraMovementController`) must be recognized as an
+    /// effect link alongside `ShakingCameraMovementController` so P1's combat hit jolts never leak to P2.
+    #[test]
+    fn translation_vtable_counts_as_effect_link() {
+        let vtables = [Address::new(0x1000), Address::new(0x2000), Address::new(0x3000)];
+        let trans = Address::new(0x4000);
+        let foreign = Address::new(0x5000);
+        assert!(is_known(trans, &vtables, trans));
+        assert!(is_effect_link(trans, vtables[known::SHAKE], trans));
+        assert!(!is_known(foreign, &vtables, trans));
+        assert!(!is_known(trans, &vtables, Address::NULL));
+    }
 }

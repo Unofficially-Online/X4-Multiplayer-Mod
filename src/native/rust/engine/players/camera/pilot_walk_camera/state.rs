@@ -65,6 +65,10 @@ pub struct State {
     pub age_faults: AtomicI64,
 }
 
+/// U::TranslationCameraMovementController vtable (9.00 RVA `0x2bae460`, 634655 `0x2bae990`),
+/// kept outside `State` so the C ABI layout of `pwcam_vtables` (`[Address; 3]`) is unchanged.
+pub static TRANSLATION_VTABLE: Cell<Address> = Cell::new(Address::new(0));
+
 /// The one state.
 pub static STATE: State = State {
     foreign: Flag::new(false),

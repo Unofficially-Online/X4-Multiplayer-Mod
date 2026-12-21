@@ -57,14 +57,12 @@ static int mt_fail(const char *why) {
     InterlockedIncrement64(&mt_failures);
     return 0;
 }
-/* X4MP_TRAFFIC_NOWAIT, read once when the shared patches go in (mt_install): unset defaults to 1
- * (matching Rust join_apply.rs), '0' turns nowait off, '1' or '2' selects that mode. */
+/* X4MP_TRAFFIC_NOWAIT, read once when the shared patches go in (mt_install): unset defaults to 0
+ * (synchronous join before noct_join/rid_frame, matching Rust join_apply.rs), '1' or '2' opts in. */
 static void mt_nowait_prepare(void) {
     char value[4];
     const DWORD got = GetEnvironmentVariableA("X4MP_TRAFFIC_NOWAIT", value, sizeof(value));
-    if (!got) {
-        mt_nowait = 1u;
-    } else if (got == 1 && (value[0] == '0' || value[0] == '1' || value[0] == '2')) {
+    if (got == 1 && (value[0] == '1' || value[0] == '2')) {
         mt_nowait = (unsigned)(value[0] - '0');
     } else {
         mt_nowait = 0u;
