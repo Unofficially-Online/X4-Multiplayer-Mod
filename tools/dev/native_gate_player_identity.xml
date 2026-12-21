@@ -135,7 +135,7 @@
       <do_elseif value="$ship == player.occupiedship and $f != faction.player and $a.$occupiedpool != 1">
        <set_value name="$result" exact="'refused_occupied_ship'"/>
       </do_elseif>
-      <do_elseif value="$ship.owner == $f">
+      <do_elseif value="$ship.owner == $f or $ship.trueowner == $f">
        <set_value name="$result" exact="'unchanged'"/>
        <!-- A ship handed over before stay docked (a continued game) keeps its stored Wait: it gets the value again. -->
        <do_if value="$a.$staydocked == 1 and $ship != player.occupiedship and @$ship.pilot and @$ship.defaultorder.id == 'Wait' and not @$ship.defaultorder.$allowdocked and not $ship.isplayerowned and not $ship.iscapitalship">
@@ -163,7 +163,7 @@
          </create_order>
         </do_if>
        </do_else>
-       <set_value name="$result" exact="if $ship.owner == $f then 'applied' else 'refused_owner_readback'"/>
+       <set_value name="$result" exact="if $ship.owner == $f or $ship.trueowner == $f then 'applied' else 'refused_owner_readback'"/>
       </do_else>
      </do_elseif>
      <do_elseif value="$a.$source == 'create'">
@@ -191,7 +191,7 @@
          <param name="allowdocked" value="$stay == 1 or ($ship.isplayerowned and not $ship.iscapitalship)"/>
         </create_order>
         <raise_lua_event name="'X4LAN_PlayerIdentity.Ship' + $a.$slotname" param="$ship"/>
-        <set_value name="$result" exact="if $ship.owner == $f then 'applied' else 'refused_owner_readback'"/>
+        <set_value name="$result" exact="if $ship.owner == $f or $ship.trueowner == $f then 'applied' else 'refused_owner_readback'"/>
        </do_if>
        <do_else>
         <set_value name="$result" exact="'refused_create_failed'"/>

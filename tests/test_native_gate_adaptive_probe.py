@@ -164,5 +164,32 @@ class AdaptiveProbeTests(unittest.TestCase):
         self.assertTrue(any('PILOT_INPUTS_ARMED source=wire delay=4 ' in line for line in logs))
         self.assertFalse(any('ERROR' in line for line in logs), logs)
 
+    def test_non_pilot_stop_omits_misleading_reason_91_pilot_why(self):
+        self.admitted()
+        self.lua.execute('''
+          local gate=package.loadlib('gate')()
+          gate.pilot_why=function() return 'reason=91 pilot=live native=live fail=- arm_why=-' end
+          gate.adaptive_status=function() return 'adaptive kmax=4 epoch=1 k=1 why=socket_connreset replay=0/0 recv_err=10054' end
+          state.active=0;state.reason=8;state.completed=1;setmetatable(state,{__index=function() return 0 end});update()
+        ''')
+        logs = self.logs()
+        stopped = [line for line in logs if 'ERROR SESSION_STOPPED' in line]
+        self.assertEqual(len(stopped), 1, logs)
+        self.assertIn('reason=8', stopped[0])
+        self.assertNotIn('why=reason=91', stopped[0])
+        self.assertTrue(any('ADAPTIVE_STOP ' in line and 'recv_err=10054' in line for line in logs), logs)
+        # Pilot stops (e.g. reason=155) still include gate.pilot_why() in SESSION_STOPPED.
+        self.setUp()
+        self.admitted()
+        self.lua.execute('''
+          local gate=package.loadlib('gate')()
+          gate.pilot_why=function() return 'reason=155 pilot=live native=failed fail=authority_lost arm_why=-' end
+          state.active=0;state.reason=155;state.completed=1;setmetatable(state,{__index=function() return 0 end});update()
+        ''')
+        stopped = [line for line in self.logs() if 'ERROR SESSION_STOPPED' in line]
+        self.assertEqual(len(stopped), 1)
+        self.assertIn('reason=155', stopped[0])
+        self.assertIn('why=reason=155 pilot=live native=failed fail=authority_lost', stopped[0])
+
 
 if __name__ == '__main__': unittest.main()

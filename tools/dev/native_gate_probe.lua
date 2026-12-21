@@ -1576,12 +1576,23 @@ function ticklog.stopped(reason)
  -- The page-protection counts after the stop's restores (x4/code_protect.h; kept out of frame(), at LuaJIT's size limit).
  if cfg.native_gate_tick_dynamic and gate.tick_dynamic_status then ticklog.write('TICK_DYNAMIC_STOP '..tostring(gate.tick_dynamic_status())) end
  if gate.code_protect_status then ticklog.write('CODE_PROTECT_STOP '..tostring(gate.code_protect_status())) end
+ local r=tonumber(reason) or 0
  local why
- if gate.pilot_why then pcall(function() why=gate.pilot_why() end) end
- if ticklog.left_session and (tonumber(reason) or 0)<=1 then ticklog.write('STOP_NOTICE reason=1 this player left the session');return end
+ if gate.pilot_why then
+  pcall(function()
+   local pw=gate.pilot_why()
+   -- Only attach pilot_why to SESSION_STOPPED when this stop belongs to the pilot subsystem or
+   -- pilot_native actually failed; non-pilot stops (1, 6, 8, 199) must not print misleading why=reason=91.
+   if pw and (r==91 or r==113 or r==155 or r==161 or r==162 or r==163 or r==164 or r==185
+    or r==222 or r==223 or r==225 or r==226 or not tostring(pw):match('^reason=91%s')) then
+    why=pw
+   end
+  end)
+ end
+ if ticklog.left_session and r<=1 then ticklog.write('STOP_NOTICE reason=1 this player left the session');return end
  local D=X4LAN_NATIVE_GATE_DEFAULTS
  if D then D.stop_notice(reason,why,ticklog.session_ended~=nil)
- elseif (tonumber(reason) or 0)>1 then ticklog.loud('SESSION_STOPPED','reason='..tostring(reason)..(why and ' why='..tostring(why) or '')) end
+ elseif r>1 then ticklog.loud('SESSION_STOPPED','reason='..tostring(reason)..(why and ' why='..tostring(why) or '')) end
 end
 -- Degraded counters of the module statuses (D.watcher; with the defaults module, also in the bare gate).
 ticklog.watcher=X4LAN_NATIVE_GATE_DEFAULTS and X4LAN_NATIVE_GATE_DEFAULTS.watcher()

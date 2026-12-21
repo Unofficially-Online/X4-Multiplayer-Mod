@@ -568,6 +568,18 @@ class MdScriptTests(unittest.TestCase):
         results = set(re.findall(r"'(refused_[a-z_]+|applied|unchanged)'", text))
         self.assertTrue({'applied', 'unchanged', 'refused_md_sequence', 'refused_occupied_ship', 'refused_pool_missing'} <= results)
 
+    def test_cover_faction_ship_accepts_trueowner_readback(self):
+        # Terran Covert Ops / cover-faction saves: a ship flying under an active cover faction has
+        # $ship.owner == cover faction while $ship.trueowner == $f. Both the already-owned check
+        # and post-<set_owner>/<create_ship> readbacks must accept $ship.trueowner == $f.
+        text = MD.read_text(encoding='utf-8')
+        self.assertIn('<do_elseif value="$ship.owner == $f or $ship.trueowner == $f">', text)
+        self.assertEqual(
+            text.count("if $ship.owner == $f or $ship.trueowner == $f then 'applied' else 'refused_owner_readback'"),
+            2,
+        )
+        self.assertNotIn("if $ship.owner == $f then 'applied' else 'refused_owner_readback'", text)
+
     def test_a_slot_ship_stays_docked_as_player_ones(self):
         # Own companies (bd1 / fr1b / dgR2, 18 Dec): the slot ship's Wait default order took X4's stock 'allowdocked'
         # default (true only for a ship of the player faction), so at its player's stand-up its pilot's order start
