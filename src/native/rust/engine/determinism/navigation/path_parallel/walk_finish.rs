@@ -724,6 +724,7 @@ mod tests {
             groups_build, leaders_and_turns_with_turn, make_schedule, map_and_unkeyed_with_all, map_open,
         };
 
+        let _state_guard = super::super::state::lock_state();
         assert!(tables());
 
         // 16 batches totaling 10,000 agents (mirroring live R-BA23: 9,830 agents, ~5,721 groups).
@@ -897,6 +898,7 @@ mod tests {
             map_and_unkeyed_with_all, map_open,
         };
 
+        let _state_guard = super::super::state::lock_state();
         assert!(tables());
 
         // 4 batches: b0 (kind=0 near, 60 tasks), b1 (kind=1 far, 90 tasks), b2 (kind=1 far, 70 tasks), b3 (kind=0, 40 tasks).

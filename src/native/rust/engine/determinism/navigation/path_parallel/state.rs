@@ -374,3 +374,15 @@ const _: () = assert!(core::mem::offset_of!(State, payload) % 16 == 0);
 pub fn stage_set(stage: &'static core::ffi::CStr) {
     STATE.stage.set(CText::of(stage));
 }
+
+#[cfg(test)]
+mod test_lock {
+    extern crate std;
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(in super::super) fn lock_state() -> std::sync::MutexGuard<'static, ()> {
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[cfg(test)]
+pub(super) use test_lock::lock_state;

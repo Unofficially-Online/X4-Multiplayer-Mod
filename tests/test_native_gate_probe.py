@@ -2772,7 +2772,7 @@ class SnapshotProbeTests(unittest.TestCase):
             self.assertIn('guidance local refused',lines,config)
             self.assertNotIn('load_requested',lines,config)
         text=SOURCE.replace(chr(13),'')
-        self.assertIn("  if cfg.native_gate_guidance_local then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end",text)
+        self.assertIn("  if cfg.native_gate_guidance_local and gate.guidance_local_status then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end",text)
         self.assertIn("  if cfg.native_gate_guidance_local then log('GUIDANCE_LOCAL_STOP '..tostring(gate.guidance_local_status())) end",text)
 
     def test_runtime_ids_caller_stride_is_checked_and_written_at_once(self):

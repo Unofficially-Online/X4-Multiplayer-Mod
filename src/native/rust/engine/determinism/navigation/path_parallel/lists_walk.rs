@@ -414,6 +414,7 @@ mod tests {
         use super::super::tables_make::tables;
         use super::super::types::{JOB_EMPTY, Task};
 
+        let _state_guard = super::super::state::lock_state();
         assert!(tables());
         let batch_sizes: [usize; 16] =
             [2500, 2000, 1100, 850, 700, 600, 500, 400, 300, 250, 200, 180, 150, 120, 100, 50];
