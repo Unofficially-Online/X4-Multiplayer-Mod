@@ -8,6 +8,9 @@
  * otherwise the body is spared when the walk reaches it, and the death pass takes it off. */
 static void pfbody_walk_home(unsigned k, int rebase);
 __attribute__((used, noinline)) static int pfbody_kill_query(unsigned char *component) {
+    if (component && pdeath_kill_guard(component)) {
+        return 1;
+    }
     unsigned mask = pfbody_mask;
     /* The room a walking slot went to is being killed: its pointer home (no pose change: that room goes). */
     for (unsigned k = 2; component && k <= PILOT_SLOTS; k++) {

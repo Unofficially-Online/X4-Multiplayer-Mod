@@ -57,6 +57,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_event_length), siz
 _Static_assert(_Generic(&(pdeath_event_length), volatile size_t *: 1, default: 0) == 0, "c_api.rs state pdeath_event_length: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_game_overs), volatile int64_t), "c_api.rs state pdeath_game_overs: not the C type");
 _Static_assert(_Generic(&(pdeath_game_overs), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pdeath_game_overs: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_player_killed_mask), volatile long), "c_api.rs state pdeath_player_killed_mask: not the C type");
+_Static_assert(_Generic(&(pdeath_player_killed_mask), volatile long *: 1, default: 0) == 1, "c_api.rs state pdeath_player_killed_mask: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_player_killed_no_stay), volatile long), "c_api.rs state pdeath_player_killed_no_stay: not the C type");
+_Static_assert(_Generic(&(pdeath_player_killed_no_stay), volatile long *: 1, default: 0) == 1, "c_api.rs state pdeath_player_killed_no_stay: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_evacuating), volatile long), "c_api.rs state pdeath_evacuating: not the C type");
+_Static_assert(_Generic(&(pdeath_evacuating), volatile long *: 1, default: 0) == 1, "c_api.rs state pdeath_evacuating: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_player_evacs), volatile int64_t), "c_api.rs state pdeath_player_evacs: not the C type");
+_Static_assert(_Generic(&(pdeath_player_evacs), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pdeath_player_evacs: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_released), unsigned), "c_api.rs state pdeath_released: not the C type");
 _Static_assert(_Generic(&(pdeath_released), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state pdeath_released: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_retired), unsigned), "c_api.rs state pdeath_retired: not the C type");
@@ -403,6 +411,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_scan_test), void (*
 _Static_assert(_Generic(&(pvehk_scan_test), void (*volatile (*))(void *, uint8_t): 1, default: 0) == 0, "c_api.rs state pvehk_scan_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_around_test), uint8_t *(*)(const uint8_t *)), "c_api.rs state pveh_around_test: not the C type");
 _Static_assert(_Generic(&(pveh_around_test), uint8_t *(*volatile (*))(const uint8_t *): 1, default: 0) == 0, "c_api.rs state pveh_around_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_eject_test), void (*)(void *, uint8_t, uint8_t, uint8_t, uint8_t)), "c_api.rs state pdeath_eject_test: not the C type");
+_Static_assert(_Generic(&(pdeath_eject_test), void (*volatile (*))(void *, uint8_t, uint8_t, uint8_t, uint8_t): 1, default: 0) == 0, "c_api.rs state pdeath_eject_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_status), int (char *out, size_t capacity)), "c_api.rs function pdeath_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_pins), int (void)), "c_api.rs function pdeath_pins: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_fail), int (const char *why)), "c_api.rs function pdeath_fail: not the C prototype");
@@ -410,6 +420,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_event), void (cons
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_cause_note), void (void *own, void *source, unsigned method, void *killer)), "c_api.rs function pdeath_cause_note: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_cause_of), int (unsigned k, pdeath_cause_t *out, uint64_t *dead_ship)), "c_api.rs function pdeath_cause_of: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_game_over), void (void)), "c_api.rs function pdeath_game_over: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_kill_guard), int (unsigned char *component)), "c_api.rs function pdeath_kill_guard: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_guard_install), int (void)), "c_api.rs function pdeath_guard_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_restore), void (void)), "c_api.rs function pdeath_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(psuit_entries), const uint8_t *(const psuit_map *map)), "c_api.rs function psuit_entries: not the C prototype");

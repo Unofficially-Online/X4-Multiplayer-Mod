@@ -44659,6 +44659,30 @@ void x4pdeath_c_board_others_add(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_body_armed(void);
+void x4pdeath_c_body_armed(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_body_kill_install(void);
+void x4pdeath_c_body_kill_install(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_body_kill_installed(void);
+void x4pdeath_c_body_kill_installed(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_body_kill_uninstall(void);
+void x4pdeath_c_body_kill_uninstall(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_body_why(void);
 void x4pdeath_c_body_why(void) {
     __builtin_trap();
@@ -46969,6 +46993,12 @@ void x4pdeath_c_occupied_ship(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_on_ui_thread(void);
+void x4pdeath_c_on_ui_thread(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_once_check(void);
 void x4pdeath_c_once_check(void) {
     __builtin_trap();
@@ -47871,6 +47901,12 @@ void x4pdeath_c_slot_losses(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_slot_lost(void);
 void x4pdeath_c_slot_lost(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_slot_lost_clear(void);
+void x4pdeath_c_slot_lost_clear(void) {
     __builtin_trap();
 }
 #endif
@@ -49221,6 +49257,12 @@ void x4pfbody_c_booth_status(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_BODY
 void x4pfbody_c_count_join_park(void);
 void x4pfbody_c_count_join_park(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_BODY
+void x4pfbody_c_death_kill_guard(void);
+void x4pfbody_c_death_kill_guard(void) {
     __builtin_trap();
 }
 #endif

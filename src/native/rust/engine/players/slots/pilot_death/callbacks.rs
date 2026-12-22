@@ -4,7 +4,7 @@
 use x4::Cell;
 
 use super::c_api::{
-    AboardFn, AroundFn, CancelFn, ComputerFn, CueOwnerFn, EnterFn, EventPostFn, FadeFn, FindFn,
+    AboardFn, AroundFn, CancelFn, ComputerFn, CueOwnerFn, EjectFn, EnterFn, EventPostFn, FadeFn, FindFn,
     HoldAuthorityFn, HoldReleaseFn, HoldTakeFn, LookupFn, MenuFn, NowFn, ObjectConditionFn, OwnedFn,
     PlaceCheckFn, PostFn, ScanFn, SoundFn, TellFn, ZoneFn,
 };
@@ -62,6 +62,8 @@ pub struct Callbacks {
     pub around_test: Cell<Option<AroundFn>>,
     /// C's pvehk_event_test: the tests' event post in place of X4's (pilot_teleport's C reads it too).
     pub event_test: Cell<Option<EventPostFn>>,
+    /// C's pdeath_eject_test: optional test stand-in for X4's emergency eject (0x70efd0).
+    pub eject_test: Cell<Option<EjectFn>>,
 }
 
 /// The one set of callbacks, all empty at the start.
@@ -91,4 +93,5 @@ pub static CALLBACKS: Callbacks = Callbacks {
     scan_test: Cell::new(None),
     around_test: Cell::new(None),
     event_test: Cell::new(None),
+    eject_test: Cell::new(None),
 };

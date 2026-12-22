@@ -276,6 +276,25 @@ static void test_pilot_death_and_join_linux(void) {
     lx_pdeath_slots[1].pending_ship = 0x55550004ULL;
     assert(lx_pdeath_pass(62) == 1 && strstr(lx_pdeath_events, "live:2"));
     assert(lx_pdeath_slots[1].state == LX_PDEATH_ALIVE && lx_pilot_slots[1].runtime == 0x55550004ULL);
+    lx_pdeath_events[0] = 0;
+    lx_pdeath_events_len = 0;
+
+    /* GameOver guard hit (player killed on foot / removed room) never stops the session: respawns slot 1. */
+    lx_pdeath_suit_mode = LX_PDEATH_SUIT_NORMAL | LX_PDEATH_SUIT_STAY;
+    lx_pdeath_game_over();
+    assert(!lx_pdeath_failed && lx_pdeath_game_overs == 1 && (lx_pdeath_player_killed_mask & 1) != 0);
+    assert(lx_pdeath_pass(63) == 1 && strstr(lx_pdeath_events, "die:1"));
+    assert(lx_pdeath_slots[0].state == LX_PDEATH_DEAD && lx_pdeath_slots[0].no_stay == 1);
+    lx_pdeath_events[0] = 0;
+    lx_pdeath_events_len = 0;
+    assert(lx_pdeath_pass(73) == 1 && strstr(lx_pdeath_events, "create:1"));
+    assert(lx_pdeath_slots[0].state == LX_PDEATH_RESPAWN_WAIT);
+    lx_pdeath_events[0] = 0;
+    lx_pdeath_events_len = 0;
+    lx_pdeath_slots[0].pending_ship = 0x55550005ULL;
+    assert(lx_pdeath_pass(74) == 1 && strstr(lx_pdeath_events, "live:1"));
+    assert(lx_pdeath_slots[0].state == LX_PDEATH_ALIVE && lx_pilot_slots[0].runtime == 0x55550005ULL &&
+           lx_pdeath_slots[0].no_stay == 0);
     lx_pdeath_guard_installed = 0;
     lx_pdeath_armed = 0;
     lx_pdeath_alive_override = NULL;
