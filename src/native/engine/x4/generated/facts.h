@@ -4228,6 +4228,9 @@ static const x4_function x4_fn_ship_compute_attention = {0x7d5110u, 0x15eu, "f77
 /* bool (ship): whether an entity sits at its pilot post, else at its aipilot post */
 #define X4_RVA_SHIP_HAS_PILOT 0x44f8c0u
 static const x4_function x4_fn_ship_has_pilot = {0x44f8c0u, 0x72u, "f79ca07de6bcc29a37ea987ac8de091da3ef0db16604b082be3b3dce3a40040a", "ship.has_pilot"};
+/* bool (ship): whether the ship's cockpit animation should be active (pilot or walker inside) */
+#define X4_RVA_SHIP_SHOULD_COCKPIT_BE_ACTIVE 0x7ddbb0u
+static const x4_function x4_fn_ship_should_cockpit_be_active = {0x7ddbb0u, 0x1ffu, "cba2a34c195eb4cf24b426f94263071d6a49898b685a90f9182ecc7e98fc1cef", "ship.should_cockpit_be_active"};
 #define X4_RVA_SHIP_CONNECTION_RECORD 0x455f20u /* unverified: pin 0x6b bytes sha 1e6b432c3a126d02... */
 static const x4_function x4_fn_ship_connection_record = {0x455f20u, 0x6bu, "1e6b432c3a126d022e34fee5d94b2c42a7f5bc3d060850101f47443879f3a654", "ship.connection_record"};
 #define X4_RVA_SHIP_STAND_UP_CONNECTION 0x455f90u /* unverified: pin 0x8a bytes sha c8e8ac2a8a45a682... */
@@ -20481,6 +20484,11 @@ static inline int x4_player_controller_is_handle(x4_player_controller handle) {
 static const uint32_t x4_ship_load_default_words[X4_SHIP_LOAD_DEFAULT_WORDS] = {
         0x3b0u, 0x3b8u, 0xa10u, 0xa18u, 0xa78u, 0xc38u
 };
+/* push rbx; push rbp; push rsi; push rdi: 5 position-free bytes, inside one 16-byte block */
+#define X4_RVA_SHIP_SHOULD_COCKPIT_BE_ACTIVE_ENTRY 0x7ddbb0u
+#define X4_SHIP_SHOULD_COCKPIT_BE_ACTIVE_ENTRY_LENGTH 5u
+static const unsigned char x4_ship_should_cockpit_be_active_entry_original[X4_SHIP_SHOULD_COCKPIT_BE_ACTIVE_ENTRY_LENGTH] = {0x40, 0x53, 0x55, 0x56, 0x57};
+static const x4_site x4_site_ship_should_cockpit_be_active_entry = {0x7ddbb0u, 5u, x4_ship_should_cockpit_be_active_entry_original, &x4_fn_ship_should_cockpit_be_active, 0x0u, X4_SITE_ENTRY, 0x00};
 /* checked: StartTravelMode's PostEvent of TravelModeStarted (at once) on X4's player */
 #define X4_RVA_SHIP_START_TRAVEL_POST_STARTED_CALL 0x6d8de6u
 static const x4_site x4_site_ship_start_travel_post_started_call = {0x6d8de6u, 0u, NULL, &x4_fn_ship_start_travel_mode, 0x99a3f0u, X4_SITE_CALL, 0x00};

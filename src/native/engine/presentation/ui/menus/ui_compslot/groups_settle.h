@@ -28,10 +28,12 @@ typedef struct {
     unsigned rested;
 } uics_group_job;
 
-static void uics_group_settle(uics_part_object context, unsigned list, unsigned char *entry) {
+static void uics_group_settle(uics_part_object context, unsigned list, unsigned char *component,
+                              unsigned char *entry) {
     uics_group_job *const job = context;
     unsigned char *rec = NULL;
     (void)list;
+    (void)component;
     if (uics_part_read(entry, &rec, 8) && uics_group_member(job->record, rec, job->none)) {
         job->rested += (unsigned)uics_entry_settle(entry);
     }
@@ -92,8 +94,91 @@ static void uics_door_rest(unsigned char *entry) {
     }
     InterlockedIncrement64(state == 1 ? &uics_door_opened : &uics_door_closed);
 }
-static void uics_memory_settle(uics_part_object context, unsigned list, unsigned char *entry) {
-    unsigned *const rested = context;
+typedef struct {
+    unsigned char *component, *record;
+    int group, state;
+} uics_p1_rest_entry;
+typedef struct {
+    unsigned char *component;
+    int group;
+} uics_p1_busy_group;
+static uics_p1_rest_entry uics_p1_rest_table[UICS_MEMORY_BOUND];
+static uics_p1_busy_group uics_p1_busy_table[UICS_MEMORY_BOUND];
+typedef struct {
+    unsigned count, busy_count;
+    int valid, has_none, none;
+} uics_p1_rest_table_state;
+typedef struct {
+    unsigned rested;
+    uics_p1_rest_table_state p1;
+} uics_memory_job;
+
+static void uics_p1_rest_collect(uics_part_object context, unsigned list, unsigned char *component,
+                                 unsigned char *entry) {
+    uics_p1_rest_table_state *const p1 = context;
+    unsigned char head[32], *record = NULL, *box = NULL;
+    if (list == 1) {
+        if (!uics_part_read(entry + 8, &box, 8) || box) {
+            return;
+        }
+    }
+    if (!uics_part_read(entry, head, sizeof(head))) {
+        return;
+    }
+    memcpy(&record, head, 8);
+    if (!record) {
+        return;
+    }
+    int group = p1->none;
+    if (p1->has_none && !x4_connection_read_group_at(record, &group, 4)) {
+        group = p1->none;
+    }
+    const int state = uics_entry_int(head, UICS_ENTRY_STATE);
+    const int queued = uics_entry_int(head, UICS_ENTRY_QUEUED);
+    const int count = uics_entry_int(head, UICS_ENTRY_COUNT);
+    if ((state == 2 || state == 4) && !queued && !count && !head[UICS_ENTRY_LOCKED]) {
+        if (p1->count < UICS_MEMORY_BOUND) {
+            uics_p1_rest_entry *const slot = &uics_p1_rest_table[p1->count++];
+            slot->component = component;
+            slot->record = record;
+            slot->group = group;
+            slot->state = state;
+        }
+    } else if (p1->has_none && group != p1->none && p1->busy_count < UICS_MEMORY_BOUND) {
+        uics_p1_busy_group *const slot = &uics_p1_busy_table[p1->busy_count++];
+        slot->component = component;
+        slot->group = group;
+    }
+}
+
+static int uics_p1_rest_find(const uics_p1_rest_table_state *p1, unsigned char *component,
+                             unsigned char *record, int *out_state) {
+    if (!p1->valid || !component || !record) {
+        return 0;
+    }
+    for (unsigned i = 0; i < p1->count; i++) {
+        if (uics_p1_rest_table[i].component == component && uics_p1_rest_table[i].record == record) {
+            const int group = uics_p1_rest_table[i].group;
+            if (p1->has_none && group != p1->none) {
+                for (unsigned j = 0; j < p1->busy_count; j++) {
+                    if (uics_p1_busy_table[j].component == component && uics_p1_busy_table[j].group == group) {
+                        return 0;
+                    }
+                }
+            }
+            *out_state = uics_p1_rest_table[i].state;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Reconcile a non-boxed guest entry: local uics_entry_settle runs first for unblocked moving entries;
+ * otherwise, if P1's matching entry (and group) is at rest, snap unlocked guest entries with leaked
+ * animation count > 0 or UndockCloseInteractables resting-state drift to P1's state (R-V5VB). */
+static void uics_memory_settle(uics_part_object context, unsigned list, unsigned char *component,
+                               unsigned char *entry) {
+    uics_memory_job *const job = context;
     unsigned char *box = NULL;
     if (list == 1) {
         if (!uics_part_read(entry + 8, &box, 8)) {
@@ -107,18 +192,44 @@ static void uics_memory_settle(uics_part_object context, unsigned list, unsigned
             return;
         }
     }
-    *rested += (unsigned)uics_entry_settle(entry);
+    if (uics_entry_settle(entry)) {
+        job->rested += 1u;
+        return;
+    }
+    unsigned char head[32], *record = NULL;
+    if (job->p1.valid && uics_part_read(entry, head, sizeof(head))) {
+        memcpy(&record, head, 8);
+        int p1_state = 0;
+        if (!head[UICS_ENTRY_LOCKED] && uics_p1_rest_find(&job->p1, component, record, &p1_state)) {
+            const int state = uics_entry_int(head, UICS_ENTRY_STATE);
+            const int queued = uics_entry_int(head, UICS_ENTRY_QUEUED);
+            const int count = uics_entry_int(head, UICS_ENTRY_COUNT);
+            if (state != p1_state || count != 0 || queued != 0) {
+                uics_entry_rest(entry, p1_state);
+                job->rested += 1u;
+            }
+        }
+    }
 }
 
 /* After the guest's native refresh and lock mirror, before its doors pass. */
 static inline unsigned uics_memory_rest(unsigned char *player) {
-    unsigned rested = 0;
+    uics_memory_job job = {0};
     int fault = 0;
-    if (!player || !uics_group_update_on || !uics_parts_on || player == uics_slot_player(1)) {
+    unsigned char *const p1 = uics_slot_player(1);
+    if (!player || !uics_group_update_on || !uics_parts_on || player == p1) {
         return 0;
     }
+    job.p1.has_none = uics_group_none(&job.p1.none);
     __try {
-        if (uics_memory_walk(player, NULL, uics_memory_settle, &rested) < 0) {
+        if (p1) {
+            if (uics_memory_walk(p1, NULL, uics_p1_rest_collect, &job.p1) < 0) {
+                InterlockedIncrement64(&uics_group_cuts);
+            } else {
+                job.p1.valid = 1;
+            }
+        }
+        if (uics_memory_walk(player, NULL, uics_memory_settle, &job) < 0) {
             InterlockedIncrement64(&uics_group_cuts);
         }
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
@@ -128,8 +239,8 @@ static inline unsigned uics_memory_rest(unsigned char *player) {
     if (fault) {
         InterlockedIncrement64(&uics_faults);
     }
-    if (rested) {
-        InterlockedAdd64(&uics_update_rested, (LONG64)rested);
+    if (job.rested) {
+        InterlockedAdd64(&uics_update_rested, (LONG64)job.rested);
     }
-    return rested;
+    return job.rested;
 }

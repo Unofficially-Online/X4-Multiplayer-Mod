@@ -1,6 +1,7 @@
 /* Read both trigger lists for a part. The probe shares this walk with the C apply.
  * A changed list may end the walk early. Cap nodes, rows and entries independently. */
-typedef void (*uics_memory_fn)(uics_part_object context, unsigned list, unsigned char *entry);
+typedef void (*uics_memory_fn)(uics_part_object context, unsigned list, unsigned char *component,
+                               unsigned char *entry);
 
 static int uics_group_none(int *none) {
     if (uics_group_none_tested) {
@@ -40,7 +41,7 @@ static int uics_memory_walk(unsigned char *player, unsigned char *component, uic
                     if (++entries > UICS_MEMORY_BOUND) {
                         return -1;
                     }
-                    visit(context, list, entry);
+                    visit(context, list, row[0], entry);
                 }
             }
         }
@@ -61,10 +62,12 @@ typedef struct {
     unsigned shown;
 } uics_group_look;
 
-static void uics_group_show(uics_part_object context, unsigned list, unsigned char *entry) {
+static void uics_group_show(uics_part_object context, unsigned list, unsigned char *component,
+                            unsigned char *entry) {
     uics_group_look *const look = context;
     unsigned char head[32], *rec = NULL, *box = NULL;
     uint64_t hash = 0;
+    (void)component;
     if (look->n < 0 || (size_t)look->n >= look->capacity || !uics_part_read(entry, head, sizeof(head))) {
         return;
     }

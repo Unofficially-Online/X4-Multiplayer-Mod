@@ -2003,6 +2003,114 @@ static void test_pilot_slots_mine(void) {
     m->test_ship = NULL;
 }
 
+/* Deterministic U::Ship::ShouldCockpitBeActive hook (cockpit_active.h / cockpit_active.rs, R-E3GV):
+ * activates Xenon PE/P/SE/B holographic cockpits for seated or walking (trigger_inside) slots 2..N on all
+ * clients alike, while delegating to X4's original answer otherwise. */
+static unsigned char test_pcockpit_orig_ret;
+static int test_pcockpit_orig_calls;
+static unsigned char test_pcockpit_orig(void *ship) {
+    (void)ship;
+    ++test_pcockpit_orig_calls;
+    return test_pcockpit_orig_ret;
+}
+static unsigned char *test_pcockpit_fpc_val, *test_pcockpit_floor_comp, *test_pcockpit_ship_of_val;
+static uint64_t test_pcockpit_floor_id_expect;
+static unsigned char *test_pcockpit_fpc(unsigned k) {
+    return k == 2u ? test_pcockpit_fpc_val : NULL;
+}
+static unsigned char *test_pcockpit_find(uint64_t id) {
+    return id && id == test_pcockpit_floor_id_expect ? test_pcockpit_floor_comp : NULL;
+}
+static unsigned char *test_pcockpit_ship_of(unsigned char *comp) {
+    return comp == test_pcockpit_floor_comp ? test_pcockpit_ship_of_val : NULL;
+}
+static void test_pilot_slots_cockpit(void) {
+    static unsigned char pe_ship[64], other_ship[64], carrier[64], cockpit_room[64];
+    static unsigned char fpc[PSLOT_COCKPIT_FLOOR_PART + 16], part[PSLOT_COCKPIT_PART_FLAGS + 16];
+    const int saved_armed = pslot_armed;
+    const pslot_slot saved_s2 = pslots[2], saved_s3 = pslots[3];
+    const pslot_cockpit_fn saved_orig = pslot_cockpit_original;
+    const pslot_cockpit_fpc_fn saved_fpc = pslot_cockpit_fpc_test;
+    const pslot_cockpit_find_fn saved_find = pslot_cockpit_find_test;
+    const pslot_cockpit_ship_of_fn saved_ship_of = pslot_cockpit_ship_of_test;
+    const LONG64 asked0 = pslot_cockpit_asked, seated0 = pslot_cockpit_seated,
+                 walking0 = pslot_cockpit_walking;
+
+    memset(&pslots[2], 0, sizeof(pslots[2]));
+    memset(&pslots[3], 0, sizeof(pslots[3]));
+    memset(fpc, 0, sizeof(fpc));
+    memset(part, 0, sizeof(part));
+    pslot_cockpit_original = test_pcockpit_orig;
+    pslot_cockpit_fpc_test = test_pcockpit_fpc;
+    pslot_cockpit_find_test = test_pcockpit_find;
+    pslot_cockpit_ship_of_test = test_pcockpit_ship_of;
+
+    /* Original returns 1: passes through immediately without flipping */
+    pslot_armed = 1;
+    test_pcockpit_orig_ret = 1;
+    test_pcockpit_orig_calls = 0;
+    assert(pslot_cockpit_active(pe_ship) == 1 && test_pcockpit_orig_calls == 1);
+    assert(pslot_cockpit_seated == seated0 && pslot_cockpit_walking == walking0);
+
+    /* Unarmed: delegates to original (0) even when slot 2 is seated */
+    test_pcockpit_orig_ret = 0;
+    pslot_armed = 0;
+    pslots[2].seated = 1;
+    pslots[2].ship = pe_ship;
+    assert(pslot_cockpit_active(pe_ship) == 0);
+
+    /* Armed, slot 2 seated in pe_ship (undocked or docked): activates pe_ship, not other_ship */
+    pslot_armed = 1;
+    assert(pslot_cockpit_active(pe_ship) == 1);
+    assert(pslot_cockpit_active(other_ship) == 0);
+    pslots[2].docked = 1;
+    assert(pslot_cockpit_active(pe_ship) == 1);
+    assert(pslot_cockpit_seated == seated0 + 2);
+
+    /* Seated at a secondary post aboard carrier: activates carrier, not pe_ship */
+    pslots[2].aboard = carrier;
+    assert(pslot_cockpit_active(carrier) == 1);
+    assert(pslot_cockpit_active(pe_ship) == 0);
+    assert(pslot_cockpit_seated == seated0 + 3);
+
+    /* Walking slot 2: requires trigger_inside flag and ShipOf(floor_comp) == ship */
+    pslots[2].aboard = NULL;
+    pslots[2].walking = 1;
+    test_pcockpit_fpc_val = fpc;
+    test_pcockpit_floor_id_expect = 0x1234ULL;
+    {
+        unsigned char *part_ptr = part;
+        const uint64_t fid = 0x1234ULL, inside = PSLOT_COCKPIT_TRIGGER_INSIDE, outside = 0x10ULL;
+        memcpy(fpc + PSLOT_COCKPIT_FLOOR_ID, &fid, 8);
+        memcpy(fpc + PSLOT_COCKPIT_FLOOR_PART, &part_ptr, 8);
+        memcpy(part + PSLOT_COCKPIT_PART_FLAGS, &inside, 8);
+        /* Direct floor_comp == pe_ship */
+        test_pcockpit_floor_comp = pe_ship;
+        test_pcockpit_ship_of_val = NULL;
+        assert(pslot_cockpit_active(pe_ship) == 1);
+        /* Floor is cockpit_room whose ShipOf(cockpit_room) == pe_ship */
+        test_pcockpit_floor_comp = cockpit_room;
+        test_pcockpit_ship_of_val = pe_ship;
+        assert(pslot_cockpit_active(pe_ship) == 1);
+        assert(pslot_cockpit_active(other_ship) == 0);
+        assert(pslot_cockpit_walking == walking0 + 2);
+        /* Without trigger_inside bit: does not activate */
+        memcpy(part + PSLOT_COCKPIT_PART_FLAGS, &outside, 8);
+        assert(pslot_cockpit_active(pe_ship) == 0);
+    }
+    assert(pslot_cockpit_active(NULL) == 0);
+    assert(pslot_cockpit_asked > asked0);
+
+    pslot_armed = saved_armed;
+    pslots[2] = saved_s2;
+    pslots[3] = saved_s3;
+    pslot_cockpit_original = saved_orig;
+    pslot_cockpit_fpc_test = saved_fpc;
+    pslot_cockpit_find_test = saved_find;
+    pslot_cockpit_ship_of_test = saved_ship_of;
+    puts("pilot slots cockpit: ShouldCockpitBeActive deterministic for seated/walking slots 2..N PASS");
+}
+
 static int test_pres_cockpit_orig_calls;
 static unsigned char test_pres_cockpit_orig_ret;
 static unsigned char test_pres_cockpit_orig_stub(void *ship, void *camera) {
@@ -2035,7 +2143,7 @@ static void test_pres_ship_cockpit(void) {
     const pslot_slot saved_s2 = pslots[2];
     static unsigned char *region;
     if (!region) {
-        region = VirtualAlloc(NULL, 0x3900000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        region = VirtualAlloc(NULL, TEST_PNAT_REGION, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     }
     assert(region);
     pnat_base = region;
@@ -4755,6 +4863,9 @@ static void test_pilot_slots_arming_order(const char *path) {
     const int test_ctl_end_pinned =
             hash_ok(X4B(pnat_base, PSLOT_CTL_END), PSLOT_CTL_END_SIZE, PSLOT_CTL_END_SHA) &&
             !memcmp(X4B(pnat_base, PSLOT_CTL_END), pslot_ctl_end_head, sizeof(pslot_ctl_end_head));
+    const int test_cockpit_pinned =
+            hash_ok(X4B(pnat_base, PSLOT_COCKPIT_RVA), PSLOT_COCKPIT_SIZE, PSLOT_COCKPIT_SHA) &&
+            !memcmp(X4B(pnat_base, PSLOT_COCKPIT_RVA), pslot_cockpit_head, sizeof(pslot_cockpit_head));
     assert(pslot_hook_install() && pslot_hook_intact() && X4P(PSLOT_CALL_SITE)[0] == 0xe8 &&
            memcmp(X4P(PSLOT_CALL_SITE), pslot_call_bytes, 5));
     /* The controller end's entry where this image has it (controller_end.h): X4's jump to the stub, and the
@@ -4766,6 +4877,15 @@ static void test_pilot_slots_arming_order(const char *path) {
                !memcmp(pslot_page + PSLOT_CTL_END_TRAMPOLINE, pslot_ctl_end_head,
                        sizeof(pslot_ctl_end_head)) &&
                back == X4B(pnat_base, PSLOT_CTL_END) + sizeof(pslot_ctl_end_head));
+    }
+    /* U::Ship::ShouldCockpitBeActive (cockpit_active.h): deterministic jump + 5-byte prologue trampoline. */
+    if (pslot_lookup_installed && test_cockpit_pinned) {
+        const unsigned char *back = NULL;
+        memcpy(&back, pslot_cockpit_page + PSLOT_COCKPIT_TRAMPOLINE + sizeof(pslot_cockpit_head) + 6, 8);
+        assert(pslot_cockpit_installed && X4B(pnat_base, PSLOT_COCKPIT_RVA)[0] == 0xe9 &&
+               !memcmp(pslot_cockpit_page + PSLOT_COCKPIT_TRAMPOLINE, pslot_cockpit_head,
+                       sizeof(pslot_cockpit_head)) &&
+               back == X4B(pnat_base, PSLOT_COCKPIT_RVA) + sizeof(pslot_cockpit_head));
     }
     /* The bodies' kill guard on the real bytes (players/on_foot/pilot_foot_body.h): KillRecursive's first call, X4's spare query
      * ([rax+0x1408] with rax the component's vtable from [rcx]), its answer tested next; re-pointed to the near page and back. */
@@ -4781,7 +4901,10 @@ static void test_pilot_slots_arming_order(const char *path) {
                X4P(PFBODY_KILL_SITE + 5)[0] == 0x00);
         assert(pfbody_kill_uninstall() && !memcmp(X4P(PFBODY_KILL_SITE), pfbody_kill_bytes, 8));
     }
-    assert(pslot_hook_uninstall() && !memcmp(X4P(PSLOT_CALL_SITE), pslot_call_bytes, 5));
+    assert(pslot_hook_uninstall() && !memcmp(X4P(PSLOT_CALL_SITE), pslot_call_bytes, 5) &&
+           (!test_cockpit_pinned ||
+            (!pslot_cockpit_installed &&
+             !memcmp(X4B(pnat_base, PSLOT_COCKPIT_RVA), pslot_cockpit_head, sizeof(pslot_cockpit_head)))));
     /* Presentation on the real bytes: its pins with the boot hold installed, the refill call re-pointed and restored. */
     pres_armed = 0;
     pres_pins_checked = 0;
@@ -4932,6 +5055,12 @@ static void test_pilot_slots_image(const char *path) {
                                     bytes));
         assert(hash_ok(bytes, pslot_pin_table[i].size, pslot_pin_table[i].sha));
     }
+    /* U::Ship::ShouldCockpitBeActive (R-E3GV): pinned across 611726 and 634655, 5-byte prologue in one
+     * 16-byte aligned block. */
+    assert(test_pnat_file_bytes(f, sections, count, PSLOT_COCKPIT_RVA, PSLOT_COCKPIT_SIZE, bytes) &&
+           hash_ok(bytes, PSLOT_COCKPIT_SIZE, PSLOT_COCKPIT_SHA) &&
+           !memcmp(bytes, pslot_cockpit_head, sizeof(pslot_cockpit_head)) &&
+           ((x4_rva(PSLOT_COCKPIT_RVA) + 4u) & ~15u) == (x4_rva(PSLOT_COCKPIT_RVA) & ~15u));
     /* X4's entry of a suited player (players/slots/pilot_death.h pvehk_enter): its pin and its connection lookup's, and the
      * no-room branch pvehk_entry_target reads as X4 does: the connections at suit+0xc0, 0x4a76a0(out, them, 14, the
      * flags byte, the filter), the connection out[1], +0x20, +0x18, then from +0x70 the first ancestor of class 0x6f. */

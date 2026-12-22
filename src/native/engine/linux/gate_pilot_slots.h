@@ -64,6 +64,9 @@
 #define LX_DOCK_CTRL_VTABLE 0x3b8c1a8u
 #define LX_UNDOCK_CTRL_VTABLE 0x3b4bcb8u
 #define LX_HIGHWAY_CTRL_VTABLE 0x3b7b240u
+#define LX_SHIP_SHOULD_COCKPIT_VA 0x129a860u
+#define LX_SHIP_COCKPIT_STUB_OFF 0x20u
+#define LX_SHIP_COCKPIT_SITES 4u
 
 /* Verified U::Component / U::Player field offsets on ELF64 611726. */
 #define LX_COMP_ID 0x8u
@@ -168,6 +171,13 @@ static unsigned char lx_pslot_saved_bank[LX_VPL_BLOCK_MAX];
 static unsigned lx_pslot_saved_bank_len;
 static unsigned __int128 lx_pslot_call_orig, lx_pslot_call_patched;
 static unsigned char *lx_pslot_page;
+static const uint32_t lx_pslot_cockpit_sites[LX_SHIP_COCKPIT_SITES] = {0x12ad1f7u, 0x12ad211u, 0x12b85e4u,
+                                                                       0x12b85fdu};
+static unsigned char lx_pslot_cockpit_orig[LX_SHIP_COCKPIT_SITES][5];
+static unsigned char lx_pslot_cockpit_patched[LX_SHIP_COCKPIT_SITES][5];
+static int lx_pslot_cockpit_installed;
+static volatile LONG64 lx_pslot_cockpit_asked, lx_pslot_cockpit_seated;
+static unsigned char (*lx_pslot_cockpit_override)(void *);
 static const char *lx_pslot_stage = "off", *lx_pslot_why = "-";
 static volatile LONG64 lx_pslot_scope_total, lx_pslot_update_total, lx_pslot_failures;
 static volatile LONG64 lx_pslot_constructs, lx_pslot_seats, lx_pslot_releases;
@@ -582,6 +592,130 @@ static void lx_pslot_update_hook(void *controller, double time) {
     }
 }
 
+/* Deterministic U::Ship::ShouldCockpitBeActive hook for Linux cross-play parity (R-E3GV):
+ * ActivateCockpit/DeactivateCockpit construct CockpitActivationStateListener (AssignNewID), so Linux
+ * clients must match Windows clients for seated slots 2..N on Xenon PE/P/SE/B ships. */
+static unsigned char lx_pslot_cockpit_active(void *ship) {
+    unsigned char (*orig)(void *) =
+            lx_pslot_cockpit_override
+                    ? lx_pslot_cockpit_override
+                    : (unsigned char (*)(void *))(void *)LX(LX_SHIP_SHOULD_COCKPIT_VA);
+    unsigned char answer = orig(ship);
+    InterlockedIncrement64(&lx_pslot_cockpit_asked);
+    if (answer || !lx_pslot_armed || !ship) {
+        return answer;
+    }
+    for (unsigned k = 2u; k <= LX_VPL_SLOTS_MAX; k++) {
+        const lx_pslot_slot *s = &lx_pslots[k];
+        if (s->seated && !s->walking && s->ship == (unsigned char *)ship) {
+            InterlockedIncrement64(&lx_pslot_cockpit_seated);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Patch up to 16 bytes across 1 or 2 aligned 16-byte blocks via gate_code_swap128. */
+static int lx_pslot_swap_bytes(unsigned char *at, const unsigned char *expected, const unsigned char *value,
+                               size_t n) {
+    uintptr_t start = (uintptr_t)at, end = start + n;
+    uintptr_t first = start & ~(uintptr_t)15u, last = (end - 1u) & ~(uintptr_t)15u;
+    unsigned __int128 orig_blocks[2], patched_blocks[2];
+    size_t count = 0;
+    for (uintptr_t blk = first; blk <= last && count < 2u; blk += 16u, count++) {
+        memcpy(&orig_blocks[count], (const void *)blk, 16);
+        patched_blocks[count] = orig_blocks[count];
+        for (size_t i = 0; i < 16u; i++) {
+            uintptr_t addr = blk + i;
+            if (addr < start || addr >= end) {
+                continue;
+            }
+            if (((const unsigned char *)&orig_blocks[count])[i] != expected[addr - start]) {
+                return 0;
+            }
+            ((unsigned char *)&patched_blocks[count])[i] = value[addr - start];
+        }
+    }
+    for (size_t b = 0; b < count; b++) {
+        if (!gate_code_swap128((void *)(first + b * 16u), orig_blocks[b], patched_blocks[b])) {
+            while (b > 0) {
+                --b;
+                (void)gate_code_swap128((void *)(first + b * 16u), patched_blocks[b], orig_blocks[b]);
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void lx_pslot_cockpit_install(void) {
+    if (lx_pslot_cockpit_installed || !image || !lx_pslot_page) {
+        return;
+    }
+    unsigned char *stub = lx_pslot_page + LX_SHIP_COCKPIT_STUB_OFF;
+    unsigned char *target = LX(LX_SHIP_SHOULD_COCKPIT_VA);
+    for (unsigned i = 0; i < LX_SHIP_COCKPIT_SITES; i++) {
+        unsigned char *site = LX(lx_pslot_cockpit_sites[i]);
+        int32_t rel = 0;
+        if (!gate_read_local(site, lx_pslot_cockpit_orig[i], 5) || lx_pslot_cockpit_orig[i][0] != 0xe8) {
+            return;
+        }
+        memcpy(&rel, lx_pslot_cockpit_orig[i] + 1, 4);
+        if (site + 5 + rel != target) {
+            return;
+        }
+        intptr_t dist = (intptr_t)stub - (intptr_t)(site + 5);
+        if (dist < INT32_MIN || dist > INT32_MAX) {
+            return;
+        }
+        int32_t new_rel = (int32_t)dist;
+        lx_pslot_cockpit_patched[i][0] = 0xe8;
+        memcpy(lx_pslot_cockpit_patched[i] + 1, &new_rel, 4);
+    }
+    for (unsigned i = 0; i < LX_SHIP_COCKPIT_SITES; i++) {
+        if (!lx_pslot_swap_bytes(LX(lx_pslot_cockpit_sites[i]), lx_pslot_cockpit_orig[i],
+                                 lx_pslot_cockpit_patched[i], 5)) {
+            while (i > 0) {
+                --i;
+                (void)lx_pslot_swap_bytes(LX(lx_pslot_cockpit_sites[i]), lx_pslot_cockpit_patched[i],
+                                          lx_pslot_cockpit_orig[i], 5);
+            }
+            return;
+        }
+    }
+    lx_pslot_cockpit_installed = 1;
+}
+
+static void lx_pslot_cockpit_restore(void) {
+    if (!lx_pslot_cockpit_installed) {
+        return;
+    }
+    int ok = 1;
+    for (unsigned i = 0; i < LX_SHIP_COCKPIT_SITES; i++) {
+        if (!lx_pslot_swap_bytes(LX(lx_pslot_cockpit_sites[i]), lx_pslot_cockpit_patched[i],
+                                 lx_pslot_cockpit_orig[i], 5)) {
+            ok = 0;
+        }
+    }
+    if (ok) {
+        lx_pslot_cockpit_installed = 0;
+    }
+}
+
+static int lx_pslot_cockpit_owned(void) {
+    if (!lx_pslot_cockpit_installed) {
+        return 1;
+    }
+    for (unsigned i = 0; i < LX_SHIP_COCKPIT_SITES; i++) {
+        unsigned char cur[5];
+        if (!gate_read_local(LX(lx_pslot_cockpit_sites[i]), cur, 5) ||
+            memcmp(cur, lx_pslot_cockpit_patched[i], 5) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static __attribute__((unused)) int lx_pslot_update_install(void) {
     if (lx_pslot_installed) {
         return 1;
@@ -597,11 +731,16 @@ static __attribute__((unused)) int lx_pslot_update_install(void) {
             return 0;
         }
         void *target = (void *)lx_pslot_update_hook;
+        void *cockpit_target = (void *)lx_pslot_cockpit_active;
         memset(p, 0xcc, GATE_PAGE);
         p[0] = 0xff;
         p[1] = 0x25;
         memset(p + 2, 0, 4);
         memcpy(p + 6, &target, 8);
+        p[LX_SHIP_COCKPIT_STUB_OFF + 0] = 0xff;
+        p[LX_SHIP_COCKPIT_STUB_OFF + 1] = 0x25;
+        memset(p + LX_SHIP_COCKPIT_STUB_OFF + 2, 0, 4);
+        memcpy(p + LX_SHIP_COCKPIT_STUB_OFF + 6, &cockpit_target, 8);
         if (mprotect(p, GATE_PAGE, PROT_READ | PROT_EXEC)) {
             munmap(p, GATE_PAGE);
             lx_pslot_why = "update_mprotect";
@@ -624,6 +763,7 @@ static __attribute__((unused)) int lx_pslot_update_install(void) {
     }
     lx_pslot_installed = 1;
     lx_pslot_restored = 0;
+    lx_pslot_cockpit_install();
     return 1;
 }
 
@@ -633,7 +773,7 @@ static int lx_pslot_owned(void) {
     }
     unsigned __int128 cur;
     memcpy(&cur, LX(LX_PC_UPDATE_WINDOW_VA), 16);
-    return cur == lx_pslot_call_patched;
+    return cur == lx_pslot_call_patched && lx_pslot_cockpit_owned();
 }
 
 static int lx_pslot_pass(uint64_t tick, uint64_t take, uint64_t stop,
@@ -706,12 +846,13 @@ static void lx_pslot_restore(void) {
     for (unsigned k = 2u; k <= LX_VPL_SLOTS_MAX; k++) {
         lx_pslot_unseat_slot(k);
     }
+    lx_pslot_cockpit_restore();
     if (lx_pslot_installed) {
         if (gate_code_swap128(LX(LX_PC_UPDATE_WINDOW_VA), lx_pslot_call_patched, lx_pslot_call_orig)) {
             lx_pslot_installed = 0;
         }
     }
-    lx_pslot_restored = !lx_pslot_installed;
+    lx_pslot_restored = !lx_pslot_installed && !lx_pslot_cockpit_installed;
     lx_pslot_armed = 0;
     lx_pslot_stage = "off";
 }

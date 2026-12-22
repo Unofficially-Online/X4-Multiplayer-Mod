@@ -15,6 +15,7 @@
 
 pub mod c_api;
 
+mod cockpit_active;
 mod construct;
 mod controller_end;
 mod hooks;

@@ -962,8 +962,6 @@ static void test_uicsg_ride(unsigned char *ship, unsigned char *platform, unsign
         pflift_module_on = module_on;
     }
     uics_entry_rest(test_uicsg_entry(2, 2), 2);
-    uics_entry_rest(test_uicsg_entry(1, 0), 4);
-    uics_entry_rest(test_uicsg_entry(1, 1), 4);
     uics_group_after_on = 1;
 }
 
@@ -1581,6 +1579,39 @@ static void test_ui_compslot_group(void) {
         assert(uics_group_rest_all(ship, button) == 1 && test_uicsg_state(2, 1) == 4);
     }
     assert(uics_status(text, sizeof(text)) > 0 && strstr(text, " group_rest=1:1:"));
+    /* R-V5VB: once P1's group reaches rest, leaked guest count > 0 (OnAnimEnd only runs on P1) and
+     * UndockCloseInteractables drift (P1 == 4 closed while guest stayed at 2) reconcile to P1's
+     * canonical resting state on non-boxed entries, without touching locked or boxed entries. */
+    {
+        unsigned char *const p2 = test_uicsg_player(2);
+        unsigned char *const p2_plat = test_uicsg_entry(2, 0);
+        unsigned char *const p2_btn = test_uicsg_entry(2, 1);
+        unsigned char *const p2_door = test_uicsg_entry(2, 2);
+        unsigned char *const p2_hatch = test_uicsg_entry(2, 3);
+        const LONG64 rested_before = uics_update_rested;
+        uics_entry_rest(test_uicsg_entry(1, 0), 4); /* P1 elevator closed/up (e.g. UndockCloseInteractables) */
+        uics_entry_rest(test_uicsg_entry(1, 1), 4); /* P1 call button closed/up */
+        uics_entry_rest(test_uicsg_entry(1, 3), 2); /* P1 hatch open */
+        /* Guest platform stale at state=2 (post-undock drift), button stuck at state=3 with leaked count=2 */
+        uics_entry_rest(p2_plat, 2);
+        uics_entry_rest(p2_btn, 3);
+        uics_entry_set(p2_btn, UICS_ENTRY_COUNT, 2);
+        /* Boxed door disagrees with P1 (state=1 vs P1=2): must stay untouched by P1-sync */
+        uics_entry_rest(test_uicsg_entry(1, 2), 2);
+        uics_entry_rest(p2_door, 1);
+        /* Locked hatch disagrees with P1 (state=4 vs P1=2, locked=1): must stay untouched */
+        uics_entry_rest(p2_hatch, 4);
+        p2_hatch[UICS_ENTRY_LOCKED] = 1;
+        assert(uics_memory_rest(p2) == 2);
+        assert(test_uicsg_state(2, 0) == 4 && uics_entry_int(p2_plat, UICS_ENTRY_COUNT) == 0);
+        assert(test_uicsg_state(2, 1) == 4 && uics_entry_int(p2_btn, UICS_ENTRY_COUNT) == 0);
+        assert(test_uicsg_state(2, 2) == 1); /* boxed untouched */
+        assert(test_uicsg_state(2, 3) == 4 && p2_hatch[UICS_ENTRY_LOCKED] == 1); /* locked untouched */
+        assert(uics_update_rested == rested_before + 2);
+        p2_hatch[UICS_ENTRY_LOCKED] = 0;
+        uics_entry_rest(p2_door, 2);
+        uics_entry_rest(p2_hatch, 2);
+    }
     uics_entry_test = NULL;
     uics_toggle_test = NULL;
     uics_docked_test = NULL;
