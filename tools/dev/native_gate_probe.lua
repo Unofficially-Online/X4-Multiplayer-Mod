@@ -1425,43 +1425,46 @@ function ticklog.phases_planned(tick)
  ticklog.phases_plan_next=i
  return ticklog.phases_off
 end
--- Every step (frame(), one table field: frame() has no upvalue to spare): the probe's time, a sample every PHASE_SAMPLE-th
--- step, the row every N steps.
-function ticklog.phases_tick(tick,probe_last_us)
- if ticklog.phases_planned(tick) then return end
- local every=cfg.native_gate_phase_summary==true and 1800 or cfg.native_gate_phase_summary
- local st=ticklog.phases_state
- if not st then
-  st={m={},probe={sum=0,n=0,max=0}}
-  ticklog.phases_state=st
+ ticklog.phase_pats={}
+ for key,field in pairs(PHASE_LAST) do ticklog.phase_pats[key]='%f[%w_]'..field..'=(%d+)' end
+ function ticklog.phase_add(m,key,value)
+  if not value then return end
+  local e=m[key]
+  if not e then e={sum=0,n=0,max=0};m[key]=e end
+  e.sum=e.sum+value;e.n=e.n+1
+  if value>e.max then e.max=value end
  end
- if probe_last_us and probe_last_us>=0 then
-  local p=st.probe
-  p.sum=p.sum+probe_last_us;p.n=p.n+1
-  if probe_last_us>p.max then p.max=probe_last_us end
- end
- if tick%PHASE_SAMPLE==0 and gate.frame_timing then
-  local text=gate.frame_timing()
-  if text then
-   local function add(key,value)
-    if not value then return end
-    local e=st.m[key]
-    if not e then e={sum=0,n=0,max=0};st.m[key]=e end
-    e.sum=e.sum+value;e.n=e.n+1
-    if value>e.max then e.max=value end
+ -- Every step (frame(), one table field: frame() has no upvalue to spare): the probe's time, a sample every PHASE_SAMPLE-th
+ -- step, the row every N steps.
+ function ticklog.phases_tick(tick,probe_last_us)
+  if ticklog.phases_planned(tick) then return end
+  local every=cfg.native_gate_phase_summary==true and 1800 or cfg.native_gate_phase_summary
+  local st=ticklog.phases_state
+  if not st then
+   st={m={},probe={sum=0,n=0,max=0}}
+   ticklog.phases_state=st
+  end
+  if probe_last_us and probe_last_us>=0 then
+   local p=st.probe
+   p.sum=p.sum+probe_last_us;p.n=p.n+1
+   if probe_last_us>p.max then p.max=probe_last_us end
+  end
+  if tick%PHASE_SAMPLE==0 and gate.frame_timing then
+   local text=gate.frame_timing()
+   if text then
+    local m=st.m
+    for key,pat in pairs(ticklog.phase_pats) do ticklog.phase_add(m,key,tonumber(text:match(pat))) end
+    local split=gate.render_split and gate.render_split()
+    ticklog.phase_add(m,'slot10',split and tonumber(split:match('%f[%w_]slot10_us=(%d+)')))
    end
-   for key,field in pairs(PHASE_LAST) do add(key,tonumber(text:match('%f[%w_]'..field..'=(%d+)'))) end
-   local split=gate.render_split and gate.render_split()
-   add('slot10',split and tonumber(split:match('%f[%w_]slot10_us=(%d+)')))
+  end
+  if ticklog.due(tick,every) then
+   local now=phase_snapshot()
+   local row=st.start and now and phase_row(tick,st.start,now,st.m,st.probe)
+   if row then ticklog.write('PHASES '..row) end
+   st.start=now;st.m={};st.probe={sum=0,n=0,max=0}
   end
  end
- if ticklog.due(tick,every) then
-  local now=phase_snapshot()
-  local row=st.start and now and phase_row(tick,st.start,now,st.m,st.probe)
-  if row then ticklog.write('PHASES '..row) end
-  st.start=now;st.m={};st.probe={sum=0,n=0,max=0}
- end
-end
 -- Log rows (native_gate_log_rows: 'full', also when absent, or 'hosted', which the launcher sets in a release's hosted games
 -- unless the session or X4LS_LOG_ROWS says 'full'; docs/OVERHEAD.md). 'hosted': the module statuses are written on every 240th
 -- tick instead of every status tick (76 of a log's 117 MB an hour at 60), the RUNTIME_IDS_CALLER table every 1800 ticks
@@ -1476,6 +1479,7 @@ ticklog.callers_every=ticklog.rows=='hosted' and 1800 or 300
 ticklog.kept,ticklog.full_until,ticklog.last=({}),0,0
 function ticklog.callers_due(tick)
  if ticklog.callers_now then ticklog.callers_now=nil;return true end
+ if ticklog.diag_quiet(tick) then return false end
  return (tick-ticklog.slow)%ticklog.callers_every==0
 end
 assert(ticklog.window==nil or (type(ticklog.window)=='table' and #ticklog.window==2 and type(ticklog.window[1])=='number' and
@@ -1519,6 +1523,43 @@ ticklog.detail=cfg.native_gate_row_detail or (cfg.native_gate_play_mode and 'rel
 assert(ticklog.detail=='full' or ticklog.detail=='release',"native_gate_row_detail must be 'full' or 'release'")
 ticklog.batch=ticklog.detail=='release' and {} or nil
 ticklog.quiet={n=0,total=0,at=0}   -- the held PRESENT_RNG rows: a ring of 256
+ticklog.mpp_quiet={total=0,at=0}   -- held MPP_NOTICE rows in play_mode/release (ring of 256, dumped on desync/stop)
+ticklog.satt_shared={'SPLIT_ATTENTION_1','','',''}   -- reused per-tick table when SPLIT_ATTENTION mode==2
+-- Play-mode release hot-path ring gating: skips live per-tick formatting/DebugError writes for high-volume
+-- native-ring diagnostic families during calm play (dumped from native rings on desync_record/stop).
+function ticklog.diag_quiet(tick)
+ if not (cfg.native_gate_play_mode and ticklog.detail=='release') then return false end
+ if ticklog.desync_first then return false end
+ local w=ticklog.window
+ if w and tick and w[1]<=tick and tick<=w[2] then return false end
+ return true
+end
+function ticklog.mpp_hold(row)
+ local q=ticklog.mpp_quiet
+ q.at=q.at%256+1;q[q.at]=row;q.total=q.total+1
+end
+function ticklog.mpp_out()
+ local q=ticklog.mpp_quiet
+ if q.total==0 then return end
+ local rows={'MPP_NOTICE_HELD rows='..math.min(q.total,256)..' of='..q.total}
+ for i=1,256 do local row=q[(q.at+i-1)%256+1];if row then rows[#rows+1]=row end end
+ for i=1,256 do q[i]=nil end
+ q.at,q.total=0,0
+ ticklog.emit(rows)
+end
+-- Dump the tail (up to `limit` newest entries) of one cursor-indexed native diagnostic ring on desync.
+function ticklog.dump_native_ring(tag,getter,limit)
+ if type(getter)~='function' then return end
+ local n=ticklog.ring_end(getter)
+ if n<=0 then return end
+ local from=math.max(0,n-(limit or 512))
+ local rows={'DESYNC_RING_TAIL tag='..tag..' from='..from..' to='..(n-1)..' total='..n}
+ for i=from,n-1 do
+  local row=getter(i)
+  if row then rows[#rows+1]=tag..' '..row end
+ end
+ if #rows>1 then ticklog.emit(rows) end
+end
 function ticklog.batch_out()
  local batch=ticklog.batch
  if batch and #batch>0 then ticklog.batch={};ticklog.emit(batch) end
@@ -2196,6 +2237,19 @@ function ticklog.desync_record(first)
   for k=#body,1,-1 do out[#out+1]=body[k] end
   ticklog.emit(out)
  end
+ -- Play-mode release deferred diagnostic rings: flush held tails now so desync forensics are 100% preserved.
+ if cfg.native_gate_play_mode and ticklog.detail=='release' then
+  ticklog.mpp_out()
+  if cfg.native_gate_ui_lazy then ticklog.dump_native_ring('UI_LAZY_ROW',gate.ui_lazy_row,512) end
+  if cfg.native_gate_nav_octree then ticklog.dump_native_ring('NAV_OCTREE_LOOKUP',gate.nav_octree_lookup_row,512) end
+  if cfg.native_gate_anim_load then ticklog.dump_native_ring('ANIM_LOAD_ROW',gate.anim_load_row,256) end
+  if cfg.native_gate_anim_listeners then ticklog.dump_native_ring('ANIM_SERVED_ROW',gate.anim_listeners_row,256) end
+  if cfg.native_gate_anim_clock then ticklog.dump_native_ring('ANIM_CLOCK_HOLD_ROW',gate.anim_clock_hold_row,256) end
+  if cfg.native_gate_warp_rng then ticklog.dump_native_ring('WARP_RNG_ROW',gate.warp_rng_row,256) end
+  if cfg.native_gate_body_pose then ticklog.dump_native_ring('BODY_POSE_ROW',gate.body_pose_row,512) end
+  if cfg.native_gate_path_transforms then ticklog.dump_native_ring('PATH_TRANSFORMS_ROW',gate.path_transforms_row,512) end
+  ticklog.callers_out()
+ end
 end
 -- This client heard of a desync or a drop.
 function X4LAN_STATUS_ROWS(why)
@@ -2212,7 +2266,7 @@ function ticklog.flush()
  local ring=ticklog.ring
  ticklog.tick=nil;ticklog.ring={}
  ticklog.muted=false   -- a stop or a failure is always written
- ticklog.framing=false;ticklog.batch_out();ticklog.quiet_out();ticklog.status_rows('stop');ticklog.callers_out()
+ ticklog.framing=false;ticklog.batch_out();ticklog.quiet_out();ticklog.mpp_out();ticklog.status_rows('stop');ticklog.callers_out()
  local held={}
  for _,lines in ipairs(ring) do if not lines.write then held[#held+1]=lines.tick end end
  if #held>0 then ticklog.write('STATUS_HELD first='..held[1]..' last='..held[#held]..' ticks='..#held..' stride='..ticklog.stride) end
@@ -2279,11 +2333,29 @@ function ticklog.background_row()
   return row
  end
 end
+function ticklog.perf_engine_row()
+ local row=gate.path_parallel_status and gate.path_parallel_status('perf')
+ if type(row)=='string' and row:sub(1,3)=='pe=' then return row end
+end
+function ticklog.step_breakdown_row()
+ local row=gate.path_parallel_status and gate.path_parallel_status('step')
+ if type(row)=='string' and row:sub(1,5)=='tick=' then return row end
+end
 function ticklog.background_status(tick)
  local current=ticklog.tick
  if current and not current.status then return end
  local row=ticklog.background_row()
- if row then ticklog.status('BACKGROUND',tick,function() return row end) end
+ if row then ticklog.status_value('BACKGROUND',tick,row) end
+ local perf=ticklog.perf_engine_row()
+ if perf then ticklog.status_value('PERF_ENGINE',tick,perf) end
+ local sb=ticklog.step_breakdown_row()
+ if sb then
+  local sb_tick=sb:match('^tick=(%d+)')
+  if sb_tick and sb_tick~=ticklog.last_sb_tick then
+   ticklog.last_sb_tick=sb_tick
+   ticklog.write('STEP_BREAKDOWN '..sb)
+  end
+ end
 end
 -- The picture-vs-mod phase plan (test only): native_gate_perf_plan={ticks={T1,...},modes={0|4,...}} sets at completed
 -- tick Ti the mode: 0 = the mod as it is (background stage + picture off), 4 = background stage + picture mode 4 (the
@@ -2299,14 +2371,18 @@ function ticklog.perf_plan(tick)
   ticklog.perf_plan_next=i+1
  end
 end
-function ticklog.status(name,tick,getter,missing)
+function ticklog.status_value(name,tick,value,missing)
  local current=ticklog.tick
  if current and not current.status then return end
- local value=getter()
  local row=name..' tick='..tick..' '..(missing and assert(value,missing) or tostring(value))
  if current and current.kept then current.kept[#current.kept+1]=row else log(row) end
  if type(value)=='string' and value:sub(-7)==' ...CUT' then ticklog.row_cut(name,tick,#value) end
  if ticklog.watcher then ticklog.watcher.line(name,tick,tostring(value)) end
+end
+function ticklog.status(name,tick,getter,missing)
+ local current=ticklog.tick
+ if current and not current.status then return end
+ ticklog.status_value(name,tick,getter(),missing)
 end
 -- The path transforms' status and rows. A battle has over a hundred rows a step (0.2 to 0.4 ms of it, 7 Dec), and only a written
 -- status tick's go out: on any other tick the gate is asked for their number alone (-1; an older gate answers nil), unless one
@@ -2314,7 +2390,8 @@ end
 function ticklog.path_transforms(tick,cursors)
  ticklog.status('PATH_TRANSFORMS',tick,gate.path_transforms_status,'path transforms status unavailable')
  local current=ticklog.tick
- if current and not current.status and not (cfg.native_gate_path_transforms_rows or cfg.native_gate_path_transforms_dock_rows) then
+ local explicit_rows=cfg.native_gate_path_transforms_rows or cfg.native_gate_path_transforms_dock_rows
+ if not explicit_rows and ((current and not current.status) or ticklog.diag_quiet(tick)) then
   local rows=gate.path_transforms_row(-1)
   if type(rows)=='number' then cursors.path_transforms=rows;return end
  end
@@ -4100,7 +4177,8 @@ local function drain_gravidar_watch(final)
    ticklog.present_rng(row);row_cursors.present_rng=row_cursors.present_rng+1
   end
  end
- if cfg.native_gate_anim_load then -- animation sets made in play, their first read and the read that loaded them: written at once
+ local diag_quiet=not final and ticklog.diag_quiet(ticklog.last)
+ if cfg.native_gate_anim_load and not diag_quiet then -- animation sets made in play, their first read and the read that loaded them: written at once
   for _=1,8192 do
    local row=gate.anim_load_row(row_cursors.anim_load)
    if not row then break end
@@ -4113,13 +4191,15 @@ local function drain_gravidar_watch(final)
    if not row then break end
    log('NAV_OCTREE_ROW '..row);row_cursors.nav_octree=row_cursors.nav_octree+1
   end
-  for _=1,16384 do -- 'deadline'/'agreed': per-frame lookups of pending or hidden octrees, invalidations of records
-   local row=gate.nav_octree_lookup_row and gate.nav_octree_lookup_row(row_cursors.nav_octree_lookup)
-   if not row then break end
-   ticklog.write('NAV_OCTREE_LOOKUP '..row);row_cursors.nav_octree_lookup=row_cursors.nav_octree_lookup+1 -- every tick: soaks keep them all
+  if not diag_quiet then
+   for _=1,16384 do -- 'deadline'/'agreed': per-frame lookups of pending or hidden octrees, invalidations of records
+    local row=gate.nav_octree_lookup_row and gate.nav_octree_lookup_row(row_cursors.nav_octree_lookup)
+    if not row then break end
+    ticklog.write('NAV_OCTREE_LOOKUP '..row);row_cursors.nav_octree_lookup=row_cursors.nav_octree_lookup+1 -- every tick: soaks keep them all
+   end
   end
  end
- if cfg.native_gate_anim_listeners and gate.anim_listeners_row then -- animation posts this client served (presentation/render/anim_listeners.h): ~650 a matrix run
+ if cfg.native_gate_anim_listeners and gate.anim_listeners_row and not diag_quiet then -- animation posts this client served (presentation/render/anim_listeners.h): ~650 a matrix run
   for _=1,4096 do
    local row=gate.anim_listeners_row(row_cursors.anim_served)
    if not row then break end
@@ -4143,7 +4223,7 @@ local function drain_gravidar_watch(final)
    log('ANIM_SET_ROW '..row);row_cursors.anim_watch=row_cursors.anim_watch+1
   end
  end
- if cfg.native_gate_anim_clock and gate.anim_clock_hold_row then -- the clock's held samples of sequences with listeners waiting (diagnostic rows, 4,096 at most)
+ if cfg.native_gate_anim_clock and gate.anim_clock_hold_row and not diag_quiet then -- the clock's held samples of sequences with listeners waiting (diagnostic rows, 4,096 at most)
   for _=1,256 do
    local row=gate.anim_clock_hold_row(row_cursors.anim_hold)
    if not row then break end
@@ -4247,7 +4327,7 @@ local function drain_gravidar_watch(final)
  end
  -- These two go out at once: they name the container a client's UI brought up to date, or the delivery
  -- whose draws differ, and the status stride would drop them on the ticks it holds (play30-long, 16080).
- if cfg.native_gate_ui_lazy then -- Lua UI lazy-state queries (native_gate_ui_lazy)
+ if cfg.native_gate_ui_lazy and not diag_quiet then -- Lua UI lazy-state queries (native_gate_ui_lazy)
   for _=1,16384 do
    local row=gate.ui_lazy_row(row_cursors.ui_lazy)
    if not row then break end
@@ -8514,7 +8594,10 @@ local function pilot_frame(s,tick)
  -- the notices about a player's ship since the last step (players/missions/mission_owners.h; MPP_NOTICE rows)
  if cfg.native_gate_notices_per_player and gate.mpp_notice_rows then
   local rows=gate.mpp_notice_rows()
-  if rows then for row in rows:gmatch('[^\n]+') do ticklog.write(row) end end   -- rare: written at once, not with the tick's rows
+  if rows then
+   local hold=ticklog.diag_quiet(tick)
+   for row in rows:gmatch('[^\n]+') do if hold then ticklog.mpp_hold(row) else ticklog.write(row) end end
+  end
  end
  if cfg.native_gate_missions_per_player and ticklog.due(tick,600) and gate.md_presentation_status then log('OWNER_PRESENTATION tick='..tick..' '..gate.md_presentation_status()) end
  if cfg.native_gate_userdata_view~=false and ticklog.due(tick,600) and gate.userdata_status then log('USERDATA_VIEW tick='..tick..' '..gate.userdata_status()) end
@@ -12920,7 +13003,7 @@ stages.arm_finish=function()
  return true
 end
 stages.step_poll=function()
- local s=gate.poll()
+ local s=cfg.native_gate_registry_md_trace and gate.poll() or gate.poll('step')
  if not s and snapshot then return end -- Loading UI is not the simulation owner.
  assert(s,'gate poll unavailable')
  -- The asteroid break-ups' keyed words (determinism/random/breakup_rng.h): their counters every 500 steps, so a
@@ -13074,8 +13157,15 @@ stages.step_stop=function(s)
    end
   end
   if cfg.native_gate_travel_determinism then log('TRAVEL_DETERMINISM_STOP '..tostring(gate.travel_determinism_status())) end
-  if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then log('PATH_PARALLEL_STOP '..tostring(gate.path_parallel_status())) end
-  if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false and ticklog.background_row() then log('BACKGROUND_STOP '..ticklog.background_row()) end
+  if cfg.native_gate_path_parallel~=nil and cfg.native_gate_path_parallel~=false then
+   log('PATH_PARALLEL_STOP '..tostring(gate.path_parallel_status()))
+   local bg_stop=ticklog.background_row()
+   if bg_stop then log('BACKGROUND_STOP '..bg_stop) end
+   local pe_stop=ticklog.perf_engine_row()
+   if pe_stop then log('PERF_ENGINE_STOP '..pe_stop) end
+   local sb_stop=ticklog.step_breakdown_row()
+   if sb_stop then log('STEP_BREAKDOWN_STOP '..sb_stop) end
+  end
   if cfg.native_gate_travel_snapshot then log('TRAVEL_SNAPSHOT_STOP '..tostring(gate.travel_snapshot_status())) end
   if cfg.native_gate_path_transforms then log('PATH_TRANSFORMS_STOP '..tostring(gate.path_transforms_status())) end
   if cfg.native_gate_body_pose then log('BODY_POSE_STOP '..tostring(gate.body_pose_status())) end
@@ -13713,10 +13803,12 @@ stages.step_rows=function(tick)
  end
  if cfg.native_gate_warp_rng then
   if status_due then ticklog.status('WARP_RNG',tick,gate.warp_rng_status,'warp RNG status unavailable') end
-  for _=1,4096 do
-   local row=gate.warp_rng_row(row_cursors.warp_rng)
-   if not row then break end
-   log('WARP_RNG_ROW '..row);row_cursors.warp_rng=row_cursors.warp_rng+1
+  if not ticklog.diag_quiet(tick) then
+   for _=1,4096 do
+    local row=gate.warp_rng_row(row_cursors.warp_rng)
+    if not row then break end
+    log('WARP_RNG_ROW '..row);row_cursors.warp_rng=row_cursors.warp_rng+1
+   end
   end
  end
  if cfg.native_gate_tempzone_order then
@@ -13821,10 +13913,12 @@ stages.step_rows=function(tick)
  if cfg.native_gate_path_transforms then ticklog.path_transforms(tick,row_cursors) end
  if cfg.native_gate_body_pose then
   if status_due then ticklog.status('BODY_POSE',tick,gate.body_pose_status,'body pose status unavailable') end
-  for _=1,4096 do
-   local row=gate.body_pose_row(row_cursors.body_pose)
-   if not row then break end
-   ticklog.pose_row(row);row_cursors.body_pose=row_cursors.body_pose+1
+  if not ticklog.diag_quiet(tick) then
+   for _=1,4096 do
+    local row=gate.body_pose_row(row_cursors.body_pose)
+    if not row then break end
+    ticklog.pose_row(row);row_cursors.body_pose=row_cursors.body_pose+1
+   end
   end
  end
  if profile then profile.split('m_players') end
@@ -14056,7 +14150,9 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  if parts then parts[4]=len end
  if ticklog.motion_on then local m=ticklog.motion_part(tick);n=n+1;chunks[n]=m;len=len+1+#m end
  if parts then parts[5]=len end
- local satt_local=gate.split_attention_state and select(1,gate.split_attention_state())==2
+ local sm,ssplit,sbub
+ if gate.split_attention_state then sm,ssplit,sbub=gate.split_attention_state() end
+ local satt_local=sm==2
  if (cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async') and not satt_local then
   local nm=assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable')
   n=n+1;chunks[n]=nm;len=len+1+#nm
@@ -14198,25 +14294,26 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
   end
  end
  ticklog.ui_guard(tick)
- if n>1 then data=table.concat(chunks,'|',1,n) end
+ if n>1 and (not satt_local or parts) then data=table.concat(chunks,'|',1,n) end
  if profile then profile.mark('capture') end
  local digest_fn=gate.sha256 or X4LAN_SHA256.digest
- local hash=digest_fn(data)
- if gate.split_attention_state then
-  local sm,ssplit,sbub=gate.split_attention_state()
-  if sm==2 and not ticklog.satt_has_split then
+ local hash
+ if satt_local then
+  if not ticklog.satt_has_split then
    ticklog.satt_has_split=true
    log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub))
   end
-  if sm==2 then
-   -- Bubble-aware relay digest: active from tick 1 whenever Dynamic Sector Loading (mode=2) is armed
-   -- (matches SPLIT_ATTENTION_NAV_LOCAL so local octree/navmesh builds never trip a false rid desync).
-   local shared={'SPLIT_ATTENTION_1',identity_state or '',input_state or ''}
-   local forced=cfg.native_gate_test_desync
-   if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
-    and (not forced.once or tick==tonumber(forced.tick)) then shared[#shared+1]='TEST_DESYNC_1' end
-   hash=digest_fn(table.concat(shared,'|'))
-  end
+  -- Bubble-aware relay digest: active from tick 1 whenever Dynamic Sector Loading (mode=2) is armed
+  -- (skips the discarded full-payload SHA-256 and reuses ticklog.satt_shared to cut per-tick allocations).
+  local shared=ticklog.satt_shared
+  shared[2],shared[3]=identity_state or '',input_state or ''
+  local sn=3
+  local forced=cfg.native_gate_test_desync
+  if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
+   and (not forced.once or tick==tonumber(forced.tick)) then sn=4;shared[4]='TEST_DESYNC_1' end
+  hash=digest_fn(table.concat(shared,'|',1,sn))
+ else
+  hash=digest_fn(data)
  end
  if parts then
   parts[10]=#data
@@ -14299,7 +14396,7 @@ local MP_MENU_INSTALL_TRIES=1800
 local MP_MENU_STATE_FRAMES=150   -- frames between two reads of the lobby state while the page is open (a few seconds)
 local MP_MENU_LINES=5
 local function mp_menu_state()
- local ok,status=pcall(gate.poll)
+ local ok,status=pcall(gate.poll,'step')
  if not ok or type(status)~='table' then
   status={}
  end

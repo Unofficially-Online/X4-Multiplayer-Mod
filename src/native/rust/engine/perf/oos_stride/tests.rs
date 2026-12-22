@@ -77,7 +77,7 @@ fn switch_parsing_and_selective_masks() {
     assert_eq!(parse_spike_threshold_us(b"10001"), 0);
     assert_eq!(parse_spike_threshold_us(b"abc"), 0);
 
-    assert_eq!(parse_ai_budget(b""), (0, 0));
+    assert_eq!(parse_ai_budget(b""), (2, DEFAULT_AI_BUDGET));
     assert_eq!(parse_ai_budget(b"0"), (0, 0));
     assert_eq!(parse_ai_budget(b"1"), (1, DEFAULT_AI_BUDGET));
     assert_eq!(parse_ai_budget(b"2"), (2, DEFAULT_AI_BUDGET));
@@ -91,7 +91,7 @@ fn switch_parsing_and_selective_masks() {
     assert_eq!(desired_mask(0, 0, 0), 0);
     assert_eq!(desired_mask(1, 0, 0), OOS_MASK);
     assert_eq!(desired_mask(0, 25_000, 0), SPIKE_MASK);
-    assert_eq!(desired_mask(0, 0, parse_ai_budget(b"").0), 0);
+    assert_eq!(desired_mask(0, 0, parse_ai_budget(b"").0), AI_BUDGET_MASK);
     assert_eq!(desired_mask(0, 0, parse_ai_budget(b"2").0), AI_BUDGET_MASK);
     assert_eq!(desired_mask(0, 0, parse_ai_budget(b"0").0), 0);
     assert_eq!(desired_mask(2, 25_000, 2), ALL_MASK);

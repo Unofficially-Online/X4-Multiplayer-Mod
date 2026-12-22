@@ -348,7 +348,11 @@ pub(crate) fn release(parked_us: u64) {
 
 /// At WaitAndSwapBuffers. A completion signal affects parking only, never the publication order.
 pub(crate) fn finish() {
-    if !ARMED.load(Ordering::Acquire) || !gate::on_frame_thread() {
+    if !gate::on_frame_thread() {
+        return;
+    }
+    crate::perf::step_breakdown::end_move();
+    if !ARMED.load(Ordering::Acquire) {
         return;
     }
     let Some(pending) = PENDING.get() else { return };
@@ -387,10 +391,10 @@ pub(crate) fn restore() -> bool {
 mod switch_tests {
     use super::*;
 
-    /// `X4MP_BACKGROUND` defaults OFF on stable, enables cleanly on `'1'`, and fails closed on garbage.
+    /// `X4MP_BACKGROUND` defaults ON on experimental, disables cleanly on `'0'`, and fails closed on garbage.
     #[test]
     fn background_switch_defaults_off_and_one_enables() {
-        assert!(!parse_selected(0, 0));
+        assert!(parse_selected(0, 0));
         assert!(parse_selected(1, b'1'));
         assert!(!parse_selected(1, b'0'));
         assert!(!parse_selected(1, b'2'));

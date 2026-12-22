@@ -202,6 +202,7 @@ pub fn move_wrapped(object: Opaque) {
     }
     let word = Word::at(block.offset(thread_state::RNG_STATE)).expect("the frame thread's word");
     c_api::ui_frame(word);
+    let slot10_start = os::performance_counter();
     // X4MP_PICTURE_WINDOW=4..=6: the window's job joined first, so the sample below reads the bank put back.
     crate::perf::background::window::before_sample();
     // X4MP_PICTURE_RING: the step's display sample, once a step, before the stage's early picture can consume it.
@@ -209,6 +210,13 @@ pub fn move_wrapped(object: Opaque) {
     // X4MP_PICTURE_WINDOW: the presentation window's fence; its receipt is this frame's only.
     crate::perf::background::window::slot10();
     if super::early::consume(object, word) {
+        let slot10_end = os::performance_counter();
+        if slot10_end >= slot10_start {
+            crate::perf::step_breakdown::record_phase_qpc(
+                crate::perf::step_breakdown::Phase::Render,
+                (slot10_end - slot10_start) as u64,
+            );
+        }
         return;
     }
     let map = Address::new(image::load_value::<usize>(&universe_id::global::MAP));

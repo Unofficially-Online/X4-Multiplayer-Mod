@@ -116,7 +116,7 @@ static LAGGED: AtomicU64 = AtomicU64::new(0);
 static HELD: AtomicU64 = AtomicU64::new(0);
 
 /// Unset or `'1'` enables `X4MP_PICTURE_RING` on experimental; `'0'` disables it.
-fn switch(length: u32, first: u8) -> bool {
+pub(crate) fn switch(length: u32, first: u8) -> bool {
     matches!((length, first), (0, _) | (1, b'1'))
 }
 

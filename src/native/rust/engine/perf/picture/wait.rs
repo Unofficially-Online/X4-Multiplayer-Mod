@@ -1,7 +1,7 @@
 //! An earlier join for the real render call. Positional effects can retire during Move even
 //! when the previous view bank stays put. Finish the callback before returning to Move.
 //! The value-only camera/HUD pass still uses the normal post-wait generation.
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use x4::{Cell, Row, gate, os};
 
@@ -9,24 +9,24 @@ use super::events_lock as events;
 use super::{early, picture_read, stats};
 use crate::presentation::render::render_display;
 
-/// Cached `X4MP_PICTURE_RING` switch (`super::UNREAD` before first read, `1` on, `0` off).
-static RING_SWITCH: AtomicU32 = AtomicU32::new(super::UNREAD);
-
-/// Read and cache whether `X4MP_PICTURE_RING=1` is enabled in the environment.
-fn ring_enabled() -> bool {
-    let value = RING_SWITCH.load(Ordering::Acquire);
-    if value != super::UNREAD {
-        return value == 1;
-    }
-    let mut text = [0u8; 4];
-    let n = crate::perf::switches::setting(c"X4MP_PICTURE_RING", &mut text);
-    let on = n == 1 && text[0] == b'1';
-    RING_SWITCH.store(u32::from(on), Ordering::Release);
-    on
-}
+/// Reason bit: `picture::wait::enabled()` was false (`X4MP_PICTURE` not 3 or 4).
+pub(crate) const SHUT_IN_DISABLED: u64 = 1 << 7;
+/// Reason bit: gate inactive, `boot_phase != 3`, or not on frame thread.
+pub(crate) const SHUT_IN_GATE: u64 = 1 << 8;
+/// Reason bit: `tick <= 1` or picture stage unhealthy.
+pub(crate) const SHUT_IN_HEALTH: u64 = 1 << 9;
+/// Reason bit: `window_owns_picture` returned false (ring off or window not installed).
+pub(crate) const SHUT_IN_OWNER: u64 = 1 << 10;
+/// Reason bit: tick already claimed (`LAST == tick`, e.g. duplicate or path-wait collision).
+pub(crate) const SHUT_IN_DUP: u64 = 1 << 11;
+/// Reason bit: no published bank or `early::freeze` returned `None` (e.g. Client 2 `pres_hooks` not ready).
+pub(crate) const SHUT_IN_FREEZE: u64 = 1 << 12;
+/// Reason bit: `events::ready_picture()` (event lock or `pose_guard`) refused.
+pub(crate) const SHUT_IN_EVENTS: u64 = 1 << 13;
 
 /// True when the presentation window (rather than the synchronous path wait) owns this step's `GameRender`.
-/// Enables `X4MP_PICTURE_WINDOW` + `X4MP_PICTURE_RING=1` both with extra frames on (`ring_defers`) and at locked 60 Hz (`fps == 0`).
+/// Enables `X4MP_PICTURE_WINDOW` alongside `render_display::ring_on()` both with extra frames on (`ring_defers`)
+/// and at locked 60 Hz (`fps == 0`).
 pub(super) fn window_owns_picture(ring_defers: bool, window_installed: bool, ring_on: bool) -> bool {
     ring_defers || (window_installed && ring_on)
 }
@@ -96,9 +96,9 @@ pub fn prepare(dispatch: impl FnOnce(fn(usize, usize)) -> Option<(u64, u64)>) ->
         return true;
     }
     // Defer to the presentation window (or slot 10) when the ring defers due to extra frames, OR when
-    // X4MP_PICTURE_WINDOW is installed alongside X4MP_PICTURE_RING=1 (including locked 60 Hz with fps == 0).
+    // X4MP_PICTURE_WINDOW is installed alongside render_display::ring_on() (including locked 60 Hz with fps == 0).
     let win_installed = crate::perf::background::window_installed();
-    if window_owns_picture(render_display::ring_defers(), win_installed, ring_enabled()) {
+    if window_owns_picture(render_display::ring_defers(), win_installed, render_display::ring_on()) {
         let counter = if win_installed { &WINDOWED } else { &DEFERRED };
         counter.fetch_add(1, Ordering::Relaxed);
         return true;
@@ -167,39 +167,42 @@ pub(super) fn fields(row: &mut Row<'_>) {
     crate::perf::background::window_fields(row);
 }
 
-/// The presentation window's input (frame thread, right after the bank swap at slot 3's end): the step's
-/// call, frozen as the path wait froze it. False: no job this step (the window stays shut).
-pub(crate) fn window_input() -> bool {
-    if !enabled() || !gate::active() || gate::boot_phase() != 3 || !gate::on_frame_thread() {
-        return false;
+/// The presentation window's input (frame thread, right after the bank swap at slot 3's end or UI exit):
+/// freezes the step's call and arms the event lock + pose_guard. Returns `Err(reason_bit)` when shut.
+pub(crate) fn window_input_checked() -> Result<(), u64> {
+    if !enabled() {
+        return Err(SHUT_IN_DISABLED);
+    }
+    if !gate::active() || gate::boot_phase() != 3 || !gate::on_frame_thread() {
+        return Err(SHUT_IN_GATE);
     }
     let tick = gate::tick();
+    if tick <= 1 || !stats::healthy() {
+        return Err(SHUT_IN_HEALTH);
+    }
     let win_installed = crate::perf::background::window_installed();
-    if tick <= 1
-        || !stats::healthy()
-        || !window_owns_picture(render_display::ring_defers(), win_installed, ring_enabled())
-    {
-        return false;
+    if !window_owns_picture(render_display::ring_defers(), win_installed, render_display::ring_on()) {
+        return Err(SHUT_IN_OWNER);
     }
     if !claim(&LAST, tick) {
         REPEATS.fetch_add(1, Ordering::Relaxed);
-        return false;
+        return Err(SHUT_IN_DUP);
     }
     let Some(call) =
         picture_read::published_for(super::with_frames()).and_then(|bank| early::freeze(tick, bank))
     else {
         MISSES.fetch_add(1, Ordering::Relaxed);
-        return false;
+        return Err(SHUT_IN_FREEZE);
     };
     let guarded = scoped();
     if guarded && !events::ready_picture() {
         MISSES.fetch_add(1, Ordering::Relaxed);
-        return false;
+        return Err(SHUT_IN_EVENTS);
     }
     INPUT.set(Some(call));
     OUTPUT.set(None);
     events::arm_picture(guarded);
-    true
+    Ok(())
 }
 
 /// The window's job (the helper): the same single-ordinal run as the path wait's.
@@ -254,16 +257,26 @@ pub(super) fn selftest() -> bool {
 mod tests {
     use super::*;
 
-    /// Presentation window owns GameRender whenever `X4MP_PICTURE_RING=1` and the window is installed (even at fps==0),
-    /// while safely refusing to open without `X4MP_PICTURE_RING=1`.
+    /// Presentation window owns GameRender whenever `render_display::ring_switch` is ON (both unset experimental
+    /// default and explicit `=1`) and the window is installed (even at locked 60 Hz `fps==0`), while refusing when `=0`.
     #[test]
     fn window_ownership_supports_locked_60hz_and_requires_ring() {
+        let default_ring_on = render_display::ring_switch(0, 0);
+        let explicit_on = render_display::ring_switch(1, b'1');
+        let explicit_off = render_display::ring_switch(1, b'0');
+        assert!(default_ring_on, "experimental default X4MP_PICTURE_RING must be ON");
+        assert!(explicit_on);
+        assert!(!explicit_off);
+        assert!(
+            window_owns_picture(false, true, default_ring_on),
+            "locked 60Hz (fps==0) with unset X4MP_PICTURE_RING must give window ownership so win_open > 0"
+        );
         assert!(!window_owns_picture(false, false, false));
-        assert!(!window_owns_picture(false, true, false));
-        assert!(!window_owns_picture(false, false, true));
-        assert!(window_owns_picture(false, true, true));
-        assert!(window_owns_picture(true, false, true));
-        assert!(window_owns_picture(true, true, true));
+        assert!(!window_owns_picture(false, true, explicit_off));
+        assert!(!window_owns_picture(false, false, explicit_on));
+        assert!(window_owns_picture(false, true, explicit_on));
+        assert!(window_owns_picture(true, false, explicit_on));
+        assert!(window_owns_picture(true, true, explicit_on));
         assert!(selftest());
     }
 }

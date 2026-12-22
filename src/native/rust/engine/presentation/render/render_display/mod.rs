@@ -28,7 +28,8 @@ mod wide_write;
 mod x4_needs;
 
 pub use frame_sample::step_point;
-pub use samples_ring::{fields as ring_fields, selftest as ring_selftest};
+pub use samples_ring::{fields as ring_fields, on as ring_on, selftest as ring_selftest};
+pub(crate) use samples_ring::switch as ring_switch;
 
 /// The ring is on with extra frames on: the stage's picture must not run in the path wait (perf/picture/wait).
 pub fn ring_defers() -> bool {

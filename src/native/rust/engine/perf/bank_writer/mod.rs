@@ -301,20 +301,28 @@ fn flush_pass_counters() {
 /// From the scope wrapper around an outermost BuildCache pass on the frame thread: X4's pass (`call`), with the
 /// writer around it when its switch is on.
 pub(crate) fn outer(bank: u64, now: f64, call: impl FnOnce() -> u64) -> u64 {
+    let start = os::performance_counter() as u64;
+    // Fallback Move-phase close when WaitAndSwapBuffers (`background::finish`) is not installed.
+    step_breakdown::end_move_at(start);
     let p = par();
     if p == 0 {
-        return call();
+        let result = call();
+        step_breakdown::record_bcache_qpc((os::performance_counter() as u64).wrapping_sub(start));
+        return result;
     }
     if !rvas_mapped() {
         UNMAPPED_REFUSALS.fetch_add(1, Relaxed);
-        return call();
+        let result = call();
+        step_breakdown::record_bcache_qpc((os::performance_counter() as u64).wrapping_sub(start));
+        return result;
     }
     if !settled(x4::gate::active() && !x4::gate::loading(), x4::gate::tick()) {
         LOAD_SKIPS.fetch_add(1, Relaxed);
-        return call();
+        let result = call();
+        step_breakdown::record_bcache_qpc((os::performance_counter() as u64).wrapping_sub(start));
+        return result;
     }
     let res = resolved();
-    let start = os::performance_counter() as u64;
     let mode = if res.sites_plain() {
         if p == 2 { 3 } else { 1 }
     } else {

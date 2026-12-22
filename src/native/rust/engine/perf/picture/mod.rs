@@ -242,10 +242,10 @@ pub(crate) fn presented() {
 mod switch_tests {
     use super::*;
 
-    /// `X4MP_PICTURE` defaults OFF on stable, accepts `'1'..='4'`, and rejects malformed text.
+    /// `X4MP_PICTURE` defaults to mode 4 (`wait::SCOPED`) on experimental, disables on `'0'`, accepts `'1'..='4'`, and rejects malformed text.
     #[test]
     fn picture_switch_defaults_off_and_parses_modes() {
-        assert_eq!(parse_mode(0, 0), 0);
+        assert_eq!(parse_mode(0, 0), wait::SCOPED);
         assert_eq!(parse_mode(1, b'0'), 0);
         assert_eq!(parse_mode(1, b'1'), 1);
         assert_eq!(parse_mode(1, b'2'), 2);
