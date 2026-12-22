@@ -1,11 +1,11 @@
 //! X4's aim cone (0x7e8883..0x7e8a15) and its dot product, restated with exact roots: the cosine between the
-//! directions from the slot's player to the aimed point and to the target's aim point nearest the gun.
+//! directions from the slot's ship to the aimed point and to the target's aim point nearest the gun.
 use x4::Address;
 use x4::math::sqrtf;
 
 use super::c_api;
 use super::state::{STATE, count_loud};
-use super::types::EPSILON;
+use super::types::{EPSILON, SLOTS};
 
 /// X4's order of a dot product: x + (y + z) (paim_dot).
 pub fn dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
@@ -14,9 +14,15 @@ pub fn dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
 
 /// The cone test of point `q` for `target` and `gun` in frame `space` (paim_cone): Some(cosine) when the inputs
 /// were readable (the cosine clamped to [-1, 1], a NaN to -1), None (counted) otherwise.
+/// Uses the slot's deterministic ship transform rather than the player entity P_k, whose FirstPersonController base
+/// follows the local camera on L/XL bridges and docking/standing transitions (R-NMKQ/R-2ZAT, R-6AJM/R-C9BD).
 pub fn cone_cosine(slot: u32, q: &[f32; 3], target: Address, gun: Address, space: Address) -> Option<f32> {
-    let player = c_api::slot_player(slot);
-    let point = if player.is_null() || !c_api::point_set() || !c_api::transform_set() {
+    let ship = if slot >= 1 && (slot as usize) <= SLOTS {
+        c_api::slot_object(slot - 1)
+    } else {
+        Address::NULL
+    };
+    let point = if ship.is_null() || !c_api::point_set() || !c_api::transform_set() {
         Address::NULL
     } else {
         c_api::aim_point(target, gun)
@@ -27,7 +33,7 @@ pub fn cone_cosine(slot: u32, q: &[f32; 3], target: Address, gun: Address, space
     }
     let t = c_api::frame_of(target, space);
     let at = c_api::apply_at(&t, point);
-    let o = c_api::frame_of(player, space);
+    let o = c_api::frame_of(ship, space);
     let mut a = [0.0f32; 3];
     let mut b = [0.0f32; 3];
     for i in 0..3 {

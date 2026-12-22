@@ -171,3 +171,15 @@ or 0 by the assist bit, the fire-at-cursor byte by the manual bit, "shoot at the
 back after it. The stock status row's own=on/mode/other/force shows the setting and this PC's values. Not covered: a
 PlayerShootController's slot 15 asked by Weapon::Move outside pstk_aim (only before the fire lease takes a seat's guns)
 reads this PC's "shoot at the cursor" with its own live mouse switch, as before.
+
+## 22 Dec: cone origin on the slot's ship, not the player entity
+
+Two live v0.28.15 vanilla reports (`R-NMKQ`/`R-2ZAT` tick 1443 on a `U::ShipLarge` bridge, and `R-6AJM`/`R-C9BD` tick
+19495 on a docking transition) parted `PFIRE_1` alone while `motion`, `PSTOCK_1`, `PUIREP_1` and `PILOT_FIRE_GUNS`
+matched. In both games `fpc_base` fell back to X4's `CopyCameraBase` for `P_1` (an L/XL bridge has no seat anchor on
+the ship itself, and docking leaves the seat), so `P_1`'s transform followed each PC's local camera (`F2` external view
+or cockpit camera), shifting `paim_cone`'s cosine (`0.9893` vs `0.9888`) and folding different cosines into `PFIRE_1`.
+`paim_cone` now takes its origin from the slot's deterministic ship (`pilot_slots[slot - 1].object`, the same frame the
+replayed manual aim point already transforms from) rather than `uirep_slot_player(slot)`. Both the simulation and
+`pilot_aim_present` share `paim_cone`, so the lock icon and simulation cone stay aligned and immune to local camera
+drift on `P_k`.
