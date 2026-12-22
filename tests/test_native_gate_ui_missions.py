@@ -566,6 +566,39 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(uirep.values(g.CLAIMS), ['2:9101'])
             self.assertIsNone(g.FAILED)
 
+    def test_an_answer_scans_offers_inside_the_answering_slots_scope(self):
+        # Offer discovery filters GetCurrentMissionOffers by the active universe player (P_1 when unscoped), so
+        # player 2 answering an offer-actor call in another sector only sees the offer inside mpp_scope(2).
+        event = '11' + '01' + '03' + double_hex(4.0)
+        for client in (1, 2):
+            lua, g = uirep.client()
+            lua.execute(MOCK)
+            lua.execute(self.OWNER)
+            lua.execute(r"""
+              OWNERS={};CLAIMS={};SCOPE=0;ACTOR=make_id('555');WHO='555'
+              gate.mpp_owner=function(d) return OWNERS[d] or 0 end
+              gate.mpp_claim=function(k,d) CLAIMS[#CLAIMS+1]=k..':'..d;OWNERS[d]=k;return 1 end
+              gate.mpp_scope=function(k) SCOPE=k;stock_calls[#stock_calls+1]='scope:'..k;return 1 end
+              gate.mpp_unscope=function(k) SCOPE=0;stock_calls[#stock_calls+1]='unscope:'..k;return 1 end
+              gate.md_media_actor=function(seq) return WHO end
+              gate.md_media_answer=function(seq,slot) return 1 end
+              C=C or {}
+              C.GetNumCurrentMissionOffers=function(board) return (board and SCOPE==2) and 1 or 0 end
+              C.GetCurrentMissionOffers=function(list,n,board) if SCOPE==2 then list[0]=9101;return 1 end return 0 end
+              env.ConvertStringToLuaID=function(s) return s end
+              env.GetMissionOfferDetails=function(id) local t={};t[1]='offer '..id;t[22]=ACTOR;return unpack(t,1,22) end
+            """)
+            lua.execute(f"missions_session({client},{MASK},{{mpp=true,conv_slots=true,galaxy=function() return make_id('777') end}})")
+            lua.execute(f"DUE={{[50]='2:73:{event}'}};S.apply(50)")
+            self.assertEqual(uirep.values(g.CLAIMS), ['2:9101'])
+            self.assertEqual(uirep.values(g.stock_calls), ['scope:2', 'unscope:2'])
+            self.assertEqual(g.SCOPE, 0)
+            self.assertTrue(any('slot=2 op=73 result=applied what=answer(4) offer=9101:claimed' in l for l in uirep.values(g.logs)))
+            # slot 1 stays unscoped (canonical player)
+            lua.execute(f"stock_calls={{}};OWNERS={{}};DUE={{[60]='1:73:{event}'}};S.apply(60)")
+            self.assertEqual(uirep.values(g.stock_calls), [])
+            self.assertIsNone(g.FAILED)
+
     def test_with_owners_the_answer_carries_its_slot_for_slots_1_3_and_8_and_a_refused_scope_raises_nothing(self):
         # live H1 (11 Dec): player 2's Hyperion answer was raised outside its scope, on player 1's object; the slot rides
         # every answer now, and a scope the gate cannot open (-1) is 'mpp_scope' on every client, not a failed session

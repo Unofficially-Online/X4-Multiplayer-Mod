@@ -7365,11 +7365,14 @@ do
   if not claims then ticklog.loud('SAVE_OWNERS_FAILED','name='..name..' tick='..T..' why=state at='..tick,false);return end
   local reset,kept,failed,ended=M.signal('x4lan_owners_reset'),0,0,0
   for k,hex in claims:gmatch('(%d+):(%x+)') do
+   local slot=tonumber(k)
+   -- MPP_SLOT_ONCE (0x10) marks static place/approach claims as 17..24 in mpp_state(); md/x4lan_milestones listens on 1..8
+   if slot and slot>=17 and slot<=24 then slot=slot-16 end
    local id=hex_number(hex)
    local text=id and string.format('%.0f',id)
    -- a cue that ended stays in the gate's table until it is full: nothing to keep of it (save 001-t72920, 6 Dec: 167 of 174)
    if text and gate.ui_missions_cue_ref and not gate.ui_missions_cue_ref(text) then ended=ended+1
-   elseif text and M.signal('x4lan_owner_'..k,ConvertStringToLuaID(text))=='signalled' then kept=kept+1 else failed=failed+1 end
+   elseif slot and slot>=1 and slot<=8 and text and M.signal('x4lan_owner_'..slot,ConvertStringToLuaID(text))=='signalled' then kept=kept+1 else failed=failed+1 end
   end
   local row='name='..name..' tick='..T..' reset='..reset..' kept='..kept..' failed='..failed..' ended='..ended..' at='..tick
   if reset~='signalled' or failed>0 then ticklog.loud('SAVE_OWNERS_FAILED',row,false) else ticklog.write('SAVE_OWNERS '..row) end

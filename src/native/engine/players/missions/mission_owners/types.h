@@ -106,6 +106,7 @@ typedef void *(*mpp_create_fn)(void *self, void *model, void *parent);
 #define MPP_FRAME_SWITCH_A1 0x40000u
 #define MPP_FRAME_OUTER_SHIFT 24u
 #define MPP_FRAME_PRES (1u << 29) /* resume this client's presentation at frame leave */
+#define MPP_FRAME_SWITCH_FACTION (1u << 30) /* cross-slot switch suspended the outer slot's faction */
 #define MPP_FRAME_SHOWN 0x80000u /* a nobody's frame of a script shown to a slot (mpp_shown_of above) */
 /* Player 1's offers: a frame of the generic missions manager outside every scope and every slot's
  * generation is slot 1's, so the offers it makes are claimed for slot 1. */

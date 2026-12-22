@@ -1042,6 +1042,23 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertEqual(list(self.lua.globals().sent.values()), ['x4lan_owners_reset:nil', 'x4lan_owner_2:ID:32', 'x4lan_owner_8:ID:34'])
         self.assertEqual(list(self.lua.globals().told.values()), ['SAVE_OWNERS name=a tick=300 reset=signalled kept=2 failed=0 ended=1 at=270'])
 
+    def test_a_save_strips_slot_once_from_place_claims_and_flags_bad_slots(self):
+        # MPP_SLOT_ONCE (0x10) encodes static place/approach claims as 17..24 in mpp_state(); md/x4lan_milestones
+        # listens only on x4lan_owner_1..8, so saving raw 17..24 silently dropped them before continue.
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300")
+        self.start()
+        source = SOURCE[SOURCE.index(' function M.snapshot('):SOURCE.index(" -- The preparation of every save")]
+        self.lua.execute("sent={};told={};local M={signal=function(name,id) sent[#sent+1]=name..':'..tostring(id);return 'signalled' end};"
+                         "local ticklog={write=function(t) told[#told+1]=t end,loud=function(k,t) told[#told+1]='ERROR '..t end};"
+                         "local pilot_view={ui_replay={galaxy_signal=true}};"
+                         "local gate={mpp_state=function() return 'v2|17:20,18:21,24:22,9:23,25:24|' end,"
+                         "ui_missions_cue_ref=function() return 'ref' end};"
+                         + HEX_NUMBER + source + " M.snapshot('once',300,270)")
+        self.assertEqual(list(self.lua.globals().sent.values()),
+                         ['x4lan_owners_reset:nil', 'x4lan_owner_1:ID:32', 'x4lan_owner_2:ID:33', 'x4lan_owner_8:ID:34'])
+        self.assertEqual(list(self.lua.globals().told.values()),
+                         ['ERROR name=once tick=300 reset=signalled kept=3 failed=2 ended=0 at=270'])
+
     def test_a_continued_session_says_when_owners_are_missing(self):
         self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='terran_cadet-M1-slot2'}")
         self.start()

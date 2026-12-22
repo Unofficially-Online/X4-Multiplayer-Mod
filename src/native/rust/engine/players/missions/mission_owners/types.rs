@@ -216,6 +216,8 @@ pub const FRAME_AI_SHOW_SHIFT: u32 = 20;
 pub const FRAME_OUTER_SHIFT: u32 = 24;
 /// A mission frame that must resume local presentation on leave (MPP_FRAME_PRES).
 pub const FRAME_PRES: u32 = 1 << 29;
+/// A cross-slot switch that suspended the outer slot's split-company faction (MPP_FRAME_SWITCH_FACTION).
+pub const FRAME_SWITCH_FACTION: u32 = 1 << 30;
 /// A slot number in a code's bits.
 pub const FRAME_SLOT_BITS: u32 = 0xf;
 /// The slot whose scope this frame entered, in a code's low byte.

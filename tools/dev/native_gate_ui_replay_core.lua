@@ -2046,7 +2046,7 @@ function K.session(p)
  if p.mpp and env.GetNumMissions and env.GetMissionDetails and gate.mpp_owner then
   if not stock.GetNumMissions then stock.GetNumMissions,stock.GetMissionDetails=env.GetNumMissions,env.GetMissionDetails end
   if not stock.GetMissionObjective then stock.GetMissionObjective=env.GetMissionObjective end
-  local map={}
+  local map,last_tick,last_total={},-1,-1
   local function own(id)
    local ok,text=pcall(decimal,id)
    if not ok then return true end
@@ -2055,13 +2055,20 @@ function K.session(p)
   end
   local function refresh()
    map={}
-   for i=1,stock.GetNumMissions() do if own((stock.GetMissionDetails(i))) then map[#map+1]=i end end
+   last_tick=S.tick
+   last_total=tonumber(stock.GetNumMissions()) or 0
+   for i=1,last_total do if own((stock.GetMissionDetails(i))) then map[#map+1]=i end end
    return #map
+  end
+  local function ensure(i)
+   local total=tonumber(stock.GetNumMissions()) or 0
+   if S.tick~=last_tick or total~=last_total or not map[i] or map[i]>total or not own((stock.GetMissionDetails(map[i]))) then refresh() end
+   return map[i]
   end
   env.GetNumMissions=function() return refresh() end
   env.GetMissionDetails=function(i)
-   if not map[i] then refresh() end
-   if map[i] then return stock.GetMissionDetails(map[i]) end
+   local raw=ensure(i)
+   if raw then return stock.GetMissionDetails(raw) end
   end
   -- The map's mission manager reads each listed mission's objective, timeout and progress by the same index
   -- (menu_map.lua getMissionInfoHelper: GetMissionObjective(i)): it is the own list's index too (live 1 Dec, mission
@@ -2069,8 +2076,8 @@ function K.session(p)
   if type(stock.GetMissionObjective)=='function' then
    env.GetMissionObjective=function(i)
     if type(i)~='number' then return stock.GetMissionObjective(i) end
-    if not map[i] then refresh() end
-    if map[i] then return stock.GetMissionObjective(map[i]) end
+    local raw=ensure(i)
+    if raw then return stock.GetMissionObjective(raw) end
    end
   end
   S.own_missions=refresh
@@ -2101,6 +2108,10 @@ function K.session(p)
   -- M.offers). ' offer=<id>:<claimed|own|slotN>' on the apply's row, '' when the caller has no offer.
   function S.answer_offer(slot,actor)
    if not (C and env.GetMissionOfferDetails and env.ConvertStringToLuaID and gate.mpp_claim) then return '' end
+   -- Offer discovery filters GetCurrentMissionOffers by the active universe player (P_1 when unscoped), so
+   -- scan inside slot's scope when player 2+ answers a call while player 1 is in another sector.
+   local scoped=slot~=1 and gate.mpp_scope and gate.mpp_unscope
+   if scoped and gate.mpp_scope(slot)~=1 then return '' end
    local found
    pcall(function()
     for _,board in ipairs({true,false}) do
@@ -2116,6 +2127,7 @@ function K.session(p)
      end
     end
    end)
+   if scoped and gate.mpp_unscope(slot)~=1 then gate.ui_replay_fail('mpp_leave');return '' end
    if not found then return '' end
    local owner=tonumber(gate.mpp_owner(found)) or 0
    if owner==slot then return ' offer='..found..':own' end

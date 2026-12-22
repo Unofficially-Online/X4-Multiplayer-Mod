@@ -168,6 +168,39 @@ class MissionListTests(unittest.TestCase):
         self.assertIsNone(lua.eval('env.GetMissionObjective(3)'))
         self.assertEqual(lua.eval('(env.X4LAN_UI_REPLAY_STOCK.GetMissionObjective(1))'), 'p1 upkeep')   # the unwrapped reader
 
+    def test_details_and_objective_refresh_when_missions_shift_without_get_num_missions(self):
+        # If another player completes or takes a mission earlier in X4's list without this menu re-calling
+        # GetNumMissions(), GetMissionDetails(i) and GetMissionObjective(i) must not serve a stale map[i].
+        lua, g = base.lua_client()
+        lua.execute(WORLD)
+        lua.execute('''
+          MIS={{id=11,o='p1 upkeep'},{id=21,o='p2 upkeep'},{id=22,o='p2 pilots'}}
+          OWNERS={['11']=1,['21']=2,['22']=2}
+          env.GetNumMissions=function() return #MIS end
+          env.GetMissionDetails=function(i) return MIS[i].id,MIS[i].o end
+          env.GetMissionObjective=function(i) return MIS[i].o,-1 end
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7,slot_ships=function() return {} end,
+            mpp=true,own_slot=2,galaxy=function() return 'galaxy' end})
+          S.tick=100
+        ''')
+        self.assertEqual(lua.eval('env.GetNumMissions()'), 2)
+        self.assertEqual(lua.eval('(env.GetMissionDetails(1))'), 21)
+        self.assertEqual(lua.eval('(env.GetMissionObjective(1))'), 'p2 upkeep')
+        # P1 finishes mission 11 (list shrinks; P2's missions shift from raw 2,3 to raw 1,2) with no GetNumMissions() call.
+        lua.execute('table.remove(MIS,1)')
+        self.assertEqual(lua.eval('(env.GetMissionDetails(1))'), 21)
+        self.assertEqual(lua.eval('(env.GetMissionObjective(1))'), 'p2 upkeep')
+        self.assertEqual(lua.eval('(env.GetMissionObjective(2))'), 'p2 pilots')
+        # Same total length on the same tick, but a foreign mission moved into slot 2's cached raw index 1.
+        lua.execute("MIS={{id=12,o='p1 new'},{id=21,o='p2 upkeep'}};OWNERS['12']=1")
+        self.assertEqual(lua.eval('(env.GetMissionDetails(1))'), 21)
+        self.assertEqual(lua.eval('(env.GetMissionObjective(1))'), 'p2 upkeep')
+        self.assertIsNone(lua.eval('(env.GetMissionDetails(2))'))
+        # Next tick: same total length and same owner at raw index 2, but P2's missions reordered/replaced.
+        lua.execute("S.tick=101;MIS={{id=23,o='p2 new'},{id=12,o='p1 new'}};OWNERS['23']=2")
+        self.assertEqual(lua.eval('(env.GetMissionDetails(1))'), 23)
+        self.assertEqual(lua.eval('(env.GetMissionObjective(1))'), 'p2 new')
+
 class OffersCheckTests(unittest.TestCase):
     """mission_sweep.py offers: X4's own selection for every player, and every client's look at its offer list."""
 

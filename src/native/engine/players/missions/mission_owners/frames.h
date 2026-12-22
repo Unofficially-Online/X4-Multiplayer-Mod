@@ -156,8 +156,10 @@ static int mpp_switch_rows_text(char *out, size_t capacity) {
     }
     return (int)n;
 }
-/* Leave slot j's scope for a frame of slot k's (k 1: no scope after it); 1 when left. */
-static int mpp_switch_out(unsigned j, unsigned k) {
+/* Leave slot j's scope (and its open faction, if any) for a frame of slot k's (k 1: no scope after it);
+ * 1 when left, setting *sw_faction to MPP_FRAME_SWITCH_FACTION if slot j's faction was left. */
+static int mpp_switch_out(unsigned j, unsigned k, unsigned *sw_faction) {
+    *sw_faction = 0;
     const char *why = !mpp_switch_on                                                          ? "off"
                       : j < 2 || j > PILOT_SLOTS || j == k                                    ? "scope"
                       : !pslots[j].player                                                     ? "scope_player"
@@ -179,14 +181,21 @@ static int mpp_switch_out(unsigned j, unsigned k) {
         mpp_switch_row(k, j, "leave");
         return 0;
     }
+    if (mpp_faction_open == j) {
+        mpp_faction_leave(j);
+        *sw_faction = MPP_FRAME_SWITCH_FACTION;
+    }
     InterlockedIncrement64(&mpp_switched);
     mpp_switch_row(k, j, "switched");
     return 1;
 }
-/* The frame ends: the scope it left is entered again. */
+/* The frame ends: the scope (and outer faction, if any) it left is entered again. */
 static void mpp_switch_back(unsigned code) {
     const unsigned j = (code >> MPP_FRAME_OUTER_SHIFT) & 0xfu;
     if (j && !pstk_scope_slot && pslot_switch_enter(j)) {
+        if (code & MPP_FRAME_SWITCH_FACTION) {
+            mpp_faction_enter(j);
+        }
         return;
     }
     InterlockedIncrement64(&mpp_switch_back_fails);
@@ -275,11 +284,12 @@ static unsigned mpp_frame_enter_owner(void *cue) {
     if (k == 1) {
         unsigned sw = 0;
         if (scope) {
-            if (!owned || tree || !mpp_switch_out(scope, 1)) {
+            unsigned sw_faction = 0;
+            if (!owned || tree || !mpp_switch_out(scope, 1, &sw_faction)) {
                 return extra;
             }
             sw = MPP_FRAME_SWITCH | (scope << MPP_FRAME_OUTER_SHIFT) |
-                 (mpp_a1_enter(1) ? MPP_FRAME_SWITCH_A1 : 0u);
+                 (mpp_a1_enter(1) ? MPP_FRAME_SWITCH_A1 : 0u) | sw_faction;
         }
         ++mpp_depth1;
         spl_owner_enter(1);
@@ -300,7 +310,8 @@ static unsigned mpp_frame_enter_owner(void *cue) {
         return MPP_FRAME_OWNED | notice | extra | (mpp_faction_enter(k) ? MPP_FRAME_FACTION : 0u);
     }
     if (scope) {
-        if (!owned || notice || tree || !mpp_switch_out(scope, k)) {
+        unsigned sw_faction = 0;
+        if (!owned || notice || tree || !mpp_switch_out(scope, k, &sw_faction)) {
             InterlockedIncrement64(&mpp_conflicts);
             return extra;
         }
@@ -308,14 +319,14 @@ static unsigned mpp_frame_enter_owner(void *cue) {
         if (!pslot_switch_enter(k)) {
             InterlockedIncrement64(&mpp_refused);
             mpp_switch_row(k, scope, "owner_enter");
-            mpp_switch_back(scope << MPP_FRAME_OUTER_SHIFT);
+            mpp_switch_back((scope << MPP_FRAME_OUTER_SHIFT) | sw_faction);
             return extra;
         }
         InterlockedIncrement64(&mpp_entered);
         ++mpp_depth;
         spl_owner_enter(k);
         return k | MPP_FRAME_OWNED | MPP_FRAME_SWITCH | (scope << MPP_FRAME_OUTER_SHIFT) | extra |
-               (mpp_faction_enter(k) ? MPP_FRAME_FACTION : 0u);
+               (mpp_faction_enter(k) ? MPP_FRAME_FACTION : 0u) | sw_faction;
     }
     /* No player of slot k yet, not seated (no store to enter), or inside X4's PlayerController update
      * reentry guard (R-K63G/R-GHJS: synchronous ObjectSignalledEvent from player_controller.environment). */

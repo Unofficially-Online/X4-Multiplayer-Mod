@@ -185,11 +185,14 @@ fn enter_owner(cue_at: Address) -> u32 {
     if k == 1 {
         let mut switch = 0;
         if scope != 0 {
-            if !owned || tree != 0 || !switch_out(scope, 1) {
+            if !owned || tree != 0 {
                 return extra;
             }
+            let Some(sw_faction) = switch_out(scope, 1) else {
+                return extra;
+            };
             let a1 = if a1_enter(true) != 0 { FRAME_SWITCH_A1 } else { 0 };
-            switch = FRAME_SWITCH | (scope << FRAME_OUTER_SHIFT) | a1;
+            switch = FRAME_SWITCH | (scope << FRAME_OUTER_SHIFT) | a1 | sw_faction;
         }
         STATE.depth1.bump();
         c_api::speech_owner_enter(1);
@@ -207,22 +210,26 @@ fn enter_owner(cue_at: Address) -> u32 {
         return FRAME_OWNED | notice | extra | faction;
     }
     if scope != 0 {
-        if !owned || notice != 0 || tree != 0 || !switch_out(scope, k) {
+        if !owned || notice != 0 || tree != 0 {
             count(&STATE.counts.conflicts);
             return extra;
         }
+        let Some(sw_faction) = switch_out(scope, k) else {
+            count(&STATE.counts.conflicts);
+            return extra;
+        };
         // Slot k's refused (counted): back in the scope it was heard in.
         if c_api::slot_switch_enter(k) == 0 {
             count(&STATE.counts.refused);
             switch_rows_write::log_row(k, scope, CText::of(c"owner_enter"));
-            switch_back(scope << FRAME_OUTER_SHIFT);
+            switch_back((scope << FRAME_OUTER_SHIFT) | sw_faction);
             return extra;
         }
         count(&STATE.counts.entered);
         STATE.depth.bump();
         c_api::speech_owner_enter(k);
         let faction = if faction_enter(k) { FRAME_FACTION } else { 0 };
-        return k | FRAME_OWNED | FRAME_SWITCH | (scope << FRAME_OUTER_SHIFT) | extra | faction;
+        return k | FRAME_OWNED | FRAME_SWITCH | (scope << FRAME_OUTER_SHIFT) | extra | faction | sw_faction;
     }
     // No player of slot k yet, not seated (no store to enter), or inside X4's PlayerController update
     // reentry guard (R-K63G/R-GHJS: synchronous ObjectSignalledEvent from player_controller.environment):

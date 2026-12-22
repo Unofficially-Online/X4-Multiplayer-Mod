@@ -2658,6 +2658,7 @@ int64_t x4mpp_const_MPP_FRAME_SHOWN(void);
 int64_t x4mpp_const_MPP_FRAME_AI_SHOW_SHIFT(void);
 int64_t x4mpp_const_MPP_FRAME_OUTER_SHIFT(void);
 int64_t x4mpp_const_MPP_FRAME_PRES(void);
+int64_t x4mpp_const_MPP_FRAME_SWITCH_FACTION(void);
 int64_t x4mpp_const_MPP_SWITCH_ROWS(void);
 int64_t x4mpp_const_MPP_AI_ABOARD_DEPTH(void);
 int64_t x4mpp_const_MPP_MISSIONS_MAX(void);
@@ -29381,6 +29382,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4mpp_const_MPP_FRAME_PRES() != X4_RUST_CONST_BITS(MPP_FRAME_PRES)) {
         printf("rust shells: players/missions/mission_owners: MPP_FRAME_PRES differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_FRAME_SWITCH_FACTION() != X4_RUST_CONST_BITS(MPP_FRAME_SWITCH_FACTION)) {
+        printf("rust shells: players/missions/mission_owners: MPP_FRAME_SWITCH_FACTION differs from C's\n");
         abort();
     }
     ++checked;
