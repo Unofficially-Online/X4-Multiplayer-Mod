@@ -96,21 +96,6 @@ static uint64_t lxp_precollect_us;
 #undef __finally
 #undef read_local
 #undef LONG
-static void lxp_precollect(unsigned char *manager) {
-    lxp_precollect_ok = 0;
-    lxp_precollect_count = 0;
-    lxp_precollect_skipped = 0;
-    lxp_precollect_us = 0;
-    if (!(path_det_mask & PATH_DET_REFRESH_BIT) || !manager) {
-        return;
-    }
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
-    lxp_precollect_ok = path_det_collect(manager, X4P(PATH_DET_NAV_VTABLE), &lxp_precollect_count,
-                                         &lxp_precollect_skipped);
-    QueryPerformanceCounter(&t1);
-    lxp_precollect_us = path_det_elapsed_us(t0, t1);
-}
 static int path_det_frame(unsigned char *manager) {
     void *refresh = lx_nrw_walk_refresh();
     return path_det_refresh_frame((path_det_refresh_fn)(refresh ? refresh : (void *)X4P(PATH_DET_REFRESH)),
@@ -251,8 +236,10 @@ static void lxp_path_release(void *semaphore, unsigned count) {
         *gate_tls_rng(base) = lockstep_seed(LX_SEED_DOMAIN, stats.issued, 0, 0, 0, 0);
         ++rng_seeds;
     }
-    /* Overlap path_det_collect on MoveWorker while Pathing Manager + JobThreads execute the pathing pass. */
-    lxp_precollect(manager);
+    /* Do NOT walk Pathing Manager batch lists concurrently during the pass: JobThreads /
+     * Pathing Manager can migrate agents between batches mid-pass, causing stage=duplicate
+     * (reason=79) or missed stamps. Always collect after the pathing join in path_det_frame. */
+    lxp_precollect_ok = 0;
     /* The pass is done when its token arrives; replace exactly that token for the engine's join. */
     unsigned char *done = manager + LXP_DONE_SEMAPHORE;
     int waited = ((lxp_timed_wait_fn)(void *)LX(LX_SEM_TIMED_WAIT_VA))(done, LXP_JOIN_TIMEOUT_MS);
