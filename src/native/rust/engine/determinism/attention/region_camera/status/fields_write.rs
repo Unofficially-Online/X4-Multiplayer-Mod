@@ -1,16 +1,18 @@
 //! The frame, calls, shape and probe counters in the mandatory part of the row.
 use core::sync::atomic::Ordering::Relaxed;
 
-use x4::Row;
+use x4::data::camera;
+use x4::{Address, Row};
 
 use super::super::c_api::{self, probe_calls, stub_calls};
-use super::super::slots_locate::manager_camera;
+use super::super::slots_locate::{manager_camera, manager2_camera};
 use super::super::standin_answers_get::{CONTEXT_CALL, two_sectors};
 use super::super::state::{PARTS, STATE};
 use super::super::types::{
     HWROW_CALL, SHAPE_INTERVAL_CALL, SHAPE_UPDATE_CALL, SOUND_CALL, XS_DISTANCE_CALL, XS_EXTERNAL_CALL,
     XS_TARGET_CALL,
 };
+use super::super::world_watch::standin;
 
 /// The frame before the first update is reported as zero.
 pub fn frame(row: &mut Row<'_>) {
@@ -100,12 +102,30 @@ pub fn probes(row: &mut Row<'_>, walk: [u64; 3]) {
     next(row, probe_calls(12, 2));
 }
 
-/// Two sectors use the additional count, otherwise check the manager slot only with a page.
+/// Active stand-in count: 2 + extra when in two sectors or when policy has 2+ distinct stand-ins in one sector.
 fn standins() -> u32 {
     if two_sectors() {
         return 2u32.wrapping_add(STATE.more.load(Relaxed) as u32);
     }
-    u32::from(!c_api::page().is_null() && manager_camera().load_plain::<usize>() != 0)
+    if c_api::page().is_null() {
+        return 0;
+    }
+    let cam0 = Address::new(manager_camera().load_plain::<usize>());
+    if cam0.is_null() {
+        return 0;
+    }
+    if c_api::policy() != 0 {
+        let cam1 = standin(manager2_camera());
+        if !cam1.is_null() && !c_api::vp2_sector().is_null() {
+            let vp0 = cam0.offset(camera::ANCHOR).load_plain::<usize>();
+            let vp1 = cam1.offset(camera::ANCHOR).load_plain::<usize>();
+            let more = STATE.more.load(Relaxed);
+            if more > 0 || (vp0 != 0 && vp1 != 0 && vp0 != vp1) {
+                return 2u32.wrapping_add(more as u32);
+            }
+        }
+    }
+    1
 }
 
 /// Highway movement, sound and the coverage of the current stand-ins.
