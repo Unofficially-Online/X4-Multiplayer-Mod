@@ -57475,6 +57475,12 @@ void x4pnat_c_stock_pins_checked(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_NATIVE
+void x4pnat_c_stock_settings_hold(void);
+void x4pnat_c_stock_settings_hold(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_NATIVE
 void x4pnat_c_stock_slot(void);
 void x4pnat_c_stock_slot(void) {
     __builtin_trap();

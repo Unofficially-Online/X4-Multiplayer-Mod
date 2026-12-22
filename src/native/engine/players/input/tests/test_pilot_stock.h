@@ -1129,6 +1129,68 @@ static void test_pilot_stock(void) {
         pstk_settings_after_ui();
         assert(pstk_settings_using(region) != fp);
         region[0x2f4b9bf] ^= 1; /* no session: X4's own */
+        /* Lobby-modified control options before an in-place start: canonical session values are enforced on the
+         * first hold (and from tick 1 of pnat_pass, before slot seating and before go_live), matching a clean
+         * client's receipt fingerprint while leaving own options and mod game parameters untouched. */
+        {
+            const uint32_t saved_cfg = *(uint32_t *)(config + 0x68);
+            const unsigned char saved_mode = region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE];
+            const unsigned char saved_force = region[X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR];
+            pstk_own_options = 1;
+            const uint64_t clean_fp = pstk_settings_using(region);
+            /* Dirty every user-editable session option/input as if changed in the Lobby Options menu. */
+            region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0;
+            region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] = 1;
+            region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] = 0;
+            region[X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST] = 1;
+            input[0x905b] = 1;
+            input[0x905c] = 0;
+            *(uint32_t *)(input + 0x912c) = 2u;
+            /* Own options must NOT be overwritten when pstk_own_options == 1. */
+            region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE] = 2;
+            region[X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR] = 1;
+            assert(pstk_settings_using(region) != clean_fp);
+            pstk_held_set = 0;
+            pstk_held_back = 0;
+            pstk_held_last = "-";
+            pstk_settings_hold(region);
+            assert(pstk_held_set == 1 && pstk_held_back == 0);
+            assert(region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
+                   region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 0 &&
+                   region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 1 &&
+                   region[X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST] == 0 && input[0x905b] == 0 &&
+                   input[0x905c] == 1 && *(uint32_t *)(input + 0x912c) == 0u);
+            assert(region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE] == 2 &&
+                   region[X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR] == 1);
+            assert(pstk_settings_using(region) == clean_fp);
+            /* Custom game_parameters (e.g. from a mod's parameters.xml) are preserved and held. */
+            *(uint32_t *)(config + 0x68) = 0x3f400000u;
+            pstk_held_set = 0;
+            pstk_settings_hold(region);
+            assert(*(uint32_t *)(config + 0x68) == 0x3f400000u);
+            *(uint32_t *)(config + 0x68) = saved_cfg;
+            /* pnat_pass enforces canonical defaults on tick 1 (before take=7 and before go_live=8),
+             * and reverts any toggle on tick 2 before simulation steps. */
+            region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0;
+            region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] = 1;
+            region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] = 0;
+            pstk_held_set = 0;
+            pstk_held_back = 0;
+            pstk_held_last = "-";
+            assert(pnat_pass(1, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock));
+            assert(pstk_held_set == 1 && pstk_held_back == 0 &&
+                   region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
+                   region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 0 &&
+                   region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 1 &&
+                   pstk_settings_using(region) == clean_fp);
+            region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0;
+            assert(pnat_pass(2, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock));
+            assert(region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 && pstk_held_back == 1 &&
+                   !strcmp(pstk_held_last, "Auto roll"));
+            region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE] = saved_mode;
+            region[X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR] = saved_force;
+            pstk_own_options = 0;
+        }
         pnat_live = live;
         pnat_base = was_base;
         pstk_held_set = 0;

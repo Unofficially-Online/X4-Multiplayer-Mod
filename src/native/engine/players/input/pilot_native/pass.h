@@ -183,6 +183,10 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
     if (pnat_mode == PNAT_MODE_STOCK) {
         hown_frame();
     }
+    /* Enforce canonical session control options from tick 1 (before slot seating and flight physics). */
+    if (pnat_mode == PNAT_MODE_STOCK && tick <= pilot_stop) {
+        pstk_settings_hold(pnat_base);
+    }
     /* A failure found outside the pass stops here, on the frame thread, with its own stage and reason. */
     if (pnat_mode == PNAT_MODE_STOCK && pnat_failed && pnat_fail_stage) {
         return pnat_fail(pnat_fail_stage);

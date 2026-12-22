@@ -235,6 +235,9 @@ pub fn pass(tick: u64, controller: Address, controls: Controls) -> bool {
     if stock() {
         c_api::head_frame();
     }
+    if stock() && tick <= pilot_stop() {
+        c_api::stock_settings_hold();
+    }
     if !slot_modules(tick, controller) {
         return false;
     }
