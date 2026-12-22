@@ -15081,6 +15081,10 @@ X4_API void x4pnat_c_stock_local_drain(void);
 X4_API void x4pnat_c_stock_local_drain(void) {
     pstk_local_drain();
 }
+X4_API void x4pnat_c_stock_settings_hold(void);
+X4_API void x4pnat_c_stock_settings_hold(void) {
+    pstk_settings_hold(pnat_base);
+}
 X4_API int x4pnat_c_stock_frame_c(uint64_t tick, const char **why);
 X4_API int x4pnat_c_stock_frame_c(uint64_t tick, const char **why) {
     (void)tick;

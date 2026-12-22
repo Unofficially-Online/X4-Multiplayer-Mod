@@ -24,6 +24,7 @@ static int lua_pilot_stock(lua_State *L) {
              floor(slots) == slots && slots >= 1 && slots < (double)(1u << PILOT_SLOTS);
     if (ok && (ok = pnat_arm_stock((int)capture, (unsigned)slots)) != 0) {
         pstk_own_options = own == 1;
+        pstk_settings_hold(pnat_base);
     }
     p_lua_pushnumber(L, ok);
     if (ok) {

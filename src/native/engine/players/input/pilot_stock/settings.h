@@ -47,7 +47,7 @@ static const struct {
 /* X4's input object and its configuration. */
 static int pstk_settings_objects(unsigned char *base, unsigned char **input, unsigned char **config) {
     *input = *config = NULL;
-    return sample_read(X4B(base, 0x6cf1560), input, 8) && *input &&
+    return base && sample_read(X4B(base, 0x6cf1560), input, 8) && *input &&
            sample_read(X4B(base, 0x6cf1538), config, 8) && *config;
 }
 
@@ -60,6 +60,32 @@ static unsigned char pstk_held_values[PSTK_HELD][8];
 static int pstk_held_set;
 static volatile LONG64 pstk_held_back; /* values put back */
 static const char *pstk_held_last = "-"; /* the last one's name */
+/* Canonical session byte for user-editable control options and input fields (verified in X4.exe 9.00 &
+ * 634655: autoroll=1, stopshipinmenu=0 [FORCED], collisionassist=1, toggleboost2=0, invert_mouse_yaw=0,
+ * invert_mouse_roll=1, yaw_into_roll=0). Aim assist and shoot-at-cursor are own options (pstk_own_option)
+ * and configuration fields come from parameters.xml (mod-symmetric), so those keep their read values. */
+static int pstk_canonical_byte(unsigned i, unsigned char *out) {
+    if (i < PSTK_COUNT(pstk_options)) {
+        switch (pstk_options[i]) {
+        case X4_RVA_OPTIONS_OPTION_AUTOROLL:
+        case X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST:
+            *out = 1;
+            return 1;
+        case X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS:
+        case X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST:
+            *out = 0;
+            return 1;
+        default:
+            return 0;
+        }
+    }
+    i -= PSTK_COUNT(pstk_options);
+    if (i < PSTK_COUNT(pstk_input_fields)) {
+        *out = pstk_input_fields[i] == 0x905cu ? 1u : 0u;
+        return 1;
+    }
+    return 0;
+}
 static unsigned pstk_held_field(unsigned char *base, unsigned char *input, unsigned char *config, unsigned i,
                                 unsigned char **at) {
     if (i < PSTK_COUNT(pstk_options)) {
@@ -92,7 +118,15 @@ static void pstk_settings_hold(unsigned char *base) {
             continue;
         }
         if (!pstk_held_set) {
-            memcpy(pstk_held_values[i], now, size);
+            unsigned char canonical = 0;
+            if (pstk_canonical_byte(i, &canonical)) {
+                pstk_held_values[i][0] = canonical;
+                if (now[0] != canonical) {
+                    *at = canonical;
+                }
+            } else {
+                memcpy(pstk_held_values[i], now, size);
+            }
         } else if (memcmp(pstk_held_values[i], now, size)) {
             memcpy(at, pstk_held_values[i], size);
             pstk_held_last = pstk_held_names[i];
