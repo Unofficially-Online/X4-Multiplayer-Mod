@@ -1125,6 +1125,8 @@ class HostJob(netplay.Job):
         rejoin_slots = netkit.rejoin_slots_of(total, opened) if (pending and joinable) else (rejoin_of(files) if not pending else ())
         if joinable and only:
             raise netplay.JobFailed(netplay.SLOTS_RELAY_REFUSAL, netplay.SLOTS_RELAY_HELP)
+        bg_echo = None
+        bg_pings = None
         if (opened and not own_relay) or only:   # the master's relay: nothing reaches this PC from outside, no ports to open
             mapping, direct = None, False
             network = {'mode': 'relay', 'mapping': 'none', 'public_ip_known': False}
@@ -1139,6 +1141,33 @@ class HostJob(netplay.Job):
                 mapping, reach = None, {}
             else:
                 self.show('preparing', 'Opening the game\'s ports on the router...')
+                # Overlap master echo ping & relay site pings with port mapping + reachability probe on cold starts.
+                if not self.resync_round() and self.net.get('nat') is not None:
+                    bg_echo = {'done': threading.Event(), 'result': None, 'dt': 0.0, 'error': None}
+                    bg_pings = {'done': threading.Event(), 'result': None, 'dt': 0.0, 'error': None}
+
+                    def _run_echo():
+                        t0 = time.monotonic()
+                        try:
+                            bg_echo['result'] = self.flow.master_ping(master)
+                        except BaseException as err:   # noqa: BLE001
+                            bg_echo['error'] = err
+                        finally:
+                            bg_echo['dt'] = time.monotonic() - t0
+                            bg_echo['done'].set()
+
+                    def _run_pings():
+                        t0 = time.monotonic()
+                        try:
+                            bg_pings['result'] = netplay.site_pings(master, self.net, self.flow.log)
+                        except BaseException as err:   # noqa: BLE001
+                            bg_pings['error'] = err
+                        finally:
+                            bg_pings['dt'] = time.monotonic() - t0
+                            bg_pings['done'].set()
+
+                    threading.Thread(target=_run_echo, name='x4mp-host-echo', daemon=True).start()
+                    threading.Thread(target=_run_pings, name='x4mp-host-pings', daemon=True).start()
                 mapping, reach = self.ports_and_probe(master, port, tcp_port)
             direct = bool(reach.get('tcp') and reach.get('udp'))
             if joinable and not direct:   # the master would fall back to its relay, which does not run rejoin slots
@@ -1163,6 +1192,13 @@ class HostJob(netplay.Job):
         if kept is not None and kept.echo is not None:
             known, ping = kept.echo
             self.net_row('echo ping', 0, 'reused')
+        elif bg_echo is not None:
+            bg_echo['done'].wait()
+            if bg_echo['error'] is not None:
+                raise bg_echo['error']
+            known, ping = bg_echo['result']
+            self.net_row('echo ping', bg_echo['dt'], 'redone')
+            self.net_note(echo=(known, ping))
         else:
             began = time.monotonic()
             known, ping = self.flow.master_ping(master)
@@ -1184,6 +1220,15 @@ class HostJob(netplay.Job):
             pings = dict(kept.pings)
             self.net_row('site pings', 0, 'reused')
             perflog.record('host', 'site_pings', 0.0, reused=True, sites=len(pings))
+        elif bg_pings is not None:
+            bg_pings['done'].wait()
+            if bg_pings['error'] is not None:
+                raise bg_pings['error']
+            pings = bg_pings['result']
+            dt = bg_pings['dt']
+            self.net_row('site pings', dt, 'redone')
+            perflog.record('host', 'site_pings', dt * 1000.0, reused=False, sites=len(pings or ()))
+            self.net_note(pings=dict(pings or {}))
         else:
             began = time.monotonic()
             pings = netplay.site_pings(master, self.net, self.flow.log)
@@ -1395,6 +1440,20 @@ class HostJob(netplay.Job):
                 return kept.mapping, dict(kept.reach)
             self.flow.log('resync net: the kept port mapping did not renew: mapped and probed again')
             kept.drop()
+        nat_mod = self.net.get('nat')
+        cache_key = _nat_cache_key(nat_mod, port, tcp_port) if (on and nat_mod is not None) else None
+        if cache_key is not None:
+            now_m = time.monotonic()
+            with _NAT_NEGATIVE_CACHE_LOCK:
+                cached_entry = _NAT_NEGATIVE_CACHE.get(cache_key)
+            if cached_entry is not None and now_m - cached_entry[0] <= NAT_NEGATIVE_CACHE_TTL_S:
+                cached_reach = dict(cached_entry[1])
+                self.net_row('port mapping', 0.0, 'cached')
+                self.net_row('probe', 0.0, 'cached')
+                perflog.record('host', 'port_mapping', 0.0, reused=True, cached=True, mapped=False)
+                perflog.record('host', 'net_probe', 0.0, reused=True, cached=True, direct=False)
+                self.adopt_net(netkeep.Kept((port, tcp_port), None, None, self.mapping_release, reach=cached_reach))
+                return None, cached_reach
         began = time.monotonic()
         mapping, stop = self.map_ports(port, tcp_port, keep=on)
         dt_map = time.monotonic() - began
@@ -1404,8 +1463,14 @@ class HostJob(netplay.Job):
         reach = self.reachable(master, port, tcp_port)
         dt_probe = time.monotonic() - began
         self.net_row('probe', dt_probe, 'redone')
-        perflog.record('host', 'net_probe', dt_probe * 1000.0, reused=False,
-                       direct=bool(reach.get('tcp') and reach.get('udp')))
+        direct = bool(reach.get('tcp') and reach.get('udp'))
+        perflog.record('host', 'net_probe', dt_probe * 1000.0, reused=False, direct=direct)
+        if cache_key is not None:
+            with _NAT_NEGATIVE_CACHE_LOCK:
+                if mapping is None and not direct:
+                    _NAT_NEGATIVE_CACHE[cache_key] = (time.monotonic(), dict(reach))
+                else:
+                    _NAT_NEGATIVE_CACHE.pop(cache_key, None)
         if on:
             self.adopt_net(netkeep.Kept((port, tcp_port), mapping, stop, self.mapping_release, reach=reach))
         return mapping, reach
@@ -2690,6 +2755,40 @@ def too_large_lines(saved, packed, cap):
     limit = f': the master server takes at most {mib(cap)}' if cap else ''
     return (f'The saved game is too large for the master server ({sizes}){limit}.',
             'Host it on the local network (LAN), where the save goes from this PC to the players directly.')
+
+
+# Process-local cache of negative NAT + reachability results keyed by (id(nat), gateway_ip, local_ip, port, tcp_port).
+# Avoids repeating a silent-router port-map + probe wait on re-hosts / cancel+reopen within the same launcher process.
+NAT_NEGATIVE_CACHE_TTL_S = 300.0
+_NAT_NEGATIVE_CACHE_LOCK = threading.Lock()
+_NAT_NEGATIVE_CACHE = {}   # key -> (monotonic_at, reach_dict)
+
+
+def clear_nat_cache():
+    """Clear the process-local host NAT/probe negative cache (for tests or network changes)."""
+    with _NAT_NEGATIVE_CACHE_LOCK:
+        _NAT_NEGATIVE_CACHE.clear()
+
+
+def _nat_cache_key(nat, port, tcp_port):
+    """(id(nat), gateway_ip, local_ip, port, tcp_port) when nat exposes gateway discovery, else None."""
+    gw_fn = getattr(nat, 'default_gateway', None)
+    if not callable(gw_fn):
+        return None
+    try:
+        gw = gw_fn()
+    except OSError:
+        return None
+    if not gw:
+        return None
+    local_ip = ''
+    ip_fn = getattr(nat, 'local_ip_towards', None)
+    if callable(ip_fn):
+        try:
+            local_ip = ip_fn((gw, getattr(nat, 'PCP_PORT', 5351)))
+        except OSError:
+            local_ip = ''
+    return (id(nat), gw, local_ip, int(port), int(tcp_port))
 
 
 def release_mapping(mapping, log):

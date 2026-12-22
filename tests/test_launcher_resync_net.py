@@ -161,6 +161,34 @@ class ResyncNetTest(unittest.TestCase):
         self.assertTrue(nat.mappings[0].released)
         self.assertIs(mapping, nat.mappings[1])
 
+    def test_negative_nat_result_is_cached_across_rehosts_on_same_gateway(self):
+        nethost.clear_nat_cache()
+        self.addCleanup(nethost.clear_nat_cache)
+        nat = CountingNat(map_ok=False, reachable=False)
+        gw = ['192.168.1.1']
+        nat.default_gateway = lambda: gw[0]
+        nat.local_ip_towards = lambda addr: '192.168.1.50'
+        first = job(nat)
+        with mock.patch.object(nat, 'map_ports', wraps=nat.map_ports) as map_spy:
+            m1, r1 = first.ports_and_probe(object(), *PORTS)
+            self.assertIsNone(m1)
+            self.assertFalse(r1['tcp'])
+            self.assertEqual(map_spy.call_count, 1)
+            self.assertEqual(nat.probes, 1)
+            # Second Host click on the same gateway + LAN IP hits the 0 ms cache!
+            second = job(nat)
+            m2, r2 = second.ports_and_probe(object(), *PORTS)
+            self.assertIsNone(m2)
+            self.assertFalse(r2['tcp'])
+            self.assertEqual(map_spy.call_count, 1)
+            self.assertEqual(nat.probes, 1)
+            # Switching gateway invalidates the cache immediately.
+            gw[0] = '10.0.0.1'
+            third = job(nat)
+            third.ports_and_probe(object(), *PORTS)
+            self.assertEqual(map_spy.call_count, 2)
+            self.assertEqual(nat.probes, 2)
+
     def test_a_kept_set_up_nobody_takes_is_released_after_park_s(self):
         nat = CountingNat()
         first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)

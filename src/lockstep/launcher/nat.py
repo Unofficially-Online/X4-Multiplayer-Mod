@@ -111,7 +111,53 @@ ECHO_ATTEMPTS = 3
 ECHO_NONCE_HEX = 16
 PROBE_GRACE = 0.5
 TCP_STAND_IN_BACKLOG = 4
+# SSDP_POLL_INTERVAL is shorter so a cancelled background discovery exits promptly once PCP succeeds.
 POLL_INTERVAL = 0.2
+SSDP_POLL_INTERVAL = 0.05
+# Default per-protocol discovery timeout (local LAN routers answer in <20 ms; 1.5 s covers 3 PCP retries / 2 SSDP sends).
+DEFAULT_MAP_TIMEOUT = 1.5
+# After client.probe() returns, the master has ALREADY sent its UDP probe datagram before replying over HTTP.
+# Wait PROBE_GRACE when TCP succeeded (in-flight UDP jitter), or PROBE_TCP_FAIL_GRACE when TCP already failed.
+PROBE_TCP_FAIL_GRACE = 0.15
+# Process-local cache TTL (seconds) for gateway method hints and negative discovery results on the current network.
+NAT_CACHE_TTL = 300.0
+_NAT_CACHE_LOCK = threading.Lock()
+_METHOD_HINT_CACHE = {}   # (gateway_ip, local_ip) -> (monotonic_at, method_str)
+
+
+def clear_cache():
+    """Clear process-local NAT gateway method hints (for tests or network resets)."""
+    with _NAT_CACHE_LOCK:
+        _METHOD_HINT_CACHE.clear()
+
+
+def _network_identity(gateway_ip):
+    """(gateway_ip, local_ip) identifying the current LAN route, or None if no gateway is known."""
+    if not gateway_ip:
+        return None
+    try:
+        local_ip = local_ip_towards((gateway_ip, PCP_PORT))
+    except OSError:
+        local_ip = ''
+    return (gateway_ip, local_ip)
+
+
+def _cached_method_hint(net_id, now=None):
+    if net_id is None:
+        return None
+    now = time.monotonic() if now is None else now
+    with _NAT_CACHE_LOCK:
+        entry = _METHOD_HINT_CACHE.get(net_id)
+    if entry is None or now - entry[0] > NAT_CACHE_TTL:
+        return None
+    return entry[1]
+
+
+def _remember_method_hint(net_id, method):
+    if net_id is None or not method:
+        return
+    with _NAT_CACHE_LOCK:
+        _METHOD_HINT_CACHE[net_id] = (time.monotonic(), method)
 
 
 class MappingRefused(Exception):
@@ -783,12 +829,12 @@ def _send_searches(sockets, target):
                 pass
 
 
-def discover_igds(timeout, target=None, interfaces=None):
+def discover_igds(timeout, target=None, interfaces=None, *, cancel=None):
     """LOCATION URLs of the Internet gateway devices that answer an SSDP search, in the order they answered.
 
     The search goes out from every interface (IP_MULTICAST_IF): on a PC with several networks the router may be on
     any of them. It is sent again halfway through if nobody answered (UDP loss); after the first answer the others
-    have SSDP_ANSWER_GRACE seconds."""
+    have SSDP_ANSWER_GRACE seconds. If `cancel` (a threading.Event) is set, stops promptly."""
     target = target or SSDP_MULTICAST
     sockets = []
     for source in _ssdp_sources(target, interfaces):
@@ -798,18 +844,23 @@ def discover_igds(timeout, target=None, interfaces=None):
             continue
     locations = []
     try:
+        if cancel is not None and cancel.is_set():
+            return locations
         _send_searches(sockets, target)
         started = time.perf_counter()
         deadline = started + timeout
         resent = False
+        poll = SSDP_POLL_INTERVAL if cancel is not None else POLL_INTERVAL
         while sockets:
+            if cancel is not None and cancel.is_set():
+                break
             now = time.perf_counter()
             if now >= deadline:
                 break
             if not resent and not locations and now >= started + timeout / 2:
                 _send_searches(sockets, target)
                 resent = True
-            readable, _, _ = select.select(sockets, [], [], min(POLL_INTERVAL, deadline - now))
+            readable, _, _ = select.select(sockets, [], [], min(poll, deadline - now))
             for sock in readable:
                 try:
                     data, source = sock.recvfrom(REPLY_MAX * 2)
@@ -947,13 +998,15 @@ def _map_with(backend, udp_port, tcp_port, lease, extra_tcp_ports=()):
     return Mapping(backend, entries)
 
 
-def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons, extra_tcp_ports=()):
-    locations = discover_igds(timeout, _address(ssdp, SSDP_MULTICAST[1]), interfaces)
+def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons, extra_tcp_ports=(),
+                   locations=None):
+    if locations is None:
+        locations = discover_igds(timeout, _address(ssdp, SSDP_MULTICAST[1]), interfaces)
     if not locations:
         reasons.append('upnp: no gateway answered the search')
         return None
     # The device on the default gateway first: on a PC with several networks that is the router to the internet.
-    locations.sort(key=lambda location: urllib.parse.urlsplit(location).hostname != gateway_ip)
+    locations = sorted(locations, key=lambda location: urllib.parse.urlsplit(location).hostname != gateway_ip)
     for location in locations[:IGD_TRIES_MAX]:
         try:
             status, description = _http_request(location, 'GET', timeout, limit=DESCRIPTION_MAX)
@@ -975,50 +1028,90 @@ def _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway
     return None
 
 
-def map_ports(udp_port, tcp_port, lease=3600, timeout=3.0, log=None, *, gateway=None, ssdp=None, interfaces=None,
-              methods=METHODS, state_file=STATE_FILE, reasons=None, extra_tcp_ports=()):
-    """Maps UDP udp_port and TCP tcp_port (plus optional extra_tcp_ports) on the router (PCP, NAT-PMP, UPnP IGD)."""
+def map_ports(udp_port, tcp_port, lease=3600, timeout=DEFAULT_MAP_TIMEOUT, log=None, *, gateway=None, ssdp=None,
+              interfaces=None, methods=METHODS, state_file=STATE_FILE, reasons=None, extra_tcp_ports=()):
+    """Maps UDP udp_port and TCP tcp_port (plus optional extra_tcp_ports) on the router (PCP, NAT-PMP, UPnP IGD).
+
+    Runs read-only UPnP SSDP discovery concurrently with PCP so a silent gateway waits max(timeout) instead of
+    2 * timeout while preserving strict PCP > NAT-PMP > UPnP preference and deterministic refusal reasons."""
     say = log or (lambda text: None)
     reasons = reasons if reasons is not None else []
+    explicit_targets = gateway is not None or ssdp is not None or interfaces is not None
     gateway_address = _address(gateway, PCP_PORT)
     if gateway_address is None:
         found = default_gateway()
         gateway_address = (found, PCP_PORT) if found else None
     gateway_ip = gateway_address[0] if gateway_address else None
+    net_id = None if explicit_targets else _network_identity(gateway_ip)
+    hint = _cached_method_hint(net_id) if net_id is not None else None
     store = NonceStore(state_file)
     natpmp_worth_trying = 'pcp' not in methods
     mapping = None
-    if 'pcp' in methods:
-        if gateway_address is None:
-            reasons.append('pcp: no default gateway')
-        else:
-            try:
-                mapping = _map_with(PcpBackend(gateway_address, timeout, store), udp_port, tcp_port, lease,
-                                    extra_tcp_ports=extra_tcp_ports)
-            except MappingRefused as refusal:
-                reasons.append(f'pcp: {refusal.reason}')
-                natpmp_worth_trying = refusal.version0
-            except OSError as error:
-                reasons.append(f'pcp: {error}')
-    if mapping is None and 'natpmp' in methods:
-        if gateway_address is None:
-            reasons.append('natpmp: no default gateway')
-        elif not natpmp_worth_trying:
-            reasons.append('natpmp: skipped (the gateway did not answer PCP as a NAT-PMP router)')
-        else:
-            try:
-                mapping = _map_with(NatPmpBackend(gateway_address, timeout), udp_port, tcp_port, lease,
-                                    extra_tcp_ports=extra_tcp_ports)
-            except MappingRefused as refusal:
-                reasons.append(f'natpmp: {refusal.reason}')
-            except OSError as error:
-                reasons.append(f'natpmp: {error}')
-    if mapping is None and 'upnp' in methods:
+
+    # Fast path: if this gateway+LAN already succeeded with UPnP recently, try UPnP first without waiting on silent PCP.
+    if hint == 'upnp' and 'upnp' in methods and not explicit_targets:
         mapping = _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons,
                                  extra_tcp_ports=extra_tcp_ports)
+
+    # Start read-only UPnP SSDP discovery concurrently with PCP so both complete within one timeout window.
+    ssdp_cancel = None
+    ssdp_thread = None
+    ssdp_found = []
+    if mapping is None and 'pcp' in methods and 'upnp' in methods:
+        ssdp_cancel = threading.Event()
+        ssdp_target = _address(ssdp, SSDP_MULTICAST[1])
+
+        def _discover():
+            try:
+                ssdp_found.extend(discover_igds(timeout, ssdp_target, interfaces, cancel=ssdp_cancel))
+            except OSError:
+                pass
+
+        ssdp_thread = threading.Thread(target=_discover, name='x4mp-ssdp-discover', daemon=True)
+        ssdp_thread.start()
+
+    try:
+        if mapping is None and 'pcp' in methods:
+            if gateway_address is None:
+                reasons.append('pcp: no default gateway')
+            else:
+                try:
+                    mapping = _map_with(PcpBackend(gateway_address, timeout, store), udp_port, tcp_port, lease,
+                                        extra_tcp_ports=extra_tcp_ports)
+                except MappingRefused as refusal:
+                    reasons.append(f'pcp: {refusal.reason}')
+                    natpmp_worth_trying = refusal.version0
+                except OSError as error:
+                    reasons.append(f'pcp: {error}')
+        if mapping is None and 'natpmp' in methods:
+            if gateway_address is None:
+                reasons.append('natpmp: no default gateway')
+            elif not natpmp_worth_trying:
+                reasons.append('natpmp: skipped (the gateway did not answer PCP as a NAT-PMP router)')
+            else:
+                try:
+                    mapping = _map_with(NatPmpBackend(gateway_address, timeout), udp_port, tcp_port, lease,
+                                        extra_tcp_ports=extra_tcp_ports)
+                except MappingRefused as refusal:
+                    reasons.append(f'natpmp: {refusal.reason}')
+                except OSError as error:
+                    reasons.append(f'natpmp: {error}')
+        if mapping is None and 'upnp' in methods:
+            locations = None
+            if ssdp_thread is not None:
+                ssdp_thread.join(timeout + 0.5)
+                locations = list(ssdp_found)
+            mapping = _upnp_mappings(udp_port, tcp_port, lease, timeout, ssdp, interfaces, gateway_ip, reasons,
+                                     extra_tcp_ports=extra_tcp_ports, locations=locations)
+    finally:
+        if ssdp_cancel is not None:
+            ssdp_cancel.set()
+
     if mapping is None:
         say('NAT no port mapping: ' + '; '.join(reasons))
         return None
+    if net_id is not None:
+        _remember_method_hint(net_id, mapping.method)
     extra_text = ''
     extras = {p: ext for p, ext in getattr(mapping, 'extra_tcp_ports', {}).items() if p != tcp_port}
     if extras:
@@ -1217,7 +1310,14 @@ def reachable(client, udp_port, tcp_port, timeout=4.0, *, bind='0.0.0.0'):
         stand_in = None
     try:
         answer = client.probe(udp_port, tcp_port, nonce)
-        deadline = max(started + timeout, time.perf_counter() + PROBE_GRACE)
+        now = time.perf_counter()
+        # The master sends the UDP probe BEFORE attempting TCP connect and BEFORE replying to HTTP.
+        # So any reachable UDP packet is already buffered or in flight (<= PROBE_GRACE); waiting out the
+        # full `timeout` after a failed TCP connect was burning 3.5+ s of dead sleep on closed routers.
+        grace = PROBE_GRACE if answer.get('tcp') else PROBE_TCP_FAIL_GRACE
+        deadline = min(started + timeout, now + grace)
+        if deadline < now:
+            deadline = now + min(grace, 0.05)
         udp_ok = _probe_arrived(udp_sock, nonce, deadline) if udp_sock is not None else False
     finally:
         if udp_sock is not None:

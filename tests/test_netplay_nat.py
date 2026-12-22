@@ -406,6 +406,34 @@ class EchoAndProbe(unittest.TestCase):
             nat.reachable(self.client, free_port(), tcp_port, timeout=0.2, bind='127.0.0.1')
         self.assertEqual((caught.exception.code, caught.exception.status), ('rate_limited', 429))
 
+    def test_concurrent_discovery_and_fast_probe_timeout(self):
+        # Silent PCP + silent SSDP run concurrently: total wall time is ~1x timeout, not 2x timeout.
+        pcp_silent = nat_fake_gateway.FakePcp('silent')
+        self.addCleanup(pcp_silent.close)
+        ssdp_silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        ssdp_silent.bind(('127.0.0.1', 0))
+        self.addCleanup(ssdp_silent.close)
+        started = time.perf_counter()
+        reasons = []
+        mapping = nat.map_ports(UDP_PORT, TCP_PORT, lease=600, timeout=0.6,
+                                gateway=pcp_silent.address, ssdp=ssdp_silent.getsockname(),
+                                interfaces=LOOPBACK, state_file=None, reasons=reasons)
+        elapsed = time.perf_counter() - started
+        self.assertIsNone(mapping)
+        self.assertLess(elapsed, 1.05)   # concurrent (< 2 * 0.6 = 1.2 s)
+        self.assertEqual(reasons[0], 'pcp: no_reply')
+        self.assertEqual(reasons[-1], 'upnp: no gateway answered the search')
+
+        # Unreachable TCP + dropped UDP probe returns promptly after client.probe() instead of sleeping 4 s.
+        class DropClient:
+            def probe(self, udp_port, tcp_port, nonce):
+                return {'tcp': False, 'ip': '203.0.113.5'}
+
+        t0 = time.perf_counter()
+        res = nat.reachable(DropClient(), free_port(), free_port(socket.SOCK_STREAM), timeout=4.0, bind='127.0.0.1')
+        self.assertEqual(res, {'tcp': False, 'udp': False, 'ip': '203.0.113.5'})
+        self.assertLess(time.perf_counter() - t0, 1.0)
+
 
 class DatagramSizes(unittest.TestCase):
     """The lockstep relay's largest datagrams, from its own Barrier code with maximal blobs (docs/NETPLAY.md,
