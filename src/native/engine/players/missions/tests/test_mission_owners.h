@@ -2281,6 +2281,58 @@ static void test_mission_owner_switch(void) {
                strstr(rows, "slot=1 scope=3 result=off") && strstr(rows, "slot=1 scope=3 result=thread"));
         assert(!mpp_switch_rows_text(rows, sizeof(rows)));
     } /* read once */
+    /* split-company factions: a cross-slot switch suspends the outer slot's faction so slot 1 runs with
+     * player_faction and slot 8 enters slot 8's own faction; rollback and leave restore the outer faction. */
+    {
+        static int player_faction, pool2, pool3, pool8;
+        void *(*const of_was)(unsigned) = mpp_faction_of;
+        void *volatile *(*const cell_was)(void) = mpp_faction_cell;
+        ui_thread = GetCurrentThreadId();
+        mpp_faction_of = test_mpp_faction_of;
+        mpp_faction_cell = test_mpp_cell;
+        mpp_faction_open = 0;
+        mpp_faction_saved = mpp_faction_put = NULL;
+        test_mpp_cell_value = &player_faction;
+        test_mpp_factions[2] = &pool2;
+        test_mpp_factions[3] = &pool3;
+        test_mpp_factions[8] = &pool8;
+        /* slot 1 inside slot 2's open mission faction: slot 2's faction suspended, restored at leave */
+        pstk_scope_slot = 2;
+        assert(mpp_faction_enter(2) && test_mpp_cell_value == &pool2 && mpp_faction_open == 2);
+        {
+            const unsigned c = mpp_frame_enter(m1);
+            assert((c & MPP_FRAME_OWNED1) && (c & MPP_FRAME_SWITCH) && (c & MPP_FRAME_SWITCH_FACTION) &&
+                   !pstk_scope_slot && !mpp_faction_open && test_mpp_cell_value == &player_faction);
+            mpp_frame_leave(c);
+        }
+        assert(pstk_scope_slot == 2 && mpp_faction_open == 2 && test_mpp_cell_value == &pool2);
+        mpp_faction_leave(2);
+        assert(!mpp_faction_open && test_mpp_cell_value == &player_faction);
+        /* slot 8 inside slot 3's open mission faction: slot 3's faction suspended, slot 8's entered, then restored */
+        pstk_scope_slot = 3;
+        assert(mpp_faction_enter(3) && test_mpp_cell_value == &pool3 && mpp_faction_open == 3);
+        {
+            const unsigned c = mpp_frame_enter(m8);
+            assert((c & 0xffu) == 8 && (c & MPP_FRAME_SWITCH) && (c & MPP_FRAME_SWITCH_FACTION) &&
+                   (c & MPP_FRAME_FACTION) && pstk_scope_slot == 8 && mpp_faction_open == 8 &&
+                   test_mpp_cell_value == &pool8);
+            mpp_frame_leave(c);
+        }
+        assert(pstk_scope_slot == 3 && mpp_faction_open == 3 && test_mpp_cell_value == &pool3);
+        /* slot 8 entry refused: rollback restores slot 3's scope and slot 3's faction */
+        test_pswitch_refuse_enter = 8;
+        assert(!mpp_frame_enter(m8) && pstk_scope_slot == 3 && mpp_faction_open == 3 &&
+               test_mpp_cell_value == &pool3);
+        test_pswitch_refuse_enter = 0;
+        mpp_faction_leave(3);
+        assert(!mpp_faction_open && test_mpp_cell_value == &player_faction);
+        mpp_faction_of = of_was;
+        mpp_faction_cell = cell_was;
+        test_mpp_factions[2] = test_mpp_factions[3] = test_mpp_factions[8] = NULL;
+        test_mpp_cell_value = NULL;
+        mpp_faction_swaps = mpp_faction_same = mpp_faction_changed = 0;
+        mpp_switch_rows_read = mpp_switch_rows_written;
+    }
     pslot_switch_enter = enter_was;
     pslot_switch_leave = leave_was;
     ui_thread = thread_was;
