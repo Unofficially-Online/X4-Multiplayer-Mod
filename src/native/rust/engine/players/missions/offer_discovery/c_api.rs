@@ -15,19 +15,26 @@ use x4::{Address, CText};
 use super::discovery_pass::pass;
 use super::entry_install::{install, intact, pins, restore};
 use super::lua_export;
-use super::offer_listed::{dispatch, player};
+use super::offer_listed::{dispatch, map_mission, player};
 use super::status_write::status;
 use super::types::{
-    ENTRY_PLACE, ENTRY_VALID, FLAG, HEAD, IS_CLASS, MEMORY, MEMORY_HAS, OFFERS_MAX, PATCH, PERIOD, PHASE,
-    PLACE_CLASS, PLAYER, ROUTINE, STUB, TRAMPOLINE, UNIVERSE,
+    ENTRY_PLACE, ENTRY_VALID, FLAG, HEAD, IS_CLASS, MAP_PATCH, MAP_SITE, MAP_STUB, MAP_STUB_SIZE, MEMORY,
+    MEMORY_HAS, OFFERS_MAX, PATCH, PERIOD, PHASE, PLACE_CLASS, PLAYER, ROUTINE, STUB, TRAMPOLINE, UNIVERSE,
 };
 
 /// The hooked entry's type (X4's routine: offer entry -> listed).
 type EntryFn = extern "C" fn(*mut c_void) -> u8;
+/// The map mission filter's type (UniverseMapBehavior loop entry -> visible entry or NULL).
+type MapMissionFn = extern "C" fn(*mut c_void) -> *mut c_void;
 
 /// The address of the entry X4 reaches through the stub (C's `(const void *)ofd_entry`).
 pub fn entry_address() -> usize {
     Code::of::<EntryFn>(c_functions::ofd_entry).as_c() as usize
+}
+
+/// The address of `ofd_map_mission` reached from `MAP_STUB` (C's `(const void *)ofd_map_mission`).
+pub fn map_mission_address() -> usize {
+    Code::of::<MapMissionFn>(c_functions::ofd_map_mission).as_c() as usize
 }
 
 /// The hook is installed (C's ofd_installed != 0).
@@ -66,6 +73,29 @@ pub fn patched_set(bytes: &[u8; PATCH]) {
 pub fn entry_swap(expected: &[u8], value: &[u8]) -> bool {
     assert!(expected.len() == PATCH && value.len() == PATCH, "offer_discovery: five bytes");
     entry_swap_c(expected.as_ptr(), value.as_ptr()) != 0
+}
+
+/// The bytes written at UniverseMapBehavior's map loop site (ofd_map_patched).
+pub fn map_patched() -> [u8; MAP_PATCH] {
+    let mut bytes = [0u8; MAP_PATCH];
+    map_patched_get(bytes.as_mut_ptr());
+    bytes
+}
+
+/// The bytes written at UniverseMapBehavior's map loop site, kept (ofd_map_patched).
+pub fn map_patched_set(bytes: &[u8; MAP_PATCH]) {
+    map_patched_set_c(bytes.as_ptr());
+}
+
+/// `value` in place of `expected` at `MAP_SITE` (view_points' compare-and-swap, seven bytes); whether it was there.
+pub fn map_swap(expected: &[u8], value: &[u8]) -> bool {
+    assert!(expected.len() == MAP_PATCH && value.len() == MAP_PATCH, "offer_discovery: seven bytes");
+    map_swap_c(expected.as_ptr(), value.as_ptr()) != 0
+}
+
+/// The map loop block's pin holds.
+pub fn map_loop_pinned() -> bool {
+    map_loop_pinned_c() != 0
 }
 
 /// The pass's thread (ofd_thread).
@@ -138,10 +168,16 @@ fn entry_c(entry: *mut c_void) -> u8 {
     dispatch(Address::new(entry as usize))
 }
 
+/// ofd_map_mission for C: the mission entry as an address (or null when hidden).
+fn map_mission_c(entry: *mut c_void) -> *mut c_void {
+    map_mission(Address::new(entry as usize)).as_c().cast()
+}
+
 x4::c_api! {
     module "players/missions/offer_discovery" prefix x4ofd;
     functions {
         #[hook] fn ofd_entry(entry: *mut c_void) -> u8 = entry_c(entry);
+        #[hook] fn ofd_map_mission(entry: *mut c_void) -> *mut c_void = map_mission_c(entry);
         fn ofd_install() -> c_int = flag(install());
         fn ofd_restore() = restore();
         fn ofd_intact() -> c_int = flag(intact());
@@ -158,6 +194,8 @@ x4::c_api! {
         fn page_set(page: *mut u8) = "(void)(ofd_page = page)";
         fn patched_get(out: *mut u8) = "(void)memcpy(out, ofd_patched, 5)";
         fn patched_set_c(bytes: *const u8) = "(void)memcpy(ofd_patched, bytes, 5)";
+        fn map_patched_get(out: *mut u8) = "(void)memcpy(out, ofd_map_patched, OFD_MAP_PATCH)";
+        fn map_patched_set_c(bytes: *const u8) = "(void)memcpy(ofd_map_patched, bytes, OFD_MAP_PATCH)";
         fn installed_c() -> c_int = "ofd_installed";
         fn installed_set_c(on: c_int) = "(void)(ofd_installed = on)";
         fn why() -> CText = "ofd_why";
@@ -189,11 +227,14 @@ x4::c_api! {
         fn read_local_c(from: Address, to: *mut c_void, bytes: usize) -> c_int = "read_local(from, to, bytes)";
         fn entry_swap_c(expected: *const u8, value: *const u8) -> c_int =
             "view_cas_bytes(OFD_FN, expected, value, 5)";
+        fn map_swap_c(expected: *const u8, value: *const u8) -> c_int =
+            "view_cas_bytes(OFD_MAP_SITE, expected, value, OFD_MAP_PATCH)";
         fn image_loaded_c() -> c_int = "image != NULL";
         fn routine_pinned_c() -> c_int = "hash_ok(X4P(OFD_FN), OFD_FN_SIZE, OFD_FN_SHA)";
         fn ancestor_pinned_c() -> c_int = "hash_ok(X4P(OFD_ANCESTOR), OFD_ANCESTOR_SIZE, OFD_ANCESTOR_SHA)";
         fn seen_pinned_c() -> c_int = "hash_ok(X4P(OFD_SEEN), OFD_SEEN_SIZE, OFD_SEEN_SHA)";
         fn add_pinned_c() -> c_int = "hash_ok(X4P(OFD_ADD), OFD_ADD_SIZE, OFD_ADD_SHA)";
+        fn map_loop_pinned_c() -> c_int = "hash_ok(X4P(OFD_MAP_LOOP), OFD_MAP_LOOP_SIZE, OFD_MAP_LOOP_SHA)";
         fn owner_test_set_c() -> c_int = "ofd_owner_test != NULL";
         fn owner_test(id: u64) -> c_uint = "ofd_owner_test(id)";
         fn owners_counted_c() -> c_int = "mpp_count || mpp_first_count";
@@ -228,6 +269,10 @@ x4::c_api! {
         OFD_HEAD = HEAD;
         OFD_STUB = STUB;
         OFD_TRAMPOLINE = TRAMPOLINE;
+        OFD_MAP_SITE = MAP_SITE;
+        OFD_MAP_PATCH = MAP_PATCH;
+        OFD_MAP_STUB = MAP_STUB;
+        OFD_MAP_STUB_SIZE = MAP_STUB_SIZE;
         OFD_OFFERS_MAX = OFFERS_MAX;
         OFD_PERIOD = PERIOD;
         OFD_PHASE = PHASE;

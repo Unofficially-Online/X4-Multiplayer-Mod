@@ -5,6 +5,7 @@
 /* The hook: written at install and restore; the pass writes ofd_why "lost". */
 static unsigned char *ofd_page;
 static unsigned char ofd_patched[5];
+static unsigned char ofd_map_patched[OFD_MAP_PATCH];
 static int ofd_installed;
 static const char *ofd_why = "off";
 /* The pass: frame thread. */

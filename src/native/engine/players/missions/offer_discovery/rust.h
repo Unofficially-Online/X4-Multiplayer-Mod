@@ -17,6 +17,8 @@
 
 uint8_t x4ofd_ofd_entry(void *entry);
 #define ofd_entry x4ofd_ofd_entry
+void *x4ofd_ofd_map_mission(void *entry);
+#define ofd_map_mission x4ofd_ofd_map_mission
 int x4ofd_ofd_install(void);
 static inline int ofd_install(void) {
     return x4ofd_ofd_install();

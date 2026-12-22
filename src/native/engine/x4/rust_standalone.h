@@ -40681,6 +40681,30 @@ void x4ofd_c_manager(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_map_loop_pinned_c(void);
+void x4ofd_c_map_loop_pinned_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_map_patched_get(void);
+void x4ofd_c_map_patched_get(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_map_patched_set_c(void);
+void x4ofd_c_map_patched_set_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
+void x4ofd_c_map_swap_c(void);
+void x4ofd_c_map_swap_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OFFER_DISCOVERY
 void x4ofd_c_missions_armed_c(void);
 void x4ofd_c_missions_armed_c(void) {
     __builtin_trap();
@@ -83493,6 +83517,12 @@ void x4uimis_c_issued(void) {
 #ifndef X4_RUST_OWN_IMPORTS_UI_MISSIONS
 void x4uimis_c_local_slot(void);
 void x4uimis_c_local_slot(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_MISSIONS
+void x4uimis_c_mission_owner(void);
+void x4uimis_c_mission_owner(void) {
     __builtin_trap();
 }
 #endif

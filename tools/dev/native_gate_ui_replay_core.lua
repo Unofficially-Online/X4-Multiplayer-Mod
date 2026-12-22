@@ -2142,8 +2142,11 @@ function K.session(p)
     return ok and yes
    end
    local offers_fn=C and select(2,pcall(function() return C.GetCurrentMissionOffers end))
+   local map_missions_fn=C and select(2,pcall(function() return C.GetMapComponentMissions end))
    H.ffiVLA=function(result,kind,size_fn,fn,...)
-    if not (offers_fn and type(result)=='table' and same(fn,offers_fn)) then return stock.ffiVLA(result,kind,size_fn,fn,...) end
+    local is_offers=offers_fn and same(fn,offers_fn)
+    local is_map_missions=not is_offers and map_missions_fn and same(fn,map_missions_fn)
+    if not ((is_offers or is_map_missions) and type(result)=='table') then return stock.ffiVLA(result,kind,size_fn,fn,...) end
     local before=#result
     local answer=(function(...) return {n=select('#',...),...} end)(stock.ffiVLA(result,kind,size_fn,fn,...))
     local kept,hidden=before,0
@@ -2152,7 +2155,8 @@ function K.session(p)
      result[i]=nil
      if own_offer(id) then kept=kept+1;result[kept]=id else hidden=hidden+1 end
     end
-    S.offers_hidden=(S.offers_hidden or 0)+hidden
+    if is_offers then S.offers_hidden=(S.offers_hidden or 0)+hidden
+    else S.map_missions_hidden=(S.map_missions_hidden or 0)+hidden end
     return unpack(answer,1,answer.n)
    end
   end

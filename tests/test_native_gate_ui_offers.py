@@ -15,11 +15,15 @@ WORLD = r'''
   OFFERS={101,102,103,104};OWNERS={['102']=2,['103']=1,['104']=3}
   C.GetNumCurrentMissionOffers=function(bbs) return #OFFERS end
   C.GetCurrentMissionOffers=function(buf,n,bbs) return n end
+  MAP_MISSIONS={201,202,203,204}
+  C.GetNumMapComponentMissions=function(holomap,comp) return #MAP_MISSIONS end
+  C.GetMapComponentMissions=function(buf,n,holomap,comp) return n end
   C.GetNumOther=function() return 2 end
   C.GetOther=function() return 2 end
   env.Helper={ffiVLA=function(result,kind,size_fn,fn,...)
     local n=size_fn(...)
     if fn==C.GetCurrentMissionOffers then for i=1,n do result[#result+1]=OFFERS[i] end
+    elseif fn==C.GetMapComponentMissions then for i=1,n do result[#result+1]=MAP_MISSIONS[i] end
     else for i=1,n do result[#result+1]=900+i end end
     return 'answered'
   end}
@@ -83,6 +87,22 @@ class OfferListTests(unittest.TestCase):
             mpp=true,own_slot=2,galaxy=function() return 'galaxy' end})
         ''')
         self.assertEqual(listed(lua), ([101, 102], 'answered'))
+
+    def test_map_component_missions_hide_foreign_accepted_missions(self):
+        # InteractMenu componentmissions come from Helper.ffiVLA(..., C.GetMapComponentMissions, ...);
+        # foreign-owned accepted missions must be filtered out while own and unowned missions remain.
+        for own_slot, expected, hidden in ((1, [201, 203], 2), (2, [201, 202], 2), (3, [201, 204], 2)):
+            lua = session(own_slot)
+            lua.execute("OWNERS['202']=2;OWNERS['203']=1;OWNERS['204']=3")
+            lua.execute('M={};A=env.Helper.ffiVLA(M,"MissionID",C.GetNumMapComponentMissions,C.GetMapComponentMissions,1,2)')
+            self.assertEqual([int(v) for v in base.values(lua.eval('M'))], expected)
+            self.assertEqual(lua.eval('A'), 'answered')
+            self.assertEqual(lua.eval('S.map_missions_hidden'), hidden)
+        # Without missions per player, GetMapComponentMissions stays unfiltered.
+        lua = session(2, mpp=False)
+        lua.execute("OWNERS['202']=2;OWNERS['203']=1;OWNERS['204']=3")
+        lua.execute('M={};env.Helper.ffiVLA(M,"MissionID",C.GetNumMapComponentMissions,C.GetMapComponentMissions,1,2)')
+        self.assertEqual([int(v) for v in base.values(lua.eval('M'))], [201, 202, 203, 204])
 
 
 class ScriptedAcceptTests(unittest.TestCase):

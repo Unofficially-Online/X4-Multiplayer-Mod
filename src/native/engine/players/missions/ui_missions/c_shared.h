@@ -9,6 +9,7 @@ static int mpp_armed;
 static int mpp_call_enter(unsigned k);
 static int mpp_call_leave(unsigned k);
 static unsigned mpp_local_slot(void);
+static unsigned mpp_mission_owner(uint64_t id);
 
 /* No render target suffix, so a remote briefing cannot draw into the local map. */
 static const char uimis_hidden_texture[] = "x4lan\\briefing\\hidden";

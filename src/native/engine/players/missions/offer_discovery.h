@@ -114,6 +114,22 @@ static unsigned char ofd_dispatch(unsigned char *entry) {
 __attribute__((noinline)) static unsigned char ofd_entry(void *entry) {
     return ofd_dispatch((unsigned char *)entry);
 }
+/* Accepted-mission filter for UniverseMapBehavior (0xdd9d00): returns entry when visible to the local
+ * viewer (own slot, unowned, or canonical/simulation scope), or NULL to skip a foreign mission's HoloMap
+ * markers and InteractMenu componentmissions entries. */
+__attribute__((noinline)) static void *ofd_map_mission(void *entry) {
+    if (!entry) {
+        return NULL;
+    }
+    const unsigned viewer = ofd_viewer();
+    if (viewer) {
+        const unsigned owner = ofd_owner((const unsigned char *)entry);
+        if (owner && owner != viewer) {
+            return NULL;
+        }
+    }
+    return entry;
+}
 
 /* ---- The pass ---- */
 
@@ -203,7 +219,9 @@ static int ofd_pins(void) {
            !memcmp(X4P(OFD_FN), ofd_head, OFD_HEAD) &&
            hash_ok(X4P(OFD_ANCESTOR), OFD_ANCESTOR_SIZE, OFD_ANCESTOR_SHA) &&
            hash_ok(X4P(OFD_SEEN), OFD_SEEN_SIZE, OFD_SEEN_SHA) &&
-           hash_ok(X4P(OFD_ADD), OFD_ADD_SIZE, OFD_ADD_SHA);
+           hash_ok(X4P(OFD_ADD), OFD_ADD_SIZE, OFD_ADD_SHA) &&
+           hash_ok(X4P(OFD_MAP_LOOP), OFD_MAP_LOOP_SIZE, OFD_MAP_LOOP_SHA) &&
+           !memcmp(X4P(OFD_MAP_SITE), ofd_map_head, OFD_MAP_PATCH);
 }
 /* A page within a 32-bit jump's reach of the routine, for the stub and the trampoline. */
 static unsigned char *ofd_alloc_page(void) {
@@ -233,7 +251,17 @@ static void ofd_abs_jump(unsigned char *p, const void *target) {
     p[10] = 0xff;
     p[11] = 0xe0;
 }
-/* Points the routine's entry at the page; 1 when it is ours, else 0 and ofd_why. */
+/* Called from OFD_MAP_SITE (lea r15,[rdi+r8]; test r15,r15): sub rsp,0x28; lea rcx,[rdi+r8];
+ * mov rax,target; call rax; add rsp,0x28; mov r15,rax; test r15,r15; ret (31 bytes). */
+static void ofd_write_map_stub(unsigned char *p, const void *target) {
+    static const unsigned char head[10] = {0x48, 0x83, 0xec, 0x28, 0x4a, 0x8d, 0x0c, 0x07, 0x48, 0xb8};
+    static const unsigned char tail[13] = {0xff, 0xd0, 0x48, 0x83, 0xc4, 0x28, 0x49,
+                                           0x89, 0xc7, 0x4d, 0x85, 0xff, 0xc3};
+    memcpy(p, head, sizeof(head));
+    memcpy(p + 10, &target, 8);
+    memcpy(p + 18, tail, sizeof(tail));
+}
+/* Points the routine's entry and map mission loop at the page; 1 when both are ours, else 0 and ofd_why. */
 static int ofd_install(void) {
     if (ofd_installed) {
         return 1;
@@ -255,36 +283,61 @@ static int ofd_install(void) {
     ofd_abs_jump(ofd_page + OFD_STUB, (const void *)ofd_entry);
     memcpy(ofd_page + OFD_TRAMPOLINE, ofd_head, OFD_HEAD);
     ofd_abs_jump(ofd_page + OFD_TRAMPOLINE + OFD_HEAD, X4P(OFD_FN) + OFD_HEAD);
+    ofd_write_map_stub(ofd_page + OFD_MAP_STUB, (const void *)ofd_map_mission);
     if (!VirtualProtect(ofd_page, 0x1000, PAGE_EXECUTE_READ, &ignored)) {
         ofd_why = "page";
         return 0;
     }
     FlushInstructionCache(GetCurrentProcess(), ofd_page, 0x1000);
+    {
+        static const unwind_op_t map_ops[1] = {UNWIND_ALLOC(4, 0x28)};
+        if (!unwind_stub_add("offer_discovery map", ofd_page + OFD_MAP_STUB, OFD_MAP_STUB_SIZE, 0, map_ops,
+                             1)) {
+            ofd_why = "unwind";
+            return 0;
+        }
+    }
     const int32_t rel = (int32_t)((intptr_t)(ofd_page + OFD_STUB) - (intptr_t)(X4P(OFD_FN) + 5));
     ofd_patched[0] = 0xe9;
     memcpy(ofd_patched + 1, &rel, 4);
+    const int32_t map_rel = (int32_t)((intptr_t)(ofd_page + OFD_MAP_STUB) - (intptr_t)(X4P(OFD_MAP_SITE) + 5));
+    ofd_map_patched[0] = 0xe8;
+    memcpy(ofd_map_patched + 1, &map_rel, 4);
+    ofd_map_patched[5] = 0x66;
+    ofd_map_patched[6] = 0x90;
     ofd_asked = ofd_own = ofd_passes = ofd_listed_count = ofd_refused = 0;
     ofd_depth = 0;
     if (!view_cas_bytes(OFD_FN, ofd_head, ofd_patched, 5)) {
         ofd_why = "entry";
         return 0;
     }
+    if (!view_cas_bytes(OFD_MAP_SITE, ofd_map_head, ofd_map_patched, OFD_MAP_PATCH)) {
+        view_cas_bytes(OFD_FN, ofd_patched, ofd_head, 5);
+        ofd_why = "map";
+        return 0;
+    }
     ofd_installed = 1;
     ofd_why = "-";
     return 1;
 }
-/* X4's entry back; ofd_why says "restore" when the bytes were not ours any more. */
+/* X4's entries back; ofd_why says "restore" when the bytes were not ours any more. */
 static void ofd_restore(void) {
-    if (ofd_installed && view_cas_bytes(OFD_FN, ofd_patched, ofd_head, 5)) {
+    if (!ofd_installed) {
+        return;
+    }
+    const int ok_fn = view_cas_bytes(OFD_FN, ofd_patched, ofd_head, 5);
+    const int ok_map = view_cas_bytes(OFD_MAP_SITE, ofd_map_patched, ofd_map_head, OFD_MAP_PATCH);
+    if (ok_fn && ok_map) {
         ofd_installed = 0;
         ofd_why = "off";
-    } else if (ofd_installed) {
+    } else {
         ofd_why = "restore";
     }
 }
-/* 1 while the entry is ours (or the hook is off). */
+/* 1 while both patched entries are ours (or the hook is off). */
 static int ofd_intact(void) {
-    return !ofd_installed || !memcmp(X4P(OFD_FN), ofd_patched, 5);
+    return !ofd_installed || (!memcmp(X4P(OFD_FN), ofd_patched, 5) &&
+                              !memcmp(X4P(OFD_MAP_SITE), ofd_map_patched, OFD_MAP_PATCH));
 }
 
 /* ---- Status ---- */

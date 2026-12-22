@@ -486,6 +486,10 @@ int x4mpp_mpp_active_own(unsigned k, uint64_t id);
 static inline int mpp_active_own(unsigned k, uint64_t id) {
     return x4mpp_mpp_active_own(k, id);
 }
+unsigned x4mpp_mpp_mission_owner(uint64_t id);
+static inline unsigned mpp_mission_owner(uint64_t id) {
+    return x4mpp_mpp_mission_owner(id);
+}
 int x4mpp_mpp_active_foreign(unsigned k, uint64_t id);
 static inline int mpp_active_foreign(unsigned k, uint64_t id) {
     return x4mpp_mpp_active_foreign(k, id);
