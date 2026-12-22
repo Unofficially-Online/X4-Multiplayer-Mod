@@ -17,3 +17,9 @@ mod status_write;
 mod time_compute;
 mod types;
 mod ui_apply;
+
+/// True when `uif_fn.menu_shown` has been resolved from pinned X4 code and reports a fullscreen menu
+/// (such as the Map) is currently open.
+pub(crate) fn fullscreen_menu_open() -> bool {
+    state::STATE.functions.get().menu_shown.is_some_and(|menu_shown| menu_shown() != 0)
+}

@@ -22,6 +22,7 @@ static int pres_has_seat(void) {
 
 static unsigned char *pres_room;
 static int pres_room_is; /* the open scope's room, and whether it is one */
+static uint64_t pres_last_ship_saved; /* Player+0x6a30 saved across the presentation scope */
 static int pres_enter(void) {
     pslot_slot *s = &pslots[pres_slot];
     unsigned char *universe = NULL, *now = NULL, *p1 = pslot_p1;
@@ -68,6 +69,13 @@ static int pres_enter(void) {
     /* The player's identity: upward pointers only; its children and the room's children stay. */
     memcpy(&pres_position_saved, p1 + PRES_POSITION, 4);
     memcpy(p1 + PRES_POSITION, s->player + PRES_POSITION, 4);
+    /* HoloMap's UMB_GetPlayerTarget (0xde5925) and GetLastPlayerControlledShipID (0x1e4f2c) read p1+0x6a30:
+     * serve slot k's own ship (0 when shipless) inside the scope, never slot 1's ship (presentation only). */
+    memcpy(&pres_last_ship_saved, p1 + PRES_LAST_SHIP, 8);
+    {
+        const uint64_t last_ship = s->runtime;
+        memcpy(p1 + PRES_LAST_SHIP, &last_ship, 8);
+    }
     memcpy(pres_vector_saved, p1 + PRES_VECTOR, sizeof(pres_vector_saved));
     if (pres_walk_hud && s->walking) { /* on foot: it controls nothing (the cockpit HUD and the radar go) */
         void *none[3] = {&s->vector[0], &s->vector[0], &s->vector[0]};
@@ -189,6 +197,7 @@ static void pres_leave(void) {
     *(unsigned char *volatile *)(p1 + PRES_PARENT) = pres_parent_saved;
     InterlockedExchange(&pres_parent_swapped, 0);
     memcpy(p1 + PRES_VECTOR, pres_vector_saved, sizeof(pres_vector_saved));
+    memcpy(p1 + PRES_LAST_SHIP, &pres_last_ship_saved, 8);
     memcpy(p1 + PRES_POSITION, &pres_position_saved, 4);
     {
         uint64_t now = 0, was = 0;
