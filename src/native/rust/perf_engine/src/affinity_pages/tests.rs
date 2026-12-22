@@ -5,8 +5,9 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use super::large_pages::{LARGE_PAGE_BYTES, LargePageBudget, RegionRequest, SMALL_PAGE_BYTES, align_up};
 use super::topology::{CoreInfo, CpuTopology, TopologyKind};
 use super::{
-    init_from_host, mode_of, pin_lane_with, pin_pres_thread, pin_sim_thread, pinned_pres_count,
-    pinned_sim_count, restore,
+    init_from_host, mode_of, pin_bg_thread, pin_lane_with, pin_pres_thread, pin_sim_thread,
+    pin_sim_worker_thread, pinned_bg_count, pinned_pres_count, pinned_sim_count, pinned_worker_count,
+    restore, sim_worker_core_count,
 };
 
 /// Build a 16-core / 32-thread dual-CCD AMD Ryzen 7950X topology (8 physical cores per CCD, 2 SMT threads/core).
@@ -313,7 +314,7 @@ fn host_l3_query_parsing_and_topology_building() {
     assert_eq!(fb_plan.sim_workers_mask & fb_plan.presentation_mask, 0);
 }
 
-/// `X4MP_CORE_ISOLATION` defaults OFF (`0`) on stable, while plan stays strictly inside `GetProcessAffinityMask`.
+/// `X4MP_CORE_ISOLATION` defaults ON (`2`) on experimental, pins cleanly inside `GetProcessAffinityMask`, and fails closed when mode=0.
 #[test]
 fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     let plan = init_from_host();
@@ -324,13 +325,26 @@ fn pin_threads_off_by_default_and_bounded_to_process_mask() {
             assert!(plan.is_subset_of(mask));
             assert_eq!(plan.all_mask() & !mask, 0);
         }
+        assert!(sim_worker_core_count() >= 1);
     }
     // Zero affinity mask must always fail closed.
     assert!(!x4::thread::set_current_thread_affinity(0));
 
-    // With X4MP_CORE_ISOLATION unset (default 0 on stable), pinning stays off.
-    assert!(!pin_sim_thread());
-    assert!(!pin_pres_thread());
+    // Experimental default (`X4MP_CORE_ISOLATION=2`) pins all 4 lanes cleanly when logical CPUs exist.
+    if x4::thread::logical_processor_count() > 0 {
+        assert!(pin_sim_thread());
+        assert!(pin_sim_worker_thread());
+        assert!(pin_pres_thread());
+        assert!(pin_bg_thread());
+        assert!(pinned_sim_count() >= 1);
+        assert!(pinned_worker_count() >= 1);
+        assert!(pinned_pres_count() >= 1);
+        assert!(pinned_bg_count() >= 1);
+        // Restore test thread affinity back to full process mask so sibling test threads are unaffected.
+        if let Some(mask) = proc_mask {
+            let _ = x4::thread::set_current_thread_affinity(mask);
+        }
+    }
 
     // Verify lane-pinning helper gates on mode >= 1 and nonzero mask, updating counters only on success.
     let counter = AtomicU64::new(0);
@@ -341,6 +355,51 @@ fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     assert!(pin_lane_with(1, 0x0f, &counter, |m| m == 0x0f));
     assert!(pin_lane_with(2, 0xf0, &counter, |m| m == 0xf0));
     assert_eq!(counter.load(Relaxed), 2);
+}
+
+/// Win10/VBS uniform-EfficiencyClass hybrid fallback detects i7-13620H (6P+4E) & 13700K (8P+8E) strictly
+/// via SMT asymmetry, and 3-tier Meteor Lake (2P+4E+2LP-E) prefers E-cores over LP-E for Presentation.
+#[test]
+fn hybrid_win10_smt_fallback_and_meteor_lake_3tier_placement() {
+    // Intel i7-13620H (6P HT + 4E non-HT) reporting uniform EfficiencyClass == 0 (Windows 10 / VBS / Proton).
+    let mut win10_13620h = [x4::thread::ProcessorCoreRecord::default(); 10];
+    for p in 0u8..6 {
+        win10_13620h[p as usize] = x4::thread::ProcessorCoreRecord {
+            mask: (1u64 << (p * 2)) | (1u64 << (p * 2 + 1)),
+            efficiency_class: 0,
+        };
+    }
+    for e in 0u8..4 {
+        win10_13620h[6 + e as usize] =
+            x4::thread::ProcessorCoreRecord { mask: 1u64 << (12 + e), efficiency_class: 0 };
+    }
+    let topo = CpuTopology::from_host_topology(16, &[0xffff], &win10_13620h);
+    assert_eq!(topo.classify(0xffff), TopologyKind::Hybrid);
+    let plan = topo.plan(0xffff);
+    assert_eq!(plan.move_worker_mask, 1u64 << 0);
+    assert_eq!(plan.sim_workers_mask, 0x0154); // P1..P4 primaries only (4 cores, zero E-cores!)
+    assert_eq!(plan.sim_lane_mask(), 0x0155);
+    assert_eq!(plan.presentation_mask, 0x0c00); // P5 pair (CPUs 10, 11)
+    assert_eq!(plan.background_mask, 0xf000); // E0..E3 (CPUs 12..15)
+    assert_eq!(plan.sim_lane_mask() & plan.background_mask, 0);
+
+    // 3-tier Intel Meteor Lake (2P HT eff=2, 4E eff=1, 2LP-E eff=0): sim on P0..P1, Pres on E, BG on LP-E.
+    let mut ml = [x4::thread::ProcessorCoreRecord::default(); 8];
+    ml[0] = x4::thread::ProcessorCoreRecord { mask: 0b0011, efficiency_class: 2 };
+    ml[1] = x4::thread::ProcessorCoreRecord { mask: 0b1100, efficiency_class: 2 };
+    for e in 0u8..4 {
+        ml[2 + e as usize] = x4::thread::ProcessorCoreRecord { mask: 1u64 << (4 + e), efficiency_class: 1 };
+    }
+    for lpe in 0u8..2 {
+        ml[6 + lpe as usize] =
+            x4::thread::ProcessorCoreRecord { mask: 1u64 << (8 + lpe), efficiency_class: 0 };
+    }
+    let ml_topo = CpuTopology::from_host_topology(10, &[0x03ff], &ml);
+    assert_eq!(ml_topo.classify(0x03ff), TopologyKind::Hybrid);
+    let ml_plan = ml_topo.plan(0x03ff);
+    assert_eq!(ml_plan.sim_lane_mask(), 0b0101); // P0 + P1 primaries
+    assert_eq!(ml_plan.presentation_mask, 0x00f0); // 4 E-cores (CPUs 4..7)
+    assert_eq!(ml_plan.background_mask, 0x0300); // 2 LP-E cores (CPUs 8..9)
 }
 
 /// Encode one synthetic `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationProcessorCore` record (48 bytes).

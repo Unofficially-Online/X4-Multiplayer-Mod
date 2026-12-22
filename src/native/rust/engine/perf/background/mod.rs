@@ -391,7 +391,7 @@ pub(crate) fn restore() -> bool {
 mod switch_tests {
     use super::*;
 
-    /// `X4MP_BACKGROUND` defaults ON on experimental, disables cleanly on `'0'`, and fails closed on garbage.
+    /// `X4MP_BACKGROUND` defaults ON (`true`) on experimental, `'0'` disables, `'1'` enables, and garbage fails closed.
     #[test]
     fn background_switch_defaults_off_and_one_enables() {
         assert!(parse_selected(0, 0));

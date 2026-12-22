@@ -26,7 +26,12 @@ unsafe extern "C" {
     fn x4perf_pres_record_ui_frame();
     fn x4perf_affinity_init_from_host() -> u32;
     fn x4perf_affinity_pin_sim_thread() -> u32;
+    fn x4perf_affinity_pin_sim_worker_thread() -> u32;
     fn x4perf_affinity_pin_pres_thread() -> u32;
+    fn x4perf_affinity_pin_bg_thread() -> u32;
+    fn x4perf_affinity_sim_worker_core_count() -> u32;
+    fn x4perf_owake_mode() -> u32;
+    fn x4perf_owake_observe_live(entity_key: u64, wake_tick: u64, kind: u32) -> u32;
     fn x4perf_m2_own_path_mode() -> u32;
     fn x4perf_m2_own_path_begin(tick: u64, dt_us: u32) -> u32;
     fn x4perf_m2_own_path_push_agent(rid: u64, sector_id: u32, group_id: u32, cheap: u32);
@@ -104,16 +109,46 @@ pub fn init_from_host() -> bool {
     unsafe { x4perf_affinity_init_from_host() != 0 }
 }
 
-/// Pin the calling thread to the cached simulation lane; returns `false` when isolation is off.
+/// Pin the calling thread (`MoveWorker`) to the cached simulation lane; returns `false` when isolation is off.
 pub fn pin_sim_thread() -> bool {
     // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_affinity_pin_sim_thread` with matching C ABI.
     unsafe { x4perf_affinity_pin_sim_thread() != 0 }
+}
+
+/// Pin a parallel simulation helper thread (`PATH_PARALLEL` `JobThread`) strictly to `SIM_MASK` P-cores.
+pub fn pin_sim_worker_thread() -> bool {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_affinity_pin_sim_worker_thread` with matching C ABI.
+    unsafe { x4perf_affinity_pin_sim_worker_thread() != 0 }
 }
 
 /// Pin the calling thread to the cached presentation lane; returns `false` when isolation is off.
 pub fn pin_pres_thread() -> bool {
     // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_affinity_pin_pres_thread` with matching C ABI.
     unsafe { x4perf_affinity_pin_pres_thread() != 0 }
+}
+
+/// Pin a background worker thread (`perf/background` pool workers `1..N`) to the cached background lane.
+pub fn pin_bg_thread() -> bool {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_affinity_pin_bg_thread` with matching C ABI.
+    unsafe { x4perf_affinity_pin_bg_thread() != 0 }
+}
+
+/// Return the number of dedicated physical simulation worker cores (`SIM_MASK.count_ones()`) when active (`0` off).
+pub fn sim_worker_core_count() -> u32 {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_affinity_sim_worker_core_count` with matching C ABI.
+    unsafe { x4perf_affinity_sim_worker_core_count() }
+}
+
+/// Read the cached `X4MP_OWN_WAKEWHEEL` mode (`0` off default, `1` verify, `2` replace).
+pub fn owake_mode() -> u32 {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_owake_mode` with matching C ABI.
+    unsafe { x4perf_owake_mode() }
+}
+
+/// Observe one live X4 `WakeTreeInsert` OOS wake into the O(1) hierarchical timing wheel when enabled.
+pub fn owake_observe_live(entity_key: u64, wake_tick: u64, kind: u16) -> bool {
+    // SAFETY: `gate` (or `cstubs` in unit tests) provides `x4perf_owake_observe_live` with matching C ABI.
+    unsafe { x4perf_owake_observe_live(entity_key, wake_tick, u32::from(kind)) != 0 }
 }
 
 /// Read the cached `X4MP_OWN_PATH` switch mode (`0` off default, `1` verify, `2` active).

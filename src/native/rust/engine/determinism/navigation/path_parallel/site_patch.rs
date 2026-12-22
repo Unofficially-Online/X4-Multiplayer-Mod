@@ -238,6 +238,7 @@ pub struct CpuTopology {
 
 /// Parse Windows `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationProcessorCore` records into
 /// `(physical_cores, fast_cores)` for group 0, filtered to `affinity_mask` (when non-zero).
+/// Falls back to SMT-width classification when `EfficiencyClass` is uniform across mixed SMT/non-SMT cores.
 pub(crate) fn parse_core_topology(bytes: &[u8], affinity_mask: u64) -> (u32, u32) {
     const RELATION_CORE: u32 = 0;
     const AT_SIZE: usize = 4;
@@ -247,8 +248,11 @@ pub(crate) fn parse_core_topology(bytes: &[u8], affinity_mask: u64) -> (u32, u32
     const MIN_RECORD: usize = 42;
 
     let mut physical = 0u32;
+    let mut min_eff = u8::MAX;
     let mut max_eff = 0u8;
     let mut fast = 0u32;
+    let mut smt_cores = 0u32;
+    let mut single_cores = 0u32;
     let mut offset = 0usize;
     while offset + 8 <= bytes.len() {
         let rec = &bytes[offset..];
@@ -273,15 +277,30 @@ pub(crate) fn parse_core_topology(bytes: &[u8], affinity_mask: u64) -> (u32, u32
             if group == 0 && mask != 0 && (affinity_mask == 0 || (mask & affinity_mask) != 0) {
                 let eff = rec[AT_EFFICIENCY];
                 physical += 1;
-                if physical == 1 || eff > max_eff {
+                if mask.count_ones() >= 2 {
+                    smt_cores += 1;
+                } else {
+                    single_cores += 1;
+                }
+                if physical == 1 {
+                    min_eff = eff;
                     max_eff = eff;
                     fast = 1;
-                } else if eff == max_eff {
-                    fast += 1;
+                } else {
+                    min_eff = min_eff.min(eff);
+                    if eff > max_eff {
+                        max_eff = eff;
+                        fast = 1;
+                    } else if eff == max_eff {
+                        fast += 1;
+                    }
                 }
             }
         }
         offset += size;
+    }
+    if physical >= 2 && min_eff == max_eff && smt_cores > 0 && single_cores > 0 {
+        fast = smt_cores;
     }
     (physical, fast)
 }
@@ -403,10 +422,31 @@ fn detect_cpu_topology() -> CpuTopology {
     }
 }
 
+/// Clamp auto-sized helper count to `isolated_sim_workers` when `X4MP_CORE_ISOLATION` reserves a
+/// dedicated Presentation core so helpers run 1-per-P-core with zero oversubscription or E-core spillover.
+pub(crate) fn clamp_helpers_to_sim_lane(
+    requested: u32,
+    resolved: u32,
+    env_override: Option<u32>,
+    isolated_sim_workers: u32,
+) -> u32 {
+    if requested != DEFAULT_HELPERS || env_override.is_some() || isolated_sim_workers == 0 {
+        return resolved;
+    }
+    resolved.min(isolated_sim_workers).clamp(1, AUTO_HELPERS_MAX)
+}
+
 /// gate.path_parallel(H, order): the UI thread before the first admitted frame, after travel and path_budget;
 /// an armed module answers whether `helpers` and `order` are the armed ones.
 pub fn arm(helpers: u32, order: i32) -> bool {
-    let helpers = resolve_helpers_for_topology(helpers, detect_cpu_topology(), env_helpers_override());
+    let env_override = env_helpers_override();
+    let resolved = resolve_helpers_for_topology(helpers, detect_cpu_topology(), env_override);
+    let helpers = clamp_helpers_to_sim_lane(
+        helpers,
+        resolved,
+        env_override,
+        x4::perf_hooks::sim_worker_core_count(),
+    );
     if STATE.installed.is_set() {
         return gate::active() && helpers == STATE.helpers.get() && order == STATE.order.get();
     }
@@ -481,8 +521,8 @@ pub fn keyed_arm(period: u32, deal: u32, every: u32, alts: &[u32; ALTS], count: 
 #[cfg(test)]
 mod tests {
     use super::{
-        AUTO_HELPERS_MAX, CpuTopology, DEFAULT_HELPERS, MAX_HELPERS, parse_core_topology, parse_helpers_env,
-        resolve_helpers, resolve_helpers_for_topology,
+        AUTO_HELPERS_MAX, CpuTopology, DEFAULT_HELPERS, MAX_HELPERS, clamp_helpers_to_sim_lane,
+        parse_core_topology, parse_helpers_env, resolve_helpers, resolve_helpers_for_topology,
     };
 
     /// Build a synthetic Windows `RelationProcessorCore` record (`48` bytes).
@@ -577,5 +617,24 @@ mod tests {
         assert_eq!(parse_core_topology(&buf, 0x00ff), (4, 4));
         // Affinity pinned to 2 P-cores + 2 E-cores: 4 physical, 2 fast.
         assert_eq!(parse_core_topology(&buf, 0x300f), (4, 2));
+
+        // Windows 10 / VBS uniform EfficiencyClass == 0 on i7-13620H (6P HT + 4E non-HT) falls back to SMT asymmetry.
+        let mut win10_buf = [0u8; 10 * 48];
+        for p in 0..6usize {
+            let mask = 0b11u64 << (p * 2);
+            win10_buf[p * 48..(p + 1) * 48].copy_from_slice(&core_record(mask, 0, 0));
+        }
+        for e in 0..4usize {
+            let mask = 1u64 << (12 + e);
+            win10_buf[(6 + e) * 48..(7 + e) * 48].copy_from_slice(&core_record(mask, 0, 0));
+        }
+        assert_eq!(parse_core_topology(&win10_buf, 0xffff), (10, 6));
+
+        // Isolation-aware clamping: 6P+4E (4 sim P-cores) -> 4 helpers; 8C/8P (6 sim cores) -> 6 helpers.
+        assert_eq!(clamp_helpers_to_sim_lane(DEFAULT_HELPERS, 5, None, 4), 4);
+        assert_eq!(clamp_helpers_to_sim_lane(DEFAULT_HELPERS, 7, None, 6), 6);
+        assert_eq!(clamp_helpers_to_sim_lane(DEFAULT_HELPERS, 7, None, 0), 7);
+        assert_eq!(clamp_helpers_to_sim_lane(DEFAULT_HELPERS, 8, Some(8), 4), 8);
+        assert_eq!(clamp_helpers_to_sim_lane(3, 3, None, 4), 3);
     }
 }

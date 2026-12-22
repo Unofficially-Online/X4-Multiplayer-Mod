@@ -257,6 +257,12 @@ pub(super) fn original(i: usize) -> MoveFn {
         .expect("m2_bypasses trampoline")
 }
 
+/// Return the mapped live entry address of `U::Positional::Move` (`0` before `prepare()`).
+#[inline]
+pub(super) fn positional_entry_addr() -> u64 {
+    HOOKS.get().map_or(0, |h| h.sites[IDX_POSITIONAL_MOVE].at.value() as u64)
+}
+
 /// Return the bitmask of currently installed bypass sites (`ALL_MASK` when fully armed).
 pub(super) fn installed_mask() -> u32 {
     INSTALLED.load(Acquire)

@@ -38,11 +38,15 @@ const OFF_NODE_CTX: usize = 0x28;
 /// Maximum due RB-tree nodes inspected per tick by `X4MP_AI_BUDGET`.
 const MAX_WAKE_WALK: usize = 2048;
 /// Maximum due OOS wake candidates collected per tick into `.bss` scratch for deterministic sorting.
-pub(super) const MAX_OOS_CANDIDATES: usize = 1024;
+pub(super) const MAX_OOS_CANDIDATES: usize = 2048;
 /// Maximum parent/left hops allowed during one RB-tree successor step (guards against corrupted trees).
 const MAX_TREE_DEPTH: usize = 64;
-/// Number of future ticks across which excess OOS AI wakes are deterministically spread (`1..=8`).
+/// Default number of future ticks across which excess OOS AI wakes are deterministically spread (`1..=8`).
 const AI_DEFER_SPREAD_TICKS: usize = 8;
+/// Expanded deterministic spread window (`1..=16`) when a late-game burst exceeds `2 * budget` excess wakes.
+const AI_DEFER_SPREAD_BURST: usize = 16;
+/// Direct-mapped per-pass parent-to-sector memoization table size (power of two, frame-thread only).
+const SECTOR_CACHE_LEN: usize = 128;
 /// Environment variable overriding the spike log file path (default `x4mp_spikes.log`).
 const SPIKE_FILE_KEY: &CStr = c"X4MP_SPIKE_FILE";
 /// Default spike log filename when `X4MP_SPIKE_FILE` is unset.
@@ -135,12 +139,38 @@ pub(super) struct WakeCandidate {
 
 impl WakeCandidate {
     /// Empty placeholder candidate for `.bss` scratch initialization.
-    const EMPTY: Self = Self { wake_bits: 0, entity_key: 0, ctx_ptr: 0, node_ptr: 0 };
+    pub(super) const EMPTY: Self = Self { wake_bits: 0, entity_key: 0, ctx_ptr: 0, node_ptr: 0 };
 }
 
 /// Frame-thread-only `.bss` scratch buffer holding due OOS wake candidates (zero heap allocation).
 static WAKE_CANDS: Cell<[WakeCandidate; MAX_OOS_CANDIDATES]> =
     Cell::new([WakeCandidate::EMPTY; MAX_OOS_CANDIDATES]);
+
+/// One per-pass memoized `parent_ptr -> (sector_key, is_player_sector)` entry for `apply_ai_wake_budget`.
+#[derive(Clone, Copy)]
+pub(super) struct ParentSectorSlot {
+    /// Pass generation stamp (`0` = empty/invalid; strictly scoped to one immutable `apply_ai_wake_budget` pass).
+    gen_id: u64,
+    /// Direct parent component pointer (`entity + 0x70`).
+    parent_ptr: usize,
+    /// Cross-client portable sector key (`0` when unresolved).
+    sector_key: u64,
+    /// Non-zero when `sector_key` currently holds a live player.
+    is_player_sector: u8,
+}
+
+impl ParentSectorSlot {
+    /// Empty uninitialized cache slot.
+    const EMPTY: Self = Self { gen_id: 0, parent_ptr: 0, sector_key: 0, is_player_sector: 0 };
+}
+
+/// Frame-thread-only per-pass direct-mapped `parent_ptr -> sector_key` cache (4 KiB `.bss`).
+static PARENT_SECTOR_CACHE: Cell<[ParentSectorSlot; SECTOR_CACHE_LEN]> =
+    Cell::new([ParentSectorSlot::EMPTY; SECTOR_CACHE_LEN]);
+/// Monotonic generation counter bumped at the start of every `apply_ai_wake_budget` pass.
+static BUDGET_PASS_GEN: AtomicU64 = AtomicU64::new(0);
+/// Cumulative cache hits inside `apply_ai_wake_budget` (avoids repeated 16-hop parent walks).
+static SECTOR_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 
 /// Snapshot of one completed simulation step's 14-bucket timing breakdown in microseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,11 +395,84 @@ pub(super) fn sort_wake_candidates(cands: &mut [WakeCandidate]) {
     }
 }
 
-/// Compute the deterministic deferred wake timestamp for the `excess_idx`-th over-budget OOS wake.
+/// Hash a parent component pointer into a direct-mapped `SECTOR_CACHE_LEN` slot index.
+#[inline]
+pub(super) const fn parent_cache_slot(parent_ptr: usize) -> usize {
+    let mixed = (parent_ptr as u64 >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((mixed ^ (mixed >> 32)) as usize) & (SECTOR_CACHE_LEN - 1)
+}
+
+/// Resolve `(sector_key, is_player_sector)` for `entity_ptr` using the per-pass `PARENT_SECTOR_CACHE`.
+/// Safe because `apply_ai_wake_budget` runs synchronously on the frame thread while hierarchy pointers are immutable.
+#[inline]
+fn resolve_entity_sector_cached(pass_gen: u64, entity_ptr: usize) -> (u64, bool) {
+    let parent_ptr = Address::new(entity_ptr)
+        .offset(component::PARENT.offset)
+        .read::<usize>()
+        .unwrap_or(0);
+    if parent_ptr != 0 {
+        let idx = parent_cache_slot(parent_ptr);
+        let hit = PARENT_SECTOR_CACHE.with_mut(|tbl| {
+            let slot = tbl[idx];
+            if slot.gen_id == pass_gen && slot.parent_ptr == parent_ptr {
+                Some((slot.sector_key, slot.is_player_sector != 0))
+            } else {
+                None
+            }
+        });
+        if let Some(res) = hit {
+            SECTOR_CACHE_HITS.fetch_add(1, Relaxed);
+            return res;
+        }
+        // Only cache when `entity_ptr` itself is not a Sector (its enclosing sector equals `parent_ptr`'s).
+        let is_self_sector = Component::from_ptr(entity_ptr as *const u8)
+            .and_then(|c| c.is_class(sector::CLASS_ID))
+            .unwrap_or(false);
+        if !is_self_sector {
+            let sector_key = portable_key(entity_sector_rid(parent_ptr));
+            let is_player = sector_key != 0
+                && crate::determinism::attention::view_points::is_player_sector_key(sector_key);
+            PARENT_SECTOR_CACHE.with_mut(|tbl| {
+                tbl[idx] = ParentSectorSlot {
+                    gen_id: pass_gen,
+                    parent_ptr,
+                    sector_key,
+                    is_player_sector: u8::from(is_player),
+                };
+            });
+            return (sector_key, is_player);
+        }
+    }
+    let sector_key = portable_key(entity_sector_rid(entity_ptr));
+    let is_player =
+        sector_key != 0 && crate::determinism::attention::view_points::is_player_sector_key(sector_key);
+    (sector_key, is_player)
+}
+
+/// Choose a deterministic deferral spread window (`8` normally, `16` during severe bursts `> 2 * budget`).
+#[inline]
+pub(super) const fn adaptive_defer_spread(excess_count: usize, budget: usize) -> usize {
+    if budget != 0 && excess_count > budget.saturating_mul(2) {
+        AI_DEFER_SPREAD_BURST
+    } else {
+        AI_DEFER_SPREAD_TICKS
+    }
+}
+
+/// Compute the deterministic deferred wake timestamp for the `excess_idx`-th over-budget OOS wake
+/// spread evenly across `1..=spread` ticks.
+#[inline]
+pub(super) fn deferred_wake_time_spread(now_s: f64, step_dt_s: f64, excess_idx: usize, spread: usize) -> f64 {
+    let span = if spread == 0 { AI_DEFER_SPREAD_TICKS } else { spread };
+    let slot_ahead = 1u64 + (excess_idx % span) as u64;
+    now_s + (slot_ahead as f64) * step_dt_s
+}
+
+/// Compute the deterministic deferred wake timestamp for the `excess_idx`-th over-budget OOS wake (`8`-tick spread).
+#[cfg(test)]
 #[inline]
 pub(super) fn deferred_wake_time(now_s: f64, step_dt_s: f64, excess_idx: usize) -> f64 {
-    let slot_ahead = 1u64 + (excess_idx % AI_DEFER_SPREAD_TICKS) as u64;
-    now_s + (slot_ahead as f64) * step_dt_s
+    deferred_wake_time_spread(now_s, step_dt_s, excess_idx, AI_DEFER_SPREAD_TICKS)
 }
 
 /// Inspect `g_AIDirector->wake_tree` before `AIDirector::Move` and defer excess OOS wakes beyond `budget`.
@@ -391,6 +494,7 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
         return;
     }
 
+    let pass_gen = BUDGET_PASS_GEN.fetch_add(1, Relaxed).wrapping_add(1).max(1);
     let mut oos_count = 0usize;
     let mut total_oos_due = 0u64;
     WAKE_CANDS.with_mut(|cands| {
@@ -416,23 +520,23 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
                     entity.offset(component::RUNTIME_ID.offset).read::<u64>(),
                 ) && attention < HIGH_ATTENTION_MIN
                 {
-                    let entity_key = portable_key(entity_rid);
-                    let sector_key = portable_key(entity_sector_rid(entity_ptr));
-                    if entity_key != 0
-                        && sector_key != 0
-                        && !crate::determinism::attention::view_points::is_player_sector_key(sector_key)
-                        && Address::new(ctx_ptr).offset(ai_script_context::WAKE_NODE).read::<usize>()
-                            == Some(node)
-                    {
-                        total_oos_due += 1;
-                        if oos_count < MAX_OOS_CANDIDATES {
-                            cands[oos_count] = WakeCandidate {
-                                wake_bits: wake_time.to_bits(),
-                                entity_key,
-                                ctx_ptr,
-                                node_ptr: node,
-                            };
-                            oos_count += 1;
+                    let (sector_key, is_player_sec) = resolve_entity_sector_cached(pass_gen, entity_ptr);
+                    if sector_key != 0 && !is_player_sec {
+                        let entity_key = portable_key(entity_rid);
+                        if entity_key != 0
+                            && Address::new(ctx_ptr).offset(ai_script_context::WAKE_NODE).read::<usize>()
+                                == Some(node)
+                        {
+                            total_oos_due += 1;
+                            if oos_count < MAX_OOS_CANDIDATES {
+                                cands[oos_count] = WakeCandidate {
+                                    wake_bits: wake_time.to_bits(),
+                                    entity_key,
+                                    ctx_ptr,
+                                    node_ptr: node,
+                                };
+                                oos_count += 1;
+                            }
                         }
                     }
                 }
@@ -460,6 +564,7 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
         };
         sort_wake_candidates(&mut cands[..oos_count]);
         let step_dt = read_step_dt_s();
+        let spread = adaptive_defer_spread(excess, budget);
         let insert_fn = sites::original_wake_insert();
         let mut deferred = 0u64;
         for (excess_idx, cand) in cands[budget..oos_count].iter().enumerate() {
@@ -467,7 +572,7 @@ fn apply_ai_wake_budget(mode: u32, budget: usize) {
             if ctx_addr.offset(ai_script_context::WAKE_NODE).read::<usize>() != Some(cand.node_ptr) {
                 continue;
             }
-            let new_wake = deferred_wake_time(now, step_dt, excess_idx);
+            let new_wake = deferred_wake_time_spread(now, step_dt, excess_idx, spread);
             if !new_wake.is_finite() || new_wake <= now {
                 continue;
             }
@@ -529,9 +634,10 @@ extern "C" fn wake_insert_hook(
                     let entity_key = portable_key(entity_rid);
                     let sector_key = portable_key(entity_sector_rid(entity_ptr));
                     if entity_key != 0 && sector_key != 0 {
+                        let step_dt = read_step_dt_s();
                         let next_wake = x4::perf_hooks::oos_stagger_wake(
                             orig_wake,
-                            read_step_dt_s(),
+                            step_dt,
                             sector_key,
                             entity_key,
                             attention,
@@ -544,6 +650,12 @@ extern "C" fn wake_insert_hook(
                             {
                                 ctx_wake_addr.store_plain::<f64>(next_wake);
                             }
+                        }
+                        // Mirror live OOS wake into `own_wakewheel` when explicitly enabled (`0`-cost branch when off).
+                        if x4::perf_hooks::owake_mode() != 0 && next_wake.is_finite() && next_wake > 0.0 {
+                            let wake_tick = (next_wake / step_dt) as u64;
+                            let kind = attention.max(0) as u16;
+                            let _ = x4::perf_hooks::owake_observe_live(entity_key, wake_tick, kind);
                         }
                     }
                 }
@@ -890,6 +1002,8 @@ pub(super) fn reset() {
     AI_DUE_TOTAL.store(0, Relaxed);
     AI_DEFER_TOTAL.store(0, Relaxed);
     AI_PEAK_DUE.store(0, Relaxed);
+    BUDGET_PASS_GEN.store(0, Relaxed);
+    SECTOR_CACHE_HITS.store(0, Relaxed);
 }
 
 /// Return cumulative logged spike count.

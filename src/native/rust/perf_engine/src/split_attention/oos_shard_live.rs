@@ -92,6 +92,10 @@ struct LiveState {
     planned_sector_count: Cell<usize>,
     /// Most recent tick on which `replan()` ran (`u64::MAX` = none yet).
     last_plan_tick: Cell<u64>,
+    /// Most recent simulation tick observed in `on_sector_move` (`u64::MAX` = none yet).
+    last_seen_tick: Cell<u64>,
+    /// Deferred tick-boundary replan flag so all sectors of a replan tick are collected before planning.
+    replan_pending: Cell<bool>,
     /// Embedded deterministic CPU-weighted LPT planner.
     planner: Cell<[OosShardPlanner; 1]>,
     /// Most recent `OosShardPlan` summary.
@@ -125,6 +129,8 @@ impl LiveState {
             sectors: Cell::new([LiveSector::EMPTY; MAX_OOS_SECTORS]),
             planned_sector_count: Cell::new(0),
             last_plan_tick: Cell::new(u64::MAX),
+            last_seen_tick: Cell::new(u64::MAX),
+            replan_pending: Cell::new(false),
             planner: Cell::new([OosShardPlanner::new(OosShardConfig::DEFAULT)]),
             last_plan: Cell::new([OosShardPlan::EMPTY]),
             shard_ha: AtomicU64::new(0),
@@ -409,6 +415,28 @@ pub const fn deterministic_oos_stride(
     }
 }
 
+/// Deterministic provisional owner for a newly-discovered OOS sector before its first tick-boundary replan.
+fn provisional_owner(sector_key: u64) -> u8 {
+    let p_count = STATE.peer_count.get();
+    if p_count == 0 {
+        return NO_OOS_OWNER;
+    }
+    let mut active = [NO_OOS_OWNER; MAX_OOS_PEERS];
+    let mut n = 0usize;
+    STATE.peers.with_mut(|peers| {
+        for peer in &peers[..p_count] {
+            if peer.compute_weight() > 0 {
+                active[n] = peer.slot_id;
+                n += 1;
+            }
+        }
+    });
+    if n == 0 {
+        return NO_OOS_OWNER;
+    }
+    active[usize::from(fold_rid_u16(sector_key)) % n]
+}
+
 /// Run one deterministic `OosShardPlanner::reconcile` pass across all tracked OOS sectors.
 fn run_replan(tick: u64) {
     ensure_config_loaded();
@@ -425,9 +453,9 @@ fn run_replan(tick: u64) {
     let prev_planned = STATE.planned_sector_count.get();
 
     STATE.sectors.with_mut(|sectors| {
-        for (idx, entry) in sectors[..s_count].iter_mut().enumerate() {
+        for entry in &mut sectors[..s_count] {
             if !entry.is_ha && entry.attention < HIGH_ATTENTION_MIN {
-                loads[load_count] = sector_load_from_entry(idx, entry);
+                loads[load_count] = sector_load_from_entry(load_count, entry);
                 load_count += 1;
             }
             entry.wakes_prev = entry.wakes_window;
@@ -450,11 +478,14 @@ fn run_replan(tick: u64) {
     });
 
     STATE.sectors.with_mut(|sectors| {
-        for (idx, entry) in sectors[..s_count].iter_mut().enumerate() {
+        let mut oos_rank = 0usize;
+        for entry in &mut sectors[..s_count] {
             entry.owner_slot = if entry.is_ha || entry.attention >= HIGH_ATTENTION_MIN {
                 NO_OOS_OWNER
             } else {
-                plan.owner_of(idx as u16).unwrap_or(NO_OOS_OWNER)
+                let owner = plan.owner_of(oos_rank as u16).unwrap_or(NO_OOS_OWNER);
+                oos_rank += 1;
+                owner
             };
         }
     });
@@ -500,40 +531,39 @@ pub fn on_sector_move(tick: u64, sector_key: u64, attention: i32, player_in_sect
         STATE.shard_ha.fetch_add(1, Relaxed);
     }
 
+    let last_tick = STATE.last_seen_tick.get();
+    if last_tick != u64::MAX && tick != last_tick {
+        if STATE.replan_pending.get() && STATE.sector_count.get() != 0 && STATE.last_plan_tick.get() != last_tick {
+            run_replan(last_tick);
+        }
+        STATE.replan_pending.set(false);
+    }
+    STATE.last_seen_tick.set(tick);
+    if tick != 0 && tick.is_multiple_of(REPLAN_INTERVAL_TICKS) {
+        STATE.replan_pending.set(true);
+    }
+
     let mut s_count = STATE.sector_count.get();
     let mut entry_snap = LiveSector::EMPTY;
-    let mut tracked = false;
     STATE.sectors.with_mut(|sectors| {
         if let Some(idx) = find_or_insert_sector(sectors, &mut s_count, sector_key) {
             sectors[idx].attention = attention;
             sectors[idx].is_ha = is_ha;
             entry_snap = sectors[idx];
-            tracked = true;
         }
     });
     STATE.sector_count.set(s_count);
-
-    if tick != 0
-        && tick.is_multiple_of(REPLAN_INTERVAL_TICKS)
-        && STATE.last_plan_tick.get() != tick
-        && s_count != 0
-    {
-        run_replan(tick);
-        if tracked {
-            STATE.sectors.with_mut(|sectors| {
-                if let Ok(idx) = sectors[..s_count].binary_search_by_key(&sector_key, |s| s.sector_rid) {
-                    entry_snap = sectors[idx];
-                }
-            });
-        }
-    }
 
     if is_ha {
         return true;
     }
 
     let local = STATE.local_slot.load(Acquire);
-    let owner = entry_snap.owner_slot;
+    let owner = if entry_snap.owner_slot == NO_OOS_OWNER {
+        provisional_owner(sector_key)
+    } else {
+        entry_snap.owner_slot
+    };
     if owner == local || owner == NO_OOS_OWNER {
         STATE.shard_own.fetch_add(1, Relaxed);
     } else {
@@ -581,6 +611,8 @@ pub fn restore() -> bool {
     STATE.sectors.with_mut(|s| s.fill(LiveSector::EMPTY));
     STATE.planned_sector_count.set(0);
     STATE.last_plan_tick.set(u64::MAX);
+    STATE.last_seen_tick.set(u64::MAX);
+    STATE.replan_pending.set(false);
     STATE.planner.with_mut(|p| p[0] = OosShardPlanner::new(OosShardConfig::DEFAULT));
     STATE.last_plan.with_mut(|p| p[0] = OosShardPlan::EMPTY);
     STATE.shard_ha.store(0, Relaxed);

@@ -112,6 +112,11 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("m2b_b_skip", dispatch::site_bypassed(IDX_BULLET_UPDATE_FLIGHT));
     row.u64("m2b_w_skip", dispatch::site_bypassed(IDX_WEAPON_MOVE));
     row.u64("m2b_p_skip", dispatch::site_bypassed(IDX_POSITIONAL_MOVE));
+    let nleaf = dispatch::positional_nonleaf_bypassed();
+    if nleaf != 0 {
+        row.u64("m2b_p_nleaf", nleaf);
+        row.u64("m2b_p_inl", dispatch::positional_inline_leaves());
+    }
     let checked = dispatch::verify_checked();
     let diffs = dispatch::verify_diffs();
     if m == 1 || checked != 0 || diffs != 0 {

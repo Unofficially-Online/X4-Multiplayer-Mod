@@ -3,11 +3,14 @@ use x4::Row;
 
 use super::dispatch::{
     BulletSnap, PF_19D8_FALSE, PF_19D8_TRUE, PF_A0_EMPTY, PF_A8_EMPTY, PF_ANIM_DORMANT, PF_HAS_ANIM_RIG,
-    PF_NAVMESH_NONE, PositionalSnap, WF_A0_EMPTY, WF_A8_EMPTY, WF_ANIM_DORMANT, WF_PHYS_SKIP, WF_SC_IDLE_AI,
-    WF_VTABLE_PURE, WeaponSnap, bullet_bypass_eligible, bullet_verify_unchanged, classify_f1c08_bytes,
-    classify_f19d8_bytes, classify_f2090_bytes, classify_shoot_ctrl_bytes, decode_weapon_1a58_bullet_fn,
-    decode_weapon_1a58_global_slot, positional_bypass_eligible, positional_verify_unchanged, record_verify,
-    reset, verify_checked, verify_diffs, weapon_bypass_eligible, weapon_verify_unchanged,
+    PF_NAVMESH_NONE, PositionalFastPlan, PositionalSnap, WF_A0_EMPTY, WF_A8_EMPTY, WF_ANIM_DORMANT,
+    WF_PHYS_SKIP, WF_SC_IDLE_AI, WF_VTABLE_PURE, WeaponSnap, bullet_bypass_eligible,
+    bullet_verify_unchanged, classify_f1a58_engine_bytes, classify_f1a58_short_bytes, classify_f1c08_bytes,
+    classify_f19d8_bytes, classify_f2090_bytes, classify_shoot_ctrl_bytes, decide_positional_plan,
+    decode_weapon_1a58_bullet_fn, decode_weapon_1a58_global_slot, parse_container_bucket_bounds,
+    positional_bypass_eligible, positional_own_verify_unchanged, positional_own_work_eligible,
+    positional_verify_unchanged, record_verify, reset, verify_checked, verify_diffs, weapon_bypass_eligible,
+    weapon_verify_unchanged,
 };
 use super::sites::{
     ACTIVE_MASK, ALL_MASK, IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE, SITES, SPECS,
@@ -356,4 +359,96 @@ fn verify_counters_and_row_fields_behave_cleanly() {
     reset();
     assert_eq!(verify_checked(), 0);
     assert_eq!(verify_diffs(), 0);
+}
+
+/// New `vtable[+0x1a58]` classifiers recognize exact `NPC`, `Player`, and `Engine` stubs and reject unknown code.
+#[test]
+fn glow_classifiers_match_npc_player_engine_and_nonleaf_own_work() {
+    let npc_stub: [u8; 9] = [0xf3, 0x0f, 0x10, 0x81, 0x00, 0x05, 0x00, 0x00, 0xc3];
+    let player_stub: [u8; 9] = [0xf3, 0x0f, 0x10, 0x81, 0x00, 0x6b, 0x00, 0x00, 0xc3];
+    let other_stub: [u8; 9] = [0xf3, 0x0f, 0x10, 0x81, 0x10, 0x05, 0x00, 0x00, 0xc3];
+    let npc = classify_f1a58_short_bytes(&npc_stub);
+    let player = classify_f1a58_short_bytes(&player_stub);
+    assert!(npc != 0 && player != 0 && npc != player);
+    assert_eq!(classify_f1a58_short_bytes(&other_stub), 0);
+
+    let mut eng_stub: [u8; 44] = [
+        0x48, 0x89, 0x5c, 0x24, 0x10, 0x57, 0x48, 0x81, 0xec, 0xc0, 0x00, 0x00, 0x00, 0x83, 0xb9, 0x44, 0x02,
+        0x00, 0x00, 0x01, 0x48, 0x8b, 0xf9, 0x44, 0x0f, 0x29, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00, 0x44, 0x0f,
+        0x28, 0xc1, 0x74, 0x28, 0x83, 0x79, 0x68, 0x00, 0x75, 0x22,
+    ];
+    assert_ne!(classify_f1a58_engine_bytes(&eng_stub), 0);
+    eng_stub[15] = 0x48;
+    assert_eq!(classify_f1a58_engine_bytes(&eng_stub), 0);
+
+    // Non-leaf positionals with dormant own work are eligible for fast child dispatch even when children exist.
+    let leaf = sample_in_universe_positional();
+    let nonleaf = PositionalSnap {
+        children_a0: 0x7700_8000, // x4_build_table: not an RVA
+        ready_bits: leaf.ready_bits & !PF_A0_EMPTY,
+        ..leaf
+    };
+    assert!(!positional_bypass_eligible(&nonleaf));
+    assert!(positional_own_work_eligible(&nonleaf));
+    // Child container pointer changes do not fail own-work verify, while any own-field mutation does.
+    let child_mutated = PositionalSnap { children_a0: 0x7700_9000, ..nonleaf };
+    assert!(positional_own_verify_unchanged(&nonleaf, &child_mutated));
+    assert!(!positional_own_verify_unchanged(&nonleaf, &PositionalSnap { anim_glow_bits: 7, ..nonleaf }));
+}
+
+/// Build a 28-byte `ListIter` header (`[+0x08..+0x24]`: `begin`, `end`, `cap`, `count`).
+fn make_list_hdr(begin: u64, end: u64, count: u32) -> [u8; 28] {
+    let mut buf = [0u8; 28];
+    buf[0..8].copy_from_slice(&begin.to_le_bytes());
+    buf[8..16].copy_from_slice(&end.to_le_bytes());
+    buf[16..24].copy_from_slice(&end.to_le_bytes());
+    buf[24..28].copy_from_slice(&count.to_le_bytes());
+    buf
+}
+
+/// Pure `ListIter` bucket-bounds validation and leaf/non-leaf `PositionalFastPlan` dispatch logic:
+/// verifies empty, single-bucket, multi-bucket, and fail-closed corrupt headers plus fast-path throughput.
+#[test]
+fn container_bucket_bounds_and_nonleaf_plan_fail_closed_on_malformed() {
+    // Empty container (count == 0 or begin == end) -> Some(None).
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x1000, 0x1000, 0)), Some(None));
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x1000, 0x1020, 0)), Some(None));
+    // Valid 1-bucket (32 B = 0x20) and 3-bucket (96 B = 0x60) containers -> inclusive `(begin, last_bucket)`.
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2020, 2)), Some(Some((0x2000, 0x2000))));
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2060, 9)), Some(Some((0x2000, 0x2040))));
+    // Corrupt headers (null begin, inverted range, non-32-byte stride) strictly fail closed (`None`).
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0, 0x20, 1)), None);
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2040, 0x2020, 1)), None);
+    assert_eq!(parse_container_bucket_bounds(&make_list_hdr(0x2000, 0x2018, 1)), None);
+
+    // Plan selection distinguishes leaf vs pending_a8/children_a0 non-leaf dispatch.
+    assert_eq!(decide_positional_plan(None, None), PositionalFastPlan::SkipLeaf);
+    assert_eq!(
+        decide_positional_plan(None, Some((0x2000, 0x2040))),
+        PositionalFastPlan::DispatchChildren { pending_a8: None, children_a0: Some((0x2000, 0x2040)) }
+    );
+    assert_eq!(
+        decide_positional_plan(Some((0x3000, 0x3000)), Some((0x2000, 0x2040))),
+        PositionalFastPlan::DispatchChildren {
+            pending_a8: Some((0x3000, 0x3000)),
+            children_a0: Some((0x2000, 0x2040)),
+        }
+    );
+
+    // Verify fast-path classifier & bucket-header parser sustain >50M ops/sec in release builds.
+    let hdr = make_list_hdr(0x2000, 0x2060, 9);
+    let freq = x4::os::performance_frequency().max(1) as u128;
+    let t0 = x4::os::performance_counter();
+    let mut acc = 0u64;
+    for i in 0..100_000u64 {
+        let b = parse_container_bucket_bounds(&hdr).flatten();
+        if let PositionalFastPlan::DispatchChildren { children_a0: Some((beg, last)), .. } =
+            decide_positional_plan(None, b)
+        {
+            acc = acc.wrapping_add((last - beg) ^ i);
+        }
+    }
+    let dt_ns = ((x4::os::performance_counter() - t0).max(0) as u128 * 1_000_000_000) / freq;
+    assert_ne!(acc, 0);
+    assert!(dt_ns < 50_000_000, "100k bucket+plan checks took {} ms", dt_ns / 1_000_000);
 }

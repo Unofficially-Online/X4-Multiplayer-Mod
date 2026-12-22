@@ -50,8 +50,12 @@ static LP_FALLBACK: AtomicU64 = AtomicU64::new(0);
 static LP_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Successful simulation-lane thread affinity pins (`aff_pinned_sim`).
 static PINNED_SIM: AtomicU64 = AtomicU64::new(0);
+/// Successful simulation-worker (`PATH_PARALLEL` helper) affinity pins (`aff_wrk`).
+static PINNED_WORKERS: AtomicU64 = AtomicU64::new(0);
 /// Successful presentation-lane thread affinity pins (`aff_pinned_pres`).
 static PINNED_PRES: AtomicU64 = AtomicU64::new(0);
+/// Successful background-pool thread affinity pins (`aff_bg`).
+static PINNED_BG: AtomicU64 = AtomicU64::new(0);
 
 /// Decode a one-digit switch setting from length `k` and first byte `first`; invalid text fails closed to 0.
 fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
@@ -141,7 +145,8 @@ pub(crate) fn init_from_host() -> PlacementPlan {
     plan
 }
 
-/// Pin the calling thread to the cached simulation lane (including core 0); no-op when isolation is off.
+/// Pin the calling thread (`MoveWorker`) to the cached simulation lane (including core 0) and set its
+/// ideal processor to `MOVE_MASK` so helpers on `SIM_MASK` stay off `MoveWorker`'s primary core.
 pub(crate) fn pin_sim_thread() -> bool {
     let current_mode = mode();
     if current_mode == 0 {
@@ -152,7 +157,31 @@ pub(crate) fn pin_sim_thread() -> bool {
         let plan = init_from_host();
         mask = plan.sim_lane_mask();
     }
-    pin_lane_with(current_mode, mask, &PINNED_SIM, x4::thread::set_current_thread_affinity)
+    let ok = pin_lane_with(current_mode, mask, &PINNED_SIM, x4::thread::set_current_thread_affinity);
+    if ok {
+        let move_mask = MOVE_MASK.load(Acquire);
+        if move_mask != 0 {
+            let _ = x4::thread::current().set_ideal_processor(move_mask.trailing_zeros());
+        }
+    }
+    ok
+}
+
+/// Pin a parallel simulation helper thread (`PATH_PARALLEL` `JobThread`) strictly to `SIM_MASK`
+/// (P-cores on hybrid Intel CPUs, same CCD on multi-CCD AMD, sparing `MoveWorker`'s primary core and SMT).
+pub(crate) fn pin_sim_worker_thread() -> bool {
+    let current_mode = mode();
+    if current_mode == 0 {
+        return false;
+    }
+    let mut mask = SIM_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().sim_workers_mask;
+    }
+    if mask == 0 {
+        mask = cached_sim_lane_mask();
+    }
+    pin_lane_with(current_mode, mask, &PINNED_WORKERS, x4::thread::set_current_thread_affinity)
 }
 
 /// Pin the calling thread to the cached presentation lane; no-op returning `false` when isolation is off.
@@ -168,14 +197,51 @@ pub(crate) fn pin_pres_thread() -> bool {
     pin_lane_with(current_mode, mask, &PINNED_PRES, x4::thread::set_current_thread_affinity)
 }
 
+/// Pin a background worker thread (`perf/background` pool workers `1..N`) to `BG_MASK`
+/// (E-cores on hybrid Intel CPUs, secondary CCD on dual-CCD AMD) so it never preempts simulation P-cores.
+pub(crate) fn pin_bg_thread() -> bool {
+    let current_mode = mode();
+    if current_mode == 0 {
+        return false;
+    }
+    let mut mask = BG_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().background_mask;
+    }
+    pin_lane_with(current_mode, mask, &PINNED_BG, x4::thread::set_current_thread_affinity)
+}
+
+/// Return the number of dedicated physical simulation worker cores (`SIM_MASK.count_ones()`) when
+/// `X4MP_CORE_ISOLATION` is active (`0` when isolation is disabled or unassigned).
+pub(crate) fn sim_worker_core_count() -> u32 {
+    if mode() == 0 {
+        return 0;
+    }
+    let mut mask = SIM_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().sim_workers_mask;
+    }
+    mask.count_ones()
+}
+
 /// Count of successful simulation-lane thread pins recorded so far.
 pub(crate) fn pinned_sim_count() -> u64 {
     PINNED_SIM.load(Relaxed)
 }
 
+/// Count of successful simulation-worker (`PATH_PARALLEL`) thread pins recorded so far.
+pub(crate) fn pinned_worker_count() -> u64 {
+    PINNED_WORKERS.load(Relaxed)
+}
+
 /// Count of successful presentation-lane thread pins recorded so far.
 pub(crate) fn pinned_pres_count() -> u64 {
     PINNED_PRES.load(Relaxed)
+}
+
+/// Count of successful background-lane thread pins recorded so far.
+pub(crate) fn pinned_bg_count() -> u64 {
+    PINNED_BG.load(Relaxed)
 }
 
 /// Clear active isolation state at gate stop; returns true when clean.
@@ -194,7 +260,9 @@ pub fn fields(row: &mut Row<'_>) {
     row.flag("aff_on", APPLIED.load(Acquire));
     row.text("aff_k", TopologyKind::from_u32(KIND.load(Relaxed)).as_str());
     row.u64("aff_sim", PINNED_SIM.load(Relaxed));
+    row.u64("aff_wrk", PINNED_WORKERS.load(Relaxed));
     row.u64("aff_pre", PINNED_PRES.load(Relaxed));
+    row.u64("aff_bg", PINNED_BG.load(Relaxed));
     row.hex_u64("aff_sm", MOVE_MASK.load(Relaxed) | SIM_MASK.load(Relaxed));
     row.hex_u64("aff_pm", PRES_MASK.load(Relaxed));
 }

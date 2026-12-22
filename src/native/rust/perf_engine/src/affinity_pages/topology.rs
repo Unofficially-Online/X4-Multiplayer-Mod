@@ -166,6 +166,23 @@ impl CpuTopology {
             i += 1;
         }
 
+        // Windows 10, VBS/Hyper-V VMs, and older Wine/Proton layers sometimes report uniform
+        // `EfficiencyClass == 0` across all physical cores even on Intel hybrid P(SMT)+E(no-SMT) CPUs
+        // (e.g. i7-13620H 6P+4E, i7-13700K 8P+8E, i9-12900KS 8P+8E). When `EfficiencyClass` is
+        // uniform across all cores yet the machine mixes SMT cores (`>= 2` logical CPUs) with
+        // single-thread cores (`1` logical CPU), promote SMT cores to efficiency class 1 so P-cores
+        // and E-cores are still isolated accurately.
+        let mut infer_hybrid_from_smt = false;
+        if core_len >= 2 {
+            let first_eff = sorted[0].efficiency_class;
+            let uniform_eff = sorted[..core_len].iter().all(|r| r.efficiency_class == first_eff);
+            if uniform_eff {
+                let has_smt = sorted[..core_len].iter().any(|r| r.mask.count_ones() >= 2);
+                let has_single = sorted[..core_len].iter().any(|r| r.mask.count_ones() == 1);
+                infer_hybrid_from_smt = has_smt && has_single;
+            }
+        }
+
         let mut topo = Self::new();
         let count = (logical_count as usize).min(MAX_LOGICAL_CPUS);
         for id in 0..count {
@@ -183,7 +200,11 @@ impl CpuTopology {
             for (phys_idx, rec) in sorted[..core_len].iter().enumerate() {
                 if (rec.mask & cpu_bit) != 0 {
                     physical_core = phys_idx as u8;
-                    efficiency_class = rec.efficiency_class;
+                    efficiency_class = if infer_hybrid_from_smt {
+                        u8::from(rec.mask.count_ones() >= 2)
+                    } else {
+                        rec.efficiency_class
+                    };
                     break;
                 }
             }
@@ -446,7 +467,21 @@ fn plan_hybrid(allowed: &[CoreInfo]) -> PlacementPlan {
         PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
     } else {
         let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, p_cores);
-        let (presentation_mask, background_mask) = assign_secondary_domain(allowed, e_cores);
+        // On 3-tier hybrid CPUs (e.g. Meteor Lake P=2, E=1, LP-E=0) with <= 2 P-cores,
+        // prefer the higher-efficiency E-cores for Presentation and relegate LP-E cores to Background.
+        let mut max_e_eff = 0u8;
+        let mut min_e_eff = u8::MAX;
+        for c in e_cores {
+            max_e_eff = max_e_eff.max(c.efficiency_class);
+            min_e_eff = min_e_eff.min(c.efficiency_class);
+        }
+        let (presentation_mask, background_mask) = if max_e_eff > min_e_eff {
+            let (hi_buf, hi_len) = collect_primaries(allowed, |c| c.efficiency_class == max_e_eff);
+            let (lo_buf, lo_len) = collect_primaries(allowed, |c| c.efficiency_class < max_e_eff);
+            (full_cores_mask(allowed, &hi_buf[..hi_len]), full_cores_mask(allowed, &lo_buf[..lo_len]))
+        } else {
+            assign_secondary_domain(allowed, e_cores)
+        };
         PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
     }
 }

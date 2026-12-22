@@ -117,7 +117,9 @@ fn drain(batch: &Batch, kind: usize) -> Cost {
 }
 
 /// Stagger first choices so a large path batch cannot queue all radar and AI work behind it.
-/// Worker 0 serves every single-chunk picture job and pins itself once to the presentation lane.
+/// Worker 0 serves every single-chunk picture job and pins itself once to the presentation lane;
+/// workers `1..N` pin themselves once to the background lane (E-cores on hybrid Intel CPUs) so
+/// multi-chunk background jobs never preempt `MoveWorker` or `PATH_PARALLEL` on P-cores.
 extern "system" fn worker(argument: Address) -> u32 {
     let i = argument.value() - 1;
     let slot = &WORKERS[i];
@@ -125,6 +127,8 @@ extern "system" fn worker(argument: Address) -> u32 {
     if i == 0 {
         let _ = x4::perf_hooks::pin_pres_thread();
         PRES_PINNED_TID.store(os::thread_id(), Ordering::Release);
+    } else {
+        let _ = x4::perf_hooks::pin_bg_thread();
     }
     while wake.wait(WAIT_FOREVER) == WAIT_SIGNALLED {
         match slot.state.load(Ordering::Acquire) {

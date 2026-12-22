@@ -2,9 +2,10 @@
 use x4::Row;
 
 use super::dispatch::{
-    SLOT_BCACHE, SLOT_BODY, SLOT_CL, SLOT_CONV, SLOT_ECO, SLOT_EV, SLOT_GATE, SLOT_MD_AI, SLOT_PHYS,
-    SLOT_PREB, SLOT_PUB, SLOT_REL, SLOT_SWAP, SpikeBreakdown, TIMED_SLOTS, WakeCandidate, deferred_wake_time,
-    evaluate_step, reset, sanitize_step_dt, sort_wake_candidates, spike_count, spike_last, spike_max_us,
+    MAX_OOS_CANDIDATES, SLOT_BCACHE, SLOT_BODY, SLOT_CL, SLOT_CONV, SLOT_ECO, SLOT_EV, SLOT_GATE, SLOT_MD_AI,
+    SLOT_PHYS, SLOT_PREB, SLOT_PUB, SLOT_REL, SLOT_SWAP, SpikeBreakdown, TIMED_SLOTS, WakeCandidate,
+    adaptive_defer_spread, deferred_wake_time, deferred_wake_time_spread, evaluate_step, parent_cache_slot,
+    reset, sanitize_step_dt, sort_wake_candidates, spike_count, spike_last, spike_max_us,
 };
 use super::sites::{
     AI_BUDGET_MASK, ALL_MASK, BACK, LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF, OOS_MASK, SITES, SPECS, SPIKE_MASK,
@@ -191,4 +192,30 @@ fn ai_budget_sort_is_permutation_invariant_and_spreads_excess_wakes() {
     let w8 = deferred_wake_time(90.0, dt, 8);
     assert!(w0 > 90.0 && w7 > w0);
     assert_eq!(w0.to_bits(), w8.to_bits());
+
+    // Capacity matches MAX_WAKE_WALK (2048), burst deferral widens spread from 8 -> 16 ticks, and cache hash fits 128 slots.
+    assert_eq!(MAX_OOS_CANDIDATES, 2048);
+    assert_eq!(adaptive_defer_spread(320, 160), 8);
+    assert_eq!(adaptive_defer_spread(321, 160), 16);
+    let wb0 = deferred_wake_time_spread(90.0, dt, 0, 16);
+    let wb15 = deferred_wake_time_spread(90.0, dt, 15, 16);
+    let wb16 = deferred_wake_time_spread(90.0, dt, 16, 16);
+    assert!(wb15 > wb0);
+    assert_eq!(wb0.to_bits(), wb16.to_bits());
+    assert!(parent_cache_slot(0x1234_5670) < 128);
+}
+
+/// Sorting a full `MAX_OOS_CANDIDATES` (2048) burst produces exact ascending `(wake_bits, entity_key)` order.
+#[test]
+fn ai_budget_2048_candidate_sort_is_exact_and_fast() {
+    let mut cands = [WakeCandidate::EMPTY; MAX_OOS_CANDIDATES];
+    for (i, slot) in cands.iter_mut().enumerate() {
+        let rev = (MAX_OOS_CANDIDATES - 1 - i) as u64;
+        let t = (100.0 + ((rev & 7) as f64) * (1.0 / 60.0)).to_bits();
+        *slot = WakeCandidate { wake_bits: t, entity_key: 10_000 + rev, ctx_ptr: 0x2000 + i, node_ptr: 0x4000 + i };
+    }
+    sort_wake_candidates(&mut cands);
+    for w in cands.windows(2) {
+        assert!((w[0].wake_bits, w[0].entity_key) <= (w[1].wake_bits, w[1].entity_key));
+    }
 }

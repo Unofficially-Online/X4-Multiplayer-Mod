@@ -63,9 +63,39 @@ mod perf_hooks_stubs {
         0
     }
 
+    /// Stand-in for `x4perf_affinity_pin_sim_worker_thread`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_sim_worker_thread() -> u32 {
+        0
+    }
+
     /// Stand-in for `x4perf_affinity_pin_pres_thread`: reports off (`0`).
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_affinity_pin_pres_thread() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_affinity_pin_bg_thread`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_bg_thread() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_affinity_sim_worker_core_count`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_sim_worker_core_count() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_owake_mode`: reports `X4MP_OWN_WAKEWHEEL=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_mode() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_owake_observe_live`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_observe_live(_entity_key: u64, _wake_tick: u64, _kind: u32) -> u32 {
         0
     }
 

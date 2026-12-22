@@ -453,24 +453,23 @@ fn active_allowed() -> bool {
 
 /// Hook entry for `U::Zone::ContainsPosition` (`0x83b710` / `0x83b830`).
 extern "C" fn zone_contains_hook(zone: usize, pos_ptr: usize) -> u8 {
-    let original = sites::original_zone_contains();
     let mode = super::search_mode_now();
     if mode == 0 || !sim_cache_allowed() {
-        return original(zone, pos_ptr);
+        return sites::original_zone_contains()(zone, pos_ptr);
     }
     CALLS[IDX_ZONE_CONTAINS].fetch_add(1, Relaxed);
     let tick = gate::tick();
     let Some((ready, now)) = read_tls_game_time() else {
-        return original(zone, pos_ptr);
+        return sites::original_zone_contains()(zone, pos_ptr);
     };
     let Some(pos_bits) = (pos_ptr != 0).then(|| Address::new(pos_ptr).read::<[u32; 3]>()).flatten() else {
-        return original(zone, pos_ptr);
+        return sites::original_zone_contains()(zone, pos_ptr);
     };
     let Some(zone_state_hash) = read_zone_state_hash(zone) else {
-        return original(zone, pos_ptr);
+        return sites::original_zone_contains()(zone, pos_ptr);
     };
     let Some(key) = zone_contains_key(zone, pos_bits, ready, now, zone_state_hash) else {
-        return original(zone, pos_ptr);
+        return sites::original_zone_contains()(zone, pos_ptr);
     };
     if let Some(cached) = CACHE.lookup(tick, key) {
         let val = (cached & 1) as u8;
@@ -479,24 +478,23 @@ extern "C" fn zone_contains_hook(zone: usize, pos_ptr: usize) -> u8 {
             SAVED[IDX_ZONE_CONTAINS].fetch_add(1, Relaxed);
             return val;
         }
-        let orig = original(zone, pos_ptr);
+        let orig = sites::original_zone_contains()(zone, pos_ptr);
         if mode == 1 {
             record_verify(IDX_ZONE_CONTAINS, (orig != 0) == (val != 0));
         }
         return orig;
     }
     MISSES[IDX_ZONE_CONTAINS].fetch_add(1, Relaxed);
-    let orig = original(zone, pos_ptr);
+    let orig = sites::original_zone_contains()(zone, pos_ptr);
     let _ = CACHE.insert(tick, key, u64::from(orig != 0));
     orig
 }
 
 /// Hook entry for `U::FactionClass::HasLicence` (`0x9dd220` / `0x9dd340`).
 extern "C" fn has_licence_hook(holder: usize, licence_type: u32, issuer: usize) -> u8 {
-    let original = sites::original_has_licence();
     let mode = super::search_mode_now();
     if mode == 0 {
-        return original(holder, licence_type, issuer);
+        return sites::original_has_licence()(holder, licence_type, issuer);
     }
     CALLS[IDX_HAS_LICENCE].fetch_add(1, Relaxed);
     if let Some(early) = has_licence_early_out(holder, licence_type, issuer) {
@@ -505,22 +503,22 @@ extern "C" fn has_licence_hook(holder: usize, licence_type: u32, issuer: usize) 
             SAVED[IDX_HAS_LICENCE].fetch_add(1, Relaxed);
             return early;
         }
-        let orig = original(holder, licence_type, issuer);
+        let orig = sites::original_has_licence()(holder, licence_type, issuer);
         if mode == 1 {
             record_verify(IDX_HAS_LICENCE, (orig != 0) == (early != 0));
         }
         return orig;
     }
     if !sim_cache_allowed() {
-        return original(holder, licence_type, issuer);
+        return sites::original_has_licence()(holder, licence_type, issuer);
     }
     let tick = gate::tick();
     let Some((tree_struct_hash, node_vec_hash)) = read_licence_tree_fingerprint(holder, licence_type, issuer)
     else {
-        return original(holder, licence_type, issuer);
+        return sites::original_has_licence()(holder, licence_type, issuer);
     };
     let Some(key) = has_licence_key(holder, licence_type, issuer, tree_struct_hash, node_vec_hash) else {
-        return original(holder, licence_type, issuer);
+        return sites::original_has_licence()(holder, licence_type, issuer);
     };
     if let Some(cached) = CACHE.lookup(tick, key) {
         let val = (cached & 1) as u8;
@@ -529,33 +527,32 @@ extern "C" fn has_licence_hook(holder: usize, licence_type: u32, issuer: usize) 
             SAVED[IDX_HAS_LICENCE].fetch_add(1, Relaxed);
             return val;
         }
-        let orig = original(holder, licence_type, issuer);
+        let orig = sites::original_has_licence()(holder, licence_type, issuer);
         if mode == 1 {
             record_verify(IDX_HAS_LICENCE, (orig != 0) == (val != 0));
         }
         return orig;
     }
     MISSES[IDX_HAS_LICENCE].fetch_add(1, Relaxed);
-    let orig = original(holder, licence_type, issuer);
+    let orig = sites::original_has_licence()(holder, licence_type, issuer);
     let _ = CACHE.insert(tick, key, u64::from(orig != 0));
     orig
 }
 
 /// Hook entry for `U::TurretManager::UpdateWeaponMode` (`0x4ef380` / `0x4ef4a0`).
 extern "C" fn turret_update_mode_hook(manager: usize, turret: usize) {
-    let original = sites::original_turret_update();
     let mode = super::script_mode_now();
     if mode == 0 || !gate::active() || gate::boot_phase() != 3 {
-        original(manager, turret);
+        sites::original_turret_update()(manager, turret);
         return;
     }
     CALLS[IDX_TURRET_UPDATE_MODE].fetch_add(1, Relaxed);
     let Some(before) = read_turret_snap(turret) else {
-        original(manager, turret);
+        sites::original_turret_update()(manager, turret);
         return;
     };
     let Some((ready, now)) = read_tls_game_time() else {
-        original(manager, turret);
+        sites::original_turret_update()(manager, turret);
         return;
     };
     let eligible = turret_bypass_eligible(manager, &before, ready, now);
@@ -566,7 +563,7 @@ extern "C" fn turret_update_mode_hook(manager: usize, turret: usize) {
             return;
         }
     }
-    original(manager, turret);
+    sites::original_turret_update()(manager, turret);
     if mode == 1
         && eligible
         && let Some(after) = read_turret_snap(turret)
@@ -577,25 +574,24 @@ extern "C" fn turret_update_mode_hook(manager: usize, turret: usize) {
 
 /// Hook entry for `Scripts::Value::Less` (`0xcca610` / `0xcca730`).
 extern "C" fn value_less_hook(lhs: usize, rhs: usize, case_flag: u8) -> u8 {
-    let original = sites::original_value_less();
     let mode = super::script_mode_now();
     if mode == 0 {
-        return original(lhs, rhs, case_flag);
+        return sites::original_value_less()(lhs, rhs, case_flag);
     }
     CALLS[IDX_VALUE_LESS].fetch_add(1, Relaxed);
     let (Some(lv), Some(rv)) = (read_script_val(lhs), read_script_val(rhs)) else {
-        return original(lhs, rhs, case_flag);
+        return sites::original_value_less()(lhs, rhs, case_flag);
     };
     let Some(fast) = value_less_fast(lv, rv) else {
         MISSES[IDX_VALUE_LESS].fetch_add(1, Relaxed);
-        return original(lhs, rhs, case_flag);
+        return sites::original_value_less()(lhs, rhs, case_flag);
     };
     HITS[IDX_VALUE_LESS].fetch_add(1, Relaxed);
     if mode == 2 && active_allowed() {
         SAVED[IDX_VALUE_LESS].fetch_add(1, Relaxed);
         return fast;
     }
-    let orig = original(lhs, rhs, case_flag);
+    let orig = sites::original_value_less()(lhs, rhs, case_flag);
     if mode == 1 {
         record_verify(IDX_VALUE_LESS, (orig != 0) == (fast != 0));
     }

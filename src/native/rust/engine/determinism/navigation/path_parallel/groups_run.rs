@@ -4,6 +4,7 @@
 //! path_pass's own pass waits for the tail stage and does tail pieces; it lets its token go last.
 use core::ffi::c_void;
 use core::mem::offset_of;
+use core::sync::atomic::AtomicU32;
 
 use x4::data::{navigation_agent, thread_state};
 use x4::guard;
@@ -514,8 +515,39 @@ pub fn work(t: Address) -> u32 {
     ran
 }
 
+/// Maximum distinct `JobThread` IDs tracked for one-shot simulation-worker P-core affinity pinning.
+const PINNED_HELPER_SLOTS: usize = 32;
+/// Lock-free table of `JobThread` OS thread IDs already pinned via `perf_hooks::pin_sim_worker_thread()`.
+static PINNED_HELPER_TIDS: [AtomicU32; PINNED_HELPER_SLOTS] = [const { AtomicU32::new(0) }; PINNED_HELPER_SLOTS];
+
+/// Pin the calling `PATH_PARALLEL` helper `JobThread` once to `SIM_MASK` (P-cores on hybrid Intel CPUs,
+/// same CCD on multi-CCD AMD, sparing `MoveWorker`'s primary core and Presentation core).
+#[inline]
+fn pin_helper_once() {
+    let tid = os::thread_id();
+    if tid == 0 {
+        return;
+    }
+    for slot in &PINNED_HELPER_TIDS {
+        let cur = slot.load(Ordering::Acquire);
+        if cur == tid {
+            return;
+        }
+        if cur == 0 {
+            if slot.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                let _ = perf_hooks::pin_sim_worker_thread();
+                return;
+            }
+            if slot.load(Ordering::Acquire) == tid {
+                return;
+            }
+        }
+    }
+}
+
 /// A helper job (X4's thunk calls it with its token on a JobThread).
 pub fn helper(t: Address) {
+    pin_helper_once();
     STATE.counters.helper_starts.fetch_add(1, Ordering::SeqCst);
     let mut walk_spins = 0u32;
     while read(t, offset_of!(Token, phase)) == 0 {

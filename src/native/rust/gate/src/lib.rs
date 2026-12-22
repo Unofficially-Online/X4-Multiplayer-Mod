@@ -104,10 +104,40 @@ mod perf_bridges {
         u32::from(perf_engine::affinity_pin_sim_thread())
     }
 
+    /// Bridge `x4::perf_hooks::pin_sim_worker_thread` to `perf_engine::affinity_pin_sim_worker_thread`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_sim_worker_thread() -> u32 {
+        u32::from(perf_engine::affinity_pin_sim_worker_thread())
+    }
+
     /// Bridge `x4::perf_hooks::pin_pres_thread` to `perf_engine::affinity_pin_pres_thread`.
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_affinity_pin_pres_thread() -> u32 {
         u32::from(perf_engine::affinity_pin_pres_thread())
+    }
+
+    /// Bridge `x4::perf_hooks::pin_bg_thread` to `perf_engine::affinity_pin_bg_thread`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_bg_thread() -> u32 {
+        u32::from(perf_engine::affinity_pin_bg_thread())
+    }
+
+    /// Bridge `x4::perf_hooks::sim_worker_core_count` to `perf_engine::affinity_sim_worker_core_count`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_sim_worker_core_count() -> u32 {
+        perf_engine::affinity_sim_worker_core_count()
+    }
+
+    /// Bridge `x4::perf_hooks::owake_mode` to `perf_engine::owake_mode`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_mode() -> u32 {
+        perf_engine::owake_mode()
+    }
+
+    /// Bridge `x4::perf_hooks::owake_observe_live` to `perf_engine::owake_observe_live`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_observe_live(entity_key: u64, wake_tick: u64, kind: u32) -> u32 {
+        u32::from(perf_engine::owake_observe_live(entity_key, wake_tick, kind as u16))
     }
 
     /// Bridge `x4::perf_hooks::m2_own_path_mode` to `perf_engine::m2_own_path_mode`.
