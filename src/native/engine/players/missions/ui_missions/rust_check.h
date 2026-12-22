@@ -39,6 +39,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_cue), unsigned char
 _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_put_cue), int (uint8_t *out, uint64_t id)), "c_api.rs function uimis_put_cue: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_resolve), int (const uint8_t *input, uint64_t *id)), "c_api.rs function uimis_resolve: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_manager), unsigned char *(unsigned rva)), "c_api.rs function uimis_manager: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uimis_raw_offers), int (uint64_t *out, unsigned cap)), "c_api.rs function uimis_raw_offers: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_conv_state), int (int *state, int *current)), "c_api.rs function uimis_conv_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_conv_kind_of), unsigned (const char *name)), "c_api.rs function uimis_conv_kind_of: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uimis_guard), int (const char *name, int lua, const uint64_t *frame, uint64_t *ret)), "c_api.rs function uimis_guard: not the C prototype");
@@ -62,3 +63,4 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_missions_frame), i
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_missions_state), int(lua_State *)), "c_api.rs lua lua_ui_missions_state: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_missions_status), int(lua_State *)), "c_api.rs lua lua_ui_missions_status: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_missions_rows), int(lua_State *)), "c_api.rs lua lua_ui_missions_rows: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_raw_mission_offers), int(lua_State *)), "c_api.rs lua lua_raw_mission_offers: not a Lua method");

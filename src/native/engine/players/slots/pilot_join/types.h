@@ -14,6 +14,27 @@ typedef struct {
 static int pjoin_pk_attn_on = 1;
 static uint64_t pjoin_pk_attn_count[3]; /* written, equal, missing */
 
+/* P_k's offer discovery memory (player + OFD_MEMORY, embedded RB-tree + inline pool, size 0x1320):
+ *   +0x00 vtable (+0x08 Add(memory, offer_id, duration) -> inserted without MD event, +0x30 Has)
+ *   +0x10 tree sentinel (+0x00 self == tree, +0x08 root, +0x20 leftmost, +0x28 count)
+ *   node (0x30 bytes): +0x00 parent, +0x08 left, +0x10 right, +0x20 offer_id, +0x28 double expiry_time */
+#define PJOIN_OFD_MEMORY 0x890a0u
+#define PJOIN_OFD_MEMORY_ADD 0x08u
+#define PJOIN_OFD_TREE 0x10u
+#define PJOIN_OFD_TREE_ROOT 0x08u
+#define PJOIN_OFD_TREE_LEFTMOST 0x20u
+#define PJOIN_OFD_TREE_COUNT 0x28u
+#define PJOIN_OFD_NODE_PARENT 0x00u
+#define PJOIN_OFD_NODE_LEFT 0x08u
+#define PJOIN_OFD_NODE_RIGHT 0x10u
+#define PJOIN_OFD_NODE_ID 0x20u
+#define PJOIN_OFD_NODE_EXPIRY 0x28u
+#define PJOIN_OFD_MAX 512u
+typedef unsigned char (*pjoin_ofd_add_fn)(void *memory, uint64_t id, double duration);
+typedef struct {
+    uint64_t id, expiry_bits;
+} pjoin_ofd_entry;
+
 /* The slots' PlayerControllers' own values that a load recreates from <movement class="player"> without them;
  * which words and why: docs/native/history/pilot_join.md. Values only, slot 1's (X4's own controller) and
  * each seated slot k's, written at the resume once the controllers exist. Not the listener ID, the counters,

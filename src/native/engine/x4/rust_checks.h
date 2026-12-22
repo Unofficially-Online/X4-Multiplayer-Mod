@@ -767,9 +767,22 @@ int64_t x4pjoin_const_CREATED_BIT(void);
 int64_t x4pjoin_const_RID_SET(void);
 int64_t x4pjoin_const_VPL_UNIVERSE(void);
 int64_t x4pjoin_const_VPS_SINGLETON(void);
+int64_t x4pjoin_const_PJOIN_OFD_MEMORY(void);
+int64_t x4pjoin_const_PJOIN_OFD_MEMORY_ADD(void);
+int64_t x4pjoin_const_PJOIN_OFD_TREE(void);
+int64_t x4pjoin_const_PJOIN_OFD_TREE_ROOT(void);
+int64_t x4pjoin_const_PJOIN_OFD_TREE_LEFTMOST(void);
+int64_t x4pjoin_const_PJOIN_OFD_TREE_COUNT(void);
+int64_t x4pjoin_const_PJOIN_OFD_NODE_PARENT(void);
+int64_t x4pjoin_const_PJOIN_OFD_NODE_LEFT(void);
+int64_t x4pjoin_const_PJOIN_OFD_NODE_RIGHT(void);
+int64_t x4pjoin_const_PJOIN_OFD_NODE_ID(void);
+int64_t x4pjoin_const_PJOIN_OFD_NODE_EXPIRY(void);
+int64_t x4pjoin_const_PJOIN_OFD_MAX(void);
 uint64_t x4pjoin_layout_pjoin_slot_rx(uint32_t index);
 uint64_t x4pjoin_layout_pstk_staged(uint32_t index);
 uint64_t x4pjoin_layout_pilot_staged(uint32_t index);
+uint64_t x4pjoin_layout_pjoin_ofd_entry(uint32_t index);
 int64_t x4pjoinm5_const_PJOIN_M5_VERSION(void);
 int64_t x4pjoinm5_const_PILOT_SLOTS(void);
 int64_t x4pjoinm5_const_PSLOT_POST_NAME_MAX(void);
@@ -1951,6 +1964,7 @@ int64_t x4uimis_const_PILOT_SLOTS(void);
 int64_t x4uimis_const_UIMIS_MISSION_MANAGER(void);
 int64_t x4uimis_const_UIMIS_OFFERS(void);
 int64_t x4uimis_const_UIMIS_OFFER_SIZE(void);
+int64_t x4uimis_const_UIMIS_RAW_OFFERS_MAX(void);
 int64_t x4uimis_const_UIMIS_MISSIONS(void);
 int64_t x4uimis_const_UIMIS_MISSION_SIZE(void);
 int64_t x4uimis_const_UIMIS_CONVERSATION_MANAGER(void);
@@ -13778,6 +13792,66 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4pjoin_const_PJOIN_OFD_MEMORY() != X4_RUST_CONST_BITS(PJOIN_OFD_MEMORY)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_MEMORY differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_MEMORY_ADD() != X4_RUST_CONST_BITS(PJOIN_OFD_MEMORY_ADD)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_MEMORY_ADD differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_TREE() != X4_RUST_CONST_BITS(PJOIN_OFD_TREE)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_TREE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_TREE_ROOT() != X4_RUST_CONST_BITS(PJOIN_OFD_TREE_ROOT)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_TREE_ROOT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_TREE_LEFTMOST() != X4_RUST_CONST_BITS(PJOIN_OFD_TREE_LEFTMOST)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_TREE_LEFTMOST differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_TREE_COUNT() != X4_RUST_CONST_BITS(PJOIN_OFD_TREE_COUNT)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_TREE_COUNT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_NODE_PARENT() != X4_RUST_CONST_BITS(PJOIN_OFD_NODE_PARENT)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_NODE_PARENT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_NODE_LEFT() != X4_RUST_CONST_BITS(PJOIN_OFD_NODE_LEFT)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_NODE_LEFT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_NODE_RIGHT() != X4_RUST_CONST_BITS(PJOIN_OFD_NODE_RIGHT)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_NODE_RIGHT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_NODE_ID() != X4_RUST_CONST_BITS(PJOIN_OFD_NODE_ID)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_NODE_ID differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_NODE_EXPIRY() != X4_RUST_CONST_BITS(PJOIN_OFD_NODE_EXPIRY)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_NODE_EXPIRY differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_const_PJOIN_OFD_MAX() != X4_RUST_CONST_BITS(PJOIN_OFD_MAX)) {
+        printf("rust shells: players/slots/pilot_join: PJOIN_OFD_MAX differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4pjoin_layout_pjoin_slot_rx(0u) != (uint64_t)(sizeof(pjoin_slot_rx))) {
         printf("rust shells: players/slots/pilot_join: pjoin_slot_rx: sizeof(pjoin_slot_rx) differs\n");
         abort();
@@ -13855,6 +13929,21 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pjoin_layout_pilot_staged(3u) != (uint64_t)(offsetof(pilot_staged, bytes))) {
         printf("rust shells: players/slots/pilot_join: pilot_staged: offsetof(pilot_staged, bytes) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_layout_pjoin_ofd_entry(0u) != (uint64_t)(sizeof(pjoin_ofd_entry))) {
+        printf("rust shells: players/slots/pilot_join: pjoin_ofd_entry: sizeof(pjoin_ofd_entry) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_layout_pjoin_ofd_entry(1u) != (uint64_t)(offsetof(pjoin_ofd_entry, id))) {
+        printf("rust shells: players/slots/pilot_join: pjoin_ofd_entry: offsetof(pjoin_ofd_entry, id) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pjoin_layout_pjoin_ofd_entry(2u) != (uint64_t)(offsetof(pjoin_ofd_entry, expiry_bits))) {
+        printf("rust shells: players/slots/pilot_join: pjoin_ofd_entry: offsetof(pjoin_ofd_entry, expiry_bits) differs\n");
         abort();
     }
     ++checked;
@@ -23933,6 +24022,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4uimis_const_UIMIS_OFFER_SIZE() != X4_RUST_CONST_BITS(UIMIS_OFFER_SIZE)) {
         printf("rust shells: players/missions/ui_missions: UIMIS_OFFER_SIZE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4uimis_const_UIMIS_RAW_OFFERS_MAX() != X4_RUST_CONST_BITS(UIMIS_RAW_OFFERS_MAX)) {
+        printf("rust shells: players/missions/ui_missions: UIMIS_RAW_OFFERS_MAX differs from C's\n");
         abort();
     }
     ++checked;

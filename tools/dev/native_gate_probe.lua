@@ -7271,10 +7271,20 @@ do
   end)
   return out
  end
- -- Every mission offer of the world as decimal IDs, in X4's order (the mission board's, then the rest), the same on every
- -- client: X4's own lists, outside every player's scope.
+ -- Every mission offer of the world as decimal IDs, in X4's order, unfiltered by player/scope:
+ -- gate.raw_mission_offers reads UIMIS_MISSION_MANAGER + UIMIS_OFFERS directly so P2+'s unaccepted offers
+ -- in other sectors are not hidden at continue tick 2 (before P2..N exist); falls back to X4's FFI lists
+ -- when the export is absent or returns nil.
  function M.offers()
   local out,seen={},{}
+  local raw=gate.raw_mission_offers and gate.raw_mission_offers()
+  if type(raw)=='table' then
+   for i=1,#raw do
+    local id=tostring(raw[i] or '')
+    if id:match('^%d+$') and id~='0' and not seen[id] then seen[id]=true;out[#out+1]=id end
+   end
+   return out
+  end
   pcall(function()
    for _,board in ipairs({true,false}) do
     local n=tonumber(ffi.C.GetNumCurrentMissionOffers(board)) or 0

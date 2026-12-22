@@ -74,6 +74,10 @@ unsigned char *x4uimis_uimis_manager(unsigned rva);
 static inline unsigned char *uimis_manager(unsigned rva) {
     return x4uimis_uimis_manager(rva);
 }
+int x4uimis_uimis_raw_offers(uint64_t *out, unsigned cap);
+static inline int uimis_raw_offers(uint64_t *out, unsigned cap) {
+    return x4uimis_uimis_raw_offers(out, cap);
+}
 int x4uimis_uimis_conv_state(int *state, int *current);
 static inline int uimis_conv_state(int *state, int *current) {
     return x4uimis_uimis_conv_state(state, current);

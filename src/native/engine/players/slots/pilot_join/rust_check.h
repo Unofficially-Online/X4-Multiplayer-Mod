@@ -25,6 +25,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_store_rx_len), unsi
 _Static_assert(_Generic(&(pjoin_store_rx_len), volatile unsigned (*)[9]: 1, default: 0) == 0, "c_api.rs state pjoin_store_rx_len: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_first_rx_len), unsigned[9]), "c_api.rs state pjoin_first_rx_len: not the C type");
 _Static_assert(_Generic(&(pjoin_first_rx_len), volatile unsigned (*)[9]: 1, default: 0) == 0, "c_api.rs state pjoin_first_rx_len: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_ofd_rx), pjoin_ofd_entry[9][512]), "c_api.rs state pjoin_ofd_rx: not the C type");
+_Static_assert(_Generic(&(pjoin_ofd_rx), volatile pjoin_ofd_entry (*)[9][512]: 1, default: 0) == 0, "c_api.rs state pjoin_ofd_rx: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_ofd_rx_count), unsigned[9]), "c_api.rs state pjoin_ofd_rx_count: not the C type");
+_Static_assert(_Generic(&(pjoin_ofd_rx_count), volatile unsigned (*)[9]: 1, default: 0) == 0, "c_api.rs state pjoin_ofd_rx_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_park_arm), int (uint64_t tick)), "c_api.rs function pjoin_park_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_state), int (char *out, size_t capacity)), "c_api.rs function pjoin_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_tables_state), int (char *out, size_t capacity, uint64_t t)), "c_api.rs function pjoin_tables_state: not the C prototype");
@@ -35,6 +39,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_tables_parse), int 
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_stock_unpack), void (void)), "c_api.rs function pjoin_stock_unpack: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_seat_unpack), void (unsigned k)), "c_api.rs function pjoin_seat_unpack: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_pk_unpack), void (unsigned k)), "c_api.rs function pjoin_pk_unpack: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_ofd_unpack), void (unsigned k)), "c_api.rs function pjoin_ofd_unpack: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_attn_rebuilt), void (unsigned k)), "c_api.rs function pjoin_attn_rebuilt: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_hex_raw), int (char *out, size_t capacity, int n, const uint8_t *data, size_t size)), "c_api.rs function pjoin_hex_raw: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_hex_put), int (char *out, size_t capacity, int n, const uint8_t *data, size_t size)), "c_api.rs function pjoin_hex_put: not the C prototype");

@@ -6,9 +6,11 @@ use x4::{Address, CText};
 
 use super::state::STATE;
 use super::types::{
-    BLOCK_MAX_BYTES, CREATED_MARK, FOOT_AT_POST, FOOT_WALKING, IDS_MAX, PCTL_WORDS, PILOT_RING_ENTRIES,
-    PilotStaged, RECORD_BYTES, RUNTIME_IDS_SET, SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS, STOCK_BYTES_MAX,
-    STOCK_RING_ENTRIES, SlotReceived, StockStaged,
+    BLOCK_MAX_BYTES, CREATED_MARK, FOOT_AT_POST, FOOT_WALKING, IDS_MAX, OFD_MAX, OFD_MEMORY, OFD_MEMORY_ADD,
+    OFD_NODE_EXPIRY, OFD_NODE_ID, OFD_NODE_LEFT, OFD_NODE_PARENT, OFD_NODE_RIGHT, OFD_TREE, OFD_TREE_COUNT,
+    OFD_TREE_LEFTMOST, OFD_TREE_ROOT, OfdEntry, PCTL_WORDS, PILOT_RING_ENTRIES, PilotStaged, RECORD_BYTES,
+    RUNTIME_IDS_SET, SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS, STOCK_BYTES_MAX, STOCK_RING_ENTRIES,
+    SlotReceived, StockStaged,
 };
 use super::{
     lua_export, park_arm, players_decode, players_encode, resume_apply, status_write, tables_decode,
@@ -44,6 +46,20 @@ pub fn pilot_entry_bytes(i: usize) -> &'static mut [u8] {
     assert!(i < PILOT_RING_ENTRIES, "pjoin_pilot_ring index");
     let entry = STATE.pilot_ring.as_ptr().cast::<PilotStaged>().wrapping_add(i);
     slice_mut(entry.cast::<u8>(), size_of::<PilotStaged>())
+}
+
+/// The bytes of slot k's first `count` packed OFD_MEMORY entries (pjoin_ofd[k]).
+pub fn ofd_bytes(k: usize, count: usize) -> &'static [u8] {
+    assert!(k <= SLOTS && count <= OFD_MAX, "pjoin_ofd index");
+    let entry = STATE.ofd.as_ptr().cast::<OfdEntry>().wrapping_add(k * OFD_MAX);
+    slice(entry.cast::<u8>(), count * size_of::<OfdEntry>())
+}
+
+/// The bytes of slot k's first `count` received OFD_MEMORY entries (pjoin_ofd_rx[k]).
+pub fn ofd_rx_bytes(k: usize, count: usize) -> &'static mut [u8] {
+    assert!(k <= SLOTS && count <= OFD_MAX, "pjoin_ofd_rx index");
+    let entry = STATE.ofd_received.as_ptr().cast::<OfdEntry>().wrapping_add(k * OFD_MAX);
+    slice_mut(entry.cast::<u8>(), count * size_of::<OfdEntry>())
 }
 
 /// The rebuild's refusal text as C's `const char *` (pjoin_why_text).
@@ -140,6 +156,8 @@ x4::c_api! {
         pjoin_first_rx: [[u8; 1536]; 9] = STATE.first_received;
         pjoin_store_rx_len: [c_uint; 9] = STATE.store_received_bytes;
         pjoin_first_rx_len: [c_uint; 9] = STATE.first_received_bytes;
+        pjoin_ofd_rx: [[OfdEntry; 512]; 9] = STATE.ofd_received;
+        pjoin_ofd_rx_count: [c_uint; 9] = STATE.ofd_received_count;
     }
     functions {
         fn pjoin_park_arm(tick: u64) -> c_int = park_arm::arm(tick);
@@ -154,6 +172,7 @@ x4::c_api! {
         fn pjoin_stock_unpack() = tables_decode::stock_unpack();
         fn pjoin_seat_unpack(k: c_uint) = words_apply::seat_unpack(k);
         fn pjoin_pk_unpack(k: c_uint) = words_apply::pk_unpack(k);
+        fn pjoin_ofd_unpack(k: c_uint) = words_apply::ofd_unpack(k);
         fn pjoin_attn_rebuilt(k: c_uint) = resume_apply::attn_rebuilt(k);
         fn pjoin_hex_raw(out: *mut c_char, capacity: usize, n: c_int, data: *const u8, size: usize) -> c_int =
             tables_encode::hex_raw(slice_mut(out.cast::<u8>(), capacity), n, slice(data, size));
@@ -254,6 +273,10 @@ x4::c_api! {
         fn slot_first_stores() -> c_int = "pslot_first_stores";
         fn slot_construct(k: c_uint) -> c_int = "pslot_construct(k)";
         fn slot_seat(k: c_uint) -> c_int = "pslot_seat(k)";
+        fn slot_enter(k: c_uint) -> c_int = "pslot_enter(k)";
+        fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
+        fn call_ofd_add(add: Address, memory: Address, id: u64, duration: f64) -> u8 =
+            "((pjoin_ofd_add_fn)(void *)add)(memory, id, duration)";
         fn slot_hook_install() -> c_int = "pslot_hook_install()";
         fn slot_page() -> Address = "pslot_page";
         fn slot_page_alloc() -> Address = "(pslot_page = pslot_alloc_page())";
@@ -355,10 +378,23 @@ x4::c_api! {
         RID_SET = RUNTIME_IDS_SET;
         VPL_UNIVERSE = x4::data::universe::global::INSTANCE.rva;
         VPS_SINGLETON = x4::data::universe::PLAYER.offset;
+        PJOIN_OFD_MEMORY = OFD_MEMORY;
+        PJOIN_OFD_MEMORY_ADD = OFD_MEMORY_ADD;
+        PJOIN_OFD_TREE = OFD_TREE;
+        PJOIN_OFD_TREE_ROOT = OFD_TREE_ROOT;
+        PJOIN_OFD_TREE_LEFTMOST = OFD_TREE_LEFTMOST;
+        PJOIN_OFD_TREE_COUNT = OFD_TREE_COUNT;
+        PJOIN_OFD_NODE_PARENT = OFD_NODE_PARENT;
+        PJOIN_OFD_NODE_LEFT = OFD_NODE_LEFT;
+        PJOIN_OFD_NODE_RIGHT = OFD_NODE_RIGHT;
+        PJOIN_OFD_NODE_ID = OFD_NODE_ID;
+        PJOIN_OFD_NODE_EXPIRY = OFD_NODE_EXPIRY;
+        PJOIN_OFD_MAX = OFD_MAX;
     }
     layouts {
         type pjoin_slot_rx = SlotReceived { n: n, listed: listed, range: range, ids: ids, created: created, tick: tick };
         type pstk_staged = StockStaged { tick: tick, length: length, present: present, bytes: bytes };
         type pilot_staged = PilotStaged { tick: tick, present: present, bytes: bytes };
+        type pjoin_ofd_entry = OfdEntry { id: id, expiry_bits: expiry_bits };
     }
 }

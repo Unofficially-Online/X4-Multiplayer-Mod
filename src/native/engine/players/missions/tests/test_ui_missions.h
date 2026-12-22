@@ -563,9 +563,33 @@ static void test_ui_missions(void) {
         memcpy(conversations + UIMIS_CONV_CURRENT, &current, 8);
         assert(uimis_frame_text(text, sizeof(text)) && !strcmp(text, "UIMIS_1:/c1.0"));
         assert(uimis_state_text(text, sizeof(text)) && !strcmp(text, "missions=3 offers=2 conversation=1.0"));
+        /* Finding #6: uimis_raw_offers reads all non-zero offer IDs directly from UIMIS_OFFERS, unfiltered. */
+        {
+            memset(list, 0, sizeof(list));
+            uint64_t id0 = 31, id2 = 44, raw_out[4] = {0};
+            memcpy(list, &id0, 8);
+            memcpy(list + 2 * UIMIS_OFFER_SIZE, &id2, 8);
+            list[2 * UIMIS_OFFER_SIZE + 0x2e0] = 1; /* hidden/flagged entry still enumerated */
+            b[0] = (uintptr_t)list;
+            b[1] = (uintptr_t)list + 3 * UIMIS_OFFER_SIZE;
+            memcpy(missions + UIMIS_OFFERS, b, 16);
+            assert(uimis_raw_offers(raw_out, 4) == 2 && raw_out[0] == 31 && raw_out[1] == 44);
+            assert(uimis_raw_offers(raw_out, 1) == 1 && raw_out[0] == 31);
+            b[0] = 0;
+            b[1] = 0;
+            memcpy(missions + UIMIS_OFFERS, b, 16);
+            assert(uimis_raw_offers(raw_out, 4) == 0);
+            b[0] = (uintptr_t)list;
+            b[1] = (uintptr_t)list + 2 * UIMIS_OFFER_SIZE;
+            memcpy(missions + UIMIS_OFFERS, b, 16);
+        }
         b[1] = (uintptr_t)list + 5;
         memcpy(missions + UIMIS_OFFERS, b, 16);
         assert(uimis_state_text(text, sizeof(text)) && strstr(text, "offers=-1")); /* not whole entries */
+        {
+            uint64_t raw_out[4];
+            assert(uimis_raw_offers(raw_out, 4) == -1);
+        }
         uirep_families = UIREP_FAMILY_EVENTS | UIREP_FAMILY_MISSIONS | UIREP_FAMILY_CONVERSATION;
         assert(uimis_status(text, sizeof(text)) && strstr(text, "ui_missions=armed") &&
                strstr(text, "families=4800") && strstr(text, "captured=1/1/1/5/1"));

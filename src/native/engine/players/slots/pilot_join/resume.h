@@ -70,6 +70,17 @@ static int pjoin_resume(uint64_t tick, unsigned char *controller) {
             pjoin_resume_why = "store_length";
             return 0;
         }
+        if (pjoin_ofd_rx_count[k]) {
+            if (!pslot_enter(k)) {
+                pjoin_resume_why = "ofd_scope";
+                return 0;
+            }
+            pjoin_ofd_unpack(k);
+            if (!pslot_leave(k)) {
+                pjoin_resume_why = "ofd_leave";
+                return 0;
+            }
+        }
     }
     /* The session's first stores (native_gate_pilot_first_stores), absent slots' too: a late seat or a
      * respawn here starts from the block every session client took, not from this client's canonical one. */

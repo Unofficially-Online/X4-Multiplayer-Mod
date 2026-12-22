@@ -905,6 +905,7 @@ pub(super) static NAMES: &[&CStr] = &[
     c"ui_missions_state",
     c"ui_missions_status",
     c"ui_missions_rows",
+    c"raw_mission_offers",
     c"ui_trade_pins",
     c"ui_trade_run",
     c"ui_trade_subject",

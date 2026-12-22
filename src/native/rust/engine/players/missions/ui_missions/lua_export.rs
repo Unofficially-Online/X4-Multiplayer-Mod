@@ -1,10 +1,11 @@
 //! The gate.ui_missions_* functions the probe and the replay's Lua core call, on the UI thread: arming, a
 //! captured conversation call, a mission event's apply, cue references, the receipt part, the rows, the status.
 use x4::lua::Lua;
-use x4::{Row, float, math};
+use x4::{Cell, Row, float, math};
 
 use super::c_api::{self, EVENT_MAX, OP_CONVERSATION, PLAYER_SLOTS};
 use super::events_verify::verify_event;
+use super::managers_read::read_raw_offers;
 use super::missions_apply::apply_mission;
 use super::missions_arm;
 use super::references_encode::encode_reference;
@@ -12,7 +13,7 @@ use super::references_resolve::{Resolved, resolve_reference};
 use super::rows_write::write_rows_text;
 use super::state::STATE;
 use super::status_write::{write_frame_text, write_state, write_status};
-use super::types::{C_START, REF};
+use super::types::{C_START, RAW_OFFERS_MAX, REF};
 
 /// gate.ui_missions_frame's buffer (C's `char out[96]`).
 const FRAME_BYTES: usize = 96;
@@ -214,4 +215,34 @@ pub fn ui_missions_rows(lua: &mut Lua) -> i32 {
     let mut out = [0u8; ROWS_BYTES];
     let n = if c_api::accept_ui() != 0 && STATE.armed.is_set() { write_rows_text(&mut out) } else { 0 };
     push_text_or_nil(lua, &out, n)
+}
+
+/// Static staging buffer for gate.raw_mission_offers (UI thread only; C's `static uint64_t ids[4096]`).
+static RAW_OFFERS_BUF: Cell<[u64; RAW_OFFERS_MAX]> = Cell::new([0; RAW_OFFERS_MAX]);
+
+/// gate.raw_mission_offers(): Lua array of decimal offer IDs read directly from
+/// UIMIS_MISSION_MANAGER + UIMIS_OFFERS (unfiltered by player/scope/discovery); nil when unreadable.
+pub fn raw_mission_offers(lua: &mut Lua) -> i32 {
+    let n = if c_api::accept_ui() != 0 && Lua::has_set_index() {
+        RAW_OFFERS_BUF.with_mut(|ids| read_raw_offers(ids))
+    } else {
+        -1
+    };
+    if n < 0 {
+        lua.push_nil();
+        return 1;
+    }
+    lua.new_table(n, 0);
+    for i in 0..n as usize {
+        let id = RAW_OFFERS_BUF.at(i);
+        let mut decimal = [0u8; 24];
+        let m = {
+            let mut row = Row::begin(&mut decimal);
+            row.append_u64(id);
+            row.length()
+        };
+        lua.push_text(&decimal[..m as usize]);
+        lua.set_index(-2, i as i32 + 1);
+    }
+    1
 }

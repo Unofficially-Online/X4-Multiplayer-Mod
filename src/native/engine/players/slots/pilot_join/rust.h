@@ -38,6 +38,10 @@ unsigned (*x4pjoin_state_pjoin_store_rx_len(void))[9];
 #define pjoin_store_rx_len (*x4pjoin_state_pjoin_store_rx_len())
 unsigned (*x4pjoin_state_pjoin_first_rx_len(void))[9];
 #define pjoin_first_rx_len (*x4pjoin_state_pjoin_first_rx_len())
+pjoin_ofd_entry (*x4pjoin_state_pjoin_ofd_rx(void))[9][512];
+#define pjoin_ofd_rx (*x4pjoin_state_pjoin_ofd_rx())
+unsigned (*x4pjoin_state_pjoin_ofd_rx_count(void))[9];
+#define pjoin_ofd_rx_count (*x4pjoin_state_pjoin_ofd_rx_count())
 
 /* ---- Functions ---- */
 
@@ -80,6 +84,10 @@ static inline void pjoin_seat_unpack(unsigned k) {
 void x4pjoin_pjoin_pk_unpack(unsigned k);
 static inline void pjoin_pk_unpack(unsigned k) {
     x4pjoin_pjoin_pk_unpack(k);
+}
+void x4pjoin_pjoin_ofd_unpack(unsigned k);
+static inline void pjoin_ofd_unpack(unsigned k) {
+    x4pjoin_pjoin_ofd_unpack(k);
 }
 void x4pjoin_pjoin_attn_rebuilt(unsigned k);
 static inline void pjoin_attn_rebuilt(unsigned k) {

@@ -151,3 +151,129 @@ static void pjoin_seat_unpack(unsigned k) {
     memcpy(&s->throttle, f + 5, 4);
     memcpy(&s->length, f + 9, 4);
 }
+/* P_k's offer discovery memory (player + PJOIN_OFD_MEMORY): carried in pilot_state as |ofd<k>=<hex> so
+ * rebuilt guest players keep every offer they already discovered (and its exact expiry timestamp) without
+ * firing PlayerDiscoveredMissionOfferEvent on the joiner alone at the next ofd_pass (Issue #35). */
+static pjoin_ofd_entry pjoin_ofd[PILOT_SLOTS + 1][PJOIN_OFD_MAX];
+static unsigned pjoin_ofd_count[PILOT_SLOTS + 1];
+static pjoin_ofd_entry pjoin_ofd_rx[PILOT_SLOTS + 1][PJOIN_OFD_MAX];
+static unsigned pjoin_ofd_rx_count[PILOT_SLOTS + 1];
+static int pjoin_ofd_pack(void) {
+    memset(pjoin_ofd_count, 0, sizeof(pjoin_ofd_count));
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        if (!(pslot_mask >> (k - 1) & 1u) || !pslots[k].player) {
+            continue;
+        }
+        unsigned char *tree = pslots[k].player + PJOIN_OFD_MEMORY + PJOIN_OFD_TREE;
+        uintptr_t self_ptr = 0, root = 0, leftmost = 0;
+        uint64_t count = 0;
+        if (!read_local(tree, &self_ptr, 8) || self_ptr != (uintptr_t)tree ||
+            !read_local(tree + PJOIN_OFD_TREE_ROOT, &root, 8) ||
+            !read_local(tree + PJOIN_OFD_TREE_LEFTMOST, &leftmost, 8) ||
+            !read_local(tree + PJOIN_OFD_TREE_COUNT, &count, 8)) {
+            continue;
+        }
+        if (!count || !root || leftmost == (uintptr_t)tree) {
+            continue;
+        }
+        if (count > PJOIN_OFD_MAX) {
+            return 0;
+        }
+        uintptr_t cur = leftmost;
+        unsigned visited = 0, got = 0, steps = 0;
+        const unsigned max_steps = (unsigned)count * 4u + 64u;
+        while (cur && cur != (uintptr_t)tree && visited < count && steps < max_steps) {
+            uint64_t id = 0, expiry_bits = 0;
+            uintptr_t right = 0;
+            if (!read_local((const void *)(cur + PJOIN_OFD_NODE_ID), &id, 8) ||
+                !read_local((const void *)(cur + PJOIN_OFD_NODE_EXPIRY), &expiry_bits, 8) ||
+                !read_local((const void *)(cur + PJOIN_OFD_NODE_RIGHT), &right, 8)) {
+                return 0;
+            }
+            if (id) {
+                pjoin_ofd[k][got].id = id;
+                pjoin_ofd[k][got].expiry_bits = expiry_bits;
+                got++;
+            }
+            visited++;
+            if (right) {
+                cur = right;
+                uintptr_t left = 0;
+                while (steps++ < max_steps && read_local((const void *)(cur + PJOIN_OFD_NODE_LEFT), &left, 8) &&
+                       left) {
+                    cur = left;
+                }
+            } else {
+                uintptr_t p = 0;
+                if (!read_local((const void *)(cur + PJOIN_OFD_NODE_PARENT), &p, 8)) {
+                    return 0;
+                }
+                while (p && p != (uintptr_t)tree && steps++ < max_steps) {
+                    uintptr_t p_left = 0;
+                    if (!read_local((const void *)(p + PJOIN_OFD_NODE_LEFT), &p_left, 8)) {
+                        return 0;
+                    }
+                    if (p_left == cur) {
+                        break;
+                    }
+                    cur = p;
+                    if (!read_local((const void *)(p + PJOIN_OFD_NODE_PARENT), &p, 8)) {
+                        return 0;
+                    }
+                }
+                cur = p;
+            }
+        }
+        if (visited != count || cur != (uintptr_t)tree) {
+            return 0;
+        }
+        pjoin_ofd_count[k] = got;
+    }
+    return 1;
+}
+/* Restores slot k's received OFD_MEMORY entries via X4's memory->vtable[+0x08] (Add without MD event,
+ * registers listener 0x102 on MissionManager for universe->player when called inside pslot_enter(k)), then
+ * writes the exact serialized expiry timestamp into each inserted RB-tree node. */
+static void pjoin_ofd_unpack(unsigned k) {
+    unsigned char *player = k >= 2 && k <= PILOT_SLOTS ? pslots[k].player : NULL;
+    const unsigned count = k >= 2 && k <= PILOT_SLOTS ? pjoin_ofd_rx_count[k] : 0u;
+    if (!player || !count || count > PJOIN_OFD_MAX) {
+        return;
+    }
+    unsigned char *memory = player + PJOIN_OFD_MEMORY;
+    unsigned char *vtable = NULL;
+    pjoin_ofd_add_fn add_fn = NULL;
+    if (!read_local(memory, &vtable, 8) || !vtable ||
+        !read_local(vtable + PJOIN_OFD_MEMORY_ADD, &add_fn, 8) || !add_fn) {
+        return;
+    }
+    unsigned char *tree = memory + PJOIN_OFD_TREE;
+    for (unsigned i = 0; i < count; i++) {
+        const uint64_t id = pjoin_ofd_rx[k][i].id;
+        const uint64_t expiry_bits = pjoin_ofd_rx[k][i].expiry_bits;
+        if (!id) {
+            continue;
+        }
+        (void)add_fn(memory, id, 60.0);
+        uintptr_t cur = 0;
+        if (!read_local(tree + PJOIN_OFD_TREE_ROOT, &cur, 8)) {
+            continue;
+        }
+        for (unsigned step = 0; cur && step < 64u; step++) {
+            uint64_t key = 0;
+            if (!read_local((const void *)(cur + PJOIN_OFD_NODE_ID), &key, 8)) {
+                break;
+            }
+            if (key == id) {
+                memcpy((unsigned char *)cur + PJOIN_OFD_NODE_EXPIRY, &expiry_bits, 8);
+                break;
+            }
+            uintptr_t next = 0;
+            const unsigned branch = id < key ? PJOIN_OFD_NODE_LEFT : PJOIN_OFD_NODE_RIGHT;
+            if (!read_local((const void *)(cur + branch), &next, 8)) {
+                break;
+            }
+            cur = next;
+        }
+    }
+}
