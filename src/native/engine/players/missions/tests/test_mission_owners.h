@@ -2331,7 +2331,10 @@ static void test_mission_owner_switch(void) {
         test_mpp_factions[2] = test_mpp_factions[3] = test_mpp_factions[8] = NULL;
         test_mpp_cell_value = NULL;
         mpp_faction_swaps = mpp_faction_same = mpp_faction_changed = 0;
-        mpp_switch_rows_read = mpp_switch_rows_written;
+        {
+            static char drain[MPP_SWITCH_ROWS * 160 + 1];
+            (void)mpp_switch_rows_text(drain, sizeof(drain));
+        }
     }
     pslot_switch_enter = enter_was;
     pslot_switch_leave = leave_was;

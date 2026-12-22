@@ -66,10 +66,14 @@ shoot straight ahead unless pilot_aim is armed (each slot's manual aim is answer
 ## The lazy magazine refill
 
 `0x81db10(gun, now)` writes the last shot time (`+0x310`) and the magazine (`+0x350`) once the reload time has passed.
-X4 calls it from the HUD's FFI readers (GetPrimaryWeapon, GetSecondaryWeapon, GetWeaponDetails*) as well as from the
-simulation, and with presentation each client's HUD reads other ships' guns. The digest differed from a few ticks after
-a burst until the next one. The receipt step now calls the refill for every leased gun, on every client, at the
-frame's game time, before it reads them: the state no longer depends on who asked.
+X4 calls it from the HUD's FFI readers (GetPrimaryWeapon, GetSecondaryWeapon, GetWeaponDetails*) and cockpit HUD
+reload bars (0x81de90) as well as from the simulation, and with presentation each client's HUD reads every weapon
+mounted on its local ship — including weapons in inactive primary groups or unchecked from the active group via
+SetWeaponGroup. The receipt step calls the refill every tick at the frame's game time not only for currently leased
+guns, but also for every U::Weapon in any primary group of each resolved slot ship, any U::Weapon under the ship's
+Component::children (depth <= 2, catching weapons unchecked from all groups), and any previously-seen live gun of
+that slot (catching guns after switching to an empty group or standing up): the state no longer depends on who asked
+(R-N5HQ/R-JZ8E tick 213143, R-L8FG/R-5U2W tick 1495).
 
 ## Missiles
 

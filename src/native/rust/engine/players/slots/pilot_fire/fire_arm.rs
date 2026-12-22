@@ -4,6 +4,7 @@ use core::sync::atomic::Ordering;
 use x4::{CText, os};
 
 use super::c_api;
+use super::receipt_write;
 use super::state::STATE;
 use super::types::mode;
 
@@ -34,6 +35,7 @@ pub fn arm(wanted: i32) -> bool {
     for m in &STATE.missiles {
         m.clear();
     }
+    receipt_write::clear_seen();
     STATE.mode.set(wanted);
     c_api::set_armed(1);
     STATE.released.set(0);
