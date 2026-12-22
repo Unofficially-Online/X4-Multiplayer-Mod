@@ -106,19 +106,33 @@ def numbers_of(db):
 
 class KeepSessions(unittest.TestCase):
     def test_the_upgrades_python_sets_the_host_sessions_aside(self):
-        """KeepSessions' own code, run as the installer runs it (the property filled in) on a folder of sessions."""
+        """KeepSessions' own code, run as the installer runs it (properties filled in) on default, custom, and cross-drive folders."""
         with tempfile.TemporaryDirectory() as tmp:
-            install = Path(tmp) / 'X4 Online'
+            install = Path(tmp) / 'CustomX4Folder'
             for name in ('host-a-2p-coop-0123abcd-n', 'host-b-3p-coop-0123abcd-n.kept', 'joined-0123456789abcdef-0123456789ab'):
                 (install / 'sessions' / name / 'overlay').mkdir(parents=True)
             (install / 'sessions' / 'host-file').write_text('not a folder')
-            code = msi.KEEP_SESSIONS_CODE.replace('[INSTALLDIR]', str(install) + os.sep)   # INSTALLDIR ends with the separator
+            # Upgrade from v0.28.14 (SAVED_INSTALLDIR empty, INSTALLDIR set)
+            code = (msi.KEEP_SESSIONS_CODE
+                    .replace('[SAVED_INSTALLDIR]', '')
+                    .replace('[INSTALLDIR]', str(install) + os.sep))
             subprocess.run([sys.executable, '-c', code], check=True)
             self.assertEqual(sorted(p.name for p in (install / 'sessions').iterdir()),
                              ['host-a-2p-coop-0123abcd-n.kept', 'host-b-3p-coop-0123abcd-n.kept', 'host-file',
                               'joined-0123456789abcdef-0123456789ab'])
-            subprocess.run([sys.executable, '-c', msi.KEEP_SESSIONS_CODE.replace('[INSTALLDIR]', str(Path(tmp) / 'none') + os.sep)],
-                           check=True)   # no install there: nothing happens
+            # Cross-folder upgrade: old sessions in SAVED_INSTALLDIR, new INSTALLDIR does not exist yet
+            old_install = Path(tmp) / 'OldDriveX4'
+            (old_install / 'sessions' / 'host-c-2p-coop-fedcba98-n' / 'overlay').mkdir(parents=True)
+            code_move = (msi.KEEP_SESSIONS_CODE
+                         .replace('[SAVED_INSTALLDIR]', str(old_install) + os.sep)
+                         .replace('[INSTALLDIR]', str(Path(tmp) / 'NewDriveX4') + os.sep))
+            subprocess.run([sys.executable, '-c', code_move], check=True)
+            self.assertEqual([p.name for p in (old_install / 'sessions').iterdir()], ['host-c-2p-coop-fedcba98-n.kept'])
+            # Missing folders: nothing happens
+            code_none = (msi.KEEP_SESSIONS_CODE
+                         .replace('[SAVED_INSTALLDIR]', '')
+                         .replace('[INSTALLDIR]', str(Path(tmp) / 'none') + os.sep))
+            subprocess.run([sys.executable, '-c', code_none], check=True)
 
 
 class BundledPython(unittest.TestCase):
@@ -162,6 +176,122 @@ class Installer(unittest.TestCase):
         view.Close()
         return out
 
+    def assert_ui_tables_valid(self, db):
+        """Verify all MSI UI tables have zero dangling dialog/control/style/property references and match MSI rules."""
+        import re
+        from msilib import sequence as msi_seq
+
+        properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
+        self.assertNotIn('LIMITUI', properties)
+        self.assertEqual(properties['ErrorDialog'], 'ErrorDlg')
+        self.assertEqual(properties['_BrowseProperty'], 'INSTALLDIR')
+
+        styles = {row[0] for row in self.rows(db, 'SELECT `TextStyle` FROM `TextStyle`')}
+        self.assertIn(properties['DefaultUIFont'], styles)
+        self.assertGreater(len(self.rows(db, 'SELECT `Key` FROM `UIText`')), 0)
+        self.assertGreater(len(self.rows(db, 'SELECT `Action` FROM `ActionText`')), 0)
+        self.assertGreater(len(self.rows(db, 'SELECT `Error` FROM `Error`')), 20)
+
+        dialogs = {
+            row[0]: {'attr': int(row[1]), 'first': row[2], 'default': row[3], 'cancel': row[4]}
+            for row in self.rows(db, 'SELECT `Dialog`, `Attributes`, `Control_First`, `Control_Default`, `Control_Cancel` FROM `Dialog`')
+        }
+        required_dialogs = {'InstallDirDlg', 'BrowseDlg', 'ProgressDlg', 'CancelDlg', 'ErrorDlg',
+                            'WaitForCostingDlg', 'FilesInUse', 'FatalError', 'UserExit'}
+        self.assertTrue(required_dialogs.issubset(dialogs), required_dialogs - set(dialogs))
+        self.assertEqual(dialogs['ProgressDlg']['attr'] & 2, 0)         # ProgressDlg MUST be modeless (no Modal bit)
+        self.assertNotEqual(dialogs['ErrorDlg']['attr'] & 65536, 0)     # ErrorDlg MUST have Error bit (0x10000)
+        self.assertEqual((dialogs['ErrorDlg']['default'], dialogs['ErrorDlg']['cancel']), ('', ''))
+
+        controls_by_dlg = {}
+        directories = {row[0] for row in self.rows(db, 'SELECT `Directory` FROM `Directory`')}
+        for dlg, ctrl, ctype, attr, prop, text, nxt in self.rows(
+                db, 'SELECT `Dialog_`, `Control`, `Type`, `Attributes`, `Property`, `Text`, `Control_Next` FROM `Control`'):
+            self.assertIn(dlg, dialogs)
+            controls_by_dlg.setdefault(dlg, {})[ctrl] = {
+                'type': ctype, 'attr': int(attr), 'prop': prop, 'text': text, 'next': nxt,
+            }
+            for style_ref in re.findall(r'\{\\([^}]+)\}', text or ''):
+                self.assertIn(style_ref, styles, f'{dlg}.{ctrl} references unknown TextStyle {style_ref}')
+            if ctype in ('PathEdit', 'DirectoryCombo', 'DirectoryList'):
+                self.assertTrue(prop in directories or prop in properties, f'{dlg}.{ctrl} unknown property {prop!r}')
+            # Zero Binary icon/bitmap buttons so there are never missing Binary table errors
+            if ctype == 'PushButton':
+                self.assertEqual(int(attr) & (0x00100000 | 0x00080000), 0, f'{dlg}.{ctrl} uses Icon/Bitmap without Binary')
+
+        for dlg, info in dialogs.items():
+            ctrls = controls_by_dlg.get(dlg, {})
+            self.assertIn(info['first'], ctrls, f'{dlg}.Control_First {info["first"]!r} missing')
+            if info['default']:
+                self.assertIn(info['default'], ctrls, f'{dlg}.Control_Default {info["default"]!r} missing')
+                self.assertEqual(ctrls[info['default']]['type'], 'PushButton')
+            if info['cancel']:
+                self.assertIn(info['cancel'], ctrls, f'{dlg}.Control_Cancel {info["cancel"]!r} missing')
+                self.assertEqual(ctrls[info['cancel']]['type'], 'PushButton')
+            for cname, cinfo in ctrls.items():
+                if cinfo['next']:
+                    self.assertIn(cinfo['next'], ctrls, f'{dlg}.{cname}.Control_Next {cinfo["next"]!r} missing')
+            # Non-ErrorDlg tab order must form a closed cycle starting at Control_First
+            if dlg != 'ErrorDlg':
+                seen = []
+                cur = info['first']
+                while cur and cur not in seen:
+                    seen.append(cur)
+                    cur = ctrls[cur]['next']
+                self.assertEqual(cur, info['first'], f'{dlg} Control_Next does not cycle back to {info["first"]}')
+
+        # ErrorDlg must have ErrorText and all 7 standard MSI response buttons
+        self.assertTrue({'ErrorText', 'Y', 'A', 'C', 'I', 'N', 'O', 'R'}.issubset(controls_by_dlg['ErrorDlg']))
+
+        # BrowseDlg drive/folder controls
+        browse = controls_by_dlg['BrowseDlg']
+        self.assertEqual(browse['DirectoryCombo']['type'], 'DirectoryCombo')
+        self.assertEqual(browse['DirectoryCombo']['attr'] & (8 | 65536 | 262144 | 524288), 8 | 65536 | 262144 | 524288)
+        self.assertEqual(browse['DirectoryList']['type'], 'DirectoryList')
+        self.assertEqual(browse['PathEdit']['type'], 'PathEdit')
+
+        # ControlEvent, ControlCondition, EventMapping integrity
+        events = self.rows(db, 'SELECT `Dialog_`, `Control_`, `Event`, `Argument` FROM `ControlEvent`')
+        for dlg, ctrl, ev, arg in events:
+            self.assertIn(ctrl, controls_by_dlg.get(dlg, {}), f'ControlEvent {dlg}.{ctrl} missing')
+            if ev in ('SpawnDialog', 'NewDialog'):
+                self.assertIn(arg, dialogs, f'{dlg}.{ctrl} {ev}->{arg} missing dialog')
+        self.assertIn(('InstallDirDlg', 'Browse', 'SpawnDialog', 'BrowseDlg'), events)
+        self.assertIn(('InstallDirDlg', 'Install', 'SetTargetPath', 'INSTALLDIR'), events)
+        self.assertIn(('InstallDirDlg', 'Install', 'EndDialog', 'Return'), events)
+        self.assertIn(('BrowseDlg', 'Up', 'DirectoryListUp', '0'), events)
+        self.assertIn(('BrowseDlg', 'NewFolder', 'DirectoryListNew', '0'), events)
+        self.assertIn(('BrowseDlg', 'OK', 'SetTargetPath', '[_BrowseProperty]'), events)
+        self.assertIn(('BrowseDlg', 'OK', 'EndDialog', 'Return'), events)
+        self.assertIn(('BrowseDlg', 'Cancel', 'Reset', '0'), events)
+        for dlg, ctrl, _act, _cond in self.rows(db, 'SELECT `Dialog_`, `Control_`, `Action`, `Condition` FROM `ControlCondition`'):
+            self.assertIn(ctrl, controls_by_dlg.get(dlg, {}), f'ControlCondition {dlg}.{ctrl} missing')
+        mappings = self.rows(db, 'SELECT `Dialog_`, `Control_`, `Event`, `Attribute` FROM `EventMapping`')
+        for dlg, ctrl, _ev, _attr in mappings:
+            self.assertIn(ctrl, controls_by_dlg.get(dlg, {}), f'EventMapping {dlg}.{ctrl} missing')
+        self.assertIn(('ProgressDlg', 'ProgressBar', 'SetProgress', 'Progress'), mappings)
+        self.assertIn(('ProgressDlg', 'ActionText', 'ActionText', 'Text'), mappings)
+
+        # Every action in InstallUISequence / AdminUISequence / InstallExecuteSequence is valid (standard, CustomAction, or Dialog)
+        custom_actions = {row[0] for row in self.rows(db, 'SELECT `Action` FROM `CustomAction`')}
+        std_actions = {row[0] for tbl in msi_seq.tables for row in getattr(msi_seq, tbl) if row[0] not in ('ExitDialog', 'FatalError', 'UserExit')}
+        for seq_tbl in ('InstallUISequence', 'AdminUISequence', 'InstallExecuteSequence'):
+            seq_rows = self.rows(db, f'SELECT `Action`, `Condition`, `Sequence` FROM `{seq_tbl}`')
+            names = [r[0] for r in seq_rows]
+            self.assertNotIn('ExitDialog', names, seq_tbl)
+            for act, _cond, _num in seq_rows:
+                self.assertTrue(act in std_actions or act in custom_actions or act in dialogs,
+                                f'{seq_tbl} references undefined action/dialog {act!r}')
+
+        ui_seq = {row[0]: (row[1], int(row[2])) for row in self.rows(db, 'SELECT `Action`, `Condition`, `Sequence` FROM `InstallUISequence`')}
+        self.assertLess(ui_seq['AppSearch'][1], ui_seq['RestoreInstallDir'][1])
+        self.assertLess(ui_seq['RestoreInstallDir'][1], ui_seq['CostInitialize'][1])
+        self.assertLess(ui_seq['CostFinalize'][1], ui_seq['InstallDirDlg'][1])
+        self.assertLess(ui_seq['InstallDirDlg'][1], ui_seq['ProgressDlg'][1])
+        self.assertLess(ui_seq['ProgressDlg'][1], ui_seq['ExecuteAction'][1])
+        self.assertEqual(ui_seq['InstallDirDlg'][0], 'NOT Installed AND NOT REMOVE')
+        self.assertEqual(ui_seq['RestoreInstallDir'][0], msi.RESTORE_INSTALLDIR_CONDITION)
+
     def test_the_kit_becomes_a_per_user_installer(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -170,19 +300,26 @@ class Installer(unittest.TestCase):
             self.assertEqual(made['files'], 5)                    # the run folder of the build PC is not installed
             db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
             properties = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))
-            self.assertEqual((properties['ALLUSERS'], properties['MSIINSTALLPERUSER'], properties['LIMITUI']), ('2', '1', '1'))
+            self.assertEqual((properties['ALLUSERS'], properties['MSIINSTALLPERUSER']), ('2', '1'))
+            self.assertNotIn('LIMITUI', properties)
             self.assertEqual((properties['ProductName'], properties['UpgradeCode']), (msi.NAME, msi.UPGRADE_CODE))
             self.assertEqual(properties['ProductCode'], made['product'])
+            secure = properties['SecureCustomProperties'].split(';')
+            self.assertIn('INSTALLDIR', secure)
+            self.assertIn('SAVED_INSTALLDIR', secure)
             names = sorted(name.split('|')[-1] for (name,) in self.rows(db, 'SELECT `FileName` FROM `File`'))
             self.assertEqual(names, ['PLAY.cmd', 'kit-manifest.json', 'server.json', 'x4lan_gate_64.dll', 'x4ls.py'])
             directories = {row[0]: row[1:] for row in self.rows(db, 'SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')}
             self.assertEqual(directories['INSTALLDIR'], ('LocalAppDataFolder', 'X4MPPLAY|' + msi.NAME))
+            self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
+                             [('1', msi.INSTALL_DIR_KEY, 'X4MultiplayerPlaytest', '[INSTALLDIR]')])
+            self.assertEqual(self.rows(db, 'SELECT `Signature_`, `Root`, `Key`, `Name`, `Type` FROM `RegLocator`'),
+                             [('SavedInstallDir', '1', msi.INSTALL_DIR_KEY, 'X4MultiplayerPlaytest', '0')])
             shortcuts = self.rows(db, 'SELECT `Directory_`, `Target`, `WkDir` FROM `Shortcut`')
             self.assertEqual(sorted(shortcuts), [('DesktopFolder', '[INSTALLDIR]PLAY.cmd', 'INSTALLDIR'),
                                                  ('ProgramMenuFolder', '[INSTALLDIR]PLAY.cmd', 'INSTALLDIR'),
                                                  ('ProgramMenuFolder', '[SystemFolder]msiexec.exe', '')])   # Remove ...
-            actions = [row[0] for row in self.rows(db, 'SELECT `Action` FROM `InstallUISequence`')]
-            self.assertNotIn('ExitDialog', actions)               # no dialog is named that the installer does not have
+            self.assert_ui_tables_valid(db)
             self.assertEqual(self.rows(db, 'SELECT `UpgradeCode`, `ActionProperty` FROM `Upgrade`'), [(msi.UPGRADE_CODE, 'OLDPRODUCTS')])
             del db
             other = msi.build(tmp / 'kit', tmp / 'out' / 'kit2.msi')
@@ -199,8 +336,9 @@ class Installer(unittest.TestCase):
             self.assertTrue(made['helper'])
             db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
             run = '"[INSTALLDIR]python\\pythonw.exe" "[INSTALLDIR]helper.pyw"'
-            self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
-                             [('1', 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'X4MultiplayerPlaytest', run + ' --quiet'),
+            self.assertEqual(sorted(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`')),
+                             [('1', RUN_KEY, 'X4MultiplayerPlaytest', run + ' --quiet'),
+                              ('1', msi.INSTALL_DIR_KEY, 'X4MultiplayerPlaytest', '[INSTALLDIR]'),
                               ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
             perf_target = (run + ' --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
                            f'--files {made["files"]} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
@@ -210,6 +348,9 @@ class Installer(unittest.TestCase):
                               ('PerfAfterStop', '51', 'PERF_STOP', '[Time]'),
                               ('PerfStart', '51', 'PERF_START', '[Time]'),
                               ('RecordInstallPerf', '98', 'INSTALLDIR', perf_target),
+                              ('RestoreInstallDir', '51', 'INSTALLDIR', '[SAVED_INSTALLDIR]'),
+                              ('SetKitPythonDefault', '51', 'KITPYTHON', '[KITPYTHON_DEFAULT]'),
+                              ('SetKitPythonSaved', '51', 'KITPYTHON', '[KITPYTHON_SAVED]'),
                               ('StartHelper', '226', 'INSTALLDIR', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]' + msi.NAME + '.lnk"'),
                               ('StopHelper', '98', 'INSTALLDIR', run + ' --remove')])
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source` FROM `CustomAction` WHERE `Action` = 'ConfirmUninstall'"),
@@ -222,9 +363,14 @@ class Installer(unittest.TestCase):
             self.assertEqual(order['StopHelper'], ('REMOVE="ALL"', 1600))
             self.assertEqual(order['StartHelper'], ('NOT REMOVE', 6650))
             self.assertEqual(order['StopRunning'][0], 'KITPYTHON')        # install, upgrade and uninstall: when a kit Python is there
+            self.assertLess(order['AppSearch'][1], order['SetKitPythonSaved'][1])
+            self.assertLess(order['SetKitPythonSaved'][1], order['SetKitPythonDefault'][1])
+            self.assertLess(order['SetKitPythonDefault'][1], order['RestoreInstallDir'][1])
+            self.assertLess(order['RestoreInstallDir'][1], order['CostInitialize'][1])
             self.assertLess(order['AppSearch'][1], order['StopRunning'][1])
             self.assertLess(order['StopRunning'][1], order['InstallValidate'][1])
             self.assert_no_script_host(db)
+            self.assert_ui_tables_valid(db)
             # an older kit is removed inside the new install's transaction: a failed install puts it back
             self.assertLess(order['InstallInitialize'][1], order['RemoveExistingProducts'][1])
             self.assertLess(order['RemoveExistingProducts'][1], order['RemoveFiles'][1])
@@ -254,18 +400,24 @@ class Installer(unittest.TestCase):
             for bad in ('powershell', 'pwsh', '-encodedcommand', '-enc ', '-windowstyle', 'hidden', '-executionpolicy',
                         'bypass', 'cmd.exe', 'cmd /c', 'wscript', 'cscript', 'mshta', 'base64', 'exec(', 'eval('):
                 self.assertNotIn(bad, lowered, action)
-        search = (self.rows(db, 'SELECT `Property`, `Signature_` FROM `AppSearch`'),
-                  self.rows(db, 'SELECT `Signature`, `FileName` FROM `Signature`'),
-                  self.rows(db, 'SELECT `Signature_`, `Parent`, `Path`, `Depth` FROM `DrLocator`'))
+        search = (sorted(self.rows(db, 'SELECT `Property`, `Signature_` FROM `AppSearch`')),
+                  sorted(self.rows(db, 'SELECT `Signature`, `FileName` FROM `Signature`')),
+                  sorted(self.rows(db, 'SELECT `Signature_`, `Parent`, `Path`, `Depth` FROM `DrLocator`')))
         name = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['ProductName']
-        self.assertEqual(search, ([('KITPYTHON', 'KitPython')], [('KitPython', 'pythonw.exe')],
-                                  [('KitPython', '', '[LocalAppDataFolder]' + name + '\\python', '0')]))
-        self.assertIn('KITPYTHON', dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['SecureCustomProperties'].split(';'))
+        self.assertEqual(search, (
+            [('KITPYTHON_DEFAULT', 'KitPythonDefault'), ('KITPYTHON_SAVED', 'KitPythonSaved'), ('SAVED_INSTALLDIR', 'SavedInstallDir')],
+            [('KitPythonDefault', 'pythonw.exe'), ('KitPythonSaved', 'pythonw.exe')],
+            [('KitPythonDefault', '', '[LocalAppDataFolder]' + name + '\\python', '0'),
+             ('KitPythonSaved', 'SavedInstallDir', 'python', '0')],
+        ))
+        secure = dict(self.rows(db, 'SELECT `Property`, `Value` FROM `Property`'))['SecureCustomProperties'].split(';')
+        for prop in ('KITPYTHON', 'KITPYTHON_SAVED', 'KITPYTHON_DEFAULT', 'INSTALLDIR', 'SAVED_INSTALLDIR'):
+            self.assertIn(prop, secure)
 
     def test_the_stop_before_validation(self):
         """StopRunning's command: the installed kit's own pythonw (AppSearch, KITPYTHON) with readable Python (an MSI
         formatted string: no brackets, braces or double quotes), the helper's own --stop first, then a hard stop of
-        the programs whose executable lies in the kit folder (never by name or command line)."""
+        the programs whose executable lies in the kit folder (verified by helper.pyw + kit-manifest.json on any drive)."""
         command = msi.stop_command('X4 Online')
         prefix = '"[KITPYTHON]" -c "'
         self.assertTrue(command.startswith(prefix) and command.endswith('"'))
@@ -273,31 +425,28 @@ class Installer(unittest.TestCase):
         self.assertNotRegex(code, r'[\[\]{}"\\]')
         compile(code.replace(';', '\n'), 'stop', 'exec')           # valid Python, statement by statement
         compile(code, 'stop', 'exec')
-        self.assertIn("=='x4 online' and os.path.join(d,'helper.pyw')", code)
+        self.assertIn("os.path.isfile(h) and os.path.isfile(os.path.join(d,'kit-manifest.json'))", code)
         self.assertLess(code.index("'--stop'"), code.index('TerminateProcess(p,1)'))
         self.assertIn('QueryFullProcessImageNameW', code)          # the executable's path ...
         self.assertNotIn('CommandLine', code)                      # ... never the command line
         self.assertIn('i!=os.getpid()', code)
         self.assertIn('range(90)', code)                           # --stop waited for 90 x 0.5 s at most
         self.assertTrue(code.endswith('time.sleep(0.5)'))
-        self.assertIn("'x4 multiplayer playtest'", msi.stop_command('X4 Multiplayer Playtest'))
         for bad in ("X4 'Online", 'X4 [Online]', 'X4 "Online"', 'X4\\Online'):
             with self.assertRaises(ValueError):
                 msi.stop_code(bad)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows processes')
     def test_the_stop_ends_only_programs_of_its_own_folder(self):
-        """stop_code run for real, by a Python whose executable lies in <folder>\\python, as a kit's does: a copy of this
-        Python's python.exe and DLL there, its standard library named by a ._pth file (one process, no launcher). Only
-        programs started from that folder's executable end; one outside it that names the folder in its command line
-        lives."""
+        """stop_code run for real in a custom-named folder (like D:\\Games\\MyX4): stops programs inside a valid kit
+        folder (helper.pyw + kit-manifest.json), leaves external processes alone, and refuses non-kit folders."""
         import time
         base = Path(sys.base_prefix)
         dll = f'python{sys.version_info.major}{sys.version_info.minor}'
         if not (base / 'python.exe').is_file() or not (base / (dll + '.dll')).is_file():
             self.skipTest('needs a regular Windows Python install')
         with tempfile.TemporaryDirectory() as tmp:
-            kit = Path(tmp) / 'X4 Test Kit'
+            kit = Path(tmp) / 'MyCustomX4Dir'
             (kit / 'python').mkdir(parents=True)
             for name in ('python.exe', dll + '.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
                 if (base / name).is_file():
@@ -307,11 +456,25 @@ class Installer(unittest.TestCase):
             (kit / 'helper.pyw').write_text("import sys, pathlib\nif '--stop' in sys.argv:\n"
                                             "    pathlib.Path(__file__).with_name('stopped').write_text('1')\n")
             sleep = 'import time; time.sleep(120)'
+            # Without kit-manifest.json: NOT a kit folder -> must refuse to stop anything
+            non_kit_proc = subprocess.Popen([str(python), '-c', sleep])
+            try:
+                time.sleep(0.5)
+                done = subprocess.run([str(python), '-c', msi.stop_code('X4 Online')], cwd=tmp, timeout=30)
+                self.assertEqual(done.returncode, 0)
+                self.assertFalse((kit / 'stopped').is_file())
+                self.assertIsNone(non_kit_proc.poll())
+            finally:
+                if non_kit_proc.poll() is None:
+                    non_kit_proc.kill()
+                    non_kit_proc.wait(10)
+            # With kit-manifest.json: valid kit folder even with custom folder name -> stops only processes inside it
+            (kit / 'kit-manifest.json').write_text('{}')
             inside = subprocess.Popen([str(python), '-c', sleep])
             outside = subprocess.Popen([sys.executable, '-c', sleep, str(kit / 'helper.pyw')])
             try:
                 time.sleep(1)
-                done = subprocess.run([str(python), '-c', msi.stop_code('X4 Test Kit')], cwd=tmp, timeout=90)
+                done = subprocess.run([str(python), '-c', msi.stop_code('X4 Online')], cwd=tmp, timeout=90)
                 self.assertEqual(done.returncode, 0)
                 self.assertTrue((kit / 'stopped').is_file())       # the helper's own --stop ran first
                 self.assertIsNotNone(inside.wait(10))
@@ -335,17 +498,21 @@ class Installer(unittest.TestCase):
             self.assertEqual((properties['ProductName'], properties['UpgradeCode'], properties['ProductVersion']),
                              ('X4 Online', msi.RELEASE_UPGRADE_CODE, made['version']))
             self.assertNotEqual(msi.RELEASE_UPGRADE_CODE, msi.UPGRADE_CODE)   # a release never replaces a playtest kit
-            self.assertEqual((properties['ALLUSERS'], properties['MSIINSTALLPERUSER'], properties['LIMITUI']), ('2', '1', '1'))
+            self.assertEqual((properties['ALLUSERS'], properties['MSIINSTALLPERUSER']), ('2', '1'))
+            self.assertNotIn('LIMITUI', properties)
             self.assertEqual(properties['ARPCOMMENTS'], 'release ' + manifest['release'])
             self.assertEqual(self.rows(db, 'SELECT `UpgradeCode`, `ActionProperty` FROM `Upgrade`'),
                              [(msi.RELEASE_UPGRADE_CODE, 'OLDPRODUCTS')])
             directories = {row[0]: row[1:] for row in self.rows(db, 'SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')}
             self.assertEqual(directories['INSTALLDIR'], ('LocalAppDataFolder', 'X4ONLINE|X4 Online'))
             run = '"[INSTALLDIR]python\\pythonw.exe" "[INSTALLDIR]helper.pyw"'
-            self.assertEqual(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`'),
+            self.assertEqual(sorted(self.rows(db, 'SELECT `Root`, `Key`, `Name`, `Value` FROM `Registry`')),
                              [('1', RUN_KEY, 'X4Online', run + ' --quiet'),
+                              ('1', msi.INSTALL_DIR_KEY, 'X4Online', '[INSTALLDIR]'),
                               # the version on the launcher's window (progresswin.kit_version): this install folder's
                               ('1', 'Software\\X4 Online\\Kits', '[INSTALLDIR]', '[ProductVersion]')])
+            self.assertEqual(self.rows(db, 'SELECT `Signature_`, `Root`, `Key`, `Name`, `Type` FROM `RegLocator`'),
+                             [('SavedInstallDir', '1', msi.INSTALL_DIR_KEY, 'X4Online', '0')])
             pythonw = '[INSTALLDIR]python\\pythonw.exe'
             self.assertEqual(sorted(self.rows(db, 'SELECT `Directory_`, `Name`, `Target`, `Arguments` FROM `Shortcut`')),
                              [('DesktopFolder', 'X4ONLINE|X4 Online', pythonw, '"[INSTALLDIR]helper.pyw" --play'),   # zero restarts
@@ -356,7 +523,7 @@ class Installer(unittest.TestCase):
                               ('ProgramMenuFolder', 'X4ONPLAY|X4 Online (play)', pythonw, '"[INSTALLDIR]helper.pyw" --play'),
                               ('ProgramMenuFolder', 'X4ONREM|Remove X4 Online', '[SystemFolder]msiexec.exe', '/x [ProductCode]'),
                               ('ProgramMenuFolder', 'X4ONSEC|X4 Online (second window)', pythonw, '"[INSTALLDIR]second.pyw"')])
-            keep = '"[INSTALLDIR]python\\pythonw.exe" -c "' + msi.KEEP_SESSIONS_CODE + '"'
+            keep = '"[KITPYTHON]" -c "' + msi.KEEP_SESSIONS_CODE + '"'
             perf_target = (run + ' --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
                            f'--files {made["files"]} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
                            '--t-keep "[PERF_KEEP]" --t-files "[PERF_FILES]"')
@@ -367,12 +534,31 @@ class Installer(unittest.TestCase):
                               ('PerfAfterStop', '[Time]'),
                               ('PerfStart', '[Time]'),
                               ('RecordInstallPerf', perf_target),
+                              ('RestoreInstallDir', '[SAVED_INSTALLDIR]'),
+                              ('SetKitPythonDefault', '[KITPYTHON_DEFAULT]'),
+                              ('SetKitPythonSaved', '[KITPYTHON_SAVED]'),
                               ('ShowInstalled', '"[WindowsFolder]explorer.exe" "[INSTALLDIR]X4 Online (installed).lnk"'),
                               ('StartHelper', '"[WindowsFolder]explorer.exe" "[ProgramMenuFolder]X4 Online.lnk"'),
                               ('StopHelper', run + ' --remove'),
                               ('UninstallHelper', run + ' --remove --uninstall --ui [UILevel]')])
+            # RestoreInstallDir restores SAVED_INSTALLDIR unless CLI INSTALLDIR=... was explicitly passed
+            for props, expected in (
+                ({}, False),
+                ({'SAVED_INSTALLDIR': 'D:\\X4 Online\\'}, True),
+                ({'SAVED_INSTALLDIR': 'D:\\X4 Online\\', 'INSTALLDIR': 'E:\\Override\\'}, False),
+            ):
+                self.assertIs(msi_condition_holds(msi.RESTORE_INSTALLDIR_CONDITION, props), expected, props)
+            # InstallDirDlg runs on fresh install and upgrade, never on uninstall or repair
+            ui_conds = dict(self.rows(db, 'SELECT `Action`, `Condition` FROM `InstallUISequence`'))
+            for props, expected in (
+                ({}, True),
+                ({'OLDPRODUCTS': '{OLD}'}, True),
+                ({'Installed': '1', 'REMOVE': 'ALL'}, False),
+                ({'Installed': '1', 'REINSTALL': 'ALL'}, False),
+            ):
+                self.assertIs(msi_condition_holds(ui_conds['InstallDirDlg'], props), expected, props)
             # Accidental uninstall guards:
-            # 1) LaunchCondition blocks re-running the exact same already-installed MSI (LIMITUI maintenance trap).
+            # 1) LaunchCondition blocks re-running the exact same already-installed MSI.
             lc = self.rows(db, 'SELECT `Condition`, `Description` FROM `LaunchCondition`')
             self.assertEqual(len(lc), 1)
             self.assertEqual(lc[0][0], msi.ALREADY_INSTALLED_CONDITION)
@@ -393,36 +579,33 @@ class Installer(unittest.TestCase):
                             self.rows(db, 'SELECT `Action`, `Condition` FROM `InstallExecuteSequence`'))
             self.assertEqual((sequence['StopHelper'], sequence['UninstallHelper'], sequence['ShowInstalled']),
                              ('REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 'NOT REMOVE AND UILevel > 2'))
-            # the installer's end: its window for every install with a UI (a double-clicked install is the basic UI,
-            # UILevel 3, as LIMITUI makes it: the old "UILevel > 3" never held), none for a silent one (/qn: 2); the
-            # older last step that opened X4 by itself is gone
+            # the installer's end: its window for every install with a UI (/qb basic UI is 3, full UI is 5), none for silent (/qn: 2)
             self.assertNotIn('StartPlay', sequence)
             self.assertGreater(int(numbers_of(db)['ShowInstalled']), int(numbers_of(db)['StartHelper']))
             self.assertGreater(int(numbers_of(db)['ShowInstalled']), int(numbers_of(db)['InstallFinalize']))
             types = dict(self.rows(db, "SELECT `Action`, `Type` FROM `CustomAction`"))
             self.assertEqual(int(types['ShowInstalled']), 34 | 0xC0)   # started and not waited for: the install ends
-            # owner 19 Dec: the window after EVERY install, an upgrade over an older release (0.27.2.1 -> 0.27.2.2) as
-            # much as a first install; never for an uninstall, the older release's removal inside an upgrade or a silent
-            # install. (0.27.0..0.27.2.2 shipped the old StartPlay "UILevel > 3": nothing showed, upgrade or not.)
             shown = sequence['ShowInstalled']
             for word in ('Installed', 'OLDPRODUCTS', 'UPGRADINGPRODUCTCODE', 'WIX_UPGRADE_DETECTED', 'PREVIOUSVERSIONSINSTALLED'):
                 self.assertNotIn(word, shown)   # nothing that differs between a first install and an upgrade
-            for properties, expected in (({'UILevel': 3}, True),                          # double-clicked: basic UI (LIMITUI)
-                                         ({'UILevel': 5}, True),                          # full UI
-                                         ({'UILevel': 3, 'OLDPRODUCTS': '{OLD}'}, True),  # an upgrade over an older release
+            for properties, expected in (({'UILevel': 3}, True),                          # basic UI (/qb)
+                                         ({'UILevel': 5}, True),                          # full UI (double-clicked)
+                                         ({'UILevel': 5, 'OLDPRODUCTS': '{OLD}'}, True),  # an upgrade over an older release
                                          ({'UILevel': 3, 'REMOVE': 'ALL'}, False),        # an uninstall
                                          ({'UILevel': 3, 'REMOVE': 'ALL', 'UPGRADINGPRODUCTCODE': '{NEW}'}, False),   # the old one's removal
                                          ({'UILevel': 2}, False),                         # silent (/qn)
                                          ({'UILevel': 2, 'OLDPRODUCTS': '{OLD}'}, False)):  # a silent upgrade
                 self.assertIs(msi_condition_holds(shown, properties), expected, properties)
             self.assertEqual(sequence['RemoveExistingProducts'], '')   # an upgrade replaces the old release in this install
-            # a failed install rolls back inside InstallFinalize and ends there: nothing after it (the window) runs
             # an upgrade sets the installed release's kept host sessions aside before its removal deletes them
             numbers = dict(self.rows(db, 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`'))
-            self.assertEqual(sequence['KeepSessions'], 'OLDPRODUCTS AND NOT REMOVE')
+            self.assertEqual(sequence['KeepSessions'], 'OLDPRODUCTS AND NOT REMOVE AND KITPYTHON')
             self.assertLess(int(numbers['FindRelatedProducts']), int(numbers['KeepSessions']))
             self.assertLess(int(numbers['KeepSessions']), int(numbers['RemoveExistingProducts']))
-            self.assertFalse(set('[]{}') & set(msi.KEEP_SESSIONS_CODE.replace('[INSTALLDIR]', '')))   # one property, nothing else
+            self.assertEqual(self.rows(db, "SELECT `Source` FROM `CustomAction` WHERE `Action` = 'KeepSessions'"),
+                             [('LocalAppDataFolder',)])
+            stripped_keep = msi.KEEP_SESSIONS_CODE.replace('[SAVED_INSTALLDIR]', '').replace('[INSTALLDIR]', '')
+            self.assertFalse(set('[]{}') & set(stripped_keep))
             # the stop before Windows looks for files in use, in an install, an upgrade and an uninstall; no script host
             self.assertEqual(sequence['ConfirmUninstall'], msi.CONFIRM_UNINSTALL_CONDITION)
             self.assertLess(int(numbers['AppSearch']), int(numbers['ConfirmUninstall']))
@@ -438,11 +621,65 @@ class Installer(unittest.TestCase):
             self.assertEqual(self.rows(db, "SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action` = 'StopRunning'"),
                              [('98', 'LocalAppDataFolder', msi.stop_command('X4 Online'))])   # 98: waits, result ignored
             self.assert_no_script_host(db)
+            self.assert_ui_tables_valid(db)
             names = sorted(name.split('|')[-1] for (name,) in self.rows(db, 'SELECT `FileName` FROM `File`'))
             self.assertIn('release.json', names)
             self.assertIn('master.json', names)
             self.assertIn('x4lan_gate_64.dll', names)
             del db
+
+    def test_windows_installer_accepts_schema_and_admin_extract(self):
+        """Real Windows Installer validation: _Validation rules across all populated tables + silent msiexec /a extract
+        into a temp folder (zero system registration, never touches %LOCALAPPDATA%\\X4 Online)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            fake_release_kit(tmp / 'kit')
+            made = msi.build(tmp / 'kit', tmp / 'x4-online.msi', version='0.28.15')
+            db = msilib.OpenDatabase(made['msi'], msilib.MSIDBOPEN_READONLY)
+            try:
+                val_map = {}
+                for tbl, col, nullable, mn, mx in self.rows(
+                        db, 'SELECT `Table`, `Column`, `Nullable`, `MinValue`, `MaxValue` FROM `_Validation`'):
+                    val_map[(tbl, col)] = (nullable, int(mn) if mn else None, int(mx) if mx else None)
+                for tbl in ('Dialog', 'Control', 'ControlEvent', 'ControlCondition', 'EventMapping',
+                            'TextStyle', 'UIText', 'ActionText', 'Error', 'Property', 'CustomAction',
+                            'RegLocator', 'DrLocator', 'AppSearch', 'Signature', 'Directory', 'Registry',
+                            'Shortcut', 'RemoveFile', 'Feature', 'Component', 'File', 'Upgrade', 'LaunchCondition',
+                            'InstallUISequence', 'InstallExecuteSequence', 'AdminUISequence'):
+                    view = db.OpenView(f'SELECT * FROM `{tbl}`')
+                    view.Execute(None)
+                    ci = view.GetColumnInfo(msilib.MSICOLINFO_NAMES)
+                    cols = [ci.GetString(i) for i in range(1, ci.GetFieldCount() + 1)]
+                    while True:
+                        rec = view.Fetch()
+                        if rec is None:
+                            break
+                        for idx, col in enumerate(cols, 1):
+                            rule = val_map.get((tbl, col))
+                            if not rule:
+                                continue
+                            nullable, mn, mx = rule
+                            sval = rec.GetString(idx)
+                            if sval == '':
+                                self.assertEqual(nullable, 'Y', f'{tbl}.{col} is NULL/empty')
+                            elif mn is not None:
+                                ival = rec.GetInteger(idx)
+                                self.assertTrue(mn <= ival <= mx, f'{tbl}.{col}={ival} outside [{mn},{mx}]')
+                    view.Close()
+            finally:
+                view = ci = rec = None
+                db.Close()
+                del db
+            admin_dir = tmp / 'admin'
+            done = subprocess.run(
+                ['msiexec.exe', '/a', made['msi'], f'TARGETDIR={admin_dir}', '/qn'],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            extracted = {p.name for p in admin_dir.rglob('*') if p.is_file()}
+            self.assertIn('helper.pyw', extracted)
+            self.assertIn('pythonw.exe', extracted)
+            self.assertIn('release.json', extracted)
 
     def test_a_release_takes_its_version_number(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -560,6 +797,7 @@ class RepairScript(unittest.TestCase):
         self.assertIn("'{8D3B6E2A-41C7-4F95-A0E8-6B19C2D74F31}'", script)   # the release's upgrade code
         self.assertIn(msi.RELEASE_UPGRADE_CODE, script)
         self.assertIn('x4online_menu', script)
+        self.assertIn('Software\\X4 Online\\InstallDir', script)
         self.assertIn('Copy-Item tools\\X4-Online-repair.ps1', (ROOT / '.github' / 'workflows' / 'release.yml').read_text(encoding='utf-8'))
 
 

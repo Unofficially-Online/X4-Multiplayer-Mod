@@ -142,9 +142,18 @@ def shortcut_entry(name, exe, start_dir, launch_options, icon=''):
     }
 
 
+def is_helper_shortcut(fields):
+    """True when a shortcuts.vdf entry runs an X4 Online kit's bundled helper.pyw --play (on any drive/folder)."""
+    exe = fields.get('Exe', (None, ''))[1].strip().strip('"').replace('/', '\\').lower()
+    opts = fields.get('LaunchOptions', (None, ''))[1].lower()
+    return exe.endswith('\\python\\pythonw.exe') and 'helper.pyw" --play' in opts
+
+
 def ours(entry, name, exe):
     fields = entry[1] if entry[0] == MAP else {}
-    return fields.get('AppName', (None, ''))[1] == name and fields.get('Exe', (None, ''))[1].strip('"').lower() == str(exe).lower()
+    if fields.get('AppName', (None, ''))[1] != name:
+        return False
+    return fields.get('Exe', (None, ''))[1].strip('"').lower() == str(exe).lower() or is_helper_shortcut(fields)
 
 
 def with_shortcut(root, name, exe, start_dir, launch_options, icon=''):
@@ -400,18 +409,18 @@ def under(path, folder):
 
 
 def kit_shortcuts(config, name, kit):
-    """The shortcuts in config/shortcuts.vdf named name whose program lies in the kit folder (any of its programs)."""
+    """The shortcuts in config/shortcuts.vdf named name whose program lies in the kit folder (or runs helper.pyw --play)."""
     path = Path(config) / 'shortcuts.vdf'
     if not path.is_file():
         return []
     root, _ = read_binary_tail(path.read_bytes())
     return [entry[1]['Exe'][1] for entry in root.get('shortcuts', (MAP, {}))[1].values()
             if entry[0] == MAP and entry[1].get('AppName', (None, ''))[1] == name
-            and under(entry[1].get('Exe', (None, ''))[1], kit)]
+            and (under(entry[1].get('Exe', (None, ''))[1], kit) or is_helper_shortcut(entry[1]))]
 
 
 def remove_kit_shortcuts(config, name, kit):
-    """Every shortcut named name whose program lies in the kit folder taken out; True when the file changed."""
+    """Every shortcut named name whose program lies in the kit folder (or runs helper.pyw --play) taken out; True when changed."""
     path = Path(config) / 'shortcuts.vdf'
     if not path.is_file():
         return False
@@ -419,7 +428,7 @@ def remove_kit_shortcuts(config, name, kit):
     shortcuts = root.get('shortcuts', (MAP, {}))[1]
     kept = [entry for entry in shortcuts.values()
             if not (entry[0] == MAP and entry[1].get('AppName', (None, ''))[1] == name
-                    and under(entry[1].get('Exe', (None, ''))[1], kit))]
+                    and (under(entry[1].get('Exe', (None, ''))[1], kit) or is_helper_shortcut(entry[1])))]
     changed = len(kept) != len(shortcuts)
     root = dict(root, shortcuts=(MAP, {str(index): entry for index, entry in enumerate(kept)}))
     if changed:

@@ -3,7 +3,7 @@
 # to read what it does before you run it.
 # What it does, for a player whose X4 Online install or removal broke (Steam's Play of X4 then says "the system cannot
 # find the path specified", or X4 Online cannot be uninstalled):
-#  1. ends X4 Online's helper (programs of %LOCALAPPDATA%\X4 Online)
+#  1. ends X4 Online's helper (programs of the installed X4 Online folder, or %LOCALAPPDATA%\X4 Online)
 #  2. removes a registered X4 Online with its own uninstaller (when one is registered)
 #  3. closes Steam, gives X4 back its own Play (launch options that start X4 Online's helper.pyw --steam-play) and
 #     takes "X4 Online" out of the Steam library, for every Steam user of this PC; a copy of each changed file is kept
@@ -12,7 +12,9 @@
 #     Multiplayer menu in X4's extensions folder
 # Nothing else of Steam, X4, your profile or your saves is touched.
 $ErrorActionPreference = 'Stop'
-$kit = Join-Path $env:LOCALAPPDATA 'X4 Online'
+$savedKit = $null
+try { $savedKit = (Get-ItemProperty 'HKCU:\Software\X4 Online\InstallDir' -Name X4Online -ErrorAction SilentlyContinue).X4Online } catch {}
+$kit = if ($savedKit -and $savedKit.Trim()) { $savedKit.Trim().TrimEnd('\') } else { Join-Path $env:LOCALAPPDATA 'X4 Online' }
 $upgradeCode = '{8D3B6E2A-41C7-4F95-A0E8-6B19C2D74F31}'
 function Say($text) { Write-Host $text }
 
@@ -75,7 +77,9 @@ function Repair-Shortcuts($file) {
         $keyStart = $i; Skip-String $b ([ref]$i); $bodyStart = $i
         Skip-Map $b ([ref]$i)
         $text = $latin.GetString($b, $bodyStart, $i - $bodyStart)
-        $isOurs = ($text -match '(?i)\x01appname\x00X4 Online\x00') -and ($text -match '(?i)\x01exe\x00[^\x00]*\\X4 Online\\')
+        $isOurs = ($text -match '(?i)\x01appname\x00X4 Online\x00') -and (
+            ($text -match '(?i)\x01exe\x00[^\x00]*\\X4 Online\\') -or
+            ($text -match '(?i)\x01launchoptions\x00[^\x00]*helper\.pyw" --play'))
         if ($isOurs) { $dropped++ } else { $kept += , ($b[$bodyStart..($i - 1)]) }
     }
     if ($dropped -eq 0) { return $false }

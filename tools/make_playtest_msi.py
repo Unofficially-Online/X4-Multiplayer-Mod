@@ -2,7 +2,7 @@
 
 The .msi installs a kit folder for the current user, without administrator rights:
 
-  %LOCALAPPDATA%\\<name>\\        the kit: repo, overlay, snapshot, PLAY.cmd, and python\\ when the kit bundles one
+  %LOCALAPPDATA%\\<name>\\        default kit folder (or any drive/folder chosen in the installer UI or INSTALLDIR=...)
   Desktop and Start menu          a shortcut "<name>" that runs PLAY.cmd
 
 A kit with a server and a bundled Python is installed for "Play in Steam" instead (lockstep/launcher/steamplay.py): the
@@ -37,7 +37,9 @@ Two kinds of kit, two products (a newer installer replaces an older one of the s
   files in use; no Restart Manager; run by the installed kit's own Python, no PowerShell and no script host), removes an older kit inside its own transaction (a failed install puts it back)
   and empties the kit's folders before writing (docs/NETPLAY.md "Install, upgrade and uninstall without questions").
 
-- Windows shows the installer's progress bar only (no pages to click through).
+- Interactive installs show a minimal folder/drive picker (one click "Install" for the default or remembered upgrade
+  folder, or "Browse..." to choose any drive or folder). Silent (/qn) and basic UI (/qb) installs run without prompts,
+  and INSTALLDIR=... overrides the destination from the command line.
   Removing it (Settings, Apps) leaves the run folders the games made in repo\\.local.
 - The file is not signed, so Windows may warn about an unknown publisher when it was downloaded.
 - This tool runs on Windows with Python 3.12 or older: it uses msilib, which left the standard library in 3.13.
@@ -63,9 +65,11 @@ BS = chr(92)
 RUN_KEY = 'Software' + BS + 'Microsoft' + BS + 'Windows' + BS + 'CurrentVersion' + BS + 'Run'
 # HKCU: one value per installed kit, its install folder = its version (progresswin.VERSION_KEY reads it back)
 KIT_VERSION_KEY = 'Software' + BS + 'X4 Online' + BS + 'Kits'
+# HKCU: one value per product (product.run_value -> INSTALLDIR), so upgrades and uninstalls remember custom drives
+INSTALL_DIR_KEY = 'Software' + BS + 'X4 Online' + BS + 'InstallDir'
 NOT_INSTALLED = ('__pycache__', '.local')            # folders a PC makes while playing: caches, run folders
 NOT_INSTALLED_RELEASE = NOT_INSTALLED + ('sessions',)   # ... and a release kit's session cache
-MISSING_DIALOGS = ('ExitDialog', 'FatalError', 'UserExit')   # named by msilib's sequences but not defined
+MISSING_DIALOGS = ('ExitDialog',)   # omitted on purpose: ShowInstalled replaces a redundant MSI ExitDialog
 
 
 class Product(NamedTuple):
@@ -117,10 +121,10 @@ def load_msilib():
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', DeprecationWarning)
             import msilib
-            from msilib import schema, sequence
+            from msilib import schema, sequence, text
     except ImportError:
         raise SystemExit('this tool needs Windows and Python 3.12 or older (msilib left the standard library in 3.13)')
-    return msilib, schema, sequence
+    return msilib, schema, sequence, text
 
 
 def release_tools():
@@ -174,31 +178,35 @@ def release_product(kit, name):
     return product, release
 
 
-KIT_PYTHON = 'KITPYTHON'   # AppSearch: the installed kit's python\pythonw.exe, when there is one
+KIT_PYTHON = 'KITPYTHON'                   # resolved path to the installed kit's python\pythonw.exe, when present
+KIT_PYTHON_SAVED = 'KITPYTHON_SAVED'       # AppSearch: pythonw.exe inside SAVED_INSTALLDIR (any drive/folder)
+KIT_PYTHON_DEFAULT = 'KITPYTHON_DEFAULT'   # AppSearch: fallback in %LOCALAPPDATA%\<name>\python (v0.28.14 and older)
+SAVED_INSTALLDIR = 'SAVED_INSTALLDIR'      # AppSearch: remembered INSTALLDIR from HKCU INSTALL_DIR_KEY
 
 
-def stop_code(name):
+def stop_code(name=''):
     """StopRunning's Python, run by the installed kit's own pythonw.exe (python -c): it ends every process of the kit
-    %LOCALAPPDATA%\\<name>: first politely (the installed helper's own --stop, waited for up to 45 s), then every
-    process whose EXECUTABLE lies in the kit folder (never by name or command line: 9 Dec, a match by command line
-    ended programs that only named the folder), its own process skipped; then half a second for Windows to let go of
-    the files, exit 0.
+    folder (on any drive or custom folder name): first politely (the installed helper's own --stop, waited for up to
+    45 s), then every process whose EXECUTABLE lies in the kit folder (never by name or command line: 9 Dec, a match by
+    command line ended programs that only named the folder), its own process skipped; then half a second for Windows to
+    let go of the files, exit 0.
 
     Plain, readable text in the MSI (an antivirus heuristic flagged the PowerShell with a hidden window, a policy bypass
     and a base64 command that StopRunning was before 0.27.0): an MSI formatted string, so no [ ] { } and no double
     quotes. Only the standard library and ctypes, from Python 3.8 on: the Python of the OLD kit runs it (0.26.5.9 and
-    older ship embedded 3.12 with _ctypes). The kit folder is the one two levels above that pythonw, and only when its
-    name is the product's: anything else ends nothing."""
-    if any(ch in name for ch in '\'"[]{}\\'):
+    older ship embedded 3.12 with _ctypes). The kit folder is the one two levels above that pythonw, verified to hold
+    both helper.pyw and kit-manifest.json: anything else ends nothing."""
+    if name and any(ch in name for ch in '\'"[]{}\\'):
         raise ValueError(f'a product name StopRunning cannot carry: {name!r}')
     return ';'.join((
         'import os,sys,time,ctypes as c,subprocess as s,itertools as t',
         'd=os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))',
-        f"h=os.path.basename(d).lower()=='{name.lower()}' and os.path.join(d,'helper.pyw')",
+        "h=os.path.join(d,'helper.pyw')",
+        "ok=os.path.isfile(h) and os.path.isfile(os.path.join(d,'kit-manifest.json'))",
         # the helper's own --stop first (it ends its X4 Online parts in order); polled, so no exception path
-        "w=h and os.path.isfile(h) and s.Popen((sys.executable,h,'--stop'),cwd=d)",
+        "w=ok and s.Popen((sys.executable,h,'--stop'),cwd=d)",
         'any(w.poll() is not None or time.sleep(0.5) for i in range(90)) if w else 0',
-        "r=os.path.normcase(d)+os.sep if h else '|'",          # '|' starts no path: nothing matches
+        "r=os.path.normcase(d)+os.sep if ok else '|'",         # '|' starts no path: nothing matches
         'k=c.windll.kernel32',
         'k.OpenProcess.restype=c.c_void_p',
         'k.OpenProcess.argtypes=(c.c_ulong,c.c_int,c.c_ulong)',
@@ -252,18 +260,240 @@ CONFIRM_UNINSTALL_CONDITION = KIT_PYTHON + ' AND REMOVE="ALL" AND NOT UPGRADINGP
 ALREADY_INSTALLED_CONDITION = 'NOT Installed OR REMOVE OR REINSTALL OR UPGRADINGPRODUCTCODE'
 
 
-def add_kit_python_search(msilib, db, product):
-    """AppSearch (a standard action, 400: before StopRunning) sets KITPYTHON to the full path of
-    %LOCALAPPDATA%\\<name>\\python\\pythonw.exe when that file exists, whether or not a product is registered for it."""
-    msilib.add_data(db, 'Signature', [('KitPython', 'pythonw.exe', None, None, None, None, None, None, None)])
-    msilib.add_data(db, 'DrLocator', [('KitPython', None, '[LocalAppDataFolder]' + product.name + BS + 'python', 0)])
-    msilib.add_data(db, 'AppSearch', [(KIT_PYTHON, 'KitPython')])
+RESTORE_INSTALLDIR_CONDITION = SAVED_INSTALLDIR + ' AND NOT INSTALLDIR'
+
+
+def add_kit_python_search(msilib, db, product, helper=True):
+    """AppSearch (a standard action, 400: before CostInitialize and StopRunning):
+    1. Reads SAVED_INSTALLDIR from HKCU INSTALL_DIR_KEY (RegLocator type 0: verifies the directory still exists on disk
+       and appends a trailing separator, so an unplugged drive falls back cleanly to %LOCALAPPDATA%\\<name>).
+    2. When helper is bundled, searches for python\\pythonw.exe inside SAVED_INSTALLDIR first (KITPYTHON_SAVED) and
+       falls back to %LOCALAPPDATA%\\<name>\\python\\pythonw.exe (KITPYTHON_DEFAULT, upgrades from v0.28.14 and older)."""
+    msilib.add_data(db, 'RegLocator', [('SavedInstallDir', 1, INSTALL_DIR_KEY, product.run_value, 0)])
+    msilib.add_data(db, 'AppSearch', [(SAVED_INSTALLDIR, 'SavedInstallDir')])
+    if helper:
+        msilib.add_data(db, 'Signature', [
+            ('KitPythonSaved', 'pythonw.exe', None, None, None, None, None, None, None),
+            ('KitPythonDefault', 'pythonw.exe', None, None, None, None, None, None, None),
+        ])
+        msilib.add_data(db, 'DrLocator', [
+            ('KitPythonSaved', 'SavedInstallDir', 'python', 0),
+            ('KitPythonDefault', None, '[LocalAppDataFolder]' + product.name + BS + 'python', 0),
+        ])
+        msilib.add_data(db, 'AppSearch', [
+            (KIT_PYTHON_SAVED, 'KitPythonSaved'),
+            (KIT_PYTHON_DEFAULT, 'KitPythonDefault'),
+        ])
+
+
+MSI_ERRORS = [
+    (0, '{{Fatal error: }}'),
+    (1, '{{Error [1]. }}'),
+    (2, 'Warning [1]. '),
+    (4, 'Info [1]. '),
+    (5, 'The installer has encountered an unexpected error installing this package. '
+        'The error code is [1]. {{The arguments are: [2], [3], [4]}}'),
+    (7, '{{Disk full: }}'),
+    (8, 'Action [Time]: [1]. [2]'),
+    (9, '[ProductName]'),
+    (10, '{[2]}{, [3]}{, [4]}'),
+    (11, 'Message type: [1], Argument: [2]'),
+    (12, '=== Logging started: [Date]  [Time] ==='),
+    (13, '=== Logging stopped: [Date]  [Time] ==='),
+    (14, 'Action start [Time]: [1].'),
+    (15, 'Action ended [Time]: [1]. Return value [2].'),
+    (16, 'Time remaining: {[1] minutes }{[2] seconds}'),
+    (17, 'Out of memory. Shut down other applications before retrying.'),
+    (18, 'Installer is no longer responding.'),
+    (19, 'Installer stopped prematurely.'),
+    (20, 'Please wait while Windows configures [ProductName]'),
+    (21, 'Gathering required information...'),
+    (22, 'Removing older versions of this application...'),
+    (23, 'Preparing to remove older versions of this application...'),
+    (32, '{[ProductName] }Setup completed successfully.'),
+    (33, '{[ProductName] }Setup failed.'),
+    (1303, 'The installer has insufficient privileges to access this directory: [2]. The installation cannot continue.'),
+    (1304, 'Error writing to file: [2]. Verify that you have access to that directory.'),
+    (1306, "Another application has exclusive access to the file '[2]'. Please shut down all other applications, then click Retry."),
+    (1307, 'There is not enough disk space to install this file: [2]. Free some disk space and click Retry, or click Cancel to exit.'),
+    (1309, 'Error reading from file: [3]. {{System error [2].}} Verify that the file exists and that you can access it.'),
+    (1310, 'Error writing to file: [3]. {{System error [2].}} Verify that you have access to that directory.'),
+    (1312, "Cannot create the directory '[2]'. A file with this name already exists. Please rename or remove the file and click Retry, or click Cancel to exit."),
+    (1314, "The specified path '[2]' is unavailable."),
+    (1315, 'Unable to write to the specified folder: [2].'),
+    (1316, 'A network error occurred while attempting to read from the file: [2].'),
+    (1317, 'An error occurred while attempting to create the directory: [2].'),
+    (1321, 'The installer has insufficient privileges to modify this file: [2].'),
+    (1324, "The folder path '[2]' contains an invalid character."),
+    (1325, "'[2]' is not a valid short file name."),
+    (1327, 'Invalid drive: [2]'),
+    (1602, 'Are you sure you want to cancel?'),
+    (1706, 'An installation package for the product [2] cannot be found.'),
+    (1707, 'Installation completed successfully.'),
+    (1708, 'Installation failed.'),
+    (1713, '[2] cannot install one of its required products.'),
+    (1714, 'The older version of [2] cannot be removed.'),
+    (1721, 'There is a problem with this Windows Installer package. A program required for this install to complete could not be run.'),
+    (1722, 'There is a problem with this Windows Installer package. A program run as part of the setup did not finish as expected.'),
+    (1801, 'The path [2] is not valid. Please specify a valid path.'),
+    (1802, 'Out of memory. Shut down other applications before retrying.'),
+    (1803, 'There is no disk in drive [2]. Please insert one and click Retry, or click Cancel to return to the previous volume.'),
+    (1804, 'There is no disk in drive [2]. Please insert one and click Retry, or click Cancel to select a different volume.'),
+    (1805, 'The folder [2] does not exist. Please enter a path to an existing folder.'),
+    (1806, 'You have insufficient privileges to read this folder.'),
+    (1807, 'A valid destination folder for the install could not be determined.'),
+]
+
+
+def add_ui(msilib, text_tables, db):
+    """Minimal native Windows Installer UI: one-click InstallDirDlg (with BrowseDlg for choosing any drive or folder),
+    modeless ProgressDlg, CancelDlg, ErrorDlg, WaitForCostingDlg, FilesInUse, FatalError and UserExit. No ExitDialog:
+    ShowInstalled pops up right after InstallFinalize on interactive installs."""
+    for table in text_tables.tables:
+        msilib.add_data(db, table, getattr(text_tables, table))
+    msilib.add_data(db, 'Error', MSI_ERRORS)
+    msilib.add_data(db, 'TextStyle', [
+        ('DlgFont8', 'Segoe UI', 9, None, 0),
+        ('DlgFontBold8', 'Segoe UI', 9, None, 1),
+        ('DlgTitleFont', 'Segoe UI', 12, None, 1),
+    ])
+
+    # Common control attribute bitmasks
+    txt = 1 | 2 | 65536             # Visible | Enabled | Transparent
+    txt_raw = txt | 131072          # + NoPrefix (safe for paths and dynamic text)
+    btn = 1 | 2                     # Visible | Enabled
+    sunken = 1 | 2 | 4              # Visible | Enabled | Sunken
+    indirect_sunken = sunken | 8    # + Indirect (uses _BrowseProperty -> INSTALLDIR)
+    combo_attr = 1 | 2 | 8 | 65536 | 262144 | 524288   # Visible|Enabled|Indirect|Removable|Fixed|Remote
+
+    # 1. InstallDirDlg: one click to install into default/remembered folder, or Browse... to pick any drive/folder
+    d = msilib.Dialog(db, 'InstallDirDlg', 50, 50, 360, 165, 1 | 2 | 4, '[ProductName] Setup', 'Folder', 'Install', 'Cancel')
+    d.text('Title', 15, 12, 330, 20, txt, r'{\DlgTitleFont}Install [ProductName] [ProductVersion]')
+    d.text('Description', 15, 36, 330, 24, txt,
+           'Choose where to install [ProductName]. Click Install to continue, or Browse to pick another drive or folder.')
+    d.line('BannerLine', 0, 64, 360, 0)
+    d.text('FolderLabel', 15, 76, 330, 14, txt, '&Destination folder:')
+    d.control('Folder', 'PathEdit', 15, 92, 255, 18, sunken, 'INSTALLDIR', None, 'Browse', None)
+    browse = d.pushbutton('Browse', 278, 92, 67, 18, btn, '&Browse...', 'Install')
+    browse.event('[_BrowseProperty]', 'INSTALLDIR', '1', 1)
+    browse.event('SpawnDialog', 'BrowseDlg', '1', 2)
+    d.line('BottomLine', 0, 126, 360, 0)
+    install_btn = d.pushbutton('Install', 204, 136, 67, 18, btn, '&Install', 'Cancel')
+    install_btn.event('SetTargetPath', 'INSTALLDIR', '1', 1)
+    install_btn.event('EndDialog', 'Return', '1', 2)
+    cancel_btn = d.pushbutton('Cancel', 278, 136, 67, 18, btn, 'Cancel', 'Folder')
+    cancel_btn.event('SpawnDialog', 'CancelDlg', '1', 1)
+
+    # 2. BrowseDlg: native drive/volume dropdown + folder tree + Up / New Folder (text buttons, no Binary icons)
+    b = msilib.Dialog(db, 'BrowseDlg', 50, 50, 370, 270, 1 | 2, 'Change Destination Folder', 'PathEdit', 'OK', 'Cancel')
+    b.text('Title', 15, 10, 340, 18, txt, r'{\DlgTitleFont}Change Destination Folder')
+    b.text('Description', 15, 28, 340, 16, txt, 'Browse to the drive and folder where you want to install [ProductName].')
+    b.line('BannerLine', 0, 46, 370, 0)
+    b.text('ComboLabel', 15, 58, 55, 14, txt, '&Look in:')
+    b.control('DirectoryCombo', 'DirectoryCombo', 72, 55, 178, 80, combo_attr, '_BrowseProperty', None, 'Up', None)
+    up_btn = b.pushbutton('Up', 256, 55, 38, 18, btn, '&Up', 'NewFolder')
+    up_btn.event('DirectoryListUp', '0', '1', 1)
+    new_btn = b.pushbutton('NewFolder', 298, 55, 57, 18, btn, '&New Folder', 'DirectoryList')
+    new_btn.event('DirectoryListNew', '0', '1', 1)
+    b.control('DirectoryList', 'DirectoryList', 15, 78, 340, 110, indirect_sunken, '_BrowseProperty', None, 'PathEdit', None)
+    b.text('PathLabel', 15, 196, 60, 14, txt, '&Folder name:')
+    b.control('PathEdit', 'PathEdit', 78, 194, 277, 18, indirect_sunken, '_BrowseProperty', None, 'OK', None)
+    b.line('BottomLine', 0, 224, 370, 0)
+    ok_btn = b.pushbutton('OK', 228, 236, 60, 18, btn, 'OK', 'Cancel')
+    ok_btn.event('SetTargetPath', '[_BrowseProperty]', '1', 1)
+    ok_btn.event('EndDialog', 'Return', '1', 2)
+    bcancel = b.pushbutton('Cancel', 295, 236, 60, 18, btn, 'Cancel', 'DirectoryCombo')
+    bcancel.event('Reset', '0', '1', 1)
+    bcancel.event('EndDialog', 'Return', '1', 2)
+
+    # 3. ProgressDlg: modeless (no Modal bit!) so ExecuteAction runs while it displays live progress
+    p = msilib.Dialog(db, 'ProgressDlg', 50, 50, 360, 145, 1 | 4, '[ProductName] Setup', 'Cancel', 'Cancel', 'Cancel')
+    t_inst = p.text('TitleInstall', 15, 12, 330, 20, txt, r'{\DlgTitleFont}Installing [ProductName] [ProductVersion]')
+    t_inst.condition('Hide', 'REMOVE')
+    t_rem = p.text('TitleRemove', 15, 12, 330, 20, 2 | 65536, r'{\DlgTitleFont}Removing [ProductName] [ProductVersion]')
+    t_rem.condition('Show', 'REMOVE')
+    p.text('StatusLabel', 15, 38, 330, 14, txt, 'Please wait while Windows Installer configures [ProductName].')
+    act_text = p.text('ActionText', 15, 60, 330, 14, txt_raw, None)
+    act_text.mapping('ActionText', 'Text')
+    pbar = p.control('ProgressBar', 'ProgressBar', 15, 78, 330, 14, 1 | 65536, None, 'Progress done', None, None)
+    pbar.mapping('SetProgress', 'Progress')
+    act_data = p.text('ActionData', 15, 96, 330, 14, txt_raw, None)
+    act_data.mapping('ActionData', 'Text')
+    p.line('BottomLine', 0, 114, 360, 0)
+    pcancel = p.pushbutton('Cancel', 285, 122, 60, 18, btn, 'Cancel', 'Cancel')
+    pcancel.event('SpawnDialog', 'CancelDlg', '1', 1)
+
+    # 4. CancelDlg: confirmation when clicking Cancel on InstallDirDlg or ProgressDlg
+    c = msilib.Dialog(db, 'CancelDlg', 50, 50, 260, 85, 1 | 2 | 16, '[ProductName] Setup', 'No', 'No', 'No')
+    c.text('Text', 18, 15, 224, 30, txt, 'Are you sure you want to cancel [ProductName] setup?')
+    yes_btn = c.pushbutton('Yes', 72, 56, 56, 18, btn, '&Yes', 'No')
+    yes_btn.event('EndDialog', 'Exit', '1', 1)
+    no_btn = c.pushbutton('No', 134, 56, 56, 18, btn, '&No', 'Yes')
+    no_btn.event('EndDialog', 'Return', '1', 1)
+
+    # 5. ErrorDlg: required ErrorDialog (bit 0x10000); MSI dynamically positions/shows the needed buttons
+    e = msilib.Dialog(db, 'ErrorDlg', 50, 50, 270, 105, 65536 | 1 | 2 | 16, '[ProductName] Setup', 'ErrorText', None, None)
+    e.text('ErrorText', 18, 15, 234, 52, txt_raw, None)
+    for cname, label, arg in (
+        ('Y', '&Yes', 'ErrorYes'), ('A', '&Abort', 'ErrorAbort'), ('C', '&Cancel', 'ErrorCancel'),
+        ('I', '&Ignore', 'ErrorIgnore'), ('N', '&No', 'ErrorNo'), ('O', '&OK', 'ErrorOk'),
+        ('R', '&Retry', 'ErrorRetry'),
+    ):
+        ebtn = e.pushbutton(cname, 100, 80, 56, 18, btn, label, None)
+        ebtn.event('EndDialog', arg, '1', 1)
+
+    # 6. WaitForCostingDlg: shown by MSI if folder dialog opens before costing finishes
+    w = msilib.Dialog(db, 'WaitForCostingDlg', 50, 50, 260, 85, 1 | 2 | 16, '[ProductName] Setup', 'Return', 'Return', 'Return')
+    w.text('Text', 18, 15, 224, 30, txt, 'Please wait while the installer finishes determining your disk space requirements.')
+    wret = w.pushbutton('Return', 102, 56, 56, 18, btn, '&Return', 'Return')
+    wret.event('EndDialog', 'Return', '1', 1)
+
+    # 7. FilesInUse: shown if an external process holds a file open
+    f = msilib.Dialog(db, 'FilesInUse', 50, 50, 370, 230, 1 | 2 | 16, '[ProductName] Setup', 'Retry', 'Retry', 'Exit')
+    f.text('Title', 15, 10, 340, 18, txt, r'{\DlgTitleFont}Files in Use')
+    f.text('Description', 15, 30, 340, 24, txt,
+           'The following applications are using files that need to be updated by this setup. Close them and click Retry.')
+    f.control('List', 'ListBox', 15, 60, 340, 122, sunken, 'FileInUseProcess', None, 'Retry', None)
+    f.line('BottomLine', 0, 192, 370, 0)
+    fretry = f.pushbutton('Retry', 165, 202, 60, 18, btn, '&Retry', 'Ignore')
+    fretry.event('EndDialog', 'Retry', '1', 1)
+    fignore = f.pushbutton('Ignore', 230, 202, 60, 18, btn, '&Ignore', 'Exit')
+    fignore.event('EndDialog', 'Ignore', '1', 1)
+    fexit = f.pushbutton('Exit', 295, 202, 60, 18, btn, '&Exit', 'List')
+    fexit.event('EndDialog', 'Exit', '1', 1)
+
+    # 8. FatalError (-3) and UserExit (-2)
+    fe = msilib.Dialog(db, 'FatalError', 50, 50, 340, 135, 1 | 2 | 4, '[ProductName] Setup', 'Finish', 'Finish', 'Finish')
+    fe.text('Title', 15, 12, 310, 20, txt, r'{\DlgTitleFont}[ProductName] Setup Ended Prematurely')
+    fe.text('Description', 15, 40, 310, 44, txt,
+            '[ProductName] setup ended prematurely because of an error. Your system has not been modified. '
+            'To install this program at a later time, run the installer again.')
+    fe.line('BottomLine', 0, 98, 340, 0)
+    fefin = fe.pushbutton('Finish', 265, 108, 60, 18, btn, '&Finish', 'Finish')
+    fefin.event('EndDialog', 'Exit', '1', 1)
+
+    ue = msilib.Dialog(db, 'UserExit', 50, 50, 340, 135, 1 | 2 | 4, '[ProductName] Setup', 'Finish', 'Finish', 'Finish')
+    ue.text('Title', 15, 12, 310, 20, txt, r'{\DlgTitleFont}[ProductName] Setup Canceled')
+    ue.text('Description', 15, 40, 310, 44, txt,
+            '[ProductName] setup was interrupted. Your system has not been modified. '
+            'You can run the installer again at another time.')
+    ue.line('BottomLine', 0, 98, 340, 0)
+    uefin = ue.pushbutton('Finish', 265, 108, 60, 18, btn, '&Finish', 'Finish')
+    uefin.event('EndDialog', 'Exit', '1', 1)
 
 
 def add_sequences(msilib, sequence, db, helper, release_kit=False):
-    """The standard actions, without the dialogs msilib names but does not define."""
+    """The standard actions, plus the folder-picker UI sequence and install/upgrade/uninstall actions."""
     for table in sequence.tables:
         rows = [row for row in getattr(sequence, table) if row[0] not in MISSING_DIALOGS]
+        if table == 'InstallUISequence':
+            rows = [(action, ALREADY_INSTALLED_CONDITION if action == 'FatalError' else condition, number)
+                    for action, condition, number in rows]
+            rows += [
+                ('RestoreInstallDir', RESTORE_INSTALLDIR_CONDITION, 420),
+                ('InstallDirDlg', 'NOT Installed AND NOT REMOVE', 1250),
+                ('ProgressDlg', None, 1280),
+            ]
         if table == 'InstallExecuteSequence':
             # An older kit is removed inside the new install's transaction (after InstallInitialize): its removal stops
             # its helper and takes its menu extension out, and when the new install fails, Windows puts the old kit
@@ -271,21 +501,25 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
             # and X4's Steam Play pointing into a folder that was gone.)
             rows = [(action, condition, 1510 if action == 'RemoveExistingProducts' else number)
                     for action, condition, number in rows]
+            # Restore remembered custom INSTALLDIR after AppSearch (400) and before CostInitialize (800), unless the
+            # user passed INSTALLDIR=... on the command line or chose a folder in InstallDirDlg.
+            rows += [('RestoreInstallDir', RESTORE_INSTALLDIR_CONDITION, 420)]
             if helper:   # nothing of the kit in use when Windows looks (InstallValidate, 1400); no kit Python: nothing runs
-                rows += [('PerfStart', 'NOT REMOVE', 1380),
+                rows += [('SetKitPythonSaved', f'NOT {KIT_PYTHON} AND {KIT_PYTHON_SAVED}', 410),
+                         ('SetKitPythonDefault', f'NOT {KIT_PYTHON} AND {KIT_PYTHON_DEFAULT}', 415),
+                         ('PerfStart', 'NOT REMOVE', 1380),
                          ('ConfirmUninstall', CONFIRM_UNINSTALL_CONDITION, 1385),
                          ('StopRunning', KIT_PYTHON, 1390),
                          ('PerfAfterStop', 'NOT REMOVE', 1395)]
             if helper and release_kit:
                 # before the older release goes: its kept host sessions set aside (its removal would delete the
                 # ready-made ones it installed; the new helper takes back those of its gate DLL)
-                rows += [('KeepSessions', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE),
+                rows += [('KeepSessions', f'OLDPRODUCTS AND NOT REMOVE AND {KIT_PYTHON}', KEEP_SESSIONS_SEQUENCE),
                          ('PerfAfterKeep', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE + 5)]
                 # an upgrade's removal only stops the old helper; a real uninstall also takes X4 Online out of Steam and
                 # removes the game views. The last step of an install shows the launcher's own window "X4 Online is
                 # installed" (the version, where the icon is, a "Start X4 Online now" button): whenever the install
-                # has a UI at all (UILevel 3 and up: LIMITUI makes a double-clicked install the basic UI, level 3, so
-                # the older condition "UILevel > 3" never held and the install ended without a word). A silent install
+                # has a UI at all (UILevel 3 and up: basic UI /qb is 3, full UI is 5). A silent install
                 # (msiexec /qn: UILevel 2) shows nothing, and nothing starts X4 by itself.
                 rows += [('StopHelper', 'REMOVE="ALL" AND UPGRADINGPRODUCTCODE', 1600),
                          ('UninstallHelper', 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 1601),
@@ -305,11 +539,16 @@ SHOW_INSTALLED_CONDITION = 'NOT REMOVE AND UILevel > 2'   # any install with a w
 # helper.pyw --installed's arguments: this version and the older product an upgrade replaced (empty for a first install)
 INSTALLED_ARGUMENTS = '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'
 KEEP_SESSIONS_SEQUENCE = 1440   # before RemoveExistingProducts (1510, inside the transaction): the older release's files are still there
-# KeepSessions' Python, run by the installed (older) release's own pythonw.exe: every sessions\host-* folder renamed
-# host-*.kept (netkit.KEPT_SUFFIX). An MSI formatted string: no [ ] { } but the property. A missing Python, folder or
-# session changes nothing (the action's result is ignored).
-KEEP_SESSIONS_CODE = ("import pathlib as p;r=p.Path(r'[INSTALLDIR]sessions');"
-                      "list(d.rename(str(d)+'.kept') for d in sorted(r.glob('host-*')) if d.is_dir() and not d.name.endswith('.kept'))")
+# KeepSessions' Python, run by the installed (older) release's own pythonw.exe (KITPYTHON): every sessions\host-*
+# folder in SAVED_INSTALLDIR, INSTALLDIR, or KITPYTHON's own kit root is renamed host-*.kept (netkit.KEPT_SUFFIX).
+# An MSI formatted string: no [ ] { } other than property names, and no double quotes. A missing folder changes nothing.
+KEEP_SESSIONS_CODE = (
+    "import pathlib as p,sys;"
+    "roots=set(p.Path(r) for r in (r'[SAVED_INSTALLDIR]sessions',r'[INSTALLDIR]sessions') if r!='sessions');"
+    "roots.add(p.Path(sys.executable).resolve().parent.parent/'sessions');"
+    "list(d.rename(str(d)+'.kept') for r in sorted(roots) "
+    "for d in sorted(r.glob('host-*')) if d.is_dir() and not d.name.endswith('.kept'))"
+)
 
 
 def record_install_perf_command(run_helper, file_count=0):
@@ -318,6 +557,16 @@ def record_install_perf_command(run_helper, file_count=0):
     return (f'{run_helper} --install-perf --version [ProductVersion] --upgrade "[OLDPRODUCTS]" '
             f'--files {int(file_count)} --t-start "[PERF_START]" --t-stop "[PERF_STOP]" '
             '--t-keep "[PERF_KEEP]" --t-files "[PERF_FILES]"')
+
+
+def add_install_dir_actions(msilib, db, helper=False):
+    rows = [('RestoreInstallDir', 51, 'INSTALLDIR', '[' + SAVED_INSTALLDIR + ']')]
+    if helper:
+        rows += [
+            ('SetKitPythonSaved', 51, KIT_PYTHON, '[' + KIT_PYTHON_SAVED + ']'),
+            ('SetKitPythonDefault', 51, KIT_PYTHON, '[' + KIT_PYTHON_DEFAULT + ']'),
+        ]
+    msilib.add_data(db, 'CustomAction', rows)
 
 
 def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_count=0):
@@ -338,8 +587,8 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_
     ])
     if release_kit:
         msilib.add_data(db, 'CustomAction', [
-            ('KeepSessions', 34 | 0x40, 'INSTALLDIR',
-             '"[INSTALLDIR]python' + BS + 'pythonw.exe" -c "' + KEEP_SESSIONS_CODE + '"'),
+            ('KeepSessions', 34 | 0x40, 'LocalAppDataFolder',
+             '"[' + KIT_PYTHON + ']" -c "' + KEEP_SESSIONS_CODE + '"'),
             ('PerfAfterKeep', 51, 'PERF_KEEP', '[Time]'),
             # --ui: a silent removal (msiexec /qn) shows no message box when Steam cannot be closed
             ('UninstallHelper', 34 | 0x40, 'INSTALLDIR', run_helper + ' --remove --uninstall --ui [UILevel]'),
@@ -351,18 +600,20 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_
 
 
 def add_properties(msilib, db, product):
+    secure_props = ';'.join(('OLDPRODUCTS', KIT_PYTHON, KIT_PYTHON_SAVED, KIT_PYTHON_DEFAULT,
+                             'INSTALLDIR', SAVED_INSTALLDIR))
     msilib.add_data(db, 'Property', [
         ('UpgradeCode', product.upgrade_code), ('ALLUSERS', '2'), ('MSIINSTALLPERUSER', '1'),   # for this user, no elevation
-        ('LIMITUI', '1'),                                                                       # the progress bar, no pages
-        ('ARPNOMODIFY', '1'), ('ARPNOREPAIR', '1'), ('SecureCustomProperties', 'OLDPRODUCTS;' + KIT_PYTHON),
+        ('ARPNOMODIFY', '1'), ('ARPNOREPAIR', '1'), ('SecureCustomProperties', secure_props),
+        ('DefaultUIFont', 'DlgFont8'), ('ErrorDialog', 'ErrorDlg'), ('_BrowseProperty', 'INSTALLDIR'),
         # no Restart Manager: it asked to close "Python" (the helper) twice, once for this installer and once for the
         # old one's removal; StopRunning ends the kit's programs before Windows looks for files in use
         ('MSIRESTARTMANAGERCONTROL', 'Disable'),
         ('ARPCOMMENTS', product.comments),
     ])
     # Block re-running the exact same already-installed MSI (e.g. double-clicking it in Downloads thinking it launches
-    # the game): with LIMITUI=1 Windows Installer otherwise enters maintenance/uninstall mode. Upgrades (new ProductCode
-    # or UPGRADINGPRODUCTCODE), explicit repairs (REINSTALL) and intentional uninstalls (REMOVE) proceed normally.
+    # the game): Windows Installer otherwise enters maintenance/uninstall mode. Upgrades (new ProductCode or
+    # UPGRADINGPRODUCTCODE), explicit repairs (REINSTALL) and intentional uninstalls (REMOVE) proceed normally.
     msilib.add_data(db, 'LaunchCondition', [(
         ALREADY_INSTALLED_CONDITION,
         f'{product.name} [ProductVersion] is already installed on this PC. '
@@ -392,6 +643,8 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
             ('FixSteamMenu', 'ProgramMenuFolder', 'X4ONFIX|' + product.name + ' (repair Steam Play)', install.component,
              pythonw, '"[INSTALLDIR]helper.pyw" --fix-steam',
              "X4's Play in Steam starts X4 again; X4 Online leaves the Steam library", None, None, None, 1, 'INSTALLDIR')])
+    # Remember chosen INSTALLDIR per product (product.run_value) so upgrades and uninstalls find custom drives/folders
+    msilib.add_data(db, 'Registry', [('InstallDir', 1, INSTALL_DIR_KEY, product.run_value, '[INSTALLDIR]', install.component)])
     if helper:   # the player presses Play in Steam; the helper starts with Windows, and from the Start menu when it was ended
         msilib.add_data(db, 'Registry', [('HelperRun', 1, RUN_KEY, product.run_value, run_helper + ' --quiet',
                                           install.component),
@@ -450,7 +703,7 @@ def add_cleanup(msilib, db, install, folders):
 
 
 def build(kit, out, name=None, version=None):
-    msilib, schema, sequence = load_msilib()
+    msilib, schema, sequence, text_tables = load_msilib()
     kit = Path(kit).resolve()
     out = Path(out).resolve()
     if version is not None:
@@ -472,8 +725,9 @@ def build(kit, out, name=None, version=None):
     helper = (kit / 'helper.pyw').is_file() and (kit / 'python' / 'pythonw.exe').is_file()   # Play in Steam (steamplay.py)
     run_helper = '"[INSTALLDIR]python' + BS + 'pythonw.exe" "[INSTALLDIR]helper.pyw"'
     add_sequences(msilib, sequence, db, helper, release_kit=release is not None)
-    if helper:
-        add_kit_python_search(msilib, db, product)
+    add_ui(msilib, text_tables, db)
+    add_kit_python_search(msilib, db, product, helper=helper)
+    add_install_dir_actions(msilib, db, helper=helper)
     add_properties(msilib, db, product)
 
     cab = msilib.CAB('kit')
