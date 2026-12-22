@@ -128,7 +128,7 @@ static void *rc_lane_camera(void *camera, float *out, void *frame_zone) {
 }
 typedef void *(*rc_traffic_rel_fn)(void *, float *, void *, unsigned char);
 static rc_traffic_rel_fn rc_traffic_rel_native; /* tests only: replaces 0x3dde10 */
-/* Mass traffic simulation 0x3dde10(a, out, b, flag) (calls 75..84): compose incoming `out` from `a`'s frame
+/* Mass traffic simulation 0x3dde10(a, out, b, flag) (calls 75..90): compose incoming `out` from `a`'s frame
  * into `b`'s frame using simulation transforms in their common Cluster. */
 static void *rc_traffic_rel(unsigned call, void *a, float *out, void *b, unsigned char flag) {
     InterlockedIncrement64(&rc_stub_calls[call]);
@@ -181,5 +181,23 @@ static void *rc_traffic_rel8(void *a, float *out, void *b, unsigned char flag) {
 }
 static void *rc_traffic_rel9(void *a, float *out, void *b, unsigned char flag) {
     return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 9u, a, out, b, flag);
+}
+static void *rc_traffic_rel10(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 10u, a, out, b, flag);
+}
+static void *rc_traffic_rel11(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 11u, a, out, b, flag);
+}
+static void *rc_traffic_rel12(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 12u, a, out, b, flag);
+}
+static void *rc_traffic_rel13(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 13u, a, out, b, flag);
+}
+static void *rc_traffic_rel14(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 14u, a, out, b, flag);
+}
+static void *rc_traffic_rel15(void *a, float *out, void *b, unsigned char flag) {
+    return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 15u, a, out, b, flag);
 }
 #endif

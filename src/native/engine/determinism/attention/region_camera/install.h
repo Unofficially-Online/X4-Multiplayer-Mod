@@ -226,7 +226,13 @@ static void *rc_stub_target(unsigned i) {
                                      (void *)rc_traffic_rel6,
                                      (void *)rc_traffic_rel7,
                                      (void *)rc_traffic_rel8,
-                                     (void *)rc_traffic_rel9};
+                                     (void *)rc_traffic_rel9,
+                                     (void *)rc_traffic_rel10,
+                                     (void *)rc_traffic_rel11,
+                                     (void *)rc_traffic_rel12,
+                                     (void *)rc_traffic_rel13,
+                                     (void *)rc_traffic_rel14,
+                                     (void *)rc_traffic_rel15};
     return i < RC_CALLS ? targets[i] : NULL;
 }
 /* Bytes before the stub's jump: the call's move, if any. */

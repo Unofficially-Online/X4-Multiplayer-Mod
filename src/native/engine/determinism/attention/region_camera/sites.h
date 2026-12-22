@@ -159,7 +159,13 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {0x8b962cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b9520 (a) */
         {0x8b970du, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b9520 (b) */
         {0x8b98dbu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b9520 (c) */
-        {0x8b0baau, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* BuildLanes callee 0x8b09c0 */
+        {0x8b0baau, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b09c0 */
+        {0x8a2601u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* MassTraffic job distance 0x8a22b0 (src) */
+        {0x8a2687u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* MassTraffic job distance 0x8a22b0 (dst) */
+        {0x8b044eu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b02f0/0x8b033b */
+        {0x8b399cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b38b0 */
+        {0x8bd61eu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* MassTraffic network 0x8bd540 */
+        {0x8bf714u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* MassTraffic ship-lane 0x8bf570 */
 /* Jumps (7-byte instructions replaced by jmp rel32 + 66 90 into a thunk that resumes at a later address). */
 static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {0x78854au,
@@ -585,7 +591,17 @@ static const rc_pin_t rc_pins[RC_PINS] = {
         {0x8b9520u, 0x56du, RC_POLICY RC_PADS_ZERO,
          "405872863767442e5dbfe032a2699d7731a55476ceedecfc064e40a3b3802d6a"},
         {0x8b0b8au, 0x4du, RC_POLICY RC_PADS_ZERO,
-         "335d428d6575dadfeca2d115bc09bae69acbc125b24056d921e7ea64ad3eda6b"}};
+         "335d428d6575dadfeca2d115bc09bae69acbc125b24056d921e7ea64ad3eda6b"},
+        {0x8a25f0u, 0xa0u, RC_POLICY RC_PADS_ZERO,
+         "20d70ee6a097dd64aaa97fc9548def5f2773b91d978fe9074cc76566fdb44a7b"},
+        {0x8b03ffu, 0x59u, RC_POLICY RC_PADS_ZERO,
+         "c57d28bccebdf847c3ccd440c0858ac880be33dfd5b3fbe74099c1eb33502cdb"},
+        {0x8b397au, 0x32u, RC_POLICY RC_PADS_ZERO,
+         "88a0bf2fe8fb5d28d11db2ef0919175841ca3bd10af7b6a55955e819fc012d18"},
+        {0x8bd5eeu, 0x3au, RC_POLICY RC_PADS_ZERO,
+         "c1a0d03bcdd54f93ff2d5dd59f3696640e9f8459bcec8375b4a0cd8fdabe4891"},
+        {0x8bf6e9u, 0x38u, RC_POLICY RC_PADS_ZERO,
+         "a9bb2841794f4d18a96d392994e8f9b20bb96574cb12f0652df766717cf4cc05"}};
 static const char *const rc_group_names[RC_GROUPS] = {
         "region",        "fields",       "traffic",       "effects",       "effect_rows", "highway",
         "scenes",        "context",      "policy",        "shape_refresh", "mining",      "xs_detail",
