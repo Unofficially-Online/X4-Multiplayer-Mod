@@ -14581,7 +14581,7 @@ local function mp_menu_end_check(reason)
  return ' ('..tostring(reason)..(name and ' '..name or '')..': '..site:sub(1,60)..')'
 end
 -- What happened, in plain words (the page's and the info line's); the reason's name and why are in the log.
-local function mp_menu_end_words(cause,reason)
+local function mp_menu_end_words(cause,reason,detail)
  if cause=='left' then
   return 'You left the multiplayer session.','The other players play on without you.'
  end
@@ -14603,6 +14603,12 @@ local function mp_menu_end_words(cause,reason)
    ((w and w.saved) and (' This game was saved on this PC ('..w.saved..'): it is under Continue a game on the Multiplayer page.') or '')
  end
  if cause=='error' then
+  local d=type(detail)=='string' and detail or ''
+  local pin=d:match('(pins_[%w_]+:[%x]+)') or d:match('([%w_]+_pins?[%w_]*:[%x]+)')
+  if pin or (d:lower():find('pin',1,true) and d:lower():find('refused',1,true)) then
+   local tag=pin and (' ('..pin:sub(1,48)..')') or ''
+   return MP_END_TITLE,"X4's memory did not match what X4 Online expects"..tag..". Close any trainer, Cheat Engine, WeMod, or overlay that modifies X4 in memory, and verify X4's game files in Steam."
+  end
   return MP_END_TITLE,'This game ran into something the multiplayer mod cannot handle yet, so it stopped taking part.'
  end
  reason=tonumber(reason) or 0
@@ -14715,7 +14721,7 @@ local function mp_menu_notice(text,urgent)   -- a NOTICE_LOG row (NO BANNERS); u
   pcall(D.notice,text)
  end
 end
-local function mp_menu_end(cause,reason,resumed)
+local function mp_menu_end(cause,reason,resumed,detail)
  if mp_menu.ended then
   return mp_menu.ended
  end
@@ -14767,7 +14773,7 @@ local function mp_menu_end(cause,reason,resumed)
    log('STOP_END_SAVE slot='..tostring(cfg.slot)..' reason='..tostring(reason)..' saved='..tostring(w.saved or '-')..' tick='..tick)
   end
  end
- local title,text=mp_menu_end_words(cause,reason)
+ local title,text=mp_menu_end_words(cause,reason,detail)
  mp_menu.ended={cause=cause,reason=tonumber(reason) or 0,title=title,text=text,idle=0,frames=0,resumed=resumed or nil}
  -- a save asked from now on (X4's save menu, the quick save key): plain words instead of the refusal's code
  X4LAN_ENDED_SAVE=function()
@@ -16241,9 +16247,9 @@ if type(X4LAN_SYNCVIEW)=='table' and X4LAN_SYNCVIEW.started then
 end
 -- The probe's stop paths (the frame's gate stop, the error path) reach the block through ticklog, an upvalue they have.
 if type(ticklog)=='table' then
- ticklog.session_ended=function(cause,reason)
+ ticklog.session_ended=function(cause,reason,detail)
   if X4LAN_SYNCVIEW and X4LAN_SYNCVIEW.steam_clear then pcall(X4LAN_SYNCVIEW.steam_clear) end
-  local ok,why=pcall(mp_menu_end,cause,reason)
+  local ok,why=pcall(mp_menu_end,cause,reason,nil,detail)
   if not ok then
    log('SESSION_ENDED_ERROR '..tostring(why))
   end
@@ -16359,7 +16365,7 @@ function ticklog.step()
   end
   if native_owned then
    local stopped=gate.stop()
-   if ticklog.session_ended then ticklog.session_ended('error',0) end
+   if ticklog.session_ended then ticklog.session_ended('error',0,tostring(error)) end
    if registry_creation then
     local drained,drain_error=pcall(registry_creation,true)
     if not drained then log('REGISTRY_CREATION_DRAIN_ERROR '..tostring(drain_error)) end

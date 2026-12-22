@@ -581,6 +581,16 @@ class SessionEnd(unittest.TestCase):
         rows = [g.drawn[i] for i in range(1, len(g.drawn) + 1)]
         self.assertEqual([r.id for r in rows], ['header', 'header', 'header', 'line', 'x4lan_mp_quit'])   # no lobby: Quit only
         self.assertEqual(rows[1].name, 'This game ran into something the multiplayer mod cannot handle yet, so it stopped taking part.')
+        # pin refusal: clear memory/trainer/overlay guidance naming the failing pin
+        lua, install, state, end_tick = self.run_block()
+        g = lua.globals()
+        install()
+        g.ticklog.session_ended('error', 0, './extensions/x4_lan_lab/ui/native_gate_probe.lua:10403: ui trade refused: pins_ui_trade:288080')
+        end_tick()
+        pin_rows = [g.drawn[i] for i in range(1, len(g.drawn) + 1)]
+        self.assertIn('pins_ui_trade:288080', pin_rows[1].name)
+        self.assertIn('Cheat Engine', pin_rows[1].name)
+        self.assertIn('WeMod', pin_rows[1].name)
         # the options menu refused (no page): the pause, and the info line every few seconds
         lua, install, state, end_tick = self.run_block(setup=SETUP.replace("Menus = {{name='MapMenu'}, options}", 'Menus = nil'))
         g = lua.globals()

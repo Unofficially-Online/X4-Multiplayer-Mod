@@ -185,8 +185,55 @@ class Helper(unittest.TestCase):
         subprocess.run = lambda *a, **k: type('R', (), {'stdout': lines})()
         try:
             self.assertEqual(steamplay.helper_pids(Path('C:/K')), [11, 13, 16])
+            self.assertEqual(
+                steamplay.other_kit_helpers(Path('C:/K'), is_kit_dir=lambda d: str(d).lower().endswith('other')),
+                [(12, r'C:\Other')],
+            )
+            self.assertEqual(
+                steamplay.other_kit_helpers(Path('C:/K'), is_kit_dir=lambda d: False),
+                [],
+            )
         finally:
             subprocess.run = original
+
+    def test_replace_stale_helper_takes_over_old_or_other_install_only(self):
+        logs, stopped = [], []
+        kit = Path('D:/Games/X4 Online')
+        # Same kit already owns the pipe: fast-path no-op
+        self.assertFalse(steamplay.replace_stale_helper(
+            kit, steamplay.RELEASE, log=logs.append,
+            ask_kit=lambda p: r'd:\games\x4 online',
+            stop_fn=lambda *a, **kw: stopped.append((a, kw)),
+            other_helpers=lambda k: [(99, r'C:\Old')],
+        ))
+        self.assertEqual((logs, stopped), ([], []))
+        # Non-release identity: never takes over
+        self.assertFalse(steamplay.replace_stale_helper(
+            kit, steamplay.PLAYTEST, log=logs.append,
+            ask_kit=lambda p: None,
+            stop_fn=lambda *a, **kw: stopped.append((a, kw)),
+        ))
+        self.assertEqual(stopped, [])
+        # Another install folder owns the release pipe: stops it with include_other_kits=True
+        self.assertTrue(steamplay.replace_stale_helper(
+            kit, steamplay.RELEASE, log=logs.append,
+            ask_kit=lambda p: r'C:\Users\u\AppData\Local\X4 Online',
+            stop_fn=lambda *a, **kw: stopped.append((a, kw)),
+        ))
+        self.assertEqual(len(stopped), 1)
+        self.assertTrue(stopped[0][1].get('include_other_kits'))
+        self.assertTrue(any('duplicate install detected' in m for m in logs))
+        # Older v0.27.x helper (no kit pipe -> ask_kit returns None): stops it too
+        logs.clear()
+        stopped.clear()
+        self.assertTrue(steamplay.replace_stale_helper(
+            kit, steamplay.RELEASE, log=logs.append,
+            ask_kit=lambda p: None,
+            stop_fn=lambda *a, **kw: stopped.append((a, kw)),
+            other_helpers=lambda k: [(20116, r'C:\Users\u\AppData\Local\X4 Online')],
+        ))
+        self.assertEqual(len(stopped), 1)
+        self.assertTrue(any('20116' in m for m in logs))
 
     @unittest.skipUnless(LuaRuntime, 'needs lupa (LuaJIT)')
     def test_the_page_in_a_steam_started_x4(self):

@@ -229,6 +229,55 @@ class AliveTests(unittest.TestCase):
         self.assertTrue(session.PLAY_NOTICE.match(line))
         self.assertEqual(session.BUSY_NOTICE.search(line).groups(), ('1', '120'))
 
+    def test_pre_arm_refusal_tells_relay_gone_immediately(self):
+        """22 Dec (R-XGZL): when a peer errors before NATIVE_GATE ARMED (e.g. pins_ui_trade:288080 at tick 0),
+        its gate never connected to the relay and sends no NGLEAVE; monitor_play must send NGALIVE|...|0 immediately
+        so other players do not hang on the 200 s load timeout."""
+        line = ('[=ERROR=] 655.24 [X4LAN] NATIVE_GATE ERROR '
+                './extensions/x4_lan_lab/ui/native_gate_probe.lua:10403: ui trade refused: pins_ui_trade:288080')
+        m = session.PROBE_REFUSED.search(line)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), 'ui trade refused: pins_ui_trade:288080')
+
+        class Proc:
+            pid, returncode = 12, None
+
+            def poll(self):
+                return self.returncode
+
+        with Relay() as relay, tempfile.TemporaryDirectory() as tmp:
+            run_dir, docs = Path(tmp)/'run', Path(tmp)/'docs'
+            run_dir.mkdir()
+            (docs/str(profile.PROFILES[0])).mkdir(parents=True)
+            proc = Proc()
+            log = docs/str(profile.PROFILES[0])/'x4ls-c1.log'
+            log.write_text('')
+            lines, mid_gone = [], []
+            script = [
+                lambda: relay.take(),
+                lambda: log.write_text(line + '\n[=ERROR=] 655.24 [X4LAN] NATIVE_GATE SESSION_ENDED slot=p1 cause=error reason=0 tick=0 text=...\n'),
+                lambda: mid_gone.extend(x for x in relay.take() if x.endswith('|0')),
+                lambda: setattr(proc, 'returncode', 0),
+                lambda: None,
+            ]
+
+            def sleep(_):
+                self.assertTrue(script, 'monitor_play ran past the end')
+                script.pop(0)()
+
+            keep = session.time.sleep, profile.documents
+            session.time.sleep, profile.documents = sleep, (lambda: docs)
+            try:
+                o = session.Options(clients=2, overlay=Path(tmp), tick_hz=30, play=True,
+                                    alive_to=('127.0.0.1', relay.port, TOKEN, {1: 1}))
+                res = session.monitor_play(o, run_dir, None, [(1, profile.PROFILES[0], proc)], lines.append)
+            finally:
+                session.time.sleep, profile.documents = keep
+            # Sent BEFORE X4 even exited (while proc.returncode was still None)
+            self.assertEqual(mid_gone, [f'NGALIVE|5|{TOKEN}|1|0'] * 3)
+            self.assertEqual(res['refused_why'], {'client1': 'ui trade refused: pins_ui_trade:288080'})
+            self.assertTrue(any('will not wait for the load timeout' in x for x in lines))
+
 
 if __name__ == '__main__':
     unittest.main()
