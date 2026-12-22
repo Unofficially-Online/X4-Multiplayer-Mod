@@ -54,6 +54,11 @@ static int gshadow_install(void) {
     }
     gshadow_installed = 1;
     gshadow_restored = 0;
+    {
+        char env[2] = {0, 0};
+        const DWORD n = GetEnvironmentVariableA("X4MP_GRAVIDAR_SHADOW_VERIFY", env, sizeof(env));
+        InterlockedExchange(&gshadow_verify_on, (n == 1 && env[0] == '1') ? 1 : 0);
+    }
     gshadow_stage = "armed";
     return 1;
 }
@@ -65,6 +70,7 @@ static void gshadow_restore(void) {
     if (gshadow_sites_state() == 1 && gshadow_patch(0)) {
         gshadow_installed = 0;
         gshadow_restored = 1;
+        InterlockedExchange(&gshadow_verify_on, 1);
         InterlockedExchange(&gshadow_patched, 0);
         gshadow_stage = "restored";
     }

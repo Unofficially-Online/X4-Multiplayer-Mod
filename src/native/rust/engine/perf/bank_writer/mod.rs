@@ -40,14 +40,18 @@ const CAP: usize = 16384;
 const ARENA: usize = 1 << 16;
 /// Snapshots a pass can hold.
 const HEADS: usize = 8192;
-/// Fewer jobs than this run directly on the frame thread (avoids thread-pool wakeup and join overhead).
+/// Fewer jobs than this run directly on the frame thread when heavy subtrees exist (avoids wakeup/join tax).
 const MIN_FORK: u32 = 16;
+/// Fewer purely light jobs than this run directly on the frame thread (16..31 leaf jobs cost less than forking).
+const MIN_FORK_LIGHT: u32 = 32;
 /// Target deferred subtrees per helper thread when scaling helpers up to `HELPERS`.
 const JOBS_PER_HELPER: u32 = 16;
-/// Maximum X4 job threads asked to help (the frame thread drains too).
+/// Maximum X4 job threads asked to help (also capped to CPU physical/P-core topology via `auto_max_helpers`).
 const HELPERS: u32 = 7;
-/// Brief spin-wait iterations in `join()` before yielding the thread quantum with `SwitchToThread`.
-const JOIN_SPINS: u32 = 64;
+/// Spin-wait iterations in `join()` before yielding the thread quantum with `SwitchToThread` (~35 us on Zen3/4).
+const JOIN_SPINS: u32 = 1024;
+/// Maximum batched light-job claim width per atomic `fetch_add` in `Work::take_chunk`.
+const LIGHT_CHUNK_MAX: u32 = 8;
 /// Gate ticks after the world turns live (a load, a Resync, a join) whose passes stay X4's own: the first pass
 /// after a save load empties the load's one-shot lists (about 421,000 at bkL) all at once.
 const SETTLE_TICKS: u64 = 2;
@@ -68,6 +72,10 @@ static RESOLVED: Cell<Resolved> = Cell::new(Resolved::EMPTY);
 static JOBS: Cell<[(usize, u32, bool); CAP]> = Cell::new([(0, 0, false); CAP]);
 /// Parallel claim permutation (heavy subtrees first, preserving each job's original index for deterministic free order).
 static ORDER: Cell<[u32; CAP]> = Cell::new([0; CAP]);
+/// Whether `ORDER` is populated for this parallel pass (`false` when all jobs are heavy or all light -> identity).
+static USE_ORDER: Cell<bool> = Cell::new(false);
+/// Number of heavy subtrees deferred this pass (drives work-weighted fork threshold and `ORDER` skip).
+static HEAVY_COUNT: Cell<u32> = Cell::new(0);
 /// Number deferred this pass.
 static COUNT: Cell<u32> = Cell::new(0);
 /// Snapshot entries.
@@ -261,6 +269,9 @@ pub(crate) fn defer(component: usize, depth: i64) -> bool {
         PASS_SNAPSHOTS.set(PASS_SNAPSHOTS.get() + 1);
     }
     let heavy = walk::is_heavy(component, bank, below);
+    if heavy {
+        HEAVY_COUNT.set(HEAVY_COUNT.get() + 1);
+    }
     JOBS.set_at(n as usize, (component, (index - 1) as u32, heavy));
     COUNT.set(n + 1);
     BUDGET_USED.set(used);
@@ -389,6 +400,7 @@ fn writer(bank: u32, now: f64, res: &Resolved, call: impl FnOnce() -> u64, seria
     PASSES.fetch_add(1, Relaxed);
     PASS.set((bank, now));
     COUNT.set(0);
+    HEAVY_COUNT.set(0);
     ARENA_N.set(0);
     SNAPS_N.set(0);
     BUDGET_USED.set(0);
@@ -400,10 +412,12 @@ fn writer(bank: u32, now: f64, res: &Resolved, call: impl FnOnce() -> u64, seria
     if count == 0 {
         return result;
     }
+    let heavy = HEAVY_COUNT.get();
     let start = os::performance_counter() as u64;
-    let n_helpers = helpers_for(count, serial);
+    let max_h = HELPERS.min(crate::determinism::navigation::path_parallel::auto_max_helpers());
+    let n_helpers = helpers_for_work(count, heavy, max_h, serial);
     if n_helpers == 0 {
-        // Fast serial path (tiny pass < MIN_FORK or serial mode): zero thread-pool, Work, pose_guard, or join overhead.
+        // Fast serial path (tiny pass or serial mode): zero thread-pool, Work, pose_guard, or join overhead.
         OWNER.fetch_add(drain_serial(count, res), Relaxed);
     } else {
         CONTEXT.set([
@@ -412,7 +426,11 @@ fn writer(bank: u32, now: f64, res: &Resolved, call: impl FnOnce() -> u64, seria
             block.offset(thread_state::RNG_STATE).load_plain(),
             u64::from(block.offset(thread_state::VIEW_SELECTOR).load_plain::<u32>()),
         ]);
-        prepare_parallel_order(count);
+        let need_order = heavy != 0 && heavy < count;
+        USE_ORDER.set(need_order);
+        if need_order {
+            prepare_parallel_order(count);
+        }
         let generation = GENERATION.fetch_add(1, Relaxed).wrapping_add(1).max(1);
         pose_guard::during(pose_guard::User::BankWriter, || {
             WORK.open(generation, count);
@@ -431,14 +449,26 @@ fn writer(bank: u32, now: f64, res: &Resolved, call: impl FnOnce() -> u64, seria
     result
 }
 
-/// Number of helper threads to queue for `count` deferred jobs (0 below `MIN_FORK` or in serial mode).
+/// Work-weighted, topology-capped helper count for `count` jobs (`heavy` heavy subtrees, max `max_helpers`).
+/// Skips thread-pool wakeup for tiny light-only passes (`< MIN_FORK_LIGHT`) and avoids 6C/6P oversubscription.
 #[inline]
-fn helpers_for(count: u32, serial: bool) -> u32 {
-    if serial || count < MIN_FORK {
+fn helpers_for_work(count: u32, heavy: u32, max_helpers: u32, serial: bool) -> u32 {
+    if serial || max_helpers == 0 {
+        return 0;
+    }
+    let min_fork = if heavy != 0 { MIN_FORK } else { MIN_FORK_LIGHT };
+    if count < min_fork {
         0
     } else {
-        (count / JOBS_PER_HELPER).clamp(1, HELPERS)
+        (count / JOBS_PER_HELPER).clamp(1, max_helpers)
     }
+}
+
+/// Number of helper threads to queue for `count` deferred jobs (legacy helper preserved for unit tests).
+#[cfg(test)]
+#[inline]
+fn helpers_for(count: u32, serial: bool) -> u32 {
+    helpers_for_work(count, 1, HELPERS, serial)
 }
 
 /// Helpers are queued for a pass of `count` jobs (never in the serial mode).
@@ -452,10 +482,17 @@ fn forks(count: u32, serial: bool) -> bool {
 /// `bw_owner` (frame thread) and `bw_worker` (`JobThread` helpers) even when X4's outer `BuildCache`
 /// frame is not on the call stack.
 const WALK_TID_SLOTS: usize = 32;
+/// Active thread count inside `bank_writer::drain()` (0 fast-skips the 32-slot `WALK_TIDS` scan in `in_walk()`).
+static WALK_ACTIVE: AtomicU32 = AtomicU32::new(0);
+/// Thread IDs currently executing `Walk::build` (slot 0 reserved for frame-thread serial passes).
 static WALK_TIDS: [AtomicU32; WALK_TID_SLOTS] = [const { AtomicU32::new(0) }; WALK_TID_SLOTS];
 
 /// Return `true` if the calling thread is currently executing a `bank_writer` cache-build walk.
+#[inline]
 pub(crate) fn in_walk() -> bool {
+    if WALK_ACTIVE.load(Acquire) == 0 {
+        return false;
+    }
     let tid = os::thread_id();
     if tid == 0 {
         return false;
@@ -470,6 +507,7 @@ fn walk_tid_enter(tid: u32) -> Option<usize> {
     }
     for (idx, slot) in WALK_TIDS.iter().enumerate() {
         if slot.compare_exchange(0, tid, Acquire, Relaxed).is_ok() {
+            WALK_ACTIVE.fetch_add(1, Release);
             return Some(idx);
         }
     }
@@ -480,6 +518,7 @@ fn walk_tid_enter(tid: u32) -> Option<usize> {
 fn walk_tid_leave(slot: Option<usize>) {
     if let Some(idx) = slot {
         WALK_TIDS[idx].store(0, Release);
+        WALK_ACTIVE.fetch_sub(1, Release);
     }
 }
 
@@ -504,23 +543,28 @@ fn drain_serial(count: u32, res: &Resolved) -> u64 {
     u64::from(count)
 }
 
-/// Run claimed jobs until none is left (reuses one `Walk` state per thread across the pass).
+/// Run claimed jobs until none is left (reuses one `Walk` state per thread, using guided batched claiming on
+/// the light tail and skipping `ORDER` indirection when all jobs share the same weight class).
 fn drain(res: &Resolved) -> u64 {
     let (bank, now) = PASS.get();
     let count = COUNT.get();
-    let mut done = 0;
+    let heavy = HEAVY_COUNT.get();
+    let use_order = USE_ORDER.get();
+    let mut done = 0u64;
     let tid_slot = walk_tid_enter(os::thread_id());
     guard::finally(
         || {
             let mut walk = Walk::for_pass(bank, now, res);
-            while let Some(slot) = WORK.take(count) {
-                let job_idx = ORDER.at(slot);
-                let (component, s, _) = JOBS.at(job_idx as usize);
-                let (start, len, total, tcount) = SNAPS.at(s as usize);
-                walk.run_job(component, job_idx, s, start as usize, len as usize, total, tcount, |k| {
-                    ARENA_E.at(k)
-                });
-                done += 1;
+            while let Some((lo, hi)) = WORK.take_chunk(count, heavy) {
+                for slot in lo..hi {
+                    let job_idx = if use_order { ORDER.at(slot) } else { slot as u32 };
+                    let (component, s, _) = JOBS.at(job_idx as usize);
+                    let (start, len, total, tcount) = SNAPS.at(s as usize);
+                    walk.run_job(component, job_idx, s, start as usize, len as usize, total, tcount, |k| {
+                        ARENA_E.at(k)
+                    });
+                }
+                done += (hi - lo) as u64;
             }
             walk.flush_stats();
         },
@@ -583,7 +627,7 @@ fn submit(generation: u32, count: u32, n_helpers: u32) {
     payload[1] = helper as *const () as usize;
     let mut queued = 0u64;
     for _ in 0..n_helpers.min(count.saturating_sub(1)) {
-        if WORK.next.load(Relaxed) >= count {
+        if WORK.next.0.load(Relaxed) >= count {
             break;
         }
         if queue(manager, thunk, payload.as_mut_ptr().cast(), 1, 0) < 0 {
@@ -665,31 +709,40 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     crate::perf::pose_guard::fields(row);
 }
 
+/// Cache-line-aligned `AtomicU64` preventing false sharing between `Work.live` and `Work.next`.
+#[repr(align(64))]
+struct AlignedU64(AtomicU64);
+
+/// Cache-line-aligned `AtomicU32` preventing false sharing between `Work.next` and `Work.live`.
+#[repr(align(64))]
+struct AlignedU32(AtomicU32);
+
 /// The upper half identifies the open generation, the lower half counts admitted helpers (as movement/sector).
+/// `live` and `next` sit on separate 64-byte cache lines to eliminate cross-core false sharing during claims.
 struct Work {
     /// Open generation (upper 32 bits) and admitted helpers (lower 32 bits).
-    live: AtomicU64,
+    live: AlignedU64,
     /// The next walk index a helper takes.
-    next: AtomicU32,
+    next: AlignedU32,
 }
 
 impl Work {
     /// Initially closed.
     const fn new() -> Self {
-        Self { live: AtomicU64::new(0), next: AtomicU32::new(0) }
+        Self { live: AlignedU64(AtomicU64::new(0)), next: AlignedU32(AtomicU32::new(0)) }
     }
 
     /// Publish a pass's jobs.
     fn open(&self, generation: u32, _count: u32) {
-        self.next.store(0, Relaxed);
-        self.live.store(u64::from(generation) << 32, Release);
+        self.next.0.store(0, Relaxed);
+        self.live.0.store(u64::from(generation) << 32, Release);
     }
 
     /// A helper of an old pass reads nothing.
     fn enter(&self, generation: u32) -> bool {
-        let mut word = self.live.load(Acquire);
+        let mut word = self.live.0.load(Acquire);
         while generation != 0 && word >> 32 == u64::from(generation) {
-            match self.live.compare_exchange_weak(word, word + 1, AcqRel, Acquire) {
+            match self.live.0.compare_exchange_weak(word, word + 1, AcqRel, Acquire) {
                 Ok(_) => return true,
                 Err(next) => word = next,
             }
@@ -697,25 +750,47 @@ impl Work {
         false
     }
 
-    /// Claim one job.
+    /// Claim one job (single-item API preserved for serial-order tests).
+    #[cfg(test)]
     fn take(&self, count: u32) -> Option<usize> {
-        let index = self.next.fetch_add(1, Relaxed);
+        let index = self.next.0.fetch_add(1, Relaxed);
         (index < count).then_some(index as usize)
+    }
+
+    /// Claim a guided batch `[lo, hi)` of jobs: 1 at a time in the heavy prefix `[0, heavy_count)` for
+    /// straggler-free LPT balance, then up to `LIGHT_CHUNK_MAX` light jobs per atomic in `[heavy_count, count)`.
+    #[inline]
+    fn take_chunk(&self, count: u32, heavy_count: u32) -> Option<(usize, usize)> {
+        let peek = self.next.0.load(Relaxed);
+        if peek >= count {
+            return None;
+        }
+        let want = if peek < heavy_count {
+            1
+        } else {
+            ((count - peek) / 32).clamp(1, LIGHT_CHUNK_MAX)
+        };
+        let lo = self.next.0.fetch_add(want, Relaxed);
+        if lo >= count {
+            return None;
+        }
+        let hi = lo.saturating_add(want).min(count);
+        Some((lo as usize, hi as usize))
     }
 
     /// A helper leaves.
     fn leave(&self) {
-        self.live.fetch_sub(1, Release);
+        self.live.0.fetch_sub(1, Release);
     }
 
     /// No new helper is admitted.
     fn close(&self) {
-        self.live.fetch_and(u64::from(u32::MAX), AcqRel);
+        self.live.0.fetch_and(u64::from(u32::MAX), AcqRel);
     }
 
     /// Every admitted helper left.
     fn joined(&self) -> bool {
-        self.live.load(Acquire) == 0
+        self.live.0.load(Acquire) == 0
     }
 }
 
@@ -782,7 +857,12 @@ mod tests {
         assert_eq!(helpers_for(48, false), 3);
         assert_eq!(helpers_for(112, false), HELPERS);
         assert_eq!(helpers_for(350, false), HELPERS);
-        assert_eq!(helpers_for(350, true), 0);
+        // Work-weighted + topology-capped helper scaling: tiny light-only passes stay serial; 6C/6P caps at 5.
+        assert_eq!(helpers_for_work(24, 0, 7, false), 0);
+        assert_eq!(helpers_for_work(32, 0, 7, false), 2);
+        assert_eq!(helpers_for_work(16, 1, 7, false), 1);
+        assert_eq!(helpers_for_work(350, 10, 5, false), 5);
+        assert_eq!(helpers_for_work(350, 10, 7, false), 7);
     }
 
     /// LPT ordering puts heavy subtrees first while preserving every job index exactly once for deterministic frees.
@@ -813,5 +893,70 @@ mod tests {
         assert!(work.joined());
         // A helper of the pass that arrives after the close is not admitted.
         assert!(!work.enter(5));
+    }
+
+    /// Microbenchmark 8-thread `Work` claiming on 1,024 deferred jobs (64 heavy + 960 light).
+    #[test]
+    fn ws_b_bench_bank_writer_work_8t() {
+        extern crate std;
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+        use std::vec::Vec;
+        use x4::os;
+
+        let work = Arc::new(Work::new());
+        let start_bar = Arc::new(Barrier::new(8));
+        let end_bar = Arc::new(Barrier::new(8));
+        let count = 1024u32;
+        let heavy = 64u32;
+        let passes = 400u32;
+        let mut handles = Vec::with_capacity(7);
+        for _ in 0..7 {
+            let w = Arc::clone(&work);
+            let sb = Arc::clone(&start_bar);
+            let eb = Arc::clone(&end_bar);
+            handles.push(thread::spawn(move || {
+                let mut total = 0u64;
+                for pass in 1..=passes {
+                    sb.wait();
+                    if w.enter(pass) {
+                        while let Some((lo, hi)) = w.take_chunk(count, heavy) {
+                            for idx in lo..hi {
+                                total = total.wrapping_add(idx as u64);
+                            }
+                        }
+                        w.leave();
+                    }
+                    eb.wait();
+                }
+                total
+            }));
+        }
+
+        let freq = os::performance_frequency() as f64;
+        let mut owner_total = 0u64;
+        let t0 = os::performance_counter();
+        for pass in 1..=passes {
+            work.open(pass, count);
+            start_bar.wait();
+            while let Some((lo, hi)) = work.take_chunk(count, heavy) {
+                for idx in lo..hi {
+                    owner_total = owner_total.wrapping_add(idx as u64);
+                }
+            }
+            work.close();
+            while !work.joined() {
+                core::hint::spin_loop();
+            }
+            end_bar.wait();
+        }
+        let t1 = os::performance_counter();
+        for h in handles {
+            owner_total = owner_total.wrapping_add(h.join().unwrap());
+        }
+        let expected_sum = (passes as u64) * (count as u64 * (count as u64 - 1) / 2);
+        assert_eq!(owner_total, expected_sum);
+        let ns = ((t1 - t0) as f64 * 1e9 / freq) / passes as f64;
+        std::println!("WS_B_BENCH bank_writer_work_8t (1024 jobs): {:.0}ns/pass", ns);
     }
 }

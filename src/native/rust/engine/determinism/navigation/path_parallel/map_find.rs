@@ -1,9 +1,12 @@
 //! The agent map (open addressing, agent -> task, each slot stamped with the pass's epoch) and the union-find
 //! of the groups (C: ppar_find, ppar_union, ppar_slot_of, ppar_map_put, ppar_map_get). Pathing thread.
-use x4::{Address, lockstep};
+use x4::Address;
 
 use super::state::STATE;
 use super::types::Slot;
+
+/// Golden-ratio 64-bit multiplicative constant for fast pointer hashing into power-of-two map sizes.
+const FIB_HASH: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// The root of `x`'s set with path halving using a hoisted `parent_base` pointer.
 #[inline]
@@ -44,10 +47,10 @@ pub fn union(a: u32, b: u32) {
     union_at(Address::new(STATE.tables.parent.get() as usize), a, b);
 }
 
-/// The agent's first slot using a hoisted `mask`.
-#[inline]
+/// The agent's first slot using a hoisted `mask` (fast 2-op Fibonacci hash of 16-byte-aligned pointer).
+#[inline(always)]
 pub fn slot_of_masked(agent: usize, mask: u32) -> u32 {
-    (lockstep::mix(agent as u64) as u32) & mask
+    (((agent as u64).wrapping_mul(FIB_HASH) >> 32) as u32) & mask
 }
 
 /// Slot `s`'s record in the map.

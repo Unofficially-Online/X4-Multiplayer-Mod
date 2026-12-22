@@ -1,14 +1,20 @@
 //! Cache zone permutations only while the sealed identity table and the group's runtime IDs agree.
+use x4::Cell;
 use x4::c::CVar;
 
 use super::c_api as c;
-use super::keys_order::{hash_named, key_of};
+use super::keys_order::key_of;
 use super::state::{add, table};
-use super::types::{POOL, Plan, SAVED};
+use super::types::{NONE, PLANS, POOL, PRIME, Plan, SAVED};
+
+/// Parallel flag per plan: 1 if any zone in the plan is not `SAVED`, allowing generation bumps to skip
+/// re-scanning all-saved sectors without altering `Plan`'s C ABI layout.
+static PLAN_UNSAVED: Cell<[u8; PLANS]> = Cell::new([0; PLANS]);
 
 /// Keep the pool contents. Clearing the descriptors makes every previous allocation unreachable.
 pub fn flush() {
     c::clear_plans();
+    PLAN_UNSAVED.with_mut(|u| u.fill(0));
     c::plan_used.set(0);
     add(&c::plan_flushes, 1);
 }
@@ -48,14 +54,18 @@ fn copy<T: Copy, const N: usize, const M: usize>(
 }
 
 /// Runtime IDs must match exactly. Revalidate unsaved keys in order up to the first difference.
-fn matches(plan: Plan, count: usize) -> bool {
+fn matches(index: usize, plan: Plan, count: usize) -> bool {
     let start = plan.first as usize;
-    if plan.n as usize != count
-        || !(0..count).all(|i| table(&c::plan_runtime).at(start + i) == table(&c::now_runtime).at(i))
-    {
+    if plan.n as usize != count {
         return false;
     }
-    if plan.generation != c::plan_generation.get() {
+    let same_rids = table(&c::plan_runtime).with_mut(|saved| {
+        table(&c::now_runtime).with_mut(|now| saved[start..start + count] == now[..count])
+    });
+    if !same_rids {
+        return false;
+    }
+    if plan.generation != c::plan_generation.get() && PLAN_UNSAVED.at(index) != 0 {
         for i in 0..count {
             let class = table(&c::plan_class).at(start + i);
             if u32::from(class) != SAVED {
@@ -74,7 +84,7 @@ fn matches(plan: Plan, count: usize) -> bool {
 pub fn reuse(index: usize, first: usize, count: usize) -> Option<u32> {
     let plans = table(&c::plans);
     let plan = plans.at(index);
-    if !matches(plan, count) {
+    if !matches(index, plan, count) {
         plans.with_mut(|all| all[index].n = 0);
         add(&c::plan_misses, 1);
         return None;
@@ -84,10 +94,22 @@ pub fn reuse(index: usize, first: usize, count: usize) -> Option<u32> {
     }
     let start = plan.first as usize;
     copy(&c::perm, first, &c::plan_perm, start, count);
-    for i in 0..count {
-        let old = start + table(&c::perm).at(first + i) as usize;
-        hash_named(table(&c::plan_class).at(old), || table(&c::plan_key).at(old));
-    }
+    let mut hash = c::order_hash.get();
+    table(&c::perm).with_mut(|perm| {
+        table(&c::plan_class).with_mut(|classes| {
+            table(&c::plan_key).with_mut(|keys| {
+                for &slot in &perm[first..first + count] {
+                    let old = start + slot as usize;
+                    let cls = classes[old];
+                    if u32::from(cls) != NONE {
+                        let word = (u64::from(cls) << 62) ^ keys[old];
+                        hash = (hash ^ word).wrapping_mul(PRIME);
+                    }
+                }
+            });
+        });
+    });
+    c::order_hash.set(hash);
     add(&c::unmapped, u64::from(plan.unnamed));
     add(&c::unnamed_now, u64::from(plan.unnamed));
     add(&c::plan_hits, 1);
@@ -112,6 +134,8 @@ pub fn save(index: usize, first: usize, count: usize, moved: u32, unnamed: u32) 
     copy(&c::plan_key, start, &c::keys, 0, count);
     copy(&c::plan_class, start, &c::classes, 0, count);
     copy(&c::plan_perm, start, &c::perm, first, count);
+    let has_unsaved = table(&c::classes).with_mut(|cls| cls[..count].iter().any(|&v| u32::from(v) != SAVED));
+    PLAN_UNSAVED.set_at(index, u8::from(has_unsaved));
     plans.with_mut(|all| {
         let plan = &mut all[index];
         plan.moved = moved;

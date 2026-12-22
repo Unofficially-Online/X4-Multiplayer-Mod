@@ -65,6 +65,11 @@ pub fn install() -> bool {
     }
     STATE.installed.set(true);
     STATE.restored.set(false);
+    // In live production skip post-close COW marking and periodic 16k-bucket verify scans unless
+    // X4MP_GRAVIDAR_SHADOW_VERIFY=1 is explicitly requested; synthetic tests that bypass install() keep verify_on=1.
+    let mut env = [0u8; 2];
+    let verify = i32::from(x4::net::environment_variable(c"X4MP_GRAVIDAR_SHADOW_VERIFY", &mut env) == 1 && env[0] == b'1');
+    STATE.verify_on.store(verify, Ordering::Relaxed);
     stage_set(c"armed");
     true
 }

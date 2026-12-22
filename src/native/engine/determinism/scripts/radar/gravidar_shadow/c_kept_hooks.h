@@ -8,10 +8,9 @@ static void *gshadow_lookup(void *worker, uint64_t id) {
         return original(worker, id);
     }
     InterlockedIncrement64(&gshadow_lookups);
-    AcquireSRWLockShared(&gshadow_lock);
-    const gshadow_entry *pin = gshadow_find(id, NULL);
+    const gshadow_entry *pin =
+        __atomic_load_n(&gshadow_pins_window, __ATOMIC_ACQUIRE) ? gshadow_find_lf(id, NULL) : NULL;
     void *unit = pin ? pin->pinned : NULL;
-    ReleaseSRWLockShared(&gshadow_lock);
     if (!pin) {
         unit = original(worker, id);
     }
@@ -74,33 +73,30 @@ static void gshadow_mark(uint64_t id, void *unit) {
     if (!gshadow_entries) {
         return;
     }
-    if (!*(volatile LONG *)&gshadow_active) {
-        gshadow_entry *e = gshadow_find(id, unit);
-        if (e) {
+    gshadow_entry *e = gshadow_find_lf(id, unit);
+    if (e && !e->written) {
+        if (!*(volatile LONG *)&gshadow_active) {
             e->written = 1;
+        } else {
+            InterlockedExchange(&e->written, 1);
         }
-        return;
     }
-    AcquireSRWLockShared(&gshadow_lock);
-    gshadow_entry *e = gshadow_find(id, unit);
-    if (e) {
-        InterlockedExchange(&e->written, 1);
-    }
-    ReleaseSRWLockShared(&gshadow_lock);
 }
 static void gshadow_cow(void *unit) {
-    uint64_t id;
-    memcpy(&id, (const unsigned char *)unit + 8, 8);
     if (!gshadow_enter()) {
         if (*(volatile LONG *)&gshadow_marking) {
+            uint64_t id;
+            memcpy(&id, (const unsigned char *)unit + 8, 8);
             gshadow_mark(id, unit);
         }
         return;
     }
+    uint64_t id;
+    memcpy(&id, (const unsigned char *)unit + 8, 8);
     const gshadow_entry *e = gshadow_snap(id, unit, &gshadow_cows);
     if (!e) {
         gshadow_fail();
-    } else {
+    } else if (!e->written) {
         InterlockedExchange(&((gshadow_entry *)e)->written, 1);
     }
     gshadow_leave();

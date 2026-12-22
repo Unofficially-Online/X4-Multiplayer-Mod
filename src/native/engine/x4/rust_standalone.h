@@ -57763,6 +57763,12 @@ void x4ppar_c_dock_flag(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PATH_PARALLEL
+void x4ppar_c_dock_flag_base(void);
+void x4ppar_c_dock_flag_base(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PATH_PARALLEL
 void x4ppar_c_dock_leave(void);
 void x4ppar_c_dock_leave(void) {
     __builtin_trap();
@@ -57795,6 +57801,12 @@ void x4ppar_c_dock_status(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PATH_PARALLEL
 void x4ppar_c_dock_steer(void);
 void x4ppar_c_dock_steer(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PATH_PARALLEL
+void x4ppar_c_dock_steer_base(void);
+void x4ppar_c_dock_steer_base(void) {
     __builtin_trap();
 }
 #endif

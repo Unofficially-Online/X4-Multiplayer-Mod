@@ -8,6 +8,7 @@ use super::types::{CACHE_ENTRIES, CAPACITY, CacheSlab, CacheTable, Entry, PROBES
 
 /// The table's slot where the probe for `runtime` starts (C's world_identity_bucket: murmur's finalizer
 /// half).
+#[inline(always)]
 pub fn bucket(runtime: u64) -> usize {
     let mut x = runtime;
     x ^= x >> 33;
@@ -17,6 +18,7 @@ pub fn bucket(runtime: u64) -> usize {
 }
 
 /// The cache slot of `runtime` in a slab.
+#[inline(always)]
 pub fn cache_slot(runtime: u64) -> usize {
     bucket(runtime) & (CACHE_ENTRIES - 1)
 }
@@ -59,7 +61,7 @@ pub fn record(runtime: u64, saved: u64) -> bool {
 
 /// The saved ID of `runtime` in `table` starting from precomputed `start` bucket, 0 when none.
 #[inline]
-fn probe_at(table: Table, runtime: u64, start: usize) -> u64 {
+pub(super) fn probe_at(table: Table, runtime: u64, start: usize) -> u64 {
     for i in 0..PROBES {
         let entry = table.at((start + i) & (CAPACITY - 1));
         if entry.runtime == runtime {
@@ -86,7 +88,7 @@ pub fn lookup(runtime: u64) -> u64 {
         return 0;
     }
     // The seal was published under the exclusive lock, after every writer left.
-    if SEALED.load(Ordering::SeqCst) != 0 {
+    if SEALED.load(Ordering::Acquire) != 0 {
         let Some((slab, entries)) = cache_here() else {
             return probe(table, runtime);
         };
@@ -102,7 +104,8 @@ pub fn lookup(runtime: u64) -> u64 {
 }
 
 /// The original lookup through the thread's valid slab.
-fn cached_lookup(table: Table, runtime: u64, slab: &CacheSlab, entries: CacheTable) -> u64 {
+#[inline]
+pub(super) fn cached_lookup(table: Table, runtime: u64, slab: &CacheSlab, entries: CacheTable) -> u64 {
     let hash = bucket(runtime);
     let at = hash & (CACHE_ENTRIES - 1);
     let cached = entries.at(at);
@@ -119,7 +122,7 @@ fn cached_lookup(table: Table, runtime: u64, slab: &CacheSlab, entries: CacheTab
 /// Prefetch the calling thread's cache entry of `runtime` ahead of `lookup`; no state changes but the slab's
 /// first use (C's world_identity_prefetch; the pathing threads).
 pub fn prefetch(runtime: u64) {
-    if TABLE.get().is_none() || runtime == 0 || SEALED.load(Ordering::SeqCst) == 0 {
+    if TABLE.get().is_none() || runtime == 0 || SEALED.load(Ordering::Acquire) == 0 {
         return;
     }
     if let Some((_, entries)) = cache_here() {

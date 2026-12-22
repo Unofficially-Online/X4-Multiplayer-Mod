@@ -18,7 +18,7 @@ use super::dock_group;
 use super::groups_run::{read, spin, token_at, token_take, work};
 use super::keyed_turns::alt_now;
 use super::keys_stage::{effective_key_chunk, keys_work, tail_work};
-use super::lists_walk::walk_lists;
+use super::lists_walk::{begin_parallel_walk, finish_parallel_walk, walk_lists, walk_lists_prepare_parallel};
 use super::map_find::find;
 use super::state::STATE;
 use super::tables_make::{fail_at, id, job, tables, task, us};
@@ -206,7 +206,7 @@ pub fn pass(manager: Address) -> bool {
     let dt_us = dt_to_us(dt);
     STATE.dt.set(dt);
     STATE.time.set(manager.offset(pathing_manager::PASS_TIME).load_plain::<f64>());
-    if !tables() || !walk_lists() {
+    if !tables() {
         if own_pass {
             return false;
         }
@@ -214,13 +214,51 @@ pub fn pass(manager: Address) -> bool {
         m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
         return true;
     }
-    // The helpers are queued before the key stage, so they share it; the groups follow once built.
-    // Plain stores are safe here because `t` is exclusively owned (`refs == 1`) until `publish(PHASE_KEYS)`.
+    let fast_mode = perf_hooks::m2_own_path_mode() == 2;
+    let try_par_walk = fast_mode && n >= 2 && STATE.helpers.get() > 0;
+    let mut par_walk_batches = 0usize;
+    let walked_serial = if try_par_walk {
+        let Some((ntasks_par, active_len)) = walk_lists_prepare_parallel() else {
+            if own_pass {
+                return false;
+            }
+            run_inline(manager, n);
+            m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+            return true;
+        };
+        if STATE.now.get() != 0 && active_len >= 2 && ntasks_par >= 2 {
+            par_walk_batches = active_len;
+            false
+        } else {
+            if !walk_lists() {
+                if own_pass {
+                    return false;
+                }
+                run_inline(manager, n);
+                m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+                return true;
+            }
+            true
+        }
+    } else {
+        if !walk_lists() {
+            if own_pass {
+                return false;
+            }
+            run_inline(manager, n);
+            m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+            return true;
+        }
+        true
+    };
+    // The helpers are queued before the key stage (or before parallel list walk), so they share it;
+    // the groups follow once built. Plain stores are safe here because `t` is exclusively owned (`refs == 1`).
     let t = token_take();
     for field in [
         offset_of!(Token, next),
         offset_of!(Token, done),
         offset_of!(Token, total),
+        offset_of!(Token, phase),
         offset_of!(Token, key_next),
         offset_of!(Token, key_done),
         offset_of!(Token, key_fault),
@@ -232,24 +270,53 @@ pub fn pass(manager: Address) -> bool {
     }
     t.offset(offset_of!(Token, own)).store_plain::<i32>(i32::from(own_pass));
     let ntasks = STATE.ntasks.get();
-    let fast_mode = perf_hooks::m2_own_path_mode() == 2;
     let chunk = effective_key_chunk(STATE.key_chunk.get(), ntasks, fast_mode);
     let chunks = (ntasks.wrapping_add(chunk).wrapping_sub(1) / chunk) as i32;
     t.offset(offset_of!(Token, key_chunks)).store_plain::<i32>(chunks);
     t.offset(offset_of!(Token, pass)).store_plain::<u64>(STATE.timings.passes.get().wrapping_add(1));
     STATE.counters.job_us_acc.swap(0, Ordering::SeqCst);
     dock_group::reset_pass_tracking();
-    publish(t, PHASE_KEYS);
     let starts = STATE.counters.helper_starts.load(Ordering::SeqCst);
     let want = ntasks.saturating_sub(1);
     let helpers = if t.value() == token_at(TOKENS).value() { 0 } else { STATE.helpers.get().min(want) };
-    let queued = queue_helpers(t, helpers);
-    if !own_pass {
-        lists_ready();
+    let mut queued = 0u32;
+    if !walked_serial {
+        if helpers > 0 {
+            begin_parallel_walk(t, par_walk_batches);
+            queued = queue_helpers(t, helpers);
+            if !finish_parallel_walk(t, t0) {
+                publish(t, if own_pass { PHASE_TAIL } else { PHASE_GROUPS });
+                t.offset(offset_of!(Token, refs)).decrement_i32();
+                STATE.timings.last_helpers.set(queued);
+                if own_pass {
+                    return false;
+                }
+                run_inline(manager, n);
+                m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+                return true;
+            }
+        } else if !walk_lists() {
+            t.offset(offset_of!(Token, refs)).decrement_i32();
+            if own_pass {
+                return false;
+            }
+            run_inline(manager, n);
+            m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+            return true;
+        }
     }
     let k0 = os::performance_counter();
-    keys_work(t);
-    wait_for(t, offset_of!(Token, key_done), chunks);
+    crate::determinism::creation::world_created::read_guard(|| {
+        publish(t, PHASE_KEYS);
+        if walked_serial || helpers == 0 {
+            queued = queue_helpers(t, helpers);
+        }
+        if !own_pass {
+            lists_ready();
+        }
+        keys_work(t);
+        wait_for(t, offset_of!(Token, key_done), chunks);
+    });
     let k1 = os::performance_counter();
     let timings = &STATE.timings;
     timings.last_keys_us.set(us(k0, k1));

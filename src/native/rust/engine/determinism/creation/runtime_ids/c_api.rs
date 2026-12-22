@@ -216,15 +216,17 @@ x4::c_api! {
         fn rid_assign_view(object: Opaque) -> u64 = lists_apply::assign_view(object);
         fn rid_caller_hash(frames: *const u32, phase: c_uint, thread: c_uint, route: c_uint, cue: CText) -> u64 =
             callers_count::caller_hash(key_frames(frames), phase, thread, route, cue_text(cue));
-        fn rid_caller_add_cue(frames: *const u32, phase: c_uint, thread: c_uint, route: c_uint, cue: CText) =
+        fn rid_caller_add_cue(frames: *const u32, phase: c_uint, thread: c_uint, route: c_uint, cue: CText) = {
             callers_count::caller_add(key_frames(frames), phase, thread, route, cue_text(cue));
+        };
         fn rid_cue_of_static(cue: *const u8, out: *mut c_char) =
             names_read::cue_of_static(Address::new(cue as usize), name_out(out));
         fn rid_cue_name(out: *mut c_char) = names_read::cue_name(name_out(out));
         fn rid_ai_of_script(script: *const u8, out: *mut c_char) =
             names_read::ai_of_script(Address::new(script as usize), name_out(out));
-        fn rid_caller_add(frames: *const u32, phase: c_uint, thread: c_uint, route: c_uint) =
+        fn rid_caller_add(frames: *const u32, phase: c_uint, thread: c_uint, route: c_uint) = {
             callers_count::caller_add(key_frames(frames), phase, thread, route, None);
+        };
         fn rid_is_ai(frames: *const u32, count: c_uint) -> c_int = flag(names_read::is_ai(frames_of(frames, count)));
         fn rid_note_caller(frames: *const u32, count: c_uint, route: c_uint, thread: c_uint) = {
             callers_count::note_caller(frames_of(frames, count), route, thread, None);

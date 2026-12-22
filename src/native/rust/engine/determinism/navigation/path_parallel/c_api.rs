@@ -237,10 +237,12 @@ x4::c_api! {
         fn dock_asked(agent: Address) -> c_int = "pdock_asked(agent)";
         fn dock_steer(i: u32, value: u8) = "(void)(pdock_steer[i] = value)";
         fn dock_set(i: u32, value: u8) = "(void)(pdock_flag[i] = value)";
+        fn dock_flag_base() -> Address = "(unsigned char *)pdock_flag";
+        fn dock_steer_base() -> Address = "(unsigned char *)pdock_steer";
         fn dock_flag(i: u32) -> u8 = "pdock_flag[i]";
         fn dock_begin(i: u32) = "(void)(pdock_seq[i] = 0, pdock_asked_sum += pdock_flag[i] == PDOCK_FLAG_ASKED)";
         fn dock_counts(count: u32, risk: u32, merged: u32) =
-            "(void)(pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes)";
+            "(void)(pdock_last_pass_count = count, pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes)";
         fn dock_enter(i: u32, agent: Address) = "pdock_enter(i, agent)";
         fn dock_leave(i: u32, agent: Address) = "pdock_leave(i, agent)";
         fn dock_thread(own: c_int) = "(void)(pdock_own_thread = own)";

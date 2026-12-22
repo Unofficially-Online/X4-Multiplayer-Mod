@@ -26,3 +26,5 @@ mod tables_make;
 pub(super) mod types;
 mod update_replay;
 mod walk_finish;
+
+pub(crate) use site_patch::auto_max_helpers;

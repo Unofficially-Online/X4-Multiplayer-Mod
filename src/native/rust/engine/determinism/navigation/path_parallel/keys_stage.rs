@@ -38,6 +38,8 @@ pub fn effective_key_chunk(configured: u32, ntasks: u32, fast_mode: bool) -> u32
 
 /// The values one task carries through the pipeline.
 struct Ring {
+    /// Its agent address (cached from `stage_lines` to avoid 3x reloads from 400 KiB `ppar_tasks`).
+    agent: [usize; RING],
     /// Its object (0: none).
     object: [usize; RING],
     /// Its formation (0: none).
@@ -66,6 +68,10 @@ struct KeyCtx {
     identity: Option<IdentityFn>,
     /// Hoisted `pdock_mode`.
     dock_mode: i32,
+    /// Direct pointer to `pdock_flag` (`NULL` when unavailable).
+    dock_flag_base: Address,
+    /// Direct pointer to `pdock_steer` (`NULL` when unavailable).
+    dock_steer_base: Address,
     /// Whether `path_pass` owns this pass.
     own_pass: bool,
     /// True in `X4MP_OWN_PATH=2` live passes (outer `guard::catch` already guards plain loads).
@@ -106,6 +112,12 @@ impl KeyCtx {
                 *slot = STATE.jobs.at(b).third;
             }
         }
+        let dock_mode = c_api::dock_mode();
+        let (dock_flag_base, dock_steer_base) = if fast_reads {
+            (c_api::dock_flag_base(), c_api::dock_steer_base())
+        } else {
+            (Address::NULL, Address::NULL)
+        };
         Self {
             tasks: Address::new(tables.tasks.get() as usize),
             ids: Address::new(tables.ids.get() as usize),
@@ -113,7 +125,9 @@ impl KeyCtx {
             leaders: Address::new(tables.leaders.get() as usize),
             heads: Address::new(tables.task_heads.get() as usize),
             identity,
-            dock_mode: c_api::dock_mode(),
+            dock_mode,
+            dock_flag_base,
+            dock_steer_base,
             own_pass,
             fast_reads,
             linear_vtable,
@@ -129,10 +143,13 @@ impl KeyCtx {
     }
 }
 
-/// Stage 1 of task `s`: its agent's object, formation, and sync lines asked for.
+/// Stage 1 of task `s`: its agent cached in `ring` and its object, formation, and sync lines prefetched.
 #[inline]
-fn stage_lines(ctx: &KeyCtx, s: u32) {
-    let agent = Address::new(ctx.task_at(s).load_plain::<usize>());
+fn stage_lines(ctx: &KeyCtx, ring: &mut Ring, s: u32) {
+    let r = (s as usize) & (RING - 1);
+    let raw_agent = ctx.task_at(s).load_plain::<usize>();
+    ring.agent[r] = raw_agent;
+    let agent = Address::new(raw_agent);
     prefetch(agent.offset(navigation_agent::COMPONENT));
     prefetch(agent.offset(navigation_agent::FORMATION));
     if let Some(ref sf) = ctx.sync_fast
@@ -148,7 +165,7 @@ fn stage_lines(ctx: &KeyCtx, s: u32) {
 #[inline]
 fn stage_object(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     let r = (i as usize) & (RING - 1);
-    let agent = Address::new(ctx.task_at(i).load_plain::<usize>());
+    let agent = Address::new(ring.agent[r]);
     let formation = agent.offset(navigation_agent::FORMATION).load_plain::<usize>();
     let object = if ctx.fast_reads {
         agent.offset(navigation_agent::COMPONENT).load_plain::<usize>()
@@ -175,7 +192,12 @@ fn stage_object(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
 
 /// Stage 3 of task `i`: its runtime ID (its identity entry asked for) and its formation's members' vector.
 #[inline]
-fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
+fn stage_runtime(
+    ctx: &KeyCtx,
+    ring: &mut Ring,
+    key_reader: Option<&crate::determinism::creation::world_identity::PassKeyReader>,
+    i: u32,
+) {
     let r = (i as usize) & (RING - 1);
     let object = ring.object[r];
     let runtime = if object == 0 {
@@ -187,7 +209,11 @@ fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     };
     ring.runtime[r] = runtime;
     if runtime != 0 && ctx.identity.is_none() {
-        c_api::identity_prefetch(runtime);
+        if let Some(reader) = key_reader {
+            reader.prefetch(runtime);
+        } else {
+            c_api::identity_prefetch(runtime);
+        }
     }
     let mut begin = 0;
     if ring.formation[r] != 0 {
@@ -205,14 +231,27 @@ fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
 /// Stage 4 of task `i`: its key, class, leader and empty command list; path_pass's sync of the agent when the
 /// pass is that module's.
 #[inline]
-fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
+fn stage_key(
+    ctx: &KeyCtx,
+    ring: &Ring,
+    key_reader: Option<&mut crate::determinism::creation::world_identity::PassKeyReader>,
+    i: u32,
+) {
     let r = (i as usize) & (RING - 1);
     let k = ctx.task_at(i);
-    let agent = k.load_plain::<usize>();
+    let agent = ring.agent[r];
     let mut klass = 0u32;
     let id = match ctx.identity {
         Some(identity) => identity(agent as *const u8),
-        None if ring.runtime[r] != 0 => c_api::identity_key(ring.runtime[r], &raw mut klass),
+        None if ring.runtime[r] != 0 => {
+            if let Some(reader) = key_reader {
+                let (key, cls) = reader.key_unlocked(ring.runtime[r]);
+                klass = cls;
+                key
+            } else {
+                c_api::identity_key(ring.runtime[r], &raw mut klass)
+            }
+        }
         None => 0,
     };
     k.offset(offset_of!(Task, mapped)).store_plain::<u8>(u8::from(id != 0));
@@ -233,7 +272,14 @@ fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
     let known_linear = ctx.linear_vtable != 0
         && ring.model[r] != 0
         && Address::new(ring.model[r]).load_plain::<usize>() == ctx.linear_vtable;
-    super::dock_group::key_with_mode_fast(i, Address::new(agent), ctx.dock_mode, known_linear);
+    super::dock_group::key_with_mode_direct(
+        i,
+        Address::new(agent),
+        ctx.dock_mode,
+        known_linear,
+        ctx.dock_flag_base,
+        ctx.dock_steer_base,
+    );
     if ctx.own_pass {
         if let Some(ref sf) = ctx.sync_fast {
             let batch = usize::from(k.offset(offset_of!(Task, batch)).load_plain::<u16>());
@@ -249,7 +295,10 @@ fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
 pub fn keys_range(lo: u32, hi: u32) -> bool {
     guard::catch(Filter::Any, || {
         let ctx = KeyCtx::capture();
+        let mut key_reader =
+            ctx.fast_reads.then(crate::determinism::creation::world_identity::PassKeyReader::capture);
         let mut ring = Ring {
+            agent: [0; RING],
             object: [0; RING],
             formation: [0; RING],
             model: [0; RING],
@@ -258,16 +307,16 @@ pub fn keys_range(lo: u32, hi: u32) -> bool {
         };
         for s in lo..hi + 3 * LOOK {
             if s < hi {
-                stage_lines(&ctx, s);
+                stage_lines(&ctx, &mut ring, s);
             }
             if s >= lo + LOOK && s - LOOK < hi {
                 stage_object(&ctx, &mut ring, s - LOOK);
             }
             if s >= lo + 2 * LOOK && s - 2 * LOOK < hi {
-                stage_runtime(&ctx, &mut ring, s - 2 * LOOK);
+                stage_runtime(&ctx, &mut ring, key_reader.as_ref(), s - 2 * LOOK);
             }
             if s >= lo + 3 * LOOK {
-                stage_key(&ctx, &ring, s - 3 * LOOK);
+                stage_key(&ctx, &ring, key_reader.as_mut(), s - 3 * LOOK);
             }
         }
     })

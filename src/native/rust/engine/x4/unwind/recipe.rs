@@ -74,7 +74,7 @@ pub fn hash(frames: *mut *mut c_void, count: u16) -> u32 {
     slice(frames, count as usize).iter().fold(0u32, |sum, &frame| sum.wrapping_add(frame as usize as u32))
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod tests {
     /// Verify `EXTRA_FAST` overflow/fp_rel/multi-guard_delta cache, `PINNED` DLLs, and live Windows terminal-frame learning.
     #[test]

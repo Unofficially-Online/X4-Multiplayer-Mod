@@ -24,6 +24,7 @@ static _Thread_local int pdock_own_thread;
 static uint64_t pdock_passes, pdock_flagged, pdock_merged, pdock_at_risk, pdock_order_differs,
         pdock_last_differs, pdock_rows, pdock_dropped;
 static uint64_t pdock_asked_sum;
+static uint32_t pdock_last_pass_count = 1u;
 static volatile LONG64 pdock_late, pdock_late_tick;
 typedef struct {
     pdock_fields before, after;
@@ -129,6 +130,9 @@ static int pdock_fields_text(char *out, size_t cap, const char *tag, const pdock
 /* After every group is done (the pathing thread): the order check and the rows. */
 static void pdock_after_pass(uint32_t t) {
     if (!pdock_mode) {
+        return;
+    }
+    if (!pdock_last_pass_count && !pdock_rows_now()) {
         return;
     }
     static uint32_t list[PDOCK_FLAGGED_MAX];

@@ -18,6 +18,7 @@ use super::fast_cheap::{
 };
 use super::keyed_turns::by_key;
 use super::keys_stage::{keys_work, tail_work};
+use super::lists_walk::help_walk_lists;
 use super::state::STATE;
 use super::tables_make::{fail_at, tls_here, us};
 use super::types::{
@@ -516,6 +517,14 @@ pub fn work(t: Address) -> u32 {
 /// A helper job (X4's thunk calls it with its token on a JobThread).
 pub fn helper(t: Address) {
     STATE.counters.helper_starts.fetch_add(1, Ordering::SeqCst);
+    let mut walk_spins = 0u32;
+    while read(t, offset_of!(Token, phase)) == 0 {
+        if help_walk_lists(t) {
+            walk_spins = 0;
+            continue;
+        }
+        spin(&mut walk_spins);
+    }
     if read(t, offset_of!(Token, phase)) == PHASE_KEYS {
         keys_work(t);
     }

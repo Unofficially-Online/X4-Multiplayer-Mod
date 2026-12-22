@@ -16339,7 +16339,7 @@ X4_API long x4gsh_c_marking_exchange(long value) {
 }
 X4_API void x4gsh_c_table_restart(void);
 X4_API void x4gsh_c_table_restart(void) {
-    (AcquireSRWLockExclusive(&gshadow_lock), (void)(++gshadow_gen || (gshadow_gen = 1)), gshadow_chunk_now = NULL, gshadow_entries = gshadow_ids = 0, ReleaseSRWLockExclusive(&gshadow_lock));
+    (AcquireSRWLockExclusive(&gshadow_lock), (void)(++gshadow_gen || (memset(gshadow_table, 0, GSHADOW_BUCKETS * sizeof(gshadow_bucket)), gshadow_gen = 1)), gshadow_chunk_now = NULL, gshadow_entries = gshadow_ids = 0, gshadow_pins_window = 0, ReleaseSRWLockExclusive(&gshadow_lock));
 }
 X4_API int x4gsh_c_view_cas4(unsigned rva, const uint8_t (*expected)[4], const uint8_t (*value)[4]);
 X4_API int x4gsh_c_view_cas4(unsigned rva, const uint8_t (*expected)[4], const uint8_t (*value)[4]) {
@@ -45644,6 +45644,14 @@ X4_API void x4ppar_c_dock_set(uint32_t i, uint8_t value) {
     (void)value;
     (void)(pdock_flag[i] = value);
 }
+X4_API unsigned char *x4ppar_c_dock_flag_base(void);
+X4_API unsigned char *x4ppar_c_dock_flag_base(void) {
+    return (unsigned char *)pdock_flag;
+}
+X4_API unsigned char *x4ppar_c_dock_steer_base(void);
+X4_API unsigned char *x4ppar_c_dock_steer_base(void) {
+    return (unsigned char *)pdock_steer;
+}
 X4_API uint8_t x4ppar_c_dock_flag(uint32_t i);
 X4_API uint8_t x4ppar_c_dock_flag(uint32_t i) {
     (void)i;
@@ -45659,7 +45667,7 @@ X4_API void x4ppar_c_dock_counts(uint32_t count, uint32_t risk, uint32_t merged)
     (void)count;
     (void)risk;
     (void)merged;
-    (void)(pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes);
+    (void)(pdock_last_pass_count = count, pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes);
 }
 X4_API void x4ppar_c_dock_enter(uint32_t i, unsigned char *agent);
 X4_API void x4ppar_c_dock_enter(uint32_t i, unsigned char *agent) {

@@ -205,6 +205,20 @@ pub fn enabled() -> bool {
     STATE.armed.load(Ordering::SeqCst) != 0
 }
 
+/// Run `body` while holding `STATE.lock` shared (lets `PATH_PARALLEL::PHASE_KEYS` read `world_created` lock-free across all workers).
+pub(crate) fn read_guard<R>(body: impl FnOnce() -> R) -> R {
+    STATE.lock.with_shared(body)
+}
+
+/// Lock-free lookup of a live runtime ID's created ID when the caller already holds `read_guard()`.
+#[inline]
+pub(crate) fn find_runtime_unlocked(runtime: u64) -> u64 {
+    if runtime == 0 || !enabled() {
+        return 0;
+    }
+    find_runtime(runtime)
+}
+
 /// The created ID of a runtime ID, for captures and Lua; 0 when off or unknown (C's created_lookup).
 pub fn lookup(runtime: u64) -> u64 {
     if runtime == 0 || !enabled() {

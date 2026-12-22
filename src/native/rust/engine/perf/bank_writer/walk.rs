@@ -290,12 +290,14 @@ pub(super) struct PoseKnown {
 
 /// With the hook: is the component's own movement controller a player's? `local` = its slot 648, `slot34` = its
 /// controller's slot 34 (0 = no controller, or not asked because `local` is not Positional's).
+#[cfg(test)]
 #[inline(always)]
 pub(super) fn player_owned(local: usize, slot34: usize, k: &PoseKnown) -> bool {
     local == k.positional && slot34 != 0 && slot34 == k.player34
 }
 
 /// The guard of a live component's call: `player_owned` with the hook, else `pose_risk`.
+#[cfg(test)]
 #[inline]
 fn guard_of(component: usize, k: &PoseKnown) -> bool {
     if !k.hooked {
@@ -314,6 +316,7 @@ fn guard_of(component: usize, k: &PoseKnown) -> bool {
 
 /// May X4's PropagateCacheFlags of a component reach another object's pose? Unknown functions count as a risk.
 /// `local`: its local transform function (slot 648); `controller`: its movement controller's (slot 6; 0 = none).
+#[cfg(test)]
 #[inline(always)]
 pub(super) fn pose_risk(local: usize, controller: usize, k: &PoseKnown) -> bool {
     // (the doc, continued) `controller` is also 0 when not asked because `local` is not Positional's.
@@ -327,6 +330,7 @@ pub(super) fn pose_risk(local: usize, controller: usize, k: &PoseKnown) -> bool 
 }
 
 /// `pose_risk` of a live component.
+#[cfg(test)]
 #[inline]
 fn pose_risk_of(component: usize, k: &PoseKnown) -> bool {
     let local = ld::<usize>(ld::<usize>(component) + n::LOCAL_TRANSFORM_SLOT * 8);
@@ -349,6 +353,11 @@ enum Mark {
     Live(usize),
 }
 
+/// Direct-mapped per-`Walk` component vtable cache slots (power of two; eliminates `.rdata` slot-648 chases).
+const VT_CACHE_SLOTS: usize = 8;
+/// Direct-mapped per-`Walk` controller vtable cache slots (power of two; eliminates `.rdata` slot-34 chases).
+const CTRL_CACHE_SLOTS: usize = 4;
+
 /// Reusable per-thread walk scratch across every deferred subtree a thread drains in one pass.
 pub(super) struct Walk {
     /// The view bank the walk builds (X4's `bank` argument).
@@ -359,6 +368,8 @@ pub(super) struct Walk {
     snap: [SnapEntry; SNAP_MAX],
     /// Used length of `snap`.
     nsnap: usize,
+    /// Number of non-truncated entries currently in `snap[..nsnap]` (0 skips the `snap` loop completely).
+    snap_active: usize,
     /// Snapshot index currently loaded into `snap` (`u32::MAX` = none).
     last_snap: u32,
     /// True if a walk limit hit left `snap` potentially mutated (forces reload on next job).
@@ -383,10 +394,16 @@ pub(super) struct Walk {
     pcf_fn: Option<PcfFn>,
     /// Cached `ChildBlockIterBegin` function pointer (resolved once per drain).
     iter_begin_fn: Option<IterBeginFn>,
-    /// Cached `g_CacheFlagsNone` address.
+    /// Cached `g_CacheFlagsNone` address (still needed by `epilogue` if cleared).
     cache_flags_none: usize,
+    /// Cached constant value of `*g_CacheFlagsNone` (loaded once per drain instead of 68M times).
+    cache_flags_none_val: u32,
     /// Cached `g_CacheFlagsAll` address.
     cache_flags_all: usize,
+    /// Per-walk L1 cache of `(component_vtable -> local_transform_fn)` (0 = empty slot).
+    vt_cache: [(usize, usize); VT_CACHE_SLOTS],
+    /// Per-walk L1 cache of `(controller_vtable -> is_player34_or_risk)` (0 = empty slot).
+    ctrl_cache: [(usize, bool); CTRL_CACHE_SLOTS],
     /// The job's original X4 deferral index in the pass (preserves exact serial free order).
     job: u32,
     /// Lists this walk emptied so far (their order inside the job).
@@ -404,11 +421,13 @@ pub(super) struct Walk {
 impl Walk {
     /// Allocate one reusable walk state per thread per pass (eliminates per-job 3.6 KB stack zeroing and FFI).
     pub(super) fn for_pass(bank: u32, now: f64, res: &Resolved) -> Self {
+        let cache_flags_none_val = if res.cache_flags_none != 0 { ld::<u32>(res.cache_flags_none) } else { 0 };
         Self {
             bank,
             now,
             snap: [SnapEntry::EMPTY; SNAP_MAX],
             nsnap: 0,
+            snap_active: 0,
             last_snap: u32::MAX,
             snap_dirty: false,
             lists: [0; LISTS],
@@ -422,13 +441,75 @@ impl Walk {
             pcf_fn: Address::new(res.propagate_cache_flags).as_c_fn::<PcfFn>(),
             iter_begin_fn: Address::new(res.child_block_iter_begin).as_c_fn::<IterBeginFn>(),
             cache_flags_none: res.cache_flags_none,
+            cache_flags_none_val,
             cache_flags_all: res.cache_flags_all,
+            vt_cache: [(0, 0); VT_CACHE_SLOTS],
+            ctrl_cache: [(0, false); CTRL_CACHE_SLOTS],
             job: 0,
             emptied: 0,
             local_bodies: 0,
             local_calls: 0,
             local_limits: 0,
             local_pose_locked: 0,
+        }
+    }
+
+    /// Resolve a component's slot-648 `local_transform` through this walk's 8-entry L1 vtable cache.
+    #[inline(always)]
+    fn cached_local_transform(&mut self, vtable: usize) -> usize {
+        let slot = (vtable >> 4) & (VT_CACHE_SLOTS - 1);
+        let (k, v) = self.vt_cache[slot];
+        if k == vtable {
+            return v;
+        }
+        let local = ld::<usize>(vtable + n::LOCAL_TRANSFORM_SLOT * 8);
+        self.vt_cache[slot] = (vtable, local);
+        local
+    }
+
+    /// Fast cached equivalent of `guard_of(component, &self.known)` using per-walk vtable caches.
+    #[inline(always)]
+    fn needs_pose_guard(&mut self, component: usize) -> bool {
+        let vtable = ld::<usize>(component);
+        let local = self.cached_local_transform(vtable);
+        if self.known.hooked {
+            if local != self.known.positional {
+                return false;
+            }
+            let c = ld::<usize>(component + n::MOVEMENT_CONTROLLER);
+            if c == 0 {
+                return false;
+            }
+            let cvt = ld::<usize>(c);
+            let cslot = (cvt >> 4) & (CTRL_CACHE_SLOTS - 1);
+            let (ck, cv) = self.ctrl_cache[cslot];
+            if ck == cvt {
+                return cv;
+            }
+            let is_player = ld::<usize>(cvt + n::CONTROLLER_SLOT34 * 8) == self.known.player34;
+            self.ctrl_cache[cslot] = (cvt, is_player);
+            is_player
+        } else {
+            if local == self.known.component {
+                return false;
+            }
+            if local != self.known.positional {
+                return true;
+            }
+            let c = ld::<usize>(component + n::MOVEMENT_CONTROLLER);
+            if c == 0 {
+                return false;
+            }
+            let cvt = ld::<usize>(c);
+            let cslot = (cvt >> 4) & (CTRL_CACHE_SLOTS - 1);
+            let (ck, cv) = self.ctrl_cache[cslot];
+            if ck == cvt {
+                return cv;
+            }
+            let ctrl_fn = ld::<usize>(cvt + n::CONTROLLER_TRANSFORM_SLOT * 8);
+            let risky = ctrl_fn != 0 && !self.known.safe.contains(&ctrl_fn);
+            self.ctrl_cache[cslot] = (cvt, risky);
+            risky
         }
     }
 
@@ -447,10 +528,14 @@ impl Walk {
     ) {
         let clamped = len.min(SNAP_MAX);
         if snap_idx != self.last_snap || self.snap_dirty {
+            let mut active = 0usize;
             for j in 0..clamped {
-                self.snap[j] = read_entry(start + j);
+                let entry = read_entry(start + j);
+                self.snap[j] = entry;
+                active += usize::from(!entry.trunc);
             }
             self.nsnap = clamped;
+            self.snap_active = active;
             self.last_snap = snap_idx;
             self.snap_dirty = false;
         }
@@ -526,7 +611,7 @@ impl Walk {
                 pcf(component, bank, all_addr);
             }
         };
-        if guard_of(component, &self.known) {
+        if self.needs_pose_guard(component) {
             self.local_pose_locked += 1;
             crate::perf::pose_guard::locked(run);
         } else {
@@ -541,54 +626,62 @@ impl Walk {
         }
         self.local_bodies += 1;
         let list = ld::<usize>(c + n::SPEC_LIST);
+        let mut list_count = 0u64;
         if list != 0 {
             if self.nsnap / 4 + self.nlists >= LISTS {
                 self.local_limits += 1;
                 return;
             }
+            list_count = entries(list).1 as u64;
             self.lists[self.nlists] = list;
             self.nlists += 1;
-            self.total += entries(list).1 as u64;
+            self.total += list_count;
         }
         let marks0 = self.nmarks;
         let nlive0 = self.nlive_marks;
         let tcount0 = self.tcount;
-        let mut acc = ld::<u32>(self.cache_flags_none);
-        for i in 0..self.nsnap {
-            let e = self.snap[i];
-            if e.trunc {
-                continue;
-            }
-            if e.class != n::CLASS_NEVER_TRUNCATES && is_class(c, e.class) {
-                self.snap[i].trunc = true;
-                self.mark(Mark::Snap(i));
-            }
-            if acc | e.flags != acc && e.due {
-                acc |= e.flags;
-            }
-        }
-        for li in 0..self.nlists {
-            let (data, count) = entries(self.lists[li]);
-            for i in 0..count {
-                let e = data + i * n::ENTRY_SIZE;
-                if self.marked(e) {
-                    continue;
+        let mut acc = self.cache_flags_none_val;
+        if self.tcount < self.total {
+            if self.snap_active != 0 {
+                for i in 0..self.nsnap {
+                    let e = self.snap[i];
+                    if e.trunc {
+                        continue;
+                    }
+                    if e.class != n::CLASS_NEVER_TRUNCATES && is_class(c, e.class) {
+                        self.snap[i].trunc = true;
+                        self.snap_active -= 1;
+                        self.mark(Mark::Snap(i));
+                    }
+                    if acc | e.flags != acc && e.due {
+                        acc |= e.flags;
+                    }
                 }
-                let class = ld::<u32>(e + n::ENTRY_CLASS);
-                if class != n::CLASS_NEVER_TRUNCATES && is_class(c, class) {
-                    self.mark(Mark::Live(e));
-                }
-                let flags = ld::<u32>(e + n::ENTRY_FLAGS);
-                if acc | flags != acc
-                    && self.now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST)
-                {
-                    acc |= flags;
+            }
+            for li in 0..self.nlists {
+                let (data, count) = entries(self.lists[li]);
+                for i in 0..count {
+                    let e = data + i * n::ENTRY_SIZE;
+                    if self.marked(e) {
+                        continue;
+                    }
+                    let class = ld::<u32>(e + n::ENTRY_CLASS);
+                    if class != n::CLASS_NEVER_TRUNCATES && is_class(c, class) {
+                        self.mark(Mark::Live(e));
+                    }
+                    let flags = ld::<u32>(e + n::ENTRY_FLAGS);
+                    if acc | flags != acc
+                        && self.now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST)
+                    {
+                        acc |= flags;
+                    }
                 }
             }
         }
         let vector = c + n::VIEW_CHILDREN + self.bank as usize * n::VIEW_BANK_STRIDE;
         let (begin, end) = (ld::<usize>(vector), ld::<usize>(vector + 8));
         let mut p = begin;
+        let all_truncated = self.total == self.tcount;
         while p != end {
             if p + 4 * 8 < end {
                 let ahead = ld::<usize>(p + 4 * 8);
@@ -599,20 +692,26 @@ impl Walk {
             if flags != 0 {
                 self.call(child, flags, 1);
             }
-            self.build(child);
+            // Inline leaf-gate check (`SPECS_BELOW` +0x1e8 shares the same cache line as `PENDING_FLAGS` +0x1e0).
+            if !all_truncated || ld::<i32>(child + n::SPECS_BELOW) != 0 {
+                self.build(child);
+            }
             p += 8;
         }
-        for m in &self.marks[marks0..self.nmarks] {
-            if let Mark::Snap(i) = *m {
-                self.snap[i].trunc = false;
+        if self.nmarks != marks0 {
+            for m in &self.marks[marks0..self.nmarks] {
+                if let Mark::Snap(i) = *m {
+                    self.snap[i].trunc = false;
+                    self.snap_active += 1;
+                }
             }
+            self.nmarks = marks0;
+            self.nlive_marks = nlive0;
+            self.tcount = tcount0;
         }
-        self.nmarks = marks0;
-        self.nlive_marks = nlive0;
-        self.tcount = tcount0;
         self.attachments(c);
         if list != 0 {
-            self.total -= entries(list).1 as u64;
+            self.total -= list_count;
             self.nlists -= 1;
             self.epilogue(c, list);
         }
@@ -953,5 +1052,202 @@ mod tests {
         assert_eq!(previous, Some((36u64 << 32) | ((n as u64 - 1 - 36) / 37)));
         sort_pairs(&keys[..0], &lists[..0]);
         sort_pairs(&keys[..1], &lists[..1]);
+    }
+
+    /// Mock `PropagateCacheFlags` counting invocations and accumulating flags for determinism verification.
+    static MOCK_PCF_CALLS: AtomicU64 = AtomicU64::new(0);
+    /// Mock `PropagateCacheFlags` flags hash for bit-identical verification.
+    static MOCK_PCF_HASH: AtomicU64 = AtomicU64::new(0);
+
+    /// Mock `PropagateCacheFlags(component, bank, &flags)` callback.
+    extern "C" fn mock_pcf(component: usize, bank: u32, flags_ptr: usize) {
+        let flags = ld::<u32>(flags_ptr);
+        MOCK_PCF_CALLS.fetch_add(1, Relaxed);
+        MOCK_PCF_HASH.fetch_xor(
+            (component as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(flags) ^ u64::from(bank),
+            Relaxed,
+        );
+    }
+
+    /// Microbenchmark `Walk::build` on a realistic 5,000-component view tree (80% leaves + vtable pose guard).
+    #[test]
+    fn ws_b_bench_bank_writer_walk_5k() {
+        extern crate std;
+        use std::vec;
+        use std::vec::Vec;
+        use x4::os;
+
+        // Fake vtables: 4 component classes (3 positional, 1 base) + 2 controller vtables (non-player).
+        let mut comp_vts: Vec<[usize; 660]> = vec![[0usize; 660]; 4];
+        let mut ctrl_vts: Vec<[usize; 40]> = vec![[0usize; 40]; 2];
+        let mut ctrls: Vec<[usize; 4]> = vec![[0usize; 4]; 2];
+        let pos_fn = 0x14074_61c0usize;
+        let base_fn = 0x1403d_b640usize;
+        let player34_fn = 0x140d9_8e50usize;
+        for (i, vt) in comp_vts.iter_mut().enumerate() {
+            vt[n::LOCAL_TRANSFORM_SLOT] = if i == 0 { base_fn } else { pos_fn };
+        }
+        ctrl_vts[0][n::CONTROLLER_SLOT34] = 0x14011_1111;
+        ctrl_vts[1][n::CONTROLLER_SLOT34] = 0x14022_2222;
+        ctrls[0][0] = ctrl_vts[0].as_ptr() as usize;
+        ctrls[1][0] = ctrl_vts[1].as_ptr() as usize;
+
+        // Build 500 subtrees x 10 children = 5,500 components (500 roots + 5,000 leaves).
+        let n_roots = 500usize;
+        let children_per_root = 10usize;
+        let total_comps = n_roots * (1 + children_per_root);
+        let comps: Vec<[u8; 0x220]> = vec![[0u8; 0x220]; total_comps];
+        let mut child_vecs: Vec<[usize; 10]> = vec![[0usize; 10]; n_roots];
+
+        let comp_base = comps.as_ptr() as usize;
+        for r in 0..n_roots {
+            let root_idx = r * (1 + children_per_root);
+            let root_addr = comp_base + root_idx * 0x220;
+            st::<usize>(root_addr, comp_vts[r & 3].as_ptr() as usize);
+            st::<usize>(root_addr + n::MOVEMENT_CONTROLLER, ctrls[r & 1].as_ptr() as usize);
+            st::<i32>(root_addr + n::SPECS_BELOW, 1);
+            for c in 0..children_per_root {
+                let cidx = root_idx + 1 + c;
+                let caddr = comp_base + cidx * 0x220;
+                st::<usize>(caddr, comp_vts[(r + c) & 3].as_ptr() as usize);
+                st::<usize>(caddr + n::MOVEMENT_CONTROLLER, ctrls[(r + c) & 1].as_ptr() as usize);
+                st::<u32>(caddr + n::PENDING_FLAGS, if (c & 1) == 0 { 0x3 } else { 0 });
+                st::<i32>(caddr + n::SPECS_BELOW, 0);
+                child_vecs[r][c] = caddr;
+            }
+            let v_begin = child_vecs[r].as_ptr() as usize;
+            let v_end = v_begin + children_per_root * 8;
+            st::<usize>(root_addr + n::VIEW_CHILDREN, v_begin);
+            st::<usize>(root_addr + n::VIEW_CHILDREN + 8, v_end);
+        }
+
+        let cache_none: u32 = 0;
+        let cache_all: u32 = 0xffff;
+        let mut res = Resolved::EMPTY;
+        res.propagate_cache_flags = mock_pcf as *const () as usize;
+        res.cache_flags_none = &cache_none as *const u32 as usize;
+        res.cache_flags_all = &cache_all as *const u32 as usize;
+        res.component_local_transform = base_fn;
+        res.positional_local_transform = pos_fn;
+        res.player_controller_slot34 = player34_fn;
+
+        // 4 truncated snap entries simulating realistic inherited specs that truncated above DEFER_DEPTH.
+        let snap = [
+            SnapEntry { flags: 1, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+            SnapEntry { flags: 2, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+            SnapEntry { flags: 4, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+            SnapEntry { flags: 8, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+        ];
+
+        let mut walk = Walk::for_pass(0, 100.0, &res);
+        walk.known.hooked = true;
+
+        let freq = os::performance_frequency() as f64;
+        let iters = 60usize;
+        MOCK_PCF_CALLS.store(0, Relaxed);
+        MOCK_PCF_HASH.store(0, Relaxed);
+        // Warmup & capture deterministic reference count/hash.
+        for r in 0..n_roots {
+            let root_addr = comp_base + r * (1 + children_per_root) * 0x220;
+            walk.run_job(root_addr, r as u32, 0, 0, snap.len(), 4, 4, |k| snap[k]);
+        }
+        let expected_calls = MOCK_PCF_CALLS.load(Relaxed);
+        let expected_hash = MOCK_PCF_HASH.load(Relaxed);
+        assert_eq!(expected_calls, (n_roots * (children_per_root / 2)) as u64);
+
+        let t0 = os::performance_counter();
+        for _ in 0..iters {
+            MOCK_PCF_CALLS.store(0, Relaxed);
+            MOCK_PCF_HASH.store(0, Relaxed);
+            for r in 0..n_roots {
+                let root_addr = comp_base + r * (1 + children_per_root) * 0x220;
+                walk.run_job(root_addr, r as u32, 0, 0, snap.len(), 4, 4, |k| snap[k]);
+            }
+            assert_eq!(MOCK_PCF_CALLS.load(Relaxed), expected_calls);
+            assert_eq!(MOCK_PCF_HASH.load(Relaxed), expected_hash);
+        }
+        let t1 = os::performance_counter();
+        let ns = ((t1 - t0) as f64 * 1e9 / freq) / iters as f64;
+        std::println!(
+            "WS_B_BENCH bank_writer_walk_5k: {:.0}ns/pass ({:.1}ns/comp, calls={})",
+            ns,
+            ns / total_comps as f64,
+            expected_calls,
+        );
+    }
+
+    /// Prove cached `Walk::needs_pose_guard` matches reference `guard_of` bit-for-bit across hooked and unhooked
+    /// modes, base/positional/custom vtables, and safe/player/unknown controllers.
+    #[test]
+    fn needs_pose_guard_matches_reference_guard_of() {
+        extern crate std;
+        use std::vec;
+
+        let base_fn = 0x1001usize;
+        let pos_fn = 0x1002usize;
+        let custom_fn = 0x1003usize;
+        let safe0_fn = 0x2001usize;
+        let safe1_fn = 0x2002usize;
+        let risky_fn = 0x2003usize;
+        let player34_fn = 0x3001usize;
+        let other34_fn = 0x3002usize;
+
+        let mut vtables = vec![[0usize; 660]; 6];
+        vtables[0][n::LOCAL_TRANSFORM_SLOT] = base_fn;
+        vtables[1][n::LOCAL_TRANSFORM_SLOT] = pos_fn;
+        vtables[2][n::LOCAL_TRANSFORM_SLOT] = custom_fn;
+        vtables[3][n::LOCAL_TRANSFORM_SLOT] = base_fn;
+        vtables[4][n::LOCAL_TRANSFORM_SLOT] = pos_fn;
+        vtables[5][n::LOCAL_TRANSFORM_SLOT] = custom_fn;
+
+        let mut ctrl_vts = vec![[0usize; 40]; 4];
+        ctrl_vts[0][n::CONTROLLER_TRANSFORM_SLOT] = safe0_fn;
+        ctrl_vts[0][n::CONTROLLER_SLOT34] = other34_fn;
+        ctrl_vts[1][n::CONTROLLER_TRANSFORM_SLOT] = safe1_fn;
+        ctrl_vts[1][n::CONTROLLER_SLOT34] = player34_fn;
+        ctrl_vts[2][n::CONTROLLER_TRANSFORM_SLOT] = risky_fn;
+        ctrl_vts[2][n::CONTROLLER_SLOT34] = other34_fn;
+        ctrl_vts[3][n::CONTROLLER_TRANSFORM_SLOT] = risky_fn;
+        ctrl_vts[3][n::CONTROLLER_SLOT34] = player34_fn;
+
+        let mut ctrls = vec![[0usize; 4]; 4];
+        for (i, c) in ctrls.iter_mut().enumerate() {
+            c[0] = ctrl_vts[i].as_ptr() as usize;
+        }
+
+        let mut comps = vec![[0u8; 0x220]; 24];
+        for (i, comp) in comps.iter_mut().enumerate() {
+            let base = comp.as_ptr() as usize;
+            let vt = vtables[i % vtables.len()].as_ptr() as usize;
+            let ctrl = if i % 5 == 0 { 0usize } else { ctrls[i % ctrls.len()].as_ptr() as usize };
+            Address::new(base).store_plain::<usize>(vt);
+            Address::new(base + n::MOVEMENT_CONTROLLER).store_plain::<usize>(ctrl);
+        }
+
+        let cache_none: u32 = 0;
+        let cache_all: u32 = 0xffff;
+        let mut res = Resolved::EMPTY;
+        res.cache_flags_none = &cache_none as *const u32 as usize;
+        res.cache_flags_all = &cache_all as *const u32 as usize;
+        res.component_local_transform = base_fn;
+        res.positional_local_transform = pos_fn;
+        res.pose_safe_controllers = [safe0_fn, safe1_fn];
+        res.player_controller_slot34 = player34_fn;
+
+        for hooked in [false, true] {
+            let mut walk = Walk::for_pass(0, 1.0, &res);
+            walk.known.hooked = hooked;
+            // Run twice so both cold misses and warm L1 cache hits are checked.
+            for pass in 0..2 {
+                for (i, comp) in comps.iter().enumerate() {
+                    let addr = comp.as_ptr() as usize;
+                    assert_eq!(
+                        walk.needs_pose_guard(addr),
+                        guard_of(addr, &walk.known),
+                        "mismatch hooked={hooked} pass={pass} comp={i}",
+                    );
+                }
+            }
+        }
     }
 }

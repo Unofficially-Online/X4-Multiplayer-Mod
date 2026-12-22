@@ -209,6 +209,21 @@ fn needs_met() -> bool {
 pub const DEFAULT_HELPERS: u32 = 7;
 /// Maximum auto-sized helper count when the default `7` is requested (avoids SMT / cross-NUMA thrashing).
 pub const AUTO_HELPERS_MAX: u32 = 10;
+/// Cached topology-sized helper cap (`0` = unread) shared with `bank_writer` so 6C/6P CPUs never oversubscribe.
+static CACHED_AUTO_HELPERS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Return the topology-sized helper ceiling for this CPU (`fast_cores - 1` clamped to `1..=AUTO_HELPERS_MAX`),
+/// cached once per process so `bank_writer` and `path_parallel` share identical 6C/8C/hybrid P-core scaling.
+#[inline]
+pub(crate) fn auto_max_helpers() -> u32 {
+    let cached = CACHED_AUTO_HELPERS.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let h = resolve_helpers_for_topology(DEFAULT_HELPERS, detect_cpu_topology(), None);
+    CACHED_AUTO_HELPERS.store(h, Ordering::Relaxed);
+    h
+}
 
 /// Detected CPU core topology within this process's affinity mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,13 +518,21 @@ mod tests {
     /// Topology-aware helper sizing caps to physical/P-cores on 8C, hybrid P+E, and Threadripper CPUs.
     #[test]
     fn resolve_helpers_handles_homogeneous_hybrid_and_env_override() {
-        // Ryzen 7 5800X / 9700X (8C/16T): 7 helpers (+1 pathing = 8 physical cores).
+        // Ryzen 5 5600X (6C/12T): 5 helpers (+1 pathing = 6 physical cores; zero SMT contention).
+        let r5 = CpuTopology { logical_cores: 12, physical_cores: 6, fast_cores: 6 };
+        assert_eq!(resolve_helpers_for_topology(DEFAULT_HELPERS, r5, None), 5);
+
+        // Ryzen 7 5800X3D / 9700X / i7-10700KF (8C/16T): 7 helpers (+1 pathing = 8 physical cores).
         let r7 = CpuTopology { logical_cores: 16, physical_cores: 8, fast_cores: 8 };
         assert_eq!(resolve_helpers_for_topology(DEFAULT_HELPERS, r7, None), 7);
 
         // Intel i7-13620H (6P+4E = 10C/16T): 5 helpers (+1 pathing = 6 P-cores; zero E-core stragglers!).
         let i7_hybrid = CpuTopology { logical_cores: 16, physical_cores: 10, fast_cores: 6 };
         assert_eq!(resolve_helpers_for_topology(DEFAULT_HELPERS, i7_hybrid, None), 5);
+
+        // Intel i7-13700K / i9-12900KS (8P+8E = 16C/24T): 7 helpers (+1 pathing = 8 P-cores; zero E-core stragglers!).
+        let i7_13700k = CpuTopology { logical_cores: 24, physical_cores: 16, fast_cores: 8 };
+        assert_eq!(resolve_helpers_for_topology(DEFAULT_HELPERS, i7_13700k, None), 7);
 
         // Intel i9-14900K (8P+16E = 24C/32T): 7 helpers (+1 pathing = 8 P-cores).
         let i9_hybrid = CpuTopology { logical_cores: 32, physical_cores: 24, fast_cores: 8 };

@@ -81,6 +81,9 @@ pub struct State {
     pub patched: AtomicI32,
     /// The sites are ours (UI thread).
     pub installed: Flag,
+    /// Production shadow verification gate: 1 in standalone synthetic tests (or when X4MP_GRAVIDAR_SHADOW_VERIFY=1),
+    /// 0 in live production after `install()` so post-close COW marking and periodic verify scans are skipped.
+    pub verify_on: AtomicI32,
     /// The sites were given back at the stop.
     pub restored: Flag,
     /// The stub page near the image, never freed.
@@ -117,6 +120,7 @@ pub static STATE: State = State {
     active: AtomicI32::new(0),
     patched: AtomicI32::new(0),
     installed: Flag::new(false),
+    verify_on: AtomicI32::new(1),
     restored: Flag::new(false),
     page: Cell::new(None),
     unwind_added: Flag::new(false),

@@ -51,6 +51,7 @@ static gshadow_bucket *gshadow_table; /* the side table's buckets (Rust: the Sta
 #include "determinism/scripts/radar/gravidar_shadow/c_shared.h"
 /* The window (Interlocked) and the install (UI thread). */
 static volatile LONG gshadow_open, gshadow_active, gshadow_patched;
+static volatile LONG gshadow_verify_on = 1; /* 0 in live production after install() unless X4MP_GRAVIDAR_SHADOW_VERIFY=1 */
 static int gshadow_installed, gshadow_restored;
 static unsigned char *gshadow_page;
 /* The sites in the running image (set before the first patch). */

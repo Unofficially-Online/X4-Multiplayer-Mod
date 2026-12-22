@@ -87,6 +87,20 @@ x4::hub! {
     pub static CREATED_GENERATION: AtomicI64 = AtomicI64::new(0) => "world_created_generation";
 }
 
+/// Cache-line-isolated wrapper around `CacheSlab` so adjacent worker threads never false-share `hits`/`misses`.
+#[repr(align(64))]
+pub struct AlignedSlab {
+    /// Underlying C-layout-compatible `CacheSlab`.
+    pub slab: CacheSlab,
+}
+
+impl AlignedSlab {
+    /// An unallocated cache-line-isolated slab.
+    pub const fn new() -> Self {
+        Self { slab: CacheSlab::new() }
+    }
+}
+
 /// The module's state that is no hub.
 #[repr(C, align(16))]
 pub struct State {
@@ -96,8 +110,8 @@ pub struct State {
     pub memo_mode: x4::AtomicU32,
     /// The table's lock: records exclusive, lookups before the seal shared; the seal takes it once.
     pub lock: SrwLock,
-    /// The per-thread caches, one thread each.
-    pub slabs: [CacheSlab; CACHE_SLABS],
+    /// The per-thread caches, one thread each, isolated on distinct 64-byte cache lines.
+    pub slabs: [AlignedSlab; CACHE_SLABS],
     /// The next slab a new thread takes (interlocked).
     pub slab_next: AtomicI32,
     /// Seals so far (the epoch's source).
@@ -117,7 +131,7 @@ pub static STATE: State = State {
     memo: [const { super::steps_find::Memo::new() }; CACHE_SLABS],
     memo_mode: x4::AtomicU32::new(0),
     lock: SrwLock::new(),
-    slabs: [const { CacheSlab::new() }; CACHE_SLABS],
+    slabs: [const { AlignedSlab::new() }; CACHE_SLABS],
     slab_next: AtomicI32::new(0),
     epochs: Cell::new(0),
     rev: Cell::new(None),

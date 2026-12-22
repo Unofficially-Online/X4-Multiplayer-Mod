@@ -20,6 +20,7 @@ mod table_seal;
 mod text_parse;
 mod types;
 
+pub(crate) use keys_compute::PassKeyReader;
 pub(crate) use steps_find::{proof, report};
 
 /// Apply this client's new setting at a completed step.

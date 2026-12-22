@@ -13,8 +13,8 @@ static __attribute__((noinline)) void *gshadow_entry_hook(void *worker, uint64_t
 /* After the Gravidar join (MoveWorker; both passes over, the next window not open): each copy on read only
  * whose unit is still its ID's unit, read again and compared. */
 static void gshadow_verify(void *worker) {
-    if (!gshadow_installed || !worker || !gshadow_windows || gshadow_windows % GSHADOW_VERIFY_EVERY ||
-        *(volatile LONG *)&gshadow_open) {
+    if (!*(volatile LONG *)&gshadow_marking || !gshadow_installed || !worker || !gshadow_windows ||
+        gshadow_windows % GSHADOW_VERIFY_EVERY || *(volatile LONG *)&gshadow_open) {
         return;
     }
     ++gshadow_verifies;
