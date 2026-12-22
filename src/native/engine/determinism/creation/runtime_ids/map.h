@@ -206,13 +206,16 @@ static int rid_block_present(const unsigned char *map, unsigned offset) {
     return *(unsigned char *volatile const *)(map + offset) != NULL;
 }
 
-static int rid_apply(unsigned char *map, uint32_t base) {
-    const uint32_t head0 = rid_counts(map).head;
-    const int past = rid_again_foreign && (!head0 || head0 > base); /* a foreign universe that stayed in block 0 */
-    const int bank1 = rid_block_present(map, RID_F_BLOCK1) || past;
-    if (rid_again_on && rid_block_present(map, RID_F_BLOCKS) && bank1 && !rid_again(map, base)) {
-        return 0;
+static int rid_any_later_bank(const unsigned char *map) {
+    for (unsigned b = 1; b < 32u; b++) {
+        if (rid_block_present(map, RID_F_BLOCKS + b * 8u)) {
+            return 1;
+        }
     }
+    return 0;
+}
+
+static int rid_check_virgin(unsigned char *map, uint32_t base, rid_counts_t *out_counts, uint32_t *out_freed) {
     const rid_counts_t c = rid_counts(map);
     const uint32_t last = RID_BLOCK_LAST;
     rid_stage = "head_past_base";
@@ -220,7 +223,7 @@ static int rid_apply(unsigned char *map, uint32_t base) {
         return 0;
     }
     rid_stage = "block_layout";
-    if (!rid_block_present(map, RID_F_BLOCKS) || rid_block_present(map, RID_F_BLOCK1)) {
+    if (!rid_block_present(map, RID_F_BLOCKS) || rid_any_later_bank(map)) {
         return 0;
     }
     rid_stage = "free_count";
@@ -263,6 +266,23 @@ static int rid_apply(unsigned char *map, uint32_t base) {
     if (seen != freed) {
         return 0;
     }
+    *out_counts = c;
+    *out_freed = freed;
+    return 1;
+}
+
+static int rid_apply(unsigned char *map, uint32_t base) {
+    rid_counts_t c;
+    uint32_t freed;
+    if (!rid_check_virgin(map, base, &c, &freed)) {
+        if (!rid_again_on || !rid_block_present(map, RID_F_BLOCKS) || !rid_again(map, base)) {
+            return 0;
+        }
+        if (!rid_check_virgin(map, base, &c, &freed)) {
+            return 0;
+        }
+    }
+    const uint32_t last = RID_BLOCK_LAST;
     volatile uint64_t *first = rid_slot(map, base), *end = rid_slot(map, last);
     *first &= 0xffffffff00000000ULL; /* no previous slot */
     *end &= 0xffffffffULL; /* no next slot */

@@ -1532,6 +1532,69 @@ static void test_runtime_ids_again(void) {
     *(uint32_t *)(a.map + RID_F_HEAD) = 0x10001;
     assert(!rid_apply(a.map, 0x10000) && !strcmp(rid_stage, "again_head"));
     test_rid_finish_reuse(&a, &b, saved_map);
+
+    /* R-DX2X regression: session 1 stayed inside block 0 (SECOND_BANK == NULL), give_low returned
+     * the low range, menu moved head to 5112 <= base, and free < BLOCK_LAST - head + 1. */
+    {
+        test_rid_process s = test_rid_new(), f = test_rid_new();
+        uint64_t old_s[40], old_f[40];
+        static uint64_t ks[512], kf[512];
+        test_rid_preload(&s, old_s, 40, 300);
+        test_rid_preload(&f, old_f, 40, 900);
+        rid_remove_native = test_rid_remove_native;
+        InterlockedExchange(&rid_active, 1);
+        InterlockedExchange(&rid_local_on, 0);
+        rid_failures = 0;
+        rid_base = 0x10000;
+        rid_again_on = 0;
+        rid_again_foreign = 0;
+        assert(rid_apply(f.map, 0x10000));
+        test_rid_select(f.map);
+        const uint64_t fresh_b0 = test_rid_load(&f, old_f, 0, 50000, kf, 512);
+        assert(rid_apply(s.map, 0x10000));
+        test_rid_select(s.map);
+        rid_mode = RID_SET;
+        test_rid_load(&s, old_s, 0, 50000, ks, 512);
+        /* Session 1 stayed inside block 0: block 1 is NULL. */
+        void *second = NULL;
+        memcpy(&second, s.map + RID_F_BLOCK1, 8);
+        assert(s.blocks == 1 && !second);
+        rid_again_on = 1;
+        assert(rid_give_low(s.map));
+        InterlockedExchange(&rid_active, 0);
+        /* Advance menu head from 341 to 5112 (matching R-DX2X head_before=5112 <= base). */
+        for (uint32_t slot = 341; slot < 5112u; slot++) {
+            assert(test_rid_insert(&s) == slot);
+        }
+        assert(rid_counts(s.map).head == 5112u);
+        /* Live session 1 objects in block 0 still refused cleanly with again_used. */
+        {
+            const rid_counts_t x = rid_counts(s.map);
+            assert(!rid_apply(s.map, 0x10000) && !strcmp(rid_stage, "again_used") && rid_again_used &&
+                   rid_again_blocks == 0);
+            const rid_counts_t y = rid_counts(s.map);
+            assert(!memcmp(&x, &y, sizeof(x)));
+        }
+        /* Destroy session 1 objects; dropped shared slots leave free < BLOCK_LAST - 5112 + 1. */
+        test_rid_all_gone(&s, 0x10000);
+        assert(rid_counts(s.map).free < RID_BLOCK_LAST - 5112u + 1u);
+        /* Without again_on, virgin check still refuses at free_count. */
+        rid_again_on = 0;
+        assert(!rid_apply(s.map, 0x10000) && !strcmp(rid_stage, "free_count"));
+        /* With again_on = 1 and again_foreign = 0, rebuild recovers block 0 cleanly. */
+        rid_again_on = 1;
+        assert(rid_apply(s.map, 0x10000) && !strcmp(rid_stage, "set") && rid_head_before == 5112u &&
+               !rid_again_used);
+        for (uint32_t slot = 0x10000; slot <= 0x10000 + 50000u; slot += 997u) {
+            assert(!rid_slot_used(s.map, slot) && !rid_slot_generation(s.map, slot));
+        }
+        InterlockedExchange(&rid_active, 1);
+        rid_below_base = 0;
+        assert(rid_walk(s.map));
+        const uint64_t second_b0 = test_rid_load(&s, old_s, 0, 50000, ks, 512);
+        assert(second_b0 == fresh_b0 && !memcmp(ks, kf, sizeof(ks)) && !rid_failures);
+        test_rid_finish_reuse(&s, &f, saved_map);
+    }
     puts("runtime IDs after menu reuse PASS");
 }
 
