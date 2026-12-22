@@ -199,6 +199,28 @@ static void test_ui_lazy(void) {
     }
     assert(ul_status(out, sizeof(out)) > 0 &&
            strstr(out, "mode=block frame=1077 lua=2/1/1 sim=0/1/0 other=0/0/1 blocked=3 unmapped=1 "));
+    /* Replayed forced trade offer updates (e.g. SetContainerBuildMethod -> UpdateTradeOffers(this, 1, 0))
+     * are simulation steps on every client; unforced or non-replayed forced trade queries stay blocked. */
+    {
+        const uint64_t lua_t0 = ul_lua[UL_TRADE], lua_c0 = ul_lua[UL_CARGO];
+        const uint64_t blocked0 = ul_blocked, replayed0 = ul_replayed;
+        assert(ul_ui_query(UL_TRADE, station, 1, 0) && ul_lua[UL_TRADE] == lua_t0 + 1 &&
+               ul_blocked == blocked0 + 1);
+        const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+        assert(!ul_ui_query(UL_TRADE, station, 1, 0) && ul_replayed == replayed0 + 1 &&
+               ul_lua[UL_TRADE] == lua_t0 + 1 && ul_blocked == blocked0 + 1);
+        assert(ul_ui_query(UL_TRADE, station, 0, 0) && ul_lua[UL_TRADE] == lua_t0 + 2 &&
+               ul_blocked == blocked0 + 2);
+        assert(ul_ui_query(UL_TRADE, station, 0x100, 0) && ul_lua[UL_TRADE] == lua_t0 + 3 &&
+               ul_blocked == blocked0 + 3);
+        assert(ul_ui_query(UL_CARGO, station, 0, 0) && ul_lua[UL_CARGO] == lua_c0 + 1 &&
+               ul_blocked == blocked0 + 4);
+        InterlockedExchange(&uirep_replaying, replaying);
+        ul_lua[UL_TRADE] = lua_t0;
+        ul_lua[UL_CARGO] = lua_c0;
+        ul_blocked = blocked0;
+        ul_replayed = replayed0;
+    }
     /* A container's builds (0x4280e0): a menu's question does not bring them up to date; the simulation's does; a
      * replayed call's does, forced or not; the row's state is the time the builds were last brought to (+0xa58). */
     {
@@ -400,6 +422,24 @@ static void test_ui_lazy(void) {
         ul_mode = UL_KEY;
         assert(ul_status(out, sizeof(out)) > 0 && strstr(out, "mode=key ") &&
                strstr(out, " keyed=1/2/0 unkeyed=2"));
+        /* Replayed forced trade offer updates run keyed in 'key' mode; unforced ones stay blocked. */
+        {
+            const uint64_t replayed0 = ul_replayed, blocked0 = ul_blocked, lua_t0 = ul_lua[UL_TRADE];
+            const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+            test_ul_lua = 1;
+            word = 5;
+            test_ul_seen = 0;
+            assert(ul_trade(station, 1, 0, 0) == 0x55 && word == 5 &&
+                   test_ul_seen == lockstep_seed(UL_KEY_DOMAIN, 1077, 0x1f2df, UL_TRADE, next, 0) &&
+                   ul_keyed[UL_TRADE] == 3 && ul_replayed == replayed0 + 1 && ul_lua[UL_TRADE] == lua_t0);
+            test_ul_seen = 0;
+            assert(ul_trade(station, 0, 0, 0) == 0 && test_ul_seen == 0 &&
+                   ul_lua[UL_TRADE] == lua_t0 + 1 && ul_blocked == blocked0 + 1);
+            InterlockedExchange(&uirep_replaying, replaying);
+            ul_lua[UL_TRADE] = lua_t0;
+            ul_blocked = blocked0;
+            ul_replayed = replayed0;
+        }
         VirtualFree(ul_page, 0, MEM_RELEASE);
         ul_page = saved_page;
         // clang-format off: tools/dev/x4_build_table.py reads the numbers near these bytes by line

@@ -13,7 +13,7 @@ use super::sites_find;
 use super::state::STATE;
 use super::types::{
     CALLERS, CHAIN, Caller, MODE_BLOCK, MODE_KEY, MODE_OBSERVE, MODE_OFF, Observation, RING, TARGET_BUILD,
-    TARGET_CARGO, TARGETS,
+    TARGET_CARGO, TARGET_TRADE, TARGETS,
 };
 use super::{
     hooks_restore, hooks_verify, lua_export, queries_resolve, status_write, updates_arm, window_set,
@@ -232,6 +232,7 @@ x4::c_api! {
         UL_BLOCK = MODE_BLOCK;
         UL_KEY = MODE_KEY;
         UL_CARGO = TARGET_CARGO;
+        UL_TRADE = TARGET_TRADE;
         UL_BUILD = TARGET_BUILD;
     }
     layouts {
