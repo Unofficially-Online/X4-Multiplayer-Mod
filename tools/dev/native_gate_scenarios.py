@@ -15,14 +15,21 @@ overlay and rebases a census overlay onto the captured save.
   python tools/dev/native_gate_scenarios.py rebase --base <full-stack overlay> --snapshot <save> --out <new dir>
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import threading
 import xml.etree.ElementTree as ET
+
+_MANIFEST_SHA_LOCK = threading.Lock()
+_MANIFEST_SHA_CACHE = {}   # (st_dev, st_ino, st_size, st_mtime_ns) -> hex_digest
+_MANIFEST_SHA_CACHE_MAX = 2048
 
 ROOT = Path(__file__).resolve().parents[2]
 DEV = ROOT / 'tools/dev'
@@ -147,9 +154,35 @@ def merged_config(base_text, scenario, lines):
     return '\n'.join(kept + lines) + '\n'
 
 
+def _hash_manifest_file(path):
+    try:
+        st = path.stat()
+        key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) if st.st_ino else None
+    except OSError:
+        key = None
+    if key is not None:
+        with _MANIFEST_SHA_LOCK:
+            cached = _MANIFEST_SHA_CACHE.get(key)
+        if cached is not None:
+            return cached
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if key is not None:
+        with _MANIFEST_SHA_LOCK:
+            if len(_MANIFEST_SHA_CACHE) >= _MANIFEST_SHA_CACHE_MAX:
+                _MANIFEST_SHA_CACHE.clear()
+            _MANIFEST_SHA_CACHE[key] = digest
+    return digest
+
+
 def write_manifest(out):
-    manifest = {str(f.relative_to(out)).replace('\\', '/'): hashlib.sha256(f.read_bytes()).hexdigest()
-                for f in sorted(out.rglob('*')) if f.is_file() and f.name != 'x4lane-manifest.json'}
+    out = Path(out)
+    files = [f for f in sorted(out.rglob('*')) if f.is_file() and f.name != 'x4lane-manifest.json']
+    if len(files) >= 16:
+        with ThreadPoolExecutor(max_workers=min(8, len(files))) as pool:
+            digests = list(pool.map(_hash_manifest_file, files))
+    else:
+        digests = [_hash_manifest_file(f) for f in files]
+    manifest = {str(f.relative_to(out)).replace('\\', '/'): dig for f, dig in zip(files, digests)}
     (out / 'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 

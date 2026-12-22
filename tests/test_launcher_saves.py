@@ -260,5 +260,35 @@ class CrossDeviceMoveTest(unittest.TestCase):
             self.assertFalse((dst.parent / (dst.name + '.part')).exists())
 
 
+class ParallelSingleMemberGzipTest(unittest.TestCase):
+    def test_parallel_retag_produces_valid_single_member_rfc1952_gzip(self):
+        import zlib
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'periodic.xml.gz'
+            # > 4 MiB uncompressed so the multi-block parallel path + GF(2) crc32_combine are exercised.
+            head = b'<?xml version="1.0" encoding="UTF-8"?>\n<savegame>\n<info>\n<save name="quicksave"/>\n</info>\n'
+            body = b'<component class="ship_s" id="[0x00012345]" macro="ship_arg_s_fighter_01_a_macro"/>\n' * 65000
+            tail = b'</savegame>\n'
+            xml = head + body + tail
+            self.assertGreater(len(xml), saves._PAR_GZIP_BLOCK)
+            with gzip.open(p, 'wb', compresslevel=1) as f:
+                f.write(xml)
+            patched = saves.patch_save_xml_name(p, 'X4 game - ParallelTest', level=1)
+            self.assertIsNotNone(patched)
+            gz_path, sha, size = patched
+            raw = gz_path.read_bytes()
+            self.assertEqual(len(raw), size)
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), sha)
+            # Strict single-member check: zlib.decompressobj(16+15) stops after the FIRST member.
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            plain = dec.decompress(raw) + dec.flush()
+            self.assertTrue(dec.eof)
+            self.assertEqual(dec.unused_data, b'')
+            expected = xml.replace(b'name="quicksave"', b'name="X4 game - ParallelTest"', 1)
+            self.assertEqual(plain, expected)
+            # Second call is a <1 ms header-only no-op.
+            self.assertIsNone(saves.patch_save_xml_name(p, 'X4 game - ParallelTest', level=1))
+
+
 if __name__ == '__main__':
     unittest.main()

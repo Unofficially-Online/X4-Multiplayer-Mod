@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import gzip
@@ -93,7 +94,15 @@ def replay_plan(path):
     return '{'+','.join('['+str(slot)+']={'+','.join('['+str(tick)+']="'+command+'"' for tick,command in sorted(plans[slot].items()))+'}' for slot in (1,2))+'}'
 
 
-def main():
+def _link_or_copy(source, target):
+    """Hardlink read-only large binaries (e.g. gate DLL) when possible, falling back to shutil.copy2."""
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+
+
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     gate = p.add_mutually_exclusive_group(required=True)
     gate.add_argument('--gate-dll', type=Path, help='Gate library: Windows x4lan_gate_64.dll or unified native Linux libx4lan_gate_64.so')
@@ -104,6 +113,7 @@ def main():
     p.add_argument('--snapshot-prebind', action='store_true', help='validate and prebind the saved twelve-ship fixture before the first admitted native frame')
     p.add_argument('--snapshot', type=Path, help='same owned native save staged by the lane wrapper')
     p.add_argument('--snapshot-sha', help='canonical session snapshot SHA-256 (when repacked locally with another zlib)')
+    p.add_argument('--no-manifest', action='store_true', help='internal: skip x4lane-manifest.json on ephemeral base overlays')
     p.add_argument('--mode', choices=('clock', 'battle'), required=True)
     p.add_argument('--command-test', choices=('pvp', 'coop'), help='scripted commands from both clients, applied through native MD orders')
     p.add_argument('--command-plan', choices=('combat', 'maneuvers', 'travel', 'withdraw', 'docking', 'fleet', 'live', 'replay'), default='combat', help='scripted combat/maneuvers/travel/withdraw/docking/fleet, local live input, or recorded command timing')
@@ -371,7 +381,7 @@ def main():
                         'reports/LOCKSTEP-DEFAULTS-20261101.txt); the Linux gate, clock or fixed-tick boots and the two-player '
                         'fixtures are always bare (the default stack needs the battle snapshot and the Windows modules)')
     p.add_argument('--out', type=Path, required=True)
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.session_clients and (args.command_test or args.docking_state or args.docking_shape_rng):
         p.error('--session-clients excludes the two-player command and docking fixtures')
     if args.registry_md_trace and (not args.world_identities or not args.serial_pathing or not (args.ai_diag or args.ai_rng) or not (args.interrupt_diag or args.interrupt_rng)):
@@ -577,7 +587,10 @@ def main():
     if not args.snapshot:
         inputs.append((args.fixedtick_dll, 'native/x4lan_fixedtick_64.dll'))
     for source, target in inputs:
-        shutil.copy2(source, args.out/target)
+        if target.startswith('native/'):
+            _link_or_copy(source, args.out/target)
+        else:
+            shutil.copy2(source, args.out/target)
     if args.mode == 'battle':
         shutil.copy2(root/'tools/dev/native_gate_battle.xml', args.out/'md/native_gate_battle.xml')
     ui_files = 'ui/native_gate_probe.lua\n'
@@ -1408,10 +1421,12 @@ X4LAN_CONFIG.slot = "@X4LANE_SLOT@"
                 config.write('X4LAN_CONFIG.native_gate_shape_rng = true\n')
             if args.shape_initial_refresh:
                 config.write('X4LAN_CONFIG.native_gate_shape_initial_refresh = true\n')
-    manifest = {str(f.relative_to(args.out)): hashlib.sha256(f.read_bytes()).hexdigest()
-                for f in args.out.rglob('*') if f.is_file()}
-    (args.out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+    if not args.no_manifest:
+        manifest = {str(f.relative_to(args.out)): hashlib.sha256(f.read_bytes()).hexdigest()
+                    for f in args.out.rglob('*') if f.is_file()}
+        (args.out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

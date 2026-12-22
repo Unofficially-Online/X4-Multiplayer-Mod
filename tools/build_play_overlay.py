@@ -35,7 +35,10 @@ native_gate_join_overlays.py joiner checks one (the world table, every saved ID 
 probe's Lua state). OUT/play-recipe.json records the recipe; x4ls join rebuilds the joiner's overlay from it.
 """
 import argparse
+import contextlib
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -62,8 +65,54 @@ SAVE_EVERY_MINUTES = 15
 # pages of its window again (native_gate_world_pages_window).
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _inproc_target(script_path):
+    """Return the in-process `main(argv)` callable for known overlay helper scripts, or None."""
+    name = Path(script_path).name
+    if str(DEV) not in sys.path:
+        sys.path.insert(0, str(DEV))
+    if name == 'build_native_gate_overlay.py':
+        import build_native_gate_overlay
+        return build_native_gate_overlay.main
+    if name == 'native_gate_players.py':
+        import native_gate_players
+        return native_gate_players.main
+    if name == 'check_gate_options.py':
+        import check_gate_options
+        return check_gate_options.main
+    return None
+
+
 def step(name, cmd):
     print(f'{name}: {" ".join(map(str, cmd))}', flush=True)
+    # Run known dev helper scripts in-process when subprocess.run is unpatched to avoid spawning 3 child Pythons.
+    target = _inproc_target(cmd[0]) if (cmd and subprocess.run is _ORIG_SUBPROCESS_RUN) else None
+    if target is not None:
+        buf_out, buf_err = io.StringIO(), io.StringIO()
+        code = 0
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(ROOT)
+            with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+                rc = target([str(a) for a in cmd[1:]])
+                code = int(rc) if isinstance(rc, int) else 0
+        except SystemExit as exc:
+            if exc.code is None:
+                code = 0
+            elif isinstance(exc.code, int):
+                code = exc.code
+            else:
+                buf_err.write(str(exc.code) + '\n')
+                code = 1
+        finally:
+            os.chdir(old_cwd)
+        if code:
+            sys.stdout.write(buf_out.getvalue()[-4000:])
+            sys.stderr.write(buf_err.getvalue()[-4000:])
+            raise SystemExit(f'{name} failed ({code})')
+        return buf_out.getvalue()
     result = subprocess.run([sys.executable, *map(str, cmd)], cwd=ROOT, capture_output=True, text=True)
     if result.returncode:
         sys.stdout.write(result.stdout[-4000:])
@@ -569,7 +618,26 @@ def joiner_command(recipe, snapshot, gate_dll, out, package, package_sha, sessio
     return cmd
 
 
-def bind_session_save(base, snapshot, session_data, snapshot_sha=None):
+_GAME_START_RE = re.compile(rb'<game\b[^>]*?\bstart="([^"]+)"')
+_HEX16_RE = re.compile(r'[0-9a-f]{16}')
+
+
+def _fast_save_start(snapshot):
+    """Read <game start="..."/> from the first 8 KB of an X4 save (.xml.gz or .xml) in <1 ms, or None."""
+    try:
+        with gzip.open(snapshot, 'rb') as f:
+            head = f.read(8192)
+    except OSError:
+        try:
+            with open(snapshot, 'rb') as f:
+                head = f.read(8192)
+        except OSError:
+            return None
+    m = _GAME_START_RE.search(head)
+    return m.group(1).decode('ascii', errors='replace') if m else None
+
+
+def bind_session_save(base, snapshot, session_data, snapshot_sha=None, write_manifest=True, fallback_sha=None):
     """--session: the base overlay bound to the session save itself, its checksum, its fixture (the twelve ships the capture
     spawned) and the census watch list (native_gate_session_start.py rebase). The battle base binds snapshot 005's fixture by
     default, so a session from another start stopped at its first frame (ns1, 8 Nov: stop 74, SNAPSHOT_BOUNDARY bind_actor).
@@ -577,25 +645,42 @@ def bind_session_save(base, snapshot, session_data, snapshot_sha=None):
     sys.path.insert(0, str(DEV))
     import native_gate_scenarios as scenarios
     none = session_data.get('fixture_form') == 'none'
-    lines, header = scenarios.snapshot_lines(snapshot, fixture=not none)
-    if snapshot_sha:
-        lines = [f'X4LAN_CONFIG.native_gate_snapshot_sha = "{snapshot_sha}"'
-                 if line.startswith('X4LAN_CONFIG.native_gate_snapshot_sha ') else line for line in lines]
-    if header['start'] != session_data.get('base_start'):
-        raise SystemExit(f"--session: the save's start {header['start']} is not the session's {session_data.get('base_start')}")
-    if none and session_data.get('fixture'):
-        raise SystemExit("--session: a session without a fixture (fixture_form 'none') names fixture ships")
-    fixture = re.findall(r"'([0-9a-f]{16})'", next(line for line in lines if '.native_gate_snapshot_fixture ' in line))
-    if fixture != session_data.get('fixture'):
-        raise SystemExit("--session: the save's fixture is not the registered one (session.json fixture)")
+    ship = session_data.get('player_ship')
+    fast_start = _fast_save_start(snapshot) if (none and isinstance(ship, str) and _HEX16_RE.fullmatch(ship)) else None
+    if fast_start is not None:
+        if fast_start != session_data.get('base_start'):
+            raise SystemExit(f"--session: the save's start {fast_start} is not the session's {session_data.get('base_start')}")
+        if session_data.get('fixture'):
+            raise SystemExit("--session: a session without a fixture (fixture_form 'none') names fixture ships")
+        eff_sha = snapshot_sha or fallback_sha or sha256(snapshot)
+        watch = [] if session_data.get('shipless') else [ship]
+        lines = [
+            f'X4LAN_CONFIG.native_gate_snapshot_sha = "{eff_sha}"',
+            'X4LAN_CONFIG.native_gate_snapshot_fixture = false',
+            'X4LAN_CONFIG.native_gate_snapshot_no_fixture = true',
+            'X4LAN_CONFIG.native_gate_world_hash_watch = {' + ','.join(repr(s) for s in watch) + '}',
+        ]
+    else:
+        lines, header = scenarios.snapshot_lines(snapshot, fixture=not none)
+        if snapshot_sha:
+            lines = [f'X4LAN_CONFIG.native_gate_snapshot_sha = "{snapshot_sha}"'
+                     if line.startswith('X4LAN_CONFIG.native_gate_snapshot_sha ') else line for line in lines]
+        if header['start'] != session_data.get('base_start'):
+            raise SystemExit(f"--session: the save's start {header['start']} is not the session's {session_data.get('base_start')}")
+        if none and session_data.get('fixture'):
+            raise SystemExit("--session: a session without a fixture (fixture_form 'none') names fixture ships")
+        fixture = re.findall(r"'([0-9a-f]{16})'", next(line for line in lines if '.native_gate_snapshot_fixture ' in line))
+        if fixture != session_data.get('fixture'):
+            raise SystemExit("--session: the save's fixture is not the registered one (session.json fixture)")
     config = base / 'ui/config.lua.append'
     keys = tuple(f'X4LAN_CONFIG.{key} ' for key in scenarios.SNAPSHOT_KEYS)
     kept = [line for line in config.read_text(encoding='utf-8').splitlines() if not line.startswith(keys)]
     config.write_text(NL.join(kept + lines) + NL, encoding='utf-8')
-    scenarios.write_manifest(base)
+    if write_manifest:
+        scenarios.write_manifest(base)
 
 
-def bind_session_joiner(base, session_data):
+def bind_session_joiner(base, session_data, write_manifest=True):
     """--session with --join-package: the joiner's base keeps the join save's checksum, but its fixture and watch list are
     the session's own (session.json: the twelve ships of the session's capture and the session's player ship). The battle base
     names snapshot 005's fixture, which no session from another capture has (hjs1, 10 Nov: the joiner overlay was refused,
@@ -620,7 +705,8 @@ def bind_session_joiner(base, session_data):
                                                      'native_gate_world_hash_watch'))
     kept = [line for line in config.read_text(encoding='utf-8').splitlines() if not line.startswith(keys)]
     config.write_text(NL.join(kept + lines) + NL, encoding='utf-8')
-    scenarios.write_manifest(base)
+    if write_manifest:
+        scenarios.write_manifest(base)
 
 
 def check_joiner(out, package, sha, save, players, join_mode):
@@ -728,12 +814,13 @@ def main(argv=None):
         if env_so and Path(env_so).is_file():
             extra_gate_so = Path(env_so).resolve()
     session_data = None
+    snap_sha = args.snapshot_sha or sha256(args.snapshot)
     if args.session:
         session_data = json.loads(args.session.read_text(encoding='utf-8'))
         if session_data.get('players') != args.players or session_data.get('mode') != args.mode:
             raise SystemExit(f"--session: {session_data.get('players')} players in {session_data.get('mode')} mode, not "
                              f'{args.players} in {args.mode}')
-        if not args.join_package and not args.join_early and (args.snapshot_sha or sha256(args.snapshot)) != session_data.get('snapshot', {}).get('sha256'):
+        if not args.join_package and not args.join_early and snap_sha != session_data.get('snapshot', {}).get('sha256'):
             raise SystemExit('--session: --snapshot is not its session save')
     opened = open_slots(args.open, args.players)
     rejoined = rejoin_slots(args.rejoin, args.players, opened)
@@ -808,17 +895,19 @@ def main(argv=None):
             if not any(t.replace(' ', '').startswith('native_gate_join_shoot_far=') for t in sets):
                 sets = sets + ['native_gate_join_shoot_far=true']
             sets = join_overlays.default_sets(join_overlays.ids_sets(join_overlays.refresh_sets(join_overlays.precise_sets(sets))))
-    snap_sha_arg = ['--snapshot-sha', args.snapshot_sha] if args.snapshot_sha else []
+    snap_sha_arg = ['--snapshot-sha', snap_sha]
     stage_so_arg = ['--stage-gate-so', extra_gate_so] if extra_gate_so else []
     step('base', [DEV / 'build_native_gate_overlay.py', '--mode', 'battle', '--gate-dll', primary_gate,
-                  *stage_so_arg, '--snapshot', args.snapshot.resolve(), *snap_sha_arg, '--session-clients', *join_base, '--out', base, *coverage])
+                  *stage_so_arg, '--snapshot', args.snapshot.resolve(), *snap_sha_arg, '--session-clients', *join_base, '--no-manifest',
+                  '--out', base, *coverage])
     if session_data and not joiner:   # a joiner's base boots the join save (its package carries the session's state)
-        bind_session_save(base, args.snapshot, session_data, snapshot_sha=args.snapshot_sha)
+        bind_session_save(base, args.snapshot, session_data, snapshot_sha=args.snapshot_sha,
+                          fallback_sha=snap_sha)
     elif session_data:                           # ...with the session's own fixture and watch list
         bind_session_joiner(base, session_data)
     cmd = [DEV / 'native_gate_players.py', 'overlay', '--base', base, '--out', out, '--gate-dll', primary_gate,
            '--probe', DEV / 'native_gate_probe.lua', '--players', str(args.players), '--mode', args.mode, '--source', 'stock',
-           '--defaults-only', '--set', f'native_gate_pilot_window={{{WINDOW_START},{end}}}']   # --defaults-only takes no --window
+           '--defaults-only', '--no-manifest', '--set', f'native_gate_pilot_window={{{WINDOW_START},{end}}}']   # --defaults-only takes no --window
     if relations:
         cmd += ['--relations', relations]
     for item in filter(None, companies.split(',')):
@@ -874,7 +963,7 @@ def main(argv=None):
               'players': args.players, 'mode': args.mode, 'minutes': args.minutes, 'full_logs': args.full_logs,
               'lua_block': args.lua_block, 'set': list(args.set), 'open': opened, 'rejoin': rejoined, 'join_mode': args.join_mode,
               'window': [WINDOW_START, end], 'gate_dll_sha': sha256(primary_out),
-              'snapshot_sha': args.snapshot_sha or sha256(args.snapshot), 'session': session_data, 'mixed_platform': mixed_platform,
+              'snapshot_sha': snap_sha, 'session': session_data, 'mixed_platform': mixed_platform,
               'save_every': save_ticks / (60 * TICK_HZ)}
     if (out / 'native/libx4lan_gate_64.so').is_file():
         recipe['gate_so_sha'] = sha256(out / 'native/libx4lan_gate_64.so')

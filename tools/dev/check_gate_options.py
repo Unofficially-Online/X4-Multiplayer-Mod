@@ -23,10 +23,18 @@ ROOT = Path(__file__).resolve().parents[2]
 NAMED = {'REQUEST_OPTION': 1 << 52, 'SOLVER_OPTION': 1 << 50, 'REGISTRY_MD_BIT': 1 << 51}
 
 
+_OPTION_BITS_CACHE = None
+_RULES_CACHE = None
+
+
 def option_bits():
+    global _OPTION_BITS_CACHE
+    if _OPTION_BITS_CACHE is not None:
+        return _OPTION_BITS_CACHE
     probe = (ROOT/'tools/dev/native_gate_probe.lua').read_text()
     block = probe[probe.index('local options=(cfg.native_gate_serial_pathing'):probe.index('-- Before start/boot; a reloaded UI repeats the identical configuration.')]
-    return [(k, int(v)) for k, v in re.findall(r'cfg\.(native_gate_\w+) and (\d+)', block)]
+    _OPTION_BITS_CACHE = [(k, int(v)) for k, v in re.findall(r'cfg\.(native_gate_\w+) and (\d+)', block)]
+    return _OPTION_BITS_CACHE
 
 
 def c_text(tokens):
@@ -42,6 +50,9 @@ def c_text(tokens):
 def rules():
     """(rule, Python expression) of each term of lua_boot's refusal in core/gate.c, the condition
     if(!boot_option_mask_valid(options) || RULE || RULE ...), read from its tokens (its line layout does not matter)."""
+    global _RULES_CACHE
+    if _RULES_CACHE is not None:
+        return _RULES_CACHE
     engine = ROOT/'src/native/engine'
     source = re.sub(r'^#include "(core/gate/\w+\.h)"$', lambda m: (engine/m.group(1)).read_text(),
                     (engine/'core/gate.c').read_text(), flags=re.M)   # the unit with its parts (core/gate/)
@@ -68,6 +79,7 @@ def rules():
         expr = expr.replace('&&', ' and ').replace('||', ' or ').replace('!(', 'not (')
         for name, value in NAMED.items(): expr = expr.replace(name, str(value))
         result.append((line, expr))
+    _RULES_CACHE = result
     return result
 
 
@@ -1572,10 +1584,10 @@ def check_effective(config_text):
     return options, failures
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('config', type=Path, help='config.lua or config.lua.append')
-    args = p.parse_args()
+    args = p.parse_args(argv)
     options, failures, report = check_report(args.config.read_text())
     print(f'options={options}')
     if report and report.get('bare'):
@@ -1585,7 +1597,7 @@ def main():
         for key, why, _ in report['skipped']:
             print('DEFAULT_SKIPPED', key, '->', why)
     for f in failures: print('REFUSED by rule:', f['rule'], '->', ', '.join(map(str, f['bits'])))
-    sys.exit(1 if failures else 0)
+    return 1 if failures else 0
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__': sys.exit(main())

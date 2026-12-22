@@ -8,7 +8,9 @@
   SHA-256 and against each other, the recipe checked to be data only, and the overlay built here from it with this
   kit's own gate DLL and Lua (tools/build_play_overlay.py). Nothing a host sends is run."""
 from dataclasses import dataclass
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,11 @@ import subprocess
 import sys
 import threading
 import time
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_SHA256_CACHE_LOCK = threading.Lock()
+_SHA256_CACHE = {}   # (resolved_str, size, mtime_ns) -> hex_digest
+_SHA256_CACHE_MAX = 128
 
 from . import linuxplat, lobby, perflog, session
 
@@ -119,11 +126,28 @@ def failure_lines(title, error):
 
 
 def sha256_file(path):
+    p = Path(path)
+    try:
+        st = p.stat()
+        key = (str(p.resolve()), st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key is not None:
+        with _SHA256_CACHE_LOCK:
+            cached = _SHA256_CACHE.get(key)
+        if cached is not None:
+            return cached
     digest = hashlib.sha256()
-    with open(path, 'rb') as source:
+    with open(p, 'rb') as source:
         for block in iter(lambda: source.read(1 << 20), b''):
             digest.update(block)
-    return digest.hexdigest()
+    out = digest.hexdigest()
+    if key is not None:
+        with _SHA256_CACHE_LOCK:
+            if len(_SHA256_CACHE) >= _SHA256_CACHE_MAX:
+                _SHA256_CACHE.clear()
+            _SHA256_CACHE[key] = out
+    return out
 
 
 @dataclass
@@ -1932,15 +1956,18 @@ def check_session_files(folder, own_dll_sha, expected=None, kit=None):
     repacked_save_sha = None
     if expected and SESSION_SAVE in expected:
         repacked_save_sha = expected[SESSION_SAVE].get('repacked_sha256')
+    file_shas = {}
     for name in SESSION_FILES:
         if not (folder / name).is_file():
             raise KitError(f'the host\'s {name} is missing')
         if expected and name in expected:
             want_sha = repacked_save_sha if (name == SESSION_SAVE and repacked_save_sha) else expected[name].get('sha256')
-            if sha256_file(folder / name) != want_sha:
+            got = sha256_file(folder / name)
+            file_shas[name] = got
+            if got != want_sha:
                 raise KitError(f'the host\'s {name} does not match its SHA-256')
     recipe = validate_recipe(read_json(folder / RECIPE))
-    save_sha = sha256_file(folder / SESSION_SAVE)
+    save_sha = file_shas.get(SESSION_SAVE) or sha256_file(folder / SESSION_SAVE)
     effective_save_sha = recipe['snapshot_sha'] if (repacked_save_sha and save_sha == repacked_save_sha) else save_sha
     if recipe['snapshot_sha'] != effective_save_sha:
         raise KitError('the host\'s session save is not the one its recipe was built for')
@@ -2127,17 +2154,44 @@ def build_overlay(recipe, save, gate_dll, out, progress=None, log=print, run=Non
     if recipe.get('session') is not None:
         session_json = out.parent / 'build-session.json'   # as hotjoin.build_joiner_overlay writes it
         session_json.write_text(json.dumps(recipe['session'], indent=1, sort_keys=True) + '\n', encoding='utf-8')
-    command = [sys.executable, str(session.ROOT / 'tools' / 'build_play_overlay.py'),
-               *overlay_arguments(recipe, Path(save).resolve(), Path(gate_dll).resolve(), out.resolve(),
-                                  session_json.resolve() if session_json else None)]   # it runs in session.ROOT
+    args = overlay_arguments(recipe, Path(save).resolve(), Path(gate_dll).resolve(), out.resolve(),
+                             session_json.resolve() if session_json else None)   # it runs in session.ROOT
     log(f'netplay: building the overlay in {out}')
     if progress:
         progress(0.1)
-    run = run or subprocess.run   # looked up now, so that a test's patch of subprocess applies
-    result = run(command, cwd=session.ROOT, capture_output=True, text=True)
-    if result.returncode:
-        log((result.stdout or '')[-2000:] + (result.stderr or '')[-2000:])
-        raise KitError(f'The overlay for this game could not be built here ({result.returncode}).')
+    if run is None and subprocess.run is _ORIG_SUBPROCESS_RUN:
+        tools_dir = str(session.ROOT / 'tools')
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import build_play_overlay
+        buf_out, buf_err = io.StringIO(), io.StringIO()
+        code = 0
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(session.ROOT)
+            with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+                rc = build_play_overlay.main(args)
+                code = int(rc) if isinstance(rc, int) else 0
+        except SystemExit as exc:
+            if exc.code is None:
+                code = 0
+            elif isinstance(exc.code, int):
+                code = exc.code
+            else:
+                buf_err.write(str(exc.code) + '\n')
+                code = 1
+        finally:
+            os.chdir(old_cwd)
+        if code:
+            log(buf_out.getvalue()[-2000:] + buf_err.getvalue()[-2000:])
+            raise KitError(f'The overlay for this game could not be built here ({code}).')
+    else:
+        command = [sys.executable, str(session.ROOT / 'tools' / 'build_play_overlay.py'), *args]
+        run = run or subprocess.run   # looked up now, so that a test's patch of subprocess applies
+        result = run(command, cwd=session.ROOT, capture_output=True, text=True)
+        if result.returncode:
+            log((result.stdout or '')[-2000:] + (result.stderr or '')[-2000:])
+            raise KitError(f'The overlay for this game could not be built here ({result.returncode}).')
     if progress:
         progress(1.0)
     return out

@@ -29,6 +29,7 @@ with the .gz's SHA-256 and size (what x4ls continue checks the file against) and
 xml_sha256 (what the clients' hashes are). A run's end waits for the gzips still running (Collector.finish). The hot-join
 save (save/mpjoin) is X4's compressed save, not one of these.
 """
+from concurrent.futures import ThreadPoolExecutor
 import errno
 import gzip
 import hashlib
@@ -39,10 +40,12 @@ import queue
 import re
 import secrets
 import shutil
+import struct
 import sys
 import threading
 import time
 from urllib.parse import unquote
+import zlib
 
 from . import perflog
 
@@ -379,6 +382,174 @@ def _needs_xml_name_patch(path, description):
     return changed
 
 
+# Parallel single-member RFC 1952 gzip (pigz algorithm): 4 MiB plain blocks compressed concurrently in C zlib
+# (GIL-released) using raw DEFLATE + Z_SYNC_FLUSH, joined into ONE standard gzip member with GF(2) crc32_combine.
+_PAR_GZIP_BLOCK = 4 * 1024 * 1024
+_PAR_GZIP_MIN_WORKERS = 2
+_PAR_GZIP_MAX_WORKERS = 4
+_GZIP_HEADER_FAST = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x04\xff'
+_GZIP_HEADER_DEFAULT = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff'
+_DEFLATE_EMPTY_FINAL = b'\x03\x00'
+
+
+def _gf2_matrix_times(mat, vec):
+    acc = 0
+    idx = 0
+    while vec:
+        if vec & 1:
+            acc ^= mat[idx]
+        vec >>= 1
+        idx += 1
+    return acc
+
+
+def _gf2_matrix_square(mat):
+    return [_gf2_matrix_times(mat, row) for row in mat]
+
+
+def _crc32_zeros_matrix(n_bytes):
+    """Precompute the GF(2) 32x32 shift matrix for advancing CRC-32 across exactly `n_bytes` zero bytes."""
+    odd = [0xEDB88320] + [1 << i for i in range(31)]
+    even = _gf2_matrix_square(odd)
+    odd = _gf2_matrix_square(even)
+    mat = [1 << i for i in range(32)]
+    n = n_bytes
+    while n:
+        even = _gf2_matrix_square(odd)
+        if n & 1:
+            mat = [_gf2_matrix_times(even, row) for row in mat]
+        n >>= 1
+        if not n:
+            break
+        odd = _gf2_matrix_square(even)
+        if n & 1:
+            mat = [_gf2_matrix_times(odd, row) for row in mat]
+        n >>= 1
+    return mat
+
+
+_CRC_BLOCK_MATRIX = _crc32_zeros_matrix(_PAR_GZIP_BLOCK)
+
+
+def _crc32_combine(crc1, crc2, len2):
+    """Combine two IEEE 802.3 CRC-32 values over consecutive byte streams (zlib crc32_combine)."""
+    if len2 <= 0:
+        return crc1 & 0xFFFFFFFF
+    if len2 == _PAR_GZIP_BLOCK:
+        return (_gf2_matrix_times(_CRC_BLOCK_MATRIX, crc1 & 0xFFFFFFFF) ^ (crc2 & 0xFFFFFFFF)) & 0xFFFFFFFF
+    odd = [0xEDB88320] + [1 << i for i in range(31)]
+    even = _gf2_matrix_square(odd)
+    odd = _gf2_matrix_square(even)
+    c1 = crc1 & 0xFFFFFFFF
+    n = len2
+    while True:
+        even = _gf2_matrix_square(odd)
+        if n & 1:
+            c1 = _gf2_matrix_times(even, c1)
+        n >>= 1
+        if n == 0:
+            break
+        odd = _gf2_matrix_square(even)
+        if n & 1:
+            c1 = _gf2_matrix_times(odd, c1)
+        n >>= 1
+        if n == 0:
+            break
+    return (c1 ^ (crc2 & 0xFFFFFFFF)) & 0xFFFFFFFF
+
+
+def _compress_raw_deflate_block(data, level):
+    comp = zlib.compressobj(level, zlib.DEFLATED, -zlib.MAX_WBITS)
+    compressed = comp.compress(data) + comp.flush(zlib.Z_SYNC_FLUSH)
+    return compressed, zlib.crc32(data) & 0xFFFFFFFF, len(data)
+
+
+def _parallel_gzip_write(plain_chunks, raw_out, level=1, workers=None):
+    """Write a 100% standard single-member RFC 1952 gzip stream from an iterable of uncompressed byte chunks.
+    Compresses 2 MiB blocks concurrently in C zlib (GIL released) and combines CRC-32 via GF(2) matrix math."""
+    out = _Hashing(raw_out)
+    header = _GZIP_HEADER_FAST if level <= 1 else _GZIP_HEADER_DEFAULT
+    out.write(header)
+    n_workers = workers or min(_PAR_GZIP_MAX_WORKERS, max(_PAR_GZIP_MIN_WORKERS, (os.cpu_count() or 2)))
+    buf = bytearray()
+    total_crc = 0
+    total_len = 0
+    pending = []
+    max_inflight = n_workers * 2
+
+    def drain(limit):
+        nonlocal total_crc, total_len
+        while len(pending) > limit:
+            compressed, block_crc, block_len = pending.pop(0).result()
+            out.write(compressed)
+            total_crc = _crc32_combine(total_crc, block_crc, block_len)
+            total_len += block_len
+
+    with ThreadPoolExecutor(max_workers=n_workers, thread_name_prefix='x4ls-gz') as pool:
+        for piece in plain_chunks:
+            if not piece:
+                continue
+            buf.extend(piece)
+            while len(buf) >= _PAR_GZIP_BLOCK:
+                block = bytes(buf[:_PAR_GZIP_BLOCK])
+                del buf[:_PAR_GZIP_BLOCK]
+                pending.append(pool.submit(_compress_raw_deflate_block, block, level))
+                drain(max_inflight)
+        if buf:
+            if not pending:
+                # Small payload (< 2 MiB): single direct raw-deflate block with Z_FINISH (no pool wait).
+                block = bytes(buf)
+                comp = zlib.compressobj(level, zlib.DEFLATED, -zlib.MAX_WBITS)
+                out.write(comp.compress(block) + comp.flush(zlib.Z_FINISH))
+                total_crc = zlib.crc32(block) & 0xFFFFFFFF
+                total_len = len(block)
+                out.write(struct.pack('<II', total_crc, total_len & 0xFFFFFFFF))
+                return out
+            pending.append(pool.submit(_compress_raw_deflate_block, bytes(buf), level))
+        drain(0)
+    out.write(_DEFLATE_EMPTY_FINAL)
+    out.write(struct.pack('<II', total_crc & 0xFFFFFFFF, total_len & 0xFFFFFFFF))
+    return out
+
+
+def _iter_decompressed_patched(path, description):
+    """Stream uncompressed bytes from a .gz file, patching <save name="..."/> in the first chunk."""
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    head_buf = bytearray()
+    head_patched = False
+    with open(path, 'rb') as source:
+        while True:
+            raw = source.read(1 << 20)
+            if not raw:
+                break
+            plain = dec.decompress(raw)
+            if not plain:
+                continue
+            if not head_patched:
+                head_buf.extend(plain)
+                if len(head_buf) < 4096:
+                    continue
+                patched, changed = _patch_xml_head(bytes(head_buf), description)
+                head_buf.clear()
+                head_patched = True
+                if not changed:
+                    return
+                yield patched
+            else:
+                yield plain
+    rem = dec.flush()
+    if not head_patched:
+        if rem:
+            head_buf.extend(rem)
+        if head_buf:
+            patched, changed = _patch_xml_head(bytes(head_buf), description)
+            if not changed:
+                return
+            yield patched
+    elif rem:
+        yield rem
+
+
 def patch_save_xml_name(path, description, level=1):
     """Rewrite <info><save name="..."/> inside an X4 save (.xml or .xml.gz) atomically.
     Returns (path, sha256, bytes) when modified, or None if the file is not X4 save XML or already matches."""
@@ -390,16 +561,8 @@ def patch_save_xml_name(path, description, level=1):
     part = path.with_name(path.name + '.retag.part')
     try:
         if path.name.endswith('.gz'):
-            with gzip.open(path, 'rb') as source, open(part, 'wb') as raw:
-                out = _Hashing(raw)
-                with gzip.GzipFile(filename='', fileobj=out, mode='wb', compresslevel=level, mtime=0) as z:
-                    head = source.read(4096)
-                    patched, changed = _patch_xml_head(head, description)
-                    if not changed:
-                        return None
-                    z.write(patched)
-                    for block in iter(lambda: source.read(1 << 20), b''):
-                        z.write(block)
+            with open(part, 'wb') as raw:
+                out = _parallel_gzip_write(_iter_decompressed_patched(path, description), raw, level=level)
                 raw.flush()
                 os.fsync(raw.fileno())
         else:
@@ -416,7 +579,7 @@ def patch_save_xml_name(path, description, level=1):
                 os.fsync(raw.fileno())
         os.replace(part, path)
         return path, out.digest.hexdigest(), out.bytes
-    except (OSError, EOFError, ValueError):
+    except (OSError, EOFError, ValueError, zlib.error):
         try:
             part.unlink(missing_ok=True)
         except OSError:
@@ -431,18 +594,25 @@ def gzip_save(path, level=6, description=None):
     path = Path(path)
     target = path.with_name(path.name + '.gz')
     part = path.with_name(path.name + '.gz.part')
-    with open(path, 'rb') as source, open(part, 'wb') as raw:
-        out = _Hashing(raw)
-        with gzip.GzipFile(filename='', fileobj=out, mode='wb', compresslevel=level, mtime=0) as z:
-            head = source.read(4096)
-            if description:
-                head, _ = _patch_xml_head(head, description)
-            if head:
-                z.write(head)
-            for block in iter(lambda: source.read(1 << 20), b''):
-                z.write(block)
-        raw.flush()
-        os.fsync(raw.fileno())
+
+    def _iter_plain(source):
+        head = source.read(4096)
+        if description:
+            head, _ = _patch_xml_head(head, description)
+        if head:
+            yield head
+        for block in iter(lambda: source.read(1 << 20), b''):
+            yield block
+
+    with open(path, 'rb') as source:
+        try:
+            with open(part, 'wb') as raw:
+                out = _parallel_gzip_write(_iter_plain(source), raw, level=level)
+                raw.flush()
+                os.fsync(raw.fileno())
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
     os.replace(part, target)
     try:
         path.unlink()

@@ -217,14 +217,23 @@ def ship_cover_slots(out):
     ship_timelines(out)
 
 
+_TIMELINE_MODULES = None
+
+
 def ship_timelines(out):
     """The Timelines rewards' MD (native_gate_timelines.py): X4LAN_Timelines and each slot's X4LAN_TimelinesP<k>; and the
     research a player earns, each slot 2..8's X4LAN_ResearchP<k> (native_gate_research_unlocks.py)."""
-    import importlib.util
-    for name in ('native_gate_timelines', 'native_gate_research_unlocks'):
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+    global _TIMELINE_MODULES
+    if _TIMELINE_MODULES is None:
+        import importlib.util
+        mods = []
+        for name in ('native_gate_timelines', 'native_gate_research_unlocks'):
+            spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            mods.append(module)
+        _TIMELINE_MODULES = tuple(mods)
+    for module in _TIMELINE_MODULES:
         module.ship(out)
 
 
@@ -315,16 +324,58 @@ CLIENT_LOCAL_KEYS = list(TABLE['client_local'])
 PLATFORM_EQUIV_KEYS = list(TABLE['platform_equiv'])
 
 
+_SRC_BYTES_CACHE = {}
+_WRITTEN_INO_CACHE = {}   # (st_dev, st_ino, st_size, st_mtime_ns) -> src_key
+
+
+def _read_src_bytes(src):
+    key = str(src)
+    cached = _SRC_BYTES_CACHE.get(key)
+    if cached is not None:
+        return cached
+    data = src.read_bytes()
+    _SRC_BYTES_CACHE[key] = data
+    return data
+
+
+def _link_or_write(src, dst):
+    """Write static overlay file `src` into `dst` if missing or differing (never hardlinks to repo source)."""
+    src_key = str(src)
+    data = _read_src_bytes(src)
+    if dst.is_file():
+        try:
+            st = dst.stat()
+            ino_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) if st.st_ino else None
+            if ino_key is not None and _WRITTEN_INO_CACHE.get(ino_key) == src_key:
+                return
+            if st.st_size == len(data) and dst.read_bytes() == data:
+                if ino_key is not None:
+                    _WRITTEN_INO_CACHE[ino_key] = src_key
+                return
+            dst.unlink()
+        except OSError:
+            pass
+    else:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(data)
+    try:
+        st = dst.stat()
+        if st.st_ino:
+            if len(_WRITTEN_INO_CACHE) > 4096:
+                _WRITTEN_INO_CACHE.clear()
+            _WRITTEN_INO_CACHE[(st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)] = src_key
+    except OSError:
+        pass
+
+
 def ship_md(out):
     """Copies the default stack's MD scripts and the stock MD/AI script patches only (a Linux bundle of a mixed session:
     X4 loads an extension's md/ and aiscripts/ on every platform, and the patches change what every client runs)."""
     source = LUA.parent
     for name in MD_FILES:
-        (out/name).parent.mkdir(parents=True, exist_ok=True)
-        (out/name).write_bytes((source/Path(name).name).read_bytes())
+        _link_or_write(source/Path(name).name, out/name)
     for name, patch in MD_PATCHES.items():
-        (out/name).parent.mkdir(parents=True, exist_ok=True)
-        (out/name).write_bytes((source/patch).read_bytes())
+        _link_or_write(source/patch, out/name)
     ship_cover_slots(out)
 
 
@@ -333,11 +384,9 @@ def ship_files(out, ui_files):
     module first, then the default adapters, then the overlay's own entries (each once)."""
     source = LUA.parent
     for name in UI_FILES + MD_FILES:
-        (out/name).parent.mkdir(parents=True, exist_ok=True)
-        (out/name).write_bytes((source/Path(name).name).read_bytes())
+        _link_or_write(source/Path(name).name, out/name)
     for name, patch in MD_PATCHES.items():
-        (out/name).parent.mkdir(parents=True, exist_ok=True)
-        (out/name).write_bytes((source/patch).read_bytes())
+        _link_or_write(source/patch, out/name)
     ship_cover_slots(out)
     rest = [name for name in ui_files if name not in UI_FILES]
     return list(UI_FILES) + rest

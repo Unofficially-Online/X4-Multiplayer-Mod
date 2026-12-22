@@ -27,6 +27,8 @@ worker build; reports/LOCKSTEP-FAST-JOIN-20261123.txt), and fjm1 waited 24 s and
 native folder, and the ready file (native/join-ready.lua) names both SHA-256 for the probe (EarlyJoin).
 """
 from dataclasses import dataclass
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -37,6 +39,8 @@ import subprocess
 import sys
 import threading
 import time
+
+_ORIG_SUBPROCESS_RUN = subprocess.run
 
 from . import game, joinfiles, perflog, profile
 
@@ -454,16 +458,38 @@ def build_joiner_overlay(host_overlay, save, package, package_sha, out, log=prin
     if recipe.get('session'):
         session = Path(out).parent / 'session.json'   # the session's per-player starts, as the host built them
         session.write_text(json.dumps(recipe['session'], indent=1, sort_keys=True) + '\n', encoding='utf-8')
-    cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py'),
-           *tools.joiner_command(recipe, save, dll, out, package, package_sha, session)]
+    overlay_args = tools.joiner_command(recipe, save, dll, out, package, package_sha, session)
     log(f'joiner overlay: {out}')
     with perflog.span('join', 'overlay_prepare', early=(package is None)):
-        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    if result.returncode:
-        sys.stdout.write(result.stdout[-3000:])
-        sys.stderr.write(result.stderr[-3000:])
-        raise SystemExit(f'the joiner overlay was refused ({result.returncode})')
-    line = next((l for l in result.stdout.splitlines() if l.startswith('joiner: ')), '')
+        if subprocess.run is _ORIG_SUBPROCESS_RUN:
+            buf_out, buf_err = io.StringIO(), io.StringIO()
+            code = 0
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(ROOT)
+                with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+                    rc = tools.main(overlay_args)
+                    code = int(rc) if isinstance(rc, int) else 0
+            except SystemExit as exc:
+                if exc.code is None:
+                    code = 0
+                elif isinstance(exc.code, int):
+                    code = exc.code
+                else:
+                    buf_err.write(str(exc.code) + '\n')
+                    code = 1
+            finally:
+                os.chdir(old_cwd)
+            stdout_text, stderr_text = buf_out.getvalue(), buf_err.getvalue()
+        else:
+            cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py'), *overlay_args]
+            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            code, stdout_text, stderr_text = result.returncode, result.stdout, result.stderr
+    if code:
+        sys.stdout.write(stdout_text[-3000:])
+        sys.stderr.write(stderr_text[-3000:])
+        raise SystemExit(f'the joiner overlay was refused ({code})')
+    line = next((l for l in stdout_text.splitlines() if l.startswith('joiner: ')), '')
     if line:
         log(line)
     return Path(out), recipe

@@ -66,6 +66,7 @@ solver, so calm slots 2..N cannot be flown (live pf3/pc3: s2/s3 applied 0, no_so
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -886,7 +887,21 @@ def build_overlay(args):
     probe = Path(args.probe) if args.probe else base/'ui/native_gate_probe.lua'
     if 'X4LAN_NATIVE_PLAYER_IDENTITY' not in probe.read_text(encoding='utf-8'):
         raise ValueError(f'{probe} has no player identity hook; pass --probe tools/dev/native_gate_probe.lua')
-    shutil.copytree(base, out, ignore=shutil.ignore_patterns('x4lane-manifest.json'))
+    ignore = ['x4lane-manifest.json']
+    if args.gate_dll:
+        ignore.append('x4lan_gate_64.dll')
+    _mutable = {'config.lua.append', 'ui.xml.files'}
+
+    def _copy_base_entry(src, dst):
+        if Path(src).name not in _mutable:
+            try:
+                os.link(src, dst)
+                return dst
+            except OSError:
+                pass
+        return shutil.copy2(src, dst)
+
+    shutil.copytree(base, out, ignore=shutil.ignore_patterns(*ignore), copy_function=_copy_base_entry)
     session_start.write_story_files(out, stories, plots, ready)
     if milestone_session:
         (out/milestones.MD_FILE).parent.mkdir(parents=True, exist_ok=True)
@@ -904,35 +919,58 @@ def build_overlay(args):
         # MD without story watches: a person's saves only.
         (out/milestones.MD_FILE).parent.mkdir(parents=True, exist_ok=True)
         (out/milestones.MD_FILE).write_text(milestones.milestones_md([], (), args.players), encoding='utf-8')
+    def _replace_copy(src, dst):
+        dst = Path(dst)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists():
+            try:
+                if os.path.samefile(src, dst):
+                    return
+                dst.unlink()
+            except OSError:
+                pass
+        shutil.copy2(src, dst)
+
     if args.gate_dll:
         gate_src = Path(args.gate_dll)
         gate_dest = 'libx4lan_gate_64.so' if gate_src.suffix.lower() == '.so' else 'x4lan_gate_64.dll'
-        shutil.copy2(gate_src, out / 'native' / gate_dest)
+        dll_dst = out / 'native' / gate_dest
+        dll_dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if dll_dst.exists() and os.path.samefile(gate_src, dll_dst):
+                pass
+            else:
+                if dll_dst.exists():
+                    dll_dst.unlink()
+                try:
+                    os.link(gate_src, dll_dst)
+                except OSError:
+                    shutil.copy2(gate_src, dll_dst)
+        except OSError:
+            shutil.copy2(gate_src, dll_dst)
     if args.probe:
-        shutil.copy2(args.probe, out/'ui/native_gate_probe.lua')
+        _replace_copy(args.probe, out/'ui/native_gate_probe.lua')
     added = list(MUX_FILES + IDENTITY_FILES)
-    shutil.copy2(ROOT/'tools/dev/native_gate_player_identity.xml', out/'md/native_gate_player_identity.xml')
+    _replace_copy(ROOT/'tools/dev/native_gate_player_identity.xml', out/'md/native_gate_player_identity.xml')
     # A start's standings arrive quietly: two stock cues get one condition each (X4's own diff loading; our lines only).
     for name, source in session_defaults.MD_PATCHES.items():
-        (out/name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT/'tools/dev'/source, out/name)
+        _replace_copy(ROOT/'tools/dev'/source, out/name)
     if args.ui_replay is not None:
         added += UI_REPLAY_FILES
         if args.ui_replay_fleet or args.ui_replay_min_hull is not None or args.ui_guard or \
                 {'events', 'missions', 'conversation'} & set(args.ui_replay.split(',')):
-            shutil.copy2(ROOT/'tools/dev/native_gate_ui_replay.xml', out/'md/native_gate_ui_replay.xml')   # fleet, MinHull, the guard's and missions' MD rows
+            _replace_copy(ROOT/'tools/dev/native_gate_ui_replay.xml', out/'md/native_gate_ui_replay.xml')   # fleet, MinHull, the guard's and missions' MD rows
         for name in session_defaults.BOT_MD_FILES:   # the bot rules' own MD (tools/dev/native_gate_bot_<name>.xml)
-            shutil.copy2(ROOT/'tools/dev'/Path(name).name, out/name)
+            _replace_copy(ROOT/'tools/dev'/Path(name).name, out/name)
     if orders is not None:
         added += ORDERS_FILES
-        shutil.copy2(ROOT/'tools/dev/native_gate_player_orders.xml', out/'md/native_gate_player_orders.xml')
+        _replace_copy(ROOT/'tools/dev/native_gate_player_orders.xml', out/'md/native_gate_player_orders.xml')
     if args.respawn is not None or args.death_suit:
-        shutil.copy2(ROOT/'tools/dev/native_gate_pilot_respawn.xml', out/RESPAWN_MD)
+        _replace_copy(ROOT/'tools/dev/native_gate_pilot_respawn.xml', out/RESPAWN_MD)
     if wallet_library(plan):
-        (out/POOL_LIBRARY).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(session_start.EXTENSION/POOL_LIBRARY, out/POOL_LIBRARY)
+        _replace_copy(session_start.EXTENSION/POOL_LIBRARY, out/POOL_LIBRARY)
     for name in added:
-        shutil.copy2(ROOT/'tools/dev'/Path(name).name, out/name)
+        _replace_copy(ROOT/'tools/dev'/Path(name).name, out/name)
     # Adapters load before the probe, which binds them while arming; a session overlay ships the default stack's files with
     # the defaults module first (the adapters read X4LAN_CONFIG while loading).
     entries = [e for e in files if e not in MUX_FILES + IDENTITY_FILES + ORDERS_FILES + UI_REPLAY_FILES]
@@ -947,9 +985,10 @@ def build_overlay(args):
     (out/'player-identity-plan.json').write_text(json.dumps(plan, indent=1, sort_keys=True) + '\n')
     if world:
         (out/'session.json').write_text(json.dumps(world, indent=1, sort_keys=True) + '\n')
-    manifest = {str(f.relative_to(out)).replace('\\', '/'): hashlib.sha256(f.read_bytes()).hexdigest()
-                for f in sorted(out.rglob('*')) if f.is_file()}
-    (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    if not getattr(args, 'no_manifest', False):
+        manifest = {str(f.relative_to(out)).replace('\\', '/'): hashlib.sha256(f.read_bytes()).hexdigest()
+                    for f in sorted(out.rglob('*')) if f.is_file()}
+        (out/'x4lane-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     return out, plan
 
 
@@ -1138,6 +1177,7 @@ def build_parser():
     overlay.add_argument('--gate-dll')
     overlay.add_argument('--probe')
     overlay.add_argument('--full-logs', dest='lean_logs', action='store_false')
+    overlay.add_argument('--no-manifest', action='store_true', help='internal: caller writes final x4lane-manifest.json')
     sub.add_parser('plan', parents=[common], help='print the identity plan, digest and expected lines')
     compare = sub.add_parser('compare', parents=[common], help='check client logs against the plan')
     compare.add_argument('logs', nargs='+')
