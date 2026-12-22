@@ -1254,7 +1254,7 @@ if cfg.native_gate_late_slots~=nil then
  local late,L=cfg.native_gate_late_slots,{ASK=4,HAND=12,made={},slots={}}
  assert(type(late)=='table','native_gate_late_slots must be {[k]=<16 hex digits>}')
  for k,saved in pairs(late) do
-  assert(type(k)=='number' and k%1==0 and k>=2 and k<=PILOT_SLOTS_MAX and type(saved)=='string' and #saved==16 and saved:match('^[0-9a-f]+$'),
+  assert(type(k)=='number' and k%1==0 and k>=1 and k<=PILOT_SLOTS_MAX and type(saved)=='string' and #saved==16 and saved:match('^[0-9a-f]+$'),
    'native_gate_late_slots: slot '..tostring(k))
   L.slots[#L.slots+1]=k
  end
@@ -1289,6 +1289,9 @@ if cfg.native_gate_late_slots~=nil then
     X4LAN_LATE_HULLS[late[k]]=id
     DebugError('[X4LAN] NATIVE_GATE LATE_HULL slot='..k..' saved='..late[k]..' runtime='..id..' tick='..tick)
    end
+  end
+  if late[1] and (tick==6 or tick==10 or tick==14 or tick==18 or tick==22 or tick==26 or tick==30) then
+   AddUITriggeredEvent('X4LAN_LateHulls','Seat1',{})
   end
  end
  -- A joiner (a drop-in or a rejoin of any player) starts past tick HAND: the map comes in its package. Providers restore

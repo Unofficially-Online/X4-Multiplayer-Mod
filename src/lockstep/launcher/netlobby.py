@@ -1318,15 +1318,17 @@ class LobbyBackend(netplay.Backend):
         from . import chatkeys
         return chatkeys.page_view(getattr(self.o, 'chat_key', None) or '', profile.profile_dir(self.game.profile_id))
 
-    def continue_session(self, saved, progress, cancelled, players=None, new_start=None, open_slots=()):
+    def continue_session(self, saved, progress, cancelled, players=None, new_start=None, open_slots=(),
+                         slot_cards=None, slot_starts=None, card_rules=None):
         """The session of a game continued from a save of this PC (netkit.milestone_session: x4ls continue, kept in the
         kit's sessions folder; no X4 runs for it). players: more than the save has (new players, who start with
         new_start, one start or {slot: start}; default the game's own start); open_slots: the new players who join while
-        the game runs."""
+        the game runs; slot_cards / slot_starts: per-slot custom starts chosen by joining players."""
         self.log(f"lobby: the game continues from {saved['save']}" + (f' with {players} players' if players else '')
                  + (f" (slot(s) {', '.join(map(str, open_slots))} join while it runs)" if open_slots else ''))
         return netkit.milestone_session(self.kit, saved['save'], players or saved['players'], tuple(open_slots), progress,
-                                        self.log, new_start=new_start, game=getattr(self.game, 'install', None))
+                                        self.log, new_start=new_start, game=getattr(self.game, 'install', None),
+                                        slot_cards=slot_cards, slot_starts=slot_starts, card_rules=card_rules)
 
     def prepare_ahead(self, saved):
         """The host's resync: the continued game of the desync save `saved` (savedgames entry) made now, beside the

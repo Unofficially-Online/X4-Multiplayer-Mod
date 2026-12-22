@@ -199,7 +199,7 @@ class OverlayLineTests(unittest.TestCase):
         milestones.check_continue(block)
         line = milestones.continue_lines(session)[0]
         self.assertTrue(line.endswith(',late={3}}'), line)
-        for bad in ([2], [3, 3], [4, 3], [9], 'x', []):
+        for bad in ([0], [3, 3], [4, 3], [9], 'x', []):
             with self.subTest(bad=bad), self.assertRaises(milestones.MilestoneError):
                 milestones.check_continue(dict(block, late=bad))
         with self.assertRaises(milestones.MilestoneError):   # a slot with a saved row is no new player
@@ -587,7 +587,7 @@ class ProbeLateTests(unittest.TestCase):
 
     def test_what_the_module_needs_is_checked_at_its_start(self):
         from lupa.luajit21 import LuaError
-        for change, text in (("cfg.native_gate_late_slots={[1]='7f4c415445000001'}", 'slot 1'),
+        for change, text in (("cfg.native_gate_late_slots={[0]='7f4c415445000000'}", 'slot 0'),
                              ("cfg.native_gate_late_slots={[3]='xyz'}", 'slot 3'),
                              ('cfg.native_gate_player_identity=false', 'player identity plan'),
                              ('cfg.native_gate_player_identity_plan={tick=10}', 'player identity plan'),

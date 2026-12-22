@@ -720,6 +720,28 @@ def hulls_md(spec, script=HULLS_SCRIPT, cue_name=HULLS_CUE, answer=None):
             _copies_md(made, key, slot, 'faction.player' if spec['mode'] != 'factions' else f"@$pools.$x4lan_player{int(key)}")
         if answer:
             ET.SubElement(made, 'raise_lua_event', {'name': f"'{script}.{answer}{int(key)}'", 'param': '$ship'})
+        if script == LATE_SCRIPT and int(key) == 1:
+            ET.SubElement(made, 'set_value', {'name': '$ship1', 'exact': '$ship'})
+            ET.SubElement(made, 'teleport_player', {'object': '$ship', 'control': 'true', 'instant': 'true', 'force': 'true'})
+            money = slot.get('money')
+            if isinstance(money, int) and money >= 0:
+                if spec.get('mode') == 'factions':
+                    ET.SubElement(made, 'reward_player', {'money': f'{money}Cr - player.money'})
+                elif money > 0:
+                    ET.SubElement(made, 'reward_player', {'money': f'{money}Cr'})
+            for item in slot.get('inventory') or ():
+                ET.SubElement(made, 'add_inventory', {'entity': 'player.entity', 'ware': f"ware.{item['ware']}",
+                                                      'exact': str(int(item['amount']))})
+            bps = slot.get('blueprints') or ()
+            if bps:
+                ET.SubElement(made, 'add_blueprints', {'wares': '[' + ', '.join(f'ware.{w}' for w in bps) + ']'})
+            if spec.get('mode') == 'factions':
+                for rel in slot.get('reputation') or ():
+                    val = '%g' % (int(rel['value']) / identity.VALUE_SCALE)
+                    ET.SubElement(made, 'set_faction_relation',
+                                  {'faction': 'faction.player', 'otherfaction': f"faction.{rel['faction']}", 'value': val})
+                    ET.SubElement(made, 'set_faction_relation',
+                                  {'faction': f"faction.{rel['faction']}", 'otherfaction': 'faction.player', 'value': val})
         ET.SubElement(made, 'debug_text', {'text': f"'[X4LAN] SESSION_HULL slot={key} gamestart={slot['gamestart']} "
                                                    "macro=%s zone=%s sector=%s owner=%s'.[$ship.macro.id, $ship.zone.macro.id, "
                                                    "$ship.sector.macro.id, $ship.owner.id]"})
@@ -731,6 +753,17 @@ def hulls_md(spec, script=HULLS_SCRIPT, cue_name=HULLS_CUE, answer=None):
         ET.SubElement(actions, 'debug_text', {'text': "'[X4LAN] SESSION_COPIES_ALL made=%s failed=%s'.[$copies.count, $copyfailed]"})
     if not own:
         ET.SubElement(actions, 'raise_lua_event', {'name': f"'{script}.Ready'", 'param': "if $failed == '' then $ships.count else -1"})
+        if script == LATE_SCRIPT and '1' in spec['slots']:
+            seat1 = ET.SubElement(root.find('cues'), 'cue', {'name': 'Seat1', 'instantiate': 'true'})
+            ET.SubElement(ET.SubElement(seat1, 'conditions'), 'event_ui_triggered',
+                          {'screen': f"'{script}'", 'control': "'Seat1'"})
+            s1_act = ET.SubElement(seat1, 'actions')
+            need1 = ET.SubElement(s1_act, 'do_if',
+                                  {'value': f"{cue_name}.$ship1? and @{cue_name}.$ship1.isoperational and player.occupiedship != {cue_name}.$ship1"})
+            ET.SubElement(need1, 'teleport_player',
+                          {'object': f'{cue_name}.$ship1', 'control': 'true', 'instant': 'true', 'force': 'true'})
+            ET.SubElement(need1, 'debug_text',
+                          {'text': f"'[X4LAN] LATE_HULL_SEAT1 ship=%s occupied=%s'.[{cue_name}.$ship1, player.occupiedship]"})
     else:   # the answer once player 1 pilots its new ship (the teleport takes some frames), or -1 after 60 s
         subs = ET.SubElement(cue, 'cues')
         # the teleport again every 3 s while the player is not at its helm (live 5 Dec: one teleport right after the
@@ -775,6 +808,15 @@ LATE_HULL_BASE = 0x7f4c415445000000   # 'LATE' + slot index (same placeholder sp
 def late_hull(k):
     """The placeholder saved ID of late slot k's hull (16 lowercase hex digits)."""
     return f'{LATE_HULL_BASE + int(k):016x}'
+
+
+def is_late_hull(saved):
+    """True when saved is a placeholder late_hull(k) ID (1..MAX_PLAYERS)."""
+    try:
+        value = int(str(saved), 16)
+    except ValueError:
+        return False
+    return LATE_HULL_BASE < value <= LATE_HULL_BASE + MAX_PLAYERS
 
 
 def late_slot_numbers(session):
@@ -879,11 +921,41 @@ def session_from_template(template_session, spec, snapshot_path):
     return out
 
 
+def _check_late_slot1(slot):
+    """Validate slot 1's optional late custom-start kit fields (money, inventory, blueprints, reputation)."""
+    money = slot.get('money')
+    if money is not None and (not isinstance(money, int) or isinstance(money, bool) or not 0 <= money <= identity.MONEY_MAX):
+        raise SessionError(f'late slot 1: invalid money {money!r}')
+    for item in slot.get('inventory') or ():
+        if (not isinstance(item, dict) or not NAME.fullmatch(str(item.get('ware') or ''))
+                or not isinstance(item.get('amount'), int) or isinstance(item.get('amount'), bool)
+                or not 1 <= item['amount'] <= identity.KIT_AMOUNT_MAX):
+            raise SessionError(f'late slot 1: invalid inventory item {item!r}')
+    for ware in slot.get('blueprints') or ():
+        if not isinstance(ware, str) or not NAME.fullmatch(ware):
+            raise SessionError(f'late slot 1: invalid blueprint {ware!r}')
+    for rel in slot.get('reputation') or ():
+        if (not isinstance(rel, dict) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}', str(rel.get('faction') or ''))
+                or not isinstance(rel.get('value'), int) or isinstance(rel.get('value'), bool)
+                or not -identity.VALUE_SCALE <= rel['value'] <= identity.VALUE_SCALE):
+            raise SessionError(f'late slot 1: invalid reputation {rel!r}')
+
+
 def late_slots_of(session):
     """{slot: session slot} of a session's late slots (top-level 'late_slots' or continue['late']), checked."""
     late = late_slot_numbers(session)
     out = {}
     for k in late:
+        if k == 1:
+            slot = (session or {}).get('late_slot1')
+            if not (isinstance(slot, dict) and isinstance(slot.get('hull'), dict)):
+                raise SessionError('late slot 1: no hull of its start in the session')
+            _check_hull(slot['hull'], 1)
+            if slot['hull'].get('near'):
+                raise SessionError('late slot 1: its start begins docked or on foot (a hull there needs a safe-position search)')
+            _check_late_slot1(slot)
+            out['1'] = slot
+            continue
         slot = (session.get('slots') or {}).get(str(k))
         if not (isinstance(slot, dict) and slot.get('late') is True and isinstance(slot.get('hull'), dict)):
             raise SessionError(f'late slot {k}: no hull of its start in the session')
@@ -900,7 +972,7 @@ def late_hulls_md(session):
     if not slots:
         return None
     label = "for one continued session's new players" if (session or {}).get('continue') else "for one session's late-spawned players"
-    return hulls_md({'slots': slots}, LATE_SCRIPT, LATE_CUE, LATE_ANSWER).replace(
+    return hulls_md({'slots': slots, 'mode': (session or {}).get('mode', 'coop')}, LATE_SCRIPT, LATE_CUE, LATE_ANSWER).replace(
         'for one session save capture', label)
 
 
@@ -923,10 +995,13 @@ def late_config_lines(session):
     if not slots:
         return []
     hulls = session.get('hulls') or {}
+    ids = {}
     for k in slots:
-        if not identity.saved(hulls.get(k) or ''):
+        saved = session.get('player_ship') if int(k) == 1 else hulls.get(k)
+        if not identity.saved(saved or ''):
             raise SessionError(f'late slot {k}: no placeholder hull ID')
-    return ['X4LAN_CONFIG.native_gate_late_slots = {' + ','.join(f"[{int(k)}]='{hulls[k]}'" for k in sorted(slots, key=int)) + '}']
+        ids[int(k)] = saved
+    return ['X4LAN_CONFIG.native_gate_late_slots = {' + ','.join(f"[{k}]='{ids[k]}'" for k in sorted(ids)) + '}']
 
 
 LEVEL_LOADOUT = re.compile(r'level_([1-9][0-9]?|100)')

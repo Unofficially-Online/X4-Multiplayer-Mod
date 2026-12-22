@@ -1957,7 +1957,7 @@ def join_running(o: JoinOptions, log=print):
 
 # Rows that end a capture at once: the capture script's own errors, a hull or seat that failed, an MD error of the
 # capture's fixture, hull or seat scripts (the lane tool's --fail-on of native_gate_session_start.capture_command).
-CAPTURE_FAIL = ('NATIVE_SNAPSHOT ERROR', 'SESSION_HULL_FAILED', 'Error in MD cue md.X4LAN_SessionHulls',
+CAPTURE_FAIL = ('NATIVE_SNAPSHOT ERROR', 'X4LS_AUTOSTART ERROR', 'SESSION_HULL_FAILED', 'Error in MD cue md.X4LAN_SessionHulls',
                 'Error in MD cue md.X4LAN_SessionSeat', 'Error in MD cue md.X4LAN_NativeGate')
 # MD errors of those scripts that leave the capture whole: a start ship's equipment mod X4 cannot place (more mods of a
 # kind than the hull has groups: x4ep1_gamestart_dlc_mini_02's bomber lists three shield mods; live 23 Nov its player-2

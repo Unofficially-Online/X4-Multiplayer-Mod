@@ -644,6 +644,7 @@ def bind_session_save(base, snapshot, session_data, snapshot_sha=None, write_man
     A session without a fixture (fixture_form 'none', x4ls new-session since 24 Nov) names none: the gate binds none."""
     sys.path.insert(0, str(DEV))
     import native_gate_scenarios as scenarios
+    import native_gate_session_start as session_start
     none = session_data.get('fixture_form') == 'none'
     ship = session_data.get('player_ship')
     fast_start = _fast_save_start(snapshot) if (none and isinstance(ship, str) and _HEX16_RE.fullmatch(ship)) else None
@@ -653,7 +654,7 @@ def bind_session_save(base, snapshot, session_data, snapshot_sha=None, write_man
         if session_data.get('fixture'):
             raise SystemExit("--session: a session without a fixture (fixture_form 'none') names fixture ships")
         eff_sha = snapshot_sha or fallback_sha or sha256(snapshot)
-        watch = [] if session_data.get('shipless') else [ship]
+        watch = [] if (session_data.get('shipless') or session_start.is_late_hull(ship)) else [ship]
         lines = [
             f'X4LAN_CONFIG.native_gate_snapshot_sha = "{eff_sha}"',
             'X4LAN_CONFIG.native_gate_snapshot_fixture = false',
@@ -688,6 +689,7 @@ def bind_session_joiner(base, session_data, write_manifest=True):
     names none."""
     sys.path.insert(0, str(DEV))
     import native_gate_scenarios as scenarios
+    import native_gate_session_start as session_start
     fixture = session_data.get('fixture')
     ship = session_data.get('player_ship')
     hexid = re.compile(r'[0-9a-f]{16}')
@@ -695,7 +697,7 @@ def bind_session_joiner(base, session_data, write_manifest=True):
     if (not isinstance(fixture, list) or (not fixture) != none or not all(isinstance(s, str) and hexid.fullmatch(s) for s in fixture)
             or not isinstance(ship, str) or not hexid.fullmatch(ship)):
         raise SystemExit('--session: session.json names no fixture and player ship')
-    watch = fixture + ([ship] if ship not in fixture and not session_data.get('shipless') else [])   # shipless: a placeholder
+    watch = fixture + ([ship] if ship not in fixture and not session_data.get('shipless') and not session_start.is_late_hull(ship) else [])   # shipless / late_slot1: a placeholder
     lines = ['X4LAN_CONFIG.native_gate_snapshot_fixture = ' + ('{' + ','.join(repr(s) for s in fixture) + '}' if fixture else 'false'),
              'X4LAN_CONFIG.native_gate_world_hash_watch = {' + ','.join(repr(s) for s in watch) + '}']
     if not fixture:   # the defaults table makes the false above absent: this key tells the probe

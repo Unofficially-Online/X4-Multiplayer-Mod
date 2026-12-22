@@ -53,6 +53,16 @@ def new_start_arg(text):
     return out
 
 
+def slot_map(texts, what, transform=str):
+    out = {}
+    for text in texts or ():
+        k, _, v = text.partition('=')
+        if not k.isdigit() or not v or int(k) in out:
+            raise SystemExit(f'{what} takes K=VALUE once per slot, not {text!r}')
+        out[int(k)] = transform(v)
+    return out
+
+
 def run_master(args):
     """x4ls master: the options as server.MasterOptions, then serve until stopped."""
     from ..master import server
@@ -425,6 +435,8 @@ def main(argv=None):
                          "picks with x4ls join --start); default: the game's own start")
     co.add_argument('--open', default='', metavar='K[,K...]',
                     help="with --players: these new players' slots start absent and are joined while the game runs (x4ls join)")
+    co.add_argument('--card', action='append', default=[], metavar='K=FILE',
+                    help="slot K starts fresh with this custom start card (editor XML or card JSON) on continue")
     co.add_argument('--gamedata', type=Path, help="this PC's unpacked game data (default: the launcher's tree of the X4 found, "
                                                   'unpacked once)')
     co.add_argument('--game', type=Path, help="this PC's X4 folder (default: Steam's libraries, then the folder chosen in "
@@ -479,7 +491,8 @@ def main(argv=None):
             session=getattr(args, 'session', None), keep_flight=getattr(args, 'keep_flight', False),
             players=getattr(args, 'players', None), new_start=new_start_arg(getattr(args, 'new_start', None)),
             open=open_slots_arg(getattr(args, 'open', '') if args.command == 'continue' else ''),
-            gamedata=getattr(args, 'gamedata', None), game=getattr(args, 'game', None)))
+            gamedata=getattr(args, 'gamedata', None), game=getattr(args, 'game', None),
+            slot_cards=slot_map(getattr(args, 'card', []), '--card', Path) if args.command == 'continue' else {}))
         print(json.dumps(result, indent=2))
         return 0 if result['outcome'] == 'ready' else 1
     if args.command == 'resume':

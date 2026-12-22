@@ -6,9 +6,9 @@ use x4::Address;
 use super::c_api::{self as c, Registry, Slot};
 use super::x4_needs as game;
 
-/// A new ship can only replace a placeholder for a player after the first.
+/// A new ship can replace a placeholder for any slot 1..count (including slot 1 on a re-hosted continue).
 const fn added_index(number: u32, count: u32, runtime: u64) -> Option<u32> {
-    if number < 2 || number > count || runtime == 0 {
+    if number < 1 || number > count || runtime == 0 {
         return None;
     }
     Some(number - 1)
@@ -39,7 +39,7 @@ pub fn made(number: u32, runtime: u64) -> bool {
 // The gate is a static library. Exercise the bounds in both builds alongside test_pilot_slot_made.
 const _: () = {
     assert!(added_index(0, 4, 1).is_none());
-    assert!(added_index(1, 4, 1).is_none());
+    assert!(matches!(added_index(1, 4, 1), Some(0)));
     assert!(added_index(5, 4, 1).is_none());
     assert!(added_index(3, 4, 0).is_none());
     assert!(matches!(added_index(2, 4, 1), Some(1)));
