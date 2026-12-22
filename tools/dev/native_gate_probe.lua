@@ -489,8 +489,8 @@ local kit_library_at={}   -- tick -> slot whose start blueprints and research go
 local slot_given={}
 if cfg.native_gate_join then
  local j=cfg.native_gate_join==true and {} or cfg.native_gate_join
- assert(type(j)=='table' and wire3 and cfg.native_gate_lookahead~='adaptive' and not cfg.native_gate_wire_crypto and not cfg.native_gate_peer_window,
-  'hot join needs the protocol 3 or 4 input wire, without adaptive lookahead, wire crypto or peer links')
+ assert(type(j)=='table' and wire3 and not cfg.native_gate_wire_crypto and not cfg.native_gate_peer_window,
+  'hot join needs the protocol 3, 4, or 5 input wire, without wire crypto or peer links')
  local save_mode=j.save or 'strict'
  assert(save_mode=='strict' or save_mode=='report','native_gate_join.save must be strict or report')
  join_joiner=j.joiner
