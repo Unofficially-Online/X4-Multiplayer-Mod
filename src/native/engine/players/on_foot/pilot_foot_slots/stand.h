@@ -144,6 +144,11 @@ static int pfslot_stand(unsigned k, double now, int place, int *placed) {
         int none = *(volatile int *)(X4B(pnat_base, PFSLOT_POSITION_NONE));
         memcpy(s->player + PFSLOT_POSITION, &none, 4);
     }
+    /* Standing clears the player's controlled-object entry even on paths without Controllable::ReleaseControl
+     * (docked stand-up and spacesuit boarding), so a walking player never falsely claims ship.controlled. */
+    if (pslot_vector_on && s->post < PSLOT_VEC_MAX - 1) {
+        s->vector[s->post] = NULL;
+    }
     fpc[PFSLOT_FPC_SEAT] = 0;
     s->player[PFOOT_PLAYER_FLAG] = 1;
     pfslot_bank_start(1); /* the live bank is slot k's in this scope */

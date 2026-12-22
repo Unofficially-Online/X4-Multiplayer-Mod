@@ -2035,7 +2035,7 @@ static void test_pres_ship_cockpit(void) {
     const pslot_slot saved_s2 = pslots[2];
     static unsigned char *region;
     if (!region) {
-        region = VirtualAlloc(NULL, 0x3900000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        region = VirtualAlloc(NULL, TEST_PNAT_REGION, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     }
     assert(region);
     pnat_base = region;

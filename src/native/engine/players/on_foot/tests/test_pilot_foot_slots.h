@@ -1013,12 +1013,14 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         char row[1024];
         assert(pfslot_status(row, sizeof(row)) &&
                strstr(row, " foot_slots=walking foot_slots_why=- foot_slots_hook=1/") &&
-               strstr(row, " fs2=1/7/2/2/1/2/") && strstr(row, " seat_clicks=2 walk_keys=1"));
+               strstr(row, " fs2=1/8/3/2/1/2/") && strstr(row, " seat_clicks=2 walk_keys=1"));
     }
     /* A docked ship's seat (16 Nov). Slot 2 walks; its ship is docked: the sit-down takes no controller, the seat is
      * 'docked'; the get-up from it releases nothing; the ship free again: the take, in its scope; and X4 ending C_2
      * itself (a docking: the destructor's entry hook) runs in slot 2's scope and leaves the seat docked. */
     {
+        const int vector_was = pslot_vector_on;
+        pslot_vector_on = 1;
         const LONG64 sat = f->sat, stood = f->stood;
         const unsigned takes = test_pslot_count('T'), releases = test_pslot_count('R');
         uint64_t tick = 22;
@@ -1031,7 +1033,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         test_pchair_count = 0;
         test_pchair_allocs = 0; /* the ship's own seat connection, tagged */
         assert(pslot_replay(tick) && !f->walking && !s->walking && s->docked && s->seated && !s->controller &&
-               f->sat == sat + 1 && pfslot_dock_sits == 1);
+               f->sat == sat + 1 && pfslot_dock_sits == 1 && s->vector[s->post] == s->ship);
         assert(test_pslot_count('T') == takes && *(int *)(p2 + PFSLOT_POSITION) == 0x77 &&
                test_pfslot_fpc[PFSLOT_FPC_SEAT] == 1 && pfslot_claim_ok(2));
         /* The chair at the docked sit-down: 7173f0's two events (the player's chair config, here the default 0x11, then
@@ -1058,13 +1060,14 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         pstk_slot_frames[1].tick = tick;
         pstk_slot_frames[1].r.events[0].value = 0; /* up from the docked seat */
         assert(pslot_replay(tick) && f->walking && s->walking && !s->docked && !s->controller &&
-               f->stood == stood + 1 && pfslot_dock_getups == 1);
+               f->stood == stood + 1 && pfslot_dock_getups == 1 && s->vector[s->post] == NULL);
         assert(test_pslot_count('R') == releases);
         tick = 24;
         stats.issued = tick;
         pstk_slot_frames[1].tick = tick;
         pstk_slot_frames[1].r.events[0].value = PFOOT_SEAT_CLICK; /* and down again */
-        assert(pslot_replay(tick) && !f->walking && s->docked && !s->controller);
+        assert(pslot_replay(tick) && !f->walking && s->docked && !s->controller &&
+               s->vector[s->post] == s->ship);
         assert(test_pchair_count == 4 && pchairs[2].posted == 2 &&
                test_pchair_rows[2].trigger == PCHAIR_CONFIG_DEFAULT &&
                test_pchair_rows[3].trigger == PCHAIR_ACTIVATE);
@@ -1072,6 +1075,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         assert(pfslot_undocked() && !s->docked && s->controller == test_pslot_c2 &&
                *(void ***)test_pslot_c2 == &s->vt.slots[0] && pfslot_dock_takes == 1 &&
                test_pslot_count('T') == takes + 1 && test_pslot_singleton() == p1);
+        pslot_vector_on = vector_was;
         /* X4 ends C_2 itself: in slot 2's scope, the seat docked, the canonical state back. */
         pslot_ctl_end_original = test_pslot_ctl_end;
         test_pslot_ctl_end_calls = 0;
@@ -1253,15 +1257,17 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
          * that post, its position in P_k, seated without a controller (docked set), no take; the undocking's take leaves it;
          * the pilot's position in the value is the pilot's seat as before; a value whose low byte is no seat click fails. */
         {
-            static unsigned char player[0x6c00], fpc[0x400];
-            unsigned char *player_was = t->player, *fpc_was = g->fpc;
+            static unsigned char player[0x6c00], fpc[0x400], ship[0x100];
+            unsigned char *player_was = t->player, *fpc_was = g->fpc, *ship_was = t->ship;
             int pilot = 0, at = 0;
             memcpy(&pilot, pnat_base + PSLOT_PILOT_POSITION, 4);
             const int gunner = pilot + 7;
             const LONG64 sits = pfslot_post_sits;
             memset(player, 0, sizeof(player));
             memset(fpc, 0, sizeof(fpc));
+            memset(ship, 0, sizeof(ship));
             t->player = player;
+            t->ship = ship;
             g->fpc = fpc;
             g->walking = 1;
             t->walking = 1;
@@ -1286,6 +1292,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             pfslot_failed = failed;
             pfoot_failed = foot_failed;
             t->player = player_was;
+            t->ship = ship_was;
             g->fpc = fpc_was;
             pfslot_post_sits = sits;
         }

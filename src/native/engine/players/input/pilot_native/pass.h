@@ -57,6 +57,7 @@ static int pnat_check(unsigned char *controller, const uint32_t *counter, const 
         int dead = pilot_slots[0].dead != 0;
         /* Slot 1 on foot (players/on_foot/pilot_foot.h): walking without a PlayerController, or seated. */
         if (pfoot_armed && !dead) {
+            unsigned char *prev_controller = pnat_controller;
             int foot = pfoot_check(stats.issued, controller, &pnat_controller, pnat_ship, pnat_flight_seen,
                                    pstk_flight);
             if (foot < 0) {
@@ -70,6 +71,20 @@ static int pnat_check(unsigned char *controller, const uint32_t *counter, const 
                     return pnat_fail_changed(controller, dead, 1);
                 }
                 return 1;
+            }
+            /* Deterministic same-ship new PlayerController adoption (e.g. bare UndockPlayerShip(false)
+             * after docked NPC conversation close): TakeControl -> ResetBank zeroes *PNAT_U8(PNAT_FLIGHT)
+             * on every client identically without firing a SPACE callback when SPACE is already registered.
+             * Reconcile flight control to 0 identically across all peers (as pveh_adopt does across ships)
+             * and re-edge SPACE on Client 1 when local controls remain active. */
+            if (foot == 0 && controller && controller != prev_controller && pnat_controller == controller) {
+                *PNAT_U8(PNAT_FLIGHT) = 0;
+                pnat_flight_seen = 0;
+                pstk_flight = 0;
+                pstk_flight_known = 1;
+                if (pstk_capturing && pstk_capture_slot == 1 && pstk_local_active == 1) {
+                    (void)pstk_record_event(PSTK_SPACE, 8, 1u);
+                }
             }
         }
         if (!dead && pnat_flight_seen != pstk_flight && !pfoot_flight_grace(stats.issued)) {

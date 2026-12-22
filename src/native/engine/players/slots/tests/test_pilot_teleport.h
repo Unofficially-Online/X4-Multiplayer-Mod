@@ -498,7 +498,7 @@ static struct {
     void *room, *offset;
     unsigned scope;
     void *singleton;
-} test_ptele_tps[4];
+} test_ptele_tps[8];
 static unsigned test_ptele_tp_count;
 static int test_ptele_may(void *player, void *target, unsigned char control, unsigned char one) {
     (void)player;
@@ -510,7 +510,7 @@ static int test_ptele_may(void *player, void *target, unsigned char control, uns
 static unsigned char test_ptele_teleport(void *player, void *target, unsigned char a, unsigned char b,
                                          unsigned char c, unsigned char d, double time, void *room,
                                          void *offset, unsigned char last) {
-    assert(test_ptele_tp_count < 4);
+    assert(test_ptele_tp_count < 8);
     test_ptele_tps[test_ptele_tp_count++] = (__typeof__(test_ptele_tps[0])){
             player, target, a, b, c, d, last, time, room, offset, pstk_scope_slot, test_pslot_singleton()};
     return 1;
@@ -1204,8 +1204,8 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             d->arrive = 1; /* an old-way arrival is no way home here */
             assert(pvehk_pass(k, take + 5) && !pstk_scope_slot && test_pslot_singleton() == p1);
             assert(x->seated && x->ship == home && !x->controller && !x->docked && x->walking && f->walking &&
-                   x->walk_room == bridge && pslot_at(x) == bridge && *(void **)(P + 0x70) == bridge &&
-                   x->room == test_ptele_home_room[k - 2] &&
+                   x->vector[x->post] == NULL && x->walk_room == bridge && pslot_at(x) == bridge &&
+                   *(void **)(P + 0x70) == bridge && x->room == test_ptele_home_room[k - 2] &&
                    pilot_slots[k - 1].runtime == 0x7001u + (k - 2) && pilot_slots[k - 1].object == home);
             assert(!*(void **)(home + 0x200) && !*(void **)(test_ptele_carrier + 0x200) &&
                    !*(void **)(test_pslot3_ship[k - 2] + 0x200)); /* no controls taken */
@@ -1257,6 +1257,8 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             const pdeath_slot death_was = *d;
             const LONG64 noted_was = ptele_board_noted, done_was = ptele_board_done;
             const void *const p1_ship_was = pdeath_player;
+            void *vec_was[3];
+            memcpy(vec_was, P2 + 0x308, sizeof(vec_was));
 
             pdeath_player = test_ptele_carrier; /* slot 1's ship */
 
@@ -1306,6 +1308,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             pilot_slots[1] = pilot_was;
             *d = death_was;
             *(void **)(P2 + 0x70) = bridge;
+            memcpy(P2 + 0x308, vec_was, sizeof(vec_was));
             ptele_board_noted = noted_was;
             ptele_board_done = done_was;
             pdeath_player = p1_ship_was;

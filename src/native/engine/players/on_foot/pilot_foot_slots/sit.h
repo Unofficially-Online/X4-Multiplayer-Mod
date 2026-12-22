@@ -67,6 +67,7 @@ static int pfslot_sit_down_at(unsigned k, int position) {
             return pfslot_fail("slot_pilot_position");
         }
         memcpy(s->player + PFSLOT_POSITION, &position, 4);
+        pslot_seat_vector(s);
         f->fpc[PFSLOT_FPC_SEAT] = 1;
         X4B(pnat_base, PFOOT_ACTIVE)[0] = 0;
         s->player[PFOOT_PLAYER_FLAG] = 0;
