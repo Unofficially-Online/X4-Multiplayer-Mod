@@ -121,16 +121,18 @@ static unsigned char *paim_assist_target(unsigned slot, unsigned char *gun, int 
 static float paim_dot(const float a[3], const float b[3]) {
     return a[0] * b[0] + (a[1] * b[1] + a[2] * b[2]);
 }
-/* X4's cone (7e8883..7e8a15): the cosine between the directions from the slot's player P_k to the point q and
+/* X4's cone (7e8883..7e8a15): the cosine between the directions from the slot's ship to the point q and
  * to the target's aim point nearest the gun, both in the asked frame (space), each normalized with an exact
  * root after adding PAIM_EPSILON to its squared length, clamped to [-1, 1] (a NaN to -1, as minss/maxss do),
- * above the config's cone. Exact roots where X4 uses rsqrtss, which differs between processors. */
+ * above the config's cone. Exact roots where X4 uses rsqrtss, which differs between processors.
+ * Uses the slot's deterministic ship rather than P_k, whose FirstPersonController base follows the local
+ * camera on L/XL bridges and docking/standing transitions (R-NMKQ/R-2ZAT, R-6AJM/R-C9BD). */
 static int paim_cone(unsigned slot, const float q[3], unsigned char *target, void *gun, void *space,
                      float cone, float *cosine) {
-    const unsigned char *player = uirep_slot_player(slot);
+    unsigned char *ship = slot >= 1 && slot <= PILOT_SLOTS ? pilot_slots[slot - 1].object : NULL;
     const float *point = NULL;
     float t[16], o[16], at[3], a[3], b[3];
-    if (!player || !paim_fn.point || !pstk_fn.transform || !(point = paim_fn.point(target, gun))) {
+    if (!ship || !paim_fn.point || !pstk_fn.transform || !(point = paim_fn.point(target, gun))) {
         if (!paim_quiet) {
             InterlockedIncrement64(&paim_cone_unread);
         }
@@ -140,7 +142,7 @@ static int paim_cone(unsigned slot, const float q[3], unsigned char *target, voi
     pstk_fn.transform(target, t, space, 0);
     pstk_apply(t, point, at);
     pstk_identity(o);
-    pstk_fn.transform((void *)player, o, space, 0);
+    pstk_fn.transform(ship, o, space, 0);
     for (unsigned i = 0; i < 3; i++) {
         a[i] = q[i] - o[i];
         b[i] = at[i] - o[i];

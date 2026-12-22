@@ -50,6 +50,7 @@ static int pfire_arm(int mode) {
     }
     memset(pfire_slots, 0, sizeof(pfire_slots));
     memset(pfire_missiles, 0, sizeof(pfire_missiles));
+    pfire_seen_clear();
     pfire_mode = mode;
     pfire_armed = 1;
     pfire_released = 0;
