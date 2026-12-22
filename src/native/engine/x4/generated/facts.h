@@ -9485,9 +9485,13 @@ static const x4_function x4_fn_holo_map_camera_movement_controller_holomap_camer
 #define X4_INPUT_ACTION_TOGGLE_LONG_RANGE_SCAN 0x131u
 /* unverified: the scan key on a target (comment only; pilot_stock decides it) */
 #define X4_INPUT_ACTION_SCAN_TARGET 0x147u
+/* unverified: action ID: lock the cinematic camera target (game_client.on_input_action, in mfs_key_ids) */
+#define X4_INPUT_ACTION_CINEMATIC_CAMERA_LOCK_TARGET 0x163u
 #define X4_INPUT_ACTION_LETTERBOX 0x164u /* unverified: action ID: the letterbox toggle (in mfs_key_ids) */
 /* unverified: first of the cinematic camera's channels 0x165..0x168 (in mfs_key_ids) */
 #define X4_INPUT_ACTION_CINEMATIC_CAMERA_FIRST 0x165u
+/* unverified: action ID: switch the cinematic camera channel (game_client.on_input_action, in mfs_key_ids) */
+#define X4_INPUT_ACTION_CINEMATIC_CAMERA_SWITCH_CHANNEL 0x169u
 /* unverified: action ID: the cinematic camera's lock (in mfs_key_ids) */
 #define X4_INPUT_ACTION_CINEMATIC_CAMERA_LOCK 0x16au
 

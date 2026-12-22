@@ -53,6 +53,7 @@ static int mfs_arm(void) {
     mfs_fn.recompute = (mfs_recompute_fn)(X4P(MFS_RECOMPUTE));
     mfs_fn.select = (mfs_select_fn)(X4P(MFS_SELECT));
     mfs_fn.key = (mfs_key_fn)(X4P(MFS_KEY));
+    mfs_fn.client_key = (mfs_key_fn)(X4P(MFS_CLIENT_KEY));
     mfs_fn.raise = (mfs_raise_fn)(X4P(MFS_RAISE));
     mfs_key_recorded = mfs_key_applied = mfs_key_foreign = mfs_key_unpresented = mfs_key_unfocused =
             mfs_key_dropped = mfs_key_masked = mfs_key_raises = 0;

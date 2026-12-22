@@ -3,11 +3,12 @@
 //! slot's key, not raised here.
 use core::sync::atomic::Ordering::SeqCst;
 
+use x4::data::input_action;
 use x4::{Address, gate};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::KEY_IDS;
+use super::types::{KEY_IDS, is_client_key};
 
 /// One of the cutscene handler's ids while the module runs: the same answer on every client, the record's verdict
 /// (C: mfs_key_replayed).
@@ -18,12 +19,32 @@ pub fn replayed(kind: u32, id: i32) -> bool {
     KEY_IDS.iter().any(|&key| i64::from(key) == i64::from(id))
 }
 
-/// This client's dispatch of `id` in the actions' multimap `map`: the other handlers run here; X4's cutscene
-/// handler, registered when this client presents the scene, goes into the record (C: mfs_key_local, always 1).
+/// True when this client presents a full-screen cutscene: MFS_ENTER unconditionally registers MFS_KEY under
+/// LETTERBOX (0x164) and MFS_LEAVE removes it (C: mfs_key_presented).
+fn presented(map: Address) -> bool {
+    let key = c_api::key_entry();
+    if map.is_null() || key.is_null() {
+        return false;
+    }
+    let mut upper = Address::NULL;
+    let mut node = c_api::map_first(map, input_action::proposed::LETTERBOX as i32, &mut upper);
+    while !node.is_null() && node != upper {
+        if c_api::node_handler(node) == key {
+            return true;
+        }
+        node = c_api::map_next(node);
+    }
+    false
+}
+
+/// This client's dispatch of `id` in the actions' multimap `map`: the other handlers run here; X4's handler
+/// goes into the record when this client presents the scene (C: mfs_key_local, always 1).
 pub fn local(map: Address, id: i32, scripted: bool) {
     let mut upper = Address::NULL;
     let mut node = if map.is_null() { Address::NULL } else { c_api::map_first(map, id, &mut upper) };
+    let is_client = is_client_key(id);
     let mut ours = false;
+    let mut client_seen = false;
     if !scripted && !c_api::focused() {
         STATE.key_unfocused.fetch_add(1, SeqCst);
         return; // the focus rule: an action engages
@@ -33,20 +54,28 @@ pub fn local(map: Address, id: i32, scripted: bool) {
         STATE.key_dropped.fetch_add(1, SeqCst);
         return;
     }
-    let presented = c_api::local_enter();
+    let target = if is_client { c_api::client_key_entry() } else { c_api::key_entry() };
+    let is_presented = c_api::local_enter();
     c_api::dispatch_depth_up();
     while !node.is_null() && node != upper {
         let next = c_api::map_next(node);
         let handler = c_api::node_handler(node);
-        if handler == c_api::key_entry() {
-            ours = true;
+        if !target.is_null() && handler == target {
+            if is_client {
+                client_seen = true;
+            } else {
+                ours = true;
+            }
         } else {
             c_api::stock_call(handler, c_api::STOCK_ACTION, id);
         }
         node = next;
     }
     c_api::dispatch_depth_down();
-    c_api::local_leave(presented);
+    c_api::local_leave(is_presented);
+    if is_client && client_seen {
+        ours = presented(map);
+    }
     if !ours {
         STATE.key_unpresented.fetch_add(1, SeqCst);
         return; // no scene of this client's takes it

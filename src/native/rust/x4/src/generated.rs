@@ -22215,10 +22215,14 @@ pub mod input_action {
         pub const TOGGLE_LONG_RANGE_SCAN: u32 = 0x131;
         /// unverified: the scan key on a target (comment only; pilot_stock decides it)
         pub const SCAN_TARGET: u32 = 0x147;
+        /// unverified: action ID: lock the cinematic camera target (game_client.on_input_action, in mfs_key_ids)
+        pub const CINEMATIC_CAMERA_LOCK_TARGET: u32 = 0x163;
         /// unverified: action ID: the letterbox toggle (in mfs_key_ids)
         pub const LETTERBOX: u32 = 0x164;
         /// unverified: first of the cinematic camera's channels 0x165..0x168 (in mfs_key_ids)
         pub const CINEMATIC_CAMERA_FIRST: u32 = 0x165;
+        /// unverified: action ID: switch the cinematic camera channel (game_client.on_input_action, in mfs_key_ids)
+        pub const CINEMATIC_CAMERA_SWITCH_CHANNEL: u32 = 0x169;
         /// unverified: action ID: the cinematic camera's lock (in mfs_key_ids)
         pub const CINEMATIC_CAMERA_LOCK: u32 = 0x16a;
     }
