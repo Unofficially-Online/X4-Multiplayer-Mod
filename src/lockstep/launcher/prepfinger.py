@@ -83,15 +83,38 @@ def _gate_file(overlay):
     return overlay / GATE_DLL
 
 
+def _canonical_mods(mods_list):
+    """Canonical mod list for fingerprint equality: sorted (folder, id, version, workshop, sha256) dicts."""
+    out = []
+    for mod in mods_list or ():
+        if not isinstance(mod, dict):
+            continue
+        out.append({
+            'folder': str(mod.get('folder') or ''),
+            'id': str(mod.get('id') or ''),
+            'name': str(mod.get('name') or ''),
+            'version': str(mod.get('version') or ''),
+            'workshop': str(mod.get('workshop') or ''),
+            'sha256': str(mod.get('sha256') or ''),
+        })
+    return sorted(out, key=lambda m: (m['folder'].lower(), m['workshop'], m['id'].lower()))
+
+
 def of_session(files, release):
     """The fingerprint of what X4 loads for this session on this PC (SessionFiles: overlay, snapshot, recipe)."""
+    from . import mods
     overlay = Path(files.overlay)
     dll = _gate_file(overlay)
     config = overlay / CONFIG
+    recipe_mods = (getattr(files, 'recipe', None) or {}).get('mods')
+    active_mods = mods.active_record()
+    chosen_mods = _canonical_mods(active_mods if active_mods else (recipe_mods or []))
     found = {'release': str(release or ''), 'gate_dll': file_sha(dll) if dll.is_file() else '',
              'save': file_sha(files.snapshot), 'config': file_sha(config) if config.is_file() else '',
              'overlay': overlay_digest(overlay),
              'slots': {str(slot): row for slot, row in slot_roles(files).items()}}
+    if chosen_mods:
+        found['mods'] = chosen_mods
     if bool((getattr(files, 'recipe', None) or {}).get('mixed_platform')):
         found['mixed_platform'] = True
     found['digest'] = digest(found)
@@ -101,13 +124,17 @@ def of_session(files, release):
 def digest(found):
     """16 hex of the fingerprint's items (the log's short form)."""
     items = {key: found.get(key) for key in (*ITEMS, 'slots')}
+    if found.get('mods'):
+        items['mods'] = _canonical_mods(found.get('mods'))
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode('utf-8')).hexdigest()[:16]
 
 
 def first_difference(mine, theirs, slot):
     """The first item in which this PC's prepared game differs from the host's for this slot, or None.
     In mixed-platform sessions (Windows/Proton <-> Native Linux), the binary gate library, config block, and
-    overlay manifest naturally differ by OS while release, session save, and slot roles must still match."""
+    overlay manifest naturally differ by OS while release, session save, mods, and slot roles must still match."""
+    if _canonical_mods(mine.get('mods')) != _canonical_mods(theirs.get('mods')):
+        return 'mods'
     mixed = bool(mine.get('mixed_platform') or theirs.get('mixed_platform'))
     skip = frozenset(('gate_dll', 'config', 'overlay')) if mixed else frozenset()
     for item in ITEMS:

@@ -31,6 +31,8 @@ TIMING_BEFORE = 1800                       # ticks before the first desync whose
 # the extensions the game's X4 loaded (netlobby.GAME_EXTENSIONS_ROW: its view's folders), the last row of the launcher's
 # log; the X4 folder's own list (machine.x4_facts) holds every installed mod, also the ones a game never loads
 GAME_EXTENSIONS = re.compile(r"lobby: X4's extensions for this game: ([^\n]{0,2000})")
+LOADED_EXTENSIONS = re.compile(r'NATIVE_GATE LOADED_EXTENSIONS count=(\d+) exts=([^\r\n]{0,2000})')
+EXT_MISMATCH_ROW = re.compile(r'NATIVE_GATE (?:EXTENSIONS_MISMATCH|DESYNC_CAUSE)\b.*?\breason=([^\r\n]{1,500})')
 ROWS_KEPT = 12
 PHASES_KEPT = 30                           # the last PHASES rows a summary keeps (half an hour at 1800 steps a row)
 PHASES_CHUNK = 4 << 20                     # bytes read at a time when the X4 log is searched for them
@@ -85,7 +87,17 @@ def joins_and_resyncs(run):
         return found
     relay = Path(run) / 'relay.log'
     if relay.is_file():
-        found['joins'] = [m.group(0) for m in JOIN_ROW.finditer(safe(read_ends, relay, default='') or '')][:ROWS_KEPT]
+        relay_text = safe(read_ends, relay, default='') or ''
+        found['joins'] = [m.group(0) for m in JOIN_ROW.finditer(relay_text)][:ROWS_KEPT]
+        mismatches = [m.group(1).strip() for m in EXT_MISMATCH_ROW.finditer(relay_text)]
+        if mismatches:
+            found['mod_mismatch'] = mismatches[-1]
+    desyncs = Path(run) / 'desyncs.log'
+    if 'mod_mismatch' not in found and desyncs.is_file():
+        dtext = safe(read_ends, desyncs, default='') or ''
+        mismatches = [m.group(1).strip() for m in EXT_MISMATCH_ROW.finditer(dtext)]
+        if mismatches:
+            found['mod_mismatch'] = mismatches[-1]
     launcher = Path(run) / 'launcher.log'
     if launcher.is_file():
         text = safe(read_ends, launcher, default='') or ''
@@ -171,6 +183,13 @@ def make(machine, meta, run=None, log=None, tick=None, config_sha='', base=None,
     if isinstance(meta.get('steam_user'), str) and meta['steam_user'].strip():
         found['steam_user'] = meta['steam_user'].strip()
     found['session'].update(safe(joins_and_resyncs, run, default={}) or {})
+    if log is not None and Path(log).is_file():
+        log_text = safe(read_ends, log, default='') or ''
+        loaded_rows = [m.group(2).strip() for m in LOADED_EXTENSIONS.finditer(log_text)]
+        if loaded_rows:
+            found['session']['loaded_extensions'] = [item.strip() for item in loaded_rows[-1].split(',') if item.strip()]
+    if found['desync'] is not None and found['session'].get('mod_mismatch') and 'cause' not in found['desync']:
+        found['desync']['cause'] = found['session']['mod_mismatch']
     found['timing'] = safe(timing, run, log, tick, default={}) or {}
     from . import perflog
     perf = safe(perflog.summarize_report, run, local, default=None)
@@ -190,6 +209,7 @@ COMPARED = (('BUILDS DIFFER', lambda s: (s['x4'].get('build'), s['x4'].get('buil
             ('DLCS DIFFER', lambda s: sorted((s['x4'].get('dlcs') or {}).items())),
             # what the game's X4 loaded (its view) vs. what the X4 folder holds (a game runs only its listed mods)
             ('GAME EXTENSIONS DIFFER', lambda s: (s.get('session') or {}).get('extensions')),
+            ('LOADED EXTENSIONS DIFFER', lambda s: (s.get('session') or {}).get('loaded_extensions')),
             ('INSTALLED EXTENSIONS DIFFER', lambda s: sorted((s['x4'].get('extensions') or {}).items())),
             ('LANGUAGES DIFFER', lambda s: s['x4'].get('language')),
             ('RELEASES DIFFER', lambda s: s.get('release')),

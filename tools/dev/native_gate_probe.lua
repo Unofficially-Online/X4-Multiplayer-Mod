@@ -1019,6 +1019,26 @@ if (cfg.native_gate_sync_view~=false or (cfg.native_gate_ui_frames==true and gat
  pcall(X4LAN_SYNCVIEW.start,{cfg=cfg,gate=gate,slot=tonumber(cfg.slot:sub(2)),clients=clients,
   release=version and ('X4 Online '..version) or 'X4 Online'})
 end
+do
+ -- Runtime loaded-extension audit: record the exact extensions X4 itself loaded (enabled only), once per session.
+ if type(GetInstalledExtensions)=='function' then
+  local ok,list=pcall(GetInstalledExtensions)
+  if ok and type(list)=='table' then
+   local items={}
+   for _,ext in ipairs(list) do
+    if type(ext)=='table' and ext.enabled~=false then
+     local id=tostring(ext.id or ''):gsub('[^%w_%.%-]+','_')
+     local ver=tostring(ext.version or ''):gsub('[^%w_%.%-]+','_')
+     if id~='' then
+      items[#items+1]=ver~='' and (id..':'..ver) or id
+     end
+    end
+   end
+   table.sort(items,function(a,b) return a:lower()<b:lower() end)
+   DebugError('[X4LAN] NATIVE_GATE LOADED_EXTENSIONS count='..#items..' exts='..table.concat(items,','):sub(1,1200))
+  end
+ end
+end
 if cfg.native_gate_hit_claims=='carry' then
  local core=assert(X4LAN_INPUT_MUX_CORE,'input multiplexer core missing (ui/native_gate_inputs_core.lua)')
  input_section('hits','hits',core.hit_carrier({slot=tonumber(cfg.slot:sub(2)),script=cfg.native_gate_hit_claims_script,
@@ -14386,6 +14406,10 @@ local function mp_menu_line(index)
  if first then
   local later=type(st)=='table' and type(st.apart)=='table' and tonumber(st.apart.start) or nil
   if later and later>first then first=later end   -- a later split than the session's first
+  local why=mp_menu.mod_mismatch and mp_menu.mod_mismatch() or nil
+  if why then
+   return 'OUT OF SYNC since step '..first..': '..why..' — this is why the game desynced'
+  end
   local how=mp_menu.resync_how()
   if mp_menu_slot()~=mp_host_slot() then
    return 'OUT OF SYNC since step '..first..(how and ': waiting for the host to resync' or ': the host can stop the game and continue its desync save')
@@ -14423,7 +14447,29 @@ local function mp_menu_read_lobby()
  end
  local ran,state=pcall(chunk)
  if ran and type(state)=='table' then
+  local mm=type(state.mod_mismatch)=='string' and state.mod_mismatch~='' and state.mod_mismatch
+   or (type(state.trouble)=='table' and type(state.trouble.cause)=='string' and state.trouble.cause~='' and state.trouble.cause)
+   or nil
+  if type(X4LAN_SYNCVIEW)=='table' then
+   X4LAN_SYNCVIEW.mod_mismatch=mm
+  end
   return state
+ end
+ return nil
+end
+function mp_menu.mod_mismatch()
+ if type(X4LAN_SYNCVIEW)=='table' and type(X4LAN_SYNCVIEW.mod_mismatch)=='string' and X4LAN_SYNCVIEW.mod_mismatch~='' then
+  return X4LAN_SYNCVIEW.mod_mismatch
+ end
+ for _,st in ipairs({mp_menu.lobby,mp_menu.network_state}) do
+  if type(st)=='table' then
+   if type(st.mod_mismatch)=='string' and st.mod_mismatch~='' then
+    return st.mod_mismatch
+   end
+   if type(st.trouble)=='table' and type(st.trouble.cause)=='string' and st.trouble.cause~='' then
+    return st.trouble.cause
+   end
+  end
  end
  return nil
 end
@@ -15007,6 +15053,11 @@ end
 -- (12 Dec) one short line: what a resync does is on the session page and the launcher's page (and in the resync's own
 -- notice when the host presses it)
 function mp_menu.oos_text(first,host)
+ local why=mp_menu.mod_mismatch and mp_menu.mod_mismatch() or nil
+ if why then
+  return 'OUT OF SYNC since step '..tostring(first)..': '..why..
+   ' — this is why the game desynced. Match every player\'s mods to the host and restart.'
+ end
  local how=mp_menu.resync_how()
  local head='OUT OF SYNC since step '..tostring(first)..': nothing restarts by itself. '
  if not how then

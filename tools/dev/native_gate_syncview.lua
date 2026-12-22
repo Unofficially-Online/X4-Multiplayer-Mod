@@ -374,6 +374,11 @@ function M.lines(view)
   local out = {}
   local text, color = M.verdict(view)
   out[#out + 1] = {label = 'Sync', text = text, color = color}
+  local mismatch = (type(view.mod_mismatch) == 'string' and view.mod_mismatch ~= '' and view.mod_mismatch)
+    or (type(M.mod_mismatch) == 'string' and M.mod_mismatch ~= '' and M.mod_mismatch) or nil
+  if mismatch then
+    out[#out + 1] = {label = 'Mods', text = mismatch, color = 'text_error'}
+  end
   local busy = M.busy_text(view)
   if busy then
     out[#out + 1] = {label = 'Waiting', text = busy, color = 'text_warning'}
@@ -533,6 +538,7 @@ function M.read()
     okn, network = pcall(M.network)
   end
   view.mode = M.mode_text(okn and network or nil)
+  view.mod_mismatch = M.mod_mismatch
   M.view = view
   return view
 end

@@ -1101,6 +1101,9 @@ class HostJob(netplay.Job):
         lobby_host.open_slots = frozenset(open_slots)   # a LAN game's drop-in slots: given after the common load's
         lobby_host.rejoin_slots = frozenset(rejoin_slots)   # a join game: any slot joinable while it runs
         lobby_host.prepared = getattr(self, 'prepared', None)
+        lobby_host.mods = (list((files.recipe or {}).get('mods') or [])
+                           if files is not None and isinstance(getattr(files, 'recipe', None), dict)
+                           else mods.active_record())
         if inbox is not None:   # after the game the lobby takes the players' records for a while (Inbox.linger)
             lobby_host.inbox = inbox
             self.on_end(lambda: self.flow.host_lobby_over(lobby_host))

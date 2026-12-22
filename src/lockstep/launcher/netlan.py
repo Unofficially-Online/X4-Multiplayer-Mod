@@ -109,6 +109,7 @@ class GameHost:
         self.host_name = ''        # the host's chat name, and a continued game's slot_info (netplay.slot_info): the
         self.slot_info = []        # 'here' lines and the host's page show whose player each slot was (9 Dec)
         self.prepared = None       # the host's prepared game's fingerprint (prepfinger): every joiner compares its own
+        self.mods = None           # the host's exact mod record ([...] or [] for vanilla; None = unknown/legacy)
         # Drop-in slots of a game on this PC's own relay (LAN or direct, 11 Dec; docs/NETPLAY.md "Drop-in games without
         # the server"): not part of the common load; before the start they are given after the common load's slots, after
         # it only they are. A drop-in player gets a late start (hotjoin.hot_join against this PC's relay) once it is ready
@@ -271,6 +272,16 @@ class GameHost:
         for slot, player in list(self.players.items()):
             for message in player.lines.poll():
                 if isinstance(message, dict) and message.get('ready'):
+                    mod_why = self.ready_mod_refusal(message)
+                    if mod_why:
+                        self.log(f'netplay: player {slot} ({player.ip}) refused at ready: {mod_why}')
+                        try:
+                            lobby.send(player.lines.sock, {'removed': True, 'why': mod_why})
+                        except OSError:
+                            pass
+                        del self.players[slot]
+                        player.lines.sock.close()
+                        break
                     if not player.ready:
                         self.note_prepared(slot, message)
                     if 'card' in message:
@@ -384,6 +395,38 @@ class GameHost:
             return
         self.admit(lines, ip, local, hello)
 
+    def expected_mods(self):
+        """The host's exact mod list ([] for vanilla, [...] for modded), or None when unknown (e.g. a legacy unit test)."""
+        if self.mods is not None:
+            return list(self.mods)
+        if isinstance(self.manifest, dict) and isinstance(self.manifest.get('mods'), list):
+            return list(self.manifest['mods'])
+        if isinstance(self.prepared, dict) and isinstance(self.prepared.get('mods'), list):
+            return list(self.prepared['mods'])
+        return None
+
+    def mod_mismatch_reason(self, theirs):
+        """Plain-English refusal string when a joiner's mod list differs from the host's, or None."""
+        expected = self.expected_mods()
+        if expected is None or not isinstance(theirs, list):
+            return None
+        from . import mods as modtools
+        problems = modtools.compare_records(expected, theirs)
+        if not problems:
+            return None
+        return ' '.join(modtools.format_lobby_mismatch(problems, max_lines=3))
+
+    def ready_mod_refusal(self, message):
+        """Check explicit mods or prepared.mods in a LAN ready / direct check-in message against the host's exact mods."""
+        if not isinstance(message, dict):
+            return None
+        if isinstance(message.get('mods'), list):
+            return self.mod_mismatch_reason(message['mods'])
+        prepared = message.get('prepared')
+        if isinstance(prepared, dict) and self.expected_mods() is not None:
+            return self.mod_mismatch_reason(prepared.get('mods') or [])
+        return None
+
     def note_prepared(self, slot, message):
         """The host's log (and so its report record) says whether a joiner's prepared game equals its own: the
         joiner's fingerprint in its ready message (LAN) or check-in (a master game in direct mode)."""
@@ -409,6 +452,10 @@ class GameHost:
             if why:
                 self.refuse(lines, ip, why)
                 return
+        mod_why = self.ready_mod_refusal(hello)
+        if mod_why:
+            self.refuse(lines, ip, mod_why)
+            return
         self.checked_in[slot] = ip
         reach = hello.get('reach')
         early = isinstance(reach, str) and REACH_KEY.fullmatch(reach) is not None
@@ -468,6 +515,10 @@ class GameHost:
         why = game.build_refusal(game.local_build(), hello.get('x4'))
         if why:
             return why
+        if isinstance(hello.get('mods'), list):
+            mod_why = self.mod_mismatch_reason(hello['mods'])
+            if mod_why:
+                return mod_why
         raw_start = hello.get('start')
         if raw_start is not None and raw_start != '':
             if not isinstance(raw_start, str) or not re.fullmatch(r'[a-z0-9_]{1,64}', raw_start):
@@ -754,7 +805,8 @@ def ask(sock, message, timeout):
     return lines, lines.wait(timeout)
 
 
-def check_in(addresses, game_id, slot, timeout=CONNECT_TIMEOUT_S, log=print, answers=None, prepared=None, reach=None):
+def check_in(addresses, game_id, slot, timeout=CONNECT_TIMEOUT_S, log=print, answers=None, prepared=None, reach=None,
+             mods_list=None, refusals=None):
     """A master game's joiner in direct mode: check in at the host's lobby, at the first address that takes it. The
     address that worked is the one this PC's game sends to. None when none did. prepared: this PC's prepared game's
     fingerprint (prepfinger), for the host's log and record. reach: this player's reach key, for a check-in before the
@@ -766,6 +818,8 @@ def check_in(addresses, game_id, slot, timeout=CONNECT_TIMEOUT_S, log=print, ans
         hello['x4'] = game.local_build()
     if prepared:
         hello['prepared'] = prepared
+    if mods_list is not None:
+        hello['mods'] = list(mods_list)
     for host, port in addresses:
         try:
             sock, address, _ = connect_first([(host, port)], timeout, log)
@@ -783,8 +837,13 @@ def check_in(addresses, game_id, slot, timeout=CONNECT_TIMEOUT_S, log=print, ans
                 answers.append(answer)
             return address
         why = answer.get('why') if isinstance(answer, dict) else 'no answer'
+        if refusals is not None and isinstance(answer, dict) and answer.get('why'):
+            refusals.append(str(answer['why']))
         log(f'netplay: the host at {address}:{port} refused the check-in: {why}')
     return None
+
+
+check_in._supports_mods = True
 
 
 def reach_key(ticket):
