@@ -2655,6 +2655,9 @@ int64_t x4mpp_const_MPP_SHOWN(void);
 int64_t x4mpp_const_MPP_CREATE_SITES(void);
 int64_t x4mpp_const_MPP_SCHED_SITES(void);
 int64_t x4mpp_const_MPP_SCHED_STUBS(void);
+int64_t x4mpp_const_MPP_REMOVE_NOTIFY_SITE(void);
+int64_t x4mpp_const_MPP_REMOVE_NOTIFY(void);
+int64_t x4mpp_const_MPP_REMOVE_NOTIFY_STUB(void);
 int64_t x4mpp_const_MPP_FRAME_OWNED(void);
 int64_t x4mpp_const_MPP_FRAME_FACTION(void);
 int64_t x4mpp_const_MPP_FRAME_OWNED1(void);
@@ -29395,6 +29398,21 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4mpp_const_MPP_SCHED_STUBS() != X4_RUST_CONST_BITS(MPP_SCHED_STUBS)) {
         printf("rust shells: players/missions/mission_owners: MPP_SCHED_STUBS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_REMOVE_NOTIFY_SITE() != X4_RUST_CONST_BITS(MPP_REMOVE_NOTIFY_SITE)) {
+        printf("rust shells: players/missions/mission_owners: MPP_REMOVE_NOTIFY_SITE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_REMOVE_NOTIFY() != X4_RUST_CONST_BITS(MPP_REMOVE_NOTIFY)) {
+        printf("rust shells: players/missions/mission_owners: MPP_REMOVE_NOTIFY differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_REMOVE_NOTIFY_STUB() != X4_RUST_CONST_BITS(MPP_REMOVE_NOTIFY_STUB)) {
+        printf("rust shells: players/missions/mission_owners: MPP_REMOVE_NOTIFY_STUB differs from C's\n");
         abort();
     }
     ++checked;

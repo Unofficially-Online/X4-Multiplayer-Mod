@@ -47,7 +47,7 @@ pub fn arm() -> bool {
     zero(&[&c.gen1_claims, &c.gen1_frames]);
     STATE.expect_count.set(0);
     STATE.expect_seq.set(0);
-    zero(&[&c.expect_pushed, &c.expect_claimed, &c.expect_dropped]);
+    zero(&[&c.expect_pushed, &c.expect_claimed, &c.expect_dropped, &c.remove_notify_held]);
     STATE.story_slot.set(0);
     STATE.story_key.set(0);
     STATE.story_missed.set(0);

@@ -3,19 +3,20 @@
 static struct {
     unsigned calls;
     unsigned owner;
-} test_pdl;
+    unsigned type;
+} test_pdl = {0, 0, 77u};
 #define test_pdl_calls test_pdl.calls
 static void *test_pdl_sources[4];
 static unsigned char test_pdl_entry[0x18];
 static unsigned test_pdl_type(void *event) {
     (void)event;
-    return 77u;
+    return test_pdl.type;
 }
 static void test_pdl_listener(void *cue, void *source, double now, unsigned type, void *event) {
     (void)cue;
     (void)now;
     (void)event;
-    assert(type == 77u);
+    assert(type == test_pdl.type);
     if (test_pdl_calls < 4) {
         test_pdl_sources[test_pdl_calls] = source;
     }
@@ -23,7 +24,7 @@ static void test_pdl_listener(void *cue, void *source, double now, unsigned type
 }
 static unsigned char *test_pdl_lookup(void *source, unsigned type) {
     (void)source;
-    assert(type == 77u);
+    assert(type == test_pdl.type);
     return test_pdl_entry;
 }
 static unsigned test_pdl_owner(const unsigned char *cue) {
@@ -111,6 +112,16 @@ static void test_pilot_deliver(void) {
     pvehk_deliver_forward(0, event, 1.0);
     pvehk_deliver_forward(-1, event, 1.0);
     assert(test_pdl_calls == 4);
+    /* SignalUnlock{Failed,Finished,Impossible,Started} (0x1b0..0x1b3): MD's handlers ignore source,
+     * so forwarding delivers once (own player only), never twice on the same tick (Issue #38 Bug 2). */
+    for (unsigned kind = 0x1b0u; kind <= 0x1b3u; kind++) {
+        test_pdl.type = kind;
+        test_pdl_calls = 0;
+        pvehk_forward(2, (unsigned char *)event, 1.0);
+        assert(test_pdl_calls == 1 && test_pdl_sources[0] == p2);
+    }
+    test_pdl.type = 77u;
+    test_pdl_calls = 4;
     /* Count a full snapshot only once. Null listeners count toward its limit without dispatching. */
     {
         const LONG64 over = pvehk_forward_over, events = pvehk_forward_events, calls = pvehk_forward_calls;

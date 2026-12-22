@@ -28,6 +28,10 @@ static unsigned tmo_local_slot = 1;
 static unsigned tmo_local(void) {
     return tmo_local_slot;
 } /* the client the slot 1 frame test plays */
+static unsigned tmo_hud_refreshes;
+static void tmo_hud_refresh(void) {
+    ++tmo_hud_refreshes;
+}
 static unsigned tmo_owner_table(uint64_t id) {
     return mpp_owner_of(id);
 }
@@ -2367,6 +2371,15 @@ static void test_mission_owners_native_image(const char *path) {
         static const unsigned char rbp[3] = {0x4c, 0x8b, 0xc5}, rdi[3] = {0x4c, 0x8b, 0xc7};
         assert(!memcmp(X4P(0x111dc7au), rbp, 3) && X4P(0x111dc84u)[0] == 0xe8 &&
                !memcmp(X4P(0x1114b98u), rdi, 3) && X4P(0x1114ba1u)[0] == 0xe8);
+    }
+    /* MissionManager::RemoveMission's call to U::Mission::NotifyRemoved (mov rcx, rdi; call NotifyRemoved). */
+    {
+        static const unsigned char arg[3] = {0x48, 0x8b, 0xcf};
+        unsigned char *site = X4P(MPP_REMOVE_NOTIFY_SITE);
+        int32_t rel = 0;
+        assert(!memcmp(site - 3, arg, 3) && site[0] == 0xe8);
+        memcpy(&rel, site + 1, 4);
+        assert(X4REL(MPP_REMOVE_NOTIFY_SITE + 5u, rel) == MPP_REMOVE_NOTIFY);
     }
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

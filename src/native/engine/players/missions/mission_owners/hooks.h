@@ -10,6 +10,18 @@ static unsigned char *mpp_page;
 static unsigned char mpp_site_original[MPP_CREATE_SITES][5], mpp_site_patched[MPP_CREATE_SITES][5];
 static int mpp_site_installed[MPP_CREATE_SITES], mpp_hook_restored;
 static const char *mpp_hook_why = "-";
+static unsigned char mpp_remove_notify_original[5], mpp_remove_notify_patched[5];
+static int mpp_remove_notify_installed;
+static volatile LONG64 mpp_remove_notify_held;
+static int mpp_remove_notify_keep(const void *mission);
+static __attribute__((noinline)) void mpp_remove_notify_hook(void *mission, uint32_t kind, void *text,
+                                                             unsigned char is_active) {
+    if (!mpp_remove_notify_keep(mission)) {
+        InterlockedIncrement64(&mpp_remove_notify_held);
+        return;
+    }
+    ((mpp_remove_notify_fn)(X4P(MPP_REMOVE_NOTIFY)))(mission, kind, text, is_active);
+}
 /* A boarding call can post its event from inside the call. Record the issuing slot first.
  * Its root arrives within the same tick, so this queue does not belong in a join snapshot. */
 #define MPP_EXPECT_MAX 8u
@@ -275,9 +287,52 @@ static int mpp_site_write(unsigned i, const unsigned char *bytes) {
     FlushInstructionCache(GetCurrentProcess(), at, 5);
     return 1;
 }
+/* MissionManager::RemoveMission's notification call: optional install on mpp_page (graceful if not present). */
+static void mpp_remove_notify_install(void) {
+    static const unsigned char mission_arg[3] = {0x48, 0x8b, 0xcf}; /* mov rcx, rdi */
+    unsigned char bytes[5], before[3];
+    int32_t rel = 0;
+    DWORD old, ignored;
+    if (mpp_remove_notify_installed || !mpp_page) {
+        return;
+    }
+    if (!read_local(X4P(MPP_REMOVE_NOTIFY_SITE), bytes, 5) || bytes[0] != 0xe8 ||
+        !read_local(X4P(MPP_REMOVE_NOTIFY_SITE) - 3, before, 3) || memcmp(before, mission_arg, 3)) {
+        return;
+    }
+    memcpy(&rel, bytes + 1, 4);
+    if (X4REL(MPP_REMOVE_NOTIFY_SITE + 5u, rel) != MPP_REMOVE_NOTIFY) {
+        return;
+    }
+    if (!VirtualProtect(mpp_page, PVIEW_PAGE, PAGE_READWRITE, &old)) {
+        return;
+    }
+    memset(mpp_page + MPP_REMOVE_NOTIFY_STUB, 0xcc, 32);
+    pview_abs_jump(mpp_page + MPP_REMOVE_NOTIFY_STUB, (void *)mpp_remove_notify_hook);
+    if (!VirtualProtect(mpp_page, PVIEW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
+        return;
+    }
+    FlushInstructionCache(GetCurrentProcess(), mpp_page, PVIEW_PAGE);
+    rel = (int32_t)((intptr_t)(mpp_page + MPP_REMOVE_NOTIFY_STUB) -
+                    (intptr_t)(X4P(MPP_REMOVE_NOTIFY_SITE) + 5));
+    memcpy(mpp_remove_notify_original, bytes, 5);
+    mpp_remove_notify_patched[0] = 0xe8;
+    memcpy(mpp_remove_notify_patched + 1, &rel, 4);
+    if (mpp_write5(X4P(MPP_REMOVE_NOTIFY_SITE), mpp_remove_notify_patched)) {
+        mpp_remove_notify_installed = 1;
+    }
+}
+static void mpp_remove_notify_uninstall(void) {
+    if (mpp_remove_notify_installed &&
+        !memcmp(X4P(MPP_REMOVE_NOTIFY_SITE), mpp_remove_notify_patched, 5) &&
+        mpp_write5(X4P(MPP_REMOVE_NOTIFY_SITE), mpp_remove_notify_original)) {
+        mpp_remove_notify_installed = 0;
+    }
+}
 /* X4's two calls back; 0 when one was not ours any more. */
 static int mpp_hook_uninstall(void) {
     int ok = 1;
+    mpp_remove_notify_uninstall();
     for (unsigned i = 0; i < MPP_CREATE_SITES; i++) {
         if (mpp_site_installed[i]) {
             if (!memcmp(X4P(mpp_create_site[i]), mpp_site_patched[i], 5) &&
@@ -352,5 +407,6 @@ static int mpp_hook_install(void) {
         }
         mpp_site_installed[i] = 1;
     }
+    mpp_remove_notify_install();
     return 1;
 }

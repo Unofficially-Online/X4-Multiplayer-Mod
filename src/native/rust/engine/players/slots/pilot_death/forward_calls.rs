@@ -169,11 +169,10 @@ pub fn from(slot: u32, first: Address, own: Address, event: Address, now: f64) {
         return;
     }
     let result = catch(Filter::AccessViolation, || {
-        let class = if own.is_null() { None } else { event.read::<Address>() };
-        let once = class.is_some_and(shared_listeners::once);
-        let answer = class.is_some_and(shared_listeners::answer);
         if let Some(table) = event.read::<Address>().filter(|p| !p.is_null()) {
             let kind = x4_needs::event_type(table, event);
+            let once = !own.is_null() && (shared_listeners::once(table) || shared_listeners::once_type(kind));
+            let answer = !own.is_null() && shared_listeners::answer(table);
             Dispatch { slot, first, own, event, now, kind, once, answer }.run();
         }
     });

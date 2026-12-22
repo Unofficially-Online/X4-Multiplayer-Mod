@@ -17849,6 +17849,10 @@ X4_API void *volatile *x4mpp_c_faction_cell_now(void);
 X4_API void *volatile *x4mpp_c_faction_cell_now(void) {
     return mpp_faction_cell();
 }
+X4_API void x4mpp_c_guidance_hud_refresh(void);
+X4_API void x4mpp_c_guidance_hud_refresh(void) {
+    mpp_guidance_hud_refresh();
+}
 X4_API uint64_t x4mpp_c_mix(uint64_t x);
 X4_API uint64_t x4mpp_c_mix(uint64_t x) {
     (void)x;
