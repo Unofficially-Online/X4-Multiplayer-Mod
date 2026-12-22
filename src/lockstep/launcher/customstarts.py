@@ -620,9 +620,11 @@ def summary(card):
     return {'ship': ship.get('macro', '') if ship is not None else '', 'money': int(money) if money.isdigit() else 0}
 
 
-def page_view(rows, chosen, rules):
+def page_view(rows, chosen, rules, enabled=None):
     """The page's "My custom starts" (state my_cards): this profile's editor saves (own_cards rows) with their ship and
-    money or why they cannot be brought, the chosen one, and this PC's host rules for the Host form."""
+    money or why they cannot be brought, the chosen one, and this PC's host rules for the Host form.
+    `enabled` distinguishes the feature switch (X4LS_CUSTOM_CARDS) from the host's Own starts = Off choice so toggling
+    Own starts to Off keeps the dropdown visible and reversible."""
     chosen = (chosen or '').strip().lower()
     items = []
     for row in rows[:32]:
@@ -634,7 +636,8 @@ def page_view(rows, chosen, rules):
         items.append(item)
     rule = 'off' if not rules.get('cards') else 'creative' if rules.get('creative') else 'budget'
     start = chosen[len(PICK_PREFIX):] if chosen.startswith(PICK_PREFIX) else ''
-    return {'items': items, 'chosen': chosen != '', 'start': start, 'cards': bool(rules.get('cards')), 'rules': {'rule': rule, 'budget': int(rules.get('budget') or 0),
+    cards_flag = bool(rules.get('cards')) if enabled is None else bool(enabled)
+    return {'items': items, 'chosen': chosen != '', 'start': start, 'cards': cards_flag, 'rules': {'rule': rule, 'budget': int(rules.get('budget') or 0),
                                                               'relations': 'off' if rules.get('relations') is False else 'on'}}
 
 

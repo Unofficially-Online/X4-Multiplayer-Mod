@@ -1792,7 +1792,7 @@ class Flow:
         from . import customstarts
         if not customstarts.switch_on():   # no editor cards: the page still lists the game's starts to pick (PICK_PREFIX)
             self.state.stick(my_cards=customstarts.page_view([], os.environ.get(customstarts.MY_CARD_ENV, ''),
-                                                             customstarts.host_rules()))
+                                                             customstarts.host_rules(), enabled=False))
             return
         if profile is None:
             from . import ownsettings
@@ -1806,7 +1806,7 @@ class Flow:
             self.log(f'netplay: the own custom starts could not be listed: {error}')
             rows = []
         self.state.stick(my_cards=customstarts.page_view(rows, os.environ.get(customstarts.MY_CARD_ENV, ''),
-                                                         customstarts.host_rules()))
+                                                         customstarts.host_rules(), enabled=True))
 
     def set_my_card(self, name, profile=None):
         from . import customstarts

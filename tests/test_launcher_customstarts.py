@@ -593,6 +593,29 @@ class PageTest(unittest.TestCase):
         self.assertEqual(rows[1]['card_name'], 'Paranidfighter')
         self.assertNotIn('card_name', rows[0])
 
+    def test_turning_own_starts_off_keeps_cards_enabled_when_switch_on(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from lockstep.launcher import netplay
+        stuck = {}
+        flow = netplay.Flow.__new__(netplay.Flow)
+        flow.log = lambda text: None
+        flow.state = SimpleNamespace(stick=lambda **kw: stuck.update(kw))
+        with mock.patch.dict(os.environ, {customstarts.SWITCH_ENV: '1'}, clear=False):
+            os.environ.pop('X4LS_CARDS_ALLOW', None)
+            with tempfile.TemporaryDirectory() as tmp:
+                flow.set_card_rules('off', 0, '')
+                flow.show_my_cards(profile=Path(tmp))
+                self.assertTrue(stuck['my_cards']['cards'])
+                self.assertEqual(stuck['my_cards']['rules']['rule'], 'off')
+                flow.set_card_rules('creative', 5000000, 'on')
+                flow.show_my_cards(profile=Path(tmp))
+                self.assertTrue(stuck['my_cards']['cards'])
+                self.assertEqual(stuck['my_cards']['rules'], {'rule': 'creative', 'budget': 5000000, 'relations': 'on'})
+        with mock.patch.dict(os.environ, {customstarts.SWITCH_ENV: '0'}, clear=False):
+            flow.show_my_cards()
+            self.assertFalse(stuck['my_cards']['cards'])
+
 
 class CardRoundTest(unittest.TestCase):
     """nethost.card_round / netjoin.session_remade: a joiner's card arrives after the session was made; at the host's
@@ -654,6 +677,37 @@ class CardRoundTest(unittest.TestCase):
             job.initial_cards = {1: card()['sha256']}
             self.assertFalse(job.card_round(game, SimpleNamespace(prepared=None), {'stamp': 1, 'players': [{'slot': 2}]}))
             self.assertEqual(job.host_own_cards(True), {})   # a legacy game: none
+        finally:
+            os.environ.pop(customstarts.MY_CARD_ENV, None)
+            os.environ.pop(netkit.PLAYER_CARDS_ENV, None)
+
+    def test_host_changing_card_during_hosting_remakes_session_master_and_lan(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import netkit
+        # Master path: host starts without a card, picks one while hosting -> card_round remakes with slot 1
+        job, game = self.host()
+        job.initial_cards = {}
+        path = Path(self.tmp.name) / 'host_pick.json'
+        path.write_text(json.dumps(card()), encoding='utf-8')
+        os.environ[customstarts.MY_CARD_ENV] = str(path)
+        try:
+            lobby_host = SimpleNamespace(prepared=None, rows=lambda with_cards=False: [],
+                                         publish_files=lambda prepared=None: self.calls.append(('publish', prepared)))
+            answer = {'stamp': 5, 'players': [{'slot': 1, 'host': True}, {'slot': 2}]}
+            self.assertTrue(job.card_round(game, lobby_host, answer))
+            self.assertEqual([c[0] for c in self.calls], ['made', 'install', 'upload'])
+            self.assertEqual(sorted(self.calls[0][1]), [1])
+            self.assertFalse(job.card_round(game, lobby_host, dict(answer, stamp=10)))
+            # LAN path: lan_card_round remakes and re-offers when host picks a card during hosting
+            self.calls.clear()
+            lan_game = {'files': 'OLD'}
+            job.offer_files = lambda files, lh, token: self.calls.append(('offer', files, token))
+            self.assertTrue(job.lan_card_round(lan_game, lobby_host, 'tok'))
+            self.assertEqual([c[0] for c in self.calls], ['made', 'install', 'offer', 'publish'])
+            self.assertEqual(sorted(self.calls[0][1]), [1])
+            self.assertEqual(lan_game['files'], 'FILES')
+            # Second call with unchanged card: no remake
+            self.assertFalse(job.lan_card_round(lan_game, lobby_host, 'tok'))
         finally:
             os.environ.pop(customstarts.MY_CARD_ENV, None)
             os.environ.pop(netkit.PLAYER_CARDS_ENV, None)
