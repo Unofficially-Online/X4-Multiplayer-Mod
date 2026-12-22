@@ -57,6 +57,12 @@ static unsigned test_uimis_own_slot = 1;
 static unsigned test_uimis_own(void) {
     return test_uimis_own_slot;
 }
+static unsigned test_uimis_mission_owner_id_9001, test_uimis_mission_owner_id_9002;
+static unsigned test_uimis_mission_owner(uint64_t id) {
+    return id == 0x9001u                  ? test_uimis_mission_owner_id_9001
+           : id == TEST_UIMIS_BRIEFING_CUE ? test_uimis_mission_owner_id_9002
+                                           : 0u;
+}
 static uint64_t test_uimis_export(unsigned k, uint64_t a, uint64_t b, uint64_t c) {
     assert(test_uimis_call_count < 8);
     test_uimis_calls[test_uimis_call_count][0] = k;
@@ -534,6 +540,112 @@ static void test_ui_missions(void) {
                    !strcmp(test_uimis_texture_name(test_uimis_calls[calls + 1][2]), "x4lan_rt"));
             mpp_local_slot_test = NULL;
             test_uimis_call_count = 0;
+        }
+        /* Mission ownership checks (issue #36): foreign-owned cues are rejected at both capture (uimis_guard)
+         * and apply (uimis_run -> 0 with "<Export>:owner") for AbortMission, SetActiveMission,
+         * MissionBriefingInteractButtonClicked, and StartBriefing; SetActiveMission(0), StopBriefing,
+         * unowned cues, and own-slot cues remain allowed. */
+        {
+            const int keep_mpp = mpp_armed;
+            unsigned (*const keep_owner_test)(uint64_t) = mpp_mission_owner_test;
+            const unsigned keep_capture = pstk_capture_slot;
+            mpp_armed = 1;
+            mpp_mission_owner_test = test_uimis_mission_owner;
+            test_uimis_mission_owner_id_9001 = 2; /* owned by slot 2 */
+            test_uimis_mission_owner_id_9002 = 1; /* owned by slot 1 */
+            /* Capture (slot 1 trying slot 2's cue 0x9001, and slot 2 trying slot 1's cue 0x9002). */
+            {
+                const unsigned before_q = uirep_queue_count;
+                pstk_capture_slot = 1;
+                test_uimis_frame(frame, 0x9001, 0, 0);
+                assert(!uimis_guard("AbortMission", 0, frame, &ret));
+                assert(!uimis_guard("SetActiveMission", 0, frame, &ret));
+                assert(!uimis_guard("MissionBriefingInteractButtonClicked", 0, frame, &ret));
+                test_uimis_frame(frame, 0x9001, test_uimis_texture_arg("x4lan_rt"), 0);
+                assert(!uimis_guard("StartBriefing", 0, frame, &ret));
+                assert(uirep_queue_count == before_q);
+                /* StopBriefing on a foreign cue stays allowed so an open briefing can close cleanly. */
+                test_uimis_frame(frame, 0x9001, 0, 0);
+                assert(uimis_guard("StopBriefing", 0, frame, &ret) == 1 && uirep_queue_count == before_q + 1);
+                /* SetActiveMission(0) and own cue 0x9002 stay allowed for slot 1. */
+                test_uimis_frame(frame, 0, 0, 0);
+                assert(uimis_guard("SetActiveMission", 0, frame, &ret) == 1 && ret == 1);
+                test_uimis_frame(frame, TEST_UIMIS_BRIEFING_CUE, 0, 0);
+                assert(uimis_guard("AbortMission", 0, frame, &ret) == 1);
+                /* Slot 2: rejected on slot 1's cue 0x9002, allowed on own cue 0x9001 and StopBriefing(0x9002). */
+                pstk_capture_slot = 2;
+                const unsigned before_s2 = uirep_queue_count;
+                test_uimis_frame(frame, TEST_UIMIS_BRIEFING_CUE, 0, 0);
+                assert(!uimis_guard("AbortMission", 0, frame, &ret));
+                assert(!uimis_guard("SetActiveMission", 0, frame, &ret));
+                assert(!uimis_guard("MissionBriefingInteractButtonClicked", 0, frame, &ret));
+                test_uimis_frame(frame, TEST_UIMIS_BRIEFING_CUE, test_uimis_texture_arg("x4lan_rt"), 0);
+                assert(!uimis_guard("StartBriefing", 0, frame, &ret));
+                assert(uirep_queue_count == before_s2);
+                test_uimis_frame(frame, TEST_UIMIS_BRIEFING_CUE, 0, 0);
+                assert(uimis_guard("StopBriefing", 0, frame, &ret) == 1 && uirep_queue_count == before_s2 + 1);
+                test_uimis_frame(frame, 0x9001, 0, 0);
+                assert(uimis_guard("SetActiveMission", 0, frame, &ret) == 1 && ret == 1);
+                /* Drain the rows added during capture tests so status counts stay predictable. */
+                char drain[1024];
+                while (uimis_rows_text(drain, sizeof(drain))) {
+                }
+            }
+            /* Apply (uimis_run): foreign cues return 0 with "<Export>:owner" and never invoke X4's export. */
+            {
+                test_uimis_call_count = 0;
+                const LONG64 applied_before = uimis_applied;
+                ev[0] = UIMIS_ABORT;
+                assert(uimis_put_cue(ev + 1, 0x9001));
+                assert(uimis_run(1, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
+                       !strcmp(what, "AbortMission:owner") && test_uimis_call_count == 0);
+                ev[0] = UIMIS_ACTIVE;
+                assert(uimis_run(1, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
+                       !strcmp(what, "SetActiveMission:owner") && test_uimis_call_count == 0);
+                ev[0] = UIMIS_INTERACT;
+                assert(uimis_run(1, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
+                       !strcmp(what, "MissionBriefingInteractButtonClicked:owner") &&
+                       test_uimis_call_count == 0);
+                ev[0] = UIMIS_BRIEFING_START;
+                ev[13] = 0;
+                ev[14] = 8;
+                memcpy(ev + 15, "x4lan_rt", 8);
+                assert(uimis_run(1, ev, 1 + UIMIS_REF + 2 + 8, what, sizeof(what)) == 0 &&
+                       !strcmp(what, "StartBriefing:owner") && test_uimis_call_count == 0);
+                /* Slot 2 attempting slot 1's cue 0x9002 also returns 0 without entering mpp_call_enter. */
+                ev[0] = UIMIS_ACTIVE;
+                assert(uimis_put_cue(ev + 1, TEST_UIMIS_BRIEFING_CUE));
+                assert(uimis_run(2, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
+                       !strcmp(what, "SetActiveMission:owner") && test_uimis_call_count == 0);
+                assert(uimis_applied == applied_before);
+                /* StopBriefing on a foreign cue still applies cleanly (returns 1). */
+                ev[0] = UIMIS_BRIEFING_STOP;
+                assert(uimis_put_cue(ev + 1, 0x9001));
+                ev[13] = 0;
+                assert(uimis_run(1, ev, 1 + UIMIS_REF + 1, what, sizeof(what)) == 1 &&
+                       !strcmp(what, "StopBriefing(36865,0)") && test_uimis_call_count == 1);
+                /* Own cue 0x9002 and unowned cue 0x9003 apply cleanly for slot 1. */
+                ev[0] = UIMIS_ACTIVE;
+                assert(uimis_put_cue(ev + 1, TEST_UIMIS_BRIEFING_CUE));
+                assert(uimis_run(1, ev, 1 + UIMIS_REF, what, sizeof(what)) == 1 && test_uimis_call_count == 2);
+                assert(uimis_put_cue(ev + 1, 0x9003));
+                assert(uimis_run(1, ev, 1 + UIMIS_REF, what, sizeof(what)) == 1 && test_uimis_call_count == 3);
+                /* SetActiveMission(0) applies cleanly for slot 1. */
+                memset(ev + 1, 0, UIMIS_REF);
+                assert(uimis_run(1, ev, 1 + UIMIS_REF, what, sizeof(what)) == 1 && test_uimis_call_count == 4);
+                test_uimis_call_count = 0;
+            }
+            pstk_capture_slot = keep_capture;
+            mpp_mission_owner_test = keep_owner_test;
+            mpp_armed = keep_mpp;
+            test_uimis_mission_owner_id_9001 = 0;
+            test_uimis_mission_owner_id_9002 = 0;
+            /* Restore capture counts expected by the status assertion below. */
+            uimis_captured[UIMIS_ABORT] = 1;
+            uimis_captured[UIMIS_ACTIVE] = 1;
+            uimis_captured[UIMIS_INTERACT] = 1;
+            uimis_captured[UIMIS_BRIEFING_START] = 5;
+            uimis_captured[UIMIS_BRIEFING_STOP] = 1;
         }
         InterlockedExchange(&uirep_replaying, 0);
     }

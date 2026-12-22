@@ -3,6 +3,7 @@
 use x4::{CText, Row};
 
 use super::c_api::{self, FAMILY_MISSIONS};
+use super::calls_encode::mission_allowed_for_slot;
 use super::events_verify::verify_mission_length;
 use super::references_resolve::{Resolved, resolve_reference};
 use super::state::{STATE, bump};
@@ -43,6 +44,14 @@ pub fn apply_mission(slot: u32, data: &[u8], what: &mut [u8]) -> i32 {
         c_api::stale_bump();
         Row::begin(what).append_ctext(name).append_text(":gone");
         return 0;
+    }
+    // Another player's mission cue stays theirs; StopBriefing stays allowed so an open briefing can close.
+    if c_api::missions_per_player() != 0 && !none && k != BRIEFING_STOP {
+        let owner = c_api::mission_owner(id);
+        if !mission_allowed_for_slot(k, id, slot, owner) {
+            Row::begin(what).append_ctext(name).append_text(":owner");
+            return 0;
+        }
     }
     let Some(function) = STATE.functions.at(usize::from(k)) else {
         write_what(what, "no_function");
@@ -100,6 +109,8 @@ fn briefing_texture(slot: u32, local: u32, name: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod texture_tests {
+    use super::super::calls_encode::mission_allowed_for_slot;
+    use super::super::types::{ABORT, ACTIVE, BRIEFING_START, BRIEFING_STOP, INTERACT};
     use super::{TEXTURE_BYTES, briefing_texture};
 
     /// Checks that only the client that opened the briefing gets its texture.
@@ -116,5 +127,28 @@ mod texture_tests {
                 }
             }
         }
+    }
+
+    /// Checks that foreign-owned mission cues are rejected for abort/active/interact/start-briefing
+    /// while unowned cues, own cues, SetActiveMission(0), and StopBriefing stay allowed.
+    #[test]
+    fn mission_ownership_rejects_foreign_actions_except_stop_briefing() {
+        for k in [ABORT, ACTIVE, INTERACT, BRIEFING_START] {
+            // Unowned or own cues are always allowed.
+            assert!(mission_allowed_for_slot(k, 0x9001, 1, 0));
+            assert!(mission_allowed_for_slot(k, 0x9001, 1, 1));
+            assert!(mission_allowed_for_slot(k, 0x9001, 2, 0));
+            assert!(mission_allowed_for_slot(k, 0x9001, 2, 2));
+            // Foreign-owned cues are rejected for both host and guests.
+            assert!(!mission_allowed_for_slot(k, 0x9001, 1, 2));
+            assert!(!mission_allowed_for_slot(k, 0x9001, 2, 1));
+            assert!(!mission_allowed_for_slot(k, 0x9001, 2, 3));
+        }
+        // SetActiveMission(0) clears the caller's active mission and stays allowed.
+        assert!(mission_allowed_for_slot(ACTIVE, 0, 1, 2));
+        assert!(mission_allowed_for_slot(ACTIVE, 0, 2, 1));
+        // StopBriefing stays allowed so a briefing opened before another player claimed the offer can close.
+        assert!(mission_allowed_for_slot(BRIEFING_STOP, 0x9001, 1, 2));
+        assert!(mission_allowed_for_slot(BRIEFING_STOP, 0x9001, 2, 1));
     }
 }

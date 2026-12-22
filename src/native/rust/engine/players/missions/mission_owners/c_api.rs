@@ -336,6 +336,7 @@ x4::c_api! {
         fn mpp_call_enter(k: c_uint) -> c_int = flag(calls_apply::call_enter(k));
         fn mpp_call_leave(k: c_uint) -> c_int = flag(calls_apply::call_leave(k));
         fn mpp_active_own(k: c_uint, id: u64) -> c_int = flag(active_apply::active_own(k, id));
+        fn mpp_mission_owner(id: u64) -> c_uint = active_apply::mission_owner(id);
         fn mpp_active_foreign(k: c_uint, id: u64) -> c_int = flag(active_apply::active_foreign(k, id));
         fn mpp_active_enter(k: c_uint, presentation: c_int) = active_apply::active_enter(k, presentation != 0);
         fn mpp_active_leave(k: c_uint, keep: c_int) = active_apply::active_leave(k, keep != 0);

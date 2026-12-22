@@ -1085,6 +1085,26 @@ class MissionsPerPlayerProbeTests(ProbeTests):
             c.tick(tick, ['', ''])
         self.assertFalse(any(call.startswith('hud') for call in c.values('mpp_calls')))
 
+    def test_hud_refreshes_when_foreign_active_mission_is_refused(self):
+        # Defense-in-depth (issue #36): whenever mpp_active_refused increments (e.g. X4 auto-selects another
+        # player's mission on completion/abort and mpp_active_keep silently reverts MPP_MGR_ACTIVE), every client
+        # calls gate.hud_mission() at the same tick so cockpit HUD never stays stuck on the foreign mission.
+        told = PROBE_MPP + r'''
+          REFUSED=0
+          gate.mpp_status=function() return 'armed=1 owners=2 active_refused='..REFUSED..'/0' end
+          gate.hud_mission=function() mpp_calls[#mpp_calls+1]='hud@'..state.issued;return 1 end
+          gate.hud_event_status=function() return 'why=x' end
+        '''
+        for slot in (1, 2):
+            c = self.client(slot, prelude=told, native_gate_missions_per_player=True, native_gate_script_rng='key')
+            for tick in range(1, 55):
+                if tick == 45:
+                    c.lua.execute('REFUSED=1')
+                c.tick(tick, ['', ''])
+            self.assertEqual(c.errors(), [])
+            self.assertEqual([call for call in c.values('mpp_calls') if call.startswith('hud')], ['hud@38', 'hud@45'])
+            self.assertTrue(any('HUD_MISSION tick=45 why=refused told=1 why=x' in line for line in c.values('logs')))
+
     def test_a_client_lists_its_own_missions(self):
         # Missions 11 (slot 1's), 12 (slot 2's), 13 (nobody's: e.g. a client's own guidance) in X4's list; the menus' two
         # readers answer the own slot's and nobody's, by index among those.

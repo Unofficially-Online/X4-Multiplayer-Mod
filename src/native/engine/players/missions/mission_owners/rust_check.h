@@ -340,6 +340,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_local_slot), unsigned
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_call_enter), int (unsigned k)), "c_api.rs function mpp_call_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_call_leave), int (unsigned k)), "c_api.rs function mpp_call_leave: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_active_own), int (unsigned k, uint64_t id)), "c_api.rs function mpp_active_own: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_mission_owner), unsigned (uint64_t id)), "c_api.rs function mpp_mission_owner: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_active_foreign), int (unsigned k, uint64_t id)), "c_api.rs function mpp_active_foreign: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_active_enter), void (unsigned k, int presentation)), "c_api.rs function mpp_active_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_active_leave), void (unsigned k, int keep)), "c_api.rs function mpp_active_leave: not the C prototype");

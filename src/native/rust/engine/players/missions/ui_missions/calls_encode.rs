@@ -190,6 +190,12 @@ fn put_number(data: &mut [u8; EVENT_MAX], n: usize, value: f64) -> usize {
     n + 10
 }
 
+/// Whether `slot` may act on mission `id` of export kind `k` when `owner` owns `id` (0 = unowned).
+/// `StopBriefing` stays allowed so a briefing opened on an offer claimed mid-briefing can still close cleanly.
+pub(crate) fn mission_allowed_for_slot(k: u8, id: u64, slot: u32, owner: u32) -> bool {
+    id == 0 || k == BRIEFING_STOP || owner == 0 || owner == slot
+}
+
 /// A mission export, as an event of op 0x48: which export, the cue as a reference, the briefing's arguments.
 fn encode_mission(name: CText, frame: Address, ret: Word<u64>) -> bool {
     let k = if c_api::families() & FAMILY_MISSIONS != 0 { find_mission_kind(name) } else { 0 };
@@ -214,6 +220,14 @@ fn encode_mission(name: CText, frame: Address, ret: Word<u64>) -> bool {
         }
         data[n..n + REF].copy_from_slice(&reference);
         n += REF;
+    }
+    // Another player's mission cue stays theirs; StopBriefing stays allowed so an open briefing can close.
+    if c_api::missions_per_player() != 0 && id != 0 && k != u32::from(BRIEFING_STOP) {
+        let owner = c_api::mission_owner(id);
+        if !mission_allowed_for_slot(k as u8, id, c_api::capture_slot(), owner) {
+            c_api::note_refusal(name, CText::of(c"owner"));
+            return false;
+        }
     }
     if k == u32::from(BRIEFING_START) {
         let texture = c_api::texture_text(c_api::guard_arg(frame, 1));

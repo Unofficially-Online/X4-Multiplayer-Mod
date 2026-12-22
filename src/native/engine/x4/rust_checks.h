@@ -5186,6 +5186,10 @@ int64_t x4ofd_const_OFD_ENTRY_PLACE(void);
 int64_t x4ofd_const_OFD_HEAD(void);
 int64_t x4ofd_const_OFD_STUB(void);
 int64_t x4ofd_const_OFD_TRAMPOLINE(void);
+int64_t x4ofd_const_OFD_MAP_SITE(void);
+int64_t x4ofd_const_OFD_MAP_PATCH(void);
+int64_t x4ofd_const_OFD_MAP_STUB(void);
+int64_t x4ofd_const_OFD_MAP_STUB_SIZE(void);
 int64_t x4ofd_const_OFD_OFFERS_MAX(void);
 int64_t x4ofd_const_OFD_PERIOD(void);
 int64_t x4ofd_const_OFD_PHASE(void);
@@ -52154,6 +52158,26 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ofd_const_OFD_TRAMPOLINE() != X4_RUST_CONST_BITS(OFD_TRAMPOLINE)) {
         printf("rust shells: players/missions/offer_discovery: OFD_TRAMPOLINE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ofd_const_OFD_MAP_SITE() != X4_RUST_CONST_BITS(OFD_MAP_SITE)) {
+        printf("rust shells: players/missions/offer_discovery: OFD_MAP_SITE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ofd_const_OFD_MAP_PATCH() != X4_RUST_CONST_BITS(OFD_MAP_PATCH)) {
+        printf("rust shells: players/missions/offer_discovery: OFD_MAP_PATCH differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ofd_const_OFD_MAP_STUB() != X4_RUST_CONST_BITS(OFD_MAP_STUB)) {
+        printf("rust shells: players/missions/offer_discovery: OFD_MAP_STUB differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ofd_const_OFD_MAP_STUB_SIZE() != X4_RUST_CONST_BITS(OFD_MAP_STUB_SIZE)) {
+        printf("rust shells: players/missions/offer_discovery: OFD_MAP_STUB_SIZE differs from C's\n");
         abort();
     }
     ++checked;

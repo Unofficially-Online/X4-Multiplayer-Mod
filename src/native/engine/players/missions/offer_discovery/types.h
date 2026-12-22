@@ -26,6 +26,15 @@
 #define OFD_HEAD 6u /* the entry's first two instructions, moved to the trampoline */
 #define OFD_STUB 0x00u /* on the page: the jump to ofd_entry */
 #define OFD_TRAMPOLINE 0x20u /* on the page: the entry's first instructions, then the jump back into X4 */
+/* UniverseMapBehavior's accepted-mission cache builder (9.00: 0xdd9be0): the loop over MissionManager->missions.
+ * 0xdd9e7e..0xdd9ec8 (0x4a bytes) has no RIP-relative refs, so its SHA-256 matches both 9.00 and later builds. */
+#define OFD_MAP_LOOP 0xdd9e7eu
+#define OFD_MAP_LOOP_SIZE 0x4au
+#define OFD_MAP_LOOP_SHA "599a807cb249a8f3c85307e9868ab0a627dd9d9b23b9192a7b5091032a0e23c2"
+#define OFD_MAP_SITE 0xdd9eb4u /* lea r15,[rdi+r8]; test r15,r15 (7 bytes, right before je +0x309) */
+#define OFD_MAP_PATCH 7u
+#define OFD_MAP_STUB 0x60u /* on the page: called from OFD_MAP_SITE -> ofd_map_mission(entry) */
+#define OFD_MAP_STUB_SIZE 31u
 #define OFD_OFFERS_MAX 4096u
 #define OFD_PERIOD 30u /* ticks between two passes (one second) */
 #define OFD_PHASE 13u
@@ -33,3 +42,4 @@ typedef unsigned char (*ofd_fn)(void *entry);
 typedef unsigned char (*ofd_has_fn)(void *memory, uint64_t id);
 typedef unsigned char (*ofd_class_fn)(void *component, unsigned klass);
 static const unsigned char ofd_head[OFD_HEAD] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57};
+static const unsigned char ofd_map_head[OFD_MAP_PATCH] = {0x4e, 0x8d, 0x3c, 0x07, 0x4d, 0x85, 0xff};

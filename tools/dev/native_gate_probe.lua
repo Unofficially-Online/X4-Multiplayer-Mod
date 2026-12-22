@@ -8224,8 +8224,20 @@ local function pilot_frame(s,tick)
  do
   local w=cfg.native_gate_pilot_window
   if cfg.native_gate_missions_per_player==true then
-   if type(w)=='table' and tick==math.max(w[1]+24,38) then pilot_view.hud_mission(tick,'window') end
-   if hud_mission_at[tick] then hud_mission_at[tick]=nil;pilot_view.hud_mission(tick,'handover') end
+   local refreshed=false
+   if type(w)=='table' and tick==math.max(w[1]+24,38) then pilot_view.hud_mission(tick,'window');refreshed=true end
+   if hud_mission_at[tick] then hud_mission_at[tick]=nil;pilot_view.hud_mission(tick,'handover');refreshed=true end
+   if gate.mpp_status then
+    local refused=tonumber(tostring(gate.mpp_status() or ''):match('active_refused=(%d+)'))
+    if refused then
+     if refused>(pilot_view.hud_refused_seen or 0) then
+      pilot_view.hud_refused_seen=refused
+      if not refreshed then pilot_view.hud_mission(tick,'refused') end
+     elseif pilot_view.hud_refused_seen==nil then
+      pilot_view.hud_refused_seen=refused
+     end
+    end
+   end
   end
  end
  do

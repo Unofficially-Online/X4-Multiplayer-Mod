@@ -287,6 +287,7 @@ x4::c_api! {
         fn hex_raw(input: *const u8, size: c_uint, out: *mut c_char) = "pilot_hex(input, size, out)";
         fn missions_per_player() -> c_int = "mpp_armed";
         fn local_slot() -> c_uint = "mpp_local_slot()";
+        fn mission_owner(id: u64) -> c_uint = "mpp_mission_owner(id)";
         fn call_enter(slot: c_uint) -> c_int = "mpp_call_enter(slot)";
         fn call_leave(slot: c_uint) -> c_int = "mpp_call_leave(slot)";
         fn conversation_owners() -> c_int = "cvo_armed";

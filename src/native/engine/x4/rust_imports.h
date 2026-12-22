@@ -11287,6 +11287,11 @@ X4_API unsigned x4uimis_c_local_slot(void);
 X4_API unsigned x4uimis_c_local_slot(void) {
     return mpp_local_slot();
 }
+X4_API unsigned x4uimis_c_mission_owner(uint64_t id);
+X4_API unsigned x4uimis_c_mission_owner(uint64_t id) {
+    (void)id;
+    return mpp_mission_owner(id);
+}
 X4_API int x4uimis_c_call_enter(unsigned slot);
 X4_API int x4uimis_c_call_enter(unsigned slot) {
     (void)slot;
@@ -41361,6 +41366,16 @@ X4_API void x4ofd_c_patched_set_c(const uint8_t *bytes) {
     (void)bytes;
     (void)memcpy(ofd_patched, bytes, 5);
 }
+X4_API void x4ofd_c_map_patched_get(uint8_t *out);
+X4_API void x4ofd_c_map_patched_get(uint8_t *out) {
+    (void)out;
+    (void)memcpy(out, ofd_map_patched, OFD_MAP_PATCH);
+}
+X4_API void x4ofd_c_map_patched_set_c(const uint8_t *bytes);
+X4_API void x4ofd_c_map_patched_set_c(const uint8_t *bytes) {
+    (void)bytes;
+    (void)memcpy(ofd_map_patched, bytes, OFD_MAP_PATCH);
+}
 X4_API int x4ofd_c_installed_c(void);
 X4_API int x4ofd_c_installed_c(void) {
     return ofd_installed;
@@ -41483,6 +41498,12 @@ X4_API int x4ofd_c_entry_swap_c(const uint8_t *expected, const uint8_t *value) {
     (void)value;
     return view_cas_bytes(OFD_FN, expected, value, 5);
 }
+X4_API int x4ofd_c_map_swap_c(const uint8_t *expected, const uint8_t *value);
+X4_API int x4ofd_c_map_swap_c(const uint8_t *expected, const uint8_t *value) {
+    (void)expected;
+    (void)value;
+    return view_cas_bytes(OFD_MAP_SITE, expected, value, OFD_MAP_PATCH);
+}
 X4_API int x4ofd_c_image_loaded_c(void);
 X4_API int x4ofd_c_image_loaded_c(void) {
     return image != NULL;
@@ -41502,6 +41523,10 @@ X4_API int x4ofd_c_seen_pinned_c(void) {
 X4_API int x4ofd_c_add_pinned_c(void);
 X4_API int x4ofd_c_add_pinned_c(void) {
     return hash_ok(X4P(OFD_ADD), OFD_ADD_SIZE, OFD_ADD_SHA);
+}
+X4_API int x4ofd_c_map_loop_pinned_c(void);
+X4_API int x4ofd_c_map_loop_pinned_c(void) {
+    return hash_ok(X4P(OFD_MAP_LOOP), OFD_MAP_LOOP_SIZE, OFD_MAP_LOOP_SHA);
 }
 X4_API int x4ofd_c_owner_test_set_c(void);
 X4_API int x4ofd_c_owner_test_set_c(void) {
