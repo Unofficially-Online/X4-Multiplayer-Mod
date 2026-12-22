@@ -59,29 +59,16 @@ static int bpose_status(char *out, size_t cap) {
     status_i64(&row, "failures", bpose_failures);
     status_hex64(&row, "time", time);
     status_key(&row, "sites");
-    status_append_text(&row, bpose_sites[0].name);
-    status_append_text(&row, ":");
-    status_append_i64(&row, bpose_site_diverted[0]);
-    status_append_text(&row, "/");
-    status_append_i64(&row, bpose_site_differs[0]);
-    status_append_text(&row, ",");
-    status_append_text(&row, bpose_sites[1].name);
-    status_append_text(&row, ":");
-    status_append_i64(&row, bpose_site_diverted[1]);
-    status_append_text(&row, "/");
-    status_append_i64(&row, bpose_site_differs[1]);
-    status_append_text(&row, ",");
-    status_append_text(&row, bpose_sites[2].name);
-    status_append_text(&row, ":");
-    status_append_i64(&row, bpose_site_diverted[2]);
-    status_append_text(&row, "/");
-    status_append_i64(&row, bpose_site_differs[2]);
-    status_append_text(&row, ",");
-    status_append_text(&row, bpose_sites[3].name);
-    status_append_text(&row, ":");
-    status_append_i64(&row, bpose_site_diverted[3]);
-    status_append_text(&row, "/");
-    status_append_i64(&row, bpose_site_differs[3]);
+    for (unsigned i = 0; i < BPOSE_SITES; i++) {
+        if (i) {
+            status_append_text(&row, ",");
+        }
+        status_append_text(&row, bpose_sites[i].name);
+        status_append_text(&row, ":");
+        status_append_i64(&row, bpose_site_diverted[i]);
+        status_append_text(&row, "/");
+        status_append_i64(&row, bpose_site_differs[i]);
+    }
     status_int(&row, "active", bpose_active_done);
     status_i64(&row, "active_differs", bpose_active_differs);
     status_key(&row, "undock");

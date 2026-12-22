@@ -9,9 +9,10 @@ static ptf_gtr_fn ptf_gtr_native; /* tests only: replaces 0x3db8a0 */
 static unsigned char *ptf_test_tls; /* tests only: the calling thread's TLS block */
 static const uint32_t *ptf_test_bank; /* tests only: the bank index */
 static const uint32_t *ptf_test_read_bank; /* tests only: the read bank */
-/* Set on the UI thread at arm and restore; ptf_done: a bit per patched site. A failed call sets the stage. */
+/* Set on the UI thread at arm and restore; ptf_done: a bit per patched site; ptf_avoid_walks_done: a bit per
+ * patched AvoidanceCacheRefresh live-parent walk hop. A failed call sets the stage. */
 static int ptf_mode, ptf_installed, ptf_restored;
-static unsigned ptf_done;
+static unsigned ptf_done, ptf_avoid_walks_done;
 static volatile LONG ptf_active;
 static unsigned char *ptf_page;
 static const char *ptf_stage = "idle";

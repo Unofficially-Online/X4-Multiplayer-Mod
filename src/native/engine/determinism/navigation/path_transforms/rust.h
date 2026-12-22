@@ -35,13 +35,15 @@ int *x4ptf_state_ptf_restored(void);
 #define ptf_restored (*x4ptf_state_ptf_restored())
 unsigned *x4ptf_state_ptf_done(void);
 #define ptf_done (*x4ptf_state_ptf_done())
+unsigned *x4ptf_state_ptf_avoid_walks_done(void);
+#define ptf_avoid_walks_done (*x4ptf_state_ptf_avoid_walks_done())
 volatile long *x4ptf_state_ptf_active(void);
 #define ptf_active (*x4ptf_state_ptf_active())
 uint8_t **x4ptf_state_ptf_page(void);
 #define ptf_page (*x4ptf_state_ptf_page())
 const char **x4ptf_state_ptf_stage(void);
 #define ptf_stage (*x4ptf_state_ptf_stage())
-volatile int64_t (*x4ptf_state_ptf_site_calls(void))[16];
+volatile int64_t (*x4ptf_state_ptf_site_calls(void))[19];
 #define ptf_site_calls (*x4ptf_state_ptf_site_calls())
 volatile int64_t *x4ptf_state_ptf_outside(void);
 #define ptf_outside (*x4ptf_state_ptf_outside())
@@ -127,6 +129,10 @@ static inline int ptf_pinned(void) {
 int x4ptf_ptf_site_state(unsigned i);
 static inline int ptf_site_state(unsigned i) {
     return x4ptf_ptf_site_state(i);
+}
+int x4ptf_ptf_avoid_walk_state(unsigned i);
+static inline int ptf_avoid_walk_state(unsigned i) {
+    return x4ptf_ptf_avoid_walk_state(i);
 }
 void *x4ptf_ptf_call_using(unsigned site, void *a, float *out, void *b, uint64_t flag, unsigned cls, const uint8_t *tls, void *(*native)(void *, float *, void *, uint64_t), void (*gtr)(void *, float *, double, void *, uint8_t), const uint8_t *manager);
 static inline void *ptf_call_using(unsigned site, void *a, float *out, void *b, uint64_t flag, unsigned cls, const uint8_t *tls, void *(*native)(void *, float *, void *, uint64_t), void (*gtr)(void *, float *, double, void *, uint8_t), const uint8_t *manager) {

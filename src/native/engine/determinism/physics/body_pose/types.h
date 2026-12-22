@@ -40,12 +40,35 @@
 #define BPOSE_MINING_PICK 0x36eb76u
 #define BPOSE_MINING_PICK_SIZE 0x1bu
 #define BPOSE_MINING_PICK_SHA "f7d0b74f5d0674392b22314a3de4a40a5d4f3eb1b67a0bdac8893dca430a1318"
-#define BPOSE_SITES 4u
+/* NavigationController::vfunc33 (0xea77f0) obstacle-probe live transforms, live zone walk, and deterministic
+ * collision layer (0x1f instead of reading GetLocalPlayerShip()->IsBigShip()). */
+#define BPOSE_NAV_SHIP_SITE 0xea7d82u
+#define BPOSE_NAV_SHIP_CALL 0xea7d74u
+#define BPOSE_NAV_SHIP_CALL_SIZE 0x13u
+#define BPOSE_NAV_SHIP_CALL_SHA "5ee2e01d575df8b4068fe809a3f4f64791c13dd385194ba3c2e6a316cc0031ba"
+#define BPOSE_NAV_HIT_SITE 0xea82b4u
+#define BPOSE_NAV_HIT_CALL 0xea82a7u
+#define BPOSE_NAV_HIT_CALL_SIZE 0x12u
+#define BPOSE_NAV_HIT_CALL_SHA "647985d6d80efb9c9dc44809a3e681bce89b01484fc562a97411a2078998e9b1"
+#define BPOSE_NAV_WALK1 0xea7c88u
+#define BPOSE_NAV_WALK1_PIN_SIZE 0x17u
+#define BPOSE_NAV_WALK1_PIN_SHA "91d63eca8e72687f94fdfbc5ec070a0de7ba1694689c2da8436bc48aca6e47d1"
+#define BPOSE_NAV_WALK2 0xea7ccbu
+#define BPOSE_NAV_WALK2_PIN_SIZE 0x11u
+#define BPOSE_NAV_WALK2_PIN_SHA "f95440853f1dd2efb80beeb79a88180acb692346968130799ad2c342629a7807"
+#define BPOSE_NAV_WALK_SIZE 12u
+#define BPOSE_NAV_LAYER 0xea7f53u
+#define BPOSE_NAV_LAYER_SIZE 4u
+#define BPOSE_NAV_LAYER_PIN_SIZE 0x34u
+#define BPOSE_NAV_LAYER_PIN_SHA "37c757d6798c681c6d581de561a609408d99483aabf041d3ae1bb028e4c9b168"
+#define BPOSE_SITES 6u
 enum {
     BPOSE_SITE_CREATE = 0,
     BPOSE_SITE_GREET = 1,
     BPOSE_SITE_NPC = 2,
-    BPOSE_SITE_MINING = 3
+    BPOSE_SITE_MINING = 3,
+    BPOSE_SITE_NAV_SHIP = 4,
+    BPOSE_SITE_NAV_HIT = 5
 };
 
 /* ---- Modes and rows ---- */

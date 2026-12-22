@@ -3,8 +3,8 @@ use x4::data::{destructible, navigation_agent, npc};
 use x4::facts::Function;
 use x4::{AtomicI64, Cell};
 
-/// Calls redirected: CreateBody, mining and both greeting tests.
-pub const SITES: usize = 4;
+/// Calls redirected: CreateBody, greeting player, greeting NPC, mining, NavCtrl ship->zone, NavCtrl hit->zone.
+pub const SITES: usize = 6;
 /// CreateBody's call (C's BPOSE_SITE_CREATE); also what an out-of-range site index becomes.
 pub const SITE_CREATE: u32 = 0;
 /// The greeting test's call for the player (C's BPOSE_SITE_GREET).
@@ -13,8 +13,42 @@ pub const SITE_GREET: u32 = 1;
 pub const SITE_NPC: u32 = 2;
 /// Asteroid surface picker.
 pub const SITE_MINING: u32 = 3;
+/// NavigationController::vfunc33 ship->zone transform call (`r9b = 1`).
+pub const SITE_NAV_SHIP: u32 = 4;
+/// NavigationController::vfunc33 raycast hit_comp->zone transform call (`r9b = 0`).
+pub const SITE_NAV_HIT: u32 = 5;
 /// The surface picker's transform call, pinned along with its caller in dock_contact.h.
 pub const MINING_CALL: u32 = 0x006e_6e3f;
+/// NavigationController::vfunc33 ship->zone transform call (`call 0x3dde10`, `r9b = 1`).
+pub const NAV_SHIP_CALL: u32 = 0x00ea_7d82;
+/// NavigationController::vfunc33 raycast hit_comp->zone transform call (`call 0x3dde10`, `r9b = 0`).
+pub const NAV_HIT_CALL: u32 = 0x00ea_82b4;
+/// NavigationController::vfunc33 inline live-parent walk hop 1 (`shl rdi,7; mov rdi,[rdi+rcx+0xe0]`).
+pub const NAV_WALK1: u32 = 0x00ea_7c88;
+/// NavigationController::vfunc33 inline live-parent walk hop 2 (`shl rax,7; mov rdi,[rax+rdi+0xe0]`).
+pub const NAV_WALK2: u32 = 0x00ea_7ccb;
+/// Bytes of each NavCtrl::slot33 walk hop patch.
+pub const NAV_WALK_BYTES: usize = 12;
+/// NavigationController::vfunc33 collision-layer patch (`lea rdx,[rbp+0x68]` -> `jmp 0xea7f81; nop`).
+pub const NAV_LAYER: u32 = 0x00ea_7f53;
+/// Bytes of the NavCtrl::slot33 collision-layer patch.
+pub const NAV_LAYER_BYTES: usize = 4;
+/// Original bytes of NavCtrl::slot33 walk hop 1.
+pub const NAV_WALK1_ORIGINAL: [u8; NAV_WALK_BYTES] =
+    [0x48, 0xc1, 0xe7, 0x07, 0x48, 0x8b, 0xbc, 0x0f, 0xe0, 0x00, 0x00, 0x00];
+/// Patched bytes of NavCtrl::slot33 walk hop 1 (`mov rdi,[rcx+0x70]; nop8`).
+pub const NAV_WALK1_PATCHED: [u8; NAV_WALK_BYTES] =
+    [0x48, 0x8b, 0x79, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00];
+/// Original bytes of NavCtrl::slot33 walk hop 2.
+pub const NAV_WALK2_ORIGINAL: [u8; NAV_WALK_BYTES] =
+    [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00];
+/// Patched bytes of NavCtrl::slot33 walk hop 2 (`mov rdi,[rdi+0x70]; nop8`).
+pub const NAV_WALK2_PATCHED: [u8; NAV_WALK_BYTES] =
+    [0x48, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00];
+/// Original bytes of NavCtrl::slot33 collision-layer entry (`lea rdx,[rbp+0x68]`).
+pub const NAV_LAYER_ORIGINAL: [u8; NAV_LAYER_BYTES] = [0x48, 0x8d, 0x55, 0x68];
+/// Patched bytes of NavCtrl::slot33 collision-layer entry (`jmp short 0xea7f81; nop2` -> `r15d = 0x1f`).
+pub const NAV_LAYER_PATCHED: [u8; NAV_LAYER_BYTES] = [0xeb, 0x2c, 0x66, 0x90];
 /// Rows kept in the ring.
 pub const RING: usize = 4096;
 /// Rows written in one tick at most.
@@ -128,6 +162,8 @@ pub const SITE_CALLS: [SiteCall; SITES] = [
         ],
     },
     SiteCall { rva: MINING_CALL, name: "mining", pins: &[] },
+    SiteCall { rva: NAV_SHIP_CALL, name: "nav_ship", pins: &[] },
+    SiteCall { rva: NAV_HIT_CALL, name: "nav_hit", pins: &[] },
 ];
 
 /// A portable reference (C's ptf_ref_t, path transforms' record): the key of a component or of its nearest keyed
@@ -171,3 +207,31 @@ pub struct RowCells {
 x4::cell_struct!(RowCells { ready, tick, kind, site, a, b, ctrl_vt, time, sim, native });
 
 const _: () = assert!(size_of::<RowCells>() == 200);
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        NAV_HIT_CALL, NAV_LAYER, NAV_LAYER_BYTES, NAV_LAYER_ORIGINAL, NAV_LAYER_PATCHED, NAV_SHIP_CALL,
+        NAV_WALK_BYTES, NAV_WALK1, NAV_WALK1_ORIGINAL, NAV_WALK1_PATCHED, NAV_WALK2, NAV_WALK2_ORIGINAL,
+        NAV_WALK2_PATCHED, PAGE_BYTES, SITE_CALLS, SITE_NAV_HIT, SITE_NAV_SHIP, SITES, STUBS_BYTES,
+    };
+
+    #[test]
+    fn nav_probe_sites_and_inline_patches_are_well_formed() {
+        assert_eq!(SITES, 6);
+        assert_eq!(SITE_CALLS.len(), SITES);
+        assert!(STUBS_BYTES as usize <= PAGE_BYTES);
+        assert_eq!(SITE_CALLS[SITE_NAV_SHIP as usize].name, "nav_ship");
+        assert_eq!(SITE_CALLS[SITE_NAV_SHIP as usize].rva, NAV_SHIP_CALL);
+        assert_eq!(SITE_CALLS[SITE_NAV_HIT as usize].name, "nav_hit");
+        assert_eq!(SITE_CALLS[SITE_NAV_HIT as usize].rva, NAV_HIT_CALL);
+        assert_ne!(NAV_WALK1_ORIGINAL, NAV_WALK1_PATCHED);
+        assert_ne!(NAV_WALK2_ORIGINAL, NAV_WALK2_PATCHED);
+        assert_ne!(NAV_LAYER_ORIGINAL, NAV_LAYER_PATCHED);
+        assert_eq!(NAV_WALK1 + NAV_WALK_BYTES as u32, 0x00ea_7c94);
+        assert_eq!(NAV_WALK2 + NAV_WALK_BYTES as u32, 0x00ea_7cd7);
+        // Collision-layer 4-byte patch lies inside one aligned 16-byte block and jumps to 0xea7f81 (`mov r15d, 0x1f`).
+        assert_eq!(NAV_LAYER & !15, (NAV_LAYER + NAV_LAYER_BYTES as u32 - 1) & !15);
+        assert_eq!(NAV_LAYER + 2 + u32::from(NAV_LAYER_PATCHED[1]), 0x00ea_7f81);
+    }
+}

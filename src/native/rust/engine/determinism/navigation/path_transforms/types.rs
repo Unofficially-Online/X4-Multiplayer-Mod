@@ -3,20 +3,68 @@ use x4::data::{
     big_fight_behaviour, chase_behaviour, dock_behaviour, dock_path_behaviour, dock_path_behaviour_base,
     navigation_agent, spline_calculator, steering_flight_control_model, undock_path_behaviour,
 };
-use x4::facts::Site;
+use x4::facts::{Site, SiteKind};
 use x4::{Address, AtomicI64, Cell};
 
 /// Links a live chain is followed at most.
 pub const DEPTH: usize = 32;
 /// Sites redirected: five pathing calls, the route calculator's two calls, the Steering step's two dock calls,
-/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, and ChaseBehaviour's call.
-pub const SITES: usize = 16;
+/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, ChaseBehaviour's call, and
+/// AvoidanceCacheRefresh's three FrameTransform (`0x3df3f0`) calls.
+pub const SITES: usize = 19;
 /// The route calculator's first call; it and the next are on the calculator's thread, outside any pass.
 pub const SITE_ROUTE: u32 = 5;
-/// The first dock site; sites from here on are the Steering step's and the SteeringBehaviours'.
+/// The first dock site; sites from here on are the Steering step's, SteeringBehaviours', and AvoidanceCacheRefresh's.
 pub const SITE_DOCK: u32 = 7;
+/// First AvoidanceCacheRefresh site (16..18: `avoid_fast`, `avoid_agent`, `avoid_neighbor`).
+pub const SITE_AVOID: u32 = 16;
 /// The formation call, whose calls of the window's ticks are rows.
 pub const SITE_FORMATION: u32 = 4;
+/// Inline published-parent walk hops replaced with live `[comp+0x70]` in AvoidanceCacheRefresh (`0xeaf660`).
+pub const AVOID_WALKS: usize = 4;
+/// Bytes of each AvoidanceCacheRefresh walk hop patch.
+pub const AVOID_WALK_BYTES: usize = 12;
+
+/// One inline published-parent walk hop patch in AvoidanceCacheRefresh.
+pub struct AvoidWalkPatch {
+    /// 9.00 canonical RVA of `shl reg, 7; mov dst, [idx+base+0xe0]`.
+    pub rva: u32,
+    /// X4's original 12 bytes.
+    pub original: [u8; AVOID_WALK_BYTES],
+    /// Patched 12 bytes (`mov dst, [base+0x70]; nop8`).
+    pub patched: [u8; AVOID_WALK_BYTES],
+}
+
+/// AvoidanceCacheRefresh's four published-parent walk hops (ship walk + Gravidar neighbor walk).
+pub const AVOID_WALK_PATCHES: [AvoidWalkPatch; AVOID_WALKS] = [
+    AvoidWalkPatch {
+        rva: 0x00ea_fc2b,
+        original: [0x48, 0xc1, 0xe7, 0x07, 0x4a, 0x8b, 0xbc, 0x2f, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x49, 0x8b, 0x7d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ea_fc6b,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ea_fe12,
+        original: [0x48, 0xc1, 0xe3, 0x07, 0x48, 0x8b, 0x9c, 0x0b, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x59, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ea_fe53,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+];
+
+/// AvoidanceCacheRefresh fast-path `call 0x3df3f0` (`0xeafa98`).
+static AVOID_FAST_SITE: Site = Site::new(0x00ea_fa98, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
+/// AvoidanceCacheRefresh rebuild agent-neighbor `call 0x3df3f0` (`0xeb0193`).
+static AVOID_AGENT_SITE: Site = Site::new(0x00eb_0193, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
+/// AvoidanceCacheRefresh rebuild non-agent Gravidar neighbor `call 0x3df3f0` (`0xeb0247`).
+static AVOID_NEIGHBOR_SITE: Site = Site::new(0x00eb_0247, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
 /// Rows kept in the ring.
 pub const RING: usize = 4096;
 /// Rows written in one tick at most.
@@ -158,6 +206,9 @@ pub const SITE_CALLS: [SiteCall; SITES] = [
     SiteCall { site: &dock_behaviour::site::DOCK_STEP_CALL, name: "dock_step", is_frame: false },
     SiteCall { site: &big_fight_behaviour::site::BIG_FIGHT_CALL, name: "big_fight", is_frame: false },
     SiteCall { site: &chase_behaviour::site::CHASE_CALL, name: "chase", is_frame: true },
+    SiteCall { site: &AVOID_FAST_SITE, name: "avoid_fast", is_frame: true },
+    SiteCall { site: &AVOID_AGENT_SITE, name: "avoid_agent", is_frame: true },
+    SiteCall { site: &AVOID_NEIGHBOR_SITE, name: "avoid_neighbor", is_frame: true },
 ];
 
 /// One call of a site as X4 made it: GetWorldTransform-like (a, out, b, flag); `out` is 16 floats.

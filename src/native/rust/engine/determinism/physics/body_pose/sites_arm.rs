@@ -8,8 +8,10 @@ use x4::{Address, Ordering, OwnCells, gate};
 use super::c_api;
 use super::state::{STATE, stage_set};
 use super::types::{
-    ACTIVE_BYTES, ACTIVE_OPCODE, ACTIVE_ORIGINAL, ACTIVE_PATCHED, Mode, PAGE_BYTES, REACH_MARGIN, REFS_AT,
-    REFS_BYTES, REFS_ORIGINAL, REFS_PATCHED, SITE_CALLS, SITES, STUB_STRIDE, STUBS_BYTES,
+    ACTIVE_BYTES, ACTIVE_OPCODE, ACTIVE_ORIGINAL, ACTIVE_PATCHED, Mode, NAV_LAYER, NAV_LAYER_BYTES,
+    NAV_LAYER_ORIGINAL, NAV_LAYER_PATCHED, NAV_WALK_BYTES, NAV_WALK1, NAV_WALK1_ORIGINAL, NAV_WALK1_PATCHED,
+    NAV_WALK2, NAV_WALK2_ORIGINAL, NAV_WALK2_PATCHED, PAGE_BYTES, REACH_MARGIN, REFS_AT, REFS_BYTES,
+    REFS_ORIGINAL, REFS_PATCHED, SITE_CALLS, SITES, STUB_STRIDE, STUBS_BYTES,
 };
 
 /// The opcode of `call rel32`.
@@ -187,6 +189,51 @@ fn refs_swap(on: bool) -> bool {
     ok
 }
 
+/// State of a fixed-size inline byte patch at `rva` (raw memory).
+fn inline_state<const N: usize>(rva: u32, orig: &[u8; N], pat: &[u8; N]) -> SiteState {
+    let now = x4::image::address(rva).load_plain::<[u8; N]>();
+    if now == *orig {
+        SiteState::Original
+    } else if now == *pat {
+        SiteState::Ours
+    } else {
+        SiteState::Foreign
+    }
+}
+
+/// NavigationController::vfunc33 inline fixes (live zone walk + collision layer): all original, all ours,
+/// or Foreign (mix included) (C's bpose_nav_state).
+pub fn nav_state() -> SiteState {
+    let s1 = inline_state(NAV_WALK1, &NAV_WALK1_ORIGINAL, &NAV_WALK1_PATCHED);
+    let s2 = inline_state(NAV_WALK2, &NAV_WALK2_ORIGINAL, &NAV_WALK2_PATCHED);
+    let s3 = inline_state(NAV_LAYER, &NAV_LAYER_ORIGINAL, &NAV_LAYER_PATCHED);
+    if s1 == s2 && s2 == s3 { s1 } else { SiteState::Foreign }
+}
+
+/// Swap NavigationController::vfunc33's three inline fixes to ours (`on`) or back to X4's (C's bpose_nav_swap).
+fn nav_swap(on: bool) -> bool {
+    let mut ok = true;
+    let w1_now = x4::image::address(NAV_WALK1).load_plain::<[u8; NAV_WALK_BYTES]>();
+    let (w1_from, w1_want) =
+        if on { (&NAV_WALK1_ORIGINAL, &NAV_WALK1_PATCHED) } else { (&NAV_WALK1_PATCHED, &NAV_WALK1_ORIGINAL) };
+    if w1_now != *w1_want {
+        ok &= c_api::view_cas_bytes_nav_walk(NAV_WALK1, w1_from, w1_want);
+    }
+    let w2_now = x4::image::address(NAV_WALK2).load_plain::<[u8; NAV_WALK_BYTES]>();
+    let (w2_from, w2_want) =
+        if on { (&NAV_WALK2_ORIGINAL, &NAV_WALK2_PATCHED) } else { (&NAV_WALK2_PATCHED, &NAV_WALK2_ORIGINAL) };
+    if w2_now != *w2_want {
+        ok &= c_api::view_cas_bytes_nav_walk(NAV_WALK2, w2_from, w2_want);
+    }
+    let l_now = x4::image::address(NAV_LAYER).load_plain::<[u8; NAV_LAYER_BYTES]>();
+    let (l_from, l_want) =
+        if on { (&NAV_LAYER_ORIGINAL, &NAV_LAYER_PATCHED) } else { (&NAV_LAYER_PATCHED, &NAV_LAYER_ORIGINAL) };
+    if l_now != *l_want {
+        ok &= c_api::view_cas_bytes(NAV_LAYER, l_from, l_want);
+    }
+    ok
+}
+
 /// The code around the sites is X4's studied one: each site's pins in C's order, then the hierarchy transform
 /// and GetTransformRelativeTo (C's bpose_pinned).
 pub fn pinned() -> bool {
@@ -237,6 +284,13 @@ pub fn restore() {
             all = false;
         }
     }
+    if STATE.nav_done.is_set() {
+        if nav_swap(false) && nav_state() == SiteState::Original {
+            STATE.nav_done.set(false);
+        } else {
+            all = false;
+        }
+    }
     if all {
         STATE.done.set(false);
         STATE.installed.set(false);
@@ -280,6 +334,7 @@ pub fn arm(mode: Mode) -> bool {
     if site_state() != SiteState::Original
         || active_state() != SiteState::Original
         || c_api::dock_state() != 0
+        || nav_state() != SiteState::Original
         || (STATE.refs.is_set() && refs_state() != SiteState::Original)
     {
         stage_set(c"site");
@@ -310,6 +365,7 @@ pub fn arm(mode: Mode) -> bool {
     STATE.restored.set(false);
     STATE.done.set(false);
     STATE.active_done.set(false);
+    STATE.nav_done.set(false);
     STATE.active.swap(1, Ordering::SeqCst);
     for i in 0..SITES {
         if !site_swap(i, hierarchy_transform(), stub_at(page, i)) {
@@ -331,6 +387,16 @@ pub fn arm(mode: Mode) -> bool {
         if !c_api::dock_install() {
             restore();
             stage_set(c"dock_cas");
+            return false;
+        }
+        // First: the original-byte view shows X4's bytes from the swap on.
+        STATE.nav_done.set(true);
+        if !nav_swap(true) {
+            if nav_state() == SiteState::Original {
+                STATE.nav_done.set(false);
+            }
+            restore();
+            stage_set(c"nav_cas");
             return false;
         }
         if STATE.refs.is_set() {
@@ -357,7 +423,8 @@ pub fn owned() -> bool {
         return true;
     }
     if site_state() != SiteState::Ours
-        || (STATE.mode.get() == Mode::SIM && (active_state() != SiteState::Ours || c_api::dock_state() != 1))
+        || (STATE.mode.get() == Mode::SIM
+            && (active_state() != SiteState::Ours || c_api::dock_state() != 1 || nav_state() != SiteState::Ours))
     {
         return false;
     }

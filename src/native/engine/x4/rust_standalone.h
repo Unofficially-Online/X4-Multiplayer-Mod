@@ -1724,6 +1724,12 @@ void x4bpose_c_view_cas_bytes_c(void) {
     __builtin_trap();
 }
 #endif
+#ifndef X4_RUST_OWN_IMPORTS_BODY_POSE
+void x4bpose_c_view_cas_bytes_nav_walk_c(void);
+void x4bpose_c_view_cas_bytes_nav_walk_c(void) {
+    __builtin_trap();
+}
+#endif
 #ifndef X4_RUST_OWN_IMPORTS_BUILD_RNG
 void x4brng_c_accept_ui_c(void);
 void x4brng_c_accept_ui_c(void) {
@@ -64215,6 +64221,12 @@ void x4ptf_c_pin_holds_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PATH_TRANSFORMS
 void x4ptf_c_thread_class_c(void);
 void x4ptf_c_thread_class_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PATH_TRANSFORMS
+void x4ptf_c_view_cas_bytes_avoid_walk_c(void);
+void x4ptf_c_view_cas_bytes_avoid_walk_c(void) {
     __builtin_trap();
 }
 #endif

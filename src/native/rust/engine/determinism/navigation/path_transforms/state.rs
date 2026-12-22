@@ -20,6 +20,8 @@ pub struct State {
     pub restored: Flag,
     /// A bit per site whose call is ours (UI thread; fp_patch_view reads it from any thread).
     pub done: Cell<u32>,
+    /// A bit per AvoidanceCacheRefresh inline live-parent walk hop that is ours.
+    pub avoid_walks_done: Cell<u32>,
     /// The sites divert only while this is 1; the restore clears it first (C's volatile LONG).
     pub active: AtomicI32,
     /// The stubs' page near the image, allocated once at the first arming, never freed by the module.
@@ -134,6 +136,7 @@ pub static STATE: State = State {
     installed: Flag::new(false),
     restored: Flag::new(false),
     done: Cell::new(0),
+    avoid_walks_done: Cell::new(0),
     active: AtomicI32::new(0),
     page: Cell::new(None),
     stage: Cell::new(CText::of(c"idle")),

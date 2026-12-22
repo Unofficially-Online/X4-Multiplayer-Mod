@@ -38,6 +38,13 @@ static void bpose_restore(void) {
             all = 0;
         }
     }
+    if (bpose_nav_done) {
+        if (bpose_nav_swap(0) && bpose_nav_state() == 0) {
+            bpose_nav_done = 0;
+        } else {
+            all = 0;
+        }
+    }
     if (all) {
         bpose_done = 0;
         bpose_installed = 0;
@@ -58,7 +65,7 @@ static int bpose_arm(int mode) {
         return 0;
     }
     if (bpose_site_state() != 0 || bpose_active_state() != 0 || bpose_dock_state() != 0 ||
-        (bpose_refs && bpose_refs_state() != 0)) {
+        bpose_nav_state() != 0 || (bpose_refs && bpose_refs_state() != 0)) {
         bpose_stage = "site";
         return 0;
     }
@@ -95,7 +102,7 @@ static int bpose_arm(int mode) {
     bpose_mode = mode;
     bpose_installed = 1;
     bpose_restored = 0;
-    bpose_done = bpose_active_done = 0;
+    bpose_done = bpose_active_done = bpose_nav_done = 0;
     bpose_dock_reset();
     InterlockedExchange(&bpose_active, 1);
     for (unsigned i = 0; i < BPOSE_SITES; i++) {
@@ -119,6 +126,15 @@ static int bpose_arm(int mode) {
             bpose_stage = "dock_cas";
             return 0;
         }
+        bpose_nav_done = 1; /* first: the view shows the original bytes from the swap on */
+        if (!bpose_nav_swap(1)) {
+            if (bpose_nav_state() == 0) {
+                bpose_nav_done = 0;
+            }
+            bpose_restore();
+            bpose_stage = "nav_cas";
+            return 0;
+        }
         if (bpose_refs) {
             bpose_refs_done = 1; /* first, as above */
             if (!bpose_refs_swap(1)) {
@@ -139,7 +155,8 @@ static int bpose_owned(void) {
         return 1;
     }
     if (bpose_site_state() != 1 ||
-        (bpose_mode == BPOSE_SIM && (bpose_active_state() != 1 || bpose_dock_state() != 1))) {
+        (bpose_mode == BPOSE_SIM &&
+         (bpose_active_state() != 1 || bpose_dock_state() != 1 || bpose_nav_state() != 1))) {
         return 0;
     }
     if (bpose_refs_done && bpose_refs_state() != 1) {

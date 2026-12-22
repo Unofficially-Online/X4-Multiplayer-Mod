@@ -13,13 +13,16 @@ use x4::{Address, Row};
 use super::calls_resolve::{call_from_x4, call_from_x4_frame, call_resolve};
 use super::gates_count::{gate_find, gate_note, gates_sweep};
 use super::original_view_write::{original_write, overlaps};
-use super::sites_arm::{arm, check, dock_rows_arm, owned, pinned, restore, site_state, window_set};
+use super::sites_arm::{
+    arm, avoid_walk_state, check, dock_rows_arm, owned, pinned, restore, site_state, window_set,
+};
 use super::state::STATE;
 use super::status_write::{REF_TEXT, ref_text, row_find, row_text_write, status_write};
 use super::transforms_compose::{Context, NativeFn, is_on};
 use super::types::{
-    Call, DEPTH, GATE_FORGET, GATES, GateCells, Matrix, Mode, Outcome, PortableRef, RING, ROWS_PER_TICK,
-    RowCells, SITE_DOCK, SITE_FORMATION, SITE_ROUTE, SITES, STOP_REASON,
+    AVOID_WALK_BYTES, AVOID_WALKS, Call, DEPTH, GATE_FORGET, GATES, GateCells, Matrix, Mode, Outcome,
+    PortableRef, RING, ROWS_PER_TICK, RowCells, SITE_AVOID, SITE_DOCK, SITE_FORMATION, SITE_ROUTE, SITES,
+    STOP_REASON,
 };
 use super::{chains_read, lua_export};
 
@@ -193,6 +196,15 @@ pub fn view_cas_bytes(rva: u32, expected: &[u8; 4], value: &[u8; 4]) -> bool {
     view_cas_bytes_c(rva, expected, value) != 0
 }
 
+/// view_points' 12-byte compare-and-swap of an AvoidanceCacheRefresh walk hop patch at `rva`.
+pub fn view_cas_bytes_avoid_walk(
+    rva: u32,
+    expected: &[u8; AVOID_WALK_BYTES],
+    value: &[u8; AVOID_WALK_BYTES],
+) -> bool {
+    view_cas_bytes_avoid_walk_c(rva, expected, value) != 0
+}
+
 /// The pathing walk's pin.
 pub fn walk_pinned() -> bool {
     walk_pinned_c() != 0
@@ -290,6 +302,26 @@ extern "C" fn ptf_hook14(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u6
     hook_call(14, a, out, b, flag)
 }
 
+/// Shared body for 6-arg `0x3df3f0` hooks (sites 15..18).
+fn hook_call_frame(
+    site: u32,
+    a: *mut c_void,
+    out: *mut f32,
+    vel: *mut f32,
+    b: *mut c_void,
+    flag: u8,
+    include_vel: u8,
+) {
+    let call = Call {
+        site,
+        a: Address::new(a as usize),
+        out: Address::new(out as usize),
+        b: Address::new(b as usize),
+        flag: u64::from(flag),
+    };
+    let _ = call_from_x4_frame(&call, Address::new(vel as usize), include_vel);
+}
+
 /// Hook of site 15 (chase: 6-arg `0x3df3f0`, velocity output unused by ChaseBehaviour).
 extern "C" fn ptf_hook15(
     a: *mut c_void,
@@ -299,14 +331,43 @@ extern "C" fn ptf_hook15(
     flag: u8,
     include_vel: u8,
 ) {
-    let call = Call {
-        site: 15,
-        a: Address::new(a as usize),
-        out: Address::new(out as usize),
-        b: Address::new(b as usize),
-        flag: u64::from(flag),
-    };
-    let _ = call_from_x4_frame(&call, Address::new(vel as usize), include_vel);
+    hook_call_frame(15, a, out, vel, b, flag, include_vel);
+}
+
+/// Hook of site 16 (avoid_fast: AvoidanceCacheRefresh fast-path `0x3df3f0`).
+extern "C" fn ptf_hook16(
+    a: *mut c_void,
+    out: *mut f32,
+    vel: *mut f32,
+    b: *mut c_void,
+    flag: u8,
+    include_vel: u8,
+) {
+    hook_call_frame(16, a, out, vel, b, flag, include_vel);
+}
+
+/// Hook of site 17 (avoid_agent: AvoidanceCacheRefresh rebuild agent-neighbor `0x3df3f0`).
+extern "C" fn ptf_hook17(
+    a: *mut c_void,
+    out: *mut f32,
+    vel: *mut f32,
+    b: *mut c_void,
+    flag: u8,
+    include_vel: u8,
+) {
+    hook_call_frame(17, a, out, vel, b, flag, include_vel);
+}
+
+/// Hook of site 18 (avoid_neighbor: AvoidanceCacheRefresh rebuild non-agent Gravidar neighbor `0x3df3f0`).
+extern "C" fn ptf_hook18(
+    a: *mut c_void,
+    out: *mut f32,
+    vel: *mut f32,
+    b: *mut c_void,
+    flag: u8,
+    include_vel: u8,
+) {
+    hook_call_frame(18, a, out, vel, b, flag, include_vel);
 }
 
 /// The hook of site `i` (C's ptf_hook: the last one for any other index).
@@ -327,7 +388,10 @@ pub fn hook_code(i: usize) -> Code {
         12 => ptf_hook12,
         13 => ptf_hook13,
         14 => ptf_hook14,
-        _ => return Code::of::<FrameFn>(ptf_hook15),
+        15 => return Code::of::<FrameFn>(ptf_hook15),
+        16 => return Code::of::<FrameFn>(ptf_hook16),
+        17 => return Code::of::<FrameFn>(ptf_hook17),
+        _ => return Code::of::<FrameFn>(ptf_hook18),
     };
     Code::of::<HierFn>(hook)
 }
@@ -407,10 +471,11 @@ x4::c_api! {
         ptf_installed: c_int = STATE.installed;
         ptf_restored: c_int = STATE.restored;
         ptf_done: c_uint = STATE.done;
+        ptf_avoid_walks_done: c_uint = STATE.avoid_walks_done;
         ptf_active: Volatile<c_long> = STATE.active;
         ptf_page: *mut u8 = STATE.page;
         ptf_stage: *const c_char = STATE.stage;
-        ptf_site_calls: [Volatile<i64>; 16] = STATE.counts.site_calls;
+        ptf_site_calls: [Volatile<i64>; 19] = STATE.counts.site_calls;
         ptf_outside: Volatile<i64> = STATE.counts.outside;
         ptf_trivial: Volatile<i64> = STATE.counts.trivial;
         ptf_spaces: Volatile<i64> = STATE.counts.spaces;
@@ -445,6 +510,7 @@ x4::c_api! {
         fn ptf_owned() -> c_int = flag(owned());
         fn ptf_pinned() -> c_int = flag(pinned());
         fn ptf_site_state(i: c_uint) -> c_int = site_state(i as usize).to_c();
+        fn ptf_avoid_walk_state(i: c_uint) -> c_int = avoid_walk_state(i as usize).to_c();
         fn ptf_call_using(site: c_uint, a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64, cls: c_uint,
             tls: *const u8, native: Option<extern "C" fn(*mut c_void, *mut f32, *mut c_void, u64) -> *mut c_void>,
             gtr: Option<extern "C" fn(*mut c_void, *mut f32, f64, *mut c_void, u8)>, manager: *const u8)
@@ -488,6 +554,8 @@ x4::c_api! {
         fn accept_ui_c() -> c_int = "accept_ui()";
         fn view_cas_bytes_c(rva: c_uint, expected: &[u8; 4], value: &[u8; 4]) -> c_int =
             "view_cas_bytes(rva, *expected, *value, 4)";
+        fn view_cas_bytes_avoid_walk_c(rva: c_uint, expected: &[u8; 12], value: &[u8; 12]) -> c_int =
+            "view_cas_bytes(rva, *expected, *value, 12)";
         fn walk_pinned_c() -> c_int = "hash_ok(X4P(PTF_WALK), PTF_WALK_SIZE, PTF_WALK_SHA)";
         fn pin_holds_c(i: c_uint) -> c_int = "hash_ok(X4P(ptf_pins[i].rva), ptf_pins[i].size, ptf_pins[i].sha)";
     }
@@ -496,6 +564,9 @@ x4::c_api! {
         PTF_SITES = SITES;
         PTF_SITE_ROUTE = SITE_ROUTE;
         PTF_SITE_DOCK = SITE_DOCK;
+        PTF_SITE_AVOID = SITE_AVOID;
+        PTF_AVOID_WALKS = AVOID_WALKS;
+        PTF_AVOID_WALK_SIZE = AVOID_WALK_BYTES;
         PTF_SITE_FORMATION = SITE_FORMATION;
         PTF_RING = RING;
         PTF_ROWS_PER_TICK = ROWS_PER_TICK;

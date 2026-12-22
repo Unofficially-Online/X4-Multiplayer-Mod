@@ -1158,6 +1158,9 @@ int64_t x4ptf_const_PTF_DEPTH(void);
 int64_t x4ptf_const_PTF_SITES(void);
 int64_t x4ptf_const_PTF_SITE_ROUTE(void);
 int64_t x4ptf_const_PTF_SITE_DOCK(void);
+int64_t x4ptf_const_PTF_SITE_AVOID(void);
+int64_t x4ptf_const_PTF_AVOID_WALKS(void);
+int64_t x4ptf_const_PTF_AVOID_WALK_SIZE(void);
 int64_t x4ptf_const_PTF_SITE_FORMATION(void);
 int64_t x4ptf_const_PTF_RING(void);
 int64_t x4ptf_const_PTF_ROWS_PER_TICK(void);
@@ -4276,7 +4279,16 @@ int64_t x4bpose_const_BPOSE_SITE_CREATE(void);
 int64_t x4bpose_const_BPOSE_SITE_GREET(void);
 int64_t x4bpose_const_BPOSE_SITE_NPC(void);
 int64_t x4bpose_const_BPOSE_SITE_MINING(void);
+int64_t x4bpose_const_BPOSE_SITE_NAV_SHIP(void);
+int64_t x4bpose_const_BPOSE_SITE_NAV_HIT(void);
 int64_t x4bpose_const_BPOSE_MINING_SITE(void);
+int64_t x4bpose_const_BPOSE_NAV_SHIP_SITE(void);
+int64_t x4bpose_const_BPOSE_NAV_HIT_SITE(void);
+int64_t x4bpose_const_BPOSE_NAV_WALK1(void);
+int64_t x4bpose_const_BPOSE_NAV_WALK2(void);
+int64_t x4bpose_const_BPOSE_NAV_WALK_SIZE(void);
+int64_t x4bpose_const_BPOSE_NAV_LAYER(void);
+int64_t x4bpose_const_BPOSE_NAV_LAYER_SIZE(void);
 int64_t x4bpose_const_BPOSE_RING(void);
 int64_t x4bpose_const_BPOSE_ROWS_PER_TICK(void);
 int64_t x4bpose_const_BPOSE_STOP_REASON(void);
@@ -17454,6 +17466,21 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ptf_const_PTF_SITE_DOCK() != X4_RUST_CONST_BITS(PTF_SITE_DOCK)) {
         printf("rust shells: determinism/navigation/path_transforms: PTF_SITE_DOCK differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ptf_const_PTF_SITE_AVOID() != X4_RUST_CONST_BITS(PTF_SITE_AVOID)) {
+        printf("rust shells: determinism/navigation/path_transforms: PTF_SITE_AVOID differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ptf_const_PTF_AVOID_WALKS() != X4_RUST_CONST_BITS(PTF_AVOID_WALKS)) {
+        printf("rust shells: determinism/navigation/path_transforms: PTF_AVOID_WALKS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ptf_const_PTF_AVOID_WALK_SIZE() != X4_RUST_CONST_BITS(PTF_AVOID_WALK_SIZE)) {
+        printf("rust shells: determinism/navigation/path_transforms: PTF_AVOID_WALK_SIZE differs from C's\n");
         abort();
     }
     ++checked;
@@ -43354,8 +43381,53 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4bpose_const_BPOSE_SITE_NAV_SHIP() != X4_RUST_CONST_BITS(BPOSE_SITE_NAV_SHIP)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_SITE_NAV_SHIP differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_SITE_NAV_HIT() != X4_RUST_CONST_BITS(BPOSE_SITE_NAV_HIT)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_SITE_NAV_HIT differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4bpose_const_BPOSE_MINING_SITE() != X4_RUST_CONST_BITS(BPOSE_MINING_SITE)) {
         printf("rust shells: determinism/physics/body_pose: BPOSE_MINING_SITE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_SHIP_SITE() != X4_RUST_CONST_BITS(BPOSE_NAV_SHIP_SITE)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_SHIP_SITE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_HIT_SITE() != X4_RUST_CONST_BITS(BPOSE_NAV_HIT_SITE)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_HIT_SITE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_WALK1() != X4_RUST_CONST_BITS(BPOSE_NAV_WALK1)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_WALK1 differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_WALK2() != X4_RUST_CONST_BITS(BPOSE_NAV_WALK2)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_WALK2 differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_WALK_SIZE() != X4_RUST_CONST_BITS(BPOSE_NAV_WALK_SIZE)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_WALK_SIZE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_LAYER() != X4_RUST_CONST_BITS(BPOSE_NAV_LAYER)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_LAYER differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4bpose_const_BPOSE_NAV_LAYER_SIZE() != X4_RUST_CONST_BITS(BPOSE_NAV_LAYER_SIZE)) {
+        printf("rust shells: determinism/physics/body_pose: BPOSE_NAV_LAYER_SIZE differs from C's\n");
         abort();
     }
     ++checked;
