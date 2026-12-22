@@ -2,6 +2,7 @@
 //! ask of C: the gate's state, the identities, the created hook, the joiner's lists, guidance local, and the kept
 //! C parts (the frame registers of c_kept.h, Remove's patch of c_kept_patch.h).
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::data::{ai_script, ai_script_context, component, destructible, id_registry, md_cue, memory};
 use x4::data::{script_event_handler, ui_element, universe_id};
 use x4::thunk::Slot;

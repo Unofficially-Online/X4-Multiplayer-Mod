@@ -1,7 +1,8 @@
 //! Slot k's scope (tests only): while it is open the live SIM regions hold slot k's state and its store the
 //! canonical (slot 1) state. Only the MoveWorker opens one, never nested, never inside d95180 (reentry flag 0);
 //! leaving gives back exactly the canonical bytes it took.
-use core::ffi::{c_uint, c_ulong};
+use core::ffi::c_uint;
+use crate::win_ffi::c_ulong;
 
 use x4::data::player_controller;
 use x4::{Address, image};

@@ -1,8 +1,9 @@
 //! The single C page table, counter and lock accesses, and Windows calls made beneath the macro.
-use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr;
 
 use ::x4::c::{put, row};
+use crate::win_ffi::c_ulong;
 
 use super::access_check::{
     EXECUTE, EXECUTE_READ, EXECUTE_READ_WRITE, EXECUTE_WRITE_COPY, GUARD, INVALID_ADDRESS, NO_ACCESS,

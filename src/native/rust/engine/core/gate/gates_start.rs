@@ -5,7 +5,7 @@
 //! socket calls around the unit), reached through imports.
 use core::sync::atomic::Ordering;
 
-use x4::c::c_ulong;
+use crate::win_ffi::c_ulong;
 use x4::lua::Lua;
 use x4::{Address, CText, float, image, os};
 

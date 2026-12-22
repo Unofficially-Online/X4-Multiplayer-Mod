@@ -2,9 +2,10 @@
 //! neighbours: player_colours' Lua API table (pcol_lua) and arming, the module's own C-owned Lua API table (hbox_lua,
 //! c_shared.h) and its resolve (c_kept.h), ui_frames' UI object, render_frames' clock and frame flag, the UI reload
 //! hold, the gate's step counter and guarded read, the status registry.
-use core::ffi::{c_char, c_int, c_long};
+use core::ffi::{c_char, c_int};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{
     anark_controller, anark_element, anark_lua, anark_node, anark_scene, camera, gameface, scene_manager,
     ui_controller, universe,

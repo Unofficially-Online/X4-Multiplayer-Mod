@@ -37,21 +37,30 @@ def on(environ=None):
     return str((os.environ if environ is None else environ).get(SWITCH, '1')).strip() != '0'
 
 
+def _native_gate_info(live):
+    from . import linuxplat
+    native = Path(live) / 'native'
+    use_so = linuxplat.is_native_linux() or ((native / 'libx4lan_gate_64.so').is_file() and not (native / 'x4lan_gate_64.dll').is_file())
+    if use_so:
+        return native, native / 'libx4lan_gate_64.so', 'libx4lan_gate_64_*.so', 'libx4lan_gate_64_{n}.so'
+    return native, native / 'x4lan_gate_64.dll', 'x4lan_gate_64_*.dll', 'x4lan_gate_64_{n}.dll'
+
+
 def copies(live):
-    """The gate DLL copies beside the extension's first one (x4lan_gate_64_2.dll, ...)."""
-    return sorted((Path(live) / 'native').glob('x4lan_gate_64_*.dll'))
+    """The gate library copies beside the extension's first one (x4lan_gate_64_2.dll or libx4lan_gate_64_2.so, ...)."""
+    native, _lib, pattern, _fmt = _native_gate_info(live)
+    return sorted(native.glob(pattern))
 
 
 def ensure_copies(live, count=DEFAULT_COPIES, log=None, played=None):
-    """Provision missing byte-identical gate DLL copies beside x4lan_gate_64.dll for in-place resyncs.
+    """Provision missing byte-identical gate library copies beside the primary gate for in-place resyncs.
 
     When `played` is given (or left None with default count), provisions lazily (only `played + 1` and `played + 2`,
     clamped to `2..count+1`) instead of copying all 32 DLLs upfront. Never overwrites an already-present copy that X4
     may have mapped. Returns the list of available copy paths.
     """
-    native = Path(live) / 'native'
-    dll = native / 'x4lan_gate_64.dll'
-    if not dll.is_file():
+    native, gate_lib, _pattern, fmt = _native_gate_info(live)
+    if not gate_lib.is_file():
         return []
     limit = int(count) + 1
     if played is not None:
@@ -60,17 +69,17 @@ def ensure_copies(live, count=DEFAULT_COPIES, log=None, played=None):
     else:
         targets = [n for n in (2, 3) if 2 <= n <= limit]
     made = 0
-    dll_size = dll.stat().st_size
+    lib_size = gate_lib.stat().st_size
     for n in targets:
-        copy = native / f'x4lan_gate_64_{n}.dll'
-        if copy.is_file() and copy.stat().st_size == dll_size:
+        copy = native / fmt.format(n=n)
+        if copy.is_file() and copy.stat().st_size == lib_size:
             continue
         part = copy.with_name(copy.name + '.part')
-        shutil.copyfile(dll, part)
+        shutil.copyfile(gate_lib, part)
         part.replace(copy)
         made += 1
     if made and log is not None:
-        log(f'resync in place: provisioned {made} gate DLL copy/copies in {native} (up to {count} total)')
+        log(f'resync in place: provisioned {made} gate copy/copies in {native} (up to {count} total)')
     return copies(live)
 
 
@@ -84,8 +93,9 @@ def preflight_refusal(clients, views, free_gib=FREE_GIB, memory_check=True):
         if proc is None or proc.poll() is not None:
             return f'client {k}: X4 exited before in-place resync'
         live = Path(views[k]) / 'extensions' / extension.EXTENSION_ID
-        if not copies(live) and not (live / 'native' / 'x4lan_gate_64.dll').is_file():
-            return f'client {k}: no gate DLL or copy available for in-place reload'
+        _native, gate_lib, _pattern, _fmt = _native_gate_info(live)
+        if not copies(live) and not gate_lib.is_file():
+            return f'client {k}: no gate library or copy available for in-place reload'
     if memory_check:
         try:
             from . import netkit

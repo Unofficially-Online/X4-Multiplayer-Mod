@@ -2,7 +2,8 @@
 //! and the install, build, record, agreement, snapshot and hot-join fields (`SHARED`). C reads and writes every
 //! table and field under its C name through the generated shell (c_api.rs `state`); the tables and most fields
 //! are used under the octree lock, the rows' and failures' counters and the builder view interlocked.
-use core::ffi::{c_int, c_long, c_uint, c_void};
+use core::ffi::{c_int, c_uint, c_void};
+use crate::win_ffi::c_long;
 
 use x4::data::object_nav_octree_builder as builder;
 use x4::sync::Lock;

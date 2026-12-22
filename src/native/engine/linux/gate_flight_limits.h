@@ -63,7 +63,7 @@ static int lxfl_state(void) {
     if (!gate_read_local(LX(LX_FL_ENTRY_VA), b, 8)) {
         return -1;
     }
-    if (!memcmp(b, lxfl_original, 8)) {
+    if (!memcmp(b, X4EXPECT(LX_FL_ENTRY_VA - LX_IMAGE_BASE, lxfl_original, 8), 8)) {
         return 0;
     }
     if (lxfl_page) {
@@ -79,7 +79,7 @@ static int lxfl_block(unsigned char out[LXFL_BLOCK]) {
     if (!gate_read_local(LX(LX_FL_ENTRY_VA), out, LXFL_BLOCK)) {
         return 0;
     }
-    memcpy(out, lxfl_original, 8);
+    memcpy(out, X4EXPECT(LX_FL_ENTRY_VA - LX_IMAGE_BASE, lxfl_original, 8), 8);
     return 1;
 }
 static int lxfl_pins(void) {
@@ -218,7 +218,7 @@ static int lxfl_install(void) {
         return 0;
     }
     lxfl_entry(to, lxfl_page);
-    return lxfl_swap(lxfl_original, to);
+    return lxfl_swap((const unsigned char *)X4EXPECT(LX_FL_ENTRY_VA - LX_IMAGE_BASE, lxfl_original, 8), to);
 }
 static uint64_t lxfl_calls(void) {
     return lxfl_data ? __atomic_load_n((uint64_t *)(void *)lxfl_data, __ATOMIC_RELAXED) : 0;
@@ -451,7 +451,8 @@ static void fl_restore(void) {
     if (state == 1) {
         unsigned char from[8];
         lxfl_entry(from, lxfl_page);
-        if (lxfl_swap(from, lxfl_original)) {
+        if (lxfl_swap(from,
+                      (const unsigned char *)X4EXPECT(LX_FL_ENTRY_VA - LX_IMAGE_BASE, lxfl_original, 8))) {
             state = 0;
         }
     }

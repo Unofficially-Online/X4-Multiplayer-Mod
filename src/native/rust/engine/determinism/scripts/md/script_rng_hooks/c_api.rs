@@ -2,7 +2,8 @@
 //! for session/join/join.h; the scope run for md/script_rng_md.h and the tests; the two hooks X4 calls through the
 //! swapped vtable entries; the entry swap other modules use; arming, the tick check, restore, status. Every
 //! script_rng_* variable the hooks read or write is the script RNG's (imports).
-use x4::c::{Opaque, Volatile, c_char, c_int, c_long, c_uint, flag};
+use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, flag};
+use crate::win_ffi::c_long;
 use x4::{Address, CText, image};
 
 use super::events_hook::{cue_event, stack_event};

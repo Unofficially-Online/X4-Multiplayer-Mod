@@ -287,11 +287,28 @@ end
 local nav_stride=cfg.native_gate_world_nav_stride
 assert(nav_stride==nil or (type(nav_stride)=='number' and nav_stride%1==0 and nav_stride>=1 and world_hash_schema=='WORLD_IMPORTED_2' and
  nav_stride<cfg.native_gate_world_hash_stride),'native_gate_world_nav_stride needs the enriched census (WORLD_IMPORTED_2) and must be below its stride')
--- Windows X4.exe loads x4lan_gate_64.dll; the native Linux executable loads x4lan_gate.so (the
--- core subset, src/native/engine/linux/gate_linux.c: configurations needing an unported module refuse).
+-- Windows/Proton X4.exe loads x4lan_gate_64.dll; native Linux X4 loads libx4lan_gate_64.so
+-- (falling back to legacy x4lan_gate.so and X4MP_GATE_SO / X4ONLINE_NATIVE_GATE_SO).
 -- Honors X4LAN_CONFIG.extension_dir (default './extensions/x4_lan_lab/') and X4LAN_CONFIG.native_dir (default 'native/').
-local gate=assert(package.loadlib(((type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')..(type(cfg.native_dir)=='string' and cfg.native_dir~='' and (cfg.native_dir:gsub('[/\\]+$','')..'/') or 'native/'))..(package.config:sub(1,1)=='\\' and 'x4lan_gate_64.dll' or 'x4lan_gate.so'),
- 'luaopen_x4lan_gate'))()
+local gate=(function()
+ local base=((type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')..(type(cfg.native_dir)=='string' and cfg.native_dir~='' and (cfg.native_dir:gsub('[/\\]+$','')..'/') or 'native/'))
+ local is_linux=package.config:sub(1,1)=='/' or (type(_G.jit)=='table' and _G.jit.os=='Linux')
+ if not is_linux then
+  return assert(package.loadlib(base..'x4lan_gate_64.dll','luaopen_x4lan_gate'))()
+ end
+ local cands={base..'libx4lan_gate_64.so',base..'x4lan_gate.so'}
+ for _,env_name in ipairs({'X4MP_GATE_SO','X4ONLINE_NATIVE_GATE_SO'}) do
+  local p=type(_G.os)=='table' and _G.os.getenv and _G.os.getenv(env_name)
+  if type(p)=='string' and p~='' then cands[#cands+1]=p end
+ end
+ local first_err
+ for _,path in ipairs(cands) do
+  local fn,err=package.loadlib(path,'luaopen_x4lan_gate')
+  if fn then return fn() end
+  if not first_err then first_err=err end
+ end
+ error(first_err or ('failed to load libx4lan_gate_64.so from '..base))
+end)()
 -- A second session in the same X4 (native_gate_again = the copies of the gate DLL beside it, x4lan_gate_64_2.dll on; test
 -- only, default off): a gate DLL plays one session per process, so once that is over the next copy takes its place. A copy
 -- that plays is kept through the UI's reloads; a new one is taken at X4's start menu only.
@@ -322,7 +339,13 @@ if cfg.native_gate_again and gate.spent and gate.spent()==1 then
    end
   end
   local again_native=(type(cfg.extension_dir)=='string' and cfg.extension_dir~='' and (cfg.extension_dir:gsub('[/\\]+$','')..'/') or './extensions/x4_lan_lab/')..(type(cfg.native_dir)=='string' and cfg.native_dir~='' and (cfg.native_dir:gsub('[/\\]+$','')..'/') or 'native/')
-  local open=package.loadlib(again_native..'x4lan_gate_64_'..n..'.dll','luaopen_x4lan_gate')
+  local open
+  if package.config:sub(1,1)=='/' or (type(_G.jit)=='table' and _G.jit.os=='Linux') then
+   open=package.loadlib(again_native..'libx4lan_gate_64_'..n..'.so','luaopen_x4lan_gate')
+     or package.loadlib(again_native..'x4lan_gate_'..n..'.so','luaopen_x4lan_gate')
+  else
+   open=package.loadlib(again_native..'x4lan_gate_64_'..n..'.dll','luaopen_x4lan_gate')
+  end
   local copy=open and open()
   local spent=copy and copy.spent()
   -- The copy taken at the start menu (its image copy made there, not yet put back) is the one when the save's UI starts:
@@ -860,8 +883,7 @@ if cfg.native_gate_join then
  join_client=core.client{slot=own,joiner=join_joiner~=nil,joiner_base=function() return gate.join_base and gate.join_base() end,
   log=function(text) DebugError('[X4LAN] NATIVE_GATE '..text) end,
   arm=function(t,k,mask)
-   -- Only the Windows gate writes the join package; the Linux gate's fork-save has no side table yet.
-   return package.config:sub(1,1)=='\\' and gate.join_arm(t,k,mask,savepath,save_mode=='report' and 1 or 0)==1
+   return gate.join_arm~=nil and gate.join_arm(t,k,mask,savepath,save_mode=='report' and 1 or 0)==1
   end,
   result=function()
    local r=gate.join_result()
@@ -871,7 +893,8 @@ if cfg.native_gate_join then
    if r and (r:match('^done|') or r:match('^failed|')) and gate.join_status then
     local s=tostring(gate.join_status())
     DebugError('[X4LAN] NATIVE_GATE JOIN_SAVER_TIMES '..(s:match('save_us=%d+ save_level=%S+ capture_us=%d+ cap_ms=%S+ write_ms=%d+ gzip_ms=%d+ raw_del=%S+ cap_world=%S+') or '-')..
-     ' '..(s:match('pord_s=%S+') or 'pord_s=-'))
+     ' '..(s:match('pord_s=%S+') or 'pord_s=-')..
+     (s:match('fork=%S+') and (' '..s:match('fork=%S+ fork_us=%d+ fork_why=%S+')) or ''))
    end
    return r
   end,
@@ -3810,7 +3833,7 @@ local function drain_mass()
  assert(gate.mass_clear()==1,'mass trace clear refused')
 end
 local function drain_radar()
- if not cfg.native_gate_radar_diag then return end
+ if not cfg.native_gate_radar_diag or not gate.radar then return end
  for i=1,assert(gate.radar(0)) do log('RADAR '..assert(gate.radar(i))) end
  assert(gate.radar_clear()==1,'radar trace clear refused')
 end
@@ -3822,7 +3845,7 @@ local function drain_interrupts()
   for i=1,assert(gate.npc_pilot(0)) do ticklog.write('NPC_PILOT '..assert(gate.npc_pilot(i))) end
   assert(gate.npc_pilot_clear()==1,'NPC pilot trace clear refused')
  end
- if not cfg.native_gate_interrupt_diag then return end
+ if not cfg.native_gate_interrupt_diag or not gate.interrupt then return end
  -- What the observers could not record, by site (determinism/scripts/interrupt_faults.h); none of it stops a session.
  while gate.interrupt_fault_row do
   local row=gate.interrupt_fault_row(interrupt_fault_cursor)
@@ -8360,7 +8383,7 @@ local function pilot_frame(s,tick)
  end
  -- Native controls: flight actions refused on this client since the last tick.
  if cfg.native_gate_pilot_capture_source~=nil then
-  local refusals=gate.pilot_native_refusals()
+  local refusals=gate.pilot_native_refusals and gate.pilot_native_refusals()
   for item in (refusals or ''):gmatch('[^,]+') do
    local at,kind,id,name,value=item:match('^(%d+):(%a+):(0x%x+):([%w_?]+):(%-?%d+)$')
    -- Pause, quick save, quick load and the save and load menus are no part of a session: their own line. Quick save asks
@@ -9838,6 +9861,13 @@ stages.arm_start=function()
     +(cfg.native_gate_npc_deadline and 562949953421312 or 0)
     +(cfg.native_gate_registry_md_trace and 2251799813685248 or 0)
   -- Before start/boot; a reloaded UI repeats the identical configuration.
+  if gate.platform and gate.platform()=='linux' and cfg.native_gate_defaults~=false then
+   -- Native Linux arms Gravidar via LX_BOOT_GRAVIDAR, script RNG via script_rng_own_entries, and
+   -- bullet cadence via gate.bullet_cadence(); strip the 6 Windows-only diagnostic boot bits.
+   options=options-(cfg.native_gate_ai_diag and 32 or 0)-(cfg.native_gate_weapon_diag and 8192 or 0)
+     -(cfg.native_gate_weapon_rng and 16384 or 0)-(cfg.native_gate_bullet_rng and 16777216 or 0)
+     -(cfg.native_gate_radar_diag and 68719476736 or 0)-(cfg.native_gate_interrupt_diag and 2199023255552 or 0)
+  end
   if wire3 and not (gate.wire and gate.wire(3,clients)==1) then ticklog.refuse('wire=3 clients='..clients);done=true;return end
   -- Protocol 4 window; a DLL without gate.lookahead refuses instead of running protocol 3.
   local lookahead=cfg.native_gate_lookahead or 0
@@ -12842,7 +12872,7 @@ stages.arm_pilot=function()
      log('PILOT_AIM_ARMED '..tostring(gate.pilot_aim_status()))
      -- This client's own guns drawn at its latest aim, without the input delay (presentation/render/pilot_aim_present.h; presentation
      -- only: the shots keep the replayed aim). native_gate_pilot_aim_present=false turns it off.
-     if cfg.native_gate_pilot_aim_present then
+     if cfg.native_gate_pilot_aim_present and gate.pilot_aim_present then
       local present_armed,present_why=gate.pilot_aim_present(1)
       assert(present_armed==1,'pilot aim presentation refused: '..tostring(present_why))
       pilot_view.aim_present=true
@@ -12967,12 +12997,12 @@ stages.step_stop=function(s)
   if cfg.native_gate_rng_schema then log('RNG_SCHEMA version='..s.rng_schema) end
   if snapshot then log('BOOT phase='..s.boot_phase..' dt_restored='..s.dt_restored) end
   if cfg.native_gate_flight_diag then log('FLIGHT_STOP calls='..s.flight_calls..' restored='..s.flight_restored..' failures='..s.flight_failures..' refreshes='..s.flight_refreshes) end
-  if cfg.native_gate_steering_init then
-   log('STEERING_INIT count='..s.flight_inits)
-   log('STEERING_INIT_TOTALS data='..s.flight_init_totals)
-   log('STEERING_CONSTRUCT calls='..s.flight_ctor_calls..' restored='..s.flight_ctor_restored..' registrations='..s.flight_registration_inits)
+  if cfg.native_gate_steering_init and s.flight_inits~=nil then
+   log('STEERING_INIT count='..tostring(s.flight_inits))
+   log('STEERING_INIT_TOTALS data='..tostring(s.flight_init_totals))
+   log('STEERING_CONSTRUCT calls='..tostring(s.flight_ctor_calls)..' restored='..tostring(s.flight_ctor_restored)..' registrations='..tostring(s.flight_registration_inits))
   end
-  if cfg.native_gate_shield_refresh then log('SHIELD_REFRESH calls='..s.shield_refresh_calls..' failures='..s.shield_refresh_failures) end
+  if cfg.native_gate_shield_refresh and s.shield_refresh_calls~=nil then log('SHIELD_REFRESH calls='..tostring(s.shield_refresh_calls)..' failures='..tostring(s.shield_refresh_failures)) end
   if cfg.native_gate_spline_diag then
    log('SPLINE_STOP calls='..s.spline_calls..' restored='..s.spline_restored..' failures='..s.spline_failures..' refreshes='..s.spline_refreshes)
    if cfg.native_gate_spline_join then log('SPLINE_JOIN requests='..s.spline_joins..' waits='..s.spline_waits..' timeouts='..s.spline_timeouts) end
@@ -12982,14 +13012,14 @@ stages.step_stop=function(s)
    end
    for _,i in ipairs(registered_ships(s.registry_manifest)) do log('SPLINE id='..i..' final=1 '..assert(gate.spline(i),'final spline trace missing')) end
   end
-  if cfg.native_gate_ai_diag then log('AI_STOP calls='..s.ai_calls..' restored='..s.ai_restored..' failures='..s.ai_failures) end
-  if cfg.native_gate_radar_diag then log('RADAR_STOP calls='..s.radar_calls..' restored='..s.radar_restored..' failures='..s.radar_failures) end
-  if cfg.native_gate_interrupt_rng then log('INTERRUPT_SEEDS count='..s.interrupt_seeds) end
-  if cfg.native_gate_interrupt_diag then log('INTERRUPT_STOP calls='..s.interrupt_calls..' restored='..s.interrupt_restored..' failures='..s.interrupt_failures) end
+  if cfg.native_gate_ai_diag and s.ai_calls~=nil then log('AI_STOP calls='..tostring(s.ai_calls)..' restored='..tostring(s.ai_restored)..' failures='..tostring(s.ai_failures)) end
+  if cfg.native_gate_radar_diag and s.radar_calls~=nil then log('RADAR_STOP calls='..tostring(s.radar_calls)..' restored='..tostring(s.radar_restored)..' failures='..tostring(s.radar_failures)) end
+  if cfg.native_gate_interrupt_rng and s.interrupt_seeds~=nil then log('INTERRUPT_SEEDS count='..tostring(s.interrupt_seeds)) end
+  if cfg.native_gate_interrupt_diag and s.interrupt_calls~=nil then log('INTERRUPT_STOP calls='..tostring(s.interrupt_calls)..' restored='..tostring(s.interrupt_restored)..' failures='..tostring(s.interrupt_failures)) end
   if cfg.native_gate_missions_per_player and gate.mpp_status then log('MISSIONS_PER_PLAYER_STOP '..gate.mpp_status()) end
   if cfg.native_gate_md_media and gate.md_media_status then log('MD_MEDIA_STOP '..gate.md_media_status()) end
   if cfg.native_gate_md_fullscreen and gate.md_fullscreen_status then log('MD_FULLSCREEN_STOP '..gate.md_fullscreen_status()) end
-  if cfg.native_gate_interrupt_diag then log('INTERRUPT_STEP_STOP calls='..s.interrupt_step_calls..' restored='..s.interrupt_step_restored..' failures='..s.interrupt_failures) end
+  if cfg.native_gate_interrupt_diag and s.interrupt_step_calls~=nil then log('INTERRUPT_STEP_STOP calls='..tostring(s.interrupt_step_calls)..' restored='..tostring(s.interrupt_step_restored)..' failures='..tostring(s.interrupt_failures)) end
   if cfg.native_gate_interrupt_diag and gate.interrupt_faults then log('INTERRUPT_FAULTS_STOP '..tostring(gate.interrupt_faults())) end
   if gate.observer_status then log('OBSERVERS_STOP '..tostring(gate.observer_status())) end
   if gate.flight_faults then log('FLIGHT_FAULTS_STOP '..tostring(gate.flight_faults())) end
@@ -13024,7 +13054,7 @@ stages.step_stop=function(s)
     log('NPC_FINISH_COVERAGE seen='..s.npc_finish_seen..' foreign_thread='..s.npc_finish_foreign_thread..' unowned='..s.npc_finish_unowned)
    end
   end
-  if cfg.native_gate_world_identities then log('WORLD_IDENTITY_STOP calls='..s.world_identity_calls..' count='..s.world_identity_count..' late='..s.world_identity_late..' restored='..s.world_identity_restored..' failures='..s.world_identity_failures) end
+  if cfg.native_gate_world_identities then log('WORLD_IDENTITY_STOP calls='..tostring(s.world_identity_calls)..' count='..tostring(s.world_identity_count)..' late='..tostring(s.world_identity_late)..' restored='..tostring(s.world_identity_restored)..' failures='..tostring(s.world_identity_failures)) end
   if cfg.native_gate_path_determinism then log('PATH_DETERMINISM_STOP '..tostring(gate.path_determinism_status())) end
   ticklog.nav_holds_stop()
   if cfg.native_gate_virtual_players then
@@ -13228,24 +13258,24 @@ stages.step_stop=function(s)
   end
   if cfg.native_gate_agent_diag then log('AGENT_STOP calls='..s.agent_calls..' restored='..s.agent_restored..' failures='..s.agent_failures) end
   if cfg.native_gate_ship_diag then log('SHIP_STOP calls='..s.ship_calls..' restored='..s.ship_restored..' failures='..s.ship_failures) end
-  if cfg.native_gate_params_init then log('PARAMS_STOP calls='..s.params_calls) end
-  if cfg.native_gate_params_diag then log('PARAMS_TRACE_STOP calls='..s.params_trace_calls..' restored='..s.params_restored..' failures='..s.params_trace_failures) end
-  if cfg.native_gate_nav_diag then log('NAV_STOP calls='..s.nav_calls..' restored='..s.nav_restored..' failures='..s.nav_failures..' initial_refreshes='..s.nav_inits) end
-  if cfg.native_gate_velocity_diag then log('VELOCITY_STOP calls='..s.velocity_calls..' restored='..s.velocity_restored..' failures='..s.velocity_failures) end
-  if cfg.native_gate_shape_diag then
-   log('SHAPE_STOP calls='..s.shape_calls..' restored='..s.shape_restored..' failures='..s.shape_failures..' initial_refreshes='..s.shape_inits)
-   if cfg.native_gate_shape_lifetimes then log('SHAPE_LIFETIME_STOP calls='..s.shape_lifetime_calls..' failures='..s.shape_failures) end
-   log('SHAPE_INIT_TOTALS data='..s.shape_init_totals)
-   if cfg.native_gate_docking_shape_rng then log('DOCK_SHAPE_STOP registered='..s.shape_dock_registered..' extras='..s.shape_extra_registered..' extra_calls='..s.shape_extra_calls..' replaced='..tostring(s.shape_extra_replaced)) end
-   if cfg.native_gate_docking_shape_refresh then log('DOCK_REFRESH_STOP calls='..s.shape_dock_calls..' forced='..s.shape_forced_refreshes) end
+  if cfg.native_gate_params_init and s.params_calls~=nil then log('PARAMS_STOP calls='..tostring(s.params_calls)) end
+  if cfg.native_gate_params_diag and s.params_trace_calls~=nil then log('PARAMS_TRACE_STOP calls='..tostring(s.params_trace_calls)..' restored='..tostring(s.params_restored)..' failures='..tostring(s.params_trace_failures)) end
+  if cfg.native_gate_nav_diag and s.nav_calls~=nil then log('NAV_STOP calls='..tostring(s.nav_calls)..' restored='..tostring(s.nav_restored)..' failures='..tostring(s.nav_failures)..' initial_refreshes='..tostring(s.nav_inits)) end
+  if cfg.native_gate_velocity_diag and s.velocity_calls~=nil then log('VELOCITY_STOP calls='..tostring(s.velocity_calls)..' restored='..tostring(s.velocity_restored)..' failures='..tostring(s.velocity_failures)) end
+  if cfg.native_gate_shape_diag and s.shape_calls~=nil then
+   log('SHAPE_STOP calls='..tostring(s.shape_calls)..' restored='..tostring(s.shape_restored)..' failures='..tostring(s.shape_failures)..' initial_refreshes='..tostring(s.shape_inits))
+   if cfg.native_gate_shape_lifetimes then log('SHAPE_LIFETIME_STOP calls='..tostring(s.shape_lifetime_calls)..' failures='..tostring(s.shape_failures)) end
+   log('SHAPE_INIT_TOTALS data='..tostring(s.shape_init_totals))
+   if cfg.native_gate_docking_shape_rng then log('DOCK_SHAPE_STOP registered='..tostring(s.shape_dock_registered)..' extras='..tostring(s.shape_extra_registered)..' extra_calls='..tostring(s.shape_extra_calls)..' replaced='..tostring(s.shape_extra_replaced)) end
+   if cfg.native_gate_docking_shape_refresh then log('DOCK_REFRESH_STOP calls='..tostring(s.shape_dock_calls)..' forced='..tostring(s.shape_forced_refreshes)) end
   end
-  if cfg.native_gate_attention_diag then log('ATTENTION_STOP calls='..s.attention_calls..' restored='..s.attention_restored..' failures='..s.attention_failures..' initial_refreshes='..s.attention_inits) end
-  if cfg.native_gate_mass_diag then log('MASS_STOP calls='..s.mass_calls..' restored='..s.mass_restored..' failures='..s.mass_failures) end
+  if cfg.native_gate_attention_diag and s.attention_calls~=nil then log('ATTENTION_STOP calls='..tostring(s.attention_calls)..' restored='..tostring(s.attention_restored)..' failures='..tostring(s.attention_failures)..' initial_refreshes='..tostring(s.attention_inits)) end
+  if cfg.native_gate_mass_diag and s.mass_calls~=nil then log('MASS_STOP calls='..tostring(s.mass_calls)..' restored='..tostring(s.mass_restored)..' failures='..tostring(s.mass_failures)) end
   -- the asteroid break-ups' keyed words (determinism/random/breakup_rng.h): always, when the gate has them
   if s.breakup_installed~=nil then log('BREAKUP_RNG_STOP installed='..s.breakup_installed..' keyed='..s.breakup_keyed..' other='..s.breakup_other..' lost='..s.breakup_lost) end
-  if cfg.native_gate_death_diag then log('DEATH_STOP calls='..s.death_calls..' restored='..s.death_restored..' failures='..s.death_failures) end
-  if cfg.native_gate_bullet_diag then log('BULLET_STOP calls='..s.bullet_calls..' created='..s.bullet_created..' restored='..s.bullet_restored..' failures='..s.bullet_failures..' unknown='..s.bullet_unknown..' outside='..s.bullet_outside..' unsupported='..s.bullet_unsupported) end
-  if cfg.native_gate_weapon_diag then log('WEAPON_STOP calls='..s.weapon_calls..' restored='..s.weapon_restored..' failures='..s.weapon_failures..' registered='..s.weapon_registered) end
+  if cfg.native_gate_death_diag and s.death_calls~=nil then log('DEATH_STOP calls='..tostring(s.death_calls)..' restored='..tostring(s.death_restored)..' failures='..tostring(s.death_failures)) end
+  if cfg.native_gate_bullet_diag and s.bullet_calls~=nil then log('BULLET_STOP calls='..tostring(s.bullet_calls)..' created='..tostring(s.bullet_created)..' restored='..tostring(s.bullet_restored)..' failures='..tostring(s.bullet_failures)..' unknown='..tostring(s.bullet_unknown)..' outside='..tostring(s.bullet_outside)..' unsupported='..tostring(s.bullet_unsupported)) end
+  if cfg.native_gate_weapon_diag and s.weapon_calls~=nil then log('WEAPON_STOP calls='..tostring(s.weapon_calls)..' restored='..tostring(s.weapon_restored)..' failures='..tostring(s.weapon_failures)..' registered='..tostring(s.weapon_registered)) end
   return
  end
  return true
@@ -13263,10 +13293,10 @@ stages.step_load=function(s)
   if cfg.native_gate_runtime_ids~=nil then
    local value=cfg.native_gate_runtime_ids
    local base=value==true and 65536 or value=='observe' and 0 or value
-   if cfg.native_gate_again then
+   if cfg.native_gate_again and gate.runtime_ids_again then
       -- 4: native_gate_again_foreign, this X4 made the capture's universe (map.h rid_again's floor)
       local n=(cfg.native_gate_again_evict and 2 or 0)+(cfg.native_gate_again_foreign and 4 or 0)
-      assert(gate.runtime_ids_again and gate.runtime_ids_again(n>0 and n or nil)==1,'runtime ids again refused')
+      assert(gate.runtime_ids_again(n>0 and n or nil)==1,'runtime ids again refused')
    end
    assert(cfg.native_gate_world_identities and type(base)=='number' and base==math.floor(base) and base>=0 and base<=524288 and (value=='observe' or base>0) and
     gate.runtime_ids and gate.runtime_ids_status and gate.runtime_ids_word and gate.runtime_ids_map_row and gate.runtime_ids_caller_row and gate.runtime_ids(base)==1,
@@ -13506,8 +13536,8 @@ stages.step_rows=function(tick)
    if cfg.native_gate_runtime_ids_ui_elements and gate.runtime_ids_ui_elements_status then
     ticklog.status('RUNTIME_IDS_UI_ELEMENTS',tick,gate.runtime_ids_ui_elements_status,'runtime ids ui elements status unavailable')
    end
-   if cfg.native_gate_guidance_local then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end
-   if cfg.native_gate_tempzone_local then ticklog.status('TEMPZONE_LOCAL',tick,gate.tempzone_local_status,'tempzone local status unavailable') end
+   if cfg.native_gate_guidance_local and gate.guidance_local_status then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end
+   if cfg.native_gate_tempzone_local and gate.tempzone_local_status then ticklog.status('TEMPZONE_LOCAL',tick,gate.tempzone_local_status,'tempzone local status unavailable') end
    if cfg.native_gate_id_maps and gate.id_maps_status then ticklog.status('IDMAPS',tick,gate.id_maps_status,'id maps status unavailable') end
   end
   if tick==1 then log('RUNTIME_IDS_MAP '..assert(gate.runtime_ids_map_row(),'runtime ids map unavailable')) end

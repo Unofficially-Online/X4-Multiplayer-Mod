@@ -166,6 +166,23 @@ def figure_macros(target, game, cache=None):
     return figures.write(figure_macros_text(game, cache), target)
 
 
+def stage_native_gate_so(target, kit=None, environ=None):
+    """When X4ONLINE_PLATFORM=linux-native, ensure native/libx4lan_gate_64.so is staged into `target`.
+    Returns the staged Path, or None when not in linux-native mode or already present / unavailable."""
+    from . import linuxplat
+    if not linuxplat.is_native_linux(environ):
+        return None
+    dest = Path(target) / 'native' / linuxplat.NATIVE_GATE_SO
+    if dest.is_file():
+        return dest
+    src = linuxplat.native_gate_so(kit=kit, environ=environ)
+    if src is None or not src.is_file():
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+    return dest
+
+
 def compose(overlay, extensions, slot, port, token, clients, extra=None, config_tail='', profile_id=None):
     """Write <extensions>/x4_lan_lab for client `slot` (1-based).
 
@@ -181,6 +198,7 @@ def compose(overlay, extensions, slot, port, token, clients, extra=None, config_
     shutil.copytree(BASE, target)
     shutil.copytree(overlay, target, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('x4lane-manifest.json', 'ui.xml.files', 'config.lua.append'))
+    stage_native_gate_so(target)
     files = [line.strip() for line in (overlay / 'ui.xml.files').read_text().splitlines() if line.strip()]
     missing = [name for name in files if not (target / name).is_file()]
     if missing:

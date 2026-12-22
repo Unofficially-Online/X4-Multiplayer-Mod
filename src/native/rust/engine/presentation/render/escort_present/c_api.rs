@@ -1,6 +1,7 @@
 //! What the C unit sees of escort present while C code still reads it (tools/dev/rust_shell.py), and the module's
 //! C neighbours: pilot_native's image base, pilot_slots' near page, the CRT's decimal parse, the status registry.
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{component, universe_map_behavior as map};
 use x4::facts::Function;
 use x4::patch::CodePage;

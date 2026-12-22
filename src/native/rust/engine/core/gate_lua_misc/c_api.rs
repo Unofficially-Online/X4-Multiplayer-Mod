@@ -1,6 +1,7 @@
 //! The gate owns the build counters and the session. It also supplies the hash and timing row.
 use x4::CText;
 use x4::c::*;
+use crate::win_ffi::c_long;
 
 use super::lua_export;
 

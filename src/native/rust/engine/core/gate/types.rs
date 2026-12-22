@@ -2,7 +2,8 @@
 use core::ffi::CStr;
 
 use x4::Address;
-use x4::c::{c_char, c_int, c_uint, c_ulong};
+use x4::c::{c_char, c_int, c_uint};
+use crate::win_ffi::c_ulong;
 
 /// Slots of the kept-pass table (a power of two).
 pub const HASH_KEPT_SLOTS: usize = 4096;

@@ -2,7 +2,8 @@
 //! the kept C part's trampolines call (c_kept.h), X4's functions with raw pointers, and the C neighbours.
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::{Volatile, c_long, flag};
+use x4::c::{Volatile, flag};
+use crate::win_ffi::c_long;
 use x4::{Address, CText, Row};
 
 use super::lua_export;

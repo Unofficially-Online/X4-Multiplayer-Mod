@@ -1,5 +1,6 @@
 //! What the C unit sees of path determinism while C code still reads it (tools/dev/rust_shell.py).
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::{Address, Cell};
 
 use super::batches_read::admits;

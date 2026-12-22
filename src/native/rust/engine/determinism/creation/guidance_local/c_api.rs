@@ -1,5 +1,6 @@
 //! What the C unit sees of guidance local while C code still reads it (tools/dev/rust_shell.py).
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{galaxy, guidance};
 use x4::{Address, CText};
 

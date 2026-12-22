@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-from . import lobby, perflog, session
+from . import linuxplat, lobby, perflog, session
 
 RELEASE_FILE = 'release.json'
 SESSION_JSON = 'session.json'
@@ -27,6 +27,7 @@ SESSION_SAVE = 'session-save.xml.gz'
 RECIPE = 'play-recipe.json'
 SESSION_FILES = (SESSION_JSON, SESSION_SAVE, RECIPE)
 GATE_DLL = 'x4lan_gate_64.dll'
+GATE_SO = 'libx4lan_gate_64.so'
 HOST_SESSION_START = 'x4ep1_gamestart_discover'   # the base start of a session a release kit makes (PLAYTEST.md, ns1)
 HOST_SESSION_MODE = 'coop'
 CONTINUE_COPIES = 'c3'   # milestone_key: the story copies' form of a continued session (c2: with the step watch, 3 Dec;
@@ -245,7 +246,20 @@ class Kit:
 
     @property
     def gate_dll(self):
-        """This kit's own gate DLL: the one a joiner's overlay is built with."""
+        """This kit's own gate library: x4lan_gate_64.dll on Windows/Proton, or libx4lan_gate_64.so on linux-native."""
+        if linuxplat.is_native_linux():
+            candidates = [self.given_dll]
+            env_so = os.environ.get(linuxplat.NATIVE_GATE_ENV, '').strip()
+            if env_so:
+                candidates.append(Path(env_so))
+            if self.root:
+                candidates.append(self.root / 'native' / GATE_SO)
+            if self.overlay:
+                candidates.append(self.overlay / 'native' / GATE_SO)
+            for path in candidates:
+                if path and path.is_file():
+                    return path
+            return linuxplat.native_gate_so(kit=self.root)
         candidates = [self.given_dll]
         if self.root:
             candidates.append(self.root / 'native' / GATE_DLL)
@@ -1732,12 +1746,20 @@ def sanitized(data):
     return out
 
 
-def upload_files(files, folder):
+def upload_files(files, folder, kit=None):
     """The host's three files for the master (or for LAN joiners), in folder: {name: path}. session.json and the recipe
-    are copies without paths; the save is the session's own file."""
+    are copies without paths; the save is the session's own file. On linux-native with a release kit, recipe['gate_dll_sha']
+    is normalized to the kit's release.json Windows gate_dll_sha256 (preserving gate_so_sha for native Linux joiners) so
+    Windows/Proton joiners of the same release accept the recipe."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     recipe = dict(files.recipe)
+    if linuxplat.is_native_linux() and kit is not None:
+        win_sha = str((getattr(kit, 'release_info', None) or {}).get('gate_dll_sha256') or '').strip().lower()
+        if HEX64.fullmatch(win_sha):
+            if recipe.get('gate_dll_sha') and not recipe.get('gate_so_sha') and recipe['gate_dll_sha'] != win_sha:
+                recipe['gate_so_sha'] = recipe['gate_dll_sha']
+            recipe['gate_dll_sha'] = win_sha
     recipe['session'] = sanitized(recipe.get('session'))
     described = recipe['session'] or {'format': 'x4ls-netplay-session-1', 'players': files.players,
                                       'mode': recipe.get('mode'), 'snapshot': {'path': SESSION_SAVE, 'sha256': files.sha256}}
@@ -1902,7 +1924,7 @@ def valid_mods(data):
     return True
 
 
-def check_session_files(folder, own_dll_sha, expected=None):
+def check_session_files(folder, own_dll_sha, expected=None, kit=None):
     """The downloaded files of a game, checked: each one's SHA-256 against what the master or the host announced
     (expected: {name: {size, sha256}}), the save against the recipe and session.json, the recipe as data only, and the
     gate the host built with against this kit's (another release is refused). Returns the recipe."""
@@ -1922,7 +1944,15 @@ def check_session_files(folder, own_dll_sha, expected=None):
     effective_save_sha = recipe['snapshot_sha'] if (repacked_save_sha and save_sha == repacked_save_sha) else save_sha
     if recipe['snapshot_sha'] != effective_save_sha:
         raise KitError('the host\'s session save is not the one its recipe was built for')
-    if recipe['gate_dll_sha'] != own_dll_sha:
+    gate_ok = recipe['gate_dll_sha'] == own_dll_sha
+    if not gate_ok and linuxplat.is_native_linux():
+        if recipe.get('gate_so_sha') == own_dll_sha:
+            gate_ok = True
+        elif kit is not None:
+            win_sha = str((getattr(kit, 'release_info', None) or {}).get('gate_dll_sha256') or '').strip().lower()
+            if HEX64.fullmatch(win_sha) and recipe['gate_dll_sha'] == win_sha:
+                gate_ok = True
+    if not gate_ok:
         raise KitError('The host plays another release (its gate DLL differs from this one): install the host\'s release.')
     described = read_json(folder / SESSION_JSON)
     if recipe.get('session') is not None and sanitized(described) != sanitized(recipe['session']):

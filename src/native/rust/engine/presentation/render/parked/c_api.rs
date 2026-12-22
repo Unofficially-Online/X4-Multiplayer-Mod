@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::frame;
 use x4::{Address, CText};
 

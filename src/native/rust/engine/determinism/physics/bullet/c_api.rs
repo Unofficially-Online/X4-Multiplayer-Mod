@@ -1,5 +1,6 @@
 //! The gate owns the tables and counters. C callers receive the same live entries they would get from C.
-use x4::c::{Opaque, Word, c_int, c_long, c_uint, flag, get, refer};
+use x4::c::{Opaque, Word, c_int, c_uint, flag, get, refer};
+use crate::win_ffi::c_long;
 use x4::data::{bullet, zone};
 use x4::{Address, gate};
 

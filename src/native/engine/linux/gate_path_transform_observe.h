@@ -61,6 +61,7 @@ static uint64_t path_transform_observer_from_tick, path_transform_observer_to_ti
         path_transform_observer_seen, path_transform_observer_compared, path_transform_observer_dropped,
         path_transform_observer_row_count;
 static volatile unsigned long path_transform_observer_scope_thread;
+static volatile int path_transform_observer_parallel_scope;
 static int path_transform_sim;              /* 'sim': the live composition is the answer */
 static volatile uint64_t path_transform_diverted;
 static volatile long path_transform_observer_failures;
@@ -91,14 +92,28 @@ static void path_transform_observer_scope_leave(int entered) {
         __atomic_add_fetch(&path_transform_observer_failures, 1, __ATOMIC_SEQ_CST);
     }
 }
+static int path_transform_observer_parallel_enter(void) {
+    if (!path_transform_observer_installed || !path_transform_sim) {
+        return 0;
+    }
+    __atomic_add_fetch(&path_transform_observer_parallel_scope, 1, __ATOMIC_SEQ_CST);
+    return 1;
+}
+static void path_transform_observer_parallel_leave(int entered) {
+    if (entered) {
+        __atomic_sub_fetch(&path_transform_observer_parallel_scope, 1, __ATOMIC_SEQ_CST);
+    }
+}
 static int path_transform_observer_scoped(void) {
     unsigned char *tls = gate_tls_self();
     uint32_t view = 1;
+    int in_scope = (path_transform_sim &&
+                    __atomic_load_n(&path_transform_observer_parallel_scope, __ATOMIC_ACQUIRE) > 0) ||
+                   __atomic_load_n(&path_transform_observer_scope_thread, __ATOMIC_SEQ_CST) ==
+                           (unsigned long)GetCurrentThreadId();
     return tls && gate_read_local(tls + GATE_TLS_LINUX_VIEW, &view, sizeof(view)) && view == 0 &&
            path_transform_observer_installed && stats.active && boot_phase == 3 &&
-           !__atomic_load_n(&path_transform_observer_failures, __ATOMIC_SEQ_CST) &&
-           __atomic_load_n(&path_transform_observer_scope_thread, __ATOMIC_SEQ_CST) ==
-                   (unsigned long)GetCurrentThreadId() &&
+           !__atomic_load_n(&path_transform_observer_failures, __ATOMIC_SEQ_CST) && in_scope &&
            InterlockedCompareExchange(&path_pass_open, 0, 0) &&
            (path_transform_sim || (stats.issued >= path_transform_observer_from_tick &&
                                    stats.issued <= path_transform_observer_to_tick));
@@ -318,7 +333,8 @@ static void path_transform_observer_restore(void) {
     if (!path_transform_observer_installed) {
         return;
     }
-    if (__atomic_load_n(&path_transform_observer_scope_thread, __ATOMIC_SEQ_CST)) {
+    if (__atomic_load_n(&path_transform_observer_scope_thread, __ATOMIC_SEQ_CST) ||
+        __atomic_load_n(&path_transform_observer_parallel_scope, __ATOMIC_SEQ_CST)) {
         path_transform_observer_stage = "scope_open";
         return;
     }

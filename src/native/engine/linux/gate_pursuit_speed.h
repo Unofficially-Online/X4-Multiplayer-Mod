@@ -66,7 +66,7 @@ static int lxps_state(void) { /* 0 native, 1 ours, -1 other */
     if (!gate_read_local(LX(LXPS_VA), now, 5)) {
         return -1;
     }
-    if (!memcmp(now, lxps_original, 5)) {
+    if (!memcmp(now, X4EXPECT(LXPS_VA - LX_IMAGE_BASE, lxps_original, sizeof(lxps_original)), 5)) {
         return 0;
     }
     if (lxps_patch(ours) && !memcmp(now, ours, 5)) {
@@ -82,7 +82,7 @@ static int lxps_pins(void) {
         !gate_read_local(LX(s->va), copy, s->length)) {
         return 0;
     }
-    memcpy(copy + (LXPS_VA - s->va), lxps_original, 5);
+    memcpy(copy + (LXPS_VA - s->va), X4EXPECT(LXPS_VA - LX_IMAGE_BASE, lxps_original, sizeof(lxps_original)), 5);
     return hash_ok(copy, s->length, s->sha256);
 }
 static int lxps_swap(const unsigned char from[5], const unsigned char to[5]) {
@@ -127,7 +127,9 @@ static int lxps_arm(void) {
     memset(lxps_page, 0xcc, GATE_PAGE);
     unsigned char to[5];
     if (!lxps_code(lxps_page, lxps_page) || mprotect(lxps_page, GATE_PAGE, PROT_READ | PROT_EXEC) ||
-        !lxps_patch(to) || !lxps_swap(lxps_original, to)) {
+        !lxps_patch(to) ||
+        !lxps_swap((const unsigned char *)X4EXPECT(LXPS_VA - LX_IMAGE_BASE, lxps_original, sizeof(lxps_original)),
+                   to)) {
         lxps_stage = "install";
         return 0;
     }
@@ -156,7 +158,8 @@ static void lxps_restore(void) {
         lxps_stage = "restore_foreign";
         return;
     }
-    if (lxps_swap(from, lxps_original)) {
+    if (lxps_swap(from,
+                  (const unsigned char *)X4EXPECT(LXPS_VA - LX_IMAGE_BASE, lxps_original, sizeof(lxps_original)))) {
         lxps_installed = 0;
         lxps_restored = 1;
         lxps_stage = "restored";

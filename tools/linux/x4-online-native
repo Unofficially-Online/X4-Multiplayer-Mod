@@ -1,0 +1,111 @@
+#!/bin/sh
+# X4 Online for Native Linux (ELF64): sets X4ONLINE_PLATFORM=linux-native and configures LD_PRELOAD for
+# libx4mp_portable_math.so plus the cross-OS determinism environment flags.
+#
+#   x4-online-native env              print the configured native Linux environment variables
+#   x4-online-native check            verify installed native .so libraries and kit layout
+#   x4-online-native paths            print discovered native Linux X4 / profile / library paths (JSON)
+#   x4-online-native exec CMD [ARGS]  run CMD with LD_PRELOAD + parity environment exported
+#   x4-online-native play [OPTIONS]   launch X4 Online (native Linux launcher entry)
+#   x4-online-native server [ARGS]    run a headless native Linux X4 server (parked slot 1, lavapipe + vk_discard)
+#   x4-online-native x4ls ARGS        run the launcher CLI directly in linux-native mode
+#   x4-online-native uninstall [ARGS] remove X4 Online (native Linux)
+set -eu
+
+self=$(readlink -f -- "$0")
+data=$(dirname -- "$self")
+kit="$data/current/kit"
+native_dir="$kit/native"
+gate_so="$native_dir/libx4lan_gate_64.so"
+math_so="$native_dir/libx4mp_portable_math.so"
+PYTHON=${X4ONLINE_PYTHON:-python3}
+
+fail() { code=$1; shift; printf 'X4 Online (native Linux): %s\n' "$*" >&2; exit "$code"; }
+
+[ -f "$gate_so" ] || fail 1 "missing $gate_so: reinstall X4 Online (native Linux)."
+[ -f "$math_so" ] || fail 1 "missing $math_so: reinstall X4 Online (native Linux)."
+
+export X4ONLINE_PLATFORM=linux-native
+export X4ONLINE_HOME="$data"
+export X4ONLINE_NATIVE_GATE_SO="$gate_so"
+export X4MP_GATE_SO="$gate_so"
+export X4ONLINE_PORTABLE_MATH_SO="$math_so"
+if [ -f "$native_dir/vklayer/libVkLayer_x4mp_discard.so" ] && [ -f "$native_dir/vklayer/VkLayer_x4mp_discard.json" ]; then
+  export X4ONLINE_VK_DISCARD_DIR="$native_dir/vklayer"
+fi
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$kit/repo/src${PYTHONPATH:+:$PYTHONPATH}"
+orig_ld_preload=${LD_PRELOAD:-}
+export LD_PRELOAD="$math_so${LD_PRELOAD:+:$LD_PRELOAD}"
+export X4MP_PORTABLE_DECIMAL=1
+export X4MP_EXACT_RECIPROCAL=1
+export X4MP_SPLINE_MEAN=1
+export X4MP_CONTACT_BIAS=1
+export X4MP_SAMPLE_RECIP=1
+export SteamAppId=392160
+export SteamGameId=392160
+
+MAIN='import sys; from lockstep.launcher import linuxplat; sys.exit(linuxplat.main())'
+
+command=${1:-play}
+case $command in
+  env)
+    printf 'X4ONLINE_PLATFORM=%s\n' "$X4ONLINE_PLATFORM"
+    printf 'X4ONLINE_HOME=%s\n' "$X4ONLINE_HOME"
+    printf 'X4ONLINE_NATIVE_GATE_SO=%s\n' "$X4ONLINE_NATIVE_GATE_SO"
+    printf 'X4MP_GATE_SO=%s\n' "$X4MP_GATE_SO"
+    printf 'X4ONLINE_PORTABLE_MATH_SO=%s\n' "$X4ONLINE_PORTABLE_MATH_SO"
+    printf 'LD_PRELOAD=%s\n' "$LD_PRELOAD"
+    printf 'X4MP_PORTABLE_DECIMAL=%s\n' "$X4MP_PORTABLE_DECIMAL"
+    printf 'X4MP_EXACT_RECIPROCAL=%s\n' "$X4MP_EXACT_RECIPROCAL"
+    printf 'X4MP_SPLINE_MEAN=%s\n' "$X4MP_SPLINE_MEAN"
+    printf 'X4MP_CONTACT_BIAS=%s\n' "$X4MP_CONTACT_BIAS"
+    printf 'X4MP_SAMPLE_RECIP=%s\n' "$X4MP_SAMPLE_RECIP"
+    printf 'SteamAppId=%s\n' "$SteamAppId"
+    printf 'SteamGameId=%s\n' "$SteamGameId"
+    ;;
+  check)
+    printf 'X4 Online (native Linux) install: %s\n' "$data"
+    printf '  gate_so: %s\n' "$gate_so"
+    printf '  portable_math_so: %s\n' "$math_so"
+    if [ -f "$native_dir/libx4mp_wire_crypto.so" ]; then
+      printf '  wire_crypto_so: %s\n' "$native_dir/libx4mp_wire_crypto.so"
+    fi
+    if [ -f "$native_dir/vklayer/libVkLayer_x4mp_discard.so" ]; then
+      printf '  vk_discard_so: %s\n' "$native_dir/vklayer/libVkLayer_x4mp_discard.so"
+    fi
+    ;;
+  exec)
+    shift
+    [ $# -gt 0 ] || fail 64 'exec requires a command'
+    exec "$@"
+    ;;
+  uninstall)
+    shift
+    exec "$data/uninstall-native.sh" --data "$data" "$@"
+    ;;
+  play)
+    [ $# -gt 0 ] && shift
+    command -v "$PYTHON" >/dev/null 2>&1 || fail 2 'python3 was not found.'
+    LD_PRELOAD="$orig_ld_preload" exec "$PYTHON" -c "$MAIN" play "$@"
+    ;;
+  paths)
+    shift
+    command -v "$PYTHON" >/dev/null 2>&1 || fail 2 'python3 was not found.'
+    LD_PRELOAD="$orig_ld_preload" exec "$PYTHON" -c "$MAIN" paths "$@"
+    ;;
+  server)
+    shift
+    command -v "$PYTHON" >/dev/null 2>&1 || fail 2 'python3 was not found.'
+    export X4LS_HEADLESS=1
+    LD_PRELOAD="$orig_ld_preload" exec "$PYTHON" -c "$MAIN" x4ls server --draw 0 "$@"
+    ;;
+  x4ls)
+    shift
+    command -v "$PYTHON" >/dev/null 2>&1 || fail 2 'python3 was not found.'
+    LD_PRELOAD="$orig_ld_preload" exec "$PYTHON" -c "$MAIN" x4ls "$@"
+    ;;
+  *)
+    fail 64 "unknown command: $command (expected: env, check, paths, exec, play, server, x4ls, uninstall)"
+    ;;
+esac

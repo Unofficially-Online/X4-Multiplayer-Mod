@@ -5,6 +5,7 @@ use core::ffi::c_void;
 use x4::Address;
 use x4::CText;
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 
 use x4::call::IsClassByte;
 use x4::data::component;

@@ -1,7 +1,8 @@
 //! What the C unit sees of the registry while C code still reads it (tools/dev/rust_shell.py).
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_int, c_long, c_uint, flag};
+use x4::c::{Volatile, c_int, c_uint, flag};
+use crate::win_ffi::c_long;
 
 use super::state::{ACTOR_COMPONENTS, ACTOR_IDS, LEAN_MODE, OBSERVING, STATE};
 use super::{observing_get, roles_get, types};

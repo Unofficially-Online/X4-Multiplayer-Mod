@@ -229,6 +229,7 @@ def server_request(args, environ):
         raise SystemExit('x4ls server hosts coop games only: in factions mode slot 1 would hold X4\'s own player faction '
                          '(HQ, terraforming) with nobody playing it')
     args.mode, args.players, args.drop_in = 'coop', 1, args.slots - 1
+    environ.setdefault(netplay.DROP_IN_ENV, '1')   # headless servers always host drop-in slots 2..N
     environ['X4LS_PARKED'] = f'1:{args.draw}'
     environ['X4LS_SERVER_SLOT'] = '1'   # netkit: the session's recipe carries native_gate_server_slot = 1
     if args.ping_target:

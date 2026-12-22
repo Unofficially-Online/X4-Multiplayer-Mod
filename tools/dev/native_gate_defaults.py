@@ -44,12 +44,15 @@ def load(path=LUA):
                 raise ValueError(f'native_gate_defaults.lua: unparsable D.{name} line: {line}')
             out.append((m['key'], m['why']))
     session = re.findall(r"'(native_gate_[a-z0-9_]+)'", text[text.index('D.SESSION={'):text.index('}', text.index('D.SESSION={'))])
+    client_local = re.findall(r"'(native_gate_[a-z0-9_]+)'", text[text.index('D.CLIENT_LOCAL={'):text.index('}', text.index('D.CLIENT_LOCAL={'))])
+    platform_equiv = re.findall(r"'(native_gate_[a-z0-9_]+)'", text[text.index('D.PLATFORM_EQUIV={'):text.index('}', text.index('D.PLATFORM_EQUIV={'))])
     families = re.findall(r"'([a-z]+)'", text[text.index('D.FAMILIES={'):text.index('}', text.index('D.FAMILIES={'))])
     needs = dict(re.findall(r"([a-z]+)='([a-z_:]+)'", text[text.index('D.FAMILY_NEEDS={'):text.index('}', text.index('D.FAMILY_NEEDS={'))]))
     conflicts = dict(re.findall(r"^ (native_gate_[a-z0-9_]+)='([^']*)',$", text[text.index('D.CONFLICTS={'):text.index('\n}\n', text.index('D.CONFLICTS={'))],
                                 re.M))
     version = int(re.search(r'local D=\{VERSION=(\d+)\}', text)[1])
-    return dict(version=version, on=on, diagnostic=diagnostic, excluded=excluded, tuning=tuning, session=session, families=families,
+    return dict(version=version, on=on, diagnostic=diagnostic, excluded=excluded, tuning=tuning, session=session,
+                client_local=client_local, platform_equiv=platform_equiv, families=families,
                 family_needs=needs, conflicts=conflicts)
 
 
@@ -308,6 +311,8 @@ ON_KEYS = [e[0] for e in TABLE['on']]
 DIAGNOSTIC_KEYS = [k for k, _ in TABLE['diagnostic']]
 EXCLUDED_KEYS = [k for k, _ in TABLE['excluded']]
 TUNING_KEYS = [k for k, _ in TABLE['tuning']]
+CLIENT_LOCAL_KEYS = list(TABLE['client_local'])
+PLATFORM_EQUIV_KEYS = list(TABLE['platform_equiv'])
 
 
 def ship_md(out):

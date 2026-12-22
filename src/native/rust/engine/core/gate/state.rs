@@ -1,10 +1,11 @@
 //! The gate's shared state. Each hub has one address under its C name. The frame and UI paths keep
 //! the C twin's ownership rules, with atomic counters for interlocked operations and a lock around
 //! the pin cache. The C twin in core/gate/state.h supplies the same names when Rust is off.
-use core::ffi::{c_char, c_int, c_uint, c_ulong};
+use core::ffi::{c_char, c_int, c_uint};
 use core::sync::atomic::{AtomicI32, AtomicI64};
 
 use x4::c::Opaque;
+use crate::win_ffi::c_ulong;
 use x4::crypto::Sha256Algorithm;
 use x4::sync::SrwLock;
 use x4::{Address, CText, Cell};

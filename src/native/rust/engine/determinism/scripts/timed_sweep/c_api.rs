@@ -2,7 +2,8 @@
 //! its pins, page and arming, and the ring of observed rows with its lock stay C (c_kept.h, c_kept_row.h,
 //! c_shared_page.h, c_shared_ring.h).
 use x4::Row;
-use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint, c_ulong};
+use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
+use crate::win_ffi::c_ulong;
 
 use super::state::STATE;
 use super::types::{

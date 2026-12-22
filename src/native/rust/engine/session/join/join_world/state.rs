@@ -4,7 +4,8 @@
 //! the module's code reaches it in place through its c_api `c_vars` entry. Grouped by the part that uses it.
 
 use x4::Address;
-use x4::c::{c_char, c_int, c_long, c_uint, void};
+use x4::c::{c_char, c_int, c_uint, void};
+use crate::win_ffi::c_long;
 use x4::global::Cell;
 
 use super::c_api;

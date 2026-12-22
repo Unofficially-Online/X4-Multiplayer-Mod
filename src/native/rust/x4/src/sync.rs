@@ -4,8 +4,11 @@
 //! __try/__finally). Rust has no SEH; `Lock::with` runs the body inside the C core's one-line __try/__finally
 //! shell (x4c_call_locked), so the lock is released exactly as in C.
 use core::cell::UnsafeCell;
-use core::ffi::{c_int, c_void};
+#[cfg(windows)]
+use core::ffi::c_int;
+use core::ffi::c_void;
 
+#[cfg(windows)]
 use crate::bridge;
 use crate::os::{
     EnterCriticalSection, InitializeCriticalSection, LeaveCriticalSection, TryEnterCriticalSection,
@@ -216,6 +219,7 @@ impl X4Lock {
 const OWNING_THREAD: usize = 0x10;
 
 /// Enter `section`, run `body` inside the C core's __try/__finally shell (x4c_call_locked), leave on every exit.
+#[cfg(windows)]
 fn call_locked<R: Copy + Default, F: FnOnce() -> R>(section: *mut c_void, body: F) -> R {
     struct Call<F, R> {
         body: Option<F>,
@@ -235,6 +239,17 @@ fn call_locked<R: Copy + Default, F: FnOnce() -> R>(section: *mut c_void, body: 
         bridge::x4c_call_locked(section, trampoline::<F, R>, (&raw mut call).cast());
     }
     call.result
+}
+
+/// Enter `section`, run `body` under the POSIX fault-guard `finally`, and leave on every exit.
+#[cfg(not(windows))]
+fn call_locked<R: Copy + Default, F: FnOnce() -> R>(section: *mut c_void, body: F) -> R {
+    // SAFETY: `section` is an initialized 40-byte futex CRITICAL_SECTION from `platform::win32`.
+    unsafe { EnterCriticalSection(section) };
+    crate::guard::finally(body, || {
+        // SAFETY: entered just above by this thread.
+        unsafe { LeaveCriticalSection(section) };
+    })
 }
 
 // SAFETY: a Lock is the CRITICAL_SECTION's 40 bytes at offset 0 inside an UnsafeCell (C enters it by pointer).

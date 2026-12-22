@@ -1,7 +1,8 @@
 //! The refresh entry, local hold and status exposed to the gate and its native tests.
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_char, c_int, c_long, c_uint, c_ulong, flag};
+use x4::c::{Volatile, c_char, c_int, c_uint, flag};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::data::{linear_flight_control_model, navigation_controller};
 use x4::ffi::slice_mut;
 use x4::thread::Handle;

@@ -10,6 +10,32 @@
 #[cfg(test)]
 extern crate cstubs;
 
+/// Win32 fixed-width 32-bit `LONG` and `DWORD`/`ULONG` aliases that preserve the `c_long`/`c_ulong`
+/// spelling expected by `tools/dev/rust_shell.py`: on Windows (LLP64) they are `core::ffi::c_long`
+/// (`i32`) and `core::ffi::c_ulong` (`u32`); on LP64 Linux they are `i32` and `u32`, matching
+/// `gate_platform.h` (`typedef int32_t LONG; typedef uint32_t DWORD;`) and `x4::c::CField<i32>`.
+pub(crate) mod win_ffi {
+    /// Win32 `LONG`: 32-bit signed (`core::ffi::c_long` on Windows LLP64, `i32` on Linux LP64).
+    #[cfg(windows)]
+    #[allow(non_camel_case_types)]
+    pub type c_long = ::core::ffi::c_long;
+
+    /// Win32 `LONG`: 32-bit signed (`core::ffi::c_long` on Windows LLP64, `i32` on Linux LP64).
+    #[cfg(not(windows))]
+    #[allow(non_camel_case_types)]
+    pub type c_long = i32;
+
+    /// Win32 `DWORD`/`ULONG`: 32-bit unsigned (`core::ffi::c_ulong` on Windows LLP64, `u32` on Linux LP64).
+    #[cfg(windows)]
+    #[allow(non_camel_case_types)]
+    pub type c_ulong = ::core::ffi::c_ulong;
+
+    /// Win32 `DWORD`/`ULONG`: 32-bit unsigned (`core::ffi::c_ulong` on Windows LLP64, `u32` on Linux LP64).
+    #[cfg(not(windows))]
+    #[allow(non_camel_case_types)]
+    pub type c_ulong = u32;
+}
+
 // `core` is the gate core folder; Rust's own core library is `::core` in this file.
 pub mod core;
 pub mod determinism;

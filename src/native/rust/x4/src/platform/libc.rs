@@ -40,6 +40,7 @@ pub(crate) const SC_AVPHYS_PAGES: c_int = 86;
 pub(crate) const MSG_TRUNC: c_int = 0x20;
 pub(crate) const AT_FDCWD: c_int = -100;
 
+pub(crate) const ESRCH: c_int = 3;
 pub(crate) const EINTR: c_int = 4;
 pub(crate) const EAGAIN: c_int = 11;
 pub(crate) const ENOENT: c_int = 2;
@@ -47,10 +48,27 @@ pub(crate) const EACCES: c_int = 13;
 pub(crate) const EEXIST: c_int = 17;
 pub(crate) const ETIMEDOUT: c_int = 110;
 
+pub(crate) const SIGBUS: c_int = 7;
+pub(crate) const SIGSEGV: c_int = 11;
+pub(crate) const SIGUSR2: c_int = 12;
+pub(crate) const SA_SIGINFO: c_int = 0x4;
+pub(crate) const SA_ONSTACK: c_int = 0x0800_0000;
+pub(crate) const SA_RESTART: c_int = 0x1000_0000;
+pub(crate) const SA_NODEFER: c_int = 0x4000_0000;
+pub(crate) const SIG_DFL: usize = 0;
+pub(crate) const SIG_IGN: usize = 1;
+/// x86-64 glibc `offsetof(ucontext_t, uc_mcontext.gregs[REG_RIP])`.
+pub(crate) const UC_MCONTEXT_RIP: usize = 168;
+/// x86-64 glibc `offsetof(ucontext_t, uc_mcontext.gregs[REG_RSP])`.
+pub(crate) const UC_MCONTEXT_RSP: usize = 160;
+/// x86-64 glibc `offsetof(ucontext_t, uc_mcontext.fpregs)`.
+pub(crate) const UC_MCONTEXT_FPREGS: usize = 224;
+
 pub(crate) const SYS_FSTAT: i64 = 5;
 pub(crate) const SYS_GETTID: i64 = 186;
 pub(crate) const SYS_FUTEX: i64 = 202;
 pub(crate) const SYS_GETDENTS64: i64 = 217;
+pub(crate) const SYS_TGKILL: i64 = 234;
 pub(crate) const SYS_NEWFSTATAT: i64 = 262;
 pub(crate) const SYS_PROCESS_VM_READV: i64 = 310;
 pub(crate) const SYS_GETRANDOM: i64 = 318;
@@ -104,6 +122,22 @@ pub(crate) struct IoVec {
     pub(crate) length: usize,
 }
 
+/// x86-64 glibc `struct sigaction` (152 bytes: handler/sa_sigaction, 128-byte sigset_t mask, flags, restorer).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct SigAction {
+    pub(crate) handler: usize,
+    pub(crate) mask: [u64; 16],
+    pub(crate) flags: c_int,
+    pub(crate) restorer: usize,
+}
+
+impl SigAction {
+    pub(crate) const ZERO: Self = Self { handler: 0, mask: [0; 16], flags: 0, restorer: 0 };
+}
+
+const _: () = assert!(size_of::<SigAction>() == 152);
+
 pub(crate) type PhdrCallback = unsafe extern "C" fn(*mut PhdrInfo, usize, *mut c_void) -> c_int;
 pub(crate) type ThreadStart = extern "C" fn(*mut c_void) -> *mut c_void;
 
@@ -145,6 +179,8 @@ unsafe extern "C" {
     pub(crate) fn sysconf(name: c_int) -> i64;
     pub(crate) fn getpid() -> c_int;
     pub(crate) fn kill(pid: c_int, signal: c_int) -> c_int;
+    pub(crate) fn raise(signal: c_int) -> c_int;
+    pub(crate) fn sigaction(signal: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
     pub(crate) fn getenv(name: *const c_char) -> *const c_char;
     pub(crate) fn abort() -> !;
     pub(crate) fn syscall(number: i64, ...) -> i64;
@@ -224,6 +260,12 @@ pub(crate) fn set_errno(value: c_int) {
 pub(crate) fn gettid() -> u32 {
     // SAFETY: a system call without arguments.
     unsafe { syscall(SYS_GETTID) as u32 }
+}
+
+/// Deliver `signal` to thread `tid` of process `pid` via `tgkill(2)`. Returns 0 on success, -1 with errno set on error.
+pub(crate) fn tgkill(pid: c_int, tid: u32, signal: c_int) -> c_int {
+    // SAFETY: direct Linux tgkill syscall; invalid tid fails cleanly with -1 / ESRCH.
+    unsafe { syscall(SYS_TGKILL, pid, tid as c_int, signal) as c_int }
 }
 
 /// A clock in nanoseconds.

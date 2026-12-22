@@ -2,9 +2,10 @@
 //! C: our page's code, its unwind entry and the page near the image (kept C: ui_exports/c_kept.h), the export
 //! directory and a table entry's write (C in both builds, the userdata view uses them: ui_exports/c_shared.h),
 //! the gate's frame state and threads, world_identity_key, the status rows.
-use core::ffi::{c_char, c_int, c_long, c_uint};
+use core::ffi::{c_char, c_int, c_uint};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::state::CText;
 use x4::{Address, Row};
 

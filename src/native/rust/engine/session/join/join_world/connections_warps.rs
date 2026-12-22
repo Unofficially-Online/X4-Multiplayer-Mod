@@ -12,6 +12,7 @@
 //! join_poke, join_object.
 use x4::Address;
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::image;
 
 use super::c_api::{self, Tables};

@@ -1,6 +1,7 @@
 //! Shared gate state and the original C calls the portable transport tests interpose.
 use x4::CText;
-use x4::c::{Opaque, c_char, c_int, c_long, c_uint, c_ulong, flag, slice};
+use x4::c::{Opaque, c_char, c_int, c_uint, flag, slice};
+use crate::win_ffi::{c_long, c_ulong};
 
 use super::types::{
     Banks, CLOSED, FAILED, FRAME_BYTES, GO, Hold, IGNORE, INVALID, PACKET_BYTES, STOP, TICK_LIMIT,

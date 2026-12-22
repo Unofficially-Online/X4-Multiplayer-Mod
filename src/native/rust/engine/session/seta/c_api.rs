@@ -3,6 +3,7 @@
 use core::ptr;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::{Address, CText, data};
 
 use super::state::STATE;

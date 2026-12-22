@@ -1,7 +1,8 @@
 //! The freeze table belongs to portable_math. The gate and tests share all FP state with the worker visit.
 use core::ffi::c_void;
 
-use x4::c::{c_char, c_int, c_uint, c_ulong, flag};
+use x4::c::{c_char, c_int, c_uint, flag};
+use crate::win_ffi::c_ulong;
 use x4::data::thread;
 use x4::thread::Handle;
 use x4::{Address, CText, Row, float};

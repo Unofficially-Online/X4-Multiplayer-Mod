@@ -2,9 +2,10 @@
 //! names (the tests set the seam and read the counters; core/gate.c and the join read installed), the wrapper X4
 //! calls, the run the tests drive, the arm, check, owned list and restore, and the neighbours: script_rng_hooks
 //! (the slot swap), seed_core (lockstep_seed), actor_all (the thread's word and its step count).
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, Word, flag, row};
+use crate::win_ffi::c_long;
 use x4::data::ship;
 use x4::{Address, CText};
 

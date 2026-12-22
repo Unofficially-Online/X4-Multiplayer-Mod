@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{
     camera_movement_controller as link, component, container, first_person_controller as fpc, player,
     ui_anchor_controller as ui_anchor,

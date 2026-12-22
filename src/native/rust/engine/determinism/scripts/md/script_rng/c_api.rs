@@ -4,6 +4,7 @@ use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::Address;
 use x4::c::*;
+use crate::win_ffi::c_long;
 
 use super::lua_export;
 use super::scope_restore::restore_scope;

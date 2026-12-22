@@ -1,5 +1,6 @@
 //! The power throttling record SetProcessInformation takes, the two Windows calls' types and the flag masks.
-use x4::c::{c_int, c_uint, c_ulong};
+use x4::c::{c_int, c_uint};
+use crate::win_ffi::c_ulong;
 
 /// C's full_speed_state (PROCESS_POWER_THROTTLING_STATE): the record SetProcessInformation reads.
 #[repr(C)]

@@ -1,7 +1,16 @@
 /* Spline routes joined (gate_spline_join.h): the join against a stand-in model (a one-request libstdc++ deque,
  * a request published by another thread, a stand-in worker and mutex), and on the real executable the pins,
  * the slot swap and its restore. Included by test_gate_linux.c. */
-static unsigned tsj_locks, tsj_unlocks;
+static unsigned tsj_locks, tsj_unlocks, tsj_orig_calls;
+static void tsj_orig(void *s, void *sl, float dt, double t, unsigned char c, unsigned char p) {
+    (void)s;
+    (void)sl;
+    (void)dt;
+    (void)t;
+    (void)c;
+    (void)p;
+    ++tsj_orig_calls;
+}
 static void tsj_lock(void *m) {
     (void)m;
     ++tsj_locks;
@@ -75,6 +84,18 @@ static void test_spline_join_linux(void) {
            GetTickCount64() - started >= 30);
     char out[384];
     assert(lsj_status(out, sizeof(out)) > 0 && strstr(out, " waits=2 timeouts=1 "));
+    /* While SPLINE_PHASE holds the calculator (lxsp_on=1), lsj_update must not wait on lsj_join (deadlock). */
+    tsj_orig_calls = 0;
+    lsj_original_override = tsj_orig;
+    lsj_all = 1;
+    lsj_diag = 0;
+    __atomic_store_n(&lxsp_on, 1, __ATOMIC_SEQ_CST);
+    tsj_status(0);
+    lsj_update(model, NULL, 0.016f, 1.0, 0, 0);
+    assert(tsj_orig_calls == 1 && lsj_waits == 2 && lsj_timeouts == 1 && !lsj_failures);
+    __atomic_store_n(&lxsp_on, 0, __ATOMIC_SEQ_CST);
+    lsj_all = 0;
+    lsj_original_override = NULL;
     lsj_lock = lsj_unlock = NULL;
     put64(LX(LX_SPLINE_WORKER_VA), 0);
     printf("spline join PASS\n");

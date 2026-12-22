@@ -970,8 +970,10 @@ def client_command(view, profile_id, k, seed=SESSION_SEED):
     # -seed: X4's session seed; JobDB seeds every job's generator at import from job ID xor this seed
     # (determinism/random/spawn_rng.h), so without one each client spawns different job ships from tick 0.
     # -nocputhrottle: background client windows keep full speed.
+    from . import linuxplat
+    exe_name = 'X4' if linuxplat.is_native_linux() else 'X4.exe'
     budget = gpu_memory_mb(os.environ.get('X4LS_GPU_MEMORY_MB'), k)
-    return [str(view / 'X4.exe'), '-personalfolderid', str(profile_id), '-skipintro', '-noworkshopsync',
+    return [str(view / exe_name), '-personalfolderid', str(profile_id), '-skipintro', '-noworkshopsync',
             '-nocputhrottle', f'-seed:{seed}', '-debug', 'scripts',
             *(['-gpumemorybudget', str(budget)] if budget else []),
             *(['-language', str(language)] if (language := client_language(os.environ.get('X4LS_CLIENT_LANGUAGE'), k)) else []),
@@ -1537,7 +1539,7 @@ def run(o: Options, log=print):
             o.control_file.write_text('', encoding='ascii')
         if play_resync(o, remote, opened):
             from . import inplace
-            n = len(list((Path(o.overlay) / 'native').glob('x4lan_gate_64_*.dll')))
+            n = len(inplace.copies(Path(o.overlay)))
             o.inplace = inplace.on() and n > 0
             o.inplace_left = n   # one gate DLL copy per continued game in these X4s
             if o.inplace and '--sessions' not in [str(a) for a in o.relay_args]:
@@ -1689,7 +1691,9 @@ def run(o: Options, log=print):
             if stop_line:
                 config_tails = {k: t.replace(stop_line, '') for k, t in config_tails.items()}
             config_tails = {k: inplace.with_left(t, o.inplace_left) for k, t in config_tails.items()}
-            made = inplace.next_game(result, Path(o.overlay) / 'native' / 'x4lan_gate_64.dll', clients,
+            from . import linuxplat
+            gate_name = linuxplat.NATIVE_GATE_SO if linuxplat.is_native_linux() else 'x4lan_gate_64.dll'
+            made = inplace.next_game(result, Path(o.overlay) / 'native' / gate_name, clients,
                                      {k: lanes / f'c{k}' for k, _, _ in clients}, port, token, o.clients, config_tails, log,
                                      step=getattr(o.rejoin, 'progress', None))
             if not made:   # as before: these X4s close, the launcher's next round starts the continued game in new ones

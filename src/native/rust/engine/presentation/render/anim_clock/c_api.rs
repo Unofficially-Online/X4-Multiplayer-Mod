@@ -5,7 +5,8 @@
 use core::ffi::c_void;
 use core::ptr;
 
-use x4::c::{SRWLOCK, Volatile, c_char, c_int, c_long, c_uint, put, refer, row};
+use x4::c::{SRWLOCK, Volatile, c_char, c_int, c_uint, put, refer, row};
+use crate::win_ffi::c_long;
 use x4::{CText, Row};
 
 use super::definition_keep::{self, Entry, store};

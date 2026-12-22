@@ -2,6 +2,7 @@
 //! points' C names, and the module's calls into X4 through C's table sbody_fn (C tests fill it with fakes).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{component, pos_rot, ship, thread_state};
 use x4::hook::Code;
 use x4::patch::CodePage;

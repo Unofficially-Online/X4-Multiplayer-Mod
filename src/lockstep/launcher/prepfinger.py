@@ -24,6 +24,7 @@ ITEMS = ('release', 'gate_dll', 'save', 'config', 'overlay')
 SLOT_ITEMS = ('role', 'start')
 SWITCH_ENV = 'X4MP_PREPARED_CHECK'
 GATE_DLL = 'native/x4lan_gate_64.dll'
+GATE_SO = 'native/libx4lan_gate_64.so'
 CONFIG = 'ui/config.lua.append'   # the session's config block (named on its own: a config line apart says 'config')
 # the launcher's own files of an overlay (the host's carry its paths, the served recipe has none): not in the digest
 METADATA = frozenset(('play-recipe.json', 'session.json', 'x4lane-manifest.json'))
@@ -74,15 +75,25 @@ def slot_roles(files):
             for slot in range(1, int(files.players) + 1)}
 
 
+def _gate_file(overlay):
+    from . import linuxplat
+    overlay = Path(overlay)
+    if linuxplat.is_native_linux() and (overlay / GATE_SO).is_file():
+        return overlay / GATE_SO
+    return overlay / GATE_DLL
+
+
 def of_session(files, release):
     """The fingerprint of what X4 loads for this session on this PC (SessionFiles: overlay, snapshot, recipe)."""
     overlay = Path(files.overlay)
-    dll = overlay / GATE_DLL
+    dll = _gate_file(overlay)
     config = overlay / CONFIG
     found = {'release': str(release or ''), 'gate_dll': file_sha(dll) if dll.is_file() else '',
              'save': file_sha(files.snapshot), 'config': file_sha(config) if config.is_file() else '',
              'overlay': overlay_digest(overlay),
              'slots': {str(slot): row for slot, row in slot_roles(files).items()}}
+    if bool((getattr(files, 'recipe', None) or {}).get('mixed_platform')):
+        found['mixed_platform'] = True
     found['digest'] = digest(found)
     return found
 
@@ -94,8 +105,14 @@ def digest(found):
 
 
 def first_difference(mine, theirs, slot):
-    """The first item in which this PC's prepared game differs from the host's for this slot, or None."""
+    """The first item in which this PC's prepared game differs from the host's for this slot, or None.
+    In mixed-platform sessions (Windows/Proton <-> Native Linux), the binary gate library, config block, and
+    overlay manifest naturally differ by OS while release, session save, and slot roles must still match."""
+    mixed = bool(mine.get('mixed_platform') or theirs.get('mixed_platform'))
+    skip = frozenset(('gate_dll', 'config', 'overlay')) if mixed else frozenset()
     for item in ITEMS:
+        if item in skip:
+            continue
         if str(mine.get(item) or '') != str(theirs.get(item) or ''):
             return item
     own = (mine.get('slots') or {}).get(str(slot)) or {}
@@ -120,8 +137,9 @@ def self_check(files, recipe):
     overlay = Path(files.overlay)
     if file_sha(files.snapshot) != str(recipe.get('snapshot_sha') or ''):
         return 'save'
-    dll = overlay / GATE_DLL
-    if not dll.is_file() or file_sha(dll) != str(recipe.get('gate_dll_sha') or ''):
+    dll = _gate_file(overlay)
+    want_gate = str(recipe.get('gate_so_sha') or recipe.get('gate_dll_sha') or '') if dll.name == Path(GATE_SO).name else str(recipe.get('gate_dll_sha') or '')
+    if not dll.is_file() or file_sha(dll) != want_gate:
         return 'gate_dll'
     try:
         built = json.loads((overlay / 'play-recipe.json').read_text(encoding='utf-8'))

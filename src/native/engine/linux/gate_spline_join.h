@@ -112,6 +112,7 @@ static int lsj_join(void *model, unsigned timeout, int *waited) {
 #define LSJ_MODEL_STATE 0x110u
 #define LSJ_MODEL_AVOIDANCE_TIME 0x148u
 static unsigned lxb_fixture_agent(void *self); /* gate_battle.h */
+static int lxsp_phase_on(void); /* gate_spline_phase.h: the join is not needed while the phase holds */
 static int lsj_diag, lsj_refresh;
 static volatile int64_t lsj_fixture_calls, lsj_refreshes;
 static lsj_update_fn lsj_original_override; /* tests */
@@ -136,7 +137,7 @@ static void lsj_update(void *self, void *slot, float dt, double time, unsigned c
     lsj_update_fn original =
             lsj_original_override ? lsj_original_override : (lsj_update_fn)(void *)LX(LX_SPLINE_UPDATE_VA);
     const int gated = stats.active && boot_phase == 3;
-    if (lsj_all && gated) {
+    if (lsj_all && gated && !lxsp_phase_on()) {
         int waited = 0;
         if (!lsj_join(self, LSJ_TIMEOUT, &waited)) {
             InterlockedIncrement64(&lsj_failures);

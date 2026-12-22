@@ -3,6 +3,7 @@
 //! replay's list). The hooks, the per-thread state, placing, the replay's allocations, the cues, arm and restore
 //! stay C (join_ids/c_*.h).
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::{Address, CText, Row};
 
 use super::state::{REPLAY_MAX, STATE};

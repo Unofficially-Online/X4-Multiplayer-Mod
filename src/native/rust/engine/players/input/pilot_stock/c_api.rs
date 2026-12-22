@@ -11,6 +11,7 @@
 use core::ffi::{c_char, c_int, c_uint};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::{Address, CText, Ordering};
 
 use super::event_record::{merge_look, record_event};

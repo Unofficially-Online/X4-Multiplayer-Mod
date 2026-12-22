@@ -1,5 +1,6 @@
 //! What the C unit sees of Move RNG while C code still reads it (tools/dev/rust_shell.py).
-use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_long, c_uint};
+use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
+use crate::win_ffi::c_long;
 use x4::data::character_base_class;
 use x4::ffi::put;
 use x4::{Address, Component, Row};

@@ -3,6 +3,7 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::address::Address;
+#[cfg(windows)]
 use crate::generated::{teb, thread_state};
 use crate::mem::Plain;
 
@@ -19,6 +20,7 @@ use crate::platform::win32::{TlsAlloc, TlsGetValue, TlsSetValue};
 const NO_INDEX: u32 = u32::MAX;
 
 /// Windows x64 TEB: TlsSlots, the first 64 TLS slot values of the thread (what TlsGetValue reads for index < 64).
+#[cfg(windows)]
 const TEB_TLS_SLOTS: usize = 0x1480;
 /// Windows x64 TEB: TlsExpansionSlots, the pointer to slots 64..1088 (NULL until the thread stores one of them).
 const TEB_TLS_EXPANSION_SLOTS: usize = 0x1780;
@@ -214,7 +216,29 @@ fn from_bits<T: Plain>(bits: u64) -> T {
     unsafe { core::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) }
 }
 
-/// This thread's TEB (not Windows: none, 0; the readers of X4's thread block need the Linux image layer).
+/// X4 9.00 Linux static TLS offsets from the x86-64 thread pointer `fs:[0]` (matching `src/native/engine/x4/tls.h`).
+#[cfg(not(windows))]
+pub const LINUX_RNG_OFFSET: isize = -0x2720;
+#[cfg(not(windows))]
+pub const LINUX_TIME_OFFSET: isize = -0x2728;
+#[cfg(not(windows))]
+pub const LINUX_PREVIOUS_TIME_OFFSET: isize = -0x2628;
+#[cfg(not(windows))]
+pub const LINUX_VIEW_OFFSET: isize = -0x2620;
+
+/// This thread's x86-64 Linux thread pointer (`fs:[0]`, glibc's TCB self pointer).
+#[cfg(not(windows))]
+#[inline(always)]
+pub fn thread_pointer() -> Address {
+    let tp: usize;
+    // SAFETY: `fs:[0]` holds the TCB self pointer on x86-64 Linux (System V ABI / glibc).
+    unsafe {
+        core::arch::asm!("mov {}, qword ptr fs:[0]", out(reg) tp, options(nostack, readonly, preserves_flags))
+    };
+    Address::new(tp)
+}
+
+/// This thread's TEB (not Windows: 0, since Linux uses `fs:[0]` via `thread_pointer()`).
 #[cfg(not(windows))]
 pub(crate) fn teb() -> Address {
     Address::new(0)
@@ -232,8 +256,11 @@ pub(crate) fn teb() -> Address {
     Address::new(teb)
 }
 
-/// X4's per-thread block on this thread (TLS slot 0 of the TEB's slot array); NULL when the thread has none. Plain
-/// loads of this thread's own structures, as the C reads them.
+/// X4's per-thread block on this thread:
+/// - Windows: TLS slot 0 of the TEB's slot array; NULL when the thread has none.
+/// - Linux: the x86-64 thread pointer (`fs:[0]`), from which X4's static TLS lives at negative offsets
+///   (`LINUX_RNG_OFFSET`, `LINUX_TIME_OFFSET`, `LINUX_VIEW_OFFSET`).
+#[cfg(windows)]
 pub fn x4_block() -> Address {
     let slots_at = teb().offset(teb::proposed::THREAD_LOCAL_STORAGE_POINTER);
     // SAFETY: this thread's TEB is mapped while the thread runs; its slot-array pointer is a plain word.
@@ -245,10 +272,54 @@ pub fn x4_block() -> Address {
     Address::new(unsafe { (slots as *const usize).read_volatile() })
 }
 
+/// X4's per-thread block on Linux: this thread's `fs:[0]` thread pointer (never dereferences a Windows TEB).
+#[cfg(not(windows))]
+#[inline(always)]
+pub fn x4_block() -> Address {
+    thread_pointer()
+}
+
 /// The address of this thread's X4 random word (the state Random::U64State steps); NULL when there is none.
+#[cfg(windows)]
 pub fn random_word_address() -> Address {
     let block = x4_block();
     if block.is_null() { Address::NULL } else { block.offset(thread_state::RNG_STATE) }
+}
+
+/// The address of this thread's X4 random word on Linux (`fs:[0] + GATE_TLS_LINUX_RNG`); NULL if `fs:[0]` is 0.
+#[cfg(not(windows))]
+#[inline(always)]
+pub fn random_word_address() -> Address {
+    let block = x4_block();
+    if block.is_null() {
+        Address::NULL
+    } else {
+        Address::new(block.value().wrapping_add_signed(LINUX_RNG_OFFSET))
+    }
+}
+
+/// The address of this thread's X4 game time (`CurTime`) on Linux (`fs:[0] + GATE_TLS_LINUX_TIME`).
+#[cfg(not(windows))]
+#[inline(always)]
+pub fn linux_cur_time_address() -> Address {
+    let block = x4_block();
+    if block.is_null() {
+        Address::NULL
+    } else {
+        Address::new(block.value().wrapping_add_signed(LINUX_TIME_OFFSET))
+    }
+}
+
+/// The address of this thread's X4 view selector on Linux (`fs:[0] + GATE_TLS_LINUX_VIEW`).
+#[cfg(not(windows))]
+#[inline(always)]
+pub fn linux_view_address() -> Address {
+    let block = x4_block();
+    if block.is_null() {
+        Address::NULL
+    } else {
+        Address::new(block.value().wrapping_add_signed(LINUX_VIEW_OFFSET))
+    }
 }
 
 /// This thread's X4 random word (a plain load, as X4 reads it); None when there is none.
@@ -274,10 +345,17 @@ pub fn set_random_word(value: u64) -> bool {
 
 /// The TEB's TLS slot array of this thread, by a plain load (as C's `*(void ***)(NtCurrentTeb() + 0x58)`); a module
 /// then reads slot 0 guarded (`Address::read`) or plainly (`x4_block`) exactly as its C does.
+#[cfg(windows)]
 pub fn slot_array() -> Address {
     let slots_at = teb().offset(teb::proposed::THREAD_LOCAL_STORAGE_POINTER);
     // SAFETY: this thread's TEB is mapped while the thread runs; the slot-array pointer is a plain word.
     Address::new(unsafe { slots_at.as_c().cast::<usize>().read_volatile() })
+}
+
+/// Linux has no Windows TEB slot array (static TLS lives below `fs:[0]`); returns NULL safely.
+#[cfg(not(windows))]
+pub fn slot_array() -> Address {
+    Address::NULL
 }
 
 /// A plain load of a value inside X4's per-thread block of this thread (C's `*(T *)(block + offset)`); None when
@@ -292,13 +370,14 @@ pub fn block_load<T: Plain>(offset: usize) -> Option<T> {
 }
 
 /// The gate's TLS index (C's `_tls_index`: this DLL's slot in every thread's ThreadLocalStoragePointer array).
+#[cfg(windows)]
 static STATIC_INDEX: AtomicU32 = AtomicU32::new(NO_INDEX);
 
-/// The calling thread's static TLS block of the gate (where C's `_Thread_local` variables live), as C's own
-/// thread-local access finds it: `gs:[0x58][_tls_index]`. Not Windows: no C gate's block yet (0).
+/// The calling thread's static TLS base on Linux (`fs:[0]`, glibc's thread pointer).
 #[cfg(not(windows))]
+#[inline(always)]
 pub fn static_block() -> Address {
-    Address::new(0)
+    thread_pointer()
 }
 
 /// The calling thread's static TLS block of the gate (where C's `_Thread_local` variables live), as C's own
@@ -320,6 +399,7 @@ pub fn static_block() -> Address {
 }
 
 /// The first use: C gives `_tls_index`.
+#[cfg(windows)]
 #[cold]
 #[inline(never)]
 fn static_index_now() -> u32 {

@@ -4,7 +4,8 @@
 //! bytes stay C (types.h); the runtime IDs' rules, the presentation, the UI replay and guidance_local are imports.
 use core::ffi::c_void;
 
-use x4::c::{Volatile, Word, c_char, c_int, c_long, c_uint, c_ulong, flag, slice};
+use x4::c::{Volatile, Word, c_char, c_int, c_uint, flag, slice};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::data::{export, galaxy, map, mission_objective, sector, zone_registry};
 use x4::facts::Function;
 use x4::hook::Code;

@@ -13,7 +13,8 @@ const GROUP_CAP: usize = 63;
 /// Maximum player count forwarded as `steam_player_group_size`.
 const GROUP_SIZE_MAX: u32 = 64;
 
-/// `steam_api64.dll` as NUL-terminated UTF-16 for `x4::os::export` (`GetModuleHandleW` only, never `LoadLibrary`).
+/// `steam_api64.dll` (Windows) or `libsteam_api.so` (Linux) as NUL-terminated UTF-16 for `x4::os::export`.
+#[cfg(windows)]
 const STEAM_API_DLL: [u16; 16] = [
     b's' as u16,
     b't' as u16,
@@ -30,6 +31,27 @@ const STEAM_API_DLL: [u16; 16] = [
     b'd' as u16,
     b'l' as u16,
     b'l' as u16,
+    0,
+];
+
+/// `libsteam_api.so` as NUL-terminated UTF-16 for `x4::os::export` (`dl_iterate_phdr` + `dlsym` on Linux).
+#[cfg(not(windows))]
+const STEAM_API_DLL: [u16; 16] = [
+    b'l' as u16,
+    b'i' as u16,
+    b'b' as u16,
+    b's' as u16,
+    b't' as u16,
+    b'e' as u16,
+    b'a' as u16,
+    b'm' as u16,
+    b'_' as u16,
+    b'a' as u16,
+    b'p' as u16,
+    b'i' as u16,
+    b'.' as u16,
+    b's' as u16,
+    b'o' as u16,
     0,
 ];
 

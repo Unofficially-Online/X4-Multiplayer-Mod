@@ -169,8 +169,8 @@ static int rid_local_pins(void) {
             continue;
         }
         int32_t rel;
-        memcpy(&rel, image + s->lo - 4u, 4);
-        if (image[s->lo - 5u] != 0xe8 || (uint32_t)((int64_t)s->lo + rel) != s->target) {
+        memcpy(&rel, X4P(s->lo - 4u), 4);
+        if (*X4P(s->lo - 5u) != 0xe8 || X4REL(s->lo, rel) != s->target) {
             return 0;
         }
     }
@@ -332,7 +332,9 @@ static int lua_runtime_ids_local(lua_State *L) {
 /* runtime_ids_probe(1|0): around the probe's own frame, which runs in slot 6 and is not the view. */
 static int lua_runtime_ids_probe(lua_State *L) {
     if (accept_ui()) {
-        InterlockedExchange(&rid_probe_frame, p_lua_tonumber(L, 1) != 0 ? 1L : 0L);
+        int on = p_lua_tonumber(L, 1) != 0;
+        InterlockedExchange(&rid_probe_frame, on ? 1L : 0L);
+        lx_uicode_probe(on);
     }
     return 0;
 }

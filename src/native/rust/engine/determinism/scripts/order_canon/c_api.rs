@@ -1,9 +1,10 @@
 //! What the C unit sees of Order canon while C code still reads it (tools/dev/rust_shell.py): the pick and the
 //! comparator the kept C part's stubs call, the census walk macro_arena.h shares, the rows, and the calls into the
 //! kept C arming and loadout_order.h's macro names and candidate sort.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, flag};
+use crate::win_ffi::c_long;
 use x4::data::defensible;
 use x4::{Address, CText, Row};
 

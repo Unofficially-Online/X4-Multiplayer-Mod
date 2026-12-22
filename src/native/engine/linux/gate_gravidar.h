@@ -129,36 +129,55 @@ static int gravidar_wait(void *worker, unsigned timeout) {
     uint32_t running = 0, enabled = 0;
     ULONGLONG started = GetTickCount64();
     int waited = 0;
+    unsigned spins = 0;
     for (;;) {
-        if (!gate_read_local(w, &vtable, 8) || vtable != (void *)LX(LX_GRAVIDAR_VTABLE) ||
-            !gate_read_local(w + 0x40, &running, 4) || running != 2 ||
-            !gate_read_local(w + 0x44, &enabled, 4) || enabled != 1) {
-            return 0;
+        if (!spins || (spins & 63u) == 0) {
+            if (!gate_read_local(w, &vtable, 8) || vtable != (void *)LX(LX_GRAVIDAR_VTABLE) ||
+                !gate_read_local(w + 0x40, &running, 4) || running != 2 ||
+                !gate_read_local(w + 0x44, &enabled, 4) || enabled != 1) {
+                return 0;
+            }
         }
-        lxg_lock(w + LXG_READY_LOCK);
-        unsigned char ready = *(volatile unsigned char *)(w + LXG_READY);
-        lxg_unlock(w + LXG_READY_LOCK);
-        if (ready == 1) {
-            return 1;
-        }
-        if (ready != 0) {
+        unsigned char peek = __atomic_load_n((const unsigned char *)(w + LXG_READY), __ATOMIC_ACQUIRE);
+        if (peek == 1 || !spins) {
+            lxg_lock(w + LXG_READY_LOCK);
+            unsigned char ready = *(volatile unsigned char *)(w + LXG_READY);
+            lxg_unlock(w + LXG_READY_LOCK);
+            if (ready == 1) {
+                return 1;
+            }
+            if (ready != 0) {
+                return 0;
+            }
+        } else if (peek != 0) {
             return 0;
         }
         if (!waited) {
             ++gravidar_waits;
             waited = 1;
         }
-        if (GetTickCount64() - started >= timeout) {
+        if ((spins & 63u) == 63u && GetTickCount64() - started >= timeout) {
             ++gravidar_timeouts;
             return 0;
         }
-        usleep(1000);
+        ++spins;
+        if (spins < 512u) {
+            YieldProcessor();
+        } else if (spins < 576u) {
+            sched_yield();
+        } else {
+            usleep(50);
+            if (GetTickCount64() - started >= timeout) {
+                ++gravidar_timeouts;
+                return 0;
+            }
+        }
     }
 }
-static int gravidar_frame(gravidar_publish_fn original, void *worker, unsigned timeout) {
-    if (!gravidar_wait(worker, timeout)) {
-        return 0;
-    }
+static void lxg_shadow_cow(void *unit);
+static int lxg_shadow_owned(void);
+static void lxg_shadow_restore(void);
+static int lxg_thread_prepare(void) {
     if ((gravidar_key_all || gravidar_time_sync) && !gravidar_thread_slot) {
         if (!lxg_thread_find()) {
             InterlockedIncrement64(&gravidar_time_failures);
@@ -188,6 +207,12 @@ static int gravidar_frame(gravidar_publish_fn original, void *worker, unsigned t
         memcpy(gravidar_thread_slot + GATE_TLS_LINUX_PREVIOUS_TIME, &before, 8);
         memcpy(gravidar_thread_slot + GATE_TLS_LINUX_TIME, &now, 8);
         ++gravidar_time_syncs;
+    }
+    return 1;
+}
+static int gravidar_frame(gravidar_publish_fn original, void *worker, unsigned timeout) {
+    if (!gravidar_wait(worker, timeout) || !lxg_thread_prepare()) {
+        return 0;
     }
     __atomic_store_n(&gravidar_in_frame, 1, __ATOMIC_SEQ_CST);
     original(worker, 0);
@@ -325,6 +350,7 @@ static void lxg_fixture_apply(gravidar_unit_fn native, void *unit, void *queue, 
 }
 /* Same key as Windows: tick and the unit's saved ID; the thread's word is given back. */
 static void gravidar_unit(void *unit, void *queue, void *result) {
+    lxg_shadow_cow(unit);
     const gravidar_unit_fn native = lxg_native_override
                                             ? lxg_native_override
                                             : (gravidar_unit_fn)(void *)LX(LX_GRAVIDAR_UNIT_APPLY_VA);
@@ -364,9 +390,11 @@ static int gravidar_owned(void) {
     uint64_t slot = 0;
     return (!gravidar_installed || rd64(LX(LX_GRAVIDAR_CALL_WORD_VA)) == gravidar_patched_word) &&
            (!gravidar_unit_installed || (gate_read_local(LX(LX_GRAVIDAR_UNIT_SLOT_VA), &slot, 8) &&
-                                         slot == (uint64_t)(uintptr_t)gravidar_unit));
+                                         slot == (uint64_t)(uintptr_t)gravidar_unit)) &&
+           lxg_shadow_owned();
 }
 static void gravidar_restore(void) {
+    lxg_shadow_restore();
     int owned = gravidar_installed || gravidar_unit_installed;
     if (gravidar_installed &&
         gate_code_swap64(LX(LX_GRAVIDAR_CALL_WORD_VA), gravidar_patched_word, gravidar_original_word)) {
@@ -477,9 +505,9 @@ static int ai_sched_frame_ok(void) {
 }
 /* The worker must be the one bound first; the frame is found once and then re-checked. */
 static int ai_sched_bind(void) {
-    unsigned char *worker = *(unsigned char **)(image + AI_SCHED_WORKER);
+    unsigned char *worker = *(unsigned char **)X4P(AI_SCHED_WORKER);
     void *vtable = NULL;
-    if (!worker || !gate_read_local(worker, &vtable, 8) || vtable != image + AI_SCHED_VTABLE) {
+    if (!worker || !gate_read_local(worker, &vtable, 8) || vtable != X4P(AI_SCHED_VTABLE)) {
         ai_sched_stage = "worker";
         return 0;
     }
@@ -551,25 +579,36 @@ static int ai_sched_macro(const unsigned char *component, char out[96]) {
     return 1;
 }
 #include "gate_gravidar_wide.h"
-/* Before the pass is released: the schedule's check, the gated Gravidar pass, the address order back. */
+#include "gate_gravidar_shadow.h"
+static gravidar_publish_fn lxg_pick_publish(void) {
+    gravidar_publish_fn publish = (ai_sched_mask & AI_SCHED_ORDER)
+                                          ? ai_sched_publish
+                                          : (gravidar_publish_fn)(void *)LX(LX_GRAVIDAR_PUBLISH_VA);
+    if (gwide_mode == GWIDE_MODE_SORT) {
+        gwide_inner = publish;
+        publish = gwide_publish;
+    } /* the zone groups in portable order for the pass */
+    return publish;
+}
+/* Before the pass is released: synchronous Gravidar pass when overlap is off;
+ * in 'shadow' mode, defer kicking until lxg_pass_kick right before path release. */
 static int lxg_before_release(void) {
+    lxg_overlap_env_once();
     if (ai_sched_armed && !ai_sched_frame()) {
         InterlockedIncrement64(&ai_sched_failures);
         finish(84);
         return 0;
     }
-    if (gravidar_installed) {
-        gravidar_publish_fn publish = (ai_sched_mask & AI_SCHED_ORDER)
-                                              ? ai_sched_publish
-                                              : (gravidar_publish_fn)(void *)LX(LX_GRAVIDAR_PUBLISH_VA);
-        if (gwide_mode == GWIDE_MODE_SORT) {
-            gwide_inner = publish;
-            publish = gwide_publish;
-        } /* the zone groups in portable order for the pass */
-        if (!gravidar_frame(publish, *(void **)LX(LX_GRAVIDAR_WORKER_VA), GRAVIDAR_FRAME_TIMEOUT)) {
-            InterlockedIncrement64(&gravidar_failures);
-            finish(62);
-        }
+    if (!gravidar_installed) {
+        return 1;
+    }
+    if (__atomic_load_n(&gravidar_overlap_mode, __ATOMIC_ACQUIRE) == GRAVIDAR_OVERLAP_SHADOW) {
+        return 1;
+    }
+    gravidar_publish_fn publish = lxg_pick_publish();
+    if (!gravidar_frame(publish, *(void **)LX(LX_GRAVIDAR_WORKER_VA), GRAVIDAR_FRAME_TIMEOUT)) {
+        InterlockedIncrement64(&gravidar_failures);
+        finish(62);
     }
     /* The pass is joined: the zone groups, then the sector list, back into address order. */
     if (stats.active && gwide_permuted && !gwide_settle()) {
@@ -578,6 +617,77 @@ static int lxg_before_release(void) {
     if (stats.active && ai_sched_armed && !ai_sched_settle()) {
         InterlockedIncrement64(&ai_sched_failures);
         finish(84);
+    }
+    return 1;
+}
+/* Right before path release: in 'shadow' mode, kick Gravidar under ready_lock, open shadow window, release lock. */
+static int lxg_pass_kick(void) {
+    if (!gravidar_installed ||
+        __atomic_load_n(&gravidar_overlap_mode, __ATOMIC_ACQUIRE) != GRAVIDAR_OVERLAP_SHADOW) {
+        return 1;
+    }
+    unsigned char *worker = *(unsigned char **)LX(LX_GRAVIDAR_WORKER_VA);
+    if (!worker || !gravidar_wait(worker, GRAVIDAR_FRAME_TIMEOUT) || !lxg_thread_prepare()) {
+        InterlockedIncrement64(&gravidar_failures);
+        finish(62);
+        return 0;
+    }
+    gravidar_publish_fn publish = lxg_pick_publish();
+    lxg_lock(worker + LXG_READY_LOCK);
+    __atomic_store_n(&gravidar_in_frame, 1, __ATOMIC_SEQ_CST);
+    publish(worker, 0);
+    ++gravidar_frames;
+    ++gravidar_overlap_kicks;
+    gravidar_pending = 1;
+    lxg_shadow_window_open();
+    lxg_unlock(worker + LXG_READY_LOCK);
+    return 1;
+}
+static void lxg_hold_end(void) {
+    lxg_shadow_window_close();
+}
+/* After the pathing join: join the overlapped Gravidar pass and settle zone groups / sector list. */
+static void lxg_after_join(void) {
+    if (!gravidar_pending) {
+        return;
+    }
+    unsigned char *worker = *(unsigned char **)LX(LX_GRAVIDAR_WORKER_VA);
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    unsigned char ready = worker ? __atomic_load_n((const unsigned char *)(worker + LXG_READY), __ATOMIC_ACQUIRE) : 0;
+    int ok = worker && gravidar_wait(worker, GRAVIDAR_FRAME_TIMEOUT);
+    QueryPerformanceCounter(&b);
+    gravidar_overlap_wait_us = (uint64_t)(b.QuadPart - a.QuadPart);
+    gravidar_overlap_sum_wait_us += gravidar_overlap_wait_us;
+    gravidar_overlap_idle += (ready == 1);
+    gravidar_pending = 0;
+    __atomic_store_n(&gravidar_in_frame, 0, __ATOMIC_SEQ_CST);
+    ++gravidar_overlap_joins;
+    if (!ok) {
+        InterlockedIncrement64(&gravidar_failures);
+        finish(62);
+    }
+    if (stats.active && gwide_permuted && !gwide_settle()) {
+        finish(GWIDE_STOP_REASON);
+    }
+    if (stats.active && ai_sched_armed && !ai_sched_settle()) {
+        InterlockedIncrement64(&ai_sched_failures);
+        finish(84);
+    }
+}
+static int lua_gravidar_overlap(lua_State *L) {
+    size_t len = 0;
+    const char *mode = p_lua_tolstring(L, 1, &len);
+    p_lua_pushnumber(L, accept_ui() && lxg_overlap_arm(mode, len) ? 1 : 0);
+    return 1;
+}
+static int lua_gravidar_overlap_status(lua_State *L) {
+    char out[768];
+    int n = accept_ui() ? lxg_overlap_status(out, sizeof(out)) : 0;
+    if (n) {
+        p_lua_pushlstring(L, out, (size_t)n);
+    } else {
+        p_lua_pushnil(L);
     }
     return 1;
 }

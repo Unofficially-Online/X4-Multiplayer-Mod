@@ -5,7 +5,8 @@
 //! faults, the NPC trigger's action context and the NPC action observer are imports.
 use core::ffi::{c_char, c_void};
 
-use x4::c::{Opaque, Word, c_int, c_uint, c_ulong, flag};
+use x4::c::{Opaque, Word, c_int, c_uint, flag};
+use crate::win_ffi::c_ulong;
 use x4::data::script_action;
 
 use super::actions_observe::observe;

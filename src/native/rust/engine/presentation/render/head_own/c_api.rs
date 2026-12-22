@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{
     camera, camera_controller, camera_movement_controller as link_class,
     cockpit_head_camera_movement_controller as head, player_controller, positional, universe,

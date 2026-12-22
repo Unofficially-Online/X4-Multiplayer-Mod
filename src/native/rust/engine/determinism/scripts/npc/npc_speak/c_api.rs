@@ -2,7 +2,8 @@
 //! speaker table, each observer's rows and counters under their C names, the observers, entries, installs and
 //! routes, speech time's arm, the Lua methods. The ready and deadline stubs, their unwind entries and 16-byte patches stay C
 //! (npc_speak/c_kept_ready.h, c_kept_deadline.h); the two return-address entries are named in c_kept_hook.h.
-use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_long, c_uint, c_ulong, flag};
+use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint, flag};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::{Address, Row};
 
 use super::enqueue_install::{enqueue_enter, enqueue_install, enqueue_restore, enqueue_swap};

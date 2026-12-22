@@ -1,9 +1,10 @@
 //! What the C unit sees of Nav cadence while C code still reads it (tools/dev/rust_shell.py: nav.h's wrapper,
 //! nav_player.h, the join's created-ID admission, gate.c and the tests) and the calls into the C neighbours.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::CText;
 use x4::c::{Volatile, flag, put, refer, slice_mut};
+use crate::win_ffi::c_long;
 use x4::data::{navigation_controller, zone};
 use x4::{Address, Component, Row, call, image};
 

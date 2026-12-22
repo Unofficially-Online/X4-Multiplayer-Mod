@@ -5,7 +5,8 @@
 //! flush and free.
 use core::ffi::c_void;
 
-use x4::c::{Opaque, c_int, c_ulong};
+use x4::c::{Opaque, c_int};
+use crate::win_ffi::c_ulong;
 use x4::{Address, image};
 
 use super::c_api;

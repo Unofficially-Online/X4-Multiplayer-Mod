@@ -3,7 +3,8 @@
 //! compare-and-swap and X4's listener pin stay C.
 use core::ffi::c_void;
 
-use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_long, c_uint};
+use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
+use crate::win_ffi::c_long;
 use x4::data::{
     linear_deceleration_controller, movement_controller_interface, ship, ship_extra_large, ship_large,
     ship_medium,

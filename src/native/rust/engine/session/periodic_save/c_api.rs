@@ -7,6 +7,7 @@ use core::ffi::c_void;
 
 use x4::CText;
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::game_class;
 
 use super::state::STATE;

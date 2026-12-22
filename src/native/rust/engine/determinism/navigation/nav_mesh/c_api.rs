@@ -1,5 +1,6 @@
 //! The mesh worker's shared C state, gate and Lua entry points, and callbacks still supplied by C.
-use x4::c::{LargeInteger, Opaque, c_char, c_int, c_long, c_uint, c_ulong, flag as truth, refer, void};
+use x4::c::{LargeInteger, Opaque, c_char, c_int, c_uint, flag as truth, refer, void};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::thread::Handle;
 use x4::{Address, CText, Row, ffi};
 

@@ -2,9 +2,10 @@
 //! tests and core/gate.c read, the functions they call, the two stubs' halves X4's threads reach through our
 //! page, and what the module asks of C: the gate's check turn, the slot, view_points' compare-and-swap
 //! and RtlAddFunctionTable.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, flag, put, row, slice_mut};
+use crate::win_ffi::c_long;
 use x4::data::memory::function::ALLOCATE;
 use x4::data::motion_solver::proposed::SIZE as SOLVER_SIZE;
 use x4::data::motion_solver::proposed::function::CONSTRUCT;

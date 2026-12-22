@@ -2,11 +2,12 @@
 //! tests set, the functions own_solver's Lua, core/gate.c and the tests call, the hook X4 calls, and what the
 //! module asks of C: the session's tick, the UI thread, own_solver's switches (C or Rust), pilot_predict's pose
 //! math and view_points' compare-and-swap.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::mem::{offset_of, size_of};
 
 use x4::Address;
 use x4::c::{Volatile, flag, refer, row_part, slice_mut};
+use crate::win_ffi::c_long;
 use x4::data::navigation_agent::proposed::MOTION_SOLVER;
 use x4::data::navigation_agent::site::UPDATE_FLIGHT_CALL_SOLVE;
 use x4::data::navigation_controller::AGENT;

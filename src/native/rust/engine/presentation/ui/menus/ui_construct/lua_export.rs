@@ -1,6 +1,6 @@
 //! The Lua surface: gate.runtime_ids_probe(1|0), the edges of the probe's own frame (it runs in slot 6 and is not
 //! the view: the station editor's ID draws are put back around it).
-use core::ffi::c_long;
+use crate::win_ffi::c_long;
 
 use x4::lua::Lua;
 

@@ -1,6 +1,7 @@
 //! What the C unit sees of spawn RNG while C code still reads it (tools/dev/rust_shell.py). The pins, the entry-word
 //! swap and the creation trace's started flag stay C (c_kept.h).
-use x4::c::{Volatile, Word, c_char, c_int, c_long};
+use x4::c::{Volatile, Word, c_char, c_int};
+use crate::win_ffi::c_long;
 use x4::data::ship_generator;
 use x4::{Address, Row};
 

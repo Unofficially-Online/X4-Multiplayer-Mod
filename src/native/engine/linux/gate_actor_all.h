@@ -28,16 +28,25 @@
 typedef struct {
     int shard_slot;
     unsigned timer, agent_depth;
+    const void *hint_agent;
+    uint64_t hint_id;
+    unsigned hint_klass;
 } laa_thread_t;
+typedef struct {
+    void *tls;
+    laa_thread_t state;
+} __attribute__((aligned(64))) laa_tls_slot;
+#define LAA_TLS_SLOTS 64u
+static laa_tls_slot laa_tls_cache[LAA_TLS_SLOTS];
 static pthread_key_t laa_key;
 static pthread_once_t laa_key_once = PTHREAD_ONCE_INIT;
-static laa_thread_t laa_thread_spare = {-1, 0, 0};
+static laa_thread_t laa_thread_spare = {-1, 0, 0, NULL, 0, 0};
 static void laa_key_make(void) {
     if (pthread_key_create(&laa_key, free)) {
         laa_key = (pthread_key_t)-1;
     }
 }
-static laa_thread_t *laa_thread_here(void) {
+static laa_thread_t *laa_thread_slow(void) {
     pthread_once(&laa_key_once, laa_key_make);
     if (laa_key == (pthread_key_t)-1) {
         return &laa_thread_spare;
@@ -56,9 +65,45 @@ static laa_thread_t *laa_thread_here(void) {
     }
     return t;
 }
+/* Fast lock-free TLS-base lookup (2 cycles vs pthread_once + pthread_getspecific); falls back to pthread key on
+ * collision or synthetic test builds where gate_tls_self() is NULL. */
+static inline laa_thread_t *laa_thread_here(void) {
+#ifndef GATE_TLS_TEST
+    void *tls = gate_tls_self();
+    if (__builtin_expect(tls != NULL, 1)) {
+        /* Mix all address bits: glibc 8 MiB thread stacks align TCBs so low shifts collide. */
+        unsigned idx = (unsigned)(((uint64_t)(uintptr_t)tls * 0x9e3779b97f4a7c15ULL) >> 58) & (LAA_TLS_SLOTS - 1u);
+        for (unsigned p = 0; p < 8u; p++) {
+            laa_tls_slot *s = &laa_tls_cache[(idx + p) & (LAA_TLS_SLOTS - 1u)];
+            void *owner = __atomic_load_n(&s->tls, __ATOMIC_RELAXED);
+            if (__builtin_expect(owner == tls, 1)) {
+                return &s->state;
+            }
+            if (!owner) {
+                void *expected = NULL;
+                if (__atomic_compare_exchange_n(&s->tls, &expected, (void *)(uintptr_t)1, 0, __ATOMIC_ACQ_REL,
+                                                __ATOMIC_RELAXED)) {
+                    s->state.shard_slot = -1;
+                    s->state.timer = 0;
+                    s->state.agent_depth = 0;
+                    s->state.hint_agent = NULL;
+                    s->state.hint_id = 0;
+                    s->state.hint_klass = 0;
+                    __atomic_store_n(&s->tls, tls, __ATOMIC_RELEASE);
+                    return &s->state;
+                }
+            }
+        }
+    }
+#endif
+    return laa_thread_slow();
+}
 #define actor_all_shard_slot (laa_thread_here()->shard_slot)
 #define actor_all_timer (laa_thread_here()->timer)
 #define actor_all_agent_depth (laa_thread_here()->agent_depth)
+#define actor_all_hint_agent (laa_thread_here()->hint_agent)
+#define actor_all_hint_id (laa_thread_here()->hint_id)
+#define actor_all_hint_klass (laa_thread_here()->hint_klass)
 #ifndef InterlockedIncrement
 #define InterlockedIncrement(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
 #endif
@@ -66,6 +111,14 @@ static laa_thread_t *laa_thread_here(void) {
 #define InterlockedExchangeAdd64(p, v) __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
 #endif
 #include "determinism/random/actor_all.h"
+static inline void laa_set_agent_hint_on(laa_thread_t *t, const void *agent, uint64_t id, unsigned klass) {
+    t->hint_agent = agent;
+    t->hint_id = id;
+    t->hint_klass = klass;
+}
+static void laa_set_agent_hint(const void *agent, uint64_t id, unsigned klass) {
+    laa_set_agent_hint_on(laa_thread_here(), agent, id, klass);
+}
 #undef __try
 #undef __finally
 #undef AbnormalTermination
@@ -73,10 +126,11 @@ static laa_thread_t *laa_thread_here(void) {
 #define LAA_SHIP_SLOTS 2u
 #define LAA_STUB_AGENT 0x00u
 static const uint32_t laa_ship_slots[LAA_SHIP_SLOTS] = {LX_SHIP_SMALL_MOVE_SLOT_VA, LX_SHIP_XL_MOVE_SLOT_VA};
-static int laa_ship_installed, laa_agent_installed, laa_restored;
-static unsigned laa_ship_swapped;
+static const uint32_t laa_ml_entries[2] = {LX_SHIP_MEDIUM_MOVE_SLOT_VA, LX_SHIP_LARGE_MOVE_SLOT_VA};
+static int laa_ship_installed, laa_agent_installed, laa_ml_installed, laa_restored;
+static unsigned laa_ship_swapped, laa_ml_slots;
 static unsigned char *laa_page;
-static volatile int64_t laa_failures;
+static volatile int64_t laa_failures, laa_ml_calls, laa_ml_keyed, laa_ml_fixture, laa_ml_native;
 static const char *laa_stage = "idle";
 typedef void (*laa_ship_fn)(void *);
 typedef void (*laa_agent_fn)(void *, void *, float, double, unsigned char);
@@ -150,6 +204,28 @@ static void laa_ship_move(void *self) {
         original(self);
     }
 }
+/* Medium and large ships (native_gate_actor_rng_ml; Windows determinism/random/ship.h ship_ml_move):
+ * fixture actors run as X4's; every other M/L ship in an admitted frame on the sim thread runs in
+ * actor_all's keyed scope. */
+static void laa_ml_move(void *self) {
+    laa_ship_fn original = laa_ship_original_override ? laa_ship_original_override
+                                                      : (laa_ship_fn)(void *)LX(LX_SHIP_MOVE_VA);
+    InterlockedIncrement64(&laa_ml_calls);
+    const int gated =
+            laa_ml_installed && stats.active && boot_phase == 3 && GetCurrentThreadId() == ui_thread;
+    if (gated && lxb_fixture_ship(self)) {
+        InterlockedIncrement64(&laa_ml_fixture);
+        original(self);
+        return;
+    }
+    if (gated && actor_all_on()) {
+        InterlockedIncrement64(&laa_ml_keyed);
+        actor_all_ship_execute(original, self, actor_all_tls_rng());
+        return;
+    }
+    InterlockedIncrement64(&laa_ml_native);
+    original(self);
+}
 static void laa_agent_update(void *self, void *commands, float dt, double time, unsigned char cheap) {
     laa_agent_fn original = laa_agent_original_override ? laa_agent_original_override
                                                         : (laa_agent_fn)(void *)LX(LX_AGENT_UPDATE_VA);
@@ -174,6 +250,10 @@ static const lx_site *laa_site(const char *name) {
 static void *laa_slot(unsigned i) {
     void *v = NULL;
     return gate_read_local(LX(laa_ship_slots[i]), &v, 8) ? v : NULL;
+}
+static void *laa_ml_slot(unsigned i) {
+    void *v = NULL;
+    return gate_read_local(LX(laa_ml_entries[i]), &v, 8) ? v : NULL;
 }
 /* 0 original, 1 ours, -1 anything else. */
 static int laa_call_state(void) {
@@ -313,6 +393,53 @@ static int laa_arm(void) {
     laa_stage = "armed";
     return 1;
 }
+static int laa_ml_owned(void) {
+    for (unsigned i = 0; i < 2u; i++) {
+        if ((laa_ml_slots & (1u << i)) && laa_ml_slot(i) != (void *)laa_ml_move) {
+            return 0;
+        }
+    }
+    return 1;
+}
+static void laa_ml_restore(void) {
+    void *native = LX(LX_SHIP_MOVE_VA);
+    for (unsigned i = 0; i < 2u; i++) {
+        if ((laa_ml_slots & (1u << i)) &&
+            gate_data_swap64(LX(laa_ml_entries[i]), (uint64_t)(uintptr_t)laa_ml_move,
+                             (uint64_t)(uintptr_t)native)) {
+            laa_ml_slots &= ~(1u << i);
+        }
+    }
+    if (!laa_ml_slots) {
+        laa_ml_installed = 0;
+    }
+}
+static int laa_ml_arm(void) {
+    if (laa_ml_installed) {
+        return stats.active && actor_all_on();
+    }
+    if (!stats.active || (boot_mode && boot_phase) || stats.issued || GetCurrentThreadId() != ui_thread ||
+        !actor_all_on() || !laa_ship_installed) {
+        return 0;
+    }
+    void *native = LX(LX_SHIP_MOVE_VA);
+    for (unsigned i = 0; i < 2u; i++) {
+        if (laa_ml_slot(i) != native) {
+            return 0;
+        }
+    }
+    laa_ml_calls = laa_ml_keyed = laa_ml_fixture = laa_ml_native = 0;
+    for (unsigned i = 0; i < 2u; i++) {
+        if (!gate_data_swap64(LX(laa_ml_entries[i]), (uint64_t)(uintptr_t)native,
+                              (uint64_t)(uintptr_t)laa_ml_move)) {
+            laa_ml_restore();
+            return 0;
+        }
+        laa_ml_slots |= 1u << i;
+    }
+    laa_ml_installed = 1;
+    return 1;
+}
 static int laa_owned(void) {
     if (laa_ship_installed) {
         for (unsigned i = 0; i < LAA_SHIP_SLOTS; i++) {
@@ -320,6 +447,9 @@ static int laa_owned(void) {
                 return 0;
             }
         }
+    }
+    if (laa_ml_installed && !laa_ml_owned()) {
+        return 0;
     }
     if (laa_agent_installed && (laa_call_state() != 1 || !laa_stub_ok())) {
         return 0;
@@ -346,6 +476,7 @@ static int laa_check(void) {
 }
 static void laa_restore(void) {
     InterlockedExchange(&actor_all_armed, 0);
+    laa_ml_restore();
     void *native = LX(LX_SHIP_MOVE_VA);
     for (unsigned i = 0; i < LAA_SHIP_SLOTS; i++) {
         if ((laa_ship_swapped & (1u << i)) &&
@@ -361,9 +492,32 @@ static void laa_restore(void) {
         laa_call_swap(laa_page + LAA_STUB_AGENT, LX(LX_AGENT_UPDATE_VA))) {
         laa_agent_installed = 0;
     }
-    if (!laa_ship_installed && !laa_agent_installed) {
+    if (!laa_ship_installed && !laa_agent_installed && !laa_ml_installed) {
         laa_restored = 1;
     }
+}
+static int lua_actor_rng_ml(lua_State *L) {
+    p_lua_pushnumber(L, accept_ui() && laa_ml_arm() ? 1 : 0);
+    return 1;
+}
+static int lua_actor_rng_ml_status(lua_State *L) {
+    char out[256];
+    int n = accept_ui()
+                    ? snprintf(out, sizeof(out),
+                               "installed=%d slots=%u calls=%lld keyed=%lld fixture=%lld native=%lld owned=%d",
+                               laa_ml_installed, laa_ml_slots,
+                               (long long)InterlockedCompareExchange64(&laa_ml_calls, 0, 0),
+                               (long long)InterlockedCompareExchange64(&laa_ml_keyed, 0, 0),
+                               (long long)InterlockedCompareExchange64(&laa_ml_fixture, 0, 0),
+                               (long long)InterlockedCompareExchange64(&laa_ml_native, 0, 0),
+                               laa_ml_owned())
+                    : 0;
+    if (n > 0 && (size_t)n < sizeof(out)) {
+        p_lua_pushlstring(L, out, (size_t)n);
+    } else {
+        p_lua_pushnil(L);
+    }
+    return 1;
 }
 static int lua_actor_rng_all(lua_State *L) {
     p_lua_pushnumber(L, laa_arm());

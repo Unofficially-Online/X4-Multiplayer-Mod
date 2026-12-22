@@ -27,10 +27,10 @@
 #define TSNAP_BATCHES 0x2b0
 #define TSNAP_BATCHES_END 0x2b8
 static int tsnap_swap8(unsigned site, uint64_t expected, uint64_t value) {
-    return gate_code_swap64(image + site, expected, value);
+    return gate_code_swap64(X4P(site), expected, value);
 }
 static int tsnap_swap16(unsigned site, unsigned __int128 expected, unsigned __int128 value) {
-    return gate_code_swap128(image + site, expected, value);
+    return gate_code_swap128(X4P(site), expected, value);
 }
 #define SwitchToThread() sched_yield()
 #define __try
@@ -48,8 +48,8 @@ static void lxt_thunk_write(unsigned char *page) {
 }
 static int lxt_lea_target(unsigned site, unsigned displacement, unsigned char *target) {
     int32_t rel;
-    memcpy(&rel, image + site + displacement, 4);
-    return image + site + displacement + 4 + (intptr_t)rel == target;
+    memcpy(&rel, X4P(site) + displacement, 4);
+    return X4P(site) + displacement + 4 + (intptr_t)rel == target;
 }
 static int tsnap_arm(void) {
     if (tsnap_installed) {
@@ -60,13 +60,13 @@ static int tsnap_arm(void) {
         !(path_det_mask & PATH_DET_BUDGET_BIT)) {
         return 0;
     }
-    memcpy(&tsnap_lea_original[0], image + TSNAP_LEA_A, 16);
-    memcpy(&tsnap_lea_original[1], image + TSNAP_LEA_B, 16);
-    memcpy(&tsnap_read_original, image + TSNAP_READ_WORD, 8);
+    memcpy(&tsnap_lea_original[0], X4P(TSNAP_LEA_A), 16);
+    memcpy(&tsnap_lea_original[1], X4P(TSNAP_LEA_B), 16);
+    memcpy(&tsnap_read_original, X4P(TSNAP_READ_WORD), 8);
     if (((tsnap_read_original >> 40) & 0xff) != TSNAP_DISP_FLAG ||
         ((tsnap_read_original >> 48) & 0xff) != 0x0f ||
-        !lxt_lea_target(TSNAP_LEA_A, LX_PATH_JOB_LEA_A_DISP, image + TSNAP_JOB_THUNK) ||
-        !lxt_lea_target(TSNAP_LEA_B, LX_PATH_JOB_LEA_B_DISP, image + TSNAP_JOB_THUNK) ||
+        !lxt_lea_target(TSNAP_LEA_A, LX_PATH_JOB_LEA_A_DISP, X4P(TSNAP_JOB_THUNK)) ||
+        !lxt_lea_target(TSNAP_LEA_B, LX_PATH_JOB_LEA_B_DISP, X4P(TSNAP_JOB_THUNK)) ||
         !tsnap_lea_word(TSNAP_LEA_A, LX_PATH_JOB_LEA_A_DISP, tsnap_lea_original[0], &tsnap_lea_patched[0]) ||
         !tsnap_lea_word(TSNAP_LEA_B, LX_PATH_JOB_LEA_B_DISP, tsnap_lea_original[1], &tsnap_lea_patched[1])) {
         return 0;

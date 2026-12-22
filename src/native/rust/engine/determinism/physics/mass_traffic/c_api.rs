@@ -1,8 +1,9 @@
 //! The C gate, tests, rendering and the join adapter all refer to the same two live pass records.
 use core::ffi::{CStr, c_void};
 
-use x4::c::{CRITICAL_SECTION, LargeInteger, Opaque, c_char, c_int, c_long, c_uint, c_ulong, flag};
+use x4::c::{CRITICAL_SECTION, LargeInteger, Opaque, c_char, c_int, c_uint, flag};
 use x4::c::{put, refer, refer_slice};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::data::{app, mass_traffic, mass_traffic_update_task, move_worker, region_manager, x4_task};
 use x4::thread::{self, Handle};
 use x4::{Address, CText, Row, mem};

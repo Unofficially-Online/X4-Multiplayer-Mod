@@ -1,9 +1,10 @@
 //! What the C unit sees of the UI missions module while C code still reads it (tools/dev/rust_shell.py), and what
 //! it asks of C: the UI replay, the UI guard, pilot stock's hex codec, missions per player, conversation owners,
 //! the MD media's interaction sequence, the name tables kept in C (ui_missions/c_shared.h).
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::lua::Lua;
 use x4::state::CText;
 use x4::{Address, Row, data};

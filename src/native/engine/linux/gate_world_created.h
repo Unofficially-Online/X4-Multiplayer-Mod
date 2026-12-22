@@ -16,7 +16,7 @@
 #define CREATED_TYPE_OF(vtable) lxc_type_of(vtable)
 #define WORLD_KEY_SAVED_DEFINED
 typedef uint64_t (*created_assign_fn)(void *);
-static volatile long world_portable_created;    /* armed once before the first gated frame */
+static volatile LONG world_portable_created;    /* armed once before the first gated frame */
 static volatile int64_t world_created_generation; /* bumped by every created table change */
 static int created_read(const void *source, void *dest, size_t bytes) {
     return gate_read_local(source, dest, bytes);
@@ -53,7 +53,6 @@ static unsigned char *lxc_find(void *map, uint64_t runtime, unsigned mode) {
 #define GetLastError() 0u
 #define SetLastError(error) ((void)(error))
 #define MemoryBarrier() __sync_synchronize()
-#define LONG long /* the status prints the armed words with %ld */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-variable"
@@ -64,9 +63,8 @@ static unsigned char *lxc_find(void *map, uint64_t runtime, unsigned mode) {
 #undef GetLastError
 #undef SetLastError
 #undef MemoryBarrier
-#undef LONG
 static int world_key_portable(void) {
-    return *(volatile long *)&world_portable_created != 0;
+    return *(volatile LONG *)&world_portable_created != 0;
 }
 static unsigned created_thread_class(void) {
     if (GetCurrentThreadId() == main_thread) {

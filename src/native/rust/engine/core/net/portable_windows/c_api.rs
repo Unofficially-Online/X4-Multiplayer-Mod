@@ -1,6 +1,7 @@
 //! The exporter shares the C gate's import index, frame banks, diagnostics and both locks.
 use core::ffi::CStr;
-use x4::c::{Opaque, c_char, c_int, c_long, c_uint, c_ulong, flag, get, put, slice};
+use x4::c::{Opaque, c_char, c_int, c_uint, flag, get, put, slice};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::{Address, CText, OwnTable};
 
 use super::types::{

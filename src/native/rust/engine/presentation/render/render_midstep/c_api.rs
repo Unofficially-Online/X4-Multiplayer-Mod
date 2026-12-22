@@ -2,9 +2,10 @@
 //! and the tests still read it (tools/dev/rust_shell.py): the state, the entry points of parts 1 to 5, the Lua methods; and the module's C neighbours: the gate's periods and session
 //! state, render_frames' clock, pacing and readiness, render_display's present note and row, the kept C's pins,
 //! function table and rmid_wait.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::{Address, CText, data};
 
 use super::fits_check::{self, Why};

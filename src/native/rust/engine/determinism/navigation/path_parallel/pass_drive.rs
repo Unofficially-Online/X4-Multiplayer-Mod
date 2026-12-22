@@ -3,7 +3,8 @@
 //! the groups once built (largest first), the joins, the walk checked again, the splices, the deal file, the
 //! cursors and the barrier; path_pass's own pass instead hands the write lock back and runs the tail stage.
 //! Then the timings, the keyed turns' and the travel module's join timing.
-use core::ffi::{c_ulong, c_void};
+use core::ffi::c_void;
+use crate::win_ffi::c_ulong;
 use core::mem::offset_of;
 use core::sync::atomic::fence;
 

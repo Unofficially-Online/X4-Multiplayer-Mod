@@ -3,7 +3,8 @@
 //! navs_hook (eight arguments and the return address) and its body; the rows, arming, check, restore and status.
 //! The page, the sites, the original-byte view, the pins and the switches stay C (c_kept*.h).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
-use x4::c::{LargeInteger, Opaque, SRWLOCK, Volatile, c_char, c_int, c_long, c_uint, put};
+use x4::c::{LargeInteger, Opaque, SRWLOCK, Volatile, c_char, c_int, c_uint, put};
+use crate::win_ffi::c_long;
 use x4::crt::CBlock;
 use x4::{Address, CText, Row};
 

@@ -3,7 +3,8 @@
 //! gate.key_of; and what they ask of C: the created lookup, the hot joiner's import, the captures, the boot
 //! phase.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
-use x4::c::{Opaque, Volatile, c_int, c_long, c_uint, flag, put};
+use x4::c::{Opaque, Volatile, c_int, c_uint, flag, put};
+use crate::win_ffi::c_long;
 use x4::data::save_import;
 
 use super::state::{

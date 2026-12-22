@@ -63,7 +63,7 @@ fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
     }
 }
 
-/// Read and cache `X4MP_CORE_ISOLATION`: 0 off (default on stable), 1 plan-only / log, 2 active.
+/// Read and cache `X4MP_CORE_ISOLATION`: 0 off (default), 1 plan-only / log, 2 active.
 pub fn mode() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => {
@@ -118,31 +118,39 @@ fn pin_lane_with(current_mode: u32, mask: u64, counter: &AtomicU64, apply: impl 
     }
 }
 
-/// Query host L3 topology and logical processors, compute `PlacementPlan`, and cache lane masks.
+/// Combined simulation-lane mask (`MOVE_MASK | SIM_MASK`) so `MoveWorker` never loses core 0.
+fn cached_sim_lane_mask() -> u64 {
+    MOVE_MASK.load(Acquire) | SIM_MASK.load(Acquire)
+}
+
+/// Query host L3 and physical-core (`EfficiencyClass`) topology, compute `PlacementPlan`, and cache lane masks.
 pub(crate) fn init_from_host() -> PlacementPlan {
     let current_mode = mode();
     let logical_count = x4::thread::logical_processor_count();
     let mut l3_masks = [0u64; MAX_L3_GROUPS];
     let l3_count = x4::thread::query_l3_cache_masks(&mut l3_masks);
+    let mut core_records = [x4::thread::ProcessorCoreRecord::default(); MAX_LOGICAL_CPUS];
+    let core_count = x4::thread::query_processor_cores(&mut core_records);
     let process_mask = x4::os::process_affinity_mask(x4::os::current_process())
         .map_or_else(|| fallback_process_mask(logical_count), |(proc_mask, _)| proc_mask as u64);
-    let topo = CpuTopology::from_l3_masks(logical_count, &l3_masks[..l3_count]);
+    let topo =
+        CpuTopology::from_host_topology(logical_count, &l3_masks[..l3_count], &core_records[..core_count]);
     let kind = topo.classify(process_mask);
     let plan = topo.plan(process_mask);
     record_plan(plan, kind, current_mode >= 1 && plan.is_assigned());
     plan
 }
 
-/// Pin the calling thread to the cached simulation lane; no-op returning `false` when isolation is off.
+/// Pin the calling thread to the cached simulation lane (including core 0); no-op when isolation is off.
 pub(crate) fn pin_sim_thread() -> bool {
     let current_mode = mode();
     if current_mode == 0 {
         return false;
     }
-    let mut mask = SIM_MASK.load(Acquire);
+    let mut mask = cached_sim_lane_mask();
     if mask == 0 {
         let plan = init_from_host();
-        mask = if plan.sim_workers_mask != 0 { plan.sim_workers_mask } else { plan.move_worker_mask };
+        mask = plan.sim_lane_mask();
     }
     pin_lane_with(current_mode, mask, &PINNED_SIM, x4::thread::set_current_thread_affinity)
 }
@@ -176,7 +184,7 @@ pub fn restore() -> bool {
     true
 }
 
-/// Append compact `aff*` telemetry fields (<= 80 bytes) when `X4MP_CORE_ISOLATION` is active.
+/// Append compact `aff*` telemetry fields when `X4MP_CORE_ISOLATION` is active.
 pub fn fields(row: &mut Row<'_>) {
     let current = MODE.load(Relaxed);
     if current == UNREAD || current == 0 {
@@ -184,8 +192,9 @@ pub fn fields(row: &mut Row<'_>) {
     }
     row.u64("aff", u64::from(current));
     row.flag("aff_on", APPLIED.load(Acquire));
+    row.text("aff_k", TopologyKind::from_u32(KIND.load(Relaxed)).as_str());
     row.u64("aff_sim", PINNED_SIM.load(Relaxed));
     row.u64("aff_pre", PINNED_PRES.load(Relaxed));
-    row.hex_u64("aff_sm", SIM_MASK.load(Relaxed));
+    row.hex_u64("aff_sm", MOVE_MASK.load(Relaxed) | SIM_MASK.load(Relaxed));
     row.hex_u64("aff_pm", PRES_MASK.load(Relaxed));
 }

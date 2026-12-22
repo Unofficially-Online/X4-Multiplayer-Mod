@@ -3,6 +3,7 @@
 //! its facts table RCF_*, its vtable entry read).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::{Address, CText};
 
 use super::state::STATE;

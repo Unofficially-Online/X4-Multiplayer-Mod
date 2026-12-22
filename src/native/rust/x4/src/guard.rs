@@ -18,14 +18,19 @@
 //! instead of `__try`; its cost per read and per fault is measured by the gate tests (test_x4_rust.c).
 use core::arch::naked_asm;
 use core::ffi::{c_int, c_void};
+#[cfg(windows)]
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::bridge;
 use crate::os::AddVectoredExceptionHandler;
 
+#[cfg(windows)]
 const EXCEPTION_ACCESS_VIOLATION: u32 = 0xc000_0005;
+#[cfg(windows)]
 const EXCEPTION_GUARD_PAGE: u32 = 0x8000_0001;
+#[cfg(windows)]
 const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
+#[cfg(windows)]
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 /// CONTEXT.Rip (x64).
 const CONTEXT_RIP: usize = 0xf8;
@@ -87,12 +92,14 @@ unsafe extern "C" {
     static x4_guard_recovery_point: u8;
 }
 
+#[cfg(windows)]
 #[repr(C)]
 struct ExceptionPointers {
     record: *const u32,
     context: *mut u8,
 }
 
+#[cfg(windows)]
 extern "system" fn handler(info: *mut ExceptionPointers) -> i32 {
     // SAFETY: Windows passes valid EXCEPTION_POINTERS; the code is the record's first field, RIP is at 0xf8.
     unsafe {
@@ -109,8 +116,10 @@ extern "system" fn handler(info: *mut ExceptionPointers) -> i32 {
     EXCEPTION_CONTINUE_EXECUTION
 }
 
+#[cfg(windows)]
 static INSTALLED: AtomicU8 = AtomicU8::new(0);
 
+#[cfg(windows)]
 fn install() -> bool {
     if INSTALLED.load(Ordering::Acquire) == 2 {
         return true;
@@ -127,28 +136,110 @@ fn install() -> bool {
     INSTALLED.load(Ordering::Acquire) == 2
 }
 
+#[cfg(not(windows))]
+mod linux_signal {
+    use core::cell::UnsafeCell;
+    use core::ffi::{c_int, c_void};
+    use core::sync::atomic::{AtomicU8, Ordering};
+
+    use crate::platform::libc::{self, SigAction};
+
+    struct PriorAction(UnsafeCell<SigAction>);
+    // SAFETY: written once during install() while STATE == 1 before publishing STATE == 2 with Release.
+    unsafe impl Sync for PriorAction {}
+
+    static STATE: AtomicU8 = AtomicU8::new(0);
+    static OLD_SIGSEGV: PriorAction = PriorAction(UnsafeCell::new(SigAction::ZERO));
+    static OLD_SIGBUS: PriorAction = PriorAction(UnsafeCell::new(SigAction::ZERO));
+
+    extern "C" fn handler(signal: c_int, info: *mut c_void, ucontext: *mut c_void) {
+        if !ucontext.is_null() {
+            // SAFETY: kernel delivers a valid x86-64 ucontext_t; gregs[REG_RIP] is at byte offset 168.
+            unsafe {
+                let rip = ucontext.cast::<u8>().add(libc::UC_MCONTEXT_RIP).cast::<u64>();
+                if *rip == (&raw const super::x4_guard_fault_point) as u64 {
+                    *rip = (&raw const super::x4_guard_recovery_point) as u64;
+                    return;
+                }
+            }
+        }
+        // Not our `rep movsb` fault point: chain to the prior handler (if any) or restore SIG_DFL.
+        let prior = if signal == libc::SIGSEGV { &OLD_SIGSEGV } else { &OLD_SIGBUS };
+        // SAFETY: prior was initialized before sigaction installed this handler.
+        let old = unsafe { *prior.0.get() };
+        if old.handler != libc::SIG_DFL && old.handler != libc::SIG_IGN {
+            if old.flags & libc::SA_SIGINFO != 0 {
+                // SAFETY: prior handler was registered with SA_SIGINFO.
+                let next: extern "C" fn(c_int, *mut c_void, *mut c_void) =
+                    unsafe { core::mem::transmute(old.handler) };
+                next(signal, info, ucontext);
+            } else {
+                // SAFETY: prior handler was a classic 1-argument signal handler.
+                let next: extern "C" fn(c_int) = unsafe { core::mem::transmute(old.handler) };
+                next(signal);
+            }
+            return;
+        }
+        let mut dfl = SigAction::ZERO;
+        dfl.handler = libc::SIG_DFL;
+        // SAFETY: restoring default signal action and re-raising the unhandled fault.
+        unsafe {
+            libc::sigaction(signal, &dfl, core::ptr::null_mut());
+            libc::raise(signal);
+        }
+    }
+
+    pub(super) fn install() -> bool {
+        if STATE.load(Ordering::Acquire) == 2 {
+            return true;
+        }
+        if STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            let mut action = SigAction::ZERO;
+            action.handler = handler as *const () as usize;
+            action.flags = libc::SA_SIGINFO | libc::SA_NODEFER;
+            // SAFETY: installing a static process-lifetime SA_SIGINFO handler for SIGSEGV and SIGBUS.
+            let ok = unsafe {
+                libc::sigaction(libc::SIGSEGV, &action, OLD_SIGSEGV.0.get()) == 0
+                    && libc::sigaction(libc::SIGBUS, &action, OLD_SIGBUS.0.get()) == 0
+            };
+            STATE.store(if ok { 2 } else { 0 }, Ordering::Release);
+            return ok;
+        }
+        while STATE.load(Ordering::Acquire) == 1 {
+            core::hint::spin_loop();
+        }
+        STATE.load(Ordering::Acquire) == 2
+    }
+}
+
 /// The bytes at `source` into `dest`; false when any byte of the source was unreadable (null source: false).
 #[inline]
 pub fn copy(dest: &mut [u8], source: *const u8) -> bool {
-    // Not Windows: the kernel's own checked copy (process_vm_readv) until the image layer's fault handler exists.
+    if source.is_null() {
+        return false;
+    }
     #[cfg(not(windows))]
     {
+        if linux_signal::install() {
+            // SAFETY: dest is a live mutable slice; any fault at `x4_guard_fault_point` redirects to recovery.
+            return unsafe { copy_raw(dest.as_mut_ptr(), source, dest.len()) != 0 };
+        }
+        // Fallback if sigaction registration failed: kernel checked copy via process_vm_readv.
         let (dest_pointer, length) = (dest.as_mut_ptr(), dest.len());
         // SAFETY: dest is a live mutable slice; the kernel reads the source and reports an unmapped byte.
-        return !source.is_null()
-            && unsafe {
-                crate::platform::win32::ReadProcessMemory(
-                    core::ptr::null_mut(),
-                    source,
-                    dest_pointer,
-                    length,
-                    core::ptr::null_mut(),
-                )
-            } != 0;
+        unsafe {
+            crate::platform::win32::ReadProcessMemory(
+                core::ptr::null_mut(),
+                source,
+                dest_pointer,
+                length,
+                core::ptr::null_mut(),
+            ) != 0
+        }
     }
     #[cfg(windows)]
     {
-        if source.is_null() || !install() {
+        if !install() {
             return false;
         }
         // SAFETY: dest is a live mutable slice; the source is guarded by the handler above.

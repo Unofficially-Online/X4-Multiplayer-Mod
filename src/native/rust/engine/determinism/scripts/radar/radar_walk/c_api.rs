@@ -2,7 +2,8 @@
 //! the kept C part and the tests, the scan's entry, and X4's growth and walk (through the tests' stand-ins when
 //! set). The pins, the page, the site's swap, check and restore stay C (c_kept*.h).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
-use x4::c::{Opaque, Volatile, c_char, c_int, c_long};
+use x4::c::{Opaque, Volatile, c_char, c_int};
+use crate::win_ffi::c_long;
 use x4::data::{component, vector};
 use x4::{Address, CText};
 

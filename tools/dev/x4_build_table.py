@@ -37,6 +37,9 @@ import native_tree as T  # noqa: E402
 
 ENGINE = ROOT / 'src/native/engine'
 HEADER = ENGINE / 'x4/build_table.h'
+LINUX_HEADER = ENGINE / 'x4/build_table_linux.h'
+LINUX_DIR = ENGINE / 'linux'
+LINUX_XRCP_H = ROOT / 'src/native/portable_math/preload/exact_reciprocal_linux_sites.h'
 SUMMARY = ROOT / 'src/lockstep/launcher/x4_builds.py'
 # test files that are no module's test: shared helpers and the rotation library's XML fixtures
 TEST_HELPERS = {'test_fp_attack_scenario.h', 'test_fp_redirect_vectors.h', 'test_wide_snprintf.h',
@@ -57,7 +60,7 @@ IDENT = re.compile(r'\b[A-Za-z_]\w*\b')
 def source_files():
     files = T.gate_sources()
     tests = [f for f in T.test_sources(suffixes=('.h', '.c')) if f.name not in TEST_HELPERS]
-    return [f for f in files if f != HEADER], tests
+    return [f for f in files if f not in (HEADER, LINUX_HEADER)], tests
 
 
 FACTS = ENGINE / 'x4/generated/facts.h'
@@ -988,6 +991,931 @@ def check(base):
     return problems
 
 
+# ------------------------------------------------------------------ ELF64 (--elf)
+
+LINUX_BASE_BUILD = {'name': '9.00', 'number': 611726, 'steam': 23660954}
+LINUX_IMAGE_BASE = 0x400000
+LINUX_DECIMAL_READERS = (
+    ('read64', 0x1a3b1a0, 0x39f, 0x352c9de754c3579d),
+    ('read32', 0x1a3ac40, 0x3bf, 0x2f7e4e35aa7fc74f),
+)
+LX_SITE_ROW = re.compile(
+    r'\{\s*"(\w+)"\s*,\s*(0x[0-9a-fA-F]+|\d+)u?\s*,\s*(0x[0-9a-fA-F]+|\d+)u?\s*,\s*"([0-9a-f]{64})"\s*\}')
+LX_XRCP_ROW = re.compile(r'\{\s*0x([0-9a-fA-F]+)u\s*,\s*(\d+)\s*,\s*\d+\s*,\s*0x([0-9a-fA-F]+)ULL\s*,')
+
+
+class ElfBuildImage:
+    """Read-only ELF64 x86-64 ET_EXEC view for x4_build_table --elf."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.raw = self.path.read_bytes()
+        self.size = len(self.raw)
+        self.sha256 = hashlib.sha256(self.raw).hexdigest()
+        self.elf = L.ElfImage(self.raw)
+        if self.elf.type != 2:
+            raise SystemExit(f'{path}: expected ET_EXEC (2), got {self.elf.type}')
+        self.base = LINUX_IMAGE_BASE
+        phoff, = struct.unpack_from('<Q', self.raw, 32)
+        phentsize, phnum = struct.unpack_from('<HH', self.raw, 54)
+        self.phdrs = []
+        self.text_va = self.text_end_va = 0
+        self.tls_vaddr = self.tls_memsz = self.tls_align = 0
+        self.build_id_note_va = self.build_id_note_len = 0
+        self.build_id_desc_va = 0
+        self.build_id = self.elf.build_id() or ''
+        max_va = self.base
+        for i in range(phnum):
+            kind, flags, offset, vaddr, _paddr, filesz, memsz, align = struct.unpack_from(
+                '<IIQQQQQQ', self.raw, phoff + i * phentsize)
+            self.phdrs.append(dict(type=kind, flags=flags, offset=offset, vaddr=vaddr,
+                                   filesz=filesz, memsz=memsz, align=align))
+            if kind == 1:
+                if vaddr + memsz > max_va:
+                    max_va = vaddr + memsz
+                if flags & 1:
+                    self.text_va = vaddr
+                    self.text_end_va = vaddr + filesz
+            elif kind == 7:
+                self.tls_vaddr, self.tls_memsz, self.tls_align = vaddr, memsz, align
+            elif kind == 4:
+                note = self.raw[offset:offset + filesz]
+                pos = 0
+                while pos + 12 <= len(note):
+                    nsz, dsz, ntype = struct.unpack_from('<III', note, pos)
+                    name = note[pos + 12:pos + 12 + nsz]
+                    desc_off = pos + 12 + ((nsz + 3) & ~3)
+                    desc = note[desc_off:desc_off + dsz]
+                    if name == b'GNU\x00' and ntype == 3:
+                        self.build_id = desc.hex()
+                        self.build_id_note_va = vaddr + pos
+                        self.build_id_note_len = (desc_off + ((dsz + 3) & ~3)) - pos
+                        self.build_id_desc_va = vaddr + desc_off
+                        break
+                    pos = desc_off + ((dsz + 3) & ~3)
+        self.image_size = max_va - self.base
+        self.funcs = self.elf.functions
+        self.sections = []
+        for name, s in sorted(self.elf.sections.items(), key=lambda kv: kv[1]['addr']):
+            if s['addr'] and s['size']:
+                raw_end = s['addr'] if s['type'] == 8 else s['addr'] + s['size']
+                self.sections.append((name, s['addr'], s['addr'] + s['size'], raw_end))
+
+    def read_va(self, va, length):
+        return self.elf.read(va, length)
+
+    def read_rva(self, rva, length):
+        return self.elf.read(self.base + rva, length)
+
+    def section_of(self, va):
+        for name, a, b, _r in self.sections:
+            if a <= va < b:
+                return name
+        return None
+
+
+def align_elf_functions(old, new):
+    import difflib
+    ko = [e - b for b, e in old.funcs]
+    kn = [e - b for b, e in new.funcs]
+    sm = difflib.SequenceMatcher(None, ko, kn, autojunk=False)
+    pairs, changed = [], []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == 'equal':
+            pairs.extend((old.funcs[i1 + k], new.funcs[j1 + k]) for k in range(i2 - i1))
+        else:
+            changed.append((tag, old.funcs[i1:i2], new.funcs[j1:j2]))
+    return pairs, changed
+
+
+def text_segments_elf(old, new, pairs, changed_ranges):
+    """Piecewise VA segments covering aligned .text functions and unchanged gaps; changed functions are excluded
+    so both forward (base -> build) and back (build -> base) maps are strictly non-overlapping."""
+    ts, te = old.text_va, old.text_end_va
+    points = sorted((f[0], g[0]) for f, g in pairs)
+    ends = {f[0]: f[1] for f, _g in pairs}
+    runs = M.runs_of(points)
+    segs, notes = [], []
+    cut = ts
+    for k, (_first, last, d) in enumerate(runs):
+        if k + 1 < len(runs):
+            nfirst, _nl, nd = runs[k + 1]
+            lo = ends[last]
+            # Any changed function inside [lo, nfirst) must not be covered by either aligned segment.
+            ch = [(a, b) for a, b in changed_ranges if a < nfirst and b > lo]
+            if ch:
+                c_end = min(a for a, _b in ch)
+                c_next = max(b for _a, b in ch)
+                # Ensure non-overlap in build coordinates: c_end + d <= c_next + nd
+                if c_end + d > c_next + nd:
+                    c_end = max(lo, c_next + nd - d)
+                segs.append((cut, c_end, d, '.text'))
+                cut = c_next
+                notes.append((c_end, c_next, '.text'))
+                continue
+            fwd = lo
+            while fwd < nfirst:
+                bo, bn = old.read_va(fwd, 1), new.read_va(fwd + d, 1)
+                if bo is None or bn is None or bo != bn:
+                    break
+                fwd += 1
+            bwd = nfirst
+            while bwd > lo:
+                bo, bn = old.read_va(bwd - 1, 1), new.read_va(bwd - 1 + nd, 1)
+                if bo is None or bn is None or bo != bn:
+                    break
+                bwd -= 1
+            if nd >= d:
+                c = bwd if bwd <= fwd else fwd
+                segs.append((cut, c, d, '.text'))
+                cut = c
+            else:
+                # Delta decreases across an unchanged gap (e.g. padding absorbing +0x100 -> 0):
+                # keep a clean gap so forward [cut, c_end)+d and [c_next, ...)+nd never overlap in build coords.
+                c_end = min(fwd, nfirst + nd - d)
+                c_next = max(bwd, c_end + d - nd)
+                segs.append((cut, c_end, d, '.text'))
+                cut = c_next
+                if c_end < c_next:
+                    notes.append((c_end, c_next, '.text'))
+            if fwd != bwd and nd >= d:
+                notes.append((min(fwd, bwd), max(fwd, bwd), '.text'))
+        else:
+            segs.append((cut, te, d, '.text'))
+    return segs, notes
+
+
+def decode_pairs_elf(old, new, pairs):
+    """Decode aligned ELF .text spans whose bytes differ; extract RIP-relative and rel32 branch anchors."""
+    import capstone
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    mdd = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    mdd.detail = True
+    anchors = M.Anchors()
+    fields = {}
+    spans = [(f[0], f[1], g[0] - f[0]) for f, g in pairs]
+    gaps = []
+    for (a0, a1, d0), (b0, _b1, d1) in zip(spans, spans[1:]):
+        if d0 == d1 and a1 < b0 and b0 - a1 <= 0x4000:
+            gaps.append((a1, b0, d0))
+    for ob, oe, d in spans + gaps:
+        raw_o = old.read_va(ob, oe - ob)
+        raw_n = new.read_va(ob + d, oe - ob)
+        if raw_o is None or raw_n is None or raw_o == raw_n:
+            continue
+        for oa, osz, _omn, _op in md.disasm_lite(raw_o, ob):
+            off0 = oa - ob
+            ob_ = raw_o[off0:off0 + osz]
+            nb_ = raw_n[off0:off0 + osz]
+            if ob_ == nb_:
+                continue
+            io = next(mdd.disasm(ob_, oa), None)
+            inn = next(mdd.disasm(nb_, oa + d), None)
+            if io is None or inn is None or io.size != osz or inn.size != osz or io.mnemonic != inn.mnemonic:
+                continue
+            fo = M.instruction_fields(capstone, io, ob_)
+            fn = M.instruction_fields(capstone, inn, nb_)
+            if [f[:3] for f in fo] != [f[:3] for f in fn]:
+                continue
+            for (off, n, kind, vo), (_o2, _n2, _k2, vn) in zip(fo, fn):
+                if kind == 'rva' or vo == vn:
+                    continue
+                to, tn = oa + osz + vo, oa + d + osz + vn
+                anchors.add(to, tn, f'{kind} {oa:x}')
+                fields[oa + off] = (n, to, tn, kind)
+    return anchors, fields
+
+
+def elf_vtables(im):
+    """Scan .data.rel.ro for Itanium C++ ABI vtables: [(vt_va, count, offset_to_top, mangled_name)]."""
+    relro = im.elf.sections.get('.data.rel.ro')
+    rodata = im.elf.sections.get('.rodata')
+    if not relro or not rodata:
+        return []
+    r_lo, r_hi = relro['addr'], relro['addr'] + relro['size']
+    ro_lo, ro_hi = rodata['addr'], rodata['addr'] + rodata['size']
+    ts, te = im.text_va, im.text_end_va
+    blob = im.elf.section_bytes('.data.rel.ro')
+    ro_blob = im.elf.section_bytes('.rodata')
+
+    def read_typeinfo_name(ti_va):
+        if not (r_lo <= ti_va <= r_hi - 16):
+            return None
+        name_va = struct.unpack_from('<Q', blob, ti_va - r_lo + 8)[0]
+        if not (ro_lo <= name_va < ro_hi):
+            return None
+        off = name_va - ro_lo
+        end = ro_blob.find(b'\0', off, min(ro_hi - ro_lo, off + 512))
+        if end < 0 or end - off < 3:
+            return None
+        raw = ro_blob[off:end]
+        if not all(33 <= c < 127 for c in raw):
+            return None
+        # Basic Itanium mangled type name check: N...E, St..., or <len><ident>
+        if not (raw.startswith((b'N', b'St', b'Z', b'P', b'K')) or (48 <= raw[0] <= 57)):
+            return None
+        return raw
+
+    out = []
+    i, nbytes = 16, len(blob)
+    while i <= nbytes - 8:
+        ti_va = struct.unpack_from('<Q', blob, i - 8)[0]
+        name = read_typeinfo_name(ti_va)
+        if name is not None:
+            off_top = struct.unpack_from('<q', blob, i - 16)[0]
+            if -0x100000 <= off_top <= 0:
+                vt_va = r_lo + i
+                slots = 0
+                while i + 8 * slots <= nbytes - 8:
+                    fn_va = struct.unpack_from('<Q', blob, i + 8 * slots)[0]
+                    if ts <= fn_va < te or fn_va == 0:
+                        slots += 1
+                    else:
+                        break
+                if slots > 0:
+                    out.append((vt_va, slots, off_top, name))
+                    i += 8 * slots
+                    continue
+        i += 8
+    return out
+
+
+def match_vtables_elf(old, new, tmap, changed_fn_map):
+    """Match Itanium C++ ABI vtables by (mangled_name, offset_to_top), verifying every .text slot via tmap."""
+    vo = elf_vtables(old)
+    vn = elf_vtables(new)
+    by_key_o = collections.defaultdict(list)
+    by_key_n = collections.defaultdict(list)
+    for row in vo:
+        by_key_o[(row[3], row[2])].append(row)
+    for row in vn:
+        by_key_n[(row[3], row[2])].append(row)
+    rows, problems = [], []
+    for key, lo_list in sorted(by_key_o.items()):
+        ln_list = by_key_n.get(key, [])
+        if len(lo_list) != len(ln_list):
+            problems.append(f'vtable {key[0][:60]!r} off {key[1]}: count {len(lo_list)} -> {len(ln_list)}')
+            continue
+        for (oa, oc, _ot, name), (na, nc, _nt, _nn) in zip(lo_list, ln_list):
+            if oc != nc:
+                problems.append(f'vtable {name[:60]!r} at {oa:#x}: {oc} slots -> {nc}')
+                continue
+            bad_slot = False
+            for s in range(oc):
+                fo = struct.unpack('<Q', old.read_va(oa + 8 * s, 8))[0]
+                fn = struct.unpack('<Q', new.read_va(na + 8 * s, 8))[0]
+                if fo == 0 and fn == 0:
+                    continue
+                if tmap(fo) != fn and changed_fn_map.get(fo) != fn:
+                    problems.append(f'vtable {name[:60]!r} at {oa:#x} slot {s}: {fo:#x} -> {fn:#x}')
+                    bad_slot = True
+                    break
+            if not bad_slot:
+                rows.append((oa - 16, oa + 8 * oc, na - oa, name.decode('ascii', 'replace')))
+    rows.sort()
+    return rows, problems
+
+
+def linux_source_files():
+    return sorted(LINUX_DIR.glob('gate_*.h')) + [LINUX_DIR / 'gate_linux.c']
+
+
+def elf_same_rodata(old, new, to, tn):
+    """Both targets sit in .rodata and hold the same 8 bytes (or NUL-terminated string)."""
+    so, sn = old.section_of(to), new.section_of(tn)
+    if so != '.rodata' or sn != '.rodata':
+        return False
+    bo, bn = old.read_va(to, 8), new.read_va(tn, 8)
+    return bo is not None and bn is not None and bo == bn
+
+
+def elf_redecoded(old, new, at, d, m):
+    import capstone
+    if not M._REDECODE:
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+        md.detail = True
+        M._REDECODE.append(md)
+    md = M._REDECODE[0]
+    for back in range(1, 15):
+        s = at - back
+        ob_ = old.read_va(s, 15)
+        if ob_ is None:
+            continue
+        io = next(md.disasm(ob_, s), None)
+        if io is None or s + io.size <= at:
+            continue
+        nb_ = new.read_va(s + d, io.size)
+        if nb_ is None:
+            continue
+        inn = next(md.disasm(nb_, s + d), None)
+        if inn is None or inn.size != io.size or inn.mnemonic != io.mnemonic:
+            continue
+        raw_o, raw_n = bytes(ob_[:io.size]), bytes(nb_)
+        fo = M.instruction_fields(capstone, io, raw_o)
+        fn = M.instruction_fields(capstone, inn, raw_n)
+        if [f[:3] for f in fo] != [f[:3] for f in fn]:
+            continue
+        mask = bytearray(io.size)
+        ok = True
+        end = 0
+        for (off, n, kind, vo), (_o2, _n2, _k2, vn) in zip(fo, fn):
+            if kind == 'rva':
+                continue
+            for q in range(n):
+                mask[off + q] = 1
+            if vo != vn:
+                to, tn = s + io.size + vo, s + d + io.size + vn
+                if m(to) != tn and not elf_same_rodata(old, new, to, tn):
+                    ok = False
+            if s + off <= at < s + off + n:
+                end = s + off + n
+        if ok and end and all(raw_o[q] == raw_n[q] or mask[q] for q in range(io.size)):
+            return end
+    return 0
+
+
+def elf_range_equivalent(old, new, va, n, d, fields, m, number):
+    """Compare old [va, va+n) vs new [va+d, va+d+n); return list of unexplained offsets."""
+    x = old.read_va(va, n)
+    y = new.read_va(va + d, n)
+    if x is None or y is None:
+        return list(range(n))
+    if x == y:
+        return []
+    bad, k = [], 0
+    while k < n:
+        if x[k] == y[k]:
+            k += 1
+            continue
+        at = va + k
+        # 1. GNU Build ID descriptor inside .note.gnu.build-id
+        if old.build_id_desc_va <= at < old.build_id_desc_va + 20 and d == 0:
+            k = (old.build_id_desc_va + 20) - va
+            continue
+        # 2. Decoded instruction reference field
+        e = M.field_explained(at, fields, m)
+        if not e and old.text_va <= at < old.text_end_va:
+            e = elf_redecoded(old, new, at, d, m)
+        # 3. Build number literal (611726 -> number)
+        if not e:
+            for back in range(4):
+                f = at - back
+                bo = old.read_va(f, 4)
+                bn = new.read_va(f + d, 4)
+                if bo and bn and struct.unpack('<I', bo)[0] == LINUX_BASE_BUILD['number'] and \
+                        struct.unpack('<I', bn)[0] == number:
+                    e = f + 4
+                    break
+        if e:
+            k = e - va
+            continue
+        bad.append(k)
+        k += 1
+    return bad
+
+
+def find_elf_pins(files, old, macros):
+    """{sha: (va, length, [where])} for every image SHA-256 pin in src/native/engine/linux/."""
+    pins, other = {}, {}
+    cache = {}
+
+    def sha_of(va, n):
+        key = (va, n)
+        if key not in cache:
+            b = old.read_va(va, n)
+            cache[key] = hashlib.sha256(b).hexdigest() if b is not None else None
+        return cache[key]
+
+    # 1. Explicit lx_sites[] rows in gate_sites.h (handles hex and decimal lengths like 32).
+    sites_h = LINUX_DIR / 'gate_sites.h'
+    stext = sites_h.read_text(encoding='utf-8', errors='replace')
+    for mm in LX_SITE_ROW.finditer(stext):
+        _name, va_s, len_s, sha = mm.groups()
+        va, ln = int(va_s, 0), int(len_s, 0)
+        line = stext.count('\n', 0, mm.start()) + 1
+        where = f'{T.relative(sites_h)}:{line}'
+        if sha_of(va, ln) == sha:
+            if sha in pins:
+                pins[sha][2].append(where)
+            else:
+                pins[sha] = (va, ln, [where])
+
+    # 2. All other SHA-256 literals in src/native/engine/linux/*.{h,c}.
+    texts = {f: stripped(f) for f in files}
+    lines_of = {f: t.split('\n') for f, t in texts.items()}
+    statements_of = {f: Statements(t) for f, t in texts.items()}
+    uses = collections.defaultdict(list)
+    defined = {}
+    for f, t in texts.items():
+        for mm in DEFINE_SHA.finditer(t):
+            defined[mm.group(1)] = mm.group(2)
+        for mm in re.finditer(r'static\s+const\s+char\s+([A-Za-z_]\w*)\s*\[\s*\]\s*=\s*"([0-9a-f]{64})"', t):
+            defined[mm.group(1)] = mm.group(2)
+    if defined:
+        pat = re.compile(r'\b(' + '|'.join(map(re.escape, defined)) + r')\b')
+        for f, t in texts.items():
+            for i, line in enumerate(lines_of[f]):
+                for mm in pat.finditer(line):
+                    uses[mm.group(1)].append((f, i))
+
+    lo_va, hi_va = old.base, old.base + old.image_size
+
+    def attempt(sha, windows):
+        for text in windows:
+            vals = numbers_in(text, macros)
+            vas = [v for v in vals if lo_va <= v < hi_va]
+            for a in vas:
+                for b in vals:
+                    for n in (b, b - a):
+                        if 0 < n <= 0x400000 and a + n <= hi_va and sha_of(a, n) == sha:
+                            return a, n
+        return None
+
+    for f, t in texts.items():
+        lines = lines_of[f]
+        for i, line in enumerate(lines):
+            for mm in SHA.finditer(line):
+                sha = mm.group(1)
+                where = f'{T.relative(f)}:{i + 1}'
+                if sha in pins:
+                    if where not in pins[sha][2]:
+                        pins[sha][2].append(where)
+                    continue
+                if sha == old.sha256:
+                    other.setdefault(sha, []).append(where)
+                    continue
+                windows = [line, '\n'.join(lines[max(0, i - 4):i + 2]),
+                           '\n'.join(lines[max(0, i - 16):i + 4]),
+                           statements_of[f].around_line(i, mm.start())]
+                dm = DEFINE_SHA.search(line) or re.search(r'static\s+const\s+char\s+([A-Za-z_]\w*)\s*\[\s*\]\s*=\s*"', line)
+                if dm:
+                    for uf, ui in uses.get(dm.group(1), ()):
+                        ul = lines_of[uf]
+                        windows += [ul[ui], '\n'.join(ul[max(0, ui - 12):ui + 4]),
+                                    statements_of[uf].around_line(ui)]
+                hit = attempt(sha, windows)
+                if hit:
+                    pins[sha] = (hit[0], hit[1], [where])
+                else:
+                    other.setdefault(sha, []).append(where)
+    return pins, other
+
+
+def elf_data_segments(old, new, anchors, vt_rows):
+    """Derive VA segments for ELF headers, .rodata, .data.rel.ro, .data, .bss."""
+    segs = []
+    problems = []
+    # 1. ELF headers / PT_NOTE [0x400000, text_va): delta 0.
+    segs.append((old.base, old.text_va, 0, '.headers'))
+
+    # 2. .rodata: find constant-delta runs from decoded anchors into .rodata, refine boundaries.
+    ro_old = old.elf.sections['.rodata']
+    ro_new = new.elf.sections['.rodata']
+    ro_lo, ro_hi = ro_old['addr'], ro_old['addr'] + ro_old['size']
+    ro_points = sorted((a, b) for a, (b, _w) in anchors.seen.items() if ro_lo <= a < ro_hi)
+    if ro_points:
+        ro_runs = M.runs_of(ro_points)
+        cut = ro_lo
+        for k, (_first, last, d) in enumerate(ro_runs):
+            if k + 1 < len(ro_runs):
+                nfirst, _nl, nd = ro_runs[k + 1]
+                fwd = last
+                while fwd < nfirst:
+                    bo, bn = old.read_va(fwd, 1), new.read_va(fwd + d, 1)
+                    if bo is None or bn is None or bo != bn:
+                        break
+                    fwd += 1
+                bwd = nfirst
+                while bwd > last:
+                    bo, bn = old.read_va(bwd - 1, 1), new.read_va(bwd - 1 + nd, 1)
+                    if bo is None or bn is None or bo != bn:
+                        break
+                    bwd -= 1
+                if nd >= d:
+                    c = bwd if bwd <= fwd else fwd
+                    segs.append((cut, c, d, '.rodata'))
+                    cut = c
+                else:
+                    c_end = min(fwd, nfirst + nd - d)
+                    c_next = max(bwd, c_end + d - nd)
+                    segs.append((cut, c_end, d, '.rodata'))
+                    cut = c_next
+            else:
+                segs.append((cut, ro_hi, d, '.rodata'))
+    elif ro_old['size'] == ro_new['size']:
+        segs.append((ro_lo, ro_hi, ro_new['addr'] - ro_lo, '.rodata'))
+    else:
+        problems.append('.rodata has no reference anchors and changed size')
+
+    # 3. .data.rel.ro, .data, .bss (and .tdata/.tbss/.got): check section layout & anchor agreement.
+    for sname in ('.tdata', '.tbss', '.init_array', '.fini_array', '.data.rel.ro', '.dynamic', '.got', '.got.plt', '.data', '.bss'):
+        so = old.elf.sections.get(sname)
+        sn = new.elf.sections.get(sname)
+        if not so or not sn or not so['size']:
+            continue
+        a0, a1 = so['addr'], so['addr'] + so['size']
+        d_sec = sn['addr'] - so['addr']
+        sec_anchors = [(a, b) for a, (b, _w) in anchors.seen.items() if a0 <= a < a1]
+        if so['size'] == sn['size'] and all(b - a == d_sec for a, b in sec_anchors):
+            segs.append((a0, a1, d_sec, sname))
+        else:
+            # Fall back to anchor-derived runs if globals shifted within the section.
+            if not sec_anchors:
+                problems.append(f'{sname} changed size ({so["size"]:#x} -> {sn["size"]:#x}) with no anchors')
+                continue
+            pts = sorted(sec_anchors)
+            for first, last, d in M.runs_of(pts):
+                segs.append((first, last + 8, d, sname))
+    # Verify all RTTI-matched vtables agree with the derived data segments.
+    dmap = M.Map([s[:3] for s in segs])
+    for va0, va1, vd, vname in vt_rows:
+        if dmap(va0) != va0 + vd:
+            problems.append(f'vtable {vname[:60]} at {va0:#x} delta {vd:+#x} disagrees with section segment')
+    return segs, problems
+
+
+def build_elf(base_path, build_path, name, number, steam):
+    old, new = ElfBuildImage(base_path), ElfBuildImage(build_path)
+    problems = []
+    if (old.tls_vaddr, old.tls_memsz, old.tls_align) != (new.tls_vaddr, new.tls_memsz, new.tls_align):
+        problems.append(f'PT_TLS changed: ({old.tls_vaddr:#x},{old.tls_memsz:#x},{old.tls_align:#x}) -> '
+                        f'({new.tls_vaddr:#x},{new.tls_memsz:#x},{new.tls_align:#x})')
+    pairs, changed = align_elf_functions(old, new)
+    changed_ranges = [(f[0], f[1]) for _tag, fo, _fn in changed for f in fo]
+    changed_fn_map = {}
+    for tag, fo, fn in changed:
+        if tag == 'replace' and len(fo) == len(fn):
+            for (oa, _ob), (na, _nb) in zip(fo, fn):
+                changed_fn_map[oa] = na
+    tsegs, tnotes = text_segments_elf(old, new, pairs, changed_ranges)
+    for seg in tsegs:
+        if seg[2] % 16:
+            problems.append(f'.text segment {seg[0]:x}..{seg[1]:x} moves by {seg[2]:+#x}, not a multiple of 16')
+    anchors, fields = decode_pairs_elf(old, new, pairs)
+    if anchors.conflicts:
+        problems.append(f'{len(anchors.conflicts)} conflicting references')
+    tmap = M.Map([s[:3] for s in tsegs])
+    disagree = [(a, b, why) for a, (b, why) in anchors.seen.items()
+                if old.text_va <= a < old.text_end_va and tmap(a) != b and changed_fn_map.get(a) != b]
+    if disagree:
+        problems.append(f'{len(disagree)} references into .text disagree with the segments')
+    vt_rows, vt_problems = match_vtables_elf(old, new, tmap, changed_fn_map)
+    problems.extend(vt_problems)
+    dsegs, dproblems = elf_data_segments(old, new, anchors, vt_rows)
+    problems.extend(dproblems)
+
+    # Full VA map (merged .headers, .text, .rodata, .data.rel.ro, .data, .bss).
+    all_va_segs = merge([(s, e, d) for s, e, d, _n in tsegs + dsegs])
+    vmap = M.Map(all_va_segs)
+    vmap_with_changed = lambda va: vmap(va) if vmap(va) is not None else changed_fn_map.get(va)
+
+    # 1. Check every constant VA in src/native/engine/linux/ is mapped.
+    files = linux_source_files()
+    texts = [stripped(f) for f in files]
+    macros = L.collect_macros(texts)
+    consts = gate_constants(files, macros, old.base, old.base + old.image_size)
+    unmapped, text_notes = [], []
+    for va, where in sorted(consts.items()):
+        if old.text_va <= va < old.text_end_va:
+            for c0, c1 in changed_ranges:
+                if c0 <= va < c1:
+                    text_notes.append(f'{va:x} lies in changed function {c0:x}..{c1:x} ({", ".join(sorted(where)[:3])})')
+        sec = old.section_of(va)
+        if sec is None or sec.startswith(('.eh_frame', '.gcc_except', '.rela', '.dyn', '.gnu')):
+            continue
+        if vmap(va) is None:
+            unmapped.append((va, sec, 'unmapped', sorted(where)))
+
+    # 2. Prove and rehash every pin in src/native/engine/linux/.
+    pins, other = find_elf_pins(files, old, macros)
+    pin_rows, pin_problems, same, same_pins = [], [], 0, []
+    for sha, (va, n, where) in sorted(pins.items(), key=lambda kv: kv[1][:2]):
+        seg = vmap.find(va)
+        seg_end = vmap.find(va + n - 1)
+        if seg is None or seg_end is None or seg[2] != seg_end[2]:
+            pin_problems.append(f'{va:x}+{n} crosses or misses a segment ({where[0]})')
+            continue
+        d = seg[2]
+        if old.text_va <= va < old.text_end_va:
+            for c0, c1 in changed_ranges:
+                if va < c1 and c0 < va + n:
+                    pin_problems.append(f'{va:x}+{n} overlaps changed function {c0:x}..{c1:x} ({where[0]})')
+        bad = elf_range_equivalent(old, new, va, n, d, fields, vmap_with_changed, number)
+        if bad:
+            pin_problems.append(f'{va:x}+{n} differs at +{",+".join(f"{k:x}" for k in bad[:6])} ({where[0]})')
+            continue
+        new_sha = hashlib.sha256(new.read_va(va + d, n)).hexdigest()
+        if new_sha == sha:
+            same += 1
+            same_pins.append(sha)
+        else:
+            pin_rows.append((va + d - old.base, n, sha, new_sha, va - old.base))
+
+    # 3. Check byte literals and LX_*_ORIGINAL 8-byte words in src/native/engine/linux/.
+    byte_rows, byte_problems, bytes_same = [], [], 0
+    # 3a. LX_*_ORIGINAL qwords paired with their VA macro.
+    sites_consts = {}
+    sites_text = (LINUX_DIR / 'gate_sites.h').read_text(encoding='utf-8', errors='replace')
+    for cname, cval in re.findall(r'^#define (LX_\w+) (0x[0-9a-fA-F]+(?:u|ull)?|\d+(?:u|ull)?)', sites_text, re.M):
+        sites_consts[cname] = int(cval.rstrip('ul'), 0)
+    orig_qwords = [
+        ('LX_DT_LOAD_ORIGINAL', sites_consts['LX_DT_LOAD_VA']),
+        ('LX_DT_MIN_ORIGINAL', sites_consts['LX_DT_MIN_VA']),
+        ('LX_IMPORT_ENTRY_ORIGINAL', sites_consts['LX_IMPORT_INSERT_VA']),
+        ('LX_IMPORT_CLEAR_ORIGINAL', sites_consts['LX_IMPORT_CLEAR_VA']),
+        ('LX_PATH_RELEASE_ORIGINAL', sites_consts['LX_PATH_RELEASE_SITE'] & ~7),
+        ('LX_ERNG_SITE_ORIGINAL', sites_consts['LX_ERNG_SITE_VA']),
+        ('LX_BOOT_HOLD_ENTRY_ORIGINAL', sites_consts['LX_BOOT_HOLD_MOVE_VA']),
+        ('LX_EVENT_CALL_WORD_ORIGINAL', sites_consts['LX_EVENT_CALL_WORD_VA']),
+        ('LX_ID_REMOVE_ENTRY_ORIGINAL', sites_consts['LX_ID_REMOVE_VA']),
+        ('LX_ID_ASSIGN_ENTRY_ORIGINAL', sites_consts['LX_ID_ASSIGN_VA']),
+        ('LX_EXEC_RUN_ENTRY_ORIGINAL', sites_consts['LX_EXEC_RUN_VA']),
+        ('LX_EXEC_RANGE_ENTRY_ORIGINAL', sites_consts['LX_EXEC_RANGE_VA']),
+        ('LX_GENERATE_ENTRY_ORIGINAL', sites_consts['LX_GENERATE_VA']),
+        ('LX_ATTENTION_ENTRY_ORIGINAL', sites_consts['LX_ATTENTION_VA']),
+        ('LX_FR_ENTRY_ORIGINAL', sites_consts['LX_FR_REFRESH_VA']),
+    ]
+    for oname, ova in orig_qwords:
+        lit = struct.pack('<Q', sites_consts[oname])
+        if old.read_va(ova, 8) != lit:
+            byte_problems.append(f'{oname} at {ova:#x} does not match base ELF')
+            continue
+        seg = vmap.find(ova)
+        if seg is None:
+            byte_problems.append(f'{oname} at {ova:#x} unmapped')
+            continue
+        d = seg[2]
+        got = new.read_va(ova + d, 8)
+        if got == lit:
+            bytes_same += 1
+        else:
+            bad = elf_range_equivalent(old, new, ova, 8, d, fields, vmap_with_changed, number)
+            if bad:
+                byte_problems.append(f'{oname} at {ova:#x} differs at +{bad[0]:x}')
+            else:
+                byte_rows.append((ova - old.base, lit, got, f'linux/gate_sites.h:{oname}'))
+    # 3b. Byte-array literals in gate_*.h that sit at a VA named nearby.
+    for f in files:
+        if f.name == 'gate_sites.h':
+            continue
+        raw_t = f.read_text(encoding='utf-8', errors='replace')
+        lines = raw_t.split('\n')
+        for mm in ARR_BYTES.finditer(raw_t):
+            lit = bytes(int(h, 16) for h in re.findall(r'0x([0-9a-fA-F]{1,2})', mm.group(1)))
+            if len(lit) < 4:
+                continue
+            i = raw_t.count('\n', 0, mm.start())
+            win = '\n'.join(lines[max(0, i - 6):i + 3])
+            hit = None
+            for v in numbers_in(win, macros):
+                if not (old.base <= v < old.base + old.image_size):
+                    continue
+                for k in range(-16, 17):
+                    b = old.read_va(v + k, len(lit))
+                    if b == lit:
+                        hit = v + k
+                        break
+                if hit is not None:
+                    break
+            if hit is None:
+                continue
+            seg = vmap.find(hit)
+            if seg is None or vmap.find(hit + len(lit) - 1) != seg:
+                continue
+            d = seg[2]
+            got = new.read_va(hit + d, len(lit))
+            if got == lit:
+                bytes_same += 1
+            else:
+                bad = elf_range_equivalent(old, new, hit, len(lit), d, fields, vmap_with_changed, number)
+                if bad:
+                    byte_problems.append(f'{hit:#x}+{len(lit)} differs at +{bad[0]:x} ({T.relative(f)}:{i + 1})')
+                else:
+                    byte_rows.append((hit - old.base, lit, got, f'{T.relative(f)}:{i + 1}'))
+    byte_rows = sorted({(a, lit): (a, lit, got, w) for a, lit, got, w in byte_rows}.values())
+
+    # 4. Exact reciprocal windows (src/native/portable_math/preload/exact_reciprocal_linux_sites.h).
+    xrcp_text = LINUX_XRCP_H.read_text(encoding='utf-8')
+    xrcp_base = [(int(a, 16), int(n), int(h, 16)) for a, n, h in LX_XRCP_ROW.findall(xrcp_text)]
+    xrcp_decl = int(re.search(r'#define XRCP_LINUX_WINDOWS (\d+)u', xrcp_text).group(1))
+    if len(xrcp_base) != xrcp_decl:
+        raise SystemExit(f'{LINUX_XRCP_H}: {len(xrcp_base)} windows read, {xrcp_decl} declared')
+    xrcp_rows, xrcp_problems = [], []
+    for idx, (va, n, digest) in enumerate(xrcp_base):
+        if fnv1a64(old.read_va(va, n)) != digest:
+            raise SystemExit(f'Linux xrcp window {idx} {va:#x}+{n}: digest mismatch on base ELF')
+        seg, seg_end = vmap.find(va), vmap.find(va + n - 1)
+        if seg is None or seg_end is None or seg[2] != seg_end[2]:
+            xrcp_problems.append(f'xrcp window {va:#x}+{n} crosses segment boundary')
+            xrcp_rows.append((va, 0))
+            continue
+        d = seg[2]
+        if any(va < c1 and c0 < va + n for c0, c1 in changed_ranges):
+            xrcp_problems.append(f'xrcp window {va:#x}+{n} in changed function')
+            xrcp_rows.append((va + d, 0))
+            continue
+        bad = elf_range_equivalent(old, new, va, n, d, fields, vmap_with_changed, number)
+        if bad:
+            xrcp_problems.append(f'xrcp window {va:#x}+{n} differs at +{bad[0]:x}')
+            xrcp_rows.append((va + d, 0))
+            continue
+        xrcp_rows.append((va + d, fnv1a64(new.read_va(va + d, n))))
+
+    # 5. Portable decimal readers (read64, read32).
+    dec_rows, dec_problems = [], []
+    for dname, dva, dsz, ddig in LINUX_DECIMAL_READERS:
+        if fnv1a64(old.read_va(dva, dsz)) != ddig:
+            raise SystemExit(f'Linux decimal {dname} {dva:#x}+{dsz}: digest mismatch on base ELF')
+        seg, seg_end = vmap.find(dva), vmap.find(dva + dsz - 1)
+        if seg is None or seg_end is None or seg[2] != seg_end[2]:
+            dec_problems.append(f'decimal {dname} {dva:#x}+{dsz} crosses segment boundary')
+            dec_rows.append((dname, dva, dsz, 0))
+            continue
+        d = seg[2]
+        bad = elf_range_equivalent(old, new, dva, dsz, d, fields, vmap_with_changed, number)
+        if bad:
+            dec_problems.append(f'decimal {dname} {dva:#x}+{dsz} differs at +{bad[0]:x}')
+            dec_rows.append((dname, dva + d, dsz, 0))
+            continue
+        dec_rows.append((dname, dva + d, dsz, fnv1a64(new.read_va(dva + d, dsz))))
+
+    # Convert VA segments to RVA segments (relative to LINUX_IMAGE_BASE = 0x400000).
+    rva_rows = [(s - old.base, e - old.base, d) for s, e, d in all_va_segs]
+    return dict(
+        old=old, new=new, pairs=pairs, changed=changed, changed_ranges=changed_ranges,
+        anchors=anchors, tsegs=tsegs, tnotes=tnotes, disagree=disagree, vt_rows=vt_rows,
+        rows=rva_rows, pins=pin_rows, pins_found=pins, same=same, same_pins=sorted(same_pins),
+        other=other, unmapped=unmapped, problems=problems + dec_problems,
+        pin_problems=pin_problems + byte_problems, text_notes=text_notes, consts=consts,
+        byte_rows=byte_rows, bytes_same=bytes_same, xrcp_rows=xrcp_rows, xrcp_base=xrcp_base,
+        xrcp_problems=xrcp_problems, dec_rows=dec_rows, name=name, number=number, steam=steam,
+    )
+
+
+def header_linux(t, base):
+    old, new = t['old'], t['new']
+    rows = t['rows']
+    back = sorted(((s + d, e + d, -d) for s, e, d in rows))
+    for (s0, e0, _d0), (s1, _e1, _d1) in zip(back, back[1:]):
+        if s1 < e0:
+            raise SystemExit(f'Linux build RVA ranges overlap at {s1:#x}')
+    L_ = []
+    p = L_.append
+
+    def bid_bytes(hexstr):
+        bs = bytes.fromhex(hexstr)
+        return '{' + ','.join(f'0x{b:02x}' for b in bs) + '}'
+
+    p('/* GENERATED by tools/dev/x4_build_table.py --elf; do not edit. The Linux ELF64 X4 builds the gate')
+    p(' * and portable-math preload accept, and the RVA/pin/literal map from base 611726 to each later build.')
+    p(' * Every segment row is relative to LX_IMAGE_BASE (0x400000); every pin, byte literal, reciprocal')
+    p(' * window and decimal reader was proven instruction-equivalent across both executables.')
+    p(f' * base  {old.path.name} size {old.size} sha256 {old.sha256} build_id {old.build_id}')
+    p(f' * build {new.path.name} size {new.size} sha256 {new.sha256} build_id {new.build_id} */')
+    p('#pragma once')
+    p('#include <stdint.h>')
+    p('')
+    p('typedef struct {')
+    p('    uint32_t start, end;')
+    p('    int32_t delta;')
+    p('} x4_linux_segment;')
+    p('typedef struct {')
+    p('    uint32_t rva, length;')
+    p('    const char *sha900, *sha;')
+    p('} x4_linux_pin;')
+    p('typedef struct {')
+    p('    uint32_t rva, length;')
+    p('    const char *bytes900, *bytes;')
+    p('} x4_linux_bytes;')
+    p('typedef struct {')
+    p('    uint16_t index;')
+    p('    uint64_t digest;')
+    p('} x4_linux_xrcp_override;')
+    p('typedef struct {')
+    p('    const char *name;')
+    p('    uint32_t number, steam;')
+    p('    unsigned long long size;')
+    p('    const char *sha256;')
+    p('    const char *build_id_hex;')
+    p('    unsigned char build_id[20];')
+    p('    uint32_t text_va, text_end_va, tls_vaddr, tls_memsz, tls_align, image_size;')
+    p('    const x4_linux_segment *forward, *back;')
+    p('    unsigned rows;')
+    p('    const x4_linux_pin *pins;')
+    p('    const unsigned short *pin_order;')
+    p('    unsigned npins;')
+    p('    const x4_linux_bytes *bytes;')
+    p('    unsigned nbytes;')
+    p('    const x4_linux_xrcp_override *xrcp_overrides;')
+    p('    unsigned nxrcp_overrides;')
+    p('    uint32_t dec64_va, dec64_size;')
+    p('    uint64_t dec64_digest;')
+    p('    uint32_t dec32_va, dec32_size;')
+    p('    uint64_t dec32_digest;')
+    p('} x4_linux_build_info;')
+    p('')
+    p(f'#define X4LB1_ROWS {len(rows)}u')
+    p(f'#define X4LB1_PINS {len(t["pins"])}u')
+    p('static const x4_linux_segment x4lb1_forward[X4LB1_ROWS] = {')
+    for i in range(0, len(rows), 4):
+        p('    ' + ''.join(f'{{0x{s:x}u,0x{e:x}u,{d}}},' for s, e, d in rows[i:i + 4]))
+    p('};')
+    p('#ifndef X4_LINUX_TABLE_PRELOAD_ONLY')
+    p('static const x4_linux_segment x4lb1_back[X4LB1_ROWS] = {')
+    for i in range(0, len(back), 4):
+        p('    ' + ''.join(f'{{0x{s:x}u,0x{e:x}u,{d}}},' for s, e, d in back[i:i + 4]))
+    p('};')
+    p('static const x4_linux_pin x4lb1_pins[X4LB1_PINS] = {')
+    pins = sorted(t['pins'])
+    for rva, n, sha, new_sha, _a in pins:
+        p(f'    {{0x{rva:x}u,{n}u,"{sha}","{new_sha}"}},')
+    p('};')
+    p('static const unsigned short x4lb1_pin_order[X4LB1_PINS] = {')
+    order = sorted(range(len(pins)), key=lambda i: (pins[i][2], pins[i][1]))
+    for i in range(0, len(order), 24):
+        p('    ' + ''.join(f'{k},' for k in order[i:i + 24]))
+    p('};')
+    p(f'#define X4LB1_BYTES {max(1, len(t["byte_rows"]))}u')
+    p('static const x4_linux_bytes x4lb1_bytes[X4LB1_BYTES] = {')
+    for a, lit, got, where in t['byte_rows']:
+        esc = lambda b: ''.join(f'\\x{c:02x}' for c in b)
+        p(f'    {{0x{a:x}u,{len(lit)}u,"{esc(lit)}","{esc(got)}"}}, /* {where} */')
+    if not t['byte_rows']:
+        p('    {0u,0u,"",""},')
+    p('};')
+    p('#endif')
+    overrides = [(i, new_dig) for i, ((_va, _n, old_dig), (_nva, new_dig)) in enumerate(zip(t['xrcp_base'], t['xrcp_rows']))
+                 if new_dig != old_dig]
+    p(f'#define X4LB1_XRCP_OVERRIDES {max(1, len(overrides))}u')
+    p('static const x4_linux_xrcp_override x4lb1_xrcp_overrides[X4LB1_XRCP_OVERRIDES] = {')
+    for idx, dig in overrides:
+        p(f'    {{{idx}u,0x{dig:016x}ULL}},')
+    if not overrides:
+        p('    {0u,0ULL},')
+    p('};')
+    dec64_old, dec32_old = LINUX_DECIMAL_READERS
+    dec64_new, dec32_new = t['dec_rows']
+    p('static const x4_linux_build_info x4_linux_builds[] = {')
+    p(f'    {{"{base["name"]}",{base["number"]}u,{base["steam"]}u,{old.size}ull,"{old.sha256}",')
+    p(f'     "{old.build_id}",{bid_bytes(old.build_id)},')
+    p(f'     0x{old.text_va:x}u,0x{old.text_end_va:x}u,0x{old.tls_vaddr:x}u,0x{old.tls_memsz:x}u,0x{old.tls_align:x}u,0x{old.image_size:x}u,')
+    p('     NULL,NULL,0u,NULL,NULL,0u,NULL,0u,NULL,0u,')
+    p(f'     0x{dec64_old[1]:x}u,0x{dec64_old[2]:x}u,0x{dec64_old[3]:016x}ULL,')
+    p(f'     0x{dec32_old[1]:x}u,0x{dec32_old[2]:x}u,0x{dec32_old[3]:016x}ULL}},')
+    p(f'    {{"{t["name"]}",{t["number"]}u,{t["steam"]}u,{new.size}ull,"{new.sha256}",')
+    p(f'     "{new.build_id}",{bid_bytes(new.build_id)},')
+    p(f'     0x{new.text_va:x}u,0x{new.text_end_va:x}u,0x{new.tls_vaddr:x}u,0x{new.tls_memsz:x}u,0x{new.tls_align:x}u,0x{new.image_size:x}u,')
+    p('#ifndef X4_LINUX_TABLE_PRELOAD_ONLY')
+    p(f'     x4lb1_forward,x4lb1_back,X4LB1_ROWS,x4lb1_pins,x4lb1_pin_order,X4LB1_PINS,x4lb1_bytes,{len(t["byte_rows"])}u,')
+    p('#else')
+    p('     x4lb1_forward,NULL,X4LB1_ROWS,NULL,NULL,0u,NULL,0u,')
+    p('#endif')
+    p(f'     x4lb1_xrcp_overrides,{len(overrides)}u,')
+    p(f'     0x{dec64_new[1]:x}u,0x{dec64_new[2]:x}u,0x{dec64_new[3]:016x}ULL,')
+    p(f'     0x{dec32_new[1]:x}u,0x{dec32_new[2]:x}u,0x{dec32_new[3]:016x}ULL}},')
+    p('};')
+    p('#define X4_LINUX_BUILDS ((unsigned)(sizeof(x4_linux_builds) / sizeof(*x4_linux_builds)))')
+    return '\n'.join(L_) + '\n'
+
+
+def report_elf(t, out):
+    p = lambda *a: print(*a, file=out)
+    old, new = t['old'], t['new']
+    p(f'base  {old.path}  size {old.size}  sha256 {old.sha256}  build_id {old.build_id}')
+    p(f'build {new.path}  size {new.size}  sha256 {new.sha256}  build_id {new.build_id}')
+    p(f'FDE functions {len(old.funcs)} -> {len(new.funcs)}; aligned {len(t["pairs"])}; '
+      f'anchors {len(t["anchors"].seen)}; conflicts {len(t["anchors"].conflicts)}; '
+      f'disagree {len(t["disagree"])}')
+    for tag, fo, fn in t['changed']:
+        p(f'  {tag}: base ' + ', '.join(f'{a:x}..{b:x}' for a, b in fo) +
+          ' | build ' + ', '.join(f'{a:x}..{b:x}' for a, b in fn))
+    p(f'Itanium RTTI vtables matched: {len(t["vt_rows"])}')
+    p(f'table RVA segments: {len(t["rows"])}')
+    for s, e, d in t['rows']:
+        p(f'  rva {s:08x}..{e:08x} (va {s + old.base:08x}..{e + old.base:08x}) delta {d:+#x}')
+    p(f'Linux gate constants: {len(t["consts"])}; unmapped: {len(t["unmapped"])}; text_notes: {len(t["text_notes"])}')
+    for v, sec, how, where in t['unmapped']:
+        p(f'  UNMAPPED {v:x} {sec}: {how} ({", ".join(where[:4])})')
+    for x in t['text_notes']:
+        p(f'  NOTE {x}')
+    p(f'pins found: {len(t["pins_found"])}; unchanged: {t["same"]}; rehashed: {len(t["pins"])}; problems: {len(t["pin_problems"])}')
+    for x in t['pin_problems']:
+        p(f'  PIN {x}')
+    p(f'byte literals unchanged: {t["bytes_same"]}; moved: {len(t["byte_rows"])}')
+    for a, lit, got, where in t['byte_rows']:
+        p(f'  BYTES rva {a:x} (va {a + old.base:x})+{len(lit)} {lit.hex()} -> {got.hex()} ({where})')
+    proven_xrcp = sum(1 for _va, h in t['xrcp_rows'] if h)
+    changed_xrcp = sum(1 for (_v, _n, oh), (_nv, nh) in zip(t['xrcp_base'], t['xrcp_rows']) if nh and nh != oh)
+    p(f'exact reciprocal windows: {len(t["xrcp_rows"])}; proven: {proven_xrcp}; rehashed: {changed_xrcp}; '
+      f'problems: {len(t["xrcp_problems"])}')
+    for x in t['xrcp_problems']:
+        p(f'  XRCP {x}')
+    for dname, dva, dsz, ddig in t['dec_rows']:
+        p(f'decimal {dname}: va {dva:#x}+{dsz:#x} fnv1a64=0x{ddig:016x}')
+    for x in t['problems'][:40]:
+        p(f'  PROBLEM {x}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--base', required=True, type=Path)
@@ -996,10 +1924,25 @@ def main():
     ap.add_argument('--number', type=int)
     ap.add_argument('--steam', type=int)
     ap.add_argument('--report', type=Path)
+    ap.add_argument('--elf', action='store_true',
+                    help='ELF64 Linux mode: generate src/native/engine/x4/build_table_linux.h')
     ap.add_argument('--write', action='store_true', help='write the header and the launcher summary')
     ap.add_argument('--check', action='store_true',
                     help='only compare what the sources give the table with what the header was made from (needs only --base)')
     a = ap.parse_args()
+    if a.elf:
+        if None in (a.build, a.name, a.number, a.steam):
+            ap.error('--elf requires --base, --build, --name, --number and --steam')
+        t = build_elf(a.base, a.build, a.name, a.number, a.steam)
+        out = a.report.open('w', encoding='utf-8') if a.report else sys.stdout
+        report_elf(t, out)
+        failed = bool(t['unmapped'] or t['pin_problems'] or t['problems'] or t['text_notes'] or t['xrcp_problems'])
+        if a.write:
+            LINUX_HEADER.write_text(header_linux(t, LINUX_BASE_BUILD), encoding='utf-8', newline='\n')
+        print(f'elf unmapped {len(t["unmapped"])}, pin problems {len(t["pin_problems"])}, problems {len(t["problems"])}, '
+              f'notes {len(t["text_notes"])}, rows {len(t["rows"])}, pins {len(t["pins"])}, '
+              f'vtables {len(t["vt_rows"])}, xrcp {sum(1 for _v, h in t["xrcp_rows"] if h)}/{len(t["xrcp_rows"])}')
+        return 1 if failed else 0
     if a.check:
         problems = check(a.base)
         for x in problems:

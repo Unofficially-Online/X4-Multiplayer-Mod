@@ -3,9 +3,10 @@
 //! calls through the slots' page, the local context anim_clock and timed_sweep ask, the cache test nav_mesh's watch
 //! asks, the rows, and the neighbours: pilot_native (pnat_base), pilot_slots (the page), view_points (the scope,
 //! the CAS), scope_flags (the quick answer), x4/unwind.h (the stack, its compare), join_world, world_identity.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, flag, refer_slice, row_length};
+use crate::win_ffi::c_long;
 use x4::data::{animation_controller, component};
 use x4::{Address, CText, Row};
 

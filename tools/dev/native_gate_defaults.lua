@@ -1146,6 +1146,30 @@ D.STOP_REASONS={[1]='the relay stopped the session',[2]='not the main thread or 
 local function on(v) return v~=nil and v~=false end
 -- Keys outside D.ON that only mean something with the extra frames: off on a parked host as well (D.apply).
 D.PARKED_OFF={'native_gate_render_clock','native_gate_render_clock_test','native_gate_render_display_rows','native_gate_render_foot_rows'}
+-- Client-local / presentation / diagnostic / OS-perf keys in D.ON: never affect simulation state or world hash on any OS,
+-- so they are omitted from R.stack (DEFAULTS_STACK) and never cause tick-0 mismatches between Native Linux and Windows/Proton.
+D.CLIENT_LOCAL={
+ 'native_gate_crash_note','native_gate_step_watch','native_gate_world_record','native_gate_damage_ring','native_gate_desync_rings','native_gate_desync_record',
+ 'native_gate_cpu_home','native_gate_full_speed','native_gate_path_det_fast','native_gate_path_parallel','native_gate_path_lean','native_gate_path_stamp',
+ 'native_gate_path_pass','native_gate_gravidar_scanned','native_gate_field_scan','native_gate_quiet_cells','native_gate_scope_flags','native_gate_physics_calls',
+ 'native_gate_traffic_signal','native_gate_radar_walk','native_gate_radar_warm','native_gate_texture_find','native_gate_cache_prefetch','native_gate_holo_steponly',
+ 'native_gate_pose_local',
+ 'native_gate_render_radar','native_gate_render_radar_bars','native_gate_own_predict','native_gate_own_predict_rows','native_gate_own_predict_hud',
+ 'native_gate_own_throttle','native_gate_render_ahead','native_gate_pilot_aim_present','native_gate_hud_weapons','native_gate_head_own',
+ 'native_gate_head_own_teleport','native_gate_pilot_present_walk_hud','native_gate_pilot_present_walk_camera','native_gate_pilot_present_seat_camera',
+ 'native_gate_pilot_present_hud_zone','native_gate_pilot_present_transit',
+ 'native_gate_local_audio','native_gate_attack_alert',
+}
+-- Platform-equivalent keys in D.ON: provided via gate DLL hooks on Windows/Proton and via LD_PRELOAD=libx4mp_portable_math.so,
+-- SysV ABI MXCSR=0x1f80, and gate_script_rng.h own entries on Native Linux. Omitted from R.stack in mixed-platform sessions
+-- (when native_gate_fp_redirect is armed); kept in R.stack for same-platform Windows-to-Windows sessions.
+D.PLATFORM_EQUIV={
+ 'native_gate_portable_math','native_gate_exact_reciprocal','native_gate_decimal','native_gate_fp_env','native_gate_nested_actions',
+}
+local CLIENT_LOCAL_SET={}
+for _,k in ipairs(D.CLIENT_LOCAL) do CLIENT_LOCAL_SET[k]=true end
+local PLATFORM_EQUIV_SET={}
+for _,k in ipairs(D.PLATFORM_EQUIV) do PLATFORM_EQUIV_SET[k]=true end
 local function copy(v)
  if type(v)~='table' then return v end
  local out={}
@@ -1305,11 +1329,17 @@ function D.apply(cfg)
   R.errors[#R.errors+1]='native_gate_peer_window with native_gate_wire_crypto: '..D.CONFLICTS.native_gate_wire_crypto
  end
  -- The stack every client must run alike: its digest joins the boot data (a client with another stack stops at tick 0).
+ -- Client-local presentation/perf/diagnostic keys (D.CLIENT_LOCAL) and, in mixed-platform sessions (native_gate_fp_redirect),
+ -- platform-equivalent hooks (D.PLATFORM_EQUIV) are excluded so Native Linux hosts and Windows/Proton clients agree at tick 0.
+ local mixed=on(cfg.native_gate_fp_redirect)
  local parts={'DEFAULTS_STACK_'..D.VERSION}
  for _,e in ipairs(D.ON) do
-  local v=cfg[e[1]]
-  if e[1]=='native_gate_wire_crypto' then v=on(v) and 'set' or nil end   -- a per-slot secret: only whether it is on
-  parts[#parts+1]=e[1]..'='..(v==nil and 'off' or canon(v))
+  local key=e[1]
+  if not CLIENT_LOCAL_SET[key] and not (mixed and PLATFORM_EQUIV_SET[key]) then
+   local v=cfg[key]
+   if key=='native_gate_wire_crypto' then v=on(v) and 'set' or nil end   -- a per-slot secret: only whether it is on
+   parts[#parts+1]=key..'='..(v==nil and 'off' or canon(v))
+  end
  end
  R.stack=table.concat(parts,';')
  -- A parked host (native_gate_parked, this client's own choice; presentation/render/parked.h) draws no extra frames: the render-only

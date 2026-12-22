@@ -1,7 +1,8 @@
 //! What the C unit sees of gravidar deadlines while C code still reads it (tools/dev/rust_shell.py). The Move hook
 //! X4 calls through U::Sector's vtable slot, the pins and the slot check stay C (c_kept.h).
 use x4::Address;
-use x4::c::{Opaque, Volatile, c_char, c_int, c_long, c_uint, flag, row};
+use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, flag, row};
+use crate::win_ffi::c_long;
 use x4::data::{component, sector};
 
 use super::scan_times_set::{admit, unit_set};

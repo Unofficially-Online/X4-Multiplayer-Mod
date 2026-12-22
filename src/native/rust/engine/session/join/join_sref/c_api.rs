@@ -3,6 +3,7 @@
 //! pointers) and from the join (the package tables, C's join_tables).
 use x4::Address;
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 
 use super::state::STATE;
 use super::types::{AHEAD, KIND_POSITION, KIND_ROTATION, NOTES_CAPACITY, SrefRecord, value_bytes};

@@ -1,7 +1,8 @@
 //! Gate imports and the phase entry points, test fixtures and status shared with the C unit.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{CRITICAL_SECTION, Volatile, flag, is, row, slice_mut};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::data::spline_calculator::function::RUN;
 use x4::data::spline_calculator::proposed::site::{RUN_ENTRY_SITE, RUN_RESUME_SITE};
 use x4::data::steering_flight_control_model::proposed::site::{

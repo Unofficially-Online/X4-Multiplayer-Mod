@@ -2,7 +2,8 @@
 //! patch, the observer for the tests, the hook X4's step entry reaches through the thunk, the swap, install and
 //! restore, the Lua methods. interrupt_current and interrupt_step_active stay C (c_shared.h): imports.
 use x4::Address;
-use x4::c::{Opaque, c_int, c_uint, c_ulong, flag};
+use x4::c::{Opaque, c_int, c_uint, flag};
+use crate::win_ffi::c_ulong;
 
 use super::entry_install::{step_install, step_restore, step_swap};
 use super::lua_export;

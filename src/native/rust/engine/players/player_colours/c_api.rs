@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{anark, ffi, map_palette, universe_map_behavior as map};
 use x4::facts::Function;
 use x4::hook::Code;

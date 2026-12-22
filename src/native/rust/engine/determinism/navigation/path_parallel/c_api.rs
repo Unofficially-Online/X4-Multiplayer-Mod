@@ -3,9 +3,10 @@
 //! keyed turns, record, patch, checks, status rows, walk, groups and pass; the Lua methods; and the C it asks
 //! for: the wait's and the helper's entries as C sees them, the modules it needs armed, path_lean's mode, path_stamp's and path_pass's arming, the
 //! census record prefix.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{LargeInteger, Volatile, flag, row, slice_mut};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::patch::OwnPage;
 use x4::{Address, CText};
 

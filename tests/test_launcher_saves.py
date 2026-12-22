@@ -214,8 +214,8 @@ class OverlayTests(unittest.TestCase):
         self.assertFalse(any(s.startswith('native_gate_save_') for s in sets))
         self.assertEqual(recipe['save_every'], 0)
         # Windows defaults without a Linux twin are off for a mixed session (tools/build_play_overlay.py MIXED_PLATFORM_WINDOWS_SETS).
-        for off in ('native_gate_actor_rng_ml=false', 'native_gate_anim_clock=false', 'native_gate_anim_clock_present=false', 'native_gate_anim_load=false',
-                    'native_gate_present_rng=false', 'native_gate_nav_search=false',
+        for off in ('native_gate_anim_clock=false', 'native_gate_anim_clock_present=false', 'native_gate_anim_load=false',
+                    'native_gate_nav_search=false',
                     'native_gate_hazard_check=false', 'native_gate_seta=false', 'native_gate_path_parallel=false', 'native_gate_path_keyed=false', 'native_gate_gravidar_overlap=false'):
             self.assertIn(off, sets)
         sets, recipe = self.build('--players', '3', '--open', '3', '--save-every', '10')   # asked for: given

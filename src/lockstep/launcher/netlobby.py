@@ -307,36 +307,40 @@ def inplace_lines(left):
             + (f'X4LAN_CONFIG.native_gate_inplace_left = {int(left)}\n' if left > 0 else ''))
 
 
-def copy_name(n):
-    return f'x4lan_gate_64_{n}.dll'
+def copy_name(n, native_so=False):
+    return f'libx4lan_gate_64_{n}.so' if native_so else f'x4lan_gate_64_{n}.dll'
 
 
 def make_copies(target, log=print, played=None):
-    """Provision missing gate DLL copies lazily beside x4lan_gate_64.dll (never overwrites one X4 may have loaded):
+    """Provision missing gate library copies lazily beside the primary gate (never overwrites one X4 may have loaded):
     only ensures `played + 1` and `played + 2` (clamped to 2..INPLACE_COPIES+1) exist instead of copying all
-    INPLACE_COPIES upfront. True when every needed copy is there."""
+    INPLACE_COPIES upfront. Supports both Windows/Proton x4lan_gate_64.dll and native Linux libx4lan_gate_64.so.
+    True when every needed copy is there."""
+    from . import linuxplat
     native = Path(target) / 'native'
-    dll = native / 'x4lan_gate_64.dll'
-    if not dll.is_file():
+    use_so = linuxplat.is_native_linux() or ((native / 'libx4lan_gate_64.so').is_file() and not (native / 'x4lan_gate_64.dll').is_file())
+    gate_lib = native / ('libx4lan_gate_64.so' if use_so else 'x4lan_gate_64.dll')
+    if not gate_lib.is_file():
         return False
     base = 1 if played is None else max(1, int(played))
     needed = [n for n in (base + 1, base + 2) if 2 <= n <= INPLACE_COPIES + 1]
     if not needed:
         return True
     made = 0
-    dll_size = dll.stat().st_size
+    lib_size = gate_lib.stat().st_size
     for n in needed:
-        copy = native / copy_name(n)
-        if copy.is_file() and copy.stat().st_size == dll_size:
+        copy = native / copy_name(n, native_so=use_so)
+        if copy.is_file() and copy.stat().st_size == lib_size:
             continue
         part = copy.with_name(copy.name + '.part')
-        shutil.copyfile(dll, part)
+        shutil.copyfile(gate_lib, part)
         part.replace(copy)
         made += 1
     if made:
-        log(f'lobby: {made} gate DLL copy/copies made for the resyncs in place (copy {", ".join(map(str, needed))}; '
+        kind = 'gate .so' if use_so else 'gate DLL'
+        log(f'lobby: {made} {kind} copy/copies made for the resyncs in place (copy {", ".join(map(str, needed))}; '
             f'up to {INPLACE_COPIES} in all)')
-    return all((native / copy_name(n)).is_file() for n in needed)
+    return all((native / copy_name(n, native_so=use_so)).is_file() for n in needed)
 
 
 def log_size(path):

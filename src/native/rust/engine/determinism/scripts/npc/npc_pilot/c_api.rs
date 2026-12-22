@@ -5,7 +5,8 @@
 use core::ffi::c_char;
 
 use x4::Address;
-use x4::c::{Opaque, Volatile, Word, c_int, c_uint, c_ulong, flag};
+use x4::c::{Opaque, Volatile, Word, c_int, c_uint, flag};
+use crate::win_ffi::c_ulong;
 
 use super::lua_export;
 use super::runs_observe;

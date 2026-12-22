@@ -806,7 +806,8 @@ class JoinJob(netplay.Job):
 
     def checked_session(self, folder, expected):
         with perflog.span('join', 'overlay_prepare'):
-            recipe = netkit.check_session_files(folder, netkit.sha256_file(self.config.kit.gate_dll), expected)
+            recipe = netkit.check_session_files(folder, netkit.sha256_file(self.config.kit.gate_dll), expected,
+                                                kit=self.config.kit)
             self.check_dlcs(Path(folder) / netkit.SESSION_SAVE)
             self.check_mods(recipe, Path(folder) / netkit.SESSION_SAVE)
             self.show('preparing', 'Building the overlay for this game, here, with this PC\'s own release...',

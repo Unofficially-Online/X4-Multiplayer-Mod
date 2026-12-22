@@ -5,7 +5,8 @@
 //! names and the provenance capture are imports.
 use core::ffi::c_char;
 
-use x4::c::{Opaque, Volatile, Word, c_int, c_uint, c_ulong, cstr_bounded};
+use x4::c::{Opaque, Volatile, Word, c_int, c_uint, cstr_bounded};
+use crate::win_ffi::c_ulong;
 
 use super::actions_scope;
 use super::causes_begin::irq_begin;

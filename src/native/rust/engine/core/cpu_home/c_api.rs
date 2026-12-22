@@ -2,7 +2,8 @@
 //! tests read and write, the pure policy the tests call, arm / tick / restore / status, the Lua methods; the
 //! CPU set calls with C's pointers, the heap block as bytes, and what the module asks of the gate.
 use x4::Address;
-use x4::c::{c_char, c_int, c_long, c_uint, c_ulong, flag, get, put, row, slice, slice_mut};
+use x4::c::{c_char, c_int, c_uint, flag, get, put, row, slice, slice_mut};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::thread::Handle;
 use x4::{CText, os};
 

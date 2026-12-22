@@ -1,7 +1,8 @@
 //! Travel snapshot's C exports, the gate's shared variables and the path identity cache interface.
 use core::ffi::CStr;
 
-use x4::c::{Opaque, Word, c_char, c_int, c_long, c_uint, c_ulong, flag, row};
+use x4::c::{Opaque, Word, c_char, c_int, c_uint, flag, row};
+use crate::win_ffi::{c_long, c_ulong};
 use x4::data::{navigation_agent, pathing_batch_job, pathing_manager};
 use x4::{Address, CText};
 

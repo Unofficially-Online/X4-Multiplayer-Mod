@@ -31,9 +31,10 @@
 #define GATE_EXPORT __attribute__((visibility("default")))
 #include "gate_sites.h"
 
-/* Engine addresses relative to the verified image (0x400000 in X4, a fake image in tests). */
-#define LX(va) (image + ((uintptr_t)(va) - LX_IMAGE_BASE))
-#define GAME_RVA (LX_GAME_VA - LX_IMAGE_BASE) /* core/net/lookahead.h reads image+GAME_RVA */
+/* Engine addresses relative to the verified image (0x400000 in X4, a fake image in tests).
+ * Translated through x4/builds_linux.h from base 611726 to the running Linux build. */
+#define LX(va) X4P((uintptr_t)(va) - LX_IMAGE_BASE)
+#define GAME_RVA (LX_GAME_VA - LX_IMAGE_BASE) /* core/net/lookahead.h reads X4P(GAME_RVA) */
 /* Snapshot loads on a Linux host (VPS, lavapipe) are slower than the Windows
  * 120 s; still bounded. Unmeasured: refine after the first native boot. */
 #define LX_BOOT_TIMEOUT_MS 600000u
@@ -131,7 +132,43 @@ static int lmt_installed, lmt_restored;
 static void laa_restore(void);
 static int laa_check(void);
 static void actor_all_frame(uint64_t tick);
-static int laa_ship_installed, laa_agent_installed;
+static int laa_ship_installed, laa_agent_installed, laa_ml_installed;
+/* Move RNG for NPC, SignalLeak, and Player (gate_move_rng.h, included below). */
+static void lx_mrng_restore(void);
+static int lx_mrng_installed;
+/* Turret boot RNG guard before step 1 (gate_turret_boot.h, included below). */
+static void lx_tboot_sync(void);
+static int lx_tboot_check(void);
+static void lx_tboot_restore(void);
+static int lx_tboot_installed;
+/* View events drop on client camera switches (gate_view_events.h, included below). */
+static void lx_vev_restore(void);
+static int lx_vev_installed;
+/* Nav local hold, ship sound RNG, and present RNG (included below after gate_ui_replay.h). */
+static volatile LONG lx_rrng_in_slot;
+static void *lx_nrw_walk_refresh(void);
+static void lx_nrw_restore(void);
+static int lx_nrw_check(void);
+static int lx_nrw_installed, lx_nlh_step_installed;
+static void lx_ss_restore(void);
+static int lx_ss_check(void);
+static int lx_ss_installed;
+static void lx_prng_restore(void);
+static int lx_prng_check(void);
+static int lx_prng_installed;
+/* Multi-sector view points, ship bodies, and gate sweep (included after gate_pilot_lifecycle.h). */
+static void *lx_view_points[8];
+static unsigned lx_view_count, lx_view_latched;
+static void lx_view_restore(void);
+static int lx_view_check(void);
+static int lx_view_installed;
+static void lx_sbody_restore(void);
+static int lx_sbody_check(void);
+static int lx_sbody_installed;
+static void lx_gsw_restore(void);
+static int lx_gsw_check(void);
+static void lx_gsw_tick(void);
+static int lx_gsw_installed;
 /* The player's fleet rebuild timer (gate_player_timer.h, included below). */
 static void pt_restore(void);
 static int pt_check(void);
@@ -311,7 +348,7 @@ static void created_restore(void);
 static int created_begin(void);
 static int created_frame(uint64_t tick);
 static int created_installed;
-static volatile long created_armed;
+static volatile LONG created_armed;
 static volatile int64_t created_failures;
 /* The Gravidar's zone groups (gate_gravidar_wide.h) and ship loadouts (gate_spawn_rng.h), included below. */
 static void gwide_restore(void);
@@ -380,6 +417,118 @@ static volatile LONG64 path_det_failures;
 /* Non-blocking save by fork (gate_fork_save.h, included below). */
 static void fork_save_frame(uint64_t completed);
 static void fork_save_stop(void);
+/* Multi-player slots & virtual player state (gate_pilot_slots.h, included below). */
+static int lx_pslot_owned(void);
+static void lx_pslot_restore(void);
+static int lx_pslot_installed, lx_pslot_restored;
+static void lx_render_rng_restore(void);
+static int lx_rrng_installed;
+/* Headless parked host draw-skip (gate_parked.h, included below). */
+static int lx_park_step(uint64_t tick);
+static int lx_park_check(void);
+static int lx_park_restore(void);
+/* Human ship flight controls (gate_pilot_inputs.h, included below). */
+static int lx_pilot_owned(void);
+static void lx_pilot_restore(void);
+static int lx_pilot_before_release(void);
+static int lx_pilot_armed, lx_pilot_installed, lx_pilot_restored;
+static unsigned lx_pilot_slot_count, lx_pilot_source, lx_pilot_delay, lx_pilot_suppress;
+static unsigned lx_pilot_absent_mask, lx_pilot_rejoin_mask;
+static uint64_t lx_pilot_start, lx_pilot_stop;
+/* Stock piloting, presentation scope, weapons, and pilot_early (Slices 2D-3A/B/C). */
+static void lx_pstk_restore(void);
+static int lx_pstk_armed;
+static int lx_pres_owned(void);
+static void lx_pres_restore(void);
+static int lx_pres_restored;
+static void lx_pfire_restore(void);
+static int lx_pfire_armed;
+static int lx_paim_owned(void);
+static int lx_paim_any_installed(void);
+static void lx_paim_restore(void);
+static int lx_pilot_early;
+static int (*lx_pilot_quiet_of)(uint64_t);
+static unsigned (*lx_pilot_delay_of)(uint64_t);
+static int lx_pearly_ready(void);
+static int lx_pilot_config_valid(unsigned count, unsigned source, unsigned delay, uint64_t start, uint64_t stop,
+                                 unsigned suppress);
+static int lx_pilot_delay_covers(unsigned source, unsigned delay, unsigned lookahead);
+static void lx_pilot_drop_note(unsigned mask, uint64_t source);
+static int lx_pilot_play_pass(void);
+/* Slice 2D-4: UI replay/guard/codes/menus & pilot death/join lifecycle. */
+static void lx_uirep_ui_enter(void);
+static void lx_uirep_ui_leave(void);
+static void lx_uicode_probe(int on);
+static int lx_uirep_pass(uint64_t tick);
+static void lx_uirep_restore(void);
+static int lx_uirh_patched;
+static int lx_pdeath_is_suited(unsigned slot);
+static void lx_pdeath_cause_note(uint64_t tick, uint64_t ship, unsigned method, uint64_t killer);
+static int lx_pdeath_pass(uint64_t tick);
+static void lx_pdeath_restore(void);
+static int lx_pdeath_guard_installed;
+static void lx_pjoin_pass(uint64_t tick);
+static void lx_join_boundary(uint64_t completed);
+static int lx_join_admit(void);
+static void lx_join_restore(void);
+/* Wire ADAPT_WITH_PILOT into core/net/adaptive.h and core/net/lua/adaptive_lua.h. */
+#define ADAPT_WITH_PILOT
+#define pilot_early lx_pilot_early
+#define pilot_armed lx_pilot_armed
+#define pilot_source lx_pilot_source
+#define PILOT_SOURCE_WIRE 2u
+#define pilot_slot_count lx_pilot_slot_count
+#define pilot_delay lx_pilot_delay
+#define pilot_start lx_pilot_start
+#define pilot_stop lx_pilot_stop
+#define pilot_suppress lx_pilot_suppress
+#define predict_armed 0
+#define pilot_quiet_of lx_pilot_quiet_of
+#define pilot_delay_of lx_pilot_delay_of
+#define pearly_ready lx_pearly_ready
+#define pilot_config_valid lx_pilot_config_valid
+#define pilot_delay_covers lx_pilot_delay_covers
+static inline void opred_delay_adopted(void) {
+}
+#define pilot_drop_note lx_pilot_drop_note
+/* Dynamic tick rate dt-slot write callback (core/tick_rate.h / core/lua/tick_rate_lua.h). */
+static int trate_dt_write(unsigned hz);
+/* Protocol 5 adaptive wire: first-permit wait bound and no-op input-timing marks. */
+#define FIRST_WAIT_MAX_MS 900000u
+static unsigned first_wait_ms;
+enum { ITIME_SEND = 0, ITIME_PERMIT = 1 };
+static inline void itime_mark(unsigned kind, uint64_t tick) {
+    (void)kind;
+    (void)tick;
+}
+/* Deterministic OOS Sector::Move stride, WakeTreeInsert staggering, and AI budget (gate_oos_stride.h). */
+static void lx_oos_before_ai_move(void *director);
+static void lx_oos_ensure_installed(void);
+static int lx_oos_owned(void);
+static void lx_oos_restore(void);
+#ifdef X4_RUST_BRIDGE
+/* Rust gate + perf_engine + x4 Linux platform bridge (libx4mp_gate.a). */
+extern uint32_t x4perf_restore_all(void);
+extern int x4perf_format_status(char *out, size_t capacity);
+extern uint32_t x4perf_affinity_init_from_host(void);
+extern uint32_t x4perf_affinity_pin_sim_thread(void);
+extern uint32_t x4perf_affinity_pin_pres_thread(void);
+extern uint32_t x4perf_oos_stride_mode(void);
+extern double x4perf_oos_stagger_wake(double orig_wake_s, double step_dt_s, uint64_t sector_key,
+                                      uint64_t entity_key, int32_t attention);
+extern uint32_t x4perf_oos_should_tick_sector(uint64_t tick, uint64_t sector_key, int32_t attention);
+extern uint32_t x4perf_m2_sim_store_mode(void);
+extern uint32_t x4perf_m2_sim_store_on_step(uint64_t tick, uint32_t dt_us);
+extern uint32_t x4perf_m3_any_enabled(void);
+extern uint32_t x4perf_m3_on_step(uint64_t tick, uint32_t dt_us);
+extern uint32_t x4perf_m56_any_enabled(void);
+extern uint32_t x4perf_m56_on_step(uint64_t tick, uint32_t dt_us, uint64_t busy_us);
+extern int x4_linux_lua_selftest(void *L);
+extern int x4gate_lua_steam_rich_presence(void *L);
+extern int x4gate_lua_steam_rich_presence_clear(void *L);
+static int perf_affinity_pinned;
+static int perf_sim_pinned;
+#endif
 
 /* Production defaults. Only linux/test_gate_linux.c changes them, to run the same
  * code on a fake image: its file, the /proc/self/maps checks, the module pin. */
@@ -407,7 +556,16 @@ static int digest_hex(const void *data, size_t length, char out[65]) {
 }
 static int hash_ok(const void *data, size_t length, const char *expected) {
     char hex[65];
-    return digest_hex(data, length, hex) && !strcmp(hex, expected);
+    const char *want = expected;
+    if (x4_build && image) {
+        uintptr_t p = (uintptr_t)data, base = (uintptr_t)image;
+        if (p >= base && p - base < x4_linux_current()->image_size) {
+            want = x4_pin_sha((size_t)(p - base), (unsigned long)length, expected);
+        } else {
+            want = x4_pin_sha_copy((unsigned long)length, expected);
+        }
+    }
+    return digest_hex(data, length, hex) && !strcmp(hex, want);
 }
 static uint16_t rd16(const unsigned char *p) {
     uint16_t v;
@@ -436,18 +594,30 @@ static const lx_site *site_named(const char *name) {
  * .rodata, or for another rate a read-only page of this gate within rel32 reach (the
  * image has no 1/30 or 1/40). */
 static double *dt_own;
+static uint64_t dt_load_original(void) {
+    uint64_t orig = LX_DT_LOAD_ORIGINAL, out;
+    memcpy(&out, X4EXPECT(LX_DT_LOAD_VA - LX_IMAGE_BASE, &orig, 8), 8);
+    return out;
+}
+static int dt_use_own(void) {
+    return trate_armed || gate_tick_hz != GATE_TICK_HZ_DEFAULT;
+}
 static uint64_t dt_fixed_load(void) {
-    int32_t d = gate_tick_hz == GATE_TICK_HZ_DEFAULT
-                        ? (int32_t)((int64_t)LX_ONE_SIXTIETH_VA - (int64_t)(LX_DT_LOAD_VA + 8))
-                        : (int32_t)((int64_t)(uintptr_t)dt_own - (int64_t)(uintptr_t)(LX(LX_DT_LOAD_VA) + 8));
-    return (LX_DT_LOAD_ORIGINAL & 0xffffffffull) | ((uint64_t)(uint32_t)d << 32);
+    int32_t d = dt_use_own()
+                        ? (int32_t)((int64_t)(uintptr_t)dt_own - (int64_t)(uintptr_t)(LX(LX_DT_LOAD_VA) + 8))
+                        : (int32_t)((int64_t)x4_linux_va(LX_ONE_SIXTIETH_VA) -
+                                    (int64_t)(x4_linux_va(LX_DT_LOAD_VA) + 8));
+    return (dt_load_original() & 0xffffffffull) | ((uint64_t)(uint32_t)d << 32);
 }
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
 static int dt_prepare(void) {
-    if (gate_tick_hz == GATE_TICK_HZ_DEFAULT || dt_own) {
+    if (!dt_use_own()) {
         return 1;
+    }
+    if (dt_own) {
+        return trate_dt_write(gate_tick_hz);
     }
     uintptr_t at = (uintptr_t)LX(LX_DT_LOAD_VA) & ~(uintptr_t)0xffff;
     for (uintptr_t distance = 0x10000; distance < 0x70000000; distance += 0x10000) {
@@ -479,6 +649,20 @@ static int dt_prepare(void) {
     }
     return 0;
 }
+/* Dynamic tick rate (core/tick_rate.h): overwrite our rel32-reachable dt page in place (no .text write). */
+static int trate_dt_write(unsigned hz) {
+    if (!dt_own || !gate_tick_hz_valid(hz)) {
+        return 0;
+    }
+    if (mprotect(dt_own, 4096, PROT_READ | PROT_WRITE)) {
+        return 0;
+    }
+    *dt_own = 1.0 / (double)hz;
+    if (mprotect(dt_own, 4096, PROT_READ)) {
+        return 0;
+    }
+    return 1;
+}
 enum {
     DT_FOREIGN = -1,
     DT_ORIGINAL = 0,
@@ -487,7 +671,7 @@ enum {
 static int dt_state(void) {
     uint64_t load = __atomic_load_n((uint64_t *)LX(LX_DT_LOAD_VA), __ATOMIC_SEQ_CST);
     uint64_t min = __atomic_load_n((uint64_t *)LX(LX_DT_MIN_VA), __ATOMIC_SEQ_CST);
-    if (load == LX_DT_LOAD_ORIGINAL && min == LX_DT_MIN_ORIGINAL) {
+    if (load == dt_load_original() && min == LX_DT_MIN_ORIGINAL) {
         return DT_ORIGINAL;
     }
     if (load == dt_fixed_load() && min == LX_DT_MIN_PATCHED) {
@@ -510,7 +694,7 @@ static int site_ok(const lx_site *s) {
     }
     memcpy(copy, LX(s->va), s->length);
     if (dt_state() == DT_FIXED) {
-        uint64_t load = LX_DT_LOAD_ORIGINAL, min = LX_DT_MIN_ORIGINAL;
+        uint64_t load = dt_load_original(), min = LX_DT_MIN_ORIGINAL;
         if (LX_DT_LOAD_VA < s->va || LX_DT_MIN_VA + 8 > s->va + s->length) {
             return 0;
         }
@@ -533,14 +717,28 @@ static int verify_image(void) {
         rd16(e + 54) != 56 || rd16(e + 56) != 12) {
         return 0;
     }
+    if (!gate_env.file) {
+        unsigned saved = x4_build;
+        if (!x4_linux_select_image(e)) {
+            x4_build = saved;
+        }
+    } else {
+        unsigned file_build = x4_build;
+        if (!x4_linux_select_image(e) || x4_build != file_build) {
+            x4_build = file_build;
+            verify_stage = "build_id";
+            return 0;
+        }
+    }
+    const x4_linux_build_info *bi = x4_linux_current();
     int tls = 0, text = 0;
     for (unsigned i = 0; i < 12; i++) {
         const unsigned char *p = e + 64 + 56 * i;
         if (rd32(p) == 7) {
-            tls = rd64(p + 16) == LX_TLS_VADDR && rd64(p + 40) == LX_TLS_MEMSZ &&
-                  rd64(p + 48) == LX_TLS_ALIGN;
+            tls = rd64(p + 16) == bi->tls_vaddr && rd64(p + 40) == bi->tls_memsz &&
+                  rd64(p + 48) == bi->tls_align;
         }
-        if (rd32(p) == 1 && rd64(p + 16) == LX_TEXT_VA) {
+        if (rd32(p) == 1 && rd64(p + 16) == bi->text_va) {
             text = rd32(p + 4) == 5;
         }
     }
@@ -576,16 +774,28 @@ static int verify(void) {
     unsigned char raw[32];
     char hex[65];
     verify_stage = "file";
-    if (gate_env.file &&
-        (!gate_file_sha256(gate_env.exe, LX_FILE_SIZE, raw) || (hex32(raw, hex), strcmp(hex, LX_FILE_SHA)))) {
-        return 0;
+    if (gate_env.file) {
+        int matched = 0;
+        for (unsigned i = 0; i < X4_LINUX_BUILDS; i++) {
+            if (gate_file_sha256(gate_env.exe, x4_linux_builds[i].size, raw)) {
+                hex32(raw, hex);
+                if (x4_linux_select_file_sha(x4_linux_builds[i].size, hex)) {
+                    matched = 1;
+                    break;
+                }
+            }
+        }
+        if (!matched) {
+            return 0;
+        }
     }
     if (!image) {
         image = (unsigned char *)(uintptr_t)LX_IMAGE_BASE;
     }
     verify_stage = "maps";
-    if (gate_env.maps && (!gate_maps_exe(LX_IMAGE_BASE, "r--p") || !gate_maps_exe(LX_CALL_WINDOW, "r-xp") ||
-                          !gate_maps_exe(LX_DT_LOAD_VA, "r-xp"))) {
+    if (gate_env.maps && (!gate_maps_exe(LX_IMAGE_BASE, "r--p") ||
+                          !gate_maps_exe(x4_linux_va(LX_CALL_WINDOW), "r-xp") ||
+                          !gate_maps_exe(x4_linux_va(LX_DT_LOAD_VA), "r-xp"))) {
         return 0;
     }
     verify_stage = "tls";
@@ -619,11 +829,11 @@ static int install_dt(void) {
     if (!dt_prepare() || !wait_parked(gate_park_ms)) {
         return 0;
     }
-    if (!gate_code_swap64(LX(LX_DT_LOAD_VA), LX_DT_LOAD_ORIGINAL, dt_fixed_load())) {
+    if (!gate_code_swap64(LX(LX_DT_LOAD_VA), dt_load_original(), dt_fixed_load())) {
         return 0;
     }
     if (!gate_code_swap64(LX(LX_DT_MIN_VA), LX_DT_MIN_ORIGINAL, LX_DT_MIN_PATCHED)) {
-        gate_code_swap64(LX(LX_DT_LOAD_VA), dt_fixed_load(), LX_DT_LOAD_ORIGINAL);
+        gate_code_swap64(LX(LX_DT_LOAD_VA), dt_fixed_load(), dt_load_original());
         return 0;
     }
     dt_installed = 1;
@@ -635,7 +845,7 @@ static void restore_dt(void) {
     }
     /* A foreign owner must never be overwritten. */
     int min = gate_code_swap64(LX(LX_DT_MIN_VA), LX_DT_MIN_PATCHED, LX_DT_MIN_ORIGINAL);
-    int load = min && gate_code_swap64(LX(LX_DT_LOAD_VA), dt_fixed_load(), LX_DT_LOAD_ORIGINAL);
+    int load = min && gate_code_swap64(LX(LX_DT_LOAD_VA), dt_fixed_load(), dt_load_original());
     dt_restored = min && load;
     if (dt_restored) {
         dt_installed = 0;
@@ -696,7 +906,8 @@ static int gate_sites_owned(void) {
            boot_hold_owned() && event_order_owned() && gravidar_owned() && gdl_owned() && tsnap_owned() &&
            lxt_inline_owned() && path_transform_observer_owned() && rid_owned() && md_timed_owned() &&
            lxs_owned() && find_order_owned() && ll_owned() && attention_owned() && spawn_rng_owned() &&
-           nav_cadence_owned() && lxn_owned();
+           nav_cadence_owned() && lxn_owned() && lx_pslot_owned() && lx_pilot_owned() && lx_pres_owned() &&
+           lx_paim_owned() && lx_oos_owned();
 }
 static void finish(unsigned reason) {
     cov_unmark(); /* first: every coverage mark and page back before any other restore changes a page */
@@ -769,7 +980,43 @@ static void finish(unsigned reason) {
         stats.restored = 0;
     }
     laa_restore();
-    if (laa_ship_installed || laa_agent_installed) {
+    if (laa_ship_installed || laa_agent_installed || laa_ml_installed) {
+        stats.restored = 0;
+    }
+    lx_mrng_restore();
+    if (lx_mrng_installed) {
+        stats.restored = 0;
+    }
+    lx_tboot_restore();
+    if (lx_tboot_installed) {
+        stats.restored = 0;
+    }
+    lx_vev_restore();
+    if (lx_vev_installed) {
+        stats.restored = 0;
+    }
+    lx_nrw_restore();
+    if (lx_nrw_installed || lx_nlh_step_installed) {
+        stats.restored = 0;
+    }
+    lx_ss_restore();
+    if (lx_ss_installed) {
+        stats.restored = 0;
+    }
+    lx_prng_restore();
+    if (lx_prng_installed) {
+        stats.restored = 0;
+    }
+    lx_gsw_restore();
+    if (lx_gsw_installed) {
+        stats.restored = 0;
+    }
+    lx_sbody_restore();
+    if (lx_sbody_installed) {
+        stats.restored = 0;
+    }
+    lx_view_restore();
+    if (lx_view_installed) {
         stats.restored = 0;
     }
     pt_restore();
@@ -978,6 +1225,48 @@ static void finish(unsigned reason) {
         stats.restored = 0;
     }
     ai_sched_restore();
+    lx_join_restore();
+    lx_pdeath_restore();
+    if (lx_pdeath_guard_installed) {
+        stats.restored = 0;
+    }
+    lx_uirep_restore();
+    if (lx_uirh_patched) {
+        stats.restored = 0;
+    }
+    lx_paim_restore();
+    if (lx_paim_any_installed()) {
+        stats.restored = 0;
+    }
+    lx_pfire_restore();
+    lx_pres_restore();
+    if (!lx_pres_restored) {
+        stats.restored = 0;
+    }
+    lx_pstk_restore();
+    lx_pilot_restore();
+    if (lx_pilot_installed) {
+        stats.restored = 0;
+    }
+    lx_pslot_restore();
+    if (lx_pslot_installed) {
+        stats.restored = 0;
+    }
+    lx_render_rng_restore();
+    if (lx_rrng_installed) {
+        stats.restored = 0;
+    }
+    if (!lx_park_restore()) {
+        stats.restored = 0;
+    }
+    lx_oos_restore();
+#ifdef X4_RUST_BRIDGE
+    if (!x4perf_restore_all()) {
+        stats.restored = 0;
+    }
+    perf_affinity_pinned = 0;
+    perf_sim_pinned = 0;
+#endif
     gate_fetch_remove();
     close_connection();
 }
@@ -1019,6 +1308,11 @@ static inline void swatch_wait(void) {
 static inline void swatch_waited(void) {
 }
 #include "core/net/lookahead.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "core/net/bulk_lane.h"
+#include "core/net/adaptive.h"
+#pragma GCC diagnostic pop
 /* Protocol 2/3 permit wait, as the inline loop of the Windows gate_tick. 0: the
  * permit for completed+1 arrived; otherwise the stop reason. */
 static unsigned gate_wait_permit(const char *packet, int length, char *reply, size_t capacity) {
@@ -1104,6 +1398,13 @@ static void gate_tick(void *frame, unsigned char loading) {
     DWORD thread = GetCurrentThreadId();
     if (!main_thread) {
         main_thread = thread;
+#ifdef X4_RUST_BRIDGE
+        if (!perf_affinity_pinned) {
+            (void)x4perf_affinity_init_from_host();
+            (void)x4perf_affinity_pin_pres_thread();
+            perf_affinity_pinned = 1;
+        }
+#endif
     }
     gate_fetch_check();
     void *table;
@@ -1163,8 +1464,43 @@ static void gate_tick(void *frame, unsigned char loading) {
         gate_original_once(frame, loading);
         return;
     } /* LMT_STOP_REASON */
-    if ((laa_ship_installed || laa_agent_installed) && !laa_check()) {
+    if ((laa_ship_installed || laa_agent_installed || laa_ml_installed) && !laa_check()) {
         finish(161);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (lx_tboot_installed && !lx_tboot_check()) {
+        finish(257);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if ((lx_nrw_installed || lx_nlh_step_installed) && !lx_nrw_check()) {
+        finish(198);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (lx_ss_installed && !lx_ss_check()) {
+        finish(140);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (lx_prng_installed && !lx_prng_check()) {
+        finish(251);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (lx_view_installed && !lx_view_check()) {
+        finish(97);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (lx_sbody_installed && !lx_sbody_check()) {
+        finish(228);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (lx_gsw_installed && !lx_gsw_check()) {
+        finish(229);
         gate_original_once(frame, loading);
         return;
     }
@@ -1488,6 +1824,11 @@ static void gate_tick(void *frame, unsigned char loading) {
             gate_original_once(frame, loading);
             return;
         }
+        if (!lx_join_admit()) {
+            finish(200);
+            gate_original_once(frame, loading);
+            return;
+        }
     }
     if (thread != main_thread || loading || !table || table_loading(table)) {
         finish(2);
@@ -1531,12 +1872,18 @@ static void gate_tick(void *frame, unsigned char loading) {
     } /* the passes kicked at its end */
     actor_all_frame(stats.completed); /* fold the frame's all-ship actor RNG tallies (default off) */
     fork_save_frame(stats.completed); /* default off; never stops the session */
+    lx_join_boundary(stats.completed);
     static char packet[GATE_STATE_MAX], reply[GATE_PERMIT_MAX];
     uint64_t gamebits, realbits;
     memcpy(&gamebits, &stats.game, 8);
     memcpy(&realbits, &stats.real, 8);
     int length =
-            wire_lookahead
+            wire_adaptive
+                    ? snprintf(packet, sizeof(packet), "NGSTATE|5|%s|%u|%llu|%016llx|%016llx|%s|%u|%u|%s",
+                               secret, stats.slot, (unsigned long long)stats.completed,
+                               (unsigned long long)gamebits, (unsigned long long)realbits, digest,
+                               wire_clients, adapt_epoch, blob_proposal)
+            : wire_lookahead
                     ? snprintf(packet, sizeof(packet), "NGSTATE|4|%s|%u|%llu|%016llx|%016llx|%s|%u|%u|%s",
                                secret, stats.slot, (unsigned long long)stats.completed,
                                (unsigned long long)gamebits, (unsigned long long)realbits, digest,
@@ -1576,6 +1923,8 @@ static void gate_tick(void *frame, unsigned char loading) {
     unsigned reason;
     if (length < 0 || (size_t)length >= sizeof(packet)) {
         reason = 56;
+    } else if (wire_adaptive) {
+        reason = adapt_frame(packet, (size_t)length, reply, sizeof(reply)); /* protocol 5 */
     } else if (wire_lookahead) {
         reason = lookahead_frame(packet, (size_t)length, reply, sizeof(reply)); /* protocol 4 */
     } else {
@@ -1586,6 +1935,7 @@ static void gate_tick(void *frame, unsigned char loading) {
     } else {
         previous_game = stats.game;
         ++stats.issued;
+        lx_tboot_sync();
         navmesh_post_publish((unsigned)boot_phase, stats.issued);
         if (seed_frames && !path_installed) {
             seed_frame(); /* else after the release, as on Windows (gate_path.h) */
@@ -1594,12 +1944,80 @@ static void gate_tick(void *frame, unsigned char loading) {
     QueryPerformanceCounter(&ft_permit);
     ft_wait = ft_us(ft_begin, ft_permit);
     if (stats.active) {
+        gate_pace_debt_note(stats.issued);
         gate_pace_wait(); /* native_gate_tick_hz: real time, after the report left */
     }
+    if (stats.active && trate_armed) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        unsigned r = trate_step(stats.issued, f.QuadPart);
+        if (r) {
+            finish(r);
+            gate_original_once(frame, loading);
+            return;
+        }
+        trate_count();
+        if (trate_test_due(stats.issued)) {
+            LARGE_INTEGER a, b;
+            QueryPerformanceCounter(&a);
+            do {
+                YieldProcessor();
+                QueryPerformanceCounter(&b);
+            } while ((b.QuadPart - a.QuadPart) * 1000 < (int64_t)trate_test_ms * f.QuadPart);
+            ++trate_test_steps;
+        }
+    }
     QueryPerformanceCounter(&ft_permit);
+    if (stats.active && trate_armed) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        trate_load_note(ft_permit.QuadPart, f.QuadPart, gate_pace_us + ft_wait);
+        char load[176];
+        int n = trate_load_report(load, sizeof(load), ft_permit.QuadPart, f.QuadPart, secret, stats.slot,
+                                  stats.issued, ft_frame);
+        if (n > 0) {
+            gate_wire_send(load, (size_t)n);
+        }
+    }
+    if (!lx_park_check()) {
+        finish(245);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (stats.active && (lx_pilot_armed || lx_pstk_armed || lx_pfire_armed) && !path_installed &&
+        !lx_pilot_play_pass()) {
+        finish(lx_pstk_armed ? 155u : lx_pfire_armed ? 112u : 91u);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (stats.active && !lx_park_step(stats.issued)) {
+        finish(245);
+        gate_original_once(frame, loading);
+        return;
+    }
+    if (stats.active && lx_gsw_installed) {
+        lx_gsw_tick();
+    }
+    if (stats.active && boot_phase == 3) {
+        lx_oos_ensure_installed();
+    }
     gate_original_once(frame, loading);
     QueryPerformanceCounter(&ft_end);
     ft_frame = ft_us(ft_permit, ft_end);
+#ifdef X4_RUST_BRIDGE
+    if (stats.active && stats.issued) {
+        const uint32_t dt_us = (uint32_t)(gate_tick_dt() * 1000000.0 + 0.5);
+        if (x4perf_m2_sim_store_mode()) {
+            (void)x4perf_m2_sim_store_on_step(stats.issued, dt_us);
+        }
+        if (x4perf_m3_any_enabled()) {
+            (void)x4perf_m3_on_step(stats.issued, dt_us);
+        }
+        if (x4perf_m56_any_enabled()) {
+            (void)x4perf_m56_on_step(stats.issued, dt_us, ft_frame);
+        }
+    }
+#endif
     ft_sum_wait += ft_wait;
     ft_sum_frame += ft_frame;
     ++ft_frames;
@@ -1670,8 +2088,10 @@ static int pin_module(void) {
 static int start_gate(unsigned slot, unsigned port, const char *token, unsigned timeout,
                       const char *initial_digest, int boot) {
     if (used || slot < 1 || slot > wire_clients || (wire_lookahead && wire_version != 3) ||
-        (wcg.armed && wire_version != 3) || !peer_config_ok() || port < 1024 || port > 65535 ||
-        timeout < 1000 || timeout > 300000 || !valid_hex(token, 32) || !valid_hex(initial_digest, 64)) {
+        (wire_adaptive && (wire_version != 3 || wcg.armed || peer_on())) ||
+        (trate_armed && (wcg.armed || peer_on())) || (wcg.armed && wire_version != 3) || !peer_config_ok() ||
+        port < 1024 || port > 65535 || timeout < 1000 || timeout > 300000 || !valid_hex(token, 32) ||
+        !valid_hex(initial_digest, 64)) {
         return 10;
     }
     if (!verify()) {
@@ -1740,6 +2160,7 @@ static int start_gate(unsigned slot, unsigned port, const char *token, unsigned 
     strcpy(secret, token);
     strcpy(digest, initial_digest);
     lookahead_reset();
+    adapt_reset();
     strcpy(initial_state_digest, initial_digest);
     remote_port = port;
     ui_thread = GetCurrentThreadId();
@@ -1775,12 +2196,24 @@ static int lua_start(lua_State *L) {
     return 1;
 }
 #include "core/gate_lua_wire.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "core/net/lua/adaptive_lua.h"
+#include "core/net/lua/bulk_lane_lua.h"
+#include "core/tick_rate/c_shared_pace.h"
+#include "core/lua/tick_rate_lua.h"
+#pragma GCC diagnostic pop
 #include "gate_world.h"
 #include "gate_world_created.h"
 #include "gate_world_motion_watch.h"
 #include "gate_navmesh_post_observe.h"
 #include "gate_economy_watch.h"
 #include "gate_path.h"
+#include "gate_pilot_slots.h"
+#include "gate_pilot_inputs.h"
+#include "gate_pilot_stock.h"
+#include "gate_pilot_present.h"
+#include "gate_pilot_weapons.h"
 #include "gate_path_budget.h"
 #include "gate_script_rng.h"
 #include "gate_find_order.h"
@@ -1799,6 +2232,7 @@ static int lua_start(lua_State *L) {
 #include "gate_event_order.h"
 #include "gate_gravidar.h"
 #include "gate_gravidar_deadlines.h"
+#include "gate_oos_stride.h"
 #include "gate_travel_snapshot.h"
 #include "gate_travel_determinism.h"
 #include "gate_path_transform_observe.h"
@@ -1810,7 +2244,11 @@ static int lua_start(lua_State *L) {
 #include "gate_economy_rng.h"
 #include "gate_spline_join.h"
 #include "gate_mass_traffic.h"
+#include "gate_parked.h"
 #include "gate_actor_all.h"
+#include "gate_move_rng.h"
+#include "gate_turret_boot.h"
+#include "gate_view_events.h"
 #include "gate_player_timer.h"
 #include "gate_tempzone_order.h"
 #include "gate_warp_rng.h"
@@ -1846,6 +2284,15 @@ static int lua_start(lua_State *L) {
 #include "gate_zone_pending.h"
 #include "gate_spline_phase.h"
 #include "gate_weave_phase.h"
+#include "gate_ui_replay.h"
+#include "gate_nav_local_hold.h"
+#include "gate_ship_sound_rng.h"
+#include "gate_present_rng.h"
+#include "gate_pilot_lifecycle.h"
+#include "gate_view_points.h"
+#include "gate_ship_bodies.h"
+#include "gate_gate_sweep.h"
+#include "gate_join.h"
 static int lua_flight_faults(lua_State *L) {
     char out[512];
     int n = accept_ui() ? lxf_status(out, sizeof(out)) : 0;
@@ -2304,10 +2751,150 @@ static int lua_stop(lua_State *L) {
     p_lua_pushnumber(L, x4gate_stop());
     return 1;
 }
+static int gate_play_mode, read_local_fast;
+static int lua_play_mode(lua_State *L) {
+    gate_play_mode = 1;
+    p_lua_pushnumber(L, 1);
+    return 1;
+}
+static int lua_fast_reads(lua_State *L) {
+    read_local_fast = 1;
+    p_lua_pushnumber(L, 1);
+    return 1;
+}
+/* Render RNG split (presentation/render/render_rng.h twin): wraps GameRender::Move (VBI slot 10,
+ * 0xfb0180 at vtable slot 0x3ab1280) so rendering draws from a private RNG word instead of the
+ * simulation's TLS RNG word. Uses the existing rid_ui_game_render_move site pin in gate_sites.h. */
+#define LX_RENDER_RNG_MOVE_VA  0xfb0180u
+#define LX_RENDER_RNG_ENTRY_VA 0x3ab1280u
+#define LX_RENDER_RNG_DOMAIN   0x52454e444552524eULL
+typedef void (*lx_render_rng_fn)(void *self);
+static volatile LONG lx_rrng_active;
+static int lx_rrng_mode, lx_rrng_installed, lx_rrng_restored;
+static uint64_t lx_rrng_state, lx_rrng_calls;
+static const char *lx_rrng_stage = "idle";
+static int lx_render_rng_pins(void) {
+    if (!image) {
+        return 0;
+    }
+    uintptr_t entry = 0;
+    if (!gate_read_local(LX(LX_RENDER_RNG_ENTRY_VA), &entry, 8) ||
+        entry != (uintptr_t)x4_linux_va(LX_RENDER_RNG_MOVE_VA)) {
+        return 0;
+    }
+    return hash_ok(LX(LX_RENDER_RNG_MOVE_VA), 0x70u,
+                   "fa4b6b5d88d285cb39eb2160f8382cb54b1b2b4e2578a5d9613c8fc0a4c9b59b");
+}
+static int lx_render_rng_swap(void *expected, void *value) {
+    unsigned char *slot = LX(LX_RENDER_RNG_ENTRY_VA);
+    uintptr_t page = (uintptr_t)slot & ~(uintptr_t)(GATE_PAGE - 1u);
+    if (mprotect((void *)page, GATE_PAGE, PROT_READ | PROT_WRITE)) {
+        return 0;
+    }
+    void *cur = expected;
+    int ok = __atomic_compare_exchange_n((void *volatile *)slot, &cur, value, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    mprotect((void *)page, GATE_PAGE, PROT_READ);
+    return ok;
+}
+static void lx_render_rng_move(void *self) {
+    lx_render_rng_fn orig = (lx_render_rng_fn)(void *)LX(LX_RENDER_RNG_MOVE_VA);
+    uint64_t *word = gate_tls_rng(gate_tls_self());
+    uint64_t saved = word ? *word : 0;
+    int split = lx_rrng_mode == 1 && word != NULL;
+    ++lx_rrng_calls;
+    if (split) {
+        *word = lx_rrng_state;
+    }
+    InterlockedExchange(&lx_rrng_in_slot, 1);
+    orig(self);
+    InterlockedExchange(&lx_rrng_in_slot, 0);
+    if (split) {
+        lx_rrng_state = *word;
+        *word = saved;
+    }
+}
+static int lx_render_rng_arm(int mode) {
+    if (lx_rrng_installed) {
+        return stats.active && mode == lx_rrng_mode;
+    }
+    if ((mode != 1 && mode != 2) || !stats.active || (boot_mode && boot_phase) || stats.issued || !accept_ui() ||
+        !lx_render_rng_pins()) {
+        lx_rrng_stage = "pins";
+        return 0;
+    }
+    lx_rrng_state = lockstep_seed(LX_RENDER_RNG_DOMAIN, 0, 0, 0, 0, 0);
+    lx_rrng_mode = mode;
+    lx_rrng_calls = 0;
+    if (!lx_render_rng_swap((void *)LX(LX_RENDER_RNG_MOVE_VA), (void *)lx_render_rng_move)) {
+        lx_rrng_stage = "entry";
+        return 0;
+    }
+    lx_rrng_installed = 1;
+    lx_rrng_restored = 0;
+    lx_rrng_stage = "armed";
+    InterlockedExchange(&lx_rrng_active, 1);
+    return 1;
+}
+static void lx_render_rng_restore(void) {
+    InterlockedExchange(&lx_rrng_active, 0);
+    if (!lx_rrng_installed) {
+        lx_rrng_restored = 1;
+        return;
+    }
+    lx_rrng_restored = lx_render_rng_swap((void *)lx_render_rng_move, (void *)LX(LX_RENDER_RNG_MOVE_VA));
+    if (lx_rrng_restored) {
+        lx_rrng_installed = 0;
+    }
+}
+static int lua_render_rng_split(lua_State *L) {
+    size_t length = 0;
+    const char *mode = p_lua_tolstring(L, 1, &length);
+    int m = mode && length == 5 && !memcmp(mode, "split", 5)     ? 1
+            : mode && length == 7 && !memcmp(mode, "observe", 7) ? 2
+                                                                 : 0;
+    p_lua_pushnumber(L, m && lx_render_rng_arm(m) ? 1 : 0);
+    return 1;
+}
+static int lua_render_rng_split_status(lua_State *L) {
+    char out[256];
+    int n = snprintf(out, sizeof(out),
+                     "mode=%s stage=%s installed=%d restored=%d calls=%llu",
+                     lx_rrng_mode == 1 ? "split" : lx_rrng_mode == 2 ? "observe" : "off",
+                     lx_rrng_stage, lx_rrng_installed, lx_rrng_restored,
+                     (unsigned long long)lx_rrng_calls);
+    p_lua_pushlstring(L, out, n > 0 && (size_t)n < sizeof(out) ? (size_t)n : 0u);
+    return 1;
+}
 static int lua_platform(lua_State *L) {
     p_lua_pushlstring(L, "linux", 5);
     return 1;
 }
+static int lua_x4_build(lua_State *L) {
+    const x4_linux_build_info *b = x4_linux_current();
+    p_lua_pushnumber(L, (double)b->number);
+    p_lua_pushlstring(L, b->name, strlen(b->name));
+    p_lua_pushnumber(L, (double)x4_unmapped);
+    p_lua_pushnumber(L, (double)x4_unmapped_first);
+    p_lua_pushnumber(L, (double)x4_unmapped_back);
+    p_lua_pushnumber(L, (double)x4_unmapped_back_first);
+    p_lua_pushnumber(L, 0.0);
+    p_lua_pushlstring(L, "", 0);
+    return 8;
+}
+#ifdef X4_RUST_BRIDGE
+static int lua_perf_status(lua_State *L) {
+    char text[1400];
+    text[0] = 0;
+    int n = x4perf_format_status(text, sizeof(text));
+    if (n > 0) {
+        size_t len = (size_t)n < sizeof(text) ? (size_t)n : sizeof(text) - 1u;
+        p_lua_pushlstring(L, text, len);
+    } else {
+        p_lua_pushlstring(L, "", 0);
+    }
+    return 1;
+}
+#endif
 /* Why the last start/boot refused (code 11): file, maps, tls, elf, segments, a site name, call. */
 static int lua_verify_stage(lua_State *L) {
     p_lua_pushlstring(L, verify_stage, strlen(verify_stage));
@@ -2330,6 +2917,7 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     RESOLVE(lua_pushcclosure);
 #undef RESOLVE
     p_lua_rawseti = (void *)dlsym(RTLD_DEFAULT, "lua_rawseti");
+    p_lua_touserdata = (void *)dlsym(RTLD_DEFAULT, "lua_touserdata");
     p_lua_createtable(L, 0, 16);
 #define METHOD(name)                      \
     p_lua_pushcclosure(L, lua_##name, 0); \
@@ -2349,12 +2937,219 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(relay_host);
     METHOD(lookahead);
     METHOD(lookahead_status);
+    METHOD(first_wait);
+    METHOD(lookahead_adaptive);
+    METHOD(adaptive_forward);
+    METHOD(adaptive_status);
+    METHOD(adaptive_plan);
+    METHOD(bulk_lane);
+    METHOD(tick_dynamic);
+    METHOD(tick_test_load);
+    METHOD(tick_dynamic_status);
+    METHOD(tick_now);
+    METHOD(pace_debt);
+    METHOD(pace_status);
+    METHOD(virtual_players_status);
+    METHOD(pilot_slots_max);
+    METHOD(pilot_slots_status);
+    METHOD(pilot_slots_pins);
+    METHOD(pilot_slots_post);
+    METHOD(pilot_first_stores);
+    METHOD(pilot_seat_vector);
+    METHOD(pilot_seat_settle);
+    METHOD(pilot_seat_live_pose);
+    METHOD(pilot_slots_registry);
+    METHOD(pilot_inputs);
+    METHOD(pilot_capture);
+    METHOD(pilot_apply);
+    METHOD(pilot_absent);
+    METHOD(pilot_inputs_status);
+    METHOD(pilot_inputs_frame);
+    METHOD(pilot_pending);
+    METHOD(pilot_stock);
+    METHOD(pilot_stock_pins);
+    METHOD(pilot_stock_capture);
+    METHOD(pilot_stock_apply);
+    METHOD(pilot_stock_frame);
+    METHOD(pilot_stock_status);
+    METHOD(pilot_stock_cursor);
+    METHOD(pilot_stock_inject);
+    METHOD(pilot_stock_local);
+    METHOD(pilot_input_bank);
+    METHOD(pilot_why);
+    METHOD(pilot_present);
+    METHOD(pilot_present_status);
+    METHOD(pilot_present_pause);
+    METHOD(pilot_present_resume);
+    METHOD(pilot_present_walk_hud);
+    METHOD(pilot_present_sound);
+    METHOD(player_sound_status);
+    METHOD(pilot_fire);
+    METHOD(pilot_fire_stock);
+    METHOD(pilot_fire_frame);
+    METHOD(pilot_fire_guns);
+    METHOD(pilot_fire_status);
+    METHOD(pilot_aim);
+    METHOD(pilot_aim_script);
+    METHOD(pilot_aim_status);
+    METHOD(pilot_early);
+    METHOD(pilot_early_status);
+    /* Slice 2D-4: UI replay, guard, codes, reload hold, trade, build, missions, faction, inventory. */
+    METHOD(ui_replay_pins);
+    METHOD(ui_replay);
+    METHOD(ui_replay_take);
+    METHOD(ui_replay_stage);
+    METHOD(ui_replay_push);
+    METHOD(ui_replay_lua);
+    METHOD(ui_replay_local);
+    METHOD(ui_replay_bypass);
+    METHOD(ui_replay_result);
+    METHOD(ui_replay_fail);
+    METHOD(ui_replay_split);
+    METHOD(stop_held);
+    METHOD(ui_replay_ref);
+    METHOD(ui_replay_resolve);
+    METHOD(ui_replay_saved);
+    METHOD(ui_replay_queue_run);
+    METHOD(ui_replay_queue_seen);
+    METHOD(ui_replay_queue_index);
+    METHOD(ui_replay_ship_refused);
+    METHOD(ui_replay_frame);
+    METHOD(ui_replay_status);
+    METHOD(ui_replay_refusals);
+    METHOD(ui_replay_missile_hold);
+    METHOD(ui_guard_pins);
+    METHOD(ui_guard);
+    METHOD(ui_guard_status);
+    METHOD(ui_guard_refusals);
+    METHOD(ui_compslot);
+    METHOD(ui_compslot_talk);
+    METHOD(ui_compslot_seat_hint);
+    METHOD(ui_compslot_picker);
+    METHOD(pilot_suited);
+    METHOD(ui_reload_hold);
+    METHOD(ui_reload_leave);
+    METHOD(ended_note);
+    METHOD(ui_bulk);
+    METHOD(ui_bulk_hold);
+    METHOD(ui_bulk_count);
+    METHOD(ui_bulk_take);
+    METHOD(ui_bulk_commit);
+    METHOD(ui_bulk_release);
+    METHOD(ui_bulk_part);
+    METHOD(ui_bulk_event_ok);
+    METHOD(ui_bulk_sweep);
+    METHOD(ui_bulk_status);
+    METHOD(ui_plan_events);
+    METHOD(ui_codes);
+    METHOD(ui_codes_status);
+    METHOD(ui_trade_pins);
+    METHOD(ui_trade_subject);
+    METHOD(ui_trade_run);
+    METHOD(ui_trade_scope);
+    METHOD(ui_trade_scope_end);
+    METHOD(ui_trade_money);
+    METHOD(ui_trade_account);
+    METHOD(ui_trade_frame);
+    METHOD(ui_trade_status);
+    METHOD(ui_build_long);
+    METHOD(ui_build);
+    METHOD(ui_build_add);
+    METHOD(ui_build_flush);
+    METHOD(ui_build_part);
+    METHOD(ui_build_step);
+    METHOD(ui_build_lua_done);
+    METHOD(ui_build_plan);
+    METHOD(ui_build_planned);
+    METHOD(ui_build_frame);
+    METHOD(ui_build_status);
+    METHOD(ui_build_refusals);
+    METHOD(ui_build_sweep);
+    METHOD(ui_build_sent);
+    METHOD(ui_build_transfer);
+    METHOD(ui_missions);
+    METHOD(ui_missions_push);
+    METHOD(ui_missions_run);
+    METHOD(ui_missions_cue_ref);
+    METHOD(ui_missions_cue_resolve);
+    METHOD(ui_missions_frame);
+    METHOD(ui_missions_state);
+    METHOD(ui_missions_status);
+    METHOD(ui_missions_rows);
+    METHOD(ui_faction_pins);
+    METHOD(ui_faction);
+    METHOD(ui_faction_part);
+    METHOD(ui_faction_run);
+    METHOD(ui_faction_frame);
+    METHOD(ui_faction_state);
+    METHOD(ui_faction_status);
+    METHOD(ui_faction_refusals);
+    METHOD(ui_faction_view);
+    METHOD(player_settings);
+    METHOD(ui_inventory);
+    METHOD(ui_inventory_scope);
+    METHOD(ui_inventory_player);
+    METHOD(ui_inventory_kinds);
+    METHOD(ui_inventory_status);
+    /* Slice 2D-4: pilot_death, pilot_join, and hot-join session handover. */
+    METHOD(pilot_death);
+    METHOD(pilot_death_frame);
+    METHOD(pilot_death_cause);
+    METHOD(pilot_death_ship);
+    METHOD(pilot_death_suit);
+    METHOD(pilot_death_home);
+    METHOD(pilot_death_range);
+    METHOD(pilot_death_out);
+    METHOD(pilot_death_status);
+    METHOD(pilot_suit_wares);
+    METHOD(pilot_slot_made);
+    METHOD(pilot_ship);
+    METHOD(shared_listeners);
+    METHOD(shared_chains);
+    METHOD(shared_kinds);
+    METHOD(autopilot_handover);
+    METHOD(computer_forward);
+    METHOD(pilot_handover);
+    METHOD(pilot_abort);
+    METHOD(pilot_absent_state);
+    METHOD(pilot_absent_restore);
+    METHOD(pilot_join_park_at);
+    METHOD(pilot_players_state);
+    METHOD(pilot_join_state);
+    METHOD(pilot_join_in_window);
+    METHOD(pilot_join_slotk_quats);
+    METHOD(pilot_join_slotk_words);
+    METHOD(pilot_dump);
+    METHOD(pilot_join_status);
+    METHOD(join_arm);
+    METHOD(join_result);
+    METHOD(join_load);
+    METHOD(join_handover);
+    METHOD(join_base);
+    METHOD(join_lua);
+    METHOD(join_lua_state);
+    METHOD(join_status);
+    METHOD(join_unpaired);
+    METHOD(join_t1_row);
+    METHOD(join_shape_at);
+    METHOD(join_avdc_at);
+    METHOD(traffic_active_state);
+    METHOD(traffic_active_restore);
+    METHOD(traffic_quiet_at);
+    METHOD(traffic_pass_status);
     METHOD(sync_view);
     METHOD(peer_links);
     METHOD(peer_status);
     METHOD(wire_crypto);
     METHOD(wire_crypto_status);
+    METHOD(play_mode);
+    METHOD(fast_reads);
+    METHOD(render_rng_split);
+    METHOD(render_rng_split_status);
+    METHOD(parked);
+    METHOD(parked_status);
     METHOD(platform);
+    METHOD(x4_build);
     METHOD(verify_stage);
     METHOD(world_motion_config);
     METHOD(world_motion_capture);
@@ -2396,6 +3191,7 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(saved_identity);
     METHOD(path_determinism);
     METHOD(path_determinism_status);
+    METHOD(path_determinism_restamp);
     METHOD(path_budget);
     METHOD(path_budget_status);
     METHOD(region_rng);
@@ -2414,8 +3210,42 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(pass_stride);
     METHOD(actor_rng_all);
     METHOD(actor_rng_all_status);
+    METHOD(actor_rng_ml);
+    METHOD(actor_rng_ml_status);
     METHOD(actor_rng_rows);
     METHOD(actor_rng_row);
+    METHOD(move_rng);
+    METHOD(move_rng_status);
+    METHOD(move_rng_rows);
+    METHOD(move_rng_row);
+    METHOD(turret_boot);
+    METHOD(turret_boot_status);
+    METHOD(view_events);
+    METHOD(view_events_status);
+    METHOD(nav_local_hold);
+    METHOD(nav_local_hold_status);
+    METHOD(nav_local_hold_rows);
+    METHOD(ship_sound_rng);
+    METHOD(ship_sound_rng_status);
+    METHOD(present_rng);
+    METHOD(present_rng_status);
+    METHOD(present_rng_row);
+    METHOD(present_rng_trace);
+    METHOD(view_points);
+    METHOD(view_points_frame);
+    METHOD(view_points_status);
+    METHOD(view_points_rows);
+    METHOD(view_points_row);
+    METHOD(view_points_triggers);
+    METHOD(view_points_ui);
+    METHOD(view_points_source);
+    METHOD(view_points_mask);
+    METHOD(view_present);
+    METHOD(view_points_max);
+    METHOD(ship_bodies);
+    METHOD(ship_bodies_status);
+    METHOD(gate_sweep);
+    METHOD(gate_sweep_status);
     METHOD(player_timer);
     METHOD(player_timer_status);
     METHOD(tempzone_order);
@@ -2509,6 +3339,9 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(gravidar_key);
     METHOD(gravidar_time);
     METHOD(gravidar_key_status);
+    METHOD(gravidar_overlap);
+    METHOD(gravidar_overlap_status);
+    METHOD(oos_stride_status);
     METHOD(gravidar);
     METHOD(ai_schedule);
     METHOD(ai_schedule_status);
@@ -2599,9 +3432,21 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(fp_attack_watch);
     METHOD(fp_attack_status);
     METHOD(fp_attack_row);
+#ifdef X4_RUST_BRIDGE
+    METHOD(perf_status);
+    p_lua_pushcclosure(L, (lua_CFunction)x4_linux_lua_selftest, 0);
+    p_lua_setfield(L, -2, "selftest");
+    p_lua_pushcclosure(L, (lua_CFunction)x4gate_lua_steam_rich_presence, 0);
+    p_lua_setfield(L, -2, "steam_rich_presence");
+    p_lua_pushcclosure(L, (lua_CFunction)x4gate_lua_steam_rich_presence_clear, 0);
+    p_lua_setfield(L, -2, "steam_rich_presence_clear");
+#endif
 #undef METHOD
     return 1;
 }
+#ifdef X4_RUST_BRIDGE
+#include "rust_bridge_linux.h"
+#endif
 #ifdef GATE_LINUX_TEST
 /* Test build only (x4lan_gate_test.so from tools/dev/check_lockstep_gate_linux.py,
  * never packaged): the same gate on a caller-owned fake image. exe NULL skips the

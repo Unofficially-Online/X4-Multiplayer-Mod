@@ -7,6 +7,7 @@ use core::ffi::CStr;
 use x4::Address;
 use x4::Row;
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 
 // admit/ (cx-scripts)
 use super::admit::world;

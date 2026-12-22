@@ -65,7 +65,7 @@ static uint64_t *interrupt_rng(void) {
     return gate_tls_rng(gate_tls_self());
 }
 static int script_rng_slot_swap(unsigned rva, void *expected, void *value) {
-    return gate_data_swap64(image + rva, (uint64_t)(uintptr_t)expected, (uint64_t)(uintptr_t)value);
+    return gate_data_swap64(X4P(rva), (uint64_t)(uintptr_t)expected, (uint64_t)(uintptr_t)value);
 }
 /* The script's name, a libstdc++ string, and its hash: the same characters and hash as Windows. */
 static uint64_t ai_script_with(npc_reader read, void *context, char text[96]) {
@@ -121,19 +121,19 @@ static int md_timed_pinned(void) {
     return 1;
 }
 static int md_timed_swap(unsigned i, unsigned __int128 expected, unsigned __int128 value) {
-    return gate_code_swap128(image + (md_timed_site[i] & ~15u), expected, value);
+    return gate_code_swap128(X4P(md_timed_site[i] & ~15u), expected, value);
 }
 /* Original and patched block of site i. */
 static int md_timed_prepare(unsigned i) {
     const uint32_t site = md_timed_site[i], at = site & 15u;
-    unsigned char *call = image + site, bytes[16];
+    unsigned char *call = X4P(site), bytes[16];
     int32_t rel;
-    memcpy(bytes, image + (site & ~15u), 16);
+    memcpy(bytes, X4P(site & ~15u), 16);
     if (call[0] != 0xe8) {
         return 0;
     }
     memcpy(&rel, call + 1, 4);
-    if ((uintptr_t)(call + 5) + (intptr_t)rel != (uintptr_t)(image + MD_TIMED_CHECK)) {
+    if ((uintptr_t)(call + 5) + (intptr_t)rel != (uintptr_t)X4P(MD_TIMED_CHECK)) {
         return 0;
     }
     if (at <= 11) {
@@ -155,7 +155,7 @@ static int md_timed_prepare(unsigned i) {
         bytes[at - 3] = 0xe9;
         memcpy(bytes + at - 2, &rel, 4);
     }
-    memcpy(&md_timed_original[i], image + (site & ~15u), 16);
+    memcpy(&md_timed_original[i], X4P(site & ~15u), 16);
     memcpy(&md_timed_patched[i], bytes, 16);
     return 1;
 }
@@ -269,13 +269,13 @@ static int script_rng_arm(int mode, unsigned mask, int rows, unsigned options) {
         goto refuse;
     }
     if ((mask & SCRIPT_RNG_MD) &&
-        !(script_rng_cue_installed = script_rng_slot_swap(SCRIPT_RNG_CUE_SLOT, image + SCRIPT_RNG_CUE_HANDLER,
+        !(script_rng_cue_installed = script_rng_slot_swap(SCRIPT_RNG_CUE_SLOT, X4P(SCRIPT_RNG_CUE_HANDLER),
                                                           (void *)script_rng_cue_event))) {
         goto refuse;
     }
     if ((mask & SCRIPT_RNG_AI) &&
         !(script_rng_stack_installed = script_rng_slot_swap(
-                  SCRIPT_RNG_STACK_SLOT, image + SCRIPT_RNG_STACK_HANDLER, (void *)script_rng_stack_event))) {
+                  SCRIPT_RNG_STACK_SLOT, X4P(SCRIPT_RNG_STACK_HANDLER), (void *)script_rng_stack_event))) {
         goto refuse;
     }
     npc_exec_installed = 1;

@@ -3,7 +3,8 @@
 //! status. X4's functions are called through the table gsw_fn (set by the kept C pins, or a test). X4's functions,
 //! the pins and the vtable swaps stay C (c_kept_fns.h, c_kept.h).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
-use x4::c::{CRITICAL_SECTION, Opaque, Volatile, c_char, c_int, c_long, c_uint};
+use x4::c::{CRITICAL_SECTION, Opaque, Volatile, c_char, c_int, c_uint};
+use crate::win_ffi::c_long;
 use x4::{Address, CText};
 
 use super::crossings_hand::hand_over;

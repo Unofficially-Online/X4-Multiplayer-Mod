@@ -2,9 +2,10 @@
 use core::ffi::CStr;
 
 use x4::c::{
-    CRITICAL_SECTION, CVar, LargeInteger, Opaque, Volatile, Word, c_char, c_int, c_long, c_uint,
+    CRITICAL_SECTION, CVar, LargeInteger, Opaque, Volatile, Word, c_char, c_int, c_uint,
     flag as truth, refer, void,
 };
+use crate::win_ffi::c_long;
 use x4::data::nav_octree::proposed::function as octree_fn;
 use x4::data::nav_octree_builder::proposed::function as make_fn;
 use x4::data::nav_octree_cache::{self, function as cache_fn, proposed::function as native};

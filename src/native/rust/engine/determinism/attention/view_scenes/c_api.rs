@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{
     character_virtual, first_person_controller, highway, movement_controller, physics, physics_scene, zone,
 };

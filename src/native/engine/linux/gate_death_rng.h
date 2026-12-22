@@ -30,6 +30,11 @@ static void lxd_listener(void *self, void *source, unsigned reason, void *killer
     uint64_t *word = gate_tls_rng(gate_tls_self());
     if (stats.active && boot_phase == 3 && source == self && GetCurrentThreadId() == ui_thread &&
         isfinite(time) && word && gate_read_local((unsigned char *)self + 8, &runtime, 8)) {
+        uint64_t killer_id = 0;
+        if (killer) {
+            gate_read_local((unsigned char *)killer + 8, &killer_id, 8);
+        }
+        lx_pdeath_cause_note(stats.issued, runtime, reason, killer_id);
         key = world_identity_key(runtime, &klass);
     }
     if (!key) {

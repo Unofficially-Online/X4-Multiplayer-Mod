@@ -246,8 +246,8 @@ pub fn call_length(spec: &[u8], data: &[u8]) -> u32 {
 }
 
 /// Notify both preview counters only when the outermost UI move starts or finishes.
-fn preview_boundary(depth: core::ffi::c_long, entering: bool, update: impl FnOnce(i32)) -> bool {
-    if depth != core::ffi::c_long::from(entering) {
+fn preview_boundary(depth: crate::win_ffi::c_long, entering: bool, update: impl FnOnce(i32)) -> bool {
+    if depth != crate::win_ffi::c_long::from(entering) {
         return false;
     }
     update(i32::from(entering));

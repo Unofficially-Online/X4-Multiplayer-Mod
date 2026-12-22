@@ -37,8 +37,10 @@ probe's Lua state). OUT/play-recipe.json records the recipe; x4ls join rebuilds 
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -98,7 +100,7 @@ MIXED_PLATFORM_SETS = ("native_gate_fp_redirect='redirect'", 'native_gate_fp_red
                        'native_gate_ik_wrap=true', "native_gate_body1_mass='fallback'", 'native_gate_ik_step=true',
                        'native_gate_nav_rng=true', 'native_gate_nav_initial_refresh=true',
                        'native_gate_attention_rng=true', 'native_gate_attention_initial_refresh=true',
-                       'native_gate_shape_rng=true', 'native_gate_shape_initial_refresh=true', "native_gate_shape_refresh='view'",
+                       'native_gate_shape_rng=true', 'native_gate_shape_initial_refresh=true',
                        'native_gate_radar_rng=true', 'native_gate_radar_initial_refresh=true',
                        'native_gate_steer_roll=true',   # Linux-only like ik_wrap (abee54ed: the roll alignment in MSVC's order)
                        'native_gate_avoid_angle=true',  # Linux-only (01133ea9: the avoidance's evasion angles by folded 1/pi, 2/pi)
@@ -111,7 +113,6 @@ MIXED_PLATFORM_SETS = ("native_gate_fp_redirect='redirect'", 'native_gate_fp_red
                        'native_gate_path_budget=100',     # a Windows default already: without it the Linux bundle's pathing round robin ran by
                                                           # the clock, and every moving ship's motion parted by tick 30 (W37a against lx78a,
                                                           # 9,988 objects; W39c, Windows without it, equal to lx78a)
-                       "native_gate_sound_rng='split'",   # a Windows default already: Linux sound starts drew from the scripts' words
                        "native_gate_death_rng='all'",     # a Windows default already: wreck drift keyed by ship (linux/gate_death_rng.h;
                                                           # W67 against lx94a, 22 Nov: a Kha'ak wreck drifted apart and 12 fighters
                                                           # aiming at it turned 1e-4 apart at tick 77)
@@ -130,43 +131,258 @@ MIXED_PLATFORM_SETS = ("native_gate_fp_redirect='redirect'", 'native_gate_fp_red
                        "native_gate_bullet_cadence='every'")  # a Windows default already: every bullet hit-tested every frame
                                                           # (linux/gate_bullet_cadence.h; W88 against lx117a, 22 Nov: two fighters'
                                                           # targets 4 cm apart at 609, the camera-paced tests on Linux)
-# The Windows host's own part of --mixed-platform (not a Linux bundle option): Windows defaults whose Linux twin is not there
-# yet, off so that both sides run the same code. Empty from contact_orient's twin (linux/gate_contact_orient.h) to 27 Nov.
-MIXED_PLATFORM_WINDOWS_SETS = ('native_gate_actor_rng_ml=false',  # the Linux all-ship scope keys ShipSmall and ShipExtraLarge only
-                                                                   # (linux/gate_actor_all.h): medium and large ships' draws would part
-                               'native_gate_anim_clock=false',    # no Linux twin of presentation/render/anim_clock.h
-                               'native_gate_anim_clock_present=false',  # its switch (a default that needs the clock)
-                               'native_gate_anim_clock_rest=false',
-                               'native_gate_anim_load=false',     # no Linux twin of presentation/render/anim_load.h
-                               'native_gate_present_rng=false',   # no Linux twin of determinism/random/present_rng.h
-                               'native_gate_nav_search=false',    # no Linux twin of determinism/navigation/nav_search.h
-                               'native_gate_hazard_check=false',  # no Linux twin of determinism/scripts/hazard_check.h
-                               'native_gate_seta=false',          # no Linux twin of session/seta.h: the Linux gate keeps speed 1
-                               'native_gate_mission_waypoint=false',  # no Linux twin of players/missions/mission_waypoint.h
-                               'native_gate_engine_event=false',  # no Linux twin of determinism/scripts/engine_event.h
-                               'native_gate_offer_discovery=false',  # no Linux twin of players/missions/offer_discovery.h
-                               'native_gate_offer_monitor=false',  # no Linux twin (players/missions/ui_missions.h UIMIS_C_OFFER)
-                               'native_gate_shared_chains=false',  # no Linux twin (players/slots/pilot_death.h chains)
-                               'native_gate_shared_groups=false',  # no Linux twin (players/missions/mission_owners.h groups)
-                               'native_gate_conversation_ends=false',  # no Linux twin (presentation/ui/replay/conversation_owner.h ends)
-                               'native_gate_shared_kinds=false',  # no Linux twin (players/slots/pilot_death.h pvehk_now)
-                               'native_gate_faction_notices=false',  # no Linux twin (players/factions/faction_notices.h)
-                               'native_gate_ship_bodies=false',   # no Linux twin of determinism/attention/ship_bodies.h
-                               'native_gate_gate_sweep=false',    # no Linux twin of determinism/navigation/gate_sweep.h
-                               'native_gate_area_jobs_defer=false',  # no Linux twin (determinism/threads/area_jobs.h's deferred area job)
-                               'native_gate_tick_dynamic=false',  # no Linux twin (core/tick_rate.h: the Linux gate keeps one rate)
-                               'native_gate_faction_discover=false',  # no Linux twin (players/factions/faction_present.h fpres_discover)
-                               'native_gate_company_vision=false',  # no Linux twin (players/factions/faction_present.h company vision)
-                               # No Linux twin either; it only chooses the threads (the simulation of the inline mode
-                               # exactly), so it is off here because the Linux gate cannot arm it, not to keep the two sides
-                               # equal. A mixed run with it on the Windows side only: native_gate_path_parallel_test = {slot, ...}.
-                               'native_gate_path_parallel=false',
-                               'native_gate_path_keyed=false',    # in path_parallel's pass; of the simulation
-                               'native_gate_dock_path_group=false',  # in path_parallel's pass; of the simulation
-                               # The Gravidar pass beside the pathing pass ('shadow') moves where its events reach the queue: the
-                               # Linux gate (no twin) runs it where the serial pass does, so the Windows side must too.
-                               'native_gate_gravidar_overlap=false',
-                               'native_gate_gravidar_players=false')   # needs the overlap; no Linux twin
+# The Windows/shared part of --mixed-platform: Windows defaults whose Linux ELF64 twin is not yet armed, off on both sides
+# so that Windows/Proton clients and Native Linux hosts run the exact same simulation stack and produce an identical
+# tick-0 DEFAULTS_STACK digest (Bucket 1 client-local/platform-equivalent keys stay ON on Windows and are excluded from
+# DEFAULTS_STACK via D.CLIENT_LOCAL / D.PLATFORM_EQUIV in tools/dev/native_gate_defaults.lua).
+MIXED_PLATFORM_WINDOWS_SETS = (
+    # ---- Bucket 3: Digest / Census / Scheduler Alignment ----
+    'native_gate_world_hash_spread=false',
+    'native_gate_motion_digest=false',
+    'native_gate_seta=false',
+    'native_gate_gravidar_overlap=false',
+    'native_gate_gravidar_players=false',
+    'native_gate_gravidar_first=false',
+    'native_gate_gravidar_turn=false',
+    'native_gate_path_parallel=false',
+    'native_gate_path_keyed=false',
+    'native_gate_dock_path_group=false',
+    'native_gate_area_jobs_defer=false',
+    # ---- Bucket 3: Optional Gameplay / QoL ----
+    'native_gate_hit_claims=false',
+    'native_gate_cover_slots=false',
+    'native_gate_pilot_bomb=false',
+    'native_gate_pilot_travel=false',
+    'native_gate_autopilot_handover=false',
+    'native_gate_turret_assist=false',
+    'native_gate_dock_store=false',
+    'native_gate_engine_event=false',
+    'native_gate_player_settings_per_slot=false',
+    'native_gate_ui_plan_events=false',
+    # ---- Bucket 3: On-Foot / Interior Walking Stack ----
+    'native_gate_pilot_foot=false',
+    'native_gate_pilot_foot_bodies=false',
+    'native_gate_pilot_chair=false',
+    'native_gate_pilot_helm=false',
+    'native_gate_pilot_teleport=false',
+    'native_gate_pfslot_seed=false',
+    'native_gate_pfslot_settle=false',
+    'native_gate_ui_compslot=false',
+    'native_gate_fpc_seat=false',
+    'native_gate_talk_look=false',
+    # ---- Bucket 3: Multi-Player Missions / Offers / Own-Companies Stack ----
+    'native_gate_missions_per_player=false',
+    'native_gate_offer_discovery=false',
+    'native_gate_offer_monitor=false',
+    'native_gate_mission_waypoint=false',
+    'native_gate_shared_listeners=false',
+    'native_gate_shared_chains=false',
+    'native_gate_shared_groups=false',
+    'native_gate_shared_kinds=false',
+    'native_gate_conversation_ends=false',
+    'native_gate_faction_discover=false',
+    'native_gate_faction_notices=false',
+    'native_gate_company_vision=false',
+    # ---- Bucket 3: Map Refresh / Resync / Hot-Join Side Tables / Long-Session RID Recycle ----
+    'native_gate_map_fresh=false',
+    'native_gate_id_maps=false',
+    'native_gate_join_forced_ref=false',
+    'native_gate_join_anit=false',
+    'native_gate_runtime_ids_recycle=false',
+    # ---- Bucket 4 (Tier 4A, temporary until each ELF64 hook lands in src/native/engine/linux/) ----
+    'native_gate_solver_init=false',
+    'native_gate_load_steer=false',
+    'native_gate_load_keys=false',
+    'native_gate_view_cameras=false',
+    'native_gate_region_camera=false',
+    'native_gate_region_fields=false',
+    'native_gate_mass_traffic_camera=false',
+    'native_gate_effect_camera=false',
+    'native_gate_highway_camera=false',
+    'native_gate_highway_speed=false',
+    'native_gate_highway_players=false',
+    'native_gate_physics_scenes=false',
+    'native_gate_camera_context=false',
+    'native_gate_xs_camera=false',
+    'native_gate_traffic_views=false',
+    'native_gate_body_pose=false',
+    'native_gate_body_pose_refs=false',
+    'native_gate_map_specs=false',
+    'native_gate_tempzone_local=false',
+    'native_gate_tempzone_record=false',
+    'native_gate_region_pass_start=false',
+    'native_gate_timed_sweep=false',
+    'native_gate_fpc_base=false',
+    'native_gate_ctl_setpoint=false',
+    'native_gate_guidance_local=false',
+    'native_gate_runtime_ids_ui_elements=false',
+    'native_gate_ui_holds=false',
+    # ---- Bucket 4 (Tier 4B, temporary until each ELF64 hook lands in src/native/engine/linux/) ----
+    'native_gate_nav_search=false',
+    'native_gate_nav_player=false',
+    'native_gate_nav_octree=false',
+    'native_gate_anim_clock=false',
+    'native_gate_anim_clock_present=false',
+    'native_gate_anim_clock_rest=false',
+    'native_gate_anim_load=false',
+    'native_gate_anim_listeners=false',
+    'native_gate_shape_order=false',
+    'native_gate_character_play=false',
+    'native_gate_slot_walk=false',
+    'native_gate_macro_arena=false',
+    'native_gate_pick_order=false',
+    'native_gate_order_canon=false',
+    'native_gate_speech_game_time=false',
+    'native_gate_speak_timer=false',
+    'native_gate_speech_clock=false',
+    'native_gate_cutscene_ready=false',
+    'native_gate_hazard_check=false',
+    'native_gate_pilot_slots_player_attention=false',
+    'native_gate_pilot_slots_room_attention=false',
+)
+# Native Linux (ELF64 libx4lan_gate_64.so) play overlay overrides: disables Windows-only client-local / platform-equivalent
+# hooks (Bucket 1) plus any remaining unported simulation keys (shared with MIXED_PLATFORM_WINDOWS_SETS) while keeping the
+# full ported Native Linux gameplay stack armed (world_identities, serial_pathing, radar_serial/gravidar, script_rng,
+# render_rng_split, bullet_cadence, tick_dynamic, pilot_slots, pilot_stock, pilot_present, pilot_fire, pilot_aim,
+# pilot_death, ui_guard, ui_replay, ui_bulk_orders, ui_build_long, ui_codes, ui_reload_hold, runtime_ids + local,
+# lookahead, play_mode, fast_reads).
+LINUX_NATIVE_SETS = (
+    "native_gate_script_rng='key'",
+    "native_gate_path_transforms='sim'",
+    'native_gate_nested_actions=false',
+    'native_gate_tempzone_local=false',
+    'native_gate_crash_note=false',
+    'native_gate_step_watch=false',
+    'native_gate_world_record=false',
+    'native_gate_map_fresh=false',
+    'native_gate_world_hash_spread=false',
+    'native_gate_render_radar=false',
+    'native_gate_portable_math=false',        # provided by LD_PRELOAD=libx4mp_portable_math.so on Linux
+    'native_gate_exact_reciprocal=false',     # provided by LD_PRELOAD=libx4mp_portable_math.so on Linux
+    'native_gate_decimal=false',              # provided by LD_PRELOAD=libx4mp_portable_math.so on Linux
+    'native_gate_fp_env=false',
+    'native_gate_nav_search=false',
+    'native_gate_path_det_fast=false',
+    'native_gate_path_parallel=false',
+    'native_gate_path_lean=false',
+    'native_gate_path_stamp=false',
+    'native_gate_path_pass=false',
+    'native_gate_path_keyed=false',
+    'native_gate_dock_path_group=false',
+    'native_gate_gravidar_overlap=false',
+    'native_gate_gravidar_first=false',
+    'native_gate_gravidar_scanned=false',
+    'native_gate_gravidar_turn=false',
+    'native_gate_body_pose=false',
+    'native_gate_body_pose_refs=false',
+    'native_gate_player_settings_per_slot=false',
+    'native_gate_nav_player=false',
+    'native_gate_hazard_check=false',
+    'native_gate_solver_init=false',
+    'native_gate_tempzone_record=false',
+    'native_gate_region_pass_start=false',
+    'native_gate_view_cameras=false',
+    'native_gate_region_camera=false',
+    'native_gate_region_fields=false',
+    'native_gate_mass_traffic_camera=false',
+    'native_gate_effect_camera=false',
+    'native_gate_highway_camera=false',
+    'native_gate_highway_speed=false',
+    'native_gate_highway_players=false',
+    'native_gate_physics_scenes=false',
+    'native_gate_camera_context=false',
+    'native_gate_xs_camera=false',
+    'native_gate_traffic_views=false',
+    'native_gate_local_audio=false',
+    'native_gate_field_scan=false',
+    'native_gate_quiet_cells=false',
+    'native_gate_engine_event=false',
+    'native_gate_dock_store=false',
+    'native_gate_anim_clock=false',
+    'native_gate_anim_load=false',
+    'native_gate_anim_listeners=false',
+    'native_gate_macro_arena=false',
+    'native_gate_pick_order=false',
+    'native_gate_order_canon=false',
+    'native_gate_speech_game_time=false',
+    'native_gate_cutscene_ready=false',
+    'native_gate_speak_timer=false',
+    'native_gate_speech_clock=false',
+    'native_gate_shape_order=false',
+    'native_gate_character_play=false',
+    'native_gate_scope_flags=false',
+    'native_gate_physics_calls=false',
+    'native_gate_damage_ring=false',
+    'native_gate_desync_rings=false',
+    'native_gate_traffic_signal=false',
+    'native_gate_radar_walk=false',
+    'native_gate_radar_warm=false',
+    'native_gate_texture_find=false',
+    'native_gate_cache_prefetch=false',
+    'native_gate_holo_steponly=false',
+    'native_gate_pose_local=false',
+    'native_gate_cpu_home=false',
+    'native_gate_full_speed=false',
+    'native_gate_motion_digest=false',
+    'native_gate_seta=false',
+    'native_gate_cover_slots=false',
+    'native_gate_load_steer=false',
+    'native_gate_load_keys=false',
+    'native_gate_area_jobs_defer=false',
+    'native_gate_faction_discover=false',
+    'native_gate_faction_notices=false',
+    'native_gate_company_vision=false',
+    'native_gate_offer_discovery=false',
+    'native_gate_offer_monitor=false',
+    'native_gate_mission_waypoint=false',
+    'native_gate_shared_chains=false',
+    'native_gate_shared_groups=false',
+    'native_gate_shared_kinds=false',
+    'native_gate_conversation_ends=false',
+    'native_gate_nav_octree=false',
+    'native_gate_slot_walk=false',
+    'native_gate_pilot_slots_player_attention=false',
+    'native_gate_pilot_slots_room_attention=false',
+    'native_gate_map_specs=false',
+    'native_gate_fpc_base=false',
+    'native_gate_fpc_seat=false',
+    'native_gate_talk_look=false',
+    'native_gate_timed_sweep=false',
+    'native_gate_ctl_setpoint=false',
+    'native_gate_head_own=false',
+    'native_gate_pilot_present_walk_camera=false',
+    'native_gate_pilot_present_seat_camera=false',
+    'native_gate_pilot_present_hud_zone=false',
+    'native_gate_pilot_present_transit=false',
+    'native_gate_guidance_local=false',
+    'native_gate_pilot_foot=false',
+    'native_gate_pilot_foot_bodies=false',
+    'native_gate_pilot_aim_present=false',
+    'native_gate_pilot_bomb=false',
+    'native_gate_missions_per_player=false',
+    'native_gate_ui_compslot=false',
+    'native_gate_ui_holds=false',
+    'native_gate_ui_plan_events=false',
+    'native_gate_shared_listeners=false',
+    'native_gate_hit_claims=false',
+    'native_gate_pilot_travel=false',
+    'native_gate_autopilot_handover=false',
+    'native_gate_hud_weapons=false',
+    'native_gate_turret_assist=false',
+    'native_gate_pilot_chair=false',
+    'native_gate_pilot_helm=false',
+    'native_gate_pilot_teleport=false',
+    'native_gate_pfslot_seed=false',
+    'native_gate_pfslot_settle=false',
+    'native_gate_own_predict=false',
+    'native_gate_own_predict_hud=false',
+    'native_gate_own_throttle=false',
+    'native_gate_join_forced_ref=false',
+    'native_gate_join_anit=false',
+    'native_gate_runtime_ids_recycle=false',
+    'native_gate_runtime_ids_ui_elements=false',
+    'native_gate_id_maps=false',
+)
 NL = chr(10)
 
 
@@ -449,7 +665,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--snapshot', type=Path, required=True, help='the owned snapshot 005 save (save_009.xml.gz)')
     p.add_argument('--snapshot-sha', help='canonical session snapshot SHA-256 (when repacked locally with another zlib)')
-    p.add_argument('--gate-dll', type=Path, required=True)
+    p.add_argument('--gate-dll', type=Path, help='gate library: x4lan_gate_64.dll (Windows/Proton) or libx4lan_gate_64.so (native Linux)')
+    p.add_argument('--gate-so', type=Path, help='native Linux ELF64 libx4lan_gate_64.so (standalone or staged alongside --gate-dll)')
     p.add_argument('--out', type=Path, required=True, help='new overlay directory (its base goes to OUT.base)')
     p.add_argument('--players', type=int, default=2, help='2..8')
     p.add_argument('--mode', choices=('coop', 'factions'), default='coop')
@@ -501,6 +718,15 @@ def main(argv=None):
                    help='session.json (x4ls new-session; native_gate_session_start.py register): a session from any usable stock '
                         'start with per-player starts; --snapshot is its session save (a joiner: the join save)')
     args = p.parse_args(argv)
+    if args.gate_dll is None and args.gate_so is None:
+        p.error('one of --gate-dll or --gate-so is required')
+    primary_gate = (args.gate_dll or args.gate_so).resolve()
+    is_native_so = (args.gate_dll is None) or (primary_gate.suffix.lower() == '.so')
+    extra_gate_so = args.gate_so.resolve() if (args.gate_dll is not None and args.gate_so is not None) else None
+    if extra_gate_so is None and not is_native_so and os.environ.get('X4ONLINE_PLATFORM', '').strip().lower() == 'linux-native':
+        env_so = os.environ.get('X4ONLINE_NATIVE_GATE_SO', '').strip()
+        if env_so and Path(env_so).is_file():
+            extra_gate_so = Path(env_so).resolve()
     session_data = None
     if args.session:
         session_data = json.loads(args.session.read_text(encoding='utf-8'))
@@ -523,14 +749,16 @@ def main(argv=None):
         if path.exists():
             raise SystemExit(f'exists: {path} (overlays are frozen; pick a new --out)')
     end = window_end(args.minutes)
-    save_ticks = save_every_ticks(args.save_every, args.mixed_platform, opened)
+    native_linux_mode = is_native_so or os.environ.get('X4ONLINE_PLATFORM', '').strip().lower() == 'linux-native'
+    mixed_platform = args.mixed_platform or native_linux_mode
+    save_ticks = save_every_ticks(args.save_every, mixed_platform, opened)
     if args.save_keep < 1:
         raise SystemExit('--save-keep: at least 1')
     coverage = ['--coverage', str(args.coverage), '--coverage-list', args.coverage_list.resolve()] if args.coverage else []
     if args.coverage and args.coverage_from:
         coverage += ['--coverage-from', str(args.coverage_from)]
     join_base, sets = [], list(args.set)
-    rule = seta_rule(args.seta, args.mixed_platform, sets)
+    rule = seta_rule(args.seta, mixed_platform, sets)
     sets += seta_set(rule)
     relations = relations_rule(args.relations, args.mode)
     if args.companies and args.mode != 'factions':
@@ -544,9 +772,12 @@ def main(argv=None):
         replay_plans.check_sets(sets)
     except replay_plans.PlanError as e:
         raise SystemExit(str(e))
-    if args.mixed_platform:
+    if mixed_platform:
         named = {t.replace(' ', '').split('=', 1)[0] for t in sets}
         sets += [t for t in MIXED_PLATFORM_SETS + MIXED_PLATFORM_WINDOWS_SETS if t.split('=', 1)[0] not in named]
+    if native_linux_mode:
+        named = {t.replace(' ', '').split('=', 1)[0] for t in sets}
+        sets += [t for t in LINUX_NATIVE_SETS if t.split('=', 1)[0] not in named]
     if joinable:
         sys.path.insert(0, str(DEV))
         import native_gate_join_overlays as join_overlays
@@ -573,17 +804,19 @@ def main(argv=None):
         # SHOOT also writes the session's last shot time where the joiner's load reset it (native_gate_join_shoot_far,
         # x4mods-28): the weapon load delivers an AmmoChangedEvent that sets an engaging gun's last shot to the load clock, so
         # the joiner's gun held fire (hj24, T=681: apart from 686); ca1 with it at T=677: equal to the end, 0 desyncs.
-        if not any(t.replace(' ', '').startswith('native_gate_join_shoot_far=') for t in sets):
-            sets = sets + ['native_gate_join_shoot_far=true']
-        sets = join_overlays.default_sets(join_overlays.ids_sets(join_overlays.refresh_sets(join_overlays.precise_sets(sets))))
+        if not mixed_platform:
+            if not any(t.replace(' ', '').startswith('native_gate_join_shoot_far=') for t in sets):
+                sets = sets + ['native_gate_join_shoot_far=true']
+            sets = join_overlays.default_sets(join_overlays.ids_sets(join_overlays.refresh_sets(join_overlays.precise_sets(sets))))
     snap_sha_arg = ['--snapshot-sha', args.snapshot_sha] if args.snapshot_sha else []
-    step('base', [DEV / 'build_native_gate_overlay.py', '--mode', 'battle', '--gate-dll', args.gate_dll.resolve(),
-                  '--snapshot', args.snapshot.resolve(), *snap_sha_arg, '--session-clients', *join_base, '--out', base, *coverage])
+    stage_so_arg = ['--stage-gate-so', extra_gate_so] if extra_gate_so else []
+    step('base', [DEV / 'build_native_gate_overlay.py', '--mode', 'battle', '--gate-dll', primary_gate,
+                  *stage_so_arg, '--snapshot', args.snapshot.resolve(), *snap_sha_arg, '--session-clients', *join_base, '--out', base, *coverage])
     if session_data and not joiner:   # a joiner's base boots the join save (its package carries the session's state)
         bind_session_save(base, args.snapshot, session_data, snapshot_sha=args.snapshot_sha)
     elif session_data:                           # ...with the session's own fixture and watch list
         bind_session_joiner(base, session_data)
-    cmd = [DEV / 'native_gate_players.py', 'overlay', '--base', base, '--out', out, '--gate-dll', args.gate_dll.resolve(),
+    cmd = [DEV / 'native_gate_players.py', 'overlay', '--base', base, '--out', out, '--gate-dll', primary_gate,
            '--probe', DEV / 'native_gate_probe.lua', '--players', str(args.players), '--mode', args.mode, '--source', 'stock',
            '--defaults-only', '--set', f'native_gate_pilot_window={{{WINDOW_START},{end}}}']   # --defaults-only takes no --window
     if relations:
@@ -622,20 +855,29 @@ def main(argv=None):
         cmd += ['--session', args.session.resolve()] + (['--session-joiner'] if joiner else [])
         # Story milestones, a person's save and the resync's save: Windows clients only (milestone_saves; a save has
         # effects on the world that made it, a Linux client would not make it). Logged either way.
-        if milestone_saves(args.mixed_platform, opened) == 'off':
+        if milestone_saves(mixed_platform, opened) == 'off':
             cmd += ['--milestone-saves', 'off']
     for item in sets:
         cmd += ['--set', item]
     step('players', cmd)
+    if extra_gate_so is not None and not (out / 'native/libx4lan_gate_64.so').is_file():
+        (out / 'native').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(extra_gate_so, out / 'native/libx4lan_gate_64.so')
+    if is_native_so and not (out / 'native/libx4lan_gate_64.so').is_file() and primary_gate.is_file():
+        (out / 'native').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(primary_gate, out / 'native/libx4lan_gate_64.so')
     print(step('check', [DEV / 'check_gate_options.py', out / 'ui/config.lua.append']).strip()[-600:])
     if args.join_package:
         check_joiner(out, args.join_package, args.join_package_sha.lower(), args.snapshot, args.players, args.join_mode)
+    primary_out = (out / 'native/libx4lan_gate_64.so') if is_native_so else (out / 'native/x4lan_gate_64.dll')
     recipe = {'kind': RECIPE_KIND, 'version': RECIPE_VERSION, 'role': 'joiner' if joiner else 'session',
               'players': args.players, 'mode': args.mode, 'minutes': args.minutes, 'full_logs': args.full_logs,
               'lua_block': args.lua_block, 'set': list(args.set), 'open': opened, 'rejoin': rejoined, 'join_mode': args.join_mode,
-              'window': [WINDOW_START, end], 'gate_dll_sha': sha256(out / 'native/x4lan_gate_64.dll'),
-              'snapshot_sha': args.snapshot_sha or sha256(args.snapshot), 'session': session_data, 'mixed_platform': args.mixed_platform,
+              'window': [WINDOW_START, end], 'gate_dll_sha': sha256(primary_out),
+              'snapshot_sha': args.snapshot_sha or sha256(args.snapshot), 'session': session_data, 'mixed_platform': mixed_platform,
               'save_every': save_ticks / (60 * TICK_HZ)}
+    if (out / 'native/libx4lan_gate_64.so').is_file():
+        recipe['gate_so_sha'] = sha256(out / 'native/libx4lan_gate_64.so')
     if rule:
         recipe['seta'] = rule
     if relations:

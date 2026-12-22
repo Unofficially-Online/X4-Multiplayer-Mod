@@ -77,7 +77,7 @@ static const uint32_t lxfs_sites[2] = {LX_FIND_SPACE_SITE_A_VA, LX_FIND_SPACE_SI
 static unsigned char *lxfs_page;
 /* The stub's call: the tree at the native rsp+0x120; the admission takes the first entry's address as its caller. */
 static void lxfs_sort(void *tree) {
-    find_order_space_process((uintptr_t)(image + FIND_ORDER_SPACE_SITE + 5), tree, read_local,
+    find_order_space_process((uintptr_t)(X4P(FIND_ORDER_SPACE_SITE) + 5), tree, read_local,
                              world_identity_key);
 }
 /* lea rsp,[rsp-0x80]; push rax,rcx,rdx,rsi,rdi,r8..r11; pushfq; sub rsp,0x200; fxsave64 [rsp]; lea rdi,[rsp+0x3f0]

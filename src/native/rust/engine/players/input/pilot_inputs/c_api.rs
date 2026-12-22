@@ -4,7 +4,7 @@ use super::{slot_resolve, x4_needs};
 use core::ffi::{CStr, c_void};
 use x4::CText;
 use x4::c::Opaque;
-use x4::c::{c_char, c_int, c_long, c_uint, c_ulong, flag, get, put, refer, row, slice, slice_mut};
+use x4::c::{c_char, c_int, c_uint, flag, get, put, refer, row, slice, slice_mut};
 use x4::{Address, mem};
 
 use super::controls_apply::{self, Controls};
@@ -25,6 +25,7 @@ use super::{lua_export, magnet_apply, status_write, why_write};
 use super::{records_apply, records_latch};
 use super::{release_apply, request_apply};
 use x4::c::Volatile;
+use crate::win_ffi::{c_long, c_ulong};
 
 /// Clear all wire bytes before fetching any fields from the input.
 fn encode(r: *const Record, out: *mut u8) {

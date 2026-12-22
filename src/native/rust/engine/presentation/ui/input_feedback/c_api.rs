@@ -2,9 +2,10 @@
 //! its C names (kept C's install writes the page, the jump and the counters; the tests set the seams), the call
 //! the kept worker entry makes, the pins, the restore, the rows and the status (speech_local reads them), and the
 //! neighbours: pilot_stock and ui_replay (whose input), speech_local (the speaker, catch-up), actor_all (the word).
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, Word, flag};
+use crate::win_ffi::c_long;
 use x4::data::input_feedback_manager;
 use x4::{Address, CText, Row, image};
 

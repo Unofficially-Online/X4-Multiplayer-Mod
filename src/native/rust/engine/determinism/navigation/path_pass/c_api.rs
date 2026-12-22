@@ -2,9 +2,10 @@
 //! and the tests, the pass X4 enters through the page's jump (under its C name), the per-agent steps path_parallel
 //! calls, the call site's functions, the status and the Lua method; and the C it asks for: path_parallel's pass,
 //! tables and timings (C-owned, path_parallel/state.h), the gate's frame state, the thread freezer.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, flag, row, slice_mut};
+use crate::win_ffi::c_long;
 use x4::data::zone::global::{TEMP_PENDING_FLAG, TEMP_PENDING_ZONE};
 use x4::data::{event_system, navigation_agent, pathing_manager, thread};
 use x4::patch::CodePage;

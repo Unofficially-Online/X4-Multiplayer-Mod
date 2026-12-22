@@ -1,6 +1,7 @@
 //! Hooks called by the region camera, join package entry points and C-owned test and pass state.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::{Address, Row, image, mem};
 
 use super::types::{self, Event, Note, Record};

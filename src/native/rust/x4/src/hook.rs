@@ -148,6 +148,29 @@ targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 
+/// Change memory protection on the page-aligned span covering `[address, address + size)` via Linux `mprotect(2)`.
+/// Used by native ELF64 trampoline/hook writers to toggle RW <-> RX without requiring the Windows C bridge.
+#[cfg(not(windows))]
+pub fn protect_code_pages(address: *mut u8, size: usize, writable: bool, executable: bool) -> bool {
+    if address.is_null() || size == 0 {
+        return false;
+    }
+    let start = (address as usize) & !0xFFF;
+    let Some(end) = (address as usize).checked_add(size) else {
+        return false;
+    };
+    let span = (end - start).next_multiple_of(4096);
+    let mut prot = crate::platform::libc::PROT_READ;
+    if writable {
+        prot |= crate::platform::libc::PROT_WRITE;
+    }
+    if executable {
+        prot |= crate::platform::libc::PROT_EXEC;
+    }
+    // SAFETY: page-aligned address and length within the process's own mapping; mprotect reports invalid ranges cleanly.
+    unsafe { crate::platform::libc::mprotect(start as *mut c_void, span, prot) == 0 }
+}
+
 /// A hook entry that knows where X4's call returns to (C's `__builtin_return_address(0)` in a noinline hook):
 /// `x4::return_address_hook!(entry, body, N)` makes the function `entry` (exported under that name, so C tests
 /// compare it as `(void *)entry`) that X4's site or vtable entry is aimed at as
@@ -175,23 +198,24 @@ targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 #[macro_export]
 macro_rules! return_address_hook {
     ($entry:ident, $body:path, 0) => {
-        $crate::return_address_hook!(@naked $entry, $body, "mov rcx, [rsp]");
+        $crate::return_address_hook!(@naked $entry, $body, "mov rcx, [rsp]", "mov rdi, [rsp]");
     };
     ($entry:ident, $body:path, 1) => {
-        $crate::return_address_hook!(@naked $entry, $body, "mov rdx, [rsp]");
+        $crate::return_address_hook!(@naked $entry, $body, "mov rdx, [rsp]", "mov rsi, [rsp]");
     };
     ($entry:ident, $body:path, 2) => {
-        $crate::return_address_hook!(@naked $entry, $body, "mov r8, [rsp]");
+        $crate::return_address_hook!(@naked $entry, $body, "mov r8, [rsp]", "mov rdx, [rsp]");
     };
     ($entry:ident, $body:path, 3) => {
-        $crate::return_address_hook!(@naked $entry, $body, "mov r9, [rsp]");
+        $crate::return_address_hook!(@naked $entry, $body, "mov r9, [rsp]", "mov rcx, [rsp]");
     };
     ($entry:ident, $body:path, 4) => {
         $crate::return_address_hook!(@frame [stringify!($entry)], $body);
         $crate::return_address_hook!(@declare $entry, $body);
     };
-    // N = 5 to 8: X4's stack arguments 5..N copied to the body's slots, the return address in the slot after them.
-    // Frame sizes keep rsp 16-aligned at the call (entry rsp = 8 mod 16): 0x38 for 5 and 6, 0x48 for 7 and 8.
+    // N = 5 to 8: on Windows X4's stack arguments 5..N are copied to the body's slots (frames 0x38 / 0x48);
+    // on Linux System V AMD64, integer arguments 1..6 live in rdi..r9 (N=4,5 tail-jump with ret in r8/r9;
+    // N=6..8 copy stack arguments 7..N and ret into a 16-aligned 0x18 frame with DWARF CFI).
     ($entry:ident, $body:path, 5) => {
         $crate::return_address_hook!(@args [stringify!($entry)], $body, 5);
         $crate::return_address_hook!(@declare $entry, $body);
@@ -208,7 +232,7 @@ macro_rules! return_address_hook {
         $crate::return_address_hook!(@args [stringify!($entry)], $body, 8);
         $crate::return_address_hook!(@declare $entry, $body);
     };
-    // N = 9 and 10 (creation_trace_forward's InitializeShip and Generate): a frame of 0x58 for both.
+    // N = 9 and 10 (creation_trace_forward's InitializeShip and Generate): 0x58 on Win64, 0x28 on SysV AMD64.
     ($entry:ident, $body:path, 9) => {
         $crate::return_address_hook!(@args [stringify!($entry)], $body, 9);
         $crate::return_address_hook!(@declare $entry, $body);
@@ -217,44 +241,59 @@ macro_rules! return_address_hook {
         $crate::return_address_hook!(@args [stringify!($entry)], $body, 10);
         $crate::return_address_hook!(@declare $entry, $body);
     };
-    // N = 5 to 10: the copies of a framed entry of N arguments under the symbol the literals `$name` make.
+    // N = 5 to 10: Win64 SEH framed entries and Linux System V AMD64 entries under the symbol `$name`.
     (@args [$($name:tt)*], $body:path, 5) => {
-        $crate::return_address_hook!(@frame_n [$($name)*], $body, "0x38",
+        $crate::return_address_hook!(@frame_n_win [$($name)*], $body, "0x38",
             "mov rax, qword ptr [rsp + 0x60]", "mov qword ptr [rsp + 0x20], rax",
             "mov rax, qword ptr [rsp + 0x38]", "mov qword ptr [rsp + 0x28], rax");
+        $crate::return_address_hook!(@sysv_tail [$($name)*], $body, "mov r9, qword ptr [rsp]");
     };
     (@args [$($name:tt)*], $body:path, 6) => {
-        $crate::return_address_hook!(@frame_n [$($name)*], $body, "0x38",
+        $crate::return_address_hook!(@frame_n_win [$($name)*], $body, "0x38",
             "mov rax, qword ptr [rsp + 0x60]", "mov qword ptr [rsp + 0x20], rax",
             "mov rax, qword ptr [rsp + 0x68]", "mov qword ptr [rsp + 0x28], rax",
             "mov rax, qword ptr [rsp + 0x38]", "mov qword ptr [rsp + 0x30], rax");
+        $crate::return_address_hook!(@frame_n_sysv [$($name)*], $body, "0x18", "32",
+            "mov rax, qword ptr [rsp + 0x18]", "mov qword ptr [rsp + 0x00], rax");
     };
     (@args [$($name:tt)*], $body:path, 7) => {
-        $crate::return_address_hook!(@frame_n [$($name)*], $body, "0x48",
+        $crate::return_address_hook!(@frame_n_win [$($name)*], $body, "0x48",
             "mov rax, qword ptr [rsp + 0x70]", "mov qword ptr [rsp + 0x20], rax",
             "mov rax, qword ptr [rsp + 0x78]", "mov qword ptr [rsp + 0x28], rax",
             "mov rax, qword ptr [rsp + 0x80]", "mov qword ptr [rsp + 0x30], rax",
             "mov rax, qword ptr [rsp + 0x48]", "mov qword ptr [rsp + 0x38], rax");
+        $crate::return_address_hook!(@frame_n_sysv [$($name)*], $body, "0x18", "32",
+            "mov rax, qword ptr [rsp + 0x20]", "mov qword ptr [rsp + 0x00], rax",
+            "mov rax, qword ptr [rsp + 0x18]", "mov qword ptr [rsp + 0x08], rax");
     };
     (@args [$($name:tt)*], $body:path, 8) => {
-        $crate::return_address_hook!(@frame_n [$($name)*], $body, "0x48",
+        $crate::return_address_hook!(@frame_n_win [$($name)*], $body, "0x48",
             "mov rax, qword ptr [rsp + 0x70]", "mov qword ptr [rsp + 0x20], rax",
             "mov rax, qword ptr [rsp + 0x78]", "mov qword ptr [rsp + 0x28], rax",
             "mov rax, qword ptr [rsp + 0x80]", "mov qword ptr [rsp + 0x30], rax",
             "mov rax, qword ptr [rsp + 0x88]", "mov qword ptr [rsp + 0x38], rax",
             "mov rax, qword ptr [rsp + 0x48]", "mov qword ptr [rsp + 0x40], rax");
+        $crate::return_address_hook!(@frame_n_sysv [$($name)*], $body, "0x18", "32",
+            "mov rax, qword ptr [rsp + 0x20]", "mov qword ptr [rsp + 0x00], rax",
+            "mov rax, qword ptr [rsp + 0x28]", "mov qword ptr [rsp + 0x08], rax",
+            "mov rax, qword ptr [rsp + 0x18]", "mov qword ptr [rsp + 0x10], rax");
     };
     (@args [$($name:tt)*], $body:path, 9) => {
-        $crate::return_address_hook!(@frame_n [$($name)*], $body, "0x58",
+        $crate::return_address_hook!(@frame_n_win [$($name)*], $body, "0x58",
             "mov rax, qword ptr [rsp + 0x80]", "mov qword ptr [rsp + 0x20], rax",
             "mov rax, qword ptr [rsp + 0x88]", "mov qword ptr [rsp + 0x28], rax",
             "mov rax, qword ptr [rsp + 0x90]", "mov qword ptr [rsp + 0x30], rax",
             "mov rax, qword ptr [rsp + 0x98]", "mov qword ptr [rsp + 0x38], rax",
             "mov rax, qword ptr [rsp + 0xa0]", "mov qword ptr [rsp + 0x40], rax",
             "mov rax, qword ptr [rsp + 0x58]", "mov qword ptr [rsp + 0x48], rax");
+        $crate::return_address_hook!(@frame_n_sysv [$($name)*], $body, "0x28", "48",
+            "mov rax, qword ptr [rsp + 0x30]", "mov qword ptr [rsp + 0x00], rax",
+            "mov rax, qword ptr [rsp + 0x38]", "mov qword ptr [rsp + 0x08], rax",
+            "mov rax, qword ptr [rsp + 0x40]", "mov qword ptr [rsp + 0x10], rax",
+            "mov rax, qword ptr [rsp + 0x28]", "mov qword ptr [rsp + 0x18], rax");
     };
     (@args [$($name:tt)*], $body:path, 10) => {
-        $crate::return_address_hook!(@frame_n [$($name)*], $body, "0x58",
+        $crate::return_address_hook!(@frame_n_win [$($name)*], $body, "0x58",
             "mov rax, qword ptr [rsp + 0x80]", "mov qword ptr [rsp + 0x20], rax",
             "mov rax, qword ptr [rsp + 0x88]", "mov qword ptr [rsp + 0x28], rax",
             "mov rax, qword ptr [rsp + 0x90]", "mov qword ptr [rsp + 0x30], rax",
@@ -262,6 +301,12 @@ macro_rules! return_address_hook {
             "mov rax, qword ptr [rsp + 0xa0]", "mov qword ptr [rsp + 0x40], rax",
             "mov rax, qword ptr [rsp + 0xa8]", "mov qword ptr [rsp + 0x48], rax",
             "mov rax, qword ptr [rsp + 0x58]", "mov qword ptr [rsp + 0x50], rax");
+        $crate::return_address_hook!(@frame_n_sysv [$($name)*], $body, "0x28", "48",
+            "mov rax, qword ptr [rsp + 0x30]", "mov qword ptr [rsp + 0x00], rax",
+            "mov rax, qword ptr [rsp + 0x38]", "mov qword ptr [rsp + 0x08], rax",
+            "mov rax, qword ptr [rsp + 0x40]", "mov qword ptr [rsp + 0x10], rax",
+            "mov rax, qword ptr [rsp + 0x48]", "mov qword ptr [rsp + 0x18], rax",
+            "mov rax, qword ptr [rsp + 0x28]", "mov qword ptr [rsp + 0x20], rax");
     };
     // The framed entry's Rust name (it is defined in global_asm).
     (@declare $entry:ident, $body:path) => {
@@ -271,9 +316,8 @@ macro_rules! return_address_hook {
             pub fn $entry();
         }
     };
-    // A framed entry of `$size` bytes: the copies (stack arguments, then the return address) and the call.
-    (@frame_n [$($name:tt)*], $body:path, $size:literal, $($copy:literal),*) => {
-        $crate::return_address_hook!(@refuse [$($name)*]);
+    // A Win64 framed entry of `$size` bytes: the copies (stack arguments, then the return address) and the call.
+    (@frame_n_win [$($name:tt)*], $body:path, $size:literal, $($copy:literal),*) => {
         #[cfg(windows)]
         ::core::arch::global_asm!(
             ".text",
@@ -293,30 +337,68 @@ macro_rules! return_address_hook {
             body = sym $body,
         );
     };
-    (@naked $entry:ident, $body:path, $load:literal) => {
-        /// # Safety
-        /// Only X4's call reaches it (a patched site or entry), with the arguments `body` takes before `ret`.
-        #[unsafe(naked)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $entry() {
-            ::core::arch::naked_asm!($load, "jmp {body}", body = sym $body)
-        }
-    };
-    // The four-argument entry under the symbol the literals `$name` concatenate to.
-    // Not Windows: these frames are Win64's (shadow space, four register arguments); until their System V forms
-    // exist the entry is a trap, so a module aimed at it on Linux stops at once instead of misreading arguments.
-    (@refuse [$($name:tt)*]) => {
+    // A System V AMD64 tail-jumping entry (N=4: r8, N=5: r9) for ELF64 shared objects and executables.
+    (@sysv_tail [$($name:tt)*], $body:path, $load:literal) => {
         #[cfg(not(windows))]
         ::core::arch::global_asm!(
             ".text",
             concat!(".globl ", $($name)*),
+            concat!(".type ", $($name)*, ", @function"),
             ".p2align 4",
             concat!($($name)*, ":"),
-            "ud2",
+            ".cfi_startproc",
+            $load,
+            "jmp {body}@PLT",
+            ".cfi_endproc",
+            concat!(".size ", $($name)*, ", .-", $($name)*),
+            body = sym $body,
         );
     };
+    // A System V AMD64 framed entry of `$size` bytes with DWARF CFI (N = 6..10).
+    (@frame_n_sysv [$($name:tt)*], $body:path, $size:literal, $cfa:literal, $($copy:literal),*) => {
+        #[cfg(not(windows))]
+        ::core::arch::global_asm!(
+            ".text",
+            concat!(".globl ", $($name)*),
+            concat!(".type ", $($name)*, ", @function"),
+            ".p2align 4",
+            concat!($($name)*, ":"),
+            ".cfi_startproc",
+            concat!("sub rsp, ", $size),
+            concat!(".cfi_def_cfa_offset ", $cfa),
+            $($copy,)*
+            "call {body}@PLT",
+            concat!("add rsp, ", $size),
+            ".cfi_def_cfa_offset 8",
+            "ret",
+            ".cfi_endproc",
+            concat!(".size ", $($name)*, ", .-", $($name)*),
+            body = sym $body,
+        );
+    };
+    (@naked $entry:ident, $body:path, $win_load:literal, $sysv_load:literal) => {
+        /// # Safety
+        /// Only X4's call reaches it (a patched site or entry), with the arguments `body` takes before `ret`.
+        #[cfg(windows)]
+        #[unsafe(naked)]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $entry() {
+            ::core::arch::naked_asm!($win_load, "jmp {body}", body = sym $body)
+        }
+        /// # Safety
+        /// Only X4's call reaches it (a patched site or entry), with the arguments `body` takes before `ret`.
+        #[cfg(not(windows))]
+        #[unsafe(naked)]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $entry() {
+            ::core::arch::naked_asm!($sysv_load, "jmp {body}@PLT", body = sym $body)
+        }
+    };
+    // The four-argument entry under the symbol the literals `$name` concatenate to.
+    // On Win64, the 5th argument (`ret`) goes on the stack (`0x38` frame); on System V AMD64, the 5th integer
+    // argument goes in `r8` (tail jump, zero stack overhead).
     (@frame [$($name:tt)*], $body:path) => {
-        $crate::return_address_hook!(@refuse [$($name)*]);
+        $crate::return_address_hook!(@sysv_tail [$($name)*], $body, "mov r8, qword ptr [rsp]");
         #[cfg(windows)]
         ::core::arch::global_asm!(
             ".text",
@@ -338,19 +420,18 @@ macro_rules! return_address_hook {
         );
     };
     // c_api's `#[return_address] fn name(.., ret: Address)`: the entry exported as `<prefix>_<name>` jumps to (or,
-    // with four to ten of X4's arguments, calls) the c_api function `name`, which takes the return address
-    // last.
+    // with stack-spilled arguments, calls) the c_api function `name`, which takes the return address last.
     (@c_api $prefix:ident, $function:ident, [$a:ident]) => {
-        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov rcx, [rsp]");
+        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov rcx, [rsp]", "mov rdi, [rsp]");
     };
     (@c_api $prefix:ident, $function:ident, [$a:ident $b:ident]) => {
-        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov rdx, [rsp]");
+        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov rdx, [rsp]", "mov rsi, [rsp]");
     };
     (@c_api $prefix:ident, $function:ident, [$a:ident $b:ident $c:ident]) => {
-        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov r8, [rsp]");
+        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov r8, [rsp]", "mov rdx, [rsp]");
     };
     (@c_api $prefix:ident, $function:ident, [$a:ident $b:ident $c:ident $d:ident]) => {
-        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov r9, [rsp]");
+        $crate::return_address_hook!(@c_api_naked $prefix, $function, "mov r9, [rsp]", "mov rcx, [rsp]");
     };
     (@c_api $prefix:ident, $function:ident, [$a:ident $b:ident $c:ident $d:ident $e:ident]) => {
         $crate::return_address_hook!(@frame [stringify!($prefix), "_", stringify!($function)], $function);
@@ -380,26 +461,36 @@ macro_rules! return_address_hook {
       $k:ident]) => {
         $crate::return_address_hook!(@args [stringify!($prefix), "_", stringify!($function)], $function, 10);
     };
-    (@c_api_naked $prefix:ident, $function:ident, $load:literal) => {
+    (@c_api_naked $prefix:ident, $function:ident, $win_load:literal, $sysv_load:literal) => {
         #[doc = concat!("The entry X4 calls for `", stringify!($function), "` (its return address loaded).")]
         #[allow(non_snake_case)]
         pub mod $function {
             /// # Safety
             /// Only X4's call reaches it, with the arguments the c_api function takes before `ret`.
+            #[cfg(windows)]
             #[unsafe(naked)]
             #[unsafe(export_name = concat!(stringify!($prefix), "_", stringify!($function)))]
             pub unsafe extern "C" fn entry() {
-                ::core::arch::naked_asm!($load, "jmp {body}", body = sym super::$function)
+                ::core::arch::naked_asm!($win_load, "jmp {body}", body = sym super::$function)
+            }
+            /// # Safety
+            /// Only X4's call reaches it, with the arguments the c_api function takes before `ret`.
+            #[cfg(not(windows))]
+            #[unsafe(naked)]
+            #[unsafe(export_name = concat!(stringify!($prefix), "_", stringify!($function)))]
+            pub unsafe extern "C" fn entry() {
+                ::core::arch::naked_asm!($sysv_load, "jmp {body}@PLT", body = sym super::$function)
             }
         }
     };
 }
 
 /// A router X4's vtable slot is aimed at (pilot_native's naked pnat_vf6 / pnat_vf7 / pnat_vf10): when the call's
-/// first argument (rcx, the object) equals the word `controller`, ONE `lock inc` of the counter `hits[i]` and a
-/// jump through the word `ours[i]`; otherwise a jump through the word `original[i]`. Nothing else is touched, so
-/// every register and stack argument reaches the target as X4 passed it. The words are fields of a module's state
-/// static (`STATE` of type `State`, `#[repr(C)]`; an array field with its index), read by RIP-relative loads:
+/// first argument (`rcx` on Win64, `rdi` on System V AMD64 — the object) equals the word `controller`, ONE `lock inc`
+/// of the counter `hits[i]` and a jump through the word `ours[i]`; otherwise a jump through the word `original[i]`.
+/// Nothing else is touched, so every register and stack argument reaches the target as X4 passed it. The words are
+/// fields of a module's state static (`STATE` of type `State`, `#[repr(C)]`; an array field with its index), read by
+/// RIP-relative loads:
 /// ```ignore
 /// x4::vtable_router!(pnat_vf6, STATE, State, controller: route_controller, hits: vf_hits[0], ours: vf_base[0],
 ///     original: vf_orig[0]);
@@ -411,10 +502,30 @@ macro_rules! vtable_router {
      ours: $ours:ident[$our:expr], original: $original:ident[$orig:expr]) => {
         /// # Safety
         /// Only X4's call through the vtable slot reaches it; the target words hold functions of that slot's type.
+        #[cfg(windows)]
         #[unsafe(naked)]
         pub unsafe extern "C" fn $entry() {
             ::core::arch::naked_asm!(
                 "cmp rcx, qword ptr [rip + {state} + {controller}]",
+                "jne 2f",
+                "lock inc qword ptr [rip + {state} + {hits}]",
+                "jmp qword ptr [rip + {state} + {ours}]",
+                "2:",
+                "jmp qword ptr [rip + {state} + {original}]",
+                state = sym $state,
+                controller = const ::core::mem::offset_of!($State, $controller),
+                hits = const ::core::mem::offset_of!($State, $hits) + 8 * $hit,
+                ours = const ::core::mem::offset_of!($State, $ours) + 8 * $our,
+                original = const ::core::mem::offset_of!($State, $original) + 8 * $orig,
+            )
+        }
+        /// # Safety
+        /// Only X4's call through the vtable slot reaches it; the target words hold functions of that slot's type.
+        #[cfg(not(windows))]
+        #[unsafe(naked)]
+        pub unsafe extern "C" fn $entry() {
+            ::core::arch::naked_asm!(
+                "cmp rdi, qword ptr [rip + {state} + {controller}]",
                 "jne 2f",
                 "lock inc qword ptr [rip + {state} + {hits}]",
                 "jmp qword ptr [rip + {state} + {ours}]",
@@ -432,11 +543,11 @@ macro_rules! vtable_router {
 
 /// An entry for an X4 call whose caller keeps a value in rbx and takes it back changed (region_camera's
 /// rc_ev_entry: EffectField's distance call, the chosen sector returned in rbx): `x4::rbx_entry!(entry, body, K)`
-/// makes the function `entry` (exported under that name) for a call of four register arguments and K stack
-/// arguments (K = 0 to 3). It has its own frame with an unwind entry: the K stack arguments copied down to the
-/// body's stack slots, the address of a slot holding the caller's rbx as the body's last argument, the call, then
-/// rbx loaded back from that slot. `body` is an `extern "C" fn` of the 4 + K arguments plus `rbx: &mut usize`; its
-/// answer (rax or xmm0) reaches X4 untouched:
+/// makes the function `entry` (exported under that name) for a call of `4 + K` arguments (K = 0 to 3). It has its
+/// own frame with an unwind entry (SEH on Win64, DWARF CFI on Linux System V AMD64): the caller's `rbx` is saved into
+/// a local slot whose address is passed as the body's last argument (`&mut usize`), the call runs, and `rbx` is
+/// reloaded from that slot before returning. `body` is an `extern "C" fn` of the `4 + K` arguments plus
+/// `rbx: &mut usize`; its answer (`rax` or `xmm0`) reaches X4 untouched:
 /// ```ignore
 /// /// EffectField's distance call: the nearest view point's sector into the caller's rbx.
 /// extern "C" fn distance(object: Address, point: Address, space: Address, flag: u32, e: u64, f: f32,
@@ -447,26 +558,34 @@ macro_rules! vtable_router {
 #[macro_export]
 macro_rules! rbx_entry {
     ($entry:ident, $body:path, 0) => {
-        $crate::rbx_entry!(@frame $entry, $body, "0x38", [], "0x20", "0x28");
+        $crate::rbx_entry!(@frame_win $entry, $body, "0x38", [], "0x20", "0x28");
+        $crate::rbx_entry!(@frame_sysv_reg $entry, $body, "r8");
+        $crate::rbx_entry!(@declare $entry, $body);
     };
     ($entry:ident, $body:path, 1) => {
-        $crate::rbx_entry!(@frame $entry, $body, "0x38",
+        $crate::rbx_entry!(@frame_win $entry, $body, "0x38",
             ["mov rax, qword ptr [rsp + 0x60]", "mov qword ptr [rsp + 0x20], rax"], "0x28", "0x30");
+        $crate::rbx_entry!(@frame_sysv_reg $entry, $body, "r9");
+        $crate::rbx_entry!(@declare $entry, $body);
     };
     ($entry:ident, $body:path, 2) => {
-        $crate::rbx_entry!(@frame $entry, $body, "0x48",
+        $crate::rbx_entry!(@frame_win $entry, $body, "0x48",
             ["mov rax, qword ptr [rsp + 0x70]", "mov qword ptr [rsp + 0x20], rax",
              "mov rax, qword ptr [rsp + 0x78]", "mov qword ptr [rsp + 0x28], rax"], "0x30", "0x38");
+        $crate::rbx_entry!(@frame_sysv_stack $entry, $body, [], "0x00", "0x08");
+        $crate::rbx_entry!(@declare $entry, $body);
     };
     ($entry:ident, $body:path, 3) => {
-        $crate::rbx_entry!(@frame $entry, $body, "0x48",
+        $crate::rbx_entry!(@frame_win $entry, $body, "0x48",
             ["mov rax, qword ptr [rsp + 0x70]", "mov qword ptr [rsp + 0x20], rax",
              "mov rax, qword ptr [rsp + 0x78]", "mov qword ptr [rsp + 0x28], rax",
              "mov rax, qword ptr [rsp + 0x80]", "mov qword ptr [rsp + 0x30], rax"], "0x38", "0x40");
+        $crate::rbx_entry!(@frame_sysv_stack $entry, $body,
+            ["mov rax, qword ptr [rsp + 0x20]", "mov qword ptr [rsp + 0x00], rax"], "0x08", "0x10");
+        $crate::rbx_entry!(@declare $entry, $body);
     };
-    // frame size, the stack copies, the slot of the pointer argument, the slot of rbx's copy
-    (@frame $entry:ident, $body:path, $size:literal, [$($copy:literal),*], $pointer:literal, $slot:literal) => {
-        $crate::return_address_hook!(@refuse [stringify!($entry)]);
+    // Win64 frame: frame size, stack copies, slot of the pointer argument, slot of rbx's copy.
+    (@frame_win $entry:ident, $body:path, $size:literal, [$($copy:literal),*], $pointer:literal, $slot:literal) => {
         #[cfg(windows)]
         ::core::arch::global_asm!(
             ".text",
@@ -488,6 +607,58 @@ macro_rules! rbx_entry {
             ".seh_endproc",
             body = sym $body,
         );
+    };
+    // System V AMD64 frame (K = 0, 1): &mut rbx passed in r8 (K=0) or r9 (K=1).
+    (@frame_sysv_reg $entry:ident, $body:path, $reg:literal) => {
+        #[cfg(not(windows))]
+        ::core::arch::global_asm!(
+            ".text",
+            concat!(".globl ", stringify!($entry)),
+            concat!(".type ", stringify!($entry), ", @function"),
+            ".p2align 4",
+            concat!(stringify!($entry), ":"),
+            ".cfi_startproc",
+            "sub rsp, 0x18",
+            ".cfi_def_cfa_offset 32",
+            "mov qword ptr [rsp + 0x08], rbx",
+            concat!("lea ", $reg, ", [rsp + 0x08]"),
+            "call {body}@PLT",
+            "mov rbx, qword ptr [rsp + 0x08]",
+            "add rsp, 0x18",
+            ".cfi_def_cfa_offset 8",
+            "ret",
+            ".cfi_endproc",
+            concat!(".size ", stringify!($entry), ", .-", stringify!($entry)),
+            body = sym $body,
+        );
+    };
+    // System V AMD64 frame (K = 2, 3): &mut rbx passed on the stack at `$pointer`, rbx saved at `$slot`.
+    (@frame_sysv_stack $entry:ident, $body:path, [$($copy:literal),*], $pointer:literal, $slot:literal) => {
+        #[cfg(not(windows))]
+        ::core::arch::global_asm!(
+            ".text",
+            concat!(".globl ", stringify!($entry)),
+            concat!(".type ", stringify!($entry), ", @function"),
+            ".p2align 4",
+            concat!(stringify!($entry), ":"),
+            ".cfi_startproc",
+            "sub rsp, 0x18",
+            ".cfi_def_cfa_offset 32",
+            $($copy,)*
+            concat!("mov qword ptr [rsp + ", $slot, "], rbx"),
+            concat!("lea rax, [rsp + ", $slot, "]"),
+            concat!("mov qword ptr [rsp + ", $pointer, "], rax"),
+            "call {body}@PLT",
+            concat!("mov rbx, qword ptr [rsp + ", $slot, "]"),
+            "add rsp, 0x18",
+            ".cfi_def_cfa_offset 8",
+            "ret",
+            ".cfi_endproc",
+            concat!(".size ", stringify!($entry), ", .-", stringify!($entry)),
+            body = sym $body,
+        );
+    };
+    (@declare $entry:ident, $body:path) => {
         unsafe extern "C" {
             #[doc = concat!("The rbx entry of `", stringify!($body), "` (x4::rbx_entry!).")]
             #[allow(dead_code)]

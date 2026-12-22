@@ -1,9 +1,10 @@
 //! What the C unit sees of the render frames while C code still reads it (tools/dev/rust_shell.py): the state
 //! the gate, the render and UI modules and the tests read, the entry points, the Lua methods; and the module's C
 //! neighbours: the gate's session state, the wire (lookahead, protocol 5), the synced passes, the midstep.
-use core::ffi::{c_char, c_int, c_long, c_uint};
+use core::ffi::{c_char, c_int, c_uint};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{frame, frame_tick, timer_base, vbi_table};
 use x4::{Address, CText};
 

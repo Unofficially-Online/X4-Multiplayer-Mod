@@ -2,9 +2,10 @@
 //! the kept C parts (the stack walk, the rows' ring, the five detours, our page's code, the Lua runtime's range:
 //! ui_lazy/c_kept_*.h, detours.h), the C data (ui_lazy/c_shared*.h), the gate's frame state, the world
 //! identities, the UI replay, the status rows.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::state::CText;
 use x4::{Address, Row};
 

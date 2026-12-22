@@ -69,7 +69,7 @@ pub fn configure(chunk: Option<&[u8]>, colours: Option<&[u8]>) -> bool {
         if end != at + 6 || value > RGB_LARGEST {
             return false;
         }
-        *slot = value;
+        *slot = value as u32;
         at = end;
         if code < CODES {
             if byte_at(colours, at) != b',' {

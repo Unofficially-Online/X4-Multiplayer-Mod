@@ -1,5 +1,6 @@
 //! The original C state, shared display calculations and the C and Lua callers of render_foot.
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::mem::Plain;
 use x4::{Address, CText, Row, image, os};
 

@@ -541,6 +541,56 @@ static void test_fork_save_linux(void) {
            fs.signal_number == SIGALRM && fs.result.stage == FS_STAGE_SAVE);
     tfs_hang = 0;
     printf("fork save refusals PASS (busy thread, held lock, readers, parked flag, engine save, spin word, not possible, watchdog)\n");
+    /* Non-blocking COW fork() hot-join save via gate_join.h: armed -> writing (parent resumes immediately) -> done + X4MPJN01 v13. */
+    unsigned char *saved_mw_tls = fs.worker_tls;
+    lxw_find_fn saved_wfind = world_find;
+    void **saved_wmap = world_component_map;
+    world_find = NULL;
+    world_component_map = NULL;
+    memset(&fs, 0, sizeof(fs));
+    fs.pipe_fd = -1;
+    lx_join_tables_free(&lx_join_cap.pending);
+    free(lx_join_cap.lua_text);
+    memset(&lx_join_cap, 0, sizeof(lx_join_cap));
+    lx_join_cap.state = LX_JOIN_ARMED;
+    lx_join_cap.tick = TFS_TICK;
+    lx_join_cap.slot_k = 2;
+    lx_join_cap.mask = 1;
+    lx_join_cap.mode = LX_JOIN_REPORT;
+    lx_join_cap.worker_tid = threads[0].tid;
+    lx_join_cap.mw_tls = saved_mw_tls;
+    snprintf(lx_join_cap.name, sizeof(lx_join_cap.name), "j%u", TFS_TICK);
+    snprintf(lx_join_cap.folder, sizeof(lx_join_cap.folder), "%s", tfs_folder);
+    snprintf(lx_join_cap.detail, sizeof(lx_join_cap.detail), "-");
+    snprintf(lx_join_cap.fork_reason, sizeof(lx_join_cap.fork_reason), "-");
+    lx_join_fork_test_mode = 1;
+    stats.slot = 1;
+    lx_join_boundary(TFS_TICK);
+    assert(lx_join_cap.state == LX_JOIN_WRITING && lx_join_cap.fork_active == 1 && lx_join_cap.fork_used == 1);
+    for (unsigned step = 1; step < 500u && lx_join_cap.state == LX_JOIN_WRITING; step++) {
+        struct timespec w = {0, 2000000};
+        nanosleep(&w, NULL);
+        lx_join_boundary(TFS_TICK + step);
+    }
+    assert(lx_join_cap.state == LX_JOIN_DONE && lx_join_cap.why == LX_JOIN_WHY_NONE &&
+           lx_join_cap.package_bytes > 0 && lx_join_cap.save_bytes > 0 && !lx_join_cap.fork_active);
+    {
+        char jpkg[448], jsha[65];
+        snprintf(jpkg, sizeof(jpkg), "%s/mpjoin/j%u.x4join", tfs_folder, TFS_TICK);
+        hex32(lx_join_cap.package_sha, jsha);
+        assert(lx_join_load_package(jpkg, jsha, LX_JOIN_REPORT) == 1 && lx_join_rx.base_tick == TFS_TICK);
+        unlink(jpkg);
+        snprintf(jpkg, sizeof(jpkg), "%s/mpjoin/j%u.xml.gz", tfs_folder, TFS_TICK);
+        unlink(jpkg);
+    }
+    lx_join_fork_test_mode = 0;
+    lx_join_tables_free(&lx_join_cap.pending);
+    memset(&lx_join_cap, 0, sizeof(lx_join_cap));
+    free(lx_join_rx.lua_text);
+    memset(&lx_join_rx, 0, sizeof(lx_join_rx));
+    world_find = saved_wfind;
+    world_component_map = saved_wmap;
+    printf("fork hot-join COW save PASS (armed -> writing -> done + X4MPJN01 v13 verified)\n");
     /* Stop it all. */
     tfs_worker_command = 2;
     tfs_sem_post(LX(LX_FS_SIM_START_VA));

@@ -2,6 +2,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::void as c_void;
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::hook::Code;
 use x4::patch::CodePage;
 use x4::thread::Handle;

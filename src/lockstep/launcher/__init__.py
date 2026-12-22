@@ -20,6 +20,6 @@ if _sys.platform == 'win32':
     from . import wineplat as _wineplat
     if _wineplat.wanted():
         _wineplat.install()
-elif _os.environ.get('X4ONLINE_PLATFORM') == 'linux-proton' and _sys.platform.startswith('linux'):
+elif _os.environ.get('X4ONLINE_PLATFORM') in ('linux-proton', 'linux-native') and _sys.platform.startswith('linux'):
     from . import linuxplat as _linuxplat
     _linuxplat.install()

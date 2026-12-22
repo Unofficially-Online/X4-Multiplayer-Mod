@@ -2,7 +2,8 @@
 //! through the stubs, and the calls into X4 with raw pointers.
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_char, c_int, c_long, c_uint, flag};
+use x4::c::{Volatile, c_char, c_int, c_uint, flag};
+use crate::win_ffi::c_long;
 use x4::data::{component, destructible, navigation_agent, npc, positional, thread_state};
 use x4::hook::Code;
 use x4::{Address, Row};

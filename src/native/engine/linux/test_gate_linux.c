@@ -142,6 +142,10 @@ static void reset_session(void) {
     wire_version = 2;
     wire_clients = 2;
     wire_lookahead = 0;
+    wire_adaptive = 0;
+    first_wait_ms = 0;
+    trate_reset();
+    gate_tick_configure(60, 0, 0);
     seed_frames = 0;
     rng_seeds = seed_skips = 0;
     memset(&stats, 0, sizeof(stats));
@@ -332,7 +336,7 @@ static void test_dt(void) {
     restore_dt();
     assert(dt_restored && !dt_installed && dt_state() == DT_ORIGINAL);
     /* Another rate: the load reads a read-only double 1/30 of this gate within rel32 reach. */
-    assert(!gate_tick_configure(61, 1, 0) && !gate_tick_configure(19, 1, 0) &&
+    assert(!gate_tick_configure(GATE_TICK_HZ_MAX + 1, 1, 0) && !gate_tick_configure(19, 1, 0) &&
            !gate_tick_configure(30.5, 1, 0) && !gate_tick_configure(30, 2, 0) && gate_tick_hz == 60);
     assert(gate_tick_configure(30, 0, 0) && gate_tick_hz == 30 && gate_tick_dt() == 1.0 / 30.0);
     assert(install_dt() && dt_state() == DT_FIXED && dt_own && *dt_own == 1.0 / 30.0);
@@ -693,6 +697,10 @@ static void test_frame_gate_failures(void) {
 #include "test_gate_ui_lazy.h"
 #include "test_gate_bullet_cadence.h"
 #include "test_gate_area_jobs.h"
+#include "test_gate_protocol5_pilot.h"
+#include "test_gate_pilot_play.h"
+#include "test_gate_ui_lifecycle.h"
+#include "test_gate_tier4a.h"
 /* The real entry bytes: the hook patch and its exact restoration, without running them. */
 static void test_world_install_elf(void) {
     reset_session();
@@ -724,6 +732,15 @@ int main(int argc, char **argv) {
     test_dt();
     test_frame_gate();
     test_frame_gate_failures();
+    test_adaptive_protocol5_linux();
+    test_pilot_slots_linux();
+    test_pilot_inputs_linux();
+    test_pilot_stock_and_seating_linux();
+    test_pilot_present_linux();
+    test_pilot_weapons_linux();
+    test_pilot_early_adaptive_linux();
+    test_ui_replay_and_codes_linux();
+    test_pilot_death_and_join_linux();
     test_world_golden(getenv("GATE_WORLD_GOLDEN"));
     test_world_rolling();
     test_world_motion_watch();
@@ -756,6 +773,7 @@ int main(int argc, char **argv) {
     test_mass_traffic_linux();
     test_path_transform_observer();
     test_actor_all_linux();
+    test_tier4a_linux();
     test_player_timer_linux();
     test_tempzone_order_linux();
     test_warp_rng_linux();
@@ -828,6 +846,7 @@ int main(int argc, char **argv) {
         test_spline_join_elf();
         test_mass_traffic_elf();
         test_actor_all_elf();
+        test_tier4a_elf();
         test_player_timer_elf();
         test_tempzone_order_elf();
         test_warp_rng_elf();
@@ -861,6 +880,9 @@ int main(int argc, char **argv) {
         test_shield_canonical_elf();
         test_flight_elf();
         test_battle_elf();
+        test_pilot_slots_and_inputs_elf();
+        test_pilot_play_elf();
+        test_ui_and_lifecycle_elf();
         printf("ELF image PASS (%s)\n", argv[1]);
     } else {
         printf("ELF image SKIPPED (no executable path)\n");

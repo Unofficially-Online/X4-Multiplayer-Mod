@@ -3,6 +3,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::CText;
 use x4::c::*;
+use crate::win_ffi::c_ulong;
 use x4::facts::Function;
 
 use super::thunks_emit::{DISPATCH_BYTES, TRAMPOLINE_BYTES};

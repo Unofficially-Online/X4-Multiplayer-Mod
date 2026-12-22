@@ -2,9 +2,10 @@
 //! tests and fx_clock read and write, the entry points, the three hooks; and the module's C neighbours: the
 //! animation clock's thread time, render_rng's slot, render_display's offset, fx_clock's draw count and the effect
 //! draw slot word (C-owned in c_shared.h).
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{effect_object, frame, glow_render_param, render, timer};
 use x4::hook::Code;
 use x4::{Address, CText};

@@ -3,7 +3,8 @@
 //! here and count into this state by their C names.
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_char, c_int, c_long, c_uint, flag, put, slice_mut};
+use x4::c::{Volatile, c_char, c_int, c_uint, flag, put, slice_mut};
+use crate::win_ffi::c_long;
 use x4::data::{active_gravidar_unit, avoidance_cache, gravidar, stub};
 use x4::{Address, CText, Row};
 

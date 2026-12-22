@@ -75,15 +75,45 @@ static inline DWORD GetCurrentThreadId(void) {
     return (DWORD)((uintptr_t)pthread_self() >> 12);
 }
 #define InterlockedIncrement64(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
+#define InterlockedDecrement(p) __atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST)
+#define InterlockedDecrement64(p) __atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST)
 #define InterlockedExchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
 #define InterlockedExchange64(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
 #define InterlockedAdd64(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
-/* Returns the prior value, like the Win32 call. */
-#define InterlockedCompareExchange(p, v, e)                                                       \
-    __extension__({                                                                               \
-        __typeof__(*(p) + 0) gate_cas_ = (e); /* +0 drops volatile */                             \
-        __atomic_compare_exchange_n((p), &gate_cas_, (v), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); \
-        gate_cas_;                                                                                \
+#define InterlockedExchangeAdd64(p, v) __atomic_fetch_add((p), (v), __ATOMIC_SEQ_CST)
+static inline void YieldProcessor(void) {
+    __builtin_ia32_pause();
+}
+static inline DWORD GetEnvironmentVariableA(const char *name, char *buffer, DWORD size) {
+    if (!name) {
+        return 0;
+    }
+    const char *val = getenv(name);
+    if (!val) {
+        return 0;
+    }
+    size_t len = strlen(val);
+    if (!buffer || !size) {
+        return (DWORD)(len + 1u);
+    }
+    if (len >= size) {
+        return (DWORD)(len + 1u);
+    }
+    memcpy(buffer, val, len + 1u);
+    return (DWORD)len;
+}
+/* Returns the prior value, like the Win32 call. Constant (0, 0) is the canonical Win32 atomic
+ * acquire-read idiom; on x86-64 TSO a relaxed/acquire load avoids lock-cmpxchg cache-line storms. */
+#define InterlockedCompareExchange(p, v, e)                                                             \
+    __extension__({                                                                                     \
+        __typeof__(*(p) + 0) gate_cas_;                                                                 \
+        if (__builtin_constant_p(v) && __builtin_constant_p(e) && (v) == 0 && (e) == 0) {               \
+            gate_cas_ = __atomic_load_n((p), __ATOMIC_ACQUIRE);                                         \
+        } else {                                                                                        \
+            gate_cas_ = (e); /* +0 drops volatile */                                                    \
+            __atomic_compare_exchange_n((p), &gate_cas_, (v), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);   \
+        }                                                                                               \
+        gate_cas_;                                                                                      \
     })
 #define InterlockedCompareExchange64(p, v, e) InterlockedCompareExchange((p), (v), (e))
 typedef pthread_rwlock_t SRWLOCK;
@@ -102,6 +132,17 @@ static inline void ReleaseSRWLockShared(SRWLOCK *l) {
 }
 #define WSAETIMEDOUT ETIMEDOUT
 #define WSAEWOULDBLOCK EWOULDBLOCK
+#define WSAEINTR EINTR
+#define WSAEMSGSIZE EMSGSIZE
+#define WSAENETDOWN ENETDOWN
+#define WSAENETUNREACH ENETUNREACH
+#define WSAENETRESET ENETRESET
+#define WSAECONNABORTED ECONNABORTED
+#define WSAECONNRESET ECONNRESET
+#define WSAENOBUFS ENOBUFS
+#define WSAECONNREFUSED ECONNREFUSED
+#define WSAEHOSTUNREACH EHOSTUNREACH
+#define WSAENOTSOCK ENOTSOCK
 /* A receive timeout (SO_RCVTIMEO) is EAGAIN on Linux; a signal (EINTR) is
  * retried like a timeout instead of stopping the session. */
 static inline int WSAGetLastError(void) {
@@ -332,8 +373,8 @@ extern int gate_fetch_copy(void *dest, const void *source, size_t bytes)
 extern unsigned char gate_fetch_fault[] __attribute__((visibility("hidden")));
 static struct sigaction gate_fetch_prior[2]; /* SIGSEGV, SIGBUS */
 static int gate_fetch_on, gate_fetch_installed;
-static uint64_t gate_fetch_faults, gate_fetch_lost,
-        gate_read_count; /* the last one: approximate, no lock prefix per read */
+static uint64_t gate_fetch_faults, gate_fetch_lost;
+static uint64_t gate_read_count __attribute__((aligned(64))); /* own line: avoid invalidating gate_fetch_on */
 static uint64_t gate_fetch_cost_slow_ns, gate_fetch_cost_fast_dns,
         gate_fetch_cost_tid_ns; /* dns: tenths of a ns */
 static void gate_fetch_signal(int sig, siginfo_t *info, void *context) {

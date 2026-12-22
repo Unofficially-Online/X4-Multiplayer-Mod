@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 extern crate cstubs;
-#[cfg(not(test))]
+#[cfg(all(not(test), feature = "engine"))]
 extern crate engine;
 #[cfg(not(test))]
 extern crate perf_engine;
@@ -15,7 +15,7 @@ pub mod steam_presence;
 
 #[cfg(not(test))]
 mod perf_bridges {
-    use core::ffi::c_void;
+    use core::ffi::{c_char, c_int, c_void};
     use x4::perf_hooks::PresLease;
 
     /// Bridge `x4::perf_hooks::restore_all` to `perf_engine::restore_all`.
@@ -35,6 +35,18 @@ mod perf_bridges {
             let row = unsafe { &mut *row.cast::<x4::Row<'_>>() };
             perf_engine::write_rows(row);
         }
+    }
+
+    /// Format all active `perf_engine` module telemetry rows into a C string buffer (`out[..capacity]`).
+    ///
+    /// # Safety
+    /// `out` must be null or point to `capacity` writable bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_format_status(out: *mut c_char, capacity: usize) -> c_int {
+        let mut row = x4::Row::begin_c(out, capacity);
+        perf_engine::write_rows(&mut row);
+        let len = row.finish();
+        if len > c_int::MAX as usize { c_int::MAX } else { len as c_int }
     }
 
     /// Bridge `x4::perf_hooks::pres_mode_raw` to `perf_engine::pres_mode_raw`.
@@ -247,6 +259,12 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
         unsafe { core::arch::asm!("ud2", options(noreturn)) }
     }
 }
+
+/// Stub EH personality for `no_std` `panic = "abort"` on non-Windows targets where prebuilt `libcore` `.eh_frame`
+/// metadata references `DW.ref.rust_eh_personality`; never invoked because unwinding is disabled.
+#[cfg(all(not(windows), not(test)))]
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_eh_personality() {}
 
 /// LLVM's MSVC target references this marker whenever floating point is used; the MSVC CRT defines it, MinGW does not.
 #[cfg(all(windows, not(test)))]

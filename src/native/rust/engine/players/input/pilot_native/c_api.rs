@@ -4,6 +4,7 @@
 //! entry swap (c_kept_sites.h), the first failing pin, stock's pin state and the arming's refusal (c_kept_pins.h),
 //! pilot_stock's state, the slot modules the pass schedule and the restore chain call, and pilot_inputs' record.
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::{Address, CText};
 
 use super::state::STATE;

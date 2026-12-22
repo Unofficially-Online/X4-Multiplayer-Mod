@@ -1,9 +1,10 @@
 //! What the C unit sees of the UI guard while C code still reads it (tools/dev/rust_shell.py), and what it asks
 //! of C: the table selected by tests, our code near X4's image, build-specific prefixes, the UI
 //! replay's state, the probe frame, pilot_stock_view's compare-and-swap, the pins, Lua's tolstring.
-use core::ffi::{c_char, c_int, c_long, c_uint};
+use core::ffi::{c_char, c_int, c_uint};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::state::CText;
 use x4::{Address, Row};
 

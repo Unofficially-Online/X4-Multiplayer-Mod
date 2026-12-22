@@ -1,6 +1,7 @@
 //! What the C unit sees of the world census while C code still reads it (tools/dev/rust_shell.py): its tables,
 //! SHA-256 streams, record files and WORLD_STATIC rows, the neighbours and the census reader, all by their C names.
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::crt::CBlock;
 use x4::data::{dock_movement_controller, universe, universe_id_map, zone};
 use x4::{Address, CText, RunTable};

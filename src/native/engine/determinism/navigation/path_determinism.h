@@ -125,7 +125,7 @@ static uint64_t path_det_fnv(uint64_t hash, const void *data, size_t size) {
  * battle profile, 5 Dec). The values differ from the byte-wise ones, so the Windows status says hash_v=2;
  * the Linux gate (PATH_DET_OWN_PLATFORM) keeps the byte-wise hash (no hash_v), and a comparison of the
  * two rows sees the field differ. */
-#ifndef PATH_DET_OWN_PLATFORM
+#if !defined(PATH_DET_OWN_PLATFORM) || defined(PATH_DET_HASH_V)
 static uint64_t path_det_mix(uint64_t hash, uint64_t word) {
     hash ^= word;
     hash *= 0x100000001b3ULL;
@@ -489,11 +489,29 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
     if (!manager || !tls) {
         return 0;
     }
+#ifdef PATH_DET_LINUX_PRECOLLECT
+    int collected;
+    if (lxp_precollect_ok) {
+        collected = lxp_precollect_ok;
+        count = lxp_precollect_count;
+        skipped = lxp_precollect_skipped;
+        lxp_precollect_ok = 0;
+        QueryPerformanceCounter(&t1);
+        path_det_collect_us = lxp_precollect_us > path_det_sort_us ? lxp_precollect_us - path_det_sort_us : 0;
+    } else {
+        collected = path_det_collect(manager, nav_vtable, &count, &skipped);
+        QueryPerformanceCounter(&t1);
+        path_det_collect_us = path_det_elapsed_us(t0, t1);
+        path_det_collect_us = path_det_collect_us > path_det_sort_us ? path_det_collect_us - path_det_sort_us
+                                                                     : 0; /* walk only */
+    }
+#else
     int collected = path_det_collect(manager, nav_vtable, &count, &skipped);
     QueryPerformanceCounter(&t1);
     path_det_collect_us = path_det_elapsed_us(t0, t1);
     path_det_collect_us = path_det_collect_us > path_det_sort_us ? path_det_collect_us - path_det_sort_us
                                                                  : 0; /* walk only */
+#endif
     if (!collected) {
         return 0;
     }
@@ -519,6 +537,12 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
             uint64_t order = 0xcbf29ce484222325ULL, stamp = order, stamped = 0, current = 0, stale = 0,
                      restamped = 0;
             path_det_stage = "refresh";
+#ifdef PATH_DET_LINUX_PLAIN_STAMP
+            const int linux_plain_ok =
+                    !path_det_early_every &&
+                    (refresh == (path_det_refresh_fn)(void *)X4P(PATH_DET_REFRESH) ||
+                     (lx_nrw_walk_refresh() && refresh == (path_det_refresh_fn)lx_nrw_walk_refresh()));
+#endif
             for (unsigned i = 0; i < count; i++) {
                 /* Two stages ahead: the controller's lines, then (its pointers read) the
                  * bank's state and transition entry. */
@@ -549,7 +573,42 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
 #endif
                 unsigned char *c = path_det_items[i].controller;
                 uint32_t cursor = *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK);
+#ifdef PATH_DET_LINUX_PLAIN_STAMP
+                if (linux_plain_ok) {
+                    if (cursor != bank) {
+                        double held;
+                        memcpy(&held, c + 0xc0, 8);
+                        if (now > held) {
+                            unsigned char *state = *(unsigned char **)(c + PATH_DET_NAV_STATE),
+                                          *entries = *(unsigned char **)(c + PATH_DET_NAV_TRANSITIONS);
+                            int plain = 0;
+                            if (state && entries) {
+                                uint64_t pending;
+                                memcpy(&pending, entries + (size_t)bank * 16u, 8);
+                                if (!pending) {
+                                    const unsigned char *bs = state + (size_t)bank * PATH_DET_STATE_STRIDE;
+                                    double eta;
+                                    memcpy(&eta, bs + PATH_DET_STATE_EVENT, 8);
+                                    if (-0.9999 >= eta &&
+                                        !(bs[PATH_DET_STATE_EVENT + 9] && !bs[PATH_DET_STATE_EVENT + 10])) {
+                                        plain = 1;
+                                    }
+                                }
+                            }
+                            if (plain) {
+                                memcpy(c + 0xc0, &now, 8);
+                                *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK) = bank;
+                            } else {
+                                refresh(c);
+                            }
+                        }
+                    }
+                } else {
+                    refresh(c);
+                }
+#else
                 refresh(c);
+#endif
                 if (cursor == bank &&
                     path_det_restamp) { /* current before the walk: the reader's stamp becomes the walk's */
                     uint64_t held, mine;

@@ -1,7 +1,8 @@
 //! One C-owned state for the tests, hooks, pilot modules and replay. Imports also cover mixed claim builds.
 use core::ptr;
 
-use x4::c::{Opaque, Word, c_char, c_int, c_long, c_uint, flag, refer, refer_slice};
+use x4::c::{Opaque, Word, c_char, c_int, c_uint, flag, refer, refer_slice};
+use crate::win_ffi::c_long;
 use x4::data::{bullet, component, event, physics, teb, thread_state};
 use x4::{Address, CText, Row, gate};
 

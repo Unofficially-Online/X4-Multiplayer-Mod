@@ -4,6 +4,7 @@
 use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{
     adjacent_zone_scanner as scanner, changed_highway_section_event, class_id, component, event_listener,
     ui_message_manager as manager, x4_tree_node as node, zone,

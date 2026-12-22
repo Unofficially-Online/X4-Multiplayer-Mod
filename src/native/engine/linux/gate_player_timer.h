@@ -68,7 +68,18 @@ static void pt_run(pt_fn original, void *self, unsigned char *base) {
             pt_first = stats.issued;
         }
     }
-    original(self);
+    if (InterlockedCompareExchange(&lx_mrng_active, 0, 0)) {
+        uint64_t stand_in = 0;
+        for (unsigned i = 0; i < pt_object_count; i++) {
+            if (pt_objects[i] == self) {
+                stand_in = 0xf1a7e00000000000ULL | (i + 1u);
+                break;
+            }
+        }
+        lx_mrng_player(original, self, stand_in);
+    } else {
+        original(self);
+    }
     double after = 0;
     if (read_local((unsigned char *)self + PT_DUE, &after, 8) && memcmp(&after, &due, 8)) {
         ++pt_fires;
@@ -77,7 +88,7 @@ static void pt_run(pt_fn original, void *self, unsigned char *base) {
     }
 }
 static __attribute__((noinline)) void pt_move(void *self) {
-    pt_run(pt_original_override ? pt_original_override : (pt_fn)(void *)(image + PT_MOVE), self,
+    pt_run(pt_original_override ? pt_original_override : (pt_fn)(void *)X4P(PT_MOVE), self,
            gate_tls_self());
 }
 static int lua_player_timer(lua_State *L) {

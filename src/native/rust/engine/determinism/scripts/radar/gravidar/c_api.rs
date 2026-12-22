@@ -3,7 +3,8 @@
 //! the pass point's publish and the hold's end).
 use core::ffi::{c_char, c_void};
 
-use x4::c::{Opaque, Volatile, Word, c_int, c_long, c_uint, flag, refer, refer_slice, slice_mut};
+use x4::c::{Opaque, Volatile, Word, c_int, c_uint, flag, refer, refer_slice, slice_mut};
+use crate::win_ffi::c_long;
 use x4::data::{active_gravidar_unit, gravidar, move_worker};
 use x4::{Address, Row};
 

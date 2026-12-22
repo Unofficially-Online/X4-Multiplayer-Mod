@@ -96,9 +96,10 @@ def replay_plan(path):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     gate = p.add_mutually_exclusive_group(required=True)
-    gate.add_argument('--gate-dll', type=Path, help='Windows gate x4lan_gate_64.dll')
-    gate.add_argument('--gate-so', type=Path, help='Linux gate core x4lan_gate.so (src/native/engine/linux): snapshot clock runs, '
+    gate.add_argument('--gate-dll', type=Path, help='Gate library: Windows x4lan_gate_64.dll or unified native Linux libx4lan_gate_64.so')
+    gate.add_argument('--gate-so', type=Path, help='Linux gate core x4lan_gate.so or libx4lan_gate_64.so (src/native/engine/linux): snapshot clock runs, '
                       'optionally --session-clients and --seed-rng; every other option needs a module not ported yet')
+    p.add_argument('--stage-gate-so', type=Path, help='optional native Linux libx4lan_gate_64.so to also stage in native/')
     p.add_argument('--fixedtick-dll', type=Path)
     p.add_argument('--snapshot-prebind', action='store_true', help='validate and prebind the saved twelve-ship fixture before the first admitted native frame')
     p.add_argument('--snapshot', type=Path, help='same owned native save staged by the lane wrapper')
@@ -564,8 +565,15 @@ def main():
     args.out.mkdir(parents=True)
     for directory in ('ui', 'native', 'md'):
         (args.out/directory).mkdir()
-    inputs = [(args.gate_dll, 'native/x4lan_gate_64.dll') if args.gate_dll else (args.gate_so, 'native/x4lan_gate.so'),
-              (root/'tools/dev/native_gate_probe.lua', 'ui/native_gate_probe.lua')]
+    if args.gate_dll:
+        gate_target = 'native/libx4lan_gate_64.so' if args.gate_dll.suffix.lower() == '.so' else 'native/x4lan_gate_64.dll'
+        gate_input = (args.gate_dll, gate_target)
+    else:
+        gate_target = 'native/libx4lan_gate_64.so' if args.gate_so.name == 'libx4lan_gate_64.so' else 'native/x4lan_gate.so'
+        gate_input = (args.gate_so, gate_target)
+    inputs = [gate_input, (root/'tools/dev/native_gate_probe.lua', 'ui/native_gate_probe.lua')]
+    if args.stage_gate_so:
+        inputs.append((args.stage_gate_so, 'native/libx4lan_gate_64.so'))
     if not args.snapshot:
         inputs.append((args.fixedtick_dll, 'native/x4lan_fixedtick_64.dll'))
     for source, target in inputs:

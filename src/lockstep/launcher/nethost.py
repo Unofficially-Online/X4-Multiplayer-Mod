@@ -1520,7 +1520,7 @@ class HostJob(netplay.Job):
     def upload(self, master, game, files):
         errors = netplay.master_error_types(self.net)
         folder = self.flow.backend.work_folder() / 'upload'
-        paths = netkit.upload_files(files, folder)
+        paths = netkit.upload_files(files, folder, kit=self.config.kit)
         cap = save_cap(game.get('file_caps'))
         saved = Path(paths[netkit.SESSION_SAVE]).stat().st_size
         paths[netkit.SESSION_SAVE] = self.save_for_upload(paths[netkit.SESSION_SAVE], saved, cap, folder)
@@ -2204,7 +2204,7 @@ class HostJob(netplay.Job):
 
     def offer_files(self, files, lobby_host, token):
         """The session files a LAN joiner of another kit downloads: multiplexed on the host's single TCP port."""
-        paths = netkit.upload_files(files, self.flow.backend.work_folder() / 'upload')
+        paths = netkit.upload_files(files, self.flow.backend.work_folder() / 'upload', kit=self.config.kit)
         service = netfiles.FileHost(token, self.config.port, lobby_host.allow.addresses,
                                     [k for k in range(1, files.players + 1) if k != self.own_slot()],
                                     listen=False)

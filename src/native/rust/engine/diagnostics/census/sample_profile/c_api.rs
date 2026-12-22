@@ -1,6 +1,7 @@
 //! Native fixture entry points and the small Windows and gate calls used by the sampler.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::thread::{Context, Handle};
 use x4::{Address, CText, Row};
 

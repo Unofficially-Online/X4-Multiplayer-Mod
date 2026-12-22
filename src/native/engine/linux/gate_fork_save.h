@@ -85,6 +85,7 @@ static struct {
     char name[FS_NAME_MAX + 1];
     char folder[400];
     unsigned budget_ms, watchdog_s;
+    int force_compress;
     pid_t worker_tid;
     unsigned char *worker_tls;
     int pipe_fd;
@@ -454,6 +455,9 @@ static uint32_t fs_child_configure(void) {
     *LX(LX_FS_WRITER_THREAD_VA) = 0;
     *LX(LX_FS_MODIFIED_WARN_VA) = 0;
     *LX(LX_FS_ONLINE_DONE_VA) = 1;
+    if (fs.force_compress) {
+        *LX(LX_FS_COMPRESS_VA) = 1;
+    }
     unsigned char *jtm = fs_pointer(LX_FS_JTM_VA);
     if (jtm) {
         int32_t zero = 0;
@@ -789,6 +793,33 @@ static void fork_save_stop(void) {
     } else if (fs.state == FS_RUNNING) {
         fs_poll();
     }
+}
+static int fs_name_ok(const char *name);
+static int fs_folder_ok(const char *folder);
+/* Immediate COW fork() launch for hot-join save at the step boundary (gate_join.h).
+ * Returns 1 when the COW child is running (fs.state == FS_RUNNING), 0 if quiet point or fork refused. */
+static int fs_start_immediate(uint64_t tick, const char *name, const char *folder, pid_t worker_tid,
+                              unsigned char *worker_tls, unsigned budget_ms, unsigned watchdog_s,
+                              int force_compress) {
+    if (fs.state == FS_ARMED || fs.state == FS_RUNNING || !fs_name_ok(name) || !fs_folder_ok(folder) ||
+        budget_ms < 1 || budget_ms > 2000 || watchdog_s < 2 || watchdog_s > 3600) {
+        return 0;
+    }
+    memset(&fs, 0, sizeof(fs));
+    fs.pipe_fd = -1;
+    fs.tick = tick;
+    fs_set(fs.name, sizeof(fs.name), name);
+    fs_set(fs.folder, sizeof(fs.folder), folder);
+    fs.budget_ms = budget_ms;
+    fs.watchdog_s = watchdog_s;
+    fs.force_compress = force_compress ? 1 : 0;
+    fs.worker_tid = worker_tid;
+    fs.worker_tls = worker_tls;
+    fs.faults_at_fork = -1;
+    fs.state = FS_ARMED;
+    fs_set(fs.reason, sizeof(fs.reason), "armed");
+    fs_attempt();
+    return fs.state == FS_RUNNING;
 }
 static int fs_name_ok(const char *name) {
     size_t n = name ? strlen(name) : 0;

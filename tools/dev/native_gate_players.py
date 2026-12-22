@@ -829,8 +829,8 @@ def build_overlay(args):
         raise ValueError(f'{out} exists; refusing to overwrite')
     config = base/'ui/config.lua.append'
     files = (base/'ui.xml.files').read_text().split()
-    if 'ui/native_gate_probe.lua' not in files or not config.is_file() or not (base/'native/x4lan_gate_64.dll').is_file():
-        raise ValueError('base is not a native gate overlay (probe, config or gate DLL missing)')
+    if 'ui/native_gate_probe.lua' not in files or not config.is_file() or not ((base/'native/x4lan_gate_64.dll').is_file() or (base/'native/libx4lan_gate_64.so').is_file()):
+        raise ValueError('base is not a native gate overlay (probe, config or gate library missing)')
     lines, plan, orders = config_block(args)
     story_lines, stories, plots, ready = story_config(getattr(args, 'session_data', None))
     lines += story_lines
@@ -905,7 +905,9 @@ def build_overlay(args):
         (out/milestones.MD_FILE).parent.mkdir(parents=True, exist_ok=True)
         (out/milestones.MD_FILE).write_text(milestones.milestones_md([], (), args.players), encoding='utf-8')
     if args.gate_dll:
-        shutil.copy2(args.gate_dll, out/'native/x4lan_gate_64.dll')
+        gate_src = Path(args.gate_dll)
+        gate_dest = 'libx4lan_gate_64.so' if gate_src.suffix.lower() == '.so' else 'x4lan_gate_64.dll'
+        shutil.copy2(gate_src, out / 'native' / gate_dest)
     if args.probe:
         shutil.copy2(args.probe, out/'ui/native_gate_probe.lua')
     added = list(MUX_FILES + IDENTITY_FILES)

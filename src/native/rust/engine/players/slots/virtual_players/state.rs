@@ -1,9 +1,10 @@
 //! What virtual players keep (C's vpl_* statics). Armed on the UI thread before the first tick; each pass's
 //! observation on the UI thread (vpl_pass checks it); the scopes on the MoveWorker (tests only). The pilot slots,
 //! the kept C 'construct' part and the tests read and write the fields under their C names (c_api.rs).
-use core::ffi::{c_int, c_uint, c_ulong};
+use core::ffi::{c_int, c_uint};
 
 use x4::c::Opaque;
+use crate::win_ffi::c_ulong;
 use x4::{Address, CText, Cell};
 
 use super::c_api::{ThreadFn, thread_now};

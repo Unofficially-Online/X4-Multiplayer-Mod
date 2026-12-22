@@ -17,6 +17,7 @@ import re
 import stat
 import zlib
 
+from . import linuxplat
 from .x4_builds import BUILDS
 
 # The X4.exe builds the lockstep gate accepts (x4_builds.py, generated with the gate's table): X4 9.00 Windows (Steam
@@ -119,30 +120,49 @@ def default_runs(root=None, local=None):
     return base / '.local/runs'
 
 
+def x4_executable_name(environ=None):
+    """'X4' when X4ONLINE_PLATFORM=linux-native, else 'X4.exe'."""
+    return 'X4' if linuxplat.is_native_linux(environ) else 'X4.exe'
+
+
+def _has_x4_binary(folder):
+    folder = Path(folder)
+    if linuxplat.is_native_linux():
+        return (folder / 'X4').is_file() and linuxplat.is_elf64_x86_64(folder / 'X4')
+    return (folder / 'X4.exe').is_file()
+
+
 def steam_install(steam=None):
     """X4 in one of the Steam libraries this PC's Steam knows, or None (no Steam, no X4 there)."""
     try:
         steam = Path(steam) if steam else steam_root()
+        if steam is None:
+            return None
         libraries = library_paths((steam / 'steamapps/libraryfolders.vdf').read_text(encoding='utf-8', errors='replace'))
     except (OSError, ImportError):
         return None
     for library in [steam, *libraries]:
         if (library / f'steamapps/appmanifest_{APP_ID}.acf').is_file():
             game = library / 'steamapps/common/X4 Foundations'
-            if (game / 'X4.exe').is_file():
+            if _has_x4_binary(game):
                 return game
     return None
 
 
 def locate(steam=None, local=None):
     """(X4's folder, 'steam' or 'chosen'): Steam's libraries first, then the folder the player chose. NotFound else."""
+    if linuxplat.is_native_linux() and os.environ.get(linuxplat.GAME_ENV, '').strip():
+        chosen_env = Path(os.environ[linuxplat.GAME_ENV].strip())
+        if _has_x4_binary(chosen_env):
+            return chosen_env, 'chosen'
+        raise NotFound('gone', chosen_env)
     found = steam_install(steam)
     if found is not None:
         return found, 'steam'
     chosen = chosen_folder(local)
     if chosen is None:
         raise NotFound('none')
-    if not (chosen / 'X4.exe').is_file():
+    if not _has_x4_binary(chosen):
         raise NotFound('gone', chosen)
     return chosen, 'chosen'
 
@@ -173,19 +193,20 @@ def supported_text(builds=BUILDS):
 
 
 def check_folder(folder):
-    """A folder the player chose: (X4's folder, None) when it holds an X4.exe of a build X4 Online plays, else
-    (None, why in plain words). The folder that holds X4.exe, or one above it (a Steam library, steamapps\\common)."""
+    """A folder the player chose: (X4's folder, None) when it holds an X4 executable of a build X4 Online plays, else
+    (None, why in plain words). The folder that holds X4.exe (or ELF64 X4 on linux-native), or one above it."""
     folder = Path(folder)
     candidates = [folder, folder / 'X4 Foundations', folder / 'common' / 'X4 Foundations',
                   folder / 'steamapps' / 'common' / 'X4 Foundations']
-    game = next((c for c in candidates if (c / 'X4.exe').is_file()), None)
+    exe_name = x4_executable_name()
+    game = next((c for c in candidates if _has_x4_binary(c)), None)
     if game is None:
-        return None, (f'There is no X4.exe in {folder}. Choose the folder that holds X4.exe: it is usually called '
+        return None, (f'There is no {exe_name} in {folder}. Choose the folder that holds {exe_name}: it is usually called '
                       '"X4 Foundations".')
     try:
-        build = exe_build(game / 'X4.exe')
+        build = exe_build(game / exe_name)
     except OSError as error:
-        return None, f'X4 Online could not read X4.exe in {game} ({error.strerror or error}).'
+        return None, f'X4 Online could not read {exe_name} in {game} ({error.strerror or error}).'
     if build is None:
         return None, f'The X4 in {game} is a version X4 Online does not support. ' + supported_text()
     return game, None
@@ -217,8 +238,10 @@ def take_choice(local=None):
 
 
 def exe_build(exe):
-    """The BUILDS row of an X4.exe by size and full SHA-256, or None (any other build)."""
+    """The BUILDS row of an X4 executable by size and full SHA-256, or None (any other build)."""
     exe = Path(exe)
+    if linuxplat.is_native_linux():
+        return linuxplat.native_exe_build(exe)
     size = exe.stat().st_size
     if size not in EXE_SIZES:
         return None
@@ -233,7 +256,9 @@ VERIFIED = {}   # install folder -> its BUILDS row, once verify_exe has read it
 
 
 def verify_exe(game):
-    """The installation's build (a BUILDS row); SystemExit for an X4.exe the gate refuses."""
+    """The installation's build (a BUILDS row); SystemExit for an executable the gate refuses."""
+    if linuxplat.is_native_linux():
+        return linuxplat.verify_native_exe(game)
     exe = Path(game) / 'X4.exe'
     build = exe_build(exe)
     if build is None:

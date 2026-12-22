@@ -12,9 +12,13 @@ path = "src/lib.rs"
 crate-type = ["staticlib"]
 doctest = false
 
+[features]
+default = ["engine"]
+engine = ["dep:engine"]
+
 [dependencies]
 x4 = { path = "../x4" }
-engine = { path = "../engine" }
+engine = { path = "../engine", optional = true }
 perf_engine = { path = "../perf_engine" }
 
 [dev-dependencies]

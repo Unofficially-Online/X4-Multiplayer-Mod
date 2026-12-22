@@ -40,6 +40,13 @@
 #define PATH_DET_NAV_OWNER LXW_NAV_OWNER
 #define PATH_DET_NAV_SLOTS LXW_NAV_SLOTS
 #define PATH_DET_NAV_AGENT LXW_NAV_AGENT
+#define PATH_DET_NAV_STATE 0x28u
+#define PATH_DET_NAV_TRANSITIONS 0x48u
+#define PATH_DET_STATE_STRIDE 0x1a0u
+#define PATH_DET_STATE_EVENT 0x150u
+#define PATH_DET_LINUX_PLAIN_STAMP 1
+#define PATH_DET_LINUX_PRECOLLECT 1
+#define PATH_DET_HASH_V 2
 #define PATH_DET_TLS_TIME GATE_TLS_LINUX_TIME
 #define PATH_DET_TLS_PREVIOUS GATE_TLS_LINUX_PREVIOUS_TIME
 /* determinism/creation/world_identity.h's keys; created IDs only with native_gate_portable_created. */
@@ -76,6 +83,10 @@ static int path_det_pins(void) {
 } /* lx_sites, verified before anything is patched */
 static int path_installed;
 static unsigned path_options;
+static int lxp_precollect_ok;
+static unsigned lxp_precollect_count;
+static uint64_t lxp_precollect_skipped;
+static uint64_t lxp_precollect_us;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "determinism/navigation/path_determinism.h"
@@ -85,11 +96,27 @@ static unsigned path_options;
 #undef __finally
 #undef read_local
 #undef LONG
+static void lxp_precollect(unsigned char *manager) {
+    lxp_precollect_ok = 0;
+    lxp_precollect_count = 0;
+    lxp_precollect_skipped = 0;
+    lxp_precollect_us = 0;
+    if (!(path_det_mask & PATH_DET_REFRESH_BIT) || !manager) {
+        return;
+    }
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    lxp_precollect_ok = path_det_collect(manager, X4P(PATH_DET_NAV_VTABLE), &lxp_precollect_count,
+                                         &lxp_precollect_skipped);
+    QueryPerformanceCounter(&t1);
+    lxp_precollect_us = path_det_elapsed_us(t0, t1);
+}
 static int path_det_frame(unsigned char *manager) {
-    return path_det_refresh_frame((path_det_refresh_fn)(void *)(image + PATH_DET_REFRESH),
-                                  (path_det_sync_fn)(void *)(image + PATH_DET_SYNC), manager, gate_tls_self(),
-                                  image + PATH_DET_NAV_VTABLE,
-                                  (const volatile uint32_t *)(image + PATH_DET_READ_BANK));
+    void *refresh = lx_nrw_walk_refresh();
+    return path_det_refresh_frame((path_det_refresh_fn)(refresh ? refresh : (void *)X4P(PATH_DET_REFRESH)),
+                                  (path_det_sync_fn)(void *)X4P(PATH_DET_SYNC), manager, gate_tls_self(),
+                                  X4P(PATH_DET_NAV_VTABLE),
+                                  (const volatile uint32_t *)X4P(PATH_DET_READ_BANK));
 }
 
 /* ---- the release site ---- */
@@ -106,6 +133,9 @@ static int path_restored;
 static uint64_t path_joins, path_patched_word;
 static volatile LONG path_pass_open;
 static int lxg_before_release(void); /* the gated Gravidar pass (gate_gravidar.h) */
+static int lxg_pass_kick(void);      /* shadow-overlap Gravidar kick right before path release */
+static void lxg_hold_end(void);      /* close shadow window at pathing join */
+static void lxg_after_join(void);    /* join overlapped Gravidar pass & settle */
 /* The travel snapshot (gate_travel_snapshot.h). */
 static volatile long tsnap_active;
 static volatile int64_t tsnap_failures;
@@ -124,6 +154,8 @@ static int lxsp_drain(void);
 static void lxwl_wake(void);
 static int lxwl_check(void);
 static int lxwl_armed;
+/* Pilot flight inputs, stock replay, weapons & pilot_early pass before MoveWorker runs Steering. */
+static int lx_pilot_play_pass(void);
 static void lxp_path_release(void *semaphore, unsigned count) {
     const lxp_release_fn release = (lxp_release_fn)(void *)LX(LX_SEM_RELEASE_VA);
     lxwl_wake();
@@ -134,6 +166,12 @@ static void lxp_path_release(void *semaphore, unsigned count) {
     if (boot_mode) {
         accept_ui();
     }
+#ifdef X4_RUST_BRIDGE
+    if (stats.active && !perf_sim_pinned && GetCurrentThreadId() == ui_thread) {
+        (void)x4perf_affinity_pin_sim_thread();
+        perf_sim_pinned = 1;
+    }
+#endif
     unsigned char *manager = *(unsigned char **)LX(LX_PATH_MANAGER_VA);
     int state = 0;
     if (manager) {
@@ -181,11 +219,23 @@ static void lxp_path_release(void *semaphore, unsigned count) {
         release(semaphore, count);
         return;
     }
+    /* Pilot flight inputs, stock replay, weapons & pilot_early pass before MoveWorker runs Steering. */
+    if (valid && !lx_pilot_play_pass()) {
+        finish(lx_pstk_armed ? 155u : lx_pfire_armed ? 112u : 91u);
+        release(semaphore, count);
+        return;
+    }
+    /* In 'shadow' overlap mode, kick Gravidar right before releasing pathing so both passes run in parallel. */
+    if (valid && stats.active && !lxg_pass_kick()) {
+        release(semaphore, count);
+        return;
+    }
     if (valid) {
         InterlockedExchange(&path_pass_open, 1);
     }
     release(semaphore, count);
     if (!valid) {
+        lxg_hold_end();
         InterlockedExchange(&path_pass_open, 0);
         finish(22);
         return;
@@ -193,27 +243,36 @@ static void lxp_path_release(void *semaphore, unsigned count) {
     if (path_options & 2) { /* The frame seed, after the release as on Windows: same domain and key. */
         unsigned char *base = gate_tls_self();
         if (!base || !gate_tls_worker(base)) {
+            lxg_hold_end();
+            lxg_after_join();
             finish(25);
             return;
         }
         *gate_tls_rng(base) = lockstep_seed(LX_SEED_DOMAIN, stats.issued, 0, 0, 0, 0);
         ++rng_seeds;
     }
+    /* Overlap path_det_collect on MoveWorker while Pathing Manager + JobThreads execute the pathing pass. */
+    lxp_precollect(manager);
     /* The pass is done when its token arrives; replace exactly that token for the engine's join. */
     unsigned char *done = manager + LXP_DONE_SEMAPHORE;
-    if (!((lxp_timed_wait_fn)(void *)LX(LX_SEM_TIMED_WAIT_VA))(done, LXP_JOIN_TIMEOUT_MS)) {
+    int waited = ((lxp_timed_wait_fn)(void *)LX(LX_SEM_TIMED_WAIT_VA))(done, LXP_JOIN_TIMEOUT_MS);
+    lxg_hold_end();
+    if (!waited) {
+        lxg_after_join();
         finish(23);
         return;
     }
     uint32_t prior;
     memcpy(&prior, done + LXP_SEM_COUNT, 4);
     if (prior) {
+        lxg_after_join();
         finish(24);
         return;
     }
     release(done, 1);
     ++path_joins;
     InterlockedExchange(&path_pass_open, 0);
+    lxg_after_join();
     /* Before anything flushes events: wait for late batch command-list splices. */
     if (InterlockedCompareExchange(&tsnap_active, 0, 0) && stats.active && !tsnap_after_join(manager)) {
         InterlockedIncrement64(&tsnap_failures);
@@ -278,8 +337,11 @@ static void lxp_thunk_write(unsigned char *page) {
 }
 static int lua_path_determinism(lua_State *L) {
     double mask = p_lua_tonumber(L, 1);
-    p_lua_pushnumber(L, isfinite(mask) && mask >= 1 && mask <= 3 && floor(mask) == mask &&
-                                path_det_arm((unsigned)mask));
+    int ok = isfinite(mask) && mask >= 1 && mask <= 3 && floor(mask) == mask && path_det_arm((unsigned)mask);
+    if (ok && !path_det_fast) {
+        (void)path_det_fast_arm(1);
+    }
+    p_lua_pushnumber(L, ok);
     return 1;
 }
 static int lua_path_determinism_status(lua_State *L) {
@@ -290,5 +352,9 @@ static int lua_path_determinism_status(lua_State *L) {
     } else {
         p_lua_pushnil(L);
     }
+    return 1;
+}
+static int lua_path_determinism_restamp(lua_State *L) {
+    p_lua_pushnumber(L, accept_ui() && path_det_restamp_arm() ? 1 : 0);
     return 1;
 }

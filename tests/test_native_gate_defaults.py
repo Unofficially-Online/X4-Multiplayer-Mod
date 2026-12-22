@@ -263,6 +263,11 @@ class TableTests(unittest.TestCase):
         self.assertEqual([D.DIAGNOSTIC[i][1] for i in range(1, len(D.DIAGNOSTIC)+1)], defaults.DIAGNOSTIC_KEYS)
         self.assertEqual([D.EXCLUDED[i][1] for i in range(1, len(D.EXCLUDED)+1)], defaults.EXCLUDED_KEYS)
         self.assertEqual([D.TUNING[i][1] for i in range(1, len(D.TUNING)+1)], defaults.TUNING_KEYS)
+        self.assertEqual(items(D.CLIENT_LOCAL), defaults.CLIENT_LOCAL_KEYS)
+        self.assertEqual(items(D.PLATFORM_EQUIV), defaults.PLATFORM_EQUIV_KEYS)
+        self.assertTrue(set(defaults.CLIENT_LOCAL_KEYS).issubset(set(defaults.ON_KEYS)))
+        self.assertTrue(set(defaults.PLATFORM_EQUIV_KEYS).issubset(set(defaults.ON_KEYS)))
+        self.assertFalse(set(defaults.CLIENT_LOCAL_KEYS) & set(defaults.PLATFORM_EQUIV_KEYS))
         self.assertEqual(items(D.FAMILIES), defaults.TABLE['families'])
         for i, (key, value, needs, why) in enumerate(defaults.TABLE['on'], 1):
             self.assertEqual(D.ON[i][3], ' '.join(needs), key)
@@ -426,6 +431,46 @@ class ApplyTests(unittest.TestCase):
         for value in ('hosted', 'full'):
             lua = lua_session(f",native_gate_log_rows='{value}'")
             self.assertEqual((report(lua).stack, lua.globals().X4LAN_CONFIG.native_gate_log_rows), (plain, value))
+
+    def test_cross_os_defaults_stack_parity_and_platform_equiv_scoping(self):
+        """Bucket 1 client-local keys never change R.stack; platform-equiv keys stay checked on Windows-to-Windows
+        but are excluded in mixed-platform sessions so Native Linux hosts and Windows/Proton joiners agree at tick 0."""
+        plain = report(lua_session()).stack
+        local_off = lua_session(',native_gate_own_predict=false,native_gate_cpu_home=false,native_gate_radar_walk=false')
+        self.assertEqual(report(local_off).stack, plain)
+        # Same-platform Windows-to-Windows: turning off portable_math MUST still differ in R.stack.
+        win_bad = lua_session(',native_gate_portable_math=false')
+        self.assertNotEqual(report(win_bad).stack, plain)
+        # Mixed-platform: Native Linux host and Windows --mixed-platform joiner produce byte-for-byte equal R.stack.
+        bpo = load('build_play_overlay_defaults_parity', 'tools/build_play_overlay.py')
+
+        def combine(*groups):
+            out, named = [], set()
+            for g in groups:
+                for item in g:
+                    k = item.replace(' ', '').split('=', 1)[0]
+                    if k not in named:
+                        named.add(k)
+                        out.append(item)
+            return out
+
+        win_sets = combine(bpo.MIXED_PLATFORM_SETS, bpo.MIXED_PLATFORM_WINDOWS_SETS)
+        lin_sets = combine(bpo.MIXED_PLATFORM_SETS, bpo.MIXED_PLATFORM_WINDOWS_SETS, bpo.LINUX_NATIVE_SETS)
+        win_lua = lua_session(',native_gate_render_fps=false,native_gate_render_motion=false,' + ','.join(win_sets))
+        lin_lua = lua_session(',native_gate_render_fps=false,native_gate_render_motion=false,' + ','.join(lin_sets))
+        self.assertEqual(report(win_lua).stack, report(lin_lua).stack)
+        # Windows keeps Bucket 1 UX/portable-math ON; Linux keeps Bucket 2 re-enabled features ON.
+        self.assertTrue(win_lua.globals().X4LAN_CONFIG.native_gate_portable_math)
+        self.assertEqual(win_lua.globals().X4LAN_CONFIG.native_gate_own_predict, 'present')
+        self.assertEqual(lin_lua.globals().X4LAN_CONFIG.native_gate_tick_dynamic, '20:120')
+        self.assertTrue(lin_lua.globals().X4LAN_CONFIG.native_gate_ui_bulk_orders)
+        self.assertTrue(lin_lua.globals().X4LAN_CONFIG.native_gate_ui_build_long)
+        # Both configs pass check_gate_options with zero failures.
+        base_cfg = SESSION + 'X4LAN_CONFIG.native_gate_render_fps = false\nX4LAN_CONFIG.native_gate_render_motion = false\n'
+        for label, sets in (('win-mixed', win_sets), ('linux-native', lin_sets)):
+            with self.subTest(side=label):
+                _, fails = options.check(base_cfg + '\n'.join('X4LAN_CONFIG.' + s for s in sets) + '\n')
+                self.assertEqual(fails, [], f'{label}: {fails}')
 
     def test_a_parked_host_keeps_the_stack_and_drops_the_extra_frames(self):
         plain = lua_session()

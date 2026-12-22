@@ -4,6 +4,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::CText;
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{game_client, game_module, quit_module_action, universe};
 
 use super::state::STATE;

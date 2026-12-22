@@ -34,6 +34,9 @@ static LONG64 lxmc_failures;
 static const char *lxmc_stage = "idle";
 static volatile LONG64 lxmc_calls, lxmc_near_count, lxmc_foreign, lxmc_latches;
 static void *volatile lxmc_point, *volatile lxmc_cluster;
+static void *lxmc_vpoints[8];
+static void *lxmc_vclusters[8];
+static unsigned lxmc_vcount;
 typedef char (*lxmc_is_class_fn)(void *, int);
 typedef void (*lxmc_gtr_fn)(void *, float *, double, void *, unsigned char);
 static lxmc_gtr_fn lxmc_gtr_override; /* tests only */
@@ -81,8 +84,26 @@ static void lxmc_gtr(void *self, float out[16], double time, void *ancestor) {
     (lxmc_gtr_override ? lxmc_gtr_override : (lxmc_gtr_fn)(void *)LX(LX_WR_GTRT_VA))(self, out, time,
                                                                                      ancestor, 0);
 }
-/* Every admitted tick: the player object's ship (or the player object) and its cluster. */
+/* Every admitted tick: all latched view points (when view_points is active) or player 1's ship and its cluster. */
 static void lxmc_latch(void) {
+    unsigned n = 0;
+    if (lx_view_latched) {
+        unsigned cap = lx_view_count < 8u ? lx_view_count : 8u;
+        for (unsigned i = 0; i < cap; i++) {
+            void *p = lx_view_points[i];
+            if (!p) {
+                continue;
+            }
+            lxmc_vpoints[n] = p;
+            lxmc_vclusters[n] = lxmc_ancestor(p, 0xf);
+            ++n;
+        }
+        lxmc_vcount = n;
+        lxmc_point = n ? lxmc_vpoints[0] : NULL;
+        lxmc_cluster = n ? lxmc_vclusters[0] : NULL;
+        InterlockedIncrement64(&lxmc_latches);
+        return;
+    }
     unsigned char *universe = NULL;
     void *player = NULL, *parent = NULL, *point = NULL, *cluster = NULL;
     if (gate_read_local(LX(LX_UNIVERSE_VA), &universe, 8) && universe &&
@@ -94,6 +115,7 @@ static void lxmc_latch(void) {
         }
         cluster = lxmc_ancestor(point, 0xf);
     }
+    lxmc_vcount = 0;
     lxmc_point = point;
     lxmc_cluster = cluster;
     InterlockedIncrement64(&lxmc_latches);
@@ -104,6 +126,27 @@ static int lxmc_near(void *cluster, const float *pos, void *frame) {
     if (cluster && pos && frame) {
         if (!lxmc_is_below(frame, cluster)) {
             InterlockedIncrement64(&lxmc_foreign);
+        } else if (lxmc_vcount > 0) {
+            double now = 0, *time = gate_tls_time(gate_tls_self());
+            if (time) {
+                memcpy(&now, time, 8);
+            }
+            float f[16] __attribute__((aligned(16))), v[16] __attribute__((aligned(16)));
+            int have_f = 0;
+            for (unsigned i = 0; i < lxmc_vcount && i < 8u; i++) {
+                if (!lxmc_vpoints[i] || lxmc_vclusters[i] != cluster) {
+                    continue;
+                }
+                if (!have_f) {
+                    lxmc_gtr(frame, f, now, cluster);
+                    have_f = 1;
+                }
+                lxmc_gtr(lxmc_vpoints[i], v, now, cluster);
+                const float d = rc_mining_dist2(f, v, pos);
+                if (best < 0.0f || d < best) {
+                    best = d;
+                }
+            }
         } else {
             void *point = lxmc_point;
             if (point && lxmc_cluster == cluster) {

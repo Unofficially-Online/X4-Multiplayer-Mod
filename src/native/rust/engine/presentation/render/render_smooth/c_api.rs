@@ -1,5 +1,6 @@
 //! The two draw hooks, shared storage and display operations observed by native fixtures.
-use x4::c::{c_char, c_int, c_long, c_uint, flag, refer};
+use x4::c::{c_char, c_int, c_uint, flag, refer};
+use crate::win_ffi::c_long;
 use x4::{Address, CText};
 
 use super::category::{self, Category};

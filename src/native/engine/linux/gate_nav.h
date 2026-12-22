@@ -48,7 +48,7 @@ enum {
 static const char *nav_cadence_stage = "idle";
 static volatile int64_t nav_cadence_failures;
 static int nav_cadence_installed, nav_cadence_restored, nav_cadence_mode, nav_cadence_patched;
-static volatile long nav_cadence_active;
+static volatile LONG nav_cadence_active;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "determinism/navigation/nav_cadence.h"
@@ -434,7 +434,7 @@ static void nav_cadence_restore(void) {
 static int nav_cadence_status(char *out, size_t capacity) {
     int n = snprintf(
             out, capacity,
-            "mode=%s armed=%ld installed=%d restored=%d stage=%s failures=%lld "
+            "mode=%s armed=%d installed=%d restored=%d stage=%s failures=%lld "
             "probe_init=%d probe_frame=%llu/%llu probe_pins=%llu probe_inits=%llu probe_ids=%u probe_unmapped=%llu probe_first=%llu "
             "params_init=%d params_frame=%llu/%llu params_pins=%llu params_inits=%llu params_ids=%u params_unmapped=%llu params_first=%llu params_created=%llu "
             "key=%d key_calls=%llu key_keyed=%llu key_unmapped=%llu key_full=%llu",

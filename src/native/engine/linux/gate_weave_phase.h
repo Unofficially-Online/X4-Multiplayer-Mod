@@ -79,7 +79,7 @@ static int lxwp_site_state(unsigned i) { /* 0 native, 1 ours, -1 other */
     if (!gate_read_local(LX(lxwp_sites[i].va), now, 5)) {
         return -1;
     }
-    if (!memcmp(now, lxwp_sites[i].original, 5)) {
+    if (!memcmp(now, X4EXPECT(lxwp_sites[i].va - LX_IMAGE_BASE, lxwp_sites[i].original, LXWP_RUN), 5)) {
         return 0;
     }
     if (lxwp_patch(ours, i) && !memcmp(now, ours, 5)) {
@@ -100,7 +100,8 @@ static int lxwp_pins(void) {
             !gate_read_local(LX(s->va), copy, s->length)) {
             return 0;
         }
-        memcpy(copy + (lxwp_sites[i].va - s->va), lxwp_sites[i].original, 5);
+        memcpy(copy + (lxwp_sites[i].va - s->va),
+               X4EXPECT(lxwp_sites[i].va - LX_IMAGE_BASE, lxwp_sites[i].original, LXWP_RUN), 5);
         if (!hash_ok(copy, s->length, s->sha256)) {
             return 0;
         }
@@ -153,12 +154,16 @@ static int lxwp_arm(void) {
         lxwp_stage = "install";
         return 0;
     }
-    if (!lxwp_swap(lxwp_sites[0].va, lxwp_sites[0].original, a)) {
+    const unsigned char *orig0 =
+            (const unsigned char *)X4EXPECT(lxwp_sites[0].va - LX_IMAGE_BASE, lxwp_sites[0].original, LXWP_RUN);
+    const unsigned char *orig1 =
+            (const unsigned char *)X4EXPECT(lxwp_sites[1].va - LX_IMAGE_BASE, lxwp_sites[1].original, LXWP_RUN);
+    if (!lxwp_swap(lxwp_sites[0].va, orig0, a)) {
         lxwp_stage = "install";
         return 0;
     }
-    if (!lxwp_swap(lxwp_sites[1].va, lxwp_sites[1].original, b)) {
-        lxwp_swap(lxwp_sites[0].va, a, lxwp_sites[0].original);
+    if (!lxwp_swap(lxwp_sites[1].va, orig1, b)) {
+        lxwp_swap(lxwp_sites[0].va, a, orig0);
         lxwp_stage = "install";
         return 0;
     }
@@ -187,8 +192,12 @@ static void lxwp_restore(void) {
         lxwp_stage = "restore_foreign";
         return;
     }
-    const int ra = lxwp_swap(lxwp_sites[0].va, a, lxwp_sites[0].original),
-              rb = lxwp_swap(lxwp_sites[1].va, b, lxwp_sites[1].original);
+    const int ra = lxwp_swap(lxwp_sites[0].va, a,
+                             (const unsigned char *)X4EXPECT(lxwp_sites[0].va - LX_IMAGE_BASE,
+                                                             lxwp_sites[0].original, LXWP_RUN)),
+              rb = lxwp_swap(lxwp_sites[1].va, b,
+                             (const unsigned char *)X4EXPECT(lxwp_sites[1].va - LX_IMAGE_BASE,
+                                                             lxwp_sites[1].original, LXWP_RUN));
     if (ra && rb) {
         lxwp_installed = 0;
         lxwp_restored = 1;

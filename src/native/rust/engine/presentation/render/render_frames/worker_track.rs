@@ -1,8 +1,8 @@
 //! The MoveWorker side of a render-only frame and slot 10's times (C's rf_path_release, rf_worker_end,
 //! rf_slot10_done).
-use core::ffi::c_long;
 
 use x4::c::Opaque;
+use crate::win_ffi::c_long;
 use x4::data::pathing_manager;
 use x4::{CText, image, os};
 

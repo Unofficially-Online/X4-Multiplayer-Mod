@@ -2,9 +2,10 @@
 //! asks of C: ui_build's record writer and reader, counters, claims and plot functions (ui_build is C), the
 //! replay's component map and phase, the trade family's owner and factions, the pin table (ui_construct/
 //! c_shared.h, C-owned); and the calls into X4 whose arguments are addresses of this module's buffers.
-use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{
     build_parent, build_task, component, component_definition, connection, construction_entry,
     construction_map_behavior, construction_plan, container, holo_map, lua, r#macro, macro_db, map_behavior,

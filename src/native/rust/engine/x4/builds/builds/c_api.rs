@@ -1,8 +1,9 @@
 //! Read the immutable C build records and the live C selectors, volatile memos and counters in place.
-use core::ffi::{c_int, c_long, c_uint, c_ulong, c_void};
+use core::ffi::{c_int, c_uint, c_void};
 
 use ::x4::Address;
 use ::x4::c::{flag, refer, refer_slice};
+use crate::win_ffi::{c_long, c_ulong};
 use ::x4::state::CText;
 
 use super::build_select;

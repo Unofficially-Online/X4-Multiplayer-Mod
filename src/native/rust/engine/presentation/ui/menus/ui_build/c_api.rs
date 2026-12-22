@@ -4,9 +4,10 @@
 //! of C: the claims table (ui_build/c_shared.h, C-owned), the replay's queue, families and components, the guard's
 //! table, arguments, trampolines and claims, ui_trade's faction scope, mission_owners' scope, ui_construct's plans,
 //! the pins.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::lua;
 use x4::{Address, CText, Cell, Row};
 

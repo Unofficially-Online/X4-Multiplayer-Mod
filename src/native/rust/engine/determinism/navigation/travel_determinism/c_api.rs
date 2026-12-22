@@ -1,9 +1,10 @@
 //! What the C unit sees of Travel determinism while C code still reads it (tools/dev/rust_shell.py): the queue
 //! wrapper the thunk calls, the timings path_release stamps, the rows, the state the kept C arming, path_parallel and
 //! the tests use, and the calls into the identities, path_determinism's hash, the seeds and path_parallel.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{LargeInteger, Volatile};
+use crate::win_ffi::c_long;
 use x4::{Address, Row};
 
 use super::batches_apply::{apply_queue, read_tls_block};

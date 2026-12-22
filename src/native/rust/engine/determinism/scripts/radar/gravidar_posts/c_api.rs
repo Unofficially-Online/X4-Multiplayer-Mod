@@ -1,8 +1,9 @@
 //! What the C unit sees of the Gravidar posts while C code still reads it (tools/dev/rust_shell.py).
-use core::ffi::{c_char, c_int, c_long};
+use core::ffi::{c_char, c_int};
 use core::sync::atomic::Ordering;
 
 use x4::c::{Opaque, Volatile, flag, refer_slice, slice_mut};
+use crate::win_ffi::c_long;
 use x4::{Address, Row};
 
 use super::lua_export as methods;

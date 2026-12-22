@@ -391,7 +391,7 @@ class ProbeLibrary(unittest.TestCase):
 
     def test_linux_loads_the_so_and_names_the_stage(self):
         paths, logs = self.run_probe('/', True)
-        self.assertEqual(paths, ['./extensions/x4_lan_lab/native/x4lan_gate.so'])
+        self.assertEqual(paths, ['./extensions/x4_lan_lab/native/libx4lan_gate_64.so'])
         self.assertTrue(logs[-2].endswith('REFUSED code=11 stage=frame_tick_head'), logs)
 
 

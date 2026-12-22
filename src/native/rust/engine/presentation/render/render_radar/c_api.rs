@@ -1,5 +1,6 @@
 //! C owns the radar state read by the fixtures, the render wrappers and the status row.
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::mem::Plain;
 use x4::{Address, CText};
 

@@ -3,6 +3,7 @@
 //! capsule lists on the process heap), the fault names and the status helpers.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{field_generate_frame, random, spline_tube};
 use x4::{Address, CText};
 

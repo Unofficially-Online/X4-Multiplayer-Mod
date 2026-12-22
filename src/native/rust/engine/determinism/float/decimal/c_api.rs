@@ -2,9 +2,10 @@
 //! hot join and the tests read and write, the functions they call, the Lua methods, and the C this module asks
 //! for (gate.c's frame state, the kept table of the reader entries, portable math's thread freezer, view_points'
 //! compare-and-swap).
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Volatile, flag, row, slice_mut};
+use crate::win_ffi::c_long;
 use x4::thread::Handle;
 
 use super::entries_arm::arm;

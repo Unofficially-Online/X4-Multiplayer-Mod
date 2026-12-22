@@ -1,5 +1,6 @@
 //! What the C unit sees of AI wait RNG while C code still reads it (tools/dev/rust_shell.py).
-use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_long, c_uint, c_ulong};
+use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
+use crate::win_ffi::{c_long, c_ulong};
 
 use super::state::STATE;
 use super::types::{DOMAIN, NAMES, Name, PROBES, RING, RestoreRow, Slot, TABLE, WaitGuard};

@@ -1058,6 +1058,7 @@ fn lower(byte: u8) -> u8 {
 /// The base of a loaded module by a Windows DLL name (`name` ASCII, compared without case and without ".dll").
 unsafe fn module_by_name(name: &[u8]) -> *mut c_void {
     let stem = name.strip_suffix(b".dll").or_else(|| name.strip_suffix(b".DLL")).unwrap_or(name);
+    let stem = stem.strip_prefix(b"lib").unwrap_or(stem);
     let mut folded = [0u8; 64];
     let length = stem.len().min(64);
     for i in 0..length {
@@ -1280,10 +1281,10 @@ pub(crate) unsafe extern "C" fn GetProcAddress(module: *mut c_void, name: *const
     }
     if module as *const u8 == &SYSTEM_MODULE as *const u8 {
         let function: usize = match core::ffi::CStr::from_ptr(name).to_bytes() {
-            b"VirtualProtect" => VirtualProtect as usize,
-            b"VirtualAlloc" => VirtualAlloc as usize,
-            b"VirtualFree" => VirtualFree as usize,
-            b"ReadProcessMemory" => ReadProcessMemory as usize,
+            b"VirtualProtect" => VirtualProtect as *const () as usize,
+            b"VirtualAlloc" => VirtualAlloc as *const () as usize,
+            b"VirtualFree" => VirtualFree as *const () as usize,
+            b"ReadProcessMemory" => ReadProcessMemory as *const () as usize,
             _ => 0,
         };
         return if function == 0 { fail(127, null_mut()) } else { function as *mut c_void };

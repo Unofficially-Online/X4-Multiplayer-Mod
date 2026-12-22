@@ -3,7 +3,8 @@
 //! install and restore, the Lua methods; the two hooks X4 calls are return-address entries (their C names in
 //! c_kept_hook.h). The nested observers (NPC pilot, registry origin, script RNG, NPC trigger, the faults) and the
 //! parts' installs are reached through imports under their C names.
-use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, c_ulong, flag};
+use x4::c::{Opaque, Volatile, c_char, c_int, c_uint, flag};
+use crate::win_ffi::c_ulong;
 use x4::{Address, Cell};
 
 use super::entry_install::{entry_swap, event_swap, install, restore};

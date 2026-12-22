@@ -137,6 +137,8 @@
 /* Ship Move (Windows 0x7cc810), slot +0x1558 of every ship vtable (Windows +0x1510) */
 #define LX_SHIP_MOVE_VA 0x12b81d0u
 #define LX_SHIP_SMALL_MOVE_SLOT_VA 0x3d22ca0u /* U::ShipSmall 0x3d21748 (Windows SHIP_ENTRY 0x2b813c8) */
+#define LX_SHIP_MEDIUM_MOVE_SLOT_VA 0x3d25228u /* U::ShipMedium 0x3d23cd0 (Windows SHIP_M_ENTRY) */
+#define LX_SHIP_LARGE_MOVE_SLOT_VA 0x3d42970u /* U::ShipLarge 0x3d41418 (Windows SHIP_L_ENTRY) */
 #define LX_SHIP_XL_MOVE_SLOT_VA 0x3d403e8u /* U::ShipExtraLarge 0x3d3ee90 (Windows SHIP_XL_ENTRY 0x2b9af98) */
 #define LX_AGENT_UPDATE_VA 0x1444c70u /* the pathing Agent update (Windows 0xe8f250) */
 /* its only call, in the batch job 0x13e32f0 (Windows 0xeaed6f in 0xeaecc0) */

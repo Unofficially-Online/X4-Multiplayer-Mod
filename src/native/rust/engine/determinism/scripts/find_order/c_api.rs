@@ -1,9 +1,10 @@
 //! What the C unit sees of Find order while C code still reads it (tools/dev/rust_shell.py), the calls into the C
 //! neighbours and into the kept C parts (c_kept.h: the two thunk hooks, which call the bodies here; c_kept_swap.h:
 //! the rel32 swap).
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::c::{Reader, Volatile, cstr_bounded, flag};
+use crate::win_ffi::c_long;
 use x4::data::{find_component_action, find_space_in_range_action, scripts};
 use x4::{Address, Row};
 

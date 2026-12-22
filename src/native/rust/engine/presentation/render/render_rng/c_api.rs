@@ -2,9 +2,10 @@
 //! the gate and the display modules read and write, the entry points, the slot-10 hook; and the module's C
 //! neighbours: every display module the wrapper enters and leaves, pilot_present's scoped call, ui_frames' extra
 //! frame, render_frames' slot time.
-use core::ffi::{c_long, c_void};
+use core::ffi::c_void;
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::data::{camera, game_client, game_render, universe_id};
 use x4::hook::Code;
 use x4::{Address, CText};

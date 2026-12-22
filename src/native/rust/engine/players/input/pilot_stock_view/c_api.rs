@@ -5,10 +5,11 @@
 //! pview_mov_rax); the C it reads: its own state and the five sites' table (C in both builds:
 //! pilot_stock_view/types.h, pilot_stock_view/c_shared.h), the issued tick, the slot scope, the threads, the
 //! image stand-in and pilot_native's player, mode and Universe slot, the UI replay's families, read_local.
-use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use x4::Address;
 use x4::c::*;
+use crate::win_ffi::{c_long, c_ulong};
 use x4::hook::Code;
 use x4::mem::Plain;
 

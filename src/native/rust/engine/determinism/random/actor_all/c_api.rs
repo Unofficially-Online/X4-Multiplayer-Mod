@@ -1,5 +1,6 @@
 //! What the C unit sees of actor all while C code still reads it (tools/dev/rust_shell.py).
-use x4::c::{LargeInteger, Opaque, Volatile, Word, c_char, c_int, c_long, c_uint, void as c_void};
+use x4::c::{LargeInteger, Opaque, Volatile, Word, c_char, c_int, c_uint, void as c_void};
+use crate::win_ffi::c_long;
 use x4::data::navigation_agent;
 use x4::{Address, Row};
 

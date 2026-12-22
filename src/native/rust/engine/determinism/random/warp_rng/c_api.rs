@@ -4,7 +4,8 @@
 //! identities, the step trace's list, the thread classes, actor_all's step count, the scripts' slot swap).
 use core::ffi::c_void;
 
-use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_long, c_uint};
+use x4::c::{Opaque, Volatile, Word, c_char, c_int, c_uint};
+use crate::win_ffi::c_long;
 use x4::{Address, CText, Row};
 
 use super::state::{STATE, State};

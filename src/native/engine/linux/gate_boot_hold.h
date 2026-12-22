@@ -13,6 +13,7 @@
 #define LXB_THUNK_HOOK 0x180u       /* jmp [rip] -> boot_hold_move */
 #define LXB_THUNK_TRAMPOLINE 0x1c0u /* the relocated prologue, then jmp [rip] -> Move+6 */
 static __attribute__((noinline)) void boot_hold_move(void *director) {
+    lx_oos_before_ai_move(director);
     boot_hold_execute((boot_hold_fn)(void *)(thunk + LXB_THUNK_TRAMPOLINE), director);
 }
 static void lxb_thunk_write(unsigned char *page) {

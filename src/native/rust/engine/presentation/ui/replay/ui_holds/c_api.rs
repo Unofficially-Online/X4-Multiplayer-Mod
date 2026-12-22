@@ -1,9 +1,10 @@
 //! What the C unit sees of the UI holds module while C code still reads it (tools/dev/rust_shell.py), and what it
 //! asks of C: the three pins (kept C until their facts are pinned), pilot_slots' near page, pilot_present's site
 //! install, the gate's thread and step.
-use core::ffi::{c_int, c_long, c_uint};
+use core::ffi::{c_int, c_uint};
 
 use x4::c::*;
+use crate::win_ffi::c_long;
 use x4::hook::Code;
 use x4::{Address, Component, Row, data};
 

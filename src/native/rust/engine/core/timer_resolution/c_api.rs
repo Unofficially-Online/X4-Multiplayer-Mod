@@ -2,6 +2,7 @@
 //! the stop's restore, the status row, test_gate's full speed check and the three Lua methods; the gate's
 //! start flag, the UI thread's id and accept_ui().
 use x4::c::*;
+use crate::win_ffi::c_ulong;
 use x4::os;
 use x4::thread::Handle;
 

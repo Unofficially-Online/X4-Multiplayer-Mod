@@ -4,6 +4,7 @@
 //! and 'construct' spike, and the gate's reads, counters and row helpers it asks for.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use x4::c::*;
+use crate::win_ffi::c_ulong;
 use x4::data::{game, game_class, image, input, input_manager, player_controller, universe};
 use x4::{Address, CText, Row, os};
 

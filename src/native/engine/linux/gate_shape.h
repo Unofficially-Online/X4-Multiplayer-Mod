@@ -72,6 +72,9 @@ static volatile int64_t lxsh_failures, lxsh_rc_failures;
 static const char *lxsh_stage = "idle";
 /* shape_refresh: the latched point and its sector (-1 before the first latch), the aligned keys, the counters. */
 static void *volatile lxsh_point, *volatile lxsh_sector;
+static void *lxsh_vpoints[8];
+static void *lxsh_vsectors[8];
+static unsigned lxsh_vcount;
 static volatile long lxsh_count = -1;
 static volatile int64_t lxsh_keys[LXSH_KEYS];
 static volatile int64_t lxsh_update_calls, lxsh_interval_calls, lxsh_aligned, lxsh_unmapped, lxsh_near,
@@ -241,14 +244,37 @@ static int lxsh_interval(void *holder, void *owner, double *out) {
     void *sector = gate_read_local(o + 0x70, &parent, 8) && parent ? lxmc_ancestor(parent, 0x58) : NULL;
     const double now = lxsh_now();
     float best = -1.0f;
-    void *point = lxsh_point;
-    if (sector && count > 0 && point && lxsh_sector == sector) {
-        float a[16] __attribute__((aligned(16))), b[16] __attribute__((aligned(16)));
-        lxmc_gtr(point, a, now, sector);
-        lxmc_gtr(owner, b, now, sector);
-        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2],
-                    d = sqrtf(dx * dx + dy * dy + dz * dz);
-        best = d;
+    if (sector && count > 0) {
+        if (lxsh_vcount > 0) {
+            float b[16] __attribute__((aligned(16)));
+            int have_b = 0;
+            for (unsigned i = 0; i < lxsh_vcount && i < 8u; i++) {
+                if (!lxsh_vpoints[i] || lxsh_vsectors[i] != sector) {
+                    continue;
+                }
+                if (!have_b) {
+                    lxmc_gtr(owner, b, now, sector);
+                    have_b = 1;
+                }
+                float a[16] __attribute__((aligned(16)));
+                lxmc_gtr(lxsh_vpoints[i], a, now, sector);
+                const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2],
+                            d = sqrtf(dx * dx + dy * dy + dz * dz);
+                if (best < 0.0f || d < best) {
+                    best = d;
+                }
+            }
+        } else {
+            void *point = lxsh_point;
+            if (point && lxsh_sector == sector) {
+                float a[16] __attribute__((aligned(16))), b[16] __attribute__((aligned(16)));
+                lxmc_gtr(point, a, now, sector);
+                lxmc_gtr(owner, b, now, sector);
+                const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2],
+                            d = sqrtf(dx * dx + dy * dy + dz * dz);
+                best = d;
+            }
+        }
     }
     if (best < 0) {
         __atomic_add_fetch(&lxsh_far, 1, __ATOMIC_SEQ_CST);
@@ -300,8 +326,26 @@ static int lxsh_interval(void *holder, void *owner, double *out) {
     *out = (double)(v - r);
     return 1;
 }
-/* Every admitted tick (region_camera_frame): the player object's ship, else the player object, and its sector. */
+/* Every admitted tick (region_camera_frame): all latched view points (when view_points is active) or player 1's ship. */
 static void lxsh_latch(void) {
+    if (lx_view_latched) {
+        __atomic_store_n(&lxsh_count, 0, __ATOMIC_SEQ_CST);
+        unsigned n = 0, cap = lx_view_count < 8u ? lx_view_count : 8u;
+        for (unsigned i = 0; i < cap; i++) {
+            void *p = lx_view_points[i];
+            if (!p) {
+                continue;
+            }
+            lxsh_vpoints[n] = p;
+            lxsh_vsectors[n] = lxmc_ancestor(p, 0x58);
+            ++n;
+        }
+        lxsh_vcount = n;
+        lxsh_point = n ? lxsh_vpoints[0] : NULL;
+        lxsh_sector = n ? lxsh_vsectors[0] : NULL;
+        __atomic_store_n(&lxsh_count, (long)n, __ATOMIC_SEQ_CST);
+        return;
+    }
     unsigned char *universe = NULL;
     void *player = NULL, *parent = NULL, *point = NULL;
     long n = 0;
@@ -315,6 +359,7 @@ static void lxsh_latch(void) {
         n = 1;
     }
     __atomic_store_n(&lxsh_count, 0, __ATOMIC_SEQ_CST);
+    lxsh_vcount = 0;
     lxsh_point = point;
     lxsh_sector = point ? lxmc_ancestor(point, 0x58) : NULL;
     __atomic_store_n(&lxsh_count, n, __ATOMIC_SEQ_CST);
