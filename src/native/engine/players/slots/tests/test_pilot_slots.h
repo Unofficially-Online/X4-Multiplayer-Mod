@@ -2850,6 +2850,28 @@ static void test_pilot_slots(void) {
         assert(seen[0] != seen[1] && pres_walk_scopes == walks + 1);
         memcpy(after, p1 + PRES_VECTOR, sizeof(after));
         assert(!memcmp(before, after, sizeof(before)));
+        /* HoloMap UMB_GetPlayerTarget (0xde5925) and GetLastPlayerControlledShipID (0x1e4f2c) read p1+0x6a30:
+         * inside the scope it holds slot 2's own ship runtime ID (0 when shipless), restored on leave. */
+        {
+            const uint64_t p1_ship = 0x1111222233334444ULL, saved_rt = pslots[2].runtime;
+            uint64_t seen_ship = 0, restored_ship = 0;
+            memcpy(p1 + PRES_LAST_SHIP, &p1_ship, 8);
+            assert(saved_rt != 0 && saved_rt != p1_ship);
+            assert(pres_enter());
+            memcpy(&seen_ship, p1 + PRES_LAST_SHIP, 8);
+            pres_leave();
+            memcpy(&restored_ship, p1 + PRES_LAST_SHIP, 8);
+            assert(seen_ship == saved_rt && restored_ship == p1_ship);
+            /* Shipless on foot: 0 inside scope (never Player 1's ship), Player 1's ship restored on leave. */
+            pslots[2].runtime = 0;
+            assert(pres_enter());
+            memcpy(&seen_ship, p1 + PRES_LAST_SHIP, 8);
+            pres_leave();
+            memcpy(&restored_ship, p1 + PRES_LAST_SHIP, 8);
+            assert(seen_ship == 0 && restored_ship == p1_ship);
+            pslots[2].runtime = saved_rt;
+            memset(p1 + PRES_LAST_SHIP, 0, 8);
+        }
         {
             char row[4096];
             assert(pres_status(row, sizeof(row)) && strstr(row, " walk_hud=0/"));

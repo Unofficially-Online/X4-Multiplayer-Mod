@@ -162,6 +162,10 @@ int x4fpres_fpres_enter(unsigned slot);
 static inline int fpres_enter(unsigned slot) {
     return x4fpres_fpres_enter(slot);
 }
+int x4fpres_fpres_needs_scope(unsigned slot);
+static inline int fpres_needs_scope(unsigned slot) {
+    return x4fpres_fpres_needs_scope(slot);
+}
 void x4fpres_fpres_leave(void);
 static inline void fpres_leave(void) {
     x4fpres_fpres_leave();

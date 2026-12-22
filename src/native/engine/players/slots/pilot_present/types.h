@@ -26,6 +26,7 @@
 #define PRES_UI_ANCHOR 0x470u           /* Universe: the anchor, +0x478 the cutscene one */
 #define PRES_PARENT 0x70u               /* Component */
 #define PRES_VECTOR 0x308u              /* Player: controlled-object vector (begin, end, capacity) */
+#define PRES_LAST_SHIP 0x6a30u          /* Player: last controlled ship ID (0xde5925, 0x1e4f2c) */
 #define PRES_POSITION 0x6ab8u           /* Player: control position */
 #define PRES_TARGET 0x6dd0u             /* Player: soft target */
 #define PRES_VIEW_CACHE 0xe0u /* Component: view cache [A] at +0xe0+A*0x80, +0 the published parent */

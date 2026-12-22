@@ -106,6 +106,21 @@ pub(crate) fn presenting_other() -> bool {
     c_api::presenting_other() != 0
 }
 
+/// True when Client `2..N`'s `GameRender` must run inside `pres_render_call()` -> `pres_enter()` /
+/// `fpres_enter(slot)` on the frame thread rather than on a `pres_hooks` helper:
+/// - split-company (`factions`) mode (`faction_scope_needed`), where `HoloMap::Render` (`UMB_DrawFogOfWar`,
+///   `UMB_GetColor` -> `IsPlayerOwned`, `RenderSector`) reads process-global `g_PlayerFaction` (`0x38f4bd0`)
+///   which cannot be mutated on a helper while simulation slots `4..9` execute concurrently;
+/// - fullscreen menus such as the Map (`fullscreen_menu`), where `UMB_DrawPlayer` -> `UMB_GetPlayerTarget`
+///   (`0xde5925`) reads `p1 + 0x6a30` (`PRES_LAST_SHIP`).
+pub(super) const fn client2_needs_frame_scope(
+    presenting_other: bool,
+    faction_scope_needed: bool,
+    fullscreen_menu: bool,
+) -> bool {
+    presenting_other && (faction_scope_needed || fullscreen_menu)
+}
+
 /// Check both the slot identity and the installed wrapper before dispatch.
 pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
     if ARMED.swap(false, Ordering::Acquire) {
@@ -143,6 +158,13 @@ pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
     // the Presentation Window for Client k alongside a published-bank-only pilot_eye/pwcam view scope.
     let player = presented();
     let pres_binding = if c_api::presenting_other() != 0 {
+        if client2_needs_frame_scope(
+            true,
+            crate::players::factions::faction_present::needs_scope(player),
+            crate::presentation::ui::ui_frames::fullscreen_menu_open(),
+        ) {
+            return None;
+        }
         if !crate::perf::pres_hooks::requested() || !crate::perf::pres_hooks::install() {
             return None;
         }
@@ -322,4 +344,27 @@ pub(crate) fn selftest() -> bool {
         // The tag: a picture frozen for the own view never answers player 2's slot, and is dropped by it.
         && take(&tagged, 7, 2, object, 2).err() == Some(Refused::Tag)
         && tagged.get().is_none()
+        // Client 1 always offloads; Client 2 offloads in coop flight, stays on frame scope in factions or map.
+        && !client2_needs_frame_scope(false, true, true)
+        && !client2_needs_frame_scope(true, false, false)
+        && client2_needs_frame_scope(true, true, false)
+        && client2_needs_frame_scope(true, false, true)
+        && client2_needs_frame_scope(true, true, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{client2_needs_frame_scope, selftest};
+
+    #[test]
+    fn early_selftest_and_client2_frame_scope_guard() {
+        assert!(selftest());
+        assert!(!client2_needs_frame_scope(false, false, false));
+        assert!(!client2_needs_frame_scope(false, true, false));
+        assert!(!client2_needs_frame_scope(false, false, true));
+        assert!(!client2_needs_frame_scope(true, false, false));
+        assert!(client2_needs_frame_scope(true, true, false));
+        assert!(client2_needs_frame_scope(true, false, true));
+        assert!(client2_needs_frame_scope(true, true, true));
+    }
 }

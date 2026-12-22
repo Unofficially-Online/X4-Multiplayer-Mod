@@ -212,6 +212,17 @@ static void fpres_tick(void) {
     fpres_why = "tick_moved";
     fpres_player_back();
 }
+/* 1 when slot has its own faction distinct from the simulation's canonical player faction (factions mode),
+ * so GameRender must run inside fpres_enter(slot) on the frame thread rather than on a helper thread that
+ * cannot swap process-global g_PlayerFaction. */
+static __attribute__((unused)) int fpres_needs_scope(unsigned slot) {
+    if (!fpres_armed || slot < 2u) {
+        return 0;
+    }
+    unsigned char *own = fpres_slot_faction_test ? fpres_slot_faction_test(slot) : uitrade_slot_faction(slot);
+    void *player = fpres_true_player();
+    return own != NULL && player != NULL && (void *)own != player;
+}
 /* In pres_enter, last: the slot's faction in the player faction's place. 1 when it is (fpres_open). */
 static int fpres_enter(unsigned slot) {
     if (!fpres_armed || fpres_open) {
