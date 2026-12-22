@@ -1335,10 +1335,10 @@ lobby.CARD_BUDGETS = {0, 1000000, 5000000, 25000000, 100000000}
 lobby.CARD_RULE_TIP = 'Players may bring their own start from X4\'s Custom Game Start editor: their own ship, money and '
   .. 'place in this game\'s universe, and with own companies their company\'s faction relations. The universe (known '
   .. 'space, stories, stations) stays the host\'s'
-lobby.MY_CARD_TIP = 'A start you saved in X4\'s Custom Game Start editor: you play its ship, money and place when the '
-  .. 'host allows own starts; otherwise the start the host chose'
-lobby.NO_CARDS_HINT = 'No custom starts found — open New Game -> Custom Game Editor and click Save inside the editor (not an in-game save).'
-lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, enable Own starts below and pick it.'
+lobby.MY_CARD_TIP = 'A start you saved with Save (Export) inside X4\'s Custom Game Editor: pick that saved name to '
+  .. 'bring its ship, money and place when the host allows own starts'
+lobby.NO_CARDS_HINT = 'No custom starts found — open New Game -> Custom Game Editor, click Save (Export) inside the editor (not an in-game save), then pick that saved name here.'
+lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, click Save (Export) inside the editor, enable Own starts below, and pick that saved name.'
 function lobby.my_cards()
   local view = lobby.state and lobby.state.my_cards
   return type(view) == 'table' and view or nil
@@ -1435,7 +1435,7 @@ function lobby.my_card_choices(cards_only)
     else
       fits = (entry.galaxy ~= true or entry.players == true) and entry.universe == nil
     end
-    if #id <= 64 and id:match('^[a-z0-9_]+$') and fits then
+    if #id <= 64 and id:match('^[a-z0-9_]+$') and fits and not lobby.is_custom_editor_start(id) then
       local label = (type(entry.label) == 'string' and entry.label ~= '' and entry.label or id):gsub('[%c|]', '')
       choices[#choices + 1] = {id = 'start' .. i, text = label .. (entry.galaxy == true and ' (a copy for you)' or ' (game start)'),
         icon = '', displayremoveoption = false, card = 'start:' .. id}
@@ -5560,6 +5560,10 @@ function native.game_view(options, frame, head)
             local warn_row = head:addRow({id = 'x4lan_lobby_cardwarn'}, {interactive = false})
             UI.text(warn_row, 2, 4, warn, 'warning')
           end
+        elseif not lobby.has_saved_custom_starts() and lobby.my_cards().cards ~= false
+          and not (type(game) == 'table' and game.card_rule == 'off') then
+          local hint_row = head:addRow({id = 'x4lan_lobby_joinstart_hint'}, {interactive = false})
+          UI.text(hint_row, 2, 4, lobby.NO_CARDS_HINT, 'hint')
         end
       end
     end

@@ -332,6 +332,135 @@ class LobbyFirstFlowTests(unittest.TestCase):
         self.assertEqual(len(host.backend.hosted), 1)
         self.assertEqual(len(joiner.backend.installed), 1)
 
+    def test_master_lobby_first_builds_with_joiner_xml_card_and_never_reuses_uncarded_cache(self):
+        from lockstep.launcher import customstarts
+        p2_xml = (
+            '<?xml version="1.0" encoding="utf-8"?><gamestarts>'
+            '<gamestart id="custom_budgeted" name="P2 Fighter">'
+            '<location galaxy="xu_ep2_universe_macro" sector="cluster_14_sector001_macro">'
+            '<position x="1000" y="0" z="2000"/></location>'
+            '<player money="77777"><ship macro="ship_arg_s_scout_01_a_macro"/></player>'
+            '</gamestart></gamestarts>'
+        )
+        p2_card = customstarts.make_card(p2_xml, 'P2 Fighter')
+        with tempfile.TemporaryDirectory() as tmp:
+            master = server.Master(server.MasterOptions(
+                bind='127.0.0.1', http_port=0, echo_port=0,
+                relay_ports=master_support.free_relay_ports(), data=Path(tmp) / 'data',
+                limits=master_support.MasterLimits(),
+            ), log=lambda line: None).start()
+            try:
+                url = f'http://127.0.0.1:{master.http_port}'
+
+                def real_net():
+                    net = fakes.network(nat=fakes.FakeNat(reachable=False))
+                    net.modules['masterclient'] = masterclient
+                    return net
+
+                files = fakes.make_session(self.root / 'host-card-session', 2)
+                host = self.flow('host-cards', real_net(), master_url=url, host_files=files, auto_start=False,
+                                 dlcs={'ego_dlc_terran': '900'})
+                # Seed an UN-CARDED cached session on disk for the same base start: must NEVER be reused for P2's card!
+                uncarded_key = netkit.host_session_key(host.config.kit, 2, 'coop', 'x4ep1_gamestart_discover')
+                uncarded_dir = host.config.kit.sessions / uncarded_key
+                (uncarded_dir / 'overlay').mkdir(parents=True, exist_ok=True)
+                (uncarded_dir / netkit.SESSION_SAVE).write_bytes(files.snapshot.read_bytes())
+                (uncarded_dir / netkit.SESSION_JSON).write_text(json.dumps({
+                    'fixture_form': 'none', 'players': 2,
+                }), encoding='utf-8')
+                (uncarded_dir / 'overlay' / netkit.RECIPE).write_text(json.dumps({
+                    'players': 2, 'gate_dll_sha': netkit.sha256_file(host.config.kit.gate_dll),
+                    'open': [], 'snapshot_sha': files.sha256,
+                }), encoding='utf-8')
+
+                seen_cards = []
+                orig_host_session = host.backend.host_session
+
+                def record_host_session(*args, **kwargs):
+                    seen_cards.append(dict(netkit.player_cards()))
+                    return orig_host_session(*args, **kwargs)
+
+                host.backend.host_session = record_host_session
+                host.request('HOST|0|2|Card Lobby')
+                self.wait_phase(host, 'hosting')
+                code = host.state.view()[3]['code']
+
+                p2_file = Path(tmp) / 'p2.json'
+                p2_file.write_text(json.dumps(p2_card), encoding='utf-8')
+                joiner = self.flow('joiner-cards', real_net(), master_url=url, dlcs={'ego_dlc_terran': '900'})
+                # Only the joiner's own_card() returns p2_card (host has no own card)
+                with mock.patch.object(netjoin.JoinJob, 'own_card', return_value=p2_card):
+                    joiner.request('JOINCODE|' + code)
+                    self.assertTrue(fakes.wait_for(lambda: host.state.view()[3].get('can_start') is True, 15),
+                                    (host.state.lines, joiner.state.lines, joiner.logs[-8:]))
+                    host.request('START')
+                    mine = host.take_start(timeout=20)
+                    theirs = joiner.take_start(timeout=20)
+                self.assertIsNotNone(mine, (host.state.lines, host.logs[-10:]))
+                self.assertIsNotNone(theirs, (joiner.state.lines, joiner.logs[-10:]))
+                # Un-carded cache was bypassed and host_session ran WITH slot 2's XML card!
+                self.assertEqual(len(seen_cards), 1)
+                self.assertEqual(sorted(seen_cards[0]), [2])
+                built_card = json.loads(seen_cards[0][2].read_text(encoding='utf-8'))
+                self.assertEqual(built_card['sha256'], p2_card['sha256'])
+            finally:
+                netkit.set_player_cards({}, None)
+                netkit.set_slot_starts({})
+                for fl in self.flows:
+                    fl.cancel()
+                master.close()
+
+    def test_lobby_first_build_preserves_joiner_start_pick_through_real_prepare_and_host_start(self):
+        from lockstep.launcher import customstarts
+        with tempfile.TemporaryDirectory() as tmp:
+            master = server.Master(server.MasterOptions(
+                bind='127.0.0.1', http_port=0, echo_port=0,
+                relay_ports=master_support.free_relay_ports(), data=Path(tmp) / 'data',
+                limits=master_support.MasterLimits(),
+            ), log=lambda line: None).start()
+            try:
+                url = f'http://127.0.0.1:{master.http_port}'
+
+                def real_net():
+                    net = fakes.network(nat=fakes.FakeNat(reachable=False))
+                    net.modules['masterclient'] = masterclient
+                    return net
+
+                files = fakes.make_session(self.root / 'host-pick-session', 2)
+                host = self.flow('host-picks', real_net(), master_url=url, host_files=files, auto_start=False,
+                                 dlcs={'ego_dlc_terran': '900'})
+                seen_picks = []
+                orig_host_session = host.backend.host_session
+
+                def record_host_session(*args, **kwargs):
+                    seen_picks.append(dict(netkit.slot_starts()))
+                    return orig_host_session(*args, **kwargs)
+
+                host.backend.host_session = record_host_session
+                host.request('HOST|0|2|Pick Lobby')
+                self.wait_phase(host, 'hosting')
+                code = host.state.view()[3]['code']
+
+                p2_pick = customstarts.pick_card('x4ep1_gamestart_terran1')
+                joiner = self.flow('joiner-picks', real_net(), master_url=url, dlcs={'ego_dlc_terran': '900'})
+                with mock.patch.object(netjoin.JoinJob, 'own_card', return_value=p2_pick):
+                    joiner.request('JOINCODE|' + code)
+                    self.assertTrue(fakes.wait_for(lambda: host.state.view()[3].get('can_start') is True, 15),
+                                    (host.state.lines, joiner.state.lines, joiner.logs[-8:]))
+                    host.request('START')
+                    mine = host.take_start(timeout=20)
+                    theirs = joiner.take_start(timeout=20)
+                self.assertIsNotNone(mine, (host.state.lines, host.logs[-10:]))
+                self.assertIsNotNone(theirs, (joiner.state.lines, joiner.logs[-10:]))
+                # Real prepare() -> host_start() MUST NOT wipe slot 2's start pick before host_session()!
+                self.assertEqual(seen_picks, [{2: 'x4ep1_gamestart_terran1'}])
+            finally:
+                netkit.set_player_cards({}, None)
+                netkit.set_slot_starts({})
+                for fl in self.flows:
+                    fl.cancel()
+                master.close()
+
 
 class LocalSaveReuseTests(unittest.TestCase):
     """netjoin.have_already() / netkit.local_save() reuses tpl-* and host-* saves with 0 download."""

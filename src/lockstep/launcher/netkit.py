@@ -527,10 +527,11 @@ def try_template_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_S
                     omit_in[k] = 'world'
         rules = customstarts.host_rules() if cards_map else {'cards': True, 'creative': True, 'budget': None,
                                                              'relations': True, 'relation_points': None}
+        story_slots = tuple(k for k in range(2, players + 1) if k not in cards_map and k not in starts_in)
         opt = newsession.NewSessionOptions(
             base_start=base_start, players=players, mode=mode, out=kit.sessions / 'tmp', gate_dll=kit.gate_dll,
             starts=starts_in, omit=omit_in,
-            story=tuple(range(2, players + 1)) if story else (),
+            story=story_slots if story else (),
             cards={k: path for k, path in cards_map.items() if 2 <= k <= players},
             card_rules=rules, game=Path(game or install) if (game or install) else None, cache=cache,
         )
@@ -622,15 +623,34 @@ def cached_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION
     folder = kit.sessions / host_session_key(kit, players, mode, base_start, open_slots)
     if not all((folder / name).is_file() for name in (SESSION_JSON, SESSION_SAVE)) or not (folder / 'overlay' / RECIPE).is_file():
         return None
-    if read_json(folder / SESSION_JSON).get('fixture_form') != 'none':
+    data = read_json(folder / SESSION_JSON)
+    if data.get('fixture_form') != 'none':
         return None
+    wanted_cards = {k: p for k, p in player_cards().items() if k <= players}
+    saved_cards = data.get('cards') if isinstance(data.get('cards'), dict) else {}
+    if wanted_cards:
+        for k, card_path in wanted_cards.items():
+            try:
+                want_sha = json.loads(Path(card_path).read_text(encoding='utf-8')).get('sha256')
+            except (OSError, ValueError):
+                return None
+            if not want_sha or (saved_cards.get(str(k)) or {}).get('sha256') != want_sha:
+                return None
+    elif saved_cards:
+        return None
+    wanted_picks = {k: sid for k, sid in slot_starts().items() if k <= players and k not in wanted_cards}
+    if wanted_picks:
+        saved_slots = data.get('slots') if isinstance(data.get('slots'), dict) else {}
+        for k, sid in wanted_picks.items():
+            if (saved_slots.get(str(k)) or {}).get('gamestart') != sid:
+                return None
     files = session_of_overlay(folder / 'overlay', folder / SESSION_SAVE)
     dll = kit.gate_dll
     if not dll or files.recipe.get('gate_dll_sha') != sha256_file(dll) or files.players != players:
         return None
     if sorted(files.recipe.get('open') or []) != sorted(open_slots):
         return None
-    if story is not None and session_stories(read_json(folder / SESSION_JSON), players) is not bool(story):
+    if story is not None and not wanted_cards and not wanted_picks and session_stories(data, players) is not bool(story):
         return None
     if install is not None and dlc_differs(files.snapshot, install):   # the key's DLC part: made again
         if log:
@@ -830,8 +850,9 @@ def new_session_command(kit, players, mode, base_start, out, steam_fix=False, op
     for k in range(2, players + 1) if others else ():   # a galaxy start: slots 2..N in the others' start, beside its galaxy
         if k not in named:
             command += ['--start', f'{k}={others}', '--omit', f'{k}=world']
-    if story and players > 1:
-        command += ['--story', ','.join(str(k) for k in range(2, players + 1))]
+    story_slots = [k for k in range(2, players + 1) if k not in named]
+    if story and story_slots:
+        command += ['--story', ','.join(str(k) for k in story_slots)]
     if game:
         command += ['--game', str(game)]
     if lanes:

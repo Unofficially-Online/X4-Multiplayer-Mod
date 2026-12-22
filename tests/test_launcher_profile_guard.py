@@ -176,3 +176,42 @@ class LockedFile(unittest.TestCase):
             self.assertTrue((path / 'config.xml').exists())
             self.assertEqual(len(profile.locked_notes), 1)
             self.assertIn('x4ls-c1.log is in use by another program', profile.locked_notes[0])
+
+
+class CustomStartsPreserved(unittest.TestCase):
+    """X4 Online profile (45850) preserves customgamestart/*.xml(.gz) across prepare() wipes for player profiles only."""
+
+    def test_prepare_preserves_custom_starts_for_player_profiles_and_wipes_for_test_lanes(self):
+        import gzip
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prof = root / str(profile.PROFILES[0])
+            cs = prof / profile.CUSTOM_STARTS_DIR
+            cs.mkdir(parents=True)
+            xml_file = cs / 'BoronFighter.xml'
+            gz_file = cs / 'Packed.xml.gz'
+            junk_file = cs / 'notes.txt'
+            huge_file = cs / 'Huge.xml'
+            xml_bytes = b'<gamestarts><gamestart id="custom_creative" name="Boron"/></gamestarts>'
+            gz_bytes = gzip.compress(xml_bytes)
+            xml_file.write_bytes(xml_bytes)
+            gz_file.write_bytes(gz_bytes)
+            junk_file.write_text('ignore me', encoding='utf-8')
+            huge_file.write_bytes(b'x' * (profile.CUSTOM_START_BYTES + 1))
+            os.utime(xml_file, (1700000123, 1700000123))
+
+            # Player profile (own is not None): XML & XML.GZ <= limit are kept with mtime; junk & huge are dropped
+            prepared = profile.prepare(profile.PROFILES[0], ['x'], root=root, own=profile.FIND_OWN)
+            self.assertEqual((prepared / profile.CUSTOM_STARTS_DIR / 'BoronFighter.xml').read_bytes(), xml_bytes)
+            self.assertEqual((prepared / profile.CUSTOM_STARTS_DIR / 'Packed.xml.gz').read_bytes(), gz_bytes)
+            self.assertAlmostEqual((prepared / profile.CUSTOM_STARTS_DIR / 'BoronFighter.xml').stat().st_mtime,
+                                   1700000123, delta=2)
+            self.assertFalse((prepared / profile.CUSTOM_STARTS_DIR / 'notes.txt').exists())
+            self.assertFalse((prepared / profile.CUSTOM_STARTS_DIR / 'Huge.xml').exists())
+            self.assertIn('customgamestart (2 kept in multiplayer)', profile.last_note)
+            self.assertNotIn('BoronFighter', profile.last_note)   # no player filenames in logs
+
+            # Test lane (own is None): wiped completely clean
+            prepared_test = profile.prepare(profile.PROFILES[0], ['x'], root=root, own=None)
+            self.assertFalse((prepared_test / profile.CUSTOM_STARTS_DIR).exists())

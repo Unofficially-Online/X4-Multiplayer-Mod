@@ -1307,6 +1307,10 @@ class JoinJob(netplay.Job):
             if not game['late']:
                 self.install(files)
             ready = {'ready': True, 'page': bool(getattr(self, 'page', False))}   # page: netplay.LOAD_LEAD_S
+            card = self.own_card()
+            if card is not None:
+                ready['card'] = card
+            self.ready_sent = True
             if game.get('prepared_mine'):   # the host's log and record say whether the prepared games are equal
                 ready['prepared'] = game['prepared_mine']
         else:
@@ -1587,7 +1591,7 @@ class JoinJob(netplay.Job):
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
                 raise netplay.Cancelled()
-            if getattr(self, 'repick', False) and game.get('session_pending'):
+            if getattr(self, 'repick', False):
                 self.repick = False
                 try:
                     card = customstarts.my_card()

@@ -274,6 +274,64 @@ def own_files(profile):
                   key=lambda p: p.name.lower())
 
 
+def own_profiles():
+    """The profile folders to scan for this player's Custom Game Start editor saves: the player's own (single-player)
+    profile and the active multiplayer profile (e.g. 45850), deduplicated, existing directories only."""
+    from . import ownsettings, profile as mp_profile
+    candidates = []
+    try:
+        sp = ownsettings.own_profile()
+        if sp is not None:
+            candidates.append(Path(sp))
+    except (OSError, ValueError):
+        pass
+    try:
+        mp = mp_profile.profile_dir(mp_profile.PROFILES[0])
+        if mp is not None:
+            candidates.append(Path(mp))
+    except (OSError, ValueError, SystemExit):
+        pass
+    seen, out = set(), []
+    for folder in candidates:
+        if not folder.is_dir():
+            continue
+        try:
+            key = os.path.normcase(str(folder.resolve()))
+        except OSError:
+            key = os.path.normcase(str(folder))
+        if key not in seen:
+            seen.add(key)
+            out.append(folder)
+    return out
+
+
+def own_cards_from(profiles):
+    """[{name, file, card or None, refused}] across multiple profile folders (e.g. single-player + multiplayer 45850).
+    When the same card name (case-insensitive) exists in more than one profile, the newest file by mtime wins."""
+    ordered = [Path(p) for p in (profiles or ()) if p is not None]
+    if len(ordered) == 1:
+        return own_cards(ordered[0])
+    by_name = {}
+    for prof_idx, prof in enumerate(ordered):
+        for path in own_files(prof):
+            row = {'name': card_name(path), 'file': path.name, 'card': None, 'refused': ''}
+            try:
+                text = read_file(path)
+                row['name'] = stored_name(text) or row['name']
+                row['card'] = make_card(text, row['name'])
+            except (CardError, OSError) as error:
+                row['refused'] = str(error)
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            key = row['name'].lower()
+            prev = by_name.get(key)
+            if prev is None or (mtime, prof_idx) > (prev[0], prev[1]):
+                by_name[key] = (mtime, prof_idx, row)
+    return [entry[2] for entry in sorted(by_name.values(), key=lambda e: (e[2]['name'].lower(), e[2]['file'].lower()))]
+
+
 def own_cards(profile):
     """[{name, file, card or None, refused}] of this player's own editor saves (the lobby's 'My custom starts')."""
     out = []
@@ -345,7 +403,10 @@ def lobby_picks(rows, host_slot, allowed):
         except CardError as error:
             refused.append(f'the start pick of player {slot} is not valid: {error}')
             continue
-        if allowed is None or sid not in allowed:
+        if sid in EDITOR_BASES:
+            refused.append(f"the start {sid} picked by player {slot} is a blank custom editor template "
+                           "(save/export your custom start inside X4's Custom Game Editor instead)")
+        elif allowed is None or sid not in allowed:
             refused.append(f"the start {sid} picked by player {slot} is not one the host's game gives the other players")
         else:
             taken[slot] = sid
@@ -370,17 +431,21 @@ def my_card(environ=None, profile=None):
         return None
     if Path(chosen).is_file():
         return load_card(chosen)
-    if profile is None:
-        from . import ownsettings
-        profile = ownsettings.own_profile()
-    if profile is None:
-        raise CardError(f'custom start {chosen!r}: no own X4 profile found')
-    for row in own_cards(profile):   # by the shown name (stored in the file) or the file's own name
+    if profile is not None:
+        rows = own_cards(profile)
+        searched = str(Path(profile) / FOLDER)
+    else:
+        profiles = own_profiles()
+        if not profiles:
+            raise CardError(f'custom start {chosen!r}: no own X4 profile found')
+        rows = own_cards_from(profiles)
+        searched = ', '.join(str(p / FOLDER) for p in profiles)
+    for row in rows:   # by the shown name (stored in the file) or the file's own name
         if chosen.lower() in (row['name'].lower(), card_name(row['file']).lower()):
             if row['card'] is None:
                 raise CardError(f'custom start {chosen!r}: {row["refused"]}')
             return check_card(row['card'])
-    raise CardError(f'custom start {chosen!r} is not in {Path(profile) / FOLDER}')
+    raise CardError(f'custom start {chosen!r} is not in {searched}')
 
 
 def editor_text(path, card):

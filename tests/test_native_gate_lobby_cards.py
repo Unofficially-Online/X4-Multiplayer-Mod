@@ -290,6 +290,45 @@ class NativeForm(views.Views):
         self.assertTrue(any('Own starts: Budgeted (max 5,000,000 Cr)' in t for t in drawn.texts()))
         self.assertIn('Your start', drawn.texts())
 
+    def test_joiner_picker_excludes_blank_custom_editor_templates_and_keeps_cards_and_stock_starts(self):
+        lua, g = self.start()
+        starts = [
+            {'id': 'x4ep1_gamestart_discover', 'label': 'Discover', 'story': False},
+            {'id': 'custom_creative', 'label': 'Custom Game (Creative)', 'story': False},
+            {'id': 'custom_budgeted', 'label': 'Custom Game (Budgeted)', 'story': False},
+            {'id': 'eod_lostfish', 'label': 'Lost Fish', 'story': False, 'galaxy': True, 'players': True},
+        ]
+        join_row = {
+            'name': 'joiner_no_editor_trap',
+            'phase': 'waiting',
+            'host': False,
+            'slot': 2,
+            'lines': ['Waiting for the host to start.'],
+            'players': [{'slot': 1, 'name': 'Host', 'host': True, 'ready': True},
+                        {'slot': 2, 'name': 'Joiner', 'ready': True}],
+            'game': {'name': 'Custom Room', 'public': False, 'players_max': 2,
+                     'card_rule': 'creative'},
+            'my_cards': CARDS,
+            'host_starts': starts,
+        }
+        drawn = self.show(lua, g, views.state_of(join_row, stamp=7))
+        self.clean(g)
+        dd = next(c for c in drawn.of_type('dropdown')
+                  if any(o.text == "None: the host's start" for o in fake.lua_list(c.options)))
+        cards_sent = [o.card for o in fake.lua_list(dd.options)]
+        self.assertIn('Paranid fighter', cards_sent)
+        self.assertIn('Rich', cards_sent)
+        self.assertIn('start:x4ep1_gamestart_discover', cards_sent)
+        self.assertIn('start:eod_lostfish', cards_sent)
+        self.assertNotIn('start:custom_creative', cards_sent)
+        self.assertNotIn('start:custom_budgeted', cards_sent)
+        # Empty saved custom starts in joiner waiting room shows the Save (Export) hint
+        empty_join = dict(join_row, my_cards={'items': [], 'chosen': False, 'cards': True,
+                                              'rules': {'rule': 'creative', 'budget': 0}})
+        drawn_empty = self.show(lua, g, views.state_of(empty_join, stamp=8))
+        self.clean(g)
+        self.assertTrue(any('Save (Export)' in t and 'Custom Game Editor' in t for t in drawn_empty.texts()))
+
 
 for _name in [n for n in dir(page.Page) if n.startswith('test_')]:
     setattr(RowsForm, _name, None)
