@@ -133,6 +133,70 @@ static void created_row(unsigned kind, uint32_t tick, uint64_t id, uint64_t pare
 
 /* ---- Boundary: retire, resolve, assign ---- */
 
+/* Event-driven O(1) retirement queue fed by runtime_ids/remove.h (exact C twin of Rust
+ * world_created/frame_resolve.rs RemovedQueue): avoids linearly scanning all ~57k live created
+ * identities every tick while retiring dead IDs in the exact same table order as created_sweep. */
+#define CREATED_REMOVED_TRACKING 1
+#define CREATED_REMOVED_CAP 8192u
+#define CREATED_REMOVED_DEAD_MAX 64u
+static SRWLOCK created_removed_lock = SRWLOCK_INIT;
+static volatile LONG created_removed_armed;
+static volatile LONG created_removed_full_sweep = 1;
+static volatile LONG created_removed_hooked;
+static unsigned created_removed_active;
+static unsigned created_removed_count;
+static int created_removed_overflow;
+static uint64_t created_removed_banks[2][CREATED_REMOVED_CAP];
+
+static void created_note_remove(uint64_t runtime) {
+    if (!InterlockedCompareExchange(&created_removed_armed, 0, 0) || !runtime) {
+        return;
+    }
+    AcquireSRWLockExclusive(&created_removed_lock);
+    if (InterlockedCompareExchange(&created_removed_armed, 0, 0)) {
+        if (created_removed_count < CREATED_REMOVED_CAP) {
+            created_removed_banks[created_removed_active][created_removed_count++] = runtime;
+        } else {
+            created_removed_overflow = 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&created_removed_lock);
+}
+static void created_removed_set_hook(int on) {
+    InterlockedExchange(&created_removed_hooked, on ? 1L : 0L);
+    if (!on) {
+        InterlockedExchange(&created_removed_full_sweep, 1L);
+    }
+}
+static void created_removed_arm(void) {
+    AcquireSRWLockExclusive(&created_removed_lock);
+    created_removed_count = 0;
+    created_removed_overflow = 0;
+    InterlockedExchange(&created_removed_full_sweep, 1L);
+    InterlockedExchange(&created_removed_armed, 1L);
+    ReleaseSRWLockExclusive(&created_removed_lock);
+}
+static void created_removed_disarm(void) {
+    InterlockedExchange(&created_removed_armed, 0L);
+}
+static void created_drain_removed(unsigned *bank_out, unsigned *count_out, int *overflow_out) {
+    AcquireSRWLockExclusive(&created_removed_lock);
+    unsigned bank = created_removed_active;
+    *bank_out = bank;
+    *count_out = created_removed_count;
+    *overflow_out = created_removed_overflow;
+    created_removed_active = 1u - bank;
+    created_removed_count = 0;
+    created_removed_overflow = 0;
+    ReleaseSRWLockExclusive(&created_removed_lock);
+}
+static void created_retire_at(uint64_t tick, unsigned position) {
+    created_fold(tick, created_live[position].created, 2);
+    created_row(CREATED_ROW_RETIRE, (uint32_t)tick, created_live[position].created, 0, 0, 0, 0, NULL);
+    ++created_retired;
+    created_live_remove(position);
+}
+
 /* Destroyed identities leave the table; capture rows keep them as absent. The live objects are looked up a
  * batch at a time so the cache misses overlap; they are judged one by one in the table's order. */
 #define CREATED_SWEEP_BATCH 16u
@@ -159,10 +223,66 @@ static void created_sweep(uint64_t tick, world_hash_find_fn find, void *map) {
         if (k == n) {
             continue;
         }
-        created_fold(tick, created_live[i].created, 2);
-        created_row(CREATED_ROW_RETIRE, (uint32_t)tick, created_live[i].created, 0, 0, 0, 0, NULL);
-        ++created_retired;
-        created_live_remove(i);
+        created_retire_at(tick, i);
+    }
+}
+/* Retire `dead[0..count)` in exact ascending current table index order (bit-identical to created_sweep). */
+static void created_retire_in_sweep_order(uint64_t tick, uint64_t *dead, unsigned count) {
+    while (count > 0) {
+        unsigned best_idx = 0;
+        unsigned best_pos = UINT32_MAX;
+        for (unsigned j = 0; j < count; j++) {
+            unsigned pos = 0;
+            if (created_find_runtime_pos(dead[j], &pos) && pos < best_pos) {
+                best_pos = pos;
+                best_idx = j;
+            }
+        }
+        if (best_pos == UINT32_MAX) {
+            break;
+        }
+        created_retire_at(tick, best_pos);
+        --count;
+        dead[best_idx] = dead[count];
+    }
+}
+static void created_sweep_removed(uint64_t tick, world_hash_find_fn find, void *map, unsigned bank,
+                                  unsigned removed_count) {
+    if (!removed_count || !created_live_count) {
+        return;
+    }
+    const uint64_t *ids = created_removed_banks[bank];
+    uint64_t dead[CREATED_REMOVED_DEAD_MAX];
+    unsigned dead_n = 0;
+    for (unsigned k = 0; k < removed_count; k++) {
+        uint64_t runtime = ids[k];
+        unsigned pos = 0;
+        if (!created_find_runtime_pos(runtime, &pos)) {
+            continue;
+        }
+        int seen = 0;
+        for (unsigned d = 0; d < dead_n; d++) {
+            if (dead[d] == runtime) {
+                seen = 1;
+                break;
+            }
+        }
+        if (seen || created_present(find, map, runtime, NULL)) {
+            continue;
+        }
+        if (dead_n == CREATED_REMOVED_DEAD_MAX) {
+            created_sweep(tick, find, map);
+            return;
+        }
+        dead[dead_n++] = runtime;
+    }
+    if (dead_n == 1) {
+        unsigned pos = 0;
+        if (created_find_runtime_pos(dead[0], &pos)) {
+            created_retire_at(tick, pos);
+        }
+    } else if (dead_n > 1) {
+        created_retire_in_sweep_order(tick, dead, dead_n);
     }
 }
 /* 1 resolved into *parent, 0 waits for a parent pending in this frame. */
@@ -336,9 +456,19 @@ static int created_frame_with(uint64_t tick, world_hash_find_fn find, void *map)
     if (InterlockedCompareExchange64(&created_pending_overflow, 0, 0)) {
         return created_fail("pending_overflow");
     }
+    unsigned rem_bank = 0, rem_count = 0;
+    int rem_overflow = 0;
+    created_drain_removed(&rem_bank, &rem_count, &rem_overflow);
     AcquireSRWLockExclusive(&created_lock);
     uint64_t changes = created_assigned + created_retired;
-    created_sweep(tick, find, map);
+    int need_full = !InterlockedCompareExchange(&created_removed_hooked, 0, 0) ||
+                    !InterlockedCompareExchange(&created_removed_armed, 0, 0) ||
+                    InterlockedExchange(&created_removed_full_sweep, 0) != 0 || rem_overflow;
+    if (need_full) {
+        created_sweep(tick, find, map);
+    } else {
+        created_sweep_removed(tick, find, map, rem_bank, rem_count);
+    }
     int ok = created_resolve(tick, batch, count, find, map);
     /* Consumers that cache lookups (world_identity_generation) revalidate. */
     if (created_assigned + created_retired != changes) {

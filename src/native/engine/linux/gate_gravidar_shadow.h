@@ -82,6 +82,7 @@ static lxgs_chunk *lxgs_chunks, *lxgs_chunk_now;
 static uint64_t lxgs_gen, lxgs_entries, lxgs_max_entries, lxgs_ids, lxgs_max_ids, lxgs_chunk_count;
 static uint64_t lxgs_windows;
 static volatile LONG lxgs_open, lxgs_active;
+static volatile int32_t lxgs_pins_window;
 static volatile int64_t lxgs_lookups, lxgs_shadowed, lxgs_cors, lxgs_cows, lxgs_replaced, lxgs_pins,
         lxgs_failures;
 static int lxgs_installed, lxgs_restored;
@@ -277,6 +278,7 @@ static int lxgs_pin(uint64_t id, void *unit) {
         e->count = 0;
         memset(e->time, 0, sizeof(e->time));
         lxgs_link(e);
+        __atomic_add_fetch(&lxgs_pins_window, 1, __ATOMIC_RELEASE);
         InterlockedIncrement64(&lxgs_pins);
     }
     ReleaseSRWLockExclusive(&lxgs_lock);
@@ -290,10 +292,14 @@ static void *lxg_shadow_lookup(void *worker, uint64_t id) {
         return original(worker, id);
     }
     InterlockedIncrement64(&lxgs_lookups);
-    AcquireSRWLockShared(&lxgs_lock);
-    const lxgs_entry *pin = lxgs_find(id, NULL);
-    void *unit = pin ? pin->pinned : NULL;
-    ReleaseSRWLockShared(&lxgs_lock);
+    const lxgs_entry *pin = NULL;
+    void *unit = NULL;
+    if (__atomic_load_n(&lxgs_pins_window, __ATOMIC_ACQUIRE) != 0) {
+        AcquireSRWLockShared(&lxgs_lock);
+        pin = lxgs_find(id, NULL);
+        unit = pin ? pin->pinned : NULL;
+        ReleaseSRWLockShared(&lxgs_lock);
+    }
     if (!pin) {
         unit = original(worker, id);
     }
@@ -402,10 +408,12 @@ static void lxg_shadow_window_open(void) {
     }
     AcquireSRWLockExclusive(&lxgs_lock);
     if (!++lxgs_gen) {
+        memset(lxgs_table, 0, LXGS_BUCKETS * sizeof(*lxgs_table));
         lxgs_gen = 1;
     }
     lxgs_chunk_now = NULL;
     lxgs_entries = lxgs_ids = 0;
+    __atomic_store_n(&lxgs_pins_window, 0, __ATOMIC_RELEASE);
     ReleaseSRWLockExclusive(&lxgs_lock);
     ++lxgs_windows;
     __atomic_store_n(&lxgs_open, 1, __ATOMIC_SEQ_CST);
@@ -551,8 +559,13 @@ static int lxg_overlap_arm(const char *mode, size_t len) {
     if (!mode || len != 6 || memcmp(mode, "shadow", 6) != 0) {
         return 0;
     }
-    if (!gravidar_installed || !stats.active || stats.issued) {
-        return __atomic_load_n(&gravidar_overlap_mode, __ATOMIC_ACQUIRE) == GRAVIDAR_OVERLAP_SHADOW;
+    if (__atomic_load_n(&gravidar_overlap_mode, __ATOMIC_ACQUIRE) == GRAVIDAR_OVERLAP_SHADOW) {
+        return 1;
+    }
+    /* Safe to arm any time before the first Gravidar pass kicks (including tick 1 lxg_before_release
+     * where stats.issued is already 1, while Gravidar is idle and pathing has not released yet). */
+    if (!gravidar_installed || !stats.active || gravidar_frames || gravidar_pending) {
+        return 0;
     }
     if (!lxg_shadow_install()) {
         return 0;
@@ -566,9 +579,22 @@ static void lxg_overlap_env_once(void) {
     if (checked || __atomic_load_n(&gravidar_overlap_mode, __ATOMIC_ACQUIRE) != GRAVIDAR_OVERLAP_OFF) {
         return;
     }
+    if (!gravidar_installed || !stats.active) {
+        return;
+    }
     checked = 1;
     const char *env = getenv("X4MP_GRAVIDAR_OVERLAP");
-    if (env && !strcmp(env, "shadow") && gravidar_installed && stats.active && !stats.issued) {
+    if (env && env[0]) {
+        if (!strcmp(env, "shadow") && !gravidar_frames && !gravidar_pending) {
+            (void)lxg_overlap_arm("shadow", 6);
+        }
+        return;
+    }
+    /* Default ON for headless native Linux servers (100% lockstep-identical shadow overlap);
+     * opt out with X4MP_GRAVIDAR_OVERLAP=0 or X4MP_GRAVIDAR_OVERLAP=off. */
+    const char *hl = getenv("X4LS_HEADLESS");
+    if (hl && (hl[0] == '1' || hl[0] == 't' || hl[0] == 'T' || hl[0] == 'y' || hl[0] == 'Y') &&
+        !gravidar_frames && !gravidar_pending) {
         (void)lxg_overlap_arm("shadow", 6);
     }
 }

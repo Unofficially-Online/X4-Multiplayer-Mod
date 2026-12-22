@@ -271,6 +271,9 @@ static int rid_install(void) {
         return 0;
     }
     rid_installed = 1;
+#ifdef CREATED_REMOVED_TRACKING
+    created_removed_set_hook(1);
+#endif
     return 1;
 }
 static int rid_owned(void) {

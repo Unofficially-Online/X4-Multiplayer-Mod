@@ -375,6 +375,18 @@ static struct sigaction gate_fetch_prior[2]; /* SIGSEGV, SIGBUS */
 static int gate_fetch_on, gate_fetch_installed;
 static uint64_t gate_fetch_faults, gate_fetch_lost;
 static uint64_t gate_read_count __attribute__((aligned(64))); /* own line: avoid invalidating gate_fetch_on */
+typedef struct {
+    uint64_t count;
+    unsigned char pad[56];
+} __attribute__((aligned(64))) gate_read_shard_t;
+static gate_read_shard_t gate_read_shards[32];
+static inline uint64_t gate_read_total(void) {
+    uint64_t total = *(volatile uint64_t *)&gate_read_count;
+    for (unsigned i = 0; i < 32u; i++) {
+        total += *(volatile uint64_t *)&gate_read_shards[i].count;
+    }
+    return total;
+}
 static uint64_t gate_fetch_cost_slow_ns, gate_fetch_cost_fast_dns,
         gate_fetch_cost_tid_ns; /* dns: tenths of a ns */
 static void gate_fetch_signal(int sig, siginfo_t *info, void *context) {
@@ -416,7 +428,12 @@ static inline int gate_read_local(const void *source, void *dest, size_t bytes) 
     if (!source) {
         return 0;
     }
+#if defined(GATE_LINUX_TEST) || defined(GATE_TLS_TEST)
     ++*(volatile uint64_t *)&gate_read_count;
+#else
+    /* Stack-address sharding avoids cross-core cache-line bouncing without introducing TLS DT_NEEDED. */
+    ++gate_read_shards[((uintptr_t)&source >> 15) & 31u].count;
+#endif
     if (__atomic_load_n(&gate_fetch_on, __ATOMIC_RELAXED)) {
         return gate_fetch_copy(dest, source, bytes);
     }

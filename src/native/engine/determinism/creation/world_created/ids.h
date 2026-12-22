@@ -96,6 +96,17 @@ static uint64_t created_find_runtime(uint64_t runtime) {
     unsigned slot = created_index_slot(created_by_runtime, 0, runtime);
     return created_by_runtime[slot] ? created_live[created_by_runtime[slot] - 1u].created : 0;
 }
+static int created_find_runtime_pos(uint64_t runtime, unsigned *out_pos) {
+    if (!created_by_runtime || !runtime) {
+        return 0;
+    }
+    unsigned slot = created_index_slot(created_by_runtime, 0, runtime);
+    if (!created_by_runtime[slot]) {
+        return 0;
+    }
+    *out_pos = created_by_runtime[slot] - 1u;
+    return 1;
+}
 static uint64_t created_find_id(uint64_t id) {
     if (!created_by_id || !id) {
         return 0;

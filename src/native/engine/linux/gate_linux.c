@@ -2417,7 +2417,7 @@ static int lua_read_cost(lua_State *L) {
                     ? snprintf(
                               out, sizeof(out),
                               "fast=%d installed=%d reads=%llu faults=%llu lost=%llu slow_ns=%llu fast_ns=%llu.%llu gettid_ns=%llu",
-                              gate_fetch_on, gate_fetch_installed, (unsigned long long)gate_read_count,
+                              gate_fetch_on, gate_fetch_installed, (unsigned long long)gate_read_total(),
                               (unsigned long long)gate_fetch_faults, (unsigned long long)gate_fetch_lost,
                               (unsigned long long)gate_fetch_cost_slow_ns,
                               (unsigned long long)(gate_fetch_cost_fast_dns / 10),
