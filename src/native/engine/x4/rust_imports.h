@@ -7479,6 +7479,13 @@ X4_API int x4ptf_c_view_cas_bytes_c(unsigned rva, const uint8_t (*expected)[4], 
     (void)value;
     return view_cas_bytes(rva, *expected, *value, 4);
 }
+X4_API int x4ptf_c_view_cas_bytes_avoid_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12]);
+X4_API int x4ptf_c_view_cas_bytes_avoid_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12]) {
+    (void)rva;
+    (void)expected;
+    (void)value;
+    return view_cas_bytes(rva, *expected, *value, 12);
+}
 X4_API int x4ptf_c_walk_pinned_c(void);
 X4_API int x4ptf_c_walk_pinned_c(void) {
     return hash_ok(X4P(PTF_WALK), PTF_WALK_SIZE, PTF_WALK_SHA);
@@ -31353,7 +31360,7 @@ X4_API size_t x4rc_c_YIELD_CTX_at(void) {
 #if defined(X4_GATE_UNIT) || defined(X4_RUST_OWN_IMPORTS_BODY_POSE)
 X4_API int x4bpose_c_extra_pins_c(void);
 X4_API int x4bpose_c_extra_pins_c(void) {
-    return hash_ok(X4P(BPOSE_MINING_PICK),BPOSE_MINING_PICK_SIZE,BPOSE_MINING_PICK_SHA) && hash_ok(X4P(BPOSE_MINING_CALL),BPOSE_MINING_CALL_SIZE,BPOSE_MINING_CALL_SHA) && hash_ok(X4P(BPOSE_DOCK_TEST)-6,24,BPOSE_DOCK_HEAD_SHA);
+    return hash_ok(X4P(BPOSE_MINING_PICK),BPOSE_MINING_PICK_SIZE,BPOSE_MINING_PICK_SHA) && hash_ok(X4P(BPOSE_MINING_CALL),BPOSE_MINING_CALL_SIZE,BPOSE_MINING_CALL_SHA) && hash_ok(X4P(BPOSE_DOCK_TEST)-6,24,BPOSE_DOCK_HEAD_SHA) && hash_ok(X4P(BPOSE_NAV_SHIP_CALL),BPOSE_NAV_SHIP_CALL_SIZE,BPOSE_NAV_SHIP_CALL_SHA) && hash_ok(X4P(BPOSE_NAV_HIT_CALL),BPOSE_NAV_HIT_CALL_SIZE,BPOSE_NAV_HIT_CALL_SHA) && hash_ok(X4P(BPOSE_NAV_WALK1),BPOSE_NAV_WALK1_PIN_SIZE,BPOSE_NAV_WALK1_PIN_SHA) && hash_ok(X4P(BPOSE_NAV_WALK2),BPOSE_NAV_WALK2_PIN_SIZE,BPOSE_NAV_WALK2_PIN_SHA) && hash_ok(X4P(BPOSE_NAV_LAYER),BPOSE_NAV_LAYER_PIN_SIZE,BPOSE_NAV_LAYER_PIN_SHA);
 }
 X4_API int x4bpose_c_dock_code_c(void);
 X4_API int x4bpose_c_dock_code_c(void) {
@@ -31427,6 +31434,13 @@ X4_API int x4bpose_c_view_cas_bytes_active_c(unsigned rva, const uint8_t (*expec
     (void)expected;
     (void)value;
     return view_cas_bytes(rva, *expected, *value, 10);
+}
+X4_API int x4bpose_c_view_cas_bytes_nav_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12]);
+X4_API int x4bpose_c_view_cas_bytes_nav_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12]) {
+    (void)rva;
+    (void)expected;
+    (void)value;
+    return view_cas_bytes(rva, *expected, *value, 12);
 }
 #endif
 

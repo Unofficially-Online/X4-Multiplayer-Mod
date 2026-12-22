@@ -10,7 +10,7 @@ use super::c_api::{self, FrameFn, GtrFn, HierFn};
 use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, overlaid, published_differs};
 use super::rows_write::{CallRow, call_row_write};
 use super::state::{STATE, stage_set};
-use super::types::{Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Outcome, SITE_DOCK, SITE_ROUTE};
+use super::types::{Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Outcome, SITE_AVOID, SITE_DOCK, SITE_ROUTE};
 use crate::perf::picture::tripwire;
 use crate::presentation::render::render_display;
 
@@ -210,6 +210,43 @@ fn divert(call: &Call, outcome: &mut Outcome, sim: &Matrix, found: ChainObject, 
     call.out
 }
 
+/// Velocity pointer of a FrameTransform (`0x3df3f0`) call, NULL for 4-arg calls.
+fn frame_vel(context: &Context) -> Address {
+    match context.native {
+        NativeFn::Frame { vel, .. } => vel,
+        NativeFn::Hier(_) => Address::NULL,
+    }
+}
+
+/// True when `vel` is non-null and holds a non-zero linear velocity `(vx, vy, vz)`.
+fn vel_nonzero(vel: Address) -> Option<[f32; 4]> {
+    if vel.is_null() {
+        return None;
+    }
+    let v = vel.load_plain::<[f32; 4]>();
+    if v[0] != 0.0 || v[1] != 0.0 || v[2] != 0.0 { Some(v) } else { None }
+}
+
+/// Forward-rotate linear velocity by `m`'s 3x3 basis (matching `0x3df3f0`'s `x != a` loop).
+fn rotate_vel(v: [f32; 4], m: &Matrix) -> [f32; 4] {
+    [
+        v[0] * m[4] + v[1] * m[8] + v[2] * m[12],
+        v[0] * m[5] + v[1] * m[9] + v[2] * m[13],
+        v[0] * m[6] + v[1] * m[10] + v[2] * m[14],
+        v[3],
+    ]
+}
+
+/// Inverse-rotate linear velocity by `tb`'s 3x3 basis (matching `0x3df3f0`'s `b -> c` inverse).
+fn inv_rotate_vel(v: [f32; 4], tb: &Matrix) -> [f32; 4] {
+    [
+        v[0] * tb[4] + v[1] * tb[5] + v[2] * tb[6],
+        v[0] * tb[8] + v[1] * tb[9] + v[2] * tb[10],
+        v[0] * tb[12] + v[1] * tb[13] + v[2] * tb[14],
+        v[3],
+    ]
+}
+
 /// A dock site's call, the chain known to reach `to` (`agent`: it holds an Agent's object): X4's pathing walk
 /// (C's ptf_dock_core), keeping `call.b` (possibly NULL) for `native`/rows and walking to `to`.
 fn dock_compose(
@@ -224,9 +261,30 @@ fn dock_compose(
         return fail(context, call, outcome, c"pass_time");
     };
     let mut sim = matrix_load(call.out);
+    let vel_addr = frame_vel(context);
+    let vel_in = if call.site >= SITE_AVOID && STATE.mode.get() != Mode::OBSERVE {
+        vel_nonzero(vel_addr)
+    } else {
+        None
+    };
+    let parent_a = if vel_in.is_some() {
+        call.a
+            .offset(component::PARENT.offset)
+            .read::<Address>()
+            .filter(|p| !p.is_null() && *p != to)
+    } else {
+        None
+    };
+    let mut pa_mat = IDENTITY;
     let walk = c_api::walk_function();
     c_api::dock_depth_set(c_api::dock_depth().wrapping_add(1));
-    let walked = guard::catch(Filter::Any, || c_api::walk_call(walk, &mut sim, call.a, to)).is_ok();
+    let walked = guard::catch(Filter::Any, || {
+        c_api::walk_call(walk, &mut sim, call.a, to);
+        if let Some(pa) = parent_a {
+            c_api::walk_call(walk, &mut pa_mat, pa, to);
+        }
+    })
+    .is_ok();
     c_api::dock_depth_set(c_api::dock_depth().wrapping_sub(1));
     if !walked {
         return fail(context, call, outcome, c"dock_walk");
@@ -241,7 +299,11 @@ fn dock_compose(
     if STATE.mode.get() == Mode::OBSERVE {
         return observe(context, call, outcome, &sim, found, time, !found.object.is_null() || agent);
     }
-    divert(call, outcome, &sim, found, time)
+    let out = divert(call, outcome, &sim, found, time);
+    if let (Some(v), Some(_)) = (vel_in, parent_a) {
+        vel_addr.store_plain::<[f32; 4]>(rotate_vel(v, &pa_mat));
+    }
+    out
 }
 
 
@@ -361,6 +423,22 @@ fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -
         return fail(context, call, outcome, c"pass_time");
     };
     let walk = c_api::walk_function();
+    let vel_addr = frame_vel(context);
+    let vel_in = if call.site >= SITE_AVOID && STATE.mode.get() != Mode::OBSERVE {
+        vel_nonzero(vel_addr)
+    } else {
+        None
+    };
+    let parent_a = if vel_in.is_some() && call.a != c {
+        call.a
+            .offset(component::PARENT.offset)
+            .read::<Address>()
+            .filter(|p| !p.is_null() && *p != c)
+    } else {
+        None
+    };
+    let mut pa_mat = IDENTITY;
+    let mut tb_mat = IDENTITY;
     let result = dock_sibling_walk_to(
         call.a,
         call.b,
@@ -369,11 +447,22 @@ fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -
         &mut chain_to,
         &mut |body| {
             c_api::dock_depth_set(c_api::dock_depth().wrapping_add(1));
-            let ok = guard::catch(Filter::Any, body).is_ok();
+            let ok = guard::catch(Filter::Any, || {
+                body();
+                if let Some(pa) = parent_a {
+                    c_api::walk_call(walk, &mut pa_mat, pa, c);
+                }
+            })
+            .is_ok();
             c_api::dock_depth_set(c_api::dock_depth().wrapping_sub(1));
             ok
         },
-        &mut |m, from, to| c_api::walk_call(walk, m, from, to),
+        &mut |m, from, to| {
+            c_api::walk_call(walk, m, from, to);
+            if from == call.b {
+                tb_mat = *m;
+            }
+        },
     );
     let DockSiblingWalk::Composed { sim, agent, found } = result else {
         return fail(context, call, outcome, c"dock_walk");
@@ -389,7 +478,17 @@ fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -
         return observe(context, call, outcome, &sim, found, time, !found.object.is_null() || agent);
     }
     STATE.counts.siblings.fetch_add(1, Ordering::SeqCst);
-    divert(call, outcome, &sim, found, time)
+    let out = divert(call, outcome, &sim, found, time);
+    if let Some(mut v) = vel_in {
+        if parent_a.is_some() {
+            v = rotate_vel(v, &pa_mat);
+        }
+        if call.b != c {
+            v = inv_rotate_vel(v, &tb_mat);
+        }
+        vel_addr.store_plain::<[f32; 4]>(v);
+    }
+    out
 }
 
 
@@ -616,24 +715,26 @@ mod tests {
     use x4::Address;
 
     use super::{
-        Context, DockSiblingWalk, NativeFn, dock_sibling_walk_with, native, resolve_target_b_with,
-        sibling_matrix,
+        Context, DockSiblingWalk, NativeFn, dock_sibling_walk_with, inv_rotate_vel, native,
+        resolve_target_b_with, rotate_vel, sibling_matrix,
     };
     use crate::determinism::navigation::path_transforms::chains_read::{Chain, ChainObject};
     use crate::determinism::navigation::path_transforms::types::{
-        Call, IDENTITY, Matrix, PAGE_BYTES, SITE_CALLS, SITE_DOCK, SITE_FORMATION, SITE_ROUTE, SITES,
-        STUBS_BYTES,
+        AVOID_WALK_PATCHES, AVOID_WALKS, Call, IDENTITY, Matrix, PAGE_BYTES, SITE_AVOID, SITE_CALLS, SITE_DOCK,
+        SITE_FORMATION, SITE_ROUTE, SITES, STUBS_BYTES,
     };
 
-    /// All 16 redirected sites have valid `SITE_DOCK` indexing, expected call targets (`0x3dde10` vs
-    /// `0x3df3f0`), unique names, non-overlapping 5-byte call spans, and fit inside the stubs page.
+    /// All 19 redirected sites have valid `SITE_DOCK`/`SITE_AVOID` indexing, expected call targets (`0x3dde10`
+    /// vs `0x3df3f0`), unique names, non-overlapping 5-byte call spans, and fit inside the stubs page.
     #[test]
-    fn sixteen_sites_have_valid_dock_indexing_and_non_overlapping_pins() {
-        assert_eq!(SITES, 16);
+    fn nineteen_sites_have_valid_dock_indexing_and_non_overlapping_pins() {
+        assert_eq!(SITES, 19);
         assert_eq!(SITE_CALLS.len(), SITES);
         assert_eq!(SITE_FORMATION, 4);
         assert_eq!(SITE_ROUTE, 5);
         assert_eq!(SITE_DOCK, 7);
+        assert_eq!(SITE_AVOID, 16);
+        assert_eq!(AVOID_WALK_PATCHES.len(), AVOID_WALKS);
         const {
             assert!(STUBS_BYTES as usize <= PAGE_BYTES);
             assert!(SITES <= 32);
@@ -649,6 +750,9 @@ mod tests {
             (13, "dock_step", 0xed5169, false),
             (14, "big_fight", 0xed0e9e, false),
             (15, "chase", 0xed6a3c, true),
+            (16, "avoid_fast", 0xeafa98, true),
+            (17, "avoid_agent", 0xeb0193, true),
+            (18, "avoid_neighbor", 0xeb0247, true),
         ];
         for (idx, name, rva, is_frame) in expected_dock_sites {
             assert!(idx as u32 >= SITE_DOCK);
@@ -668,6 +772,25 @@ mod tests {
                 assert!(a + 5 <= b || b + 5 <= a, "sites {i} and {j} overlap");
             }
         }
+    }
+
+    /// Velocity rotation helpers match `0x3df3f0` forward (`R * v`) and inverse (`R^T * v`) conventions.
+    #[test]
+    fn velocity_rotation_matches_frame_transform_convention() {
+        // +90 deg around Z: x' = (0, 1, 0), y' = (-1, 0, 0), z' = (0, 0, 1).
+        let rot_z90: Matrix = [
+            10.0, 20.0, 30.0, 0.0, // translation (ignored for velocity)
+            0.0, 1.0, 0.0, 0.0, // x-axis
+            -1.0, 0.0, 0.0, 0.0, // y-axis
+            0.0, 0.0, 1.0, 0.0, // z-axis
+        ];
+        let v = [3.0, 4.0, 5.0, 0.0];
+        let fwd = rotate_vel(v, &rot_z90);
+        assert_eq!(fwd, [-4.0, 3.0, 5.0, 0.0]);
+        let back = inv_rotate_vel(fwd, &rot_z90);
+        assert_eq!(back, v);
+        assert_eq!(rotate_vel(v, &IDENTITY), v);
+        assert_eq!(inv_rotate_vel(v, &IDENTITY), v);
     }
 
     /// `resolve_target_b_with` resolves `b == NULL` to `a`'s live parent on SteeringBehaviour sites (`>= SITE_DOCK`),

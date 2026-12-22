@@ -34,14 +34,37 @@ typedef void (*ptf_walk_fn)(float *, void *, void **, void **);
 /* ---- Sites, modes and limits ---- */
 
 #define PTF_DEPTH 32u
-#define PTF_SITES 16u
+#define PTF_SITES 19u
 /* 5, 6: the route calculator's two calls (its thread, outside any pass): an object at the pass time */
 #define PTF_SITE_ROUTE 5u
-/* 7..15: the steering step's two dock sites, the dock/undock steering behaviours' five sites, and the
- * BigFightBehaviour / ChaseBehaviour sites; spans of spaces, parts, sibling chains and b==NULL single-link
- * local transforms are diverted through the pathing walk too */
+/* 7..18: the steering step's two dock sites, the dock/undock steering behaviours' five sites,
+ * BigFightBehaviour / ChaseBehaviour sites, and AvoidanceCacheRefresh's three 0x3df3f0 sites (16..18);
+ * spans of spaces, parts, sibling chains and b==NULL single-link local transforms are diverted through
+ * the pathing walk too */
 #define PTF_SITE_DOCK 7u
+#define PTF_SITE_AVOID 16u
 #define PTF_SITE_FORMATION 4u
+/* AvoidanceCacheRefresh's four inline published-parent walk hops (replaced with live [comp+0x70] in
+ * non-observe modes: ship walk 0xeafc2b/0xeafc6b, Gravidar neighbor walk 0xeafe12/0xeafe53). */
+#define PTF_AVOID_WALKS 4u
+#define PTF_AVOID_WALK_SIZE 12u
+static const struct {
+    uint32_t rva;
+    unsigned char original[PTF_AVOID_WALK_SIZE];
+    unsigned char patched[PTF_AVOID_WALK_SIZE];
+} ptf_avoid_walks[PTF_AVOID_WALKS] = {
+        {0xeafc2bu,
+         {0x48, 0xc1, 0xe7, 0x07, 0x4a, 0x8b, 0xbc, 0x2f, 0xe0, 0x00, 0x00, 0x00},
+         {0x49, 0x8b, 0x7d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xeafc6bu,
+         {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00},
+         {0x48, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xeafe12u,
+         {0x48, 0xc1, 0xe3, 0x07, 0x48, 0x8b, 0x9c, 0x0b, 0xe0, 0x00, 0x00, 0x00},
+         {0x48, 0x8b, 0x59, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xeafe53u,
+         {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
+         {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}}};
 #define PTF_RING 4096u
 #define PTF_ROWS_PER_TICK 256u
 #define PTF_STOP_REASON 180u /* 179 fp redirect */
@@ -76,7 +99,10 @@ static const struct {
                           {0xed4cd8u, "dock_setup", 0},
                           {0xed5169u, "dock_step", 0},
                           {0xed0e9eu, "big_fight", 0},
-                          {0xed6a3cu, "chase", 1}};
+                          {0xed6a3cu, "chase", 1},
+                          {0xeafa98u, "avoid_fast", 1},
+                          {0xeb0193u, "avoid_agent", 1},
+                          {0xeb0247u, "avoid_neighbor", 1}};
 /* Pinned: the twelve calls' argument setup outside the walk (pinned whole), the pass time's store and read
  * (the route calculator's job is pinned whole beside them: x4_fn_spline_calculator_run). */
 static const struct {

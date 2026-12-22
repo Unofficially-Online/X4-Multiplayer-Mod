@@ -67,17 +67,42 @@ static int ptf_site_cas(unsigned i, const void *expected, const void *value) {
     memcpy(vb, &v, 4);
     return view_cas_bytes(ptf_sites[i].site + 1, eb, vb, 4);
 }
+/* AvoidanceCacheRefresh live-parent walk hop i: 0 original, 1 ours, -1 anything else (raw). */
+static int ptf_avoid_walk_state(unsigned i) {
+    const void *p = X4P(ptf_avoid_walks[i].rva);
+    if (!memcmp(p, ptf_avoid_walks[i].original, PTF_AVOID_WALK_SIZE)) {
+        return 0;
+    }
+    if (!memcmp(p, ptf_avoid_walks[i].patched, PTF_AVOID_WALK_SIZE)) {
+        return 1;
+    }
+    return -1;
+}
+static int ptf_avoid_walk_cas(unsigned i, int on) {
+    return view_cas_bytes(ptf_avoid_walks[i].rva,
+                          on ? ptf_avoid_walks[i].original : ptf_avoid_walks[i].patched,
+                          on ? ptf_avoid_walks[i].patched : ptf_avoid_walks[i].original,
+                          PTF_AVOID_WALK_SIZE);
+}
 
 /* ---- Original-byte view (core/gate.c fp_patch_view) ---- */
 
 static int ptf_overlaps(const void *source, size_t bytes) {
-    if (!*(volatile unsigned *)&ptf_done || !image || !source) {
+    const unsigned done = *(volatile unsigned *)&ptf_done;
+    const unsigned walks = *(volatile unsigned *)&ptf_avoid_walks_done;
+    if ((!done && !walks) || !image || !source) {
         return 0;
     }
     const uintptr_t a = (uintptr_t)source, b = a + bytes;
     for (unsigned i = 0; i < PTF_SITES; i++) {
         const uintptr_t s = (uintptr_t)(X4P(ptf_sites[i].site) + 1);
-        if ((ptf_done >> i) & 1u && s < b && s + 4 > a) {
+        if ((done >> i) & 1u && s < b && s + 4 > a) {
+            return 1;
+        }
+    }
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        const uintptr_t s = (uintptr_t)X4P(ptf_avoid_walks[i].rva);
+        if ((walks >> i) & 1u && s < b && s + PTF_AVOID_WALK_SIZE > a) {
             return 1;
         }
     }
@@ -88,8 +113,10 @@ static void ptf_unpatch_copy(const void *source, void *copy, size_t bytes) {
         return;
     }
     const uintptr_t a = (uintptr_t)source;
+    const unsigned done = *(volatile unsigned *)&ptf_done;
+    const unsigned walks = *(volatile unsigned *)&ptf_avoid_walks_done;
     for (unsigned i = 0; i < PTF_SITES; i++) {
-        if (!((ptf_done >> i) & 1u)) {
+        if (!((done >> i) & 1u)) {
             continue;
         }
         const int32_t d = ptf_rel(i, ptf_site_target(i));
@@ -99,6 +126,17 @@ static void ptf_unpatch_copy(const void *source, void *copy, size_t bytes) {
         for (unsigned k = 0; k < 4; k++) {
             if (s + k >= a && s + k < a + bytes) {
                 ((unsigned char *)copy)[s + k - a] = rel[k];
+            }
+        }
+    }
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        if (!((walks >> i) & 1u)) {
+            continue;
+        }
+        const uintptr_t s = (uintptr_t)X4P(ptf_avoid_walks[i].rva);
+        for (unsigned k = 0; k < PTF_AVOID_WALK_SIZE; k++) {
+            if (s + k >= a && s + k < a + bytes) {
+                ((unsigned char *)copy)[s + k - a] = ptf_avoid_walks[i].original[k];
             }
         }
     }
@@ -112,10 +150,10 @@ static int ptf_pinned(void) {
         !hash_ok(X4P(PTF_WALK), PTF_WALK_SIZE, PTF_WALK_SHA)) {
         return 0;
     }
-    /* The route calculator's job, pinned whole: both route calls and their arguments. */
-    const x4_function *const route[] = {&x4_fn_spline_calculator_run};
+    /* The route calculator's job and AvoidanceCacheRefresh, pinned whole: all calls, walks and arguments. */
+    const x4_function *const whole[] = {&x4_fn_spline_calculator_run, &x4_pin_avoidance_cache_refresh_whole};
     unsigned char copy[12288];
-    if (!x4_require(route, 1, copy, sizeof(copy))) {
+    if (!x4_require(whole, 2, copy, sizeof(copy))) {
         return 0;
     }
     for (unsigned i = 0; i < sizeof(ptf_pins) / sizeof(*ptf_pins); i++) {
@@ -155,7 +193,14 @@ static void ptf_restore(void) {
             ptf_done &= ~(1u << i);
         }
     }
-    if (!ptf_done) {
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        if ((ptf_avoid_walks_done >> i) & 1u &&
+            (ptf_avoid_walk_state(i) == 0 ||
+             (ptf_avoid_walk_state(i) == 1 && ptf_avoid_walk_cas(i, 0)))) {
+            ptf_avoid_walks_done &= ~(1u << i);
+        }
+    }
+    if (!ptf_done && !ptf_avoid_walks_done) {
         ptf_installed = 0;
         ptf_restored = 1;
         ptf_stage = "restored";
@@ -175,6 +220,12 @@ static int ptf_arm(int mode) {
     }
     for (unsigned i = 0; i < PTF_SITES; i++) {
         if (ptf_site_state(i) != 0) {
+            ptf_stage = "sites";
+            return 0;
+        }
+    }
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        if (ptf_avoid_walk_state(i) != 0) {
             ptf_stage = "sites";
             return 0;
         }
@@ -212,6 +263,7 @@ static int ptf_arm(int mode) {
     ptf_installed = 1;
     ptf_restored = 0;
     ptf_done = 0;
+    ptf_avoid_walks_done = 0;
     InterlockedExchange(&ptf_active, 1);
     for (unsigned i = 0; i < PTF_SITES; i++) {
         if (!ptf_site_cas(i, ptf_site_target(i), ptf_page + 0x10u * i)) {
@@ -220,6 +272,17 @@ static int ptf_arm(int mode) {
             return 0;
         }
         ptf_done |= 1u << i;
+    }
+    if (mode != PTF_OBSERVE) {
+        for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+            ptf_avoid_walks_done |= 1u << i; /* first: view hides patched bytes immediately */
+            if (!ptf_avoid_walk_cas(i, 1)) {
+                ptf_avoid_walks_done &= ~(1u << i);
+                ptf_restore();
+                ptf_stage = "cas";
+                return 0;
+            }
+        }
     }
     ptf_stage = "armed";
     return 1;
@@ -231,6 +294,13 @@ static int ptf_owned(void) {
     for (unsigned i = 0; i < PTF_SITES; i++) {
         if (ptf_site_state(i) != 1) {
             return 0;
+        }
+    }
+    if (ptf_mode != PTF_OBSERVE) {
+        for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+            if (ptf_avoid_walk_state(i) != 1) {
+                return 0;
+            }
         }
     }
     unsigned char want[0x10u * PTF_SITES];

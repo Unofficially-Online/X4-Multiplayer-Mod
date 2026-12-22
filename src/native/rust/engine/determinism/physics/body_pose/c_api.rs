@@ -13,14 +13,15 @@ use super::departures::departing;
 use super::lua_export;
 use super::original_view_write::{original_write, overlaps};
 use super::sites_arm::{
-    active_state, arm, check, owned, pinned, refs_state, restore, site_state, site_state_at,
+    active_state, arm, check, nav_state, owned, pinned, refs_state, restore, site_state, site_state_at,
 };
 use super::state::STATE;
 use super::status_write::{row_text_write, rows_count, status_write};
-use super::types::MINING_CALL;
 use super::types::{
-    ACTIVE_BYTES, AlignedMatrix, Mode, NEAR_METRES, PortableRef, REFS, REFS_BYTES, RING, ROWS_PER_TICK,
-    RowCells, SITE_CREATE, SITE_GREET, SITE_MINING, SITE_NPC, SITES, STOP_REASON, row_kind,
+    ACTIVE_BYTES, AlignedMatrix, MINING_CALL, Mode, NAV_HIT_CALL, NAV_LAYER, NAV_LAYER_BYTES, NAV_SHIP_CALL,
+    NAV_WALK_BYTES, NAV_WALK1, NAV_WALK2, NEAR_METRES, PortableRef, REFS, REFS_BYTES, RING, ROWS_PER_TICK,
+    RowCells, SITE_CREATE, SITE_GREET, SITE_MINING, SITE_NAV_HIT, SITE_NAV_SHIP, SITE_NPC, SITES,
+    STOP_REASON, row_kind,
 };
 
 /// X4's hierarchy transform: (a, out[16], b, flag) -> result (C's ptf_hier_fn).
@@ -97,6 +98,15 @@ pub fn view_cas_bytes_refs(rva: u32, expected: &[u8; REFS_BYTES], value: &[u8; R
     view_cas_bytes_active_c(rva, expected, value) != 0
 }
 
+/// view_points' compare-and-swap of a 12-byte NavCtrl::slot33 walk hop patch at `rva`.
+pub fn view_cas_bytes_nav_walk(
+    rva: u32,
+    expected: &[u8; NAV_WALK_BYTES],
+    value: &[u8; NAV_WALK_BYTES],
+) -> bool {
+    view_cas_bytes_nav_walk_c(rva, expected, value) != 0
+}
+
 /// The call X4 made at site `site`.
 fn hook_call(site: u32, a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
     let call = Call {
@@ -129,6 +139,16 @@ extern "C" fn bpose_hook_mining(a: *mut c_void, out: *mut f32, b: *mut c_void, f
     hook_call(SITE_MINING, a, out, b, flag)
 }
 
+/// NavigationController::vfunc33 ship->zone obstacle probe transform (r9b = 1).
+extern "C" fn bpose_hook_nav_ship(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(SITE_NAV_SHIP, a, out, b, flag)
+}
+
+/// NavigationController::vfunc33 raycast hit_comp->zone obstacle probe transform (r9b = 0).
+extern "C" fn bpose_hook_nav_hit(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(SITE_NAV_HIT, a, out, b, flag)
+}
+
 /// The transform hooks followed by the contact test.
 pub fn hook_code(i: usize) -> Code {
     let hook: HierFn = match i {
@@ -136,6 +156,8 @@ pub fn hook_code(i: usize) -> Code {
         1 => bpose_hook_greet,
         2 => bpose_hook_npc,
         3 => bpose_hook_mining,
+        4 => bpose_hook_nav_ship,
+        5 => bpose_hook_nav_hit,
         _ => return Code::from_c(dock_hook_c()).expect("dock contact hook"),
     };
     Code::of::<HierFn>(hook)
@@ -238,6 +260,7 @@ x4::c_api! {
         bpose_restored: c_int = STATE.restored;
         bpose_done: c_int = STATE.done;
         bpose_active_done: c_int = STATE.active_done;
+        bpose_nav_done: c_int = STATE.nav_done;
         bpose_active: Volatile<c_long> = STATE.active;
         bpose_refs_original: [u8; 10] = STATE.refs_bytes.original;
         bpose_refs_patched: [u8; 10] = STATE.refs_bytes.patched;
@@ -256,8 +279,8 @@ x4::c_api! {
         bpose_dropped: Volatile<i64> = STATE.counts.dropped;
         bpose_tick_rows: Volatile<i64> = STATE.counts.tick_rows;
         bpose_active_differs: Volatile<i64> = STATE.counts.active_differs;
-        bpose_site_diverted: [Volatile<i64>; 4] = STATE.counts.site_diverted;
-        bpose_site_differs: [Volatile<i64>; 4] = STATE.counts.site_differs;
+        bpose_site_diverted: [Volatile<i64>; 6] = STATE.counts.site_diverted;
+        bpose_site_differs: [Volatile<i64>; 6] = STATE.counts.site_differs;
         bpose_last_time: f64 = STATE.last_time;
         bpose_ring: *mut RowCells = STATE.ring;
     }
@@ -274,6 +297,7 @@ x4::c_api! {
         fn bpose_site_state() -> c_int = site_state().to_c();
         fn bpose_active_state() -> c_int = active_state().to_c();
         fn bpose_refs_state() -> c_int = refs_state().to_c();
+        fn bpose_nav_state() -> c_int = nav_state().to_c();
         fn bpose_call_using(site: c_uint, a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64,
             moveworker: c_int, tls: *const u8,
             native: Option<extern "C" fn(*mut c_void, *mut f32, *mut c_void, u64) -> *mut c_void>,
@@ -297,7 +321,7 @@ x4::c_api! {
     }
     imports {
         fn extra_pins_c() -> c_int =
-            "hash_ok(X4P(BPOSE_MINING_PICK),BPOSE_MINING_PICK_SIZE,BPOSE_MINING_PICK_SHA) && hash_ok(X4P(BPOSE_MINING_CALL),BPOSE_MINING_CALL_SIZE,BPOSE_MINING_CALL_SHA) && hash_ok(X4P(BPOSE_DOCK_TEST)-6,24,BPOSE_DOCK_HEAD_SHA)";
+            "hash_ok(X4P(BPOSE_MINING_PICK),BPOSE_MINING_PICK_SIZE,BPOSE_MINING_PICK_SHA) && hash_ok(X4P(BPOSE_MINING_CALL),BPOSE_MINING_CALL_SIZE,BPOSE_MINING_CALL_SHA) && hash_ok(X4P(BPOSE_DOCK_TEST)-6,24,BPOSE_DOCK_HEAD_SHA) && hash_ok(X4P(BPOSE_NAV_SHIP_CALL),BPOSE_NAV_SHIP_CALL_SIZE,BPOSE_NAV_SHIP_CALL_SHA) && hash_ok(X4P(BPOSE_NAV_HIT_CALL),BPOSE_NAV_HIT_CALL_SIZE,BPOSE_NAV_HIT_CALL_SHA) && hash_ok(X4P(BPOSE_NAV_WALK1),BPOSE_NAV_WALK1_PIN_SIZE,BPOSE_NAV_WALK1_PIN_SHA) && hash_ok(X4P(BPOSE_NAV_WALK2),BPOSE_NAV_WALK2_PIN_SIZE,BPOSE_NAV_WALK2_PIN_SHA) && hash_ok(X4P(BPOSE_NAV_LAYER),BPOSE_NAV_LAYER_PIN_SIZE,BPOSE_NAV_LAYER_PIN_SHA)";
         fn dock_code_c() -> c_int = "bpose_dock_code()";
         fn dock_state_c() -> c_int = "bpose_dock_state()";
         fn dock_hook_c() -> *const c_void = "(const void *)bpose_dock_contact";
@@ -315,6 +339,8 @@ x4::c_api! {
             "view_cas_bytes(rva, *expected, *value, 4)";
         fn view_cas_bytes_active_c(rva: c_uint, expected: &[u8; 10], value: &[u8; 10]) -> c_int =
             "view_cas_bytes(rva, *expected, *value, 10)";
+        fn view_cas_bytes_nav_walk_c(rva: c_uint, expected: &[u8; 12], value: &[u8; 12]) -> c_int =
+            "view_cas_bytes(rva, *expected, *value, 12)";
     }
     constants {
         BPOSE_SITES = SITES;
@@ -322,7 +348,16 @@ x4::c_api! {
         BPOSE_SITE_GREET = SITE_GREET;
         BPOSE_SITE_NPC = SITE_NPC;
         BPOSE_SITE_MINING = SITE_MINING;
+        BPOSE_SITE_NAV_SHIP = SITE_NAV_SHIP;
+        BPOSE_SITE_NAV_HIT = SITE_NAV_HIT;
         BPOSE_MINING_SITE = MINING_CALL;
+        BPOSE_NAV_SHIP_SITE = NAV_SHIP_CALL;
+        BPOSE_NAV_HIT_SITE = NAV_HIT_CALL;
+        BPOSE_NAV_WALK1 = NAV_WALK1;
+        BPOSE_NAV_WALK2 = NAV_WALK2;
+        BPOSE_NAV_WALK_SIZE = NAV_WALK_BYTES;
+        BPOSE_NAV_LAYER = NAV_LAYER;
+        BPOSE_NAV_LAYER_SIZE = NAV_LAYER_BYTES;
         BPOSE_RING = RING;
         BPOSE_ROWS_PER_TICK = ROWS_PER_TICK;
         BPOSE_STOP_REASON = STOP_REASON;

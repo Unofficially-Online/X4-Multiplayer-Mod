@@ -1,6 +1,6 @@
 //! The stubs' page and the sixteen sites: arming (page, stubs, one rel32 compare-and-swap per site through
 //! view_points' view_cas_bytes, outside the patch registry), the per-tick check, the restore at the stop.
-use x4::data::{component, navigation_agent, spline_calculator};
+use x4::data::{avoidance_cache, component, navigation_agent, spline_calculator};
 use x4::patch::{CodePage, CodeWriter};
 use x4::{Address, Ordering, OwnCells, gate};
 
@@ -8,7 +8,8 @@ use super::c_api;
 use super::gates_count::{gates_sweep, table_allocate};
 use super::state::{STATE, stage_set};
 use super::types::{
-    GATE_FORGET, Mode, PAGE_BYTES, REACH_MARGIN, SITE_CALLS, SITES, STUB_STRIDE, STUBS_BYTES,
+    AVOID_WALK_BYTES, AVOID_WALK_PATCHES, AVOID_WALKS, GATE_FORGET, Mode, PAGE_BYTES, REACH_MARGIN, SITE_CALLS,
+    SITES, STUB_STRIDE, STUBS_BYTES,
 };
 
 /// The opcode of `call rel32`.
@@ -133,13 +134,35 @@ fn site_swap(i: usize, expected: Address, value: Address) -> bool {
     c_api::view_cas_bytes(SITE_CALLS[i].site.rva + 1, &e, &v)
 }
 
+/// AvoidanceCacheRefresh inline live-parent walk hop `i` state (raw memory) (C's ptf_avoid_walk_state).
+pub fn avoid_walk_state(i: usize) -> SiteState {
+    let p = &AVOID_WALK_PATCHES[i];
+    let now = x4::image::address(p.rva).load_plain::<[u8; AVOID_WALK_BYTES]>();
+    if now == p.original {
+        SiteState::Original
+    } else if now == p.patched {
+        SiteState::Ours
+    } else {
+        SiteState::Foreign
+    }
+}
+
+/// Swap AvoidanceCacheRefresh walk hop `i` to live parent (`on`) or back to X4's (C's ptf_avoid_walk_cas).
+fn avoid_walk_swap(i: usize, on: bool) -> bool {
+    let p = &AVOID_WALK_PATCHES[i];
+    let (from, to) = if on { (&p.original, &p.patched) } else { (&p.patched, &p.original) };
+    c_api::view_cas_bytes_avoid_walk(p.rva, from, to)
+}
+
 /// The functions and code around the sites are X4's studied ones: the hierarchy transform, GetTransformRelativeTo,
-/// the pathing walk, then the pinned argument setups, pass-time accesses and route job (C's ptf_pinned, in its order).
+/// the pathing walk, the route job, AvoidanceCacheRefresh whole, then the pinned argument setups and pass-time accesses
+/// (C's ptf_pinned, in its order).
 pub fn pinned() -> bool {
     if !x4::pin_ok(&component::proposed::function::GET_WORLD_TRANSFORM)
         || !x4::pin_ok(&component::proposed::pin::TRANSFORM_RELATIVE_TO_WHOLE)
         || !c_api::walk_pinned()
         || !x4::pin_ok(&spline_calculator::function::RUN)
+        || !x4::pin_ok(&avoidance_cache::proposed::pin::REFRESH_WHOLE)
     {
         return false;
     }
@@ -198,7 +221,15 @@ pub fn restore() {
             STATE.done.set(STATE.done.get() & !(1u32 << i));
         }
     }
-    if STATE.done.get() == 0 {
+    for i in 0..AVOID_WALKS {
+        if (STATE.avoid_walks_done.get() >> i) & 1 != 0 {
+            let s = avoid_walk_state(i);
+            if s == SiteState::Original || (s == SiteState::Ours && avoid_walk_swap(i, false)) {
+                STATE.avoid_walks_done.set(STATE.avoid_walks_done.get() & !(1u32 << i));
+            }
+        }
+    }
+    if STATE.done.get() == 0 && STATE.avoid_walks_done.get() == 0 {
         STATE.installed.set(false);
         STATE.restored.set(true);
         stage_set(c"restored");
@@ -231,7 +262,9 @@ pub fn arm(mode: Mode) -> bool {
         stage_set(c"state");
         return false;
     }
-    if (0..SITES).any(|i| site_state(i) != SiteState::Original) {
+    if (0..SITES).any(|i| site_state(i) != SiteState::Original)
+        || (0..AVOID_WALKS).any(|i| avoid_walk_state(i) != SiteState::Original)
+    {
         stage_set(c"sites");
         return false;
     }
@@ -261,6 +294,7 @@ pub fn arm(mode: Mode) -> bool {
     STATE.installed.set(true);
     STATE.restored.set(false);
     STATE.done.set(0);
+    STATE.avoid_walks_done.set(0);
     STATE.active.swap(1, Ordering::SeqCst);
     for i in 0..SITES {
         if !site_swap(i, site_target(i), stub_at(page, i)) {
@@ -270,16 +304,33 @@ pub fn arm(mode: Mode) -> bool {
         }
         STATE.done.set(STATE.done.get() | 1u32 << i);
     }
+    if mode != Mode::OBSERVE {
+        for i in 0..AVOID_WALKS {
+            STATE.avoid_walks_done.set(STATE.avoid_walks_done.get() | 1u32 << i);
+            if !avoid_walk_swap(i, true) {
+                STATE.avoid_walks_done.set(STATE.avoid_walks_done.get() & !(1u32 << i));
+                restore();
+                stage_set(c"cas");
+                return false;
+            }
+        }
+    }
     stage_set(c"armed");
     true
 }
 
-/// Every site's call is our stub and the page holds the stubs (C's ptf_owned); true when not installed.
+/// Every site's call is our stub, every AvoidanceCacheRefresh walk hop is ours (outside observe), and the
+/// page holds the stubs (C's ptf_owned); true when not installed.
 pub fn owned() -> bool {
     if !STATE.installed.is_set() {
         return true;
     }
     if (0..SITES).any(|i| site_state(i) != SiteState::Ours) {
+        return false;
+    }
+    if STATE.mode.get() != Mode::OBSERVE
+        && (0..AVOID_WALKS).any(|i| avoid_walk_state(i) != SiteState::Ours)
+    {
         return false;
     }
     let want = stubs_bytes();

@@ -231,7 +231,31 @@ static void test_body_pose(void) {
             assert(bpose_call_using(BPOSE_SITE_MINING, other, mine, zone, 0, 1, tls, test_ptf_native,
                                     test_ptf_gtr) == mine);
             assert(mine[0] == 7.0f && bpose_rows == before + 2 && bpose_status(out, sizeof(out)) > 0 &&
-                   strstr(out, ",mining:3/2 "));
+                   strstr(out, ",mining:3/2,nav_ship:0/0,nav_hit:0/0 "));
+            test_ptf_native_value = 5.0f;
+        }
+        /* NavigationController::vfunc33 sites: nav_ship (r9b=1) MUST divert via live chain (not trivial!),
+         * while flag=2 on nav_ship and flag=1 on nav_hit remain trivial; nav_hit with flag=0 diverts. */
+        {
+            const LONG64 r0 = bpose_rows, triv0 = bpose_trivial;
+            float nav_m[16] = {1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+            test_ptf_native_value = 9.0f;
+            assert(bpose_call_using(BPOSE_SITE_NAV_SHIP, other, nav_m, zone, 1, 1, tls, test_ptf_native,
+                                    test_ptf_gtr) == nav_m &&
+                   nav_m[0] == 101.0f && bpose_site_diverted[BPOSE_SITE_NAV_SHIP] == 1 &&
+                   bpose_site_differs[BPOSE_SITE_NAV_SHIP] == 1);
+            assert(bpose_row_text((uint64_t)r0, out, sizeof(out)) > 0 && strstr(out, " site=nav_ship"));
+            assert(bpose_call_using(BPOSE_SITE_NAV_SHIP, other, nav_m, zone, 2, 1, tls, test_ptf_native,
+                                    test_ptf_gtr) == (void *)0x77 &&
+                   bpose_trivial == triv0 + 1);
+            nav_m[0] = 2.0f;
+            assert(bpose_call_using(BPOSE_SITE_NAV_HIT, other, nav_m, zone, 0, 1, tls, test_ptf_native,
+                                    test_ptf_gtr) == nav_m &&
+                   nav_m[0] == 102.0f && bpose_site_diverted[BPOSE_SITE_NAV_HIT] == 1);
+            assert(bpose_row_text((uint64_t)r0 + 1, out, sizeof(out)) > 0 && strstr(out, " site=nav_hit"));
+            assert(bpose_call_using(BPOSE_SITE_NAV_HIT, other, nav_m, zone, 1, 1, tls, test_ptf_native,
+                                    test_ptf_gtr) == (void *)0x77 &&
+                   bpose_trivial == triv0 + 2);
             test_ptf_native_value = 5.0f;
         }
         /* the npc site compares the other's published active bit (in the bank TLS+0x314 picks: 0x38f4ee0's on the MoveWorker,
@@ -399,9 +423,24 @@ static void test_body_pose_native_image(const char *path) {
     test_bpose_reject(BPOSE_MINING_SITE + 1, 0, "site");
     test_bpose_reject(BPOSE_DOCK_TEST, -2, "pins");
     test_bpose_reject(BPOSE_DOCK_TEST, 3, "site");
+    assert(bpose_nav_state() == 0);
+    test_bpose_reject(BPOSE_NAV_SHIP_CALL, 0, "pins");
+    test_bpose_reject(BPOSE_NAV_SHIP_SITE + 1, 0, "site");
+    test_bpose_reject(BPOSE_NAV_HIT_CALL, 0, "pins");
+    test_bpose_reject(BPOSE_NAV_HIT_SITE + 1, 0, "site");
+    test_bpose_reject(BPOSE_NAV_WALK1, 0, "site");
+    test_bpose_reject(BPOSE_NAV_WALK1, 14, "pins");
+    test_bpose_reject(BPOSE_NAV_WALK2, 0, "site");
+    test_bpose_reject(BPOSE_NAV_LAYER, 0, "site");
+    test_bpose_reject(BPOSE_NAV_LAYER, 10, "pins");
+    unsigned char nav_walk1_orig[BPOSE_NAV_WALK_SIZE], nav_walk2_orig[BPOSE_NAV_WALK_SIZE],
+            nav_layer_orig[BPOSE_NAV_LAYER_SIZE];
+    memcpy(nav_walk1_orig, X4P(BPOSE_NAV_WALK1), sizeof(nav_walk1_orig));
+    memcpy(nav_walk2_orig, X4P(BPOSE_NAV_WALK2), sizeof(nav_walk2_orig));
+    memcpy(nav_layer_orig, X4P(BPOSE_NAV_LAYER), sizeof(nav_layer_orig));
     /* Armed: the call goes to the stub, other readers see the file's bytes. */
-    assert(bpose_arm(BPOSE_SIM) && bpose_installed && bpose_done && bpose_owned() && bpose_check() &&
-           !strcmp(bpose_stage, "armed"));
+    assert(bpose_arm(BPOSE_SIM) && bpose_installed && bpose_done && bpose_nav_done && bpose_nav_state() == 1 &&
+           bpose_owned() && bpose_check() && !strcmp(bpose_stage, "armed"));
     assert(bpose_arm(BPOSE_SIM) && !bpose_arm(BPOSE_OBSERVE)); /* a reloaded UI state: only the same mode */
     {
         int32_t d;
@@ -415,7 +454,20 @@ static void test_body_pose_native_image(const char *path) {
         memcpy(&d, X4P(BPOSE_MINING_SITE) + 1, 4);
         assert(X4P(BPOSE_MINING_SITE) + 5 + d == (bpose_page + 0x30) &&
                bpose_site_state_at(BPOSE_SITE_MINING) == 1);
+        memcpy(&d, X4P(BPOSE_NAV_SHIP_SITE) + 1, 4);
+        assert(X4P(BPOSE_NAV_SHIP_SITE) + 5 + d == (bpose_page + 0x40) &&
+               bpose_site_state_at(BPOSE_SITE_NAV_SHIP) == 1);
+        memcpy(&d, X4P(BPOSE_NAV_HIT_SITE) + 1, 4);
+        assert(X4P(BPOSE_NAV_HIT_SITE) + 5 + d == (bpose_page + 0x50) &&
+               bpose_site_state_at(BPOSE_SITE_NAV_HIT) == 1);
     }
+    /* NavCtrl::slot33 inline fixes: raw memory holds live-parent walk + layer 0x1f; view returns X4's bytes. */
+    assert(memcmp(X4P(BPOSE_NAV_WALK1), nav_walk1_orig, sizeof(nav_walk1_orig)));
+    assert(memcmp(X4P(BPOSE_NAV_WALK2), nav_walk2_orig, sizeof(nav_walk2_orig)));
+    assert(memcmp(X4P(BPOSE_NAV_LAYER), nav_layer_orig, sizeof(nav_layer_orig)));
+    test_bpose_read(BPOSE_NAV_WALK1, nav_walk1_orig, sizeof(nav_walk1_orig));
+    test_bpose_read(BPOSE_NAV_WALK2, nav_walk2_orig, sizeof(nav_walk2_orig));
+    test_bpose_read(BPOSE_NAV_LAYER, nav_layer_orig, sizeof(nav_layer_orig));
     /* The view word test reads the live byte. Other readers see the original bytes. */
     assert(bpose_active_done && bpose_active_state() == 1 &&
            !memcmp(X4P(BPOSE_ACTIVE), bpose_active_patched, BPOSE_ACTIVE_SIZE));
@@ -450,7 +502,7 @@ static void test_body_pose_native_image(const char *path) {
      * The positive path after the predicate needs a running X4 (its TLS, engine and configuration). */
     {
         __declspec(align(16)) unsigned char ship[0xbc0] = {0}, controller[0xd0] = {0};
-        int (*contact)(const unsigned char *) = (void *)(bpose_page + 0x40);
+        int (*contact)(const unsigned char *) = (void *)(bpose_page + 0x10u * BPOSE_DOCK_STUB);
         float (*limit)(const unsigned char *) = (void *)(X4P(BPOSE_DOCK_TEST) - 6);
         unsigned n = pilot_slot_count;
         unsigned char *prior_ship = pilot_slots[0].object;
@@ -496,7 +548,7 @@ static void test_body_pose_native_image(const char *path) {
         assert(!contact(ship));
         *(uint64_t *)(ship + 0xbb8) = 1;
         assert(contact(ship));
-        assert(bpose_undocks == 2 && bpose_undock_changes == 1);
+        assert(bpose_undocks == 6 && bpose_undock_changes == 5);
         /* The refresh on the step after attachment must make the same decision, even with an
          * empty local contact list. Another ship and the next ordinary refresh stay native. */
         test_bpose_pointer(ship, 0, X4P(0x2b82440u));
@@ -511,7 +563,7 @@ static void test_body_pose_native_image(const char *path) {
         *(uint64_t *)(ship + 8) = 11;
         stats.issued++;
         assert(!contact(ship));
-        assert(bpose_undocks == 4 && bpose_undock_changes == 3);
+        assert(bpose_undocks == 8 && bpose_undock_changes == 7);
         /* A second refresh at 88 is still on the undock path, long after the controller
          * handoff. The default behaviour alone or another ship's agent is insufficient. */
         __declspec(align(16)) unsigned char agent[0xf20] = {0}, model[0x80] = {0};
@@ -523,7 +575,7 @@ static void test_body_pose_native_image(const char *path) {
         test_bpose_pointer(model, PDOCK_ACTIVE, &beh);
         assert(!contact(ship));
         test_bpose_pointer(agent, 0xef0, ship);
-        assert(contact(ship) && bpose_undocks == 5 && bpose_undock_changes == 4);
+        assert(contact(ship) && bpose_undocks == 9 && bpose_undock_changes == 8);
         beh = X4P(pdock_classes[1]);
         assert(!contact(ship));
         beh = X4P(pdock_classes[0]);
@@ -589,6 +641,27 @@ static void test_body_pose_native_image(const char *path) {
         char row[1024];
         assert(bpose_row_text(4, row, sizeof(row)) > 0 && strstr(row, " site=mining"));
     }
+    /* NavCtrl::slot33 stubs: nav_ship diverts even with r9b=1; nav_hit diverts with r9b=0. */
+    {
+        ptf_hier_fn nav_ship_stub = (ptf_hier_fn)(void *)(bpose_page + 0x40);
+        __declspec(align(16)) float m[16] = {1, 2, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        test_ptf_locals = 0;
+        test_ptf_seen_time = 0;
+        assert(nav_ship_stub(wreck, m, zone, 1) == m && test_ptf_locals == 1 && test_ptf_seen_time == now &&
+               m[0] == 31.0f);
+        assert(bpose_site_diverted[BPOSE_SITE_NAV_SHIP] == 1 && bpose_diverted == 6);
+        char row[1024];
+        assert(bpose_row_text(5, row, sizeof(row)) > 0 && strstr(row, " site=nav_ship"));
+    }
+    {
+        ptf_hier_fn nav_hit_stub = (ptf_hier_fn)(void *)(bpose_page + 0x50);
+        __declspec(align(16)) float m[16] = {1, 2, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        test_ptf_locals = 0;
+        assert(nav_hit_stub(part, m, zone, 0) == m && test_ptf_locals == 2 && m[0] == 81.0f);
+        assert(bpose_site_diverted[BPOSE_SITE_NAV_HIT] == 1 && bpose_diverted == 7);
+        char row[1024];
+        assert(bpose_row_text(6, row, sizeof(row)) > 0 && strstr(row, " site=nav_hit"));
+    }
     /* Another thread gets the native call. */
     ui_thread = GetCurrentThreadId() + 1;
     {
@@ -641,11 +714,11 @@ static void test_body_pose_native_image(const char *path) {
     assert(bpose_dock_state() == 0 && !bpose_dock_done);
     bpose_restored = 0;
     assert(bpose_arm(BPOSE_OBSERVE) && bpose_site_state() == 1 && bpose_active_state() == 0 &&
-           !bpose_active_done && bpose_owned());
+           !bpose_active_done && bpose_nav_state() == 0 && !bpose_nav_done && bpose_owned());
     bpose_restore();
     assert(!bpose_installed && bpose_site_state() == 0);
     bpose_restored = 0;
-    assert(bpose_arm(BPOSE_SIM) && bpose_active_state() == 1 && bpose_owned());
+    assert(bpose_arm(BPOSE_SIM) && bpose_active_state() == 1 && bpose_nav_state() == 1 && bpose_owned());
     X4P(BPOSE_ACTIVE)[3] ^= 1;
     assert(!bpose_owned() && !bpose_check());
     X4P(BPOSE_ACTIVE)[3] ^= 1;
@@ -654,10 +727,21 @@ static void test_body_pose_native_image(const char *path) {
     X4P(BPOSE_DOCK_TEST)[4] ^= 1;
     assert(!bpose_owned() && !bpose_check());
     X4P(BPOSE_DOCK_TEST)[4] ^= 1;
+    bpose_failures = 0;
+    assert(bpose_owned());
+    X4P(BPOSE_NAV_WALK1)[2] ^= 1;
+    assert(!bpose_owned() && !bpose_check());
+    X4P(BPOSE_NAV_WALK1)[2] ^= 1;
+    bpose_failures = 0;
+    assert(bpose_owned());
+    X4P(BPOSE_NAV_LAYER)[1] ^= 1;
+    assert(!bpose_owned() && !bpose_check());
+    X4P(BPOSE_NAV_LAYER)[1] ^= 1;
     bpose_failures = 0;
     assert(bpose_owned());
     bpose_restore();
-    assert(!bpose_installed && bpose_site_state() == 0 && bpose_active_state() == 0 && !bpose_active_done);
+    assert(!bpose_installed && bpose_site_state() == 0 && bpose_active_state() == 0 && !bpose_active_done &&
+           bpose_nav_state() == 0 && !bpose_nav_done);
     assert(bpose_dock_state() == 0 && !bpose_dock_done);
     /* native_gate_body_pose_refs: pathing's two view word tests (the reference setter, the target check) in
      * X4's bytes, each change inside one aligned 16-byte block; off by default; with it 'sim' swaps both,

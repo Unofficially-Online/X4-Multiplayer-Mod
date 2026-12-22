@@ -5,8 +5,9 @@
  * caller's). */
 static void bpose_write_code(unsigned char *p) {
     static const unsigned char jump[6] = {0xff, 0x25, 0, 0, 0, 0};
-    void *const hooks[BPOSE_SITES + 1] = {(void *)bpose_hook, (void *)bpose_hook_greet,
-                                          (void *)bpose_hook_npc, (void *)bpose_hook_mining,
+    void *const hooks[BPOSE_SITES + 1] = {(void *)bpose_hook,          (void *)bpose_hook_greet,
+                                          (void *)bpose_hook_npc,      (void *)bpose_hook_mining,
+                                          (void *)bpose_hook_nav_ship, (void *)bpose_hook_nav_hit,
                                           (void *)bpose_dock_contact};
     memset(p, 0xcc, BPOSE_CODE_SIZE);
     for (unsigned i = 0; i <= BPOSE_SITES; i++) {
@@ -91,6 +92,52 @@ static int bpose_refs_swap(int on) {
     }
     return ok;
 }
+/* NavigationController::vfunc33 inline fixes (live zone walk + deterministic collision layer): 0 all original,
+ * 1 all ours, -1 anything else (raw). */
+static int bpose_nav_state(void) {
+    const struct {
+        uint32_t rva;
+        unsigned size;
+        const unsigned char *orig, *pat;
+    } patches[3] = {
+            {BPOSE_NAV_WALK1, BPOSE_NAV_WALK_SIZE, bpose_nav_walk1_original, bpose_nav_walk1_patched},
+            {BPOSE_NAV_WALK2, BPOSE_NAV_WALK_SIZE, bpose_nav_walk2_original, bpose_nav_walk2_patched},
+            {BPOSE_NAV_LAYER, BPOSE_NAV_LAYER_SIZE, bpose_nav_layer_original, bpose_nav_layer_patched}};
+    int all = -2;
+    for (unsigned i = 0; i < 3; i++) {
+        const void *p = X4P(patches[i].rva);
+        const int s = !memcmp(p, patches[i].orig, patches[i].size)  ? 0
+                      : !memcmp(p, patches[i].pat, patches[i].size) ? 1
+                                                                    : -1;
+        if (s < 0 || (all != -2 && s != all)) {
+            return -1;
+        }
+        all = s;
+    }
+    return all;
+}
+static int bpose_nav_swap(int on) {
+    const struct {
+        uint32_t rva;
+        unsigned size;
+        const unsigned char *orig, *pat;
+    } patches[3] = {
+            {BPOSE_NAV_WALK1, BPOSE_NAV_WALK_SIZE, bpose_nav_walk1_original, bpose_nav_walk1_patched},
+            {BPOSE_NAV_WALK2, BPOSE_NAV_WALK_SIZE, bpose_nav_walk2_original, bpose_nav_walk2_patched},
+            {BPOSE_NAV_LAYER, BPOSE_NAV_LAYER_SIZE, bpose_nav_layer_original, bpose_nav_layer_patched}};
+    int ok = 1;
+    for (unsigned i = 0; i < 3; i++) {
+        const unsigned char *want = on ? patches[i].pat : patches[i].orig;
+        const unsigned char *from = on ? patches[i].orig : patches[i].pat;
+        if (!memcmp(X4P(patches[i].rva), want, patches[i].size)) {
+            continue;
+        }
+        if (!view_cas_bytes(patches[i].rva, from, want, patches[i].size)) {
+            ok = 0;
+        }
+    }
+    return ok;
+}
 /* A page within rel32 of every site. */
 static unsigned char *bpose_alloc_page(void) {
     uintptr_t at = (uintptr_t)(X4P(BPOSE_SITE)) & ~(uintptr_t)65535;
@@ -153,6 +200,20 @@ static int bpose_overlaps(const void *source, size_t bytes) {
             }
         }
     }
+    if (*(volatile int *)&bpose_nav_done) {
+        const struct {
+            uint32_t rva;
+            unsigned size;
+        } nav_ranges[3] = {{BPOSE_NAV_WALK1, BPOSE_NAV_WALK_SIZE},
+                           {BPOSE_NAV_WALK2, BPOSE_NAV_WALK_SIZE},
+                           {BPOSE_NAV_LAYER, BPOSE_NAV_LAYER_SIZE}};
+        for (unsigned i = 0; i < 3; i++) {
+            const uintptr_t s = (uintptr_t)X4P(nav_ranges[i].rva);
+            if (s < b && s + nav_ranges[i].size > a) {
+                return 1;
+            }
+        }
+    }
     return 0;
 }
 static void bpose_unpatch_copy(const void *source, void *copy, size_t bytes) {
@@ -189,6 +250,23 @@ static void bpose_unpatch_copy(const void *source, void *copy, size_t bytes) {
             }
         }
     }
+    if (*(volatile int *)&bpose_nav_done) {
+        const struct {
+            uint32_t rva;
+            unsigned size;
+            const unsigned char *orig;
+        } nav_ranges[3] = {{BPOSE_NAV_WALK1, BPOSE_NAV_WALK_SIZE, bpose_nav_walk1_original},
+                           {BPOSE_NAV_WALK2, BPOSE_NAV_WALK_SIZE, bpose_nav_walk2_original},
+                           {BPOSE_NAV_LAYER, BPOSE_NAV_LAYER_SIZE, bpose_nav_layer_original}};
+        for (unsigned i = 0; i < 3; i++) {
+            const uintptr_t s = (uintptr_t)X4P(nav_ranges[i].rva);
+            for (unsigned k = 0; k < nav_ranges[i].size; k++) {
+                if (s + k >= a && s + k < a + bytes) {
+                    ((unsigned char *)copy)[s + k - a] = nav_ranges[i].orig[k];
+                }
+            }
+        }
+    }
     bpose_dock_original_copy(a, copy, bytes);
 }
 static int bpose_pinned(void) {
@@ -201,6 +279,9 @@ static int bpose_pinned(void) {
         }
     }
     return hash_ok(X4P(BPOSE_DOCK_TEST) - 6, 24, BPOSE_DOCK_HEAD_SHA) &&
+           hash_ok(X4P(BPOSE_NAV_WALK1), BPOSE_NAV_WALK1_PIN_SIZE, BPOSE_NAV_WALK1_PIN_SHA) &&
+           hash_ok(X4P(BPOSE_NAV_WALK2), BPOSE_NAV_WALK2_PIN_SIZE, BPOSE_NAV_WALK2_PIN_SHA) &&
+           hash_ok(X4P(BPOSE_NAV_LAYER), BPOSE_NAV_LAYER_PIN_SIZE, BPOSE_NAV_LAYER_PIN_SHA) &&
            hash_ok(X4P(PTF_HIER), PTF_HIER_SIZE, PTF_HIER_SHA) &&
            hash_ok(X4P(PTF_GTR), PTF_GTR_SIZE, PTF_GTR_SHA);
 }

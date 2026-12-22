@@ -143,7 +143,7 @@ static void *ptf_call_dispatch(unsigned site, void *a, float *out, void *b, uint
     unsigned outcome = PTF_OUT_OUTSIDE;
     void *result = ptf_call_core(site, a, out, b, flag, cls, tls, native, frame_native, vel, include_vel,
                                  gtr, manager, &outcome);
-    if (site >= PTF_SITE_DOCK && ptf_dock_rows && out) {
+    if (site >= PTF_SITE_DOCK && site < PTF_SITE_AVOID && ptf_dock_rows && out) {
         ptf_dock_row(site, a, b, out, cls, outcome);
     }
     const int fallback = outcome == PTF_OUT_OUTSIDE || outcome == PTF_OUT_NAV ||
@@ -239,11 +239,21 @@ static void *ptf_hook14(void *a, float *out, void *b, uint64_t flag) {
 static void ptf_hook15(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
     ptf_call_frame(15, a, out, vel, b, flag, include_vel);
 }
+static void ptf_hook16(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(16, a, out, vel, b, flag, include_vel);
+}
+static void ptf_hook17(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(17, a, out, vel, b, flag, include_vel);
+}
+static void ptf_hook18(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(18, a, out, vel, b, flag, include_vel);
+}
 /* The hook of site i (the last one for any other index). */
 static const ptf_hier_fn ptf_hooks[15] = {ptf_hook0,  ptf_hook1,  ptf_hook2,  ptf_hook3,  ptf_hook4,
                                           ptf_hook5,  ptf_hook6,  ptf_hook7,  ptf_hook8,  ptf_hook9,
                                           ptf_hook10, ptf_hook11, ptf_hook12, ptf_hook13, ptf_hook14};
+static const ptf_frame_fn ptf_frame_hooks[4] = {ptf_hook15, ptf_hook16, ptf_hook17, ptf_hook18};
 static void *ptf_hook(unsigned i) {
-    return i < 15u ? (void *)ptf_hooks[i] : (void *)ptf_hook15;
+    return i < 15u ? (void *)ptf_hooks[i] : (void *)ptf_frame_hooks[i - 15u < 4u ? i - 15u : 3u];
 }
-_Static_assert(PTF_SITES == 16u, "one hook per site");
+_Static_assert(PTF_SITES == 19u, "one hook per site");

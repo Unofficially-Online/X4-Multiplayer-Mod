@@ -34,6 +34,8 @@ int *x4bpose_state_bpose_done(void);
 #define bpose_done (*x4bpose_state_bpose_done())
 int *x4bpose_state_bpose_active_done(void);
 #define bpose_active_done (*x4bpose_state_bpose_active_done())
+int *x4bpose_state_bpose_nav_done(void);
+#define bpose_nav_done (*x4bpose_state_bpose_nav_done())
 volatile long *x4bpose_state_bpose_active(void);
 #define bpose_active (*x4bpose_state_bpose_active())
 uint8_t (*x4bpose_state_bpose_refs_original(void))[10];
@@ -70,9 +72,9 @@ volatile int64_t *x4bpose_state_bpose_tick_rows(void);
 #define bpose_tick_rows (*x4bpose_state_bpose_tick_rows())
 volatile int64_t *x4bpose_state_bpose_active_differs(void);
 #define bpose_active_differs (*x4bpose_state_bpose_active_differs())
-volatile int64_t (*x4bpose_state_bpose_site_diverted(void))[4];
+volatile int64_t (*x4bpose_state_bpose_site_diverted(void))[6];
 #define bpose_site_diverted (*x4bpose_state_bpose_site_diverted())
-volatile int64_t (*x4bpose_state_bpose_site_differs(void))[4];
+volatile int64_t (*x4bpose_state_bpose_site_differs(void))[6];
 #define bpose_site_differs (*x4bpose_state_bpose_site_differs())
 double *x4bpose_state_bpose_last_time(void);
 #define bpose_last_time (*x4bpose_state_bpose_last_time())
@@ -124,6 +126,10 @@ static inline int bpose_active_state(void) {
 int x4bpose_bpose_refs_state(void);
 static inline int bpose_refs_state(void) {
     return x4bpose_bpose_refs_state();
+}
+int x4bpose_bpose_nav_state(void);
+static inline int bpose_nav_state(void) {
+    return x4bpose_bpose_nav_state();
 }
 void *x4bpose_bpose_call_using(unsigned site, void *a, float *out, void *b, uint64_t flag, int moveworker, const uint8_t *tls, void *(*native)(void *, float *, void *, uint64_t), void (*gtr)(void *, float *, double, void *, uint8_t));
 static inline void *bpose_call_using(unsigned site, void *a, float *out, void *b, uint64_t flag, int moveworker, const uint8_t *tls, void *(*native)(void *, float *, void *, uint64_t), void (*gtr)(void *, float *, double, void *, uint8_t)) {

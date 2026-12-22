@@ -64,6 +64,18 @@ static const unsigned char bpose_refs_original[BPOSE_REFS_SIZE] = {
  * last one keeps its 0 and every changed byte lies in one aligned 16-byte block at both sites: one CAS. */
 static const unsigned char bpose_refs_patched[BPOSE_REFS_SIZE] = {
         0x84, 0x20, 0xd0, 0, 0, 0, 0, 0xff, 0, 0};
+/* NavigationController::vfunc33 inline fixes (in 'sim'): live parent walk (+0x70) for zone lookup instead of
+ * published view cache (+0xe0+bank*0x80), and deterministic collision layer 0x1f instead of GetLocalPlayerShip. */
+static const unsigned char bpose_nav_walk1_original[BPOSE_NAV_WALK_SIZE] = {
+        0x48, 0xc1, 0xe7, 0x07, 0x48, 0x8b, 0xbc, 0x0f, 0xe0, 0x00, 0x00, 0x00};
+static const unsigned char bpose_nav_walk1_patched[BPOSE_NAV_WALK_SIZE] = {
+        0x48, 0x8b, 0x79, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const unsigned char bpose_nav_walk2_original[BPOSE_NAV_WALK_SIZE] = {
+        0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00};
+static const unsigned char bpose_nav_walk2_patched[BPOSE_NAV_WALK_SIZE] = {
+        0x48, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const unsigned char bpose_nav_layer_original[BPOSE_NAV_LAYER_SIZE] = {0x48, 0x8d, 0x55, 0x68};
+static const unsigned char bpose_nav_layer_patched[BPOSE_NAV_LAYER_SIZE] = {0xeb, 0x2c, 0x66, 0x90};
 /* Each site: its call's address, name, and the pins that must match before it is swapped (0 size: none). */
 static const struct {
     uint32_t site;
@@ -86,12 +98,22 @@ static const struct {
          "mining",
          {BPOSE_MINING_PICK, BPOSE_MINING_CALL},
          {BPOSE_MINING_PICK_SIZE, BPOSE_MINING_CALL_SIZE},
-         {BPOSE_MINING_PICK_SHA, BPOSE_MINING_CALL_SHA}}};
+         {BPOSE_MINING_PICK_SHA, BPOSE_MINING_CALL_SHA}},
+        {BPOSE_NAV_SHIP_SITE,
+         "nav_ship",
+         {BPOSE_NAV_SHIP_CALL, 0},
+         {BPOSE_NAV_SHIP_CALL_SIZE, 0},
+         {BPOSE_NAV_SHIP_CALL_SHA, NULL}},
+        {BPOSE_NAV_HIT_SITE,
+         "nav_hit",
+         {BPOSE_NAV_HIT_CALL, 0},
+         {BPOSE_NAV_HIT_CALL_SIZE, 0},
+         {BPOSE_NAV_HIT_CALL_SHA, NULL}}};
 static ptf_hier_fn bpose_hier_native; /* tests only: replaces 0x3dde10 */
 static ptf_gtr_fn bpose_gtr_native; /* tests only: replaces 0x3db8a0 */
 static unsigned char *bpose_test_tls; /* tests only: the calling thread's TLS block */
-/* done: every site swapped (the view covers them); active_done: the view word test too */
-static int bpose_mode, bpose_installed, bpose_restored, bpose_done, bpose_active_done;
+/* done: every site swapped (the view covers them); active_done: the view word test too; nav_done: NavCtrl::slot33 inline fixes */
+static int bpose_mode, bpose_installed, bpose_restored, bpose_done, bpose_active_done, bpose_nav_done;
 /* refs: native_gate_body_pose_refs (set before the arm); refs_done: both pathing tests swapped (the view
  * covers them) */
 static int bpose_refs, bpose_refs_done;
