@@ -222,6 +222,8 @@ pub fn load_requested(lua: &mut Lua) -> i32 {
         c_api::boot_phase.set(1);
         // X4MP_LOAD_TRAFFIC_ONCE: the region camera's single traffic attempt starts at the load request.
         c_api::load_traffic_begin_c();
+        // Guarantee load_fast IAT hooks are armed before LoadGame even when path_parallel is off.
+        let _ = x4::perf_hooks::init_from_host();
     }
     lua.push_number(f64::from(u8::from(ok)));
     1
