@@ -233,3 +233,25 @@ class RelayTickTests(unittest.TestCase):
             self.assertEqual(matrix.relay_tick(d), 4999)
             self.assertIsNone(matrix.relay_tick(Path(d) / 'none'))
         self.assertIsNone(matrix.relay_tick(None))
+
+    def test_session_forwards_mode_to_build_play_overlay(self):
+        import argparse
+        import subprocess
+        from unittest import mock
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured['cmd'] = cmd
+            return subprocess.CompletedProcess(cmd, 2, stdout='', stderr='stop')
+
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(
+                first_profile=None, beside=False, snapshot=Path(d) / 's.xml.gz',
+                session=Path(d) / 's.json', gate_dll=Path(d) / 'g.dll',
+                players=2, mode='factions', set=[],
+            )
+            with mock.patch.object(matrix.subprocess, 'run', side_effect=fake_run), \
+                 mock.patch.object(matrix, 'ROOT', Path(d)):
+                matrix.session(args, '{}', 100, lambda logs: True, lambda logs, r: 0, 'test')
+        idx = captured['cmd'].index('--mode')
+        self.assertEqual(captured['cmd'][idx + 1], 'factions')
