@@ -1521,6 +1521,8 @@ class HostHandOver(netplay.Job):
         request = self.request
         self.step('reading the starts this PC can host')
         getattr(helper, 'read_x4_build', lambda: None)()   # this PC's X4 build, for the master's game (reports R, S)
+        if callable(getattr(self.flow, 'activate_host_mods', None)):
+            self.flow.activate_host_mods()
         if request.players:
             total = request.players + request.open
             opened = netplay.drop_in_slots(request.players, request.open)
@@ -1601,6 +1603,8 @@ class ContinueHandOver(netplay.Job):
         saved = self.flow.saved_game(self.request.save)
         if saved is None:
             raise netplay.JobFailed('This saved game is not on this PC any more.', 'Look at the list of saved games again.')
+        if callable(getattr(self.flow, 'activate_saved_mods', None)):
+            self.flow.activate_saved_mods(saved)
         self.show('preparing', f"Getting the saved game {saved['game_name'] or saved['label']} ready...",
                   progress={'what': 'session', 'done': 0.0})
         self.step('making the continued session from the save')

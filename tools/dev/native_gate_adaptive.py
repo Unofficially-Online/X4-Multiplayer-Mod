@@ -375,6 +375,8 @@ class AdaptiveBarrier(Barrier):
                 return self.pong(f, address, now)
             if f[0] == 'NGALIVE':
                 return self.alive(f, address, now)
+            if f[0] == 'NGEXTS':
+                return self.note_extensions(f, address)
             if f[0] == 'NGEARLY':
                 # NGEARLY|5|<token>|<slot>|1: as NGFWDON.
                 if len(f) == 5 and f[1] == '5' and f[4] == '1' and canonical(f[3]) and int(f[3]) in self.slots and self.peers.get(int(f[3])) == address:
@@ -607,6 +609,10 @@ class AdaptiveBarrier(Barrier):
                                 extra += ' host_outlier=1'
                         self.notices.append(f'NATIVE_GATE DESYNC tick={tick} slots={",".join(map(str, differing))} '
                                             f'first={self.mismatches[0]} mismatches={len(self.mismatches)}{extra}')
+                        if getattr(self, 'extensions_mismatch', None):
+                            self.notices.append(
+                                f"NATIVE_GATE DESYNC_CAUSE tick={tick} kind={self.extensions_mismatch['kind']} "
+                                f"reason={self.extensions_mismatch['reason']}")
                         self.last_notice = tick
                     self.diverged = True
             else:
