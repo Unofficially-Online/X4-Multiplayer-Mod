@@ -18,6 +18,11 @@
  *        0xa587fa:  0f 84 9a 00 00 00   je  0xa5889a   -> e9 9b 00 00 00 90 (jmp 0xa5889a ; nop)
  *      Skips purely visual UI presentation draw-list building (~3 ms/tick on Movement worker) while
  *      keeping Lua / native_gate_probe.lua execution intact. Opt out via X4MP_LINUX_PARKED_UI=0.
+ *   4. VideoAssetThread::UpdateVideos (611726: 0x220e2bb, segment +0x100, calling 0x220c4b0 in same segment):
+ *        0x220e2bb: e8 f0 e1 ff ff      call 0x220c4b0 -> 90 90 90 90 90 (nop)
+ *      Skips software video decoding on the VideoAsset thread (~11% of a CPU core contending with
+ *      Pathing+Gravidar+JobThreads) while keeping thread shutdown and semaphore wakeups intact.
+ *      Opt out via X4MP_LINUX_PARKED_VIDEO=0.
  *
  * Armed via Lua gate.parked(stride) (0 = skip all pictures after admission, 1..3600 = draw 1 per N steps),
  * or fallback env X4MP_LINUX_PARKED=<stride>.
@@ -29,9 +34,11 @@
 #define LX_PARK_BRANCH_VA     0x202520fu
 #define LX_PARK_MESH_CHECK_VA 0x224cf81u
 #define LX_PARK_MESH_CALL_VA  0x224cf87u
-#define LX_PARK_UI_CHECK_VA   0xa587eeu
-#define LX_PARK_UI_BRANCH_VA  0xa587fau
-#define LX_PARK_STRIDE_MAX    3600u
+#define LX_PARK_UI_CHECK_VA    0xa587eeu
+#define LX_PARK_UI_BRANCH_VA   0xa587fau
+#define LX_PARK_VIDEO_CHECK_VA 0x220e2b8u
+#define LX_PARK_VIDEO_CALL_VA  0x220e2bbu
+#define LX_PARK_STRIDE_MAX     3600u
 #define LX_PARK_STOP_REASON   245u
 
 static const unsigned char lx_park_pin[13] = {
@@ -61,14 +68,25 @@ static const unsigned char lx_park_ui_pin[16] = {
 static const unsigned char lx_park_ui_orig[6] = {0x0f, 0x84, 0x9a, 0x00, 0x00, 0x00};
 static const unsigned char lx_park_ui_jmp[6]  = {0xe9, 0x9b, 0x00, 0x00, 0x00, 0x90};
 
+static const unsigned char lx_park_video_pin[16] = {
+    0x48, 0x89, 0xdf,             /* mov  %rbx, %rdi */
+    0xe8, 0xf0, 0xe1, 0xff, 0xff, /* call 0x220c4b0 (VideoAsset::UpdateVideos, same segment) */
+    0x48, 0x89, 0xef,             /* mov  %rbp, %rdi */
+    0xe8, 0x88, 0xd5, 0x82, 0xff  /* call 0x1a3b850 (same segment) */
+};
+static const unsigned char lx_park_video_orig[5] = {0xe8, 0xf0, 0xe1, 0xff, 0xff};
+static const unsigned char lx_park_video_noop[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
+
 static int lx_park_env_checked;
 static int lx_park_armed;
 static int lx_park_pins_checked;
 static int lx_park_mesh_pin_checked;
 static int lx_park_ui_pin_checked;
+static int lx_park_video_pin_checked;
 static volatile LONG lx_park_patched;
 static volatile LONG lx_park_mesh_patched;
 static volatile LONG lx_park_ui_patched;
+static volatile LONG lx_park_video_patched;
 static volatile LONG64 lx_park_failures;
 static unsigned lx_park_stride;
 static uint64_t lx_park_skipped;
@@ -132,6 +150,14 @@ static void lx_park_aux_apply(int skip) {
                         ? 1
                         : -1;
     }
+    if (lx_park_video_pin_checked == 0) {
+        unsigned char *check = (unsigned char *)LX(LX_PARK_VIDEO_CHECK_VA);
+        lx_park_video_pin_checked =
+                (lx_park_flag_enabled("X4MP_LINUX_PARKED_VIDEO") && check &&
+                 memcmp(check, lx_park_video_pin, sizeof(lx_park_video_pin)) == 0)
+                        ? 1
+                        : -1;
+    }
     if (lx_park_mesh_pin_checked == 1) {
         if (skip && __atomic_load_n(&lx_park_mesh_patched, __ATOMIC_SEQ_CST) == 0) {
             if (lx_park_write_site(LX_PARK_MESH_CALL_VA, lx_park_mesh_orig, lx_park_mesh_noop, 5)) {
@@ -154,6 +180,17 @@ static void lx_park_aux_apply(int skip) {
             }
         }
     }
+    if (lx_park_video_pin_checked == 1) {
+        if (skip && __atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) == 0) {
+            if (lx_park_write_site(LX_PARK_VIDEO_CALL_VA, lx_park_video_orig, lx_park_video_noop, 5)) {
+                __atomic_store_n(&lx_park_video_patched, 1, __ATOMIC_SEQ_CST);
+            }
+        } else if (!skip && __atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) != 0) {
+            if (lx_park_write_site(LX_PARK_VIDEO_CALL_VA, lx_park_video_noop, lx_park_video_orig, 5)) {
+                __atomic_store_n(&lx_park_video_patched, 0, __ATOMIC_SEQ_CST);
+            }
+        }
+    }
 }
 
 static int lx_park_configure(double stride, int started) {
@@ -169,6 +206,7 @@ static int lx_park_configure(double stride, int started) {
     lx_park_pins_checked = 0;
     lx_park_mesh_pin_checked = 0;
     lx_park_ui_pin_checked = 0;
+    lx_park_video_pin_checked = 0;
     lx_park_stage = "armed";
     lx_park_why = "-";
     lx_park_skipped = 0;
@@ -264,6 +302,13 @@ static int lx_park_restore(void) {
             ok = 0;
         }
     }
+    if (__atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) != 0) {
+        if (lx_park_write_site(LX_PARK_VIDEO_CALL_VA, lx_park_video_noop, lx_park_video_orig, 5)) {
+            __atomic_store_n(&lx_park_video_patched, 0, __ATOMIC_SEQ_CST);
+        } else {
+            ok = 0;
+        }
+    }
     if (__atomic_load_n(&lx_park_patched, __ATOMIC_SEQ_CST) != 0) {
         if (lx_park_write_bytes(lx_park_jmp, lx_park_orig)) {
             __atomic_store_n(&lx_park_patched, 0, __ATOMIC_SEQ_CST);
@@ -289,14 +334,15 @@ static int lua_parked_status(lua_State *L) {
     char out[256];
     int n = snprintf(out, sizeof(out),
                      "stage=%s stride=%u patched=%ld skipped=%llu drawn=%llu failures=%lld why=%s "
-                     "mesh_patched=%ld ui_patched=%ld",
+                     "mesh_patched=%ld ui_patched=%ld video_patched=%ld",
                      lx_park_stage, lx_park_stride,
                      (long)__atomic_load_n(&lx_park_patched, __ATOMIC_SEQ_CST),
                      (unsigned long long)lx_park_skipped, (unsigned long long)lx_park_drawn,
                      (long long)__atomic_load_n(&lx_park_failures, __ATOMIC_SEQ_CST),
                      lx_park_why,
                      (long)__atomic_load_n(&lx_park_mesh_patched, __ATOMIC_SEQ_CST),
-                     (long)__atomic_load_n(&lx_park_ui_patched, __ATOMIC_SEQ_CST));
+                     (long)__atomic_load_n(&lx_park_ui_patched, __ATOMIC_SEQ_CST),
+                     (long)__atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST));
     p_lua_pushlstring(L, out, n > 0 && (size_t)n < sizeof(out) ? (size_t)n : 0u);
     return 1;
 }

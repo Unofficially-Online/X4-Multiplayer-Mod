@@ -55,13 +55,23 @@ enum {
     WORLD_KEY_CREATED = 1,
     WORLD_KEY_NONE = 2
 };
+static inline uint64_t lxp_created_lookup(uint64_t runtime) {
+    if (!created_enabled() || !runtime) {
+        return 0;
+    }
+    if (GetCurrentThreadId() == ui_thread) {
+        /* Movement worker (ui_thread) is the sole writer to created_lock. */
+        return created_find_runtime(runtime);
+    }
+    return created_lookup(runtime);
+}
 static uint64_t world_identity_key(uint64_t runtime, unsigned *klass) {
     uint64_t id = world_identity_loading(runtime); /* also before the seal: the event passes of the load */
     if (id) {
         *klass = WORLD_KEY_SAVED;
         return id;
     }
-    if (runtime && world_key_portable() && (id = created_lookup(runtime))) {
+    if (runtime && world_key_portable() && (id = lxp_created_lookup(runtime))) {
         *klass = WORLD_KEY_CREATED;
         return id;
     }
@@ -151,6 +161,7 @@ static void lxp_path_release(void *semaphore, unsigned count) {
     if (boot_mode) {
         accept_ui();
     }
+    lx_jolt_yield_lower_slack();
 #ifdef X4_RUST_BRIDGE
     if (stats.active && !perf_sim_pinned && GetCurrentThreadId() == ui_thread) {
         (void)x4perf_affinity_pin_sim_thread();

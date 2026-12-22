@@ -94,7 +94,9 @@ typedef struct {
 #define LXT_PPAR_LOOK 8u
 #define LXT_PPAR_PAYLOAD 0xa0u
 #define LXT_PPAR_SOLO_CHUNK 16u
-#define LXT_PPAR_SPIN_LIMIT 512u
+#define LXT_PPAR_SPIN_LIMIT 256u
+#define LXT_FUTEX_WAIT_PRIVATE 128
+#define LXT_FUTEX_WAKE_PRIVATE 129
 #define LXT_ID_CACHE_SETS 16384u             /* 16384 sets * 2 ways * 24B = 768 KB (95.4% hit rate) */
 #define LXT_ID_CACHE_SLOTS (LXT_ID_CACHE_SETS * 2u)
 
@@ -196,7 +198,8 @@ static int actor_all_on(void);
 static int path_transform_observer_parallel_enter(void);
 static void path_transform_observer_parallel_leave(int entered);
 static unsigned lxwl_native_workers;
-static int lxf_installed, path_transform_observer_installed;
+static int lxf_installed, path_transform_observer_installed, path_transform_sim;
+static int lxf_has_registered(void);
 static unsigned lxb_configured;
 
 static int lxt_fc_env_enabled(void) {
@@ -204,13 +207,23 @@ static int lxt_fc_env_enabled(void) {
         return lxt_fc_env_cached == 2;
     }
     const char *env = getenv("X4MP_FAST_CHEAP_LINEAR");
-    lxt_fc_env_cached = (env && env[0] == '1' && env[1] == '\0') ? 2 : 1;
+    if (!env || !env[0]) {
+        lxt_fc_env_cached = 2; /* default ON (100% bit-identical stationary LinearFlightControlModel fast path) */
+    } else if ((env[0] == '0' && env[1] == '\0') || strcmp(env, "off") == 0 || strcmp(env, "false") == 0) {
+        lxt_fc_env_cached = 1;
+    } else {
+        lxt_fc_env_cached = 2;
+    }
     return lxt_fc_env_cached == 2;
 }
 
 static void lxt_fc_capture_pass(void) {
     memset(&lxt_fc_pass, 0, sizeof(lxt_fc_pass));
-    if (!lxt_fc_env_enabled() || lxf_installed || lxb_configured || path_transform_observer_installed) {
+    /* Safe under native_gate_path_transforms='sim': lxt_fc_try only handles stationary cheap==1
+     * LinearFlightControlModel agents with no active waypoints/transitions, which never query
+     * wreck hierarchy transforms (0x18a2900). Still disabled in diagnostic 'observe' mode. */
+    if (!lxt_fc_env_enabled() || (lxf_installed && lxf_has_registered()) || lxb_configured ||
+        (path_transform_observer_installed && !path_transform_sim)) {
         return;
     }
     uint32_t bank_read = *(const volatile uint32_t *)LX(LXT_FC_BANK_READ_VA);
@@ -670,6 +683,13 @@ static void lxt_ppar_keys_range(uint32_t lo, uint32_t hi) {
     }
 }
 
+static inline void lxt_futex_wait(volatile int32_t *addr, int32_t expected) {
+    (void)syscall(SYS_futex, (int32_t *)(uintptr_t)addr, LXT_FUTEX_WAIT_PRIVATE, expected, NULL, NULL, 0);
+}
+static inline void lxt_futex_wake_all(volatile int32_t *addr) {
+    (void)syscall(SYS_futex, (int32_t *)(uintptr_t)addr, LXT_FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
+}
+
 static void lxt_ppar_keys_work(lxt_ppar_token *t) {
     const int32_t chunks = __atomic_load_n(&t->key_chunks, __ATOMIC_ACQUIRE);
     for (;;) {
@@ -680,7 +700,9 @@ static void lxt_ppar_keys_work(lxt_ppar_token *t) {
         const uint32_t lo = (uint32_t)c * LXT_PPAR_KEY_CHUNK;
         const uint32_t hi = lo + LXT_PPAR_KEY_CHUNK < lxt_ppar_ntasks ? lo + LXT_PPAR_KEY_CHUNK : lxt_ppar_ntasks;
         lxt_ppar_keys_range(lo, hi);
-        __atomic_fetch_add(&t->key_done, 1, __ATOMIC_RELEASE);
+        if (__atomic_add_fetch(&t->key_done, 1, __ATOMIC_ACQ_REL) == chunks) {
+            lxt_futex_wake_all(&t->key_done);
+        }
     }
 }
 
@@ -884,11 +906,13 @@ static void lxt_ppar_helper(void *arg) {
         if (spins < LXT_PPAR_SPIN_LIMIT) {
             YieldProcessor();
         } else {
-            sched_yield();
+            lxt_futex_wait(&t->phase, LXT_PPAR_PHASE_KEYS);
         }
     }
     lxt_ppar_work(t);
-    __atomic_fetch_sub(&t->refs, 1, __ATOMIC_RELEASE);
+    if (__atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        lxt_futex_wake_all(&t->refs);
+    }
 }
 
 static lxt_ppar_token *lxt_ppar_token_take(void) {
@@ -974,9 +998,20 @@ static void lxt_ppar_wait(void *sem) {
 
     unsigned want = lxt_ppar_ntasks > 1u ? lxt_ppar_ntasks - 1u : 0u;
     unsigned max_h = lxt_ppar_helpers;
-    /* Reserve 1 core for overlapped Gravidar + MoveWorker precollect so an 8-vCPU host stays uncontended. */
+    /* Reserve headroom for Pathing Manager + overlapped Gravidar + system noise on <=8 vCPU hosts. */
     if (gravidar_pending && max_h > 2u) {
-        --max_h;
+        if (lxwl_native_workers <= 6u && max_h > 4u) {
+            max_h = 4u;
+        } else {
+            --max_h;
+        }
+    }
+    const char *h_env = getenv("X4MP_LINUX_PATH_HELPERS");
+    if (h_env && h_env[0] >= '0' && h_env[0] <= '9') {
+        unsigned override_h = (unsigned)strtoul(h_env, NULL, 10);
+        if (override_h <= LXT_PPAR_MAX_HELPERS) {
+            max_h = override_h;
+        }
     }
     unsigned helpers = tok == &lxt_ppar_tokens[LXT_PPAR_TOKENS]
                                ? 0u
@@ -1002,11 +1037,16 @@ static void lxt_ppar_wait(void *sem) {
 
     /* Parallel key/formation discovery multiplies DRAM MLP across all helpers before grouping. */
     lxt_ppar_keys_work(tok);
-    for (unsigned spins = 0; __atomic_load_n(&tok->key_done, __ATOMIC_ACQUIRE) < chunks; spins++) {
+    for (unsigned spins = 0;;) {
+        int32_t done = __atomic_load_n(&tok->key_done, __ATOMIC_ACQUIRE);
+        if (done >= chunks) {
+            break;
+        }
         if (spins < LXT_PPAR_SPIN_LIMIT) {
             YieldProcessor();
+            ++spins;
         } else {
-            sched_yield();
+            lxt_futex_wait(&tok->key_done, done);
         }
     }
     lxt_ppar_walk_finish();
@@ -1017,16 +1057,22 @@ static void lxt_ppar_wait(void *sem) {
     __atomic_store_n(&tok->multi_groups, (int32_t)lxt_ppar_multi_groups, __ATOMIC_RELAXED);
     __atomic_store_n(&tok->total, (int32_t)lxt_ppar_ngroups, __ATOMIC_RELEASE);
     __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_GROUPS, __ATOMIC_RELEASE);
+    lxt_futex_wake_all(&tok->phase);
 
     lxt_ppar_work(tok);
     /* Single barrier: release our own ref and wait until all helper JobThreads exit lxt_ppar_helper
      * (guarantees all groups completed AND JobThreads are parked cleanly for fork_save). */
-    __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_RELEASE);
-    for (unsigned spins = 0; __atomic_load_n(&tok->refs, __ATOMIC_ACQUIRE) > 0; spins++) {
+    __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_ACQ_REL);
+    for (unsigned spins = 0;;) {
+        int32_t rem = __atomic_load_n(&tok->refs, __ATOMIC_ACQUIRE);
+        if (rem <= 0) {
+            break;
+        }
         if (spins < LXT_PPAR_SPIN_LIMIT) {
             YieldProcessor();
+            ++spins;
         } else {
-            sched_yield();
+            lxt_futex_wait(&tok->refs, rem);
         }
     }
     path_transform_observer_parallel_leave(par_scope);

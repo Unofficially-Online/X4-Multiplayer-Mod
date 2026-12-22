@@ -427,6 +427,13 @@ static int lx_rrng_installed;
 static int lx_park_step(uint64_t tick);
 static int lx_park_check(void);
 static int lx_park_restore(void);
+/* Jolt job-barrier usleep(0) -> spin/yield fix (gate_jolt_yield.h) &
+ * Component::BuildCache child-flags prefetch (gate_cache_prefetch.h, included below). */
+static void lx_jolt_yield_ensure(void);
+static void lx_jolt_yield_lower_slack(void);
+static int lx_jolt_yield_restore(void);
+static void lx_cpref_ensure(void);
+static int lx_cpref_restore(void);
 /* Human ship flight controls (gate_pilot_inputs.h, included below). */
 static int lx_pilot_owned(void);
 static void lx_pilot_restore(void);
@@ -1259,6 +1266,12 @@ static void finish(unsigned reason) {
     if (!lx_park_restore()) {
         stats.restored = 0;
     }
+    if (!lx_jolt_yield_restore()) {
+        stats.restored = 0;
+    }
+    if (!lx_cpref_restore()) {
+        stats.restored = 0;
+    }
     lx_oos_restore();
 #ifdef X4_RUST_BRIDGE
     if (!x4perf_restore_all()) {
@@ -1999,6 +2012,8 @@ static void gate_tick(void *frame, unsigned char loading) {
         lx_gsw_tick();
     }
     if (stats.active && boot_phase == 3) {
+        lx_jolt_yield_ensure();
+        lx_cpref_ensure();
         lx_oos_ensure_installed();
     }
     gate_original_once(frame, loading);
@@ -2245,6 +2260,8 @@ static int lua_start(lua_State *L) {
 #include "gate_spline_join.h"
 #include "gate_mass_traffic.h"
 #include "gate_parked.h"
+#include "gate_jolt_yield.h"
+#include "gate_cache_prefetch.h"
 #include "gate_actor_all.h"
 #include "gate_move_rng.h"
 #include "gate_turret_boot.h"

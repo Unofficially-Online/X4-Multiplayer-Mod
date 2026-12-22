@@ -1,12 +1,16 @@
 /* White-box unit tests for Native Linux headless performance improvements:
  *   1. gate_parked.h: FrameTick draw skip + Mesh::UpdateDirtyMeshesFromDataExchangers VB upload
  *      skip (0x224cf87 -> mov $3, %eax) + Anark UI presentation draw skip (0xa587fa -> jmp) +
- *      clean restoration on draw frames and lx_park_restore() (synthetic & real ELF64).
- *   2. gate_gravidar_shadow.h: arming at stats.issued == 1 (!gravidar_frames && !gravidar_pending),
+ *      VideoAssetThread::UpdateVideos skip (0x220e2bb -> nop5) + clean restoration on draw
+ *      frames and lx_park_restore() (synthetic & real ELF64).
+ *   2. gate_jolt_yield.h: XPhys::XJobSystem::WaitForJobs usleep(0) redirect (0xeed782) +
+ *      clean restoration on lx_jolt_yield_restore() (synthetic & real ELF64).
+ *   3. gate_gravidar_shadow.h: arming at stats.issued == 1 (!gravidar_frames && !gravidar_pending),
  *      lxgs_pins_window lock-free fast path, and real ELF64 3-callsite install & restore.
- *   3. world_created O(1) RemovedQueue sweep (created_sweep_removed): exact bit-identical
+ *   4. gate_gravidar.h: lxg_scan_marks scanned-only sector marking for gravidar_wide.
+ *   5. world_created O(1) RemovedQueue sweep (created_sweep_removed): exact bit-identical
  *      created_digest, created_retired, and created_live order vs full created_sweep.
- *   4. gravidar_wide plan caching (gwide_plan_usable) enabled on Linux once sealed. */
+ *   6. gravidar_wide plan caching (gwide_plan_usable) enabled on Linux once sealed. */
 #ifndef X4MP_LINUX_TEST_GATE_HEADLESS_PERF_H
 #define X4MP_LINUX_TEST_GATE_HEADLESS_PERF_H
 
@@ -27,22 +31,26 @@ static unsigned char *thp_find(void *map, uint64_t runtime, unsigned mode) {
 }
 
 static void test_headless_perf_parked_bytes(int on_elf) {
-    unsigned char saved_branch[16], saved_mesh[16], saved_ui[16];
+    unsigned char saved_branch[16], saved_mesh[16], saved_ui[16], saved_video[16];
     memcpy(saved_branch, LX(LX_PARK_CHECK_VA), 16);
     memcpy(saved_mesh, LX(LX_PARK_MESH_CHECK_VA), 16);
     memcpy(saved_ui, LX(LX_PARK_UI_CHECK_VA), 16);
+    memcpy(saved_video, LX(LX_PARK_VIDEO_CHECK_VA), 16);
 
     if (!on_elf) {
         uintptr_t p1 = (uintptr_t)LX(LX_PARK_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
         uintptr_t p2 = (uintptr_t)LX(LX_PARK_MESH_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
         uintptr_t p3 = (uintptr_t)LX(LX_PARK_UI_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
+        uintptr_t p4 = (uintptr_t)LX(LX_PARK_VIDEO_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
         assert(mprotect((void *)p1, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
         assert(mprotect((void *)p2, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
         assert(mprotect((void *)p3, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
+        assert(mprotect((void *)p4, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
         memcpy(LX(LX_PARK_CHECK_VA), lx_park_pin, sizeof(lx_park_pin));
         memcpy(LX(LX_PARK_MESH_CHECK_VA), lx_park_mesh_pin, sizeof(lx_park_mesh_pin));
         memcpy(LX(LX_PARK_UI_CHECK_VA), lx_park_ui_pin, sizeof(lx_park_ui_pin));
         memcpy(LX(LX_PARK_UI_BRANCH_VA), lx_park_ui_orig, sizeof(lx_park_ui_orig));
+        memcpy(LX(LX_PARK_VIDEO_CHECK_VA), lx_park_video_pin, sizeof(lx_park_video_pin));
     }
 
     lx_park_armed = 0;
@@ -52,44 +60,169 @@ static void test_headless_perf_parked_bytes(int on_elf) {
     assert(__atomic_load_n(&lx_park_patched, __ATOMIC_SEQ_CST) == 1);
     assert(__atomic_load_n(&lx_park_mesh_patched, __ATOMIC_SEQ_CST) == 1);
     assert(__atomic_load_n(&lx_park_ui_patched, __ATOMIC_SEQ_CST) == 1);
+    assert(__atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) == 1);
     assert(memcmp(LX(LX_PARK_BRANCH_VA), lx_park_jmp, 6) == 0);
     assert(memcmp(LX(LX_PARK_MESH_CALL_VA), lx_park_mesh_noop, 5) == 0);
     assert(memcmp(LX(LX_PARK_UI_BRANCH_VA), lx_park_ui_jmp, 6) == 0);
+    assert(memcmp(LX(LX_PARK_VIDEO_CALL_VA), lx_park_video_noop, 5) == 0);
 
-    /* Draw frame restores all three sites cleanly. */
+    /* Draw frame restores all four sites cleanly. */
     assert(lx_park_step(2) == 1);
     assert(__atomic_load_n(&lx_park_patched, __ATOMIC_SEQ_CST) == 0);
     assert(__atomic_load_n(&lx_park_mesh_patched, __ATOMIC_SEQ_CST) == 0);
     assert(__atomic_load_n(&lx_park_ui_patched, __ATOMIC_SEQ_CST) == 0);
+    assert(__atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) == 0);
     assert(memcmp(LX(LX_PARK_BRANCH_VA), lx_park_orig, 6) == 0);
     assert(memcmp(LX(LX_PARK_MESH_CALL_VA), lx_park_mesh_orig, 5) == 0);
     assert(memcmp(LX(LX_PARK_UI_BRANCH_VA), lx_park_ui_orig, 6) == 0);
+    assert(memcmp(LX(LX_PARK_VIDEO_CALL_VA), lx_park_video_orig, 5) == 0);
 
-    /* Next skip re-patches all three; lx_park_restore restores every byte. */
+    /* Next skip re-patches all four; lx_park_restore restores every byte. */
     assert(lx_park_step(3) == 1);
     assert(__atomic_load_n(&lx_park_mesh_patched, __ATOMIC_SEQ_CST) == 1);
     assert(__atomic_load_n(&lx_park_ui_patched, __ATOMIC_SEQ_CST) == 1);
+    assert(__atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) == 1);
     assert(lx_park_restore() == 1);
     assert(__atomic_load_n(&lx_park_patched, __ATOMIC_SEQ_CST) == 0);
     assert(__atomic_load_n(&lx_park_mesh_patched, __ATOMIC_SEQ_CST) == 0);
     assert(__atomic_load_n(&lx_park_ui_patched, __ATOMIC_SEQ_CST) == 0);
+    assert(__atomic_load_n(&lx_park_video_patched, __ATOMIC_SEQ_CST) == 0);
     assert(memcmp(LX(LX_PARK_CHECK_VA), saved_branch, 16) == 0 || !on_elf);
     assert(memcmp(LX(LX_PARK_MESH_CHECK_VA), saved_mesh, 16) == 0 || !on_elf);
     assert(memcmp(LX(LX_PARK_UI_CHECK_VA), saved_ui, 16) == 0 || !on_elf);
+    assert(memcmp(LX(LX_PARK_VIDEO_CHECK_VA), saved_video, 16) == 0 || !on_elf);
 
     if (!on_elf) {
         uintptr_t p1 = (uintptr_t)LX(LX_PARK_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
         uintptr_t p2 = (uintptr_t)LX(LX_PARK_MESH_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
         uintptr_t p3 = (uintptr_t)LX(LX_PARK_UI_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
+        uintptr_t p4 = (uintptr_t)LX(LX_PARK_VIDEO_CHECK_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
         assert(mprotect((void *)p1, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
         assert(mprotect((void *)p2, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
         assert(mprotect((void *)p3, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
+        assert(mprotect((void *)p4, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
         memcpy(LX(LX_PARK_CHECK_VA), saved_branch, 16);
         memcpy(LX(LX_PARK_MESH_CHECK_VA), saved_mesh, 16);
         memcpy(LX(LX_PARK_UI_CHECK_VA), saved_ui, 16);
+        memcpy(LX(LX_PARK_VIDEO_CHECK_VA), saved_video, 16);
     }
     lx_park_armed = 0;
     lx_park_env_checked = 0;
+}
+
+static void test_headless_perf_jolt_yield(int on_elf) {
+    unsigned char saved_jolt[16];
+    memcpy(saved_jolt, LX(LX_JOLT_YIELD_XOR_VA), 16);
+
+    if (!on_elf) {
+        uintptr_t p = (uintptr_t)LX(LX_JOLT_YIELD_XOR_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
+        assert(mprotect((void *)p, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
+        unsigned char *xor_at = (unsigned char *)LX(LX_JOLT_YIELD_XOR_VA);
+        unsigned char *call_at = (unsigned char *)LX(LX_JOLT_YIELD_CALL_VA);
+        unsigned char *jmp_at = (unsigned char *)LX(LX_JOLT_YIELD_JMP_VA);
+        int32_t rel = (int32_t)((uintptr_t)LX(LX_JOLT_USLEEP_PLT_VA) - (uintptr_t)(call_at + 5));
+        xor_at[0] = 0x31;
+        xor_at[1] = 0xff;
+        call_at[0] = 0xe8;
+        memcpy(call_at + 1, &rel, 4);
+        memcpy(jmp_at, lx_jolt_yield_jmp_pin, sizeof(lx_jolt_yield_jmp_pin));
+    }
+
+    lx_jolt_yield_checked = 0;
+    lx_jolt_yield_ensure();
+    assert(__atomic_load_n(&lx_jolt_yield_installed, __ATOMIC_SEQ_CST) == 1);
+    assert(memcmp(LX(LX_JOLT_YIELD_CALL_VA), lx_jolt_yield_patch, 5) == 0);
+    assert(memcmp(LX(LX_JOLT_YIELD_CALL_VA), lx_jolt_yield_orig, 5) != 0);
+
+    assert(lx_jolt_yield_restore() == 1);
+    assert(__atomic_load_n(&lx_jolt_yield_installed, __ATOMIC_SEQ_CST) == 0);
+    assert(memcmp(LX(LX_JOLT_YIELD_CALL_VA), lx_jolt_yield_orig, 5) == 0);
+    assert(memcmp(LX(LX_JOLT_YIELD_XOR_VA), saved_jolt, 16) == 0 || !on_elf);
+
+    if (!on_elf) {
+        uintptr_t p = (uintptr_t)LX(LX_JOLT_YIELD_XOR_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
+        assert(mprotect((void *)p, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
+        memcpy(LX(LX_JOLT_YIELD_XOR_VA), saved_jolt, 16);
+    }
+}
+
+static void test_headless_perf_cache_prefetch(int on_elf) {
+    unsigned char saved_cpref[24];
+    memcpy(saved_cpref, LX(LX_CPREF_SITE_VA), sizeof(saved_cpref));
+
+    if (!on_elf) {
+        uintptr_t p = (uintptr_t)LX(LX_CPREF_SITE_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
+        assert(mprotect((void *)p, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
+        memcpy(LX(LX_CPREF_SITE_VA), lx_cpref_pin, sizeof(lx_cpref_pin));
+    }
+
+    lx_cpref_checked = 0;
+    lx_cpref_ensure();
+    assert(__atomic_load_n(&lx_cpref_installed, __ATOMIC_SEQ_CST) == 1);
+    assert(memcmp(LX(LX_CPREF_SITE_VA), lx_cpref_patch, 6) == 0);
+    assert(memcmp(LX(LX_CPREF_SITE_VA), lx_cpref_orig, 6) != 0);
+
+    assert(lx_cpref_restore() == 1);
+    assert(__atomic_load_n(&lx_cpref_installed, __ATOMIC_SEQ_CST) == 0);
+    assert(memcmp(LX(LX_CPREF_SITE_VA), lx_cpref_orig, 6) == 0);
+    assert(memcmp(LX(LX_CPREF_SITE_VA), saved_cpref, sizeof(saved_cpref)) == 0 || !on_elf);
+
+    if (!on_elf) {
+        uintptr_t p = (uintptr_t)LX(LX_CPREF_SITE_VA) & ~(uintptr_t)(GATE_PAGE - 1u);
+        assert(mprotect((void *)p, 2u * GATE_PAGE, PROT_READ | PROT_WRITE) == 0);
+        memcpy(LX(LX_CPREF_SITE_VA), saved_cpref, sizeof(saved_cpref));
+    }
+}
+
+static void test_headless_perf_gscan_marks(void) {
+    static unsigned char fake_worker[LXG_PRIORITY + 16];
+    unsigned char marks[100];
+    uint64_t fake_cursor = 95, fake_own = 42;
+    memset(fake_worker, 0, sizeof(fake_worker));
+    memcpy(fake_worker + LXG_PRIORITY, &fake_own, 8);
+
+    int saved_armed = ai_sched_armed, saved_admitted = ai_sched_admitted, saved_pending = ai_sched_pending;
+    unsigned saved_mask = ai_sched_mask;
+    unsigned char *saved_worker = ai_sched_worker;
+    uint64_t saved_sample = ai_sched_sample_tick, saved_issued = stats.issued, saved_cursor = ai_sched_cursor;
+    uint64_t saved_div = ai_sched_divisor;
+    volatile uint64_t *saved_slot = ai_sched_slot;
+
+    ai_sched_armed = 1;
+    ai_sched_admitted = 1;
+    ai_sched_pending = 1;
+    ai_sched_mask = AI_SCHED_GRAVIDAR | AI_SCHED_ORDER;
+    ai_sched_worker = fake_worker;
+    stats.issued = 123;
+    ai_sched_sample_tick = 123;
+    ai_sched_divisor = 10;
+    ai_sched_cursor = fake_cursor;
+    ai_sched_slot = &fake_cursor;
+
+    assert(lxg_scan_marks(fake_worker, 100, marks) == 1);
+    /* cursor=95, step(100, divisor=10)=10 -> {95..99, 0..4} plus own=42 => 11 sectors marked! */
+    unsigned marked = 0;
+    for (unsigned i = 0; i < 100; i++) {
+        marked += marks[i];
+    }
+    assert(marked == 11);
+    assert(marks[95] && marks[99] && marks[0] && marks[4] && marks[42]);
+    assert(!marks[5] && !marks[50] && !marks[94]);
+
+    /* Mismatched cursor falls back cleanly (returns 0 -> sort all). */
+    fake_cursor = 10;
+    assert(lxg_scan_marks(fake_worker, 100, marks) == 0);
+
+    ai_sched_armed = saved_armed;
+    ai_sched_admitted = saved_admitted;
+    ai_sched_pending = saved_pending;
+    ai_sched_mask = saved_mask;
+    ai_sched_worker = saved_worker;
+    ai_sched_sample_tick = saved_sample;
+    stats.issued = saved_issued;
+    ai_sched_divisor = saved_div;
+    ai_sched_cursor = saved_cursor;
+    ai_sched_slot = saved_slot;
 }
 
 static void test_headless_perf_created_removed_sweep(void) {
@@ -170,15 +303,20 @@ static void test_headless_perf_gwide_plans(void) {
 
 static void test_headless_perf_linux(void) {
     test_headless_perf_parked_bytes(0);
+    test_headless_perf_jolt_yield(0);
+    test_headless_perf_cache_prefetch(0);
+    test_headless_perf_gscan_marks();
     test_headless_perf_created_removed_sweep();
     test_headless_perf_gwide_plans();
-    printf("headless perf synthetic PASS (parked mesh+ui, O(1) created sweep, gwide plans)\n");
+    printf("headless perf synthetic PASS (parked 4-site, jolt yield, cache prefetch, gscan marks, O(1) created sweep, gwide plans)\n");
 }
 
 static void test_headless_perf_elf(void) {
-    /* Verify all 3 parked pins (FrameTick, Mesh::UpdateDirtyMeshesFromDataExchangers, Anark UI draw)
+    /* Verify all 4 parked pins + Jolt yield + BuildCache prefetch
      * and full byte-for-byte restoration on the real Linux X4 ELF64 binary. */
     test_headless_perf_parked_bytes(1);
+    test_headless_perf_jolt_yield(1);
+    test_headless_perf_cache_prefetch(1);
 
     /* Verify gravidar shadow overlap arms at stats.issued == 1 (!gravidar_frames && !gravidar_pending)
      * and cleanly patches & restores all 3 call5 sites on the real Linux X4 ELF64 binary. */
@@ -222,7 +360,7 @@ static void test_headless_perf_elf(void) {
     stats.issued = saved_issued;
     gravidar_frames = saved_frames;
     gravidar_pending = saved_pending;
-    printf("headless perf ELF PASS (parked 3-site pins + gravidar shadow tick-1 arm & 3-site restore)\n");
+    printf("headless perf ELF PASS (parked 4-site + jolt yield + cache prefetch + gravidar shadow tick-1 arm & 3-site restore)\n");
 }
 
 #endif

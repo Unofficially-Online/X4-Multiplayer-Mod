@@ -19,15 +19,24 @@ static void fetch_prior_plain(int sig) {
     siglongjmp(fetch_jump, 1);
 }
 static void fetch_answers(unsigned char *page) {
-    static const size_t sizes[] = {1, 2, 4, 7, 8, 9, 16, 64, 4096};
+    static const size_t sizes[] = {1, 2, 3, 4, 7, 8, 9, 12, 15, 16, 17, 24, 31, 32, 33, 48, 63, 64, 65, 520, 4096};
     static unsigned char out[4096];
     uint64_t word = 0;
     for (unsigned i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
         memset(out, 0, sizeof(out));
         assert(gate_read_local(page, out, sizes[i]) && !memcmp(out, page, sizes[i]));
+        /* Exact tail ending at page boundary must succeed. */
+        if (sizes[i] <= GATE_PAGE) {
+            memset(out, 0, sizeof(out));
+            assert(gate_read_local(page + GATE_PAGE - sizes[i], out, sizes[i]) &&
+                   !memcmp(out, page + GATE_PAGE - sizes[i], sizes[i]));
+        }
     }
     assert(!gate_read_local(page + GATE_PAGE - 4, &word, 8));
     assert(!gate_read_local(page + GATE_PAGE - 4, out, 16));
+    assert(!gate_read_local(page + GATE_PAGE - 16, out, 32));
+    assert(!gate_read_local(page + GATE_PAGE - 31, out, 64));
+    assert(!gate_read_local(page + GATE_PAGE - 1, out, 2));
     assert(!gate_read_local(page + GATE_PAGE, &word, 8));
     assert(!gate_read_local(page + GATE_PAGE, out, 1));
     assert(!gate_read_local(NULL, &word, 8));

@@ -95,50 +95,63 @@ static void lockstep_sha256_compress_scalar(lockstep_sha256_ctx *c, const unsign
 /* SHA256RNDS2 does two rounds; SHA256MSG1/2 extend four schedule words over a rotating 16-word window.
  * The round vectors hold [F,E,B,A] and [H,G,D,C], low lane first. */
 #if LOCKSTEP_SHA256_X86
+#define LOCKSTEP_SHA256_STEP_INIT(m, k0, k1, k2, k3)                                                    \
+    do {                                                                                                \
+        __m128i msg_k = _mm_add_epi32((m), _mm_set_epi32((int)(k3), (int)(k2), (int)(k1), (int)(k0))); \
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg_k);                                          \
+        msg_k = _mm_shuffle_epi32(msg_k, 0x0e);                                                         \
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg_k);                                          \
+    } while (0)
+#define LOCKSTEP_SHA256_STEP(m0, m1, m2, m3, k0, k1, k2, k3)                                            \
+    do {                                                                                                \
+        __m128i tmp = _mm_sha256msg1_epu32((m0), (m1));                                                 \
+        (m0) = _mm_sha256msg2_epu32(_mm_add_epi32(tmp, _mm_alignr_epi8((m3), (m2), 4)), (m3));          \
+        LOCKSTEP_SHA256_STEP_INIT((m0), (k0), (k1), (k2), (k3));                                        \
+    } while (0)
 __attribute__((target("sha,ssse3"))) static void
 lockstep_sha256_compress_hardware(lockstep_sha256_ctx *context, const unsigned char *input_bytes) {
-    uint32_t initial[16];
-    for (unsigned i = 0; i < 16; ++i) {
-        initial[i] = (uint32_t)input_bytes[4 * i] << 24 | (uint32_t)input_bytes[4 * i + 1] << 16 |
-                     (uint32_t)input_bytes[4 * i + 2] << 8 | input_bytes[4 * i + 3];
-    }
-    __m128i schedule[4];
-    for (unsigned i = 0; i < 4; ++i) {
-        schedule[i] = _mm_set_epi32((int)initial[4 * i + 3], (int)initial[4 * i + 2], (int)initial[4 * i + 1],
-                                    (int)initial[4 * i]);
-    }
-    __m128i first =
+    const __m128i bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    __m128i m0 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(input_bytes + 0)), bswap);
+    __m128i m1 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(input_bytes + 16)), bswap);
+    __m128i m2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(input_bytes + 32)), bswap);
+    __m128i m3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(input_bytes + 48)), bswap);
+    __m128i state0 =
             _mm_set_epi32((int)context->h[0], (int)context->h[1], (int)context->h[4], (int)context->h[5]);
-    __m128i second =
+    __m128i state1 =
             _mm_set_epi32((int)context->h[2], (int)context->h[3], (int)context->h[6], (int)context->h[7]);
-    for (unsigned group = 0; group < 16; ++group) {
-        unsigned slot = group & 3u;
-        if (group >= 4) {
-            __m128i older = _mm_sha256msg1_epu32(schedule[slot], schedule[(slot + 1) & 3u]);
-            __m128i middle = _mm_alignr_epi8(schedule[(slot + 3) & 3u], schedule[(slot + 2) & 3u], 4);
-            schedule[slot] = _mm_sha256msg2_epu32(_mm_add_epi32(older, middle), schedule[(slot + 3) & 3u]);
-        }
-        unsigned index = 4 * group;
-        __m128i constants =
-                _mm_set_epi32((int)lockstep_sha256_k[index + 3], (int)lockstep_sha256_k[index + 2],
-                              (int)lockstep_sha256_k[index + 1], (int)lockstep_sha256_k[index]);
-        __m128i input = _mm_add_epi32(schedule[slot], constants);
-        second = _mm_sha256rnds2_epu32(second, first, input);
-        input = _mm_shuffle_epi32(input, 0x0e);
-        first = _mm_sha256rnds2_epu32(first, second, input);
-    }
+    const __m128i save0 = state0, save1 = state1;
+    LOCKSTEP_SHA256_STEP_INIT(m0, 0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u);
+    LOCKSTEP_SHA256_STEP_INIT(m1, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u);
+    LOCKSTEP_SHA256_STEP_INIT(m2, 0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u);
+    LOCKSTEP_SHA256_STEP_INIT(m3, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u);
+    LOCKSTEP_SHA256_STEP(m0, m1, m2, m3, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu);
+    LOCKSTEP_SHA256_STEP(m1, m2, m3, m0, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau);
+    LOCKSTEP_SHA256_STEP(m2, m3, m0, m1, 0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u);
+    LOCKSTEP_SHA256_STEP(m3, m0, m1, m2, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u);
+    LOCKSTEP_SHA256_STEP(m0, m1, m2, m3, 0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u);
+    LOCKSTEP_SHA256_STEP(m1, m2, m3, m0, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u);
+    LOCKSTEP_SHA256_STEP(m2, m3, m0, m1, 0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u);
+    LOCKSTEP_SHA256_STEP(m3, m0, m1, m2, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u);
+    LOCKSTEP_SHA256_STEP(m0, m1, m2, m3, 0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u);
+    LOCKSTEP_SHA256_STEP(m1, m2, m3, m0, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u);
+    LOCKSTEP_SHA256_STEP(m2, m3, m0, m1, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u);
+    LOCKSTEP_SHA256_STEP(m3, m0, m1, m2, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u);
+    state0 = _mm_add_epi32(state0, save0);
+    state1 = _mm_add_epi32(state1, save1);
     uint32_t first_lanes[4], second_lanes[4];
-    _mm_storeu_si128((__m128i *)(void *)first_lanes, first);
-    _mm_storeu_si128((__m128i *)(void *)second_lanes, second);
-    context->h[0] += first_lanes[3];
-    context->h[1] += first_lanes[2];
-    context->h[2] += second_lanes[3];
-    context->h[3] += second_lanes[2];
-    context->h[4] += first_lanes[1];
-    context->h[5] += first_lanes[0];
-    context->h[6] += second_lanes[1];
-    context->h[7] += second_lanes[0];
+    _mm_storeu_si128((__m128i *)(void *)first_lanes, state0);
+    _mm_storeu_si128((__m128i *)(void *)second_lanes, state1);
+    context->h[0] = first_lanes[3];
+    context->h[1] = first_lanes[2];
+    context->h[2] = second_lanes[3];
+    context->h[3] = second_lanes[2];
+    context->h[4] = first_lanes[1];
+    context->h[5] = first_lanes[0];
+    context->h[6] = second_lanes[1];
+    context->h[7] = second_lanes[0];
 }
+#undef LOCKSTEP_SHA256_STEP_INIT
+#undef LOCKSTEP_SHA256_STEP
 #endif
 
 /* ---- Feature probe ---- */

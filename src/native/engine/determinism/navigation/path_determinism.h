@@ -255,7 +255,11 @@ static uint64_t path_det_saved(const path_det_member *e, unsigned gen, const uns
     if (same && e->sealed_miss && path_det_fast && world_identity_sealed) {
         uint64_t id = 0;
         unsigned k = WORLD_KEY_NONE;
+#ifdef PATH_DET_LINUX_PLAIN_STAMP
+        if (runtime && world_key_portable() && (id = lxp_created_lookup(runtime))) {
+#else
         if (runtime && world_key_portable() && (id = created_lookup(runtime))) {
+#endif
             k = WORLD_KEY_CREATED;
         } else {
             id = 0;
@@ -543,17 +547,19 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
                     (refresh == (path_det_refresh_fn)(void *)X4P(PATH_DET_REFRESH) ||
                      (lx_nrw_walk_refresh() && refresh == (path_det_refresh_fn)lx_nrw_walk_refresh()));
 #endif
+            uint64_t now_bits = 0;
+            memcpy(&now_bits, &now, 8);
             for (unsigned i = 0; i < count; i++) {
                 /* Two stages ahead: the controller's lines, then (its pointers read) the
                  * bank's state and transition entry. */
-                if (i + 16 < count) {
-                    unsigned char *ahead = path_det_items[i + 16].controller;
+                if (i + 24 < count) {
+                    unsigned char *ahead = path_det_items[i + 24].controller;
                     __builtin_prefetch(ahead);
                     __builtin_prefetch(ahead + 0xc0);
                 }
 #ifdef PATH_DET_NAV_STATE
-                if (i + 8 < count) {
-                    unsigned char *ahead = path_det_items[i + 8].controller;
+                if (i + 12 < count) {
+                    unsigned char *ahead = path_det_items[i + 12].controller;
                     unsigned char *state = *(unsigned char **)(ahead + PATH_DET_NAV_STATE),
                                   *entry = *(unsigned char **)(ahead + PATH_DET_NAV_TRANSITIONS);
                     if (state) {
@@ -573,6 +579,7 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
 #endif
                 unsigned char *c = path_det_items[i].controller;
                 uint32_t cursor = *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK);
+                int did_plain = 0;
 #ifdef PATH_DET_LINUX_PLAIN_STAMP
                 if (linux_plain_ok) {
                     if (cursor != bank) {
@@ -581,7 +588,6 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
                         if (now > held) {
                             unsigned char *state = *(unsigned char **)(c + PATH_DET_NAV_STATE),
                                           *entries = *(unsigned char **)(c + PATH_DET_NAV_TRANSITIONS);
-                            int plain = 0;
                             if (state && entries) {
                                 uint64_t pending;
                                 memcpy(&pending, entries + (size_t)bank * 16u, 8);
@@ -591,12 +597,12 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
                                     memcpy(&eta, bs + PATH_DET_STATE_EVENT, 8);
                                     if (-0.9999 >= eta &&
                                         !(bs[PATH_DET_STATE_EVENT + 9] && !bs[PATH_DET_STATE_EVENT + 10])) {
-                                        plain = 1;
+                                        did_plain = 1;
                                     }
                                 }
                             }
-                            if (plain) {
-                                memcpy(c + 0xc0, &now, 8);
+                            if (did_plain) {
+                                memcpy(c + 0xc0, &now_bits, 8);
                                 *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK) = bank;
                             } else {
                                 refresh(c);
@@ -609,27 +615,33 @@ static int path_det_refresh_frame(path_det_refresh_fn refresh, path_det_sync_fn 
 #else
                 refresh(c);
 #endif
-                if (cursor == bank &&
-                    path_det_restamp) { /* current before the walk: the reader's stamp becomes the walk's */
-                    uint64_t held, mine;
-                    memcpy(&held, c + 0xc0, 8);
-                    memcpy(&mine, &now, 8);
-                    if (held != mine) {
-                        memcpy(c + 0xc0, &now, 8);
-                        ++restamped;
-                    }
-                }
                 uint64_t when;
-                memcpy(&when, c + 0xc0, 8);
-                uint32_t after = *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK);
-                double t;
-                memcpy(&t, &when, 8);
-                if (cursor == bank) {
-                    ++current;
-                } else if (after == bank && t == now) {
+                uint32_t after;
+                if (did_plain) {
+                    when = now_bits;
+                    after = bank;
                     ++stamped;
                 } else {
-                    ++stale;
+                    if (cursor == bank &&
+                        path_det_restamp) { /* current before the walk: the reader's stamp becomes the walk's */
+                        uint64_t held;
+                        memcpy(&held, c + 0xc0, 8);
+                        if (held != now_bits) {
+                            memcpy(c + 0xc0, &now_bits, 8);
+                            ++restamped;
+                        }
+                    }
+                    memcpy(&when, c + 0xc0, 8);
+                    after = *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK);
+                    double t;
+                    memcpy(&t, &when, 8);
+                    if (cursor == bank) {
+                        ++current;
+                    } else if (after == bank && t == now) {
+                        ++stamped;
+                    } else {
+                        ++stale;
+                    }
                 }
                 if (path_det_items[i].klass !=
                     PATH_DET_LOCAL) { /* Only portable keys are comparable across clients. */
