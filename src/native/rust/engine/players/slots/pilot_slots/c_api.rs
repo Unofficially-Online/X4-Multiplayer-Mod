@@ -488,6 +488,8 @@ x4::c_api! {
             "(void)(phud_recent[at % PHUD_RECENT].which = which)";
         fn hud_recent_tick_set(at: c_uint, tick: u64) = "(void)(phud_recent[at % PHUD_RECENT].tick = tick)";
         fn hud_recent_next() = "(void)++phud_recent_n";
+        fn hud_fallback_raise(which: c_uint) -> c_int = "phud_fallback_raise(which)";
+        fn hud_fallback_clear() = "phud_fallback_clear()";
         // The controller end: a test's original, the trampoline on the near page, the ending controller and
         // its thread, our own release, the slot's docked mark, the counters.
         fn ctl_end_original() -> Address = "(unsigned char *)pslot_ctl_end_original";

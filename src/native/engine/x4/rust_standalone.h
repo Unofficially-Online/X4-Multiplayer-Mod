@@ -60235,6 +60235,18 @@ void x4pslot_c_hud_dispatch_slot(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_hud_fallback_clear(void);
+void x4pslot_c_hud_fallback_clear(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_hud_fallback_raise(void);
+void x4pslot_c_hud_fallback_raise(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_hud_faults(void);
 void x4pslot_c_hud_faults(void) {
     __builtin_trap();
