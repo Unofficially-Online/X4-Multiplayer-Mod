@@ -9,4 +9,11 @@ static void *volatile *mpp_faction_cell_native(void) {
 }
 static void *volatile *(*mpp_faction_cell)(void) = mpp_faction_cell_native; /* tests replace it */
 
+static int hudev_mission(void); /* presentation/ui/hud_events.h, behind this file */
+static void mpp_guidance_hud_refresh(void) {
+    if (stats.active) {
+        (void)hudev_mission();
+    }
+}
+
 #include "x4/mission_owners/commands.h"

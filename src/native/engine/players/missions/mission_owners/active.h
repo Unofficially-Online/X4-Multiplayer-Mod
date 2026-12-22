@@ -113,12 +113,18 @@ static int mpp_mission_present(unsigned char *m, uint64_t id) {
     }
     return 0;
 }
-/* 1: this MD cue is of the script module with this name (its definition's module, as uimis_cue_check reads it). */
+/* 1: this MD cue is of the script module with this name (its definition's module, or the cue itself for
+ * static cues whose definition field is 0). */
 static int mpp_cue_of_module(const unsigned char *cue, const char *module_name) {
     uintptr_t definition = 0, module = 0;
     char name[96];
-    if (!cue || !read_local(cue + UIMIS_CUE_DEFINITION, &definition, 8) || !definition ||
-        !read_local((void *)(definition + UIMIS_DEFINITION_MODULE), &module, 8) || !module ||
+    if (!cue || !read_local(cue + UIMIS_CUE_DEFINITION, &definition, 8)) {
+        return 0;
+    }
+    if (!definition) {
+        definition = (uintptr_t)cue;
+    }
+    if (!read_local((void *)(definition + UIMIS_DEFINITION_MODULE), &module, 8) || !module ||
         !npc_string_with(uimis_read, module + UIMIS_MODULE_NAME, name, sizeof(name))) {
         return 0;
     }
@@ -338,6 +344,30 @@ static uint64_t
         mpp_a1_left; /* what X4's value was when the last such frame left (the display between frames) */
 static volatile LONG64 mpp_a1_frames, mpp_a1_swaps, mpp_a1_outside, mpp_a1_moved;
 static unsigned (*mpp_local_slot_test)(void);
+static void (*mpp_hud_refresh_test)(void);
+/* The slot owning a removed mission's completion/failure/aborted HUD banner (0 = shared/unowned). */
+static unsigned mpp_remove_notify_owner(const void *mission) {
+    uint64_t id = 0;
+    if (mission && sample_read(mission, &id, 8) && id) {
+        const unsigned owner = mpp_mission_owner(id);
+        if (owner) {
+            return owner;
+        }
+    }
+    return mpp_show_slot();
+}
+/* 1: display U::Mission::NotifyRemoved's HUD banner on this client; 0: suppress (belongs to another slot). */
+static int mpp_remove_notify_keep(const void *mission) {
+    if (!mpp_armed) {
+        return 1;
+    }
+    const unsigned own = mpp_local_slot_test ? mpp_local_slot_test() : (unsigned)stats.slot;
+    if (!own || own > PILOT_SLOTS) {
+        return 1;
+    }
+    const unsigned owner = mpp_remove_notify_owner(mission);
+    return !owner || owner == own;
+}
 /* This client's own player: slot k on client k, slot 1 on client 1 (and without a slot). */
 static unsigned mpp_local_slot(void) {
     if (mpp_local_slot_test) {
@@ -351,8 +381,9 @@ static int mpp_frame_is_guidance(void) {
     return f && f->id.kind == SCRIPT_RNG_MD && !strncmp(f->id.name, "Guidance.", 9);
 }
 /* An MD (md 1) or AI frame begins outside every scope: slot 1's simulation value, or for a Guidance frame
- * the local player's display. MPP_FRAME_A1 when mpp_a1_leave is owed. */
-static unsigned mpp_a1_enter(int md) {
+ * (named by script_rng_current, or by cue when entered from the MD scheduler's delayed-actions hook before
+ * ExecState_Run) the local player's display. MPP_FRAME_A1 when mpp_a1_leave is owed. */
+static unsigned mpp_a1_enter_cue(int md, const unsigned char *cue) {
     unsigned char *m;
     uint64_t now = 0;
     if (!mpp_armed || mpp_a1_open || pstk_scope_slot || mpp_active_open || pres_open ||
@@ -377,7 +408,7 @@ static unsigned mpp_a1_enter(int md) {
         InterlockedIncrement64(&mpp_a1_outside);
     }
     const unsigned local = mpp_local_slot();
-    mpp_a1_guidance = md && mpp_frame_is_guidance();
+    mpp_a1_guidance = md && (mpp_frame_is_guidance() || (cue && mpp_cue_of_module(cue, "Guidance")));
     const uint64_t want = mpp_a1_guidance ? mpp_display(m, local) : mpp_active[1];
     if (want != now) {
         mpp_active_put(m, want);
@@ -388,6 +419,9 @@ static unsigned mpp_a1_enter(int md) {
     mpp_a1_open = 1;
     InterlockedIncrement64(&mpp_a1_frames);
     return MPP_FRAME_A1;
+}
+static unsigned mpp_a1_enter(int md) {
+    return mpp_a1_enter_cue(md, NULL);
 }
 /* ...and ends: what the frame changed is slot 1's simulation value, or for a Guidance frame the local
  * player's course. X4's value is client 1's display again (on another client: the simulation's). */
@@ -402,9 +436,13 @@ static void mpp_a1_leave(void) {
         return;
     }
     const unsigned local = mpp_local_slot();
+    int refresh_hud = 0;
     if (now != mpp_a1_put) {
         if (mpp_a1_guidance) {
             mpp_course_keep(m, local, now);
+            if (mpp_display(m, local) != now) {
+                refresh_hud = 1;
+            }
         } else {
             if (!now && mpp_a1_put && !mpp_mission_present(m, mpp_a1_put)) {
                 mpp_gone_note(mpp_a1_put);
@@ -412,6 +450,9 @@ static void mpp_a1_leave(void) {
             mpp_active[1] = mpp_a1_keep(m, mpp_active[1], now);
             InterlockedIncrement64(&mpp_a1_moved);
         }
+    } else if (mpp_a1_guidance && mpp_a1_put && !mpp_mission_present(m, mpp_a1_put)) {
+        mpp_course_keep(m, local, 0);
+        refresh_hud = 1;
     }
     const uint64_t out = local == 1 ? mpp_display(m, 1) : mpp_active[1];
     if (out != now) {
@@ -419,4 +460,11 @@ static void mpp_a1_leave(void) {
     }
     mpp_a1_left = out;
     (void)sample_read(m + MPP_MGR_ACTIVE, &mpp_a1_left, 8);
+    if (refresh_hud) {
+        if (mpp_hud_refresh_test) {
+            mpp_hud_refresh_test();
+        } else {
+            mpp_guidance_hud_refresh();
+        }
+    }
 }

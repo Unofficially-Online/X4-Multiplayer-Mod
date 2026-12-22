@@ -34669,6 +34669,12 @@ void x4mpp_c_guidance_frames(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_MISSION_OWNERS
+void x4mpp_c_guidance_hud_refresh(void);
+void x4mpp_c_guidance_hud_refresh(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_MISSION_OWNERS
 void x4mpp_c_issued(void);
 void x4mpp_c_issued(void) {
     __builtin_trap();

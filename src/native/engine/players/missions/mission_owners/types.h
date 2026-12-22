@@ -83,6 +83,11 @@ typedef void *(*mpp_create_fn)(void *self, void *model, void *parent);
 #define MPP_SCHED_BRANCH_BACK 0x112203cu
 #define MPP_SCHED_LOOP 0x1121fd3u /* where every kind's case jumps when it is done */
 #define MPP_SCHED_ACTIONS 0x111c5f0u /* MD::Cue_RunActions(cue) */
+/* MissionManager::RemoveMission's call of U::Mission::NotifyRemoved (posts the HUD banner + sound). */
+#define MPP_REMOVE_NOTIFY_SITE 0x113c4a9u /* call 0x1141700 after mov rcx, rdi (48 8b cf) */
+#define MPP_REMOVE_NOTIFY 0x1141700u /* U::Mission::NotifyRemoved(mission, kind, text, is_active) */
+#define MPP_REMOVE_NOTIFY_STUB 192u /* on mpp_page, after the scheduler's stubs (64 + 64 + 32 * 2) */
+typedef void (*mpp_remove_notify_fn)(void *mission, uint32_t kind, void *text, unsigned char is_active);
 
 /* ---- The frame rule: codes, offers of player 1, whose screen, a start's story ---- */
 

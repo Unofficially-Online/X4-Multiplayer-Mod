@@ -160,6 +160,8 @@ pub struct Counters {
     pub a1_moved: AtomicI64,
     /// The scheduler's calls of each kind through the hooks.
     pub sched_calls: [AtomicI64; SCHED_SITES],
+    /// Foreign mission completion/failure/aborted HUD banners suppressed (`mpp_remove_notify_held`).
+    pub remove_notify_held: AtomicI64,
 }
 
 /// The module's state (C's statics of players/missions/mission_owners and its Lua file).
@@ -275,6 +277,12 @@ pub struct State {
     pub sched_patched: Cell<[[u8; SITE_BYTES]; SCHED_SITES]>,
     /// 1 while our bytes are in (mpp_sched_installed).
     pub sched_installed: Cell<[i32; SCHED_SITES]>,
+    /// X4's bytes at `REMOVE_NOTIFY_SITE` (`mpp_remove_notify_original`).
+    pub remove_notify_original: Cell<[u8; SITE_BYTES]>,
+    /// Our bytes at `REMOVE_NOTIFY_SITE` (`mpp_remove_notify_patched`).
+    pub remove_notify_patched: Cell<[u8; SITE_BYTES]>,
+    /// 1 while our bytes are in (`mpp_remove_notify_installed`).
+    pub remove_notify_installed: Cell<i32>,
     /// The mission faction's lookup (mpp_faction_of; tests replace it).
     pub faction_of: Cell<Option<extern "C" fn(u32) -> Opaque>>,
     /// X4's player faction the open scope replaced (mpp_faction_saved).
@@ -327,6 +335,8 @@ pub struct State {
     pub course_test: Cell<Option<extern "C" fn(u64) -> i32>>,
     /// Tests answer this client's slot (mpp_local_slot_test).
     pub local_slot_test: Cell<Option<extern "C" fn() -> u32>>,
+    /// Tests observe local HUD refreshes after Guidance clears or rejects a foreign active pick.
+    pub hud_refresh_test: Cell<Option<extern "C" fn()>>,
     /// Tests answer the cue of an ID for a claim (mpp_claim_cue).
     pub claim_cue: Cell<Option<extern "C" fn(u64) -> Address>>,
     /// An outermost frame holds what the slot-1 enter put (mpp_a1_open).
@@ -411,6 +421,9 @@ pub static STATE: State = State {
     sched_original: Cell::new([[0; SITE_BYTES]; SCHED_SITES]),
     sched_patched: Cell::new([[0; SITE_BYTES]; SCHED_SITES]),
     sched_installed: Cell::new([0; SCHED_SITES]),
+    remove_notify_original: Cell::new([0; SITE_BYTES]),
+    remove_notify_patched: Cell::new([0; SITE_BYTES]),
+    remove_notify_installed: Cell::new(0),
     faction_of: Cell::new(Some(super::faction_apply::faction_of_native)),
     faction_saved: Cell::new(Opaque::NULL),
     faction_put: Cell::new(Opaque::NULL),
@@ -438,6 +451,7 @@ pub static STATE: State = State {
     mission_owner_test: Cell::new(None),
     course_test: Cell::new(None),
     local_slot_test: Cell::new(None),
+    hud_refresh_test: Cell::new(None),
     claim_cue: Cell::new(None),
     a1_open: Cell::new(0),
     a1_known: Cell::new(0),
@@ -522,6 +536,7 @@ pub static STATE: State = State {
         a1_outside: ZERO,
         a1_moved: ZERO,
         sched_calls: [ZERO; SCHED_SITES],
+        remove_notify_held: ZERO,
     },
 };
 

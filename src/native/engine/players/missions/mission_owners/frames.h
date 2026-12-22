@@ -71,6 +71,7 @@ static void mpp_story_frame(void *cue, unsigned scope) {
     mpp_story_slot = 0;
     mpp_story_key = 0;
 }
+static unsigned mpp_a1_enter_cue(int md, const unsigned char *cue);
 static unsigned mpp_a1_enter(int md);
 static void mpp_a1_leave(void);
 /* A UI click can synchronously start a simulation frame. Temporarily close the presentation so the
@@ -89,9 +90,9 @@ static void mpp_pres_back(void) {
 
 static unsigned mpp_frame_enter_owner(void *cue);
 static void mpp_frame_leave_owner(unsigned code);
-/* An MD frame begins (script_rng_enter): its code for mpp_frame_leave. */
+/* An MD frame begins (script_rng_enter or mpp_sched_run): its code for mpp_frame_leave. */
 static unsigned mpp_frame_enter(void *cue) {
-    const unsigned a1 = mpp_a1_enter(1);
+    const unsigned a1 = mpp_a1_enter_cue(1, (const unsigned char *)cue);
     return mpp_frame_enter_owner(cue) | a1;
 }
 static void mpp_ai_show_leave(unsigned code);

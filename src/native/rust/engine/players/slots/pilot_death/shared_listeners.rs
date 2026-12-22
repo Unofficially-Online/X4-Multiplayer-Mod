@@ -12,6 +12,18 @@ pub fn answer(table: Address) -> bool {
     !table.is_null() && table == image::address_in(c_api::native_base(), x4_needs::FWD_ANSWER_EVENT)
 }
 
+/// `U::SignalUnlock{Failed,Finished,Impossible,Started}Event::GetType()` (`0x1b0..=0x1b3`).
+/// MD's `OnSignalUnlock*` handlers ignore the event source and zero `event.object`, so forwarding both
+/// `first` and `own` would fire every unowned listener twice on the same tick.
+pub const SIGNAL_UNLOCK_TYPE_FIRST: u32 = 0x1b0;
+/// Last `SignalUnlock*Event` type ID (`U::SignalUnlockStartedEvent`).
+pub const SIGNAL_UNLOCK_TYPE_LAST: u32 = 0x1b3;
+
+/// True for event types whose MD handler ignores the event source and must be delivered once.
+pub fn once_type(kind: u32) -> bool {
+    (SIGNAL_UNLOCK_TYPE_FIRST..=SIGNAL_UNLOCK_TYPE_LAST).contains(&kind)
+}
+
 /// The slot's own form alone reaches UI, attack, answer and travel listeners.
 pub fn once(table: Address) -> bool {
     let matches = |rva| table == image::address_in(c_api::native_base(), rva);
@@ -82,4 +94,21 @@ pub fn chains() -> bool {
     }
     c_api::chains_start();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_unlock_event_types_forward_once() {
+        // Failed (0x1b0), Finished (0x1b1), Impossible (0x1b2), Started (0x1b3)
+        for kind in 0x1b0..=0x1b3 {
+            assert!(once_type(kind), "expected SignalUnlock type {kind:#x} to forward once");
+        }
+        assert!(!once_type(0));
+        assert!(!once_type(0x49)); // ChangedEnvironmentObjectEvent
+        assert!(!once_type(0x1af));
+        assert!(!once_type(0x1b4));
+    }
 }

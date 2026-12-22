@@ -5,7 +5,7 @@ use x4::{image, patch};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{CREATE_SITES, SCHED_SITES};
+use super::types::{CREATE_SITES, REMOVE_NOTIFY_SITE, SCHED_SITES};
 
 /// The constructor's two call sites.
 const CREATE_RVAS: [u32; CREATE_SITES] =
@@ -17,9 +17,20 @@ const SCHED_RVAS: [u32; SCHED_SITES] = [
     md_scheduler::site::UPDATE_FORCE_CALL.rva,
 ];
 
+/// Restore `MissionManager::RemoveMission`'s HUD notification call site if still ours.
+fn remove_notify_uninstall() {
+    if STATE.remove_notify_installed.get() != 0
+        && image::bytes_are(REMOVE_NOTIFY_SITE, &STATE.remove_notify_patched.get())
+        && patch::write_code(image::address(REMOVE_NOTIFY_SITE), &STATE.remove_notify_original.get())
+    {
+        STATE.remove_notify_installed.set(0);
+    }
+}
+
 /// X4's two calls back; false when one was not ours any more (mpp_hook_uninstall).
 pub fn hook_uninstall() -> bool {
     let mut ok = true;
+    remove_notify_uninstall();
     for (i, &rva) in CREATE_RVAS.iter().enumerate() {
         if STATE.site_installed.at(i) != 0 {
             if image::bytes_are(rva, &STATE.site_patched.at(i))

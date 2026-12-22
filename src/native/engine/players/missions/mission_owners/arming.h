@@ -58,6 +58,7 @@ static int mpp_arm(void) {
     mpp_expect_count = 0;
     mpp_expect_seq = 0;
     mpp_expect_pushed = mpp_expect_claimed = mpp_expect_dropped = 0;
+    mpp_remove_notify_held = 0;
     mpp_reset_story();
     mpp_notice_open = mpp_notice_depth = 0;
     mpp_notice_frames = mpp_notice_claims = mpp_notice_forwarded = 0;
