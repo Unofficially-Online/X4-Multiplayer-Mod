@@ -146,7 +146,7 @@ static lxw_insert *lxw_inserts;
 static uint64_t lxw_insert_count;
 static pthread_mutex_t lxw_insert_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile int64_t world_identity_calls, world_identity_count, world_identity_failures,
-        world_identity_late;
+        world_identity_late, world_id_epoch;
 static int world_identity_installed, world_identity_restored, world_identity_sealed;
 static int lxw_insert_hooked, lxw_clear_hooked;
 static uint64_t lxw_entry_patched, lxw_clear_patched;
@@ -360,6 +360,7 @@ static void world_identity_seal(void) {
         return;
     }
     lxw_resolve_inserts();
+    __atomic_add_fetch(&world_id_epoch, 1, __ATOMIC_SEQ_CST);
     world_identity_sealed = 1;
 }
 

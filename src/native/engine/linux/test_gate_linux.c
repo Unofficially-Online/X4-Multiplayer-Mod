@@ -701,6 +701,7 @@ static void test_frame_gate_failures(void) {
 #include "test_gate_pilot_play.h"
 #include "test_gate_ui_lifecycle.h"
 #include "test_gate_tier4a.h"
+#include "test_gate_headless_perf.h"
 /* The real entry bytes: the hook patch and its exact restoration, without running them. */
 static void test_world_install_elf(void) {
     reset_session();
@@ -810,6 +811,7 @@ int main(int argc, char **argv) {
     test_death_rng_linux();
     test_contact_orient_linux();
     test_ui_lazy_linux();
+    test_headless_perf_linux();
     test_world_hook(); /* last on the synthetic image: it replaces the insert's bytes */
     if (argc > 1) {
         /* The real executable's bytes: file pin, every site, the call, the patches. */
@@ -883,6 +885,7 @@ int main(int argc, char **argv) {
         test_pilot_slots_and_inputs_elf();
         test_pilot_play_elf();
         test_ui_and_lifecycle_elf();
+        test_headless_perf_elf();
         printf("ELF image PASS (%s)\n", argv[1]);
     } else {
         printf("ELF image SKIPPED (no executable path)\n");
