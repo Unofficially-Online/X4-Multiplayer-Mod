@@ -1,13 +1,13 @@
 //! Arming: after gate.pilot_stock, before the first tick, on the UI thread: the pins, X4's functions from the
 //! image (the K1 helpers only where pinned), the docked menu's GetUp claimed, the state reset.
 use x4::CText;
-use x4::data::{first_person_controller, input, message_manager, player, timer_base};
+use x4::data::{first_person_controller, input, message_manager, player, player_controller, timer_base};
 use x4::facts::Function;
 
 use super::pins_verify::pins;
 use super::state::STATE;
 use super::types::FootState;
-use super::{c_api, look_swap};
+use super::{at, base, c_api, look_swap};
 
 /// An X4 function of the image when its pin holds (C's `hash_ok(...) ? X4P(rva) : NULL`).
 fn pinned(function: &Function) -> bool {
@@ -52,6 +52,12 @@ pub fn reset_state() {
     STATE.stale_run.set(0);
     STATE.stale_on.set(false);
     STATE.unstuck_due.set(false);
+    STATE.load_enabled.set(
+        !base().is_null()
+            && at(player_controller::global::INPUT_CONTROLS_STARTED.rva)
+                .read::<u8>()
+                .is_some_and(|enabled| enabled != 0),
+    );
     c_api::stale_reset();
     STATE.failed.set(false);
     STATE.on.set(false);

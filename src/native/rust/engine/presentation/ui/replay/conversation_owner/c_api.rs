@@ -105,6 +105,7 @@ x4::c_api! {
         fn cvo_take(slot: c_uint, tick: u64) -> c_int = flag(owner_take::take_for(slot, tick, GRACE));
         fn cvo_owner_now() -> c_uint = owner_take::owner_now();
         fn cvo_own_choices(slot: c_uint) -> c_int = flag(owner_take::own_choices(slot));
+        fn cvo_own_speaking(slot: c_uint) -> c_int = flag(owner_take::own_speaking(slot));
         fn cvo_other_speaking(slot: c_uint) -> c_int = flag(owner_take::other_speaking(slot));
         fn cvo_blocks_stand(slot: c_uint) -> c_int = flag(owner_take::blocks_stand(slot));
         fn cvo_event_slot_now() -> c_uint = events_dispatch::event_slot();

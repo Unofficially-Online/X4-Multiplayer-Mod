@@ -738,7 +738,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             assert(!region[PFOOT_FP_REQUESTED]); /* the menu holds again */
             rows = pfoot_menus_note(1);
             assert(rows && strstr(rows, "K1_FP_STALE_END"));
-            { /* Never override an own choice, even manually. */
+            { /* Never override an own choice or active speech, even manually. */
                 const int armed_before = cvo_armed;
                 const unsigned owner_before = cvo_owner;
                 int (*const state_before)(int *, int *) = cvo_state;
@@ -752,9 +752,108 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                     assert(!region[PFOOT_FP_REQUESTED]);
                 }
                 assert(!pfoot_unstuck_due && !pfoot_menus_note(0));
+                /* Own active speech (state 4, before choice wheel): never overrides on slot 2 either. */
+                cvo_state = test_pfoot_speech;
+                (void)pfoot_menus_note(0);
+                pfoot_unstuck_due = 1;
+                for (unsigned i = 0; i < 2 * PFOOT_STALE_PASSES; i++) {
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED]);
+                }
+                assert(!pfoot_unstuck_due && !pfoot_menus_note(0));
                 cvo_armed = armed_before;
                 cvo_owner = owner_before;
                 cvo_state = state_before;
+            }
+            /* Slot 1 stale-hold recovery, /unstuck, unrequested refresh, and non-interference with
+             * open menus, active conversations (states 4/5, owned or unowned), and seated states. */
+            {
+                const unsigned slot_was = pstk_capture_slot;
+                const unsigned state_was = pfoot_state;
+                const int armed_before = cvo_armed;
+                const unsigned owner_before = cvo_owner;
+                int (*const state_fn_before)(int *, int *) = cvo_state;
+                unsigned char *const pc_was = pnat_controller;
+                pstk_capture_slot = 1;
+                pnat_controller = NULL;
+                pfoot_state = PFOOT_WALKING;
+                pfoot_stale_run = 0;
+                pfoot_stale_on = 0;
+                pfoot_stale_row_count = 0;
+                /* Menu open: kept blocked. */
+                *holds = 1;
+                region[PFOOT_FP_REQUESTED] = 0;
+                (void)pfoot_menus_note(1);
+                for (unsigned i = 0; i < 2 * PFOOT_STALE_PASSES; i++) {
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED] && *holds == 1);
+                }
+                /* Menu closed with leaked count=1: recovers after PFOOT_STALE_PASSES, then stays requested. */
+                (void)pfoot_menus_note(0);
+                for (unsigned i = 0; i + 1 < PFOOT_STALE_PASSES; i++) {
+                    pfoot_k1_reconcile();
+                    assert(!region[PFOOT_FP_REQUESTED]);
+                }
+                pfoot_k1_reconcile();
+                assert(region[PFOOT_FP_REQUESTED] == 1 && *holds == 1);
+                rows = pfoot_menus_note(0);
+                assert(rows && strstr(rows, "K1_FP_STALE tick=") &&
+                       strstr(rows, " slot=1 count=1 left=1 seat=0 talk=0 requested=0 overrode=fp_request") &&
+                       !strstr(rows, "detect=1"));
+                /* Next pass with requested=1 ends episode and keeps FIRST_PERSON active. */
+                pfoot_k1_reconcile();
+                assert(region[PFOOT_FP_REQUESTED] == 1 && *holds == 1);
+                rows = pfoot_menus_note(0);
+                assert(rows && strstr(rows, "K1_FP_STALE_END tick=") && strstr(rows, " slot=1 count=1"));
+                /* Slot 1 /unstuck: immediate override even when menus report > 0, and only once. */
+                region[PFOOT_FP_REQUESTED] = 0;
+                (void)pfoot_menus_note(1);
+                pfoot_unstuck_due = 1;
+                pfoot_k1_reconcile();
+                assert(region[PFOOT_FP_REQUESTED] == 1 && !pfoot_unstuck_due);
+                rows = pfoot_menus_note(1);
+                assert(rows && strstr(rows, " slot=1 ") && strstr(rows, "overrode=fp_request by=unstuck"));
+                pfoot_k1_reconcile();
+                (void)pfoot_menus_note(1);
+                /* Slot 1 own active conversation (state 4 speech & state 5 choices, owned by 1 or unowned MD): never overrides. */
+                cvo_armed = 1;
+                for (unsigned kind_i = 0; kind_i < 2; kind_i++) {
+                    cvo_state = kind_i ? test_pfoot_dialog : test_pfoot_speech;
+                    for (unsigned own_id = 0; own_id <= 1; own_id++) {
+                        cvo_owner = own_id;
+                        *holds = 1;
+                        region[PFOOT_FP_REQUESTED] = 0;
+                        (void)pfoot_menus_note(0);
+                        pfoot_unstuck_due = 1;
+                        for (unsigned i = 0; i < 2 * PFOOT_STALE_PASSES; i++) {
+                            pfoot_k1_reconcile();
+                            assert(!region[PFOOT_FP_REQUESTED]);
+                        }
+                        assert(!pfoot_unstuck_due && !pfoot_menus_note(0));
+                    }
+                }
+                cvo_armed = armed_before;
+                cvo_owner = owner_before;
+                cvo_state = state_fn_before;
+                /* Slot 1 seated / docked / post: never requests FIRST_PERSON. */
+                *holds = 0;
+                (void)pfoot_menus_note(0);
+                pfoot_state = PFOOT_SEATED;
+                region[PFOOT_FP_REQUESTED] = 0;
+                pfoot_k1_reconcile();
+                assert(!region[PFOOT_FP_REQUESTED]);
+                pfoot_state = PFOOT_DOCKED;
+                pfoot_k1_reconcile();
+                assert(!region[PFOOT_FP_REQUESTED]);
+                /* Slot 1 walking with count=0 (e.g. after walking_start healed count 1->0) and requested=0: refreshes immediately. */
+                pfoot_state = PFOOT_WALKING;
+                *holds = 0;
+                region[PFOOT_FP_REQUESTED] = 0;
+                pfoot_k1_reconcile();
+                assert(region[PFOOT_FP_REQUESTED] == 1 && !pfoot_menus_note(0));
+                pnat_controller = pc_was;
+                pfoot_state = state_was;
+                pstk_capture_slot = slot_was;
             }
             {
                 char out[4096];
@@ -1013,7 +1112,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         char row[1024];
         assert(pfslot_status(row, sizeof(row)) &&
                strstr(row, " foot_slots=walking foot_slots_why=- foot_slots_hook=1/") &&
-               strstr(row, " fs2=1/7/2/2/1/2/") && strstr(row, " seat_clicks=2 walk_keys=1"));
+               strstr(row, " fs2=1/8/3/2/1/2/") && strstr(row, " seat_clicks=2 walk_keys=1"));
     }
     /* A docked ship's seat (16 Nov). Slot 2 walks; its ship is docked: the sit-down takes no controller, the seat is
      * 'docked'; the get-up from it releases nothing; the ship free again: the take, in its scope; and X4 ending C_2
@@ -1254,7 +1353,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
          * the pilot's position in the value is the pilot's seat as before; a value whose low byte is no seat click fails. */
         {
             static unsigned char player[0x6c00], fpc[0x400];
-            unsigned char *player_was = t->player, *fpc_was = g->fpc;
+            unsigned char *player_was = t->player, *fpc_was = g->fpc, *ship_was = t->ship;
             int pilot = 0, at = 0;
             memcpy(&pilot, pnat_base + PSLOT_PILOT_POSITION, 4);
             const int gunner = pilot + 7;
@@ -1262,6 +1361,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             memset(player, 0, sizeof(player));
             memset(fpc, 0, sizeof(fpc));
             t->player = player;
+            t->ship = test_pslot_ship2;
             g->fpc = fpc;
             g->walking = 1;
             t->walking = 1;
@@ -1286,6 +1386,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             pfslot_failed = failed;
             pfoot_failed = foot_failed;
             t->player = player_was;
+            t->ship = ship_was;
             g->fpc = fpc_was;
             pfslot_post_sits = sits;
         }

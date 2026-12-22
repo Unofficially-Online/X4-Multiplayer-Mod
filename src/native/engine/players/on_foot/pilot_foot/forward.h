@@ -13,6 +13,7 @@ static int pfslot_armed; /* players/on_foot/pilot_foot_slots.h (pilot_stock read
 
 /* Conversation owner runs after the input modules in the gate unit. */
 static int cvo_own_choices(unsigned slot);
+static int cvo_own_speaking(unsigned slot);
 static int cvo_other_speaking(unsigned slot);
 static int cvo_blocks_stand(unsigned slot);
 

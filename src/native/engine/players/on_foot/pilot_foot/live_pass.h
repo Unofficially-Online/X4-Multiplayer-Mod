@@ -8,21 +8,20 @@ static int pfoot_menus_clear(void) {
            stats.issued - pfoot_lua_menus_tick <= PFOOT_MENUS_FRESH;
 }
 
-/* Detect a stale hold only while walking without a local choice. Slot one is diagnostic only. */
-static int pfoot_stale_check(int first, int walks, uint32_t was, uint32_t left, int seat, int talk) {
+/* Detect a stale hold only while walking without a local conversation or open menu. */
+static int pfoot_stale_check(int first, int walks, int own_talk, uint32_t was, uint32_t left, int seat,
+                             int talk) {
     const unsigned requested = pfoot_request_byte();
-    const int due = !first && pfoot_unstuck_due && walks;
+    const int due = pfoot_unstuck_due && walks && !own_talk;
     int stale = 0;
-    if (walks && left && (due || pfoot_menus_clear()) && (!first || !requested)) {
+    if (walks && !own_talk && left && (due || pfoot_menus_clear()) && (!first || !requested)) {
         if (due || ++pfoot_stale_run >= PFOOT_STALE_PASSES) {
             stale = 1;
         }
     } else {
         pfoot_stale_run = 0;
     }
-    if (!first) {
-        pfoot_unstuck_due = 0;
-    }
+    pfoot_unstuck_due = 0;
     if (stale && !pfoot_stale_on) {
         pfoot_stale_note(1, was, left, seat, talk, requested, due);
         pfoot_stale_on = 1;
@@ -34,7 +33,7 @@ static int pfoot_stale_check(int first, int walks, uint32_t was, uint32_t left, 
     if (stale) {
         InterlockedIncrement64(&pfoot_stale_passes);
     }
-    return stale && !first;
+    return stale;
 }
 
 /* Lend the local count to the refresh only, then restore all holds. */
@@ -43,14 +42,17 @@ static void pfoot_k1_walk(void) {
         return;
     }
     const int first = pstk_capture_slot < 2;
-    const char walks = (char)(first ? pfoot_armed && pfoot_state == PFOOT_WALKING : pfoot_walk_controls());
+    const char walks = (char)(first ? pfoot_armed && pfoot_state == PFOOT_WALKING && !cvo_own_choices(1)
+                                    : pfoot_walk_controls());
     volatile uint32_t *count = (volatile uint32_t *)X4B(pnat_base, PFOOT_COUNTER);
     const uint32_t was = *count;
     const int seat = !first && walks && was && pfslot_canon_seated();
     const int talk = walks && was > (unsigned)seat && cvo_other_speaking(pstk_capture_slot);
     const uint32_t left = was - (unsigned)seat - (unsigned)talk;
-    const int recover = pfoot_stale_check(first, walks, was, left, seat, talk);
-    if (first && !talk) {
+    const int own_talk = walks && left && cvo_own_speaking(pstk_capture_slot);
+    const int recover = pfoot_stale_check(first, walks, own_talk, was, left, seat, talk);
+    const int unrequested = first && walks && !was && !pfoot_request_byte();
+    if (first && !talk && !recover && !unrequested) {
         return;
     }
     if (seat) {

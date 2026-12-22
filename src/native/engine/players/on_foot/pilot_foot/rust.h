@@ -114,6 +114,8 @@ int *x4pfoot_state_pfoot_stale_on(void);
 #define pfoot_stale_on (*x4pfoot_state_pfoot_stale_on())
 int *x4pfoot_state_pfoot_unstuck_due(void);
 #define pfoot_unstuck_due (*x4pfoot_state_pfoot_unstuck_due())
+int *x4pfoot_state_pfoot_load_enabled(void);
+#define pfoot_load_enabled (*x4pfoot_state_pfoot_load_enabled())
 volatile int64_t *x4pfoot_state_pfoot_stale_episodes(void);
 #define pfoot_stale_episodes (*x4pfoot_state_pfoot_stale_episodes())
 volatile int64_t *x4pfoot_state_pfoot_stale_passes(void);

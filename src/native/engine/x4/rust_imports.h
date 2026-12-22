@@ -17077,6 +17077,11 @@ X4_API int x4pfoot_c_own_choices(unsigned slot) {
     (void)slot;
     return cvo_own_choices(slot);
 }
+X4_API int x4pfoot_c_own_speaking(unsigned slot);
+X4_API int x4pfoot_c_own_speaking(unsigned slot) {
+    (void)slot;
+    return cvo_own_speaking(slot);
+}
 X4_API int x4pfoot_c_other_speaking(unsigned slot);
 X4_API int x4pfoot_c_other_speaking(unsigned slot) {
     (void)slot;

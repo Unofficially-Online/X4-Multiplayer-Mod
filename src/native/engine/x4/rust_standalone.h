@@ -50443,6 +50443,12 @@ void x4pfoot_c_own_choices(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT
+void x4pfoot_c_own_speaking(void);
+void x4pfoot_c_own_speaking(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT
 void x4pfoot_c_own_walking(void);
 void x4pfoot_c_own_walking(void) {
     __builtin_trap();

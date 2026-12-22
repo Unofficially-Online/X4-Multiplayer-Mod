@@ -66,6 +66,7 @@
 static int pfoot_armed, pfoot_failed, pfoot_installed, pfoot_restored = 1, pfoot_pins_checked;
 static int pfoot_on; /* replayed: slot 1's FIRST_PERSON context (the last edge applied) */
 static int pfoot_local_fp = -1; /* this client's own FIRST_PERSON context (input side), -1 unknown */
+static int pfoot_load_enabled; /* Player::Load left controls-enabled (0x2f4b7e0) set at arming */
 static unsigned pfoot_state; /* PFOOT_SEATED .. PFOOT_POST */
 /* The tick of the replayed GET_UP, and of the last change of state. */
 static uint64_t pfoot_leave_tick, pfoot_transition_tick;

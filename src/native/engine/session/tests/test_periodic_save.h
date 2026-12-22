@@ -3,12 +3,14 @@
 static int test_psave_checks_ok = 1, test_psave_save_ok = 1, test_psave_write = 1, test_psave_saves,
            test_psave_flag_seen = -1, test_psave_level_seen = -1;
 static char test_psave_file[64], test_psave_title[64];
-/* The hot-join save's stand-in (join_save_call): the level its call sees, as test_psave_save. */
-static int test_join_level_seen = -1;
+/* The hot-join save's stand-in (join_save_call): the level and controls-enabled byte its call sees. */
+static int test_join_level_seen = -1, test_join_controls_seen = -1;
 static unsigned char test_join_save_seen(const char *file, const char *title) {
     (void)file;
     (void)title;
     test_join_level_seen = psave_level_test ? (psave_level_test[0] == 0xbe ? psave_level_test[1] : 0) : -1;
+    test_join_controls_seen =
+            pnat_base ? (int)*(volatile unsigned char *)X4B(pnat_base, PFOOT_CONTROLS_ENABLED) : -1;
     return 1;
 }
 static WCHAR test_psave_dir[MAX_PATH];
@@ -340,6 +342,34 @@ static void test_periodic_save(void) {
         join_save_level = 1;
         assert(join_save_leveled("mpjoin/j", "MP join") && test_join_level_seen == 0 && code[4] == 1);
         assert(join_level_missing == 1 && join_level_saves == 1);
+        /* Slot 1 canonical controls-enabled byte (0x2f4b7e0) during join_save_with_tls: a seated slot 2..N
+         * saver holds 1 locally, yet Player::Save must see 0 when slot 1 walks and 1 when slot 1 sits,
+         * restoring the caller's byte in __finally. */
+        {
+            unsigned char *const base_was = pnat_base;
+            const int armed_was = pfoot_armed;
+            const unsigned state_was = pfoot_state;
+            static unsigned char fake_controls_page[16];
+            pnat_base = fake_controls_page - PFOOT_CONTROLS_ENABLED;
+            pfoot_armed = 1;
+            fake_controls_page[0] = 1;
+            pfoot_state = PFOOT_WALKING;
+            test_join_controls_seen = -1;
+            assert(join_save_with_tls("mpsave/s", "MP save", 0) && test_join_controls_seen == 0 &&
+                   fake_controls_page[0] == 1);
+            fake_controls_page[0] = 0;
+            pfoot_state = PFOOT_SEATED;
+            test_join_controls_seen = -1;
+            assert(join_save_with_tls("mpsave/s", "MP save", 0) && test_join_controls_seen == 1 &&
+                   fake_controls_page[0] == 0);
+            pfoot_state = PFOOT_DOCKED;
+            test_join_controls_seen = -1;
+            assert(join_save_with_tls("mpsave/s", "MP save", 0) && test_join_controls_seen == 1 &&
+                   fake_controls_page[0] == 0);
+            pfoot_state = state_was;
+            pfoot_armed = armed_was;
+            pnat_base = base_was;
+        }
         join_save_call = prior;
         join_save_level = 0;
         join_level_saves = join_level_missing = 0;

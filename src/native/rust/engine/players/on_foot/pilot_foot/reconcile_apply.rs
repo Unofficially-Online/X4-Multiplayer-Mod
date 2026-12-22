@@ -118,17 +118,15 @@ fn advance(run: u32, eligible: bool, clear: bool, due: bool) -> (u32, bool) {
     (next, next >= 8)
 }
 
-/// Detect stale first-person holds. Only a walking guest can override one.
-fn recover(first: bool, walks: bool, was: u32, left: u32, seat: bool) -> bool {
+/// Detect stale first-person holds while walking without a local conversation or open menu.
+fn recover(first: bool, walks: bool, own_talk: bool, was: u32, left: u32, seat: bool) -> bool {
     let requested = at(walking_bank::global::CONTEXTS_REQUESTED.rva).load_plain::<u8>();
-    let due = !first && STATE.unstuck_due.is_set() && walks;
-    let eligible = walks && left != 0 && (!first || requested == 0);
+    let due = STATE.unstuck_due.is_set() && walks && !own_talk;
+    let eligible = walks && !own_talk && left != 0 && (!first || requested == 0);
     let clear = menus_clear(STATE.lua_menus.get(), c_api::issued(), STATE.lua_menus_tick.get());
     let (run, stale) = advance(STATE.stale_run.get(), eligible, clear, due);
     STATE.stale_run.set(run);
-    if !first {
-        STATE.unstuck_due.set(false);
-    }
+    STATE.unstuck_due.set(false);
     if stale != STATE.stale_on.is_set() && (stale || run == 0) {
         let talk = left != was - u32::from(seat);
         c_api::stale_note(
@@ -148,21 +146,31 @@ fn recover(first: bool, walks: bool, was: u32, left: u32, seat: bool) -> bool {
     if stale {
         count(&STATE.stale_passes);
     }
-    stale && !first
+    stale
 }
 
 /// Lend X4 the local count for the refresh, then restore the shared count.
 fn refresh_walk() {
     let Some(refresh) = STATE.fp_refresh.get() else { return };
-    let first = c_api::capture_slot() < 2;
-    let walks =
-        if first { STATE.armed.is_set() && STATE.state.get() == FootState::WALKING } else { walk_controls() };
+    let slot = c_api::capture_slot();
+    let first = slot < 2;
+    let walks = if first {
+        STATE.armed.is_set() && STATE.state.get() == FootState::WALKING && c_api::own_choices(1) == 0
+    } else {
+        walk_controls()
+    };
     let word = at(walking_bank::global::SEAT_COUNT.rva);
     let was = word.load_plain::<u32>();
     let seat = !first && walks && was != 0 && c_api::canon_seated() != 0;
-    let local = local_holds(was, seat, walks, || c_api::other_speaking(c_api::capture_slot()) != 0);
-    let local = if recover(first, walks, was, local, seat) { 0 } else { local };
-    if first && local == was {
+    let left = local_holds(was, seat, walks, || c_api::other_speaking(slot) != 0);
+    let own_talk = walks && left != 0 && c_api::own_speaking(slot) != 0;
+    let recovered = recover(first, walks, own_talk, was, left, seat);
+    let local = if recovered { 0 } else { left };
+    let unrequested = first
+        && walks
+        && was == 0
+        && at(walking_bank::global::CONTEXTS_REQUESTED.rva).load_plain::<u8>() == 0;
+    if first && local == was && !unrequested {
         return;
     }
     if seat {
