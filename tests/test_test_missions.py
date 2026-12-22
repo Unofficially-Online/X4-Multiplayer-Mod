@@ -168,5 +168,23 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(len(tm.rows_of([line, line.split('] 1.00 ')[1]])), 1)
 
 
+class ModeOptionTests(unittest.TestCase):
+    def test_build_overlay_forwards_mode(self):
+        import subprocess
+        from unittest import mock
+        captured = []
+
+        def fake_run(cmd, **kwargs):
+            captured.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(tm.subprocess, 'run', side_effect=fake_run):
+            tm.build_overlay(Path(d) / 's.xml.gz', Path(d) / 's.json', Path(d) / 'g.dll', Path(d) / 'out', 2, 5, [[], []])
+            tm.build_overlay(Path(d) / 's.xml.gz', Path(d) / 's.json', Path(d) / 'g.dll', Path(d) / 'out2', 2, 5, [[], []], mode='factions')
+        self.assertEqual(captured[0][captured[0].index('--mode') + 1], 'coop')
+        self.assertEqual(captured[1][captured[1].index('--mode') + 1], 'factions')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -299,10 +299,15 @@ static int rc_frame_body(uint64_t tick, int full) {
     unsigned klass2;
     rc_vp2_key = id2 ? world_identity_key(id2, &klass2) : 0;
     rc_vp2_id = id2;
-    /* Stand-ins 2..7: the first view point of each further sector, while view point 2 is in a sector of its
-     * own. */
+    /* Stand-ins 2..7: first the first view point of each further sector (preserving sector coverage
+     * priority), then any remaining distinct view points in already-covered sectors so multiple players in
+     * the same sector each hold a stand-in camera for nearest-player traffic/policy resolution. */
+    void *held[VIEW_MAX];
+    held[0] = viewpoint;
+    held[1] = viewpoint2;
     unsigned more = 0;
-    if (rc_standins_max > 2u && viewpoint2 && rc_vp2_sector && rc_vp2_sector != rc_view_sector58) {
+    if (rc_standins_max > 2u && viewpoint && viewpoint2 && rc_vp2_sector &&
+        rc_vp2_sector != rc_view_sector58) {
         for (unsigned i = 1; i < view_count && i < VIEW_MAX && 2u + more < rc_standins_max; i++) {
             void *p = x4_component_pointer(view_points[i]);
             uint64_t pid = 0;
@@ -328,6 +333,40 @@ static int rc_frame_body(uint64_t tick, int full) {
             InterlockedExchangePointer((void *volatile *)(rc_page + rc_k_shadow[k] + 0x3d0), camera);
             InterlockedExchangePointer(rc_k_manager_camera(k), camera);
             rc_k_next[k] ^= 1;
+            held[k] = p;
+            ++more;
+        }
+    }
+    if (rc_standins_max > 2u && viewpoint && viewpoint2) {
+        for (unsigned i = 1; i < view_count && i < VIEW_MAX && 2u + more < rc_standins_max; i++) {
+            void *p = x4_component_pointer(view_points[i]);
+            uint64_t pid = 0;
+            if (!p || !read_local((unsigned char *)p + 8, &pid, 8) || pid != view_ids[i]) {
+                continue;
+            }
+            int dup = 0;
+            for (unsigned k = 0; !dup && k < 2u + more; k++) {
+                dup = held[k] == p;
+            }
+            if (dup) {
+                continue;
+            }
+            void *sector = rc_ancestor(p, 0x58);
+            if (!sector) {
+                continue;
+            }
+            const unsigned k = 2u + more;
+            unsigned char *camera = rc_page + rc_k_cameras[k] + rc_k_next[k] * RC_CAMERA_SIZE;
+            rc_k_zone[k] = rc_ancestor(p, 0x6d);
+            rc_k_sector[k] = sector;
+            rc_k_cluster[k] = rc_ancestor(p, 0xf);
+            rc_write_camera(camera, p);
+            MemoryBarrier();
+            InterlockedExchangePointer((void *volatile *)(rc_page + rc_k_shadow[k] + 0x230), p);
+            InterlockedExchangePointer((void *volatile *)(rc_page + rc_k_shadow[k] + 0x3d0), camera);
+            InterlockedExchangePointer(rc_k_manager_camera(k), camera);
+            rc_k_next[k] ^= 1;
+            held[k] = p;
             ++more;
         }
     }

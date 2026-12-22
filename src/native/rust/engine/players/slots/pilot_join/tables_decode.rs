@@ -6,8 +6,8 @@ use super::c_api;
 use super::state::STATE;
 use super::tables_encode::blob_bytes;
 use super::types::{
-    BLOB_NAMES, BLOBS, BLOCK_MAX_BYTES, PILOT_RING_ENTRIES, PilotStaged, SLOTS, STOCK_RING_ENTRIES,
-    StockStaged,
+    BLOB_NAMES, BLOBS, BLOCK_MAX_BYTES, OFD_MAX, OfdEntry, PILOT_RING_ENTRIES, PilotStaged, SLOTS,
+    STOCK_RING_ENTRIES, StockStaged,
 };
 use super::word_get;
 
@@ -73,6 +73,7 @@ pub fn parse(text: Option<&[u8]>) -> i32 {
     let mut seen: u32 = 0;
     STATE.store_received_bytes.fill(0);
     STATE.first_received_bytes.fill(0);
+    STATE.ofd_received_count.fill(0);
     STATE.stock_ring.fill([StockStaged::ZERO; STOCK_RING_ENTRIES]);
     STATE.pilot_ring.fill(PilotStaged::ZERO);
     c_api::m5_reset();
@@ -132,6 +133,10 @@ pub fn parse(text: Option<&[u8]>) -> i32 {
                 if !received_store_parse(name_text, value, true) {
                     return refuse(c"state_first");
                 }
+            } else if name.len() >= 3 && name.starts_with(b"ofd") {
+                if !received_ofd_parse(name, value) {
+                    return refuse(c"state_ofd");
+                }
             } else if !received_store_parse(name_text, value, false) {
                 return refuse(c"state_store");
             }
@@ -175,4 +180,56 @@ fn received_store_parse(name_text: &[u8], value: &[u8], first: bool) -> bool {
     }
     lengths.set_at(k as usize, (chars / 2) as u32);
     true
+}
+
+/// "ofd<k>=<hex>" into slot k's received OFD_MEMORY entries; false refused.
+pub(super) fn parse_ofd_slot(name: &[u8]) -> Option<usize> {
+    if name.len() <= 3 || !name.starts_with(b"ofd") {
+        return None;
+    }
+    let mut k = 0usize;
+    for &b in &name[3..] {
+        if !b.is_ascii_digit() || k > SLOTS {
+            return None;
+        }
+        k = k * 10 + usize::from(b - b'0');
+    }
+    if (2..=SLOTS).contains(&k) { Some(k) } else { None }
+}
+
+fn received_ofd_parse(name: &[u8], value: &[u8]) -> bool {
+    let Some(k) = parse_ofd_slot(name) else {
+        return false;
+    };
+    let entry_hex = 2 * size_of::<OfdEntry>();
+    let chars = value.len();
+    if STATE.ofd_received_count.at(k) != 0
+        || chars == 0
+        || !chars.is_multiple_of(entry_hex)
+        || chars / entry_hex > OFD_MAX
+    {
+        return false;
+    }
+    let count = chars / entry_hex;
+    if !hex_get(value, c_api::ofd_rx_bytes(k, count)) {
+        return false;
+    }
+    STATE.ofd_received_count.set_at(k, count as u32);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ofd_slot;
+
+    #[test]
+    fn parse_ofd_slot_accepts_only_guest_slots_2_to_8() {
+        for k in 2..=8usize {
+            let name = [b'o', b'f', b'd', b'0' + k as u8];
+            assert_eq!(parse_ofd_slot(&name), Some(k));
+        }
+        for bad in [&b"ofd"[..], b"ofd0", b"ofd1", b"ofd9", b"ofd2x", b"ofd-2", b"store2"] {
+            assert_eq!(parse_ofd_slot(bad), None);
+        }
+    }
 }

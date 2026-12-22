@@ -858,6 +858,8 @@ def native_environment(setup=None, base=None, environ=None, kit=None, which=shut
             env['LD_LIBRARY_PATH'] = _prepend_colon_path(env.get('LD_LIBRARY_PATH', ''), game_lib)
     headless = is_headless(env)
     parked = bool(str(env.get('X4LS_PARKED', '')).strip())
+    if (headless or parked) and str(env.get('X4MP_GRAVIDAR_OVERLAP', '')).strip().lower() not in ('0', 'off', 'false'):
+        env.setdefault('X4MP_GRAVIDAR_OVERLAP', 'shadow')
     if (headless or parked) and str(env.get('X4MP_VK_DISCARD', '')).strip() != '0':
         vklayer = vk_discard_dir(kit=kit, environ=env)
         if vklayer is not None:

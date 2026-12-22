@@ -321,7 +321,7 @@ def session(args, plan, end, done, report, what, extra_files=None):
             import shutil
             shutil.rmtree(stale)
     made = subprocess.run([sys.executable, str(ROOT / 'tools/build_play_overlay.py'), '--snapshot', str(args.snapshot), '--session', str(args.session),
-                           '--gate-dll', str(args.gate_dll), '--out', str(overlay), '--players', str(args.players), '--mode', 'coop',
+                           '--gate-dll', str(args.gate_dll), '--out', str(overlay), '--players', str(args.players), '--mode', getattr(args, 'mode', 'coop'),
                            '--minutes', str(minutes), '--set', 'native_gate_ui_replay_script=' + plan] +
                           [x for extra in with_diagnostics(args.set) for x in ('--set', extra)], cwd=ROOT, env=env, capture_output=True, text=True)
     (work / 'overlay.log').write_text(made.stdout + made.stderr, encoding='utf-8')
@@ -707,6 +707,7 @@ def main():
             sub.add_argument('--session', type=Path, required=True, help="the session's session.json")
             sub.add_argument('--gate-dll', type=Path, required=True)
             sub.add_argument('--size', default='960x540')
+            sub.add_argument('--mode', choices=('coop', 'factions'), default='coop', help='session mode: coop or factions (default coop)')
             sub.add_argument('--display', type=int)
             sub.add_argument('--tile-skip', type=int, default=0)
             sub.add_argument('--lanes', type=Path, help="the clients' game views (default: the launcher's)")

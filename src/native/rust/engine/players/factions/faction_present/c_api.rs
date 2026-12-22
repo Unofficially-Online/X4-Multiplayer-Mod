@@ -419,6 +419,7 @@ x4::c_api! {
         fn fpres_arm() -> c_int = flag(presence_arm::arm());
         fn fpres_restore() = presence_arm::restore();
         fn fpres_enter(slot: c_uint) -> c_int = flag(scope_apply::enter(slot));
+        fn fpres_needs_scope(slot: c_uint) -> c_int = flag(scope_apply::needs_scope(slot));
         fn fpres_leave() = scope_apply::leave();
         fn fpres_tick() = scope_apply::tick();
         fn fpres_view_mark(slot: c_uint) = scope_apply::view_mark(slot);

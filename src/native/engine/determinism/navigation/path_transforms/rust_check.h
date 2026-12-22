@@ -21,14 +21,16 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_restored), int), "c_a
 _Static_assert(_Generic(&(ptf_restored), volatile int *: 1, default: 0) == 0, "c_api.rs state ptf_restored: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_done), unsigned), "c_api.rs state ptf_done: not the C type");
 _Static_assert(_Generic(&(ptf_done), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state ptf_done: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ptf_avoid_walks_done), unsigned), "c_api.rs state ptf_avoid_walks_done: not the C type");
+_Static_assert(_Generic(&(ptf_avoid_walks_done), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state ptf_avoid_walks_done: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_active), volatile long), "c_api.rs state ptf_active: not the C type");
 _Static_assert(_Generic(&(ptf_active), volatile long *: 1, default: 0) == 1, "c_api.rs state ptf_active: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_page), uint8_t *), "c_api.rs state ptf_page: not the C type");
 _Static_assert(_Generic(&(ptf_page), uint8_t *volatile *: 1, default: 0) == 0, "c_api.rs state ptf_page: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_stage), const char *), "c_api.rs state ptf_stage: not the C type");
 _Static_assert(_Generic(&(ptf_stage), const char *volatile *: 1, default: 0) == 0, "c_api.rs state ptf_stage: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(ptf_site_calls), volatile int64_t[16]), "c_api.rs state ptf_site_calls: not the C type");
-_Static_assert(_Generic(&(ptf_site_calls), volatile int64_t (*)[16]: 1, default: 0) == 1, "c_api.rs state ptf_site_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ptf_site_calls), volatile int64_t[19]), "c_api.rs state ptf_site_calls: not the C type");
+_Static_assert(_Generic(&(ptf_site_calls), volatile int64_t (*)[19]: 1, default: 0) == 1, "c_api.rs state ptf_site_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_outside), volatile int64_t), "c_api.rs state ptf_outside: not the C type");
 _Static_assert(_Generic(&(ptf_outside), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state ptf_outside: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_trivial), volatile int64_t), "c_api.rs state ptf_trivial: not the C type");
@@ -84,6 +86,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_check), int (void)), 
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_owned), int (void)), "c_api.rs function ptf_owned: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_pinned), int (void)), "c_api.rs function ptf_pinned: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_site_state), int (unsigned i)), "c_api.rs function ptf_site_state: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ptf_avoid_walk_state), int (unsigned i)), "c_api.rs function ptf_avoid_walk_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_call_using), void *(unsigned site, void *a, float *out, void *b, uint64_t flag, unsigned cls, const uint8_t *tls, void *(*native)(void *, float *, void *, uint64_t), void (*gtr)(void *, float *, double, void *, uint8_t), const uint8_t *manager)), "c_api.rs function ptf_call_using: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_gate_note), void (const uint8_t *model, double time, uint8_t cheap)), "c_api.rs function ptf_gate_note: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptf_gate_sweep), void (uint64_t now)), "c_api.rs function ptf_gate_sweep: not the C prototype");

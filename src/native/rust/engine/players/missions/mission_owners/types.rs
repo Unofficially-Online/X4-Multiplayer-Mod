@@ -181,6 +181,14 @@ pub const SCHED_CUE_ARGUMENT: [u8; 3] = [0x48, 0x8b, 0xce];
 pub const CREATE_NO_PARENT: [u8; 3] = [0x45, 0x33, 0xc0];
 /// `call rel32`'s first byte.
 pub const CALL_OPCODE: u8 = 0xe8;
+/// `MissionManager::RemoveMission`'s call of `U::Mission::NotifyRemoved` (9.00 RVA, mapped on later builds).
+pub const REMOVE_NOTIFY_SITE: u32 = 0x113c4a9;
+/// `U::Mission::NotifyRemoved(mission, kind, text, is_active)` (9.00 RVA, mapped on later builds).
+pub const REMOVE_NOTIFY_TARGET: u32 = 0x1141700;
+/// Stub offset on `mpp_page`, after the scheduler's stubs (`64 + 64 + 32 * 2`).
+pub const REMOVE_NOTIFY_STUB: u32 = 192;
+/// The 3 bytes before `REMOVE_NOTIFY_SITE`: `mov rcx, rdi`.
+pub const REMOVE_NOTIFY_ARGUMENT: [u8; 3] = [0x48, 0x8b, 0xcf];
 /// The page's distance to the constructor stays this far inside a rel32 (the C's 0x1000000 margin).
 pub const REACH_MARGIN: i64 = 0x0100_0000;
 

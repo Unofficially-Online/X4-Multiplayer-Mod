@@ -804,6 +804,84 @@ class LiveInputs:
             return []
 
 
+def compare_slot_extensions(slot_exts, host_slot=1):
+    """Compare per-slot loaded extensions ({slot: ['ws_123:100', 'ego_dlc_boron:900', ...]}).
+    Returns None when all reported slots agree, else {'kind', 'ref_slot', 'slots', 'reason'}."""
+    if not isinstance(slot_exts, dict) or len(slot_exts) < 2:
+        return None
+    own = frozenset(('x4_lan_lab', 'x4online_menu'))
+    parsed = {}
+    for slot, items in slot_exts.items():
+        table = {}
+        for raw in items or ():
+            key, _, ver = str(raw).partition(':')
+            key, ver = key.strip(), ver.strip()
+            if not key or key.lower() in own:
+                continue
+            table[key.lower()] = (key, ver)
+        parsed[int(slot)] = table
+    slots = sorted(parsed)
+    ref_slot = int(host_slot) if int(host_slot) in parsed else slots[0]
+    ref = parsed[ref_slot]
+    differing = []
+    parts = []
+    has_ws = has_mod = has_dlc = False
+
+    def fmt_list(names, limit=3):
+        if len(names) <= limit:
+            return ', '.join(names)
+        return ', '.join(names[:limit]) + f', +{len(names) - limit} more'
+
+    for slot in slots:
+        if slot == ref_slot:
+            continue
+        cur = parsed[slot]
+        extra = [cur[k][0] for k in sorted(cur) if k not in ref]
+        missing = [ref[k][0] for k in sorted(ref) if k not in cur]
+        vdiffs = []
+        for k in sorted(set(ref) & set(cur)):
+            rk, rv = ref[k]
+            _, cv = cur[k]
+            if rv and cv and rv != cv:
+                vdiffs.append((rk, rv, cv))
+        if not (extra or missing or vdiffs):
+            continue
+        differing.append(slot)
+        for name in extra + missing + [v[0] for v in vdiffs]:
+            low = name.lower()
+            if low.startswith('ws_'):
+                has_ws = True
+            elif low.startswith('ego_dlc_'):
+                has_dlc = True
+            else:
+                has_mod = True
+        if extra:
+            ws = [n for n in extra if n.lower().startswith('ws_')]
+            target = ws or extra
+            noun = 'Workshop mod' if ws else ('DLC' if all(n.lower().startswith('ego_dlc_') for n in target) else 'mod')
+            parts.append(f'Player {slot} has {len(target)} extra {noun}{"s" if len(target) != 1 else ""} '
+                         f'({fmt_list(target)}) that Player {ref_slot} does not have')
+        if missing:
+            ws = [n for n in missing if n.lower().startswith('ws_')]
+            target = ws or missing
+            noun = 'Workshop mod' if ws else ('DLC' if all(n.lower().startswith('ego_dlc_') for n in target) else 'mod')
+            parts.append(f'Player {slot} is missing {len(target)} {noun}{"s" if len(target) != 1 else ""} '
+                         f'({fmt_list(target)}) that Player {ref_slot} has')
+        if vdiffs:
+            name, rv, cv = vdiffs[0]
+            low = name.lower()
+            noun = 'Workshop mod' if low.startswith('ws_') else ('DLC' if low.startswith('ego_dlc_') else 'mod')
+            more = f' (+{len(vdiffs) - 1} more)' if len(vdiffs) > 1 else ''
+            parts.append(f'{noun} {name} version differs (Player {ref_slot}: {rv}, Player {slot}: {cv}){more}')
+    if not differing:
+        return None
+    kind = 'workshop_mod_mismatch' if has_ws else ('mod_mismatch' if has_mod else 'dlc_mismatch')
+    title = {'workshop_mod_mismatch': 'Workshop mod mismatch',
+             'mod_mismatch': 'Mod mismatch',
+             'dlc_mismatch': 'DLC mismatch'}[kind]
+    return {'kind': kind, 'ref_slot': ref_slot, 'slots': differing, 'reason': f'{title}: {"; ".join(parts)}'}
+
+
 class Barrier:
     # The wall clock of the STALL and DROP notices (at=, UTC): the relay's own times are perf_counter seconds, which no
     # client log can be matched against (3 Dec: a friend's drop at tick 8161 could be placed in his log by its tick only).
@@ -901,6 +979,11 @@ class Barrier:
         # The restart after a desync (--control-file 'resync W', protocol 5): {'word', 'at', 'wall'} while the host's word
         # is '1' or '2:...' (SYNC_RESYNC); after '2' the session ends once every client left, or RESYNC_END_S after it.
         self.resync = None
+        # Loaded extension audit (NGEXTS): per-slot extensions reported by each launcher/X4 so a Workshop/mod mismatch
+        # is surfaced immediately and attached to DESYNC notices and desync-status.json.
+        self.slot_extensions = {}
+        self.extensions_mismatch = None
+        self.extensions_mismatch_noticed = False
         # Opt-in M4 Zero-Pause Merkle Resync frame router (X4LS_MERKLE_RESYNC=1; default None/OFF).
         use_merkle = merkle_resync_enabled() if merkle_resync is None else bool(merkle_resync)
         self.merkle_resync = MerkleResyncForwarder(self) if use_merkle else None
@@ -1111,6 +1194,14 @@ class Barrier:
             return self.leave(data, address)
         if data.startswith(b'NGBUSY|'):
             return self.busy_note(data, address, now)
+        if data.startswith(b'NGEXTS|'):
+            try:
+                f = data.decode('ascii').split('|')
+            except UnicodeError:
+                return []
+            if len(f) == 5 and hmac.compare_digest(f[2], self.token):
+                return self.note_extensions(f, address)
+            return []
         if self.live_inputs and data.startswith((b'NGCMD|', b'NGPOLL|')):
             return self.live_inputs.receive(data, address) if not self.done and not self.failed else []
         if data.startswith(b'NGPHELLO|'):
@@ -1301,6 +1392,10 @@ class Barrier:
                                 extra += ' host_outlier=1'
                         self.notices.append(f'NATIVE_GATE DESYNC tick={tick} slots={",".join(map(str, differing))} '
                                             f'first={self.mismatches[0]} mismatches={len(self.mismatches)}{extra}')
+                        if self.extensions_mismatch:
+                            self.notices.append(
+                                f"NATIVE_GATE DESYNC_CAUSE tick={tick} kind={self.extensions_mismatch['kind']} "
+                                f"reason={self.extensions_mismatch['reason']}")
                         self.last_notice = tick
                     self.diverged = True
             else:
@@ -1354,7 +1449,38 @@ class Barrier:
                 **({'tick_hz': self.tick_hz, 'tick_rate_epoch': self.rate.epoch} if self.rate else {}),
                 # the host left (--end-with-host): the others save now; the master keeps the relay until it is done
                 **({'host_left': {'tick': self.host_left['tick'], 'seconds': self.host_left_s}} if self.host_left else {}),
+                **({'extensions_mismatch': self.extensions_mismatch} if self.extensions_mismatch else {}),
                 **self.peer_summary()}
+
+    def note_extensions(self, f, address):
+        """NGEXTS|<proto>|<token>|<slot>|<ext1,ext2,...>: per-slot loaded extensions reported by each client's launcher.
+        Authenticated by token and slot IP (when peer is known; while loading, token alone as NGALIVE). Never answered."""
+        if len(f) != 5 or not canonical(f[3]):
+            return []
+        slot = int(f[3])
+        if slot not in self.slots:
+            return []
+        peer = self.peers.get(slot)
+        if peer is not None and peer[0] != address[0]:
+            return []
+        raw_items = [item.strip() for item in f[4].split(',') if item.strip()]
+        cleaned = []
+        for item in raw_items[:128]:
+            if re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', item):
+                cleaned.append(item)
+        cleaned.sort(key=str.lower)
+        if self.slot_extensions.get(slot) == cleaned:
+            return []
+        self.slot_extensions[slot] = cleaned
+        mismatch = compare_slot_extensions(self.slot_extensions, getattr(self, 'host_slot', 1))
+        prev_reason = (self.extensions_mismatch or {}).get('reason')
+        self.extensions_mismatch = mismatch
+        if mismatch and (not self.extensions_mismatch_noticed or mismatch['reason'] != prev_reason):
+            self.extensions_mismatch_noticed = True
+            self.notices.append(
+                f"NATIVE_GATE EXTENSIONS_MISMATCH kind={mismatch['kind']} "
+                f"slots={','.join(map(str, mismatch['slots']))} reason={mismatch['reason']}")
+        return []
 
     # ---- --sync-status ----
     def note_compared(self, tick, rows, slots):
@@ -1584,6 +1710,9 @@ class Barrier:
                 **({'history_from': self.kept_from} if self.kept_from else {}),   # earlier ticks: the journal's parts (prune)
                 **({'merkle_resync': self.merkle_resync.summary()} if getattr(self, 'merkle_resync', None) else {}),
                 **({'split_attention': self.split_attention.summary()} if getattr(self, 'split_attention', None) else {}),
+                **({'slot_extensions': {str(s): exts for s, exts in sorted(self.slot_extensions.items())}}
+                   if getattr(self, 'slot_extensions', None) else {}),
+                **({'extensions_mismatch': self.extensions_mismatch} if getattr(self, 'extensions_mismatch', None) else {}),
                 **self.peer_summary()}
 
     def light_summary(self):
@@ -1615,6 +1744,9 @@ class Barrier:
                                            'the full report is written at the end)'},
                 **({'merkle_resync': self.merkle_resync.summary()} if getattr(self, 'merkle_resync', None) else {}),
                 **({'split_attention': self.split_attention.summary()} if getattr(self, 'split_attention', None) else {}),
+                **({'slot_extensions': {str(s): exts for s, exts in sorted(self.slot_extensions.items())}}
+                   if getattr(self, 'slot_extensions', None) else {}),
+                **({'extensions_mismatch': self.extensions_mismatch} if getattr(self, 'extensions_mismatch', None) else {}),
                 **self.peer_summary()}
 
     def peer_summary(self):

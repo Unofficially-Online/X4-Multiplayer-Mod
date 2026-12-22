@@ -137,5 +137,8 @@ static void rid_restore(void) {
     if (rid_installed && rid_swap(rid_patched_word, rid_original_word)) {
         rid_installed = 0;
         rid_restored = 1;
+#ifdef CREATED_REMOVED_TRACKING
+        created_removed_set_hook(0);
+#endif
     }
 }

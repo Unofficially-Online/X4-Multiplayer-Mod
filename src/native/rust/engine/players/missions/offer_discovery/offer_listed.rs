@@ -129,11 +129,38 @@ pub fn dispatch(entry: Address) -> u8 {
     listed(entry)
 }
 
+/// Pure decision for `map_mission`: returns `entry` when visible to `viewer` (0 canonical, or matching/unowned),
+/// or `Address::NULL` to hide a foreign accepted mission from `UniverseMapBehavior`'s map cache.
+pub(crate) fn map_mission_for_viewer(entry: Address, viewer: u32, mission_owner: u32) -> Address {
+    if entry.is_null() || !offer_visible_to(viewer, mission_owner) { Address::NULL } else { entry }
+}
+
+/// Accepted-mission filter for `UniverseMapBehavior` (`0xdd9d00`): returns `entry` when visible to the local
+/// viewer, or `Address::NULL` to skip a foreign mission's HoloMap markers and `componentmissions` (C's `ofd_map_mission`).
+pub fn map_mission(entry: Address) -> Address {
+    if entry.is_null() {
+        return Address::NULL;
+    }
+    let viewer = presentation_viewer(
+        c_api::scope_slot(),
+        c_api::probe_frame(),
+        c_api::present_open(),
+        c_api::present_slot(),
+        c_api::local_slot(),
+    );
+    if viewer == 0 {
+        return entry;
+    }
+    map_mission_for_viewer(entry, viewer, owner(entry))
+}
+
 #[cfg(test)]
 mod tests {
     use x4::Address;
 
-    use super::{PILOT_SLOTS, memory_player_for, offer_visible_to, presentation_viewer};
+    use super::{
+        PILOT_SLOTS, map_mission_for_viewer, memory_player_for, offer_visible_to, presentation_viewer,
+    };
 
     /// Local presentation resolves the viewing slot; simulation scopes and canonical probe frames return 0.
     #[test]
@@ -183,5 +210,24 @@ mod tests {
         assert_eq!(memory_player_for(1, p2, p1), p1);
         assert_eq!(memory_player_for(0, p2, p1), p1);
         assert_eq!(memory_player_for(2, Address::NULL, p1), p1);
+    }
+
+    /// HoloMap accepted-mission cache hides foreign missions during local presentation, never in canonical/sim frames.
+    #[test]
+    fn map_mission_hides_foreign_accepted_missions_during_local_presentation() {
+        let entry = Address::new(0x4000);
+        assert_eq!(map_mission_for_viewer(Address::NULL, 1, 1), Address::NULL);
+        // Canonical / sim viewer == 0 keeps all entries.
+        assert_eq!(map_mission_for_viewer(entry, 0, 1), entry);
+        assert_eq!(map_mission_for_viewer(entry, 0, 2), entry);
+        // Host (slot 1) keeps unowned and slot 1 missions, hides slot 2+.
+        assert_eq!(map_mission_for_viewer(entry, 1, 0), entry);
+        assert_eq!(map_mission_for_viewer(entry, 1, 1), entry);
+        assert_eq!(map_mission_for_viewer(entry, 1, 2), Address::NULL);
+        // Guest (slot 2) keeps unowned and slot 2 missions, hides slot 1 and slot 3.
+        assert_eq!(map_mission_for_viewer(entry, 2, 0), entry);
+        assert_eq!(map_mission_for_viewer(entry, 2, 2), entry);
+        assert_eq!(map_mission_for_viewer(entry, 2, 1), Address::NULL);
+        assert_eq!(map_mission_for_viewer(entry, 2, 3), Address::NULL);
     }
 }

@@ -90,6 +90,14 @@ static int uimis_run(unsigned slot, const unsigned char *data, unsigned n, char 
         snprintf(what, capacity, "%s:gone", uimis_exports[k].name);
         return 0;
     }
+    /* Another player's mission cue stays theirs; StopBriefing stays allowed so an open briefing can close. */
+    if (mpp_armed && !none && k != UIMIS_BRIEFING_STOP) {
+        const unsigned owner = mpp_mission_owner(id);
+        if (owner && owner != slot) {
+            snprintf(what, capacity, "%s:owner", uimis_exports[k].name);
+            return 0;
+        }
+    }
     if (!uimis_fn[k]) {
         snprintf(what, capacity, "no_function");
         return -1;

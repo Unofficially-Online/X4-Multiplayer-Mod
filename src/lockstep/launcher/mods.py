@@ -319,6 +319,17 @@ def label(mod):
     return f"{mod.get('name') or mod.get('folder')}{version}"
 
 
+def workshop_tag(mod):
+    """' [ws_<id>]' when `mod` is a Steam Workshop item, else ''."""
+    item = str(mod.get('workshop') or '').strip()
+    return f' [{WORKSHOP_PREFIX}{item}]' if item else ''
+
+
+def mismatch_prefix(mod):
+    """Plain-English prefix identifying a Workshop vs local mod mismatch."""
+    return 'Workshop mod mismatch: ' if mod.get('workshop') else 'Mod mismatch: '
+
+
 def where(mod):
     """Where a player gets the mod, for the line."""
     if mod.get('workshop'):
@@ -333,12 +344,14 @@ GET_HINT = "press Get this game's mods (Steam subscribes you; X4 fetches Worksho
 
 def missing_line(mod, stubs=None):
     """The line for a game's mod this PC does not have; stubs: workshop_stubs of this PC's X4."""
+    name = f'{label(mod)}{workshop_tag(mod)}'
+    prefix = mismatch_prefix(mod)
     if not mod.get('workshop'):
-        return f"This game uses the mod {label(mod)}, which this PC does not have: get it from {where(mod)}, then join again."
+        return f"{prefix}This game uses the mod {name}, which this PC does not have: get it from {where(mod)}, then join again."
     code = (stubs or {}).get(mod['workshop'])
     if code is not None:
-        return f"This game uses the mod {label(mod)}: {stub_text(code)}. To get it: {GET_HINT}, then join again."
-    return (f"This game uses the mod {label(mod)}, which this PC does not have ({where(mod)}): {GET_HINT}, then join "
+        return f"{prefix}This game uses the mod {name}: {stub_text(code)}. To get it: {GET_HINT}, then join again."
+    return (f"{prefix}This game uses the mod {name}, which this PC does not have ({where(mod)}): {GET_HINT}, then join "
             "again.")
 
 
@@ -361,25 +374,243 @@ def compare(game_mods, local, cache=None, stubs=None):
         if mine is None:
             problems.append({'mod': mod, 'kind': 'missing', 'line': missing_line(mod, stubs)})
             continue
+        name = f'{label(mod)}{workshop_tag(mod)}'
+        prefix = mismatch_prefix(mod)
         if (mod.get('version') or '') != (mine.get('version') or ''):
             problems.append({'mod': mod, 'kind': 'version',
-                             'line': f"This game uses {label(mod)}; this PC has version {mine.get('version') or '(none)'}: "
+                             'line': f"{prefix}This game uses {name}; this PC has version {mine.get('version') or '(none)'}: "
                                      f"every player needs the host's version ({where(mod)}{update_hint(mod)}), then join "
                                      "again."})
             continue
         try:
             sha = content_hash(mine['path'], cache.data if isinstance(cache, HashCache) else cache)
         except (OSError, ModError) as error:
-            problems.append({'mod': mod, 'kind': 'files', 'line': f"The mod {label(mod)} could not be read here: {error}"})
+            problems.append({'mod': mod, 'kind': 'files', 'line': f"{prefix}The mod {name} could not be read here: {error}"})
             continue
         if sha != mod['sha256']:
             problems.append({'mod': mod, 'kind': 'files',
-                             'line': f"This PC's copy of {label(mod)} has other files than the host's (an older or newer "
+                             'line': f"{prefix}This PC's copy of {name} has other files than the host's (an older or newer "
                                      f"download, or changed files): every player needs the same copy ({where(mod)}"
                                      f"{update_hint(mod)}), then join again."})
             continue
         entries.append(dict(mine, folder=mod['folder'], sha256=sha, link=mod.get('link', '')))
     return problems, (entries if not problems else [])
+
+
+def compare_records(host_mods, joiner_mods):
+    """Compare two mod records (host's exact mod list vs joiner's active/reported mod list).
+    Detects missing mods, extra mods, version mismatches, and file/hash mismatches.
+    Returns a list of {mod, kind, line} problems ([] on exact match)."""
+    host_list = list(host_mods or [])
+    joiner_list = list(joiner_mods or [])
+
+    def key_of(mod):
+        item = str(mod.get('workshop') or '').strip()
+        return ('ws', item) if item else ('folder', str(mod.get('folder') or mod.get('id') or '').lower())
+
+    host_by_key = {key_of(m): m for m in host_list if isinstance(m, dict)}
+    joiner_by_key = {key_of(m): m for m in joiner_list if isinstance(m, dict)}
+    problems = []
+    for key, hmod in host_by_key.items():
+        jmod = joiner_by_key.get(key)
+        name = f'{label(hmod)}{workshop_tag(hmod)}'
+        prefix = mismatch_prefix(hmod)
+        if jmod is None:
+            problems.append({
+                'mod': hmod,
+                'kind': 'missing',
+                'line': f"{prefix}Missing {name} required by the host ({where(hmod)}). Subscribe/install it to match the host.",
+            })
+            continue
+        hver = str(hmod.get('version') or '')
+        jver = str(jmod.get('version') or '')
+        if hver != jver:
+            problems.append({
+                'mod': hmod,
+                'kind': 'version',
+                'line': f"{prefix}{name} version mismatch (host: {hver or '(none)'}, joiner: {jver or '(none)'}). "
+                        f"Update to match the host ({where(hmod)}).",
+            })
+            continue
+        hsha = str(hmod.get('sha256') or '')
+        jsha = str(jmod.get('sha256') or '')
+        if hsha and jsha and hsha != jsha:
+            problems.append({
+                'mod': hmod,
+                'kind': 'files',
+                'line': f"{prefix}{name} has different files than the host's copy. Re-sync or match the host's copy ({where(hmod)}).",
+            })
+    for key, jmod in joiner_by_key.items():
+        if key not in host_by_key:
+            name = f'{label(jmod)}{workshop_tag(jmod)}'
+            prefix = mismatch_prefix(jmod)
+            problems.append({
+                'mod': jmod,
+                'kind': 'extra',
+                'line': f"{prefix}Extra mod {name} that the host does not run. Disable extra mods so your game matches the host.",
+            })
+    return problems
+
+
+def format_lobby_mismatch(problems, max_lines=4):
+    """Plain-English lobby refusal lines for a list of compare/compare_records problems."""
+    if not problems:
+        return []
+    lines = [str(p.get('line') or '') for p in problems if p.get('line')]
+    if len(lines) > max_lines:
+        extra = len(lines) - (max_lines - 1)
+        lines = lines[:max_lines - 1] + [f'...and {extra} more mismatched mod(s). Match the host\'s exact Workshop/mod list, then join again.']
+    return lines
+
+
+def view_extensions(view):
+    """Sorted folder names inside <view>/extensions (what this X4's isolated view exposes)."""
+    extensions = Path(view) / 'extensions' if isinstance(view, (str, os.PathLike)) else None
+    if extensions is None or not extensions.is_dir():
+        return []
+    return sorted(p.name for p in extensions.iterdir() if p.is_dir())
+
+
+def view_extension_specs(view):
+    """Sorted list of '<folder>:<version>' (or '<folder>') specs for every extension folder in <view>/extensions."""
+    extensions = Path(view) / 'extensions' if isinstance(view, (str, os.PathLike)) else None
+    if extensions is None or not extensions.is_dir():
+        return []
+    specs = []
+    for folder in sorted(extensions.iterdir(), key=lambda p: p.name.lower()):
+        if not folder.is_dir():
+            continue
+        tag = content_tag(folder)
+        version = clean_text(tag.get('version')) if tag is not None else ''
+        name = re.sub(r'[^A-Za-z0-9_.-]+', '_', folder.name)
+        ver = re.sub(r'[^A-Za-z0-9_.-]+', '_', version) if version else ''
+        specs.append(f'{name}:{ver}' if ver else name)
+    return specs
+
+
+def unexpected_view_extensions(view, active_mods=None):
+    """Folder names inside <view>/extensions that are NOT official DLCs, NOT our own extensions, and NOT in active_mods."""
+    allowed = {m['folder'] for m in (active() if active_mods is None else active_mods) if isinstance(m, dict) and m.get('folder')}
+    return [name for name in view_extensions(view)
+            if not name.startswith(DLC_PREFIX) and name not in OWN_EXTENSIONS and name not in allowed]
+
+
+def _parse_ext_spec(item):
+    """Normalize an extension entry ('ws_123:100', 'ws_123', or dict) -> (key, version, is_workshop, is_dlc, display)."""
+    if isinstance(item, dict):
+        folder = str(item.get('folder') or item.get('id') or '').strip()
+        ext_id = str(item.get('id') or folder).strip()
+        version = str(item.get('version') or '').strip()
+        ws = str(item.get('workshop') or '').strip()
+        name = str(item.get('name') or '').strip()
+        key = (WORKSHOP_PREFIX + ws) if ws else (folder or ext_id)
+        is_ws = bool(ws) or key.lower().startswith(WORKSHOP_PREFIX) or ext_id.lower().startswith(WORKSHOP_PREFIX)
+        is_dlc = key.lower().startswith(DLC_PREFIX)
+        display = f'{name} ({key})' if name and name.lower() != key.lower() else key
+        return key, version, is_ws, is_dlc, display
+    raw = str(item or '').strip()
+    if not raw:
+        return '', '', False, False, ''
+    key, _, version = raw.partition(':')
+    key, version = key.strip(), version.strip()
+    is_ws = key.lower().startswith(WORKSHOP_PREFIX)
+    is_dlc = key.lower().startswith(DLC_PREFIX)
+    return key, version, is_ws, is_dlc, key
+
+
+def diff_slot_extensions(slot_extensions):
+    """Compare loaded extensions across slots ({slot: [spec, ...]}).
+    Returns None when all slots match, else {'kind', 'ref_slot', 'diffs': [{slot, extra, missing, version_diffs}]}."""
+    if not isinstance(slot_extensions, dict) or len(slot_extensions) < 2:
+        return None
+    normalized = {}
+    for slot, items in slot_extensions.items():
+        table = {}
+        for item in items or ():
+            key, version, is_ws, is_dlc, display = _parse_ext_spec(item)
+            if not key or key in OWN_EXTENSIONS:
+                continue
+            table[key.lower()] = {'key': key, 'version': version, 'workshop': is_ws, 'dlc': is_dlc, 'display': display}
+        normalized[slot] = table
+    slots = sorted(normalized, key=lambda s: (int(s) if str(s).isdigit() else 999, str(s)))
+    ref_slot = slots[0]
+    ref = normalized[ref_slot]
+    diffs = []
+    has_workshop = False
+    has_mod = False
+    has_dlc = False
+    for slot in slots[1:]:
+        cur = normalized[slot]
+        extra = [cur[k] for k in sorted(cur) if k not in ref]
+        missing = [ref[k] for k in sorted(ref) if k not in cur]
+        version_diffs = []
+        for k in sorted(set(ref) & set(cur)):
+            rv, cv = ref[k]['version'], cur[k]['version']
+            if rv and cv and rv != cv:
+                version_diffs.append({'key': ref[k]['key'], 'display': ref[k]['display'],
+                                      'workshop': ref[k]['workshop'], 'dlc': ref[k]['dlc'],
+                                      'ref_version': rv, 'slot_version': cv})
+        if extra or missing or version_diffs:
+            for item in extra + missing + version_diffs:
+                if item['workshop']:
+                    has_workshop = True
+                elif item['dlc']:
+                    has_dlc = True
+                else:
+                    has_mod = True
+            diffs.append({'slot': slot, 'extra': extra, 'missing': missing, 'version_diffs': version_diffs})
+    if not diffs:
+        return None
+    kind = 'workshop_mod_mismatch' if has_workshop else ('mod_mismatch' if has_mod else 'dlc_mismatch')
+    return {'kind': kind, 'ref_slot': ref_slot, 'diffs': diffs}
+
+
+def _short_ext_list(items, limit=3):
+    names = [item['display'] for item in items]
+    if len(names) <= limit:
+        return ', '.join(names)
+    return ', '.join(names[:limit]) + f', +{len(names) - limit} more'
+
+
+def explain_extension_mismatch(slot_extensions, player_names=None, desync=False):
+    """Plain-English explanation of why players' loaded extensions differ (and why a desync happened), or '' if equal."""
+    info = diff_slot_extensions(slot_extensions)
+    if not info:
+        return ''
+    names = player_names or {}
+
+    def who(slot):
+        n = names.get(slot) or names.get(str(slot))
+        return f'{n} (Player {slot})' if n else f'Player {slot}'
+
+    ref_who = who(info['ref_slot'])
+    parts = []
+    for d in info['diffs']:
+        slot_who = who(d['slot'])
+        if d['extra']:
+            ws_extra = [x for x in d['extra'] if x['workshop']]
+            target = ws_extra or d['extra']
+            noun = 'Workshop mod' if ws_extra else ('DLC' if all(x['dlc'] for x in target) else 'mod')
+            plural = 's' if len(target) != 1 else ''
+            parts.append(f"{slot_who} has {len(target)} extra {noun}{plural} ({_short_ext_list(target)}) that {ref_who} does not have")
+        if d['missing']:
+            ws_missing = [x for x in d['missing'] if x['workshop']]
+            target = ws_missing or d['missing']
+            noun = 'Workshop mod' if ws_missing else ('DLC' if all(x['dlc'] for x in target) else 'mod')
+            plural = 's' if len(target) != 1 else ''
+            parts.append(f"{slot_who} is missing {len(target)} {noun}{plural} ({_short_ext_list(target)}) that {ref_who} has")
+        if d['version_diffs']:
+            first = d['version_diffs'][0]
+            noun = 'Workshop mod' if first['workshop'] else ('DLC' if first['dlc'] else 'mod')
+            more = f' (+{len(d["version_diffs"]) - 1} more)' if len(d['version_diffs']) > 1 else ''
+            parts.append(f"{noun} {first['display']} version differs ({ref_who}: {first['ref_version']}, {slot_who}: {first['slot_version']}){more}")
+    kind_title = {'workshop_mod_mismatch': 'Workshop mod mismatch',
+                  'mod_mismatch': 'Mod mismatch',
+                  'dlc_mismatch': 'DLC mismatch'}[info['kind']]
+    detail = '; '.join(parts)
+    if desync:
+        return f"{kind_title} — this is why the game desynced: {detail}. Match every player's mods to the host and restart."
+    return f"{kind_title}: {detail}. Every player must run the exact same mods to stay in sync."
 
 
 # ---- the active mods of this launcher (the game it hosts or joins) ----

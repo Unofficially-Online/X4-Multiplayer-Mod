@@ -84,22 +84,44 @@ fn covered(sector: Address, more: impl Fn() -> u32) -> bool {
     false
 }
 
-/// Allocate the first point of each remaining sector only when the second has a sector of its own.
-fn extra_points(second: Option<Point>) -> u32 {
-    if STATE.standins_max.get() <= 2
-        || second.is_none()
-        || c_api::vp2_sector().value() == 0
-        || c_api::vp2_sector().value() == c_api::view_sector58().value()
-    {
+/// Allocate the first point of each remaining sector first (preserving distinct-sector coverage priority),
+/// then any remaining distinct viewpoints in already-covered sectors so same-sector players each hold a stand-in.
+fn extra_points(first: Option<Point>, second: Option<Point>) -> u32 {
+    if STATE.standins_max.get() <= 2 {
         return 0;
     }
+    let (Some(first), Some(second)) = (first, second) else {
+        return 0;
+    };
+    let mut held = [Address::NULL; STANDINS];
+    held[0] = first.object;
+    held[1] = second.object;
     let mut more = 0;
+    if c_api::vp2_sector().value() != 0 && c_api::vp2_sector().value() != c_api::view_sector58().value() {
+        let mut i = 1;
+        while i < c_api::view_count() && i < STANDINS as u32 && 2 + more < STATE.standins_max.get() {
+            if let Some(p) = point(i, false) {
+                let sector = ancestor(p.object, component::CLASS_SECTOR);
+                if !covered(sector, || more) {
+                    let k = 2 + more;
+                    publish::extra(k, p.object, sector);
+                    held[k as usize] = p.object;
+                    more += 1;
+                }
+            }
+            i += 1;
+        }
+    }
     let mut i = 1;
     while i < c_api::view_count() && i < STANDINS as u32 && 2 + more < STATE.standins_max.get() {
-        if let Some(p) = point(i, false) {
+        if let Some(p) = point(i, false)
+            && !held[..(2 + more) as usize].contains(&p.object)
+        {
             let sector = ancestor(p.object, component::CLASS_SECTOR);
-            if !covered(sector, || more) {
-                publish::extra(2 + more, p.object, sector);
+            if !sector.is_null() {
+                let k = 2 + more;
+                publish::extra(k, p.object, sector);
+                held[k as usize] = p.object;
                 more += 1;
             }
         }
@@ -110,7 +132,7 @@ fn extra_points(second: Option<Point>) -> u32 {
 
 /// Publish the number of extra cameras before clearing stale pairs, then refresh all effect sectors.
 fn sectors(first: Option<Point>, second: Option<Point>) {
-    let more = extra_points(second);
+    let more = extra_points(first, second);
     STATE.more.swap(more as i32, Ordering::SeqCst);
     for k in 2 + more..STANDINS as u32 {
         publish::withdraw(k);

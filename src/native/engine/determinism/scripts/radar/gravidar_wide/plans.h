@@ -12,13 +12,9 @@ static void gwide_plan_flush(void) {
     gwide_plan_used = 0;
     ++gwide_plan_flushes;
 }
-/* 1: the kept plans may answer (the identity table is sealed and the one they were made with). The other
- * platform's gate has its own identity table without a seal generation: no plans there, every sort plans
- * every sector as before. */
+/* 1: the kept plans may answer (the identity table is sealed and the one they were made with). Both Windows
+ * and Linux maintain world_id_epoch / world_identity_sealed / world_identity_generation(). */
 static int gwide_plan_usable(void) {
-#ifdef GWIDE_OWN_PLATFORM
-    return 0;
-#else
     if (!gwide_plan_on || !world_identity_sealed) {
         return 0;
     }
@@ -36,7 +32,6 @@ static int gwide_plan_usable(void) {
     gwide_plan_generation =
             world_key_portable() ? world_identity_generation() + 1u : 0;   /* 0: no created keys at all */
     return 1;
-#endif
 }
 #ifndef GWIDE_OWN_PLATFORM
 static int gwide_gather_raw(const unsigned char *groups, unsigned n, uint64_t *out) {

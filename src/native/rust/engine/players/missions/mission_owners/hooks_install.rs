@@ -9,16 +9,69 @@ use x4::hook::Code;
 use x4::patch::{self, CodePage};
 use x4::{Address, CText, image, pin_ok};
 
+use super::active_apply;
 use super::c_api::{self, image_base};
 use super::frames_resolve;
 use super::hooks_restore;
 use super::roots_latch::{CreateFn, create_hook};
-use super::state::STATE;
+use super::state::{STATE, count};
 use super::types::{
-    CALL_OPCODE, CREATE_NO_PARENT, CREATE_SITES, CREATE_STUB_ROOM, PAGE_BYTES, REACH_MARGIN, SCHED_BRANCH,
+    CALL_OPCODE, CREATE_NO_PARENT, CREATE_SITES, CREATE_STUB_ROOM, PAGE_BYTES, REACH_MARGIN,
+    REMOVE_NOTIFY_ARGUMENT, REMOVE_NOTIFY_SITE, REMOVE_NOTIFY_STUB, REMOVE_NOTIFY_TARGET, SCHED_BRANCH,
     SCHED_BRANCH_STUB_BYTES, SCHED_BRANCH_STUB_ROOM, SCHED_CALL_STUB_ROOM, SCHED_CUE_ARGUMENT, SCHED_SITES,
     SCHED_STUBS, SITE_BYTES,
 };
+
+/// `U::Mission::NotifyRemoved(mission, kind, text, is_active)`.
+type RemoveNotifyFn = extern "C" fn(Address, u32, Address, u8);
+
+/// Suppress foreign mission completion/failure/aborted HUD banners on clients that do not own the mission.
+extern "C" fn remove_notify_hook(mission: Address, kind: u32, text: Address, is_active: u8) {
+    if !active_apply::remove_notify_keep(mission) {
+        count(&STATE.counts.remove_notify_held);
+        return;
+    }
+    let native: RemoveNotifyFn =
+        image::address(REMOVE_NOTIFY_TARGET).as_c_fn().expect("U::Mission::NotifyRemoved");
+    native(mission, kind, text, is_active);
+}
+
+/// Optional install of the `MissionManager::RemoveMission` HUD notification filter on `mpp_page`.
+fn remove_notify_install() {
+    if STATE.remove_notify_installed.get() != 0 {
+        return;
+    }
+    let Some(page) = c_api::page() else {
+        return;
+    };
+    let at = image::address(REMOVE_NOTIFY_SITE);
+    let mut bytes = [0u8; SITE_BYTES];
+    let mut before_bytes = [0u8; 3];
+    if !at.read_into(&mut bytes)
+        || bytes[0] != CALL_OPCODE
+        || !before(at, 3).read_into(&mut before_bytes)
+        || before_bytes != REMOVE_NOTIFY_ARGUMENT
+    {
+        return;
+    }
+    let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+    if image::rel(REMOVE_NOTIFY_SITE + SITE_BYTES as u32, rel) != REMOVE_NOTIFY_TARGET {
+        return;
+    }
+    let hook = Code::of::<RemoveNotifyFn>(remove_notify_hook);
+    if !page.write(|code| {
+        code.fill_int3(REMOVE_NOTIFY_STUB, SCHED_CALL_STUB_ROOM) && code.jump(REMOVE_NOTIFY_STUB, hook)
+    }) {
+        return;
+    }
+    let to = page.address_at(REMOVE_NOTIFY_STUB).expect("remove_notify stub");
+    let patched = patch::call_bytes(patch::rel32(at, to));
+    STATE.remove_notify_original.set(bytes);
+    STATE.remove_notify_patched.set(patched);
+    if patch::write_code(at, &patched) {
+        STATE.remove_notify_installed.set(1);
+    }
+}
 
 /// A scheduler routine's prototype (the cue).
 type CueFn = extern "C" fn(Address);
@@ -169,6 +222,7 @@ pub fn hook_install() -> bool {
         }
         STATE.site_installed.set_at(i, 1);
     }
+    remove_notify_install();
     true
 }
 

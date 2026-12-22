@@ -189,6 +189,10 @@ unsigned char **x4mpp_state_mpp_page(void);
 #define mpp_page (*x4mpp_state_mpp_page())
 const char **x4mpp_state_mpp_hook_why(void);
 #define mpp_hook_why (*x4mpp_state_mpp_hook_why())
+int *x4mpp_state_mpp_remove_notify_installed(void);
+#define mpp_remove_notify_installed (*x4mpp_state_mpp_remove_notify_installed())
+volatile int64_t *x4mpp_state_mpp_remove_notify_held(void);
+#define mpp_remove_notify_held (*x4mpp_state_mpp_remove_notify_held())
 void *(*(*x4mpp_state_mpp_faction_of(void)))(unsigned);
 #define mpp_faction_of (*x4mpp_state_mpp_faction_of())
 void **x4mpp_state_mpp_faction_saved(void);
@@ -211,6 +215,10 @@ volatile int64_t *x4mpp_state_mpp_switch_refused(void);
 #define mpp_switch_refused (*x4mpp_state_mpp_switch_refused())
 volatile int64_t *x4mpp_state_mpp_switch_back_fails(void);
 #define mpp_switch_back_fails (*x4mpp_state_mpp_switch_back_fails())
+unsigned *x4mpp_state_mpp_switch_rows_written(void);
+#define mpp_switch_rows_written (*x4mpp_state_mpp_switch_rows_written())
+unsigned *x4mpp_state_mpp_switch_rows_read(void);
+#define mpp_switch_rows_read (*x4mpp_state_mpp_switch_rows_read())
 unsigned (*x4mpp_state_mpp_ai_show_depth(void))[9];
 #define mpp_ai_show_depth (*x4mpp_state_mpp_ai_show_depth())
 unsigned (*x4mpp_state_mpp_cmd_show_depth(void))[9];
@@ -309,6 +317,8 @@ volatile int64_t *x4mpp_state_mpp_a1_moved(void);
 #define mpp_a1_moved (*x4mpp_state_mpp_a1_moved())
 unsigned (*(*x4mpp_state_mpp_local_slot_test(void)))(void);
 #define mpp_local_slot_test (*x4mpp_state_mpp_local_slot_test())
+void (*(*x4mpp_state_mpp_hud_refresh_test(void)))(void);
+#define mpp_hud_refresh_test (*x4mpp_state_mpp_hud_refresh_test())
 uint64_t *x4mpp_state_mpp_admitted_hash(void);
 #define mpp_admitted_hash (*x4mpp_state_mpp_admitted_hash())
 
@@ -486,6 +496,10 @@ int x4mpp_mpp_active_own(unsigned k, uint64_t id);
 static inline int mpp_active_own(unsigned k, uint64_t id) {
     return x4mpp_mpp_active_own(k, id);
 }
+unsigned x4mpp_mpp_mission_owner(uint64_t id);
+static inline unsigned mpp_mission_owner(uint64_t id) {
+    return x4mpp_mpp_mission_owner(id);
+}
 int x4mpp_mpp_active_foreign(unsigned k, uint64_t id);
 static inline int mpp_active_foreign(unsigned k, uint64_t id) {
     return x4mpp_mpp_active_foreign(k, id);
@@ -502,9 +516,17 @@ int x4mpp_mpp_is_course(uint64_t id);
 static inline int mpp_is_course(uint64_t id) {
     return x4mpp_mpp_is_course(id);
 }
+int x4mpp_mpp_remove_notify_keep(const void *mission);
+static inline int mpp_remove_notify_keep(const void *mission) {
+    return x4mpp_mpp_remove_notify_keep(mission);
+}
 int x4mpp_mpp_actor_note(unsigned k, const char *kind);
 static inline int mpp_actor_note(unsigned k, const char *kind) {
     return x4mpp_mpp_actor_note(k, kind);
+}
+unsigned x4mpp_mpp_a1_enter_cue(int md, const uint8_t *cue);
+static inline unsigned mpp_a1_enter_cue(int md, const uint8_t *cue) {
+    return x4mpp_mpp_a1_enter_cue(md, cue);
 }
 unsigned x4mpp_mpp_a1_enter(int md);
 static inline unsigned mpp_a1_enter(int md) {

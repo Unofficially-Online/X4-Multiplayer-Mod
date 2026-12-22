@@ -5,7 +5,10 @@ use x4::data::npc;
 
 use super::sites_arm::{hierarchy_transform, rel_to};
 use super::state::STATE;
-use super::types::{ACTIVE_BYTES, ACTIVE_ORIGINAL, REFS_AT, REFS_BYTES, REFS_ORIGINAL, SITE_CALLS, SITES};
+use super::types::{
+    ACTIVE_BYTES, ACTIVE_ORIGINAL, NAV_LAYER, NAV_LAYER_BYTES, NAV_LAYER_ORIGINAL, NAV_WALK_BYTES, NAV_WALK1,
+    NAV_WALK1_ORIGINAL, NAV_WALK2, NAV_WALK2_ORIGINAL, REFS_AT, REFS_BYTES, REFS_ORIGINAL, SITE_CALLS, SITES,
+};
 
 /// Bytes of a site's rel32.
 const REL_BYTES: usize = 4;
@@ -47,6 +50,16 @@ pub fn overlaps(source: Address, bytes: usize) -> bool {
     {
         return true;
     }
+    if STATE.nav_done.is_set() {
+        let nav_ranges =
+            [(NAV_WALK1, NAV_WALK_BYTES), (NAV_WALK2, NAV_WALK_BYTES), (NAV_LAYER, NAV_LAYER_BYTES)];
+        if nav_ranges.iter().any(|&(rva, len)| {
+            let s = x4::image::address(rva).value();
+            s < b && s + len > a
+        }) {
+            return true;
+        }
+    }
     super::c_api::dock_overlaps(a, b)
 }
 
@@ -80,6 +93,21 @@ pub fn original_write(source: Address, bytes: usize, copy: &mut [u8]) {
         for rva in REFS_AT {
             let s = x4::image::address(rva).value();
             for (k, byte) in REFS_ORIGINAL.iter().enumerate() {
+                if s + k >= a && s + k < end {
+                    copy[s + k - a] = *byte;
+                }
+            }
+        }
+    }
+    if STATE.nav_done.is_set() {
+        let nav_ranges: [(u32, &[u8]); 3] = [
+            (NAV_WALK1, &NAV_WALK1_ORIGINAL),
+            (NAV_WALK2, &NAV_WALK2_ORIGINAL),
+            (NAV_LAYER, &NAV_LAYER_ORIGINAL),
+        ];
+        for (rva, orig) in nav_ranges {
+            let s = x4::image::address(rva).value();
+            for (k, byte) in orig.iter().enumerate() {
                 if s + k >= a && s + k < end {
                     copy[s + k - a] = *byte;
                 }

@@ -1763,6 +1763,7 @@ class Flow:
         self.game_now = None
         self.others_reported = {}         # slot -> why, of the game_now
         self.desync_tick = None
+        self.mod_mismatch_reason = None
         self.desync_verdict, self.desync_split = '', None   # the split rule's word on this game (split_seen)
         self.resync_hold = None           # a resync's next round: its first steps watched (resynchold.Hold)
         self.local_desync_at = 0.0
@@ -2833,11 +2834,12 @@ class Flow:
         if (self.game_now or {}).get('game_id') != game_id:
             self.others_reported = {}
             self.desync_tick = None
+            self.mod_mismatch_reason = None
             self.desync_verdict, self.desync_split = '', None
             if self.desync_job is not None:
                 self.desync_job.cancel.set()
                 self.desync_job = None
-            self.state.stick(reports_others=None, trouble=None)
+            self.state.stick(reports_others=None, trouble=None, mod_mismatch=None)
         self.game_now = {'game_id': game_id, 'slot': int(slot or 0), 'players': players, 'mode': mode, 'at': time.time()}
         self.log(f'netplay: game_id={game_id} slot={slot} (reports link to it)')
         report.remember_game(self.report_folder(), game_id, slot, players, mode)
@@ -2911,11 +2913,27 @@ class Flow:
             if paths is not None:
                 self.state.update(p2p_paths=paths or None)
             return
+        if 'NATIVE_GATE EXTENSIONS_MISMATCH ' in line or 'NATIVE_GATE DESYNC_CAUSE ' in line:
+            match = re.search(r'\breason=([^\r\n]+)', line)
+            if match:
+                self.note_mod_mismatch(match.group(1).strip())
+            return
         if 'NATIVE_GATE DESYNC ' not in line:
             return
         found = RELAY_DESYNC.search(line)
         if found:
             self.trouble_desync(int(found.group(2)), source='relay')
+
+    def note_mod_mismatch(self, reason):
+        """Surface a runtime Workshop/mod mismatch on the Multiplayer session page, sync view, and desync trouble."""
+        reason = str(reason or '').strip()[:LINE_MAX_CHARS]
+        if not reason or getattr(self, 'mod_mismatch_reason', None) == reason:
+            return
+        self.mod_mismatch_reason = reason
+        self.log(f'netplay: runtime mod mismatch detected: {reason}')
+        self.state.stick(mod_mismatch=reason)
+        if getattr(self, 'desync_tick', None) is not None:
+            self.state.stick(trouble=self.trouble_fields())
 
     def split_seen(self, kind, start, steps=None, why=None):
         """The split rule's verdict (SYNCVIEW_SPLIT): the page and the chat say a healed split quietly (trouble verdict
@@ -2948,6 +2966,8 @@ class Flow:
             # chat asked "Please send a report" for a report already on its way)
             fields = {'report': 'sending' if job.state != 'later' else 'later', **fields}
         out.update({k: v for k, v in fields.items() if k != 'tick'})
+        if getattr(self, 'mod_mismatch_reason', None) and 'cause' not in out:
+            out['cause'] = self.mod_mismatch_reason
         verdict = getattr(self, 'desync_verdict', '')
         if verdict in ('healed', 'apart'):
             out['verdict'] = verdict

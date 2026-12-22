@@ -1271,6 +1271,7 @@ def main(argv=None):
             sub.add_argument('--batch', type=int, default=10, help='missions per session (default 10)')
             for opt, kw in (('--snapshot', dict(type=Path, required=name != 'starts')), ('--session', dict(type=Path, required=name != 'starts')),
                             ('--gate-dll', dict(type=Path, required=True)), ('--size', dict(default='960x540')),
+                            ('--mode', dict(choices=('coop', 'factions'), default='coop')),
                             ('--display', dict(type=int)), ('--tile-skip', dict(type=int, default=0)), ('--lanes', dict(type=Path)),
                             ('--first-profile', dict(type=int)), ('--set', dict(action='append', default=[]))):
                 sub.add_argument(opt, **kw)

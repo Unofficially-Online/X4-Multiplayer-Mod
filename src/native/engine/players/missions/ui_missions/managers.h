@@ -27,3 +27,31 @@ static int uimis_conv_state(int *state, int *current) {
     *current = c != 0;
     return 1;
 }
+/* Every non-zero offer ID directly in X4's mission manager vector (UIMIS_MISSION_MANAGER + UIMIS_OFFERS),
+ * unfiltered by player/scope/discovery (used by continue tick-2 M.offers() before P_2..N exist).
+ * Returns the count written (0..min(n, cap)), or -1 when the manager or vector is unreadable/invalid. */
+static int uimis_raw_offers(uint64_t *out, unsigned cap) {
+    unsigned char *m = uimis_manager(UIMIS_MISSION_MANAGER);
+    uintptr_t b[2] = {0, 0};
+    if (!m || !read_local(m + UIMIS_OFFERS, b, 16) || b[1] < b[0] || (b[1] - b[0]) % UIMIS_OFFER_SIZE) {
+        return -1;
+    }
+    const size_t n = (b[1] - b[0]) / UIMIS_OFFER_SIZE;
+    if (!n) {
+        return 0;
+    }
+    if (!b[0] || n > UIMIS_RAW_OFFERS_MAX) {
+        return -1;
+    }
+    unsigned got = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t id = 0;
+        if (!read_local((const unsigned char *)b[0] + i * UIMIS_OFFER_SIZE, &id, 8)) {
+            return -1;
+        }
+        if (id && out && got < cap) {
+            out[got++] = id;
+        }
+    }
+    return (int)got;
+}

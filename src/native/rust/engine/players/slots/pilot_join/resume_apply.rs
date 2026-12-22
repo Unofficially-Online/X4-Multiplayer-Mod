@@ -133,6 +133,15 @@ fn slots_rebuild() -> i32 {
         if c_api::slot_length(k) != STATE.store_received_bytes.at(k as usize) {
             return refuse(c"store_length");
         }
+        if STATE.ofd_received_count.at(k as usize) != 0 {
+            if c_api::slot_enter(k) == 0 {
+                return refuse(c"ofd_scope");
+            }
+            words_apply::ofd_unpack(k);
+            if c_api::slot_leave(k) == 0 {
+                return refuse(c"ofd_leave");
+            }
+        }
     }
     1
 }

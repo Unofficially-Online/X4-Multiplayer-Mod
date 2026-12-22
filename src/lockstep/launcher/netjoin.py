@@ -562,6 +562,8 @@ class JoinJob(netplay.Job):
                     progress=byte_progress(self, 'download', before, total, size)), errors)
                 dl_bytes += size
             before += size
+            if name == netkit.RECIPE:   # fail fast on Workshop/mod mismatches BEFORE downloading a 50-100 MB save
+                self._check_recipe_mods_early(dest)
             if name == netkit.SESSION_JSON:   # before the save's download: this player's own place is taken now
                 session_json = session_of(dest)
                 players = session_json.get('players') if type(session_json.get('players')) is int else 8
@@ -625,9 +627,13 @@ class JoinJob(netplay.Job):
                 self.prepared_line(game, why, mine)
                 perflog.record('join', 'prepared_check', (time.monotonic() - t_check) * 1000.0,
                                equal=(why is None), enforce=False)
+                if why == 'mods':
+                    self._refuse_prepared_mods(mine, game.get('prepared'))
                 if why is not None:
                     self.flow.log(f'netplay: the prepared-game check only logs: loaded all the same '
                                   f'({prepfinger.SWITCH_ENV}={prepfinger.ENFORCE} would fetch again and refuse)')
+            except netplay.JobFailed:
+                raise
             except Exception as error:   # log only: the check never stops a join
                 perflog.record('join', 'prepared_check', (time.monotonic() - t_check) * 1000.0,
                                ok=False, err=type(error).__name__, enforce=False)
@@ -706,11 +712,36 @@ class JoinJob(netplay.Job):
             return
         self.flow.log(f'netplay: prepared games equal: no: {why} (check-in; host '
                       f'{theirs.get("digest")}, this PC {mine.get("digest")})')
+        if why == 'mods':
+            self._refuse_prepared_mods(mine, theirs)
         if not prepfinger.check_on():
             self.flow.log('netplay: the prepared-game check only logs: loaded all the same')
         else:
             raise netplay.JobFailed(f'This PC could not prepare the same game as the host: {why}.',
                                     'Nothing was loaded. Join again; if it stays, send a problem report.')
+
+    def _refuse_prepared_mods(self, mine, theirs):
+        """Workshop/mod mismatches NEVER fall through in log-only mode: refuse before X4 loads with exact mod names."""
+        from . import mods
+        problems = mods.compare_records((theirs or {}).get('mods') or [], (mine or {}).get('mods') or [])
+        lines = mods.format_lobby_mismatch(problems)
+        if not lines:
+            lines = ['Workshop mod mismatch: this PC\'s active mods do not match the host\'s game.',
+                     'Match the host\'s exact Workshop/mod list, then join again.']
+        raise netplay.JobFailed(*lines)
+
+    def _check_recipe_mods_early(self, recipe_path):
+        """Check play-recipe.json's mod list as soon as it is downloaded, BEFORE fetching the large session save."""
+        try:
+            recipe = json.loads(Path(recipe_path).read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return
+        if not isinstance(recipe, dict):
+            return
+        wanted = recipe.get('mods') or []
+        if wanted and not netkit.valid_mods(wanted):
+            return   # checked_session's validate_recipe reports malformed recipes in full
+        self._check_and_activate_mods(wanted)
 
     def claim_own_place(self, game, session, players):
         """A continued game (names-1): a returning player takes its own slot back by itself when it was given another
@@ -1182,9 +1213,14 @@ class JoinJob(netplay.Job):
         self.show('loading', 'The game starts: reaching the host...', network=game['network'])
         began = time.monotonic()
         while True:   # its lobby may be busy a moment (the host's launcher at its start): asked again, Cancel stops
-            answers = []
+            from . import mods as modtools
+            answers, refusals = [], []
+            extra_kw = ({'mods_list': modtools.active_record(), 'refusals': refusals}
+                        if getattr(netlan.check_in, '_supports_mods', False) else {})
             reached = netlan.check_in(addresses, game['game_id'], game['slot'], log=self.flow.log, answers=answers,
-                                      prepared=game.get('prepared_mine'))
+                                      prepared=game.get('prepared_mine'), **extra_kw)
+            if reached is None and any('mismatch' in r.lower() or 'workshop' in r.lower() for r in refusals):
+                raise netplay.JobFailed('The host refused your join:', refusals[0][:netplay.LINE_MAX_CHARS])
             if reached is not None:   # before the load: the host's prepared game against this PC's (prepfinger)
                 try:
                     self.compare_at_check_in(game, answers[-1] if answers else {})
@@ -1303,11 +1339,12 @@ class JoinJob(netplay.Job):
         sock, lines, game, files = joined
         # a drop-in slot of a game on the host's own relay (11 Dec): joined while it runs (hotjoin), X4 not started here
         if files is not None:
+            from . import mods as modtools
             game['open'] = tuple(sorted(int(slot) for slot in (getattr(files, 'recipe', None) or {}).get('open') or ()))
             game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
             if not game['late']:
                 self.install(files)
-            ready = {'ready': True, 'page': bool(getattr(self, 'page', False))}   # page: netplay.LOAD_LEAD_S
+            ready = {'ready': True, 'page': bool(getattr(self, 'page', False)), 'mods': modtools.active_record()}   # page: netplay.LOAD_LEAD_S
             card = self.own_card()
             if card is not None:
                 ready['card'] = card
@@ -1315,7 +1352,8 @@ class JoinJob(netplay.Job):
             if game.get('prepared_mine'):   # the host's log and record say whether the prepared games are equal
                 ready['prepared'] = game['prepared_mine']
         else:
-            ready = {'ready': True, 'page': False}
+            from . import mods as modtools
+            ready = {'ready': True, 'page': False, 'mods': modtools.active_record()}
             card = self.own_card()
             if card is not None:
                 ready['card'] = card
@@ -1484,6 +1522,7 @@ class JoinJob(netplay.Job):
         own = self.flow.backend.kit_session()
         if own is not None and answer.get('kit') and answer.get('kit') == self.config.kit.kit_id and self.hosts_own(own, answer):
             self.check_dlcs(own.snapshot)
+            self.check_mods(own.recipe, own.snapshot)
             return own
         files = answer.get('files')
         port = answer.get('file_port')
@@ -1506,6 +1545,8 @@ class JoinJob(netplay.Job):
                     progress=byte_progress(self, 'download', before, total, size)), (netfiles.FetchError,), source='the host')
                 dl_bytes += size
             before += size
+            if name == netkit.RECIPE:   # fail fast on Workshop/mod mismatches BEFORE downloading the session save
+                self._check_recipe_mods_early(dest)
         perflog.record('join', 'download_session', (time.monotonic() - dl_t0) * 1000.0,
                        bytes=dl_bytes, cache_hit=(dl_bytes == 0), mode='lan')
         return self.checked_session(folder, files)
@@ -1544,7 +1585,9 @@ class JoinJob(netplay.Job):
                     game['late'] = game['slot'] in game['open'] or bool(game.get('running'))
                     if not game['late']:
                         self.install(files)
-                    ready = {'ready': True, 'page': bool(getattr(self, 'page', False)), 'files_sha': str(files.sha256 or '')}
+                    from . import mods as modtools
+                    ready = {'ready': True, 'page': bool(getattr(self, 'page', False)), 'files_sha': str(files.sha256 or ''),
+                             'mods': modtools.active_record()}
                     if game.get('prepared_mine'):
                         ready['prepared'] = game['prepared_mine']
                     lobby.send(lines.sock, ready)
@@ -1553,6 +1596,9 @@ class JoinJob(netplay.Job):
                 if isinstance(message.get('start'), dict):
                     return self.lan_start(message['start'], game, files)
                 if message.get('removed') is True:
+                    why = str(message.get('why') or '').strip()
+                    if why:
+                        raise netplay.JobFailed('The host refused your join:', why[:netplay.LINE_MAX_CHARS])
                     raise netplay.JobFailed('The host removed you from this game.')
                 if isinstance(message.get('moved'), int) and 1 <= message['moved'] <= players_max:
                     asked = game.pop('asked_slot', None) == message['moved'] or game.get('claiming')

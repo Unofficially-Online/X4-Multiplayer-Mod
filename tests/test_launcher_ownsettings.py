@@ -1145,3 +1145,47 @@ class WindowModeTests(unittest.TestCase):
         self.assertIn('in a OneDrive folder', profile.last_note)
         profile.prepare(profile.PROFILES[0], ['x'], root=root)                             # a test lane: not said
         self.assertNotIn('OneDrive', profile.last_note)
+
+    def test_lobby_modified_session_flight_options_never_leak_across_relaunch(self):
+        """A player toggling Auto Roll / Collision Avoidance / Toggle Boost / Stop Ship in Menus / Invert Mouse /
+        Yaw Into Roll in the Lobby writes them into the multiplayer profile's config.xml and inputmap.xml; the
+        next prepare() must strip every SESSION_CONFIG and SESSION_PARAMS entry, with or without an own profile."""
+        self.own_config('<gamma>1.1</gamma><autoroll>false</autoroll><collisionassist>false</collisionassist>'
+                        '<toggleboost2>true</toggleboost2><stopshipinmenu>true</stopshipinmenu>')
+        (self.own / 'inputmap.xml').write_text(OWN_INPUTMAP, encoding='utf-8')
+        path = self.prepare()
+        # Simulate X4 writing Lobby Options changes into the multiplayer profile before exit.
+        text = (path / 'config.xml').read_text(encoding='utf-8')
+        text = text.replace('<stopshipinmenu>false</stopshipinmenu>', '<stopshipinmenu>true</stopshipinmenu>')
+        text = text.replace('</root>', '<autoroll>false</autoroll><collisionassist>false</collisionassist>'
+                            '<toggleboost2>true</toggleboost2><emergencyeject>false</emergencyeject>'
+                            '<fpusecameraforward>true</fpusecameraforward><stickyfullthrottle>true</stickyfullthrottle></root>')
+        (path / 'config.xml').write_text(text, encoding='utf-8')
+        imap = (path / 'inputmap.xml').read_text(encoding='utf-8')
+        imap = imap.replace('</config>', '<param name="invert_mouse_yaw" value="true"/>'
+                            '<param name="invert_mouse_roll" value="false"/>'
+                            '<param name="yaw_into_roll" value="2"/></config>')
+        (path / 'inputmap.xml').write_text(imap, encoding='utf-8')
+        # Relaunch with own profile: none of the session flight options leak, and held notes them.
+        again = self.prepare()
+        got = values(again / 'config.xml')
+        self.assertEqual(got['stopshipinmenu'], 'false')
+        for tag in ('autoroll', 'collisionassist', 'toggleboost2', 'emergencyeject',
+                    'fpusecameraforward', 'stickyfullthrottle'):
+            self.assertNotIn(tag, got, tag)
+        for tag in ('autoroll', 'collisionassist', 'toggleboost2', 'stopshipinmenu'):
+            self.assertIn(tag, ownsettings.last_held)
+        imap_out = (again / 'inputmap.xml').read_text(encoding='utf-8')
+        for param in ('invert_mouse_yaw', 'invert_mouse_roll', 'yaw_into_roll'):
+            self.assertNotIn(param, imap_out, param)
+        # Also verify keep_without_own (no own profile found): still stripped and forced.
+        missing = self.tmp / 'nowhere'
+        (again / 'config.xml').write_text(
+            (again / 'config.xml').read_text(encoding='utf-8').replace(
+                '</root>', '<autoroll>false</autoroll><collisionassist>false</collisionassist></root>'),
+            encoding='utf-8')
+        no_own = self.prepare(missing)
+        got2 = values(no_own / 'config.xml')
+        self.assertEqual(got2['stopshipinmenu'], 'false')
+        self.assertNotIn('autoroll', got2)
+        self.assertNotIn('collisionassist', got2)

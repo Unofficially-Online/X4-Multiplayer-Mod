@@ -130,6 +130,7 @@ static int created_begin_with(world_hash_find_fn find, void *map) {
         created_load_stacks_flush();
     }
     if (created_armed && created_installed) {
+        created_removed_arm();
         InterlockedExchange(&created_recording, 1);
         if (ok) {
             created_stage = "recording";
@@ -144,6 +145,7 @@ static int created_begin(void) {
 }
 #endif
 static void created_stop(void) {
+    created_removed_disarm();
     InterlockedExchange(&created_recording, 0);
     InterlockedExchange(&created_load_recording, 0);
 }

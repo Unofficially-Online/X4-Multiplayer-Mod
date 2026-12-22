@@ -102,6 +102,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_vision_sources), in
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_arm), int (void)), "c_api.rs function fpres_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_restore), void (void)), "c_api.rs function fpres_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_enter), int (unsigned slot)), "c_api.rs function fpres_enter: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_needs_scope), int (unsigned slot)), "c_api.rs function fpres_needs_scope: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_leave), void (void)), "c_api.rs function fpres_leave: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_tick), void (void)), "c_api.rs function fpres_tick: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_view_mark), void (unsigned slot)), "c_api.rs function fpres_view_mark: not the C prototype");

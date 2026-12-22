@@ -1029,7 +1029,7 @@ end
 -- is open; the overlay's switch; and the address behind its own Show (off by default, never in the lines or the box).
 -- Presentation only (docs/NETPLAY.md "Sync view").
 UI.SYNC_KEY = 'Ctrl+Shift+S'
-UI.SYNC_COMPACT_LABELS = {Sync = true, Waiting = true, Speed = true, Players = true}
+UI.SYNC_COMPACT_LABELS = {Sync = true, Mods = true, Waiting = true, Speed = true, Players = true}
 function UI.sync_compact_lines(all)
   local out, in_players = {}, false
   for _, line in ipairs(all or {}) do

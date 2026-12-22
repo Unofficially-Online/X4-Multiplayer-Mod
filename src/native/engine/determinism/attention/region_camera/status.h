@@ -118,7 +118,27 @@ static void rc_status_highway_rows(status_row *row) {
     status_append_text(row, "/");
     status_append_u64(row, rc_stub_calls[RC_SOUND_CALL + 1u]);
     status_key(row, "standins");
-    status_append_uint(row, rc_two_sectors() ? 2 + rc_more : rc_page && *rc_manager_camera() ? 1 : 0);
+    {
+        unsigned active_standins = 0;
+        if (rc_two_sectors()) {
+            active_standins = 2u + (unsigned)rc_more;
+        } else if (rc_page && *rc_manager_camera()) {
+            active_standins = 1u;
+            if (rc_policy) {
+                void *const cam0 = *rc_manager_camera();
+                void *const cam1 = rc_standin(rc_manager2_camera());
+                if (cam1 && rc_vp2_sector) {
+                    void *vp0 = NULL, *vp1 = NULL;
+                    memcpy(&vp0, (unsigned char *)cam0 + 0x770, 8);
+                    memcpy(&vp1, (unsigned char *)cam1 + 0x770, 8);
+                    if (rc_more > 0 || (vp0 && vp1 && vp0 != vp1)) {
+                        active_standins = 2u + (unsigned)rc_more;
+                    }
+                }
+            }
+        }
+        status_append_uint(row, active_standins);
+    }
     status_append_text(row, "/");
     status_append_uint(row, rc_standins_max);
     status_key(row, "uncovered");

@@ -9,8 +9,8 @@ use super::c_api::{self, GtrFn, HierFn};
 use super::rows_write::row_write;
 use super::state::{STATE, stage_set};
 use super::types::{
-    AlignedMatrix, Matrix, Mode, NEAR_METRES, SITE_CREATE, SITE_GREET, SITE_NPC, SITES, VIEW_ACTIVE_BIT,
-    row_kind,
+    AlignedMatrix, Matrix, Mode, NEAR_METRES, SITE_CREATE, SITE_GREET, SITE_NAV_SHIP, SITE_NPC, SITES,
+    VIEW_ACTIVE_BIT, row_kind,
 };
 
 /// The gate's boot phase of admitted steps.
@@ -151,7 +151,12 @@ pub fn call_resolve(call: &Call, context: &Context) -> Address {
         count(&STATE.counts.outside);
         return native(context, call);
     }
-    if call.flag & 0xff != 0 || call.a.is_null() || call.b.is_null() || call.a == call.b || call.out.is_null()
+    // NavCtrl::slot33 passes flag=1 (b is known ancestor) on nav_ship; compose via live chain anyway.
+    if ((call.flag & 0xff != 0) && !(site == SITE_NAV_SHIP && (call.flag & 0xff) == 1))
+        || call.a.is_null()
+        || call.b.is_null()
+        || call.a == call.b
+        || call.out.is_null()
     {
         count(&STATE.counts.trivial);
         return native(context, call);

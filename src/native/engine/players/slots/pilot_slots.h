@@ -105,6 +105,7 @@
 #include "players/slots/pilot_slots/hud_events.h"
 #include "players/slots/pilot_slots/controller_end.h"
 #include "players/slots/pilot_slots/hooks_state.h"
+#include "players/slots/pilot_slots/cockpit_active.h"
 #include "players/slots/pilot_slots/lifecycle_state.h"
 /* After teardown, put back the seated player's own fields without reading the old parent.
  * Release our reference. Another holder can keep the player alive. */

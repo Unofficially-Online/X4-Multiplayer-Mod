@@ -15,6 +15,24 @@ static void *ptf_invoke_native(ptf_hier_fn native, ptf_frame_fn frame_native, vo
     }
     return native(a, out, b, flag);
 }
+/* Non-zero linear velocity in a 0x3df3f0 velocity block (lin[4], ang[4]). */
+static int ptf_vel_nonzero(const float *vel) {
+    return vel && (vel[0] != 0.0f || vel[1] != 0.0f || vel[2] != 0.0f);
+}
+/* Forward-rotate linear velocity by m's 3x3 basis (matching 0x3df3f0's x != a loop). */
+static void ptf_rotate_vel(float *v, const float *m) {
+    const float x = v[0], y = v[1], z = v[2];
+    for (unsigned k = 0; k < 3; k++) {
+        v[k] = x * m[4 + k] + y * m[8 + k] + z * m[12 + k];
+    }
+}
+/* Inverse-rotate linear velocity by tb's 3x3 basis (matching 0x3df3f0's b -> c inverse). */
+static void ptf_inv_rotate_vel(float *v, const float *tb) {
+    const float x = v[0], y = v[1], z = v[2];
+    for (unsigned j = 0; j < 3; j++) {
+        v[j] = x * tb[4 + 4 * j] + y * tb[5 + 4 * j] + z * tb[6 + 4 * j];
+    }
+}
 /* A dock site's call, the chain known to reach to (agent: it holds an Agent's object): X4's hierarchy walk.
  * b is the caller's original frame argument (may be NULL for single-link local transforms); to is the resolved
  * non-null target frame passed to walk. */
@@ -29,14 +47,26 @@ static void *ptf_dock_core(unsigned site, void *a, float *out, void *b, void *to
         InterlockedIncrement64(&ptf_failures);
         return ptf_invoke_native(native, frame_native, a, out, vel, b, flag, include_vel);
     }
-    __declspec(align(16)) float sim[16];
+    static const float identity[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    __declspec(align(16)) float sim[16], pa_mat[16];
     memcpy(sim, out, sizeof(sim));
     void *from = a, *target = to;
+    unsigned char *parent_a = NULL;
+    const int rot_vel = site >= PTF_SITE_AVOID && ptf_mode != PTF_OBSERVE && ptf_vel_nonzero(vel) &&
+                        read_local((const unsigned char *)a + PTF_PARENT, &parent_a, 8) && parent_a &&
+                        (void *)parent_a != to;
+    if (rot_vel) {
+        memcpy(pa_mat, identity, sizeof(pa_mat));
+    }
     int ok = 1;
     const ptf_walk_fn walk = ptf_walk_native ? ptf_walk_native : (ptf_walk_fn)(void *)(X4P(PTF_WALK));
     ++ptf_dock_depth;
     __try {
         walk(sim, NULL, &from, &target);
+        if (rot_vel) {
+            void *pfrom = parent_a, *pto = to;
+            walk(pa_mat, NULL, &pfrom, &pto);
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ok = 0;
     }
@@ -69,6 +99,9 @@ static void *ptf_dock_core(unsigned site, void *a, float *out, void *b, void *to
     *outcome = PTF_OUT_DIVERTED;
     InterlockedIncrement64(&ptf_diverted);
     memcpy(out, sim, sizeof(sim));
+    if (rot_vel) {
+        ptf_rotate_vel(vel, pa_mat);
+    }
     if (object) {
         ptf_row(site, a, b, object, ctrl_vt, time, sim, NULL, 0, 0);
     }
@@ -142,9 +175,15 @@ static void *ptf_dock_sibling_core(unsigned site, unsigned char *a, float *out, 
         return ptf_invoke_native(native, frame_native, a, out, vel, b, flag, include_vel);
     }
     static const float identity[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-    __declspec(align(16)) float ta[16], tb[16], sim[16];
+    __declspec(align(16)) float ta[16], tb[16], sim[16], pa_mat[16];
     memcpy(ta, out, sizeof(ta));
     memcpy(tb, identity, sizeof(tb));
+    const int do_vel = site >= PTF_SITE_AVOID && ptf_mode != PTF_OBSERVE && ptf_vel_nonzero(vel);
+    unsigned char *parent_a = NULL;
+    const int rot_pa = do_vel && a != c && read_local(a + PTF_PARENT, &parent_a, 8) && parent_a && parent_a != c;
+    if (rot_pa) {
+        memcpy(pa_mat, identity, sizeof(pa_mat));
+    }
     int ok = 1;
     const ptf_walk_fn walk = ptf_walk_native ? ptf_walk_native : (ptf_walk_fn)(void *)(X4P(PTF_WALK));
     ++ptf_dock_depth;
@@ -152,6 +191,10 @@ static void *ptf_dock_sibling_core(unsigned site, unsigned char *a, float *out, 
         if (a != c) {
             void *from = a, *to = c;
             walk(ta, NULL, &from, &to);
+        }
+        if (rot_pa) {
+            void *from = parent_a, *to = c;
+            walk(pa_mat, NULL, &from, &to);
         }
         if (b != c) {
             void *from = b, *to = c;
@@ -191,6 +234,14 @@ static void *ptf_dock_sibling_core(unsigned site, unsigned char *a, float *out, 
     InterlockedIncrement64(&ptf_diverted);
     InterlockedIncrement64(&ptf_siblings);
     memcpy(out, sim, sizeof(sim));
+    if (do_vel) {
+        if (rot_pa) {
+            ptf_rotate_vel(vel, pa_mat);
+        }
+        if (b != c) {
+            ptf_inv_rotate_vel(vel, tb);
+        }
+    }
     if (object) {
         ptf_row(site, a, b, object, ctrl_vt, time, sim, NULL, 0, 0);
     }

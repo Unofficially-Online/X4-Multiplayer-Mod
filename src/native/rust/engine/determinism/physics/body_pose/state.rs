@@ -35,6 +35,8 @@ pub struct State {
     pub refs: Flag,
     /// Both pathing tests are ours, so the original-byte view covers them (UI thread; any thread reads it).
     pub refs_done: Flag,
+    /// NavigationController::vfunc33 inline fixes (live zone walk + collision layer) are ours.
+    pub nav_done: Flag,
     /// The stubs' page near the image, allocated once at the first arming, never freed by the module.
     pub page: Cell<Option<CodePage<PAGE_BYTES>>>,
     /// Where arming or the last failure stopped, for the status row (also written by the calling threads).
@@ -115,6 +117,7 @@ pub static STATE: State = State {
     refs_bytes: ActiveBytes { original: Cell::new(REFS_ORIGINAL), patched: Cell::new(REFS_PATCHED) },
     refs: Flag::new(false),
     refs_done: Flag::new(false),
+    nav_done: Flag::new(false),
     page: Cell::new(None),
     stage: Cell::new(CText::of(c"idle")),
     counts: Counts {

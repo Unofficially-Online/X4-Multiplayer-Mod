@@ -119,6 +119,80 @@
         char text[4096];
         assert(mpp_status(text, sizeof(text)) > 0 && strstr(text, " courses=9"));
     }
+    /* Issue #38 Bug 1: U::Mission::NotifyRemoved suppresses another slot's completion/failure/aborted HUD banner. */
+    {
+        const unsigned depth_was = mpp_depth;
+        const uint64_t owned_p2 = 82u, unowned = 84u;
+        tmo_local_slot = 1;
+        assert(!mpp_remove_notify_keep(&owned_p2)); /* P2's mission suppressed on Client 1 */
+        assert(mpp_remove_notify_keep(&unowned)); /* shared unowned mission shown on Client 1 */
+        tmo_local_slot = 2;
+        assert(mpp_remove_notify_keep(&owned_p2)); /* P2's mission shown on Client 2 */
+        assert(mpp_remove_notify_keep(&unowned)); /* shared unowned mission shown on Client 2 */
+        /* Fallback to mpp_show_slot() when mission_owner is 0 inside slot 2's owned frame. */
+        pstk_scope_slot = 2;
+        mpp_depth = 1;
+        tmo_local_slot = 1;
+        assert(!mpp_remove_notify_keep(&unowned));
+        tmo_local_slot = 2;
+        assert(mpp_remove_notify_keep(&unowned));
+        pstk_scope_slot = 0;
+        mpp_depth = depth_was;
+    }
+    /* Issue #38 Bug 3: Guidance.NearComponent's 3s delayed actions enter via mpp_sched_actions with
+     * script_rng_current == NULL. mpp_a1_enter_cue recognizes the static Guidance cue (definition == 0),
+     * puts Client 2's course active so RemoveMission fires SetActiveMission, and refreshes the local HUD
+     * when X4's activate="previous" picks a foreign mission instead of mpp_display(m, 2). */
+    {
+        static _Alignas(16) unsigned char fake_near[0x200], fake_script[0x80];
+        memset(fake_near, 0, sizeof(fake_near));
+        memset(fake_script, 0, sizeof(fake_script));
+        {
+            const uintptr_t script_ptr = (uintptr_t)fake_script;
+            const uint64_t len = 8, cap = 15;
+            memcpy(fake_near + UIMIS_DEFINITION_MODULE, &script_ptr, 8); /* definition == 0: static cue */
+            memcpy(fake_script + UIMIS_MODULE_NAME, "Guidance", 9);
+            memcpy(fake_script + UIMIS_MODULE_NAME + X4_OFF_STD_STRING_SIZE, &len, 8);
+            memcpy(fake_script + UIMIS_MODULE_NAME + X4_OFF_STD_STRING_CAPACITY, &cap, 8);
+        }
+        memcpy(manager + UIMIS_MISSIONS, three, 16);
+        script_rng_current = NULL;
+        tmo_local_slot = 2;
+        mpp_a1_known = 1;
+        mpp_active[1] = 83;
+        mpp_active[2] = 0;
+        mpp_course[2] = 84;
+        mpp_course_base[2] = 0;
+        mpp_a1_left = 83;
+        TMO_SET(83, 1);
+        tmo_hud_refreshes = 0;
+        mpp_hud_refresh_test = tmo_hud_refresh;
+        c = mpp_a1_enter_cue(1, fake_near);
+        assert(c == MPP_FRAME_A1 && mpp_a1_guidance && TMO_ACTIVE(84, 2));
+        /* RemoveMission removes 84 and activate="previous" picks 83 (foreign/unowned); course_keep refuses or
+         * clears 84, and HUD refreshes to Client 2's displayed mission (0). */
+        tmo_active_own_slot = 2;
+        tmo_active_own_id = 82;
+        mpp_active_own_test = tmo_active_own;
+        memcpy(manager + UIMIS_MISSIONS, two, 16);
+        TMO_SET(83, 1);
+        mpp_a1_leave();
+        assert(!mpp_course[2] && mpp_active[1] == 83 && TMO_ACTIVE(83, 1) && tmo_hud_refreshes == 1);
+        /* When RemoveMission clears active to 0 and Client 2 has no underlying mission (display == 0 == now),
+         * X4 already posted SetActiveMission(0) so no redundant refresh is triggered. */
+        memcpy(manager + UIMIS_MISSIONS, three, 16);
+        mpp_course[2] = 84;
+        mpp_course_base[2] = 0;
+        tmo_hud_refreshes = 0;
+        c = mpp_a1_enter_cue(1, fake_near);
+        assert(c == MPP_FRAME_A1 && mpp_a1_guidance && TMO_ACTIVE(84, 2));
+        memcpy(manager + UIMIS_MISSIONS, two, 16);
+        TMO_SET(0, 0);
+        mpp_a1_leave();
+        assert(!mpp_course[2] && mpp_active[1] == 83 && TMO_ACTIVE(83, 1) && tmo_hud_refreshes == 0);
+        mpp_active_own_test = NULL;
+        mpp_hud_refresh_test = NULL;
+    }
     mpp_course_test = NULL;
     mpp_mission_owner_test = NULL;
     mpp_local_slot_test = NULL;

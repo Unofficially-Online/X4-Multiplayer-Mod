@@ -712,6 +712,7 @@ class LobbyGame:
                 return False
             self.files = files
             self.form = form
+            self.log_extensions()
             self.log(f'lobby: X4 pid {self.proc.pid} takes the session {overlay.name} in place: no restart')
             rejoin.resync_step(self.log, 'in_place')
             return True
@@ -923,6 +924,11 @@ class LobbyGame:
             overlay = Path(overlay)
             try:
                 why = self.refusal(overlay, seed)
+                if why is None and snapshot is not None:
+                    if self.leave_out(Form(overlay, Path(snapshot), clients)) != self.leave:
+                        why = "the session's save was made with other DLCs than this X4 runs"
+                if why is None and mods.key() != self.mods_key:
+                    why = "the game's mods are not the ones this X4 started with"
             except Exception as error:   # noqa: BLE001 - any failure: the hot join's own X4, said
                 why = f'the joiner\'s overlay could not be read ({type(error).__name__}: {error})'
             if why is not None:
@@ -948,6 +954,7 @@ class LobbyGame:
                 return False
             self.files = files
             self.form = Form(overlay, Path(snapshot) if snapshot is not None else None, clients)
+            self.log_extensions()
             self.log(f'lobby: X4 pid {self.proc.pid} plays the drop-in slot {slot} in place: no restart')
             return True
 
@@ -1037,7 +1044,7 @@ class LobbyGame:
             self.log(f'lobby: {profile.last_note}')
         # the extensions this X4 loads (its view's: the DLCs, ours, the game's mods; nothing else of the X4 folder): a
         # report's summary compares this row between the players (reportsummary GAME_EXTENSIONS_ROW), not the X4 folder's
-        self.log(GAME_EXTENSIONS_ROW + ', '.join(sorted(p.name for p in extensions.iterdir()) if extensions.is_dir() else []))
+        self.log_extensions()
         preview =bool(getattr(self.o, 'page_preview', None))
         # as before a play client's start: another session's launcher client may hold X4's instance mutex (one started
         # a moment ago, or one whose launcher keeps it), and X4 would then say "Game is already running" and quit (3 Dec:
@@ -1050,6 +1057,15 @@ class LobbyGame:
         if getattr(self.o, 'display', None) or preview:
             place_window(proc, self.o, keep_focus_away=preview)
         return proc
+
+    def log_extensions(self):
+        """Record the exact extensions exposed by this X4's view (called on launch and in-place takes so resync rounds
+        keep session.extensions in summary.json) and warn loudly if any unexpected extension leaked into the view."""
+        exts = mods.view_extensions(self.view)
+        self.log(GAME_EXTENSIONS_ROW + ', '.join(exts))
+        unexpected = mods.unexpected_view_extensions(self.view)
+        if unexpected:
+            self.log(f'lobby: WARNING unexpected extension(s) in view (not part of active game mods): {", ".join(unexpected)}')
 
     def wait_start_menu(self):
         session.wait_for_log(self.log_path, 'Entering startmenu', self.proc, getattr(self, 'start_wait', START_MENU_WAIT_S))

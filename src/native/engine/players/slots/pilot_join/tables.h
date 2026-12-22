@@ -167,6 +167,9 @@ static int pjoin_tables_state(char *out, size_t capacity, uint64_t t) {
     }
     pjoin_pk_pack();
     pjoin_pctl_pack();
+    if (!pjoin_ofd_pack()) {
+        return 0;
+    }
     int n = snprintf(out, capacity, "v1/t%llx", (unsigned long long)t);
     for (unsigned b = 0; n > 0 && (size_t)n < capacity && b < PJOIN_BLOBS; b++) {
         n += snprintf(out + n, capacity - (size_t)n, "|%s=", pjoin_blobs[b].name);
@@ -234,6 +237,17 @@ static int pjoin_tables_state(char *out, size_t capacity, uint64_t t) {
             return 0;
         }
     }
+    for (unsigned k = 2; n > 0 && (size_t)n < capacity && k <= PILOT_SLOTS; k++) {
+        if (!pjoin_ofd_count[k] || pjoin_ofd_count[k] > PJOIN_OFD_MAX) {
+            continue;
+        }
+        n += snprintf(out + n, capacity - (size_t)n, "|ofd%u=", k);
+        if (n <= 0 || (size_t)n >= capacity ||
+            (n = pjoin_hex_raw(out, capacity, n, (const unsigned char *)pjoin_ofd[k],
+                               pjoin_ofd_count[k] * sizeof(pjoin_ofd_entry))) < 0) {
+            return 0;
+        }
+    }
     if (n > 0 && (size_t)n < capacity && (n = pjoin_m5_put(out, capacity, n, t)) < 0) {
         return 0; /* R5 */
     }
@@ -278,6 +292,7 @@ static int pjoin_tables_parse(const char *text) {
     unsigned seen = 0;
     memset(pjoin_store_rx_len, 0, sizeof(pjoin_store_rx_len));
     memset(pjoin_first_rx_len, 0, sizeof(pjoin_first_rx_len));
+    memset(pjoin_ofd_rx_count, 0, sizeof(pjoin_ofd_rx_count));
     memset(pjoin_pstk_ring, 0, sizeof(pjoin_pstk_ring));
     memset(pjoin_pilot_ring, 0, sizeof(pjoin_pilot_ring));
     pjoin_m5_reset();
@@ -342,6 +357,25 @@ static int pjoin_tables_parse(const char *text) {
                 return 0;
             }
             pjoin_first_rx_len[k] = (unsigned)(end - value) / 2;
+        } else if (eq - name >= 3 && !memcmp(name, "ofd", 3)) {
+            unsigned k = 0;
+            int valid = eq > name + 3;
+            for (const char *p = name + 3; p < eq; p++) {
+                if (*p < '0' || *p > '9' || k > PILOT_SLOTS) {
+                    valid = 0;
+                    break;
+                }
+                k = k * 10u + (unsigned)(*p - '0');
+            }
+            const size_t chars = (size_t)(end - value);
+            if (!valid || k < 2 || k > PILOT_SLOTS || pjoin_ofd_rx_count[k] || !chars ||
+                chars % (2 * sizeof(pjoin_ofd_entry)) ||
+                chars / (2 * sizeof(pjoin_ofd_entry)) > PJOIN_OFD_MAX ||
+                !pjoin_hex_get(value, chars, (unsigned char *)pjoin_ofd_rx[k], chars / 2)) {
+                pjoin_resume_why = "state_ofd";
+                return 0;
+            }
+            pjoin_ofd_rx_count[k] = (unsigned)(chars / (2 * sizeof(pjoin_ofd_entry)));
         } else {
             unsigned k = 0;
             if (sscanf(name, "store%u=", &k) != 1 || k < 2 || k > PILOT_SLOTS || pjoin_store_rx_len[k] ||

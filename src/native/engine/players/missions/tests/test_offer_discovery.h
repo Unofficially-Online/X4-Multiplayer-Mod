@@ -158,9 +158,11 @@ static void test_offer_discovery(void) {
     const int armed_was = mpp_armed, installed_was = ofd_installed;
     mpp_armed = 1;
     ofd_installed = 1;
-    unsigned char patched_was[5];
+    unsigned char patched_was[5], map_patched_was[OFD_MAP_PATCH];
     memcpy(patched_was, ofd_patched, 5);
+    memcpy(map_patched_was, ofd_map_patched, OFD_MAP_PATCH);
     memcpy(ofd_patched, X4P(OFD_FN), 5); /* the entry is "ours" */
+    memcpy(ofd_map_patched, X4P(OFD_MAP_SITE), OFD_MAP_PATCH);
     ofd_asked = ofd_own = ofd_passes = ofd_listed_count = ofd_refused = 0;
     ofd_depth = 0;
     unsigned char *players_was[PILOT_SLOTS + 1];
@@ -254,6 +256,31 @@ static void test_offer_discovery(void) {
     InterlockedExchange(&rid_probe_frame, 1);
     assert(ofd_entry(a1) == 1); /* canonical probe frame sees all offers identically */
     InterlockedExchange(&rid_probe_frame, 0);
+    /* Accepted-mission HoloMap filter (ofd_map_mission, issue #36): hides foreign accepted missions during
+     * local presentation (both host and guest) while leaving own, unowned, sim-scoped, and probe frames untouched. */
+    assert(ofd_map_mission(NULL) == NULL);
+    stats.slot = 1;
+    tofd_owner_of_a1 = 3;
+    assert(ofd_map_mission(a1) == NULL); /* host hides slot 3's accepted mission */
+    tofd_owner_of_a1 = 1;
+    assert(ofd_map_mission(a1) == a1); /* host sees own accepted mission */
+    tofd_owner_of_a1 = 0;
+    assert(ofd_map_mission(a1) == a1); /* host sees unowned accepted mission */
+    pres_slot = 3;
+    InterlockedExchange(&pres_open, 1);
+    tofd_owner_of_a1 = 1;
+    assert(ofd_map_mission(a1) == NULL); /* guest 3 hides slot 1's accepted mission */
+    tofd_owner_of_a1 = 3;
+    assert(ofd_map_mission(a1) == a1); /* guest 3 sees own accepted mission */
+    tofd_owner_of_a1 = 1;
+    pstk_scope_slot = 3;
+    assert(ofd_map_mission(a1) == a1); /* simulation scope stays unfiltered */
+    pstk_scope_slot = 0;
+    InterlockedExchange(&rid_probe_frame, 1);
+    assert(ofd_map_mission(a1) == a1); /* canonical probe frame stays unfiltered */
+    InterlockedExchange(&rid_probe_frame, 0);
+    InterlockedExchange(&pres_open, 0);
+    pres_slot = 0;
     stats.slot = 0;
     tofd_forget();
     tofd_owner_of_a1 = 8;
@@ -311,6 +338,7 @@ static void test_offer_discovery(void) {
     ofd_why = "off";
     assert(!ofd_install() && !strcmp(ofd_why, "pins") && ofd_intact());
     memcpy(ofd_patched, patched_was, 5);
+    memcpy(ofd_map_patched, map_patched_was, OFD_MAP_PATCH);
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         pslots[k].player = players_was[k];
     }
@@ -344,8 +372,12 @@ static void test_offer_discovery_native_image(const char *path) {
     X4P(OFD_ADD + 0x10)[0] ^= 1;
     assert(!ofd_pins());
     X4P(OFD_ADD + 0x10)[0] ^= 1;
+    X4P(OFD_MAP_LOOP + 0x10)[0] ^= 1;
+    assert(!ofd_pins());
+    X4P(OFD_MAP_LOOP + 0x10)[0] ^= 1;
     ofd_why = "off";
-    assert(ofd_install() && ofd_installed && ofd_intact() && X4P(OFD_FN)[0] == 0xe9);
+    assert(ofd_install() && ofd_installed && ofd_intact() && X4P(OFD_FN)[0] == 0xe9 &&
+           X4P(OFD_MAP_SITE)[0] == 0xe8 && X4P(OFD_MAP_SITE)[5] == 0x66 && X4P(OFD_MAP_SITE)[6] == 0x90);
     {
         static _Alignas(16) unsigned char entry[UIMIS_OFFER_SIZE];
         memset(entry, 0, sizeof(entry));
@@ -359,8 +391,12 @@ static void test_offer_discovery_native_image(const char *path) {
     X4P(OFD_FN + 1)[0] ^= 1;
     assert(!ofd_intact());
     X4P(OFD_FN + 1)[0] ^= 1;
+    X4P(OFD_MAP_SITE + 1)[0] ^= 1;
+    assert(!ofd_intact());
+    X4P(OFD_MAP_SITE + 1)[0] ^= 1;
     ofd_restore();
-    assert(!ofd_installed && !memcmp(X4P(OFD_FN), ofd_head, OFD_HEAD) && ofd_pins());
+    assert(!ofd_installed && !memcmp(X4P(OFD_FN), ofd_head, OFD_HEAD) &&
+           !memcmp(X4P(OFD_MAP_SITE), ofd_map_head, OFD_MAP_PATCH) && ofd_pins());
     ofd_asked = ofd_own = 0;
     ofd_why = "off";
     VirtualFree(image, 0, MEM_RELEASE);

@@ -6,11 +6,18 @@
  * recycles. Recursive critical section. */
 static uint64_t rid_remove_call(rid_remove_fn original, void *map, uint64_t id) {
     const uint32_t slot = (uint32_t)id & 0x1ffffffu;
-    if (InterlockedCompareExchange(&rid_removes_on, 0, 0) && rid_sealed && slot && map == (void *)rid_map()) {
+    const int is_rid_map = (map == (void *)rid_map());
+    if (InterlockedCompareExchange(&rid_removes_on, 0, 0) && rid_sealed && slot && is_rid_map) {
         rid_remove_note(id, __builtin_return_address(0));
     }
-    if (!InterlockedCompareExchange(&rid_active, 0, 0) || !slot || map != (void *)rid_map()) {
-        return original(map, id);
+    if (!InterlockedCompareExchange(&rid_active, 0, 0) || !slot || !is_rid_map) {
+        uint64_t removed = original(map, id);
+#ifdef CREATED_REMOVED_TRACKING
+        if ((removed & 0xffu) && is_rid_map) {
+            created_note_remove(id);
+        }
+#endif
+        return removed;
     }
     CRITICAL_SECTION *lock = (CRITICAL_SECTION *)((unsigned char *)map + 0x10);
     EnterCriticalSection(lock);
@@ -45,6 +52,11 @@ static uint64_t rid_remove_call(rid_remove_fn original, void *map, uint64_t id) 
         }
     }
     LeaveCriticalSection(lock);
+#ifdef CREATED_REMOVED_TRACKING
+    if (removed & 0xffu) {
+        created_note_remove(id);
+    }
+#endif
     return removed;
 }
 static uint64_t rid_remove(void *map, uint64_t id) {

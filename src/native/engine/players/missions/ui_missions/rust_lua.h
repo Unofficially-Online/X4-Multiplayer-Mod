@@ -37,3 +37,7 @@ int x4uimis_lua_ui_missions_rows(lua_State *L);
 static int lua_ui_missions_rows(lua_State *L) {
     return x4uimis_lua_ui_missions_rows(L);
 }
+int x4uimis_lua_raw_mission_offers(lua_State *L);
+static int lua_raw_mission_offers(lua_State *L) {
+    return x4uimis_lua_raw_mission_offers(L);
+}

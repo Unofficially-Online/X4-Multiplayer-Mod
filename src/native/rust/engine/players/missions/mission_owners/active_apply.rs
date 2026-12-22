@@ -74,17 +74,17 @@ pub fn mission_present(m: Address, id: u64) -> bool {
     false
 }
 
-/// This MD cue is of the script module with this name (its definition's module, as uimis_cue_check reads it)
-/// (mpp_cue_of_module).
-fn cue_of_module(cue_at: Address, module_name: &[u8]) -> bool {
+/// This MD cue is of the script module with this name (its definition's module, or the cue itself for static
+/// cues whose definition field is 0) (mpp_cue_of_module).
+pub fn cue_of_module(cue_at: Address, module_name: &[u8]) -> bool {
     if cue_at.is_null() {
         return false;
     }
-    let definition = match cue_at.offset(cue::DEFINITION).read::<u64>() {
-        Some(definition) if definition != 0 => definition,
-        _ => return false,
+    let Some(raw_def) = cue_at.offset(cue::DEFINITION).read::<u64>() else {
+        return false;
     };
-    let module = match Address::new(definition as usize).offset(cue::MD_SCRIPT).read::<u64>() {
+    let definition = if raw_def != 0 { raw_def as usize } else { cue_at.value() };
+    let module = match Address::new(definition).offset(cue::MD_SCRIPT).read::<u64>() {
         Some(module) if module != 0 => module,
         _ => return false,
     };
@@ -304,4 +304,53 @@ pub fn active_leave(k: u32, keep: bool) {
         }
     }
     active_put(m, STATE.active_saved.get());
+}
+
+/// Pure ownership decision for `U::Mission::NotifyRemoved` (Bug 1: suppress another slot's banner).
+pub(crate) fn should_show_remove_notify(armed: bool, own_slot: u32, mission_owner: u32, show_slot: u32) -> bool {
+    if !armed || own_slot == 0 || own_slot > SLOTS_U32 {
+        return true;
+    }
+    let owner = if mission_owner != 0 { mission_owner } else { show_slot };
+    owner == 0 || owner == own_slot
+}
+
+/// True when `U::Mission::NotifyRemoved` should show its HUD banner on this client (`mpp_remove_notify_keep`).
+pub fn remove_notify_keep(mission: Address) -> bool {
+    let armed = c_api::armed() != 0;
+    let own = if let Some(test) = STATE.local_slot_test.get() { test() } else { c_api::stats_slot() };
+    let owner = if !mission.is_null() {
+        sample_u64(mission).filter(|&id| id != 0).map_or(0, mission_owner)
+    } else {
+        0
+    };
+    let show = if owner != 0 { 0 } else { super::frames_resolve::show_slot() };
+    should_show_remove_notify(armed, own, owner, show)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_show_remove_notify;
+
+    #[test]
+    fn remove_notify_filters_foreign_owned_and_upkeep_missions() {
+        // Client 2's upkeep mission (owner=2) completes: suppressed on Client 1, shown on Client 2.
+        assert!(!should_show_remove_notify(true, 1, 2, 2));
+        assert!(should_show_remove_notify(true, 2, 2, 2));
+        // Even if the removal runs from an unowned frame (show_slot=0), mission_owner=2 still suppresses on P1.
+        assert!(!should_show_remove_notify(true, 1, 2, 0));
+        assert!(should_show_remove_notify(true, 2, 2, 0));
+        // If mission_owner is 0 (already pruned), fallback to show_slot=2 still suppresses on P1.
+        assert!(!should_show_remove_notify(true, 1, 0, 2));
+        assert!(should_show_remove_notify(true, 2, 0, 2));
+        // Client 1's own mission (owner=1): shown on Client 1, suppressed on Client 2.
+        assert!(should_show_remove_notify(true, 1, 1, 1));
+        assert!(!should_show_remove_notify(true, 2, 1, 1));
+        // Shared unowned coop mission (owner=0, show_slot=0): shown on every client.
+        assert!(should_show_remove_notify(true, 1, 0, 0));
+        assert!(should_show_remove_notify(true, 2, 0, 0));
+        // Unarmed or single-player (own_slot=0): never suppressed.
+        assert!(should_show_remove_notify(false, 1, 2, 2));
+        assert!(should_show_remove_notify(true, 0, 2, 2));
+    }
 }

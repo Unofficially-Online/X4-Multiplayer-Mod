@@ -366,12 +366,19 @@ static void test_faction_present(void) {
     fpres_swaps = fpres_refused = fpres_changed = fpres_broken = 0;
     fpres_why = "-";
     assert(!fpres_enter(2) && !fpres_open && !fpres_swaps);
+    assert(!fpres_needs_scope(2)); /* unarmed */
     fpres_armed = 1;
+    assert(!fpres_needs_scope(0) && !fpres_needs_scope(1) && !fpres_needs_scope(3));
+    assert(fpres_needs_scope(2) == 1); /* split-company: slot 2's faction differs from player 1's */
+    tfp_slot_faction[2] = tfp_faction(0);
+    assert(!fpres_needs_scope(2)); /* coop: slot 2 shares player 1's faction */
+    tfp_slot_faction[2] = tfp_faction(1);
     assert(!fpres_enter(1) && !fpres_open && !fpres_refused && !memcmp(before, tfp_arena, sizeof(before)));
     /* Slot 2 with its own faction: "player" finds it, it is g_PlayerFaction, the simulation's one is kept for the
      * modules that ask (the faction family, the player settings, the research owner). */
     assert(fpres_enter(2) == 1 && fpres_open && tfp_cell == tfp_faction(1) &&
            fpres_canonical == tfp_faction(0) && fpres_swaps == 1);
+    assert(fpres_needs_scope(2) == 1); /* still true while open (compares against canonical player) */
     assert(fpres_find(anchor, fpres_hash("player")) == tfp_node(1) && fpres_named(tfp_faction(1), "player") &&
            fpres_named(tfp_faction(0), "x4lan_player2"));
     assert(!fpres_enter(2) && fpres_swaps == 1); /* open already */

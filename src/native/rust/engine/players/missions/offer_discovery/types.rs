@@ -30,6 +30,16 @@ pub const HEAD_BYTES: [u8; HEAD] = [0x48, 0x89, 0x5c, 0x24, 0x08, 0x57];
 pub const STUB: usize = 0x00;
 /// On the page: the entry's first instructions, then the jump back into X4 (OFD_TRAMPOLINE).
 pub const TRAMPOLINE: usize = 0x20;
+/// UniverseMapBehavior's accepted-mission loop site (9.00 RVA): `lea r15,[rdi+r8]; test r15,r15` (OFD_MAP_SITE).
+pub const MAP_SITE: u32 = 0x0dd_9eb4;
+/// Bytes overwritten at `MAP_SITE` (`call rel32; nop2`, OFD_MAP_PATCH).
+pub const MAP_PATCH: usize = 7;
+/// Original bytes at `MAP_SITE` (`lea r15,[rdi+r8]; test r15,r15`, ofd_map_head).
+pub const MAP_HEAD_BYTES: [u8; MAP_PATCH] = [0x4e, 0x8d, 0x3c, 0x07, 0x4d, 0x85, 0xff];
+/// On the page: the called stub for `MAP_SITE` -> `ofd_map_mission` (OFD_MAP_STUB).
+pub const MAP_STUB: usize = 0x60;
+/// Length of the `MAP_STUB` machine code in bytes (OFD_MAP_STUB_SIZE).
+pub const MAP_STUB_SIZE: usize = 31;
 /// Offers in the manager's list at most (OFD_OFFERS_MAX).
 pub const OFFERS_MAX: usize = 4096;
 /// Ticks between two passes: one second (OFD_PERIOD).

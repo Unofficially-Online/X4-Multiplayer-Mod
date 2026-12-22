@@ -105,6 +105,24 @@ pub fn tick() {
     }
 }
 
+/// Pure predicate for `needs_scope`: true when `faction_present` is armed, `slot >= 2`, and `slot`'s own faction
+/// is distinct from the simulation's canonical player faction (split-company / factions mode).
+pub(super) fn needs_scope_with(armed: bool, slot: u32, own: Address, player: Address) -> bool {
+    armed && slot >= 2 && !own.is_null() && !player.is_null() && own.value() != player.value()
+}
+
+/// True when `slot` has its own faction distinct from the simulation's canonical player faction (split-company /
+/// factions mode), so `GameRender` must run inside `fpres_enter(slot)` on the frame thread rather than on a
+/// `pres_hooks` helper thread that cannot swap process-global `g_PlayerFaction` (fpres_needs_scope).
+pub fn needs_scope(slot: u32) -> bool {
+    if !STATE.armed.is_set() || slot < 2 {
+        return false;
+    }
+    let own = c_api::slot_faction(slot);
+    let player = Address::new(super::answers_resolve::true_player().value());
+    needs_scope_with(true, slot, own, player)
+}
+
 /// In pres_enter, last: the slot's faction in the player faction's place; true when it is (fpres_enter).
 pub fn enter(slot: u32) -> bool {
     if STATE.armed.is_set() && x4::os::thread_id() == c_api::ui_thread() {
@@ -225,4 +243,29 @@ pub fn sim_leave() {
     c_api::set_sim_slot(0);
     c_api::set_sim_saved(Opaque::NULL);
     c_api::research_view_leave(k);
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Address;
+
+    use super::needs_scope_with;
+
+    /// `needs_scope_with` returns true only for armed split-company Client 2+ slots whose faction differs from
+    /// Player 1's canonical faction (never for Client 1, coop mode, unarmed, or missing factions).
+    #[test]
+    fn needs_scope_distinguishes_factions_mode_from_coop_and_host() {
+        let p1 = Address::new(0x1000_0000);
+        let p2 = Address::new(0x2000_0000);
+
+        assert!(!needs_scope_with(false, 2, p2, p1));
+        assert!(!needs_scope_with(true, 0, p2, p1));
+        assert!(!needs_scope_with(true, 1, p1, p1));
+        assert!(!needs_scope_with(true, 1, p2, p1));
+        assert!(!needs_scope_with(true, 2, p1, p1));
+        assert!(!needs_scope_with(true, 2, Address::NULL, p1));
+        assert!(!needs_scope_with(true, 2, p2, Address::NULL));
+        assert!(needs_scope_with(true, 2, p2, p1));
+        assert!(needs_scope_with(true, 3, p2, p1));
+    }
 }

@@ -72,6 +72,7 @@ RECENT_SWITCH = 'X4LS_RESTART_RECENT_S'  # test rigs: another RECENT_S (laptop_r
 
 SYNCVIEW_OUT = re.compile(r'SYNCVIEW_OUT first=(\d+)')
 RELAY_DESYNC = re.compile(r'NATIVE_GATE DESYNC tick=(\d+) .*?first=(\d+)')
+RELAY_EXT_MISMATCH = re.compile(r'NATIVE_GATE (?:EXTENSIONS_MISMATCH|DESYNC_CAUSE)\b.*?\breason=([^\r\n]+)')
 DESYNC_SLOTS = re.compile(r'\bslots=([0-9,]+)')
 DESYNC_ACTIVE = re.compile(r'\bactive=(\d+)')
 DESYNC_HOST_OUTLIER = re.compile(r'\bhost_outlier=1\b')
@@ -761,6 +762,7 @@ class Watch:
         self.save_retries = 0    # host: count of X4 save refusal / retry notices during this resync
         self.word_at = None      # join: the clock of the relay's '1' (the host's resync under way: its seconds on the page)
         self.word_said = None    # join: the seconds the page was last told (every WORD_TELL_S)
+        self.mod_mismatch = None # plain-English Workshop/mod mismatch reason from relay (EXTENSIONS_MISMATCH / DESYNC_CAUSE)
 
     # ---- input ----
     def note_digests(self, line):
@@ -843,6 +845,9 @@ class Watch:
             self.mark('ended')
 
     def relay_line(self, line):
+        ext_mm = RELAY_EXT_MISMATCH.search(line)
+        if ext_mm:
+            self.mod_mismatch = ext_mm.group(1).strip()
         found = RELAY_DESYNC.match(line)
         if found:
             self.split_tick = int(found.group(1))
@@ -1187,6 +1192,9 @@ class Watch:
             return f"{self.split_words()}: the game is in sync."
         if self.apart and self.apart.get('start'):
             step = f" since step {self.apart['start']}"
+        if self.mod_mismatch:
+            return (f"Out of sync{step}: {self.mod_mismatch} — this is why the game desynced. "
+                    f"Match every player's Workshop mods to the host and restart the session.")
         if why == 'manual':
             text = (f"Out of sync{step}: the players' games differ and will not come back together. Nothing restarts by "
                     f"itself: press Resync when you are ready. The game is then saved and restarted for everyone, about "

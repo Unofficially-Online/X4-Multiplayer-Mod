@@ -303,6 +303,58 @@ static void test_pilot_fire(void) {
         assert(pfire_frame_text(text, sizeof(text)) && pfire_receipt == unpolled);
         char guns[256];
         assert(pfire_guns_text(guns, sizeof(guns)) && strstr(guns, ":20:") && strstr(guns, "mindless"));
+        /* Inactive-group gun (R-N5HQ/R-JZ8E), unchecked gun in Component::children (R-L8FG/R-5U2W),
+         * and previously-seen gun after switching to an empty group / leaving the ship must all refill
+         * at the same game time on every client so the local HUD cannot advance them early. */
+        static unsigned char gun_inactive[0x400], gun_unchecked[0x400];
+        test_pfire_object(gun_inactive, 0xb5, PFIRE_WEAPON_VTABLE, ship1);
+        test_pfire_object(gun_unchecked, 0xb6, PFIRE_WEAPON_VTABLE, ship1);
+        double stale_last = 99.5, got_last = 0;
+        uint32_t stale_mag = 6, got_mag = 0;
+        memcpy(gun_inactive + PFIRE_LAST_SHOT, &stale_last, 8);
+        memcpy(gun_inactive + PFIRE_MAGAZINE, &stale_mag, 4);
+        memcpy(gun_unchecked + PFIRE_LAST_SHOT, &stale_last, 8);
+        memcpy(gun_unchecked + PFIRE_MAGAZINE, &stale_mag, 4);
+        /* Put gun_inactive in inactive primary group 0 (active is 1). */
+        static uint64_t ids_inactive[1] = {0xb5};
+        uint64_t *ia = ids_inactive, *ie = ids_inactive + 1;
+        memcpy(group1[0], &ia, 8);
+        memcpy(group1[0] + 8, &ie, 8);
+        /* Put gun_unchecked ONLY in ship1's Component::children (not in any weapon group). */
+        static unsigned char ctable[0x20], cblock[X4_COMPONENT_CHILDREN_BLOCK_SIZE];
+        static unsigned char *ckids[1];
+        ckids[0] = gun_unchecked;
+        unsigned char *kb = (unsigned char *)ckids, *ke = (unsigned char *)(ckids + 1);
+        memcpy(cblock + X4_OFF_COMPONENT_CHILDREN_BLOCK_BEGIN, &kb, 8);
+        memcpy(cblock + X4_OFF_COMPONENT_CHILDREN_BLOCK_END, &ke, 8);
+        unsigned char *bb = cblock, *be = cblock + sizeof(cblock);
+        memcpy(ctable + X4_OFF_COMPONENT_CHILDREN_BLOCKS_BEGIN, &bb, 8);
+        memcpy(ctable + X4_OFF_COMPONENT_CHILDREN_BLOCKS_END, &be, 8);
+        unsigned char *tp = ctable;
+        memcpy(ship1 + X4_OFF_COMPONENT_CHILDREN, &tp, 8);
+        assert(pfire_frame_text(text, sizeof(text)));
+        memcpy(&got_last, gun_inactive + PFIRE_LAST_SHOT, 8);
+        memcpy(&got_mag, gun_inactive + PFIRE_MAGAZINE, 4);
+        assert(got_last == 199.5 && got_mag == 20);
+        memcpy(&got_last, gun_unchecked + PFIRE_LAST_SHOT, 8);
+        memcpy(&got_mag, gun_unchecked + PFIRE_MAGAZINE, 4);
+        assert(got_last == 199.5 && got_mag == 20);
+        /* Even when slot 1 is unleased and its object changed (standing up / empty group),
+         * previously-seen gun1 still refills via the slot's remembered set. */
+        unsigned saved_leased = pfire_slots[0].leased;
+        unsigned char *saved_obj = pilot_slots[0].object;
+        pfire_slots[0].leased = 0;
+        pilot_slots[0].object = NULL;
+        memcpy(gun1 + PFIRE_LAST_SHOT, &stale_last, 8);
+        memcpy(gun1 + PFIRE_MAGAZINE, &stale_mag, 4);
+        assert(pfire_frame_text(text, sizeof(text)));
+        memcpy(&got_last, gun1 + PFIRE_LAST_SHOT, 8);
+        memcpy(&got_mag, gun1 + PFIRE_MAGAZINE, 4);
+        assert(got_last == 199.5 && got_mag == 20);
+        pfire_slots[0].leased = saved_leased;
+        pilot_slots[0].object = saved_obj;
+        memset(group1[0], 0, 16);
+        memset(ship1 + X4_OFF_COMPONENT_CHILDREN, 0, 8);
         test_pfire_clock = 0;
         last = 99.5;
         memcpy(gun1 + PFIRE_LAST_SHOT, &last, 8);

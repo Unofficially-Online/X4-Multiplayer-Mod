@@ -12,7 +12,9 @@ static void *bpose_call_using(unsigned site, void *a, float *out, void *b, uint6
         InterlockedIncrement64(&bpose_outside);
         return native(a, out, b, flag);
     }
-    if ((flag & 0xff) || !a || !b || a == b || !out) {
+    /* NavCtrl::slot33 passes flag=1 (b is known ancestor) on nav_ship; compose via live chain anyway. */
+    if (((flag & 0xff) && !(site == BPOSE_SITE_NAV_SHIP && (flag & 0xff) == 1)) || !a || !b || a == b ||
+        !out) {
         InterlockedIncrement64(&bpose_trivial);
         return native(a, out, b, flag);
     }
@@ -93,4 +95,10 @@ static void *bpose_hook_npc(void *a, float *out, void *b, uint64_t flag) {
 }
 static void *bpose_hook_mining(void *a, float *out, void *b, uint64_t flag) {
     return bpose_hook_at(BPOSE_SITE_MINING, a, out, b, flag);
+}
+static void *bpose_hook_nav_ship(void *a, float *out, void *b, uint64_t flag) {
+    return bpose_hook_at(BPOSE_SITE_NAV_SHIP, a, out, b, flag);
+}
+static void *bpose_hook_nav_hit(void *a, float *out, void *b, uint64_t flag) {
+    return bpose_hook_at(BPOSE_SITE_NAV_HIT, a, out, b, flag);
 }

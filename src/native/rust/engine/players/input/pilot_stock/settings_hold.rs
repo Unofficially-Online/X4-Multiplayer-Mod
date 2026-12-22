@@ -145,9 +145,43 @@ impl Held {
     }
 }
 
+/// The canonical session byte for each user-editable control option and input field (verified in X4.exe 9.00
+/// & 634655: autoroll=1, stopshipinmenu=0 [FORCED], collisionassist=1, toggleboost2=0, invert_mouse_yaw=0,
+/// invert_mouse_roll=1, yaw_into_roll=0). Aim assist and shoot-at-cursor are each player's own options
+/// (`own_option`) and `CONFIG_FIELDS` come from `parameters.xml` (mod-symmetric), so those return `None`
+/// and keep their read values (C: pstk_canonical_byte).
+const fn canonical_value(place: Place) -> Option<u8> {
+    match place {
+        Place::Option(rva) => {
+            if rva == options::global::OPTION_AUTOROLL.rva
+                || rva == options::global::OPTION_COLLISION_ASSIST.rva
+            {
+                Some(1)
+            } else if rva == options::global::OPTION_STOP_SHIP_IN_MENUS.rva
+                || rva == options::global::OPTION_TOGGLE_BOOST.rva
+            {
+                Some(0)
+            } else {
+                None
+            }
+        }
+        Place::Input(offset) => {
+            if offset == input::proposed::INVERTED_STEERING + 1 {
+                Some(1)
+            } else {
+                Some(0)
+            }
+        }
+        Place::Config(_) => None,
+    }
+}
+
 /// X4's input object and its configuration by the guarded sample read; None when either is unreadable or NULL
 /// (C: pstk_settings_objects).
 fn objects(base: Address) -> Option<Objects> {
+    if base.is_null() {
+        return None;
+    }
     let mut input_object = Address::NULL;
     if !c_api::sample_address(image::address_in(base, input::global::MANAGER.rva), &mut input_object)
         || input_object.is_null()
@@ -173,8 +207,10 @@ fn store_bytes(at: Address, value: &[u8; 8], bytes: usize) {
     }
 }
 
-/// Every setting read: the first time its value noted, later a changed one put back with its name noted (C:
-/// pstk_settings_hold; the first time an unreadable one ends it, later it is passed over).
+/// Every setting read: the first time user-editable session options are reset to canonical defaults (in case
+/// the player changed them in X4's Lobby/start menu before an in-place start) and game parameters are noted;
+/// later a changed one is put back with its name noted (C: pstk_settings_hold; the first time an unreadable
+/// one ends it, later it is passed over).
 pub fn settings_hold(base: Address) {
     let Some(objects) = objects(base) else {
         return;
@@ -196,7 +232,14 @@ pub fn settings_hold(base: Address) {
             continue;
         }
         if !set {
-            values[i][..held.bytes].copy_from_slice(&now[..held.bytes]);
+            if let Some(canonical) = canonical_value(held.place) {
+                values[i][0] = canonical;
+                if now[0] != canonical {
+                    store_bytes(at, &values[i], 1);
+                }
+            } else {
+                values[i][..held.bytes].copy_from_slice(&now[..held.bytes]);
+            }
         } else if values[i][..held.bytes] != now[..held.bytes] {
             store_bytes(at, &values[i], held.bytes);
             STATE.held_last.set(c_api::held_name(i));
@@ -318,4 +361,27 @@ fn one_way_lever_has_no_reverse_range() {
     for (raw, expected) in [(-1.0_f32, 0.0_f32), (-0.5, 0.25), (0.0, 0.5), (1.0, 1.0)] {
         assert_eq!(one_way_bits(raw.to_bits()), expected.to_bits());
     }
+}
+
+/// Every user-editable session flight option and input field has an explicit canonical byte matching X4 9.00 /
+/// 634655 defaults (and X4-MP's forced stopshipinmenu=0); own options and game parameters stay unforced.
+#[test]
+fn canonical_values_match_x4_session_defaults() {
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_AUTOROLL.rva)), Some(1));
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_STOP_SHIP_IN_MENUS.rva)), Some(0));
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_COLLISION_ASSIST.rva)), Some(1));
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_TOGGLE_BOOST.rva)), Some(0));
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_AIM_ASSIST.rva)), None);
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_AIM_ASSIST_MODE.rva)), None);
+    assert_eq!(canonical_value(Place::Option(options::global::OPTION_FORCE_SHOOT_AT_CURSOR.rva)), None);
+    assert_eq!(canonical_value(Place::Input(input::proposed::INVERTED_STEERING)), Some(0));
+    assert_eq!(canonical_value(Place::Input(input::proposed::INVERTED_STEERING + 1)), Some(1));
+    for byte in 0..4 {
+        assert_eq!(canonical_value(Place::Input(input::proposed::YAW_INTO_ROLL + byte)), Some(0));
+    }
+    for (offset, _) in CONFIG_FIELDS {
+        assert_eq!(canonical_value(Place::Config(offset)), None);
+    }
+    let forced = TABLE.iter().filter(|h| canonical_value(h.place).is_some()).count();
+    assert_eq!(forced, 10);
 }

@@ -172,6 +172,24 @@ static int lua_ui_missions_rows(lua_State *L) {
     }
     return 1;
 }
+/* gate.raw_mission_offers(): Lua array of decimal offer IDs read directly from
+ * UIMIS_MISSION_MANAGER + UIMIS_OFFERS (unfiltered by player/scope/discovery); nil when unreadable. */
+static int lua_raw_mission_offers(lua_State *L) {
+    static uint64_t ids[UIMIS_RAW_OFFERS_MAX];
+    int n = accept_ui() && p_lua_rawseti ? uimis_raw_offers(ids, UIMIS_RAW_OFFERS_MAX) : -1;
+    if (n < 0) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    p_lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) {
+        char decimal[24];
+        int m = snprintf(decimal, sizeof(decimal), "%llu", (unsigned long long)ids[i]);
+        p_lua_pushlstring(L, decimal, (size_t)m);
+        p_lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
 #ifdef X4MP_RUST_SHELL_CHECK
 #include "players/missions/ui_missions/rust_check.h"
 #endif

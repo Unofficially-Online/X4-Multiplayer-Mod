@@ -220,6 +220,8 @@ x4::c_api! {
         mpp_first_tree_frames: Volatile<i64> = STATE.counts.first_tree_frames;
         mpp_page: Address = STATE.page;
         mpp_hook_why: CText = STATE.hook_why;
+        mpp_remove_notify_installed: c_int = STATE.remove_notify_installed;
+        mpp_remove_notify_held: Volatile<i64> = STATE.counts.remove_notify_held;
         mpp_faction_of: Option<extern "C" fn(c_uint) -> Opaque> = STATE.faction_of;
         mpp_faction_saved: Opaque = STATE.faction_saved;
         mpp_faction_put: Opaque = STATE.faction_put;
@@ -231,6 +233,8 @@ x4::c_api! {
         mpp_switched: Volatile<i64> = STATE.counts.switched;
         mpp_switch_refused: Volatile<i64> = STATE.counts.switch_refused;
         mpp_switch_back_fails: Volatile<i64> = STATE.counts.switch_back_fails;
+        mpp_switch_rows_written: c_uint = STATE.switch_rows_written;
+        mpp_switch_rows_read: c_uint = STATE.switch_rows_read;
         mpp_ai_show_depth: [c_uint; 9] = STATE.ai_show_depth;
         mpp_cmd_show_depth: [c_uint; 9] = STATE.cmd_show_depth;
         mpp_cmd_notes: Volatile<i64> = STATE.counts.cmd_notes;
@@ -280,6 +284,7 @@ x4::c_api! {
         mpp_a1_outside: Volatile<i64> = STATE.counts.a1_outside;
         mpp_a1_moved: Volatile<i64> = STATE.counts.a1_moved;
         mpp_local_slot_test: Option<extern "C" fn() -> c_uint> = STATE.local_slot_test;
+        mpp_hud_refresh_test: Option<extern "C" fn()> = STATE.hud_refresh_test;
         mpp_admitted_hash: u64 = STATE.admitted_hash;
     }
     functions {
@@ -336,11 +341,16 @@ x4::c_api! {
         fn mpp_call_enter(k: c_uint) -> c_int = flag(calls_apply::call_enter(k));
         fn mpp_call_leave(k: c_uint) -> c_int = flag(calls_apply::call_leave(k));
         fn mpp_active_own(k: c_uint, id: u64) -> c_int = flag(active_apply::active_own(k, id));
+        fn mpp_mission_owner(id: u64) -> c_uint = active_apply::mission_owner(id);
         fn mpp_active_foreign(k: c_uint, id: u64) -> c_int = flag(active_apply::active_foreign(k, id));
         fn mpp_active_enter(k: c_uint, presentation: c_int) = active_apply::active_enter(k, presentation != 0);
         fn mpp_active_leave(k: c_uint, keep: c_int) = active_apply::active_leave(k, keep != 0);
         fn mpp_is_course(id: u64) -> c_int = flag(active_apply::is_course(id));
+        fn mpp_remove_notify_keep(mission: *const c_void) -> c_int =
+            flag(active_apply::remove_notify_keep(Address::new(mission as usize)));
         fn mpp_actor_note(k: c_uint, kind: *const c_char) -> c_int = flag(actor_apply::note(k, cstr(kind)));
+        fn mpp_a1_enter_cue(md: c_int, cue: *const u8) -> c_uint =
+            slot1_active_apply::a1_enter_cue(md != 0, at(cue));
         fn mpp_a1_enter(md: c_int) -> c_uint = slot1_active_apply::a1_enter(md != 0);
         fn mpp_a1_leave() = slot1_active_apply::a1_leave();
         fn mpp_owners_hash() -> u64 = table_encode::owners_hash();
@@ -444,6 +454,7 @@ x4::c_api! {
         fn reentry_clear() -> c_int = "vpl_reentry_clear(pnat_base)";
         fn slot_faction(k: c_uint) -> Opaque = "uitrade_slot_faction(k)";
         fn faction_cell_now() -> *mut Volatile<*mut c_void> = "mpp_faction_cell()";
+        fn guidance_hud_refresh() = "mpp_guidance_hud_refresh()";
         fn mix(x: u64) -> u64 = "lockstep_mix(x)";
         fn waypoint_restore() = "amw_restore()";
         fn discovery_restore() = "ofd_restore()";
@@ -479,6 +490,9 @@ x4::c_api! {
         MPP_CREATE_SITES = CREATE_SITES;
         MPP_SCHED_SITES = SCHED_SITES;
         MPP_SCHED_STUBS = SCHED_STUBS;
+        MPP_REMOVE_NOTIFY_SITE = types::REMOVE_NOTIFY_SITE;
+        MPP_REMOVE_NOTIFY = types::REMOVE_NOTIFY_TARGET;
+        MPP_REMOVE_NOTIFY_STUB = types::REMOVE_NOTIFY_STUB;
         MPP_FRAME_OWNED = FRAME_OWNED;
         MPP_FRAME_FACTION = FRAME_FACTION;
         MPP_FRAME_OWNED1 = FRAME_OWNED1;

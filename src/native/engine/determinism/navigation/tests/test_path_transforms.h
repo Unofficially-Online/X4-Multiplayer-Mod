@@ -646,7 +646,7 @@ static void test_path_transforms(void) {
            strstr(out, " spaces=1 diverted=") &&
            strstr(out, " time=4054900000000000 sites=walk:1,walk_end:") &&
            strstr(out, "point_space:6,agent_space:0,formation:4,route:0,route_obstacle:0,") &&
-           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0") &&
+           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0") &&
            strstr(out, " dock_agents=2 siblings=4 parents="));
     assert(!ptf_status(out, 40));
     /* The route calculator's two calls (its own thread: no pass class, a view word set): a chain holding an
@@ -711,9 +711,13 @@ static void test_path_transforms_native_image(const char *path) {
     for (unsigned i = 0; i < PTF_SITES; i++) {
         assert(ptf_site_state(i) == 0);
     }
-    unsigned char walk[PTF_WALK_SIZE], point[0x18];
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        assert(ptf_avoid_walk_state(i) == 0);
+    }
+    unsigned char walk[PTF_WALK_SIZE], point[0x18], avoid_orig[0xe57];
     memcpy(walk, X4P(PTF_WALK), sizeof(walk));
     memcpy(point, X4P(0xe8d5dc), sizeof(point));
+    memcpy(avoid_orig, X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), sizeof(avoid_orig));
     /* Refused: not the serial join, not before the first admitted frame, a mode. */
     stats.active = 1;
     stats.issued = 0;
@@ -735,10 +739,26 @@ static void test_path_transforms_native_image(const char *path) {
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
-    assert(!ptf_installed && !ptf_done);
-    /* Armed: the nine calls go to the stubs, other readers see the file's bytes. */
-    assert(ptf_arm(PTF_SIM) && ptf_installed && ptf_done == (1u << PTF_SITES) - 1 && ptf_owned() &&
-           ptf_check() && !strcmp(ptf_stage, "armed"));
+    X4P(ptf_avoid_walks[0].rva)[2] ^= 1;
+    assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
+    X4P(ptf_avoid_walks[0].rva)[2] ^= 1;
+    assert(!ptf_installed && !ptf_done && !ptf_avoid_walks_done);
+    /* Armed: the calls go to the stubs and AvoidanceCacheRefresh walks read live +0x70; other readers see X4's bytes. */
+    assert(ptf_arm(PTF_SIM) && ptf_installed && ptf_done == (1u << PTF_SITES) - 1 &&
+           ptf_avoid_walks_done == (1u << PTF_AVOID_WALKS) - 1 && ptf_owned() && ptf_check() &&
+           !strcmp(ptf_stage, "armed"));
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        assert(ptf_avoid_walk_state(i) == 1);
+    }
+    /* AvoidanceCacheRefresh whole pin (gravidar_shadow) still sees X4's original bytes through fp_patch_view. */
+    assert(memcmp(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), avoid_orig, sizeof(avoid_orig)));
+    assert(hash_ok(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), sizeof(avoid_orig),
+                   "36298ef739653940d9d234e26cd1250fac0fc0a700b5c85ca955ba685a3ba54b"));
+    {
+        unsigned char view[0xe57];
+        assert(read_local(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), view, sizeof(view)) &&
+               !memcmp(view, avoid_orig, sizeof(view)));
+    }
     assert(ptf_arm(PTF_SIM) && !ptf_arm(PTF_OBSERVE)); /* a reloaded UI state: only the same mode */
     for (unsigned i = 0; i < PTF_SITES; i++) {
         assert(ptf_site_state(i) == 1);
@@ -825,6 +845,19 @@ static void test_path_transforms_native_image(const char *path) {
     assert(ptf_diverted == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_DOCK) &&
            ptf_objects == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_DOCK) && !ptf_failures &&
            ptf_site_calls[1] == 2 + 2 * (PTF_SITES - PTF_SITE_DOCK) && !ptf_dock_agents);
+    /* AvoidanceCacheRefresh non-zero velocity: single-link (wreck->zone) keeps vel unchanged; multi-link
+     * (part->zone) rotates linear velocity by parent(part)->zone's basis (where test_ptf_walk sets m[5]=1000). */
+    {
+        ptf_frame_fn avoid_stub = (ptf_frame_fn)(void *)(ptf_page + 0x10u * PTF_SITE_AVOID);
+        __declspec(align(16)) float m1[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        __declspec(align(16)) float v1[8] = {1, 2, 3, 0, 4, 5, 6, 0};
+        avoid_stub(wreck, m1, v1, zone, 0, 1);
+        assert(v1[0] == 1.0f && v1[1] == 2.0f && v1[2] == 3.0f && v1[4] == 4.0f);
+        __declspec(align(16)) float m2[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        __declspec(align(16)) float v2[8] = {1, 2, 3, 0, 4, 5, 6, 0};
+        avoid_stub(part, m2, v2, zone, 0, 1);
+        assert(v2[0] == 1.0f && v2[1] == 1002.0f && v2[2] == 3.0f && v2[4] == 4.0f && !ptf_failures);
+    }
     ptf_walk_native = NULL;
     test_ptf_walk_page = NULL;
     /* The MoveWorker gets the native call. */
@@ -838,25 +871,43 @@ static void test_path_transforms_native_image(const char *path) {
     memcpy(X4P(PTF_MANAGER), &saved_manager, 8);
     ptf_test_tls = NULL;
     ptf_hier_native = NULL;
-    /* Tamper: the tick check stops the gate; a foreign site is not restored over. */
+    /* Tamper: the tick check stops the gate; a foreign site or walk hop is not restored over. */
     stats.issued = 0;
     boot_phase = 0;
+    X4P(ptf_avoid_walks[0].rva)[1] ^= 1;
+    assert(!ptf_owned() && !ptf_check() && !strcmp(ptf_stage, "site_changed"));
+    X4P(ptf_avoid_walks[0].rva)[1] ^= 1;
+    ptf_failures = 0;
+    assert(ptf_owned());
     unsigned char keep[4];
     memcpy(keep, X4P(ptf_sites[3].site) + 1, 4);
     X4P(ptf_sites[3].site + 1)[0] ^= 1;
     assert(!ptf_owned() && !ptf_check() && !strcmp(ptf_stage, "site_changed"));
     ptf_restore();
-    assert(ptf_installed && ptf_done == (1u << 3) && !strcmp(ptf_stage, "restore_foreign"));
+    assert(ptf_installed && ptf_done == (1u << 3) && !ptf_avoid_walks_done &&
+           !strcmp(ptf_stage, "restore_foreign"));
     memcpy(X4P(ptf_sites[3].site) + 1, keep, 4);
     ptf_restore();
     ptf_failures = 0;
-    assert(!ptf_installed && ptf_restored && !ptf_done && !memcmp(X4P(PTF_WALK), walk, sizeof(walk)) &&
-           !memcmp(X4P(0xe8d5dc), point, sizeof(point)) && !ptf_on());
+    assert(!ptf_installed && ptf_restored && !ptf_done && !ptf_avoid_walks_done &&
+           !memcmp(X4P(PTF_WALK), walk, sizeof(walk)) && !memcmp(X4P(0xe8d5dc), point, sizeof(point)) &&
+           !memcmp(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), avoid_orig, sizeof(avoid_orig)) && !ptf_on());
     for (unsigned i = 0; i < PTF_SITES; i++) {
         assert(ptf_site_state(i) == 0);
     }
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        assert(ptf_avoid_walk_state(i) == 0);
+    }
     char out[1024];
     assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "mode=sim installed=0 restored=1 stage=restored"));
+    /* 'observe' leaves the AvoidanceCacheRefresh walk hops untouched while still owning the call stubs. */
+    ptf_restored = 0;
+    assert(ptf_arm(PTF_OBSERVE) && !ptf_avoid_walks_done && ptf_owned());
+    for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
+        assert(ptf_avoid_walk_state(i) == 0);
+    }
+    ptf_restore();
+    assert(!ptf_installed && ptf_restored);
     test_ptf_counts_reset();
     ptf_mode = PTF_OFF;
     ptf_restored = 0;

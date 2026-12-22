@@ -689,13 +689,27 @@ static void test_pilot_aim(void) {
         assert(!paim_cone(2, qn, target_x, gun2, test_paim_space, cone, &cosine) && cosine == -1.0f);
         const float qs[3] = {0.0f, 0.0f, 1000.0f};
         assert(paim_cone(2, qs, target_x, gun2, test_paim_space, cone, &cosine) && cosine == 1.0f);
-        pslots[2].player = NULL;
+        /* Local camera drift on P_k (L/XL bridge, F2 external camera, docking/standing) must not shift the
+         * cone cosine or PFIRE_1 receipt: the cone origin is the slot's deterministic ship, not P_k. */
+        {
+            float cos_a = 0.0f, cos_b = 0.0f;
+            assert(paim_cone(2, qi, target_x, gun2, test_paim_space, cone, &cos_a));
+            (void)paim_receipt_take();
+            assert(TEST_PAIM_GUN(c2a, gun2) == 1);
+            const uint64_t rcp_a = paim_receipt_take();
+            test_paim_place(player2, 250.0f, -180.0f, 400.0f, 0);
+            assert(paim_cone(2, qi, target_x, gun2, test_paim_space, cone, &cos_b) &&
+                   memcmp(&cos_a, &cos_b, sizeof(cos_a)) == 0);
+            assert(TEST_PAIM_GUN(c2a, gun2) == 1 && paim_receipt_take() == rcp_a);
+            test_paim_place(player2, 0, 0, 0, 0);
+        }
+        pilot_slots[1].object = NULL;
         {
             const LONG64 unread = paim_cone_unread;
             assert(!paim_cone(2, qs, target_x, gun2, test_paim_space, cone, &cosine) &&
                    paim_cone_unread == unread + 1);
         }
-        pslots[2].player = player2;
+        pilot_slots[1].object = ship2;
     }
     /* The capture: X4's aim assist decision as the player's own (mode 1; 2 only without mouse steering; 3: the other word). */
     {

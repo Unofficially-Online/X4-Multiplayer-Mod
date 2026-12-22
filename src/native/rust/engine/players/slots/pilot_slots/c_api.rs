@@ -31,8 +31,8 @@ use super::types::{
     STEP_CONSTRUCT, STEP_SEAT, STEPS, VT_SLOTS,
 };
 use super::{
-    construct, controller_end, hooks, hud_events, lifecycle, lua_export, pilot_post, scope, scope_store,
-    seat, seat_settle, update, wrapped_calls, x4_needs,
+    cockpit_active, construct, controller_end, hooks, hud_events, lifecycle, lua_export, pilot_post, scope,
+    scope_store, seat, seat_settle, update, wrapped_calls, x4_needs,
 };
 
 /// Room attention's part (prat_status(out, capacity, n): the part after n bytes, the new length, 0 when it
@@ -152,6 +152,7 @@ x4::c_api! {
         fn phud_install() -> c_int = flag(hud_events::install());
         fn phud_uninstall() -> c_int = flag(hud_events::uninstall());
         fn pslot_ctl_end(controller: *mut c_void) = controller_end::ctl_end(controller);
+        #[hook] fn pslot_cockpit_active(ship: *mut c_void) -> u8 = cockpit_active::cockpit_active(ship);
         fn pslot_frame_thread() -> c_int = flag(scope_store::frame_thread());
         fn pslot_canonical_vtable(vtable: usize) -> usize = scope_store::canonical_vtable(vtable);
         fn pslot_vtable_is_copy(vtable: usize) -> c_int = flag(scope_store::vtable_is_copy(vtable));
@@ -241,6 +242,8 @@ x4::c_api! {
             authority_c(controller, answer);
         fn pslot_ctl_end_install() = hooks::ctl_end_install();
         fn pslot_ctl_end_restore() -> c_int = flag(hooks::ctl_end_restore());
+        fn pslot_cockpit_install() = hooks::cockpit_install();
+        fn pslot_cockpit_restore() -> c_int = flag(hooks::cockpit_restore());
         fn pslot_alloc_page() -> *mut u8 = hooks::alloc_page().as_c();
         fn pslot_hook_install() -> c_int = flag(hooks::hook_install());
         fn pslot_hook_uninstall() -> c_int = flag(hooks::hook_uninstall());
@@ -870,6 +873,37 @@ x4::c_api! {
         fn ctl_end_patched() -> Address = "pslot_ctl_end_patched";
         fn ctl_end_installed_set(on: c_int) = "(void)(pslot_ctl_end_installed = on)";
         fn ctl_end_entry() -> Address = "(unsigned char *)pslot_ctl_end";
+        // Xenon / holographic cockpit activation (hud_state.h).
+        fn cockpit_rva() -> c_uint = "PSLOT_COCKPIT_RVA";
+        fn cockpit_stub() -> c_uint = "PSLOT_COCKPIT_STUB";
+        fn cockpit_trampoline() -> c_uint = "PSLOT_COCKPIT_TRAMPOLINE";
+        fn cockpit_pinned() -> c_int =
+            "hash_ok(X4B(pnat_base, PSLOT_COCKPIT_RVA), PSLOT_COCKPIT_SIZE, PSLOT_COCKPIT_SHA)";
+        fn cockpit_head() -> Address = "(unsigned char *)pslot_cockpit_head";
+        fn cockpit_patched() -> Address = "pslot_cockpit_patched";
+        fn cockpit_installed() -> c_int = "pslot_cockpit_installed";
+        fn cockpit_installed_set(on: c_int) = "(void)(pslot_cockpit_installed = on)";
+        fn cockpit_page() -> Address = "pslot_cockpit_page";
+        fn cockpit_page_set(page: Address) = "(void)(pslot_cockpit_page = page)";
+        fn cockpit_page_protect(protect: c_uint) -> c_int =
+            "VirtualProtect(pslot_cockpit_page, PVIEW_PAGE, protect, &(DWORD){0})";
+        fn cockpit_entry() -> Address = "(unsigned char *)pslot_cockpit_active";
+        fn cockpit_original() -> Address = "(unsigned char *)pslot_cockpit_original";
+        fn cockpit_original_call(original: Address, ship: *mut c_void) -> u8 =
+            "((pslot_cockpit_fn)(void *)original)(ship)";
+        fn cockpit_asked_add() = "(void)InterlockedIncrement64(&pslot_cockpit_asked)";
+        fn cockpit_seated_add() = "(void)InterlockedIncrement64(&pslot_cockpit_seated)";
+        fn cockpit_walking_add() = "(void)InterlockedIncrement64(&pslot_cockpit_walking)";
+        fn cockpit_fpc_test_set() -> c_int = "pslot_cockpit_fpc_test != NULL";
+        fn cockpit_fpc_test_call(k: c_uint) -> Address = "pslot_cockpit_fpc_test(k)";
+        fn cockpit_walking_fpc(k: c_uint) -> Address = "pfslot_walking_fpc(k)";
+        fn cockpit_find_test_set() -> c_int = "pslot_cockpit_find_test != NULL";
+        fn cockpit_find_test_call(id: u64) -> Address = "pslot_cockpit_find_test(id)";
+        fn cockpit_map_find(find: Address, map: Address, id: u64) -> Address =
+            "((unsigned char *(*)(void *, uint64_t, unsigned))(void *)find)(map, id, 4)";
+        fn cockpit_ship_of_test_set() -> c_int = "pslot_cockpit_ship_of_test != NULL";
+        fn cockpit_ship_of_test_call(component: Address) -> Address = "pslot_cockpit_ship_of_test(component)";
+        fn cockpit_ship_of(component: Address) -> Address = "pfslot_ship_of(component)";
         fn room_attention_install() = "prat_install()";
         fn room_attention_restore() -> c_int = "prat_restore()";
         fn room_attention_intact() -> c_int = "prat_intact()";

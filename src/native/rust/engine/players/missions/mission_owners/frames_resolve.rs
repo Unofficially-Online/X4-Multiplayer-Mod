@@ -12,7 +12,7 @@ use super::owners_find::{is_cue_at, slot_of};
 use super::place_latch::once_check;
 use super::place_resolve::place_denied;
 use super::scripts_find::script_first;
-use super::slot1_active_apply::{a1_enter, a1_leave};
+use super::slot1_active_apply::{a1_enter, a1_enter_cue, a1_leave};
 use super::state::{STATE, count};
 use super::story_latch::story_frame;
 use super::switch_apply::{switch_back, switch_out};
@@ -51,9 +51,9 @@ pub fn show_slot() -> u32 {
     }
 }
 
-/// An MD frame begins (script_rng_enter): its code for frame_leave (mpp_frame_enter).
+/// An MD frame begins (script_rng_enter or sched_run): its code for frame_leave (mpp_frame_enter).
 pub fn frame_enter(cue_at: Address) -> u32 {
-    let a1 = a1_enter(true);
+    let a1 = a1_enter_cue(true, cue_at);
     enter_owner(cue_at) | a1
 }
 

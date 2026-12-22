@@ -6,7 +6,7 @@ use super::c_api;
 use super::rows_write::{CallRow, call_row_write, dock_row_write};
 use super::state::STATE;
 use super::transforms_compose::{Context, NativeFn, call_compose};
-use super::types::{CHAIN_FRAMES, CHAIN_LOOK, Call, MATRIX, Matrix, Outcome, SITE_DOCK, SITE_FORMATION};
+use super::types::{CHAIN_FRAMES, CHAIN_LOOK, Call, MATRIX, Matrix, Outcome, SITE_AVOID, SITE_DOCK, SITE_FORMATION};
 
 /// Outcomes that left the call to X4's view caches (the 'rows_all' window rows them).
 fn is_fallback(outcome: Outcome) -> bool {
@@ -59,7 +59,7 @@ pub fn call_resolve(call: &Call, context: &Context) -> Address {
     STATE.counts.site_calls[call.site as usize].fetch_add(1, Ordering::SeqCst);
     let mut outcome = Outcome::OUTSIDE;
     let result = call_compose(context, call, &mut outcome);
-    if call.site >= SITE_DOCK && STATE.rows.dock_rows.is_set() && !call.out.is_null() {
+    if call.site >= SITE_DOCK && call.site < SITE_AVOID && STATE.rows.dock_rows.is_set() && !call.out.is_null() {
         let out = call.out.load_plain::<Matrix>();
         dock_row_write(call.site, call.a, call.b, &out, context.class, outcome);
     }

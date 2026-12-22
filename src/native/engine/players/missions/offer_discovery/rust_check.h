@@ -2,6 +2,7 @@
 
 /* players/missions/offer_discovery: every C name of c_api.rs has the C module's type (compiled with the C module). */
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_entry), uint8_t (void *entry)), "c_api.rs function ofd_entry: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ofd_map_mission), void *(void *entry)), "c_api.rs function ofd_map_mission: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_install), int (void)), "c_api.rs function ofd_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_restore), void (void)), "c_api.rs function ofd_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ofd_intact), int (void)), "c_api.rs function ofd_intact: not the C prototype");

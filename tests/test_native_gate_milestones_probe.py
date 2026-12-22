@@ -1000,6 +1000,45 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertEqual(list(self.lua.globals().claims.values()), ['2:32', '8:33'])
         self.assertTrue(any('mission_unowned=1' in row and 'offers=3 offer_claimed=2' in row for row in self.rows('restored')))
 
+    def test_raw_mission_offers_recovers_p2_offers_hidden_from_p1_at_continue_tick_2(self):
+        # Finding #6: at continue tick 2 (before P_2..N exist), GetCurrentMissionOffers is filtered to P_1
+        # by offer_discovery; gate.raw_mission_offers reads UIMIS_MISSION_MANAGER + UIMIS_OFFERS directly so
+        # P_2+'s unaccepted offers in other sectors are still matched and claimed instead of reverting to owner 0.
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600'};GetNumMissions=function() return 1 end;"
+                         "GetMissionDetails=function() return 21,'m','',0,'','plot' end;"
+                         "local f=require('ffi');f.new=function() return {} end;"
+                         "f.C.GetNumCurrentMissionOffers=function(board) return 1 end;"
+                         "f.C.GetCurrentMissionOffers=function(list,n,board) list[0]='31ULL'; return 1 end;"
+                         "stand_in.raw_mission_offers=function() return {'31','32','44','0','32'} end")
+        self.start()
+        self.to(2)
+        self.assertTrue(any('asked=4' in row and 'offers=3' in row for row in self.rows('SAVE_OWNERS match')))
+        self.lua.execute("events['X4LAN_Milestones.OwnersEnd'](nil,0);for _,m in ipairs({'1:0','1001:0','1002:2','1003:2'}) do "
+                         "events['X4LAN_Milestones.Match'](nil,m) end")
+        self.to(32)
+        self.assertEqual(list(self.lua.globals().claims.values()), ['2:32', '2:44'])
+        self.assertTrue(any('offers=3 offer_claimed=2' in row for row in self.rows('restored')))
+        # When gate.raw_mission_offers returns nil (unreadable manager), fall back to GetCurrentMissionOffers.
+        self.setUp()
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600'};GetNumMissions=function() return 0 end;"
+                         "local f=require('ffi');f.new=function() return {} end;"
+                         "f.C.GetNumCurrentMissionOffers=function(board) return 1 end;"
+                         "f.C.GetCurrentMissionOffers=function(list,n,board) list[0]='99ULL'; return 1 end;"
+                         "stand_in.raw_mission_offers=function() return nil end")
+        self.start()
+        self.to(2)
+        self.assertTrue(any('asked=1' in row and 'offers=1' in row for row in self.rows('SAVE_OWNERS match')))
+        # When gate.raw_mission_offers returns {} (valid empty world), do not fall back to filtered FFI.
+        self.setUp()
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600'};GetNumMissions=function() return 0 end;"
+                         "local f=require('ffi');f.new=function() return {} end;"
+                         "f.C.GetNumCurrentMissionOffers=function(board) return 1 end;"
+                         "f.C.GetCurrentMissionOffers=function(list,n,board) list[0]='99ULL'; return 1 end;"
+                         "stand_in.raw_mission_offers=function() return {} end")
+        self.start()
+        self.to(2)
+        self.assertTrue(any('asked=0' in row and 'offers=0' in row for row in self.rows('SAVE_OWNERS match')))
+
     def test_a_continued_games_mission_asks_are_not_the_save_asks(self):
         """hs3 (7 Dec): the host-left and desync save queue was M.asks, the name of these mission asks; in a continued
         game with missions every frame after the asks failed (a mission ID has no row) and the session stopped at tick 3."""

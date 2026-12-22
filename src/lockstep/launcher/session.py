@@ -58,7 +58,8 @@ def length_text(recipe):
         return ''
     return f', {minutes:g} minutes'
 
-PLAY_NOTICE = re.compile(r'NATIVE_GATE (DESYNC|RESYNC|CLOCK_SPLIT|STALL|BUSY|DROP|HOST_LEFT|HOST_LEFT_END) ')
+PLAY_NOTICE = re.compile(r'NATIVE_GATE (DESYNC|DESYNC_CAUSE|EXTENSIONS_MISMATCH|RESYNC|CLOCK_SPLIT|STALL|BUSY|DROP|HOST_LEFT|HOST_LEFT_END) ')
+LOADED_EXTENSIONS_ROW = re.compile(r'NATIVE_GATE LOADED_EXTENSIONS count=(\d+) exts=([^\r\n]*)')
 # Busy is not gone (stall-1, 9 Dec: the host's X4 held its main loop 22.7 s at step 2 on a cold disk, and the relay's
 # stall drop ended the game). The gate answers the relay's pings on X4's main thread, so a long step is silence there;
 # this launcher says every ALIVE_EVERY_S that its X4 lives (Alive: NGALIVE), and the relay then waits up to its
@@ -2262,9 +2263,11 @@ class Alive:
     read, and stops when X4 exits, its gate stops or it crashes. The relay (native_gate_adaptive.ALIVE_QUIET_S) then
     tells busy from gone; a relay of an older release ignores the datagram."""
 
-    def __init__(self, host, port, token, slots, live, notes=None, every=ALIVE_EVERY_S):
+    def __init__(self, host, port, token, slots, live, notes=None, every=ALIVE_EVERY_S, extensions=None):
         self.address, self.token, self.slots, self.live, self.every = (host, int(port)), token, dict(slots), live, every
         self.notes, self.read_to, self.crashed, self.sent, self.said_gone = dict(notes or {}), {}, set(), 0, set()
+        self.extensions = dict(extensions or {})
+        self.exts_sent = {}   # k -> (spec, send_count)
         for k, path in self.notes.items():   # a note's older lines (an earlier game of this profile) say nothing of this one
             try:
                 self.read_to[k] = Path(path).stat().st_size
@@ -2274,6 +2277,13 @@ class Alive:
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.run, name='x4ls-alive', daemon=True)
         self.sock = None
+
+    def set_extensions(self, k, spec):
+        """Update the loaded extension list for client `k` (from X4's LOADED_EXTENSIONS row) and re-send to the relay."""
+        spec = str(spec or '').strip()
+        if spec and self.extensions.get(k) != spec:
+            self.extensions[k] = spec
+            self.exts_sent.pop(k, None)
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2311,6 +2321,13 @@ class Alive:
                     continue
                 self.sock.sendto(f'NGALIVE|5|{self.token}|{slot}|1'.encode('ascii'), self.address)
                 self.sent += 1
+                spec = self.extensions.get(k)
+                if spec:
+                    prev_spec, count = self.exts_sent.get(k, ('', 0))
+                    if prev_spec != spec or count < 3:
+                        packet = f'NGEXTS|5|{self.token}|{slot}|{spec}'.encode('ascii', 'ignore')[:1400]
+                        self.sock.sendto(packet, self.address)
+                        self.exts_sent[k] = (spec, (count + 1) if prev_spec == spec else 1)
             except Exception:   # noqa: BLE001 - a word not said is a beat missed, never the session's end
                 pass
 
@@ -2381,9 +2398,19 @@ def alive_for(o, clients, stopped, ended, exited, environ=None):
     host, port, token, slots = to
     procs = {k: proc for k, _, proc in clients}
     notes = {k: profile.profile_dir(profile_id) / 'x4lan-crash.txt' for k, profile_id, _ in clients}
+    initial_exts = {}
+    try:
+        from . import mods as modtools
+        if getattr(o, 'lanes', None):
+            for k, _, _ in clients:
+                specs = modtools.view_extension_specs(Path(o.lanes) / f'client{k}' / 'game')
+                if specs:
+                    initial_exts[k] = ','.join(specs)
+    except Exception:   # noqa: BLE001 - extension audit never blocks Alive
+        pass
     return Alive(host, port, token, {k: s for k, s in slots.items() if k in procs},
                  lambda k: procs[k].poll() is None and k not in stopped and k not in ended and k not in exited,
-                 notes).start()
+                 notes, extensions=initial_exts).start()
 
 
 def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None):
@@ -2614,6 +2641,10 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                             armed_at = time.time()
                         keeper.line(k, line, save_folders[k])
                         chat.line(k, line)
+                        if alive is not None and 'LOADED_EXTENSIONS ' in line:
+                            loaded_m = LOADED_EXTENSIONS_ROW.search(line)
+                            if loaded_m and loaded_m.group(2).strip():
+                                alive.set_extensions(k, loaded_m.group(2).strip())
                         if o.client_hook:
                             try:
                                 o.client_hook(k, line)

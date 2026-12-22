@@ -173,6 +173,14 @@ static int uimis_guard(const char *name, int lua, const uint64_t *frame, uint64_
     } else {
         n += UIMIS_REF;
     }
+    /* Another player's mission cue stays theirs; StopBriefing stays allowed so an open briefing can close. */
+    if (mpp_armed && id && k != UIMIS_BRIEFING_STOP) {
+        const unsigned owner = mpp_mission_owner(id);
+        if (owner && owner != pstk_capture_slot) {
+            uirep_note_refusal(name, "owner");
+            return 0;
+        }
+    }
     if (k == UIMIS_BRIEFING_START) {
         const char *texture = (const char *)(uintptr_t)uiguard_arg(frame, 1);
         size_t length = texture ? strnlen(texture, UIMIS_TEXTURE_MAX + 1) : 0;

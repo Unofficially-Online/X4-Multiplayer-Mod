@@ -123,6 +123,8 @@ void x4pslot_pslot_ctl_end(void *controller);
 static inline void pslot_ctl_end(void *controller) {
     x4pslot_pslot_ctl_end(controller);
 }
+uint8_t x4pslot_pslot_cockpit_active(void *ship);
+#define pslot_cockpit_active x4pslot_pslot_cockpit_active
 int x4pslot_pslot_frame_thread(void);
 static inline int pslot_frame_thread(void) {
     return x4pslot_pslot_frame_thread();
@@ -362,6 +364,14 @@ static inline void pslot_ctl_end_install(void) {
 int x4pslot_pslot_ctl_end_restore(void);
 static inline int pslot_ctl_end_restore(void) {
     return x4pslot_pslot_ctl_end_restore();
+}
+void x4pslot_pslot_cockpit_install(void);
+static inline void pslot_cockpit_install(void) {
+    x4pslot_pslot_cockpit_install();
+}
+int x4pslot_pslot_cockpit_restore(void);
+static inline int pslot_cockpit_restore(void) {
+    return x4pslot_pslot_cockpit_restore();
 }
 uint8_t *x4pslot_pslot_alloc_page(void);
 static inline uint8_t *pslot_alloc_page(void) {

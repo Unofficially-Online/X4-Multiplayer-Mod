@@ -2142,10 +2142,12 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_pilot_player_attention();
     test_pilot_slots_post();
     test_pilot_slots_mine();
+    test_pilot_slots_cockpit();
     test_pilot_join_players();
     test_pilot_join_tables();
     test_pilot_join_modules();
     test_pilot_join_attn();
+    test_pilot_join_ofd_memory();
     test_join_passes();
     test_join_pctl();
     test_pilot_eye();

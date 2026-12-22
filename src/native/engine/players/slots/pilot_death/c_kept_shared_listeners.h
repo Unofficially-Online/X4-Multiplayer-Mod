@@ -43,6 +43,14 @@
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (state.rs) */
 static const unsigned pvehk_fwd_once_events[] = {0x2baaf50u, 0x2b48e40u, 0x2b48dd0u, 0x2b48e08u};
 #endif
+/* U::SignalUnlock{Failed,Finished,Impossible,Started}Event::GetType() (0x1b0..0x1b3): MD's OnSignalUnlock*
+ * handlers ignore the event source and zero event.object (only event_player_signal_unlock_* exists), so
+ * forwarding both `first` and `own` fires every unowned listener twice on the same tick. */
+#ifndef X4MP_RUST_PILOT_DEATH /* in Rust: shared_listeners.rs */
+static int pvehk_fwd_once_type(unsigned type) {
+    return type >= 0x1b0u && type <= 0x1b3u;
+}
+#endif
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (shared_listeners.rs) */
 static int pvehk_fwd_answer(void **vtable) {
     return vtable && vtable == (void **)(void *)(X4B(pnat_base, PVEHK_FWD_ANSWER_EVENT));
@@ -166,11 +174,13 @@ static void pvehk_forward_from(unsigned k, unsigned char *first, unsigned char *
         void **vtable = NULL;
         unsigned char *entry = NULL;
         void **at = NULL, **end = NULL;
-        /* a UI event's condition names no source: both forms would run the cue; it goes once */
-        const int once = own && read_local(event, &vtable, 8) && pvehk_fwd_once(vtable);
-        const int answer = own && pvehk_fwd_answer(vtable);
+        /* a UI, travel or signal-unlock event's condition ignores source: both forms would fire twice */
+        int once = 0;
+        int answer = 0;
         if (read_local(event, &vtable, 8) && vtable) {
             type = ((unsigned (*)(void *))vtable[1])(event);
+            once = own && (pvehk_fwd_once(vtable) || pvehk_fwd_once_type(type));
+            answer = own && pvehk_fwd_answer(vtable);
             if (!rsch_event_private(k, type)) {
                 entry = pvehk_forward_lookup_test
                                 ? pvehk_forward_lookup_test(first, type)

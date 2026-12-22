@@ -590,6 +590,7 @@ x4::c_api! {
         fn set_replay_phase(v: c_int) = "(void)InterlockedExchange(&pstk_replay_phase, v)";
         fn stock_status(out: *mut c_char, capacity: usize) -> c_int = "pstk_status(out, capacity)";
         fn stock_local_drain() = "pstk_local_drain()";
+        fn stock_settings_hold() = "pstk_settings_hold(pnat_base)";
         fn stock_frame_c(tick: u64, why: *mut CText) -> c_int = "pstk_frame(tick, why)";
         fn early_delay(tick: u64) = "pearly_delay(tick)";
         fn early_stage_c(tick: u64, why: *mut CText) -> c_int = "pearly_stage(tick, why)";

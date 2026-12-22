@@ -15,7 +15,7 @@ use super::types;
 use super::types::{
     ABORT, ACTIVE, BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_BACK, C_CANCEL, C_HIRE_MONEY, C_PROCEED,
     C_RETURN, C_SELECT, C_START, C_SUB, C_UNSUSPEND, CLAIM_WHY_BYTES, CONV_GLOBALS, CONV_KINDS, INTERACT,
-    KINDS, PIN_WHY_BYTES, REF, RING, TEXTURE_BYTES, TEXTURE_MAX,
+    KINDS, PIN_WHY_BYTES, RAW_OFFERS_MAX, REF, RING, TEXTURE_BYTES, TEXTURE_MAX,
 };
 use super::{
     calls_encode, cues_find, events_verify, kinds_find, lua_export, managers_read, missions_apply,
@@ -189,6 +189,14 @@ fn text_out<'a>(out: *mut c_char, capacity: usize) -> &'a mut [u8] {
     slice_mut(out.cast::<u8>(), capacity)
 }
 
+/// uimis_raw_offers into C's buffer (NULL allowed when cap == 0).
+fn raw_offers_c(out: *mut u64, cap: c_uint) -> c_int {
+    if out.is_null() || cap == 0 {
+        return managers_read::read_raw_offers(&mut []);
+    }
+    managers_read::read_raw_offers(slice_mut(out, cap as usize))
+}
+
 x4::c_api! {
     module "players/missions/ui_missions" prefix x4uimis;
     state {
@@ -217,6 +225,7 @@ x4::c_api! {
         fn uimis_put_cue(out: *mut u8, id: u64) -> c_int = put_cue(out, id);
         fn uimis_resolve(input: *const u8, id: *mut u64) -> c_int = resolve(input, id);
         fn uimis_manager(rva: c_uint) -> Address = managers_read::read_manager(rva);
+        fn uimis_raw_offers(out: *mut u64, cap: c_uint) -> c_int = raw_offers_c(out, cap);
         fn uimis_conv_state(state: *mut c_int, current: *mut c_int) -> c_int = conv_state(state, current);
         fn uimis_conv_kind_of(name: *const c_char) -> c_uint = kinds_find::find_conversation_kind(CText::from_c(name));
         fn uimis_guard(name: *const c_char, lua: c_int, frame: *const u64, ret: *mut u64) -> c_int =
@@ -249,6 +258,7 @@ x4::c_api! {
         lua_ui_missions_state = lua_export::ui_missions_state;
         lua_ui_missions_status = lua_export::ui_missions_status;
         lua_ui_missions_rows = lua_export::ui_missions_rows;
+        lua_raw_mission_offers = lua_export::raw_mission_offers;
     }
     imports {
         fn accept_ui() -> c_int = "accept_ui()";
@@ -277,6 +287,7 @@ x4::c_api! {
         fn hex_raw(input: *const u8, size: c_uint, out: *mut c_char) = "pilot_hex(input, size, out)";
         fn missions_per_player() -> c_int = "mpp_armed";
         fn local_slot() -> c_uint = "mpp_local_slot()";
+        fn mission_owner(id: u64) -> c_uint = "mpp_mission_owner(id)";
         fn call_enter(slot: c_uint) -> c_int = "mpp_call_enter(slot)";
         fn call_leave(slot: c_uint) -> c_int = "mpp_call_leave(slot)";
         fn conversation_owners() -> c_int = "cvo_armed";
@@ -327,6 +338,7 @@ x4::c_api! {
         UIMIS_MISSION_MANAGER = data::mission_manager::global::INSTANCE.rva;
         UIMIS_OFFERS = data::mission_manager::OFFERS;
         UIMIS_OFFER_SIZE = data::mission_offer::proposed::SIZE;
+        UIMIS_RAW_OFFERS_MAX = RAW_OFFERS_MAX;
         UIMIS_MISSIONS = data::mission_manager::MISSIONS;
         UIMIS_MISSION_SIZE = data::mission_entry::proposed::SIZE;
         UIMIS_CONVERSATION_MANAGER = data::conversation_manager::global::INSTANCE.rva;

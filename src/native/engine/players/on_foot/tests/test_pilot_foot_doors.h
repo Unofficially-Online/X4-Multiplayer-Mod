@@ -431,6 +431,42 @@ static void test_pilot_foot_door_locks(void) {
     test_pflock_memory p2 = test_pflock_make(3, 2, p2_rooms, p2_conns, p2_locks);
     test_pflock_memory other = test_pflock_make(3, 2, p2_rooms, p2_conns, p2_locks);
     test_pflock_refreshes(p1, p2, other);
+    /* R-V5VB: pflock_refresh invokes uics_memory_rest(player) after mirroring locks and before the doors
+     * pass, settling leaked count > 0 and stale post-undock state=2 entries to P1's resting state=4. */
+    {
+        const int saved_parts = uics_parts_on, saved_upd = uics_group_update_on;
+        unsigned char *const saved_p1 = pslot_p1;
+        unsigned char *(*const saved_player_test)(unsigned) = uics_slot_player_test;
+        const LONG64 rested_before = uics_update_rested;
+        uics_parts_on = 1;
+        uics_group_update_on = 1;
+        uics_slot_player_test = NULL;
+        pslot_p1 = p1.player;
+        pslots[2].player = p2.player;
+        pflock_installed = 1;
+        /* Both corner records are unboxed (box pointer at +8 is NULL) and unlocked on P1 at state=4. */
+        p1.records[PFLOCK_LOCKED] = 0;
+        p2.records[PFLOCK_LOCKED] = 0;
+        p1.records[PFLOCK_STATE] = 4;
+        p1.records[PFLOCK_RECORD_BYTES + PFLOCK_STATE] = 4;
+        /* Guest record 0 stuck closing (state=3) with leaked count=2; record 1 stale open (state=2). */
+        int s3 = 3, c2 = 2, s2 = 2, zero = 0;
+        memcpy(p2.records + PFLOCK_STATE, &s3, 4);
+        memcpy(p2.records + PFLOCK_COUNT, &c2, 4);
+        memcpy(p2.records + PFLOCK_RECORD_BYTES + PFLOCK_STATE, &s2, 4);
+        memcpy(p2.records + PFLOCK_RECORD_BYTES + PFLOCK_COUNT, &zero, 4);
+        pflock_refresh(p2.player);
+        int got_s0 = 0, got_c0 = -1, got_s1 = 0;
+        memcpy(&got_s0, p2.records + PFLOCK_STATE, 4);
+        memcpy(&got_c0, p2.records + PFLOCK_COUNT, 4);
+        memcpy(&got_s1, p2.records + PFLOCK_RECORD_BYTES + PFLOCK_STATE, 4);
+        assert(got_s0 == 4 && got_c0 == 0 && got_s1 == 4);
+        assert(uics_update_rested >= rested_before + 2);
+        uics_parts_on = saved_parts;
+        uics_group_update_on = saved_upd;
+        uics_slot_player_test = saved_player_test;
+        pslot_p1 = saved_p1;
+    }
     pslots[2].player = slot2;
     pslots[3].player = slot3;
     pflock_installed = was;

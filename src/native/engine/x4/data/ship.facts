@@ -3,6 +3,8 @@
 class ship  base=controllable -- U::Ship
 function compute_attention  0x7d5110  -- its slot 703
 function has_pilot  0x44f8c0  -- bool (ship): whether an entity sits at its pilot post, else at its aipilot post
+function should_cockpit_be_active  0x7ddbb0  -- bool (ship): whether the ship's cockpit animation should be active (pilot or walker inside)
+site should_cockpit_be_active_entry  0x7ddbb0  in=should_cockpit_be_active  kind=entry  bytes=4053555657  -- push rbx; push rbp; push rsi; push rdi: 5 position-free bytes, inside one 16-byte block
 
 class mine
 field defaults_source  0x60  type=address  -- what its target check asks mine.defaults for its defaults block

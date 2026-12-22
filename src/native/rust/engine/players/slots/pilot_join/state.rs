@@ -3,9 +3,9 @@
 use x4::{CText, Cell};
 
 use super::types::{
-    BLOCK_MAX_BYTES, IDS_MAX, PCTL_WORDS, PILOT_RING_ENTRIES, PK_WORDS, PLAYERS_TEXT_BYTES, PilotStaged,
-    SEAT_FLAG_BYTES, SLOTS, SNAP_BYTES, STATE_TEXT_BYTES, STOCK_RING_ENTRIES, STOCK_SCALARS, SlotReceived,
-    StockStaged, WHY_TEXT_BYTES,
+    BLOCK_MAX_BYTES, IDS_MAX, OFD_MAX, OfdEntry, PCTL_WORDS, PILOT_RING_ENTRIES, PK_WORDS, PLAYERS_TEXT_BYTES,
+    PilotStaged, SEAT_FLAG_BYTES, SLOTS, SNAP_BYTES, STATE_TEXT_BYTES, STOCK_RING_ENTRIES, STOCK_SCALARS,
+    SlotReceived, StockStaged, WHY_TEXT_BYTES,
 };
 
 /// The module's state (C's statics of players/slots/pilot_join and its Lua file).
@@ -55,6 +55,14 @@ pub struct State {
     pub store_received_bytes: Cell<[u32; SLOTS + 1]>,
     /// Each received first store's bytes, 0 none (pjoin_first_rx_len).
     pub first_received_bytes: Cell<[u32; SLOTS + 1]>,
+    /// Each slot's packed offer discovery memory entries (pjoin_ofd).
+    pub ofd: Cell<[[OfdEntry; OFD_MAX]; SLOTS + 1]>,
+    /// Each slot's packed offer discovery entry count (pjoin_ofd_count).
+    pub ofd_count: Cell<[u32; SLOTS + 1]>,
+    /// Each slot's received offer discovery memory entries (pjoin_ofd_rx).
+    pub ofd_received: Cell<[[OfdEntry; OFD_MAX]; SLOTS + 1]>,
+    /// Each slot's received offer discovery entry count (pjoin_ofd_rx_count).
+    pub ofd_received_count: Cell<[u32; SLOTS + 1]>,
     /// The pilot_state line on the joiner (pjoin_state_text).
     pub state_text: Cell<[u8; STATE_TEXT_BYTES]>,
     /// gate.pilot_players_state's text (lua_pilot_players_state's static out).
@@ -87,6 +95,10 @@ pub static STATE: State = State {
     first_received: Cell::new([[0; BLOCK_MAX_BYTES]; SLOTS + 1]),
     store_received_bytes: Cell::new([0; SLOTS + 1]),
     first_received_bytes: Cell::new([0; SLOTS + 1]),
+    ofd: Cell::new([[OfdEntry::ZERO; OFD_MAX]; SLOTS + 1]),
+    ofd_count: Cell::new([0; SLOTS + 1]),
+    ofd_received: Cell::new([[OfdEntry::ZERO; OFD_MAX]; SLOTS + 1]),
+    ofd_received_count: Cell::new([0; SLOTS + 1]),
     state_text: Cell::new([0; STATE_TEXT_BYTES]),
     players_out: Cell::new([0; PLAYERS_TEXT_BYTES]),
     tables_out: Cell::new([0; STATE_TEXT_BYTES]),
