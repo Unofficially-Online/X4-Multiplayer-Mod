@@ -20,12 +20,13 @@ pub const SITE_DOCK: u32 = 7;
 pub const SITE_AVOID: u32 = 16;
 /// The formation call, whose calls of the window's ticks are rows.
 pub const SITE_FORMATION: u32 = 4;
-/// Inline published-parent walk hops replaced with live `[comp+0x70]` in AvoidanceCacheRefresh (`0xeaf660`).
-pub const AVOID_WALKS: usize = 4;
-/// Bytes of each AvoidanceCacheRefresh walk hop patch.
+/// Inline published-parent walk hops replaced with live `[comp+0x70]` in non-observe modes:
+/// 0..3 AvoidanceCacheRefresh (`0xeaf660`), 4..6 SplineCalculator::Run (`0xec0cb0`).
+pub const AVOID_WALKS: usize = 7;
+/// Bytes of each inline walk hop patch.
 pub const AVOID_WALK_BYTES: usize = 12;
 
-/// One inline published-parent walk hop patch in AvoidanceCacheRefresh.
+/// One inline published-parent walk hop patch in AvoidanceCacheRefresh or SplineCalculator::Run.
 pub struct AvoidWalkPatch {
     /// 9.00 canonical RVA of `shl reg, 7; mov dst, [idx+base+0xe0]`.
     pub rva: u32,
@@ -35,7 +36,7 @@ pub struct AvoidWalkPatch {
     pub patched: [u8; AVOID_WALK_BYTES],
 }
 
-/// AvoidanceCacheRefresh's four published-parent walk hops (ship walk + Gravidar neighbor walk).
+/// Inline published-parent walk hops: AvoidanceCacheRefresh (4) + SplineCalculator::Run (3).
 pub const AVOID_WALK_PATCHES: [AvoidWalkPatch; AVOID_WALKS] = [
     AvoidWalkPatch {
         rva: 0x00ea_fc2b,
@@ -54,6 +55,21 @@ pub const AVOID_WALK_PATCHES: [AvoidWalkPatch; AVOID_WALKS] = [
     },
     AvoidWalkPatch {
         rva: 0x00ea_fe53,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ec_0ef2,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ec_12e2,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x4a, 0x8b, 0x9c, 0x28, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x49, 0x8b, 0x5d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ec_1322,
         original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },

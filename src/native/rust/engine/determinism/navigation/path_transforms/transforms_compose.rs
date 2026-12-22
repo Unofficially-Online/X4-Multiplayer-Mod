@@ -133,9 +133,10 @@ fn route_time(context: &Context) -> Option<f64> {
     pass_time(context.manager)
 }
 
-/// The time a call is composed at: a route's, the pass's, or outside a pass the thread's ('all+outside').
+/// The time a call is composed at: a route's (or nested route/dock walk's), the pass's, or outside a pass the
+/// thread's ('all+outside').
 fn call_time(context: &Context, call: &Call) -> Option<f64> {
-    if is_route(call) {
+    if is_route(call) || c_api::dock_depth() != 0 {
         route_time(context)
     } else if in_joined_pass(context) {
         pass_time(context.manager)
@@ -622,7 +623,9 @@ fn resolve_target_b_with(
 /// One call of a site (C's ptf_call_core): the result X4's caller gets, and what was done in `outcome`.
 pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Address {
     let route = is_route(call);
-    if route {
+    // A call of the walk's sites from inside a route/dock/avoid site's walk.
+    let nested = c_api::dock_depth() != 0;
+    if route || nested {
         if route_time(context).is_none() {
             return keep_native(context, call, outcome, Outcome::OUTSIDE, &STATE.counts.outside);
         }
@@ -646,8 +649,6 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
         return keep_native(context, call, outcome, Outcome::TRIVIAL, &STATE.counts.trivial);
     };
     let (chain, found) = chain_read(call.a, target_b);
-    // A call of the walk's sites from inside a dock site's walk.
-    let nested = c_api::dock_depth() != 0;
     let mode = STATE.mode.get();
     if mode == Mode::OBSERVE && !nested {
         STATE.counts.parent_calls.fetch_add(1, Ordering::SeqCst);
@@ -655,24 +656,16 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
             STATE.counts.parent_differs.fetch_add(1, Ordering::SeqCst);
         }
     }
-    // A route keeps X4's call unless the chain up to its space holds an object without an Agent (a drifting
-    // wreck or fragment, whose published pose each client wrote at its own frame time).
-    if route && (chain != Chain::Ancestor || found.object.is_null()) {
-        return match chain {
-            Chain::Navigated => keep_native(context, call, outcome, Outcome::NAV, &STATE.counts.nav),
-            Chain::NotAncestor => {
-                keep_native(context, call, outcome, Outcome::NOT_ANCESTOR, &STATE.counts.not_ancestor)
-            }
-            Chain::Ancestor => keep_native(context, call, outcome, Outcome::SPACES, &STATE.counts.spaces),
-        };
-    }
-    if call.site >= SITE_DOCK
+    // Route calculator (5..6), dock/steering (7..15), and avoidance (16..18) sites all compose through X4's
+    // pathing hierarchy walk so moving Agent ships read the deterministic pathing read bank and non-Agent
+    // spans/sibling zones compose up live parents at the pass time rather than the published view cache.
+    if call.site >= SITE_ROUTE
         && chain != Chain::NotAncestor
         && (chain == Chain::Ancestor || is_ancestor(call.a, target_b))
     {
         return dock_compose(context, call, target_b, found, chain == Chain::Navigated, outcome);
     }
-    if call.site >= SITE_DOCK {
+    if call.site >= SITE_ROUTE {
         return dock_sibling_compose(context, call, outcome);
     }
     if chain == Chain::Navigated {
@@ -734,7 +727,15 @@ mod tests {
         assert_eq!(SITE_ROUTE, 5);
         assert_eq!(SITE_DOCK, 7);
         assert_eq!(SITE_AVOID, 16);
+        assert_eq!(AVOID_WALKS, 7);
         assert_eq!(AVOID_WALK_PATCHES.len(), AVOID_WALKS);
+        // SplineCalculator::Run inline published-parent hops (4..6) each lie within one 16-byte CAS block.
+        let expected_route_walks = [0x00ec_0ef2u32, 0x00ec_12e2, 0x00ec_1322];
+        for (i, rva) in expected_route_walks.into_iter().enumerate() {
+            let patch = &AVOID_WALK_PATCHES[4 + i];
+            assert_eq!(patch.rva, rva);
+            assert_eq!(patch.rva >> 4, (patch.rva + 11) >> 4);
+        }
         const {
             assert!(STUBS_BYTES as usize <= PAGE_BYTES);
             assert!(SITES <= 32);
