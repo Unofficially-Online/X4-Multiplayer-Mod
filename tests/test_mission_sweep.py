@@ -1633,5 +1633,24 @@ class BotRuleTests(unittest.TestCase):
             md.unlink()
 
 
+class ModeOptionTests(unittest.TestCase):
+    def test_cli_accepts_mode_coop_and_factions(self):
+        from unittest import mock
+        for sub in ('run', 'starts', 'chains', 'offers'):
+            base = [sub, '--gate-dll', 'g.dll']
+            if sub != 'starts':
+                base += ['--snapshot', 's.xml.gz', '--session', 's.json']
+            for expected, extra in (('coop', []), ('factions', ['--mode', 'factions'])):
+                captured = {}
+
+                def fake_handler(args):
+                    captured['mode'] = args.mode
+                    return 0
+
+                with mock.patch.object(sweep, sub, side_effect=fake_handler):
+                    self.assertEqual(sweep.main(base + extra), 0)
+                self.assertEqual(captured['mode'], expected, sub)
+
+
 if __name__ == '__main__':
     unittest.main()

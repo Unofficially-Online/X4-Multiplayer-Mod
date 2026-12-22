@@ -632,10 +632,10 @@ def table(cells, sessions, players, out=print, saves=()):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The chain: overlays, the remote runs, the continues.
-def build_overlay(snapshot, session_json, dll, out, players, minutes, plans, extra_sets=()):
+def build_overlay(snapshot, session_json, dll, out, players, minutes, plans, extra_sets=(), mode='coop'):
     sets = ['native_gate_ui_replay_script=' + lua(plans), KEY + '=true', 'native_gate_digest_parts={1,90000}'] + list(extra_sets)
     cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py'), '--snapshot', str(snapshot), '--gate-dll', str(dll),
-           '--out', str(out), '--players', str(players), '--minutes', str(minutes), '--save-every', '0']
+           '--out', str(out), '--players', str(players), '--mode', mode, '--minutes', str(minutes), '--save-every', '0']
     if session_json:
         cmd += ['--session', str(session_json)]
     for s in sets:
@@ -771,7 +771,7 @@ def run_chain(args):
             if index == 0:
                 target.mkdir(parents=True)
                 build_overlay(session_dir / 'session-save.xml.gz', session_dir / 'session.json', args.gate_dll, target / 'overlay',
-                              players, minutes, plans)
+                              players, minutes, plans, mode=getattr(args, 'mode', 'coop'))
                 shutil.copyfile(session_dir / 'session-save.xml.gz', target / 'session-save.xml.gz')
             else:
                 save = player_save(sessions[-1]['run'], 'tm' + 'ABC'[index - 1])
@@ -910,6 +910,7 @@ def main(argv=None):
     r.add_argument('--players', type=int, help='default: the highest owner, at least 2')
     r.add_argument('--session-dir', required=True, type=Path, help='a made session: session.json and session-save.xml.gz (x4ls new-session)')
     r.add_argument('--gate-dll', required=True, type=Path)
+    r.add_argument('--mode', choices=('coop', 'factions'), default='coop')
     r.add_argument('--together', action='store_true', help='the players stay together (default: players 2 and 3 into other clusters)')
     r.add_argument('--machine', default='big')
     r.add_argument('--slot', help='the slot(s) there, e.g. big-a')
