@@ -49843,6 +49843,12 @@ void x4pfdoor_c_lock_table(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_DOORS
+void x4pfdoor_c_memory_rest(void);
+void x4pfdoor_c_memory_rest(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_DOORS
 void x4pfdoor_c_pnat_base(void);
 void x4pfdoor_c_pnat_base(void) {
     __builtin_trap();
@@ -59355,6 +59361,162 @@ void x4pslot_c_capture_test_set(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_chair_seat(void);
 void x4pslot_c_chair_seat(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_asked_add(void);
+void x4pslot_c_cockpit_asked_add(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_entry(void);
+void x4pslot_c_cockpit_entry(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_find_test_call(void);
+void x4pslot_c_cockpit_find_test_call(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_find_test_set(void);
+void x4pslot_c_cockpit_find_test_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_fpc_test_call(void);
+void x4pslot_c_cockpit_fpc_test_call(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_fpc_test_set(void);
+void x4pslot_c_cockpit_fpc_test_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_head(void);
+void x4pslot_c_cockpit_head(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_installed(void);
+void x4pslot_c_cockpit_installed(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_installed_set(void);
+void x4pslot_c_cockpit_installed_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_map_find(void);
+void x4pslot_c_cockpit_map_find(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_original(void);
+void x4pslot_c_cockpit_original(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_original_call(void);
+void x4pslot_c_cockpit_original_call(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_page(void);
+void x4pslot_c_cockpit_page(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_page_protect(void);
+void x4pslot_c_cockpit_page_protect(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_page_set(void);
+void x4pslot_c_cockpit_page_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_patched(void);
+void x4pslot_c_cockpit_patched(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_pinned(void);
+void x4pslot_c_cockpit_pinned(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_rva(void);
+void x4pslot_c_cockpit_rva(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_seated_add(void);
+void x4pslot_c_cockpit_seated_add(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_ship_of(void);
+void x4pslot_c_cockpit_ship_of(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_ship_of_test_call(void);
+void x4pslot_c_cockpit_ship_of_test_call(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_ship_of_test_set(void);
+void x4pslot_c_cockpit_ship_of_test_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_stub(void);
+void x4pslot_c_cockpit_stub(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_trampoline(void);
+void x4pslot_c_cockpit_trampoline(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_walking_add(void);
+void x4pslot_c_cockpit_walking_add(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
+void x4pslot_c_cockpit_walking_fpc(void);
+void x4pslot_c_cockpit_walking_fpc(void) {
     __builtin_trap();
 }
 #endif

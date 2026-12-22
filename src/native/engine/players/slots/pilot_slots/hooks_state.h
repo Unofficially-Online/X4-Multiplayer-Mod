@@ -22,3 +22,7 @@ static int ppat_status(char *out, size_t capacity, int n);
 static void pmine_install(void);
 static int pmine_uninstall(void);
 static int pmine_status(char *out, size_t capacity, int n);
+
+/* Walking slot FPC and ship lookup (players/on_foot/pilot_foot_slots.h), for pslot_cockpit_active. */
+static unsigned char *pfslot_walking_fpc(unsigned k);
+static unsigned char *pfslot_ship_of(unsigned char *c);

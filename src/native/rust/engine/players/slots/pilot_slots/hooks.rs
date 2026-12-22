@@ -117,6 +117,62 @@ pub fn ctl_end_restore() -> bool {
     c_api::ctl_end_installed() == 0
 }
 
+// ---- Xenon / holographic cockpit activation: its site (the hook: cockpit_active.rs) ----
+
+/// `U::Ship::ShouldCockpitBeActive` re-pointed through its dedicated near page: stub to our hook,
+/// trampoline of X4's 5-byte prologue and jump back; deterministic on every client alike.
+pub fn cockpit_install() {
+    let rva = c_api::cockpit_rva();
+    let head = kept(c_api::cockpit_head());
+    if c_api::cockpit_installed() != 0
+        || c_api::native_base().is_null()
+        || c_api::cockpit_pinned() == 0
+        || !holds(rva, &head)
+    {
+        return;
+    }
+    if c_api::cockpit_page().is_null() {
+        let page = alloc_page();
+        if page.is_null() {
+            return;
+        }
+        c_api::cockpit_page_set(page);
+    }
+    let (page, site) = (c_api::cockpit_page(), native_at(rva));
+    let stub = page.offset(c_api::cockpit_stub() as usize);
+    let dist = (stub.value() as i64).wrapping_sub(site.offset(REL32).value() as i64);
+    if dist < i64::from(i32::MIN) || dist > i64::from(i32::MAX) {
+        return;
+    }
+    if c_api::cockpit_page_protect(PAGE_READWRITE) == 0 {
+        return;
+    }
+    page.store_plain([INT3; PAGE_HEAD]);
+    abs_jump(stub, c_api::cockpit_entry());
+    let trampoline = page.offset(c_api::cockpit_trampoline() as usize);
+    trampoline.store_plain(head);
+    abs_jump(trampoline.offset(REL32), site.offset(REL32));
+    if c_api::cockpit_page_protect(PAGE_EXECUTE_READ) == 0 {
+        return;
+    }
+    patch::flush_code(page, PAGE);
+    let patched = patch::jump_bytes(dist);
+    c_api::cockpit_patched().store_plain(patched);
+    if swap(rva, &head, &patched) {
+        c_api::cockpit_installed_set(1);
+    }
+}
+
+/// `U::Ship::ShouldCockpitBeActive` back; true when it is not installed (any more).
+pub fn cockpit_restore() -> bool {
+    if c_api::cockpit_installed() != 0
+        && swap(c_api::cockpit_rva(), &kept(c_api::cockpit_patched()), &kept(c_api::cockpit_head()))
+    {
+        c_api::cockpit_installed_set(0);
+    }
+    c_api::cockpit_installed() == 0
+}
+
 // ---- The near page ----
 
 /// A fresh page within rel32 reach of the slots' call site (searched outward in 64 KB steps); NULL none.
@@ -184,6 +240,7 @@ pub fn hook_install() -> bool {
     if lookup {
         let _ = hud_events::install(); // the HUD's flight control events: this image only, pinned
         ctl_end_install(); // a slot's docking ship: this image only, pinned
+        cockpit_install(); // holographic cockpit activation for seated/walking slots 2..N: deterministic, pinned
     }
     c_api::room_attention_install(); // a slot's player's room at inroom: with its option, pinned
     c_api::mine_pilot_install(); // a mine's pilot test sees a slot at its ship's controls
@@ -195,7 +252,8 @@ pub fn hook_uninstall() -> bool {
     if c_api::hook_installed() == 0 {
         return true;
     }
-    if c_api::room_attention_restore() == 0
+    if !cockpit_restore()
+        || c_api::room_attention_restore() == 0
         || c_api::mine_pilot_restore() == 0
         || !ctl_end_restore()
         || !hud_events::uninstall()
@@ -235,6 +293,9 @@ pub fn hook_intact() -> bool {
         return false;
     }
     if c_api::ctl_end_installed() != 0 && !holds(c_api::ctl_end_rva(), &kept(c_api::ctl_end_patched())) {
+        return false;
+    }
+    if c_api::cockpit_installed() != 0 && !holds(c_api::cockpit_rva(), &kept(c_api::cockpit_patched())) {
         return false;
     }
     if c_api::room_attention_intact() == 0 {

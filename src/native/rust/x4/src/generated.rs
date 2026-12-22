@@ -9683,12 +9683,24 @@ pub mod ship {
         /// bool (ship): whether an entity sits at its pilot post, else at its aipilot post
         pub const HAS_PILOT: Function =
             Function::new(0x44f8c0, 0x72, c"f79ca07de6bcc29a37ea987ac8de091da3ef0db16604b082be3b3dce3a40040a", c"ship.has_pilot");
+        /// bool (ship): whether the ship's cockpit animation should be active (pilot or walker inside)
+        pub const SHOULD_COCKPIT_BE_ACTIVE: Function =
+            Function::new(0x7ddbb0, 0x1ff, c"cba2a34c195eb4cf24b426f94263071d6a49898b685a90f9182ecc7e98fc1cef", c"ship.should_cockpit_be_active");
         /// audited: U::Ship::Move (slot 674 of the S, M, L, XL classes)
         pub const MOVE: Function =
             Function::new(0x7cc810, 0x0, c"", c"ship.move");
     }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// push rbx; push rbp; push rsi; push rdi: 5 position-free bytes, inside one 16-byte block
+        pub const SHOULD_COCKPIT_BE_ACTIVE_ENTRY: Site = Site::new(
+            0x7ddbb0,
+            &[0x40, 0x53, 0x55, 0x56, 0x57],
+            Some(&crate::generated::ship::function::SHOULD_COCKPIT_BE_ACTIVE),
+            0x0,
+            SiteKind::Entry,
+            0x00,
+        );
         /// checked: StartTravelMode's PostEvent of TravelModeStarted (at once) on X4's player
         pub const START_TRAVEL_POST_STARTED_CALL: Site = Site::new(
             0x6d8de6,

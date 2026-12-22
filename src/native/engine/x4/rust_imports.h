@@ -6876,6 +6876,11 @@ X4_API void x4pfdoor_c_count_changes(int64_t n) {
     (void)n;
     (void)InterlockedExchangeAdd64(&pflock_changed, n);
 }
+X4_API unsigned x4pfdoor_c_memory_rest(unsigned char *player);
+X4_API unsigned x4pfdoor_c_memory_rest(unsigned char *player) {
+    (void)player;
+    return uics_memory_rest(player);
+}
 X4_API void x4pfdoor_c_install_locks(int on);
 X4_API void x4pfdoor_c_install_locks(int on) {
     (void)on;
@@ -45028,6 +45033,123 @@ X4_API void x4pslot_c_ctl_end_installed_set(int on) {
 X4_API unsigned char *x4pslot_c_ctl_end_entry(void);
 X4_API unsigned char *x4pslot_c_ctl_end_entry(void) {
     return (unsigned char *)pslot_ctl_end;
+}
+X4_API unsigned x4pslot_c_cockpit_rva(void);
+X4_API unsigned x4pslot_c_cockpit_rva(void) {
+    return PSLOT_COCKPIT_RVA;
+}
+X4_API unsigned x4pslot_c_cockpit_stub(void);
+X4_API unsigned x4pslot_c_cockpit_stub(void) {
+    return PSLOT_COCKPIT_STUB;
+}
+X4_API unsigned x4pslot_c_cockpit_trampoline(void);
+X4_API unsigned x4pslot_c_cockpit_trampoline(void) {
+    return PSLOT_COCKPIT_TRAMPOLINE;
+}
+X4_API int x4pslot_c_cockpit_pinned(void);
+X4_API int x4pslot_c_cockpit_pinned(void) {
+    return hash_ok(X4B(pnat_base, PSLOT_COCKPIT_RVA), PSLOT_COCKPIT_SIZE, PSLOT_COCKPIT_SHA);
+}
+X4_API unsigned char *x4pslot_c_cockpit_head(void);
+X4_API unsigned char *x4pslot_c_cockpit_head(void) {
+    return (unsigned char *)pslot_cockpit_head;
+}
+X4_API unsigned char *x4pslot_c_cockpit_patched(void);
+X4_API unsigned char *x4pslot_c_cockpit_patched(void) {
+    return pslot_cockpit_patched;
+}
+X4_API int x4pslot_c_cockpit_installed(void);
+X4_API int x4pslot_c_cockpit_installed(void) {
+    return pslot_cockpit_installed;
+}
+X4_API void x4pslot_c_cockpit_installed_set(int on);
+X4_API void x4pslot_c_cockpit_installed_set(int on) {
+    (void)on;
+    (void)(pslot_cockpit_installed = on);
+}
+X4_API unsigned char *x4pslot_c_cockpit_page(void);
+X4_API unsigned char *x4pslot_c_cockpit_page(void) {
+    return pslot_cockpit_page;
+}
+X4_API void x4pslot_c_cockpit_page_set(unsigned char *page);
+X4_API void x4pslot_c_cockpit_page_set(unsigned char *page) {
+    (void)page;
+    (void)(pslot_cockpit_page = page);
+}
+X4_API int x4pslot_c_cockpit_page_protect(unsigned protect);
+X4_API int x4pslot_c_cockpit_page_protect(unsigned protect) {
+    (void)protect;
+    return VirtualProtect(pslot_cockpit_page, PVIEW_PAGE, protect, &(DWORD){0});
+}
+X4_API unsigned char *x4pslot_c_cockpit_entry(void);
+X4_API unsigned char *x4pslot_c_cockpit_entry(void) {
+    return (unsigned char *)pslot_cockpit_active;
+}
+X4_API unsigned char *x4pslot_c_cockpit_original(void);
+X4_API unsigned char *x4pslot_c_cockpit_original(void) {
+    return (unsigned char *)pslot_cockpit_original;
+}
+X4_API uint8_t x4pslot_c_cockpit_original_call(unsigned char *original, void *ship);
+X4_API uint8_t x4pslot_c_cockpit_original_call(unsigned char *original, void *ship) {
+    (void)original;
+    (void)ship;
+    return ((pslot_cockpit_fn)(void *)original)(ship);
+}
+X4_API void x4pslot_c_cockpit_asked_add(void);
+X4_API void x4pslot_c_cockpit_asked_add(void) {
+    (void)InterlockedIncrement64(&pslot_cockpit_asked);
+}
+X4_API void x4pslot_c_cockpit_seated_add(void);
+X4_API void x4pslot_c_cockpit_seated_add(void) {
+    (void)InterlockedIncrement64(&pslot_cockpit_seated);
+}
+X4_API void x4pslot_c_cockpit_walking_add(void);
+X4_API void x4pslot_c_cockpit_walking_add(void) {
+    (void)InterlockedIncrement64(&pslot_cockpit_walking);
+}
+X4_API int x4pslot_c_cockpit_fpc_test_set(void);
+X4_API int x4pslot_c_cockpit_fpc_test_set(void) {
+    return pslot_cockpit_fpc_test != NULL;
+}
+X4_API unsigned char *x4pslot_c_cockpit_fpc_test_call(unsigned k);
+X4_API unsigned char *x4pslot_c_cockpit_fpc_test_call(unsigned k) {
+    (void)k;
+    return pslot_cockpit_fpc_test(k);
+}
+X4_API unsigned char *x4pslot_c_cockpit_walking_fpc(unsigned k);
+X4_API unsigned char *x4pslot_c_cockpit_walking_fpc(unsigned k) {
+    (void)k;
+    return pfslot_walking_fpc(k);
+}
+X4_API int x4pslot_c_cockpit_find_test_set(void);
+X4_API int x4pslot_c_cockpit_find_test_set(void) {
+    return pslot_cockpit_find_test != NULL;
+}
+X4_API unsigned char *x4pslot_c_cockpit_find_test_call(uint64_t id);
+X4_API unsigned char *x4pslot_c_cockpit_find_test_call(uint64_t id) {
+    (void)id;
+    return pslot_cockpit_find_test(id);
+}
+X4_API unsigned char *x4pslot_c_cockpit_map_find(unsigned char *find, unsigned char *map, uint64_t id);
+X4_API unsigned char *x4pslot_c_cockpit_map_find(unsigned char *find, unsigned char *map, uint64_t id) {
+    (void)find;
+    (void)map;
+    (void)id;
+    return ((unsigned char *(*)(void *, uint64_t, unsigned))(void *)find)(map, id, 4);
+}
+X4_API int x4pslot_c_cockpit_ship_of_test_set(void);
+X4_API int x4pslot_c_cockpit_ship_of_test_set(void) {
+    return pslot_cockpit_ship_of_test != NULL;
+}
+X4_API unsigned char *x4pslot_c_cockpit_ship_of_test_call(unsigned char *component);
+X4_API unsigned char *x4pslot_c_cockpit_ship_of_test_call(unsigned char *component) {
+    (void)component;
+    return pslot_cockpit_ship_of_test(component);
+}
+X4_API unsigned char *x4pslot_c_cockpit_ship_of(unsigned char *component);
+X4_API unsigned char *x4pslot_c_cockpit_ship_of(unsigned char *component) {
+    (void)component;
+    return pfslot_ship_of(component);
 }
 X4_API void x4pslot_c_room_attention_install(void);
 X4_API void x4pslot_c_room_attention_install(void) {

@@ -113,8 +113,12 @@ static int pfentry_walk(unsigned k, unsigned char *player, void *room, double no
     pfentry_context c = {k, player, room, now};
     return pflock_walk(player, pfentry_visit_record, (long long *)(void *)&c);
 }
+/* presentation/ui/menus/ui_compslot/groups_settle.h (included later in core/gate.c): settle guest
+ * interactables after lock mirroring and before the doors pass. */
+static inline unsigned uics_memory_rest(unsigned char *player);
+
 /* The call in U::Player's update (header): X4's refresh, then a slot 2..N player's locks as
- * X4's own player's. */
+ * X4's own player's, then guest interactable rest/reconciliation before the doors pass. */
 static void pflock_refresh(void *player) {
     pflock_native(player);
     unsigned char *const truth = pflock_installed ? pflock_truth_of() : NULL;
@@ -134,6 +138,7 @@ static void pflock_refresh(void *player) {
             if (changed) {
                 InterlockedExchangeAdd64(&pflock_changed, changed);
             }
+            (void)uics_memory_rest(player);
             if (pfentry_on && pfdoor_walker_of(k) == (unsigned char *)player) {
                 pfentry_sample(k, player);
             }

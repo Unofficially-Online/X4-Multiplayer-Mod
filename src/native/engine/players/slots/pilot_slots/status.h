@@ -57,6 +57,50 @@ static unsigned char *pslot_alloc_page(void) {
     return NULL;
 }
 
+/* ---- Xenon / holographic cockpit activation: its site (the hook: cockpit_active.h) ---- */
+
+static void pslot_cockpit_install(void) {
+    DWORD old, ignored;
+    if (pslot_cockpit_installed || !pnat_base ||
+        !hash_ok(X4B(pnat_base, PSLOT_COCKPIT_RVA), PSLOT_COCKPIT_SIZE, PSLOT_COCKPIT_SHA) ||
+        memcmp(X4B(pnat_base, PSLOT_COCKPIT_RVA), pslot_cockpit_head, sizeof(pslot_cockpit_head))) {
+        return;
+    }
+    if (!pslot_cockpit_page && !(pslot_cockpit_page = pslot_alloc_page())) {
+        return;
+    }
+    const intptr_t d = (intptr_t)(pslot_cockpit_page + PSLOT_COCKPIT_STUB) -
+                       (intptr_t)(X4B(pnat_base, PSLOT_COCKPIT_RVA) + 5);
+    if (d < INT32_MIN || d > INT32_MAX) {
+        return;
+    }
+    if (!VirtualProtect(pslot_cockpit_page, PVIEW_PAGE, PAGE_READWRITE, &old)) {
+        return;
+    }
+    memset(pslot_cockpit_page, 0xcc, 64);
+    pview_abs_jump(pslot_cockpit_page + PSLOT_COCKPIT_STUB, (void *)pslot_cockpit_active);
+    memcpy(pslot_cockpit_page + PSLOT_COCKPIT_TRAMPOLINE, pslot_cockpit_head, sizeof(pslot_cockpit_head));
+    pview_abs_jump(pslot_cockpit_page + PSLOT_COCKPIT_TRAMPOLINE + sizeof(pslot_cockpit_head),
+                   X4B(pnat_base, PSLOT_COCKPIT_RVA) + sizeof(pslot_cockpit_head));
+    if (!VirtualProtect(pslot_cockpit_page, PVIEW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
+        return;
+    }
+    FlushInstructionCache(GetCurrentProcess(), pslot_cockpit_page, PVIEW_PAGE);
+    const int32_t rel = (int32_t)d;
+    pslot_cockpit_patched[0] = 0xe9;
+    memcpy(pslot_cockpit_patched + 1, &rel, 4);
+    if (pview_cas(PSLOT_COCKPIT_RVA, pslot_cockpit_head, pslot_cockpit_patched, 5)) {
+        pslot_cockpit_installed = 1;
+    }
+}
+static int pslot_cockpit_restore(void) {
+    if (pslot_cockpit_installed &&
+        pview_cas(PSLOT_COCKPIT_RVA, pslot_cockpit_patched, pslot_cockpit_head, 5)) {
+        pslot_cockpit_installed = 0;
+    }
+    return !pslot_cockpit_installed;
+}
+
 /* ---- Call sites ---- */
 static int pslot_hook_install(void) {
     if (pslot_hook_installed) {
@@ -100,9 +144,11 @@ static int pslot_hook_install(void) {
     if (pslot_lookup_installed) {
         (void)phud_install();
     }
-    /* A slot's docking ship (controller_end.h): this image only, pinned. */
+    /* A slot's docking ship (controller_end.h) and holographic cockpit activation (cockpit_active.h):
+     * this image only, pinned. */
     if (pslot_lookup_installed) {
         pslot_ctl_end_install();
+        pslot_cockpit_install();
     }
     /* A slot's player's room at inroom (players/slots/pilot_room_attention.h): with its option, pinned. */
     prat_install();
@@ -113,6 +159,9 @@ static int pslot_hook_install(void) {
 static int pslot_hook_uninstall(void) {
     if (!pslot_hook_installed) {
         return 1;
+    }
+    if (!pslot_cockpit_restore()) {
+        return 0;
     }
     if (!prat_restore()) {
         return 0;
@@ -157,6 +206,10 @@ static int pslot_hook_intact(void) {
         return 0;
     }
     if (pslot_ctl_end_installed && memcmp(X4B(pnat_base, PSLOT_CTL_END), pslot_ctl_end_patched, 5)) {
+        return 0;
+    }
+    if (pslot_cockpit_installed &&
+        memcmp(X4B(pnat_base, PSLOT_COCKPIT_RVA), pslot_cockpit_patched, 5)) {
         return 0;
     }
     if (!prat_intact()) {

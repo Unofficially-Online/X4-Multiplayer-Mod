@@ -59,3 +59,32 @@ static pslot_ctl_end_fn pslot_ctl_end_original; /* tests: in place of the trampo
 /* The controller whose end X4 runs now, and its thread (presentation/render/head_own.h drops its head). */
 static void *volatile pslot_ending;
 static volatile DWORD pslot_ending_thread;
+
+/* ---- Xenon / holographic cockpit activation (R-E3GV) ---- */
+
+/* U::Ship::ShouldCockpitBeActive checks only the ship's pilot post and Player 1's FirstPersonController,
+ * leaving uncrewed Client 2+ Xenon PE/P/SE/B ships stuck in cockpit_inactive (distorted static). Because
+ * ActivateCockpit / DeactivateCockpit construct CockpitActivationStateListener (AssignNewID), this hook
+ * runs deterministically on every client alike whenever pilot_slots is armed. */
+#define PSLOT_COCKPIT_RVA X4_RVA_SHIP_SHOULD_COCKPIT_BE_ACTIVE
+#define PSLOT_COCKPIT_SIZE 0x1ffu
+#define PSLOT_COCKPIT_SHA "cba2a34c195eb4cf24b426f94263071d6a49898b685a90f9182ecc7e98fc1cef"
+#define PSLOT_COCKPIT_STUB 0x00u /* on pslot_cockpit_page: jmp [rip] -> pslot_cockpit_active */
+#define PSLOT_COCKPIT_TRAMPOLINE 0x20u /* 5-byte entry prologue, then jmp [rip] -> entry + 5 */
+#define PSLOT_COCKPIT_FLOOR_ID X4_OFF_FIRST_PERSON_CONTROLLER_FLOOR_COMPONENT_ID
+#define PSLOT_COCKPIT_FLOOR_PART X4_OFF_FIRST_PERSON_CONTROLLER_FLOOR_PART
+#define PSLOT_COCKPIT_PART_FLAGS 0xe8u
+#define PSLOT_COCKPIT_TRIGGER_INSIDE 0x100000000ull
+static const unsigned char pslot_cockpit_head[5] = {0x40, 0x53, 0x55, 0x56, 0x57};
+typedef unsigned char (*pslot_cockpit_fn)(void *ship);
+typedef unsigned char *(*pslot_cockpit_fpc_fn)(unsigned k);
+typedef unsigned char *(*pslot_cockpit_find_fn)(uint64_t id);
+typedef unsigned char *(*pslot_cockpit_ship_of_fn)(unsigned char *component);
+static int pslot_cockpit_installed;
+static unsigned char *pslot_cockpit_page;
+static unsigned char pslot_cockpit_patched[5];
+static volatile LONG64 pslot_cockpit_asked, pslot_cockpit_seated, pslot_cockpit_walking;
+static pslot_cockpit_fn pslot_cockpit_original; /* tests: in place of the trampoline */
+static pslot_cockpit_fpc_fn pslot_cockpit_fpc_test; /* tests: in place of pfslot_walking_fpc */
+static pslot_cockpit_find_fn pslot_cockpit_find_test; /* tests: in place of AutoIDMap::Find */
+static pslot_cockpit_ship_of_fn pslot_cockpit_ship_of_test; /* tests: in place of pfslot_ship_of */

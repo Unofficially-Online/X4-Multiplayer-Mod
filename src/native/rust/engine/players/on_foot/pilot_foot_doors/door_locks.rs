@@ -137,6 +137,7 @@ pub fn refresh(player: Address) {
         if changed != 0 {
             c_api::count_changes(changed);
         }
+        let _ = c_api::memory_rest(player);
         if c_api::entry_on() != 0 && c_api::walker_of(k) == player {
             c_api::entry_sample(k, player);
         }

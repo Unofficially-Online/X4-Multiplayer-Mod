@@ -28,6 +28,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(phud_edge), void (unsigne
 _Static_assert(__builtin_types_compatible_p(__typeof__(phud_install), int (void)), "c_api.rs function phud_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(phud_uninstall), int (void)), "c_api.rs function phud_uninstall: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_ctl_end), void (void *controller)), "c_api.rs function pslot_ctl_end: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pslot_cockpit_active), uint8_t (void *ship)), "c_api.rs function pslot_cockpit_active: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_frame_thread), int (void)), "c_api.rs function pslot_frame_thread: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_canonical_vtable), size_t (size_t vtable)), "c_api.rs function pslot_canonical_vtable: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_vtable_is_copy), int (size_t vtable)), "c_api.rs function pslot_vtable_is_copy: not the C prototype");
@@ -94,6 +95,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_vf22), void (void *
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_authority), int (void *controller, uint8_t *answer)), "c_api.rs function pslot_authority: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_ctl_end_install), void (void)), "c_api.rs function pslot_ctl_end_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_ctl_end_restore), int (void)), "c_api.rs function pslot_ctl_end_restore: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pslot_cockpit_install), void (void)), "c_api.rs function pslot_cockpit_install: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pslot_cockpit_restore), int (void)), "c_api.rs function pslot_cockpit_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_alloc_page), uint8_t *(void)), "c_api.rs function pslot_alloc_page: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_hook_install), int (void)), "c_api.rs function pslot_hook_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_hook_uninstall), int (void)), "c_api.rs function pslot_hook_uninstall: not the C prototype");
