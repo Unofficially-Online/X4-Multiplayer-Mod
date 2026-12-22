@@ -9,12 +9,13 @@ use x4::{Address, AtomicI64, Cell};
 /// Links a live chain is followed at most.
 pub const DEPTH: usize = 32;
 /// Sites redirected: five pathing calls, the route calculator's two calls, the Steering step's two dock calls,
-/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, ChaseBehaviour's call, and
-/// AvoidanceCacheRefresh's three FrameTransform (`0x3df3f0`) calls.
-pub const SITES: usize = 19;
+/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, ChaseBehaviour's call,
+/// AvoidanceCacheRefresh's three FrameTransform (`0x3df3f0`) calls, and TargetPoint::GetTransformInSpace's call.
+pub const SITES: usize = 20;
 /// The route calculator's first call; it and the next are on the calculator's thread, outside any pass.
 pub const SITE_ROUTE: u32 = 5;
-/// The first dock site; sites from here on are the Steering step's, SteeringBehaviours', and AvoidanceCacheRefresh's.
+/// The first dock site; sites from here on are the Steering step's, SteeringBehaviours', AvoidanceCacheRefresh's,
+/// and TargetPoint::GetTransformInSpace's.
 pub const SITE_DOCK: u32 = 7;
 /// First AvoidanceCacheRefresh site (16..18: `avoid_fast`, `avoid_agent`, `avoid_neighbor`).
 pub const SITE_AVOID: u32 = 16;
@@ -65,6 +66,8 @@ static AVOID_FAST_SITE: Site = Site::new(0x00ea_fa98, &[], None, 0x003d_f3f0, Si
 static AVOID_AGENT_SITE: Site = Site::new(0x00eb_0193, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
 /// AvoidanceCacheRefresh rebuild non-agent Gravidar neighbor `call 0x3df3f0` (`0xeb0247`).
 static AVOID_NEIGHBOR_SITE: Site = Site::new(0x00eb_0247, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
+/// TargetPoint::GetTransformInSpace `call 0x3dde10` (`0xa30e32`, called by PathPass & SteeringFlightControlModel).
+static TARGET_POINT_SITE: Site = Site::new(0x00a3_0e32, &[], None, 0x003d_de10, SiteKind::Call, 0);
 /// Rows kept in the ring.
 pub const RING: usize = 4096;
 /// Rows written in one tick at most.
@@ -209,6 +212,7 @@ pub const SITE_CALLS: [SiteCall; SITES] = [
     SiteCall { site: &AVOID_FAST_SITE, name: "avoid_fast", is_frame: true },
     SiteCall { site: &AVOID_AGENT_SITE, name: "avoid_agent", is_frame: true },
     SiteCall { site: &AVOID_NEIGHBOR_SITE, name: "avoid_neighbor", is_frame: true },
+    SiteCall { site: &TARGET_POINT_SITE, name: "target_point", is_frame: false },
 ];
 
 /// One call of a site as X4 made it: GetWorldTransform-like (a, out, b, flag); `out` is 16 floats.

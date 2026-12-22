@@ -724,11 +724,11 @@ mod tests {
         SITE_FORMATION, SITE_ROUTE, SITES, STUBS_BYTES,
     };
 
-    /// All 19 redirected sites have valid `SITE_DOCK`/`SITE_AVOID` indexing, expected call targets (`0x3dde10`
+    /// All 20 redirected sites have valid `SITE_DOCK`/`SITE_AVOID` indexing, expected call targets (`0x3dde10`
     /// vs `0x3df3f0`), unique names, non-overlapping 5-byte call spans, and fit inside the stubs page.
     #[test]
-    fn nineteen_sites_have_valid_dock_indexing_and_non_overlapping_pins() {
-        assert_eq!(SITES, 19);
+    fn twenty_sites_have_valid_dock_indexing_and_non_overlapping_pins() {
+        assert_eq!(SITES, 20);
         assert_eq!(SITE_CALLS.len(), SITES);
         assert_eq!(SITE_FORMATION, 4);
         assert_eq!(SITE_ROUTE, 5);
@@ -753,6 +753,7 @@ mod tests {
             (16, "avoid_fast", 0xeafa98, true),
             (17, "avoid_agent", 0xeb0193, true),
             (18, "avoid_neighbor", 0xeb0247, true),
+            (19, "target_point", 0xa30e32, false),
         ];
         for (idx, name, rva, is_frame) in expected_dock_sites {
             assert!(idx as u32 >= SITE_DOCK);

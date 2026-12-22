@@ -45,7 +45,7 @@ pub type BankPointer = *const u32;
 /// No test bank.
 pub const NO_BANK: BankPointer = core::ptr::null();
 /// The pinned argument setups and pass-time accesses (C's ptf_pins).
-pub const PINS: usize = 14;
+pub const PINS: usize = 15;
 
 /// X4's call (or the test's) on the call's arguments: its result.
 pub fn hier_call(native: HierFn, call: &Call) -> Address {
@@ -370,6 +370,11 @@ extern "C" fn ptf_hook18(
     hook_call_frame(18, a, out, vel, b, flag, include_vel);
 }
 
+/// Hook of site 19 (target_point: TargetPoint::GetTransformInSpace `0x3dde10`).
+extern "C" fn ptf_hook19(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
+    hook_call(19, a, out, b, flag)
+}
+
 /// The hook of site `i` (C's ptf_hook: the last one for any other index).
 pub fn hook_code(i: usize) -> Code {
     let hook: HierFn = match i {
@@ -391,7 +396,8 @@ pub fn hook_code(i: usize) -> Code {
         15 => return Code::of::<FrameFn>(ptf_hook15),
         16 => return Code::of::<FrameFn>(ptf_hook16),
         17 => return Code::of::<FrameFn>(ptf_hook17),
-        _ => return Code::of::<FrameFn>(ptf_hook18),
+        18 => return Code::of::<FrameFn>(ptf_hook18),
+        _ => ptf_hook19,
     };
     Code::of::<HierFn>(hook)
 }
@@ -475,7 +481,7 @@ x4::c_api! {
         ptf_active: Volatile<c_long> = STATE.active;
         ptf_page: *mut u8 = STATE.page;
         ptf_stage: *const c_char = STATE.stage;
-        ptf_site_calls: [Volatile<i64>; 19] = STATE.counts.site_calls;
+        ptf_site_calls: [Volatile<i64>; 20] = STATE.counts.site_calls;
         ptf_outside: Volatile<i64> = STATE.counts.outside;
         ptf_trivial: Volatile<i64> = STATE.counts.trivial;
         ptf_spaces: Volatile<i64> = STATE.counts.spaces;

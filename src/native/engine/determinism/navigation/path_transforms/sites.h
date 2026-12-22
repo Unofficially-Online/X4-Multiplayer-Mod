@@ -248,12 +248,21 @@ static void ptf_hook17(void *a, float *out, float *vel, void *b, uint8_t flag, u
 static void ptf_hook18(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
     ptf_call_frame(18, a, out, vel, b, flag, include_vel);
 }
+static void *ptf_hook19(void *a, float *out, void *b, uint64_t flag) {
+    return ptf_call(19, a, out, b, flag);
+}
 /* The hook of site i (the last one for any other index). */
 static const ptf_hier_fn ptf_hooks[15] = {ptf_hook0,  ptf_hook1,  ptf_hook2,  ptf_hook3,  ptf_hook4,
                                           ptf_hook5,  ptf_hook6,  ptf_hook7,  ptf_hook8,  ptf_hook9,
                                           ptf_hook10, ptf_hook11, ptf_hook12, ptf_hook13, ptf_hook14};
 static const ptf_frame_fn ptf_frame_hooks[4] = {ptf_hook15, ptf_hook16, ptf_hook17, ptf_hook18};
 static void *ptf_hook(unsigned i) {
-    return i < 15u ? (void *)ptf_hooks[i] : (void *)ptf_frame_hooks[i - 15u < 4u ? i - 15u : 3u];
+    if (i < 15u) {
+        return (void *)ptf_hooks[i];
+    }
+    if (i < 19u) {
+        return (void *)ptf_frame_hooks[i - 15u];
+    }
+    return (void *)ptf_hook19;
 }
-_Static_assert(PTF_SITES == 19u, "one hook per site");
+_Static_assert(PTF_SITES == 20u, "one hook per site");
