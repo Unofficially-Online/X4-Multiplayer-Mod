@@ -6,9 +6,9 @@ use super::pointers_encode::store_pointers;
 use super::state::STATE;
 use super::types::{
     BLOB_FIRST_NEIGHBOUR, BLOB_LAST_NEIGHBOUR, BLOB_NAMES, BLOB_PCTL, BLOB_PK_FIELDS, BLOB_SEAT_FLAGS,
-    BLOCK_MAX_BYTES, PILOT_RING_ENTRIES, PilotStaged, SLOTS, STOCK_RING_ENTRIES, StockStaged,
+    BLOCK_MAX_BYTES, OFD_MAX, PILOT_RING_ENTRIES, PilotStaged, SLOTS, STOCK_RING_ENTRIES, StockStaged,
 };
-use super::words_read::{pctl_pack, pk_pack, seat_pack};
+use super::words_read::{ofd_pack, pctl_pack, pk_pack, seat_pack};
 use super::{text_write, word_set};
 
 /// The stock path's scalars at the save into the stock blob (pjoin_stock_pack).
@@ -108,6 +108,9 @@ pub fn tables_state(out: &mut [u8], t: u64) -> i32 {
     }
     pk_pack();
     pctl_pack();
+    if !ofd_pack() {
+        return 0;
+    }
     let mut n = text_write(out, 0, |row| {
         row.append_text("v1/t").append_hex_u64(t);
     });
@@ -211,6 +214,25 @@ pub fn tables_state(out: &mut [u8], t: u64) -> i32 {
         match entry_put(out, n, name_part, &portable[..c_api::slot_first_length(k) as usize]) {
             Some(next) => n = next,
             None => return 0,
+        }
+    }
+    for k in 2..=SLOTS as u32 {
+        if !fits(n, out) {
+            break;
+        }
+        let count = STATE.ofd_count.at(k as usize) as usize;
+        if count == 0 || count > OFD_MAX {
+            continue;
+        }
+        n = text_write(out, n, |row| {
+            row.append_text("|ofd").append_uint(k).append_text("=");
+        });
+        if !fits(n, out) {
+            return 0;
+        }
+        n = hex_raw(out, n, c_api::ofd_bytes(k as usize, count));
+        if n < 0 {
+            return 0;
         }
     }
     if fits(n, out) {

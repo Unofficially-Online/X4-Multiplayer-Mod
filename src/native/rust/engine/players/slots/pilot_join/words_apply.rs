@@ -1,7 +1,12 @@
 //! The joiner's writing back of the seats' flags, the players' own words and the controllers' words (unguarded
 //! stores into X4's objects, as C's memcpy), with the controller snapshots around them.
+use x4::Address;
+
 use super::state::STATE;
-use super::types::{PCTL_WORDS, PK_WORDS, SEAT_FLAG_BYTES, SLOTS};
+use super::types::{
+    OFD_MAX, OFD_MEMORY, OFD_MEMORY_ADD, OFD_NODE_EXPIRY, OFD_NODE_ID, OFD_NODE_LEFT, OFD_NODE_RIGHT,
+    OFD_TREE, OFD_TREE_ROOT, PCTL_WORDS, PK_WORDS, SEAT_FLAG_BYTES, SLOTS,
+};
 use super::words_read::{PK_OFFSETS, pctl_of};
 use super::{c_api, word_get};
 
@@ -103,4 +108,100 @@ pub fn seat_unpack(k: u32) {
     c_api::set_slot_no_highway(k, flags[4]);
     c_api::set_slot_throttle_bits(k, u32::from_le_bytes(flags[5..9].try_into().expect("4 bytes")));
     c_api::set_slot_length(k, u32::from_le_bytes(flags[9..13].try_into().expect("4 bytes")));
+}
+
+/// Find the RB-tree node holding `id` inside `tree_addr` (returns its expiry-field address).
+fn find_ofd_node_expiry_addr(
+    tree_addr: usize,
+    id: u64,
+    read_u64: impl Fn(usize) -> Option<u64>,
+) -> Option<usize> {
+    let mut cur = read_u64(tree_addr + OFD_TREE_ROOT)? as usize;
+    for _ in 0..64 {
+        if cur == 0 {
+            break;
+        }
+        let key = read_u64(cur + OFD_NODE_ID)?;
+        if key == id {
+            return Some(cur + OFD_NODE_EXPIRY);
+        }
+        let branch = if id < key { OFD_NODE_LEFT } else { OFD_NODE_RIGHT };
+        cur = read_u64(cur + branch)? as usize;
+    }
+    None
+}
+
+/// Restore slot k's received OFD_MEMORY entries via memory->vtable[+0x08] (Add without MD event, registers
+/// listener 0x102 on MissionManager for universe->player when called inside pslot_enter(k)) and write each
+/// entry's exact expiry timestamp back into its RB-tree node (pjoin_ofd_unpack).
+pub fn ofd_unpack(k: u32) {
+    if k < 2 || k as usize > SLOTS {
+        return;
+    }
+    let player = c_api::slot_player(k);
+    let count = STATE.ofd_received_count.at(k as usize) as usize;
+    if player.is_null() || count == 0 || count > OFD_MAX {
+        return;
+    }
+    let memory = player.offset(OFD_MEMORY);
+    let Some(vtable) = memory.read::<Address>().filter(|a| !a.is_null()) else {
+        return;
+    };
+    let Some(add_fn) = vtable.offset(OFD_MEMORY_ADD).read::<Address>().filter(|a| !a.is_null()) else {
+        return;
+    };
+    let tree_addr = memory.offset(OFD_TREE).value();
+    for i in 0..count {
+        let entry = STATE.ofd_received.at2(k as usize, i);
+        if entry.id == 0 {
+            continue;
+        }
+        let _ = c_api::call_ofd_add(add_fn, memory, entry.id, 60.0);
+        if let Some(expiry_addr) =
+            find_ofd_node_expiry_addr(tree_addr, entry.id, |addr| Address::new(addr).read::<u64>())
+        {
+            Address::new(expiry_addr).store_plain::<u64>(entry.expiry_bits);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        OFD_NODE_EXPIRY, OFD_NODE_ID, OFD_NODE_LEFT, OFD_NODE_RIGHT, OFD_TREE_ROOT,
+        find_ofd_node_expiry_addr,
+    };
+
+    fn write_u64(buf: &mut [u8], off: usize, v: u64) {
+        buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    }
+
+    fn reader(mem: &[u8]) -> impl Fn(usize) -> Option<u64> + '_ {
+        move |addr| {
+            let slice = mem.get(addr..addr + 8)?;
+            Some(u64::from_le_bytes(slice.try_into().ok()?))
+        }
+    }
+
+    /// Binary search locates the exact node's expiry field in the RB-tree and returns None for missing IDs.
+    #[test]
+    fn find_ofd_node_expiry_addr_locates_target_node_only() {
+        let mut mem = [0u8; 0x200];
+        let tree = 0x10usize;
+        let n0 = 0x60usize;
+        let n1 = 0x90usize;
+        let n2 = 0xc0usize;
+
+        write_u64(&mut mem, tree + OFD_TREE_ROOT, n0 as u64);
+        write_u64(&mut mem, n0 + OFD_NODE_LEFT, n1 as u64);
+        write_u64(&mut mem, n0 + OFD_NODE_RIGHT, n2 as u64);
+        write_u64(&mut mem, n0 + OFD_NODE_ID, 0x200);
+        write_u64(&mut mem, n1 + OFD_NODE_ID, 0x100);
+        write_u64(&mut mem, n2 + OFD_NODE_ID, 0x300);
+
+        assert_eq!(find_ofd_node_expiry_addr(tree, 0x100, reader(&mem)), Some(n1 + OFD_NODE_EXPIRY));
+        assert_eq!(find_ofd_node_expiry_addr(tree, 0x200, reader(&mem)), Some(n0 + OFD_NODE_EXPIRY));
+        assert_eq!(find_ofd_node_expiry_addr(tree, 0x300, reader(&mem)), Some(n2 + OFD_NODE_EXPIRY));
+        assert_eq!(find_ofd_node_expiry_addr(tree, 0x999, reader(&mem)), None);
+    }
 }

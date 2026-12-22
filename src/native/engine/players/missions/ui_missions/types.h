@@ -17,6 +17,7 @@ _Static_assert(1u + UIMIS_REF + 2u + UIMIS_TEXTURE_MAX <= UIREP_EVENT_FIT,
 #define UIMIS_MISSION_MANAGER 0x6cf1658u
 #define UIMIS_OFFERS 0x48u /* the offers vector (begin, end); each entry's ID first */
 #define UIMIS_OFFER_SIZE 0x350u
+#define UIMIS_RAW_OFFERS_MAX 4096u
 #define UIMIS_MISSIONS 0x60u /* the missions vector (begin, end); each entry's ID first */
 #define UIMIS_MISSION_SIZE 0x5d0u
 #define UIMIS_CONVERSATION_MANAGER 0x38ee230u /* the pointer to X4::GameClient's conversation manager */

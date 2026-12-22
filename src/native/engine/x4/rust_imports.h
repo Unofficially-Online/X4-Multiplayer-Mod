@@ -3849,6 +3849,24 @@ X4_API int x4pjoin_c_slot_seat(unsigned k) {
     (void)k;
     return pslot_seat(k);
 }
+X4_API int x4pjoin_c_slot_enter(unsigned k);
+X4_API int x4pjoin_c_slot_enter(unsigned k) {
+    (void)k;
+    return pslot_enter(k);
+}
+X4_API int x4pjoin_c_slot_leave(unsigned k);
+X4_API int x4pjoin_c_slot_leave(unsigned k) {
+    (void)k;
+    return pslot_leave(k);
+}
+X4_API uint8_t x4pjoin_c_call_ofd_add(unsigned char *add, unsigned char *memory, uint64_t id, double duration);
+X4_API uint8_t x4pjoin_c_call_ofd_add(unsigned char *add, unsigned char *memory, uint64_t id, double duration) {
+    (void)add;
+    (void)memory;
+    (void)id;
+    (void)duration;
+    return ((pjoin_ofd_add_fn)(void *)add)(memory, id, duration);
+}
 X4_API int x4pjoin_c_slot_hook_install(void);
 X4_API int x4pjoin_c_slot_hook_install(void) {
     return pslot_hook_install();

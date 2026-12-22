@@ -53,6 +53,8 @@ pub const REF: usize = 12;
 pub const TEXTURE_MAX: usize = 128;
 /// The capture ring's rows (UIMIS_RING).
 pub const RING: u32 = 32;
+/// Maximum raw offer IDs enumerated from X4's mission manager vector (UIMIS_RAW_OFFERS_MAX).
+pub const RAW_OFFERS_MAX: usize = 4096;
 
 /// The codec's count byte of one value (the Lua core's codec).
 pub const CODEC_ONE: u8 = 1;

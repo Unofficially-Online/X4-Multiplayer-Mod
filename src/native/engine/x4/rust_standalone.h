@@ -53809,6 +53809,12 @@ void x4pjoin_c_body_parked(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_JOIN
+void x4pjoin_c_call_ofd_add(void);
+void x4pjoin_c_call_ofd_add(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_JOIN
 void x4pjoin_c_code_hold(void);
 void x4pjoin_c_code_hold(void) {
     __builtin_trap();
@@ -54523,6 +54529,12 @@ void x4pjoin_c_slot_controller(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_JOIN
+void x4pjoin_c_slot_enter(void);
+void x4pjoin_c_slot_enter(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_JOIN
 void x4pjoin_c_slot_first(void);
 void x4pjoin_c_slot_first(void) {
     __builtin_trap();
@@ -54543,6 +54555,12 @@ void x4pjoin_c_slot_first_stores(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_JOIN
 void x4pjoin_c_slot_hook_install(void);
 void x4pjoin_c_slot_hook_install(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_JOIN
+void x4pjoin_c_slot_leave(void);
+void x4pjoin_c_slot_leave(void) {
     __builtin_trap();
 }
 #endif

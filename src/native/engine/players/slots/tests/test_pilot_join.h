@@ -540,3 +540,165 @@ static void test_pilot_join_attn(void) {
     memcpy(pjoin_pk_attn_count, counts, sizeof(counts));
     printf("pilot join: rebuilt objects inherit session attention and due times (PKAT) PASS\n");
 }
+/* Issue #35: guest offer discovery memory (P_k + OFD_MEMORY RB-tree) round-trips through pilot_state
+ * |ofd<k>=<hex> and restores via memory->vtable[+0x08] (without firing PlayerDiscoveredMissionOfferEvent)
+ * with exact IEEE-754 expiry timestamps written back into the RB-tree nodes; malformed entries refuse as state_ofd. */
+typedef struct {
+    unsigned char raw[0x30];
+} test_pjoin_ofd_node;
+static unsigned char test_pjoin_ofd_player[PJOIN_OFD_MEMORY + 0x200] __attribute__((aligned(16)));
+static test_pjoin_ofd_node test_pjoin_ofd_nodes[8] __attribute__((aligned(16)));
+static unsigned test_pjoin_ofd_pool_used;
+static unsigned test_pjoin_ofd_add_calls;
+static double test_pjoin_ofd_last_duration;
+static void *test_pjoin_ofd_vtable[4];
+static unsigned char test_pjoin_ofd_add(void *memory, uint64_t id, double duration) {
+    unsigned char *tree = (unsigned char *)memory + PJOIN_OFD_TREE;
+    test_pjoin_ofd_add_calls++;
+    test_pjoin_ofd_last_duration = duration;
+    assert(test_pjoin_ofd_pool_used < 8);
+    unsigned char *node = test_pjoin_ofd_nodes[test_pjoin_ofd_pool_used++].raw;
+    memset(node, 0, 0x30);
+    const double placeholder_expiry = 1000.0 + duration;
+    memcpy(node + PJOIN_OFD_NODE_ID, &id, 8);
+    memcpy(node + PJOIN_OFD_NODE_EXPIRY, &placeholder_expiry, 8);
+    uintptr_t root = 0;
+    uint64_t count = 0;
+    memcpy(&root, tree + PJOIN_OFD_TREE_ROOT, 8);
+    memcpy(&count, tree + PJOIN_OFD_TREE_COUNT, 8);
+    if (!root) {
+        uintptr_t p = (uintptr_t)tree, n = (uintptr_t)node;
+        memcpy(node + PJOIN_OFD_NODE_PARENT, &p, 8);
+        memcpy(tree + PJOIN_OFD_TREE_ROOT, &n, 8);
+        memcpy(tree + PJOIN_OFD_TREE_LEFTMOST, &n, 8);
+    } else {
+        uintptr_t cur = root, parent = (uintptr_t)tree;
+        int go_left = 0;
+        while (cur) {
+            uint64_t key = 0;
+            memcpy(&key, (unsigned char *)cur + PJOIN_OFD_NODE_ID, 8);
+            parent = cur;
+            if (id < key) {
+                go_left = 1;
+                memcpy(&cur, (unsigned char *)cur + PJOIN_OFD_NODE_LEFT, 8);
+            } else {
+                go_left = 0;
+                memcpy(&cur, (unsigned char *)cur + PJOIN_OFD_NODE_RIGHT, 8);
+            }
+        }
+        uintptr_t n = (uintptr_t)node;
+        memcpy(node + PJOIN_OFD_NODE_PARENT, &parent, 8);
+        memcpy((unsigned char *)parent + (go_left ? PJOIN_OFD_NODE_LEFT : PJOIN_OFD_NODE_RIGHT), &n, 8);
+        uintptr_t lm = 0;
+        memcpy(&lm, tree + PJOIN_OFD_TREE_LEFTMOST, 8);
+        uint64_t lm_key = 0;
+        memcpy(&lm_key, (unsigned char *)lm + PJOIN_OFD_NODE_ID, 8);
+        if (id < lm_key) {
+            memcpy(tree + PJOIN_OFD_TREE_LEFTMOST, &n, 8);
+        }
+    }
+    count++;
+    memcpy(tree + PJOIN_OFD_TREE_COUNT, &count, 8);
+    return 1;
+}
+static void test_pilot_join_ofd_memory(void) {
+    static char text[1u << 17];
+    const unsigned saved_mask = pslot_mask;
+    unsigned char *saved_player = pslots[2].player;
+    const unsigned saved_length = pslots[2].length;
+    const char *saved_why = pjoin_resume_why;
+    unsigned layout = 0, zone = 0;
+    for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+        const vpl_region *g = &vpl_regions[i];
+        if (g->base == VPL_BASE_IMAGE && (PSLOT_CLASSES >> g->cls & 1u)) {
+            if (g->pointer) {
+                zone = layout;
+            }
+            layout += g->size;
+        }
+    }
+    memset(test_pjoin_ofd_player, 0, sizeof(test_pjoin_ofd_player));
+    memset(test_pjoin_ofd_nodes, 0, sizeof(test_pjoin_ofd_nodes));
+    test_pjoin_ofd_pool_used = 0;
+    test_pjoin_ofd_add_calls = 0;
+    unsigned char *mem = test_pjoin_ofd_player + PJOIN_OFD_MEMORY;
+    unsigned char *tree = mem + PJOIN_OFD_TREE;
+    void *vt = test_pjoin_ofd_vtable;
+    test_pjoin_ofd_vtable[PJOIN_OFD_MEMORY_ADD / 8] = (void *)test_pjoin_ofd_add;
+    memcpy(mem, &vt, 8);
+    uintptr_t self = (uintptr_t)tree;
+    memcpy(tree, &self, 8);
+    memcpy(tree + PJOIN_OFD_TREE_LEFTMOST, &self, 8);
+
+    /* Populate 4-node balanced BST: root=0x200, left=0x100, right=0x300, right-left=0x250. */
+    const double exp100 = 123.45, exp200 = 234.56, exp250 = 345.67, exp300 = 456.78;
+    const uint64_t ids_in[4] = {0x200, 0x100, 0x300, 0x250};
+    const double exps_in[4] = {exp200, exp100, exp300, exp250};
+    for (unsigned i = 0; i < 4; i++) {
+        assert(test_pjoin_ofd_add(mem, ids_in[i], 60.0) == 1);
+        memcpy(test_pjoin_ofd_nodes[i].raw + PJOIN_OFD_NODE_EXPIRY, &exps_in[i], 8);
+    }
+
+    pslot_mask = 2;
+    pslots[2].player = test_pjoin_ofd_player;
+    pslots[2].length = layout;
+    memset(pslots[2].store, 0x55, layout);
+    memset(pslots[2].store + zone, 0, 8);
+    const int n = pjoin_tables_state(text, sizeof(text), 40);
+    assert(n > 0 && strstr(text, "|ofd2=") != NULL);
+
+    /* Joiner: reset OFD_MEMORY to empty (as vps_make leaves a newly rebuilt guest player), parse and unpack. */
+    memset(test_pjoin_ofd_nodes, 0, sizeof(test_pjoin_ofd_nodes));
+    test_pjoin_ofd_pool_used = 0;
+    test_pjoin_ofd_add_calls = 0;
+    memset(tree, 0, 0x48);
+    memcpy(tree, &self, 8);
+    memcpy(tree + PJOIN_OFD_TREE_LEFTMOST, &self, 8);
+    assert(pjoin_tables_parse(text) && pjoin_ofd_rx_count[2] == 4);
+    assert(pjoin_ofd_rx[2][0].id == 0x100 && pjoin_ofd_rx[2][1].id == 0x200 &&
+           pjoin_ofd_rx[2][2].id == 0x250 && pjoin_ofd_rx[2][3].id == 0x300);
+
+    pjoin_ofd_unpack(2);
+    assert(test_pjoin_ofd_add_calls == 4 && test_pjoin_ofd_last_duration == 60.0);
+    uint64_t restored_count = 0;
+    memcpy(&restored_count, tree + PJOIN_OFD_TREE_COUNT, 8);
+    assert(restored_count == 4);
+    /* Verify exact expiry timestamps (NOT 1060.0 placeholder from Add) were written back to every node. */
+    const uint64_t want_ids[4] = {0x100, 0x200, 0x250, 0x300};
+    const double want_exps[4] = {exp100, exp200, exp250, exp300};
+    for (unsigned i = 0; i < 4; i++) {
+        uint64_t got_id = 0;
+        double got_exp = 0.0;
+        memcpy(&got_id, test_pjoin_ofd_nodes[i].raw + PJOIN_OFD_NODE_ID, 8);
+        memcpy(&got_exp, test_pjoin_ofd_nodes[i].raw + PJOIN_OFD_NODE_EXPIRY, 8);
+        assert(got_id == want_ids[i] && got_exp == want_exps[i]);
+    }
+
+    /* Empty OFD_MEMORY omits |ofd2= cleanly. */
+    memset(tree, 0, 0x48);
+    memcpy(tree, &self, 8);
+    memcpy(tree + PJOIN_OFD_TREE_LEFTMOST, &self, 8);
+    assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && !strstr(text, "|ofd2="));
+    assert(pjoin_tables_parse(text) && pjoin_ofd_rx_count[2] == 0);
+
+    /* Malformed |ofd entries refuse with state_ofd. */
+    static const char *const bad_ofd[] = {
+            "v1/t1|ofd=0",
+            "v1/t1|ofd1=00000000000000010000000000000000",
+            "v1/t1|ofd9=00000000000000010000000000000000",
+            "v1/t1|ofd2x=00000000000000010000000000000000",
+            "v1/t1|ofd2=00",
+            "v1/t1|ofd2=",
+            "v1/t1|ofd2=00000000000000010000000000000000|ofd2=00000000000000020000000000000000",
+    };
+    for (unsigned i = 0; i < sizeof(bad_ofd) / sizeof(*bad_ofd); i++) {
+        pjoin_resume_why = "-";
+        assert(!pjoin_tables_parse(bad_ofd[i]) && !strcmp(pjoin_resume_why, "state_ofd"));
+    }
+
+    pslot_mask = saved_mask;
+    pslots[2].player = saved_player;
+    pslots[2].length = saved_length;
+    pjoin_resume_why = saved_why;
+    printf("pilot join: guest OFD_MEMORY RB-tree round-trips via |ofd<k>= and restores exact expiries without MD events PASS\n");
+}

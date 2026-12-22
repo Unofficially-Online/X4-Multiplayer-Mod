@@ -53,6 +53,45 @@ pub const PLAYERS_TEXT_BYTES: usize = 8192;
 pub const STATUS_TEXT_BYTES: usize = 240;
 /// pjoin_why_text's size.
 pub const WHY_TEXT_BYTES: usize = 192;
+/// P_k's offer discovery memory (PJOIN_OFD_MEMORY: embedded RB-tree + inline pool, size 0x1320).
+pub const OFD_MEMORY: usize = 0x8_90a0;
+/// Offer memory vtable slot 1: Add(memory, offer_id, duration) -> inserted without MD event (PJOIN_OFD_MEMORY_ADD).
+pub const OFD_MEMORY_ADD: usize = 0x08;
+/// RB-tree sentinel offset inside offer memory (PJOIN_OFD_TREE).
+pub const OFD_TREE: usize = 0x10;
+/// RB-tree root pointer offset inside sentinel (PJOIN_OFD_TREE_ROOT).
+pub const OFD_TREE_ROOT: usize = 0x08;
+/// RB-tree leftmost node offset inside sentinel (PJOIN_OFD_TREE_LEFTMOST).
+pub const OFD_TREE_LEFTMOST: usize = 0x20;
+/// RB-tree entry count offset inside sentinel (PJOIN_OFD_TREE_COUNT).
+pub const OFD_TREE_COUNT: usize = 0x28;
+/// RB-tree node parent pointer offset (PJOIN_OFD_NODE_PARENT).
+pub const OFD_NODE_PARENT: usize = 0x00;
+/// RB-tree node left child pointer offset (PJOIN_OFD_NODE_LEFT).
+pub const OFD_NODE_LEFT: usize = 0x08;
+/// RB-tree node right child pointer offset (PJOIN_OFD_NODE_RIGHT).
+pub const OFD_NODE_RIGHT: usize = 0x10;
+/// RB-tree node offer ID key offset (PJOIN_OFD_NODE_ID).
+pub const OFD_NODE_ID: usize = 0x20;
+/// RB-tree node double expiry timestamp offset (PJOIN_OFD_NODE_EXPIRY).
+pub const OFD_NODE_EXPIRY: usize = 0x28;
+/// Maximum offer discovery entries serialized per guest slot (PJOIN_OFD_MAX).
+pub const OFD_MAX: usize = 512;
+
+/// One offer discovery memory entry carried in pilot_state |ofd<k>= (C: pjoin_ofd_entry).
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OfdEntry {
+    /// Mission offer cue ID.
+    pub id: u64,
+    /// Exact IEEE-754 bits of X4's double expiry simulation time.
+    pub expiry_bits: u64,
+}
+
+impl OfdEntry {
+    /// All zero.
+    pub const ZERO: Self = Self { id: 0, expiry_bits: 0 };
+}
 
 /// A slot's player and seat as pilot_players lists them (C: pjoin_slot_rx).
 #[repr(C)]
