@@ -22,24 +22,40 @@ static void rc_write_camera(unsigned char *camera, void *viewpoint) {
     InterlockedExchangePointer((void *volatile *)(camera + 0x770), viewpoint);
     InterlockedExchangePointer((void *volatile *)(camera + 0x778), viewpoint);
 }
-/* The policy's choice for an object: 1 when it sits in view point 2's sector and view point 1 is elsewhere (a
- * mass traffic object through its zone). Hot path: the object is live in the native caller, which walks the
+static double rc_thread_time(void); /* poses.h */
+/* The policy's choice for an object: non-zero when served by a stand-in other than view point 1's (a mass
+ * traffic object through its zone/owner). Hot path: the object is live in the native caller, which walks the
  * same fields itself, so they are read directly here instead of through read_local's system call. */
 static int rc_object_two(void *object, unsigned kind) {
     return rc_object_k(object, kind) != 0;
 }
-/* The stand-in for the object's sector: 1 view point 2's, 2..7 a further one's, 0 view point 1 (or none). */
+/* The stand-in for the object's sector: 0..7. When only one active stand-in is in the object's sector, it
+ * answers directly with zero transform calls; when two or more active stand-ins share that sector (e.g.
+ * players separated inside the same sector), picks the nearest stand-in using deterministic simulation /
+ * latched transforms at the thread's game time, breaking ties by lowest stand-in index k. */
 static int rc_object_k(void *object, unsigned kind) {
-    if (!object || !rc_two_sectors()) {
+    if (!object || !rc_policy) {
         return 0;
     }
-    unsigned char *p = object;
-    if (kind == RC_OBJ_R12_TRAFFIC) {
-        unsigned char *zone = *(unsigned char *volatile *)(p + 0x108);
-        p = zone ? zone : *(unsigned char *volatile *)(p + 0x100);
+    void *const cam0 = rc_standin(rc_manager_camera());
+    void *const cam1 = rc_standin(rc_manager2_camera());
+    if (!cam0 || !cam1) {
+        return 0;
     }
-    void *vp2 = rc_vp2_sector;
     const LONG more = rc_more;
+    if (!rc_vp2_sector && more <= 0) {
+        return 0;
+    }
+    unsigned char *start = object;
+    if (kind == RC_OBJ_R12_TRAFFIC) {
+        unsigned char *zone = *(unsigned char *volatile *)(start + 0x108);
+        start = zone ? zone : *(unsigned char *volatile *)(start + 0x100);
+    }
+    if (!start) {
+        return 0;
+    }
+    unsigned char *p = start;
+    void *sector = NULL;
     for (unsigned depth = 0; p && depth < 17; depth++) {
         void **vtable = *(void **volatile *)p;
         rc_is_class_fn is_class = vtable ? (rc_is_class_fn)vtable[0x11e8 / 8] : NULL;
@@ -47,19 +63,87 @@ static int rc_object_k(void *object, unsigned kind) {
             return 0;
         }
         if (is_class(p, 0x58)) {
-            if (p == vp2) {
-                return 1;
-            }
-            for (LONG k = 2; k < 2 + more && k < (LONG)VIEW_MAX; k++) {
-                if (p == rc_k_sector[k]) {
-                    return (int)k;
-                }
-            }
-            return 0;
+            sector = p;
+            break;
         }
         p = *(unsigned char *volatile *)(p + 0x70);
     }
-    return 0;
+    if (!sector) {
+        return 0;
+    }
+    unsigned count = 2u + (more > 0 ? (unsigned)more : 0u);
+    if (count > VIEW_MAX) {
+        count = VIEW_MAX;
+    }
+    unsigned matches[VIEW_MAX];
+    void *anchors[VIEW_MAX];
+    unsigned n = 0;
+    for (unsigned k = 0; k < count; k++) {
+        void *const k_sec = k == 0 ? rc_view_sector58 : k == 1 ? rc_vp2_sector : rc_k_sector[k];
+        if (k_sec != sector) {
+            continue;
+        }
+        void *const cam = k == 0 ? cam0 : k == 1 ? cam1 : rc_standin(rc_k_manager_camera(k));
+        if (!cam) {
+            continue;
+        }
+        void *vp = NULL;
+        memcpy(&vp, (unsigned char *)cam + 0x770, 8);
+        matches[n] = k;
+        anchors[n] = vp;
+        ++n;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1) {
+        return (int)matches[0];
+    }
+    int distinct = 0;
+    for (unsigned i = 1; i < n; i++) {
+        if (anchors[i] && anchors[i] != anchors[0]) {
+            distinct = 1;
+            break;
+        }
+    }
+    if (!distinct) {
+        return (int)matches[0];
+    }
+    const double now = rc_thread_time();
+    float obj_pos[3] = {0.0f, 0.0f, 0.0f};
+    if (start != sector) {
+        __declspec(align(16)) float obj_m[16];
+        rc_gtr(start, obj_m, now, sector);
+        obj_pos[0] = obj_m[0];
+        obj_pos[1] = obj_m[1];
+        obj_pos[2] = obj_m[2];
+    }
+    if (!isfinite(obj_pos[0]) || !isfinite(obj_pos[1]) || !isfinite(obj_pos[2])) {
+        return (int)matches[0];
+    }
+    int best_k = (int)matches[0];
+    float best_d2 = 0.0f;
+    int have_best = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (!anchors[i]) {
+            continue;
+        }
+        __declspec(align(16)) float vp_m[16];
+        rc_gtr(anchors[i], vp_m, now, sector);
+        const float dx = vp_m[0] - obj_pos[0];
+        const float dy = vp_m[1] - obj_pos[1];
+        const float dz = vp_m[2] - obj_pos[2];
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (!isfinite(d2)) {
+            continue;
+        }
+        if (!have_best || d2 < best_d2) {
+            best_d2 = d2;
+            best_k = (int)matches[i];
+            have_best = 1;
+        }
+    }
+    return best_k;
 }
 static void *rc_k_cluster_of(unsigned k) {
     return k == 1 ? rc_vp2_cluster : k < VIEW_MAX ? rc_k_cluster[k] : NULL;

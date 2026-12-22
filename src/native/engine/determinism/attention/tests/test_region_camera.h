@@ -1957,13 +1957,18 @@ static void test_region_camera(void) {
         }
         VirtualFree(test_rcp_harness_code, 0, MEM_RELEASE);
         test_rcp_harness_code = NULL;
-        /* One sector for both view points: view point 1 everywhere, no alternation. */
+        /* One sector for both view points: nearest stand-in wins (part_a near ship_a -> stand-in 0,
+         * part_b/traffic near ship_b -> stand-in 1); highway_others still waits for two sectors. */
         void *sa = test_rcp_sector_a;
         memcpy(test_rcp_zone_b + 0x70, &sa, 8);
         stats.issued = 21;
         assert(rc_frame(21));
+        rc_gtr_native = test_rcp_gtr;
         assert(rc_vp2_sector == test_rcp_sector_a &&
-               rc_pick(test_rcp_part_b, manager_site) == rc_page + RC_MANAGER);
+               rc_pick(test_rcp_part_a, manager_site) == rc_page + RC_MANAGER &&
+               rc_pick(test_rcp_part_b, manager_site) == rc_page + RC_MANAGER2 &&
+               rc_pick(test_rcp_traffic, traffic_site) == rc_page + RC_SHADOW2);
+        rc_gtr_native = NULL;
         rc_hw_others_asked = 0;
         found = (void *)1;
         rc_controllable_a(NULL, &found);
@@ -4995,6 +5000,23 @@ static char test_rcs_class(void *o, int klass) {
     }
     return test_rcp_class(o, klass);
 }
+static unsigned char **test_ss_objs_ptr;
+static float (*test_ss_pos_ptr)[3];
+static void test_ss_gtr(void *self, float *out, double time, void *ancestor, unsigned char flag) {
+    (void)time;
+    (void)ancestor;
+    (void)flag;
+    static const float identity[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    assert(!memcmp(out, identity, sizeof(identity)));
+    for (unsigned i = 0; i < 7; i++) {
+        if (self == test_ss_objs_ptr[i]) {
+            out[0] = test_ss_pos_ptr[i][0];
+            out[1] = test_ss_pos_ptr[i][1];
+            out[2] = test_ss_pos_ptr[i][2];
+            return;
+        }
+    }
+}
 static void test_rc_standins(void) {
     test_rcp_world();
     test_rcs_vtable[0x11e8 / 8] = (void *)test_rcs_class;
@@ -5154,6 +5176,130 @@ static void test_rc_standins(void) {
         stats.issued = 37;
         assert(rc_frame(37) && rc_more == 2 && rc_uncovered_now == 1 && !*rc_k_manager_camera(4) &&
                !rc_object_k(test_rcs_more_ships[0], RC_OBJ_R12));
+    }
+    /* Same-sector nearest stand-in (live report R-UKJT: players 38.3 km apart in the same sector):
+     * station/traffic objects near P1 pick stand-in 0, objects near P2 pick stand-in 1, ties pick lower k,
+     * 3 players in one sector or 2 in Sector A + 1 in Sector B each get a stand-in via Pass 2. */
+    {
+        static __declspec(align(16)) unsigned char ss_p1[0x200], ss_p2[0x200], ss_p3[0x200],
+                ss_st1[0x200], ss_st2[0x200], ss_st3[0x200], ss_mid[0x200], ss_mt1[0x300], ss_mt2[0x300];
+        static float ss_pos[7][3];
+        static unsigned char *ss_objs[7];
+        ss_objs[0] = ss_p1;
+        ss_objs[1] = ss_p2;
+        ss_objs[2] = ss_p3;
+        ss_objs[3] = ss_st1;
+        ss_objs[4] = ss_st2;
+        ss_objs[5] = ss_st3;
+        ss_objs[6] = ss_mid;
+        void *sa = test_rcp_sector_a;
+        for (unsigned i = 0; i < 7; i++) {
+            memset(ss_objs[i], 0, 0x200);
+            memcpy(ss_objs[i], &vt, 8);
+            memcpy(ss_objs[i] + 0x70, &sa, 8);
+            *(uint64_t *)(ss_objs[i] + 8) = 0x7ca01u + i;
+        }
+        memset(ss_mt1, 0, sizeof(ss_mt1));
+        memset(ss_mt2, 0, sizeof(ss_mt2));
+        void *st1 = ss_st1, *st2 = ss_st2;
+        memcpy(ss_mt1 + 0x108, &st1, 8);
+        memcpy(ss_mt2 + 0x108, &st2, 8);
+        /* Exact R-UKJT coordinates: P1 (79178, 2222, 39055), P2 (116853, 1387, 32078) — 38.3 km apart. */
+        ss_pos[0][0] = 79178.0f;
+        ss_pos[0][1] = 2222.0f;
+        ss_pos[0][2] = 39055.0f;
+        ss_pos[1][0] = 116853.0f;
+        ss_pos[1][1] = 1387.0f;
+        ss_pos[1][2] = 32078.0f;
+        ss_pos[2][0] = 160000.0f;
+        ss_pos[2][1] = 0.0f;
+        ss_pos[2][2] = 32000.0f;
+        ss_pos[3][0] = 80000.0f;
+        ss_pos[3][1] = 2200.0f;
+        ss_pos[3][2] = 39100.0f; /* station near P1 */
+        ss_pos[4][0] = 116500.0f;
+        ss_pos[4][1] = 1400.0f;
+        ss_pos[4][2] = 32000.0f; /* station near P2 (38.3 km from P1) */
+        ss_pos[5][0] = 159500.0f;
+        ss_pos[5][1] = 50.0f;
+        ss_pos[5][2] = 32010.0f; /* station near P3 */
+        ss_pos[6][0] = 98015.5f;
+        ss_pos[6][1] = 1804.5f;
+        ss_pos[6][2] = 35566.5f; /* midpoint */
+        test_ss_objs_ptr = ss_objs;
+        test_ss_pos_ptr = ss_pos;
+        rc_gtr_native = test_ss_gtr;
+        /* Case A: 2 players in Sector A, 38.3 km apart. */
+        view_points[0] = x4_component_from_pointer(ss_p1);
+        view_ids[0] = 0x7ca01;
+        view_points[1] = x4_component_from_pointer(ss_p2);
+        view_ids[1] = 0x7ca02;
+        view_count = 2;
+        rc_standins_max = VIEW_MAX;
+        stats.issued = 38;
+        assert(rc_frame(38) && rc_more == 0 && rc_vp2_sector == test_rcp_sector_a);
+        assert(rc_object_k(ss_st1, RC_OBJ_R12) == 0 && rc_object_k(ss_st2, RC_OBJ_R12) == 1);
+        assert(rc_object_k(ss_mt1, RC_OBJ_R12_TRAFFIC) == 0 &&
+               rc_object_k(ss_mt2, RC_OBJ_R12_TRAFFIC) == 1);
+        assert(rc_active_camera(ss_mt1) == *rc_manager_camera() &&
+               rc_active_camera(ss_mt2) == *rc_manager2_camera());
+        assert(rc_pick(ss_st1, site) == rc_page + rc_k_manager[0] &&
+               rc_pick(ss_st2, site) == rc_page + rc_k_manager[1]);
+        char ss_status[3072];
+        assert(rc_status(ss_status, sizeof(ss_status)) > 0 && strstr(ss_status, " standins=2/8 "));
+        /* Tie-breaking: exact equal distance picks lower index k = 0. */
+        ss_pos[0][0] = 0.0f;
+        ss_pos[0][1] = 0.0f;
+        ss_pos[0][2] = 0.0f;
+        ss_pos[1][0] = 1000.0f;
+        ss_pos[1][1] = 0.0f;
+        ss_pos[1][2] = 0.0f;
+        ss_pos[6][0] = 500.0f;
+        ss_pos[6][1] = 0.0f;
+        ss_pos[6][2] = 0.0f;
+        assert(rc_object_k(ss_mid, RC_OBJ_R12) == 0);
+        /* Case B: 3 players in Sector A -> stand-in 2 allocated via Pass 2, ties between k=1 & k=2 pick 1. */
+        ss_pos[2][0] = 2000.0f;
+        ss_pos[2][1] = 0.0f;
+        ss_pos[2][2] = 0.0f;
+        ss_pos[3][0] = 50.0f;
+        ss_pos[3][1] = 0.0f;
+        ss_pos[3][2] = 0.0f;
+        ss_pos[4][0] = 1050.0f;
+        ss_pos[4][1] = 0.0f;
+        ss_pos[4][2] = 0.0f;
+        ss_pos[5][0] = 1950.0f;
+        ss_pos[5][1] = 0.0f;
+        ss_pos[5][2] = 0.0f;
+        view_points[2] = x4_component_from_pointer(ss_p3);
+        view_ids[2] = 0x7ca03;
+        view_count = 3;
+        stats.issued = 39;
+        assert(rc_frame(39) && rc_more == 1 && *rc_k_manager_camera(2) != NULL &&
+               rc_k_sector[2] == test_rcp_sector_a);
+        assert(rc_object_k(ss_st1, RC_OBJ_R12) == 0 && rc_object_k(ss_st2, RC_OBJ_R12) == 1 &&
+               rc_object_k(ss_st3, RC_OBJ_R12) == 2);
+        ss_pos[6][0] = 1500.0f; /* exact midpoint between k=1 (1000) and k=2 (2000) -> picks lower k=1 */
+        assert(rc_object_k(ss_mid, RC_OBJ_R12) == 1);
+        assert(rc_status(ss_status, sizeof(ss_status)) > 0 && strstr(ss_status, " standins=3/8 "));
+        /* Case C: 2 players in Sector A (p1, p2) + 1 player in Sector B (ship_b):
+         * stand-in 0 = p1 (A), stand-in 1 = ship_b (B), stand-in 2 = p2 (A via Pass 2)! */
+        view_points[0] = x4_component_from_pointer(ss_p1);
+        view_ids[0] = 0x7ca01;
+        view_points[1] = x4_component_from_pointer(ss_p2);
+        view_ids[1] = 0x7ca02;
+        view_points[2] = x4_component_from_pointer(test_rcp_ship_b);
+        view_ids[2] = 0x5ca82;
+        view_count = 3;
+        stats.issued = 40;
+        assert(rc_frame(40) && rc_more == 1 && rc_vp2_sector == test_rcp_sector_b &&
+               rc_k_sector[2] == test_rcp_sector_a);
+        assert(rc_object_k(ss_st1, RC_OBJ_R12) == 0 && rc_object_k(ss_st2, RC_OBJ_R12) == 2 &&
+               rc_object_k(test_rcp_part_b, RC_OBJ_R12) == 1);
+        assert(rc_active_camera(ss_mt2) == *rc_k_manager_camera(2));
+        rc_gtr_native = NULL;
+        test_ss_objs_ptr = NULL;
+        test_ss_pos_ptr = NULL;
     }
     memcpy(view_points, saved_points, sizeof(saved_points));
     memcpy(view_ids, saved_ids, sizeof(saved_ids));
