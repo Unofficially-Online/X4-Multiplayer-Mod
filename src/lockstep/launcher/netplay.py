@@ -1259,6 +1259,8 @@ class BrowseJob(Job):
         blocked = firewall_allowed() is False
         logged = None
         while True:
+            if callable(getattr(self.flow, 'show_my_cards', None)):
+                self.flow.show_my_cards()   # pick up editor saves created while X4 Online stayed open
             if master is None and master_note == MASTER_SILENT:   # asked again at every refresh: it may answer now
                 master, master_note = self.flow.master()
             games = self.public_games(master)
@@ -1792,21 +1794,18 @@ class Flow:
         from . import customstarts
         if not customstarts.switch_on():   # no editor cards: the page still lists the game's starts to pick (PICK_PREFIX)
             self.state.stick(my_cards=customstarts.page_view([], os.environ.get(customstarts.MY_CARD_ENV, ''),
-                                                             customstarts.host_rules()))
+                                                             customstarts.host_rules(), enabled=False))
             return
-        if profile is None:
-            from . import ownsettings
-            try:
-                profile = ownsettings.own_profile()
-            except (OSError, ValueError):
-                profile = None
         try:
-            rows = customstarts.own_cards(profile) if profile is not None else []
+            if profile is not None:
+                rows = customstarts.own_cards(profile)
+            else:
+                rows = customstarts.own_cards_from(customstarts.own_profiles())
         except OSError as error:
             self.log(f'netplay: the own custom starts could not be listed: {error}')
             rows = []
         self.state.stick(my_cards=customstarts.page_view(rows, os.environ.get(customstarts.MY_CARD_ENV, ''),
-                                                         customstarts.host_rules()))
+                                                         customstarts.host_rules(), enabled=True))
 
     def set_my_card(self, name, profile=None):
         from . import customstarts
@@ -2456,6 +2455,7 @@ class Flow:
         # flow's before its thread runs, or what it shows first would not count as its own (Job.current).
         if request.kind == 'BROWSE':
             self.clear_rejoin()
+            self.show_my_cards()
             self.state.set('browsing', ('Looking for games...',))
             job = BrowseJob(self, request)
             # the page's start view (its first BROWSE, Refresh): the saved games are read again too, so that a game
@@ -2463,10 +2463,12 @@ class Flow:
             threading.Thread(target=self.show_saved_games, name='netplay-saved-games', daemon=True).start()
         elif request.kind in ('HOST', 'CONTINUE'):
             from . import nethost
+            self.show_my_cards()
             self.state.set('preparing', ('Getting the session ready...',))
             job = nethost.HostJob(self, request)
         else:
             from . import netjoin
+            self.show_my_cards()
             self.state.set('joining', ('Joining...',))
             job = netjoin.JoinJob(self, request)
         self.job = job

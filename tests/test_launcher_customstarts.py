@@ -175,6 +175,51 @@ class CardTest(unittest.TestCase):
             self.assertEqual(customstarts.load_card(Path(tmp) / 'c.json'), card())
         self.assertEqual(customstarts.own_cards(Path(tmp) / 'none'), [])
 
+    def test_own_cards_from_scans_singleplayer_and_multiplayer_profiles_with_mtime_dedupe(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / '123456'
+            mp = Path(tmp) / '45850'
+            (sp / customstarts.FOLDER).mkdir(parents=True)
+            (mp / customstarts.FOLDER).mkdir(parents=True)
+            sp_only = EDITOR_SAVE.replace('name="My fighter"', 'name="SP Only"').replace('money="50000"', 'money="11111"')
+            mp_only = EDITOR_SAVE.replace('name="My fighter"', 'name="MP Only"').replace('money="50000"', 'money="22222"')
+            shared_old = EDITOR_SAVE.replace('name="My fighter"', 'name="Shared"').replace('money="50000"', 'money="33333"')
+            shared_new = EDITOR_SAVE.replace('name="My fighter"', 'name="shared"').replace('money="50000"', 'money="99999"')
+            (sp / customstarts.FOLDER / 'sp_only.xml').write_text(sp_only, encoding='utf-8')
+            (mp / customstarts.FOLDER / 'mp_only.xml').write_text(mp_only, encoding='utf-8')
+            p_old = sp / customstarts.FOLDER / 'shared.xml'
+            p_new = mp / customstarts.FOLDER / 'shared_mp.xml'
+            p_old.write_text(shared_old, encoding='utf-8')
+            p_new.write_text(shared_new, encoding='utf-8')
+            os.utime(p_old, (1700000000, 1700000000))
+            os.utime(p_new, (1700000500, 1700000500))
+
+            rows = customstarts.own_cards_from([sp, mp])
+            by_lower = {r['name'].lower(): r for r in rows}
+            self.assertEqual(sorted(by_lower), ['mp only', 'shared', 'sp only'])
+            self.assertEqual(customstarts.summary(by_lower['shared']['card'])['money'], 99999)
+            self.assertEqual(customstarts.summary(by_lower['mp only']['card'])['money'], 22222)
+            self.assertEqual(customstarts.summary(by_lower['sp only']['card'])['money'], 11111)
+
+            # my_card() with profile=None discovers cards saved in multiplayer profile 45850 too
+            with mock.patch.object(customstarts, 'own_profiles', return_value=[sp, mp]):
+                picked_mp = customstarts.my_card({customstarts.SWITCH_ENV: '1', customstarts.MY_CARD_ENV: 'MP Only'})
+                self.assertEqual(customstarts.summary(picked_mp)['money'], 22222)
+                picked_shared = customstarts.my_card({customstarts.SWITCH_ENV: '1', customstarts.MY_CARD_ENV: 'Shared'})
+                self.assertEqual(customstarts.summary(picked_shared)['money'], 99999)
+
+    def test_lobby_picks_refuses_blank_custom_editor_templates(self):
+        allowed = {'custom_creative': 'Custom Game (Creative)', 'custom_budgeted': 'Custom Game (Budgeted)',
+                   'x4ep1_gamestart_discover': 'Discover'}
+        rows = [{'slot': 2, 'card': customstarts.pick_card('custom_creative')},
+                {'slot': 3, 'card': customstarts.pick_card('custom_budgeted')},
+                {'slot': 4, 'card': customstarts.pick_card('x4ep1_gamestart_discover')}]
+        taken, refused = customstarts.lobby_picks(rows, 1, allowed)
+        self.assertEqual(taken, {4: 'x4ep1_gamestart_discover'})
+        self.assertEqual(len(refused), 2)
+        self.assertTrue(all('blank custom editor template' in note for note in refused))
+
     def test_the_cards_are_on_unless_the_switch_says_0(self):
         self.assertTrue(customstarts.switch_on({}))
         for off in ('0', 'off', 'false', 'no'):
@@ -484,6 +529,58 @@ class HostSessionTest(unittest.TestCase):
             self.assertEqual(command[command.index('--card-relation-points') + 1], '250')
             os.environ.pop('X4LS_CARDS_RELATIONS'); os.environ.pop('X4LS_CARDS_RELATION_POINTS')
 
+    def test_story_flag_excludes_slots_with_custom_cards_or_start_picks(self):
+        from types import SimpleNamespace
+        nk = self.netkit
+        kit = SimpleNamespace(gate_dll=Path('g.dll'))
+        with tempfile.TemporaryDirectory() as tmp:
+            nk.set_player_cards({2: card()}, tmp)
+            # 2-player story game where slot 2 brings a custom card -> NO --story 2
+            cmd2 = nk.new_session_command(kit, 2, 'factions', 'x4ep1_gamestart_terran1', Path('o'), story=True)
+            self.assertNotIn('--story', cmd2)
+            # 3-player story game where slot 2 brings a custom card and slot 3 plays base -> --story 3 only
+            cmd3 = nk.new_session_command(kit, 3, 'factions', 'x4ep1_gamestart_terran1', Path('o'), story=True)
+            self.assertEqual(cmd3[cmd3.index('--story') + 1], '3')
+            nk.set_player_cards({}, None)
+            nk.set_slot_starts({2: 'x4ep1_gamestart_discover'})
+            cmd_pick = nk.new_session_command(kit, 3, 'factions', 'x4ep1_gamestart_terran1', Path('o'), story=True)
+            self.assertEqual(cmd_pick[cmd_pick.index('--story') + 1], '3')
+            nk.set_slot_starts({})
+
+    def test_cached_session_never_reuses_uncarded_session_when_player_card_is_set(self):
+        from types import SimpleNamespace
+        nk = self.netkit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dll = root / 'x4lan_gate_64.dll'
+            dll.write_bytes(b'gate-dll')
+            dll_sha = nk.sha256_file(dll)
+            kit = SimpleNamespace(gate_dll=dll, sessions=root / 'sessions')
+            # Populate a generic un-carded cached session AND a bogus card-keyed folder missing 'cards' in session.json
+            c = card()
+            for set_card in (False, True):
+                if set_card:
+                    nk.set_player_cards({2: c}, root / 'cards')
+                else:
+                    nk.set_player_cards({}, None)
+                folder = kit.sessions / nk.host_session_key(kit, 2, 'coop', 'custom_creative')
+                (folder / 'overlay').mkdir(parents=True, exist_ok=True)
+                (folder / nk.SESSION_SAVE).write_bytes(b'save')
+                (folder / nk.SESSION_JSON).write_text(json.dumps({'fixture_form': 'none', 'players': 2}), encoding='utf-8')
+                (folder / 'overlay' / nk.RECIPE).write_text(json.dumps({
+                    'players': 2, 'gate_dll_sha': dll_sha, 'open': [], 'snapshot_sha': nk.sha256_file(folder / nk.SESSION_SAVE),
+                }), encoding='utf-8')
+            # With slot 2 card active, cached_session MUST refuse a folder whose session.json lacks slot 2's card sha256
+            nk.set_player_cards({2: c}, root / 'cards')
+            self.assertIsNone(nk.cached_session(kit, 2, 'coop', 'custom_creative'))
+            # Once session.json carries the matching slot 2 card sha256, it hits cleanly
+            card_folder = kit.sessions / nk.host_session_key(kit, 2, 'coop', 'custom_creative')
+            (card_folder / nk.SESSION_JSON).write_text(json.dumps({
+                'fixture_form': 'none', 'players': 2, 'cards': {'2': {'sha256': c['sha256']}},
+            }), encoding='utf-8')
+            self.assertIsNotNone(nk.cached_session(kit, 2, 'coop', 'custom_creative'))
+            nk.set_player_cards({}, None)
+
 
 class PageTest(unittest.TestCase):
     """The page's "My custom starts" (state my_cards), CARD|<name>, CARDRULES|<rule>|<budget> and a lobby row's card name."""
@@ -593,6 +690,55 @@ class PageTest(unittest.TestCase):
         self.assertEqual(rows[1]['card_name'], 'Paranidfighter')
         self.assertNotIn('card_name', rows[0])
 
+    def test_turning_own_starts_off_keeps_cards_enabled_when_switch_on(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from lockstep.launcher import netplay
+        stuck = {}
+        flow = netplay.Flow.__new__(netplay.Flow)
+        flow.log = lambda text: None
+        flow.state = SimpleNamespace(stick=lambda **kw: stuck.update(kw))
+        with mock.patch.dict(os.environ, {customstarts.SWITCH_ENV: '1'}, clear=False):
+            os.environ.pop('X4LS_CARDS_ALLOW', None)
+            with tempfile.TemporaryDirectory() as tmp:
+                flow.set_card_rules('off', 0, '')
+                flow.show_my_cards(profile=Path(tmp))
+                self.assertTrue(stuck['my_cards']['cards'])
+                self.assertEqual(stuck['my_cards']['rules']['rule'], 'off')
+                flow.set_card_rules('creative', 5000000, 'on')
+                flow.show_my_cards(profile=Path(tmp))
+                self.assertTrue(stuck['my_cards']['cards'])
+                self.assertEqual(stuck['my_cards']['rules'], {'rule': 'creative', 'budget': 5000000, 'relations': 'on'})
+        with mock.patch.dict(os.environ, {customstarts.SWITCH_ENV: '0'}, clear=False):
+            flow.show_my_cards()
+            self.assertFalse(stuck['my_cards']['cards'])
+
+    def test_browse_refreshes_newly_saved_custom_starts_without_restart(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from lockstep.launcher import netplay
+        with tempfile.TemporaryDirectory() as tmp:
+            mp = Path(tmp) / '45850'
+            (mp / customstarts.FOLDER).mkdir(parents=True)
+            flow = netplay.Flow.__new__(netplay.Flow)
+            flow.log = lambda text: None
+            flow.state = netplay.State()
+            flow.config = SimpleNamespace(rejoin=None)
+            flow.backend = SimpleNamespace(restart_for=lambda req: False, saved_games_folder=lambda: None)
+            flow.restarting = False
+            flow.job = None
+            with mock.patch.dict(os.environ, {customstarts.SWITCH_ENV: '1'}, clear=False), \
+                    mock.patch.object(customstarts, 'own_profiles', return_value=[mp]), \
+                    mock.patch.object(netplay.BrowseJob, 'start', lambda self: None):
+                flow.show_my_cards()
+                self.assertEqual(flow.state.view()[3]['my_cards']['items'], [])
+                # Player saves a new custom start inside X4's editor while X4 Online is still open
+                (mp / customstarts.FOLDER / 'Boron.xml').write_text(
+                    EDITOR_SAVE.replace('name="My fighter"', 'name="Boron"'), encoding='utf-8')
+                flow.begin(netplay.Request('BROWSE'))
+                items = flow.state.view()[3]['my_cards']['items']
+                self.assertEqual([i['name'] for i in items], ['Boron'])
+
 
 class CardRoundTest(unittest.TestCase):
     """nethost.card_round / netjoin.session_remade: a joiner's card arrives after the session was made; at the host's
@@ -654,6 +800,37 @@ class CardRoundTest(unittest.TestCase):
             job.initial_cards = {1: card()['sha256']}
             self.assertFalse(job.card_round(game, SimpleNamespace(prepared=None), {'stamp': 1, 'players': [{'slot': 2}]}))
             self.assertEqual(job.host_own_cards(True), {})   # a legacy game: none
+        finally:
+            os.environ.pop(customstarts.MY_CARD_ENV, None)
+            os.environ.pop(netkit.PLAYER_CARDS_ENV, None)
+
+    def test_host_changing_card_during_hosting_remakes_session_master_and_lan(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import netkit
+        # Master path: host starts without a card, picks one while hosting -> card_round remakes with slot 1
+        job, game = self.host()
+        job.initial_cards = {}
+        path = Path(self.tmp.name) / 'host_pick.json'
+        path.write_text(json.dumps(card()), encoding='utf-8')
+        os.environ[customstarts.MY_CARD_ENV] = str(path)
+        try:
+            lobby_host = SimpleNamespace(prepared=None, rows=lambda with_cards=False: [],
+                                         publish_files=lambda prepared=None: self.calls.append(('publish', prepared)))
+            answer = {'stamp': 5, 'players': [{'slot': 1, 'host': True}, {'slot': 2}]}
+            self.assertTrue(job.card_round(game, lobby_host, answer))
+            self.assertEqual([c[0] for c in self.calls], ['made', 'install', 'upload'])
+            self.assertEqual(sorted(self.calls[0][1]), [1])
+            self.assertFalse(job.card_round(game, lobby_host, dict(answer, stamp=10)))
+            # LAN path: lan_card_round remakes and re-offers when host picks a card during hosting
+            self.calls.clear()
+            lan_game = {'files': 'OLD'}
+            job.offer_files = lambda files, lh, token: self.calls.append(('offer', files, token))
+            self.assertTrue(job.lan_card_round(lan_game, lobby_host, 'tok'))
+            self.assertEqual([c[0] for c in self.calls], ['made', 'install', 'offer', 'publish'])
+            self.assertEqual(sorted(self.calls[0][1]), [1])
+            self.assertEqual(lan_game['files'], 'FILES')
+            # Second call with unchanged card: no remake
+            self.assertFalse(job.lan_card_round(lan_game, lobby_host, 'tok'))
         finally:
             os.environ.pop(customstarts.MY_CARD_ENV, None)
             os.environ.pop(netkit.PLAYER_CARDS_ENV, None)

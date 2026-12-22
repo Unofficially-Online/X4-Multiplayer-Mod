@@ -1081,12 +1081,19 @@ class JoinJob(netplay.Job):
             last = (late_line(game, self.flow) if game.get('late')
                     else waiting_line(players, players_max - len(game.get('open') or ())))
             mode_val = session_mode(files) if files is not None else str((game.get('manifest') or {}).get('mode') or '') or None
+            m_cards = (game.get('manifest') or {}).get('card_rules')
+            card_fields = {}
+            if isinstance(m_cards, dict):
+                card_fields['card_rule'] = ('off' if not m_cards.get('cards')
+                                            else 'creative' if m_cards.get('creative') else 'budget')
+                if m_cards.get('budget'):
+                    card_fields['card_budget'] = int(m_cards['budget'])
             self.show('waiting', f'Joined {game["name"]} as player {game["slot"]} of {players_max}.',
                       f'{len(players)} of {players_max} players here, {ready} ready.',
                       last, *new_player_lines(game, self.flow), code=game['code'] or None, host=False,
                       network=game['network'], players=players, slot=game['slot'],
                       game={'name': game['name'], 'players_max': int(players_max), 'open': list(game.get('open') or ()),
-                            'mode': mode_val},
+                            'mode': mode_val, **card_fields},
                       **slot_fields(game, with_own_record(netplay.merged_slot_info(
                                         netplay.answer_slot_info(answer, players_max), game.get('new_rows'), players_max,
                                         game.get('open') or ()),
@@ -1300,6 +1307,10 @@ class JoinJob(netplay.Job):
             if not game['late']:
                 self.install(files)
             ready = {'ready': True, 'page': bool(getattr(self, 'page', False))}   # page: netplay.LOAD_LEAD_S
+            card = self.own_card()
+            if card is not None:
+                ready['card'] = card
+            self.ready_sent = True
             if game.get('prepared_mine'):   # the host's log and record say whether the prepared games are equal
                 ready['prepared'] = game['prepared_mine']
         else:
@@ -1580,7 +1591,7 @@ class JoinJob(netplay.Job):
             command = self.command()
             if command is not None and command.kind == 'LEAVE':
                 raise netplay.Cancelled()
-            if getattr(self, 'repick', False) and game.get('session_pending'):
+            if getattr(self, 'repick', False):
                 self.repick = False
                 try:
                     card = customstarts.my_card()
@@ -1600,11 +1611,18 @@ class JoinJob(netplay.Job):
             last = (late_line(game, self.flow) if game.get('late')
                     else waiting_line(players, players_max - len(game.get('open') or ())))
             mode_val = session_mode(files) if files is not None else str((game.get('manifest') or {}).get('mode') or '') or None
+            m_cards = (game.get('manifest') or {}).get('card_rules')
+            card_fields = {}
+            if isinstance(m_cards, dict):
+                card_fields['card_rule'] = ('off' if not m_cards.get('cards')
+                                            else 'creative' if m_cards.get('creative') else 'budget')
+                if m_cards.get('budget'):
+                    card_fields['card_budget'] = int(m_cards['budget'])
             self.show('waiting', f'Joined the host\'s game as player {game["slot"]} of {players_max}.',
                       f'{here} of {players_max} players are here.', last,
                       *new_player_lines(game, self.flow),
                       host=False, network=game['network'], players=players, slot=game['slot'],
-                      game={'players_max': int(players_max), 'mode': mode_val},
+                      game={'players_max': int(players_max), 'mode': mode_val, **card_fields},
                       **slot_fields(game, with_own_record(info, game.get('own_record')), choice))
             self.sleep(LOOP_S)
 

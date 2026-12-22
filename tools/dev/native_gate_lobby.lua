@@ -1335,19 +1335,63 @@ lobby.CARD_BUDGETS = {0, 1000000, 5000000, 25000000, 100000000}
 lobby.CARD_RULE_TIP = 'Players may bring their own start from X4\'s Custom Game Start editor: their own ship, money and '
   .. 'place in this game\'s universe, and with own companies their company\'s faction relations. The universe (known '
   .. 'space, stories, stations) stays the host\'s'
-lobby.MY_CARD_TIP = 'A start you saved in X4\'s Custom Game Start editor: you play its ship, money and place when the '
-  .. 'host allows own starts; otherwise the start the host chose'
+lobby.MY_CARD_TIP = 'A start you saved with Save (Export) inside X4\'s Custom Game Editor: pick that saved name to '
+  .. 'bring its ship, money and place when the host allows own starts'
+lobby.NO_CARDS_HINT = 'No custom starts found — open New Game -> Custom Game Editor, click Save (Export) inside the editor (not an in-game save), then pick that saved name here.'
+lobby.CARD_BLANK_START_WARNING = 'Starts a blank Custom Game. To use a saved Custom Game Editor start, click Save (Export) inside the editor, enable Own starts below, and pick that saved name.'
 function lobby.my_cards()
   local view = lobby.state and lobby.state.my_cards
   return type(view) == 'table' and view or nil
+end
+function lobby.has_saved_custom_starts()
+  local view = lobby.my_cards()
+  local items = view and type(view.items) == 'table' and view.items or nil
+  if not items then return false end
+  for i = 1, math.min(#items, 32) do
+    local item = items[i]
+    if type(item) == 'table' and type(item.name) == 'string' and item.name ~= '' then
+      return true
+    end
+  end
+  return false
+end
+function lobby.chosen_custom_card()
+  local view = lobby.my_cards()
+  local items = view and type(view.items) == 'table' and view.items or nil
+  if not items then return nil end
+  for i = 1, math.min(#items, 32) do
+    local item = items[i]
+    if type(item) == 'table' and item.chosen == true and type(item.name) == 'string' and item.name ~= ''
+      and not (type(item.refused) == 'string' and item.refused ~= '') then
+      return item
+    end
+  end
+  return nil
+end
+function lobby.is_custom_editor_start(id)
+  return id == 'custom_creative' or id == 'custom_budgeted'
 end
 local function credits(value)
   local text = tostring(math.floor(tonumber(value) or 0))
   return (text:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', ''))
 end
-function lobby.my_card_choices()
+function lobby.card_rule_label(rule, budget)
+  if rule == 'off' then
+    return 'Own starts: Off'
+  end
+  local b = tonumber(budget) or 0
+  local lim = b > 0 and (' (max ' .. credits(b) .. ' Cr)') or ''
+  if rule == 'creative' then
+    return 'Own starts: Budgeted & Creative' .. lim
+  end
+  if rule == 'budget' then
+    return 'Own starts: Budgeted' .. lim
+  end
+  return nil
+end
+function lobby.my_card_choices(cards_only)
   local view = lobby.my_cards()
-  local choices = {{id = 'none', text = 'None: the host\'s start', icon = '', displayremoveoption = false}}
+  local choices = {{id = 'none', text = cards_only and 'None: use the game\'s Start' or 'None: the host\'s start', icon = '', displayremoveoption = false}}
   local current = 'none'
   local items = type(view.items) == 'table' and view.items or {}
   for i = 1, math.min(#items, 32) do
@@ -1365,6 +1409,9 @@ function lobby.my_card_choices()
         current = 'card' .. i
       end
     end
+  end
+  if cards_only then
+    return choices, current
   end
   -- the game's own starts a player may take (starts-mod: a base game start, a game mod's start with its own copy;
   -- CARD|start:<id>): the host's game checks the pick against its own start's list (customstarts.lobby_picks)
@@ -1388,7 +1435,7 @@ function lobby.my_card_choices()
     else
       fits = (entry.galaxy ~= true or entry.players == true) and entry.universe == nil
     end
-    if #id <= 64 and id:match('^[a-z0-9_]+$') and fits then
+    if #id <= 64 and id:match('^[a-z0-9_]+$') and fits and not lobby.is_custom_editor_start(id) then
       local label = (type(entry.label) == 'string' and entry.label ~= '' and entry.label or id):gsub('[%c|]', '')
       choices[#choices + 1] = {id = 'start' .. i, text = label .. (entry.galaxy == true and ' (a copy for you)' or ' (game start)'),
         icon = '', displayremoveoption = false, card = 'start:' .. id}
@@ -1436,6 +1483,35 @@ lobby.CARD_RELATION_TIP = 'With own companies, a player\'s own start may set its
 function lobby.card_relations_request(choice)
   local rule, budget = lobby.card_rule()
   return lobby.CARD_RELATION_IDS[choice] and lobby.card_rules_request(rule, budget, choice) or nil
+end
+function lobby.card_mismatch_warning(start_override)
+  local view = lobby.my_cards()
+  if not view or view.cards == false then
+    return nil
+  end
+  local rule, budget = lobby.card_rule()
+  local chosen_item = lobby.chosen_custom_card()
+  local start_id = start_override
+  if start_id == nil then
+    local entry = lobby.chosen_start and lobby.chosen_start() or nil
+    start_id = entry and entry.id or form.start
+  end
+  if chosen_item then
+    if chosen_item.base == 'creative' and (rule == 'off' or rule == 'budget') then
+      return "Your selected custom start is Creative — set Own starts to 'budgeted and creative' to use it."
+    end
+    if rule == 'off' then
+      return 'Own starts is Off — enable Own starts below to use your selected custom start.'
+    end
+    local cost = tonumber(chosen_item.value) or tonumber(chosen_item.money) or 0
+    if budget > 0 and cost > budget then
+      return 'Your selected custom start exceeds the budget limit above.'
+    end
+  end
+  if lobby.is_custom_editor_start(start_id) and (rule == 'off' or not chosen_item) then
+    return lobby.CARD_BLANK_START_WARNING
+  end
+  return nil
 end
 -- The form's Direct connections between players (peer-to-peer input paths): HOST's field p2p=on|off (netplay.parse_host)
 -- when it differs from the default (netkit.P2P_DEFAULT, the same): the session's own settings carry it to every player.
@@ -1929,6 +2005,7 @@ local function chosen_start()
   end
   return default or starts[1]
 end
+lobby.chosen_start = chosen_start
 
 -- The game's starts as X4 lists them (GetRegisteredModules: name, description and image in the player's language), once.
 local modules
@@ -2392,6 +2469,10 @@ local function start_row(rows)
   local current = chosen_start()
   rows[#rows + 1] = {id = 'x4lan_lobby_start', name = 'Start', valuetype = 'dropdown', value = start_value,
     callback = choose_start, selectable = free, mouseOverText = lobby.start_tip(current)}
+  if lobby.my_cards() and lobby.my_cards().cards ~= false
+    and lobby.is_custom_editor_start(current and current.id or form.start) and lobby.card_rule() == 'off' then
+    rows[#rows + 1] = info('x4lan_lobby_start_cardwarn', lobby.CARD_BLANK_START_WARNING)
+  end
   if lobby.others_row_shown() then
     rows[#rows + 1] = {id = 'x4lan_lobby_others', name = 'Other players', valuetype = 'dropdown', value = lobby.others_choices,
       callback = function(_, choice) lobby.choose_others(choice) end, selectable = free, mouseOverText = lobby.OTHERS_TIP}
@@ -3206,21 +3287,39 @@ local function host_rows(rows)
     callback = function(_, choice) if lobby.SETA_RULE_IDS[choice] then form.seta = choice end end,
     selectable = free, mouseOverText = lobby.SETA_TIP}
   if lobby.my_cards() and lobby.my_cards().cards ~= false then   -- the players' own custom starts: this PC's rules
+    local rule = lobby.card_rule()
     rows[#rows + 1] = {id = 'x4lan_lobby_cardrules', name = 'Own starts', valuetype = 'dropdown',
       value = function() return lobby.CARD_RULE_CHOICES, (lobby.card_rule()) end,
       callback = function(_, choice)
         if lobby.CARD_RULE_IDS[choice] then request(lobby.card_rules_request(choice, select(2, lobby.card_rule()))) end
       end, selectable = free, mouseOverText = lobby.CARD_RULE_TIP}
-    rows[#rows + 1] = {id = 'x4lan_lobby_cardbudget', name = 'Own start budget', valuetype = 'dropdown',
-      value = lobby.card_budget_choices,
-      callback = function(_, choice) request(lobby.card_rules_request((lobby.card_rule()), choice)) end,
-      selectable = function() return free() and lobby.card_rule() ~= 'off' end,
-      mouseOverText = 'What an own start may be worth at most: its money and X4\'s average prices of its ship, equipment and wares'}
-    rows[#rows + 1] = {id = 'x4lan_lobby_cardrelations', name = 'Own start relations', valuetype = 'dropdown',
-      value = function() return lobby.CARD_RELATION_CHOICES, select(3, lobby.card_rule()) end,
-      callback = function(_, choice) local r = lobby.card_relations_request(choice); if r then request(r) end end,
-      selectable = function() return free() and lobby.card_rule() ~= 'off' and form.company == 'own' end,
-      mouseOverText = lobby.CARD_RELATION_TIP}
+    if rule ~= 'off' then
+      rows[#rows + 1] = {id = 'x4lan_lobby_hostcard', name = "Host's custom start", valuetype = 'dropdown',
+        value = function() return lobby.my_card_choices(true) end,
+        callback = function(_, choice)
+          local text = lobby.choose_card((lobby.my_card_choices(true)), choice)
+          if text then request(text) end
+        end, selectable = free, mouseOverText = lobby.MY_CARD_TIP}
+      if not lobby.has_saved_custom_starts() then
+        rows[#rows + 1] = info('x4lan_lobby_hostcard_hint', lobby.NO_CARDS_HINT)
+      end
+      rows[#rows + 1] = {id = 'x4lan_lobby_cardbudget', name = 'Own start budget', valuetype = 'dropdown',
+        value = lobby.card_budget_choices,
+        callback = function(_, choice) request(lobby.card_rules_request((lobby.card_rule()), choice)) end,
+        selectable = free,
+        mouseOverText = 'What an own start may be worth at most: its money and X4\'s average prices of its ship, equipment and wares'}
+      rows[#rows + 1] = {id = 'x4lan_lobby_cardrelations', name = 'Own start relations', valuetype = 'dropdown',
+        value = function() return lobby.CARD_RELATION_CHOICES, select(3, lobby.card_rule()) end,
+        callback = function(_, choice) local r = lobby.card_relations_request(choice); if r then request(r) end end,
+        selectable = function() return free() and form.company == 'own' end,
+        mouseOverText = lobby.CARD_RELATION_TIP}
+    end
+    local warn = lobby.card_mismatch_warning()
+    local cur_start = chosen_start()
+    local shown_at_start = rule == 'off' and lobby.is_custom_editor_start(cur_start and cur_start.id or form.start)
+    if warn and not (shown_at_start and warn == lobby.CARD_BLANK_START_WARNING) then
+      rows[#rows + 1] = info('x4lan_lobby_cardwarn', warn)
+    end
   end
   rows[#rows + 1] = {id = 'x4lan_lobby_p2p', name = 'Direct connections', valuetype = 'dropdown',
     value = function() return lobby.P2P_CHOICES, form.p2p end,
@@ -3355,6 +3454,42 @@ local function game_rows(rows)
         local name = 'Player ' .. slot .. (player.host and ' (host)' or '')
         local ready = player.ready and 'ready' or 'not ready yet'
         rows[#rows + 1] = info('x4lan_lobby_player' .. slot, name .. ': ' .. ready)
+      end
+    end
+  end
+  if lobby.my_cards() and ((not state.host and (state.phase == 'waiting' or state.phase == 'joined'))
+      or (state.host and state.phase == 'hosting' and lobby.my_cards().cards ~= false and lobby.card_rule() ~= 'off')) then
+    local is_saved = false
+    if state.host then
+      is_saved = type(state.game) == 'table' and state.game.continued == true
+      if not is_saved then
+        for _, entry in ipairs(type(state.slot_info) == 'table' and state.slot_info or {}) do
+          if type(entry) == 'table' and entry.new ~= true and ((type(entry.last) == 'string' and entry.last ~= '') or entry.yours == true) then
+            is_saved = true
+            break
+          end
+        end
+      end
+    else
+      for _, entry in ipairs(type(state.slot_info) == 'table' and state.slot_info or {}) do
+        if type(entry) == 'table' and tonumber(entry.slot) == tonumber(state.slot) and entry.new ~= true
+          and ((type(entry.last) == 'string' and entry.last ~= '') or entry.yours == true) then
+          is_saved = true
+          break
+        end
+      end
+    end
+    if not is_saved then
+      local host_only = state.host == true
+      local choices = lobby.my_card_choices(host_only)
+      if #choices > 1 then
+        rows[#rows + 1] = {id = 'x4lan_lobby_joinstart', name = 'Your start', valuetype = 'dropdown',
+          value = function() return lobby.my_card_choices(host_only) end,
+          callback = function(_, choice)
+            local text = lobby.choose_card((lobby.my_card_choices(host_only)), choice)
+            if text then request(text) end
+          end, selectable = function() return true end,
+          mouseOverText = 'Pick your own start for this game before the host presses Start'}
       end
     end
   end
@@ -3758,6 +3893,9 @@ local function my_card_rows(rows)
       local text = lobby.choose_card((lobby.my_card_choices()), choice)
       if text then request(text) end
     end, selectable = free, mouseOverText = lobby.MY_CARD_TIP}
+  if lobby.my_cards().cards ~= false and not lobby.has_saved_custom_starts() then
+    rows[#rows + 1] = info('x4lan_lobby_mycard_hint', lobby.NO_CARDS_HINT)
+  end
 end
 
 local function netplay_rows(rows)
@@ -4332,6 +4470,10 @@ local function forms_table(form_table, width)
         local text = lobby.choose_card(choices, id)
         if text then request(text) end
       end, free(), lobby.MY_CARD_TIP, 'card')
+      if lobby.my_cards().cards ~= false and not lobby.has_saved_custom_starts() then
+        row = form_table:addRow({id = 'x4lan_lobby_mycard_hint'}, {interactive = false})
+        UI.text(row, 1, cols, lobby.NO_CARDS_HINT, 'info')
+      end
     end
     form_table:addEmptyRow(UI.SECTION / 2)
     UI.line(form_table, cols, 1)
@@ -4379,8 +4521,9 @@ local function forms_table(form_table, width)
       for _, entry in ipairs(host_starts()) do
         if entry.id == id then
           local was = chosen_start() or {}
-          if (entry.galaxy == true) ~= (was.galaxy == true) or entry.universe ~= was.universe then
-            lobby.redraw_next = true   -- the Other players row comes or goes, or lists another galaxy's starts
+          if (entry.galaxy == true) ~= (was.galaxy == true) or entry.universe ~= was.universe
+            or lobby.is_custom_editor_start(id) ~= lobby.is_custom_editor_start(was.id) then
+            lobby.redraw_next = true   -- the Other players row or custom-start warning comes or goes
           end
           form.start = id
         end
@@ -4415,6 +4558,12 @@ local function forms_table(form_table, width)
         return entry and (lobby.start_tip(entry) .. '.') or ''
       end, 'info')
     end
+    local sel_start = chosen_start()
+    if lobby.my_cards() and lobby.my_cards().cards ~= false
+      and lobby.is_custom_editor_start(sel_start and sel_start.id or form.start) and lobby.card_rule() == 'off' then
+      row = form_table:addRow({id = 'x4lan_lobby_start_cardwarn'}, {interactive = false})
+      UI.text(row, 1, cols, lobby.CARD_BLANK_START_WARNING, 'warning')
+    end
   end
   lobby.native_mod_rows(form_table)
   row = form_table:addRow({id = 'x4lan_lobby_company'}, {})
@@ -4443,22 +4592,42 @@ local function forms_table(form_table, width)
     local rule = lobby.card_rule()
     row = form_table:addRow({id = 'x4lan_lobby_cardrules'}, {})
     UI.text(row, 1, 1, 'Own starts', free() and 'label' or 'inactive', nil, lobby.CARD_RULE_TIP)
-    UI.dropdown(row, 2, 1, lobby.CARD_RULE_CHOICES, rule, function(id)
+    UI.dropdown(row, 2, rule == 'off' and 3 or 1, lobby.CARD_RULE_CHOICES, rule, function(id)
       if lobby.CARD_RULE_IDS[id] then
         request(lobby.card_rules_request(id, select(2, lobby.card_rule())))
       end
     end, free(), lobby.CARD_RULE_TIP, 'rule')
-    local budgets, budget = lobby.card_budget_choices()
-    UI.dropdown(row, 3, 2, budgets, budget, function(id)
-      request(lobby.card_rules_request((lobby.card_rule()), id))
-    end, free() and rule ~= 'off', 'What an own start may be worth at most', 'budget')
-    row = form_table:addRow({id = 'x4lan_lobby_cardrelations'}, {})
-    UI.text(row, 1, 1, 'Own start relations', (free() and rule ~= 'off' and form.company == 'own') and 'label' or 'inactive',
-      nil, lobby.CARD_RELATION_TIP)
-    UI.dropdown(row, 2, 3, lobby.CARD_RELATION_CHOICES, select(3, lobby.card_rule()), function(id)
-      local r = lobby.card_relations_request(id)
-      if r then request(r) end
-    end, free() and rule ~= 'off' and form.company == 'own', lobby.CARD_RELATION_TIP, 'relations')
+    if rule ~= 'off' then
+      local budgets, budget = lobby.card_budget_choices()
+      UI.dropdown(row, 3, 2, budgets, budget, function(id)
+        request(lobby.card_rules_request((lobby.card_rule()), id))
+      end, free(), 'What an own start may be worth at most', 'budget')
+      local hchoices, hcurrent = lobby.my_card_choices(true)
+      row = form_table:addRow({id = 'x4lan_lobby_hostcard'}, {})
+      UI.text(row, 1, 1, "Host's custom start", free() and 'label' or 'inactive', nil, lobby.MY_CARD_TIP)
+      UI.dropdown(row, 2, 3, hchoices, hcurrent, function(id)
+        local text = lobby.choose_card(hchoices, id)
+        if text then request(text) end
+      end, free(), lobby.MY_CARD_TIP)
+      if not lobby.has_saved_custom_starts() then
+        row = form_table:addRow({id = 'x4lan_lobby_hostcard_hint'}, {interactive = false})
+        UI.text(row, 1, cols, lobby.NO_CARDS_HINT, 'info')
+      end
+      row = form_table:addRow({id = 'x4lan_lobby_cardrelations'}, {})
+      UI.text(row, 1, 1, 'Own start relations', (free() and form.company == 'own') and 'label' or 'inactive',
+        nil, lobby.CARD_RELATION_TIP)
+      UI.dropdown(row, 2, 3, lobby.CARD_RELATION_CHOICES, select(3, lobby.card_rule()), function(id)
+        local r = lobby.card_relations_request(id)
+        if r then request(r) end
+      end, free() and form.company == 'own', lobby.CARD_RELATION_TIP, 'relations')
+    end
+    local warn = lobby.card_mismatch_warning()
+    local sel_start = chosen_start()
+    local shown_at_start = #starts_list > 0 and rule == 'off' and lobby.is_custom_editor_start(sel_start and sel_start.id or form.start)
+    if warn and not (shown_at_start and warn == lobby.CARD_BLANK_START_WARNING) then
+      row = form_table:addRow({id = 'x4lan_lobby_cardwarn'}, {interactive = false})
+      UI.text(row, 1, cols, warn, 'warning')
+    end
   end
   row = form_table:addRow({id = 'x4lan_lobby_p2p'}, {})
   UI.text(row, 1, 1, 'Direct connections', free() and 'label' or 'inactive', nil, lobby.P2P_TIP)
@@ -5337,6 +5506,15 @@ function native.game_view(options, frame, head)
     if start then
       parts[#parts + 1] = 'Start: ' .. start
     end
+    local rule_label
+    if type(game.card_rule) == 'string' and lobby.CARD_RULE_IDS[game.card_rule] then
+      rule_label = lobby.card_rule_label(game.card_rule, game.card_budget)
+    elseif state.host and lobby.my_cards() and lobby.my_cards().cards ~= false then
+      rule_label = lobby.card_rule_label(lobby.card_rule())
+    end
+    if rule_label then
+      parts[#parts + 1] = rule_label
+    end
     if #parts > 0 then
       UI.spacer(head, 8)
       UI.section(head, 5, 'Game', nil, 2)
@@ -5344,21 +5522,49 @@ function native.game_view(options, frame, head)
       UI.text(row, 2, 4, table.concat(parts, ' · '), 'label')
     end
   end
-  if not state.host and (state.phase == 'waiting' or state.phase == 'joined') and lobby.my_cards() then
+  if lobby.my_cards() and ((not state.host and (state.phase == 'waiting' or state.phase == 'joined'))
+      or (state.host and state.phase == 'hosting' and lobby.my_cards().cards ~= false and lobby.card_rule() ~= 'off')) then
     local info = native.slot_info_of(state)
-    local own_info = info[tonumber(state.slot) or 0]
-    local is_saved_slot = type(own_info) == 'table' and own_info.new ~= true and (own_info.last ~= '' or own_info.yours == true)
+    local is_saved_slot = false
+    if state.host then
+      if type(game) == 'table' and game.continued == true then
+        is_saved_slot = true
+      else
+        for _, entry in pairs(info) do
+          if type(entry) == 'table' and entry.new ~= true and (entry.last ~= '' or entry.yours == true) then
+            is_saved_slot = true
+            break
+          end
+        end
+      end
+    else
+      local own_info = info[tonumber(state.slot) or 0]
+      is_saved_slot = type(own_info) == 'table' and own_info.new ~= true and (own_info.last ~= '' or own_info.yours == true)
+    end
     if not is_saved_slot then
-      local choices, current = lobby.my_card_choices()
+      local choices, current = lobby.my_card_choices(state.host == true)
       if #choices > 1 then
         UI.spacer(head, 8)
         UI.section(head, 5, 'Your start', nil, 2)
         local pick_row = head_row(head, {id = 'x4lan_lobby_joinstart'}, {})
-        UI.text(pick_row, 2, 1, 'Start', 'label', nil, 'Choose which game start (or modded start) you begin in before the host presses Start')
+        UI.text(pick_row, 2, 1, 'Start', 'label', nil, state.host
+          and 'Choose your saved Custom Game Editor start before pressing Start'
+          or 'Choose which game start (or modded start) you begin in before the host presses Start')
         UI.dropdown(pick_row, 3, 3, choices, current, function(id)
           local text = lobby.choose_card(choices, id)
           if text then request(text) end
         end, true, 'Pick your own start for this game; the host builds the session with everyone\'s chosen starts when pressing Start', 'joinstart')
+        if state.host then
+          local warn = lobby.card_mismatch_warning(game and game.start or '')
+          if warn then
+            local warn_row = head:addRow({id = 'x4lan_lobby_cardwarn'}, {interactive = false})
+            UI.text(warn_row, 2, 4, warn, 'warning')
+          end
+        elseif not lobby.has_saved_custom_starts() and lobby.my_cards().cards ~= false
+          and not (type(game) == 'table' and game.card_rule == 'off') then
+          local hint_row = head:addRow({id = 'x4lan_lobby_joinstart_hint'}, {interactive = false})
+          UI.text(hint_row, 2, 4, lobby.NO_CARDS_HINT, 'hint')
+        end
       end
     end
   end

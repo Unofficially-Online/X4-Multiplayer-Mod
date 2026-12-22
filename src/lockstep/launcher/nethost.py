@@ -342,6 +342,8 @@ class HostJob(netplay.Job):
         try:
             netkit.set_player_cards(taken, self.flow.backend.work_folder() / 'cards')
             netkit.set_slot_starts({**getattr(self, 'host_slots', {}), **picks})
+            self._active_picks = dict(picks)
+            self._pending_open = tuple(game['open'])
             files = self.build_or_reuse_session(game['players_max'], game['open'])
         except (netkit.KitError, OSError, netplay.JobFailed) as error:
             if not want:
@@ -351,10 +353,14 @@ class HostJob(netplay.Job):
             blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
             for k in blamed or made:
                 failed.add((k, made[k]))
+            netkit.set_player_cards({}, None)
             netkit.set_slot_starts(getattr(self, 'host_slots', {}))
             game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the custom starts could not be made: {why}']
             self.flow.log(f'netplay: lobby-first build with custom starts failed: {why}')
             return True
+        finally:
+            self._active_picks = None
+            self._pending_open = None
         self.say_restart(files)
         self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
         self.check()
@@ -399,7 +405,13 @@ class HostJob(netplay.Job):
                   progress={'what': 'session', 'done': 0.0})
         netkit.set_player_cards(taken, self.flow.backend.work_folder() / 'cards')
         netkit.set_slot_starts({**getattr(self, 'host_slots', {}), **picks})
-        files = self.build_or_reuse_session(game['players_max'], game['open'])
+        self._active_picks = dict(picks)
+        self._pending_open = tuple(game['open'])
+        try:
+            files = self.build_or_reuse_session(game['players_max'], game['open'])
+        finally:
+            self._active_picks = None
+            self._pending_open = None
         self.say_restart(files)
         self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
         self.check()
@@ -574,6 +586,7 @@ class HostJob(netplay.Job):
         try:
             netkit.set_player_cards(taken, self.flow.backend.work_folder() / 'cards')
             netkit.set_slot_starts({**getattr(self, 'host_slots', {}), **picks})
+            self._active_picks = dict(picks)
             files = self.session_files(getattr(self, 'legacy', False))
         except (netkit.KitError, OSError, netplay.JobFailed) as error:
             why = ' '.join(getattr(error, 'lines', ()) or [str(error)])[:400]
@@ -581,10 +594,13 @@ class HostJob(netplay.Job):
             blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
             for k in blamed or made:   # the card / pick named (or, not named, every one of this try) is left out from now on
                 failed.add((k, made[k]))
+            netkit.set_player_cards({}, None)
             netkit.set_slot_starts(getattr(self, 'host_slots', {}))
             game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the custom starts could not be made: {why}']
             self.flow.log(f'netplay: the session with the players\' own starts failed: {why}')
             return True   # the next pass makes it without the refused card(s)
+        finally:
+            self._active_picks = None
         self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
         self.check()
         self.prepared = self.fingerprint(files)
@@ -594,6 +610,54 @@ class HostJob(netplay.Job):
             game['remade_stamp'] = int(master.lobby(game['game_id'], game['host_ticket'], since=0, wait=0).get('stamp') or 0)
         except netplay.master_error_types(self.net) as error:
             self.flow.log(f'netplay: the lobby after the remade session was not read: {netplay.error_why(error)}')
+        game['files'] = files
+        game['cards_made'] = want
+        return True
+
+    def lan_card_round(self, game, lobby_host, token):
+        """Non-lobby-first LAN counterpart to card_round: if the host or a joiner picked/changed their custom start
+        while waiting in the LAN lobby, rebuild and re-offer the session before starting."""
+        from . import customstarts
+        if game.get('continued') or not getattr(self, 'cards_here', False):
+            return False
+        if not customstarts.switch_on() and not game.get('cards_made'):
+            return False
+        rows = lobby_host.rows(with_cards=True) if callable(getattr(lobby_host, 'rows', None)) else []
+        taken, picks, want = self.collect_lobby_picks(game, rows)
+        if want == game.get('cards_made', getattr(self, 'initial_cards', {})):
+            return False
+        names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
+                          for k in sorted(set(taken) | set(picks)))
+        self.flow.log(f'netplay: LAN session is made again with the players\' own custom starts ({names or "none"})')
+        self.show('preparing', 'Making the game again with the players\' own starts' + (f' ({names})' if names else '') + '...',
+                  'The other players fetch it again; the game starts once everyone is ready with it.',
+                  progress={'what': 'session', 'done': 0.0})
+        failed = game.setdefault('cards_failed', set())
+        try:
+            netkit.set_player_cards(taken, self.flow.backend.work_folder() / 'cards')
+            netkit.set_slot_starts({**getattr(self, 'host_slots', {}), **picks})
+            self._active_picks = dict(picks)
+            files = self.session_files(getattr(self, 'legacy', False))
+        except (netkit.KitError, OSError, netplay.JobFailed) as error:
+            why = ' '.join(getattr(error, 'lines', ()) or [str(error)])[:400]
+            made = dict(want)
+            blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
+            for k in blamed or made:
+                failed.add((k, made[k]))
+            netkit.set_player_cards({}, None)
+            netkit.set_slot_starts(getattr(self, 'host_slots', {}))
+            game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the custom starts could not be made: {why}']
+            self.flow.log(f'netplay: LAN session with the players\' own starts failed: {why}')
+            return True
+        finally:
+            self._active_picks = None
+        self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
+        self.check()
+        self.prepared = self.fingerprint(files)
+        lobby_host.prepared = self.prepared
+        self.offer_files(files, lobby_host, token)
+        if callable(getattr(lobby_host, 'publish_files', None)):
+            lobby_host.publish_files(prepared=self.prepared)
         game['files'] = files
         game['cards_made'] = want
         return True
@@ -758,7 +822,8 @@ class HostJob(netplay.Job):
                                                       base_start=start, story=story)
             return own
         total = self.request.players + self.request.open
-        opened = netplay.drop_in_slots(self.request.players, self.request.open)
+        opened = (tuple(self._pending_open) if getattr(self, '_pending_open', None) is not None
+                  else netplay.drop_in_slots(self.request.players, self.request.open))
         own_start = session_start_of(own) if own is not None else ''
         own_mode = (own.recipe.get('mode') or 'coop') if own is not None else ''
         if (own is not None and own.players == total and drop_in(own) == opened and self.request.start in ('', own_start)
@@ -778,6 +843,9 @@ class HostJob(netplay.Job):
         netprep.before_host(self, self.config.kit, total, self.request.mode or self.config.mode, start, opened)
         self.base_start = start   # the players' own picks are checked against this start's others_rows (pick_allowed)
         self.host_slots = netkit.slot_starts()   # the Host form's own start per slot (host_start); a joiner's pick comes first
+        active_picks = getattr(self, '_active_picks', None)
+        if active_picks:   # host_start() clears X4LS_SLOT_STARTS: restore joiner start picks before building
+            netkit.set_slot_starts({**self.host_slots, **active_picks})
         self.cards_here = True   # made here for this game: the players' own custom starts may make it again (card_round)
         return self.flow.backend.host_session(total, self.session_progress, self.cancelled, open_slots=opened,
                                               base_start=start, story=story, mode=self.request.mode)
@@ -2072,6 +2140,9 @@ class HostJob(netplay.Job):
                     if partial_lan and not full and not joinable and not opened:
                         game['stand_in'] = tuple(lobby_host.free_slots())
                     break
+                continue
+            if start_go and not game.get('session_pending') and self.lan_card_round(game, lobby_host, token):
+                files = game.get('files') or files
                 continue
             if not game.get('session_pending'):
                 if full and (game.get('start_asked') or getattr(self.config, 'auto_start', False)):

@@ -25,6 +25,7 @@ ALL_PROFILES = (45850, 45851, 45853, 45854, 45855, 45856, 45857, 45858, 45859, 4
 # (ownsettings.ours: 45800..45899), not only these: a slot added later never stops an older checkout's sessions.
 FIRST_PROFILE = max(0, min(len(ALL_PROFILES) - 1, int(os.environ.get('X4LS_FIRST_PROFILE', '0') or 0)))
 PROFILES = ALL_PROFILES[FIRST_PROFILE:] + ALL_PROFILES[:FIRST_PROFILE]
+PLAYER_PROFILE = PROFILES[0]
 CAPTURE_PROFILE = 45841  # tools/dev/native_gate_snapshot.lua only saves inside .../45841/save
 SNAPSHOT_SLOT = 'save_009.xml.gz'
 
@@ -313,6 +314,9 @@ UI_MEMORY = ('uidata.xml',)
 # overwritten or deleted in multiplayer is the own profile's again at the next start (the own profile is never written).
 LIBRARIES = ('loadouts.xml',)
 STATION_PLANS = 'constructionplans.xml'
+CUSTOM_STARTS_DIR = 'customgamestart'   # X4 Custom Game Start Editor saves (<profile>/customgamestart/*.xml(.gz))
+CUSTOM_START_BYTES = 4 << 20            # matches customstarts.FILE_MAX_BYTES; larger files are skipped
+CUSTOM_START_MAX_FILES = 128
 LIBRARY_BYTES = 32 << 20     # a larger file is not taken
 FIND_OWN = 'find'   # prepare(own=FIND_OWN): the player's own profile (ownsettings.own_profile), for the real profiles only
 last_note = ''      # what the last prepare() imported (ownsettings.apply's note), for the caller's log
@@ -355,6 +359,7 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
         kept = ownsettings.remember_player(path) if player and path.is_dir() else {}
     ui_memory = kept_ui_memory(path, source) if own is not None else {}
     libraries, library_notes = kept_libraries(path, source) if own is not None else ({}, [])
+    custom_starts = kept_custom_starts(path) if own is not None else {}
     # X4's station editor saves reusable layouts in this multiplayer profile, outside the game save.
     # Leave the player's file in place even if a restart fails halfway through. Never import plans
     # from a single-player profile or let one player's edits reach another profile.
@@ -381,6 +386,17 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
         (path / name).write_bytes(data)
     for name, data in libraries.items():
         (path / name).write_bytes(data)
+    if custom_starts:
+        cs_dir = path / CUSTOM_STARTS_DIR
+        cs_dir.mkdir(parents=True, exist_ok=True)
+        for name, (data, mtime) in custom_starts.items():
+            dst = cs_dir / name
+            dst.write_bytes(data)
+            try:
+                os.utime(dst, (mtime, mtime))
+            except OSError:
+                pass
+        library_notes.append(f'{CUSTOM_STARTS_DIR} ({len(custom_starts)} kept in multiplayer)')
     if library_notes or locked_notes:
         last_note = '; '.join(filter(None, [*locked_notes, last_note] + library_notes))
     if snapshot:
@@ -400,6 +416,36 @@ def multiplayer_plans(path):
     if game.is_link_or_reparse(plans):
         raise ProfileLocked(f'{STATION_PLANS} in the multiplayer profile is a link')
     return plans if plans.is_file() else None
+
+
+def kept_custom_starts(path):
+    """{filename: (bytes, mtime)} of <path>/customgamestart/*.xml(.gz) saved inside this multiplayer profile.
+    Never imports from a single-player profile or copies across players; skips symlinks and files over CUSTOM_START_BYTES."""
+    folder = Path(path) / CUSTOM_STARTS_DIR
+    if game.is_link_or_reparse(folder):
+        raise ProfileLocked(f'{CUSTOM_STARTS_DIR} in the multiplayer profile is a link')
+    if not folder.is_dir():
+        return {}
+    out = {}
+    try:
+        entries = sorted(folder.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        return {}
+    for entry in entries:
+        if len(out) >= CUSTOM_START_MAX_FILES:
+            break
+        if not entry.name.lower().endswith(('.xml', '.xml.gz')):
+            continue
+        if game.is_link_or_reparse(entry) or not entry.is_file():
+            continue
+        try:
+            st = entry.stat()
+            if st.st_size > CUSTOM_START_BYTES:
+                continue
+            out[entry.name] = (entry.read_bytes(), st.st_mtime)
+        except OSError:
+            continue
+    return out
 
 
 def kept_ui_memory(path, source):
