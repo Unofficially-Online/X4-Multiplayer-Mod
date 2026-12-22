@@ -89,6 +89,22 @@ class Binary(unittest.TestCase):
             self.assertTrue(steamlib.add_shortcut(other, *args))
             self.assertEqual(len(steamlib.read_binary((other / 'shortcuts.vdf').read_bytes())['shortcuts'][1]), 1)
 
+    def test_moving_kit_to_another_drive_updates_existing_shortcut_without_duplicating(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            old_exe = 'C:\\Users\\p\\AppData\\Local\\X4 Online\\python\\pythonw.exe'
+            old_kit = 'C:\\Users\\p\\AppData\\Local\\X4 Online'
+            new_exe = 'D:\\Games\\MyX4\\python\\pythonw.exe'
+            new_kit = 'D:\\Games\\MyX4'
+            self.assertTrue(steamlib.add_shortcut(config, 'X4 Online', old_exe, old_kit, f'"{old_kit}\\helper.pyw" --play'))
+            self.assertTrue(steamlib.add_shortcut(config, 'X4 Online', new_exe, new_kit, f'"{new_kit}\\helper.pyw" --play'))
+            entries = steamlib.read_binary((config / 'shortcuts.vdf').read_bytes())['shortcuts'][1]
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries['0'][1]['Exe'][1], f'"{new_exe}"')
+            self.assertEqual(entries['0'][1]['StartDir'][1], f'"{new_kit}"')
+            self.assertTrue(steamlib.remove_kit_shortcuts(config, 'X4 Online', old_kit))
+            self.assertEqual(steamlib.read_binary((config / 'shortcuts.vdf').read_bytes())['shortcuts'][1], {})
+
     def test_others_entries_are_renumbered_as_steam_numbers_them(self):
         exe = 'C:\\X4 Online\\python\\pythonw.exe'
         root = {'shortcuts': (steamlib.MAP, {})}
