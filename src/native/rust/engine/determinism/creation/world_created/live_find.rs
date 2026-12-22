@@ -235,6 +235,42 @@ pub fn runtime_of(id: u64) -> u64 {
     STATE.lock.with_shared(|| find_id(id))
 }
 
+/// Find a unique live created runtime ID whose portable check (`lockstep::mix(created) as u32 | 1`) equals `check`.
+/// Fails closed (`Nothing` / `Several`) unless exactly one live created entry matches.
+pub(crate) fn find_by_portable_check(
+    check: u32,
+) -> crate::determinism::creation::world_identity::PortableFound {
+    use crate::determinism::creation::world_identity::PortableFound;
+
+    if check == 0 || !enabled() {
+        return PortableFound::Nothing;
+    }
+    STATE.lock.with_shared(|| {
+        let count = STATE.live_count.get() as usize;
+        if count == 0 {
+            return PortableFound::Nothing;
+        }
+        let Some(entries) = STATE.live.get() else {
+            return PortableFound::Nothing;
+        };
+        let mut found = PortableFound::Nothing;
+        for i in 0..count {
+            let entry = entries.at(i);
+            if entry.runtime != 0
+                && entry.created != 0
+                && (x4::lockstep::mix(entry.created) as u32 | 1) == check
+            {
+                match found {
+                    PortableFound::Nothing => found = PortableFound::One(entry.runtime),
+                    PortableFound::One(prev) if prev == entry.runtime => {}
+                    _ => return PortableFound::Several,
+                }
+            }
+        }
+        found
+    })
+}
+
 /// The portable key of a runtime ID: the saved one, else the created one (C's world_identity_portable).
 pub fn portable(runtime: u64) -> u64 {
     let saved = super::c_api::world_identity_lookup(runtime);

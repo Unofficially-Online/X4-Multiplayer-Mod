@@ -6956,6 +6956,140 @@ class NativeDigestTests(unittest.TestCase):
         self.assertTrue(any('native SHA-256 differs from X4LAN_SHA256' in line for line in lines))
         self.assertEqual(self.lua.globals().boots,0);self.assertEqual(self.lua.globals().reports,0)
 
+class SplitAttentionIssue34Tests(unittest.TestCase):
+    """Issue #34 & #28: X4MP_SPLIT_ATTENTION=2 must keep nav deterministic, never mask same-sector
+    desyncs, keep UI_REF_SPLIT=in_sync while unsplit, and surface mission/UI refusals when split."""
+    setUp = SnapshotProbeTests.setUp
+
+    def test_nav_octree_uses_deadline_and_nav_mesh_keeps_async_model_under_satt_2(self):
+        self.lua.execute(MUX)
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_clients=2
+          X4LAN_CONFIG.native_gate_nav_octree='agreed'
+          X4LAN_CONFIG.native_gate_nav_octree_snapshot=true
+          X4LAN_CONFIG.native_gate_nav_mesh='async'
+          X4LAN_CONFIG.native_gate_nav_mesh_pose='sim'
+          X4LAN_CONFIG.native_gate_nav_mesh_release='agreed'
+          X4LAN_CONFIG.native_gate_join=true
+          local gate=package.loadlib('gate')()
+          gate.wire=function() return 1 end
+          gate.propose=function() return 1 end
+          state.wire_version=3;state.clients=2;state.inputs={'',''}
+          gate.split_attention_state=function() return 2,0,1 end
+          gate.nav_octree=function(mode,delay,snap) oct_armed={mode=mode,delay=delay,snap=snap};return 1 end
+          gate.nav_octree_status=function() return 'mode='..tostring(oct_armed and oct_armed.mode) end
+          gate.nav_octree_row=function() return nil end
+          gate.nav_mesh=function(mode,model,pose,release) mesh_armed={mode=mode,model=model,pose=pose,release=release};return 1 end
+          gate.nav_mesh_status=function() return 'mode='..tostring(mesh_armed and mesh_armed.mode) end
+          gate.nav_mesh_row=function() return nil end
+          gate.nav_mesh_frame=function() return 'NMESH_A1:ok' end
+          gate.nav_mesh_window=function(t) mesh_win=t;return 1 end
+          gate.join_arm=true;gate.join_result=true;gate.join_load=true;gate.join_handover=true;gate.join_lua=true
+          X4LAN_JOIN_CORE={provide=function() end,client=function(j)
+            save_at=j.save_at
+            return {sample=function() return '' end,apply=function() end}
+          end}
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+        oct_armed = dict(self.lua.globals().oct_armed.items())
+        mesh_armed = dict(self.lua.globals().mesh_armed.items())
+        self.assertEqual(oct_armed['mode'], 'deadline')
+        self.assertEqual(oct_armed['delay'], 30)
+        self.assertEqual(oct_armed['snap'], 1)
+        self.assertEqual(mesh_armed['mode'], 'async')
+        self.assertEqual(mesh_armed['pose'], 'sim')
+        self.assertEqual(mesh_armed['release'], 'model')
+        self.lua.execute('save_at(2, 500, 1)')
+        self.assertEqual(self.lua.globals().mesh_win, 500)
+        logs = list(self.lua.globals().logs.values())
+        self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=octree from=agreed to=deadline' in l for l in logs))
+        self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/model' in l for l in logs))
+
+    def test_same_sector_satt_2_uses_full_lockstep_digest_and_in_sync_ui_ref_split(self):
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_runtime_ids_barrier=true
+          X4LAN_CONFIG.native_gate_world_hash_stride=1
+          X4LAN_CONFIG.native_gate_nav_mesh='async'
+          X4LAN_CONFIG.native_gate_nav_mesh_pose='sim'
+          X4LAN_CONFIG.native_gate_nav_mesh_release='agreed'
+          X4LAN_CONFIG.native_gate_motion_digest=true
+          local gate=package.loadlib('gate')()
+          satt_split=0;satt_bubbles=1;rid_word='0000000000010000';split_calls={}
+          gate.split_attention_state=function() return 2,satt_split,satt_bubbles end
+          gate.runtime_ids_word=function() return rid_word end
+          gate.motion_digest=function(t) return 'MOTION_1:'..t end
+          gate.motion_digest_status=function() return 'ok' end
+          gate.nav_mesh=function() return 1 end
+          gate.nav_mesh_status=function() return 'mode=async free_builds=0' end
+          gate.nav_mesh_row=function() return nil end
+          gate.nav_mesh_frame=function() return 'NMESH_A1:same' end
+          gate.nav_mesh_window=function() return 1 end
+          gate.world_capture=function(t) return 'tick='..t..' state=WORLD_IMPORTED_1:'..t end
+          gate.world_banks=function() return 'ok' end
+          gate.world_page=function() return 0 end
+          gate.world_detail=function() return 0 end
+          gate.ui_replay_split=function(st) if st then split_calls[#split_calls+1]=st end return 'apart=0 sections=0 refs=0 last=0:0:-' end
+          hashed={}
+          X4LAN_SHA256.digest=function(d) hashed[#hashed+1]=d;return string.format('%064x',#d) end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+        logs = list(self.lua.globals().logs.values())
+        hashed = list(self.lua.globals().hashed.values())
+        # Same sector (ssplit=0): full lockstep digest active, NOT SPLIT_ATTENTION_1, UI_REF_SPLIT=in_sync!
+        self.assertFalse(any('SPLIT_ATTENTION_DIGEST_ACTIVE' in l for l in logs))
+        self.assertTrue(any('UI_REF_SPLIT state=in_sync satt=2' in l for l in logs))
+        self.assertFalse(any('UI_REF_SPLIT state=apart' in l for l in logs))
+        self.assertIn('RUNTIME_IDS_1|0000000000010000', hashed[-1])
+        self.assertIn('MOTION_1:1', hashed[-1])
+        self.assertIn('NMESH_A1:same', hashed[-1])
+        self.assertIn('WORLD_IMPORTED_1:1', hashed[-1])
+        self.assertNotIn('SPLIT_ATTENTION_1', hashed[-1])
+        # Genuine cross-sector split (ssplit=1): activates SPLIT_ATTENTION_1 and transitions UI_REF_SPLIT to apart.
+        self.lua.execute('satt_split=1;satt_bubbles=2;state.issued=2;update()')
+        logs = list(self.lua.globals().logs.values())
+        hashed = list(self.lua.globals().hashed.values())
+        self.assertTrue(any('SPLIT_ATTENTION_DIGEST_ACTIVE tick=2 split=1 bubbles=2' in l for l in logs))
+        self.assertTrue(any('UI_REF_SPLIT state=apart satt=2' in l for l in logs))
+        self.assertTrue(hashed[-1].startswith('SPLIT_ATTENTION_1|'))
+
+    def test_split_digest_surfaces_mission_and_ui_ref_refusals_fail_closed(self):
+        self.lua.execute(SnapshotProbeTests.PILOT_PREREQUISITES + '''
+          X4LAN_CONFIG.native_gate_pilot_source='script'
+          X4LAN_CONFIG.native_gate_pilot_window={30,600}
+          local gate=package.loadlib('gate')()
+          gate.pilot_inputs=function() return 1 end
+          gate.split_attention_state=function() return 2,1,2 end
+          ui_res='aaaa1111';mis_offers=5;money=1000000;soft_tgt='1001'
+          gate.pilot_inputs_frame=function()
+            return 'PILOT_1|PUIREP_1:'..state.issued..':1:deadbeef:'..ui_res..'|0/'..soft_tgt..'|UIMIS_1:o'..mis_offers..'/c1.0|UITRADE_1:'..money
+          end
+          gate.pilot_inputs_status=function() return 'ok' end
+          hashed={}
+          X4LAN_SHA256.digest=function(d) hashed[#hashed+1]=d;return string.format('%064x',#d) end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+        h_ok = list(self.lua.globals().hashed.values())[-1]
+        # Per-bubble soft target after '|' in PUIREP_1 is excluded from the split digest (no false positive).
+        self.lua.execute('soft_tgt="9999";state.issued=2;update()')
+        h_tgt = list(self.lua.globals().hashed.values())[-1]
+        self.assertNotIn('9999', h_tgt)
+        self.assertIn('PUIREP_1:2:1:deadbeef:aaaa1111', h_tgt)
+        self.assertIn('UIMIS_1:o5/c1.0', h_tgt)
+        self.assertIn('UITRADE_1:1000000', h_tgt)
+        # Mission accept divergence (applied vs refused what=gone -> results_hash & offers differ) changes digest!
+        self.lua.execute('ui_res="bbbb2222";mis_offers=4;state.issued=3;update()')
+        h_fork = list(self.lua.globals().hashed.values())[-1]
+        self.assertIn('PUIREP_1:3:1:deadbeef:bbbb2222', h_fork)
+        self.assertIn('UIMIS_1:o4/c1.0', h_fork)
+        self.assertNotEqual(h_ok, h_fork)
+
+
 class TraceRowsTests(unittest.TestCase):
     def test_trace_rows_are_written_at_once_not_held_by_the_status_stride(self):
         # s2-victim6: 3116 NPC actions recorded, none in the log (held with ticks the stride does not print).

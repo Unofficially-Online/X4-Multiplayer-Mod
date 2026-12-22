@@ -33,20 +33,61 @@ pub enum Resolved {
     Mismatch,
 }
 
+/// Combine saved and created portable-check lookups; returns `Some(runtime)` only when a single unique ID matches.
+fn combine_portable_matches(
+    saved: crate::determinism::creation::world_identity::PortableFound,
+    created: crate::determinism::creation::world_identity::PortableFound,
+) -> Option<u64> {
+    use crate::determinism::creation::world_identity::PortableFound;
+
+    match (saved, created) {
+        (PortableFound::One(rt), PortableFound::Nothing)
+        | (PortableFound::Nothing, PortableFound::One(rt)) => Some(rt),
+        (PortableFound::One(a), PortableFound::One(b)) if a == b => Some(a),
+        _ => None,
+    }
+}
+
+/// Resolve a shifted runtime ID uniquely by its portable check across saved and created tables (split-attention only).
+fn resolve_portable_by_check(check: u32) -> Option<(u64, Address)> {
+    if check == 0 {
+        return None;
+    }
+    let saved = crate::determinism::creation::world_identity::find_by_portable_check(check);
+    let created = crate::determinism::creation::world_created::find_by_portable_check(check);
+    let alt_rt = combine_portable_matches(saved, created)?;
+    let alt_obj = component(alt_rt);
+    if alt_obj.is_null() || refs_encode::check_of(alt_rt) != check {
+        return None;
+    }
+    Some((alt_rt, alt_obj))
+}
+
 /// A reference's object (C's uirep_resolve), with the runtime ID and the object as found (NULL when gone).
 pub fn resolve(bytes: &[u8; REF]) -> (Resolved, u64, Address) {
     let (runtime, check) = refs_encode::get_ref(bytes);
     let object = if runtime != 0 { component(runtime) } else { Address::NULL };
-    if object.is_null() {
-        return (Resolved::Gone, runtime, object);
+    if !object.is_null() {
+        let now = refs_encode::check_of(runtime);
+        if now == check {
+            return (Resolved::Found(object), runtime, object);
+        }
+        if check == 0 && now != 0 {
+            // Captured mid-tick on a freshly spawned object (e.g. a lockbox drop/crate) before created_frame
+            // assigned its deterministic portable ID at the end of the capture tick.
+            return (Resolved::Found(object), runtime, object);
+        }
     }
-    let now = refs_encode::check_of(runtime);
-    if now == check {
-        (Resolved::Found(object), runtime, object)
-    } else if check == 0 && now != 0 {
-        // Captured mid-tick on a freshly spawned object (e.g. a lockbox drop/crate) before created_frame
-        // assigned its deterministic portable ID at the end of the capture tick.
-        (Resolved::Found(object), runtime, object)
+    // Split-attention portable fallback: when X4MP_SPLIT_ATTENTION=2 is active and a runtime ID shifted
+    // across disjoint bubbles, resolve the component uniquely by its portable identity check.
+    if check != 0
+        && x4::perf_hooks::satt_mode() == 2
+        && let Some((alt_rt, alt_obj)) = resolve_portable_by_check(check)
+    {
+        return (Resolved::Found(alt_obj), alt_rt, alt_obj);
+    }
+    if object.is_null() {
+        (Resolved::Gone, runtime, object)
     } else {
         (Resolved::Mismatch, runtime, object)
     }
@@ -262,3 +303,29 @@ pub fn run_section(slot: u32, entry: &Staged, why: Why) -> bool {
 
 /// The stop reason of an identity that differs (C's literal).
 const MISMATCH: CText = CText::of(c"ui_ref_mismatch");
+
+#[cfg(test)]
+mod portable_fallback_tests {
+    use super::combine_portable_matches;
+    use crate::determinism::creation::world_identity::PortableFound;
+
+    /// A unique match across either saved or created portable tables resolves the shifted runtime ID.
+    #[test]
+    fn unique_portable_match_resolves_shifted_runtime_id() {
+        assert_eq!(combine_portable_matches(PortableFound::One(0x1056), PortableFound::Nothing), Some(0x1056));
+        assert_eq!(combine_portable_matches(PortableFound::Nothing, PortableFound::One(0x2056)), Some(0x2056));
+        assert_eq!(
+            combine_portable_matches(PortableFound::One(0x3056), PortableFound::One(0x3056)),
+            Some(0x3056)
+        );
+    }
+
+    /// Ambiguous or absent matches always fail closed without guessing a runtime ID.
+    #[test]
+    fn ambiguous_or_missing_portable_matches_fail_closed() {
+        assert_eq!(combine_portable_matches(PortableFound::Nothing, PortableFound::Nothing), None);
+        assert_eq!(combine_portable_matches(PortableFound::Several, PortableFound::Nothing), None);
+        assert_eq!(combine_portable_matches(PortableFound::Nothing, PortableFound::Several), None);
+        assert_eq!(combine_portable_matches(PortableFound::One(0x1056), PortableFound::One(0x2056)), None);
+    }
+}

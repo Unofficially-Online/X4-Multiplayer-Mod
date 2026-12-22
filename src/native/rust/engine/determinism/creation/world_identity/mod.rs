@@ -21,6 +21,7 @@ mod text_parse;
 mod types;
 
 pub(crate) use keys_compute::PassKeyReader;
+pub(crate) use reverse_find::{Found as PortableFound, find_by_portable_check};
 pub(crate) use steps_find::{proof, report};
 
 /// Apply this client's new setting at a completed step.

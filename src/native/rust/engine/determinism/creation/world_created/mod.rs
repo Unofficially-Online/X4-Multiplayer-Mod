@@ -19,5 +19,5 @@ mod status_write;
 mod types;
 
 pub(crate) use frame_resolve::note_remove;
-pub(crate) use live_find::{find_runtime_unlocked, read_guard};
+pub(crate) use live_find::{find_by_portable_check, find_runtime_unlocked, read_guard};
 pub use state::STATE;

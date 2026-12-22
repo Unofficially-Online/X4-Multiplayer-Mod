@@ -965,7 +965,7 @@ if cfg.native_gate_join then
    if cfg.native_gate_join_shape_refresh then assert(gate.join_shape_at and gate.join_shape_at(t)==t,'join shape refresh refused T='..t) end
    -- native_gate_nav_mesh 'async': every client of the session releases the nav helper build in flight at T and builds those
    -- taken from T to T+10 inside their joins, so the save holds none in flight and the joiner's catch-up is as in 'sync'
-   if cfg.native_gate_nav_mesh=='async' and not (gate.split_attention_state and select(1,gate.split_attention_state())==2) then assert(gate.nav_mesh_window(t)==1,'nav mesh window refused T='..t) end
+   if cfg.native_gate_nav_mesh=='async' then assert(gate.nav_mesh_window(t)==1,'nav mesh window refused T='..t) end
    if gate.pilot_join_park_at and gate.pilot_players_state and gate.pilot_players_state() then
     assert(gate.pilot_join_park_at(t)==1,'pilot join park refused T='..t..' '..tostring(gate.pilot_join_status and gate.pilot_join_status()))
     DebugError('[X4LAN] NATIVE_GATE PILOT_JOIN_PARK armed T='..t..' k='..k..tostring(gate.pilot_join_status()))
@@ -1524,7 +1524,7 @@ assert(ticklog.detail=='full' or ticklog.detail=='release',"native_gate_row_deta
 ticklog.batch=ticklog.detail=='release' and {} or nil
 ticklog.quiet={n=0,total=0,at=0}   -- the held PRESENT_RNG rows: a ring of 256
 ticklog.mpp_quiet={total=0,at=0}   -- held MPP_NOTICE rows in play_mode/release (ring of 256, dumped on desync/stop)
-ticklog.satt_shared={'SPLIT_ATTENTION_1','','',''}   -- reused per-tick table when SPLIT_ATTENTION mode==2
+ticklog.satt_shared={'SPLIT_ATTENTION_1','','','',''}   -- reused per-tick table when SPLIT_ATTENTION mode==2 has split
 -- Play-mode release hot-path ring gating: skips live per-tick formatting/DebugError writes for high-volume
 -- native-ring diagnostic families during calm play (dumped from native rings on desync_record/stop).
 function ticklog.diag_quiet(tick)
@@ -1970,8 +1970,12 @@ function ticklog.join_motion(tick)
  for line in text:gmatch('[^\n]+') do rows[#rows+1]=line end
  ticklog.emit(rows)
 end
-function ticklog.motion_part(tick)
- if gate.split_attention_state and select(1,gate.split_attention_state())==2 then return '' end
+function ticklog.motion_part(tick,satt_local)
+ if satt_local==nil and gate.split_attention_state then
+  local sm,ssplit=gate.split_attention_state()
+  satt_local=(sm==2 and (ssplit==1 or ticklog.satt_has_split==true))
+ end
+ if satt_local then return '' end
  if not ticklog.motion_armed then
   assert(gate.motion_digest and gate.motion_digest_status,'motion digest refused: this gate has none (native_gate_motion_digest=false)')
   assert(not ticklog.slice_watch or gate.motion_slice_watch(ticklog.slice_watch)==ticklog.slice_watch,'native_gate_motion_slice_watch refused by the gate')
@@ -7019,6 +7023,7 @@ function pilot_view.arm_ui_replay(slot,window)
   S.station_chat(X4LAN_CHAT,tools)
  end
  pilot_view.ui_replay=S
+ ticklog.ui_replay=S
  input_section('ui','ui',S.section())
  log('UI_REPLAY_ARMED slot='..slot..' families='..mask..' script='..tostring(plan and #plan or 0))
  -- The objects this client builds alone in its UI (a menu's preview ship, the configuration maps' previews) do not move
@@ -12031,8 +12036,8 @@ stages.arm_rows=function()
   if cfg.native_gate_nav_octree then
    local mode=cfg.native_gate_nav_octree
    if mode=='agreed' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
-    mode='observe'
-    log('SPLIT_ATTENTION_NAV_LOCAL what=octree from=agreed to=observe')
+    mode='deadline'
+    log('SPLIT_ATTENTION_NAV_LOCAL what=octree from=agreed to=deadline')
    end
    local delay=mode=='deadline' and (cfg.native_gate_nav_octree_delay or 30) or 0
    local snap=cfg.native_gate_nav_octree_snapshot and 1 or 0
@@ -12058,9 +12063,9 @@ stages.arm_rows=function()
   -- at its take + max(K, 900) ticks; 'model' or nil: at T + K.
   if cfg.native_gate_nav_mesh then
    local mode,model,pose,release=cfg.native_gate_nav_mesh,cfg.native_gate_nav_mesh_model,cfg.native_gate_nav_mesh_pose,cfg.native_gate_nav_mesh_release
-   if mode~='observe' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
-    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from='..tostring(mode)..'/'..tostring(release)..' to=observe')
-    mode='observe';model=nil;pose=nil;release=nil
+   if mode=='async' and release=='agreed' and gate.split_attention_state and select(1,gate.split_attention_state())==2 then
+    log('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/model')
+    release='model'
    end
    assert(snapshot and (mode=='observe' or mode=='sync' or mode=='async') and (model==nil or (mode=='async' and type(model)=='string')) and
     (pose==nil or ((pose=='sim' or pose=='stock') and (pose~='sim' or mode~='observe'))) and
@@ -14148,11 +14153,15 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
   n=n+1;chunks[n]='RUNTIME_IDS_1';n=n+1;chunks[n]=rid;len=len+15+#rid
  end
  if parts then parts[4]=len end
- if ticklog.motion_on then local m=ticklog.motion_part(tick);n=n+1;chunks[n]=m;len=len+1+#m end
- if parts then parts[5]=len end
  local sm,ssplit,sbub
  if gate.split_attention_state then sm,ssplit,sbub=gate.split_attention_state() end
- local satt_local=sm==2
+ if sm==2 and ssplit==1 and not ticklog.satt_has_split then
+  ticklog.satt_has_split=true
+  log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub))
+ end
+ local satt_local=sm==2 and ticklog.satt_has_split==true
+ if ticklog.motion_on then local m=ticklog.motion_part(tick,satt_local);n=n+1;chunks[n]=m;len=len+1+#m end
+ if parts then parts[5]=len end
  if (cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async') and not satt_local then
   local nm=assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable')
   n=n+1;chunks[n]=nm;len=len+1+#nm
@@ -14299,18 +14308,27 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
  local digest_fn=gate.sha256 or X4LAN_SHA256.digest
  local hash
  if satt_local then
-  if not ticklog.satt_has_split then
-   ticklog.satt_has_split=true
-   log('SPLIT_ATTENTION_DIGEST_ACTIVE tick='..tick..' split='..tostring(ssplit)..' bubbles='..tostring(sbub))
-  end
-  -- Bubble-aware relay digest: active from tick 1 whenever Dynamic Sector Loading (mode=2) is armed
-  -- (skips the discarded full-payload SHA-256 and reuses ticklog.satt_shared to cut per-tick allocations).
+  -- Bubble-aware relay digest: active only once players have genuinely split into disjoint bubbles (ssplit==1).
+  -- Keeps global galaxy invariants (identity + inputs + shared UI/mission/trade results + UI_REF_REFUSED count
+  -- + forced test marker) strictly lockstep-verified while allowing per-bubble HA physics/navmesh to differ.
   local shared=ticklog.satt_shared
-  shared[2],shared[3]=identity_state or '',input_state or ''
-  local sn=3
+  local ui_shared=''
+  local rr=ticklog.ui_replay and ticklog.ui_replay.ref_refused or 0
+  if pilot_receipt then
+   local pr=pilot_receipt:match('(PUIREP_1:[^|]+)')
+   local ms=pilot_receipt:match('(UIMIS_1:[^|]+)')
+   local tr=pilot_receipt:match('(UITRADE_1:[^|]+)')
+   if pr or ms or tr or rr~=0 then
+    ui_shared=(pr or '')..';'..(ms or '')..';'..(tr or '')..';ref='..tostring(rr)
+   end
+  elseif rr~=0 then
+   ui_shared=';;;ref='..tostring(rr)
+  end
+  shared[2],shared[3],shared[4]=identity_state or '',input_state or '',ui_shared
+  local sn=4
   local forced=cfg.native_gate_test_desync
   if type(forced)=='table' and tonumber(forced.slot)==tonumber(cfg.slot:sub(2)) and tick>=(tonumber(forced.tick) or math.huge)
-   and (not forced.once or tick==tonumber(forced.tick)) then sn=4;shared[4]='TEST_DESYNC_1' end
+   and (not forced.once or tick==tonumber(forced.tick)) then sn=5;shared[5]='TEST_DESYNC_1' end
   hash=digest_fn(table.concat(shared,'|',1,sn))
  else
   hash=digest_fn(data)
@@ -15031,13 +15049,15 @@ function mp_menu.split_gate()
  -- test only (the control of a forced desync, native_gate_test_desync={...,refuse=false}): the gate is never told, a
  -- differing reference stops the session as on 0.27.2
  if type(cfg.native_gate_test_desync)=='table' and cfg.native_gate_test_desync.refuse==false then return end
- local satt_on=gate.split_attention_state and select(1,gate.split_attention_state())==2
- local state=(mp_menu.split_now()=='apart' or satt_on) and 'apart' or 'in_sync'
+ local sm,ssplit=0,0
+ if gate.split_attention_state then sm,ssplit=gate.split_attention_state() end
+ local satt_split=sm==2 and (ssplit==1 or ticklog.satt_has_split==true)
+ local state=(mp_menu.split_now()=='apart' or satt_split) and 'apart' or 'in_sync'
  pcall(gate.ui_replay_split,state)
  if state~=mp_menu.split_gated then
   mp_menu.split_gated=state
   local held=gate.stop_held and select(2,pcall(gate.stop_held))
-  log('UI_REF_SPLIT state='..state..(satt_on and ' satt=2' or '')..(type(held)=='string' and (' '..(held:match('held=%d+') or '')) or ''))
+  log('UI_REF_SPLIT state='..state..(sm==2 and ' satt=2' or '')..(type(held)=='string' and (' '..(held:match('held=%d+') or '')) or ''))
  end
  mp_menu.stop_held_rows()
 end

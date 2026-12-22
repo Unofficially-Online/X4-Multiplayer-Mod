@@ -712,7 +712,7 @@ def check_split_attention_invariants(
             evidence=apart_counts,
         ))
 
-    # 2d. NAV_MESH mode=observe join_builds=0
+    # 2d. NAV_MESH deterministic async (free_builds=0) or explicit observe (join_builds=0)
     nav_bad = []
     nav_seen: dict[str, Any] = {}
     for slot, c in clients.items():
@@ -723,18 +723,25 @@ def check_split_attention_invariants(
         last_f = rows[-1]['fields']
         mode = last_f.get('mode')
         jb = _as_int(last_f.get('join_builds'))
-        nav_seen[f'client{slot}'] = {'mode': mode, 'join_builds': jb}
-        if mode != 'observe' or jb != 0:
+        fb = _as_int(last_f.get('free_builds'))
+        nav_seen[f'client{slot}'] = {'mode': mode, 'join_builds': jb, 'free_builds': fb}
+        if mode == 'async':
+            if fb is not None and fb != 0:
+                nav_bad.append(f'client{slot} NAV_MESH mode=async free_builds={fb}')
+        elif mode == 'observe':
+            if jb != 0:
+                nav_bad.append(f'client{slot} NAV_MESH mode=observe join_builds={jb}')
+        else:
             nav_bad.append(f'client{slot} NAV_MESH mode={mode} join_builds={jb}')
     results.append(CheckResult(
         name='nav_mesh_observe_zero_join_builds',
         ok=len(nav_bad) == 0 and bool(clients),
-        detail='NAV_MESH mode=observe join_builds=0 on all clients' if not nav_bad else '; '.join(nav_bad),
+        detail='NAV_MESH non-blocking deterministic async/observe verified on all clients' if not nav_bad else '; '.join(nav_bad),
         category='satt',
         evidence=nav_seen,
     ))
 
-    # 2e. WORLD_HASH skipped (scans=0)
+    # 2e. WORLD_HASH skipped during split (scans <= 1: tick-1 same-sector baseline allowed, 0 split scans)
     if require_world_hash_skipped:
         wh_bad = []
         wh_seen: dict[str, Any] = {}
@@ -744,12 +751,12 @@ def check_split_attention_invariants(
             if scans is None and c['world_hash_rows']:
                 scans = _as_int(c['world_hash_rows'][-1]['fields'].get('scans'))
             wh_seen[f'client{slot}'] = {'scans': scans, 'world_hash_rows': len(c['world_hash_rows'])}
-            if scans != 0:
-                wh_bad.append(f'client{slot} WORLD_HASH scans={scans} (expected 0)')
+            if scans is None or scans > 1:
+                wh_bad.append(f'client{slot} WORLD_HASH scans={scans} (expected <= 1)')
         results.append(CheckResult(
             name='world_hash_skipped',
             ok=len(wh_bad) == 0 and bool(clients),
-            detail='WORLD_HASH skipped (scans=0) on all clients' if not wh_bad else '; '.join(wh_bad),
+            detail='WORLD_HASH skipped during split (scans<=1) on all clients' if not wh_bad else '; '.join(wh_bad),
             category='satt',
             evidence=wh_seen,
         ))

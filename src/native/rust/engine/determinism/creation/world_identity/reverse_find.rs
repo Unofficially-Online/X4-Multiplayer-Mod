@@ -178,3 +178,56 @@ pub fn runtime_of(saved: u64) -> u64 {
     }
     0
 }
+
+/// Find a unique saved runtime ID whose portable check (`lockstep::mix(saved) as u32 | 1`) equals `check`.
+/// Fails closed (`Found::Nothing` / `Found::Several`) unless exactly one saved entry matches.
+pub(crate) fn find_by_portable_check(check: u32) -> Found {
+    if check == 0 {
+        return Found::Nothing;
+    }
+    let Some(table) = TABLE.get() else {
+        return Found::Nothing;
+    };
+    if SEALED.load(Ordering::SeqCst) != 0 {
+        let sealed_match = STATE.rev_lock.with_shared(|| {
+            if !valid() {
+                return None;
+            }
+            let n = REV_N.get() as usize;
+            let rev = STATE.rev.get()?;
+            Some(rev.with(|all| {
+                let mut found = Found::Nothing;
+                for entry in &all[..n] {
+                    if entry.saved != 0 && (x4::lockstep::mix(entry.saved) as u32 | 1) == check {
+                        match found {
+                            Found::Nothing => found = Found::One(entry.runtime),
+                            Found::One(prev) if prev == entry.runtime => {}
+                            _ => return Found::Several,
+                        }
+                    }
+                }
+                found
+            }))
+        });
+        if let Some(found) = sealed_match {
+            return found;
+        }
+    }
+    STATE.lock.with_shared(|| {
+        let mut found = Found::Nothing;
+        for i in 0..CAPACITY {
+            let entry = table.at(i);
+            if entry.runtime != 0
+                && entry.saved != 0
+                && (x4::lockstep::mix(entry.saved) as u32 | 1) == check
+            {
+                match found {
+                    Found::Nothing => found = Found::One(entry.runtime),
+                    Found::One(prev) if prev == entry.runtime => {}
+                    _ => return Found::Several,
+                }
+            }
+        }
+        found
+    })
+}

@@ -599,7 +599,6 @@ def build_scenarios(ctx: GateContext) -> list[ScenarioSpec]:
                         '--first-profile', str(ctx.hygiene.first_profile),
                         '--display', str(ctx.hygiene.display),
                         '--lanes', str(ctx.hygiene.lanes / 'satt-split-merge'),
-                        '--set', "native_gate_nav_mesh='observe'",
                         '--set', 'native_gate_zone_pending=true',
                         '--set', 'native_gate_path_stamp=true',
                     ],
