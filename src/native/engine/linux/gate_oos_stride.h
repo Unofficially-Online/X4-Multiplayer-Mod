@@ -6,7 +6,7 @@
  *      world_identity_key via perf_engine's x4perf_oos_should_tick_sector (fail closed on key == 0).
  *   2. WakeTreeInsert (0x10f32f0): deterministically staggers OOS AI timed wakes via
  *      perf_engine's x4perf_oos_stagger_wake (matching Windows bit-for-bit when switches match).
- *   3. X4MP_AI_BUDGET (default 0 = off on stable; 1 = observe; 2 = 160 OOS wakes/tick; 20..2000 = custom):
+ *   3. X4MP_AI_BUDGET (default 2 = 160 OOS wakes/tick on experimental; 0 = off; 1 = observe; 20..2000 = custom):
  *      runs right before AIDirector::Move (0x10e27a0, via gate_boot_hold.h or fallback entry hook),
  *      sorts due OOS wakes by ascending (wake_bits, entity_key), and deterministically defers
  *      excess OOS wakes across now + (1 + excess_idx % 8) * step_dt using X4's WakeTreeRebalanceForErase
@@ -85,8 +85,8 @@ static void lx_aib_read_env(void) {
     lx_aib_parsed = 1;
     const char *env = getenv("X4MP_AI_BUDGET");
     if (!env || !env[0]) {
-        lx_aib_mode = 0u;
-        lx_aib_budget = 0u;
+        lx_aib_mode = 2u;
+        lx_aib_budget = LX_OOS_DEFAULT_BUDGET;
         return;
     }
     char *end = NULL;

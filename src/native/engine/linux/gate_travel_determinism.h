@@ -204,7 +204,7 @@ static int lxt_fc_env_enabled(void) {
         return lxt_fc_env_cached == 2;
     }
     const char *env = getenv("X4MP_FAST_CHEAP_LINEAR");
-    lxt_fc_env_cached = (env && env[0] == '1' && env[1] == '\0') ? 2 : 1;
+    lxt_fc_env_cached = (env && env[0] == '0' && env[1] == '\0') ? 1 : 2;
     return lxt_fc_env_cached == 2;
 }
 
