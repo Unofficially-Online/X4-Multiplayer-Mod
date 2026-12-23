@@ -1094,9 +1094,11 @@ class ContinueTests(unittest.TestCase):
             self.prepare(self.three('000000000003ce50', '000000000003ce11'))
         self.assertFalse((self.root / 'new/session.json').exists())
 
-    def walking_sold_save(self, slot2_owner='terran', extra_ships=(), mode='factions', ship_present=True):
+    def walking_sold_save(self, slot2_owner='terran', extra_ships=(), mode='factions', ship_present=True,
+                          slot2_row_ship='000000000003ce11', slot2_was_late=False):
         """A save where slot 2 stood on foot (room [0x78]) and sold its active ship [0x3ce11] to an NPC wharf
-        (R-FG9V terran, R-SY4W boron), optionally owning other ships in its company (`extra_ships`)."""
+        (R-FG9V terran, R-SY4W boron; R-EK6X/R-WLMM dismantled -> SAVE_SLOT ship=- so slot2_row_ship=None),
+        optionally owning other ships in its company (`extra_ships`)."""
         foot_md = ['<script id="400" name="X4LAN_UiReplay">',
                    '<cue id="401" name="Avatar" state="active" time="100.5">',
                    '<vars>',
@@ -1123,8 +1125,10 @@ class ContinueTests(unittest.TestCase):
         text = text.replace('<md>\n', '<md>\n' + '\n'.join(foot_md) + '\n', 1)
         first = json.loads(json.dumps(FIRST))
         first['mode'] = mode
+        if slot2_was_late:
+            first['slots']['2']['late'] = True
         rows = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
-                '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': True,
+                '2': {'player': '0000000000160455', 'ship': slot2_row_ship, 'walking': True,
                       'inventory': [{'ware': 'weapon_x', 'amount': 2}], 'research': ['research_radioreceiver'],
                       'active': [1, 'plot']}}
         return self.milestone(text, slots=rows, session=first, recipe=dict(RECIPE, mode=mode))
@@ -1228,6 +1232,112 @@ class ContinueTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'belongs to x4lan_player3'):
                 self.prepare(self.walking_sold_save('x4lan_player3', extra_ships=p2_backup, mode='factions'))
 
+    def test_walking_slot_with_empty_ship_row_recovers_owned_ship_and_late_hull(self):
+        """R-EK6X / R-WLMM: slot 2 stood on foot and sold its ship, then the wharf dismantled it before save so
+        SAVE_SLOT wrote `ship=- walking=1` (sidecar ship=None, parked player not in save XML). Continue enters
+        Tier 1 (another owned ship) or Tier 2 (replacement hull via X4LAN_LateHulls) while preserving inventory,
+        research, active mission, and on-foot room — and still refuses truly missing/corrupt rows."""
+        _, _, _, session_start = milestone.tools()
+        # Tier 1 (coop): exact R-EK6X shape (ship=None, walking=True, dismantled ship absent from save, spare player ship)
+        coop_backup = ['<component class="ship_s" macro="ship_arg_s_fighter_01_a_macro" owner="player" id="[0x4bb20]">',
+                       '<offset/>', '</component>']
+        logs = []
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            result, _ = self.prepare(
+                self.walking_sold_save('boron', extra_ships=coop_backup, mode='coop', ship_present=False, slot2_row_ship=None),
+                log=logs.append,
+            )
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['hulls']['2'], '000000000004bb20')
+        self.assertEqual(session['slots']['2']['ship'], 'ship_arg_s_fighter_01_a_macro')
+        self.assertNotIn('late_slots', session)
+        self.assertNotIn('late', session['continue'])
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertEqual(session['continue']['slots']['2']['inventory'], [{'ware': 'weapon_x', 'amount': 2}])
+        self.assertEqual(session['continue']['slots']['2']['active'], [1, 'plot'])
+        self.assertTrue(any('had no ship at save (sold or dismantled) (on foot at save); continuing with owned ship 000000000004bb20'
+                            in line for line in logs), logs)
+
+        # Tier 1 (factions, slot 2 came from a template/late session): must NOT be misclassified as still_late
+        self.setUp()
+        p2_backup = ['<component class="ship_m" macro="ship_ter_m_trans_container_01_a_macro" owner="x4lan_player2" id="[0x4aa10]">',
+                     '<offset/>', '</component>']
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            result, _ = self.prepare(
+                self.walking_sold_save('terran', extra_ships=p2_backup, mode='factions', ship_present=False,
+                                       slot2_row_ship=None, slot2_was_late=True),
+            )
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['hulls']['2'], '000000000004aa10')
+        self.assertNotIn('late', session['continue'])
+        self.assertNotIn('late', session['slots']['2'])
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertEqual(session['continue']['slots']['2']['inventory'], [{'ware': 'weapon_x', 'amount': 2}])
+        self.assertEqual(session['continue']['slots']['2']['research'], ['research_radioreceiver'])
+
+        # Tier 2 (coop, ship=None, walking=True, ZERO other owned ships): deterministic replacement hull via late_slots
+        self.setUp()
+
+        class FakeCatalog:
+            def record(self, sid):
+                return {'player': {'blueprints': [], 'research': []}}
+
+            def defaults(self, sid):
+                return {'blueprints': [], 'research': []}
+
+        fake_tpl = {
+            'ship': {'macro': 'ship_ter_s_fighter_01_a_macro', 'equipment': [], 'ammunition': {}, 'software': [],
+                     'thrusters': [], 'groups': [], 'units': {}, 'crew': []},
+            'place': {'sector': 'cluster_100_sector001_macro', 'zone': 'zone_001_cluster_100_sector001_macro',
+                      'x': 100.0, 'y': 200.0, 'z': 300.0, 'yaw': 45.0, 'near': True},
+            'class': 'b',
+        }
+        logs = []
+        with mock.patch.object(session_start.gamestarts, 'galaxy_of', return_value='xu_ep2_universe_macro'), \
+             mock.patch.object(session_start.gamestarts, 'template', return_value=fake_tpl), \
+             mock.patch.object(session_start.gamestarts, 'per_player_refusal', return_value=None), \
+             mock.patch.object(session_start, 'hq_plot', return_value=None):
+            result, _ = self.prepare(
+                self.walking_sold_save('boron', extra_ships=(), mode='coop', ship_present=False, slot2_row_ship=None),
+                log=logs.append, catalog=FakeCatalog(),
+            )
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['hulls']['2'], milestone.late_hull(2))
+        self.assertEqual(session['late_slots'], [2])
+        self.assertNotIn('late', session['continue'])
+        self.assertTrue(session['slots']['2']['late'])
+        self.assertIsNone(session['slots']['2']['kit'])
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertEqual(session['continue']['slots']['2']['inventory'], [{'ware': 'weapon_x', 'amount': 2}])
+        self.assertTrue(any('had no ship at save (sold or dismantled) (on foot at save, no other owned ships); spawning replacement'
+                            in line for line in logs), logs)
+
+        # Corrupt/missing row (NO SAVE_SLOT row and NO saved player object): STILL strictly refused!
+        self.setUp()
+        rows_missing = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []}}
+        with self.assertRaisesRegex(SystemExit, 'slot 2: the milestone names no ship for it \\(no SAVE_SLOT row and no saved player object\\)'):
+            self.prepare(self.milestone(save_text(1), slots=rows_missing))
+
+    def test_player1_walking_with_no_ship_continues_shipless(self):
+        """If slot 1 stood on foot in a walkable room and sold/dismantled its last controlled ship (SAVE_SLOT ship=-,
+        no lastcontrolled ship in save), continue starts slot 1 shipless where it stood (SHIPLESS_SHIP)."""
+        _, _, _, session_start = milestone.tools()
+        text = save_text(2, p1_in_ship=False, p1_last=None, p1_place=('room', 'room_ter_corridor_01_macro'))
+        rows = {'1': {'player': '0000000000069539', 'ship': None, 'walking': True, 'inventory': None, 'research': []},
+                '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': []}}
+        logs = []
+        result, _ = self.prepare(self.milestone(text, slots=rows), log=logs.append)
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['player_ship'], session_start.gamestarts.SHIPLESS_SHIP)
+        self.assertTrue(session['shipless'])
+        self.assertIsNone(session['player_macro'])
+        self.assertEqual(session['player_sector'], 'cluster_23_sector001_macro')
+        self.assertTrue(any('slot 1 walks where it stood (room 0000000000000078), shipless in cluster_23_sector001_macro' in line for line in logs), logs)
+
 
 class HostTests(unittest.TestCase):
     def test_a_hosted_game_from_a_milestone_is_made_once_and_kept(self):
@@ -1265,6 +1375,38 @@ class HostTests(unittest.TestCase):
             self.assertTrue(more.overlay.parent.name.endswith(f'-{netkit.CONTINUE_COPIES}-p3-own'))
             with self.assertRaisesRegex(SystemExit, 'drop-in'):
                 netkit.milestone_session(kit, save, 2, open_slots=(3,), prepare=prepare)
+
+    def test_milestone_session_retries_transient_windows_rename_permission_error(self):
+        """R-A834: transient PermissionError [WinError 5] renaming continue-*.new-* -> continue-* retries and succeeds."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'native').mkdir()
+            (root / 'native/x4lan_gate_64.dll').write_bytes(b'gate')
+            kit = mock.Mock(gate_dll=root / 'native/x4lan_gate_64.dll', sessions=root / 'sessions')
+            save = root / f'{NAME}.xml.gz'
+            save.write_bytes(b'save')
+            (root / f'{NAME}.json').write_text(json.dumps({'format': 'X4LAN_MILESTONE_SAVE_1', 'name': NAME, 'session': {'players': 2}}))
+
+            def prepare(o, log=print):
+                (o.out / 'overlay').mkdir(parents=True)
+                (o.out / 'session-save.xml.gz').write_bytes(b'continued')
+                (o.out / 'overlay/play-recipe.json').write_text(json.dumps({'players': 2, 'gate_dll_sha': netkit.sha256_file(kit.gate_dll)}))
+                return {'outcome': 'ready'}
+
+            real_rename = Path.rename
+            calls = [0]
+
+            def flaky_rename(self_path, target):
+                calls[0] += 1
+                if calls[0] <= 2:
+                    raise PermissionError(13, 'Access is denied', str(self_path))
+                return real_rename(self_path, target)
+
+            with mock.patch.object(Path, 'rename', flaky_rename), \
+                 mock.patch.object(netkit.time, 'sleep', lambda _: None):
+                files = netkit.milestone_session(kit, save, 2, prepare=prepare)
+            self.assertEqual((calls[0], files.players, files.snapshot.name), (3, 2, 'session-save.xml.gz'))
+            self.assertNotIn('.new-', files.overlay.parent.name)
 
 
 if __name__ == '__main__':
