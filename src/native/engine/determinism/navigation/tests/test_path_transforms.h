@@ -646,7 +646,7 @@ static void test_path_transforms(void) {
            strstr(out, " spaces=1 diverted=") &&
            strstr(out, " time=4054900000000000 sites=walk:1,walk_end:") &&
            strstr(out, "point_space:6,agent_space:0,formation:4,route:0,route_obstacle:0,") &&
-           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0") &&
+           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0,target_point:0") &&
            strstr(out, " dock_agents=2 siblings=4 parents="));
     assert(!ptf_status(out, 40));
     /* The route calculator's two calls (its own thread: no pass class, a view word set): a chain holding an
@@ -680,6 +680,31 @@ static void test_path_transforms(void) {
         assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "formation:4,route:6,route_obstacle:6,") &&
                strstr(out, "route_obstacle:6,dock_point:9"));
         memcpy(tls + PTF_TLS_VIEW, &unviewed, 4);
+    }
+    /* TargetPoint::GetTransformInSpace (site 19: 0xa30e32): diverts both direct NavCtrl target chains
+     * (ship -> zone, e.g. SteeringFlightControlModel aiming at a moving ship) and sibling chains where the
+     * target frame b is a moving NavCtrl ship (wreck -> ship, e.g. waypoint arrival test in PathPass). */
+    {
+        const unsigned tp_site = PTF_SITES - 1u;
+        const LONG64 div0 = ptf_diverted, da0 = ptf_dock_agents, sib0 = ptf_siblings, fail0 = ptf_failures;
+        ptf_walk_native = test_ptf_walk;
+        m[0] = 1.0f;
+        m[5] = 0.0f;
+        assert(PTF_CALL(tp_site, ship, zone, 0, PATH_THREAD_PASS) == m && m[5] == 1000.0f);
+        assert(ptf_diverted == div0 + 1 && ptf_dock_agents == da0 + 1 && ptf_siblings == sib0 &&
+               ptf_failures == fail0);
+        m[0] = 0.0f;
+        m[4] = 1.0f;
+        m[5] = 0.0f;
+        m[9] = 1.0f;
+        m[14] = 1.0f;
+        /* Sibling walk calls walk(wreck->zone) [nested walk_end diverts: +1] and walk(ship->zone) [nav],
+         * then sibling itself diverts (+1): total ptf_diverted == div0 + 3. */
+        assert(PTF_CALL(tp_site, wreck, ship, 0, PATH_THREAD_PASS) == m);
+        assert(ptf_diverted == div0 + 3 && ptf_dock_agents == da0 + 2 && ptf_siblings == sib0 + 1 &&
+               ptf_failures == fail0);
+        assert(ptf_site_calls[tp_site] == 2);
+        ptf_walk_native = NULL;
     }
 #undef PTF_CALL
     InterlockedExchange(&ptf_active, 0);
@@ -736,6 +761,9 @@ static void test_path_transforms_native_image(const char *path) {
     X4P(0xeac06f + 4)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "pins"));
     X4P(0xeac06f + 4)[0] ^= 1;
+    X4P(0xa30e24u)[0] ^= 1;
+    assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "pins"));
+    X4P(0xa30e24u)[0] ^= 1;
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
