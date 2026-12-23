@@ -143,6 +143,24 @@ static void test_faction_notices(void) {
     fnot_p5(p1, ev, 2.0, 1);
     assert(tfn_n == 2 && tfn_calls[0].what == 1 && tfn_calls[0].slot == 8);
     tfn_expect_post(1, tfn_players[8], 1);
+    /* split-company trade while slot 8 has no pilot_slots entry (e.g. walking/spacesuit; seated ship only):
+     * slot 8's company freighter/station still resolves to company 8 and routes TradeCompletedEvent to P_8,
+     * while slot 1's own faction object stays on P_1. */
+    {
+        unsigned char *const pilot8_was = pilot_slots[7].object;
+        pilot_slots[7].object = NULL;
+        tfn_n = 0;
+        assert(fnot_q4(tfn_npc) == tfn_npc_faction && fnot_q5(tfn_stations[1]) == tfn_player_faction);
+        fnot_p3(p1, ev, 2.0, 1);
+        assert(tfn_n == 2 && tfn_calls[0].what == 1 && tfn_calls[0].slot == 8);
+        tfn_expect_post(1, tfn_players[8], 1);
+        tfn_n = 0;
+        assert(fnot_q4(tfn_npc) == tfn_npc_faction && fnot_q5(tfn_stations[0]) == tfn_player_faction);
+        fnot_p3(p1, ev, 2.0, 1);
+        assert(tfn_n == 1);
+        tfn_expect_post(0, p1, 1);
+        pilot_slots[7].object = pilot8_was;
+    }
     /* the paid plot's question never answers (a help hint of this client follows that post): X4's owner, no record */
     tfn_n = 0;
     assert(fnot_q11(tfn_stations[1]) == tfn_company8 && !fnot_records[11].yes);
@@ -181,7 +199,7 @@ static void test_faction_notices(void) {
         snprintf(want, sizeof(want), "/%lld/%lld/", (long long)fnot_moved, (long long)fnot_forwarded);
         assert(strstr(text, want));
     }
-    assert(fnot_moved == 6 && fnot_forwarded == 5 && !fnot_unscoped);
+    assert(fnot_moved == 7 && fnot_forwarded == 6 && !fnot_unscoped);
     fnot_owner_test = NULL;
     fnot_cell_test = NULL;
     fnot_post_test = NULL;

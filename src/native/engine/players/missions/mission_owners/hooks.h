@@ -13,7 +13,13 @@ static const char *mpp_hook_why = "-";
 static unsigned char mpp_remove_notify_original[5], mpp_remove_notify_patched[5];
 static int mpp_remove_notify_installed;
 static volatile LONG64 mpp_remove_notify_held;
+static unsigned char mpp_faction_expr_original[MPP_FACTION_EXPR_BYTES],
+        mpp_faction_expr_patched[MPP_FACTION_EXPR_BYTES];
+static int mpp_faction_expr_installed;
+static unsigned char mpp_faction_const_original[5], mpp_faction_const_patched[5];
+static int mpp_faction_const_installed;
 static int mpp_remove_notify_keep(const void *mission);
+static uintptr_t mpp_faction_literal(uintptr_t value);
 static __attribute__((noinline)) void mpp_remove_notify_hook(void *mission, uint32_t kind, void *text,
                                                              unsigned char is_active) {
     if (!mpp_remove_notify_keep(mission)) {
@@ -21,6 +27,24 @@ static __attribute__((noinline)) void mpp_remove_notify_hook(void *mission, uint
         return;
     }
     ((mpp_remove_notify_fn)(X4P(MPP_REMOVE_NOTIFY)))(mission, kind, text, is_active);
+}
+static __attribute__((noinline)) uintptr_t mpp_faction_literal_hook(uintptr_t value) {
+    return mpp_faction_literal(value);
+}
+static __attribute__((noinline)) void mpp_faction_const_copy_hook(void *out, void *src) {
+    ((mpp_value_copy_fn)(X4P(MPP_FACTION_CONST_TARGET)))(out, src);
+    if (out) {
+        uint32_t tag = 0;
+        memcpy(&tag, out, 4);
+        if (tag == MPP_FACTION_VALUE_TAG) {
+            uintptr_t current = 0;
+            memcpy(&current, (unsigned char *)out + 8, 8);
+            const uintptr_t resolved = mpp_faction_literal(current);
+            if (resolved != current) {
+                memcpy((unsigned char *)out + 8, &resolved, 8);
+            }
+        }
+    }
 }
 /* A boarding call can post its event from inside the call. Record the issuing slot first.
  * Its root arrives within the same tick, so this queue does not belong in a join snapshot. */
@@ -170,15 +194,18 @@ static int mpp_sched_pins(void) {
     }
     return 1;
 }
-static int mpp_write5(unsigned char *at, const unsigned char *bytes) {
+static int mpp_write_bytes(unsigned char *at, const unsigned char *bytes, size_t n) {
     DWORD old, ignored;
-    if (!VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old)) {
+    if (!VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old)) {
         return 0;
     }
-    memcpy(at, bytes, 5);
-    VirtualProtect(at, 5, old, &ignored);
-    FlushInstructionCache(GetCurrentProcess(), at, 5);
+    memcpy(at, bytes, n);
+    VirtualProtect(at, n, old, &ignored);
+    FlushInstructionCache(GetCurrentProcess(), at, n);
     return 1;
+}
+static int mpp_write5(unsigned char *at, const unsigned char *bytes) {
+    return mpp_write_bytes(at, bytes, 5);
 }
 /* X4's three calls back, each only where our bytes are still there. */
 static void mpp_sched_uninstall(void) {
@@ -329,9 +356,99 @@ static void mpp_remove_notify_uninstall(void) {
         mpp_remove_notify_installed = 0;
     }
 }
+static void mpp_faction_expr_stub_write(unsigned char *at) {
+    static const unsigned char head[14] = {0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b,
+                                           0x4f, 0x08, 0x83, 0xf8, 0x49, 0x74, 0x12};
+    static const unsigned char fast[4] = {0x49, 0x89, 0x4e, 0x08};
+    static const unsigned char store[4] = {0x49, 0x89, 0x46, 0x08};
+    static const unsigned char restore_tag[5] = {0xb8, 0x49, 0x00, 0x00, 0x00};
+    const void *hook = (void *)mpp_faction_literal_hook;
+    memcpy(at, head, sizeof(head));
+    memcpy(at + 14, fast, sizeof(fast));
+    pview_abs_jump(at + 18, X4P(MPP_FACTION_EXPR_BACK));
+    at[32] = 0x48;
+    at[33] = 0xb8;
+    memcpy(at + 34, &hook, 8);
+    at[42] = 0xff;
+    at[43] = 0xd0;
+    memcpy(at + 44, store, sizeof(store));
+    memcpy(at + 48, restore_tag, sizeof(restore_tag));
+    pview_abs_jump(at + 53, X4P(MPP_FACTION_EXPR_BACK));
+}
+static void mpp_faction_literal_install(void) {
+    static const unsigned char expr_orig[MPP_FACTION_EXPR_BYTES] = {
+            0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b, 0x4f, 0x08, 0x49, 0x89, 0x4e, 0x08};
+    static const unsigned char const_arg[3] = {0x49, 0x8b, 0xc8}; /* mov rcx, r8 */
+    DWORD old, ignored;
+    if (!mpp_page) {
+        return;
+    }
+    if (!mpp_faction_expr_installed) {
+        unsigned char bytes[MPP_FACTION_EXPR_BYTES];
+        if (read_local(X4P(MPP_FACTION_EXPR_SITE), bytes, sizeof(bytes)) &&
+            !memcmp(bytes, expr_orig, sizeof(bytes)) &&
+            VirtualProtect(mpp_page, PVIEW_PAGE, PAGE_READWRITE, &old)) {
+            memset(mpp_page + MPP_FACTION_EXPR_STUB, 0xcc, MPP_FACTION_EXPR_STUB_ROOM);
+            mpp_faction_expr_stub_write(mpp_page + MPP_FACTION_EXPR_STUB);
+            if (VirtualProtect(mpp_page, PVIEW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
+                FlushInstructionCache(GetCurrentProcess(), mpp_page, PVIEW_PAGE);
+                if (unwind_stub_add("mission_owners faction_expr", mpp_page + MPP_FACTION_EXPR_STUB,
+                                    MPP_FACTION_EXPR_STUB_ROOM, MPP_FACTION_EXPR_SITE, NULL, 0) != NULL) {
+                    const int32_t rel = (int32_t)((intptr_t)(mpp_page + MPP_FACTION_EXPR_STUB) -
+                                                  (intptr_t)(X4P(MPP_FACTION_EXPR_SITE) + 5));
+                    memcpy(mpp_faction_expr_original, expr_orig, sizeof(expr_orig));
+                    memset(mpp_faction_expr_patched, 0x90, sizeof(mpp_faction_expr_patched));
+                    mpp_faction_expr_patched[0] = 0xe9;
+                    memcpy(mpp_faction_expr_patched + 1, &rel, 4);
+                    if (mpp_write_bytes(X4P(MPP_FACTION_EXPR_SITE), mpp_faction_expr_patched,
+                                        sizeof(mpp_faction_expr_patched))) {
+                        mpp_faction_expr_installed = 1;
+                    }
+                }
+            }
+        }
+    }
+    if (!mpp_faction_const_installed) {
+        unsigned char bytes[5], before[3];
+        int32_t rel = 0;
+        if (read_local(X4P(MPP_FACTION_CONST_SITE), bytes, 5) && bytes[0] == 0xe8 &&
+            read_local(X4P(MPP_FACTION_CONST_SITE) - 3, before, 3) && !memcmp(before, const_arg, 3)) {
+            memcpy(&rel, bytes + 1, 4);
+            if (X4REL(MPP_FACTION_CONST_SITE + 5u, rel) == MPP_FACTION_CONST_TARGET &&
+                VirtualProtect(mpp_page, PVIEW_PAGE, PAGE_READWRITE, &old)) {
+                memset(mpp_page + MPP_FACTION_CONST_STUB, 0xcc, 32);
+                pview_abs_jump(mpp_page + MPP_FACTION_CONST_STUB, (void *)mpp_faction_const_copy_hook);
+                if (VirtualProtect(mpp_page, PVIEW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
+                    FlushInstructionCache(GetCurrentProcess(), mpp_page, PVIEW_PAGE);
+                    rel = (int32_t)((intptr_t)(mpp_page + MPP_FACTION_CONST_STUB) -
+                                    (intptr_t)(X4P(MPP_FACTION_CONST_SITE) + 5));
+                    memcpy(mpp_faction_const_original, bytes, 5);
+                    mpp_faction_const_patched[0] = 0xe8;
+                    memcpy(mpp_faction_const_patched + 1, &rel, 4);
+                    if (mpp_write5(X4P(MPP_FACTION_CONST_SITE), mpp_faction_const_patched)) {
+                        mpp_faction_const_installed = 1;
+                    }
+                }
+            }
+        }
+    }
+}
+static void mpp_faction_literal_uninstall(void) {
+    if (mpp_faction_expr_installed &&
+        !memcmp(X4P(MPP_FACTION_EXPR_SITE), mpp_faction_expr_patched, MPP_FACTION_EXPR_BYTES) &&
+        mpp_write_bytes(X4P(MPP_FACTION_EXPR_SITE), mpp_faction_expr_original, MPP_FACTION_EXPR_BYTES)) {
+        mpp_faction_expr_installed = 0;
+    }
+    if (mpp_faction_const_installed &&
+        !memcmp(X4P(MPP_FACTION_CONST_SITE), mpp_faction_const_patched, 5) &&
+        mpp_write5(X4P(MPP_FACTION_CONST_SITE), mpp_faction_const_original)) {
+        mpp_faction_const_installed = 0;
+    }
+}
 /* X4's two calls back; 0 when one was not ours any more. */
 static int mpp_hook_uninstall(void) {
     int ok = 1;
+    mpp_faction_literal_uninstall();
     mpp_remove_notify_uninstall();
     for (unsigned i = 0; i < MPP_CREATE_SITES; i++) {
         if (mpp_site_installed[i]) {
@@ -408,5 +525,6 @@ static int mpp_hook_install(void) {
         mpp_site_installed[i] = 1;
     }
     mpp_remove_notify_install();
+    mpp_faction_literal_install();
     return 1;
 }

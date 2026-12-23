@@ -88,6 +88,18 @@ typedef void *(*mpp_create_fn)(void *self, void *model, void *parent);
 #define MPP_REMOVE_NOTIFY 0x1141700u /* U::Mission::NotifyRemoved(mission, kind, text, is_active) */
 #define MPP_REMOVE_NOTIFY_STUB 192u /* on mpp_page, after the scheduler's stubs (64 + 64 + 32 * 2) */
 typedef void (*mpp_remove_notify_fn)(void *mission, uint32_t kind, void *text, unsigned char is_active);
+/* Constant-folded faction.player resolution inside split-company slot 2..N mission scopes:
+ * Scripts::Expression_Evaluate literal push (0xc97e26..0xc97e33) and Scripts::Value_Evaluate constant copy. */
+#define MPP_FACTION_VALUE_TAG 0x49u
+#define MPP_FACTION_EXPR_SITE 0xc97e26u
+#define MPP_FACTION_EXPR_BACK 0xc97e33u
+#define MPP_FACTION_EXPR_BYTES 13u
+#define MPP_FACTION_EXPR_STUB 224u /* on mpp_page, after MPP_REMOVE_NOTIFY_STUB (192 + 32) */
+#define MPP_FACTION_EXPR_STUB_ROOM 96u
+#define MPP_FACTION_CONST_SITE 0xcc5fcfu /* call 0xccd540 after mov rcx, r8 (49 8b c8) */
+#define MPP_FACTION_CONST_TARGET 0xccd540u /* Scripts::Value::Copy(out, src) */
+#define MPP_FACTION_CONST_STUB 320u /* on mpp_page, after MPP_FACTION_EXPR_STUB (224 + 96) */
+typedef void (*mpp_value_copy_fn)(void *out, void *src);
 
 /* ---- The frame rule: codes, offers of player 1, whose screen, a start's story ---- */
 

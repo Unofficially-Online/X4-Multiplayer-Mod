@@ -193,6 +193,10 @@ int *x4mpp_state_mpp_remove_notify_installed(void);
 #define mpp_remove_notify_installed (*x4mpp_state_mpp_remove_notify_installed())
 volatile int64_t *x4mpp_state_mpp_remove_notify_held(void);
 #define mpp_remove_notify_held (*x4mpp_state_mpp_remove_notify_held())
+int *x4mpp_state_mpp_faction_expr_installed(void);
+#define mpp_faction_expr_installed (*x4mpp_state_mpp_faction_expr_installed())
+int *x4mpp_state_mpp_faction_const_installed(void);
+#define mpp_faction_const_installed (*x4mpp_state_mpp_faction_const_installed())
 void *(*(*x4mpp_state_mpp_faction_of(void)))(unsigned);
 #define mpp_faction_of (*x4mpp_state_mpp_faction_of())
 void **x4mpp_state_mpp_faction_saved(void);
@@ -435,6 +439,10 @@ static inline int mpp_faction_enter(unsigned k) {
 void x4mpp_mpp_faction_leave(unsigned k);
 static inline void mpp_faction_leave(unsigned k) {
     x4mpp_mpp_faction_leave(k);
+}
+size_t x4mpp_mpp_faction_literal(size_t value);
+static inline size_t mpp_faction_literal(size_t value) {
+    return x4mpp_mpp_faction_literal(value);
 }
 unsigned x4mpp_mpp_show_slot(void);
 static inline unsigned mpp_show_slot(void) {

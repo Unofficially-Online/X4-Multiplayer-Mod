@@ -14,15 +14,29 @@ fn owner_of(object: Address) -> Address {
     }
 }
 
-/// Slot k (2..N) whose own company `owner` is (the owner of slot k's ship), 0 none (fnot_company).
+/// Slot k (2..N) whose own company `owner` is (its persistent company faction, pilot ship owner, or seated ship
+/// owner), 0 none (fnot_company).
 fn company(owner: Address) -> u32 {
-    let mut k = 2;
-    while !owner.is_null() && k <= c_api::pilot_slot_count() && k <= LAST_SLOT {
-        let ship = c_api::pilot_slot_object(k - 1);
+    if owner.is_null() {
+        return 0;
+    }
+    let count = c_api::pilot_slot_count();
+    let live = STATE.owner_test.get().is_none();
+    for k in 2..=LAST_SLOT {
+        if live {
+            let faction = c_api::slot_faction(k);
+            if !faction.is_null() && faction == owner {
+                return k;
+            }
+        }
+        let ship = if k <= count { c_api::pilot_slot_object(k - 1) } else { Address::NULL };
         if !ship.is_null() && owner_of(ship) == owner {
             return k;
         }
-        k += 1;
+        let seat = c_api::slot_ship(k);
+        if !seat.is_null() && seat != ship && owner_of(seat) == owner {
+            return k;
+        }
     }
     0
 }

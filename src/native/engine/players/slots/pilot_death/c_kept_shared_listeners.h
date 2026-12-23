@@ -91,6 +91,10 @@ static int mpp_script_denied(const unsigned char *cue); /* ...the same scripts, 
 static void mpp_place_call(unsigned k, const unsigned char *cue);
 static void mpp_place_fired(unsigned k, const unsigned char *cue, uint32_t before);
 static void mpp_once_check(const unsigned char *cue);
+static int mpp_faction_enter(unsigned k);
+static void mpp_faction_leave(unsigned k);
+static void *uitrade_slot_faction(unsigned slot);
+static void *volatile *uitrade_player_faction(void);
 #endif
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (state.rs) */
 static int pvehk_place_mode; /* the forward hands over a place event of slot k's player now */

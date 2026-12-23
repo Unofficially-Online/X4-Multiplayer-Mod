@@ -146,6 +146,7 @@ x4::c_api! {
         pvehk_delivered_plain: Volatile<i64> = state::STATE.delivered_plain;
         pvehk_delivered_inside: Volatile<i64> = state::STATE.delivered_inside;
         pvehk_delivered_unseated: Volatile<i64> = state::STATE.delivered_unseated;
+        pvehk_trade_coop_test: Option<extern "C" fn(c_uint) -> c_int> = state::STATE.trade_coop_test;
         pvehk_due_fake: [u8; 48] = state::STATE.due_fake.bytes;
         pvehk_due_patched: [u8; 5] = state::STATE.due_patched;
         pvehk_now_kinds: [c_uint; 5] = kinds::NOW_KINDS;
@@ -432,6 +433,8 @@ x4::c_api! {
         #[hook] fn pvehk_deliver_leave(scope: c_int) = deliver::leave(scope);
         #[hook] fn pvehk_deliver_forward(scope: c_int, event: Opaque, time: f64) =
             deliver::forward(scope, event, time);
+        #[hook] fn pvehk_deliver_after(source: Opaque, event: Opaque, time: f64) =
+            deliver::after(source, event, time);
         fn pvehk_due_none(entry: Address) -> c_int = flag(deliver::empty(entry));
         #[hook] fn pvehk_due_lookup(source: Address, kind: c_uint, create: u8) -> Address =
             deliver::lookup(source, kind, create);
@@ -785,7 +788,7 @@ x4::c_api! {
         fn poll_pins() = "(void)pvehk_poll_pins()";
         fn events_pins() = "(void)pvehk_events_pins()";
         fn deliver_scope_set(on: c_int) =
-            "(void)(event_order_scope_enter = on ? pvehk_deliver_enter : NULL, event_order_scope_leave = on ? pvehk_deliver_leave : NULL, event_order_scope_forward = on ? pvehk_deliver_forward : NULL)";
+            "(void)(event_order_scope_enter = on ? pvehk_deliver_enter : NULL, event_order_scope_leave = on ? pvehk_deliver_leave : NULL, event_order_scope_forward = on ? pvehk_deliver_forward : NULL, event_order_scope_after = on ? pvehk_deliver_after : NULL)";
         fn enter_install() = "(void)pvehk_enter_install()";
         fn fade_install() = "(void)pvehk_fade_install()";
         fn menu_install() = "(void)pvehk_menu_install()";
@@ -1153,6 +1156,11 @@ x4::c_api! {
             "pvehk_event_test(player, table, first, second)";
         fn event_zero(event: Address, size: usize) = "(void)memset(event, 0, size)";
         fn event_forward(k: c_uint, event: Address, time: f64) = "pvehk_forward(k, event, time)";
+        fn trade_slot_faction(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
+        fn trade_player_faction() -> Address =
+            "(unsigned char *)(uitrade_player_faction() ? *uitrade_player_faction() : NULL)";
+        fn trade_faction_enter(k: c_uint) -> c_int = "mpp_faction_enter(k)";
+        fn trade_faction_leave(k: c_uint) = "mpp_faction_leave(k)";
         fn event_flag(flag: u8) = "(void)(pvehk_event_test_flag = flag)";
         fn seat_ship(k: c_uint) -> Address = "pslots[k].ship";
         fn seat_room(k: c_uint) -> Address = "pslots[k].room";

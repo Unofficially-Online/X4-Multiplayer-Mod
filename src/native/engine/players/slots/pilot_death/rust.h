@@ -960,6 +960,8 @@ volatile int64_t *x4pdeath_state_pvehk_delivered_inside(void);
 #define pvehk_delivered_inside (*x4pdeath_state_pvehk_delivered_inside())
 volatile int64_t *x4pdeath_state_pvehk_delivered_unseated(void);
 #define pvehk_delivered_unseated (*x4pdeath_state_pvehk_delivered_unseated())
+int (*(*x4pdeath_state_pvehk_trade_coop_test(void)))(unsigned);
+#define pvehk_trade_coop_test (*x4pdeath_state_pvehk_trade_coop_test())
 uint8_t (*x4pdeath_state_pvehk_due_fake(void))[48];
 #define pvehk_due_fake (*x4pdeath_state_pvehk_due_fake())
 uint8_t (*x4pdeath_state_pvehk_due_patched(void))[5];
@@ -1569,6 +1571,8 @@ void x4pdeath_pvehk_deliver_leave(int scope);
 #define pvehk_deliver_leave x4pdeath_pvehk_deliver_leave
 void x4pdeath_pvehk_deliver_forward(int scope, void *event, double time);
 #define pvehk_deliver_forward x4pdeath_pvehk_deliver_forward
+void x4pdeath_pvehk_deliver_after(void *source, void *event, double time);
+#define pvehk_deliver_after x4pdeath_pvehk_deliver_after
 int x4pdeath_pvehk_due_none(unsigned char *entry);
 static inline int pvehk_due_none(unsigned char *entry) {
     return x4pdeath_pvehk_due_none(entry);

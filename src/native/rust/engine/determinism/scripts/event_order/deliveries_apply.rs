@@ -56,6 +56,9 @@ fn apply(native: Option<Deliver>, entry: Entry) {
     {
         leave(scope);
     }
+    if let Some(after) = state::scope_after().as_c_fn::<extern "C" fn(Opaque, Opaque, f64)>() {
+        after(source, event, due);
+    }
 }
 
 /// A refusal delivers the original tuple and makes every remaining delivery native until the gate stops.

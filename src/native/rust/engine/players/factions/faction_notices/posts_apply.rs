@@ -112,17 +112,18 @@ fn forward_then_post(j: u32, target: Address, event: Address, time: f64, immedia
         return;
     }
     let entered = if c_api::stock_scope_slot() == j { false } else { c_api::slots_enter(j) != 0 };
+    let mut faction = false;
     if c_api::stock_scope_slot() == j {
-        let faction = c_api::mission_faction_enter(j) != 0;
+        faction = c_api::mission_faction_enter(j) != 0;
         c_api::forward_shared(j, event, time);
         STATE.forwarded.fetch_add(1, Ordering::SeqCst);
-        if faction {
-            c_api::mission_faction_leave(j);
-        }
     } else {
         STATE.unscoped.fetch_add(1, Ordering::SeqCst);
     }
     x4_post(target, event, time, immediate);
+    if faction {
+        c_api::mission_faction_leave(j);
+    }
     if entered {
         c_api::slots_leave(j);
     }

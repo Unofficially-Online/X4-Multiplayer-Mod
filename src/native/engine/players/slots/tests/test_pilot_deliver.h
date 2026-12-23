@@ -37,6 +37,49 @@ static unsigned char *test_pdl_lookup_due(void *source, unsigned type) {
     (void)type;
     return source == test_pdl_first ? test_pdl_first_entry : test_pdl_own_entry;
 }
+/* TradeCompletedEvent post-delivery tests (co-op fan-out, split-company isolation, continue/hot-join). */
+static int test_pdl_coop_flag;
+static int test_pdl_trade_coop(unsigned k) {
+    return k == 2 ? test_pdl_coop_flag : 0;
+}
+static unsigned char *test_pdl_trade_p1, *test_pdl_trade_p2;
+static unsigned char *test_pdl_trade_p1_entry, *test_pdl_trade_p2_entry;
+static unsigned char *test_pdl_trade_lookup(void *source, unsigned type) {
+    if (type != 0x1f2u) {
+        return NULL;
+    }
+    if (source == test_pdl_trade_p1) {
+        return test_pdl_trade_p1_entry;
+    }
+    if (source == test_pdl_trade_p2) {
+        return test_pdl_trade_p2_entry;
+    }
+    return NULL;
+}
+static void *test_pdl_trade_cue1, *test_pdl_trade_cue2, *test_pdl_trade_cue0;
+static unsigned test_pdl_trade_owner(const unsigned char *cue) {
+    if (cue == test_pdl_trade_cue1) {
+        return 1u;
+    }
+    if (cue == test_pdl_trade_cue2) {
+        return 2u;
+    }
+    return 0u;
+}
+static void *test_pdl_trade_cues_hit[8];
+static unsigned test_pdl_trade_hits;
+static void test_pdl_trade_listener(void *cue, void *source, double now, unsigned type, void *event) {
+    (void)now;
+    (void)event;
+    assert(type == 0x1f2u);
+    if (test_pdl_trade_hits < 8) {
+        test_pdl_trade_cues_hit[test_pdl_trade_hits] = cue;
+        if (test_pdl_trade_hits < 4) {
+            test_pdl_sources[test_pdl_trade_hits] = source;
+        }
+    }
+    ++test_pdl_trade_hits;
+}
 static void test_pilot_deliver(void) {
     static unsigned char p1[0x40], p2[0x40], other[0x40];
     static void *event_vt[2], *event[4], *cue[6], *listeners[PVEHK_FWD_MAX + 1];
@@ -254,6 +297,92 @@ static void test_pilot_deliver(void) {
         pvehk_forward_on = 1;
         assert(pvehk_due_batched == batched + 2);
         InterlockedExchange64(&pvehk_due_batched, batched);
+    }
+    /* TradeCompletedEvent (0x1f2) post-delivery: co-op fan-out, split-company isolation, and save/continue recovery. */
+    {
+        static unsigned char p1_ent[0x30], p2_ent[0x30];
+        static void *cue0[6], *cue1[6], *cue2[6], *p1_list[3], *p2_list[2];
+        const unsigned type_was = test_pdl.type;
+        void *fn = (void *)test_pdl_trade_listener;
+        memcpy(X4P(SCRIPT_RNG_CUE_VT) + 0x20, &fn, 8);
+        cue0[0] = cue1[0] = cue2[0] = X4P(SCRIPT_RNG_CUE_VT);
+        test_pdl_trade_cue0 = cue0;
+        test_pdl_trade_cue1 = cue1;
+        test_pdl_trade_cue2 = cue2;
+        test_pdl_trade_p1 = p1;
+        test_pdl_trade_p2 = p2;
+        p1_list[0] = cue0; /* unowned (e.g. notifications.xml) */
+        p1_list[1] = cue1; /* slot 1 owned (RML_LargeSupply) */
+        p2_list[0] = cue2; /* slot 2 owned (RML_LargeSupply on P_2) */
+        memset(p1_ent, 0, sizeof(p1_ent));
+        memset(p2_ent, 0, sizeof(p2_ent));
+        {
+            void *b1 = p1_list, *e1 = p1_list + 2, *b2 = p2_list, *e2 = p2_list + 1;
+            memcpy(p1_ent + 8, &b1, 8);
+            memcpy(p1_ent + 0x10, &e1, 8);
+            memcpy(p2_ent + 8, &b2, 8);
+            memcpy(p2_ent + 0x10, &e2, 8);
+        }
+        test_pdl_trade_p1_entry = p1_ent;
+        test_pdl_trade_p2_entry = p2_ent;
+        pvehk_forward_lookup_test = test_pdl_trade_lookup;
+        pvehk_forward_owner_test = test_pdl_trade_owner;
+        pvehk_trade_coop_test = test_pdl_trade_coop;
+        pvehk_forward_on = 1;
+        pslots[2].seated = 1;
+        test_pdl.type = 0x1f2u;
+
+        /* Co-op: P1 / subordinate freighter trade (source=p1) fans out to P2's listener on p2. */
+        test_pdl_coop_flag = 1;
+        test_pdl_trade_hits = 0;
+        pvehk_deliver_after(p1, event, 2.0);
+        assert(test_pdl_trade_hits == 1 && test_pdl_trade_cues_hit[0] == cue2 && test_pdl_sources[0] == p2);
+
+        /* Co-op: P2's piloted ship trade (source=p2) fans out to slot 1's owned cue (cue1), NOT unowned cue0. */
+        test_pdl_trade_hits = 0;
+        pvehk_deliver_after(p2, event, 2.0);
+        assert(test_pdl_trade_hits == 1 && test_pdl_trade_cues_hit[0] == cue1 && test_pdl_sources[0] == p1);
+
+        /* Split-company: P1 trade (source=p1) does NOT credit P2; P2 trade (source=p2) does NOT credit P1. */
+        test_pdl_coop_flag = 0;
+        test_pdl_trade_hits = 0;
+        pvehk_deliver_after(p1, event, 2.0);
+        assert(test_pdl_trade_hits == 0);
+        pvehk_deliver_after(p2, event, 2.0);
+        assert(test_pdl_trade_hits == 0);
+
+        /* Split-company continue/hot-join: P2's owned cue (cue2) left on p1 (not on p2) still fires ONCE for P2,
+         * while slot 1's cue1 is untouched. */
+        p1_list[0] = cue1;
+        p1_list[1] = cue2;
+        test_pdl_trade_p2_entry = NULL;
+        test_pdl_trade_hits = 0;
+        pvehk_deliver_after(p2, event, 2.0);
+        assert(test_pdl_trade_hits == 1 && test_pdl_trade_cues_hit[0] == cue2 && test_pdl_sources[0] == p2);
+
+        /* Co-op due lookup: p1 has no TradeCompletedEvent listeners, seated co-op p2 does -> batch fake. */
+        {
+            const LONG64 b = pvehk_due_batched;
+            test_pdl_coop_flag = 1;
+            test_pdl_trade_p1_entry = NULL;
+            test_pdl_trade_p2_entry = p2_ent;
+            assert(pvehk_due_lookup(p1, 0x1f2u, 0) == pvehk_due_fake && pvehk_due_batched == b + 1);
+            test_pdl_coop_flag = 0;
+            assert(!pvehk_due_lookup(p1, 0x1f2u, 0));
+            InterlockedExchange64(&pvehk_due_batched, b);
+        }
+
+        /* Non-trade event is a no-op. */
+        test_pdl_coop_flag = 1;
+        test_pdl.type = 77u;
+        test_pdl_trade_hits = 0;
+        pvehk_deliver_after(p1, event, 2.0);
+        assert(test_pdl_trade_hits == 0);
+
+        pvehk_trade_coop_test = NULL;
+        test_pdl.type = type_was;
+        fn = (void *)test_pdl_listener;
+        memcpy(X4P(SCRIPT_RNG_CUE_VT) + 0x20, &fn, 8);
     }
     {
         const int chains = pvehk_chains_on;

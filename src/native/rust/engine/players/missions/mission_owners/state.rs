@@ -6,9 +6,9 @@ use x4::{Address, AtomicI64, CText, Cell, c::Opaque};
 
 use super::actor_apply::Changes;
 use super::types::{
-    CREATE_SITES, FIRST, FIRST_SEEN, NOTICE_ROWS, NOTICE_SCRIPTS, NOTICE_SEEN, NoticeRow, OWNERS, OwnerRec,
-    PLACE_DENIED_SCRIPTS, PLACE_SEEN, ROWS_TEXT_BYTES, SCHED_SITES, SHOWN, SITE_BYTES, SLOTS,
-    STATE_TEXT_BYTES, SWITCH_ROWS, ShownRec, SwitchRow, TREE_WATCH, TreeWatch,
+    CREATE_SITES, FACTION_EXPR_BYTES, FIRST, FIRST_SEEN, NOTICE_ROWS, NOTICE_SCRIPTS, NOTICE_SEEN, NoticeRow,
+    OWNERS, OwnerRec, PLACE_DENIED_SCRIPTS, PLACE_SEEN, ROWS_TEXT_BYTES, SCHED_SITES, SHOWN, SITE_BYTES,
+    SLOTS, STATE_TEXT_BYTES, SWITCH_ROWS, ShownRec, SwitchRow, TREE_WATCH, TreeWatch,
 };
 
 /// The interlocked counters of the status row (C's volatile LONG64s; only counted and read).
@@ -283,6 +283,18 @@ pub struct State {
     pub remove_notify_patched: Cell<[u8; SITE_BYTES]>,
     /// 1 while our bytes are in (`mpp_remove_notify_installed`).
     pub remove_notify_installed: Cell<i32>,
+    /// X4's bytes at `FACTION_EXPR_SITE` (`mpp_faction_expr_original`).
+    pub faction_expr_original: Cell<[u8; FACTION_EXPR_BYTES]>,
+    /// Our bytes at `FACTION_EXPR_SITE` (`mpp_faction_expr_patched`).
+    pub faction_expr_patched: Cell<[u8; FACTION_EXPR_BYTES]>,
+    /// 1 while our bytes are in (`mpp_faction_expr_installed`).
+    pub faction_expr_installed: Cell<i32>,
+    /// X4's bytes at `FACTION_CONST_SITE` (`mpp_faction_const_original`).
+    pub faction_const_original: Cell<[u8; SITE_BYTES]>,
+    /// Our bytes at `FACTION_CONST_SITE` (`mpp_faction_const_patched`).
+    pub faction_const_patched: Cell<[u8; SITE_BYTES]>,
+    /// 1 while our bytes are in (`mpp_faction_const_installed`).
+    pub faction_const_installed: Cell<i32>,
     /// The mission faction's lookup (mpp_faction_of; tests replace it).
     pub faction_of: Cell<Option<extern "C" fn(u32) -> Opaque>>,
     /// X4's player faction the open scope replaced (mpp_faction_saved).
@@ -424,6 +436,12 @@ pub static STATE: State = State {
     remove_notify_original: Cell::new([0; SITE_BYTES]),
     remove_notify_patched: Cell::new([0; SITE_BYTES]),
     remove_notify_installed: Cell::new(0),
+    faction_expr_original: Cell::new([0; FACTION_EXPR_BYTES]),
+    faction_expr_patched: Cell::new([0; FACTION_EXPR_BYTES]),
+    faction_expr_installed: Cell::new(0),
+    faction_const_original: Cell::new([0; SITE_BYTES]),
+    faction_const_patched: Cell::new([0; SITE_BYTES]),
+    faction_const_installed: Cell::new(0),
     faction_of: Cell::new(Some(super::faction_apply::faction_of_native)),
     faction_saved: Cell::new(Opaque::NULL),
     faction_put: Cell::new(Opaque::NULL),
