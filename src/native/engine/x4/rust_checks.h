@@ -2251,6 +2251,7 @@ int64_t x4ulz_const_UL_OBSERVE(void);
 int64_t x4ulz_const_UL_BLOCK(void);
 int64_t x4ulz_const_UL_KEY(void);
 int64_t x4ulz_const_UL_CARGO(void);
+int64_t x4ulz_const_UL_TRADE(void);
 int64_t x4ulz_const_UL_BUILD(void);
 uint64_t x4ulz_layout_ul_row_t(uint32_t index);
 uint64_t x4ulz_layout_ul_caller_t(uint32_t index);
@@ -26121,6 +26122,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ulz_const_UL_CARGO() != X4_RUST_CONST_BITS(UL_CARGO)) {
         printf("rust shells: presentation/ui/replay/ui_lazy: UL_CARGO differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_TRADE() != X4_RUST_CONST_BITS(UL_TRADE)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_TRADE differs from C's\n");
         abort();
     }
     ++checked;

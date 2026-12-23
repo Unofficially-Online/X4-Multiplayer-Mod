@@ -52,6 +52,8 @@ pub const MODE_BLOCK: i32 = 2;
 pub const MODE_KEY: i32 = 3;
 /// The cargo update (UL_CARGO).
 pub const TARGET_CARGO: u32 = 0;
+/// The trade offer update (UL_TRADE).
+pub const TARGET_TRADE: u32 = 1;
 /// The builds update (UL_BUILD).
 pub const TARGET_BUILD: u32 = 3;
 /// The boot phase of admitted frames (C's `boot_phase == 3`).
