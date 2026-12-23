@@ -1818,6 +1818,14 @@ int x4pdeath_pveh_adopt(uint64_t tick, unsigned char *controller);
 static inline int pveh_adopt(uint64_t tick, unsigned char *controller) {
     return x4pdeath_pveh_adopt(tick, controller);
 }
+int x4pdeath_pveh_ship_inside(const uint8_t *ship);
+static inline int pveh_ship_inside(const uint8_t *ship) {
+    return x4pdeath_pveh_ship_inside(ship);
+}
+int x4pdeath_pveh_adopt_docked(unsigned char *ship);
+static inline int pveh_adopt_docked(unsigned char *ship) {
+    return x4pdeath_pveh_adopt_docked(ship);
+}
 unsigned char *x4pdeath_pveh_ship_around(const uint8_t *player);
 static inline unsigned char *pveh_ship_around(const uint8_t *player) {
     return x4pdeath_pveh_ship_around(player);

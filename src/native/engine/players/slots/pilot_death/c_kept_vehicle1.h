@@ -68,6 +68,85 @@ static int pveh_adopt(uint64_t tick, unsigned char *controller) {
     }
     return 1;
 }
+/* Another player's slot (2..N) holds ship as its controlled or seated ship. */
+static int pveh_other_slot_ship(const unsigned char *ship) {
+    for (unsigned j = 2; j <= pilot_slot_count && j <= PILOT_SLOTS; j++) {
+        if ((pilot_slots[j - 1].resolved && pilot_slots[j - 1].object == ship) ||
+            (pslots[j].seated && pslots[j].ship == ship)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* A container ancestor (U::Container, class 0x6f) above ship: docked on a pad or stored inside a
+ * station or carrier rather than flying free in a zone. */
+static int pveh_ship_inside(const unsigned char *ship) {
+    unsigned char *c = (unsigned char *)ship;
+    for (unsigned depth = 0; c && depth < 16; depth++) {
+        void **vtable = NULL;
+        unsigned char is = 0;
+        int fault = 0;
+        if (!read_local(c + 0x70, &c, 8) || !c || !read_local(c, &vtable, 8) || !vtable) {
+            return 0;
+        }
+        __try {
+            is = ((unsigned char (*)(void *, int))vtable[0x11e8u / 8u])(c, 0x6f);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                     : EXCEPTION_CONTINUE_SEARCH) {
+            fault = 1;
+        }
+        if (fault) {
+            return 0;
+        }
+        if (is) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Slot 1 sat down in the pilot's seat of another docked ship (no PlayerController yet): adopt that ship
+ * immediately so PFOOT_DOCKED tracks it, Get Up works, SAVE_SLOT saves it, and undocking hours later sees
+ * ship == pnat_ship_now without relying on a bounded pveh_allow_until window. */
+static int pveh_adopt_docked(unsigned char *ship) {
+    pilot_slot *s = &pilot_slots[0];
+    pdeath_slot *d = &pdeath_slots[0];
+    unsigned char life = 1;
+    uint64_t id = 0;
+    void *vtable = NULL;
+    if (!pdeath_armed || s->dead || pveh_in_suit || !ship || !read_local(ship + 8, &id, 8) || !id ||
+        !read_local(ship + PDEATH_LIFECYCLE, &life, 1) || life) {
+        return 0;
+    }
+    if (read_local(ship, &vtable, 8) && pnat_base && vtable == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE))) {
+        return 0;
+    }
+    if (pveh_other_slot_ship(ship)) {
+        return 0;
+    }
+    const uint64_t was = s->runtime;
+    s->runtime = id;
+    s->reversed = 1;
+    s->renewed = 1;
+    s->seen = 0;
+    if (!pilot_resolve(s, pdeath_find, pdeath_map, pdeath_player) || s->object != ship) {
+        s->runtime = was;
+        s->seen = 0;
+        return 0;
+    }
+    if (pfire_armed) {
+        (void)pfire_end(s, &pfire_slots[0], 1);
+        memset(&pfire_slots[0], 0, sizeof(pfire_slots[0]));
+    }
+    pnat_ship = ship;
+    pnat_controller = NULL;
+    d->lost = 0;
+    d->state = PDEATH_ALIVE;
+    pveh_in_suit = 0;
+    pveh_allow_until = 0;
+    ++pveh_adopts;
+    pdeath_event("seat1", 1);
+    return 1;
+}
 #endif
 
 /* ---- Slot 1 out of its suit ---- */

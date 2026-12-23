@@ -3805,6 +3805,7 @@ int64_t x4uirep_const_UIREP_H_AP_STOP(void);
 int64_t x4uirep_const_UIREP_H_QUICKDOCK(void);
 int64_t x4uirep_const_UIREP_H_DOCKAT(void);
 int64_t x4uirep_const_UIREP_H_DOCKREASON(void);
+int64_t x4uirep_const_UIREP_H_UNDOCK(void);
 int64_t x4uirep_const_UIREP_H_CINE_ACTIVATE(void);
 int64_t x4uirep_const_UIREP_H_CINE_LIVESTREAM(void);
 int64_t x4uirep_const_UIREP_H_CINE_TARGET(void);
@@ -39723,6 +39724,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4uirep_const_UIREP_H_DOCKREASON() != X4_RUST_CONST_BITS(UIREP_H_DOCKREASON)) {
         printf("rust shells: presentation/ui/replay/ui_replay: UIREP_H_DOCKREASON differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4uirep_const_UIREP_H_UNDOCK() != X4_RUST_CONST_BITS(UIREP_H_UNDOCK)) {
+        printf("rust shells: presentation/ui/replay/ui_replay: UIREP_H_UNDOCK differs from C's\n");
         abort();
     }
     ++checked;

@@ -17120,6 +17120,21 @@ X4_API int x4pfoot_c_adopt_ok(uint64_t tick, unsigned char *ship) {
     (void)ship;
     return pveh_adopt_ok(tick, ship);
 }
+X4_API unsigned char *x4pfoot_c_ship_around(unsigned char *player);
+X4_API unsigned char *x4pfoot_c_ship_around(unsigned char *player) {
+    (void)player;
+    return pveh_ship_around(player);
+}
+X4_API int x4pfoot_c_ship_inside(unsigned char *ship);
+X4_API int x4pfoot_c_ship_inside(unsigned char *ship) {
+    (void)ship;
+    return pveh_ship_inside(ship);
+}
+X4_API int x4pfoot_c_adopt_docked(unsigned char *ship);
+X4_API int x4pfoot_c_adopt_docked(unsigned char *ship) {
+    (void)ship;
+    return pveh_adopt_docked(ship);
+}
 X4_API int x4pfoot_c_claim(void);
 X4_API int x4pfoot_c_claim(void) {
     return pfoot_claim();
@@ -28454,6 +28469,11 @@ X4_API int x4uirep_c_home_key_c(unsigned slot, unsigned input) {
     (void)slot;
     (void)input;
     return pvehk_home_key(slot, input);
+}
+X4_API void x4uirep_c_vehicle_allow(uint64_t tick);
+X4_API void x4uirep_c_vehicle_allow(uint64_t tick) {
+    (void)tick;
+    pveh_allow(tick);
 }
 X4_API int x4uirep_c_plan_run_c(unsigned slot, const uint8_t *data, const char **why);
 X4_API int x4uirep_c_plan_run_c(unsigned slot, const uint8_t *data, const char **why) {
@@ -56137,6 +56157,11 @@ X4_API int x4pdeath_c_pilot_seen(const pilot_slot *s);
 X4_API int x4pdeath_c_pilot_seen(const pilot_slot *s) {
     (void)s;
     return s->seen;
+}
+X4_API int x4pdeath_c_pilot_resolved(const pilot_slot *s);
+X4_API int x4pdeath_c_pilot_resolved(const pilot_slot *s) {
+    (void)s;
+    return s->resolved;
 }
 X4_API unsigned char *x4pdeath_c_pilot_found(const pilot_slot *s);
 X4_API unsigned char *x4pdeath_c_pilot_found(const pilot_slot *s) {
