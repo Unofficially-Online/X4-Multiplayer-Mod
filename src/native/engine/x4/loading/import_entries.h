@@ -15,7 +15,6 @@ static void *lkey_import_dispatch(void *a, void *b, void *c, void *d, uint64_t e
     const uint64_t key = lockstep_seed(LKEY_DOMAIN, 0, LKEY_KIND_IMPORT, 0, 0, ordinal);
     uint64_t natural = 0, start = 0;
     double time = 0;
-    const double gt = lkey_game_time();
     uint64_t *rng = lkey_enter(key, &natural, &start, &time, caller, other);
     if (!rng) {
         return original(a, b, c, d, e);
@@ -36,8 +35,8 @@ static void *lkey_import_dispatch(void *a, void *b, void *c, void *d, uint64_t e
             saved = lkey_saved_of(component);
         }
         InterlockedIncrement64(&lkey_counts.drew[LKEY_KIND_IMPORT]);
-        lkey_note(LKEY_KIND_IMPORT, saved, 0, (uint32_t)ordinal, start, exit, time, gt, depth, other,
-                  LKEY_BY_SAVED, caller);
+        lkey_note(LKEY_KIND_IMPORT, saved, 0, (uint32_t)ordinal, start, exit, time, lkey_game_time(), depth,
+                  other, LKEY_BY_SAVED, caller);
     }
     return result;
 }
@@ -61,8 +60,8 @@ static uint64_t lkey_attention_dispatch(void *object, uint64_t level, void *r8, 
     }
     InterlockedIncrement64(&lkey_counts.calls[LKEY_KIND_ATTENTION]);
     const int other = lkey_other_thread(0);
-    const uint64_t saved = lkey_saved_of((const unsigned char *)object);
-    const uint64_t runtime = saved ? 0 : lkey_runtime_of((const unsigned char *)object);
+    const uint64_t runtime = lkey_runtime_of((const unsigned char *)object);
+    const uint64_t saved = runtime ? world_identity_lookup(runtime) : 0;
     if (!saved) {
         InterlockedIncrement64(&lkey_counts.unmapped);
     }
@@ -75,7 +74,6 @@ static uint64_t lkey_attention_dispatch(void *object, uint64_t level, void *r8, 
     const uint64_t key = lockstep_seed(LKEY_DOMAIN, 0, LKEY_KIND_ATTENTION, owner, lvl, ordinal);
     uint64_t natural = 0, start = 0;
     double time = 0;
-    const double gt = lkey_game_time();
     uint64_t *rng = lkey_enter(key, &natural, &start, &time, caller, other);
     if (!rng) {
         return original(object, level, r8, r9);
@@ -91,8 +89,8 @@ static uint64_t lkey_attention_dispatch(void *object, uint64_t level, void *r8, 
     if (exit != start) {
         InterlockedIncrement64(&lkey_counts.drew[LKEY_KIND_ATTENTION]);
         lkey_note(LKEY_KIND_ATTENTION, how == LKEY_BY_RUNTIME ? runtime : owner, lvl,
-                  how == LKEY_BY_ORDER ? (uint32_t)ordinal : 0, start, exit, time, gt, depth, other, how,
-                  caller);
+                  how == LKEY_BY_ORDER ? (uint32_t)ordinal : 0, start, exit, time, lkey_game_time(), depth,
+                  other, how, caller);
     }
     return result;
 }

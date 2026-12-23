@@ -1,11 +1,11 @@
 //! Saved ID -> runtime ID. Before the seal a walk of the whole table; after it a sorted copy of the entries
 //! (the reverse index, rebuilt when the table or its count changed) answers by binary search, with the walk's
 //! answer (0 when none or several). Counters: builds, hits, walks, build time (gate.c's stats table).
-use x4::crt::{self, CBlock};
+use x4::crt::CBlock;
 use x4::{Ordering, os};
 
 use super::caches_read::table_address;
-use super::state::{COUNT, REV_BUILD_US, REV_BUILDS, REV_HITS, REV_N, REV_WALKS, SEALED, STATE, TABLE};
+use super::state::{COUNT, EPOCH, REV_BUILD_US, REV_BUILDS, REV_HITS, REV_N, REV_WALKS, SEALED, STATE, TABLE};
 use super::types::{CAPACITY, RevEntry};
 
 /// What the index holds for one saved ID.
@@ -23,21 +23,6 @@ impl Found {
     /// The walk's answer: the runtime ID of the only entry, else 0.
     fn unique(self) -> u64 {
         if let Found::One(runtime) = self { runtime } else { 0 }
-    }
-}
-
-/// The index order: saved ID, then runtime ID (C's world_identity_rev_cmp).
-fn order(x: &RevEntry, y: &RevEntry) -> i32 {
-    if x.saved < y.saved {
-        -1
-    } else if x.saved > y.saved {
-        1
-    } else if x.runtime < y.runtime {
-        -1
-    } else if x.runtime > y.runtime {
-        1
-    } else {
-        0
     }
 }
 
@@ -63,7 +48,7 @@ pub fn build_locked() -> bool {
                 i += 1;
             }
             if n != 0 {
-                crt::sort(&mut all[..n], order);
+                all[..n].sort_unstable_by(|x, y| x.saved.cmp(&y.saved).then_with(|| x.runtime.cmp(&y.runtime)));
             }
         });
     }
@@ -75,6 +60,7 @@ pub fn build_locked() -> bool {
     REV_N.set(n as u32);
     STATE.rev_table.set(table_address());
     STATE.rev_count.set(count);
+    STATE.rev_epoch.set(EPOCH.load(Ordering::Acquire));
     let end = os::performance_counter();
     let frequency = os::performance_frequency();
     REV_BUILDS.fetch_add(1, Ordering::SeqCst);
@@ -86,6 +72,24 @@ pub fn build_locked() -> bool {
 /// The index belongs to the table as it is now (C's world_identity_rev_valid).
 pub fn valid() -> bool {
     STATE.rev_table.get() == table_address() && STATE.rev_count.get() == COUNT.load(Ordering::SeqCst)
+}
+
+/// Visit the sealed reverse index's sorted `(saved, runtime)` entries when valid and matching `expected` count.
+pub(crate) fn visit_sorted(expected: u32, mut f: impl FnMut(&[RevEntry])) -> bool {
+    let epoch = EPOCH.load(Ordering::Acquire);
+    if epoch == 0 {
+        return false;
+    }
+    STATE.rev_lock.with_shared(|| {
+        if !valid() || STATE.rev_epoch.get() != epoch || REV_N.get() != expected {
+            return false;
+        }
+        let Some(rev) = STATE.rev.get() else {
+            return expected == 0;
+        };
+        rev.with(|all| f(&all[..expected as usize]));
+        true
+    })
 }
 
 /// What the index holds for `saved` (under the index lock; C's binary search of rev_find / runtime_of).

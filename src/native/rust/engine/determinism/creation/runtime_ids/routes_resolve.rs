@@ -17,8 +17,56 @@ use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 const SETATT_HANDLER_RETURN: u32 = component::proposed::SET_ATTENTION_HANDLER_RETURN;
 /// The physics bodies' maker's first CreateBody return.
 const BODY_RETURN_FIRST: u32 = destructible::proposed::CREATE_BODIES_FIRST_RETURN;
-/// Its second.
+/// The physics bodies' maker's second CreateBody return.
 const BODY_RETURN_SECOND: u32 = destructible::proposed::CREATE_BODIES_SECOND_RETURN;
+
+/// Number of exact direct-call view sites in `SITES` (for O(1)-guarded load-phase checks without copying `SITES`).
+const VIEW_CALL_COUNT: usize = {
+    let mut n = 0;
+    let mut i = 0;
+    while i < super::sites::SITE_COUNT {
+        let s = super::sites::SITES[i];
+        if s.target != 0 && s.lo == s.hi && s.route as u32 == ROUTE_VIEW {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+};
+
+/// Exact direct-call view site RVAs extracted from `SITES` at compile time.
+const VIEW_CALL_RVAS: [u32; VIEW_CALL_COUNT] = {
+    let mut out = [0u32; VIEW_CALL_COUNT];
+    let mut i = 0;
+    let mut k = 0;
+    while i < super::sites::SITE_COUNT {
+        let s = super::sites::SITES[i];
+        if s.target != 0 && s.lo == s.hi && s.route as u32 == ROUTE_VIEW {
+            out[k] = s.lo;
+            k += 1;
+        }
+        i += 1;
+    }
+    out
+};
+
+/// Inclusive `(min, max)` RVA bounds of `VIEW_CALL_RVAS` for a fast two-compare load-phase guard.
+const VIEW_CALL_RANGE: (u32, u32) = {
+    let mut lo = u32::MAX;
+    let mut hi = 0u32;
+    let mut i = 0;
+    while i < VIEW_CALL_COUNT {
+        let v = VIEW_CALL_RVAS[i];
+        if v < lo {
+            lo = v;
+        }
+        if v > hi {
+            hi = v;
+        }
+        i += 1;
+    }
+    (lo, hi)
+};
 
 /// Open or close a call this client makes alone for its own view, on this thread (C's rid_scope).
 pub fn scope(open: bool) {
@@ -207,10 +255,9 @@ pub fn site_route(frames: &[u32], probe: bool) -> u32 {
 
 /// Original site lookup. A probe excludes the UI Move body, never the other UI or view callers.
 fn scan_sites(frames: &[u32], probe: bool) -> u32 {
-    let sites = STATE.sites.load();
     let mut route = ROUTE_SHARED;
     for &frame in frames {
-        for site in &sites {
+        for site in &super::sites::SITES {
             if frame < site.lo || frame > site.hi || (site.ui_move != 0 && probe) {
                 continue;
             }
@@ -233,6 +280,7 @@ pub fn compare_route(frames: &[u32]) {
 }
 
 /// An exact view CALL site identifies a load's local allocation. Range sites do not suffice.
+#[cfg(test)]
 fn view_call(frame: u32, lo: u32, hi: u32, target: u32, route: u32) -> bool {
     target != 0 && lo == frame && hi == frame && route == ROUTE_VIEW
 }
@@ -246,7 +294,7 @@ fn load_view(frames: &[u32]) -> bool {
         return true;
     }
     let &[caller] = frames else { return false };
-    STATE.sites.load().iter().any(|s| view_call(caller, s.lo, s.hi, s.target, u32::from(s.route)))
+    caller >= VIEW_CALL_RANGE.0 && caller <= VIEW_CALL_RANGE.1 && VIEW_CALL_RVAS.contains(&caller)
 }
 
 /// In the load, an action container asked from a view body (a client's own message manager, its mission objective
@@ -261,8 +309,9 @@ fn action_view(frames: &[u32]) -> bool {
 fn in_view_site(frames: &[u32]) -> bool {
     // The walk is the whole stack (STACK), and the load and its messages run under the UI's own calls (P4 on the
     // owner's save: the scan's UI answer kept the container shared).
-    let sites = STATE.sites.load();
-    frames.iter().any(|&f| sites.iter().any(|s| u32::from(s.route) == ROUTE_VIEW && f >= s.lo && f <= s.hi))
+    frames
+        .iter()
+        .any(|&f| super::sites::SITES.iter().any(|s| u32::from(s.route) == ROUTE_VIEW && f >= s.lo && f <= s.hi))
 }
 
 /// In the load, what an object's attention change makes (the stack passes SetAttention's handler) takes that object's
@@ -295,7 +344,7 @@ fn load_element(frames: &[u32]) -> bool {
 
 /// The list an allocation with these X4 return addresses takes (C's rid_route_of).
 pub fn route_of(frames: &[u32]) -> u32 {
-    if STATE.local_on.load(Ordering::SeqCst) == 0 {
+    if STATE.local_on.load(Ordering::Acquire) == 0 {
         return ROUTE_SHARED;
     }
     if STATE.sealed.get() == 0 {

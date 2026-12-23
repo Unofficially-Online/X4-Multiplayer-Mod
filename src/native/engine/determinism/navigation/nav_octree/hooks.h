@@ -16,6 +16,7 @@ static uint64_t noct_pop_with(noct_pop_fn original, void *cache, uint8_t *flag) 
         noct_ctx.pop_serial = noct_serial;
         noct_held_id = id;
         noct_held_flag = *flag & 1u;
+        noct_bloom_mark(id);
     } else {
         noct_held = 0;
     }
@@ -211,7 +212,12 @@ static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, voi
         return;
     }
     EnterCriticalSection(&noct_lock);
-    if (noct_snapshot) {
+    if (!noct_bloom_maybe(id)) {
+        ++noct_invalidations;
+        LeaveCriticalSection(&noct_lock);
+        return;
+    }
+    if (noct_snapshot && noct_snap_count) {
         noct_snap_drop(id);
     }
     if (!noct_deadline()) {
@@ -220,12 +226,14 @@ static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, voi
         return;
     }
     int kept = noct_held && noct_held_id == id; /* a build popped before this invalidation becomes stale */
-    for (unsigned flag = 0; flag < 2; flag++) {
-        noct_record *r = noct_find(id * 2 + flag);
-        if (r) {
-            noct_look_note(id, site, flag, 0, NOCT_L_INVALIDATED);
-            noct_erase(r);
-            kept = 1;
+    if (noct_record_count) {
+        for (unsigned flag = 0; flag < 2; flag++) {
+            noct_record *r = noct_find(id * 2 + flag);
+            if (r) {
+                noct_look_note(id, site, flag, 0, NOCT_L_INVALIDATED);
+                noct_erase(r);
+                kept = 1;
+            }
         }
     }
     ++noct_invalidations;

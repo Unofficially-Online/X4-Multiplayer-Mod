@@ -33,13 +33,10 @@ pub fn thread_class() -> u32 {
     if os::thread_id() == c_api::main_thread() {
         return THREAD_MAIN;
     }
-    let slots = tls::slot_array();
-    if slots.is_null() {
+    let slot = tls::x4_block();
+    if slot.is_null() {
         return THREAD_OTHER;
     }
-    let Some(slot) = read_address(slots).filter(|slot| !slot.is_null()) else {
-        return THREAD_OTHER;
-    };
     let mut view = [0u8; 1];
     if read_bytes(slot.offset(thread_state::VIEW_SELECTOR), &mut view) && view[0] == 1 {
         return THREAD_MOVEWORKER;

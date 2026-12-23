@@ -1,13 +1,12 @@
 //! The census table's first build: saved rows from the portable identities, a joiner's gone rows, created rows
 //! and the SHA-256 streams (C: world_hash_init).
 use x4::data::universe_id_map;
-use x4::{CText, RunTable, crt, image};
+use x4::{CText, RunTable, image};
 
 use super::c_api::{
     created_enabled, created_runtime_of, created_take_rows, dock_pins, gone_keys, identities_ready,
     identity_capacity, identity_count, identity_runtime, identity_saved, pin_ok, row_keys,
 };
-use super::rows_compare::compare;
 use super::state::{STATE, stage};
 use super::types::{CREATED_MAX, DOMAINS, Item};
 
@@ -23,15 +22,15 @@ fn is_created(key: u64) -> bool {
 
 // The callers take the rows' slice once per table, never per key: `with` asks VirtualQuery each call, whose
 // kernel cost grows with the table's pages; one per gone key froze a joiner's first census for minutes.
-/// Whether the sorted saved `rows` hold `key` (C: bsearch on the pointer); the rows come once per table.
+/// Whether the sorted saved `rows` hold `key` (binary search by saved key); the rows come once per table.
 /// Even the noted room falls back to that query for a table `ROOMS` does not list.
 fn holds(rows: &[Item], key: u64) -> bool {
-    crt::search(&Item::row(0, key), rows, compare).is_some()
+    rows.binary_search_by_key(&key, |row| row.saved).is_ok()
 }
 
 /// Sort the first `count` rows of `table` by saved key.
 fn rows_sort(table: RunTable<Item>, count: usize) {
-    table.with_rows_mut(count, |rows| crt::sort(rows, compare));
+    table.with_rows_mut(count, |rows| rows.sort_unstable_by_key(|row| row.saved));
 }
 
 /// Take the identities' rows into a table of `count`, sorted; false when the table or the rows fall short.
@@ -44,13 +43,31 @@ fn saved_rows_take(count: u32) -> bool {
     crate::diagnostics::mem_count::buffer(&STATE.tables.items);
     crate::diagnostics::mem_count::buffer(&STATE.tables.changed);
     crate::diagnostics::mem_count::buffer(&STATE.tables.created);
-    // One slice for every identity (no room check per row).
+    // Fast path: when world_identity already built its sorted reverse index at seal, copy directly into the
+    // zeroed VirtualAlloc pages (touching only `runtime` and `saved`) without scanning 4M slots or re-sorting 178 MB.
+    let base_count = STATE.census.count.get();
+    if base_count == 0
+        && crate::determinism::creation::world_identity::visit_sorted(count, |rev| {
+            items.with_rows_mut(count as usize, |rows| {
+                for (row, entry) in rows.iter_mut().zip(rev) {
+                    row.runtime = entry.runtime;
+                    row.saved = entry.saved;
+                }
+            });
+        })
+    {
+        STATE.census.count.set(count);
+        return true;
+    }
+    // Fallback (unsealed tables in unit tests): scan the identity table and sort.
     let filled = items.with_rows_mut(count as usize, |rows| {
-        let mut taken = STATE.census.count.get() as usize;
+        let mut taken = base_count as usize;
         for i in 0..identity_capacity() {
             let runtime = identity_runtime(i);
             if runtime != 0 {
-                *rows.get_mut(taken)? = Item::row(runtime, identity_saved(i));
+                let row = rows.get_mut(taken)?;
+                row.runtime = runtime;
+                row.saved = identity_saved(i);
                 taken += 1;
             }
         }
@@ -165,6 +182,16 @@ fn created_rows_take(gone: &[u64], gone_created: u32) -> bool {
 
 /// Open the SHA-256 provider and the row, root and nav-less hash objects.
 fn sha_open() -> bool {
+    if let Some(old) = STATE.sha.row.get() {
+        old.destroy();
+        STATE.sha.row.set(None);
+    }
+    for slot in 0..DOMAINS {
+        if let Some(old) = STATE.sha.roots.at(slot) {
+            old.destroy();
+            STATE.sha.roots.set_at(slot, None);
+        }
+    }
     let Some(algorithm) = x4::crypto::Sha256Algorithm::open() else {
         return false;
     };
@@ -213,7 +240,9 @@ pub fn init() -> bool {
     }
     let all = STATE.census.count.get();
     let items = STATE.tables.items.get().expect("world_hash_items");
-    rows_sort(items, all as usize);
+    if STATE.tables.gone_added.get() != 0 {
+        rows_sort(items, all as usize);
+    }
     let dupes =
         items.with_rows(all as usize, |rows| rows.windows(2).any(|pair| pair[0].saved == pair[1].saved));
     if dupes {

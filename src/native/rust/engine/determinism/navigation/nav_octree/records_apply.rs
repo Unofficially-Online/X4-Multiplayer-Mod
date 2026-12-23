@@ -1,10 +1,42 @@
 //! The octree lock protects the probe chains, request counters and hot join marks.
+use x4::Cell;
 use x4::c::Word;
 
 use super::c_api as c;
 use super::types::{
     AGREED, DEADLINE, FREE, NEVER, NOCT_FRESH, NOCT_JOIN_MARKS, NOCT_RECORDS, REQUESTED, Record,
 };
+
+/// 1024-bit bloom filter of object IDs inserted into records, snapshots or held_id (under the octree lock).
+static ID_BLOOM: [Cell<u64>; 16] = [const { Cell::new(0) }; 16];
+
+/// Bloom bit index for an object ID.
+#[inline]
+fn bloom_bit(id: u64) -> usize {
+    ((id.wrapping_mul(0x9e37_79b9_7f4a_7c15)) >> 54) as usize & 1023
+}
+
+/// Mark an object ID as possibly tracked in records, snapshots or held_id (under the octree lock).
+#[inline]
+pub fn bloom_mark(id: u64) {
+    let bit = bloom_bit(id);
+    let slot = &ID_BLOOM[bit >> 6];
+    slot.set(slot.get() | (1u64 << (bit & 63)));
+}
+
+/// Return `true` when `id` may exist in records, snapshots or held_id (false negatives impossible).
+#[inline]
+pub fn bloom_maybe(id: u64) -> bool {
+    let bit = bloom_bit(id);
+    (ID_BLOOM[bit >> 6].get() & (1u64 << (bit & 63))) != 0
+}
+
+/// Clear the bloom filter when resetting octree state (under the octree lock).
+pub fn bloom_clear() {
+    for slot in &ID_BLOOM {
+        slot.set(0);
+    }
+}
 
 /// Power-of-two table mask for linear probing.
 const MASK: usize = NOCT_RECORDS - 1;
@@ -43,6 +75,7 @@ pub fn insert(key: u64) -> Option<Word<Record>> {
     }
     let place = c::entry(&c::records, index);
     place.set(Record { key, ..Record::default() });
+    bloom_mark(key >> 1);
     c::record_count.set(count + 1);
     let size = u64::from(count + 1);
     if size > c::max_records.get() {

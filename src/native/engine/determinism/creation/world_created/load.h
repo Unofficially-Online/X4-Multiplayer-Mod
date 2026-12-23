@@ -5,11 +5,19 @@
 /* A load note that would become a created ID: present, a Component, not excluded, neither imported nor
  * already created. */
 static int created_load_candidate(world_hash_find_fn find, void *map, uint64_t runtime) {
-    unsigned char *object = NULL;
-    uintptr_t vtable = 0;
-    return runtime && created_present(find, map, runtime, &object) && created_read(object, &vtable, 8) &&
-           created_classify(vtable) == CREATED_KIND_COMPONENT && !world_identity_lookup(runtime) &&
-           !created_find_runtime(runtime);
+    if (!runtime || world_identity_lookup(runtime) || created_find_runtime(runtime)) {
+        return 0;
+    }
+    unsigned char *object = find(map, runtime, 4);
+    if (!object) {
+        return 0;
+    }
+    struct {
+        uintptr_t vtable;
+        uint64_t id;
+    } head;
+    return created_read(object, &head, sizeof(head)) && head.id == runtime &&
+           created_classify(head.vtable) == CREATED_KIND_COMPONENT;
 }
 /* The seal: load-created objects get created IDs (tick 0). 1 also when the set is skipped; 0 only for a
  * failure of the shared assignment (stop 96). */

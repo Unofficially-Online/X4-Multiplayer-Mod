@@ -1,6 +1,11 @@
 /* Gate, part: reads of X4 memory: the guarded copy, read_local, sample_read (both through the
  * original-byte view), hex_words. */
-/* The copy goes through an opaque pointer: clang's __try covers faults only inside calls. */
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+/* Vectored-handler guarded copies in x4::guard (zero SEH frame / volatile indirect call overhead). */
+int x4_guard_copy(uint8_t *dest, const unsigned char *source, size_t bytes);
+int x4_guard_sample_copy(uint8_t *dest, const unsigned char *source, size_t bytes);
+#endif
+/* The copy goes through an opaque pointer: clang's __try covers faults only inside calls (also used by rust_bridge.h). */
 static __attribute__((noinline)) void sample_copy(void *dest, const void *source, size_t bytes) {
     memcpy(dest, source, bytes);
 }
@@ -14,6 +19,9 @@ static void (*volatile sample_copy_fn)(void *, const void *, size_t) = sample_co
  * violation or a guard page fails it. */
 static __attribute__((unused)) int read_copy_guarded(uint8_t *dest, const unsigned char *source,
                                                      size_t bytes) {
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    return x4_guard_copy(dest, source, bytes);
+#else
     int ok = 1;
     ++crash_note_guard_depth;
     __try {
@@ -25,9 +33,13 @@ static __attribute__((unused)) int read_copy_guarded(uint8_t *dest, const unsign
     }
     --crash_note_guard_depth;
     return ok;
+#endif
 }
 /* The sampler catches access violations only. A guard page continues the exception search. */
 static int sample_copy_guarded(uint8_t *dest, const unsigned char *source, size_t bytes) {
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    return x4_guard_sample_copy(dest, source, bytes);
+#else
     int ok = 1;
     ++crash_note_guard_depth;
     __try {
@@ -38,6 +50,7 @@ static int sample_copy_guarded(uint8_t *dest, const unsigned char *source, size_
     }
     --crash_note_guard_depth;
     return ok;
+#endif
 }
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (memory_read, words_encode) */
 static int read_local(const void *source, void *dest, size_t bytes) {

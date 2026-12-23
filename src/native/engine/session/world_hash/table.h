@@ -43,8 +43,9 @@ static int world_hash_init(void) {
             if (world_hash_count == count) {
                 return 0;
             }
-            world_hash_items[world_hash_count++] = (world_hash_item){.runtime = world_identities[i].runtime,
-                                                                     .saved = world_identities[i].saved};
+            world_hash_items[world_hash_count].runtime = world_identities[i].runtime;
+            world_hash_items[world_hash_count].saved = world_identities[i].saved;
+            ++world_hash_count;
         }
     }
     if (world_hash_count != count) {
@@ -95,7 +96,9 @@ static int world_hash_init(void) {
         return 0;
     }
     count = world_hash_count;
-    qsort(world_hash_items, count, sizeof(*world_hash_items), world_hash_compare);
+    if (missing) {
+        qsort(world_hash_items, count, sizeof(*world_hash_items), world_hash_compare);
+    }
     for (unsigned i = 1; i < count; i++) {
         if (world_hash_items[i - 1].saved == world_hash_items[i].saved) {
             return 0;

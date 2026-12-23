@@ -16,7 +16,9 @@ pub const ORIGINAL_SLOT: Slot = Slot::at(ORIGINAL_SLOT_OFFSET);
 
 /// The object's runtime ID (its component ID field), None when unreadable.
 fn runtime_of(object: Opaque) -> Option<u64> {
-    Address::new(object.value()).offset(RUNTIME_ID_OFFSET).read::<u64>()
+    let mut bytes = [0u8; 8];
+    let addr = Address::new(object.value()).offset(RUNTIME_ID_OFFSET);
+    (!object.is_null() && x4::guard::catch_copy(&mut bytes, addr)).then(|| u64::from_le_bytes(bytes))
 }
 
 /// One import: X4's `original` for `object` and the ID text at `source`; recorded only while `loading`
@@ -28,7 +30,7 @@ pub fn observe(original: ImportFn, object: Opaque, source: Opaque, loading: bool
     }
     let parsed = parse(Address::new(source.value()));
     let result = original(object, source);
-    CALLS.fetch_add(1, Ordering::SeqCst);
+    CALLS.fetch_add(1, Ordering::Relaxed);
     let mut saved = parsed.unwrap_or(0);
     if result != 0 && parsed.is_some() {
         // A hot joiner's saved IDs (session/join/join_ids.h).

@@ -33,6 +33,7 @@ pub(crate) unsafe fn VirtualFree(address: *mut c_void, size: usize, kind: u32) -
 
 #[cfg(windows)]
 unsafe extern "system" {
+    #[allow(dead_code)]
     fn GetCurrentThreadId() -> u32;
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
     pub(crate) fn FlushInstructionCache(process: *mut c_void, address: *const c_void, size: usize) -> i32;
@@ -54,6 +55,7 @@ unsafe extern "system" {
     ) -> Option<crate::guard::Handler>;
     pub(crate) fn QueryPerformanceCounter(count: *mut i64) -> i32;
     pub(crate) fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
+    #[allow(dead_code)]
     fn GetLastError() -> u32;
     pub(crate) fn RaiseException(code: u32, flags: u32, count: u32, arguments: *const usize);
     pub(crate) fn RtlCaptureContext(context: *mut c_void);
@@ -68,6 +70,7 @@ unsafe extern "system" {
         establisher_frame: *mut u64,
         context_pointers: *mut c_void,
     ) -> *mut c_void;
+    #[allow(dead_code)]
     fn SetLastError(code: u32);
 }
 #[cfg(not(windows))]
@@ -80,11 +83,27 @@ pub(crate) use crate::platform::win32::{
 #[cfg(not(windows))]
 use crate::platform::win32::{GetCurrentThreadId, GetLastError, GetModuleHandleW, SetLastError};
 
-/// This thread's id.
-#[inline]
+/// This thread's id (on x64 Windows: `gs:[0x48]`, `TEB.ClientId.UniqueThread`, matching `GetCurrentThreadId`).
+#[inline(always)]
 pub fn thread_id() -> u32 {
-    // SAFETY: no arguments, no failure.
-    unsafe { GetCurrentThreadId() }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let id: u32;
+        // SAFETY: `gs:[0x48]` is the calling thread's `TEB.ClientId.UniqueThread` on x64 Windows.
+        unsafe {
+            core::arch::asm!(
+                "mov {id:e}, dword ptr gs:[0x48]",
+                id = out(reg) id,
+                options(nostack, readonly, preserves_flags),
+            )
+        };
+        id
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        // SAFETY: no arguments, no failure.
+        unsafe { GetCurrentThreadId() }
+    }
 }
 
 /// A DLL of that name is loaded (`name` UTF-16 with a terminating 0).
@@ -304,18 +323,48 @@ pub fn performance_frequency() -> i64 {
     frequency
 }
 
-/// GetLastError (a hook that calls Windows keeps X4's value: C saves and puts it back).
-#[inline]
+/// GetLastError (on x64 Windows: `gs:[0x68]`, `TEB.LastErrorValue`; a hook keeps X4's value across its own work).
+#[inline(always)]
 pub fn last_error() -> u32 {
-    // SAFETY: no arguments.
-    unsafe { GetLastError() }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        let code: u32;
+        // SAFETY: `gs:[0x68]` is the calling thread's `TEB.LastErrorValue` on x64 Windows.
+        unsafe {
+            core::arch::asm!(
+                "mov {code:e}, dword ptr gs:[0x68]",
+                code = out(reg) code,
+                options(nostack, readonly, preserves_flags),
+            )
+        };
+        code
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        // SAFETY: no arguments.
+        unsafe { GetLastError() }
+    }
 }
 
-/// SetLastError
-#[inline]
+/// SetLastError (on x64 Windows: stores `code` into `gs:[0x68]`, `TEB.LastErrorValue`).
+#[inline(always)]
 pub fn set_last_error(code: u32) {
-    // SAFETY: a value argument.
-    unsafe { SetLastError(code) }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        // SAFETY: `gs:[0x68]` is the calling thread's own `TEB.LastErrorValue` on x64 Windows.
+        unsafe {
+            core::arch::asm!(
+                "mov dword ptr gs:[0x68], {code:e}",
+                code = in(reg) code,
+                options(nostack, preserves_flags),
+            )
+        };
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    {
+        // SAFETY: a value argument.
+        unsafe { SetLastError(code) }
+    }
 }
 
 /// A performance-counter reading in nanoseconds (benchmarks).
@@ -1310,3 +1359,24 @@ pub fn unicode_string_in(buffer: &[u8], out: &mut [u16]) -> Option<usize> {
 
 const _: () =
     assert!(core::mem::size_of::<SystemInfo>() == 48 && core::mem::offset_of!(SystemInfo, processors) == 32);
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+mod teb_tests {
+    use super::*;
+
+    /// Verify direct TEB reads/writes match kernel32 `GetCurrentThreadId`, `GetLastError`, and `SetLastError`.
+    #[test]
+    fn teb_thread_id_and_last_error_match_win32() {
+        // SAFETY: plain Win32 query on the current thread.
+        assert_eq!(thread_id(), unsafe { GetCurrentThreadId() });
+        let saved = last_error();
+        set_last_error(0x1357_2468);
+        // SAFETY: plain Win32 query on the current thread.
+        assert_eq!(unsafe { GetLastError() }, 0x1357_2468);
+        assert_eq!(last_error(), 0x1357_2468);
+        // SAFETY: plain Win32 setter on the current thread.
+        unsafe { SetLastError(0x0000_0057) };
+        assert_eq!(last_error(), 0x0000_0057);
+        set_last_error(saved);
+    }
+}

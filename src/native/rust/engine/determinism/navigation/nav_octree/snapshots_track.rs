@@ -79,6 +79,7 @@ pub fn note(id: u64, flag: u32) {
         index = (index + 1) & MASK;
     }
     c::entry(&c::snapshots, index).set(Snapshot { key, state: PENDING, ..Snapshot::CLEAR });
+    super::records_apply::bloom_mark(id);
     c::snapshots_used.set(count + 1);
     let next = c::queued.get();
     c::queued.set(next + 1);

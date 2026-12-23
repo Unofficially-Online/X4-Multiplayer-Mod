@@ -16,7 +16,7 @@ static void created_load_note(void *object) {
     }
     created_load[index].thread = (uint32_t)GetCurrentThreadId();
     created_load[index].reserved = 0;
-    MemoryBarrier();
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     created_load[index].runtime = runtime;
     if (created_load_stack_min && runtime >= created_load_stack_min && created_load_stack) {
         /* the ring (1): the last notes; an object's class is not yet its own when its ID is assigned */
@@ -27,11 +27,11 @@ static void created_load_note(void *object) {
 static uint64_t created_assign_execute(created_assign_fn original, void *object) {
     uint64_t result = original(object); /* exactly once, same argument and result */
     InterlockedIncrement64(&created_calls);
-    if (InterlockedCompareExchange(&created_recording, 0, 0)) {
+    if (__atomic_load_n(&created_recording, __ATOMIC_ACQUIRE)) {
         DWORD error = GetLastError();
         created_note_with(object, created_thread_class());
         SetLastError(error);
-    } else if (InterlockedCompareExchange(&created_load_recording, 0, 0)) {
+    } else if (__atomic_load_n(&created_load_recording, __ATOMIC_ACQUIRE)) {
         DWORD error = GetLastError();
         created_load_note(object);
         SetLastError(error);

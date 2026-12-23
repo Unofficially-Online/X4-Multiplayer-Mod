@@ -4,7 +4,7 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 /// Initial SHA-256 chaining values (FIPS 180-4 5.3.3).
 const IV: [u32; 8] = [
@@ -26,6 +26,107 @@ const K: [u32; 64] = [
 
 /// Fixed-capacity `.bss` pool size for concurrent `Sha256Hash` streams (zero heap allocation).
 const POOL_CAP: usize = 64;
+
+/// Cached runtime x86_64 SHA-NI probe state: `0` unprobed, `1` scalar only, `2` SHA-NI + SSSE3 available.
+#[cfg(target_arch = "x86_64")]
+static SHA_NI_STATE: AtomicU8 = AtomicU8::new(0);
+
+/// Probe CPUID once for SSSE3 (leaf 1 ECX bit 9) and SHA-NI (leaf 7 subleaf 0 EBX bit 29).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn sha_ni_available() -> bool {
+    let cached = SHA_NI_STATE.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached == 2;
+    }
+    let leaf0 = core::arch::x86_64::__cpuid(0);
+    let supported = if leaf0.eax >= 7 {
+        let leaf1 = core::arch::x86_64::__cpuid(1);
+        let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
+        (leaf1.ecx & (1 << 9)) != 0 && (leaf7.ebx & (1 << 29)) != 0
+    } else {
+        false
+    };
+    SHA_NI_STATE.store(if supported { 2 } else { 1 }, Ordering::Relaxed);
+    supported
+}
+
+/// Compress one 64-byte block into `h` using x86_64 SHA-NI + SSSE3 instructions (bit-identical to scalar).
+///
+/// # Safety
+/// Caller must verify SSSE3 and SHA-NI support via `sha_ni_available()` and pass `block.len() >= 64`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sha,ssse3")]
+unsafe fn compress_shani(h: &mut [u32; 8], block: &[u8]) {
+    use core::arch::x86_64::*;
+
+    macro_rules! step_init {
+        ($state0:ident, $state1:ident, $m:expr, $k0:expr, $k1:expr, $k2:expr, $k3:expr) => {{
+            let mut msg_k = _mm_add_epi32($m, _mm_set_epi32($k3 as i32, $k2 as i32, $k1 as i32, $k0 as i32));
+            $state1 = _mm_sha256rnds2_epu32($state1, $state0, msg_k);
+            msg_k = _mm_shuffle_epi32(msg_k, 0x0e);
+            $state0 = _mm_sha256rnds2_epu32($state0, $state1, msg_k);
+        }};
+    }
+    macro_rules! step {
+        ($state0:ident, $state1:ident, $m0:ident, $m1:ident, $m2:ident, $m3:ident, $k0:expr, $k1:expr, $k2:expr, $k3:expr) => {{
+            let tmp = _mm_sha256msg1_epu32($m0, $m1);
+            $m0 = _mm_sha256msg2_epu32(_mm_add_epi32(tmp, _mm_alignr_epi8($m3, $m2, 4)), $m3);
+            step_init!($state0, $state1, $m0, $k0, $k1, $k2, $k3);
+        }};
+    }
+
+    let bswap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+    let ptr = block.as_ptr();
+    // SAFETY: Caller guarantees `block.len() >= 64`, so all four unaligned 16-byte loads are in bounds.
+    let (mut m0, mut m1, mut m2, mut m3) = unsafe {
+        (
+            _mm_shuffle_epi8(_mm_loadu_si128(ptr.cast::<__m128i>()), bswap),
+            _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(16).cast::<__m128i>()), bswap),
+            _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(32).cast::<__m128i>()), bswap),
+            _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(48).cast::<__m128i>()), bswap),
+        )
+    };
+    let mut state0 = _mm_set_epi32(h[0] as i32, h[1] as i32, h[4] as i32, h[5] as i32);
+    let mut state1 = _mm_set_epi32(h[2] as i32, h[3] as i32, h[6] as i32, h[7] as i32);
+    let save0 = state0;
+    let save1 = state1;
+
+    step_init!(state0, state1, m0, 0x428a_2f98u32, 0x7137_4491u32, 0xb5c0_fbcfu32, 0xe9b5_dba5u32);
+    step_init!(state0, state1, m1, 0x3956_c25bu32, 0x59f1_11f1u32, 0x923f_82a4u32, 0xab1c_5ed5u32);
+    step_init!(state0, state1, m2, 0xd807_aa98u32, 0x1283_5b01u32, 0x2431_85beu32, 0x550c_7dc3u32);
+    step_init!(state0, state1, m3, 0x72be_5d74u32, 0x80de_b1feu32, 0x9bdc_06a7u32, 0xc19b_f174u32);
+    step!(state0, state1, m0, m1, m2, m3, 0xe49b_69c1u32, 0xefbe_4786u32, 0x0fc1_9dc6u32, 0x240c_a1ccu32);
+    step!(state0, state1, m1, m2, m3, m0, 0x2de9_2c6fu32, 0x4a74_84aau32, 0x5cb0_a9dcu32, 0x76f9_88dau32);
+    step!(state0, state1, m2, m3, m0, m1, 0x983e_5152u32, 0xa831_c66du32, 0xb003_27c8u32, 0xbf59_7fc7u32);
+    step!(state0, state1, m3, m0, m1, m2, 0xc6e0_0bf3u32, 0xd5a7_9147u32, 0x06ca_6351u32, 0x1429_2967u32);
+    step!(state0, state1, m0, m1, m2, m3, 0x27b7_0a85u32, 0x2e1b_2138u32, 0x4d2c_6dfcu32, 0x5338_0d13u32);
+    step!(state0, state1, m1, m2, m3, m0, 0x650a_7354u32, 0x766a_0abbu32, 0x81c2_c92eu32, 0x9272_2c85u32);
+    step!(state0, state1, m2, m3, m0, m1, 0xa2bf_e8a1u32, 0xa81a_664bu32, 0xc24b_8b70u32, 0xc76c_51a3u32);
+    step!(state0, state1, m3, m0, m1, m2, 0xd192_e819u32, 0xd699_0624u32, 0xf40e_3585u32, 0x106a_a070u32);
+    step!(state0, state1, m0, m1, m2, m3, 0x19a4_c116u32, 0x1e37_6c08u32, 0x2748_774cu32, 0x34b0_bcb5u32);
+    step!(state0, state1, m1, m2, m3, m0, 0x391c_0cb3u32, 0x4ed8_aa4au32, 0x5b9c_ca4fu32, 0x682e_6ff3u32);
+    step!(state0, state1, m2, m3, m0, m1, 0x748f_82eeu32, 0x78a5_636fu32, 0x84c8_7814u32, 0x8cc7_0208u32);
+    step!(state0, state1, m3, m0, m1, m2, 0x90be_fffau32, 0xa450_6cebu32, 0xbef9_a3f7u32, 0xc671_78f2u32);
+
+    state0 = _mm_add_epi32(state0, save0);
+    state1 = _mm_add_epi32(state1, save1);
+    let mut first = [0u32; 4];
+    let mut second = [0u32; 4];
+    // SAFETY: Stack arrays of 4 `u32` (16 bytes) each.
+    unsafe {
+        _mm_storeu_si128(first.as_mut_ptr().cast::<__m128i>(), state0);
+        _mm_storeu_si128(second.as_mut_ptr().cast::<__m128i>(), state1);
+    }
+    h[0] = first[3];
+    h[1] = first[2];
+    h[2] = second[3];
+    h[3] = second[2];
+    h[4] = first[1];
+    h[5] = first[0];
+    h[6] = second[1];
+    h[7] = second[0];
+}
 
 /// Streaming FIPS 180-4 SHA-256 context.
 #[repr(C, align(64))]
@@ -54,9 +155,21 @@ impl Sha256Ctx {
         self.buf_len = 0;
     }
 
-    /// Compress one 64-byte block into `self.h`.
+    /// Compress one 64-byte block into `h` (using x86_64 SHA-NI when available, scalar fallback otherwise).
     #[inline]
     fn compress(h: &mut [u32; 8], block: &[u8]) {
+        #[cfg(target_arch = "x86_64")]
+        if sha_ni_available() && block.len() >= 64 {
+            // SAFETY: `sha_ni_available()` verified SSSE3 + SHA-NI and `block.len() >= 64`.
+            unsafe { compress_shani(h, block) };
+            return;
+        }
+        Self::compress_scalar(h, block);
+    }
+
+    /// Scalar FIPS 180-4 compression of one 64-byte block into `h`.
+    #[inline]
+    fn compress_scalar(h: &mut [u32; 8], block: &[u8]) {
         let mut w = [0u32; 64];
         for (i, word) in block.chunks_exact(4).take(16).enumerate() {
             w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
@@ -139,6 +252,25 @@ impl Sha256Ctx {
             slot.copy_from_slice(&word.to_be_bytes());
         }
         self.reset();
+    }
+
+    /// One-shot hash into `out` when the stream is fresh (common fast path for short `world_hash` rows).
+    #[inline]
+    fn digest(&mut self, data: &[u8], out: &mut [u8; 32]) {
+        if self.total_bytes == 0 && self.buf_len == 0 && data.len() <= 55 {
+            let mut block = [0u8; 64];
+            block[..data.len()].copy_from_slice(data);
+            block[data.len()] = 0x80;
+            block[56..64].copy_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+            let mut h = IV;
+            Self::compress(&mut h, &block);
+            for (slot, word) in out.chunks_exact_mut(4).zip(h) {
+                slot.copy_from_slice(&word.to_be_bytes());
+            }
+            return;
+        }
+        self.update(data);
+        self.finish(out);
     }
 }
 
@@ -257,6 +389,20 @@ impl Sha256Hash {
         true
     }
 
+    /// Hash `data` and finalize into `out` in a single handle check (equivalent to `update(data) && finish(out)`).
+    #[inline]
+    pub fn digest(self, data: &[u8], out: &mut [u8; 32]) -> bool {
+        let Some(idx) = slot_index(self.0.as_ptr()) else {
+            return false;
+        };
+        if (POOL_MASK.load(Ordering::Acquire) & (1u64 << idx)) == 0 {
+            return false;
+        }
+        // SAFETY: Valid claimed pool slot; leaves context reset for BCrypt reusable semantics.
+        unsafe { (*self.0.as_ptr().cast::<Sha256Ctx>()).digest(data, out) };
+        true
+    }
+
     /// Release this hash object back into the static pool.
     pub fn destroy(self) -> bool {
         let Some(idx) = slot_index(self.0.as_ptr()) else {
@@ -306,6 +452,54 @@ mod tests {
 
         assert!(h.destroy());
         assert!(!h.destroy());
+        assert!(alg.close());
+    }
+
+    /// Verify hardware SHA-NI compression and one-shot `digest` match scalar SHA-256 across block boundaries.
+    #[test]
+    fn shani_and_digest_match_scalar() {
+        let alg = Sha256Algorithm::open().expect("open");
+        let h = alg.create_hash().expect("create_hash");
+        let mut data = [0u8; 257];
+        for (i, b) in data.iter_mut().enumerate() {
+            *b = ((i * 37) ^ (i >> 2) ^ 0xa5) as u8;
+        }
+        for &len in &[0usize, 1, 16, 20, 55, 56, 63, 64, 65, 119, 128, 257] {
+            let slice = &data[..len];
+            let mut got_digest = [0u8; 32];
+            assert!(h.digest(slice, &mut got_digest));
+            let mut got_stream = [0u8; 32];
+            assert!(h.update(slice));
+            assert!(h.finish(&mut got_stream));
+            assert_eq!(got_digest, got_stream, "digest mismatch at len={len}");
+            // Reference scalar computation
+            let mut scalar = Sha256Ctx::new();
+            let mut rest = slice;
+            scalar.total_bytes = len as u64;
+            while rest.len() >= 64 {
+                Sha256Ctx::compress_scalar(&mut scalar.h, &rest[..64]);
+                rest = &rest[64..];
+            }
+            scalar.buf[..rest.len()].copy_from_slice(rest);
+            scalar.buf_len = rest.len();
+            let mut idx = scalar.buf_len;
+            scalar.buf[idx] = 0x80;
+            idx += 1;
+            if idx > 56 {
+                scalar.buf[idx..64].fill(0);
+                Sha256Ctx::compress_scalar(&mut scalar.h, &scalar.buf);
+                idx = 0;
+            }
+            scalar.buf[idx..56].fill(0);
+            scalar.buf[56..64].copy_from_slice(&((len as u64) * 8).to_be_bytes());
+            Sha256Ctx::compress_scalar(&mut scalar.h, &scalar.buf);
+            let mut expected = [0u8; 32];
+            for (slot, word) in expected.chunks_exact_mut(4).zip(scalar.h) {
+                slot.copy_from_slice(&word.to_be_bytes());
+            }
+            assert_eq!(got_digest, expected, "scalar mismatch at len={len}");
+        }
+        assert!(h.destroy());
         assert!(alg.close());
     }
 }

@@ -9,14 +9,14 @@ use x4::{Address, image};
 
 use super::super::world_nav::{MOTION_BYTES, RAW_BYTES, Snapshot, TIMING_BYTES};
 use super::buffers_write::{add, read};
-use super::c_api::{canonical_vtable, dock_state, nav_capture, nav_encode, portable_key, reader};
+use super::c_api::{canonical_vtable, dock_state, nav_capture, nav_encode, reader};
 use super::classes_read::image_start;
 use super::state::{STATE, stage};
 use super::types::{Data, FLAG_MOTION_UNKNOWN, FLAG_REFERENCE_UNKNOWN, Item};
 
 /// The portable key of a runtime reference; flags a nonzero one without a key (C: world_hash_reference).
 pub fn reference(runtime: u64, flags: &mut u32) -> u64 {
-    let saved = portable_key(runtime);
+    let saved = crate::determinism::creation::world_identity::portable_key(runtime);
     if runtime != 0 && saved == 0 {
         *flags |= FLAG_REFERENCE_UNKNOWN;
     }

@@ -12,6 +12,17 @@ static unsigned noct_slot(uint64_t key) {
     uint64_t h = key * 0x9e3779b97f4a7c15ull;
     return (unsigned)(h >> 48) & (NOCT_RECORDS - 1);
 }
+static unsigned noct_bloom_bit(uint64_t id) {
+    return (unsigned)((id * 0x9e3779b97f4a7c15ull) >> 54) & 1023u;
+}
+static void noct_bloom_mark(uint64_t id) {
+    const unsigned bit = noct_bloom_bit(id);
+    noct_id_bloom[bit >> 6] |= 1ull << (bit & 63u);
+}
+static int noct_bloom_maybe(uint64_t id) {
+    const unsigned bit = noct_bloom_bit(id);
+    return (noct_id_bloom[bit >> 6] & (1ull << (bit & 63u))) != 0;
+}
 static noct_record *noct_find(uint64_t key) {
     for (unsigned i = noct_slot(key), n = 0; n < NOCT_RECORDS; i = (i + 1) & (NOCT_RECORDS - 1), n++) {
         if (noct_records[i].state == NOCT_R_FREE) {
@@ -34,6 +45,7 @@ static noct_record *noct_insert(uint64_t key) {
     }
     memset(&noct_records[i], 0, sizeof(noct_records[i]));
     noct_records[i].key = key;
+    noct_bloom_mark(key >> 1);
     if (++noct_record_count > noct_max_records) {
         noct_max_records = noct_record_count;
     }
