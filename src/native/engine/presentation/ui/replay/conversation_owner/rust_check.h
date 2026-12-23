@@ -88,6 +88,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_take_for), int (unsig
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_take), int (unsigned slot, uint64_t tick)), "c_api.rs function cvo_take: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_owner_now), unsigned (void)), "c_api.rs function cvo_owner_now: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_own_choices), int (unsigned slot)), "c_api.rs function cvo_own_choices: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_own_speaking), int (unsigned slot)), "c_api.rs function cvo_own_speaking: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_other_speaking), int (unsigned slot)), "c_api.rs function cvo_other_speaking: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_blocks_stand), int (unsigned slot)), "c_api.rs function cvo_blocks_stand: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_event_slot_now), unsigned (void)), "c_api.rs function cvo_event_slot_now: not the C prototype");

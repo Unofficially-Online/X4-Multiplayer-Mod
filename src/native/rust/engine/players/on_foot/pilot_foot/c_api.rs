@@ -272,6 +272,7 @@ x4::c_api! {
         pfoot_stale_run: c_uint = STATE.stale_run;
         pfoot_stale_on: c_int = STATE.stale_on;
         pfoot_unstuck_due: c_int = STATE.unstuck_due;
+        pfoot_load_enabled: c_int = STATE.load_enabled;
         pfoot_stale_episodes: Volatile<i64> = STATE.stale_episodes;
         pfoot_stale_passes: Volatile<i64> = STATE.stale_passes;
         pfoot_unstuck_calls: Volatile<i64> = STATE.unstuck_calls;
@@ -390,6 +391,7 @@ x4::c_api! {
         fn own_walking() -> c_int = "pfslot_own_walking()";
         fn canon_seated() -> c_int = "pfslot_canon_seated()";
         fn own_choices(slot: c_uint) -> c_int = "cvo_own_choices(slot)";
+        fn own_speaking(slot: c_uint) -> c_int = "cvo_own_speaking(slot)";
         fn other_speaking(slot: c_uint) -> c_int = "cvo_other_speaking(slot)";
         fn plan_canon() = "pres_plan_canon()";
         fn adopt_ok(tick: u64, ship: Address) -> c_int = "pveh_adopt_ok(tick, ship)";

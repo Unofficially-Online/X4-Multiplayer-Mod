@@ -1,5 +1,5 @@
 //! take+1: a save made at a post, docked in the pilot's seat, or on foot starts slot 1 in that state.
-use x4::data::{component, player};
+use x4::data::{component, player, player_controller, walking_bank};
 use x4::{Address, CText};
 
 use super::bank_compute;
@@ -68,6 +68,24 @@ pub fn walking_start(tick: u64, controller: Address, ship: Address) -> bool {
     take(FootState::WALKING, tick, c"walking");
     if !STATE.on.is_set() {
         bank_compute::canonicalize(0);
+    }
+    // A save written while 0x2f4b7e0 was 1 (e.g. a seated slot 2..N host) made Player::Load
+    // (0x6fbae5 / 0x6fbb03) set controls-enabled and increment PFOOT_COUNTER for a walking slot 1.
+    // Release that spurious +1 once on load (preserving any other open menu hold).
+    if STATE.load_enabled.is_set() {
+        STATE.load_enabled.set(false);
+        let counter = at(walking_bank::global::SEAT_COUNT.rva);
+        if let Some(was) = counter.read::<u32>()
+            && was != 0
+        {
+            counter.store_plain::<u32>(was - 1);
+        }
+        if c_api::capture_slot() < 2 {
+            let enabled = at(player_controller::global::INPUT_CONTROLS_STARTED.rva);
+            if enabled.read::<u8>().is_some_and(|v| v != 0) {
+                enabled.store_plain::<u8>(0);
+            }
+        }
     }
     count(&STATE.walking_starts);
     true
