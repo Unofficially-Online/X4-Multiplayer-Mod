@@ -138,7 +138,7 @@ pub fn lane_camera(standin: Address, out: Address, frame_zone: Address) -> Addre
     answer
 }
 
-/// Mass Traffic simulation 0x3dde10(a, out, b, flag) (calls 75..84): compose incoming `out` from `a`'s frame into
+/// Mass Traffic simulation 0x3dde10(a, out, b, flag) (calls 75..90): compose incoming `out` from `a`'s frame into
 /// `b`'s frame using simulation transforms in their common Cluster; falls back to native when policy is off, world
 /// is gone, or no common Cluster exists.
 pub fn traffic_relative(stub: u32, a: Address, out: Address, b: Address, flag: u8) -> Address {

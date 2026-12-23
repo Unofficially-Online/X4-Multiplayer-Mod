@@ -327,9 +327,11 @@ static void *ptf_call_core(unsigned site, void *a, float *out, void *b, uint64_t
     /* 'all+outside': a call outside a pass is composed at the thread's own game time (the time a client that
      * does not view the objects composes them at) */
     double outside_time = NAN;
-    /* The route calculator's calls (its own thread, at the spline phase's points): at the pass's time */
+    /* The route calculator's calls (its own thread, at the spline phase's points) and nested calls of the
+     * walk's sites from inside a route/dock walk: composed at the pass's time. */
     const int route = site == PTF_SITE_ROUTE || site == PTF_SITE_ROUTE + 1u;
-    if (route) {
+    const unsigned nested = ptf_dock_depth;
+    if (route || nested) {
         if (!ptf_on() || !stats.active || boot_phase != 3 || !manager ||
             !read_local(manager + PTF_PASS_TIME, &outside_time, 8) || !isfinite(outside_time)) {
             *outcome = PTF_OUT_OUTSIDE;
@@ -370,25 +372,20 @@ static void *ptf_call_core(unsigned site, void *a, float *out, void *b, uint64_t
     unsigned char *object;
     uint32_t ctrl_vt;
     const int chain = ptf_chain(a, target_b, &object, &ctrl_vt);
-    const unsigned nested = ptf_dock_depth; /* a call of the walk's sites from inside a dock site's walk */
     if (ptf_mode == PTF_OBSERVE && !nested) {
         InterlockedIncrement64(&ptf_parent_calls);
         if (ptf_published_differs(a) || ptf_published_differs(target_b)) {
             InterlockedIncrement64(&ptf_parent_differs);
         }
     }
-    /* A route keeps X4's call unless the chain up to its space holds an object without an Agent (a drifting
-     * wreck or fragment, whose published pose each client wrote at its own frame time). */
-    if (route && (chain <= 0 || !object)) {
-        *outcome = chain < 0 ? PTF_OUT_NAV : !chain ? PTF_OUT_NOT_ANCESTOR : PTF_OUT_SPACES;
-        InterlockedIncrement64(chain < 0 ? &ptf_nav : !chain ? &ptf_not_ancestor : &ptf_spaces);
-        return ptf_invoke_native(native, frame_native, a, out, vel, b, flag, include_vel);
-    }
-    if (site >= PTF_SITE_DOCK && chain && (chain > 0 || ptf_is_ancestor(a, target_b))) {
+    /* Route calculator (5..6), dock/steering (7..15), and avoidance (16..18) sites all compose through X4's
+     * pathing hierarchy walk so moving Agent ships read the deterministic pathing read bank and non-Agent
+     * spans/sibling zones compose up live parents at the pass time rather than the published view cache. */
+    if (site >= PTF_SITE_ROUTE && chain && (chain > 0 || ptf_is_ancestor(a, target_b))) {
         return ptf_dock_core(site, a, out, b, target_b, flag, native, frame_native, vel, include_vel, object,
                              ctrl_vt, chain < 0, manager, outcome);
     }
-    if (site >= PTF_SITE_DOCK) {
+    if (site >= PTF_SITE_ROUTE) {
         return ptf_dock_sibling_core(site, a, out, target_b, flag, native, frame_native, vel, include_vel,
                                      manager, outcome);
     }

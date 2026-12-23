@@ -148,6 +148,22 @@ static int pfoot_walking_start(uint64_t tick, const unsigned char *controller, c
     if (!pfoot_on) {
         pfoot_canonicalize_bank(0);
     }
+    /* A save written while 0x2f4b7e0 was 1 (e.g. a seated slot 2..N host) made Player::Load
+     * (0x6fbae5 / 0x6fbb03) set controls-enabled and increment PFOOT_COUNTER for a walking slot 1.
+     * Release that spurious +1 once on load (preserving any other open menu hold). */
+    if (pfoot_load_enabled) {
+        pfoot_load_enabled = 0;
+        uint32_t counter_val = 0;
+        if (read_local(X4B(pnat_base, PFOOT_COUNTER), &counter_val, 4) && counter_val) {
+            *(volatile uint32_t *)X4B(pnat_base, PFOOT_COUNTER) = counter_val - 1u;
+        }
+        if (pstk_capture_slot < 2) {
+            unsigned char enabled_val = 0;
+            if (read_local(X4B(pnat_base, PFOOT_CONTROLS_ENABLED), &enabled_val, 1) && enabled_val) {
+                *(volatile unsigned char *)X4B(pnat_base, PFOOT_CONTROLS_ENABLED) = 0;
+            }
+        }
+    }
     InterlockedIncrement64(&pfoot_walking_starts);
     return 1;
 }

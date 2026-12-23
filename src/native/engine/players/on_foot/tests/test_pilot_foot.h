@@ -96,6 +96,11 @@ static int test_pfoot_dialog(int *state, int *current) {
     *current = 1;
     return 1;
 }
+static int test_pfoot_speech(int *state, int *current) {
+    *state = 4;
+    *current = 1;
+    return 1;
+}
 static void test_pfoot_fp_refresh(char present) {
     ++test_pfoot_fp_refreshes;
     uint32_t share = *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER);
@@ -797,6 +802,50 @@ static void test_pilot_foot(void) {
             assert(pfoot_walking_start(37, NULL, pnat_ship) && pfoot_state == PFOOT_WALKING &&
                    pfoot_walking_starts == ws + 1 && !strcmp(pfoot_stage, "walking") &&
                    pfoot_transition_tick == 37 && pfoot_walking() && !pfoot_seated_off_controls());
+            /* Polluted save heal: Player::Load set controls-enabled (0x2f4b7e0) and leaked +1 onto
+             * PFOOT_COUNTER (0x38f4e80) for a walking slot 1. walking_start releases that +1 once
+             * (preserving any additional open-menu hold) and clears controls-enabled on slot 1 only. */
+            {
+                const unsigned cap_was = pstk_capture_slot;
+                const unsigned char en_was = pnat_base[PFOOT_CONTROLS_ENABLED];
+                const uint32_t cnt_was = *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER);
+                /* Slot 1: count=1 -> 0, controls-enabled 1 -> 0. */
+                pstk_capture_slot = 1;
+                pnat_base[PFOOT_CONTROLS_ENABLED] = 1;
+                *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) = 1u;
+                pfoot_load_enabled = 1;
+                pfoot_state = PFOOT_SEATED;
+                assert(pfoot_walking_start(37, NULL, pnat_ship) && !pfoot_load_enabled &&
+                       *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) == 0u &&
+                       pnat_base[PFOOT_CONTROLS_ENABLED] == 0);
+                /* Slot 1 with an extra menu hold (count=2 -> 1): menu hold preserved. */
+                pnat_base[PFOOT_CONTROLS_ENABLED] = 1;
+                *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) = 2u;
+                pfoot_load_enabled = 1;
+                pfoot_state = PFOOT_SEATED;
+                assert(pfoot_walking_start(37, NULL, pnat_ship) &&
+                       *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) == 1u &&
+                       pnat_base[PFOOT_CONTROLS_ENABLED] == 0);
+                /* Slot 2: count=1 -> 0, controls-enabled untouched (K1 owns it for slot 2's seat). */
+                pstk_capture_slot = 2;
+                pnat_base[PFOOT_CONTROLS_ENABLED] = 1;
+                *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) = 1u;
+                pfoot_load_enabled = 1;
+                pfoot_state = PFOOT_SEATED;
+                assert(pfoot_walking_start(37, NULL, pnat_ship) &&
+                       *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) == 0u &&
+                       pnat_base[PFOOT_CONTROLS_ENABLED] == 1);
+                /* Clean save (load_enabled=0): count untouched. */
+                *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) = 1u;
+                pfoot_load_enabled = 0;
+                pfoot_state = PFOOT_SEATED;
+                assert(pfoot_walking_start(37, NULL, pnat_ship) &&
+                       *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) == 1u);
+                pstk_capture_slot = cap_was;
+                pnat_base[PFOOT_CONTROLS_ENABLED] = en_was;
+                *(volatile uint32_t *)(pnat_base + PFOOT_COUNTER) = cnt_was;
+                pfoot_load_enabled = 0;
+            }
             assert(pfoot_check(38, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
                    pfoot_state == PFOOT_WALKING && !pnat_controller);
             assert(pfoot_check(60, controller, &pnat_controller, pnat_ship, 0, 0) == 0 &&

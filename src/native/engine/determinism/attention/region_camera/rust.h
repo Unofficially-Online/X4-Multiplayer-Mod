@@ -237,7 +237,7 @@
 #define RC_JUMP_STUBS 0x1300ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 175ull
+#define RC_PINS 180ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,7 +255,7 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 85u
+#define RC_CALLS 91u
 #endif
 #ifndef RC_JUMPS
 #define RC_JUMPS 10u
@@ -688,11 +688,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[85];
+rc_call_t (*x4rc_state_rc_calls(void))[91];
 #define rc_calls (*x4rc_state_rc_calls())
 rc_jump_t (*x4rc_state_rc_jumps(void))[10];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[175];
+rc_pin_t (*x4rc_state_rc_pins(void))[180];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -1227,6 +1227,18 @@ void *x4rc_rc_traffic_rel8(void *a, float *out, void *b, uint8_t flag);
 #define rc_traffic_rel8 x4rc_rc_traffic_rel8
 void *x4rc_rc_traffic_rel9(void *a, float *out, void *b, uint8_t flag);
 #define rc_traffic_rel9 x4rc_rc_traffic_rel9
+void *x4rc_rc_traffic_rel10(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel10 x4rc_rc_traffic_rel10
+void *x4rc_rc_traffic_rel11(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel11 x4rc_rc_traffic_rel11
+void *x4rc_rc_traffic_rel12(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel12 x4rc_rc_traffic_rel12
+void *x4rc_rc_traffic_rel13(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel13 x4rc_rc_traffic_rel13
+void *x4rc_rc_traffic_rel14(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel14 x4rc_rc_traffic_rel14
+void *x4rc_rc_traffic_rel15(void *a, float *out, void *b, uint8_t flag);
+#define rc_traffic_rel15 x4rc_rc_traffic_rel15
 void x4rc_rc_activate_pass(void *traffic);
 #define rc_activate_pass x4rc_rc_activate_pass
 void x4rc_rc_activate_update_a(void *traffic);

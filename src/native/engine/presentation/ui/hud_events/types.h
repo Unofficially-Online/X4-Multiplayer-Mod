@@ -27,10 +27,13 @@ enum {
     HUDEV_WEAPONS = 1,
     HUDEV_SHIP = 2,
     HUDEV_ACTIVITY = 3,
-    HUDEV_KINDS = 4
+    HUDEV_FLIGHT_STARTED = 4,
+    HUDEV_FLIGHT_STOPPED = 5,
+    HUDEV_KINDS = 6
 };
 static const char *const hudev_names[HUDEV_KINDS] = {
-        NULL, "weaponGroupChanged", "teleportSucceeded", "playerActivityChanged"};
+        NULL, "weaponGroupChanged", "teleportSucceeded", "playerActivityChanged",
+        "flightControlStarted", "flightControlStopped"};
 typedef struct {
     const char *text;
     size_t length;

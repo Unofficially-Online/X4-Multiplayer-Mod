@@ -120,6 +120,10 @@ int x4cvo_cvo_own_choices(unsigned slot);
 static inline int cvo_own_choices(unsigned slot) {
     return x4cvo_cvo_own_choices(slot);
 }
+int x4cvo_cvo_own_speaking(unsigned slot);
+static inline int cvo_own_speaking(unsigned slot) {
+    return x4cvo_cvo_own_speaking(slot);
+}
 int x4cvo_cvo_other_speaking(unsigned slot);
 static inline int cvo_other_speaking(unsigned slot) {
     return x4cvo_cvo_other_speaking(slot);

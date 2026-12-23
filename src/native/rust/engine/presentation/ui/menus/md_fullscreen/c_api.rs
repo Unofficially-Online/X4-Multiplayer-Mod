@@ -8,8 +8,8 @@ use core::ptr;
 
 use x4::c::{Volatile, flag, row};
 use x4::data::{
-    camera, cutscene, cutscene_manager, cutscene_shot, environment_camera, input_action, overlay_camera,
-    shot_camera, shot_tree_node, ui,
+    camera, cutscene, cutscene_manager, cutscene_shot, environment_camera, game_client, input_action,
+    overlay_camera, shot_camera, shot_tree_node, ui,
 };
 use x4::{Address, CText, image};
 
@@ -39,14 +39,23 @@ pub struct Functions {
     pub select: Option<extern "C" fn(*mut c_void) -> *mut c_void>,
     /// The cutscene's keys' handler (id).
     pub key: Option<extern "C" fn(c_int)>,
+    /// GameClient::OnInputAction (0x122c070): handles 0x163 and 0x169 (cinematic camera signals).
+    pub client_key: Option<extern "C" fn(c_int)>,
     /// UI::LuaEventSink_Raise (sink, &name).
     pub raise: Option<extern "C" fn(*mut c_void, *mut c_void)>,
 }
 
 impl Functions {
     /// No functions (before arming).
-    pub const NONE: Self =
-        Self { enter: None, insert: None, recompute: None, select: None, key: None, raise: None };
+    pub const NONE: Self = Self {
+        enter: None,
+        insert: None,
+        recompute: None,
+        select: None,
+        key: None,
+        client_key: None,
+        raise: None,
+    };
 
     /// The running image's functions (C: mfs_arm's X4P casts).
     pub fn from_image() -> Self {
@@ -56,6 +65,7 @@ impl Functions {
             recompute: image::address(camera::proposed::rva::RECOMPUTE_ACTIVITY).as_c_fn(),
             select: image::address(cutscene_manager::proposed::rva::SOUND_CAMERA).as_c_fn(),
             key: Some(cutscene_manager::proposed::function::KEY_HANDLER.as_c_fn()),
+            client_key: Some(game_client::function::ON_INPUT_ACTION.as_c_fn()),
             raise: Some(ui::proposed::function::LUA_EVENT_SINK_RAISE.as_c_fn()),
         }
     }
@@ -100,6 +110,22 @@ pub fn has_key_handler() -> bool {
 /// The key handler's entry as a multimap node's handler holds it (C's `(void *)mfs_fn.key`; NULL none).
 pub fn key_entry() -> Address {
     Address::new(STATE.functions.get().key.map_or(0, |key| key as usize))
+}
+
+/// GameClient::OnInputAction with `id` (mfs_fn.client_key).
+pub fn client_key(id: c_int) {
+    let client_key = STATE.functions.get().client_key.expect("mfs_fn.client_key");
+    client_key(id);
+}
+
+/// The table has GameClient::OnInputAction (C's `if (!mfs_fn.client_key)`).
+pub fn has_client_key_handler() -> bool {
+    STATE.functions.get().client_key.is_some()
+}
+
+/// GameClient::OnInputAction's entry as a multimap node's handler holds it (C's `(void *)mfs_fn.client_key`; NULL none).
+pub fn client_key_entry() -> Address {
+    Address::new(STATE.functions.get().client_key.map_or(0, |key| key as usize))
 }
 
 /// X4's UI event raise (mfs_fn.raise).
@@ -344,6 +370,9 @@ x4::c_api! {
         MFS_KEY_ID = KEY_ID;
         MFS_KEY_STOP = input_action::proposed::STOP_CUTSCENE;
         MFS_KEY_MAP = input_action::proposed::MAP;
+        MFS_KEY_LOCK_TARGET = input_action::proposed::CINEMATIC_CAMERA_LOCK_TARGET;
+        MFS_KEY_LETTERBOX = input_action::proposed::LETTERBOX;
+        MFS_KEY_SWITCH_CHANNEL = input_action::proposed::CINEMATIC_CAMERA_SWITCH_CHANNEL;
         MFS_ID = cutscene::ID;
         MFS_FULL = cutscene::FULL_SCREEN;
         MFS_LETTERBOX = cutscene::LETTERBOX;
@@ -369,11 +398,12 @@ x4::c_api! {
         MFS_RECOMPUTE = camera::proposed::rva::RECOMPUTE_ACTIVITY;
         MFS_SELECT = cutscene_manager::proposed::rva::SOUND_CAMERA;
         MFS_KEY = cutscene_manager::proposed::function::KEY_HANDLER.rva;
+        MFS_CLIENT_KEY = game_client::function::ON_INPUT_ACTION.rva;
         MFS_RAISE = ui::proposed::function::LUA_EVENT_SINK_RAISE.rva;
     }
     layouts {
         type mfs_t = Scene { cutscene: cutscene, id: id, owner: owner, cameras: cameras, used: used, counted: counted, camera: camera };
-        type mfs_fns = Functions { enter: enter, insert: insert, recompute: recompute, select: select, key: key, raise: raise };
+        type mfs_fns = Functions { enter: enter, insert: insert, recompute: recompute, select: select, key: key, client_key: client_key, raise: raise };
     }
     c_includes {
         "presentation/ui/menus/md_fullscreen/c_kept.h";

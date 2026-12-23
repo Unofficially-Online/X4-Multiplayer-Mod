@@ -888,7 +888,7 @@ def new_session_command(kit, players, mode, base_start, out, steam_fix=False, op
     for k in range(2, players + 1) if others else ():   # a galaxy start: slots 2..N in the others' start, beside its galaxy
         if k not in named:
             command += ['--start', f'{k}={others}', '--omit', f'{k}=world']
-    story_slots = [k for k in range(2, players + 1) if k not in named]
+    story_slots = [] if 1 in player_cards() else [k for k in range(2, players + 1) if k not in named]
     if story and story_slots:
         command += ['--story', ','.join(str(k) for k in story_slots)]
     if game:
@@ -1044,18 +1044,28 @@ def count_restarts(text):
     return sum(1 for row in rows if RESTART_MARK in row or SESSION_ALONE_MARK in row)
 
 
-def milestone_key(kit, milestone, keep_flight=False, players=None, new_start=None, open_slots=()):
+def milestone_key(kit, milestone, keep_flight=False, players=None, new_start=None, open_slots=(),
+                  slot_cards=None, slot_starts=None):
     """The folder name of a session continued from a milestone save: the save's and this kit's gate DLL's hashes, the
     form of the copy (r: the ships at rest, a session made before that is not taken again; f: their flight kept) and the
     form of its story copies (CONTINUE_COPIES: a session continued before 3 Dec has copies whose waiting steps keep the
     taken-out player objects, milestone.watch_copies; it is made again, not taken). A save continued by more players
     than it has (players: the session's count; new_start: the new players' start, or {slot: start} each one's; open_slots:
-    the new players who join while it runs) is kept under its own key."""
+    the new players who join while it runs) or with per-slot custom starts (`slot_cards`, `slot_starts`) is kept under
+    its own key."""
     dll = kit.gate_dll
     if isinstance(new_start, dict):   # each new player's own start: a short hash of them (folder names stay short)
         new_start = 's' + hashlib.sha256(json.dumps(sorted((int(k), v) for k, v in new_start.items())).encode()).hexdigest()[:10]
     more = f'-p{int(players)}-{new_start or "own"}' if players else ''
     more += f"-o{''.join(map(str, sorted(open_slots)))}" if players and open_slots else ''
+    if slot_cards or slot_starts:
+        parts = []
+        for k, card in sorted((int(k), v) for k, v in (slot_cards or {}).items()):
+            sha = card.get('sha256') if isinstance(card, dict) else str(card)
+            parts.append(f'c{k}={sha}')
+        for k, sid in sorted((int(k), str(v)) for k, v in (slot_starts or {}).items()):
+            parts.append(f's{k}={sid}')
+        more += '-cs' + hashlib.sha256(' '.join(parts).encode()).hexdigest()[:8]
     return (f"continue-{'f' if keep_flight else 'r'}-{sha256_file(milestone)[:16]}-{sha256_file(dll)[:8] if dll else 'nogate'}"
             f"-{CONTINUE_COPIES}{more}")
 
@@ -1075,7 +1085,7 @@ def milestone_players(milestone, session=None):
 
 
 def milestone_session(kit, milestone, players, open_slots=(), progress=None, log=print, prepare=None, session=None, overlay=None,
-                      keep_flight=False, new_start=None, game=None, ahead=False):
+                      keep_flight=False, new_start=None, game=None, ahead=False, slot_cards=None, slot_starts=None, card_rules=None):
     """x4ls host --milestone FILE: the session to host made from a milestone save (x4ls continue: every player as saved;
     no X4 runs, the save is used as it is) and kept in the kit's sessions/ by the save's and the gate's hash, so a second
     game from it needs nothing new. Joiners download its three files as any hosted session's and build their overlay from
@@ -1098,9 +1108,12 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
     open_slots = tuple(sorted(int(k) for k in open_slots or ()))
     if open_slots and not set(open_slots) <= set(range(2, players + 1)):
         raise KitError(f'a continued game of {players} players has drop-in places 2..{players} only (player 1 loads with it)')
-    key = milestone_key(kit, milestone, keep_flight, players if more else None, new_start if more else None, open_slots)
+    key = milestone_key(kit, milestone, keep_flight, players if more else None, new_start if more else None, open_slots,
+                        slot_cards=slot_cards, slot_starts=slot_starts)
     final = kit.sessions / key
-    form = (players, open_slots, new_start if more else None, bool(keep_flight), session, overlay)
+    form = (players, open_slots, new_start if more else None, bool(keep_flight), session, overlay,
+            tuple(sorted((int(k), v.get('sha256') if isinstance(v, dict) else str(v)) for k, v in (slot_cards or {}).items())),
+            tuple(sorted((int(k), str(v)) for k, v in (slot_starts or {}).items())))
     t_prep = time.monotonic()
     with preparing(key, log):
         made = AHEAD_FORMS.pop(str(final), None)   # made ahead (prepare_ahead): taken only for the very same call
@@ -1117,7 +1130,8 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
                 return files
             shutil.rmtree(final)
         files = make_milestone_session(kit, milestone, players, open_slots, progress, log, prepare, session, overlay,
-                                       keep_flight, new_start, game, more, key, final)
+                                       keep_flight, new_start, game, more, key, final,
+                                       slot_cards=slot_cards, slot_starts=slot_starts, card_rules=card_rules)
         perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - t_prep) * 1000.0,
                        cache_hit=False, ahead=bool(ahead), players=players)
         if ahead:
@@ -1187,7 +1201,7 @@ def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading
 
 
 def make_milestone_session(kit, milestone, players, open_slots, progress, log, prepare, session, overlay, keep_flight,
-                           new_start, game, more, key, final):
+                           new_start, game, more, key, final, slot_cards=None, slot_starts=None, card_rules=None):
     """milestone_session's making of the session (see there), in kit.sessions/<key>.new-<time>, then renamed to final."""
     from . import milestone as continuing
     kit.sessions.mkdir(parents=True, exist_ok=True)
@@ -1196,10 +1210,14 @@ def make_milestone_session(kit, milestone, players, open_slots, progress, log, p
         progress(0.2)
     try:
         make = prepare or (continuing.prepare_apart if continuing.apart_on() else continuing.prepare)
-        make(continuing.ContinueOptions(milestone=Path(milestone), gate_dll=kit.gate_dll, out=work, session=session, overlay=overlay,
-                                        keep_flight=keep_flight, players=players if more else None,
-                                        new_start=new_start if more else None, open=open_slots,
-                                        game=Path(game) if game else None), log=log)
+        opts = continuing.ContinueOptions(milestone=Path(milestone), gate_dll=kit.gate_dll, out=work, session=session, overlay=overlay,
+                                          keep_flight=keep_flight, players=players if more else None,
+                                          new_start=new_start if more else None, open=open_slots,
+                                          game=Path(game) if game else None,
+                                          slot_cards=dict(slot_cards or {}), slot_starts=dict(slot_starts or {}))
+        if card_rules is not None:
+            opts.card_rules = dict(card_rules)
+        make(opts, log=log)
     except SystemExit as error:
         shutil.rmtree(work, ignore_errors=True)
         refusal = KitError(f'The game could not be continued from {Path(milestone).name}: {error}')

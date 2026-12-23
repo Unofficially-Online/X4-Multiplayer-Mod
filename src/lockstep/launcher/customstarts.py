@@ -396,7 +396,7 @@ def lobby_picks(rows, host_slot, allowed):
     taken, refused = {}, []
     for row in rows or ():
         slot, card = row.get('slot'), row.get('card')
-        if not is_pick(card) or not isinstance(slot, int) or slot == host_slot or not 2 <= slot <= 8:
+        if not is_pick(card) or not isinstance(slot, int) or slot == host_slot or not 1 <= slot <= 8:
             continue
         try:
             sid = check_pick(card)['start']
@@ -450,11 +450,15 @@ def my_card(environ=None, profile=None):
 
 def editor_text(path, card):
     """The editor file X4 imports for a card (slot 1's own start, X4's own New Game of it): the player's own editor save
-    as it is, or for a card file (JSON) its gamestart in the editor file's frame."""
+    as it is, or for a card file (JSON) its gamestart in the editor file's frame with id=card['base'] and
+    name=card['name'] so X4's GetAvailableCustomGameStarts / ImportCustomGameStart find and import it."""
     path = Path(path)
     if path.suffix.lower() != '.json':
         return read_file(path)
-    return '<?xml version="1.0" encoding="utf-8"?>\n<gamestarts>\n' + card['xml'] + '\n</gamestarts>\n'
+    root = ET.fromstring(card['xml'])
+    root.set('id', card['base'])
+    root.set('name', card['name'])
+    return '<?xml version="1.0" encoding="utf-8"?>\n<gamestarts>\n' + ET.tostring(root, encoding='unicode') + '\n</gamestarts>\n'
 
 
 def load_card(path):
@@ -713,7 +717,7 @@ def lobby_cards(rows, host_slot, rules, price=None, by_macro=None):
     taken, refused = {}, []
     for row in rows or ():
         slot, card = row.get('slot'), row.get('card')
-        if card is None or is_pick(card) or not isinstance(slot, int) or slot == host_slot or not 2 <= slot <= 8:
+        if card is None or is_pick(card) or not isinstance(slot, int) or slot == host_slot or not 1 <= slot <= 8:
             continue   # a game start pick: lobby_picks
         try:
             card = check_card(card)

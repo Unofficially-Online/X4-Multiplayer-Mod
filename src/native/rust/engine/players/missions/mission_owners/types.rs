@@ -189,6 +189,32 @@ pub const REMOVE_NOTIFY_TARGET: u32 = 0x1141700;
 pub const REMOVE_NOTIFY_STUB: u32 = 192;
 /// The 3 bytes before `REMOVE_NOTIFY_SITE`: `mov rcx, rdi`.
 pub const REMOVE_NOTIFY_ARGUMENT: [u8; 3] = [0x48, 0x8b, 0xcf];
+/// `Scripts::ScriptValue` tag for `datatype.faction` (`0x49`).
+pub const FACTION_VALUE_TAG: u32 = 0x49;
+/// `Scripts::Expression_Evaluate` literal push (`mov eax,[rdi]; mov [r14],eax; mov rcx,[rdi+8]; mov [r14+8],rcx`,
+/// 9.00 RVA, mapped via `x4b1_forward` on later builds).
+pub const FACTION_EXPR_SITE: u32 = 0xc97e26;
+/// Instruction right after `FACTION_EXPR_SITE` (`add eax, -0x54`).
+pub const FACTION_EXPR_BACK: u32 = 0xc97e33;
+/// Exact length of the four literal-push instructions at `FACTION_EXPR_SITE`.
+pub const FACTION_EXPR_BYTES: usize = 13;
+/// Expected original bytes at `FACTION_EXPR_SITE`.
+pub const FACTION_EXPR_ORIGINAL: [u8; FACTION_EXPR_BYTES] =
+    [0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b, 0x4f, 0x08, 0x49, 0x89, 0x4e, 0x08];
+/// Stub offset on `mpp_page` for `FACTION_EXPR_SITE`, after `REMOVE_NOTIFY_STUB` (`192 + 32`).
+pub const FACTION_EXPR_STUB: u32 = 224;
+/// Bytes reserved on `mpp_page` for `FACTION_EXPR_STUB`.
+pub const FACTION_EXPR_STUB_ROOM: u32 = 96;
+/// Exact encoded length of `FACTION_EXPR_STUB`.
+pub const FACTION_EXPR_STUB_BYTES: usize = 67;
+/// `Scripts::Value_Evaluate` constant-attribute copy (`call Value::Copy` at `0xcc5fcf`, 9.00 RVA).
+pub const FACTION_CONST_SITE: u32 = 0xcc5fcf;
+/// `Scripts::Value::Copy(out, src)` (`0xccd540`, 9.00 RVA).
+pub const FACTION_CONST_TARGET: u32 = 0xccd540;
+/// The 3 bytes before `FACTION_CONST_SITE`: `mov rcx, r8`.
+pub const FACTION_CONST_ARGUMENT: [u8; 3] = [0x49, 0x8b, 0xc8];
+/// Stub offset on `mpp_page` for `FACTION_CONST_SITE`, after `FACTION_EXPR_STUB` (`224 + 96`).
+pub const FACTION_CONST_STUB: u32 = 320;
 /// The page's distance to the constructor stays this far inside a rel32 (the C's 0x1000000 margin).
 pub const REACH_MARGIN: i64 = 0x0100_0000;
 

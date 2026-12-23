@@ -6,12 +6,12 @@ static uint64_t pilot_reverse(uint64_t saved) {
     return world_identity_reverse(saved);
 }
 #endif
-/* A continued game can add a slot whose manifest names a placeholder. MD creates its ship on
+/* A continued game can add or replace a slot whose manifest names a placeholder. MD creates its ship on
  * every client before the pilot window. Bind that ship once, through the renewed hull path. */
 #ifndef X4MP_RUST_PILOT_INPUTS /* Rust: state.rs and slot_resolve.rs */
 static volatile LONG64 pilot_slots_made;
 static int pilot_slot_made(unsigned k, uint64_t runtime) {
-    if (!pilot_armed || k < 2 || k > pilot_slot_count || !runtime || stats.issued >= pilot_start) {
+    if (!pilot_armed || k < 1 || k > pilot_slot_count || !runtime || stats.issued >= pilot_start) {
         return 0;
     }
     pilot_slot *s = &pilot_slots[k - 1];

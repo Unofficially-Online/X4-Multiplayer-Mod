@@ -125,9 +125,23 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
     }
     const int sref = join_save_call == join_save_native &&
                      join_sref_save_begin(); /* the <ref> writers' values noted (SREF) */
+    /* X4's Player::Save (0x6fedee) writes <flightcontrols enabled="0"/> for slot 1 from the
+     * process-global controls-enabled byte (0x2f4b7e0). On a slot 2..N saver, K1 holds that byte
+     * for its own seat, which omits enabled="0" when slot 1 walks and leaks +1 onto PFOOT_COUNTER
+     * at Player::Load (0x6fbb03) on every client. Present slot 1's canonical state during the save. */
+    volatile unsigned char *const controls_enabled =
+            pfoot_armed && pnat_base ? (volatile unsigned char *)X4B(pnat_base, PFOOT_CONTROLS_ENABLED)
+                                     : NULL;
+    const unsigned char saved_controls_enabled = controls_enabled ? *controls_enabled : 0;
+    if (controls_enabled) {
+        *controls_enabled = (unsigned char)(pfoot_state != PFOOT_WALKING);
+    }
     __try {
         ok = join_save_call(file, name);
     } __finally {
+        if (controls_enabled) {
+            *controls_enabled = saved_controls_enabled;
+        }
         if (swap) {
             memcpy(mine + 0x300, saved_time, 8);
             memcpy(mine + 0x314, saved_view, 4);

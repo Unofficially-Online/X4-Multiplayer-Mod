@@ -389,3 +389,34 @@ again after the seat lost the slot's controller: stop 161 controller_lost). `nat
 (given/hatches/none), events `hatch:k`, `nohatch:k`.
 
 Not yet: a hot join while a slot is out, a suit that can die, oxygen.
+
+## 22 Dec: player killed never ends the session (pre-kill evacuation + non-fatal GameOver guard)
+
+Live two-player session `R-9MS3` / `R-9YVS` (`v0.28.15`) ran 80,057 ticks (~45+ minutes) with 0 desyncs, then both
+clients stopped on tick 80,057 with `reason=163 (pilot death) why=player_killed`: slot 1 was walking on foot inside a
+dynamic Trader's Corner room (`0xc07cd86`) on Argon Prime while its ship flew at 100 % hull, and X4 killed that room
+with `killmethod=13` (`removed`). Because the player was not seated in `player.occupiedship`, `U::Destructible::vfunc150`
+(`0x518210`) skipped emergency eject, and `U::Component::KillRecursive` (`0x3e5240`) walked down into `U::Player`
+(`0x749b6`), marked `+0xd3 = 1`, fired `U::Player::vfunc9` (`0x7046e0`) -> `GameOver` (`0x5c3660` at `0x70498a`), and
+our guard stopped the session (`player_killed`).
+
+Disassembly of `U::Player::vfunc9` (`0x7046e0`), `KillRecursive` (`0x3e5240`), `KillEvent` (`0x3e5730`), and
+`Player::TeleportTo` (`0x7154b0`) showed that merely skipping `GameOver` at `0x70498a` is not safe: `0x70498f..0x7049ca`
+immediately destroys the scene camera (orphaning `camera_anchor_scene`) and clears `[player+0x4e8]`, `KillRecursive`
+recursively kills `player.computer` and sets `+0xd3 = 2`, `vtable[+0x1258]` runs `U::Player::Destroy` (`0x702b10`), and
+`Player::TeleportTo` refuses any player with `+0xd1 == 0`.
+
+Two layers now recover cleanly without ending the session:
+- **Pre-kill evacuation (`pdeath_kill_guard` at `KillRecursive`'s `0x3e525b` `spare_on_kill` hook):** Before
+  `KillRecursive` marks a dying component or its children, if `component` is slot 1's live `U::Player` or any ancestor
+  of it (dying room, station, ship, or spacesuit), the guard evacuates slot 1 via X4's own emergency eject
+  `0x70efd0(player, 1, 1, 1, 1)` (which works on any `U::Container` `0x6f` inside a `U::Zone` `0x6d` and calls
+  `Player::TeleportTo` synchronously with `instant=1`). Slot 1's `U::Player` moves out of the dying subtree with
+  `+0xd1 == 1`, `+0xd3 == 0`, camera, HUD, and `player.computer` intact; a direct kill on `U::Player` itself is also
+  spared (`return 1`). The dying room/ship still finishes dying cleanly, and slot 1 is flagged for deterministic
+  `pilot_death` respawn on the next `pdeath_pass` (`die:1 -> create:1 -> live:1`, with `no_stay = 1` when `delay != 0`
+  or killed in a suit).
+- **Non-fatal `GameOver` fallback (`pdeath_game_over` at `0x70498a`, and `lx_pdeath_game_over` on Linux Native):** Never
+  calls `pnat_async_fail("player_killed")` or sets `pdeath_failed`. Instead it records `pdeath_game_overs`, identifies
+  any dying slot via `Component+0xd3 != 0` (defaulting to slot 1), and flags `pdeath_player_killed_mask` so the next
+  `pdeath_pass` transitions that slot into the normal `pilot_death` respawn flow.

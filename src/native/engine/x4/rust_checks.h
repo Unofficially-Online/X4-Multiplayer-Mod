@@ -1685,6 +1685,8 @@ int64_t x4hudev_const_HUDEV_MISSION_PIN_COUNT(void);
 int64_t x4hudev_const_HUDEV_KINDS(void);
 int64_t x4hudev_const_HUDEV_WEAPONS(void);
 int64_t x4hudev_const_HUDEV_SHIP(void);
+int64_t x4hudev_const_HUDEV_FLIGHT_STARTED(void);
+int64_t x4hudev_const_HUDEV_FLIGHT_STOPPED(void);
 int64_t x4hudev_const_HUDEV_UI(void);
 int64_t x4hudev_const_HUDEV_UI_CELL(void);
 int64_t x4hudev_const_HUDEV_HINT_SIZE(void);
@@ -1753,6 +1755,9 @@ int64_t x4mfs_const_MFS_HIDE_PRIORITY(void);
 int64_t x4mfs_const_MFS_KEY_ID(void);
 int64_t x4mfs_const_MFS_KEY_STOP(void);
 int64_t x4mfs_const_MFS_KEY_MAP(void);
+int64_t x4mfs_const_MFS_KEY_LOCK_TARGET(void);
+int64_t x4mfs_const_MFS_KEY_LETTERBOX(void);
+int64_t x4mfs_const_MFS_KEY_SWITCH_CHANNEL(void);
 int64_t x4mfs_const_MFS_ID(void);
 int64_t x4mfs_const_MFS_FULL(void);
 int64_t x4mfs_const_MFS_LETTERBOX(void);
@@ -1778,6 +1783,7 @@ int64_t x4mfs_const_MFS_INSERT(void);
 int64_t x4mfs_const_MFS_RECOMPUTE(void);
 int64_t x4mfs_const_MFS_SELECT(void);
 int64_t x4mfs_const_MFS_KEY(void);
+int64_t x4mfs_const_MFS_CLIENT_KEY(void);
 int64_t x4mfs_const_MFS_RAISE(void);
 uint64_t x4mfs_layout_mfs_t(uint32_t index);
 uint64_t x4mfs_layout_mfs_fns(uint32_t index);
@@ -2245,6 +2251,7 @@ int64_t x4ulz_const_UL_OBSERVE(void);
 int64_t x4ulz_const_UL_BLOCK(void);
 int64_t x4ulz_const_UL_KEY(void);
 int64_t x4ulz_const_UL_CARGO(void);
+int64_t x4ulz_const_UL_TRADE(void);
 int64_t x4ulz_const_UL_BUILD(void);
 uint64_t x4ulz_layout_ul_row_t(uint32_t index);
 uint64_t x4ulz_layout_ul_caller_t(uint32_t index);
@@ -22089,6 +22096,16 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4hudev_const_HUDEV_FLIGHT_STARTED() != X4_RUST_CONST_BITS(HUDEV_FLIGHT_STARTED)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_FLIGHT_STARTED differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4hudev_const_HUDEV_FLIGHT_STOPPED() != X4_RUST_CONST_BITS(HUDEV_FLIGHT_STOPPED)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_FLIGHT_STOPPED differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4hudev_const_HUDEV_UI() != X4_RUST_CONST_BITS(HUDEV_UI)) {
         printf("rust shells: presentation/ui/hud_events: HUDEV_UI differs from C's\n");
         abort();
@@ -22619,6 +22636,21 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4mfs_const_MFS_KEY_LOCK_TARGET() != X4_RUST_CONST_BITS(MFS_KEY_LOCK_TARGET)) {
+        printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_KEY_LOCK_TARGET differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mfs_const_MFS_KEY_LETTERBOX() != X4_RUST_CONST_BITS(MFS_KEY_LETTERBOX)) {
+        printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_KEY_LETTERBOX differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mfs_const_MFS_KEY_SWITCH_CHANNEL() != X4_RUST_CONST_BITS(MFS_KEY_SWITCH_CHANNEL)) {
+        printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_KEY_SWITCH_CHANNEL differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4mfs_const_MFS_ID() != X4_RUST_CONST_BITS(MFS_ID)) {
         printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_ID differs from C's\n");
         abort();
@@ -22744,6 +22776,11 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4mfs_const_MFS_CLIENT_KEY() != X4_RUST_CONST_BITS(MFS_CLIENT_KEY)) {
+        printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_CLIENT_KEY differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4mfs_const_MFS_RAISE() != X4_RUST_CONST_BITS(MFS_RAISE)) {
         printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_RAISE differs from C's\n");
         abort();
@@ -22819,7 +22856,12 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
-    if (x4mfs_layout_mfs_fns(6u) != (uint64_t)(offsetof(mfs_fns, raise))) {
+    if (x4mfs_layout_mfs_fns(6u) != (uint64_t)(offsetof(mfs_fns, client_key))) {
+        printf("rust shells: presentation/ui/menus/md_fullscreen: mfs_fns: offsetof(mfs_fns, client_key) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4mfs_layout_mfs_fns(7u) != (uint64_t)(offsetof(mfs_fns, raise))) {
         printf("rust shells: presentation/ui/menus/md_fullscreen: mfs_fns: offsetof(mfs_fns, raise) differs\n");
         abort();
     }
@@ -26080,6 +26122,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ulz_const_UL_CARGO() != X4_RUST_CONST_BITS(UL_CARGO)) {
         printf("rust shells: presentation/ui/replay/ui_lazy: UL_CARGO differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_TRADE() != X4_RUST_CONST_BITS(UL_TRADE)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_TRADE differs from C's\n");
         abort();
     }
     ++checked;

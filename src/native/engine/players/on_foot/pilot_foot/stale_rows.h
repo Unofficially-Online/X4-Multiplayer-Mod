@@ -20,9 +20,7 @@ static void pfoot_stale_note(int opening, unsigned was, unsigned left, int seat,
     }
     char *const row = log->rows[log->count++];
     if (opening) {
-        const char *how = pstk_capture_slot < 2 ? "detect=1"
-                          : due                 ? "overrode=fp_request by=unstuck"
-                                                : "overrode=fp_request";
+        const char *how = due ? "overrode=fp_request by=unstuck" : "overrode=fp_request";
         snprintf(row, sizeof(log->rows[0]),
                  "K1_FP_STALE tick=%llu slot=%u count=%u left=%u "
                  "seat=%d talk=%d requested=%u %s",

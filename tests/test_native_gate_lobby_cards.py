@@ -328,6 +328,20 @@ class NativeForm(views.Views):
         drawn_empty = self.show(lua, g, views.state_of(empty_join, stamp=8))
         self.clean(g)
         self.assertTrue(any('Save (Export)' in t and 'Custom Game Editor' in t for t in drawn_empty.texts()))
+        # Continued saved game: joiner STILL sees Your start picker with 'None: keep saved ship'
+        cont_join = dict(join_row, slot=1,
+                         players=[{'slot': 1, 'name': 'ExHost', 'ready': True},
+                                  {'slot': 2, 'name': 'ReHost', 'host': True, 'ready': True}],
+                         slot_info=[{'slot': 1, 'last': 'ExHost', 'new': False, 'yours': True},
+                                    {'slot': 2, 'last': 'ReHost', 'new': False, 'yours': False}],
+                         game={'name': 'Rehosted', 'public': False, 'players_max': 2,
+                               'continued': True, 'card_rule': 'creative'})
+        drawn_cont = self.show(lua, g, views.state_of(cont_join, stamp=9))
+        self.clean(g)
+        self.assertIn('Your start', drawn_cont.texts())
+        dd_cont = next(c for c in drawn_cont.of_type('dropdown')
+                       if any(o.text == 'None: keep saved ship' for o in fake.lua_list(c.options)))
+        self.assertIsNotNone(dd_cont)
 
 
 for _name in [n for n in dir(page.Page) if n.startswith('test_')]:

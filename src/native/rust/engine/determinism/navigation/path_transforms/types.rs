@@ -9,23 +9,25 @@ use x4::{Address, AtomicI64, Cell};
 /// Links a live chain is followed at most.
 pub const DEPTH: usize = 32;
 /// Sites redirected: five pathing calls, the route calculator's two calls, the Steering step's two dock calls,
-/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, ChaseBehaviour's call, and
-/// AvoidanceCacheRefresh's three FrameTransform (`0x3df3f0`) calls.
-pub const SITES: usize = 19;
+/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, ChaseBehaviour's call,
+/// AvoidanceCacheRefresh's three FrameTransform (`0x3df3f0`) calls, and TargetPoint::GetTransformInSpace's call.
+pub const SITES: usize = 20;
 /// The route calculator's first call; it and the next are on the calculator's thread, outside any pass.
 pub const SITE_ROUTE: u32 = 5;
-/// The first dock site; sites from here on are the Steering step's, SteeringBehaviours', and AvoidanceCacheRefresh's.
+/// The first dock site; sites from here on are the Steering step's, SteeringBehaviours', AvoidanceCacheRefresh's,
+/// and TargetPoint::GetTransformInSpace's.
 pub const SITE_DOCK: u32 = 7;
 /// First AvoidanceCacheRefresh site (16..18: `avoid_fast`, `avoid_agent`, `avoid_neighbor`).
 pub const SITE_AVOID: u32 = 16;
 /// The formation call, whose calls of the window's ticks are rows.
 pub const SITE_FORMATION: u32 = 4;
-/// Inline published-parent walk hops replaced with live `[comp+0x70]` in AvoidanceCacheRefresh (`0xeaf660`).
-pub const AVOID_WALKS: usize = 4;
-/// Bytes of each AvoidanceCacheRefresh walk hop patch.
+/// Inline published-parent walk hops replaced with live `[comp+0x70]` in non-observe modes:
+/// 0..3 AvoidanceCacheRefresh (`0xeaf660`), 4..6 SplineCalculator::Run (`0xec0cb0`).
+pub const AVOID_WALKS: usize = 7;
+/// Bytes of each inline walk hop patch.
 pub const AVOID_WALK_BYTES: usize = 12;
 
-/// One inline published-parent walk hop patch in AvoidanceCacheRefresh.
+/// One inline published-parent walk hop patch in AvoidanceCacheRefresh or SplineCalculator::Run.
 pub struct AvoidWalkPatch {
     /// 9.00 canonical RVA of `shl reg, 7; mov dst, [idx+base+0xe0]`.
     pub rva: u32,
@@ -35,7 +37,7 @@ pub struct AvoidWalkPatch {
     pub patched: [u8; AVOID_WALK_BYTES],
 }
 
-/// AvoidanceCacheRefresh's four published-parent walk hops (ship walk + Gravidar neighbor walk).
+/// Inline published-parent walk hops: AvoidanceCacheRefresh (4) + SplineCalculator::Run (3).
 pub const AVOID_WALK_PATCHES: [AvoidWalkPatch; AVOID_WALKS] = [
     AvoidWalkPatch {
         rva: 0x00ea_fc2b,
@@ -57,6 +59,21 @@ pub const AVOID_WALK_PATCHES: [AvoidWalkPatch; AVOID_WALKS] = [
         original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
+    AvoidWalkPatch {
+        rva: 0x00ec_0ef2,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ec_12e2,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x4a, 0x8b, 0x9c, 0x28, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x49, 0x8b, 0x5d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00ec_1322,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
 ];
 
 /// AvoidanceCacheRefresh fast-path `call 0x3df3f0` (`0xeafa98`).
@@ -65,6 +82,8 @@ static AVOID_FAST_SITE: Site = Site::new(0x00ea_fa98, &[], None, 0x003d_f3f0, Si
 static AVOID_AGENT_SITE: Site = Site::new(0x00eb_0193, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
 /// AvoidanceCacheRefresh rebuild non-agent Gravidar neighbor `call 0x3df3f0` (`0xeb0247`).
 static AVOID_NEIGHBOR_SITE: Site = Site::new(0x00eb_0247, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
+/// TargetPoint::GetTransformInSpace `call 0x3dde10` (`0xa30e32`, called by PathPass & SteeringFlightControlModel).
+static TARGET_POINT_SITE: Site = Site::new(0x00a3_0e32, &[], None, 0x003d_de10, SiteKind::Call, 0);
 /// Rows kept in the ring.
 pub const RING: usize = 4096;
 /// Rows written in one tick at most.
@@ -209,6 +228,7 @@ pub const SITE_CALLS: [SiteCall; SITES] = [
     SiteCall { site: &AVOID_FAST_SITE, name: "avoid_fast", is_frame: true },
     SiteCall { site: &AVOID_AGENT_SITE, name: "avoid_agent", is_frame: true },
     SiteCall { site: &AVOID_NEIGHBOR_SITE, name: "avoid_neighbor", is_frame: true },
+    SiteCall { site: &TARGET_POINT_SITE, name: "target_point", is_frame: false },
 ];
 
 /// One call of a site as X4 made it: GetWorldTransform-like (a, out, b, flag); `out` is 16 floats.

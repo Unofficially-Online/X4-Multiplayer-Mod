@@ -14,8 +14,8 @@
 #include <string.h>
 #include "core/sha256.h"
 
-#define WORLD_DIGEST_CACHE_SLOTS 16384u
-#define WORLD_DIGEST_CACHE_MAX_INPUT 128u
+#define WORLD_DIGEST_CACHE_SLOTS 65536u
+#define WORLD_DIGEST_CACHE_MAX_INPUT 256u
 _Static_assert((WORLD_DIGEST_CACHE_SLOTS & (WORLD_DIGEST_CACHE_SLOTS - 1u)) == 0,
                "digest cache slot count must be a power of two");
 

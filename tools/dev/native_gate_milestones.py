@@ -426,9 +426,9 @@ def check_continue(block):
             wares = slot.get(part) or []
             if not isinstance(wares, list) or len(wares) > CONTINUE_WARES or not all(isinstance(w, str) and WARE.fullmatch(w) for w in wares)                     or len(set(wares)) != len(wares):
                 raise MilestoneError(f'continue: slot {k}: {part}')
-    late = block.get('late')   # new players of this session (src/lockstep/launcher/milestone.py late_slots): no row, no hull saved
+    late = block.get('late')   # new or custom-start-replaced players of this session (milestone.py): no row, no hull saved
     if late is not None and not (isinstance(late, list) and late and late == sorted(set(late)) and all(
-            type(k) is int and 3 <= k <= MAX_SLOTS for k in late) and not set(map(str, late)) & set(slots)):
+            type(k) is int and 1 <= k <= MAX_SLOTS for k in late) and not set(map(str, late)) & set(slots)):
         raise MilestoneError('continue: late')
     fresh = block.get('fresh')   # slots open in the session that saved and never joined: their stories begin in this one
     if fresh is not None and not (isinstance(fresh, list) and fresh and fresh == sorted(set(fresh)) and all(

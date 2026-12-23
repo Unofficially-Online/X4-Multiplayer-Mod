@@ -74,6 +74,7 @@
 #define MFS_KEY 0x10f2180u /* the cutscene's keys' handler (id) */
 #define MFS_KEY_SIZE 0x54eu /* with its two jump tables */
 #define MFS_KEY_SHA "5aefe6a2051cfe0e200d4272c180ae4e41da5f1b9e279ed425c0bd07275b6cc7"
+#define MFS_CLIENT_KEY 0x122c070u /* GameClient::OnInputAction: handles 0x163 and 0x169 (cinematic camera signals) */
 #define MFS_STOP_FIRST 0x10f1800u /* stop the first abortable cutscene (+0x4ed) of the list */
 #define MFS_STOP_FIRST_SIZE 0xb1u
 #define MFS_STOP_FIRST_SHA "873182c2870bfb0e958db5f83630a71b4b4c2b243699b21eb6b4a7b19ba9ed08"
@@ -88,6 +89,9 @@
 #define MFS_ABORTABLE 0x4edu
 #define MFS_KEY_STOP 0xa5
 #define MFS_KEY_MAP 0x71
+#define MFS_KEY_LOCK_TARGET 0x163
+#define MFS_KEY_LETTERBOX 0x164
+#define MFS_KEY_SWITCH_CHANNEL 0x169
 #define MFS_MAX 16u
 #define MFS_CAMERAS 16u
 #define MFS_LIST_MAX 256u
@@ -105,6 +109,7 @@ typedef struct {
     mfs_recompute_fn recompute;
     mfs_select_fn select;
     mfs_key_fn key;
+    mfs_key_fn client_key;
     mfs_raise_fn raise;
 } mfs_fns;
 /* X4's instructions at the end's two sites, and the pieces of our stub there. */
@@ -114,8 +119,9 @@ static const unsigned char mfs_done_head[7] = {0x49, 0x89, 0xbf, 0x50,
 static const unsigned char mfs_leave_load[3] = {0x4c, 0x89, 0xf9}; /* mov rcx,r15: the cutscene */
 /* The end's stub tail: test al,al; jnz over X4's mov edx,2 and the jump back, to the jump past the block. */
 static const unsigned char mfs_leave_tail[9] = {0x84, 0xc0, 0x75, 0x13, 0xba, 0x02, 0x00, 0x00, 0x00};
-/* The ids X4's cutscene key handler takes: the map key, Escape, the letterbox, the cinematic camera. */
-static const uint16_t mfs_key_ids[] = {0x71, 0xa5, 0x164, 0x165, 0x166, 0x167, 0x168, 0x16a};
+/* The ids X4's cutscene and cinematic-camera handlers take: the map key, Escape, target lock, letterbox,
+ * the cinematic camera's four channels, switch channel and channel lock. */
+static const uint16_t mfs_key_ids[] = {0x71, 0xa5, 0x163, 0x164, 0x165, 0x166, 0x167, 0x168, 0x169, 0x16a};
 /* One scene: a full-screen cutscene with its owner and the cameras hidden here. */
 typedef struct {
     unsigned char *cutscene;

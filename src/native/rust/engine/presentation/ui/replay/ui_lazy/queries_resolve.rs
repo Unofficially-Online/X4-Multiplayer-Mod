@@ -6,7 +6,9 @@ use x4::{Address, os};
 use super::c_api;
 use super::callers_count::count_caller;
 use super::state::{STATE, bump};
-use super::types::{BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO};
+use super::types::{
+    BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_TRADE,
+};
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
 /// 1 for a UI query that is skipped; 0: run natively (C's order of reads, counters and rows).
@@ -64,8 +66,7 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
         return false;
     }
     // A replayed call that forces the update, or reaches a container's builds, is a simulation step.
-    if ((target == TARGET_CARGO && a2 & FORCE_BYTE != 0) || target == TARGET_BUILD) && c_api::replaying() != 0
-    {
+    if is_replayed_step(target, a1, a2) && c_api::replaying() != 0 {
         STATE.replayed.bump();
         if window {
             c_api::record(target, container, &chain, false, true, a1, a2, c_api::state_of(target, container));
@@ -79,6 +80,13 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
     }
     c_api::record(target, container, &chain, block, true, a1, a2, c_api::state_of(target, container));
     block
+}
+
+/// Whether a replayed UI call is a simulation step rather than a passive UI query.
+fn is_replayed_step(target: u32, a1: u64, a2: u64) -> bool {
+    (target == TARGET_CARGO && a2 & FORCE_BYTE != 0)
+        || (target == TARGET_TRADE && a1 & FORCE_BYTE != 0)
+        || target == TARGET_BUILD
 }
 
 /// Return the cached capacity only when X4 considers it current. The kept detour computes
@@ -112,5 +120,24 @@ mod capacity_tests {
         for value in [0, 17, u32::MAX] {
             assert_eq!(cached_capacity(Some(0), || Some(value)), u64::from(value));
         }
+    }
+
+    /// Replayed forced cargo/trade updates and build updates run as simulation steps; unforced ones stay blocked.
+    #[test]
+    fn replayed_step_targets_and_force_flags() {
+        assert!(is_replayed_step(TARGET_CARGO, 0, 1));
+        assert!(!is_replayed_step(TARGET_CARGO, 1, 0));
+        assert!(!is_replayed_step(TARGET_CARGO, 0, 0x100));
+
+        assert!(is_replayed_step(TARGET_TRADE, 1, 0));
+        assert!(!is_replayed_step(TARGET_TRADE, 0, 1));
+        assert!(!is_replayed_step(TARGET_TRADE, 0x100, 0));
+
+        assert!(is_replayed_step(TARGET_BUILD, 0, 0));
+        assert!(is_replayed_step(TARGET_BUILD, 0, 1));
+
+        // Units (2) and map (4) are never treated as replayed steps.
+        assert!(!is_replayed_step(2, 1, 1));
+        assert!(!is_replayed_step(4, 1, 1));
     }
 }

@@ -9,7 +9,7 @@ use x4::data::{
 use x4::{Address, CText, Component, image};
 
 use super::state::STATE;
-use super::types::{HINT_BYTES, HINT_MISSION, KINDS, SHIP, WEAPONS};
+use super::types::{FLIGHT_STARTED, FLIGHT_STOPPED, HINT_BYTES, HINT_MISSION, KINDS, SHIP, WEAPONS};
 use super::{event_apply, lua_export, mission_apply, pins_verify, status_write};
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS).
@@ -182,7 +182,7 @@ x4::c_api! {
         hudev_checked: c_int = STATE.checked;
         hudev_ok: c_int = STATE.ok;
         hudev_why: CText = STATE.why;
-        hudev_raised: [u64; 4] = STATE.raised;
+        hudev_raised: [u64; 6] = STATE.raised;
         hudev_refused: u64 = STATE.refused;
         hudev_own_slot_test: Option<extern "C" fn() -> c_int> = STATE.own_slot_test;
         hudev_controller_test: Option<extern "C" fn() -> Opaque> = STATE.controller_test;
@@ -226,6 +226,8 @@ x4::c_api! {
         HUDEV_KINDS = KINDS;
         HUDEV_WEAPONS = WEAPONS;
         HUDEV_SHIP = SHIP;
+        HUDEV_FLIGHT_STARTED = FLIGHT_STARTED;
+        HUDEV_FLIGHT_STOPPED = FLIGHT_STOPPED;
         HUDEV_UI = game_client::global::INSTANCE.rva;
         HUDEV_UI_CELL = x4::data::game_client::UI_CONTROLLER_CELL;
         HUDEV_HINT_SIZE = HINT_BYTES;

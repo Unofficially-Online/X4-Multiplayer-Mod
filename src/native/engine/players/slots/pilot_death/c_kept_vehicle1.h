@@ -72,11 +72,8 @@ static int pveh_adopt(uint64_t tick, unsigned char *controller) {
 
 /* ---- Slot 1 out of its suit ---- */
 
-#ifndef X4MP_RUST_PILOT_DEATH
 /* The suit gone or left while X4's player lives: X4 teleported it into a ship. The life asked is the Player
- * entity's, not the controller's object, which is none exactly then. */
-static const unsigned char *pveh_player_test; /* tests: in place of X4's player */
-#endif
+ * entity's, not the controller's object, which is none exactly then. (pveh_player_test lives in c_shared.h.) */
 /* X4's entry from a docked suit stands the player in the ship the suit docked at: that ship is slot 1's from
  * there on, as after a stand-up. It is the player's first ancestor of the ship class, asked again every pass
  * for PVEH_WINDOW ticks after the suit was left. Events left1, aboard1. */

@@ -1754,7 +1754,11 @@ static void test_pilot_slots_post(void) {
 }
 /* The HUD's flight control events (phud_*): X4's two dispatch functions and the UI listeners' typed handlers as far as
  * the module sees them. */
-static unsigned test_phud_passed[2], test_phud_handled[2];
+static unsigned test_phud_passed[2], test_phud_handled[2], test_phud_fallback_hits[2];
+static int test_phud_fallback(unsigned which) {
+    ++test_phud_fallback_hits[which ? 1 : 0];
+    return 1;
+}
 static void test_phud_pass_started(void *e, void *l, void *s, double t) {
     (void)e;
     (void)l;
@@ -4468,17 +4472,25 @@ static void test_pilot_slots(void) {
             assert(events && !strcmp(events, "live:2"));
         }
         pdeath_suit = 0;
-        /* The player killed some other way: X4's game over never runs; the session stops, named (163). */
+        /* The player killed some other way: X4's game over never runs and the session does NOT stop;
+         * the guard flags slot 1 so the next pass transitions cleanly into the normal pilot_death respawn. */
         {
             void (*guard)(void) = (void (*)(void))(pslot_page + PDEATH_STUB);
             guard();
-            assert(pdeath_game_overs == 1 && pdeath_failed && pnat_failed &&
-                   pilot_stop_reason() == PDEATH_STOP_REASON);
-            assert(!TEST_PDEATH_PASS(58, controller) && !strcmp(pnat_stage, "player_killed"));
+            assert(pdeath_game_overs == 1 && !pdeath_failed && !pnat_failed &&
+                   (pdeath_player_killed_mask & 1) != 0);
+            assert(TEST_PDEATH_PASS(58, controller) && !pdeath_failed && !pnat_failed &&
+                   pdeath_dead == 1 && pilot_slots[0].dead && pdeath_slots[0].deaths == 2 &&
+                   pdeath_slots[0].no_stay == 1 && pdeath_slots[0].create_tick == 63 &&
+                   pdeath_slots[0].seat_tick == 78);
+            {
+                const char *events = pdeath_take_events();
+                assert(events && !strcmp(events, "die:1"));
+            }
             char row[4096];
             assert(pdeath_status(row, sizeof(row)) &&
                    strstr(row,
-                          " death=failed death_why=player_killed dead=0 delay=5 suit=0 guard=1 game_overs=1 seats=1/1 d1=0/1/1/15 d2=0/3/2/37"));
+                          " death=dead death_why=- dead=1 delay=5 suit=0 guard=1 game_overs=1 seats=1/1 d1=1/2/1/58 d2=0/3/2/37"));
         }
         /* At the end the call is X4's again. */
         pdeath_restore();
@@ -4755,6 +4767,50 @@ static void test_pilot_slots(void) {
         *(void **)ui_started = plain;
         phud_edge(2, 1, 5.0);
         assert(test_phud_handled[1] == 1 && !phud_listeners[1][0]); /* gone: dropped */
+        /* Fallback when no listener was ever noted (R-UWGA: Player 1 never triggered flightControlStarted)
+         * or after a UI reload dropped the old listener: queues the named Lua event on X4's UI controller. */
+        memset(phud_listeners, 0, sizeof(phud_listeners));
+        memset(test_phud_fallback_hits, 0, sizeof(test_phud_fallback_hits));
+        phud_fallback_test = test_phud_fallback;
+        phud_delivered = 0;
+        phud_recent_n = 0;
+        phud_edge(2, 1, 6.0);
+        assert(test_phud_fallback_hits[1] == 1 && !test_phud_fallback_hits[0] && phud_delivered == 1 &&
+               phud_recent_n == 1 && phud_recent[0].which == 1);
+        phud_edge(2, 0, 7.0);
+        assert(test_phud_fallback_hits[1] == 1 && test_phud_fallback_hits[0] == 1 && phud_delivered == 2 &&
+               phud_recent_n == 2 && phud_recent[1].which == 0);
+        /* Valid noted listener takes precedence (no redundant fallback raise). */
+        *(void **)ui_started = region + PHUD_STARTED_UI;
+        phud_listeners[1][0] = ui_started;
+        phud_edge(2, 1, 8.0);
+        assert(test_phud_handled[1] == 2 && test_phud_fallback_hits[1] == 1 && phud_delivered == 3);
+        /* After a UI reload invalidates the noted listener, it is dropped and the fallback delivers. */
+        *(void **)ui_started = plain;
+        phud_edge(2, 1, 9.0);
+        assert(!phud_listeners[1][0] && test_phud_handled[1] == 2 && test_phud_fallback_hits[1] == 2 &&
+               phud_delivered == 4);
+        /* Off-UI-thread (simulation thread) fallback latches pending for ui_thread drain, and direct
+         * listener delivery clears any older latched pending state. */
+        phud_fallback_test = NULL;
+        phud_fallback_clear();
+        {
+            const DWORD saved_ui = ui_thread;
+            const int saved_active = stats.active;
+            stats.active = 1;
+            ui_thread = GetCurrentThreadId() + 1;
+            phud_edge(2, 1, 10.0);
+            assert(phud_fallback_pending == 2 && phud_delivered == 4);
+            phud_edge(2, 0, 11.0);
+            assert(phud_fallback_pending == 1 && phud_delivered == 4);
+            *(void **)ui_started = region + PHUD_STARTED_UI;
+            phud_listeners[1][0] = ui_started;
+            phud_edge(2, 1, 12.0);
+            assert(phud_fallback_pending == 0 && test_phud_handled[1] == 3 && phud_delivered == 5);
+            ui_thread = saved_ui;
+            stats.active = saved_active;
+        }
+        phud_fallback_clear();
         phud_original[0] = was0;
         phud_original[1] = was1;
         phud_installed = was_installed;

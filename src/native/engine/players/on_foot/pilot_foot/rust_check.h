@@ -101,6 +101,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_stale_on), int), "c
 _Static_assert(_Generic(&(pfoot_stale_on), volatile int *: 1, default: 0) == 0, "c_api.rs state pfoot_stale_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_unstuck_due), int), "c_api.rs state pfoot_unstuck_due: not the C type");
 _Static_assert(_Generic(&(pfoot_unstuck_due), volatile int *: 1, default: 0) == 0, "c_api.rs state pfoot_unstuck_due: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_load_enabled), int), "c_api.rs state pfoot_load_enabled: not the C type");
+_Static_assert(_Generic(&(pfoot_load_enabled), volatile int *: 1, default: 0) == 0, "c_api.rs state pfoot_load_enabled: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_stale_episodes), volatile int64_t), "c_api.rs state pfoot_stale_episodes: not the C type");
 _Static_assert(_Generic(&(pfoot_stale_episodes), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfoot_stale_episodes: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfoot_stale_passes), volatile int64_t), "c_api.rs state pfoot_stale_passes: not the C type");

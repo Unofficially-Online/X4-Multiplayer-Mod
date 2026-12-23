@@ -21,6 +21,8 @@ static void pres_ui_move_scoped(void *self) {
     ophud_in_ui = 1;
     /* before the scope, as slot 10 orders them: the poses, the camera bank, then the presentation */
     ophud_enter();
+    /* drain any flight-control HUD fallback latched on main_thread before X4's UI processes its queue */
+    phud_fallback_drain();
     if (!pres_enter()) {
         fpres_view_mark(stats.slot); /* this client's company view in a frame without the scope */
         __try {

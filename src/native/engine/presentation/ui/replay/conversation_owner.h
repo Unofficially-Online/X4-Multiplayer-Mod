@@ -138,8 +138,14 @@ static __attribute__((unused)) int cvo_take(unsigned slot, uint64_t tick) {
 /* A choice wheel removes only its own player's local walking controls. */
 static int cvo_own_choices(unsigned slot) {
     int state = -1, current = 0;
-    return slot >= 2 && cvo_armed && cvo_owner == slot && cvo_state && cvo_state(&state, &current) &&
-           state == 5 && current;
+    return slot && cvo_armed && (cvo_owner == slot || (slot == 1 && !cvo_owner)) && cvo_state &&
+           cvo_state(&state, &current) && state == 5 && current;
+}
+/* This client's own active speech or choice wheel legitimately holds one first-person count. */
+static int cvo_own_speaking(unsigned slot) {
+    int state = -1, current = 0;
+    return slot && cvo_armed && (cvo_owner == slot || (slot == 1 && !cvo_owner)) && cvo_state &&
+           cvo_state(&state, &current) && current && state >= 3 && state <= 5;
 }
 static int uimis_conv_state(int *state, int *current);
 static int cvo_other_speaking(unsigned slot) {

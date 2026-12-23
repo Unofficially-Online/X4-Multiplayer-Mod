@@ -75,9 +75,29 @@ fn current_state() -> Option<i32> {
     (read(&mut state, &mut current) != 0 && current != 0).then_some(state)
 }
 
-/// A guest's own choices need the pointer, even if that player is still walking.
+/// Pure decision for whether `slot` owns the active conversation at `state` (choices=5, speech=3..=5).
+fn owns_conversation_state(armed: bool, owner: u32, slot: u32, state: Option<i32>, choices_only: bool) -> bool {
+    if !armed || slot == 0 {
+        return false;
+    }
+    if owner != slot && !(slot == 1 && owner == 0) {
+        return false;
+    }
+    match state {
+        Some(5) => true,
+        Some(3..=4) => !choices_only,
+        _ => false,
+    }
+}
+
+/// A player's own choices need the pointer, even if that player is still walking.
 pub fn own_choices(slot: u32) -> bool {
-    slot >= 2 && owner_now() == slot && current_state() == Some(5)
+    owns_conversation_state(STATE.armed.get() != 0, STATE.owner.get(), slot, current_state(), true)
+}
+
+/// This client's own active speech or choice wheel legitimately holds one first-person count.
+pub fn own_speaking(slot: u32) -> bool {
+    owns_conversation_state(STATE.armed.get() != 0, STATE.owner.get(), slot, current_state(), false)
 }
 
 /// Ignore the input hold of another player's active speech or choices only.
@@ -206,7 +226,26 @@ pub fn look_guard() {
 
 #[cfg(test)]
 mod end_tests {
-    use super::{blocks_stand_decision, end_scope};
+    use super::{blocks_stand_decision, end_scope, owns_conversation_state};
+
+    /// Slot 1 owns explicit slot-1 and unowned MD conversations; guests only own their own slot.
+    #[test]
+    fn own_conversation_state_guards_speech_and_choices() {
+        assert!(owns_conversation_state(true, 1, 1, Some(4), false));
+        assert!(!owns_conversation_state(true, 1, 1, Some(4), true));
+        assert!(owns_conversation_state(true, 1, 1, Some(5), true));
+        assert!(owns_conversation_state(true, 0, 1, Some(4), false));
+        assert!(owns_conversation_state(true, 0, 1, Some(5), true));
+        assert!(!owns_conversation_state(true, 0, 2, Some(4), false));
+        assert!(!owns_conversation_state(true, 2, 1, Some(4), false));
+        assert!(owns_conversation_state(true, 2, 2, Some(3), false));
+        assert!(owns_conversation_state(true, 2, 2, Some(4), false));
+        assert!(!owns_conversation_state(true, 2, 2, Some(4), true));
+        assert!(owns_conversation_state(true, 2, 2, Some(5), true));
+        assert!(!owns_conversation_state(true, 2, 2, Some(1), false));
+        assert!(!owns_conversation_state(true, 2, 2, None, false));
+        assert!(!owns_conversation_state(false, 1, 1, Some(5), true));
+    }
 
     /// A menu cancel enters the guest's scope only when the UI has no other scope.
     #[test]

@@ -17,6 +17,9 @@ pub extern "C" fn spare_query(component: Address) -> c_int {
 
 /// Whether X4 spares `component`; the bodies of a dying seat ship or room taken off first (pfbody_kill_query).
 pub fn spare(component: Address) -> bool {
+    if !component.is_null() && c_api::death_kill_guard(component) != 0 {
+        return true;
+    }
     let mask = STATE.mask.get();
     // The room a walking slot went to is being killed: its pointer home (no pose change: that room goes).
     let mut k = 2;

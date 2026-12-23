@@ -29,6 +29,12 @@ static int phud_installed, phud_state = -1; /* the own slot's last replayed edge
 static void *phud_listeners[2][PHUD_LISTENERS]; /* [0] stopped, [1] started */
 static volatile LONG64 phud_seen, phud_kept, phud_delivered, phud_faults;
 static phud_dispatch_fn phud_original[2]; /* the two dispatch functions (tests set their own) */
+typedef int (*phud_fallback_fn)(unsigned which);
+static phud_fallback_fn phud_fallback_test; /* tests: in place of hudev_raise fallback */
+/* Pending fallback event from simulation thread (main_thread != ui_thread): 0 none, 1 stopped, 2 started.
+ * Drained on ui_thread before X4's UI controller move (pilot_present/entries.h) so hudev_raise runs on
+ * ui_thread without touching UI-thread state from main_thread. */
+static volatile LONG phud_fallback_pending;
 /* The last PHUD_RECENT deliveries (status hud_last=, newest first: started 1 or stopped 0 @ tick). */
 #define PHUD_RECENT 4u
 static struct {
@@ -36,6 +42,48 @@ static struct {
     uint64_t tick;
 } phud_recent[PHUD_RECENT];
 static unsigned phud_recent_n;
+static void phud_record_delivery(unsigned which) {
+    phud_recent[phud_recent_n % PHUD_RECENT].which = which;
+    phud_recent[phud_recent_n % PHUD_RECENT].tick = stats.issued;
+    ++phud_recent_n;
+}
+/* Fallback when no UI listener has been captured for this event class (e.g. Player 1 never
+ * entered/exited flight control after phud_install, or a UI reload dropped the old listener):
+ * queue the named Lua event directly on X4's UI controller (presentation/ui/hud_events.h). */
+static int hudev_raise(int kind); /* presentation/ui/hud_events.h, behind this file */
+static void phud_fallback_clear(void) {
+    InterlockedExchange(&phud_fallback_pending, 0);
+}
+static int phud_fallback_raise(unsigned which) {
+    if (phud_fallback_test) {
+        return phud_fallback_test(which);
+    }
+    if (!stats.active) {
+        return 0;
+    }
+    if (GetCurrentThreadId() != ui_thread) {
+        InterlockedExchange(&phud_fallback_pending, (LONG)(which + 1u));
+        return 0;
+    }
+    return hudev_raise(which ? 4 : 5); /* HUDEV_FLIGHT_STARTED / HUDEV_FLIGHT_STOPPED */
+}
+static void phud_fallback_drain(void) {
+    if (!phud_fallback_pending || !stats.active || GetCurrentThreadId() != ui_thread) {
+        return;
+    }
+    const LONG pending = InterlockedExchange(&phud_fallback_pending, 0);
+    if (pending != 1 && pending != 2) {
+        return;
+    }
+    const unsigned which = (unsigned)(pending - 1);
+    if (hudev_raise(which ? 4 : 5)) {
+        InterlockedIncrement64(&phud_delivered);
+        phud_record_delivery(which);
+    } else {
+        /* X4's UI temporarily refused events (e.g. loading): keep latest pending if nothing newer arrived. */
+        InterlockedCompareExchange(&phud_fallback_pending, pending, 0);
+    }
+}
 
 /* ---- A slot's ship docks ---- */
 

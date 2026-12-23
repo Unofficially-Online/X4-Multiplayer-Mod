@@ -137,6 +137,9 @@ pub fn board(slot: u32) -> bool {
     if !seat_untaken(slot, home, room) {
         return false;
     }
+    // Clear the transient docked/post flags before entering slot k's scope so pslot_post_enter_cell
+    // does not claim the ship's pilot post while the hired NPC captain occupies the pilot chair.
+    c_api::clear_slot_post(slot);
     if c_api::slot_enter(slot) == 0 {
         return refuse(CText::of(c"board_scope"));
     }
@@ -155,6 +158,9 @@ pub fn board(slot: u32) -> bool {
             c_api::call_room_handler(player, player, now, room, place);
         })
         .is_err();
+        if !fault {
+            c_api::body_park_in(slot, room, -1);
+        }
     }
     let left = c_api::slot_leave(slot) != 0;
     if !stood {

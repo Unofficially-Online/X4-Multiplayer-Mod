@@ -27,7 +27,7 @@ static int lua_pilot_foot_menus(lua_State *L) {
     }
     return 1;
 }
-/* A guest can request one refresh after the chat closes. */
+/* Any player can request one refresh after the chat closes. */
 static int lua_pilot_unstuck(lua_State *L) {
     char out[128];
     const unsigned k = pstk_capture_slot;
@@ -37,9 +37,7 @@ static int lua_pilot_unstuck(lua_State *L) {
     }
     const int walks = k >= 2 ? pfoot_own_walking() : (pfoot_state == PFOOT_WALKING);
     InterlockedIncrement64(&pfoot_unstuck_calls);
-    if (k >= 2) {
-        pfoot_unstuck_due = 1;
-    }
+    pfoot_unstuck_due = 1;
     snprintf(out, sizeof(out), "slot=%u walks=%d choices=%d count=%u requested=%u", k, walks,
              cvo_own_choices(k), *(volatile uint32_t *)(X4B(pnat_base, PFOOT_COUNTER)),
              (unsigned)pfoot_request_byte());

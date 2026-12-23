@@ -11,15 +11,18 @@ use x4::{Address, CText, image, pin_ok};
 
 use super::active_apply;
 use super::c_api::{self, image_base};
+use super::faction_apply;
 use super::frames_resolve;
 use super::hooks_restore;
 use super::roots_latch::{CreateFn, create_hook};
 use super::state::{STATE, count};
 use super::types::{
-    CALL_OPCODE, CREATE_NO_PARENT, CREATE_SITES, CREATE_STUB_ROOM, PAGE_BYTES, REACH_MARGIN,
-    REMOVE_NOTIFY_ARGUMENT, REMOVE_NOTIFY_SITE, REMOVE_NOTIFY_STUB, REMOVE_NOTIFY_TARGET, SCHED_BRANCH,
-    SCHED_BRANCH_STUB_BYTES, SCHED_BRANCH_STUB_ROOM, SCHED_CALL_STUB_ROOM, SCHED_CUE_ARGUMENT, SCHED_SITES,
-    SCHED_STUBS, SITE_BYTES,
+    CALL_OPCODE, CREATE_NO_PARENT, CREATE_SITES, CREATE_STUB_ROOM, FACTION_CONST_ARGUMENT,
+    FACTION_CONST_SITE, FACTION_CONST_STUB, FACTION_CONST_TARGET, FACTION_EXPR_BACK, FACTION_EXPR_BYTES,
+    FACTION_EXPR_ORIGINAL, FACTION_EXPR_SITE, FACTION_EXPR_STUB, FACTION_EXPR_STUB_BYTES,
+    FACTION_EXPR_STUB_ROOM, FACTION_VALUE_TAG, PAGE_BYTES, REACH_MARGIN, REMOVE_NOTIFY_ARGUMENT,
+    REMOVE_NOTIFY_SITE, REMOVE_NOTIFY_STUB, REMOVE_NOTIFY_TARGET, SCHED_BRANCH, SCHED_BRANCH_STUB_BYTES,
+    SCHED_BRANCH_STUB_ROOM, SCHED_CALL_STUB_ROOM, SCHED_CUE_ARGUMENT, SCHED_SITES, SCHED_STUBS, SITE_BYTES,
 };
 
 /// `U::Mission::NotifyRemoved(mission, kind, text, is_active)`.
@@ -34,6 +37,114 @@ extern "C" fn remove_notify_hook(mission: Address, kind: u32, text: Address, is_
     let native: RemoveNotifyFn =
         image::address(REMOVE_NOTIFY_TARGET).as_c_fn().expect("U::Mission::NotifyRemoved");
     native(mission, kind, text, is_active);
+}
+
+/// `Scripts::Value::Copy(out, src)`.
+type ValueCopyFn = extern "C" fn(Address, Address);
+/// Expression literal faction-pointer resolver.
+type FactionLiteralFn = extern "C" fn(usize) -> usize;
+
+/// Rewrite a constant-folded `faction.player` literal pushed inside `Scripts::Expression_Evaluate`.
+extern "C" fn faction_literal_hook(value: usize) -> usize {
+    faction_apply::faction_literal(value)
+}
+
+/// Wrap `Scripts::Value_Evaluate`'s constant copy (`Value::Copy`) to substitute `faction.player` in split-company
+/// slot 2..N mission scopes.
+extern "C" fn faction_const_copy_hook(out: Address, src: Address) {
+    let native: ValueCopyFn = image::address(FACTION_CONST_TARGET).as_c_fn().expect("Value::Copy");
+    native(out, src);
+    if !out.is_null() && out.load_plain::<u32>() == FACTION_VALUE_TAG {
+        let current = out.offset(8).load_plain::<usize>();
+        let resolved = faction_apply::faction_literal(current);
+        if resolved != current {
+            out.offset(8).store_plain(resolved);
+        }
+    }
+}
+
+/// Encoded stub for `Scripts::Expression_Evaluate`'s literal push (`0xc97e26`): fast inline tag test (`0x49`),
+/// only calling `faction_literal_hook` for faction-typed literals.
+fn faction_expr_stub_bytes() -> [u8; FACTION_EXPR_STUB_BYTES] {
+    let back = image::address(FACTION_EXPR_BACK).value() as u64;
+    let hook = Code::of::<FactionLiteralFn>(faction_literal_hook).address().value() as u64;
+    let mut stub = [0u8; FACTION_EXPR_STUB_BYTES];
+    // mov eax, [rdi]; mov [r14], eax; mov rcx, [rdi+8]; cmp eax, 0x49; je +0x12
+    stub[..14].copy_from_slice(&[
+        0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b, 0x4f, 0x08, 0x83, 0xf8, FACTION_VALUE_TAG as u8, 0x74,
+        0x12,
+    ]);
+    // fast path: mov [r14+8], rcx; jmp back
+    stub[14..18].copy_from_slice(&[0x49, 0x89, 0x4e, 0x08]);
+    stub[18..32].copy_from_slice(&absolute_jump(back));
+    // slow path (tag == 0x49): mov rax, hook; call rax; mov [r14+8], rax; mov eax, 0x49; jmp back
+    stub[32..34].copy_from_slice(&[0x48, 0xb8]);
+    stub[34..42].copy_from_slice(&hook.to_le_bytes());
+    stub[42..44].copy_from_slice(&[0xff, 0xd0]);
+    stub[44..48].copy_from_slice(&[0x49, 0x89, 0x46, 0x08]);
+    stub[48..53].copy_from_slice(&[0xb8, FACTION_VALUE_TAG as u8, 0x00, 0x00, 0x00]);
+    stub[53..67].copy_from_slice(&absolute_jump(back));
+    stub
+}
+
+/// Optional install of the constant-folded `faction.player` hooks (`Expression_Evaluate` + `Value_Evaluate`)
+/// on `mpp_page`.
+fn faction_literal_install() {
+    let Some(page) = c_api::page() else {
+        return;
+    };
+    if STATE.faction_expr_installed.get() == 0 && image::bytes_are(FACTION_EXPR_SITE, &FACTION_EXPR_ORIGINAL) {
+        let stub = faction_expr_stub_bytes();
+        let ok = page.write(|code| {
+            code.fill_int3(FACTION_EXPR_STUB, FACTION_EXPR_STUB_ROOM) && code.copy(FACTION_EXPR_STUB, &stub)
+        }) && patch::add_unwind(
+            image_base(),
+            c"mission_owners faction_expr",
+            STATE.page.get().offset(FACTION_EXPR_STUB as usize),
+            FACTION_EXPR_STUB_ROOM,
+            FACTION_EXPR_SITE,
+            &[],
+        );
+        if ok {
+            let at = image::address(FACTION_EXPR_SITE);
+            let to = page.address_at(FACTION_EXPR_STUB).expect("faction_expr stub");
+            let jmp = patch::jump_bytes(patch::rel32(at, to));
+            let mut patched = [0x90u8; FACTION_EXPR_BYTES];
+            patched[..SITE_BYTES].copy_from_slice(&jmp);
+            STATE.faction_expr_original.set(FACTION_EXPR_ORIGINAL);
+            STATE.faction_expr_patched.set(patched);
+            if patch::write_code(at, &patched) {
+                STATE.faction_expr_installed.set(1);
+            }
+        }
+    }
+    if STATE.faction_const_installed.get() == 0 {
+        let at = image::address(FACTION_CONST_SITE);
+        let mut bytes = [0u8; SITE_BYTES];
+        let mut before_bytes = [0u8; 3];
+        if at.read_into(&mut bytes)
+            && bytes[0] == CALL_OPCODE
+            && before(at, 3).read_into(&mut before_bytes)
+            && before_bytes == FACTION_CONST_ARGUMENT
+        {
+            let rel = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+            if image::rel(FACTION_CONST_SITE + SITE_BYTES as u32, rel) == FACTION_CONST_TARGET {
+                let hook = Code::of::<ValueCopyFn>(faction_const_copy_hook);
+                if page.write(|code| {
+                    code.fill_int3(FACTION_CONST_STUB, SCHED_CALL_STUB_ROOM)
+                        && code.jump(FACTION_CONST_STUB, hook)
+                }) {
+                    let to = page.address_at(FACTION_CONST_STUB).expect("faction_const stub");
+                    let patched = patch::call_bytes(patch::rel32(at, to));
+                    STATE.faction_const_original.set(bytes);
+                    STATE.faction_const_patched.set(patched);
+                    if patch::write_code(at, &patched) {
+                        STATE.faction_const_installed.set(1);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Optional install of the `MissionManager::RemoveMission` HUD notification filter on `mpp_page`.
@@ -223,6 +334,7 @@ pub fn hook_install() -> bool {
         STATE.site_installed.set_at(i, 1);
     }
     remove_notify_install();
+    faction_literal_install();
     true
 }
 

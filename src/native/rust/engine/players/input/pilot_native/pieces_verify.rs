@@ -42,11 +42,26 @@ fn controller_held(controller: Address) -> bool {
     !controller.is_null() && controller == c_api::controller() && read_ship(controller) == Some(c_api::ship())
 }
 
+/// True when `pfoot_check` just deterministically adopted a new same-ship `PlayerController`
+/// (e.g. `PFOOT_DOCKED -> PFOOT_SEATED` on bare `UndockPlayerShip(false)` after docked NPC talk).
+fn adopted_same_ship_controller(
+    foot: i32,
+    controller: Address,
+    prev_controller: Address,
+    current_controller: Address,
+) -> bool {
+    foot == 0
+        && !controller.is_null()
+        && controller != prev_controller
+        && current_controller == controller
+}
+
 /// Stock mode's part of a live pass: slot 1 on foot, the replayed flight control, the held objects.
 fn check_stock(controller: Address, controls: &Controls) -> bool {
     // A dead slot 1 has neither flight control nor its controller (players/slots/pilot_death.h).
     let dead = is(slot_dead(0));
     if is(foot_armed()) && !dead {
+        let prev_controller = c_api::controller();
         let foot = foot_check(controller);
         if foot < 0 {
             return fail(foot_why());
@@ -59,6 +74,17 @@ fn check_stock(controller: Address, controls: &Controls) -> bool {
                 return fail_changed(controller, i32::from(dead), 1);
             }
             return true;
+        }
+        // Deterministic same-ship new PlayerController adoption (e.g. bare UndockPlayerShip(false) after
+        // docked NPC conversation close): TakeControl -> ResetBank zeroes *PNAT_U8(PNAT_FLIGHT) on every
+        // client identically without firing a SPACE callback when SPACE is already registered. Reconcile
+        // flight control to 0 identically across all peers (as pveh_adopt does across ships) and re-edge
+        // SPACE on Client 1 when local controls remain active.
+        if adopted_same_ship_controller(foot, controller, prev_controller, c_api::controller()) {
+            image::store_value_in::<u8>(base(), &FLIGHT, 0);
+            set_flight_seen(0);
+            stock_flight_clear();
+            stock_reedge_space();
         }
     }
     if !dead && flight_seen() != stock_flight() && !is(foot_flight_grace(issued())) {
@@ -133,4 +159,25 @@ pub fn ui_hold() -> bool {
         return true;
     };
     count != 0 || requested == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Address, adopted_same_ship_controller};
+
+    #[test]
+    fn reconciles_only_on_same_ship_new_controller_adoption() {
+        let old_ctl = Address::new(0x1000);
+        let new_ctl = Address::new(0x2000);
+        // Docked/walking -> seated on same ship with a new PlayerController.
+        assert!(adopted_same_ship_controller(0, new_ctl, Address::NULL, new_ctl));
+        assert!(adopted_same_ship_controller(0, new_ctl, old_ctl, new_ctl));
+        // Steady state: controller unchanged -> must NOT suppress stock_flight_drift.
+        assert!(!adopted_same_ship_controller(0, old_ctl, old_ctl, old_ctl));
+        // Walking / cross-ship / null / unadopted -> must NOT reconcile here.
+        assert!(!adopted_same_ship_controller(1, new_ctl, Address::NULL, new_ctl));
+        assert!(!adopted_same_ship_controller(2, new_ctl, Address::NULL, new_ctl));
+        assert!(!adopted_same_ship_controller(0, Address::NULL, Address::NULL, Address::NULL));
+        assert!(!adopted_same_ship_controller(0, new_ctl, Address::NULL, old_ctl));
+    }
 }

@@ -413,6 +413,12 @@ pub fn stub_target(i: u32) -> Address {
         82 => Address::new(c_functions::rc_traffic_rel7 as *const () as usize),
         83 => Address::new(c_functions::rc_traffic_rel8 as *const () as usize),
         84 => Address::new(c_functions::rc_traffic_rel9 as *const () as usize),
+        85 => Address::new(c_functions::rc_traffic_rel10 as *const () as usize),
+        86 => Address::new(c_functions::rc_traffic_rel11 as *const () as usize),
+        87 => Address::new(c_functions::rc_traffic_rel12 as *const () as usize),
+        88 => Address::new(c_functions::rc_traffic_rel13 as *const () as usize),
+        89 => Address::new(c_functions::rc_traffic_rel14 as *const () as usize),
+        90 => Address::new(c_functions::rc_traffic_rel15 as *const () as usize),
         _ => Address::NULL,
     }
 }
@@ -425,9 +431,9 @@ x4::c_api! {
         rc_k_shadow: [c_uint; VIEW_MAX] = SHADOWS;
         rc_k_cameras: [c_uint; VIEW_MAX] = PAIRS;
         rc_sites: [LoadSite; 26] = LOADS;
-        rc_calls: [CallSite; 85] = CALL_SITES;
+        rc_calls: [CallSite; 91] = CALL_SITES;
         rc_jumps: [JumpSite; 10] = JUMP_SITES;
-        rc_pins: [Pin; 175] = PINS;
+        rc_pins: [Pin; 180] = PINS;
         rc_group_names: [*const c_char; 26] = GROUP_NAMES;
         rc_gone: Volatile<c_long> = STATE.gone;
         rc_universe: Volatile<*mut c_void> = STATE.universe;
@@ -698,6 +704,18 @@ x4::c_api! {
             traffic_rel(8, a, out, b, flag);
         #[hook] fn rc_traffic_rel9(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
             traffic_rel(9, a, out, b, flag);
+        #[hook] fn rc_traffic_rel10(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
+            traffic_rel(10, a, out, b, flag);
+        #[hook] fn rc_traffic_rel11(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
+            traffic_rel(11, a, out, b, flag);
+        #[hook] fn rc_traffic_rel12(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
+            traffic_rel(12, a, out, b, flag);
+        #[hook] fn rc_traffic_rel13(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
+            traffic_rel(13, a, out, b, flag);
+        #[hook] fn rc_traffic_rel14(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
+            traffic_rel(14, a, out, b, flag);
+        #[hook] fn rc_traffic_rel15(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
+            traffic_rel(15, a, out, b, flag);
         #[hook] fn rc_activate_pass(traffic: Opaque) = traffic_activation_log::activate(0, address(traffic));
         #[hook] fn rc_activate_update_a(traffic: Opaque) = traffic_activation_log::activate(1, address(traffic));
         #[hook] fn rc_activate_update_b(traffic: Opaque) = traffic_activation_log::activate(2, address(traffic));
@@ -1683,7 +1701,7 @@ pub fn call_native_lane_camera(camera: Address, out: Address, frame_zone: Addres
     address(answer)
 }
 
-/// One Mass Traffic simulation 0x3dde10 call hook (calls 75..84).
+/// One Mass Traffic simulation 0x3dde10 call hook (calls 75..90).
 fn traffic_rel(index: u32, a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque {
     let answer = traffic_camera_resolve::traffic_relative(
         call::TRAFFIC_REL + index,
@@ -1695,7 +1713,7 @@ fn traffic_rel(index: u32, a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opa
     Opaque::of_value(answer.value())
 }
 
-/// X4's 0x3dde10 behind stub `stub` (the test's stand-in first; C's native of calls 75..84).
+/// X4's 0x3dde10 behind stub `stub` (the test's stand-in first; C's native of calls 75..90).
 pub fn call_native_traffic_rel(stub: u32, a: Address, out: Address, b: Address, flag: u8) -> Address {
     let native: TrafficRelFn = STATE
         .traffic_rel_native

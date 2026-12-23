@@ -129,6 +129,7 @@ pub fn take(k: u32) -> Take {
         }
     };
     c_api::slot_player(k).offset(player::CONTROL_POSITION).store_plain(position);
+    c_api::seat_vector(k);
     let held = hold_flight_flag();
     let mut controller = Address::NULL;
     let faulted = guard::catch(Filter::AccessViolation, || {

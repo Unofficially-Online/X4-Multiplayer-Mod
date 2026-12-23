@@ -477,6 +477,83 @@ class HostJob(netplay.Job):
     def pick_label(self, sid):
         return f"the start {(self.pick_allowed() or {}).get(sid) or sid}"
 
+    def continue_saved_cards(self):
+        """(saved_cards_sha, saved_slot_starts) read from self.saved's sidecar so Continue skips re-applying a custom
+        start that a returning player ALREADY started with in that savegame (preserving their saved progress)."""
+        saved = getattr(self, 'saved', None)
+        if not isinstance(saved, dict) or not saved.get('save'):
+            return {}, {}
+        from . import milestone
+        try:
+            sidecar = milestone.read_sidecar(saved['save'])
+        except (SystemExit, OSError, ValueError):
+            return {}, {}
+        sess = sidecar.get('session') if isinstance(sidecar.get('session'), dict) else {}
+        cards_sha = {}
+        for k, entry in (sess.get('cards') or {}).items():
+            if str(k).isdigit() and isinstance(entry, dict) and isinstance(entry.get('sha256'), str):
+                cards_sha[int(k)] = entry['sha256']
+        slot_starts = {}
+        if isinstance(sess.get('base_start'), str):
+            slot_starts[1] = sess['base_start']
+        for k, entry in (sess.get('slots') or {}).items():
+            if str(k).isdigit() and isinstance(entry, dict) and isinstance(entry.get('gamestart'), str):
+                slot_starts[int(k)] = entry['gamestart']
+        return cards_sha, slot_starts
+
+    def collect_continue_picks(self, game, rows):
+        """Extract (taken_cards, picked_starts, want_map) for a continued game's lobby rows.
+        Skips automatic resyncs, the host's own slot, and any returning player whose selected card already matches
+        the save's recorded card sha256 (so continuing a save normally never wipes their saved ship)."""
+        from . import customstarts
+        if not getattr(self, 'saved', None) or self.resync_round():
+            return {}, {}, {}
+        rules = customstarts.host_rules()
+        taken, refused = customstarts.lobby_cards(rows, self.own_slot(), rules) if customstarts.switch_on() else ({}, [])
+        picks, refused_picks = customstarts.lobby_picks(rows, self.own_slot(), self.pick_allowed())
+        refused += refused_picks
+        saved_cards_sha, saved_slot_starts = self.continue_saved_cards()
+        new_slots = set(getattr(self, 'continue_new_slots', ()) or ())
+        base = getattr(self, 'base_start', '')
+        taken = {k: card for k, card in taken.items() if saved_cards_sha.get(k) != card['sha256']}
+        picks = {k: sid for k, sid in picks.items()
+                 if k not in taken and (k in new_slots or (sid != saved_slot_starts.get(k) and sid != base))}
+        failed = game.setdefault('cards_failed', set())
+        for k in [k for k, card in taken.items() if (k, card['sha256']) in failed]:
+            taken.pop(k)
+        picks = {k: sid for k, sid in picks.items() if (k, customstarts.PICK_PREFIX + sid) not in failed}
+        notes = refused + [n for n in game.get('card_fail_notes', []) if n not in refused]
+        if notes != game.get('card_notes', []):
+            game['card_notes'] = notes
+            for note in notes:
+                self.flow.log('netplay: ' + note + ': that player keeps their default/saved start')
+        want = {k: card['sha256'] for k, card in taken.items()}
+        want.update({k: customstarts.PICK_PREFIX + sid for k, sid in picks.items()})
+        return taken, picks, want
+
+    def remake_continued_session(self, taken, picks):
+        """Rebuild the continued session with joining players' chosen custom starts (`taken`) and stock picks (`picks`)."""
+        from . import customstarts
+        new_slots = set(getattr(self, 'continue_new_slots', ()) or ())
+        base_starts = getattr(self, 'continue_starts', {}) or {}
+        new_merged = {k: picks.get(k) or base_starts.get(k) for k in sorted(new_slots) if k not in taken}
+        new_clean = {k: v for k, v in new_merged.items() if v}
+        existing_picks = {k: sid for k, sid in picks.items() if k not in new_slots}
+        opened = tuple(getattr(self, 'continue_open', ()) or ())
+        players = getattr(self, 'continue_players', int(self.saved['players']))
+        kw = {}
+        if new_slots or players != int(self.saved['players']):
+            kw['players'] = players
+            kw['new_start'] = new_clean or None
+        if opened:
+            kw['open_slots'] = opened
+        if taken:
+            kw['slot_cards'] = taken
+            kw['card_rules'] = customstarts.host_rules()
+        if existing_picks:
+            kw['slot_starts'] = existing_picks
+        return self.flow.backend.continue_session(self.saved, self.session_progress, self.cancelled, **kw)
+
     def card_round(self, game, lobby_host, answer):
         """The players' own custom starts (customstarts.py; switch X4LS_CUSTOM_CARDS): a joiner's card arrives with its
         ready, after this game's session was made. At the host's Start, when the lobby rows' cards (checked again here
@@ -491,46 +568,30 @@ class HostJob(netplay.Job):
         rows = (answer or {}).get('players')
         picked = any(customstarts.is_pick(row.get('card')) for row in rows or () if isinstance(row, dict))
         if game.get('continued'):
-            new_slots = set(getattr(self, 'continue_new_slots', ()) or ())
-            if not new_slots or (not picked and not game.get('cards_made')):
+            if not getattr(self, 'saved', None) or self.resync_round():
                 return False
-            picks, refused = customstarts.lobby_picks(rows, self.own_slot(), self.pick_allowed())
-            picks = {k: sid for k, sid in picks.items() if k in new_slots}
-            failed = game.setdefault('cards_failed', set())
-            picks = {k: sid for k, sid in picks.items() if (k, customstarts.PICK_PREFIX + sid) not in failed}
-            notes = refused + [n for n in game.get('card_fail_notes', []) if n not in refused]
-            if notes != game.get('card_notes', []):
-                game['card_notes'] = notes
-                for note in notes:
-                    self.flow.log('netplay: ' + note + ': that player plays the default start')
-            want = {k: customstarts.PICK_PREFIX + sid for k, sid in picks.items()}
+            taken, picks, want = self.collect_continue_picks(game, rows)
             if want == game.get('cards_made', {}):
                 stamp = (answer or {}).get('stamp')
                 return isinstance(stamp, int) and stamp < game.get('remade_stamp', 0)
-            names = ', '.join(f'player {k}: {self.pick_label(picks[k])}' for k in sorted(picks))
-            self.flow.log(f'netplay: the continued game is made again with the new players\' chosen starts ({names or "default"})')
-            self.show('preparing', 'Updating the continued game with the new players\' starts' + (f' ({names})' if names else '') + '...',
+            names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
+                              for k in sorted(set(taken) | set(picks)))
+            self.flow.log(f'netplay: the continued game is made again with the players\' chosen starts ({names or "saved"})')
+            self.show('preparing', 'Updating the continued game with the chosen starts' + (f' ({names})' if names else '') + '...',
                       'The other players fetch it again; the game starts once everyone is ready with it.',
                       progress={'what': 'session', 'done': 0.0})
             master = game['master']
-            base_starts = getattr(self, 'continue_starts', {}) or {}
-            merged = {k: picks.get(k) or base_starts.get(k) for k in sorted(new_slots)}
-            merged_clean = {k: v for k, v in merged.items() if v}
-            opened = tuple(getattr(self, 'continue_open', ()) or ())
-            extra = {'open_slots': opened} if opened else {}
+            failed = game.setdefault('cards_failed', set())
             try:
-                files = self.flow.backend.continue_session(
-                    self.saved, self.session_progress, self.cancelled,
-                    players=getattr(self, 'continue_players', int(self.saved['players'])),
-                    new_start=merged_clean or None, **extra)
-            except (netkit.KitError, OSError, netplay.JobFailed) as error:
+                files = self.remake_continued_session(taken, picks)
+            except (netkit.KitError, OSError, netplay.JobFailed, TypeError) as error:
                 why = ' '.join(getattr(error, 'lines', ()) or [str(error)])[:400]
                 made = dict(want)
                 blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
                 for k in blamed or made:
                     failed.add((k, made[k]))
                 game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the chosen starts could not be made: {why}']
-                self.flow.log(f'netplay: continued session remake with new players\' starts failed: {why}')
+                self.flow.log(f'netplay: continued session remake with chosen starts failed: {why}')
                 return True
             self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
             self.check()
@@ -618,7 +679,42 @@ class HostJob(netplay.Job):
         """Non-lobby-first LAN counterpart to card_round: if the host or a joiner picked/changed their custom start
         while waiting in the LAN lobby, rebuild and re-offer the session before starting."""
         from . import customstarts
-        if game.get('continued') or not getattr(self, 'cards_here', False):
+        if game.get('continued'):
+            if not getattr(self, 'saved', None) or self.resync_round():
+                return False
+            rows = lobby_host.rows(with_cards=True) if callable(getattr(lobby_host, 'rows', None)) else []
+            taken, picks, want = self.collect_continue_picks(game, rows)
+            if want == game.get('cards_made', {}):
+                return False
+            names = ', '.join(f"player {k}: '{taken[k]['name']}'" if k in taken else f'player {k}: {self.pick_label(picks[k])}'
+                              for k in sorted(set(taken) | set(picks)))
+            self.flow.log(f'netplay: LAN continued game is made again with the players\' chosen starts ({names or "saved"})')
+            self.show('preparing', 'Updating the continued game with the chosen starts' + (f' ({names})' if names else '') + '...',
+                      'The other players fetch it again; the game starts once everyone is ready with it.',
+                      progress={'what': 'session', 'done': 0.0})
+            failed = game.setdefault('cards_failed', set())
+            try:
+                files = self.remake_continued_session(taken, picks)
+            except (netkit.KitError, OSError, netplay.JobFailed, TypeError) as error:
+                why = ' '.join(getattr(error, 'lines', ()) or [str(error)])[:400]
+                made = dict(want)
+                blamed = {int(k) for k in re.findall(r'(?:player|slot) (\d)', why) if int(k) in made}
+                for k in blamed or made:
+                    failed.add((k, made[k]))
+                game['card_fail_notes'] = game.get('card_fail_notes', []) + [f'the chosen starts could not be made: {why}']
+                self.flow.log(f'netplay: LAN continued session remake with chosen starts failed: {why}')
+                return True
+            self.flow.backend.install_session(files, self.session_progress, check=self.wanted)
+            self.check()
+            self.prepared = self.fingerprint(files)
+            lobby_host.prepared = self.prepared
+            self.offer_files(files, lobby_host, token)
+            if callable(getattr(lobby_host, 'publish_files', None)):
+                lobby_host.publish_files(prepared=self.prepared)
+            game['files'] = files
+            game['cards_made'] = want
+            return True
+        if not getattr(self, 'cards_here', False):
             return False
         if not customstarts.switch_on() and not game.get('cards_made'):
             return False
@@ -885,6 +981,12 @@ class HostJob(netplay.Job):
                 raise netplay.JobFailed(f"This saved game has {saved['players']} players: there is no player {given}.")
             slot, how = given, 'asked'
         self.host_slot = slot
+        self.base_start = saved.get('start') or ''
+        self.continue_players = int(saved['players'])
+        self.continue_open = ()
+        self.continue_starts = {}
+        self.continue_new_slots = ()
+        self.cards_here = True
         self.flow.log(f'netplay: CONTINUE: this PC plays player {slot} of {saved["players"]} '
                       + {'saved': '(its own in that game, as the save records it)', 'name': '(its chat name was that player\'s)',
                          'host': '(the host\'s: the save does not say this PC was another player)', 'asked': '(asked for)'}[how])

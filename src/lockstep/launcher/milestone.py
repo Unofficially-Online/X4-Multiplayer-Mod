@@ -172,6 +172,10 @@ class ContinueOptions:
     new_start: str | dict | None = None   # the new players' start, or {slot: start} (default: the game's own start)
     open: tuple = ()                 # new players' slots joined while the game runs (hot join; the others load together)
     catalog: object = None           # the stock starts for the new players (default: start_catalog, this PC's game data)
+    slot_cards: dict = field(default_factory=dict)   # {slot: card dict or file path} custom starts applied on continue
+    slot_starts: dict = field(default_factory=dict)  # {slot: gamestart id} stock start picks applied on continue
+    card_rules: dict = field(default_factory=lambda: {'cards': True, 'creative': True, 'budget': None,
+                                                      'relations': True, 'relation_points': None})
 
 
 def sha256(path):
@@ -1408,6 +1412,7 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
         if int(key) not in still_late:
             out['slots'][key].pop('late', None)
             out['slots'][key].pop('hull', None)
+    out.pop('late_slot1', None)
     if still_late:
         block['late'] = still_late
     if fresh:   # never joined: no story of its own begun yet (it begins at its handover, as a new player's)
@@ -1671,6 +1676,133 @@ def add_late(session, players, start, catalog, pools=None, log=print):
         log(f"slot {key}: a new player: {slot['gamestart']} in {hull['macro']} at {hull['zone'] or hull['sector']} "
             f"({hull['x']}, {hull['y']}, {hull['z']}), money {slot['kit']['money']}"
             + (f", own story {', '.join(e['copy'] for e in slot['plots'])}" if slot['plots'] else ''))
+    return session
+
+
+def apply_continue_starts(session, slot_cards, slot_starts, catalog, card_rules=None, install=None, macros=None, log=print):
+    """Apply player-chosen custom start cards (`slot_cards`: {slot: card dict or path}) and/or stock start picks
+    (`slot_starts`: {slot: gamestart id}) onto a continued session (changed in place) for ANY slot 1..players.
+    Each affected slot spawns fresh in its chosen ship/loadout/location/kit at session start via X4LAN_LateHulls,
+    while every untouched slot keeps its exact saved ship and progress."""
+    from . import customstarts, game as x4game
+    _, _, _, session_start = tools()
+    gs = session_start.gamestarts
+    identity = session_start.identity
+    players = int(session['players'])
+    mode = session['mode']
+    rules = dict({'cards': True, 'creative': True, 'budget': None, 'relations': True, 'relation_points': None},
+                 **(card_rules or {}))
+    cards_in = {int(k): v for k, v in (slot_cards or {}).items() if v is not None}
+    starts_in = {int(k): str(v) for k, v in (slot_starts or {}).items() if v}
+    for k in sorted(set(cards_in) | set(starts_in)):
+        if not 1 <= k <= players:
+            raise ContinueError(f'slot {k}: custom start is for slots 1..{players}')
+    galaxy = gs.galaxy_of(catalog.record(session['base_start']))
+    resolved_cards = {}
+    card_sids = {}
+    if cards_in:
+        wares = customstarts.library_wares(catalog.libraries, catalog.extra, gs.extensions, gs.parse)
+        price, by_macro = customstarts.prices(wares)
+        if macros is None:
+            macros = customstarts.catalog_macros(install or x4game.find_install())
+        factors = customstarts.relation_factors(catalog.starts.get('custom_budgeted'))
+        session_cards = dict(session.get('cards') or {})
+        for k, raw in sorted(cards_in.items()):
+            try:
+                card = customstarts.check_card(raw) if isinstance(raw, dict) else customstarts.load_card(raw)
+                card = customstarts.with_base_ship(card, catalog.starts.get(card['base']))
+            except (customstarts.CardError, OSError, ValueError) as error:
+                raise ContinueError(f'the custom start of player {k}: {error}') from None
+            why = (customstarts.content_refusal(card, k, macros, set(wares), catalog.extra)
+                   or customstarts.rules_refusal(card, k, rules, price, by_macro, factors))
+            if why:
+                raise ContinueError(why)
+            sid = customstarts.add_to_catalog(catalog, k, card, gs.describe, galaxy)
+            resolved_cards[k] = card
+            card_sids[k] = sid
+            session_cards[str(k)] = {
+                'start': sid, 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'],
+                'value': customstarts.card_value(card, price, by_macro),
+            }
+        session['cards'] = session_cards
+    used = {}
+    late_set = set(int(k) for k in (session['continue'].get('late') or ()))
+    for k in sorted(set(resolved_cards) | set(starts_in)):
+        is_card = k in resolved_cards
+        sid = card_sids[k] if is_card else starts_in[k]
+        try:
+            tpl = gs.template(catalog, sid, world=True, galaxy=galaxy)
+        except gs.CatalogError as error:
+            raise ContinueError(f'slot {k}: {error}') from None
+        place = tpl['place']
+        n = used.get(sid, 0)
+        used[sid] = n + 1
+        # Sector-only custom starts (e.g. X4 Custom Game Editor saves with <location sector="..."/>) and docked/on-foot
+        # starts set place['near']=True because capture normally runs <safepos>. Late hulls run inside lockstep without
+        # <safepos>, so place them deterministically in open space at an explicit offset clear of origin/station geometry.
+        near_xy = 6000 if place.get('zone') else 5000
+        px = place['x'] + (near_xy if place.get('near') else 0) + n * gs.SAME_START_OFFSET
+        py = place['y'] + (2000 if place.get('near') else 0)
+        pz = place['z'] + (near_xy if place.get('near') else 0)
+        hull = dict(tpl['ship'], zone=place['zone'], sector=place['sector'],
+                    x=px, y=py, z=pz, yaw=place['yaw'], seed=session_start.HULL_SEED + k, pilot=False)
+        try:
+            session_start._check_hull(hull, k)
+        except session_start.SessionError as error:
+            raise ContinueError(str(error)) from None
+        if k == 1:
+            allow_rel = mode == 'factions' and (not is_card or rules.get('relations', True) is not False)
+            rep = ([{'faction': fac, 'value': int(round(val * identity.VALUE_SCALE))}
+                    for fac, val in sorted((tpl.get('reputation') or {}).items())] if allow_rel else [])
+            inv = [{'ware': w, 'amount': int(a)} for w, a in sorted((tpl.get('inventory') or {}).items()) if int(a) > 0]
+            bps = sorted(set(tpl.get('blueprints') or ())) if (mode == 'factions' or is_card) else []
+            slot1 = {
+                'gamestart': sid, 'hull': hull,
+                'money': int(tpl.get('money') or 0),
+                'inventory': inv,
+                'blueprints': bps,
+                'reputation': rep,
+            }
+            session['player_ship'] = late_hull(1)
+            session['player_macro'] = hull['macro']
+            session['player_sector'] = hull['sector']
+            session['late_slot1'] = slot1
+            late_set.add(1)
+            label = f"'{resolved_cards[k]['name']}'" if is_card else sid
+            log(f"slot 1: chosen start {label} in {hull['macro']} at {hull['zone'] or hull['sector']} "
+                f"({hull['x']}, {hull['y']}, {hull['z']}), money {slot1['money']}")
+            continue
+        omit = []
+        if mode == 'coop':
+            omit = ['reputation', 'research', 'known'] if is_card else list(COOP_LATE_OMIT)
+        elif is_card:
+            note = customstarts.relations_note(resolved_cards[k], k, mode, rules)
+            if note:
+                log(note)
+                omit.append('reputation')
+        try:
+            kit = gs.slot_kit(tpl, mode, k, omit, defaults=session_start.start_defaults(catalog, sid, mode))
+        except gs.CatalogError as error:
+            raise ContinueError(f'slot {k}: {error}') from None
+        session['slots'][str(k)] = {
+            'gamestart': sid, 'class': tpl['class'], 'sector': hull['sector'], 'ship': hull['macro'],
+            'world_omitted': tpl.get('world_omitted', []), 'story': None, 'plots': [],
+            'kit': kit, 'hull': hull, 'late': True,
+        }
+        session['hulls'][str(k)] = late_hull(k)
+        session['continue']['slots'].pop(str(k), None)
+        if session['continue'].get('fresh'):
+            fresh = [j for j in session['continue']['fresh'] if int(j) != k]
+            if fresh:
+                session['continue']['fresh'] = fresh
+            else:
+                session['continue'].pop('fresh', None)
+        late_set.add(k)
+        label = f"'{resolved_cards[k]['name']}'" if is_card else sid
+        log(f"slot {k}: chosen start {label} in {hull['macro']} at {hull['zone'] or hull['sector']} "
+            f"({hull['x']}, {hull['y']}, {hull['z']}), money {kit['money']}")
+    if late_set:
+        session['continue']['late'] = sorted(late_set)
     return session
 
 
@@ -2064,9 +2196,16 @@ def prepare(o, log=print):
         if catalog is None:
             if game_data() is None:
                 raise no_game_data(data['why'])
-            catalog = start_catalog(log, game_data())
+            catalog = start_catalog(log, game_data(), o.game)
         add_late(session, o.players, o.new_start, catalog, pools, log)
         recipe = dict(recipe, players=o.players)
+    if o.slot_cards or o.slot_starts:
+        if catalog is None:
+            if game_data() is None:
+                raise no_game_data(data['why'])
+            catalog = start_catalog(log, game_data(), o.game)
+        apply_continue_starts(session, o.slot_cards, o.slot_starts, catalog, card_rules=o.card_rules,
+                              install=o.game, log=log)
     if session.get('mode') == 'factions' and catalog is not None:   # players 2..N's own headquarters plot, when their start has one
         hq_plots(session, catalog, log)
     recipe = dict(recipe, open=sorted(int(k) for k in o.open), join_mode=recipe.get('join_mode') or 'report')

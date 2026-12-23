@@ -86,6 +86,11 @@ static int pfoot_reset_state(void) {
     pfoot_stale_run = 0;
     pfoot_stale_on = 0;
     pfoot_unstuck_due = 0;
+    {
+        unsigned char enabled = 0;
+        pfoot_load_enabled =
+                pnat_base && read_local(X4B(pnat_base, PFOOT_CONTROLS_ENABLED), &enabled, 1) && enabled;
+    }
     pfoot_stale_row_count = 0;
     pfoot_failed = 0;
     pfoot_on = 0;

@@ -1566,7 +1566,7 @@ static void test_region_camera(void) {
                    strstr(prow, " pos=0.000,0.000,0.000"));
             assert(rc_pick_row(5, prow, sizeof(prow)) > 0 && strstr(prow, " site=104 two=0 ") &&
                    strstr(prow, " pos=-4.000,"));
-            /* Mass Traffic simulation 0x3dde10 sites (calls 75..84): compose incoming PosRot from `a` into `b`
+            /* Mass Traffic simulation 0x3dde10 sites (calls 75..90): compose incoming PosRot from `a` into `b`
              * via rc_gtr + rc_pose_forward + rc_pose_relative; a == b is a no-op; policy off or disjoint cluster
              * falls back to native. */
             rc_traffic_rel_native = test_rcp_traffic_rel_native;
@@ -1577,8 +1577,8 @@ static void test_region_camera(void) {
             memcpy(v, incoming, sizeof(v));
             assert(rc_traffic_rel0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v &&
                    !memcmp(v, expected_rel, sizeof(v)) && test_rcp_native_calls == 0);
-            /* Through executable stubs for all 10 sites. */
-            for (unsigned idx = 0; idx < 10u; idx++) {
+            /* Through executable stubs for all 16 sites. */
+            for (unsigned idx = 0; idx < 16u; idx++) {
                 memcpy(v, incoming, sizeof(v));
                 const LONG64 before = rc_stub_calls[RC_TRAFFIC_REL_CALL + idx];
                 void *ret = ((void *(*)(void *, float *, void *, unsigned char))(void *)rc_stub(

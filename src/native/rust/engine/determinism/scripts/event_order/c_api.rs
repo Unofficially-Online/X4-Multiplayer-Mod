@@ -118,6 +118,7 @@ x4::c_api! {
         fn scope_enter() -> Address = "(unsigned char *)(void *)event_order_scope_enter";
         fn scope_leave() -> Address = "(unsigned char *)(void *)event_order_scope_leave";
         fn scope_forward() -> Address = "(unsigned char *)(void *)event_order_scope_forward";
+        fn scope_after() -> Address = "(unsigned char *)(void *)event_order_scope_after";
         fn catch_up() -> Address = "(unsigned char *)(void *)event_order_catch_up";
         fn identity_installed() -> c_int = "world_identity_installed";
         fn world_key(runtime: u64, klass: *mut c_uint) -> u64 = "world_identity_key(runtime, klass)";

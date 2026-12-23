@@ -17,18 +17,27 @@ pub const HIDE_PRIORITY: u32 = 0x7fff_ffff;
 /// The ID our key object carries at its +8, which the activity tree orders by (C: MFS_KEY_ID).
 pub const KEY_ID: u32 = 0xffff_fff0;
 
-/// The ids X4's cutscene key handler takes: the map key, Escape, the letterbox, the cinematic camera's four
-/// channels and its lock (C: mfs_key_ids).
-pub const KEY_IDS: [u32; 8] = [
+/// The ids X4's cutscene and cinematic-camera handlers take: the map key, Escape, target lock, letterbox,
+/// the cinematic camera's four channels, switch channel and channel lock (C: mfs_key_ids).
+pub const KEY_IDS: [u32; 10] = [
     input_action::proposed::MAP,
     input_action::proposed::STOP_CUTSCENE,
+    input_action::proposed::CINEMATIC_CAMERA_LOCK_TARGET,
     input_action::proposed::LETTERBOX,
     input_action::proposed::CINEMATIC_CAMERA_FIRST,
     input_action::proposed::CINEMATIC_CAMERA_FIRST + 1,
     input_action::proposed::CINEMATIC_CAMERA_FIRST + 2,
     input_action::proposed::CINEMATIC_CAMERA_FIRST + 3,
+    input_action::proposed::CINEMATIC_CAMERA_SWITCH_CHANNEL,
     input_action::proposed::CINEMATIC_CAMERA_LOCK,
 ];
+
+/// True for the cinematic-camera ids registered permanently on GameClient::OnInputAction (0x122c070) rather
+/// than by MFS_ENTER on MFS_KEY (0x10f2180) (C: mfs_key_is_client).
+pub fn is_client_key(id: i32) -> bool {
+    i64::from(id) == i64::from(input_action::proposed::CINEMATIC_CAMERA_LOCK_TARGET)
+        || i64::from(id) == i64::from(input_action::proposed::CINEMATIC_CAMERA_SWITCH_CHANNEL)
+}
 
 /// One scene: a full-screen cutscene, its owner and the cameras hidden on this client (C's mfs_t). The frame
 /// thread writes it; the listener reads it from any thread without a lock.

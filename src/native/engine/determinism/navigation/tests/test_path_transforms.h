@@ -113,7 +113,7 @@ static void test_ptf_gtr(void *a, float *m, double time, void *b, unsigned char 
 }
 /* X4's walk for a chain without an Agent: one call of its end site (site 1); the second
  * row stands for an Agent's pose. */
-static unsigned test_ptf_walks, test_ptf_walk_fault;
+static unsigned test_ptf_walks, test_ptf_walk_fault, test_ptf_walk_cls = PATH_THREAD_PASS;
 static void *test_ptf_walk_from, *test_ptf_walk_to;
 static const unsigned char *test_ptf_walk_tls, *test_ptf_walk_manager;
 static unsigned char *test_ptf_walk_page;
@@ -128,7 +128,7 @@ static void test_ptf_walk(float *m, void *velocity, void **from, void **to) {
     if (test_ptf_walk_page) {
         ((ptf_hier_fn)(void *)(test_ptf_walk_page + 0x10u))(*from, m, *to, 0);
     } else {
-        ptf_call_using(1, *from, m, *to, 0, PATH_THREAD_PASS, test_ptf_walk_tls, test_ptf_native,
+        ptf_call_using(1, *from, m, *to, 0, test_ptf_walk_cls, test_ptf_walk_tls, test_ptf_native,
                        test_ptf_gtr, test_ptf_walk_manager);
     }
     m[5] += 1000.0f;
@@ -646,40 +646,102 @@ static void test_path_transforms(void) {
            strstr(out, " spaces=1 diverted=") &&
            strstr(out, " time=4054900000000000 sites=walk:1,walk_end:") &&
            strstr(out, "point_space:6,agent_space:0,formation:4,route:0,route_obstacle:0,") &&
-           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0") &&
+           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0,target_point:0") &&
            strstr(out, " dock_agents=2 siblings=4 parents="));
     assert(!ptf_status(out, 40));
-    /* The route calculator's two calls (its own thread: no pass class, a view word set): a chain holding an
-     * object without an Agent (the wreck, or its part) is composed at the pass's time; spans of spaces, an
-     * Agent's ship and a non-ancestor keep X4's call, and so does a call without a pass time or outside the
-     * admitted frames. */
+    /* The route calculator's two calls (its own thread: no pass class, a view word set): route and
+     * route_obstacle walk through PTF_WALK (read bank for Agent ships, live transforms at the pass time for
+     * drifting objects, spaces, and sibling zones); nested walk_end calls on PATH_THREAD_OTHER compose at the
+     * pass time too. Only a missing common live ancestor, missing pass time or non-admitted frame stays native. */
     {
         const LONG64 diverted0 = ptf_diverted, spaces0 = ptf_spaces, nav0 = ptf_nav, na0 = ptf_not_ancestor,
-                     outside0 = ptf_outside, failures0 = ptf_failures;
-        const unsigned gtr0 = test_ptf_gtr_calls;
+                     outside0 = ptf_outside, failures0 = ptf_failures, dock_agents0 = ptf_dock_agents,
+                     siblings0 = ptf_siblings;
+        const unsigned gtr0 = test_ptf_gtr_calls, walks0 = test_ptf_walks;
         const uint32_t viewing = 1, unviewed = 0;
+        test_ptf_component route_alone;
+        memset(&route_alone, 0, sizeof(route_alone));
+        route_alone.vtable = test_ptf_vt_space;
+        route_alone.id = 0x5098;
         memcpy(tls + PTF_TLS_VIEW, &viewing, 4);
+        ptf_walk_native = test_ptf_walk;
+        test_ptf_walk_cls = PATH_THREAD_OTHER;
+        test_ptf_walk_tls = tls;
+        test_ptf_walk_manager = manager;
         test_ptf_native_value = 5.0f;
         for (unsigned site = PTF_SITE_ROUTE; site <= PTF_SITE_ROUTE + 1u; site++) {
             m[0] = 1.0f;
+            m[5] = 0.0f;
             assert(PTF_CALL(site, wreck, zone, 0, PATH_THREAD_OTHER) == m && m[0] == 101.0f &&
-                   test_ptf_gtr_time == pass && test_ptf_gtr_a == wreck && test_ptf_gtr_b == zone);
-            assert(PTF_CALL(site, part, sector, 0, PATH_THREAD_OTHER) == m && test_ptf_gtr_a == part);
-            assert(PTF_CALL(site, zone, sector, 0, PATH_THREAD_OTHER) != m && m[0] == 5.0f);
-            assert(PTF_CALL(site, ship, zone, 0, PATH_THREAD_OTHER) != m);
-            assert(PTF_CALL(site, wreck, other, 0, PATH_THREAD_OTHER) != m);
+                   m[5] == 1000.0f && test_ptf_gtr_time == pass && test_ptf_gtr_a == wreck &&
+                   test_ptf_gtr_b == zone);
+            m[0] = 0.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(site, part, sector, 0, PATH_THREAD_OTHER) == m && m[5] == 1000.0f &&
+                   test_ptf_gtr_a == part);
+            m[0] = 2.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(site, zone, sector, 0, PATH_THREAD_OTHER) == m && m[0] == 102.0f &&
+                   m[5] == 1000.0f && test_ptf_gtr_a == zone && test_ptf_gtr_b == sector);
+            /* Agent ship obstacle (chain < 0): walked via PTF_WALK, counted in dock_agents (not native nav). */
+            m[0] = 0.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(site, ship, zone, 0, PATH_THREAD_OTHER) == m && m[5] == 1000.0f &&
+                   test_ptf_walk_from == ship && test_ptf_walk_to == zone);
+            /* Sibling zones in same sector (ship & wreck -> other): both legs walked to sector, counted in siblings. */
+            m[0] = 0.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(site, ship, other, 0, PATH_THREAD_OTHER) == m);
+            m[0] = 0.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(site, wreck, other, 0, PATH_THREAD_OTHER) == m);
+            /* No common live ancestor: falls back cleanly to native NOT_ANCESTOR. */
+            assert(PTF_CALL(site, wreck, (unsigned char *)&route_alone, 0, PATH_THREAD_OTHER) != m &&
+                   m[0] == 5.0f);
         }
-        assert(ptf_diverted == diverted0 + 4 && test_ptf_gtr_calls == gtr0 + 4 && ptf_spaces == spaces0 + 2 &&
-               ptf_nav == nav0 + 2 && ptf_not_ancestor == na0 + 2 && ptf_outside == outside0);
+        /* Per site: 4 ancestor walks + 2 sibling walks (2 legs each) = 8 walks; 6 outer diverts + 6 nested
+         * non-ship walk_end diverts (wreck, part, zone, other, wreck, other) = 12 diverts; 2 nested ship legs
+         * hit test_ptf_walk's nav fallback inside walk_end. */
+        assert(test_ptf_walks == walks0 + 16 && ptf_diverted == diverted0 + 24 &&
+               test_ptf_gtr_calls == gtr0 + 12 && ptf_dock_agents == dock_agents0 + 4 &&
+               ptf_siblings == siblings0 + 4 && ptf_spaces == spaces0 && ptf_nav == nav0 + 4 &&
+               ptf_not_ancestor == na0 + 2 && ptf_outside == outside0);
         assert(ptf_call_using(PTF_SITE_ROUTE, wreck, m, zone, 0, PATH_THREAD_OTHER, tls, test_ptf_native,
                               test_ptf_gtr, NULL) != m);
         boot_phase = 2;
         assert(PTF_CALL(PTF_SITE_ROUTE + 1u, wreck, zone, 0, PATH_THREAD_OTHER) != m);
         boot_phase = 3;
-        assert(ptf_outside == outside0 + 2 && test_ptf_gtr_calls == gtr0 + 4 && ptf_failures == failures0);
-        assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "formation:4,route:6,route_obstacle:6,") &&
-               strstr(out, "route_obstacle:6,dock_point:9"));
+        assert(ptf_outside == outside0 + 2 && test_ptf_gtr_calls == gtr0 + 12 && ptf_failures == failures0);
+        assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "formation:4,route:8,route_obstacle:8,") &&
+               strstr(out, "route_obstacle:8,dock_point:9"));
+        test_ptf_walk_cls = PATH_THREAD_PASS;
+        ptf_walk_native = NULL;
         memcpy(tls + PTF_TLS_VIEW, &unviewed, 4);
+    }
+    /* TargetPoint::GetTransformInSpace (site 19: 0xa30e32): diverts both direct NavCtrl target chains
+     * (ship -> zone, e.g. SteeringFlightControlModel aiming at a moving ship) and sibling chains where the
+     * target frame b is a moving NavCtrl ship (wreck -> ship, e.g. waypoint arrival test in PathPass). */
+    {
+        const unsigned tp_site = PTF_SITES - 1u;
+        const LONG64 div0 = ptf_diverted, da0 = ptf_dock_agents, sib0 = ptf_siblings, fail0 = ptf_failures;
+        ptf_walk_native = test_ptf_walk;
+        m[0] = 1.0f;
+        m[5] = 0.0f;
+        assert(PTF_CALL(tp_site, ship, zone, 0, PATH_THREAD_PASS) == m && m[5] == 1000.0f);
+        assert(ptf_diverted == div0 + 1 && ptf_dock_agents == da0 + 1 && ptf_siblings == sib0 &&
+               ptf_failures == fail0);
+        m[0] = 0.0f;
+        m[4] = 1.0f;
+        m[5] = 0.0f;
+        m[9] = 1.0f;
+        m[14] = 1.0f;
+        /* Sibling walk calls walk(wreck->zone) [nested walk_end diverts: +1] and walk(ship->zone) [nav],
+         * then sibling itself diverts (+1): total ptf_diverted == div0 + 3. */
+        assert(PTF_CALL(tp_site, wreck, ship, 0, PATH_THREAD_PASS) == m);
+        assert(ptf_diverted == div0 + 3 && ptf_dock_agents == da0 + 2 && ptf_siblings == sib0 + 1 &&
+               ptf_failures == fail0);
+        assert(ptf_site_calls[tp_site] == 2);
+        ptf_walk_native = NULL;
     }
 #undef PTF_CALL
     InterlockedExchange(&ptf_active, 0);
@@ -736,6 +798,9 @@ static void test_path_transforms_native_image(const char *path) {
     X4P(0xeac06f + 4)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "pins"));
     X4P(0xeac06f + 4)[0] ^= 1;
+    X4P(0xa30e24u)[0] ^= 1;
+    assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "pins"));
+    X4P(0xa30e24u)[0] ^= 1;
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
@@ -758,6 +823,12 @@ static void test_path_transforms_native_image(const char *path) {
         unsigned char view[0xe57];
         assert(read_local(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), view, sizeof(view)) &&
                !memcmp(view, avoid_orig, sizeof(view)));
+    }
+    /* SplineCalculator::Run whole pin also sees X4's original bytes through fp_patch_view despite the 3 live-parent hops. */
+    {
+        unsigned char run_view[12288];
+        const x4_function *const run_pin[] = {&x4_fn_spline_calculator_run};
+        assert(x4_require(run_pin, 1, run_view, sizeof(run_view)));
     }
     assert(ptf_arm(PTF_SIM) && !ptf_arm(PTF_OBSERVE)); /* a reloaded UI state: only the same mode */
     for (unsigned i = 0; i < PTF_SITES; i++) {
@@ -828,7 +899,7 @@ static void test_path_transforms_native_image(const char *path) {
         }
         assert(test_ptf_locals == 1 && test_ptf_seen_time == pass);
         assert(m[0] == 31.0f && m[1] == 62.0f && m[2] == 93.0f && m[4] == 1.0f && m[9] == 1.0f &&
-               m[14] == 1.0f && m[5] == (i >= PTF_SITE_DOCK ? 1000.0f : 0.0f));
+               m[14] == 1.0f && m[5] == (i >= PTF_SITE_ROUTE ? 1000.0f : 0.0f));
         float n[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         test_ptf_locals = 0;
         if (ptf_sites[i].is_frame) {
@@ -841,10 +912,10 @@ static void test_path_transforms_native_image(const char *path) {
         assert(test_ptf_locals == 2 && n[0] == 80.0f && n[1] == 160.0f && n[2] == 240.0f);
         assert(InterlockedCompareExchange64(&ptf_site_calls[i], 0, 0) == 2);
     }
-    /* Each dock call also made one call of the end site inside its walk. */
-    assert(ptf_diverted == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_DOCK) &&
-           ptf_objects == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_DOCK) && !ptf_failures &&
-           ptf_site_calls[1] == 2 + 2 * (PTF_SITES - PTF_SITE_DOCK) && !ptf_dock_agents);
+    /* Each route/dock/avoid call also made one call of the end site inside its walk. */
+    assert(ptf_diverted == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_ROUTE) &&
+           ptf_objects == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_ROUTE) && !ptf_failures &&
+           ptf_site_calls[1] == 2 + 2 * (PTF_SITES - PTF_SITE_ROUTE) && !ptf_dock_agents);
     /* AvoidanceCacheRefresh non-zero velocity: single-link (wreck->zone) keeps vel unchanged; multi-link
      * (part->zone) rotates linear velocity by parent(part)->zone's basis (where test_ptf_walk sets m[5]=1000). */
     {

@@ -5541,19 +5541,26 @@ function native.game_view(options, frame, head)
       local own_info = info[tonumber(state.slot) or 0]
       is_saved_slot = type(own_info) == 'table' and own_info.new ~= true and (own_info.last ~= '' or own_info.yours == true)
     end
-    if not is_saved_slot then
+    if not (state.host and is_saved_slot) then
       local choices, current = lobby.my_card_choices(state.host == true)
+      if is_saved_slot and not state.host and choices[1] then
+        choices[1].text = 'None: keep saved ship'
+      end
       if #choices > 1 then
         UI.spacer(head, 8)
         UI.section(head, 5, 'Your start', nil, 2)
         local pick_row = head_row(head, {id = 'x4lan_lobby_joinstart'}, {})
         UI.text(pick_row, 2, 1, 'Start', 'label', nil, state.host
           and 'Choose your saved Custom Game Editor start before pressing Start'
-          or 'Choose which game start (or modded start) you begin in before the host presses Start')
+          or (is_saved_slot
+            and 'Keep your saved ship, or choose a Custom Game Editor start to spawn fresh before the host presses Start'
+            or 'Choose which game start (or modded start) you begin in before the host presses Start'))
         UI.dropdown(pick_row, 3, 3, choices, current, function(id)
           local text = lobby.choose_card(choices, id)
           if text then request(text) end
-        end, true, 'Pick your own start for this game; the host builds the session with everyone\'s chosen starts when pressing Start', 'joinstart')
+        end, true, is_saved_slot
+          and 'Keep your saved ship (None) or pick a custom start to replace your ship when the host presses Start'
+          or 'Pick your own start for this game; the host builds the session with everyone\'s chosen starts when pressing Start', 'joinstart')
         if state.host then
           local warn = lobby.card_mismatch_warning(game and game.start or '')
           if warn then

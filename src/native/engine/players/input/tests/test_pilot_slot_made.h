@@ -54,14 +54,20 @@ static void test_pilot_slot_made(void) {
     world_identity_count = 0;
     world_identity_sealed = 0;
     assert(world_identity_record(runtime1, saved1) && world_identity_record(runtime2, saved2));
-    /* Slot one, outside the session, zero runtime or already present in the save. */
-    assert(!pilot_slot_made(1, runtime3) && !pilot_slot_made(5, runtime3));
+    /* Outside the session, zero runtime, or already present in the save (slot 1 or 2). */
+    assert(!pilot_slot_made(0, runtime3) && !pilot_slot_made(1, runtime3) && !pilot_slot_made(5, runtime3));
     assert(!pilot_slot_made(3, 0) && !pilot_slot_made(2, runtime3));
     assert(pilot_slots_made == made && !pilot_slots[2].renewed && !pilot_slots[1].renewed);
+    /* Slot 1 with a placeholder saved ID (re-hosted continue custom start) is accepted once. */
+    pilot_slots[0].saved = 0x7f4c415445000001ULL;
+    assert(pilot_slot_made(1, runtime1) && pilot_slots[0].runtime == runtime1 && pilot_slots[0].renewed);
+    assert(!pilot_slot_made(1, runtime1));
+    memset(&pilot_slots[0], 0, sizeof(pilot_slots[0]));
+    pilot_slots[0].saved = saved1;
     assert(pilot_slot_made(3, runtime3));
     assert(pilot_slots[2].runtime == runtime3 && pilot_slots[2].reversed && pilot_slots[2].renewed);
     assert(pilot_slots[2].saved == late3 && !strcmp(pilot_slots[2].why, "made"));
-    assert(pilot_slots_made == made + 1);
+    assert(pilot_slots_made == made + 2);
     assert(!pilot_slot_made(3, 1013) && pilot_slots[2].runtime == runtime3);
     /* Resolution of the renewed hull must not need a saved identity. */
     static _Alignas(16) unsigned char hull[0x300];
@@ -70,7 +76,7 @@ static void test_pilot_slot_made(void) {
     test_psm_find_object = hull;
     assert(pilot_resolve(&pilot_slots[2], (pilot_find_fn)test_psm_find, (void *)1, NULL));
     assert(pilot_slots[2].object == hull && pilot_slots[2].resolved);
-    test_psm_window(runtime4, late4, made);
+    test_psm_window(runtime4, late4, made + 1);
     VirtualFree(world_identities, 0, MEM_RELEASE);
     world_identities = kept_table;
     world_identity_count = kept_identities;

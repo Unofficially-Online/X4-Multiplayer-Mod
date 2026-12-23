@@ -112,7 +112,9 @@ pub struct State {
     pub stale_on: Flag,
     /// A one-shot local request after closing the chat.
     pub unstuck_due: Flag,
-    /// Detected episodes, including reports for player one.
+    /// Player::Load left controls-enabled (0x2f4b7e0) set at arming; release its spurious +1 if slot 1 starts walking.
+    pub load_enabled: Flag,
+    /// Detected episodes.
     pub stale_episodes: AtomicI64,
     /// Passes that met the recovery condition.
     pub stale_passes: AtomicI64,
@@ -218,6 +220,7 @@ pub static STATE: State = State {
     stale_run: Cell::new(0),
     stale_on: Flag::new(false),
     unstuck_due: Flag::new(false),
+    load_enabled: Flag::new(false),
     stale_episodes: AtomicI64::new(0),
     stale_passes: AtomicI64::new(0),
     unstuck_calls: AtomicI64::new(0),

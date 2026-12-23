@@ -43,7 +43,7 @@ uint8_t **x4ptf_state_ptf_page(void);
 #define ptf_page (*x4ptf_state_ptf_page())
 const char **x4ptf_state_ptf_stage(void);
 #define ptf_stage (*x4ptf_state_ptf_stage())
-volatile int64_t (*x4ptf_state_ptf_site_calls(void))[19];
+volatile int64_t (*x4ptf_state_ptf_site_calls(void))[20];
 #define ptf_site_calls (*x4ptf_state_ptf_site_calls())
 volatile int64_t *x4ptf_state_ptf_outside(void);
 #define ptf_outside (*x4ptf_state_ptf_outside())

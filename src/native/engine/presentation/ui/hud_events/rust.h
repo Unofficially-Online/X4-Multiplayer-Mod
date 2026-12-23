@@ -20,7 +20,7 @@ int *x4hudev_state_hudev_ok(void);
 #define hudev_ok (*x4hudev_state_hudev_ok())
 const char **x4hudev_state_hudev_why(void);
 #define hudev_why (*x4hudev_state_hudev_why())
-uint64_t (*x4hudev_state_hudev_raised(void))[4];
+uint64_t (*x4hudev_state_hudev_raised(void))[6];
 #define hudev_raised (*x4hudev_state_hudev_raised())
 uint64_t *x4hudev_state_hudev_refused(void);
 #define hudev_refused (*x4hudev_state_hudev_refused())

@@ -34,19 +34,22 @@ typedef void (*ptf_walk_fn)(float *, void *, void **, void **);
 /* ---- Sites, modes and limits ---- */
 
 #define PTF_DEPTH 32u
-#define PTF_SITES 19u
-/* 5, 6: the route calculator's two calls (its thread, outside any pass): an object at the pass time */
+#define PTF_SITES 20u
+/* 5, 6: the route calculator's two calls (its thread, outside any pass): walked through the pathing walk
+ * (read banks for Agent ships, live transforms at the pass time for non-Agent spans and sibling zones) */
 #define PTF_SITE_ROUTE 5u
-/* 7..18: the steering step's two dock sites, the dock/undock steering behaviours' five sites,
- * BigFightBehaviour / ChaseBehaviour sites, and AvoidanceCacheRefresh's three 0x3df3f0 sites (16..18);
+/* 7..19: the steering step's two dock sites, the dock/undock steering behaviours' five sites,
+ * BigFightBehaviour / ChaseBehaviour sites, AvoidanceCacheRefresh's three 0x3df3f0 sites (16..18), and
+ * TargetPoint::GetTransformInSpace (19: 0xa30e32, called by PathPass & SteeringFlightControlModel);
  * spans of spaces, parts, sibling chains and b==NULL single-link local transforms are diverted through
  * the pathing walk too */
 #define PTF_SITE_DOCK 7u
 #define PTF_SITE_AVOID 16u
 #define PTF_SITE_FORMATION 4u
-/* AvoidanceCacheRefresh's four inline published-parent walk hops (replaced with live [comp+0x70] in
- * non-observe modes: ship walk 0xeafc2b/0xeafc6b, Gravidar neighbor walk 0xeafe12/0xeafe53). */
-#define PTF_AVOID_WALKS 4u
+/* Inline published-parent walk hops replaced with live [comp+0x70] in non-observe modes:
+ * 0..3 AvoidanceCacheRefresh (ship walk 0xeafc2b/0xeafc6b, Gravidar neighbor walk 0xeafe12/0xeafe53),
+ * 4..6 SplineCalculator::Run (target class-0x23 walk 0xec0ef2, obstacle sector walk 0xec12e2/0xec1322). */
+#define PTF_AVOID_WALKS 7u
 #define PTF_AVOID_WALK_SIZE 12u
 static const struct {
     uint32_t rva;
@@ -63,6 +66,15 @@ static const struct {
          {0x48, 0xc1, 0xe3, 0x07, 0x48, 0x8b, 0x9c, 0x0b, 0xe0, 0x00, 0x00, 0x00},
          {0x48, 0x8b, 0x59, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
         {0xeafe53u,
+         {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
+         {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xec0ef2u,
+         {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
+         {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xec12e2u,
+         {0x48, 0xc1, 0xe0, 0x07, 0x4a, 0x8b, 0x9c, 0x28, 0xe0, 0x00, 0x00, 0x00},
+         {0x49, 0x8b, 0x5d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xec1322u,
          {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
          {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}}};
 #define PTF_RING 4096u
@@ -102,13 +114,14 @@ static const struct {
                           {0xed6a3cu, "chase", 1},
                           {0xeafa98u, "avoid_fast", 1},
                           {0xeb0193u, "avoid_agent", 1},
-                          {0xeb0247u, "avoid_neighbor", 1}};
-/* Pinned: the twelve calls' argument setup outside the walk (pinned whole), the pass time's store and read
+                          {0xeb0247u, "avoid_neighbor", 1},
+                          {0xa30e32u, "target_point", 0}};
+/* Pinned: the calls' argument setup outside the walk (pinned whole), the pass time's store and read
  * (the route calculator's job is pinned whole beside them: x4_fn_spline_calculator_run). */
 static const struct {
     uint32_t rva, size;
     const char *sha;
-} ptf_pins[14] = {{0xec7cecu, 0x17u, "91dd7f0f0ee28de47dab983b64ffdbafb0085cfd4822d01b0ce5888de99d23c8"},
+} ptf_pins[15] = {{0xec7cecu, 0x17u, "91dd7f0f0ee28de47dab983b64ffdbafb0085cfd4822d01b0ce5888de99d23c8"},
                   {0xec7e09u, 0x17u, "782801d67c931ef7d5976d0135282bd91004f06f7a8731d9ad607f913b5cf93f"},
                   {0xe8d5dcu, 0x18u, "75692118a89a6db8b99b2dde7b3e44499d4fb01baac1fec01485a98156f982c7"},
                   {0xe94835u, 0x12u, "2334ab86dcfba3ce89d82a2440c24251b4d80934b58ad03e252e19db98235df2"},
@@ -121,7 +134,8 @@ static const struct {
                   {0xed4ccbu, 0x12u, "c49e4fb1cf621526138e7d7744deae22557f361559560019b8db4ef8cd4da184"},
                   {0xed5158u, 0x16u, "7681453b9b9fc42a047c26ae1d25076604091c98df2c6ca5ae5ce68a05f62ded"},
                   {0xed0e90u, 0x13u, "8c166e03a7436473eb96f443300c68d88c6dbbbb6cea79bdce9be8ac83804e8c"},
-                  {0xed6a22u, 0x1fu, "a8622de3a65e1ab6fdd6e91fa462363863ebb2dee960b25fe64ea08b47b9b9f0"}};
+                  {0xed6a22u, 0x1fu, "a8622de3a65e1ab6fdd6e91fa462363863ebb2dee960b25fe64ea08b47b9b9f0"},
+                  {0xa30e24u, 0x13u, "2c9329362f4124f9db638a5b0eaacc33588d3de9ca291286fa1a8d5502a764cb"}};
 
 /* ---- Records ---- */
 

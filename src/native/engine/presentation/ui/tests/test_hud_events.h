@@ -210,6 +210,22 @@ static void test_hud_events_native_image(const char *path) {
         }
     }
     assert(hudev_raised[HUDEV_WEAPONS] == 3 && hudev_raised[HUDEV_SHIP] == 3 && thudev_locks == 12);
+    /* Flight control HUD fallback events (R-UWGA): flightControlStarted / flightControlStopped with named=1. */
+    thudev_own = 2;
+    for (int kind = HUDEV_FLIGHT_STARTED; kind <= HUDEV_FLIGHT_STOPPED; kind++, at++) {
+        assert(hudev_raise(kind));
+        const char *text;
+        size_t length;
+        unsigned char *end;
+        memcpy(&text, queue[at], 8);
+        memcpy(&length, queue[at] + 0x10, 8);
+        memcpy(&end, manager + 0x380, 8);
+        assert(end == queue[at + 1] && length == strlen(hudev_names[kind]) &&
+               !memcmp(text, hudev_names[kind], length + 1));
+        assert(queue[at][0x20] == 1 && queue[at][0x21] == 0);
+    }
+    assert(hudev_raised[HUDEV_FLIGHT_STARTED] == 1 && hudev_raised[HUDEV_FLIGHT_STOPPED] == 1 &&
+           thudev_locks == 16);
     /* MD's raise_lua_event: the same queue without the flag, the menus' genericEvent */
     {
         const hudev_view name = {"teleportSucceeded", 17};

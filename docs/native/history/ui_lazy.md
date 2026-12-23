@@ -105,3 +105,13 @@ both return addresses are listed.
 Simulation calls are counted by caller (target, the image return address of the call, the one above it) while armed,
 so that a run whose clients part on a lazy update names the call site without a row window (the timing-dependent cases
 do not reproduce at the same tick). UI_LAZY_CALLERS prints them.
+
+## Replayed forced trade updates (22 Dec)
+
+`Container::SetBuildMethod` (`SetContainerBuildMethod`), `SetContainerTradeRule`, `AddTradeToShipQueue`, and similar
+replayed `ui_trade`/`ui_build` mutations finish by calling `Container::UpdateTradeOffers(this, 1, 0)` (`UL_TRADE` with
+`force=1` in `a1`). Previously `ul_ui_query` only exempted replayed forced `UL_CARGO` (`a2 & 0xff`) and `UL_BUILD`, so
+every replayed forced trade offer update was blocked (`lua=1 blocked=1 a1=1`), leaving a station's or build storage's
+trade offers stale after a build method or trade rule change until the periodic timer expired. Replayed forced
+`UL_TRADE` (`a1 & 0xff != 0` with `uirep_replaying != 0`) now runs keyed like replayed forced `UL_CARGO`, while
+unforced trade queries remain blocked.

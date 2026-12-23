@@ -1,10 +1,11 @@
 //! The arming (gate.pilot_death, before the first tick, after gate.pilot_stock) and the probe's calls: the
 //! events since the last frame, MD's answers for a slot's suit and new ship.
 use x4::data::options;
-use x4::{Address, CText};
+use x4::{Address, CText, Ordering};
 
 use super::c_api;
 use super::pins_verify::pins;
+use super::state::STATE;
 use super::suit_state;
 use super::types::{CREATING, TICK_MAX};
 
@@ -58,6 +59,10 @@ fn reset(delay: u32, suit: i32) {
     c_api::events_clear();
     c_api::guard_installed_set(0);
     c_api::game_overs_clear();
+    STATE.player_killed_mask.store(0, Ordering::SeqCst);
+    STATE.player_killed_no_stay.store(0, Ordering::SeqCst);
+    STATE.evacuating.store(0, Ordering::SeqCst);
+    STATE.player_evacs.store(0, Ordering::SeqCst);
     c_api::seats_ended_clear();
     c_api::airlock_counts_clear();
     suit_state::kit_counts_clear();

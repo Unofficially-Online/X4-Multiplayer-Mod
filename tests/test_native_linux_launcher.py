@@ -595,13 +595,18 @@ class HeadlessServerLinuxNativeTests(unittest.TestCase):
         self.assertEqual(env['X4MP_VK_DISCARD'], '1')
         self.assertEqual(env['X4MP_GRAVIDAR_OVERLAP'], 'shadow')
         self.assertEqual(env['VK_ICD_FILENAMES'], str(lvp))
+        self.assertEqual(env['SDL_AUDIODRIVER'], 'dummy')
+        self.assertEqual(env['ALSOFT_DRIVERS'], 'null')
+        self.assertTrue(Path(env['ALSOFT_CONF']).is_file())
+        self.assertIn('resampler = point', Path(env['ALSOFT_CONF']).read_text(encoding='utf-8'))
 
         # X4MP_VK_DISCARD=0 opts out of VK_LAYER_X4MP_discard; X4MP_GRAVIDAR_OVERLAP=0 opts out of shadow overlap
-        optout_env = dict(base_env, X4MP_VK_DISCARD='0', X4MP_GRAVIDAR_OVERLAP='0')
+        optout_env = dict(base_env, X4MP_VK_DISCARD='0', X4MP_GRAVIDAR_OVERLAP='0', X4MP_HEADLESS_AUDIO_LOW='0')
         with mock.patch.object(linuxplat, 'lavapipe_icd', return_value=lvp):
             env2 = linuxplat.native_environment(base=optout_env, environ=optout_env)
         self.assertNotIn('VK_INSTANCE_LAYERS', env2)
         self.assertEqual(env2['X4MP_GRAVIDAR_OVERLAP'], '0')
+        self.assertNotIn('ALSOFT_CONF', env2)
 
         # Missing DISPLAY + headless wraps with xvfb-run and scopes LD_PRELOAD inside `env` so /bin/sh never loads it
         math_so = self.tmp / 'libx4mp_portable_math.so'

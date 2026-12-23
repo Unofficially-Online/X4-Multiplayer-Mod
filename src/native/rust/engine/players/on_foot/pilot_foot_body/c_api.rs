@@ -248,6 +248,7 @@ x4::c_api! {
         fn set_unplace() = "(void)(pslot_unplace = pfbody_unplace)";
         fn start_is_foot(k: c_uint) -> c_int = "pstart[k].kind == PSTART_FOOT";
         fn slot_dead(k: c_uint) -> c_uint = "pilot_slots[k - 1].dead";
+        fn death_kill_guard(component: Address) -> c_int = "pdeath_kill_guard(component)";
         fn join_mark(k: c_uint, after: c_int) = "pjoin_mark(k, PJOIN_CONNECT, after)";
         fn join_park_tick() -> u64 = "pjoin_park_tick";
         fn set_join_park_tick(tick: u64) = "(void)(pjoin_park_tick = tick)";

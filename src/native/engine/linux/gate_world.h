@@ -497,9 +497,35 @@ static int lxw_shield_state(unsigned char *object, char out[192], const double *
             changed = 0;
         }
     }
-    snprintf(out, 192, "%016llx%016llx%016llx%016llx%08x%08x%016llx%u%08x%08x%08x", (unsigned long long)value,
-             (unsigned long long)changed, (unsigned long long)maximum, (unsigned long long)delay, rate,
-             factor, (unsigned long long)((end - begin) / 8), modifiers != NULL, mods[0], mods[1], mods[2]);
+    static const char hx[] = "0123456789abcdef";
+    char *p = out;
+    uint64_t u64[5] = {value, changed, maximum, delay, (uint64_t)((end - begin) / 8)};
+    for (int k = 0; k < 4; k++) {
+        uint64_t v = u64[k];
+        for (int s = 60; s >= 0; s -= 4) {
+            *p++ = hx[(v >> s) & 15u];
+        }
+    }
+    for (int s = 28; s >= 0; s -= 4) {
+        *p++ = hx[(rate >> s) & 15u];
+    }
+    for (int s = 28; s >= 0; s -= 4) {
+        *p++ = hx[(factor >> s) & 15u];
+    }
+    {
+        uint64_t v = u64[4];
+        for (int s = 60; s >= 0; s -= 4) {
+            *p++ = hx[(v >> s) & 15u];
+        }
+    }
+    *p++ = modifiers != NULL ? '1' : '0';
+    for (int m = 0; m < 3; m++) {
+        uint32_t v = mods[m];
+        for (int s = 28; s >= 0; s -= 4) {
+            *p++ = hx[(v >> s) & 15u];
+        }
+    }
+    *p = '\0';
     return 1;
 }
 
@@ -908,20 +934,6 @@ static int world_hash_record(world_hash_item *item, world_hash_data data[WORLD_H
     item->parent = 0;
     item->nav_raw_length = 0;
     if (object) {
-        unsigned char head[LXW_OBJ_SPAN];
-        uintptr_t vt;
-        unsigned char *up;
-        if (WREAD(object, head, sizeof(head))) {
-            memcpy(&vt, head, 8);
-            memcpy(&up, head + LXW_OBJ_PARENT, 8);
-            const lxw_class *c = lxw_class_of(vt);
-            if (c && c->family == LXW_FAMILY_NONE && world_dead_zone(c->windows_rva, up, item->saved)) {
-                ++world_hash_dead_zones;
-                object = NULL;
-            }
-        }
-    }
-    if (object) {
         unsigned char copy[LXW_OBJ_SPAN];
         uint64_t id;
         uintptr_t vtable;
@@ -931,64 +943,69 @@ static int world_hash_record(world_hash_item *item, world_hash_data data[WORLD_H
             return 0;
         }
         memcpy(&vtable, copy, 8);
-        memcpy(&id, copy + LXW_OBJ_RUNTIME, 8);
         memcpy(&parent, copy + LXW_OBJ_PARENT, 8);
-        memcpy(&mode, copy + LXW_OBJ_MODE, 4);
         lxw_capture_vtable = vtable;
         const lxw_class *cls = lxw_class_of(vtable);
-        if (!cls || cls->family != LXW_FAMILY_NONE) {
-            world_hash_stage = "object_class_unmapped";
-            return 0;
-        }
-        if (id != item->runtime) {
-            return 0;
-        }
-        item->type = cls->windows_rva;
-        item->flags = 1;
-        classes = cls->flags;
-        if (classes & 0x80000000u) {
-            item->flags |= 32;
-            ++world_hash_class_unknown;
-        }
-        if (parent) {
-            uint64_t parent_id;
-            if (!WREAD(parent + LXW_OBJ_RUNTIME, &parent_id, 8)) {
+        if (cls && cls->family == LXW_FAMILY_NONE && world_dead_zone(cls->windows_rva, parent, item->saved)) {
+            ++world_hash_dead_zones;
+            object = NULL;
+        } else {
+            memcpy(&id, copy + LXW_OBJ_RUNTIME, 8);
+            memcpy(&mode, copy + LXW_OBJ_MODE, 4);
+            if (!cls || cls->family != LXW_FAMILY_NONE) {
+                world_hash_stage = "object_class_unmapped";
                 return 0;
             }
-            item->parent = world_hash_reference(parent_id, &item->flags);
-        }
-        if (!world_hash_add(&data[0], &mode, 4) || !world_hash_add(&data[0], copy + LXW_OBJ_STATE, 1) ||
-            !world_hash_add(&data[3], copy + LXW_OBJ_ATTENTION, 4)) {
-            return 0;
-        }
-        if (classes & 1) {
-            world_hash_stage = "health";
-            char shield[192];
-            item->flags |= 2;
-            if (!world_hash_read(&data[1], object + LXW_OBJ_HULL, 8) ||
-                !lxw_shield_state(object, shield, shield_canonical ? &lxw_shield_now : NULL) ||
-                !world_hash_add(&data[1], shield, (unsigned)strlen(shield))) {
+            if (id != item->runtime) {
                 return 0;
             }
-        }
-        if ((classes & 2) && !world_unplaced(parent, item->saved)) {
-            unsigned char *controller;
-            item->flags |= 4;
-            memcpy(&controller, copy + LXW_OBJ_CONTROLLER, 8);
-            if (!world_hash_motion(object, controller, &data[2], &data[3], &item->flags, item, vtable)) {
+            item->type = cls->windows_rva;
+            item->flags = 1;
+            classes = cls->flags;
+            if (classes & 0x80000000u) {
+                item->flags |= 32;
+                ++world_hash_class_unknown;
+            }
+            if (parent) {
+                uint64_t parent_id;
+                if (!WREAD(parent + LXW_OBJ_RUNTIME, &parent_id, 8)) {
+                    return 0;
+                }
+                item->parent = world_hash_reference(parent_id, &item->flags);
+            }
+            if (!world_hash_add(&data[0], &mode, 4) || !world_hash_add(&data[0], copy + LXW_OBJ_STATE, 1) ||
+                !world_hash_add(&data[3], copy + LXW_OBJ_ATTENTION, 4)) {
                 return 0;
             }
-        }
-        world_hash_stage = "identity_recheck";
-        if (!WREAD(object + LXW_OBJ_RUNTIME, &id, 8) || id != item->runtime) {
-            return 0;
-        }
-        ++world_hash_alive;
-        if (item->flags & 8) {
-            ++world_hash_motion_unknown;
-        }
-        if (item->flags & 16) {
-            ++world_hash_parent_unknown;
+            if (classes & 1) {
+                world_hash_stage = "health";
+                char shield[192];
+                item->flags |= 2;
+                if (!world_hash_read(&data[1], object + LXW_OBJ_HULL, 8) ||
+                    !lxw_shield_state(object, shield, shield_canonical ? &lxw_shield_now : NULL) ||
+                    !world_hash_add(&data[1], shield, (unsigned)strlen(shield))) {
+                    return 0;
+                }
+            }
+            if ((classes & 2) && !world_unplaced(parent, item->saved)) {
+                unsigned char *controller;
+                item->flags |= 4;
+                memcpy(&controller, copy + LXW_OBJ_CONTROLLER, 8);
+                if (!world_hash_motion(object, controller, &data[2], &data[3], &item->flags, item, vtable)) {
+                    return 0;
+                }
+            }
+            world_hash_stage = "identity_recheck";
+            if (!WREAD(object + LXW_OBJ_RUNTIME, &id, 8) || id != item->runtime) {
+                return 0;
+            }
+            ++world_hash_alive;
+            if (item->flags & 8) {
+                ++world_hash_motion_unknown;
+            }
+            if (item->flags & 16) {
+                ++world_hash_parent_unknown;
+            }
         }
     }
     /* Absence, class and reference coverage are part of every domain. */
@@ -1127,7 +1144,11 @@ static int world_hash_range(unsigned begin, unsigned end, unsigned total, int ro
             memcpy(previous_raw, item->nav_raw, sizeof(previous_raw));
         }
         world_hash_failure_id = item->saved;
-        world_hash_data data[WORLD_HASH_DOMAINS] = {0};
+        world_hash_data data[WORLD_HASH_DOMAINS];
+        data[0].length = 0;
+        data[1].length = 0;
+        data[2].length = 0;
+        data[3].length = 0;
         unsigned char *object = find(map, item->runtime, 4, 0);
         if (object && lxw_view_anchor && lxw_view_local(object)) {
             object = NULL;

@@ -67,14 +67,25 @@ static void test_mission_faction(void) {
     test_mpp_factions[3] = &pool3;
     test_mpp_factions[4] = &player_faction;
     test_mpp_factions[5] = NULL;
+    const DWORD thread_was = ui_thread;
+    ui_thread = GetCurrentThreadId();
+    assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&player_faction);
     assert(mpp_faction_enter(2) && test_mpp_cell_value == &pool2 && mpp_faction_open == 2 &&
            mpp_faction_swaps == 1);
+    assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&pool2);
+    assert(mpp_faction_literal((uintptr_t)&other) == (uintptr_t)&other);
+    assert(mpp_faction_literal((uintptr_t)&pool3) == (uintptr_t)&pool3);
+    ui_thread = GetCurrentThreadId() + 1;
+    assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&player_faction);
+    ui_thread = GetCurrentThreadId();
     assert(!mpp_faction_enter(3) && !mpp_faction_enter(2) && test_mpp_cell_value == &pool2 &&
            mpp_faction_open == 2); /* one at a time: the open one stays */
     mpp_faction_leave(3);
     assert(test_mpp_cell_value == &pool2 && mpp_faction_open == 2); /* not its scope */
     mpp_faction_leave(2);
     assert(test_mpp_cell_value == &player_faction && !mpp_faction_open && !mpp_faction_changed);
+    assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&player_faction);
+    ui_thread = thread_was;
     mpp_faction_leave(2);
     assert(test_mpp_cell_value == &player_faction); /* nothing open */
     assert(!mpp_faction_enter(4) && test_mpp_cell_value == &player_faction && !mpp_faction_open &&
@@ -2380,6 +2391,18 @@ static void test_mission_owners_native_image(const char *path) {
         assert(!memcmp(site - 3, arg, 3) && site[0] == 0xe8);
         memcpy(&rel, site + 1, 4);
         assert(X4REL(MPP_REMOVE_NOTIFY_SITE + 5u, rel) == MPP_REMOVE_NOTIFY);
+    }
+    /* Constant-folded faction.player resolution hooks: Expression_Evaluate literal push and Value_Evaluate copy. */
+    {
+        static const unsigned char expr_orig[MPP_FACTION_EXPR_BYTES] = {
+                0x8b, 0x07, 0x41, 0x89, 0x06, 0x48, 0x8b, 0x4f, 0x08, 0x49, 0x89, 0x4e, 0x08};
+        static const unsigned char const_arg[3] = {0x49, 0x8b, 0xc8};
+        unsigned char *const_site = X4P(MPP_FACTION_CONST_SITE);
+        int32_t rel = 0;
+        assert(!memcmp(X4P(MPP_FACTION_EXPR_SITE), expr_orig, sizeof(expr_orig)));
+        assert(!memcmp(const_site - 3, const_arg, 3) && const_site[0] == 0xe8);
+        memcpy(&rel, const_site + 1, 4);
+        assert(X4REL(MPP_FACTION_CONST_SITE + 5u, rel) == MPP_FACTION_CONST_TARGET);
     }
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

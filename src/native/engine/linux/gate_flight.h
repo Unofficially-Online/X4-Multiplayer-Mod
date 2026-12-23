@@ -421,6 +421,14 @@ static void lxf_restore(void) {
     lxf_restored =
             !lxf_installed && !lxf_ctor_installed; /* the stub page stays: a thread may still be inside it */
 }
+static int lxf_has_registered(void) {
+    for (unsigned i = 0; i < LXF_ACTORS; i++) {
+        if (lxf_samples[i].model != NULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
 static int lxf_status(char *out, size_t cap) {
     unsigned registered = 0;
     for (unsigned i = 0; i < LXF_ACTORS; i++) {

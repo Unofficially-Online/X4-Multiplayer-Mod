@@ -176,6 +176,8 @@ static uint64_t lx_view_rows_count;
 /* Test overrides */
 static lx_view_set_attn_fn lx_view_set_attn_override;
 static unsigned (*lx_view_stack_override)(uint32_t *vas, unsigned cap);
+static int lx_view_set_attn_pin_ok, lx_view_fast_failed;
+static uint64_t lx_view_fast_checks;
 
 static void lx_view_lock_init(void) {
     if (!lx_view_lock_ready) {
@@ -402,7 +404,7 @@ static int lx_view_evaluate(lx_view_compute_fn native, void *obj) {
     return best;
 }
 
-static int lx_view_attention_locked(lx_view_compute_fn native, void *obj) {
+static int lx_view_attention_locked(lx_view_compute_fn native, void *obj, uint32_t direct_caller_va) {
     void *universe = lx_view_live_universe();
     void *volatile *slot = lx_view_universe_slot();
     if (!lx_view_depth) {
@@ -417,8 +419,34 @@ static int lx_view_attention_locked(lx_view_compute_fn native, void *obj) {
 
     uint32_t stack[LX_VIEW_STACK];
     unsigned stack_n = 0;
-    int need_stack = (lx_view_trigger_mode || lx_view_ui_mode) && (!boot_mode || boot_phase == 3);
-    if (need_stack) {
+    const int in_play = !boot_mode || boot_phase == 3;
+    const int need_stack = (lx_view_trigger_mode || lx_view_ui_mode) && in_play;
+    int fast_used = 0;
+    if (need_stack && lx_scope_fast_enabled() && !lx_view_stack_override && !lx_view_rows_armed &&
+        !lx_view_fast_failed && direct_caller_va != 0u && lx_view_depth == 0u) {
+        stack[0] = direct_caller_va;
+        stack_n = 1u;
+        fast_used = 1;
+        const uint64_t chk = ++lx_view_fast_checks;
+        if (chk <= 16u || (chk & 255u) == 0u) {
+            uint32_t vstack[LX_VIEW_STACK];
+            const unsigned vn = lx_view_capture_stack(vstack, LX_VIEW_STACK);
+            ++lx_scope_view_verified;
+            const int f_trig = lx_view_trigger_mode ? lx_view_trigger_match(stack, 1u) : -1;
+            const int v_trig = lx_view_trigger_mode ? lx_view_trigger_match(vstack, vn) : -1;
+            const int f_ui = lx_view_ui_mode ? lx_view_ui_scope_detect(stack, 1u) : -1;
+            const int v_ui = lx_view_ui_mode ? lx_view_ui_scope_detect(vstack, vn) : -1;
+            if (f_trig != v_trig || f_ui != v_ui) {
+                lx_view_fast_failed = 1;
+                memcpy(stack, vstack, vn * sizeof(uint32_t));
+                stack_n = vn;
+                fast_used = 0;
+            }
+        } else {
+            ++lx_scope_view_spared;
+        }
+    }
+    if (need_stack && !fast_used) {
         stack_n = lx_view_capture_stack(stack, LX_VIEW_STACK);
     }
     if (lx_view_trigger_mode && (!boot_mode || boot_phase == 3)) {
@@ -494,12 +522,35 @@ static __attribute__((noinline)) int lx_view_attention(void *obj) {
         !gate_read_local((unsigned char *)vtable + LX_VIEW_COMP_COMPUTE_VT, &native, 8) || !native) {
         return 0;
     }
+    uint32_t direct_caller_va = 0u;
+    if (lx_scope_fast_enabled() && !lx_view_fast_failed && image) {
+        if (lx_view_set_attn_pin_ok == 0) {
+            static const unsigned char sa_pro[15] = {0x41, 0x55, 0x41, 0x54, 0x55, 0x89, 0xf5, 0x53,
+                                                     0x48, 0x89, 0xfb, 0x48, 0x83, 0xec, 0x18};
+            unsigned char *sa = (unsigned char *)LX(LX_VIEW_SET_ATTN_VA);
+            lx_view_set_attn_pin_ok = (sa && memcmp(sa, sa_pro, sizeof(sa_pro)) == 0) ? 1 : -1;
+        }
+        if (lx_view_set_attn_pin_ok == 1) {
+            void *ret0 = __builtin_return_address(0);
+            void *fp0 = __builtin_frame_address(0);
+            if (ret0 == (void *)LX(LX_VIEW_COMPUTE_CALL_VA + 6u) && fp0 &&
+                *(void **)((unsigned char *)fp0 + 8u) == ret0) {
+                void *sa_caller = *(void **)((unsigned char *)fp0 + 0x48u);
+                if ((uintptr_t)sa_caller >= (uintptr_t)image) {
+                    size_t rva = X4R(sa_caller);
+                    if (rva < 0x3000000u) {
+                        direct_caller_va = (uint32_t)(LX_IMAGE_BASE + rva);
+                    }
+                }
+            }
+        }
+    }
     lx_view_lock_init();
     pthread_mutex_lock(&lx_view_lock);
     if (GetCurrentThreadId() != ui_thread) {
         InterlockedIncrement64(&lx_view_foreign);
     }
-    int r = lx_view_attention_locked(native, obj);
+    int r = lx_view_attention_locked(native, obj, direct_caller_va);
     pthread_mutex_unlock(&lx_view_lock);
     return r;
 }

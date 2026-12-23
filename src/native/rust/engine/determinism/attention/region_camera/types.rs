@@ -239,7 +239,7 @@ pub const SHADOW2: usize = 2048;
 /// Second pair of stand-in cameras (RC_CAMERAS2).
 pub const CAMERAS2: usize = 12288;
 /// Call sites checked for ownership (RC_CALLS).
-pub const CALLS: u32 = 85;
+pub const CALLS: u32 = 91;
 /// Jump sites checked for ownership (RC_JUMPS).
 pub const JUMPS: u32 = 10;
 
@@ -271,7 +271,7 @@ pub const CALL_STRIDE: u32 = 0x20;
 /// Space per jump stub.
 pub const JUMP_STRIDE: u32 = 0x80;
 /// Number of ranges verified by the pin checker.
-pub const PIN_COUNT: usize = 175;
+pub const PIN_COUNT: usize = 180;
 
 /// Size in bytes of the shared data page.
 pub const PAGE_SIZE: usize = 0x16000;
