@@ -1393,6 +1393,14 @@ PLAIN = (
      'offers "Choose the X4 folder".'),
     (re.compile(r'is not an X4 build the gate accepts', re.I), lambda: 'This X4 is a version X4 Online does not '
      'support. ' + _supported() + ' Let Steam update X4, then try again.'),
+    (re.compile(r"(Cannot access X4's multiplayer profile folder at [^\r\n]+)"), lambda m: m.group(1)),
+    (re.compile(r'(?:FileNotFoundError|PermissionError|OSError): \[WinError (?:2|3|5|396|1920)\][^\r\n]*OneDrive[^\r\n]*', re.I),
+     "Cannot access X4's multiplayer profile folder because Windows' Documents folder points to a OneDrive folder "
+     "that no longer exists or cannot be written to. Open File Explorer, right-click Documents -> Properties -> "
+     "Location -> Restore Default (or turn off Documents backup in OneDrive), then try again."),
+    (re.compile(r'(?:FileNotFoundError|PermissionError|OSError): \[WinError (?:2|3|5|396|1920)\][^\r\n]*Egosoft[\\/]+X4[^\r\n]*', re.I),
+     "Cannot access X4's multiplayer profile folder in Windows' Documents folder. Check that your Documents folder "
+     "exists and is writable; if Windows Security Controlled folder access is enabled, allow X4 Online, then try again."),
 )
 
 
@@ -1408,8 +1416,14 @@ def plain_reason(text, limit=300):
     """A launcher's error in plain words: a known kind's sentence, else its last meaningful line (cut)."""
     text = str(text or '').strip()
     for pattern, plain in PLAIN:
-        if pattern.search(text):
-            return plain() if callable(plain) else plain
+        match = pattern.search(text)
+        if match:
+            if callable(plain):
+                try:
+                    return plain(match)
+                except TypeError:
+                    return plain()
+            return plain
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(('File "', 'Traceback'))]
     last = lines[-1] if lines else 'X4 Online stopped.'
     return last if len(last) <= limit else last[:limit - 3] + '...'

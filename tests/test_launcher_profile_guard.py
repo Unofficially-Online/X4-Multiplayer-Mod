@@ -215,3 +215,167 @@ class CustomStartsPreserved(unittest.TestCase):
             # Test lane (own is None): wiped completely clean
             prepared_test = profile.prepare(profile.PROFILES[0], ['x'], root=root, own=None)
             self.assertFalse((prepared_test / profile.CUSTOM_STARTS_DIR).exists())
+
+
+class BrokenDocumentsFolder(unittest.TestCase):
+    """R-8U5J: Windows' FOLDERID_Documents still pointing to a deleted or broken OneDrive folder (or blocked by
+    Windows Defender Controlled folder access) raised raw FileNotFoundError: [WinError 2] in profile.prepare().
+    X4.exe itself reads SHGetKnownFolderPath(FOLDERID_Documents) directly, so X4 Online must fail cleanly with a
+    human-readable ProfileFolderError (SystemExit) naming the broken path and how to fix it."""
+
+    def test_missing_onedrive_documents_fails_with_actionable_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / 'OneDrive' / 'Documents'
+            with mock.patch.object(profile.os, 'name', 'nt'), \
+                    mock.patch.object(profile, 'documents_folder', return_value=missing), \
+                    mock.patch.object(profile, 'documents', return_value=missing / 'Egosoft' / 'X4'):
+                with self.assertRaises(profile.ProfileFolderError) as err:
+                    profile.check_documents()
+            msg = str(err.exception)
+            self.assertIsInstance(err.exception, SystemExit)
+            self.assertIn(str(missing), msg)
+            self.assertIn('OneDrive', msg)
+            self.assertIn('Properties -> Location -> Restore Default', msg)
+            self.assertFalse(missing.exists())   # never recreates a zombie OneDrive folder
+
+    def test_broken_onedrive_reparse_scandir_winerror2_in_check_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / 'OneDrive' / 'Documents'
+            x4_dir = docs / 'Egosoft' / 'X4'
+            x4_dir.mkdir(parents=True)
+            winerr2 = FileNotFoundError(2, 'The system cannot find the file specified', str(x4_dir))
+            winerr2.winerror = 2
+            real_scandir = profile.os.scandir
+
+            def broken_scandir(target):
+                if Path(target) == x4_dir:
+                    raise winerr2
+                return real_scandir(target)
+
+            with mock.patch.object(profile.os, 'name', 'nt'), \
+                    mock.patch.object(profile, 'documents_folder', return_value=docs), \
+                    mock.patch.object(profile, 'documents', return_value=x4_dir), \
+                    mock.patch.object(profile.os, 'scandir', side_effect=broken_scandir):
+                with self.assertRaises(profile.ProfileFolderError) as err:
+                    profile.check_documents()
+            msg = str(err.exception)
+            self.assertIn(str(x4_dir), msg)
+            self.assertIn('WinError 2', msg)
+            self.assertIn('Restore Default', msg)
+
+    def test_prepare_winerror2_on_mkdir_raises_profile_folder_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'OneDrive' / 'Documents' / 'Egosoft' / 'X4'
+            root.mkdir(parents=True)
+            prof_path = root / str(profile.PROFILES[0])
+            winerr2 = FileNotFoundError(2, 'The system cannot find the file specified', str(prof_path))
+            winerr2.winerror = 2
+            with mock.patch.object(Path, 'mkdir', side_effect=winerr2):
+                with self.assertRaises(profile.ProfileFolderError) as err:
+                    profile.prepare(profile.PROFILES[0], ['x'], root=root)
+            msg = str(err.exception)
+            self.assertIn(str(prof_path), msg)
+            self.assertIn('WinError 2', msg)
+            self.assertIn('OneDrive', msg)
+            self.assertIn('Restore Default', msg)
+
+    def test_prepare_non_onedrive_controlled_folder_access_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'Documents' / 'Egosoft' / 'X4'
+            root.mkdir(parents=True)
+            prof_path = root / str(profile.PROFILES[0])
+            winerr5 = PermissionError(5, 'Access is denied', str(prof_path))
+            winerr5.winerror = 5
+            with mock.patch.object(Path, 'mkdir', side_effect=winerr5):
+                with self.assertRaises(profile.ProfileFolderError) as err:
+                    profile.prepare(profile.PROFILES[0], ['x'], root=root)
+            msg = str(err.exception)
+            self.assertIn(str(prof_path), msg)
+            self.assertIn('WinError 5', msg)
+            self.assertIn('Controlled folder access', msg)
+            self.assertNotIn('OneDrive', msg)
+
+    def test_doctor_checks_documents_folder(self):
+        from lockstep.launcher import __main__ as cli
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / 'OneDrive - Personal' / 'Documents'
+            args = mock.Mock(game=tmp, overlay=None)
+            with mock.patch.object(cli.game, 'verify_exe', return_value={'name': '9.00', 'steam': 1, 'number': 2}), \
+                    mock.patch.object(profile.os, 'name', 'nt'), \
+                    mock.patch.object(profile, 'documents_folder', return_value=missing), \
+                    mock.patch.object(profile, 'documents', return_value=missing / 'Egosoft' / 'X4'):
+                with self.assertRaises(profile.ProfileFolderError) as err:
+                    cli.doctor(args)
+            self.assertIn(str(missing), str(err.exception))
+
+    def test_plain_reason_preserves_profile_folder_error_and_translates_raw_winerror2(self):
+        from lockstep.launcher import progress
+        err_text = profile.profile_folder_error(Path(r'C:\Users\alice\OneDrive\Documents\Egosoft\X4\45850'))
+        self.assertEqual(progress.plain_reason('X4: C:\\X4\n' + err_text + '\n'), err_text)
+        raw = ("Traceback (most recent call last):\n  File 'pathlib.py', line 1311, in mkdir\n"
+               r"FileNotFoundError: [WinError 2] The system cannot find the file specified: 'C:\Users\alice\OneDrive\Documents\Egosoft\X4\45850'")
+        plain = progress.plain_reason(raw)
+        self.assertIn('OneDrive', plain)
+        self.assertIn('Restore Default', plain)
+        self.assertNotIn('FileNotFoundError', plain)
+
+    def test_ownsettings_roots_skips_broken_onedrive_known_documents(self):
+        from lockstep.launcher import ownsettings
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            local_x4 = home / 'Documents' / 'Egosoft' / 'X4'
+            local_x4.mkdir(parents=True)
+            broken_docs = home / 'OneDrive' / 'Documents'
+            broken_x4 = broken_docs / 'Egosoft' / 'X4'
+            real_is_dir = Path.is_dir
+
+            def flaky_is_dir(self_path):
+                if self_path == broken_x4:
+                    raise OSError(1920, 'The file cannot be accessed by the system')
+                return real_is_dir(self_path)
+
+            with mock.patch.dict(ownsettings.os.environ, {'USERPROFILE': str(home)}), \
+                    mock.patch.object(profile, 'known_documents', return_value=broken_docs), \
+                    mock.patch.object(Path, 'is_dir', flaky_is_dir):
+                found = ownsettings.roots()
+            self.assertEqual(found, [local_x4])
+
+    def test_installed_shortcut_skips_broken_onedrive_desktop(self):
+        from lockstep.launcher import steamplay
+        with tempfile.TemporaryDirectory() as tmp:
+            broken_desktop = Path(tmp) / 'OneDrive' / 'Desktop'
+            menu = Path(tmp) / 'StartMenu'
+            menu.mkdir(parents=True)
+            menu_lnk = menu / 'X4 Online (play).lnk'
+            menu_lnk.write_bytes(b'lnk')
+            real_is_file = Path.is_file
+
+            def flaky_is_file(self_path):
+                if broken_desktop in self_path.parents:
+                    raise OSError(2, 'The system cannot find the file specified')
+                return real_is_file(self_path)
+
+            with mock.patch.object(Path, 'is_file', flaky_is_file):
+                found = steamplay.installed_shortcut(steamplay.RELEASE, folders=(broken_desktop, menu))
+            self.assertEqual(found, menu_lnk)
+
+    def test_netplay_job_surfaces_profile_folder_error_to_page(self):
+        from lockstep.launcher import netplay
+        msg = profile.profile_folder_error(Path(r'C:\Users\alice\OneDrive\Documents\Egosoft\X4\45850'))
+        failed_calls = []
+
+        class FakeFlow:
+            def log(self, text):
+                pass
+            def failed(self, job, lines):
+                failed_calls.append(lines)
+            def ended(self, job):
+                pass
+
+        class FailingJob(netplay.Job):
+            def run(self):
+                raise profile.ProfileFolderError(msg)
+
+        job = FailingJob(FakeFlow(), None)
+        job.main()
+        self.assertEqual(failed_calls, [(msg,)])

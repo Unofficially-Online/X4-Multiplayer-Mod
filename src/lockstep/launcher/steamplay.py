@@ -1071,8 +1071,14 @@ def installed_shortcut(identity, folders=None):
     helper alone, not the icon). None when neither is there. folders: a test's (desktop, Start menu programs)."""
     desktop, menu = folders if folders is not None else (user_folder(0x10), user_folder(0x02))
     for folder, name in ((desktop, identity.title), (menu, identity.title + ' (play)')):
-        if folder is not None and (Path(folder) / (name + '.lnk')).is_file():
-            return Path(folder) / (name + '.lnk')
+        if folder is None:
+            continue
+        candidate = Path(folder) / (name + '.lnk')
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
     return None
 
 
