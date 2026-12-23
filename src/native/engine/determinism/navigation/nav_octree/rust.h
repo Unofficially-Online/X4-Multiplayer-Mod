@@ -15,7 +15,7 @@
 /* ---- Constants C neighbours and tests read by name (#[c_define]; rust_checks.h checks them) */
 
 #ifndef NOCT_JOIN_MS
-#define NOCT_JOIN_MS 10000u
+#define NOCT_JOIN_MS 180000u
 #endif
 #ifndef NOCT_STOP_REASON
 #define NOCT_STOP_REASON 137u

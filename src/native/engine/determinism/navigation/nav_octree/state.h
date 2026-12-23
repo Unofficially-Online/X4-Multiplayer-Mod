@@ -6,8 +6,8 @@
 
 /* While the module is Rust these names are its constants (c_api.rs #[c_define], defined by the generated shell). */
 #ifndef X4MP_RUST_NAV_OCTREE
-/* Table sizes, the join's timeout, the 'deadline' delay's default and cap. */
-#define NOCT_JOIN_MS 10000u
+/* Table sizes, the join's timeout (180 s: large megastation tick-0 drains exceed 10 s; stays under relay 200 s load drop), the 'deadline' delay's default and cap. */
+#define NOCT_JOIN_MS 180000u
 #define NOCT_STOP_REASON 137u /* 136 is the engine refresh module's */
 #define NOCT_RING 8192u
 #define NOCT_STUB_SIZE 0x1000u

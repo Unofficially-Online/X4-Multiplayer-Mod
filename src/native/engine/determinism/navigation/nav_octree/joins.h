@@ -4,7 +4,7 @@
 
 /* Wait until nothing buildable is held or requested; with gate, the builds
  * are opened for the wait and closed after it ('sync'). Main thread. */
-static int noct_drain(unsigned char *cache, unsigned timeout_ms, int gate, uint64_t *took) {
+static int noct_drain(unsigned char *cache, uint64_t tick, unsigned timeout_ms, int gate, uint64_t *took) {
     LARGE_INTEGER t0, now, frequency;
     QueryPerformanceCounter(&t0);
     QueryPerformanceFrequency(&frequency);
@@ -44,7 +44,11 @@ static int noct_drain(unsigned char *cache, unsigned timeout_ms, int gate, uint6
                 ResetEvent(noct_open);
             }
         }
+        int need_snap = !idle && noct_snapshot && noct_snap_fresh_count > 0;
         LeaveCriticalSection(&noct_lock);
+        if (need_snap) {
+            noct_snap_capture(tick);
+        }
         QueryPerformanceCounter(&now);
         us = noct_us(t0, now, frequency);
         if (idle) {
@@ -70,7 +74,7 @@ static int noct_drain(unsigned char *cache, unsigned timeout_ms, int gate, uint6
 static int noct_deadline_join(unsigned char *cache, noct_build_fn build, uint64_t tick, unsigned timeout_ms) {
     if (!noct_drained) { /* once: everything asked for before the first admitted frame */
         uint64_t us = 0;
-        if (!noct_drain(cache, timeout_ms, 0, &us)) {
+        if (!noct_drain(cache, tick, timeout_ms, 0, &us)) {
             return 0;
         }
         noct_drain_us = us;
@@ -349,7 +353,7 @@ static int noct_join_with(unsigned char *cache, noct_build_fn build, uint64_t ti
         noct_look_flush(tick);
         LeaveCriticalSection(&noct_lock);
     }
-    int ok = noct_mode == NOCT_SYNC ? noct_drain(cache, timeout_ms, 1, NULL)
+    int ok = noct_mode == NOCT_SYNC ? noct_drain(cache, tick, timeout_ms, 1, NULL)
              : noct_mode == NOCT_DEADLINE
                      ? noct_deadline_join(cache, build, tick, timeout_ms)
                      : (adapt_replay || tick < noct_join_replay_until

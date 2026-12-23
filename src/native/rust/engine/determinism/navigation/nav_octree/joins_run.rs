@@ -10,7 +10,7 @@ use super::{
 /// The first deadline join drains everything requested before the first frame, without closing the gate.
 fn deadline(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) -> bool {
     if c::drained() == 0 {
-        let Some(elapsed) = builds_drain::drain(cache, timeout, false) else {
+        let Some(elapsed) = builds_drain::drain(cache, tick, timeout, false) else {
             return false;
         };
         c::set_drain_us(elapsed);
@@ -35,7 +35,7 @@ fn deadline(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) ->
 /// Synchronize each mode, flushing the lookup frame first for modes that hide results.
 fn synchronize(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) -> bool {
     if c::mode() == SYNC {
-        return builds_drain::drain(cache, timeout, true).is_some();
+        return builds_drain::drain(cache, tick, timeout, true).is_some();
     }
     if c::mode() == DEADLINE {
         c::locked(|| lookups_count::flush(tick));

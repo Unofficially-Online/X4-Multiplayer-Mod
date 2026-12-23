@@ -96,7 +96,8 @@ pub const NOCT_LOOK_RING: usize = LOOK_ROWS as usize;
 /// A request without a deadline.
 pub const NEVER: u64 = u64::MAX;
 /// The gate tick's wait for the builds a join needs, in milliseconds (the gate passes it to noct_join).
-pub const JOIN_MS: u32 = 10_000;
+/// 180 s covers large megastation tick-0 deadline drains while staying below the relay's 200 s load drop.
+pub const JOIN_MS: u32 = 180_000;
 /// The gate's stop reason when a site, a pinned block or the slot 1 entry changed or a join timed out (136 is
 /// the engine refresh module's).
 pub const STOP_REASON: u32 = 137;

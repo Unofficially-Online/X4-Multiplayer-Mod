@@ -1,7 +1,7 @@
 //! Wait for the builder to finish all work it can do. A synchronous join then holds builds closed.
 use x4::{Address, os, thread};
 
-use super::{c_api as c, requests_read};
+use super::{c_api as c, requests_read, snapshots_capture};
 
 /// Retry a previously deferred pop. The invalidated sets may have changed since the last join.
 fn start(gate: bool) {
@@ -44,16 +44,22 @@ fn idle(cache: Address, first: bool, gate: bool) -> Option<bool> {
 }
 
 /// A successful drain reports elapsed microseconds. On failure the builder remains free to run.
-pub fn drain(cache: Address, timeout: u32, gate: bool) -> Option<u64> {
+pub fn drain(cache: Address, tick: u64, timeout: u32, gate: bool) -> Option<u64> {
     let begin = os::performance_counter();
     let frequency = os::performance_frequency();
     c::locked(|| start(gate));
     let mut passes = 0u64;
     loop {
-        let Some(done) = c::locked(|| idle(cache, passes == 0, gate)) else {
+        let Some((done, need_snap)) = c::locked(|| {
+            idle(cache, passes == 0, gate)
+                .map(|done| (done, !done && c::snapshot() != 0 && c::queued.get() > 0))
+        }) else {
             c::fail(c"request_sets");
             return None;
         };
+        if need_snap {
+            snapshots_capture::capture(tick);
+        }
         let elapsed = requests_read::micros(begin, os::performance_counter(), frequency);
         if done {
             c::add_passes(passes);

@@ -193,6 +193,7 @@ static void test_nav_octree(void) {
     CloseHandle(test_noct_wake);
     DeleteCriticalSection(&test_noct_queue_lock);
     /* Arming refusals on the zero image; sites are calls (and two tail jumps) to their targets. */
+    assert(NOCT_JOIN_MS == 180000u);
     noct_installed = 0;
     noct_mode = NOCT_OFF;
     noct_rows = 0;
@@ -1010,6 +1011,17 @@ static DWORD WINAPI test_ns_builder_thread(LPVOID unused) {
     InterlockedExchange(&test_ns_waiting_done, 1 + noct_tls_snapshot);
     return 0;
 }
+static DWORD WINAPI test_ns_drain_builder(LPVOID unused) {
+    (void)unused;
+    Sleep(15);
+    noct_request_with(test_ns_request, NULL, 0x702, 0);
+    noct_slot1_with(test_ns_slot1, test_ns_append, test_ns_waiting.b);
+    InterlockedExchange(&test_ns_waiting_done, 1 + noct_tls_snapshot);
+    EnterCriticalSection(&noct_lock);
+    noct_busy = 0;
+    LeaveCriticalSection(&noct_lock);
+    return 0;
+}
 /* Hot join, the joiner's own load requests (jsn15, 25 Nov): records without an index, not held hidden by the
  * session, show when built (one built shows at once); the first join waits until X4's cache holds the rest
  * (test lookup: the key as the object). */
@@ -1270,6 +1282,20 @@ static void test_nav_octree_snapshot(void) {
     noct_rows = 1;
     char row[256];
     assert(noct_row_text(0, row, sizeof(row)) && strstr(row, " snapshot=1"));
+    /* A request queued while a deadline tick-0 drain waits is captured by the drain instead of deadlocking. */
+    memset(test_nd_cache, 0, sizeof(test_nd_cache));
+    noct_mode = NOCT_DEADLINE;
+    noct_drained = 0;
+    noct_busy = 1;
+    test_ns_free(&test_ns_waiting);
+    test_ns_make(&test_ns_waiting, &test_ns_b, 0);
+    test_ns_waiting_done = 0;
+    builder = CreateThread(NULL, 0, test_ns_drain_builder, NULL, 0, NULL);
+    assert(builder);
+    assert(noct_join_with(test_nd_cache, test_nd_build, 42, 2000) && noct_drained == 1 && !noct_failures);
+    WaitForSingleObject(builder, 2000);
+    CloseHandle(builder);
+    assert(test_ns_waiting_done == 2 && noct_snap_find(0x702 * 2)->state == NOCT_S_CAPTURED);
     test_ns_free(&test_ns_waiting);
     test_ns_free(&again);
     test_ns_free(&live);
