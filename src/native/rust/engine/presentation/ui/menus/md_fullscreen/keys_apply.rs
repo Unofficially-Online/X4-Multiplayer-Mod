@@ -8,7 +8,7 @@ use x4::data::{cutscene, cutscene_manager, input_action};
 use super::c_api;
 use super::scenes_find::{listed, manager};
 use super::state::STATE;
-use super::types::SCENES;
+use super::types::{SCENES, is_client_key};
 
 /// The record's id, applied in its slot's replay; pilot_stock's scope slot is 0 in the canonical one, slot 1's (C:
 /// mfs_key_apply).
@@ -18,7 +18,12 @@ pub fn apply(id: i32) {
     let mut masked = [Address::NULL; SCENES];
     let the_manager = manager();
     let mut n = 0;
-    if !c_api::has_key_handler() {
+    let is_client = is_client_key(id);
+    if is_client {
+        if !c_api::has_client_key_handler() {
+            return;
+        }
+    } else if !c_api::has_key_handler() {
         return;
     }
     // A stop takes the first abortable scene: not another slot's.
@@ -45,7 +50,11 @@ pub fn apply(id: i32) {
     }
     let foreign = slot != c_api::own_slot();
     STATE.key_foreign_now.set(i32::from(foreign));
-    c_api::key(id);
+    if is_client {
+        c_api::client_key(id);
+    } else {
+        c_api::key(id);
+    }
     STATE.key_foreign_now.set(0);
     for scene_cutscene in &masked[..n] {
         scene_cutscene.offset(cutscene::ABORTABLE).store_plain::<u8>(1);

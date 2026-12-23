@@ -495,6 +495,23 @@ static void test_md_fullscreen_native_image(const char *path) {
             }
             assert(listed == 1);
         }
+        static const struct {
+            unsigned at;
+            int id;
+        } client_reg[2] = {{0x12265bau, MFS_KEY_SWITCH_CHANNEL}, {0x12265ceu, MFS_KEY_LOCK_TARGET}};
+        for (unsigned i = 0; i < 2; i++) {
+            int32_t d = 0, id = 0;
+            memcpy(&d, X4P(client_reg[i].at) + 3, 4);
+            memcpy(&id, X4P(client_reg[i].at) + 8, 4);
+            int listed = 0;
+            assert(X4P(client_reg[i].at)[0] == 0x4c && X4P(client_reg[i].at + 1)[0] == 0x8d &&
+                   X4P(client_reg[i].at + 2)[0] == 0x05 && X4REL(client_reg[i].at + 7u, d) == MFS_CLIENT_KEY);
+            assert(X4P(client_reg[i].at + 7)[0] == 0xba && id == client_reg[i].id);
+            for (unsigned j = 0; j < sizeof(mfs_key_ids) / sizeof(*mfs_key_ids); j++) {
+                listed += mfs_key_ids[j] == id;
+            }
+            assert(listed == 1);
+        }
     }
     assert(X4P(MFS_RAISE_SITE)[0] == 0xe8 && (MFS_RAISE_SITE & ~15u) == ((MFS_RAISE_SITE + 4u) & ~15u));
     memcpy(&rel, X4P(MFS_RAISE_SITE) + 1, 4);
@@ -506,8 +523,8 @@ static void test_md_fullscreen_native_image(const char *path) {
 /* The cutscene's keys through the stock record: the verdict, the record's checks, this client's dispatch (the id's
  * other handlers here, X4's handler recorded only where the scene is presented), the replay (the handler alone, once,
  * on every client), a stop that never takes another slot's scene, the UI event on the key's own client only. */
-static unsigned test_mfs_key_calls, test_mfs_other_calls, test_mfs_raised;
-static int test_mfs_key_id, test_mfs_key_abortable[TMFS_SCENES];
+static unsigned test_mfs_key_calls, test_mfs_client_key_calls, test_mfs_other_calls, test_mfs_raised;
+static int test_mfs_key_id, test_mfs_client_key_id, test_mfs_key_abortable[TMFS_SCENES];
 static void test_mfs_raise_fn(void *sink, void *name) {
     (void)sink;
     (void)name;
@@ -524,12 +541,16 @@ static void test_mfs_key_fn(int id) {
         mfs_raise(NULL, NULL);
     }
 }
+static void test_mfs_client_key_fn(int id) {
+    ++test_mfs_client_key_calls;
+    test_mfs_client_key_id = id;
+}
 static void test_mfs_other_fn(int id) {
     (void)id;
     ++test_mfs_other_calls;
 }
 static unsigned char test_mfs_input[0x6440];
-static pnat_node test_mfs_nodes[2];
+static pnat_node test_mfs_nodes[3];
 /* The actions' multimap at input+0x63e0 for 0xa5: X4's handler (when presented) and one other. */
 static void test_mfs_map(int presented) {
     pnat_node *const header = (pnat_node *)(test_mfs_input + 0x63e0), *a = &test_mfs_nodes[0],
@@ -548,6 +569,35 @@ static void test_mfs_map(int presented) {
     } else {
         b->parent = header;
         header->left = b;
+    }
+}
+/* The actions' multimap for a GameClient::OnInputAction cinematic-camera id (0x163 or 0x169): GameClient's
+ * handler and one other are always registered; MFS_KEY under LETTERBOX (0x164) is present iff presented. */
+static void test_mfs_client_map(int id, int presented) {
+    pnat_node *const header = (pnat_node *)(test_mfs_input + 0x63e0), *a = &test_mfs_nodes[0],
+                     *b = &test_mfs_nodes[1], *c = &test_mfs_nodes[2];
+    memset(header, 0, sizeof(*header));
+    memset(test_mfs_nodes, 0, sizeof(test_mfs_nodes));
+    a->key = id;
+    a->handler = (void *)test_mfs_client_key_fn;
+    b->key = id;
+    b->handler = (void *)test_mfs_other_fn;
+    a->right = b;
+    b->parent = a;
+    if (presented) {
+        c->key = MFS_KEY_LETTERBOX;
+        c->handler = (void *)test_mfs_key_fn;
+        c->parent = header;
+        header->left = c;
+        if (id < MFS_KEY_LETTERBOX) {
+            c->left = a;
+        } else {
+            c->right = a;
+        }
+        a->parent = c;
+    } else {
+        a->parent = header;
+        header->left = a;
     }
 }
 static void test_md_fullscreen_keys(void) {
@@ -585,8 +635,11 @@ static void test_md_fullscreen_keys(void) {
     mfs_pin = test_mfs_pin;
     test_mfs_pin_answer = 1;
     assert(mfs_arm());
-    assert(mfs_fn.key == (mfs_key_fn)(X4P(MFS_KEY)) && mfs_fn.raise == (mfs_raise_fn)(X4P(MFS_RAISE)));
+    assert(mfs_fn.key == (mfs_key_fn)(X4P(MFS_KEY)) &&
+           mfs_fn.client_key == (mfs_key_fn)(X4P(MFS_CLIENT_KEY)) &&
+           mfs_fn.raise == (mfs_raise_fn)(X4P(MFS_RAISE)));
     mfs_fn.key = test_mfs_key_fn;
+    mfs_fn.client_key = test_mfs_client_key_fn;
     mfs_fn.raise = test_mfs_raise_fn;
     mfs_install_tried = 1;
     /* The verdict and the record: the same on every client, for slot 1 and slots 2..N. */
@@ -598,7 +651,7 @@ static void test_md_fullscreen_keys(void) {
         assert(pstk_verdict(PSTK_STATE, mfs_key_ids[i]) ==
                (mfs_key_ids[i] == 0x71 ? PSTK_REPLAY : PSTK_LOCAL)); /* the state 0x71 is flight's */
     }
-    assert(pstk_verdict(PSTK_ACTION, 0xa6) == PSTK_LOCAL && pstk_verdict(PSTK_ACTION, 0x169) == PSTK_LOCAL);
+    assert(pstk_verdict(PSTK_ACTION, 0xa6) == PSTK_LOCAL && pstk_verdict(PSTK_ACTION, 0x16b) == PSTK_LOCAL);
     {
         pstk_record r, d;
         unsigned char b[PSTK_BYTES_MAX];
@@ -698,6 +751,40 @@ static void test_md_fullscreen_keys(void) {
             const LONG64 masked = mfs_key_masked;
             pstk_replay_walk(map, PSTK_ACTION, 0x164, 0);
             assert(test_mfs_key_id == 0x164 && mfs_key_masked == masked && test_mfs_key_abortable[0] == 1);
+        }
+        /* GameClient::OnInputAction cinematic-camera ids (0x163 lock target, 0x169 switch channel): never run
+         * locally; recorded only when this client presents a scene (MFS_KEY under 0x164); replayed through
+         * client_key on every client without calling MFS_KEY or masking scenes. */
+        {
+            static const int client_ids[2] = {MFS_KEY_LOCK_TARGET, MFS_KEY_SWITCH_CHANNEL};
+            for (unsigned ci = 0; ci < 2; ci++) {
+                const int cid = client_ids[ci];
+                memset(&pstk_build, 0, sizeof(pstk_build));
+                test_mfs_client_map(cid, 1);
+                test_mfs_key_calls = test_mfs_client_key_calls = test_mfs_other_calls = 0;
+                const LONG64 recorded = mfs_key_recorded;
+                assert(mfs_key_local(map, cid, 0) == 1 && test_mfs_other_calls == 1 &&
+                       !test_mfs_client_key_calls && !test_mfs_key_calls &&
+                       mfs_key_recorded == recorded + 1 && pstk_build.count == 1 &&
+                       pstk_build.events[0].kind == PSTK_ACTION && pstk_build.events[0].id == (unsigned)cid &&
+                       !pstk_build.events[0].value);
+                /* Not presented: GameClient's handler is still skipped locally, and nothing is recorded. */
+                test_mfs_client_map(cid, 0);
+                const LONG64 unpresented = mfs_key_unpresented;
+                assert(mfs_key_local(map, cid, 1) == 1 && test_mfs_other_calls == 2 &&
+                       !test_mfs_client_key_calls && !test_mfs_key_calls &&
+                       pstk_build.count == 1 && mfs_key_unpresented == unpresented + 1);
+                /* Replay: calls client_key once, never MFS_KEY or other handlers, masks nothing. */
+                pstk_scope_slot = 2;
+                test_mfs_key_calls = test_mfs_client_key_calls = test_mfs_other_calls = 0;
+                test_mfs_client_key_id = 0;
+                const LONG64 applied = mfs_key_applied, foreign = mfs_key_foreign, masked = mfs_key_masked;
+                pstk_replay_walk(map, PSTK_ACTION, cid, 0);
+                assert(test_mfs_client_key_calls == 1 && test_mfs_client_key_id == cid &&
+                       !test_mfs_key_calls && !test_mfs_other_calls && mfs_key_applied == applied + 1 &&
+                       mfs_key_foreign == foreign + (2u != client) && mfs_key_masked == masked &&
+                       !mfs_key_foreign_now);
+            }
         }
         pstk_scope_slot = 0;
     }

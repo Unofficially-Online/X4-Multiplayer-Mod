@@ -83,6 +83,19 @@ the record carries them as actions):
   own or nobody's: another slot's abortable scenes are masked (+0x4ed) for the call, so player 2's Escape never ends
   player 1's scene. The UI's cinematic_camera_deactivated is raised on the key's own client only (0x9fbed0 -> stub).
 
+## Cinematic camera keys on GameClient::OnInputAction (0x163, 0x169)
+
+Two cinematic-camera action IDs — `0x163` (`CINEMATIC_CAMERA_LOCK_TARGET`, F7 in cutscene context) and `0x169`
+(`CINEMATIC_CAMERA_SWITCH_CHANNEL`, F6 in cutscene context) — are registered permanently at boot by
+`GameClient::Init` (`0x12265ce`, `0x12265ba`) on `GameClient::OnInputAction` (`0x122c070`) rather than by
+`MFS_ENTER` on `0x10f2180`. Both post `U::ObjectSignalledEvent` (`cinematic_camera_lock_target` /
+`cinematic_camera_switch_channel`) to `player.entity`, which `md/cinematiccamera.xml` acts on to switch or lock
+the active cutscene target and cameras. Leaving them local diverged the simulation as soon as a player switched
+livestream channels. Both ride the stock record through `md_fullscreen` alongside the `0x10f2180` IDs: local
+dispatch skips `GameClient::OnInputAction` and records the action only when this client is presenting a scene
+(`0x10f2180` registered under `0x164` `LETTERBOX`, which `MFS_ENTER` adds unconditionally and `MFS_LEAVE` removes);
+replay invokes `GameClient::OnInputAction(id)` on every client at the record's tick.
+
 ## Saves during a scene
 
 X4 refuses every client's save while any cutscene is in its list (reason 9); the probe's waiting save names whose
