@@ -86,6 +86,8 @@ static uint64_t *(*lxul_tls_word_fn)(void); /* tests substitute */
 static uint64_t (*lxul_key_fn)(uint64_t, unsigned *) = world_identity_key; /* tests substitute */
 static int (*lxul_from_lua_fn)(uint32_t *chain, int *display); /* tests substitute */
 static uintptr_t lxul_lua_lo, lxul_lua_hi;
+static int lxul_fast_failed;
+static uint64_t lxul_fast_checks;
 static const char *lxul_stage = "idle";
 static unsigned char *lxul_trampoline(unsigned i) {
     return lxul_page + LXUL_STUB * i;
@@ -267,7 +269,52 @@ static int lxul_ui_query(unsigned target, const void *container, uint64_t a1, ui
         return 0;
     }
     uint32_t chain[LXUL_CHAIN];
+    if (lx_scope_fast_enabled() && !lxul_from_lua_fn && !window && !lxul_fast_failed &&
+        lx_scope_ui_tracked() && lx_rrng_installed &&
+        !lx_scope_ui_active() && !InterlockedCompareExchange(&lx_rrng_in_slot, 0, 0) &&
+        !InterlockedCompareExchange(&lx_pres_open, 0, 0)) {
+        const uint64_t chk = ++lxul_fast_checks;
+        if (chk <= 16u || (chk & 255u) == 0u) {
+            const int v_lua = lxul_stack(chain, &display);
+            ++lx_scope_ul_verified;
+            if (v_lua || display) {
+                lxul_fast_failed = 1;
+                goto lxul_slow_have_stack;
+            }
+            ++lxul_sim[target];
+            return 0;
+        }
+        ++lx_scope_ul_spared;
+        ++lxul_sim[target];
+        return 0;
+    }
     const int lua = (lxul_from_lua_fn ? lxul_from_lua_fn : lxul_stack)(chain, &display);
+    goto lxul_slow_check;
+lxul_slow_have_stack:;
+    const int lua_v = lxul_stack(chain, &display);
+    if (!lua_v && display) {
+        const int skip = lxul_mode >= LXUL_BLOCK;
+        if (skip) {
+            ++lxul_display_blocked;
+        } else {
+            ++lxul_display_passed;
+        }
+        return skip;
+    }
+    if (!lua_v) {
+        ++lxul_sim[target];
+        return 0;
+    }
+    ++lxul_lua[target];
+    {
+        const int block = lxul_mode >= LXUL_BLOCK;
+        if (block) {
+            ++lxul_blocked;
+        }
+        lxul_record(target, container, chain, block, 1, a1, a2, lxul_state_of(target, container));
+        return block;
+    }
+lxul_slow_check:
     if (!lua && display) {
         const int skip = lxul_mode >= LXUL_BLOCK;
         if (skip) {

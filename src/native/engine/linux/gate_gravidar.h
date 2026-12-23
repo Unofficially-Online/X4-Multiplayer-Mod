@@ -161,12 +161,13 @@ static int gravidar_wait(void *worker, unsigned timeout) {
             return 0;
         }
         ++spins;
-        if (spins < 512u) {
+        if (spins < 1024u) {
             YieldProcessor();
-        } else if (spins < 576u) {
+        } else if (spins < 1088u) {
             sched_yield();
         } else {
-            usleep(50);
+            struct timespec ts = {0, 10000};
+            nanosleep(&ts, NULL);
             if (GetTickCount64() - started >= timeout) {
                 ++gravidar_timeouts;
                 return 0;
@@ -177,6 +178,9 @@ static int gravidar_wait(void *worker, unsigned timeout) {
 static void lxg_shadow_cow(void *unit);
 static int lxg_shadow_owned(void);
 static void lxg_shadow_restore(void);
+static int lxrw_owned(void);
+static void lxrw_restore(void);
+static void lxrw_env_once(void);
 static int lxg_thread_prepare(void) {
     if ((gravidar_key_all || gravidar_time_sync) && !gravidar_thread_slot) {
         if (!lxg_thread_find()) {
@@ -391,9 +395,10 @@ static int gravidar_owned(void) {
     return (!gravidar_installed || rd64(LX(LX_GRAVIDAR_CALL_WORD_VA)) == gravidar_patched_word) &&
            (!gravidar_unit_installed || (gate_read_local(LX(LX_GRAVIDAR_UNIT_SLOT_VA), &slot, 8) &&
                                          slot == (uint64_t)(uintptr_t)gravidar_unit)) &&
-           lxg_shadow_owned();
+           lxg_shadow_owned() && lxrw_owned();
 }
 static void gravidar_restore(void) {
+    lxrw_restore();
     lxg_shadow_restore();
     int owned = gravidar_installed || gravidar_unit_installed;
     if (gravidar_installed &&
@@ -580,7 +585,58 @@ static int ai_sched_macro(const unsigned char *component, char out[96]) {
 }
 #include "gate_gravidar_wide.h"
 #include "gate_gravidar_shadow.h"
+#include "gate_radar_walk.h"
+/* Scanned-only sector marking for gravidar_wide 'sort' (Linux twin of gravidar_players/scanned.h):
+ * Gravidar::Run only reads the zone groups of the sectors in this pass's round-robin slice
+ * (cursor .. cursor + ai_sched_step(count) - 1) plus the player's priority sector (worker+LXG_PRIORITY).
+ * Leaving untouched sectors in their native address order is 100% bit-identical and cuts
+ * gwide_publish + gwide_settle_worker from ~140 sectors/tick down to ~16 sectors/tick (~1.5 ms/tick saved).
+ * Opt out with X4MP_LINUX_GRAVIDAR_SCANNED=0. */
+static uint64_t lxg_scan_steps, lxg_scan_sorted, lxg_scan_all;
+static int lxg_scan_checked, lxg_scan_enabled;
+static int lxg_scan_marks(unsigned char *worker, unsigned count, unsigned char *marks) {
+    uint64_t cursor = 0, own = 0;
+    if (!count || !ai_sched_armed || !ai_sched_admitted || !ai_sched_pending ||
+        !(ai_sched_mask & AI_SCHED_GRAVIDAR) || worker != ai_sched_worker ||
+        ai_sched_sample_tick != stats.issued || !ai_sched_slot ||
+        (ai_sched_divisor != 10 && ai_sched_divisor != 20 && ai_sched_divisor != 40) ||
+        !gate_read_local((const void *)ai_sched_slot, &cursor, 8) || cursor != ai_sched_cursor) {
+        ++lxg_scan_all;
+        return 0;
+    }
+    memset(marks, 0, count);
+    for (uint64_t left = ai_sched_step(count); left; left--) {
+        if (cursor < count) {
+            marks[cursor] = 1;
+        }
+        cursor = cursor + 1 < count ? cursor + 1 : 0;
+    }
+    if (gate_read_local(worker + LXG_PRIORITY, &own, 8) && own < count) {
+        marks[own] = 1;
+    }
+    unsigned sorted = 0;
+    for (unsigned i = 0; i < count; i++) {
+        sorted += marks[i];
+    }
+    ++lxg_scan_steps;
+    lxg_scan_sorted += sorted;
+    return 1;
+}
+static void lxg_scan_env_once(void) {
+    if (lxg_scan_checked) {
+        return;
+    }
+    lxg_scan_checked = 1;
+    const char *env = getenv("X4MP_LINUX_GRAVIDAR_SCANNED");
+    lxg_scan_enabled =
+            (!env || !env[0]) ||
+            (!(env[0] == '0' && env[1] == '\0') && strcmp(env, "off") != 0 && strcmp(env, "false") != 0);
+    if (lxg_scan_enabled && !gwide_scan_marks) {
+        gwide_scan_marks = lxg_scan_marks;
+    }
+}
 static gravidar_publish_fn lxg_pick_publish(void) {
+    lxg_scan_env_once();
     gravidar_publish_fn publish = (ai_sched_mask & AI_SCHED_ORDER)
                                           ? ai_sched_publish
                                           : (gravidar_publish_fn)(void *)LX(LX_GRAVIDAR_PUBLISH_VA);
@@ -594,6 +650,7 @@ static gravidar_publish_fn lxg_pick_publish(void) {
  * in 'shadow' mode, defer kicking until lxg_pass_kick right before path release. */
 static int lxg_before_release(void) {
     lxg_overlap_env_once();
+    lxrw_env_once();
     if (ai_sched_armed && !ai_sched_frame()) {
         InterlockedIncrement64(&ai_sched_failures);
         finish(84);

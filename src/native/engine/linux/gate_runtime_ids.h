@@ -68,6 +68,7 @@ static int rid_swap(uint64_t expected, uint64_t value) {
 }
 static int rid_callers_on; /* the table of who allocates; the hook also serves the created identities */
 static uint64_t rid_assign_patched_word;
+static int rid_fast_failed;
 /* The route table: return addresses in this image (VA - LX_IMAGE_BASE, as rid_frames_of reports them).
  * A call row's target is checked at arming; a body's bytes are lx_sites pins (rid_ui_*, rid_view_*). */
 #define LXR(va) ((uint32_t)((va) - LX_IMAGE_BASE))
@@ -75,8 +76,12 @@ static uint64_t rid_assign_patched_word;
 #define LX_RID_BODY(start, end, route, ui_move) {LXR(start), LXR(end) - 1u, 0, route, ui_move}
 #define LX_RID_POS_A 0x1316e40u /* U::Positional's constructors (Windows 0x7429c0, 0x7426d0) */
 #define LX_RID_POS_B 0x13215c0u
+/* U::Component::Component(Template) (0x18a7e80, called by LX_RID_POS_B 0x13215c0) return from AssignNewID. */
+#define LX_ID_COMPONENT2_RETURN_VA 0x18a7ea6u
 /* the query sphere, a JPH::SphereShape in an IDBase wrapper (Windows 0xb82d0) */
 #define LX_RID_SPHERE 0xeedd70u
+/* IDBase wrapper constructor (0xeedc60, called by both LX_RID_SPHERE and LX_RID_BOX) return from AssignNewID. */
+#define LX_RID_SHAPE_WRAP_RET 0xeedc83u
 /* the query box from a Vec3 of extents, a JPH::BoxShape (vtable 0x3c4db68) in the same wrapper (Windows 0xb83b0) */
 #define LX_RID_BOX 0x2007d40u
 static const rid_site_t lx_rid_sites[] = {
@@ -233,6 +238,35 @@ static __attribute__((noinline)) uint64_t rid_assign(void *object) {
         return created_assign_execute(original, object);
     }
     void *caller = __builtin_return_address(0);
+    if (!rid_callers_on && local && lx_scope_fast_enabled() && !rid_fast_failed &&
+        lx_scope_ui_tracked() && lx_rrng_installed && GetCurrentThreadId() == ui_thread) {
+        const uintptr_t low = (uintptr_t)image, high = low + (LX_TEXT_END_VA - LX_IMAGE_BASE);
+        const uintptr_t ca = (uintptr_t)caller;
+        if (ca >= low && ca < high) {
+            const uint32_t rva = (uint32_t)(ca - low);
+            const int in_ui = lx_scope_ui_active() && !InterlockedCompareExchange(&rid_probe_frame, 0, 0);
+            const int in_ren = InterlockedCompareExchange(&lx_rrng_in_slot, 0, 0) != 0;
+            unsigned fast_route = RID_ROUTE_SHARED;
+            int fast_ok = 0;
+            if (in_ui || in_ren) {
+                fast_route = RID_ROUTE_UI;
+                fast_ok = 1;
+            } else {
+                const unsigned direct = lxr_route_of(&rva, 1u);
+                if (direct != RID_ROUTE_SHARED) {
+                    fast_route = direct;
+                    fast_ok = 1;
+                }
+            }
+            if (fast_ok) {
+                ++lx_scope_rid_spared;
+                const created_assign_fn assign = fast_route == RID_ROUTE_UI     ? rid_assign_ui
+                                                 : fast_route == RID_ROUTE_VIEW ? rid_assign_view
+                                                                                : original;
+                return created_assign_execute(assign, object);
+            }
+        }
+    }
     uint32_t frames[RID_STACK];
     const unsigned count = rid_frames_of(caller, frames), route = lxr_route_of(frames, count);
     const DWORD thread = GetCurrentThreadId();

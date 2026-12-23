@@ -360,11 +360,14 @@ static unsigned char *lxg_shadow_map_insert_active(void *tree, const uint64_t *i
     return node;
 }
 
+/* Forward declarations for gate_radar_walk.h composition at 0x1caf169. */
+static unsigned char *lxrw_warm_lookup(void *tree, const uint64_t *id_ptr);
+static void lxrw_warm_handover_to_shadow(void);
+
 /* Hook for passive unit create/check (0x1caf169, bucket lock held):
  * X4 only replaces node+0x28 when *(uint32_t*)(old + 0x64) != 0; otherwise it leaves old intact. */
 static unsigned char *lxg_shadow_map_insert_passive(void *tree, const uint64_t *id_ptr) {
-    const lxgs_map_insert_fn original = (lxgs_map_insert_fn)(void *)LX(LXGS_MAP_INSERT_VA);
-    unsigned char *node = original(tree, id_ptr);
+    unsigned char *node = lxrw_warm_lookup(tree, id_ptr);
     if (!node || !id_ptr || !lxgs_enter()) {
         return node;
     }
@@ -531,6 +534,7 @@ static int lxg_shadow_install(void) {
             return 0;
         }
     }
+    lxrw_warm_handover_to_shadow();
     if (!lxgs_prepare_call5(LXGS_REFRESH_CALL_VA, LXG_UNIT_LOOKUP_VA, lxgs_page + 0x00, lxgs_orig_refresh,
                             lxgs_patch_refresh) ||
         !lxgs_prepare_call5(LXGS_ACTIVE_CREATE_CALL_VA, LXGS_MAP_INSERT_VA, lxgs_page + 0x10, lxgs_orig_act,

@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import signal
 import struct
 import subprocess
@@ -817,6 +818,29 @@ def native_command(setup, exe, args=(), environ=None, sys_node=Path('/sys/device
     return [*numa, str(exe), *map(str, args)]
 
 
+def headless_alsoft_conf():
+    """Ensure a low-overhead OpenAL-Soft config file exists for headless servers (100% sim-identical:
+    keeps OpenAL timing intact while avoiding 48 kHz surround software resampling on null output)."""
+    uid = getattr(os, 'getuid', lambda: 0)()
+    path = Path(tempfile.gettempdir()) / f'x4mp-alsoft-headless-{uid}.conf'
+    body = (
+        '[general]\n'
+        'drivers = null\n'
+        'channels = mono\n'
+        'frequency = 8000\n'
+        'resampler = point\n'
+        'hrtf = false\n'
+        'period_size = 4096\n'
+        'periods = 2\n'
+    )
+    try:
+        if not path.is_file() or path.read_text(encoding='utf-8') != body:
+            path.write_text(body, encoding='utf-8')
+        return path
+    except OSError:
+        return None
+
+
 def native_environment(setup=None, base=None, environ=None, kit=None, which=shutil.which):
     """The environment for native Linux ELF64 X4: LD_PRELOAD with libx4mp_portable_math.so (preserving existing entries),
     parity env flags, X4ONLINE_PLATFORM=linux-native, X4MP_GATE_SO/LUA_CPATH, SteamAppId, headless Vulkan discard/lavapipe
@@ -875,6 +899,14 @@ def native_environment(setup=None, base=None, environ=None, kit=None, which=shut
         if lvp is not None:
             env['VK_ICD_FILENAMES'] = str(lvp)
             env.setdefault('VK_DRIVER_FILES', str(lvp))
+    if headless:
+        env.setdefault('SDL_AUDIODRIVER', 'dummy')
+        env.setdefault('ALSOFT_DRIVERS', 'null')
+        if (not str(env.get('ALSOFT_CONF', '')).strip() and
+                str(env.get('X4MP_HEADLESS_AUDIO_LOW', '')).strip().lower() not in ('0', 'off', 'false')):
+            alconf = headless_alsoft_conf()
+            if alconf is not None:
+                env['ALSOFT_CONF'] = str(alconf)
     return env
 
 

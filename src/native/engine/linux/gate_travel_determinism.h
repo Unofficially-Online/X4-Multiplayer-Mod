@@ -94,13 +94,50 @@ typedef struct {
 #define LXT_PPAR_LOOK 8u
 #define LXT_PPAR_PAYLOAD 0xa0u
 #define LXT_PPAR_SOLO_CHUNK 16u
-#define LXT_PPAR_SPIN_LIMIT 512u
+#define LXT_PPAR_SPIN_LIMIT 256u
+#define LXT_FUTEX_WAIT_PRIVATE 128
+#define LXT_FUTEX_WAKE_PRIVATE 129
 #define LXT_ID_CACHE_SETS 16384u             /* 16384 sets * 2 ways * 24B = 768 KB (95.4% hit rate) */
 #define LXT_ID_CACHE_SLOTS (LXT_ID_CACHE_SETS * 2u)
 
 enum {
     LXT_PPAR_PHASE_KEYS = 1,
-    LXT_PPAR_PHASE_GROUPS = 2
+    LXT_PPAR_PHASE_SYNC = 2,
+    LXT_PPAR_PHASE_GROUPS = 3,
+    LXT_PPAR_PHASE_TAIL = 4,
+    LXT_PPAR_PHASE_DONE = 5
+};
+
+/* Linux PathingManager::RunPass parallel head+tail (path_pass) verified 611726 sites (via LX()). */
+#define LXT_PPASS_SITE_VA       0x13e3899u /* mov 0x2d0(%rbx),%rax (7B inside aligned qword 0x13e3898) */
+#define LXT_PPASS_BLOCK_VA      0x13e3898u
+#define LXT_PPASS_RESUME_VA     0x13e38a0u /* fallback: continue original RunPass */
+#define LXT_PPASS_DONE_VA       0x13e3648u /* handled: clear +0x398, clock_gettime, signal done sem */
+#define LXT_PPASS_RW_WAIT_VA    0x1a44df0u /* WaitReadersZero(rw) */
+#define LXT_PPASS_TEMPZONE_VA   0x3eb9730u /* global tempzone dirty flag tested at 0x13e3d78 */
+#define LXT_PPASS_TZ_MUTEX_VA   0x3eb9700u /* tempzone mutex locked at 0x13e414d */
+#define LXT_PPASS_TZ_PTR_VA     0x3eb96f0u /* tempzone object pointer at 0x13e4152 */
+#define LXT_PPASS_TZ_BANK_VA    0x12021e0u /* view cache bank getter at 0x13e4168 */
+#define LXT_PPASS_TZ_CLEAR_VA   0x1dc8de0u /* tempzone clear helper at 0x13e4195 */
+#define LXT_PPASS_EV1_ALLOC_VA  0x1e23dc0u /* (0x20, 0x10) event 1 allocator */
+#define LXT_PPASS_EV1_VTABLE_VA 0x3b65ac0u /* event 1 vtable */
+#define LXT_PPASS_EV2_ALLOC_VA  0x1a448b0u /* (0x18, 0xe, 0) event 2 allocator */
+#define LXT_PPASS_EV2_VTABLE_VA 0x3b2cc10u /* event 2 vtable */
+#define LXT_PPASS_OP_NEW_VA     0x1a3dc40u /* operator new(0x40) for list node */
+#define LXT_PPASS_LIST_HOOK_VA  0x2c52dc0u /* std::__detail::_List_node_base::_M_hook */
+#define LXT_PPASS_M_RWLOCK      0xf0u
+#define LXT_PPASS_M_RWMUTEX     0xf8u
+#define LXT_PPASS_M_MAP_COUNT   0x288u     /* RB-tree (manager+0x260) node count (+0x28) */
+#define LXT_PPASS_M_BATCH0_BEG  0x2b0u
+#define LXT_PPASS_M_BATCH0_END  0x2b8u
+#define LXT_PPASS_M_BATCH3_BEG  0x2c8u
+#define LXT_PPASS_M_BATCH3_END  0x2d0u
+#define LXT_PPASS_STUB_OFF      0x40u
+#define LXT_PPASS_EV_MAX        4096u
+
+static const unsigned char lxt_ppass_pin[14] = {
+    0x48, 0x8b, 0x83, 0xd0, 0x02, 0x00, 0x00, /* mov 0x2d0(%rbx), %rax */
+    0x4c, 0x8b, 0xbb, 0xc8, 0x02, 0x00, 0x00  /* mov 0x2c8(%rbx), %r15 */
 };
 
 typedef int (*lxt_inline_queue_fn)(void *, void *, void *, unsigned, unsigned);
@@ -120,6 +157,7 @@ typedef struct {
     uint64_t members, chain;
     uint32_t first, count, unmapped_first;
     unsigned ordinal;
+    unsigned char third;
 } lxt_ppar_job;
 
 typedef struct {
@@ -152,7 +190,28 @@ typedef struct {
     volatile int32_t key_next __attribute__((aligned(64)));
     volatile int32_t key_done __attribute__((aligned(64)));
     volatile int32_t key_chunks;
+    volatile int32_t sync_next __attribute__((aligned(64)));
+    volatile int32_t sync_done __attribute__((aligned(64)));
+    volatile int32_t grp_rem __attribute__((aligned(64)));
+    volatile int32_t tail_next __attribute__((aligned(64)));
+    volatile int32_t tail_done __attribute__((aligned(64)));
+    int ppass_mode;
 } __attribute__((aligned(64))) lxt_ppar_token;
+
+typedef struct {
+    uint64_t runtime;
+    uint32_t task;
+    uint32_t flags; /* bit 0: c40 > -0.9999, bit 1: c49 && !c4a */
+} lxt_ppass_ev_rec;
+
+static uint64_t lxt_ppass_original, lxt_ppass_patched;
+static int lxt_ppass_installed, lxt_ppass_restored;
+static const char *lxt_ppass_stage = "idle";
+static volatile int32_t lxt_ppass_wrong, lxt_ppass_ev_count, lxt_ppass_ev_overflow;
+static size_t lxt_ppass_woff, lxt_ppass_roff;
+static lxt_ppass_ev_rec lxt_ppass_evs[LXT_PPASS_EV_MAX];
+static uint64_t lxt_ppass_own, lxt_ppass_moved, lxt_ppass_sizes, lxt_ppass_slot, lxt_ppass_walk,
+        lxt_ppass_outside, lxt_ppass_events_sum, lxt_ppass_sum_us;
 
 static uint64_t lxt_inline_original_first, lxt_inline_patched_first;
 static unsigned __int128 lxt_inline_original_second, lxt_inline_patched_second;
@@ -181,6 +240,7 @@ static uint32_t *lxt_ppar_klass;
 static unsigned char **lxt_ppar_leaders, *lxt_ppar_missed;
 static lxt_id_cache_slot *lxt_id_cache;
 static lxt_ppar_token lxt_ppar_tokens[LXT_PPAR_TOKENS + 1];
+static volatile int32_t lxt_ppar_lists_state __attribute__((aligned(64))); /* 0 pending, 1 ready, 2 done/inline */
 static uint64_t lxt_ppar_passes, lxt_ppar_inline_fallbacks, lxt_ppar_cache_hits, lxt_ppar_cache_misses;
 static uint64_t lxt_ppar_last_us, lxt_ppar_sum_us, lxt_ppar_last_groups, lxt_ppar_last_helpers;
 static lxt_fc_ctx lxt_fc_pass;
@@ -196,7 +256,8 @@ static int actor_all_on(void);
 static int path_transform_observer_parallel_enter(void);
 static void path_transform_observer_parallel_leave(int entered);
 static unsigned lxwl_native_workers;
-static int lxf_installed, path_transform_observer_installed;
+static int lxf_installed, path_transform_observer_installed, path_transform_sim;
+static int lxf_has_registered(void);
 static unsigned lxb_configured;
 
 static int lxt_fc_env_enabled(void) {
@@ -204,13 +265,23 @@ static int lxt_fc_env_enabled(void) {
         return lxt_fc_env_cached == 2;
     }
     const char *env = getenv("X4MP_FAST_CHEAP_LINEAR");
-    lxt_fc_env_cached = (env && env[0] == '1' && env[1] == '\0') ? 2 : 1;
+    if (!env || !env[0]) {
+        lxt_fc_env_cached = 2; /* default ON (100% bit-identical stationary LinearFlightControlModel fast path) */
+    } else if ((env[0] == '0' && env[1] == '\0') || strcmp(env, "off") == 0 || strcmp(env, "false") == 0) {
+        lxt_fc_env_cached = 1;
+    } else {
+        lxt_fc_env_cached = 2;
+    }
     return lxt_fc_env_cached == 2;
 }
 
 static void lxt_fc_capture_pass(void) {
     memset(&lxt_fc_pass, 0, sizeof(lxt_fc_pass));
-    if (!lxt_fc_env_enabled() || lxf_installed || lxb_configured || path_transform_observer_installed) {
+    /* Safe under native_gate_path_transforms='sim': lxt_fc_try only handles stationary cheap==1
+     * LinearFlightControlModel agents with no active waypoints/transitions, which never query
+     * wreck hierarchy transforms (0x18a2900). Still disabled in diagnostic 'observe' mode. */
+    if (!lxt_fc_env_enabled() || (lxf_installed && lxf_has_registered()) || lxb_configured ||
+        (path_transform_observer_installed && !path_transform_sim)) {
         return;
     }
     uint32_t bank_read = *(const volatile uint32_t *)LX(LXT_FC_BANK_READ_VA);
@@ -519,6 +590,42 @@ static inline unsigned lxt_id_cache_set(uint64_t runtime) {
     return (unsigned)((runtime * 0x9e3779b97f4a7c15ULL) >> (64u - 14u)) & (LXT_ID_CACHE_SETS - 1u);
 }
 
+/* L2-resident identity cache query for Movement worker's path_det_walk (when Pathing Manager is idle
+ * after join). Avoids 64 MB world_identities DRAM misses on batch index shifts. Opt out with
+ * X4MP_LINUX_PATH_DET_ID_CACHE=0. */
+static int lxt_pd_cache_env; /* 0 unread, 1 off, 2 on */
+static uint64_t lxt_id_cache_query(uint64_t runtime, unsigned *klass) {
+    if (!runtime) {
+        *klass = WORLD_KEY_NONE;
+        return 0;
+    }
+    if (!lxt_pd_cache_env) {
+        const char *env = getenv("X4MP_LINUX_PATH_DET_ID_CACHE");
+        lxt_pd_cache_env = (!env || !env[0] ||
+                            (!(env[0] == '0' && env[1] == '\0') && strcmp(env, "off") != 0 &&
+                             strcmp(env, "false") != 0))
+                                   ? 2
+                                   : 1;
+    }
+    if (lxt_pd_cache_env == 2 && lxt_id_cache) {
+        const uint32_t gen = (uint32_t)world_identity_generation();
+        const int sealed = world_identity_sealed != 0;
+        const lxt_id_cache_slot *set = &lxt_id_cache[lxt_id_cache_set(runtime) * 2u];
+        const lxt_id_cache_slot *hit = NULL;
+        if (set[0].runtime == runtime) {
+            hit = &set[0];
+        } else if (set[1].runtime == runtime) {
+            hit = &set[1];
+        }
+        if (hit && ((hit->klass == WORLD_KEY_SAVED && sealed) ||
+                    (hit->klass != WORLD_KEY_SAVED && hit->gen == gen))) {
+            *klass = hit->klass;
+            return hit->id;
+        }
+    }
+    return world_identity_key(runtime, klass);
+}
+
 static int lxt_ppar_walk_lists(void) {
     uint32_t t = 0;
     const uint64_t n_full = pbud_n ? (uint64_t)pbud_n : 100u;
@@ -588,13 +695,20 @@ static int lxt_ppar_walk_lists(void) {
     return 1;
 }
 
-/* Parallel key & formation leader discovery across helpers, using the read-only L2 identity cache. */
-static void lxt_ppar_keys_range(uint32_t lo, uint32_t hi) {
+/* Parallel key & formation leader discovery (+ optional kind-3 check) across helpers. */
+static void lxt_ppar_keys_range(uint32_t lo, uint32_t hi, int check_kind3) {
     unsigned char *ring_object[4u * LXT_PPAR_LOOK], *ring_formation[4u * LXT_PPAR_LOOK];
     unsigned char **ring_begin[4u * LXT_PPAR_LOOK];
+    unsigned char *ring_model[4u * LXT_PPAR_LOOK];
     uint64_t ring_runtime[4u * LXT_PPAR_LOOK];
     const uint32_t gen = lxt_ppar_cur_gen;
     const int sealed = lxt_ppar_sealed;
+    /* Tiny per-worker vtable->is_kind3 cache eliminates ~10,000 indirect calls/tick. */
+    const void *k3_vt[16];
+    signed char k3_val[16];
+    if (check_kind3) {
+        memset(k3_vt, 0, sizeof(k3_vt));
+    }
     for (uint32_t s = lo; s < hi + 3u * LXT_PPAR_LOOK; s++) {
         if (s < hi) {
             const unsigned char *a = lxt_ppar_tasks[s].agent;
@@ -613,6 +727,13 @@ static void lxt_ppar_keys_range(uint32_t lo, uint32_t hi) {
             }
             if (f) {
                 __builtin_prefetch(f + LXT_PPAR_FM_MEMBERS_OFF);
+            }
+            if (check_kind3) {
+                unsigned char *m = *(unsigned char *const *)(a + LXT_FC_FLIGHT_MODEL_OFF);
+                ring_model[r] = m;
+                if (m) {
+                    __builtin_prefetch(m);
+                }
             }
         }
         if (s >= lo + 2u * LXT_PPAR_LOOK && s - 2u * LXT_PPAR_LOOK < hi) {
@@ -636,6 +757,24 @@ static void lxt_ppar_keys_range(uint32_t lo, uint32_t hi) {
         if (s >= lo + 3u * LXT_PPAR_LOOK) {
             const uint32_t i = s - 3u * LXT_PPAR_LOOK, r = i & (4u * LXT_PPAR_LOOK - 1u);
             lxt_ppar_task *k = &lxt_ppar_tasks[i];
+            if (check_kind3) {
+                unsigned char *model = ring_model[r];
+                int is3 = 0;
+                if (model) {
+                    const void *vt = *(const void *const *)model;
+                    unsigned slot = (unsigned)(((uintptr_t)vt * 0x9e3779b97f4a7c15ULL) >> 60) & 15u;
+                    if (__builtin_expect(k3_vt[slot] == vt, 1)) {
+                        is3 = k3_val[slot];
+                    } else {
+                        is3 = (*(int (**)(void *))((const unsigned char *)vt + 0x80u))(model) == 3 ? 1 : 0;
+                        k3_vt[slot] = vt;
+                        k3_val[slot] = (signed char)is3;
+                    }
+                }
+                if (__builtin_expect(is3 != (int)lxt_ppar_jobs[k->batch].third, 0)) {
+                    __atomic_fetch_add(&lxt_ppass_wrong, 1, __ATOMIC_RELAXED);
+                }
+            }
             uint64_t runtime = ring_runtime[r];
             uint64_t id = 0;
             unsigned klass = WORLD_KEY_NONE;
@@ -670,8 +809,53 @@ static void lxt_ppar_keys_range(uint32_t lo, uint32_t hi) {
     }
 }
 
+static inline void lxt_futex_wait(volatile int32_t *addr, int32_t expected) {
+    (void)syscall(SYS_futex, (int32_t *)(uintptr_t)addr, LXT_FUTEX_WAIT_PRIVATE, expected, NULL, NULL, 0);
+}
+static inline void lxt_futex_wait_ms(volatile int32_t *addr, int32_t expected, long ms) {
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
+    (void)syscall(SYS_futex, (int32_t *)(uintptr_t)addr, LXT_FUTEX_WAIT_PRIVATE, expected, &ts, NULL, 0);
+}
+static inline void lxt_futex_wake_all(volatile int32_t *addr) {
+    (void)syscall(SYS_futex, (int32_t *)(uintptr_t)addr, LXT_FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
+}
+
+static void lxt_ppar_lists_reset(void) {
+    __atomic_store_n(&lxt_ppar_lists_state, 0, __ATOMIC_RELEASE);
+}
+static void lxt_ppar_lists_signal(int32_t st) {
+    __atomic_store_n(&lxt_ppar_lists_state, st, __ATOMIC_RELEASE);
+    lxt_futex_wake_all(&lxt_ppar_lists_state);
+}
+static int32_t lxt_ppar_lists_wait(void) {
+    for (unsigned spins = 0; spins < LXT_PPAR_SPIN_LIMIT; spins++) {
+        int32_t st = __atomic_load_n(&lxt_ppar_lists_state, __ATOMIC_ACQUIRE);
+        if (st != 0) {
+            return st;
+        }
+        YieldProcessor();
+    }
+    int32_t st = __atomic_load_n(&lxt_ppar_lists_state, __ATOMIC_ACQUIRE);
+    if (st == 0) {
+        lxt_futex_wait_ms(&lxt_ppar_lists_state, 0, 50);
+        st = __atomic_load_n(&lxt_ppar_lists_state, __ATOMIC_ACQUIRE);
+    }
+    return st;
+}
+static unsigned char *lxt_ppar_cursor_after(const unsigned char *batch) {
+    for (unsigned b = 0; b < lxt_ppar_pass_batches; b++) {
+        if (lxt_ppar_jobs[b].batch == batch) {
+            return lxt_ppar_jobs[b].cursor_after;
+        }
+    }
+    return NULL;
+}
+
 static void lxt_ppar_keys_work(lxt_ppar_token *t) {
     const int32_t chunks = __atomic_load_n(&t->key_chunks, __ATOMIC_ACQUIRE);
+    const int check_kind3 = t->ppass_mode;
     for (;;) {
         int32_t c = __atomic_fetch_add(&t->key_next, 1, __ATOMIC_RELAXED);
         if (c >= chunks) {
@@ -679,8 +863,100 @@ static void lxt_ppar_keys_work(lxt_ppar_token *t) {
         }
         const uint32_t lo = (uint32_t)c * LXT_PPAR_KEY_CHUNK;
         const uint32_t hi = lo + LXT_PPAR_KEY_CHUNK < lxt_ppar_ntasks ? lo + LXT_PPAR_KEY_CHUNK : lxt_ppar_ntasks;
-        lxt_ppar_keys_range(lo, hi);
-        __atomic_fetch_add(&t->key_done, 1, __ATOMIC_RELEASE);
+        lxt_ppar_keys_range(lo, hi, check_kind3);
+        if (__atomic_add_fetch(&t->key_done, 1, __ATOMIC_ACQ_REL) == chunks) {
+            lxt_futex_wake_all(&t->key_done);
+        }
+    }
+}
+
+/* Phase 1B (path_pass): parallel RunPass pre-pass agent sync (0x13e3ac0..0x13e3d04).
+ * Exact memory reads/writes; rare event triggers recorded for deterministic RB-tree-order emit. */
+static void lxt_ppass_sync_range(uint32_t lo, uint32_t hi) {
+    const size_t woff = lxt_ppass_woff, roff = lxt_ppass_roff;
+    for (uint32_t i = lo; i < hi; i++) {
+        if (i + 8u < hi) {
+            unsigned char *na = lxt_ppar_tasks[i + 8u].agent;
+            __builtin_prefetch(na + woff + 0xc40u);
+            __builtin_prefetch(na + roff + 0x140u);
+            __builtin_prefetch(na + 0x480u);
+            __builtin_prefetch(na + 0xf70u);
+        }
+        unsigned char *a = lxt_ppar_tasks[i].agent;
+        double c40;
+        memcpy(&c40, a + woff + 0xc40u, 8);
+        const uint32_t ev1 = (c40 > -0.9999) ? 1u : 0u;
+        const uint32_t ev2 = (a[woff + 0xc49u] != 0 && a[woff + 0xc4au] == 0) ? 2u : 0u;
+        if (__builtin_expect((ev1 | ev2) != 0, 0)) {
+            int32_t idx = __atomic_fetch_add(&lxt_ppass_ev_count, 1, __ATOMIC_RELAXED);
+            if (idx >= 0 && (unsigned)idx < LXT_PPASS_EV_MAX) {
+                unsigned char *obj = *(unsigned char *const *)(a + LXW_AGENT_OWNER);
+                lxt_ppass_evs[idx].runtime = obj ? *(const uint64_t *)(obj + 8) : 0;
+                lxt_ppass_evs[idx].task = i;
+                lxt_ppass_evs[idx].flags = ev1 | ev2;
+            } else {
+                __atomic_store_n(&lxt_ppass_ev_overflow, 1, __ATOMIC_RELAXED);
+            }
+        }
+        double rtime, held;
+        memcpy(&rtime, a + roff + 0x178u, 8);
+        memcpy(&held, a + 0x4b8u, 8);
+        if (rtime > held) {
+            memcpy(a + 0x340u, a + roff, 0x19cu);
+        }
+        a[0xf78u] = (*(const uint64_t *)(a + 0xf70u) != 0) ? 1u : 0u;
+    }
+}
+
+static void lxt_ppass_sync_work(lxt_ppar_token *t) {
+    const int32_t chunks = __atomic_load_n(&t->key_chunks, __ATOMIC_ACQUIRE);
+    for (;;) {
+        int32_t c = __atomic_fetch_add(&t->sync_next, 1, __ATOMIC_RELAXED);
+        if (c >= chunks) {
+            break;
+        }
+        const uint32_t lo = (uint32_t)c * LXT_PPAR_KEY_CHUNK;
+        const uint32_t hi = lo + LXT_PPAR_KEY_CHUNK < lxt_ppar_ntasks ? lo + LXT_PPAR_KEY_CHUNK : lxt_ppar_ntasks;
+        lxt_ppass_sync_range(lo, hi);
+        if (__atomic_add_fetch(&t->sync_done, 1, __ATOMIC_ACQ_REL) == chunks) {
+            lxt_futex_wake_all(&t->sync_done);
+        }
+    }
+}
+
+/* Phase 3 (path_pass): parallel RunPass tail waypoint count write (0x13e3f00..0x13e3f36). */
+static void lxt_ppass_tail_range(uint32_t lo, uint32_t hi) {
+    const size_t woff = lxt_ppass_woff;
+    for (uint32_t i = lo; i < hi; i++) {
+        if (i + 8u < hi) {
+            unsigned char *na = lxt_ppar_tasks[i + 8u].agent;
+            __builtin_prefetch(na + 0x6d0u);
+            __builtin_prefetch(na + woff + 0xbb0u, 1);
+        }
+        unsigned char *a = lxt_ppar_tasks[i].agent;
+        int64_t b0, e0, b1, e1;
+        memcpy(&b0, a + 0x6d0u, 8);
+        memcpy(&e0, a + 0x6d8u, 8);
+        memcpy(&b1, a + 0x6e8u, 8);
+        memcpy(&e1, a + 0x6f0u, 8);
+        const uint64_t cnt = (uint64_t)(((e0 - b0) >> 4) + ((e1 - b1) >> 4)) * 0x8e38e38e38e38e39ULL;
+        memcpy(a + woff + 0xbb0u, &cnt, 8);
+    }
+}
+
+static void lxt_ppass_tail_work(lxt_ppar_token *t) {
+    const int32_t chunks = __atomic_load_n(&t->key_chunks, __ATOMIC_ACQUIRE);
+    for (;;) {
+        int32_t c = __atomic_fetch_add(&t->tail_next, 1, __ATOMIC_RELAXED);
+        if (c >= chunks) {
+            break;
+        }
+        const uint32_t lo = (uint32_t)c * LXT_PPAR_KEY_CHUNK;
+        const uint32_t hi = lo + LXT_PPAR_KEY_CHUNK < lxt_ppar_ntasks ? lo + LXT_PPAR_KEY_CHUNK : lxt_ppar_ntasks;
+        lxt_ppass_tail_range(lo, hi);
+        if (__atomic_add_fetch(&t->tail_done, 1, __ATOMIC_ACQ_REL) == chunks) {
+            lxt_futex_wake_all(&t->tail_done);
+        }
     }
 }
 
@@ -875,20 +1151,52 @@ static void lxt_ppar_work(lxt_ppar_token *t) {
     }
 }
 
+static void lxt_ppar_wait_phase_change(lxt_ppar_token *t, int32_t cur) {
+    for (unsigned spins = 0; __atomic_load_n(&t->phase, __ATOMIC_ACQUIRE) == cur; spins++) {
+        if (spins < LXT_PPAR_SPIN_LIMIT) {
+            YieldProcessor();
+        } else {
+            lxt_futex_wait(&t->phase, cur);
+        }
+    }
+}
+
 static void lxt_ppar_helper(void *arg) {
     lxt_ppar_token *t = (lxt_ppar_token *)arg;
     if (__atomic_load_n(&t->phase, __ATOMIC_ACQUIRE) == LXT_PPAR_PHASE_KEYS) {
         lxt_ppar_keys_work(t);
     }
-    for (unsigned spins = 0; __atomic_load_n(&t->phase, __ATOMIC_ACQUIRE) == LXT_PPAR_PHASE_KEYS; spins++) {
-        if (spins < LXT_PPAR_SPIN_LIMIT) {
-            YieldProcessor();
-        } else {
-            sched_yield();
+    lxt_ppar_wait_phase_change(t, LXT_PPAR_PHASE_KEYS);
+    if (t->ppass_mode) {
+        int32_t ph = __atomic_load_n(&t->phase, __ATOMIC_ACQUIRE);
+        if (ph == LXT_PPAR_PHASE_DONE) {
+            goto out;
         }
+        if (ph == LXT_PPAR_PHASE_SYNC) {
+            lxt_ppass_sync_work(t);
+            lxt_ppar_wait_phase_change(t, LXT_PPAR_PHASE_SYNC);
+        }
+        ph = __atomic_load_n(&t->phase, __ATOMIC_ACQUIRE);
+        if (ph == LXT_PPAR_PHASE_DONE) {
+            goto out;
+        }
+        if (ph == LXT_PPAR_PHASE_GROUPS) {
+            lxt_ppar_work(t);
+            if (__atomic_sub_fetch(&t->grp_rem, 1, __ATOMIC_ACQ_REL) == 0) {
+                lxt_futex_wake_all(&t->grp_rem);
+            }
+            lxt_ppar_wait_phase_change(t, LXT_PPAR_PHASE_GROUPS);
+        }
+        if (__atomic_load_n(&t->phase, __ATOMIC_ACQUIRE) == LXT_PPAR_PHASE_TAIL) {
+            lxt_ppass_tail_work(t);
+        }
+    } else {
+        lxt_ppar_work(t);
     }
-    lxt_ppar_work(t);
-    __atomic_fetch_sub(&t->refs, 1, __ATOMIC_RELEASE);
+out:
+    if (__atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        lxt_futex_wake_all(&t->refs);
+    }
 }
 
 static lxt_ppar_token *lxt_ppar_token_take(void) {
@@ -950,10 +1258,12 @@ static void lxt_ppar_wait(void *sem) {
     lxt_ppar_cur_gen = (uint32_t)world_identity_generation();
     lxt_ppar_sealed = world_identity_sealed;
     if (!lxt_ppar_tables() || !lxt_ppar_walk_lists()) {
+        lxt_ppar_lists_signal(2);
         lxt_ppar_run_inline_fallback(manager, n);
         return;
     }
     if (lxt_ppar_ntasks == 0) {
+        lxt_ppar_lists_signal(2);
         ((lxt_ppar_void_fn)(void *)LX(LX_MUTEX_LOCK_VA))(manager + LXT_PPAR_M_LOCK);
         uint32_t jobs = *(uint32_t *)(manager + LXT_PPAR_M_JOBS);
         *(uint32_t *)(manager + LXT_PPAR_M_JOBS) = jobs > n ? jobs - n : 0;
@@ -963,6 +1273,7 @@ static void lxt_ppar_wait(void *sem) {
     }
     lean_mode = 1;
     lxt_ppar_token *tok = lxt_ppar_token_take();
+    tok->ppass_mode = 0;
     __atomic_store_n(&tok->next, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&tok->total, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&tok->multi_groups, 0, __ATOMIC_RELAXED);
@@ -974,9 +1285,20 @@ static void lxt_ppar_wait(void *sem) {
 
     unsigned want = lxt_ppar_ntasks > 1u ? lxt_ppar_ntasks - 1u : 0u;
     unsigned max_h = lxt_ppar_helpers;
-    /* Reserve 1 core for overlapped Gravidar + MoveWorker precollect so an 8-vCPU host stays uncontended. */
+    /* Reserve headroom for Pathing Manager + overlapped Gravidar + system noise on <=8 vCPU hosts. */
     if (gravidar_pending && max_h > 2u) {
-        --max_h;
+        if (lxwl_native_workers <= 6u && max_h > 4u) {
+            max_h = 4u;
+        } else {
+            --max_h;
+        }
+    }
+    const char *h_env = getenv("X4MP_LINUX_PATH_HELPERS");
+    if (h_env && h_env[0] >= '0' && h_env[0] <= '9') {
+        unsigned override_h = (unsigned)strtoul(h_env, NULL, 10);
+        if (override_h <= LXT_PPAR_MAX_HELPERS) {
+            max_h = override_h;
+        }
     }
     unsigned helpers = tok == &lxt_ppar_tokens[LXT_PPAR_TOKENS]
                                ? 0u
@@ -1002,14 +1324,20 @@ static void lxt_ppar_wait(void *sem) {
 
     /* Parallel key/formation discovery multiplies DRAM MLP across all helpers before grouping. */
     lxt_ppar_keys_work(tok);
-    for (unsigned spins = 0; __atomic_load_n(&tok->key_done, __ATOMIC_ACQUIRE) < chunks; spins++) {
+    for (unsigned spins = 0;;) {
+        int32_t done = __atomic_load_n(&tok->key_done, __ATOMIC_ACQUIRE);
+        if (done >= chunks) {
+            break;
+        }
         if (spins < LXT_PPAR_SPIN_LIMIT) {
             YieldProcessor();
+            ++spins;
         } else {
-            sched_yield();
+            lxt_futex_wait(&tok->key_done, done);
         }
     }
     lxt_ppar_walk_finish();
+    lxt_ppar_lists_signal(1); /* batch lists frozen & id_cache read-only: Movement worker may precollect */
 
     ((lxt_ppar_void_fn)(void *)LX(LXT_PPAR_READERS_ENTER_VA))(LX(LXT_PPAR_READERS_VA));
     int par_scope = path_transform_observer_parallel_enter();
@@ -1017,16 +1345,22 @@ static void lxt_ppar_wait(void *sem) {
     __atomic_store_n(&tok->multi_groups, (int32_t)lxt_ppar_multi_groups, __ATOMIC_RELAXED);
     __atomic_store_n(&tok->total, (int32_t)lxt_ppar_ngroups, __ATOMIC_RELEASE);
     __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_GROUPS, __ATOMIC_RELEASE);
+    lxt_futex_wake_all(&tok->phase);
 
     lxt_ppar_work(tok);
     /* Single barrier: release our own ref and wait until all helper JobThreads exit lxt_ppar_helper
      * (guarantees all groups completed AND JobThreads are parked cleanly for fork_save). */
-    __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_RELEASE);
-    for (unsigned spins = 0; __atomic_load_n(&tok->refs, __ATOMIC_ACQUIRE) > 0; spins++) {
+    __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_ACQ_REL);
+    for (unsigned spins = 0;;) {
+        int32_t rem = __atomic_load_n(&tok->refs, __ATOMIC_ACQUIRE);
+        if (rem <= 0) {
+            break;
+        }
         if (spins < LXT_PPAR_SPIN_LIMIT) {
             YieldProcessor();
+            ++spins;
         } else {
-            sched_yield();
+            lxt_futex_wait(&tok->refs, rem);
         }
     }
     path_transform_observer_parallel_leave(par_scope);
@@ -1057,6 +1391,375 @@ static void lxt_ppar_wait(void *sem) {
     lxt_ppar_last_groups = lxt_ppar_ngroups;
     lxt_ppar_last_helpers = queued;
     ++lxt_ppar_passes;
+}
+
+/* ---- Linux path_pass: parallel RunPass head + updates + tail (0x13e3899..0x13e3f8d) ---- */
+
+static int lxt_ppass_ev_cmp(const void *a, const void *b) {
+    const lxt_ppass_ev_rec *p = (const lxt_ppass_ev_rec *)a, *q = (const lxt_ppass_ev_rec *)b;
+    if (p->runtime != q->runtime) {
+        return p->runtime < q->runtime ? -1 : 1;
+    }
+    return p->task < q->task ? -1 : (p->task > q->task ? 1 : 0);
+}
+
+static void lxt_ppass_emit_events(unsigned n_evs) {
+    if (!n_evs) {
+        return;
+    }
+    if (n_evs > 1u) {
+        qsort(lxt_ppass_evs, n_evs, sizeof(*lxt_ppass_evs), lxt_ppass_ev_cmp);
+    }
+    typedef void *(*ev1_alloc_fn)(size_t, size_t);
+    typedef void *(*ev2_alloc_fn)(size_t, size_t, size_t);
+    typedef void *(*op_new_fn)(size_t);
+    typedef void (*list_hook_fn)(void *, void *);
+    const ev1_alloc_fn ev1_alloc = (ev1_alloc_fn)(void *)LX(LXT_PPASS_EV1_ALLOC_VA);
+    const ev2_alloc_fn ev2_alloc = (ev2_alloc_fn)(void *)LX(LXT_PPASS_EV2_ALLOC_VA);
+    const op_new_fn op_new = (op_new_fn)(void *)LX(LXT_PPASS_OP_NEW_VA);
+    const list_hook_fn list_hook = (list_hook_fn)(void *)LX(LXT_PPASS_LIST_HOOK_VA);
+    void *ev1_vt = LX(LXT_PPASS_EV1_VTABLE_VA);
+    void *ev2_vt = LX(LXT_PPASS_EV2_VTABLE_VA);
+    const size_t woff = lxt_ppass_woff;
+    const double now = lxt_ppar_time;
+    const uint64_t neg_one = 0xbff0000000000000ULL;
+
+    lxt_cmd_list list;
+    list.next = &list;
+    list.prev = &list;
+    list.size = 0;
+
+    for (unsigned e = 0; e < n_evs; e++) {
+        unsigned char *a = lxt_ppar_tasks[lxt_ppass_evs[e].task].agent;
+        const uint64_t rid = lxt_ppass_evs[e].runtime;
+        if (lxt_ppass_evs[e].flags & 1u) {
+            double c40;
+            memcpy(&c40, a + woff + 0xc40u, 8);
+            unsigned char *ev = (unsigned char *)ev1_alloc(0x20u, 0x10u);
+            *(void **)ev = ev1_vt;
+            *(uint32_t *)(ev + 8) = 0;
+            *(uint64_t *)(ev + 0x10) = 0;
+            memcpy(ev + 0x18, &c40, 8);
+            unsigned char *node = (unsigned char *)op_new(0x40u);
+            memset(node + 0x10, 0, 0x30u);
+            list_hook(node, &list);
+            ++list.size;
+            *(uint32_t *)(node + 0x10) = 3u;
+            *(uint64_t *)(node + 0x18) = rid;
+            *(void **)(node + 0x20) = ev;
+            memcpy(node + 0x28, &now, 8);
+            memcpy(a + woff + 0xc40u, &neg_one, 8);
+        }
+        if (lxt_ppass_evs[e].flags & 2u) {
+            unsigned char *ev = (unsigned char *)ev2_alloc(0x18u, 0xeu, 0);
+            *(void **)ev = ev2_vt;
+            *(uint32_t *)(ev + 8) = 0;
+            *(uint64_t *)(ev + 0x10) = 0;
+            unsigned char *node = (unsigned char *)op_new(0x40u);
+            memset(node + 0x10, 0, 0x30u);
+            list_hook(node, &list);
+            ++list.size;
+            *(uint32_t *)(node + 0x10) = 3u;
+            *(uint64_t *)(node + 0x18) = rid;
+            *(void **)(node + 0x20) = ev;
+            memcpy(node + 0x28, &now, 8);
+            a[woff + 0xc4au] = 1u;
+        }
+    }
+    lxt_ppass_events_sum += list.size;
+    ((lxt_ppar_void_fn)(void *)LX(LXT_PPAR_CMDQ_SPLICE_VA))(&list);
+}
+
+static int lxt_ppass_record(unsigned char *manager) {
+    unsigned n = 0;
+    const size_t begs[2] = {LXT_PPASS_M_BATCH0_BEG, LXT_PPASS_M_BATCH3_BEG};
+    const size_t ends[2] = {LXT_PPASS_M_BATCH0_END, LXT_PPASS_M_BATCH3_END};
+    for (unsigned v = 0; v < 2; v++) {
+        unsigned char *batch = *(unsigned char **)(manager + begs[v]);
+        unsigned char *end = *(unsigned char **)(manager + ends[v]);
+        for (; batch < end; batch += 0x20) {
+            if (n >= LXT_PPAR_MAX_BATCHES) {
+                return 0;
+            }
+            lxt_ppar_job *j = &lxt_ppar_jobs[n];
+            memset(j, 0, sizeof(*j));
+            j->batch = batch;
+            memcpy(&j->members, batch + 8, 8);
+            j->third = (unsigned char)v;
+            j->ordinal = ++n;
+        }
+    }
+    lxt_ppar_pass_batches = n;
+    return n != 0;
+}
+
+static __attribute__((noinline)) int lxt_ppass_run(unsigned char *manager) {
+    if (!lxt_ppass_installed || !lxt_ppar_wait_installed || !travel_inline_installed || !stats.active ||
+        boot_phase != 3 || !manager) {
+        ++lxt_ppass_outside;
+        return 0;
+    }
+    uint32_t wb = *(const volatile uint32_t *)LX(LXT_FC_BANK_WRITE_VA);
+    uint32_t rb = *(const volatile uint32_t *)LX(LXT_FC_BANK_READ_VA);
+    if (wb > 1u || rb > 1u) {
+        ++lxt_ppass_outside;
+        return 0;
+    }
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    if (!lxt_ppass_record(manager)) {
+        ++lxt_ppass_walk;
+        return 0;
+    }
+    uint64_t total_members = 0;
+    for (unsigned b = 0; b < lxt_ppar_pass_batches; b++) {
+        total_members += lxt_ppar_jobs[b].members;
+    }
+    if (total_members == 0 || total_members != *(const uint64_t *)(manager + LXT_PPASS_M_MAP_COUNT)) {
+        ++lxt_ppass_sizes;
+        return 0;
+    }
+    memcpy(&lxt_ppar_dt, manager + LXT_PPAR_M_DT, 4);
+    memcpy(&lxt_ppar_time, manager + LXT_PPAR_M_TIME, 8);
+    lxt_ppar_cur_gen = (uint32_t)world_identity_generation();
+    lxt_ppar_sealed = world_identity_sealed;
+    if (!lxt_ppar_tables() || !lxt_ppar_walk_lists() || lxt_ppar_ntasks == 0) {
+        ++lxt_ppass_walk;
+        return 0;
+    }
+
+    lxt_ppass_woff = (size_t)wb * 0x1a0u;
+    lxt_ppass_roff = (size_t)rb * 0x1a0u;
+    __atomic_store_n(&lxt_ppass_wrong, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&lxt_ppass_ev_count, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&lxt_ppass_ev_overflow, 0, __ATOMIC_RELAXED);
+
+    lean_mode = 1;
+    lxt_ppar_token *tok = lxt_ppar_token_take();
+    tok->ppass_mode = 1;
+    const int32_t chunks = (int32_t)((lxt_ppar_ntasks + LXT_PPAR_KEY_CHUNK - 1u) / LXT_PPAR_KEY_CHUNK);
+    __atomic_store_n(&tok->next, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->total, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->multi_groups, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->key_next, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->key_done, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->key_chunks, chunks, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->sync_next, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->sync_done, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->tail_next, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->tail_done, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_KEYS, __ATOMIC_RELEASE);
+
+    unsigned want = lxt_ppar_ntasks > 1u ? lxt_ppar_ntasks - 1u : 0u;
+    unsigned max_h = lxt_ppar_helpers;
+    if (gravidar_pending && max_h > 2u) {
+        if (lxwl_native_workers <= 6u && max_h > 4u) {
+            max_h = 4u;
+        } else {
+            --max_h;
+        }
+    }
+    const char *h_env = getenv("X4MP_LINUX_PATH_HELPERS");
+    if (h_env && h_env[0] >= '0' && h_env[0] <= '9') {
+        unsigned override_h = (unsigned)strtoul(h_env, NULL, 10);
+        if (override_h <= LXT_PPAR_MAX_HELPERS) {
+            max_h = override_h;
+        }
+    }
+    unsigned helpers = tok == &lxt_ppar_tokens[LXT_PPAR_TOKENS]
+                               ? 0u
+                               : (max_h < want ? max_h : want);
+    unsigned queued = 0;
+    void *jtm = *(void **)LX(LX_FS_JTM_VA);
+    if (jtm && helpers > 0) {
+        const lxt_inline_queue_fn qfn = (lxt_inline_queue_fn)(void *)LX(LXT_INLINE_QUEUE);
+        void *job_thunk = (void *)LX(LX_PATH_JOB_VA);
+        unsigned char payload[LXT_PPAR_PAYLOAD] __attribute__((aligned(16)));
+        for (unsigned h = 0; h < helpers; h++) {
+            memset(payload, 0, sizeof(payload));
+            *(void **)payload = tok;
+            *(void **)(payload + 8) = (void *)lxt_ppar_helper;
+            __atomic_fetch_add(&tok->refs, 1, __ATOMIC_ACQ_REL);
+            if (qfn(jtm, job_thunk, payload, 1, 0) < 0) {
+                __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_RELEASE);
+                break;
+            }
+            ++queued;
+        }
+    }
+
+    /* Phase 1: parallel key/formation discovery + kind-3 batch check (zero writes to X4 objects). */
+    lxt_ppar_keys_work(tok);
+    for (unsigned spins = 0;;) {
+        int32_t done = __atomic_load_n(&tok->key_done, __ATOMIC_ACQUIRE);
+        if (done >= chunks) {
+            break;
+        }
+        if (spins < LXT_PPAR_SPIN_LIMIT) {
+            YieldProcessor();
+            ++spins;
+        } else {
+            lxt_futex_wait(&tok->key_done, done);
+        }
+    }
+    if (__atomic_load_n(&lxt_ppass_wrong, __ATOMIC_ACQUIRE) != 0) {
+        /* An agent switched flight model kind 3 <-> other: fall back cleanly to X4's RunPass. */
+        __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_DONE, __ATOMIC_RELEASE);
+        lxt_futex_wake_all(&tok->phase);
+        __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_ACQ_REL);
+        for (unsigned spins = 0;;) {
+            int32_t rem = __atomic_load_n(&tok->refs, __ATOMIC_ACQUIRE);
+            if (rem <= 0) {
+                break;
+            }
+            if (spins < LXT_PPAR_SPIN_LIMIT) {
+                YieldProcessor();
+                ++spins;
+            } else {
+                lxt_futex_wait(&tok->refs, rem);
+            }
+        }
+        ++lxt_ppass_moved;
+        return 0;
+    }
+
+    /* Phase 1B: release helpers into parallel pre-pass sync (0x13e3ac0..0x13e3d04) while Pathing
+     * Manager overlaps lxt_ppar_walk_finish() (zero data overlap: walk_finish uses Phase 1 outputs). */
+    __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_SYNC, __ATOMIC_RELEASE);
+    lxt_futex_wake_all(&tok->phase);
+    lxt_ppar_walk_finish();
+    /* Batch lists are frozen and lxt_id_cache is now read-only: wake Movement worker to precollect. */
+    lxt_ppar_lists_signal(1);
+    lxt_ppass_sync_work(tok);
+    for (unsigned spins = 0;;) {
+        int32_t done = __atomic_load_n(&tok->sync_done, __ATOMIC_ACQUIRE);
+        if (done >= chunks) {
+            break;
+        }
+        if (spins < LXT_PPAR_SPIN_LIMIT) {
+            YieldProcessor();
+            ++spins;
+        } else {
+            lxt_futex_wait(&tok->sync_done, done);
+        }
+    }
+    /* Emit any rare pre-pass events in ascending runtime-ID order. */
+    int32_t ev_cnt = __atomic_load_n(&lxt_ppass_ev_count, __ATOMIC_ACQUIRE);
+    if (ev_cnt > 0) {
+        if (__atomic_load_n(&lxt_ppass_ev_overflow, __ATOMIC_ACQUIRE)) {
+            ev_cnt = (int32_t)LXT_PPASS_EV_MAX;
+        }
+        lxt_ppass_emit_events((unsigned)ev_cnt);
+    }
+
+    /* Downgrade rwlock (manager+0xf0) from write to read (0x13e3d66..0x13e3d73). */
+    __atomic_fetch_add((int32_t *)(manager + LXT_PPASS_M_RWLOCK), 1, __ATOMIC_SEQ_CST);
+    ((lxt_ppar_void_fn)(void *)LX(LX_MUTEX_UNLOCK_VA))(manager + LXT_PPASS_M_RWMUTEX);
+
+    /* Exact mirror of 0x13e3d78..0x13e41a9: check tempzone dirty flag if non-zero. */
+    if (*(const volatile uint32_t *)LX(LXT_PPASS_TEMPZONE_VA) != 0) {
+        void *tz_mtx = LX(LXT_PPASS_TZ_MUTEX_VA);
+        ((lxt_ppar_void_fn)(void *)LX(LX_MUTEX_LOCK_VA))(tz_mtx);
+        unsigned char *tz = *(unsigned char **)LX(LXT_PPASS_TZ_PTR_VA);
+        if (tz && !(tz[0x1e6u] & 2u)) {
+            uint32_t bank = ((uint32_t (*)(void))(void *)LX(LXT_PPASS_TZ_BANK_VA))();
+            uint32_t fl = *(const uint32_t *)(tz + 0x11cu + ((size_t)bank << 7));
+            if (!(fl & 0x40000u) && (fl & 0x10000u)) {
+                ((lxt_ppar_void_fn)(void *)LX(LXT_PPASS_TZ_CLEAR_VA))(LX(LXT_PPASS_TZ_PTR_VA));
+                __atomic_exchange_n((uint32_t *)LX(LXT_PPASS_TEMPZONE_VA), 0u, __ATOMIC_SEQ_CST);
+            }
+        }
+        ((lxt_ppar_void_fn)(void *)LX(LX_MUTEX_UNLOCK_VA))(tz_mtx);
+    }
+
+    /* Phase 2: parallel agent updates (exact same as lxt_ppar_wait). */
+    if (stats.issued != lxt_inline_tick) {
+        lxt_inline_tick = stats.issued;
+        lxt_inline_ordinal = lxt_ppar_pass_batches;
+        ++lxt_inline_passes;
+    }
+    lxt_inline_batches += lxt_ppar_pass_batches;
+
+    ((lxt_ppar_void_fn)(void *)LX(LXT_PPAR_READERS_ENTER_VA))(LX(LXT_PPAR_READERS_VA));
+    int par_scope = path_transform_observer_parallel_enter();
+    lxt_fc_capture_pass();
+    __atomic_store_n(&tok->multi_groups, (int32_t)lxt_ppar_multi_groups, __ATOMIC_RELAXED);
+    __atomic_store_n(&tok->total, (int32_t)lxt_ppar_ngroups, __ATOMIC_RELEASE);
+    __atomic_store_n(&tok->grp_rem, (int32_t)(queued + 1u), __ATOMIC_RELEASE);
+    __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_GROUPS, __ATOMIC_RELEASE);
+    lxt_futex_wake_all(&tok->phase);
+
+    lxt_ppar_work(tok);
+    if (__atomic_sub_fetch(&tok->grp_rem, 1, __ATOMIC_ACQ_REL) > 0) {
+        for (unsigned spins = 0;;) {
+            int32_t rem = __atomic_load_n(&tok->grp_rem, __ATOMIC_ACQUIRE);
+            if (rem <= 0) {
+                break;
+            }
+            if (spins < LXT_PPAR_SPIN_LIMIT) {
+                YieldProcessor();
+                ++spins;
+            } else {
+                lxt_futex_wait(&tok->grp_rem, rem);
+            }
+        }
+    }
+    path_transform_observer_parallel_leave(par_scope);
+    ((lxt_ppar_void_fn)(void *)LX(LXT_PPAR_READERS_LEAVE_VA))(LX(LXT_PPAR_READERS_VA));
+
+    /* Splice command lists in exact task order & update batch resume cursors. */
+    const lxt_ppar_void_fn splice_fn = (lxt_ppar_void_fn)(void *)LX(LXT_PPAR_CMDQ_SPLICE_VA);
+    for (uint32_t i = 0; i < lxt_ppar_ntasks; i++) {
+        if (lxt_ppar_tasks[i].list.size != 0) {
+            splice_fn(&lxt_ppar_tasks[i].list);
+        }
+    }
+    for (unsigned b = 0; b < lxt_ppar_pass_batches; b++) {
+        if (lxt_ppar_jobs[b].cursor_after) {
+            *(unsigned char **)(lxt_ppar_jobs[b].batch + 0x18) = lxt_ppar_jobs[b].cursor_after;
+        }
+    }
+
+    /* Upgrade rwlock (manager+0xf0) from read back to write (0x13e3ead..0x13e3ec2). */
+    ((lxt_ppar_void_fn)(void *)LX(LXT_PPAR_READERS_LEAVE_VA))(manager + LXT_PPASS_M_RWLOCK);
+    ((lxt_ppar_void_fn)(void *)LX(LX_MUTEX_LOCK_VA))(manager + LXT_PPASS_M_RWMUTEX);
+    ((lxt_ppar_void_fn)(void *)LX(LXT_PPASS_RW_WAIT_VA))(manager + LXT_PPASS_M_RWLOCK);
+
+    /* Phase 3: parallel tail waypoint counts (0x13e3f00..0x13e3f36). */
+    __atomic_store_n(&tok->phase, LXT_PPAR_PHASE_TAIL, __ATOMIC_RELEASE);
+    lxt_futex_wake_all(&tok->phase);
+    lxt_ppass_tail_work(tok);
+
+    /* Wait for all helpers to finish Phase 3 and park cleanly before releasing write lock. */
+    __atomic_fetch_sub(&tok->refs, 1, __ATOMIC_ACQ_REL);
+    for (unsigned spins = 0;;) {
+        int32_t rem = __atomic_load_n(&tok->refs, __ATOMIC_ACQUIRE);
+        if (rem <= 0) {
+            break;
+        }
+        if (spins < LXT_PPAR_SPIN_LIMIT) {
+            YieldProcessor();
+            ++spins;
+        } else {
+            lxt_futex_wait(&tok->refs, rem);
+        }
+    }
+
+    /* Unlock write lock (0x13e3f71..0x13e3f88). */
+    __atomic_fetch_add((int32_t *)(manager + LXT_PPASS_M_RWLOCK), 1, __ATOMIC_SEQ_CST);
+    ((lxt_ppar_void_fn)(void *)LX(LX_MUTEX_UNLOCK_VA))(manager + LXT_PPASS_M_RWMUTEX);
+    ((lxt_ppar_void_fn)(void *)LX(LXT_PPAR_READERS_LEAVE_VA))(manager + LXT_PPASS_M_RWLOCK);
+
+    QueryPerformanceCounter(&t1);
+    lxt_ppar_last_us = ft_us(t0, t1);
+    lxt_ppar_sum_us += lxt_ppar_last_us;
+    lxt_ppass_sum_us += lxt_ppar_last_us;
+    lxt_ppar_last_groups = lxt_ppar_ngroups;
+    lxt_ppar_last_helpers = queued;
+    ++lxt_ppar_passes;
+    ++lxt_ppass_own;
+    lxt_ppass_stage = "done";
+    return 1;
 }
 
 static int lxt_inline_dispatch(lxt_inline_queue_fn queue, lxt_inline_job_fn job, void *body,
@@ -1122,6 +1825,12 @@ static void lxt_inline_restore(void) {
     if (!travel_inline_installed) {
         return;
     }
+    if (lxt_ppass_installed &&
+        gate_code_swap64(LX(LXT_PPASS_BLOCK_VA), lxt_ppass_patched, lxt_ppass_original)) {
+        lxt_ppass_installed = 0;
+        lxt_ppass_restored = 1;
+        lxt_ppass_stage = "restored";
+    }
     if (lxt_ppar_wait_installed &&
         gate_code_swap64(LX(LXT_PPAR_WAIT_BLOCK_VA), lxt_ppar_wait_patched, lxt_ppar_wait_original)) {
         lxt_ppar_wait_installed = 0;
@@ -1134,7 +1843,8 @@ static void lxt_inline_restore(void) {
         gate_code_swap128(LX(LXT_INLINE_SITE_B), lxt_inline_patched_second, lxt_inline_original_second)) {
         lxt_inline_second_installed = 0;
     }
-    lxt_inline_restored = !lxt_inline_first_installed && !lxt_inline_second_installed && !lxt_ppar_wait_installed;
+    lxt_inline_restored = !lxt_inline_first_installed && !lxt_inline_second_installed &&
+                          !lxt_ppar_wait_installed && !lxt_ppass_installed;
     if (lxt_inline_restored) {
         travel_inline_installed = 0;
     }
@@ -1158,6 +1868,52 @@ static int lxt_inline_owned(void) {
             return 0;
         }
     }
+    if (lxt_ppass_installed) {
+        uint64_t pass_word;
+        memcpy(&pass_word, LX(LXT_PPASS_BLOCK_VA), 8);
+        if (pass_word != lxt_ppass_patched) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int lxt_ppass_arm(void) {
+    const char *env = getenv("X4MP_LINUX_PATH_PASS");
+    if (env && ((env[0] == '0' && env[1] == '\0') || !strcmp(env, "off") || !strcmp(env, "false"))) {
+        lxt_ppass_stage = "disabled";
+        return 1;
+    }
+    if (!lxt_ppar_wait_installed || !lxt_ppar_page) {
+        lxt_ppass_stage = "no_ppar";
+        return 0;
+    }
+    if (memcmp(LX(LXT_PPASS_SITE_VA), lxt_ppass_pin, sizeof(lxt_ppass_pin)) != 0) {
+        lxt_ppass_stage = "pins";
+        return 0;
+    }
+    unsigned char *stub = lxt_ppar_page + LXT_PPASS_STUB_OFF;
+    intptr_t dist = (intptr_t)stub - (intptr_t)LX(LXT_PPASS_SITE_VA + 5u);
+    if (dist < INT32_MIN || dist > INT32_MAX) {
+        lxt_ppass_stage = "dist";
+        return 0;
+    }
+    unsigned char *block = LX(LXT_PPASS_BLOCK_VA);
+    memcpy(&lxt_ppass_original, block, 8);
+    lxt_ppass_patched = lxt_ppass_original;
+    unsigned char *pb = (unsigned char *)&lxt_ppass_patched;
+    int32_t rel = (int32_t)dist;
+    pb[1] = 0xe9;
+    memcpy(pb + 2, &rel, 4);
+    pb[6] = 0x90;
+    pb[7] = 0x90;
+    if (!gate_code_swap64(block, lxt_ppass_original, lxt_ppass_patched)) {
+        lxt_ppass_stage = "cas";
+        return 0;
+    }
+    lxt_ppass_installed = 1;
+    lxt_ppass_restored = 0;
+    lxt_ppass_stage = "armed";
     return 1;
 }
 
@@ -1183,6 +1939,23 @@ static int lxt_ppar_arm_wait(void) {
         }
         memset(lxt_ppar_page, 0xcc, GATE_PAGE);
         lxw_jump_write(lxt_ppar_page, (void *)lxt_ppar_wait);
+        /* Write path_pass trampoline at lxt_ppar_page + LXT_PPASS_STUB_OFF (54 bytes):
+         *   mov %rbx,%rdi; movabs $lxt_ppass_run,%rax; call *%rax; test %eax,%eax; jne +0x15;
+         *   mov 0x2d0(%rbx),%rax; jmp [rip+0] -> LX(0x13e38a0);
+         *   .done: jmp [rip+0] -> LX(0x13e3648) */
+        unsigned char *s = lxt_ppar_page + LXT_PPASS_STUB_OFF;
+        const void *fn = (const void *)lxt_ppass_run;
+        const void *resume_va = LX(LXT_PPASS_RESUME_VA);
+        const void *done_va = LX(LXT_PPASS_DONE_VA);
+        s[0] = 0x48; s[1] = 0x89; s[2] = 0xdf; /* mov %rbx, %rdi */
+        s[3] = 0x48; s[4] = 0xb8;              /* movabs fn, %rax */
+        memcpy(s + 5, &fn, 8);
+        s[13] = 0xff; s[14] = 0xd0;            /* call *%rax */
+        s[15] = 0x85; s[16] = 0xc0;            /* test %eax, %eax */
+        s[17] = 0x75; s[18] = 0x15;            /* jne +0x15 (.done) */
+        memcpy(s + 19, lxt_ppass_pin, 7);      /* mov 0x2d0(%rbx), %rax */
+        lxw_jump_write(s + 26, (void *)(uintptr_t)resume_va); /* 14B */
+        lxw_jump_write(s + 40, (void *)(uintptr_t)done_va);   /* 14B */
         if (mprotect(lxt_ppar_page, GATE_PAGE, PROT_READ | PROT_EXEC)) {
             munmap(lxt_ppar_page, GATE_PAGE);
             lxt_ppar_page = NULL;
@@ -1268,9 +2041,34 @@ static int lxt_inline_arm(void) {
         lxt_inline_restore();
         return 0;
     }
-    /* Parallel mode is an optional acceleration on top of ordered pathing; fail closed to inline if unavailable. */
-    (void)lxt_ppar_arm_wait();
-    lxt_inline_stage = lxt_ppar_wait_installed ? "armed_parallel" : "armed";
+    /* Parallel mode & path_pass are optional accelerations on top of ordered pathing; fail closed if unavailable. */
+    if (lxt_ppar_arm_wait() && lxt_ppar_wait_installed) {
+        (void)lxt_ppass_arm();
+    }
+    lxt_inline_stage = lxt_ppass_installed     ? "armed_path_pass"
+                       : lxt_ppar_wait_installed ? "armed_parallel"
+                                                 : "armed";
+    return 1;
+}
+
+static int lua_path_pass_status(lua_State *L) {
+    char out[512];
+    int n = accept_ui()
+                    ? snprintf(out, sizeof(out),
+                               "mode=%s installed=%d own=%llu moved=%llu sizes=%llu slot=%llu walk=%llu "
+                               "outside=%llu events=%llu sum_us=%llu restored=%d stage=%s failures=0",
+                               lxt_ppass_installed ? "own" : "off", lxt_ppass_installed,
+                               (unsigned long long)lxt_ppass_own, (unsigned long long)lxt_ppass_moved,
+                               (unsigned long long)lxt_ppass_sizes, (unsigned long long)lxt_ppass_slot,
+                               (unsigned long long)lxt_ppass_walk, (unsigned long long)lxt_ppass_outside,
+                               (unsigned long long)lxt_ppass_events_sum, (unsigned long long)lxt_ppass_sum_us,
+                               lxt_ppass_restored, lxt_ppass_stage)
+                    : 0;
+    if (n > 0 && (size_t)n < sizeof(out)) {
+        p_lua_pushlstring(L, out, (size_t)n);
+    } else {
+        p_lua_pushnil(L);
+    }
     return 1;
 }
 
@@ -1279,13 +2077,14 @@ static int lua_travel_determinism(lua_State *L) {
     return 1;
 }
 static int lua_travel_determinism_status(lua_State *L) {
-    char out[512];
+    char out[640];
     int n = accept_ui()
                     ? snprintf(
                               out, sizeof(out),
                               "armed=%d installed=%d tick=%llu passes=%llu batches=%u total_batches=%llu"
                               " parallel=%d helpers=%u ppasses=%llu pfallbacks=%llu pgroups=%llu pus=%llu/%llu"
-                              " id_cache=%llu/%llu fc=%d/%llu/%llu/%llu restored=%d failures=0 stage=%s",
+                              " id_cache=%llu/%llu fc=%d/%llu/%llu/%llu"
+                              " ppass=%d/%llu/%llu/%llu/%llu/%llu/%llu/%s pstamp=%llu/%llu/%llu restored=%d failures=0 stage=%s",
                               travel_inline_installed, travel_inline_installed,
                               (unsigned long long)lxt_inline_tick, (unsigned long long)lxt_inline_passes,
                               lxt_inline_ordinal, (unsigned long long)lxt_inline_batches, lxt_ppar_wait_installed,
@@ -1295,7 +2094,14 @@ static int lua_travel_determinism_status(lua_State *L) {
                               (unsigned long long)lxt_ppar_sum_us, (unsigned long long)lxt_ppar_cache_hits,
                               (unsigned long long)lxt_ppar_cache_misses, lxt_fc_pass.enabled,
                               (unsigned long long)lxt_fc_solo_hits, (unsigned long long)lxt_fc_form_hits,
-                              (unsigned long long)lxt_fc_fallbacks, lxt_inline_restored, lxt_inline_stage)
+                              (unsigned long long)lxt_fc_fallbacks,
+                              lxt_ppass_installed, (unsigned long long)lxt_ppass_own,
+                              (unsigned long long)lxt_ppass_moved, (unsigned long long)lxt_ppass_sizes,
+                              (unsigned long long)lxt_ppass_slot, (unsigned long long)lxt_ppass_walk,
+                              (unsigned long long)lxt_ppass_outside, lxt_ppass_stage,
+                              (unsigned long long)lxp_pstamp_lists, (unsigned long long)lxp_pstamp_steps,
+                              (unsigned long long)lxp_pstamp_late_sum,
+                              lxt_inline_restored, lxt_inline_stage)
                     : 0;
     if (n > 0 && (size_t)n < sizeof(out)) {
         p_lua_pushlstring(L, out, (size_t)n);
