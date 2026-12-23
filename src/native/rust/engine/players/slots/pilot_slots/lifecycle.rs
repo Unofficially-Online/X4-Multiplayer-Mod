@@ -50,6 +50,8 @@ fn unseat(s: *const PslotSlot) {
     c_api::record_docked_clear(s);
     c_api::record_at_post_set(s, 0);
     c_api::record_aboard_clear(s);
+    c_api::record_ship_set(s, Address::NULL);
+    c_api::record_runtime_set(s, 0);
 }
 
 // ---- Release ----
@@ -93,6 +95,8 @@ pub fn release(k: u32) -> bool {
     }
     construct::unseat_player(s);
     c_api::record_seated_set(s, 0, 1);
+    c_api::record_ship_set(s, Address::NULL);
+    c_api::record_runtime_set(s, 0);
     if fault {
         return fail(c"release_fault");
     }
@@ -116,6 +120,8 @@ pub fn retire(k: u32) {
     c_api::record_aboard_clear(s);
     construct::unseat_player(s);
     c_api::record_room_set(s, Address::NULL);
+    c_api::record_ship_set(s, Address::NULL);
+    c_api::record_runtime_set(s, 0);
 }
 
 /// Every seat ends and the call site goes back (C's pslot_release_all, the tick after the stop).

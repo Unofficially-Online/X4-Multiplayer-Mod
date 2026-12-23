@@ -3526,7 +3526,7 @@ static void test_pilot_slots(void) {
         pres_unhook();
         assert(pres_restored);
         s2->vector[s2->post] = test_pslot_ship2;
-        assert(pslot_release(2) && !s2->seated);
+        assert(pslot_release(2) && !s2->seated && !s2->ship && !s2->runtime);
         pres_fn.occupied = occupied_was;
         pres_failed = 0;
         pres_why = pres_why_was;
@@ -4507,7 +4507,8 @@ static void test_pilot_slots(void) {
             unsigned char *seated_ship = s->ship;
             void *c = s->controller;
             test_pdeath_ids[2] = 0;
-            assert(pdeath_suit_pass(2, 44) && !d->in_suit && !s->seated && pslot_is_retired(c));
+            assert(pdeath_suit_pass(2, 44) && !d->in_suit && !s->seated && !s->ship && !s->runtime &&
+                   pslot_is_retired(c));
             {
                 const char *events = pdeath_take_events();
                 assert(events && !strcmp(events, "nosuit:2"));

@@ -67,11 +67,20 @@ static unsigned fnot_company(void *owner) {
                 return k;
             }
         }
-        unsigned char *const ship = k <= pilot_slot_count ? pilot_slots[k - 1].object : NULL;
+        unsigned char *ship = k <= pilot_slot_count ? pilot_slots[k - 1].object : NULL;
+        if (!fnot_owner_test && ship &&
+            (pilot_slots[k - 1].dead ||
+             (pilot_slots[k - 1].runtime && uirep_component(pilot_slots[k - 1].runtime) != ship))) {
+            ship = NULL;
+        }
         if (ship && fnot_owner_of(ship) == owner) {
             return k;
         }
-        unsigned char *const seat = pslots[k].ship;
+        unsigned char *seat = pslots[k].ship;
+        if (!fnot_owner_test && seat &&
+            (!pslots[k].seated || (pslots[k].runtime && uirep_component(pslots[k].runtime) != seat))) {
+            seat = NULL;
+        }
         if (seat && seat != ship && fnot_owner_of(seat) == owner) {
             return k;
         }

@@ -3,12 +3,17 @@
 
 /* ---- Factions and accounts ---- */
 
-/* An object's owner faction: GetTrueOwner through its vtable. */
+/* An object's owner faction: GetTrueOwner through its vtable; NULL when the object or vtable is gone. */
 static void *uitrade_owner(void *object) {
     if (uitrade_owner_fn) {
         return uitrade_owner_fn(object);
     }
-    return ((void *(*)(void *))(*(void ***)object)[UITRADE_OWNER_SLOT])(object);
+    void **vtable = NULL, *getter = NULL;
+    if (!object || !read_local(object, &vtable, 8) || !vtable ||
+        !read_local(vtable + UITRADE_OWNER_SLOT, &getter, 8) || !getter) {
+        return NULL;
+    }
+    return ((void *(*)(void *))getter)(object);
 }
 static int fpres_named(const unsigned char *faction, const char *id);
 static int fpres_pool_faction(const unsigned char *faction);

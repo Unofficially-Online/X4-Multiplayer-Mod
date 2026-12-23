@@ -11,6 +11,10 @@ static int tfn_factions; /* slot 8's ship and station belong to its own company 
 static void *volatile *tfn_cell_fn(void) {
     return &tfn_cell;
 }
+static void *tfn_npc_owner(void *object) {
+    (void)object;
+    return tfn_npc_faction;
+}
 static void *tfn_owner(void *object) {
     if (object == tfn_npc) {
         return tfn_npc_faction;
@@ -198,6 +202,33 @@ static void test_faction_notices(void) {
         char want[64];
         snprintf(want, sizeof(want), "/%lld/%lld/", (long long)fnot_moved, (long long)fnot_forwarded);
         assert(strstr(text, want));
+    }
+    /* Regression for R-CLCD (0xC0000005 in fnot_q4 -> fnot_company -> uitrade_owner+0xf):
+     * a stale unseated pslots[2].ship with a zeroed vtable (left after ship loss/death) must never crash
+     * in live mode, and must not misattribute an NPC trade party to slot 2. */
+    {
+        static void *tfn_npc_vt[UITRADE_OWNER_SLOT + 1];
+        void *tfn_dead_ship[2] = {NULL, NULL};
+        void *tfn_live_npc[2] = {tfn_npc_vt, NULL};
+        void *(*saved_uitrade_owner)(void *) = uitrade_owner_fn;
+        unsigned char *const s2_ship_was = pslots[2].ship;
+        const int s2_seated_was = pslots[2].seated;
+        const uint64_t s2_rt_was = pslots[2].runtime;
+        tfn_npc_vt[UITRADE_OWNER_SLOT] = (void *)tfn_npc_owner;
+        fnot_owner_test = NULL;
+        uitrade_owner_fn = NULL;
+        pslots[2].ship = (unsigned char *)tfn_dead_ship;
+        pslots[2].seated = 0;
+        pslots[2].runtime = 0;
+        assert(fnot_q4(tfn_live_npc) == tfn_npc_faction);
+        /* Even if seated=1 before pdeath_pass runs, guarded uitrade_owner still returns NULL safely. */
+        pslots[2].seated = 1;
+        assert(fnot_q4(tfn_live_npc) == tfn_npc_faction);
+        pslots[2].ship = s2_ship_was;
+        pslots[2].seated = s2_seated_was;
+        pslots[2].runtime = s2_rt_was;
+        uitrade_owner_fn = saved_uitrade_owner;
+        fnot_owner_test = tfn_owner;
     }
     assert(fnot_moved == 7 && fnot_forwarded == 6 && !fnot_unscoped);
     fnot_owner_test = NULL;

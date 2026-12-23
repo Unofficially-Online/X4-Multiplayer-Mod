@@ -50,12 +50,17 @@ pub fn owner(object: Address) -> Address {
     Address::new(owner_c(object.as_c().cast()) as usize)
 }
 
-/// uitrade_owner's C shape: plain loads of the vtable and its owner slot, as X4's own caller makes them.
+/// uitrade_owner's C shape: guarded loads of the vtable and its owner slot; null when gone or zeroed.
 fn owner_c(object: *mut c_void) -> *mut c_void {
     if let Some(owner_of) = STATE.owner_of.get() {
         return owner_of(object);
     }
-    let get_owner: GetOwner = x4::call::vtable_entry_of_live(object, data::component::slot::OWNER);
+    let Some(component) = Address::new(object as usize).component() else {
+        return core::ptr::null_mut();
+    };
+    let Some(get_owner) = x4::call::vtable_entry::<GetOwner>(component, data::component::slot::OWNER) else {
+        return core::ptr::null_mut();
+    };
     get_owner(object)
 }
 
@@ -409,5 +414,33 @@ x4::c_api! {
     }
     c_includes {
         "presentation/ui/menus/ui_trade/c_kept.h";
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::ffi::c_void;
+
+    use super::{STATE, owner_c};
+
+    extern "C" fn fake_get_owner(object: *mut c_void) -> *mut c_void {
+        object
+    }
+
+    /// Regression for R-CLCD (0xC0000005 at x4uitrade_uitrade_owner+0xf reading [rax+0x1620]):
+    /// NULL object returns NULL without touching X4's vtable (non-null zeroed/null-slot vtable
+    /// guarded reads via x4::call::vtable_entry are exercised in test_ui_trade.h & test_faction_notices.h).
+    #[test]
+    fn owner_c_guards_null_object() {
+        let saved = STATE.owner_of.get();
+        STATE.owner_of.set(None);
+        assert!(owner_c(core::ptr::null_mut()).is_null());
+
+        STATE.owner_of.set(Some(fake_get_owner));
+        let mut dummy: usize = 0;
+        let ptr: *mut c_void = (&raw mut dummy).cast();
+        assert_eq!(owner_c(ptr), ptr);
+
+        STATE.owner_of.set(saved);
     }
 }

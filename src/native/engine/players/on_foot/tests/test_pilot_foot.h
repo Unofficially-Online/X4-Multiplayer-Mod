@@ -258,6 +258,8 @@ static void test_pilot_foot(void) {
     test_pnat_insert(ranges, 0x10, (void *)test_pfoot_range);
     test_pnat_insert(ranges, 7, (void *)test_pfoot_range);
     test_pnat_insert(ranges, 7, (void *)test_pfoot_camera);
+    test_pnat_insert(ranges, 8, (void *)test_pfoot_range);
+    test_pnat_insert(ranges, 8, (void *)test_pfoot_camera);
     test_pnat_insert(map, 0xdc, (void *)test_pfoot_action);
     test_pnat_insert(map, 0x115, (void *)test_pstk_action);
     test_pnat_insert(states, 0x11, (void *)test_pstk_state);
@@ -1192,14 +1194,27 @@ static void test_pilot_foot(void) {
     pnat_failed = 0;
     pfoot_failed = 0;
     pnat_fail_stage = NULL;
-    /* Seated and nobody walking: mouselook is the camera's and the walking handler's here, as before the module. */
+    /* With FIRST_PERSON off (menu open while walking, or seated): local mouselook runs camera/UI handlers
+     * only and NEVER invokes X4's walking range handler (pfoot_handler_ptrs[1]), so local map/cockpit mouse
+     * movement on any client cannot dirty X4's global PFOOT_BANK (R-RK64 / R-YECS W2.0 desync). */
     {
-        int on = pfoot_on;
+        const int on = pfoot_on;
+        const unsigned state = pfoot_state;
+        const uint64_t bank_before = pfoot_bank_hash();
         pfoot_on = 0;
         pfoot_local_fp = 0;
+        pfoot_state = PFOOT_WALKING;
+        test_pstk_call_count = 0;
+        pnat_dispatch_range(map, 7, 0.4f);
+        pnat_dispatch_range(map, 8, -0.3f);
+        assert(test_pstk_count('c') == 2 && !test_pstk_count('y') && !pstk_build.count &&
+               pfoot_bank_hash() == bank_before);
+        pfoot_state = PFOOT_SEATED;
         test_pstk_call_count = 0;
         pnat_dispatch_range(map, 7, 0.1f);
-        assert(test_pstk_count('c') == 1 && test_pstk_count('y') == 1 && !pstk_build.count);
+        assert(test_pstk_count('c') == 1 && !test_pstk_count('y') && !pstk_build.count &&
+               pfoot_bank_hash() == bank_before);
+        pfoot_state = state;
         pfoot_on = on;
     }
     /* A client of slot 2: its walking keys and the GetUp button are refused (the guard's refusal with its flight group). */
