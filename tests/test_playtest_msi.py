@@ -134,6 +134,32 @@ class KeepSessions(unittest.TestCase):
                          .replace('[INSTALLDIR]', str(Path(tmp) / 'none') + os.sep))
             subprocess.run([sys.executable, '-c', code_none], check=True)
 
+    def test_keep_sessions_skips_existing_kept_and_stays_atomic(self):
+        """A leftover host-*.kept from an interrupted upgrade must not raise FileExistsError or abort remaining renames."""
+        with tempfile.TemporaryDirectory() as tmp:
+            install = Path(tmp) / 'X4 Online'
+            # Both host-a and host-a.kept exist (interrupted earlier upgrade), plus a fresh host-z with payload
+            (install / 'sessions' / 'host-a-2p-coop-0123abcd-n' / 'overlay').mkdir(parents=True)
+            (install / 'sessions' / 'host-a-2p-coop-0123abcd-n.kept' / 'overlay').mkdir(parents=True)
+            (install / 'sessions' / 'host-z-4p-coop-0123abcd-n' / 'overlay').mkdir(parents=True)
+            payload = install / 'sessions' / 'host-z-4p-coop-0123abcd-n' / 'session-save.xml.gz'
+            payload.write_bytes(b'save-data')
+            inode_before = payload.stat().st_ino
+            # Pass same directory in both SAVED_INSTALLDIR and INSTALLDIR with mixed case to verify deduplication
+            code = (msi.KEEP_SESSIONS_CODE
+                    .replace('[SAVED_INSTALLDIR]', str(install).lower() + os.sep)
+                    .replace('[INSTALLDIR]', str(install) + os.sep))
+            subprocess.run([sys.executable, '-c', code], check=True)
+            self.assertEqual(sorted(p.name for p in (install / 'sessions').iterdir()), [
+                'host-a-2p-coop-0123abcd-n',
+                'host-a-2p-coop-0123abcd-n.kept',
+                'host-z-4p-coop-0123abcd-n.kept',
+            ])
+            # Atomic rename preserves inode (zero copy)
+            renamed_payload = install / 'sessions' / 'host-z-4p-coop-0123abcd-n.kept' / 'session-save.xml.gz'
+            self.assertEqual(renamed_payload.stat().st_ino, inode_before)
+            self.assertEqual(renamed_payload.read_bytes(), b'save-data')
+
 
 class BundledPython(unittest.TestCase):
     def test_the_embeddable_package_is_told_where_the_launcher_is(self):
@@ -384,6 +410,8 @@ class Installer(unittest.TestCase):
             # every installed folder is emptied before the install writes and at the removal; __pycache__ goes too
             removed = self.rows(db, 'SELECT `FileName`, `DirProperty`, `InstallMode` FROM `RemoveFile`')
             self.assertIn(('*', 'INSTALLDIR', '3'), removed)
+            # redundant Python-2 per-file .pyc/.pyo RemoveFile rows (InstallMode=2) must be stripped
+            self.assertFalse(any(mode == '2' for _, _, mode in removed), removed)
             caches = dict(self.rows(db, "SELECT `Directory`, `Directory_Parent` FROM `Directory` WHERE `DefaultDir` = 'PYCACHE|__pycache__'"))
             self.assertEqual(len(caches), 1)                                # repo\tools holds x4ls.py
             (cache, parent), = caches.items()
@@ -597,10 +625,14 @@ class Installer(unittest.TestCase):
                                          ({'UILevel': 2, 'OLDPRODUCTS': '{OLD}'}, False)):  # a silent upgrade
                 self.assertIs(msi_condition_holds(shown, properties), expected, properties)
             self.assertEqual(sequence['RemoveExistingProducts'], '')   # an upgrade replaces the old release in this install
-            # an upgrade sets the installed release's kept host sessions aside before its removal deletes them
+            # an upgrade sets the installed release's kept host sessions aside right after StopRunning and BEFORE
+            # InstallValidate / RemoveExistingProducts so KeepSessions timing never includes MSI file validation
             numbers = dict(self.rows(db, 'SELECT `Action`, `Sequence` FROM `InstallExecuteSequence`'))
             self.assertEqual(sequence['KeepSessions'], 'OLDPRODUCTS AND NOT REMOVE AND KITPYTHON')
             self.assertLess(int(numbers['FindRelatedProducts']), int(numbers['KeepSessions']))
+            self.assertLess(int(numbers['PerfAfterStop']), int(numbers['KeepSessions']))
+            self.assertLess(int(numbers['KeepSessions']), int(numbers['PerfAfterKeep']))
+            self.assertLess(int(numbers['PerfAfterKeep']), int(numbers['InstallValidate']))
             self.assertLess(int(numbers['KeepSessions']), int(numbers['RemoveExistingProducts']))
             self.assertEqual(self.rows(db, "SELECT `Source` FROM `CustomAction` WHERE `Action` = 'KeepSessions'"),
                              [('LocalAppDataFolder',)])

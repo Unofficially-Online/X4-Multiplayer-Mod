@@ -512,10 +512,12 @@ def add_sequences(msilib, sequence, db, helper, release_kit=False):
                          ('StopRunning', KIT_PYTHON, 1390),
                          ('PerfAfterStop', 'NOT REMOVE', 1395)]
             if helper and release_kit:
-                # before the older release goes: its kept host sessions set aside (its removal would delete the
-                # ready-made ones it installed; the new helper takes back those of its gate DLL)
+                # right after StopRunning (1390) and before InstallValidate (1400) / RemoveExistingProducts (1510):
+                # its kept host sessions set aside by atomic same-volume rename (its removal would delete any
+                # ready-made ones it installed; the new helper takes back those of its gate DLL). Running before
+                # InstallValidate keeps PerfAfterKeep - PerfAfterStop measuring only KeepSessions, not file costing.
                 rows += [('KeepSessions', f'OLDPRODUCTS AND NOT REMOVE AND {KIT_PYTHON}', KEEP_SESSIONS_SEQUENCE),
-                         ('PerfAfterKeep', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE + 5)]
+                         ('PerfAfterKeep', 'OLDPRODUCTS AND NOT REMOVE', KEEP_SESSIONS_SEQUENCE + 2)]
                 # an upgrade's removal only stops the old helper; a real uninstall also takes X4 Online out of Steam and
                 # removes the game views. The last step of an install shows the launcher's own window "X4 Online is
                 # installed" (the version, where the icon is, a "Start X4 Online now" button): whenever the install
@@ -538,16 +540,21 @@ INSTALLED_WINDOW = 'X4 Online (installed)'   # the installed shortcut the last s
 SHOW_INSTALLED_CONDITION = 'NOT REMOVE AND UILevel > 2'   # any install with a window (basic UI is 3), never a silent one
 # helper.pyw --installed's arguments: this version and the older product an upgrade replaced (empty for a first install)
 INSTALLED_ARGUMENTS = '"[INSTALLDIR]helper.pyw" --installed [ProductVersion] --upgrade [OLDPRODUCTS]'
-KEEP_SESSIONS_SEQUENCE = 1440   # before RemoveExistingProducts (1510, inside the transaction): the older release's files are still there
+KEEP_SESSIONS_SEQUENCE = 1396   # right after StopRunning (1390) / PerfAfterStop (1395), before InstallValidate (1400) and RemoveExistingProducts (1510)
 # KeepSessions' Python, run by the installed (older) release's own pythonw.exe (KITPYTHON): every sessions\host-*
-# folder in SAVED_INSTALLDIR, INSTALLDIR, or KITPYTHON's own kit root is renamed host-*.kept (netkit.KEPT_SUFFIX).
-# An MSI formatted string: no [ ] { } other than property names, and no double quotes. A missing folder changes nothing.
+# folder in SAVED_INSTALLDIR, INSTALLDIR, or KITPYTHON's own kit root is atomically renamed host-*.kept in-place
+# (same-volume rename, <0.2s, zero copying; netkit.KEPT_SUFFIX). Uses os.scandir + os.rename (no pathlib import),
+# deduplicates case-folded roots, and skips any folder whose .kept target already exists so a leftover .kept from
+# an interrupted upgrade never aborts keeping remaining sessions. An MSI formatted string: no [ ] { } other than
+# property names, and no double quotes. A missing folder changes nothing.
 KEEP_SESSIONS_CODE = (
-    "import pathlib as p,sys;"
-    "roots=set(p.Path(r) for r in (r'[SAVED_INSTALLDIR]sessions',r'[INSTALLDIR]sessions') if r!='sessions');"
-    "roots.add(p.Path(sys.executable).resolve().parent.parent/'sessions');"
-    "list(d.rename(str(d)+'.kept') for r in sorted(roots) "
-    "for d in sorted(r.glob('host-*')) if d.is_dir() and not d.name.endswith('.kept'))"
+    "import os,sys;"
+    "k=os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)));"
+    "rs=set(os.path.normcase(os.path.abspath(r)) for r in (r'[SAVED_INSTALLDIR]sessions',r'[INSTALLDIR]sessions',os.path.join(k,'sessions')) if r!='sessions' and os.path.isdir(r));"
+    "list(os.rename(e.path,e.path+'.kept') for r in sorted(rs) "
+    "for e in sorted(os.scandir(r),key=lambda x:x.name) "
+    "if e.name.startswith('host-') and not e.name.endswith('.kept') "
+    "and e.is_dir(follow_symlinks=False) and not os.path.exists(e.path+'.kept'))"
 )
 
 
@@ -681,6 +688,15 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
 REMOVE_ON_INSTALL_AND_REMOVE = 3   # RemoveFile.InstallMode: when the component is installed, and when it is removed
 
 
+def drop_legacy_pyc_removals(db):
+    """Delete msilib.Directory.add_file()'s redundant Python-2 per-.py .pyc/.pyo RemoveFile rows (InstallMode=2).
+    add_cleanup() already registers a '*' wildcard RemoveFile (InstallMode=3) on every installed directory plus
+    __pycache__ cleanup; eliminating hundreds of per-file RemoveFile rows speeds up InstallValidate and RemoveFiles."""
+    view = db.OpenView('DELETE FROM `RemoveFile` WHERE `InstallMode` = 2')
+    view.Execute(None)
+    view.Close()
+
+
 def add_cleanup(msilib, db, install, folders):
     """RemoveFile rows: in every folder of the kit (the ready-made sessions and repo\\.local left out, which hold what
     the games made) all files go before the installer writes its own and when the kit is removed, and so does the
@@ -760,6 +776,7 @@ def build(kit, out, name=None, version=None):
                 add(child, entry.path, path + '/')
 
     add(install, kit)
+    drop_legacy_pyc_removals(db)
     if helper:
         add_helper_actions(msilib, db, product, run_helper, release_kit=release is not None, file_count=files)
     add_cleanup(msilib, db, install, folders)
