@@ -19,9 +19,9 @@
  * (Windows 0x4254a0 -> 0x424390) at 0x153f182 and 0x18515b0 at 0x153d6e1 (cargo, then a storage read); a call with
  * one of their return addresses on the stack is a UI query.
  * A UI query is a call on the UI thread in an admitted frame with a LuaJIT frame (libluajit-5.1.so.2's executable
- * segment, from dl_iterate_phdr) or a display site on its stack (glibc backtrace). The Linux gate replays no UI
- * actions, so there is no replayed-call exception (Windows uirep_replaying), and no factions-mode build owner
- * (Windows fpres_sim_enter). Each entry's first whole instructions (5, 6, 7, 6, 9 bytes; none RIP-relative; each entry
+ * segment, from dl_iterate_phdr) or a display site on its stack (glibc backtrace). Replayed simulation steps
+ * (lx_uirep_replaying: forced cargo/trade updates, builds, and nested lazy calls inside them) run keyed as on
+ * Windows; no factions-mode build owner (Windows fpres_sim_enter). Each entry's first whole instructions (5, 6, 7, 6, 9 bytes; none RIP-relative; each entry
  * 16-byte aligned) become a jmp to an entry stub on a near page; the trampoline runs them and jumps back. Pins: each
  * function's head through the fields it decides on, and the three display calls. Armed before the snapshot load on
  * the UI thread; every gate tick re-checks the jumps and the stubs (stop reason 170, Windows' number); stop restores. */
@@ -82,6 +82,8 @@ static volatile int64_t lxul_rows, lxul_failures, lxul_other[LXUL_TARGETS];
 static uint64_t lxul_lua[LXUL_TARGETS], lxul_sim[LXUL_TARGETS], lxul_blocked, lxul_unmapped,
         lxul_keyed[LXUL_TARGETS], lxul_unkeyed;
 static uint64_t lxul_map_blocked, lxul_map_passed, lxul_display_blocked, lxul_display_passed;
+static uint64_t lxul_replayed;
+static uint32_t lxul_replayed_depth;
 static uint64_t *(*lxul_tls_word_fn)(void); /* tests substitute */
 static uint64_t (*lxul_key_fn)(uint64_t, unsigned *) = world_identity_key; /* tests substitute */
 static int (*lxul_from_lua_fn)(uint32_t *chain, int *display); /* tests substitute */
@@ -252,6 +254,11 @@ static int lxul_callers_text(char *out, size_t cap) {
     }
     return w > 0 && (size_t)w < cap ? w : 0;
 }
+static int lxul_is_replayed_step(unsigned target, uint64_t a1, uint64_t a2) {
+    return ((target == LXUL_CARGO && (a2 & 0xff)) || (target == LXUL_TRADE && (a1 & 0xff)) ||
+            target == LXUL_BUILD || (lxul_replayed_depth > 0 && target <= LXUL_BUILD)) &&
+           InterlockedCompareExchange(&lx_uirep_replaying, 0, 0);
+}
 /* 1: a UI query in an admitted frame that 'block' skips; 0: run natively (Windows ul_ui_query). */
 static int lxul_ui_query(unsigned target, const void *container, uint64_t a1, uint64_t a2) {
     if (!lxul_mode || !(stats.active && boot_phase == 3)) {
@@ -305,6 +312,10 @@ lxul_slow_have_stack:;
         ++lxul_sim[target];
         return 0;
     }
+    if (lxul_is_replayed_step(target, a1, a2)) {
+        ++lxul_replayed;
+        return 0;
+    }
     ++lxul_lua[target];
     {
         const int block = lxul_mode >= LXUL_BLOCK;
@@ -332,6 +343,13 @@ lxul_slow_check:
         lxul_caller_count(target, chain);
         if (window) {
             lxul_record(target, container, chain, 0, 0, a1, a2, lxul_state_of(target, container));
+        }
+        return 0;
+    }
+    if (lxul_is_replayed_step(target, a1, a2)) {
+        ++lxul_replayed;
+        if (window) {
+            lxul_record(target, container, chain, 0, 1, a1, a2, lxul_state_of(target, container));
         }
         return 0;
     }
@@ -390,56 +408,99 @@ static uint64_t *lxul_key_word(unsigned target, const void *container, uint64_t 
 static void lxul_cargo(void *container, double now, uint64_t force) {
     uint64_t bits, seed = 0;
     memcpy(&bits, &now, 8);
+    const uint64_t replayed_before = lxul_replayed;
     if (lxul_ui_query(LXUL_CARGO, container, bits, force & 0xff)) {
         return;
+    }
+    const int in_step = lxul_replayed != replayed_before;
+    if (in_step) {
+        ++lxul_replayed_depth;
     }
     uint64_t *word = lxul_key_word(LXUL_CARGO, container, bits, &seed);
     if (!word) {
         ((lxul_cargo_fn)(void *)lxul_trampoline(LXUL_CARGO))(container, now, force);
+        if (in_step) {
+            --lxul_replayed_depth;
+        }
         return;
     }
     const uint64_t saved = *word;
     *word = seed;
     ((lxul_cargo_fn)(void *)lxul_trampoline(LXUL_CARGO))(container, now, force);
     *word = saved;
+    if (in_step) {
+        --lxul_replayed_depth;
+    }
 }
 static uint64_t lxul_trade(void *container, uint64_t force, uint64_t a3, uint64_t a4) {
+    const uint64_t replayed_before = lxul_replayed;
     if (lxul_ui_query(LXUL_TRADE, container, force & 0xff, a3 & 0xff)) {
         return 0;
     }
+    const int in_step = lxul_replayed != replayed_before;
+    if (in_step) {
+        ++lxul_replayed_depth;
+    }
     uint64_t seed = 0, *word = lxul_key_word(LXUL_TRADE, container, 0, &seed);
     if (!word) {
-        return ((lxul_trade_fn)(void *)lxul_trampoline(LXUL_TRADE))(container, force, a3, a4);
+        const uint64_t r = ((lxul_trade_fn)(void *)lxul_trampoline(LXUL_TRADE))(container, force, a3, a4);
+        if (in_step) {
+            --lxul_replayed_depth;
+        }
+        return r;
     }
     const uint64_t saved = *word;
     *word = seed;
     const uint64_t result = ((lxul_trade_fn)(void *)lxul_trampoline(LXUL_TRADE))(container, force, a3, a4);
     *word = saved;
+    if (in_step) {
+        --lxul_replayed_depth;
+    }
     return result;
 }
 static uint64_t lxul_units(void *container, void *filter, uint64_t flag) {
+    const uint64_t replayed_before = lxul_replayed;
     if (lxul_ui_query(LXUL_UNITS, container, lxul_filter_class(filter), flag & 0xff)) {
         uint32_t total = 0;
         gate_read_local((unsigned char *)container + LXUL_UNITS_TOTAL, &total, 4);
         return total;
     }
+    const int in_step = lxul_replayed != replayed_before;
+    if (in_step) {
+        ++lxul_replayed_depth;
+    }
     uint64_t seed = 0, *word = lxul_key_word(LXUL_UNITS, container, 0, &seed);
     if (!word) {
-        return ((lxul_units_fn)(void *)lxul_trampoline(LXUL_UNITS))(container, filter, flag);
+        const uint64_t r = ((lxul_units_fn)(void *)lxul_trampoline(LXUL_UNITS))(container, filter, flag);
+        if (in_step) {
+            --lxul_replayed_depth;
+        }
+        return r;
     }
     const uint64_t saved = *word;
     *word = seed;
     const uint64_t result = ((lxul_units_fn)(void *)lxul_trampoline(LXUL_UNITS))(container, filter, flag);
     *word = saved;
+    if (in_step) {
+        --lxul_replayed_depth;
+    }
     return result;
 }
 static void lxul_build(void *container, double now, uint64_t force) {
     uint64_t bits;
     memcpy(&bits, &now, 8);
+    const uint64_t replayed_before = lxul_replayed;
     if (lxul_ui_query(LXUL_BUILD, container, bits, force & 0xff)) {
         return;
     }
+    const int in_step = lxul_replayed != replayed_before;
+    if (in_step) {
+        ++lxul_replayed_depth;
+    }
     ((lxul_build_fn)(void *)lxul_trampoline(LXUL_BUILD))(container, now, force);
+    if (in_step) {
+        --lxul_replayed_depth;
+    }
 }
 static void lxul_map(void *behavior, void *ship) {
     if (lxul_mode >= LXUL_BLOCK && stats.active && boot_phase == 3) {

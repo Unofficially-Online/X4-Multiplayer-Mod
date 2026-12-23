@@ -51,6 +51,23 @@ static void test_ui_lazy_linux(void) {
     tlxul_lua = 1;
     assert(lxul_ui_query(LXUL_CARGO, container, 1, 0) == 1 && lxul_lua[LXUL_CARGO] == 1 &&
            lxul_blocked == 1); /* the Lua UI: skipped */
+    /* Replayed forced trade/cargo updates, builds, and nested lazy calls run; unforced standalone stays skipped. */
+    {
+        const uint64_t r0 = lxul_replayed, b0 = lxul_blocked, lt0 = lxul_lua[LXUL_TRADE], lc0 = lxul_lua[LXUL_CARGO];
+        const LONG rep = InterlockedExchange(&lx_uirep_replaying, 1);
+        assert(lxul_ui_query(LXUL_TRADE, container, 1, 0) == 0 && lxul_replayed == r0 + 1);
+        assert(lxul_ui_query(LXUL_TRADE, container, 0, 0) == 1 && lxul_lua[LXUL_TRADE] == lt0 + 1);
+        assert(lxul_ui_query(LXUL_CARGO, container, 0, 0) == 1 && lxul_lua[LXUL_CARGO] == lc0 + 1);
+        lxul_replayed_depth = 1;
+        assert(lxul_ui_query(LXUL_CARGO, container, 0, 0) == 0 && lxul_replayed == r0 + 2);
+        assert(lxul_ui_query(LXUL_UNITS, container, 0, 0) == 0 && lxul_replayed == r0 + 3);
+        lxul_replayed_depth = 0;
+        InterlockedExchange(&lx_uirep_replaying, rep);
+        lxul_replayed = r0;
+        lxul_blocked = b0;
+        lxul_lua[LXUL_TRADE] = lt0;
+        lxul_lua[LXUL_CARGO] = lc0;
+    }
     tlxul_lua = 0;
     tlxul_display = 1;
     assert(lxul_ui_query(LXUL_CARGO, container, 1, 0) == 1 &&

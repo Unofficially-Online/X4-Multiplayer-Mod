@@ -106,7 +106,7 @@ Simulation calls are counted by caller (target, the image return address of the 
 so that a run whose clients part on a lazy update names the call site without a row window (the timing-dependent cases
 do not reproduce at the same tick). UI_LAZY_CALLERS prints them.
 
-## Replayed forced trade updates (22 Dec)
+## Replayed forced trade updates and nested lazy calls (22-23 Dec)
 
 `Container::SetBuildMethod` (`SetContainerBuildMethod`), `SetContainerTradeRule`, `AddTradeToShipQueue`, and similar
 replayed `ui_trade`/`ui_build` mutations finish by calling `Container::UpdateTradeOffers(this, 1, 0)` (`UL_TRADE` with
@@ -115,3 +115,9 @@ every replayed forced trade offer update was blocked (`lua=1 blocked=1 a1=1`), l
 trade offers stale after a build method or trade rule change until the periodic timer expired. Replayed forced
 `UL_TRADE` (`a1 & 0xff != 0` with `uirep_replaying != 0`) now runs keyed like replayed forced `UL_CARGO`, while
 unforced trade queries remain blocked.
+
+Inside `Container::UpdateTradeOffers(this, 1, 0)`, X4 immediately calls unforced `Container::UpdateProduction(this,
+now, 0)` (`UL_CARGO`, `a2=0`) and `Defensible::GetTotalUnitCapacity` (`UL_UNITS`), which were still blocked on
+`v0.28.18.1` (`R-LDPE`/`R-8UCE` ticks 690, 1811, 15349). Tracking the replayed-step nesting depth (`ul_replayed_depth`)
+around admitted replayed steps lets those nested cargo/trade/units/build updates run keyed as part of the same
+replayed simulation step while standalone unforced queries under `uirep_replaying != 0` stay blocked.

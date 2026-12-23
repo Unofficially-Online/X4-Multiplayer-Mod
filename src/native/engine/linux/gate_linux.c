@@ -233,6 +233,7 @@ static int lxsnd_check(void);
 static int lxsnd_installed;
 static void lxco_restore(void); /* contact pairs in the portable order (gate_contact_orient.h) */
 static void lxul_restore(void); /* the UI's lazy container updates (gate_ui_lazy.h) */
+static volatile LONG lx_uirep_replaying; /* defined in gate_ui_replay.h; read by gate_ui_lazy.h */
 static void lxbc_restore(void); /* bullet hit tests every frame (gate_bullet_cadence.h) */
 static void lxaj_restore(void);
 static int lxaj_installed_count(void);

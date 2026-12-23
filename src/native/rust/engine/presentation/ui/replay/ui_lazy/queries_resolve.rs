@@ -65,8 +65,10 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
         }
         return false;
     }
-    // A replayed call that forces the update, or reaches a container's builds, is a simulation step.
-    if is_replayed_step(target, a1, a2) && c_api::replaying() != 0 {
+    // A replayed call that forces the update, reaches a container's builds, or runs nested inside
+    // an admitted replayed step (e.g. Container::UpdateTradeOffers calling UpdateProduction/units)
+    // is a simulation step.
+    if is_replayed_step(target, a1, a2, STATE.replayed_depth.get()) && c_api::replaying() != 0 {
         STATE.replayed.bump();
         if window {
             c_api::record(target, container, &chain, false, true, a1, a2, c_api::state_of(target, container));
@@ -83,10 +85,13 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
 }
 
 /// Whether a replayed UI call is a simulation step rather than a passive UI query.
-fn is_replayed_step(target: u32, a1: u64, a2: u64) -> bool {
+/// Nested calls inside an already-admitted replayed step (`depth > 0`, e.g. unforced cargo or unit
+/// queries inside replayed `Container::UpdateTradeOffers`) belong to that step too.
+fn is_replayed_step(target: u32, a1: u64, a2: u64, depth: u32) -> bool {
     (target == TARGET_CARGO && a2 & FORCE_BYTE != 0)
         || (target == TARGET_TRADE && a1 & FORCE_BYTE != 0)
         || target == TARGET_BUILD
+        || (depth > 0 && target <= TARGET_BUILD)
 }
 
 /// Return the cached capacity only when X4 considers it current. The kept detour computes
@@ -122,22 +127,31 @@ mod capacity_tests {
         }
     }
 
-    /// Replayed forced cargo/trade updates and build updates run as simulation steps; unforced ones stay blocked.
+    /// Replayed forced cargo/trade updates and build updates run as simulation steps; unforced ones stay blocked
+    /// at depth 0, while nested lazy updates inside an admitted replayed step (`depth > 0`) run too.
     #[test]
     fn replayed_step_targets_and_force_flags() {
-        assert!(is_replayed_step(TARGET_CARGO, 0, 1));
-        assert!(!is_replayed_step(TARGET_CARGO, 1, 0));
-        assert!(!is_replayed_step(TARGET_CARGO, 0, 0x100));
+        assert!(is_replayed_step(TARGET_CARGO, 0, 1, 0));
+        assert!(!is_replayed_step(TARGET_CARGO, 1, 0, 0));
+        assert!(!is_replayed_step(TARGET_CARGO, 0, 0x100, 0));
 
-        assert!(is_replayed_step(TARGET_TRADE, 1, 0));
-        assert!(!is_replayed_step(TARGET_TRADE, 0, 1));
-        assert!(!is_replayed_step(TARGET_TRADE, 0x100, 0));
+        assert!(is_replayed_step(TARGET_TRADE, 1, 0, 0));
+        assert!(!is_replayed_step(TARGET_TRADE, 0, 1, 0));
+        assert!(!is_replayed_step(TARGET_TRADE, 0x100, 0, 0));
 
-        assert!(is_replayed_step(TARGET_BUILD, 0, 0));
-        assert!(is_replayed_step(TARGET_BUILD, 0, 1));
+        assert!(is_replayed_step(TARGET_BUILD, 0, 0, 0));
+        assert!(is_replayed_step(TARGET_BUILD, 0, 1, 0));
 
-        // Units (2) and map (4) are never treated as replayed steps.
-        assert!(!is_replayed_step(2, 1, 1));
-        assert!(!is_replayed_step(4, 1, 1));
+        // Units (2) and map (4) are never top-level replayed steps.
+        assert!(!is_replayed_step(2, 1, 1, 0));
+        assert!(!is_replayed_step(4, 1, 1, 0));
+
+        // Nested inside an admitted replayed step (e.g. UpdateTradeOffers calling unforced cargo/units):
+        // cargo, trade, units, and build run; map (4) never does.
+        assert!(is_replayed_step(TARGET_CARGO, 0, 0, 1));
+        assert!(is_replayed_step(TARGET_TRADE, 0, 0, 1));
+        assert!(is_replayed_step(2, 0, 0, 1));
+        assert!(is_replayed_step(TARGET_BUILD, 0, 0, 1));
+        assert!(!is_replayed_step(4, 1, 1, 1));
     }
 }

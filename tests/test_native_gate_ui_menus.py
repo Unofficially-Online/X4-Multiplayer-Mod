@@ -250,6 +250,41 @@ class MenusTest(unittest.TestCase):
         # ours made X4 refuse its inventory page's OnlineGetUserItems (9 Dec), so its onUpdate is not wrapped either
         self.assertEqual(out, 'update/true/false|update,update|true|nil')
 
+    def test_station_configuration_build_method_catches_up_and_clears_stuck_noupdate(self):
+        out = self.run_lua(r'''
+          local chosen={}
+          local sc={name='StationConfigurationMenu',shown=true,noupdate=false}
+          function sc.dropdownBuildRule(container,id) chosen[#chosen+1]='sc:'..tostring(container)..':'..tostring(id) end
+          function map.dropdownBuildRule(container,id) chosen[#chosen+1]='map:'..tostring(container)..':'..tostring(id) end
+          local U=X4LAN_UI_MENUS.session{env=env,gate=gate,log=log,own_slot=2,catchup=true,
+           menus=function() return {map,docked,sc} end,replaying=function() return false end}
+          U.frame(10)
+          -- Stock onDropDownActivated sets noupdate=true and stock dropdownBuildRule never clears it.
+          sc.noupdate=true
+          sc.dropdownBuildRule(9001,'terran')
+          local sc_after_pick=tostring(sc.noupdate)
+          map.noupdate=true
+          map.dropdownBuildRule(9002,'terran')
+          local map_after_pick=tostring(map.noupdate)
+          -- When SetContainerBuildMethod applies, StationConfigurationMenu schedules its own refresh
+          -- (held while contextMode or activatemap is set) and MapMenu draws on its next onUpdate.
+          sc.contextMode={mode='saveCP'}
+          U.applied(2,0x59,true,'SetContainerBuildMethod',14)
+          U.frame(14)
+          local held_ctx=tostring(sc.refresh~=nil)
+          sc.contextMode=nil;sc.activatemap=true
+          U.frame(15)
+          local held_act=tostring(sc.refresh~=nil)
+          sc.activatemap=false
+          U.frame(16)
+          local sc_drawn=tostring(sc.refresh~=nil)
+          calls={}
+          map.onUpdate()
+          local map_drawn=table.concat(calls,',')
+          return sc_after_pick..'|'..map_after_pick..'|'..held_ctx..'|'..held_act..'|'..sc_drawn..'|'..map_drawn..'|'..table.concat(chosen,',')
+        ''')
+        self.assertEqual(out, 'false|false|false|false|true|update,left|sc:9001:terran,map:9002:terran')
+
     def test_a_wait_opened_at_the_apply_waits_for_its_world_read_alone(self):
         out = self.run_lua(r'''
           local U=session(false)
