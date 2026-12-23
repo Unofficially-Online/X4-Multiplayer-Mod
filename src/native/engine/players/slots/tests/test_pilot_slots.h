@@ -4468,17 +4468,25 @@ static void test_pilot_slots(void) {
             assert(events && !strcmp(events, "live:2"));
         }
         pdeath_suit = 0;
-        /* The player killed some other way: X4's game over never runs; the session stops, named (163). */
+        /* The player killed some other way: X4's game over never runs and the session does NOT stop;
+         * the guard flags slot 1 so the next pass transitions cleanly into the normal pilot_death respawn. */
         {
             void (*guard)(void) = (void (*)(void))(pslot_page + PDEATH_STUB);
             guard();
-            assert(pdeath_game_overs == 1 && pdeath_failed && pnat_failed &&
-                   pilot_stop_reason() == PDEATH_STOP_REASON);
-            assert(!TEST_PDEATH_PASS(58, controller) && !strcmp(pnat_stage, "player_killed"));
+            assert(pdeath_game_overs == 1 && !pdeath_failed && !pnat_failed &&
+                   (pdeath_player_killed_mask & 1) != 0);
+            assert(TEST_PDEATH_PASS(58, controller) && !pdeath_failed && !pnat_failed &&
+                   pdeath_dead == 1 && pilot_slots[0].dead && pdeath_slots[0].deaths == 2 &&
+                   pdeath_slots[0].no_stay == 1 && pdeath_slots[0].create_tick == 63 &&
+                   pdeath_slots[0].seat_tick == 78);
+            {
+                const char *events = pdeath_take_events();
+                assert(events && !strcmp(events, "die:1"));
+            }
             char row[4096];
             assert(pdeath_status(row, sizeof(row)) &&
                    strstr(row,
-                          " death=failed death_why=player_killed dead=0 delay=5 suit=0 guard=1 game_overs=1 seats=1/1 d1=0/1/1/15 d2=0/3/2/37"));
+                          " death=dead death_why=- dead=1 delay=5 suit=0 guard=1 game_overs=1 seats=1/1 d1=1/2/1/58 d2=0/3/2/37"));
         }
         /* At the end the call is X4's again. */
         pdeath_restore();

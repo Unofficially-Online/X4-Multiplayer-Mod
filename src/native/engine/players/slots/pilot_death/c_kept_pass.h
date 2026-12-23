@@ -39,6 +39,70 @@ static int pdeath_stay_first(uint64_t tick, unsigned char *controller) {
     pdeath_event("suit1", 1);
     return 1;
 }
+/* Called from KillRecursive's spare_on_kill hook (0x3e525b) before a component or its children are marked
+ * dying: if component is slot 1's U::Player or an ancestor of it, evacuate slot 1 via X4's emergency eject
+ * (0x70efd0) and schedule deterministic respawn on the next pass. Returns 1 to spare a direct kill of p1. */
+static int pdeath_kill_guard(unsigned char *component) {
+    unsigned char life = 1;
+    if (!pdeath_armed || pdeath_failed || !component) {
+        return 0;
+    }
+    if (InterlockedCompareExchange(&pdeath_evacuating, 0, 0) != 0) {
+        return 0;
+    }
+    unsigned char *const p1 = pdeath_player1();
+    if (!p1 || !read_local(p1 + PDEATH_LIFECYCLE, &life, 1) || life) {
+        return 0;
+    }
+    int found = 0, in_suit = pdeath_in_suit(1);
+    unsigned char *cur = p1;
+    for (unsigned depth = 0; cur && depth < 32; depth++) {
+        if (!in_suit && pnat_base) {
+            void *vt = NULL;
+            if (read_local(cur, &vt, 8) && vt == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE))) {
+                in_suit = 1;
+            }
+        }
+        if (cur == component) {
+            found = 1;
+            break;
+        }
+        unsigned char *parent = NULL;
+        if (!read_local(cur + 0x70, &parent, 8)) {
+            break;
+        }
+        cur = parent;
+    }
+    if (!found) {
+        return 0;
+    }
+    if (!ui_thread || GetCurrentThreadId() == ui_thread) {
+        pdeath_eject_fn eject = pdeath_eject_test
+                                        ? pdeath_eject_test
+                                        : (pdeath_pins_checked == 1 && image
+                                                   ? (pdeath_eject_fn)(X4P(0x70efd0))
+                                                   : NULL);
+        if (eject) {
+            int ok = 1;
+            InterlockedExchange(&pdeath_evacuating, 1);
+            __try {
+                eject(p1, 1, 1, 1, 1);
+            } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                         : EXCEPTION_CONTINUE_SEARCH) {
+                ok = 0;
+            }
+            InterlockedExchange(&pdeath_evacuating, 0);
+            if (ok) {
+                InterlockedIncrement64(&pdeath_player_evacs);
+            }
+        }
+    }
+    InterlockedOr(&pdeath_player_killed_mask, 1L);
+    if (in_suit || pdeath_delay) {
+        InterlockedOr(&pdeath_player_killed_no_stay, 1L);
+    }
+    return component == p1;
+}
 /* First thing in a pass, before the pieces that rely on the slot ships. */
 static int pdeath_pass(uint64_t tick, unsigned char *controller) {
     uint64_t take = pilot_start - PILOT_SUPPRESS_LEAD;
@@ -117,6 +181,20 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
                         d->seat_tick = tick + PDEATH_SEAT_LAG;
                     }
                     pdeath_event("respawn", k);
+                }
+            }
+        }
+        {
+            const LONG bit = (LONG)(1u << (k - 1));
+            const LONG killed = InterlockedAnd(&pdeath_player_killed_mask, ~bit) & bit;
+            const LONG no_stay = InterlockedAnd(&pdeath_player_killed_no_stay, ~bit) & bit;
+            if (killed && !s->dead) {
+                d->lost = 0;
+                if (no_stay) {
+                    d->no_stay = 1;
+                }
+                if (!pdeath_die(k, tick)) {
+                    return 0;
                 }
             }
         }
@@ -219,6 +297,10 @@ static int pdeath_arm_using(unsigned delay, int suit) {
     pdeath_events[0] = 0;
     pdeath_guard_installed = 0;
     pdeath_game_overs = 0;
+    pdeath_player_killed_mask = 0;
+    pdeath_player_killed_no_stay = 0;
+    pdeath_evacuating = 0;
+    pdeath_player_evacs = 0;
     pdeath_released = pdeath_retired = 0;
     pvehk_outs = pvehk_homes = pvehk_far = 0;
     pvehk_taken_in = 0;

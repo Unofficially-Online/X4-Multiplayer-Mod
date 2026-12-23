@@ -5,7 +5,7 @@
 //! pilot_native and pilot_inputs declare pdeath_why and pveh_why ahead of this module, as the shell does.
 use core::ffi::{c_char, c_int, c_uint};
 
-use x4::{Address, AtomicI64, CText, Cell};
+use x4::{Address, AtomicI32, AtomicI64, CText, Cell};
 
 use super::notice_sites::{DID_SITES, DidSite};
 use super::notices::SITES as NOTICE_SITES;
@@ -58,6 +58,14 @@ pub struct State {
     pub event_length: Cell<usize>,
     /// C's pdeath_game_overs (Interlocked).
     pub game_overs: AtomicI64,
+    /// C's pdeath_player_killed_mask (Interlocked): slots whose U::Player was killed or evacuated.
+    pub player_killed_mask: AtomicI32,
+    /// C's pdeath_player_killed_no_stay (Interlocked): player-killed slots that skip spacesuit stay.
+    pub player_killed_no_stay: AtomicI32,
+    /// C's pdeath_evacuating (Interlocked): re-entrancy guard while X4's emergency eject runs.
+    pub evacuating: AtomicI32,
+    /// C's pdeath_player_evacs (Interlocked): slot 1 evacuations before KillRecursive.
+    pub player_evacs: AtomicI64,
     /// C's pdeath_released: seats ended with the ship whole.
     pub released: Cell<c_uint>,
     /// C's pdeath_retired: seats ended with the kill already through.
@@ -372,6 +380,10 @@ pub static STATE: State = State {
     events: Cell::new([0; EVENTS_BYTES]),
     event_length: Cell::new(0),
     game_overs: AtomicI64::new(0),
+    player_killed_mask: AtomicI32::new(0),
+    player_killed_no_stay: AtomicI32::new(0),
+    evacuating: AtomicI32::new(0),
+    player_evacs: AtomicI64::new(0),
     released: Cell::new(0),
     retired: Cell::new(0),
     held: Cell::new([[0; HELD_KEYS]; 2]),

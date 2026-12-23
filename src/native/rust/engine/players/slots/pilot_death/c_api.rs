@@ -1,6 +1,6 @@
 //! Pilot death exposes its entry points, status and shared state to the C tests and neighbouring modules.
 //! The generated header also checks constants and layouts against the Rust definitions.
-use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 
 use x4::c::{Opaque, Volatile, c_uchar, flag, uintptr_t};
 use x4::data::player::proposed::site::MOVE_HAZARD_CLICK_SOUND_CALL;
@@ -93,6 +93,8 @@ pub type TellFn = extern "C" fn(*mut u8, *const u8);
 pub type ScanFn = extern "C" fn(*mut c_void, u8);
 /// The ship around a player.
 pub type AroundFn = extern "C" fn(*const u8) -> *mut u8;
+/// X4's emergency eject (0x70efd0): player, emergency, fade, instant, force.
+pub type EjectFn = extern "C" fn(*mut c_void, u8, u8, u8, u8);
 
 x4::c_api! {
     module "players/slots/pilot_death" prefix x4pdeath;
@@ -125,6 +127,10 @@ x4::c_api! {
         pdeath_events: [c_char; 1024] = state::STATE.events;
         pdeath_event_length: usize = state::STATE.event_length;
         pdeath_game_overs: Volatile<i64> = state::STATE.game_overs;
+        pdeath_player_killed_mask: Volatile<c_long> = state::STATE.player_killed_mask;
+        pdeath_player_killed_no_stay: Volatile<c_long> = state::STATE.player_killed_no_stay;
+        pdeath_evacuating: Volatile<c_long> = state::STATE.evacuating;
+        pdeath_player_evacs: Volatile<i64> = state::STATE.player_evacs;
         pdeath_released: c_uint = state::STATE.released;
         pdeath_retired: c_uint = state::STATE.retired;
         pdeath_held: [[u8; 512]; 2] = state::STATE.held;
@@ -306,6 +312,7 @@ x4::c_api! {
         pvehk_place_tell_test: Option<extern "C" fn(*mut u8, *const u8)> = CALLBACKS.place_tell_test;
         pvehk_scan_test: Option<extern "C" fn(*mut c_void, u8)> = CALLBACKS.scan_test;
         pveh_around_test: Option<extern "C" fn(*const u8) -> *mut u8> = CALLBACKS.around_test;
+        #[c_typedef = "pdeath_eject_fn"] pdeath_eject_test: Option<EjectFn> = CALLBACKS.eject_test;
     }
     functions {
         fn pdeath_status(out: *mut c_char, capacity: usize) -> c_int = status_c(out, capacity);
@@ -317,6 +324,7 @@ x4::c_api! {
         fn pdeath_cause_of(k: c_uint, out: *mut CauseRecord, dead_ship: *mut u64) -> c_int =
             flag(cause_note::copy_to(k, out, dead_ship));
         fn pdeath_game_over() = guard_install::game_over();
+        fn pdeath_kill_guard(component: Address) -> c_int = flag(guard_install::kill_guard(component));
         fn pdeath_guard_install() -> c_int = flag(guard_install::install());
         fn pdeath_restore() = guard_install::restore();
         fn psuit_entries(map: *const SuitMap) -> *const u8 = suit_wares::entries(map);
@@ -594,6 +602,7 @@ x4::c_api! {
         fn slot_dead_tick(k: c_uint) -> u64 = "pdeath_slots[k - 1].dead_tick";
         fn slot_in_suit(k: c_uint) -> c_int = "pdeath_slots[k - 1].in_suit";
         fn slot_lost(k: c_uint) -> c_int = "pdeath_slots[k - 1].lost";
+        fn slot_lost_clear(k: c_uint) = "(void)(pdeath_slots[k - 1].lost = 0)";
         fn slot_out(k: c_uint) -> c_uint = "pdeath_slots[k - 1].out";
         fn slot_stays(k: c_uint) -> c_uint = "pdeath_slots[k - 1].stays";
         fn slot_homes_gone(k: c_uint) -> c_uint = "pdeath_slots[k - 1].gone";
@@ -775,6 +784,11 @@ x4::c_api! {
         fn game_overs_add() = "(void)InterlockedIncrement64(&pdeath_game_overs)";
         fn async_fail(why: CText) = "pnat_async_fail(why)";
         fn guard_installed_set(on: c_int) = "(void)(pdeath_guard_installed = on)";
+        fn body_armed() -> c_int = "pfbody_armed";
+        fn body_kill_installed() -> c_int = "pfbody_kill_installed";
+        fn body_kill_install() -> c_int = "pfbody_kill_install()";
+        fn body_kill_uninstall() -> c_int = "pfbody_kill_uninstall()";
+        fn on_ui_thread() -> c_int = "!ui_thread || GetCurrentThreadId() == ui_thread";
         fn page() -> Address = "pslot_page";
         fn page_alloc() -> Address = "(pslot_page = pslot_alloc_page())";
         fn guard_site_install() -> c_int =

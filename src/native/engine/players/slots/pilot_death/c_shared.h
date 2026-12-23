@@ -4,6 +4,9 @@
 
 /* From players/on_foot/: pilot_foot_body.h, pilot_foot_slots.h. */
 #ifndef X4MP_RUST_PILOT_DEATH /* only this module's C calls them before their owners */
+static int pfbody_armed, pfbody_kill_installed;
+static int pfbody_kill_install(void);
+static int pfbody_kill_uninstall(void);
 static int pfbody_release_slot(unsigned k); /* slot k's body off its room */
 static void pfslot_lose(unsigned k); /* slot k's walk ends without its ship */
 static int pfslot_ship_docked(unsigned char *ship); /* docked, or stored in a container */
@@ -22,6 +25,9 @@ static const char *pdeath_stage = "off";
 static char pdeath_events[1024]; /* the events since the last gate.pilot_death_frame */
 static size_t pdeath_event_length;
 static volatile LONG64 pdeath_game_overs;
+static volatile LONG pdeath_player_killed_mask, pdeath_player_killed_no_stay, pdeath_evacuating;
+static volatile LONG64 pdeath_player_evacs;
+static const unsigned char *pveh_player_test; /* tests: in place of X4's player */
 /* How seats ended: the ship whole, or the kill already through. */
 static unsigned pdeath_released, pdeath_retired;
 #endif

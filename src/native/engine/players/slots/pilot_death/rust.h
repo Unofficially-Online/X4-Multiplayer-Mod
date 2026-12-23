@@ -748,6 +748,7 @@ typedef void *(*pvehk_find_fn)(uint64_t *, void *, unsigned, uint8_t, void *);
 typedef size_t (*pvehk_sound_fn)(void *, void *, void *, void *, void *, void *, int, float, float, int16_t, double, int, void *, void *);
 typedef void (*pvehk_now_fn)(void *, void *, void *, double, uint8_t);
 typedef uint8_t (*pvehk_objcond_fn)(void *, uint8_t *, void *, void *);
+typedef void (*pdeath_eject_fn)(void *, uint8_t, uint8_t, uint8_t, uint8_t);
 struct pvehk_functions {
     void (*install)(void *, void **, void *);
     void (*group)(void *, void *, unsigned, unsigned char);
@@ -918,6 +919,14 @@ size_t *x4pdeath_state_pdeath_event_length(void);
 #define pdeath_event_length (*x4pdeath_state_pdeath_event_length())
 volatile int64_t *x4pdeath_state_pdeath_game_overs(void);
 #define pdeath_game_overs (*x4pdeath_state_pdeath_game_overs())
+volatile long *x4pdeath_state_pdeath_player_killed_mask(void);
+#define pdeath_player_killed_mask (*x4pdeath_state_pdeath_player_killed_mask())
+volatile long *x4pdeath_state_pdeath_player_killed_no_stay(void);
+#define pdeath_player_killed_no_stay (*x4pdeath_state_pdeath_player_killed_no_stay())
+volatile long *x4pdeath_state_pdeath_evacuating(void);
+#define pdeath_evacuating (*x4pdeath_state_pdeath_evacuating())
+volatile int64_t *x4pdeath_state_pdeath_player_evacs(void);
+#define pdeath_player_evacs (*x4pdeath_state_pdeath_player_evacs())
 unsigned *x4pdeath_state_pdeath_released(void);
 #define pdeath_released (*x4pdeath_state_pdeath_released())
 unsigned *x4pdeath_state_pdeath_retired(void);
@@ -1264,6 +1273,8 @@ void (*(*x4pdeath_state_pvehk_scan_test(void)))(void *, uint8_t);
 #define pvehk_scan_test (*x4pdeath_state_pvehk_scan_test())
 uint8_t *(*(*x4pdeath_state_pveh_around_test(void)))(const uint8_t *);
 #define pveh_around_test (*x4pdeath_state_pveh_around_test())
+pdeath_eject_fn *x4pdeath_state_pdeath_eject_test(void);
+#define pdeath_eject_test (*x4pdeath_state_pdeath_eject_test())
 
 /* ---- Functions ---- */
 
@@ -1294,6 +1305,10 @@ static inline int pdeath_cause_of(unsigned k, pdeath_cause_t *out, uint64_t *dea
 void x4pdeath_pdeath_game_over(void);
 static inline void pdeath_game_over(void) {
     x4pdeath_pdeath_game_over();
+}
+int x4pdeath_pdeath_kill_guard(unsigned char *component);
+static inline int pdeath_kill_guard(unsigned char *component) {
+    return x4pdeath_pdeath_kill_guard(component);
 }
 int x4pdeath_pdeath_guard_install(void);
 static inline int pdeath_guard_install(void) {

@@ -44,6 +44,7 @@ typedef struct {
     uint64_t dead_ship, home_ship, suit_ship, pending_ship;
     double home_range;
     int out_asked;
+    int no_stay;
     lx_pdeath_cause cause;
 } lx_pdeath_slot;
 
@@ -60,6 +61,7 @@ static unsigned char *lx_pdeath_page;
 static char lx_pdeath_events[512];
 static size_t lx_pdeath_events_len;
 static volatile LONG64 lx_pdeath_game_overs, lx_pdeath_deaths, lx_pdeath_respawns, lx_pdeath_suits;
+static volatile LONG lx_pdeath_player_killed_mask;
 static volatile LONG64 lx_pdeath_causes_noted, lx_pdeath_causes_elsewhere;
 
 /* Test hook: lets tests inject ship operational state without live X4 heap */
@@ -113,11 +115,7 @@ static void lx_pdeath_cause_note(uint64_t tick, uint64_t ship, unsigned method, 
 
 static void lx_pdeath_game_over(void) {
     InterlockedIncrement64(&lx_pdeath_game_overs);
-    lx_pdeath_stage = "failed";
-    if (!strcmp(lx_pdeath_why, "-")) {
-        lx_pdeath_why = "player_killed";
-    }
-    lx_pdeath_failed = 1;
+    __sync_fetch_and_or(&lx_pdeath_player_killed_mask, 1);
 }
 
 static int lx_pdeath_pins(void) {
@@ -276,6 +274,7 @@ static int lx_pdeath_pass(uint64_t tick) {
         return 0;
     }
     lx_pdeath_stage = "live";
+    unsigned killed_mask = (unsigned)__sync_fetch_and_and(&lx_pdeath_player_killed_mask, 0);
     unsigned count = lx_pilot_slot_count;
     if (count > LX_PILOT_SLOTS) {
         count = LX_PILOT_SLOTS;
@@ -284,6 +283,15 @@ static int lx_pdeath_pass(uint64_t tick) {
         unsigned slot = i + 1u;
         lx_pdeath_slot *ds = &lx_pdeath_slots[i];
         lx_pilot_slot *ps = &lx_pilot_slots[i];
+        if ((killed_mask & (1u << i)) && ds->state != LX_PDEATH_DEAD && ds->state != LX_PDEATH_RESPAWN_WAIT) {
+            ds->dead_ship = ps->runtime;
+            ds->died_tick = tick;
+            ds->respawn_tick = lx_pdeath_delay ? tick + lx_pdeath_delay : 0;
+            ds->no_stay = lx_pdeath_delay ? 1 : 0;
+            ds->state = LX_PDEATH_DEAD;
+            InterlockedIncrement64(&lx_pdeath_deaths);
+            lx_pdeath_emit("die", slot);
+        }
         if (ds->out_asked && ds->state == LX_PDEATH_ALIVE && slot >= 2u) {
             ds->out_asked = 0;
             ds->home_ship = ps->runtime;
@@ -304,8 +312,10 @@ static int lx_pdeath_pass(uint64_t tick) {
             }
         }
         if ((ds->state == LX_PDEATH_DEAD || ds->state == LX_PDEATH_SUITED) && lx_pdeath_delay > 0 &&
-            ds->respawn_tick && tick >= ds->respawn_tick && !(lx_pdeath_suit_mode & LX_PDEATH_SUIT_STAY)) {
+            ds->respawn_tick && tick >= ds->respawn_tick &&
+            (ds->no_stay || !(lx_pdeath_suit_mode & LX_PDEATH_SUIT_STAY))) {
             ds->respawn_tick = 0;
+            ds->no_stay = 0;
             ds->state = LX_PDEATH_RESPAWN_WAIT;
             lx_pdeath_emit("create", slot);
         }
@@ -318,6 +328,7 @@ static int lx_pdeath_pass(uint64_t tick) {
             ds->dead_ship = 0;
             ds->home_ship = 0;
             ds->suit_ship = 0;
+            ds->no_stay = 0;
             ds->state = LX_PDEATH_ALIVE;
             InterlockedIncrement64(&lx_pdeath_respawns);
             lx_pdeath_emit("live", slot);
@@ -449,6 +460,7 @@ static int lua_pilot_death(lua_State *L) {
         lx_pdeath_delay = delay > (double)LX_PILOT_TICK_MAX ? LX_PILOT_TICK_MAX + 1u : (unsigned)delay;
         lx_pdeath_suit_mode = (int)suit;
         lx_pdeath_failed = 0;
+        lx_pdeath_player_killed_mask = 0;
         lx_pdeath_events[0] = 0;
         lx_pdeath_events_len = 0;
         lx_pdeath_stage = "armed";

@@ -16665,6 +16665,11 @@ X4_API unsigned x4pfbody_c_slot_dead(unsigned k) {
     (void)k;
     return pilot_slots[k - 1].dead;
 }
+X4_API int x4pfbody_c_death_kill_guard(unsigned char *component);
+X4_API int x4pfbody_c_death_kill_guard(unsigned char *component) {
+    (void)component;
+    return pdeath_kill_guard(component);
+}
 X4_API void x4pfbody_c_join_mark(unsigned k, int after);
 X4_API void x4pfbody_c_join_mark(unsigned k, int after) {
     (void)k;
@@ -53433,6 +53438,11 @@ X4_API int x4pdeath_c_slot_lost(unsigned k) {
     (void)k;
     return pdeath_slots[k - 1].lost;
 }
+X4_API void x4pdeath_c_slot_lost_clear(unsigned k);
+X4_API void x4pdeath_c_slot_lost_clear(unsigned k) {
+    (void)k;
+    (void)(pdeath_slots[k - 1].lost = 0);
+}
 X4_API unsigned x4pdeath_c_slot_out(unsigned k);
 X4_API unsigned x4pdeath_c_slot_out(unsigned k) {
     (void)k;
@@ -54114,6 +54124,26 @@ X4_API void x4pdeath_c_guard_installed_set(int on);
 X4_API void x4pdeath_c_guard_installed_set(int on) {
     (void)on;
     (void)(pdeath_guard_installed = on);
+}
+X4_API int x4pdeath_c_body_armed(void);
+X4_API int x4pdeath_c_body_armed(void) {
+    return pfbody_armed;
+}
+X4_API int x4pdeath_c_body_kill_installed(void);
+X4_API int x4pdeath_c_body_kill_installed(void) {
+    return pfbody_kill_installed;
+}
+X4_API int x4pdeath_c_body_kill_install(void);
+X4_API int x4pdeath_c_body_kill_install(void) {
+    return pfbody_kill_install();
+}
+X4_API int x4pdeath_c_body_kill_uninstall(void);
+X4_API int x4pdeath_c_body_kill_uninstall(void) {
+    return pfbody_kill_uninstall();
+}
+X4_API int x4pdeath_c_on_ui_thread(void);
+X4_API int x4pdeath_c_on_ui_thread(void) {
+    return !ui_thread || GetCurrentThreadId() == ui_thread;
 }
 X4_API unsigned char *x4pdeath_c_page(void);
 X4_API unsigned char *x4pdeath_c_page(void) {

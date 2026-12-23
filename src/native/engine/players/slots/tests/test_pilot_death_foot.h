@@ -18,8 +18,8 @@
  *     update skips it, the pass makes it a loss and no death (no suit, deaths unchanged, the walk ended, the
  *     seat's pointers back, stranded); the respawn seats it in a new ship and it gets up again from the FPC
  *     it kept;
- *   - slot 1 walking loses its ship: no death, it keeps walking; X4 killing slot 1 on foot: stop 163
- *     player_killed;
+ *   - slot 1 walking loses its ship: no death, it keeps walking; X4 killing slot 1 on foot: evacuates and
+ *     respawns without stopping the session;
  *   - slot 1 leaving (X4's stand-up pending) when its ship dies with it aboard: a death, the GET_UP void;
  *   - slot 2 in its suit goes into another ship (one just claimed): seated there; which ships count, for
  *     slots 2, 3, 8. */
@@ -1084,6 +1084,21 @@ static void test_pdf_pass_window(void) {
     pstk_slot_mask = mask;
 }
 
+static unsigned char test_pdf_evac_room[0x100];
+static int test_pdf_evac_calls;
+static void *test_pdf_evac_player;
+static unsigned char test_pdf_evac_args[4];
+static void test_pdf_evac_run(void *pl, unsigned char a, unsigned char b, unsigned char c, unsigned char d) {
+    ++test_pdf_evac_calls;
+    test_pdf_evac_player = pl;
+    test_pdf_evac_args[0] = a;
+    test_pdf_evac_args[1] = b;
+    test_pdf_evac_args[2] = c;
+    test_pdf_evac_args[3] = d;
+    void *dst = test_pdf_evac_room;
+    memcpy((unsigned char *)pl + 0x70, &dst, 8);
+}
+
 static void test_pilot_death_foot_block(unsigned char *region, unsigned char *input, unsigned char *p1,
                                         unsigned char *p2) {
     test_pdf_saved v;
@@ -1112,9 +1127,11 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         FlushInstructionCache(GetCurrentProcess(), thunk, 64);
     }
     unsigned char (*asked)(void *) = (unsigned char (*)(void *))thunk;
-    { /* Any other component (slot 1's player): X4's own answer, nothing else. */
+    { /* Any unrelated component: X4's own answer, nothing else. */
+        static unsigned char other[0x100];
+        memcpy(other, p1, 8);
         test_pdf_spare_calls = 0;
-        assert(asked(p1) == 0 && test_pdf_spare_calls == 1 && pfbody_mask == 2);
+        assert(asked(other) == 0 && test_pdf_spare_calls == 1 && pfbody_mask == 2);
         /* Slot 2's ship asked while no scope can open (here: a presentation scope): the body stays; reached itself, it is spared
          * (1, X4's own answer not asked); the next pass's death path takes it off (late). */
         InterlockedExchange(&pres_open, 1);
@@ -1914,20 +1931,68 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         assert(pdeath_status(row, sizeof(row)) && strstr(row, " d1=0/0/0/0/lost") &&
                strstr(row, " losses=2"));
     }
-    /* X4 killing its player on foot (the walk led it into what died): its game over never runs; the session stops (163). */
+    /* X4 killing a dying room containing slot 1 on foot (R-9MS3 tick 80057) or killing slot 1 directly:
+     * KillRecursive evacuates slot 1 via X4's emergency eject before KillRecursive/Destroy can touch U::Player,
+     * and the GameOver guard never stops the session (163); instead, the next pass transitions slot 1 into
+     * the normal pilot_death respawn flow (die:1 -> create:1 -> live:1). */
     {
+        static unsigned char dying_room[0x100];
+        /* Save slot 1 state so the leaving+ejected test below still starts from walking+lost. */
+        const pilot_slot kept_slot1 = pilot_slots[0];
+        const pdeath_slot kept_d1 = *d1;
+        const unsigned kept_dead = pdeath_dead;
+        const LONG64 kept_evacs = pdeath_player_evacs;
+        void *kept_p1_parent = NULL;
+        memcpy(&kept_p1_parent, p1 + 0x70, 8);
+        memcpy(dying_room, p1, 8);
+        void *dying_ptr = dying_room;
+        memcpy(p1 + 0x70, &dying_ptr, 8);
+        pveh_player_test = p1;
+        pdeath_eject_test = test_pdf_evac_run;
+        test_pdf_evac_calls = 0;
+        test_pdf_evac_player = NULL;
+        memset(test_pdf_evac_args, 0, sizeof(test_pdf_evac_args));
+        /* A: dying ancestor room -> evacuates p1 out of dying_room, returns 0 so dying_room still dies. */
+        test_pdf_spare_calls = 0;
+        assert(asked(dying_room) == 0 && test_pdf_spare_calls == 1 && test_pdf_evac_calls == 1 &&
+               test_pdf_evac_player == p1 && test_pdf_evac_args[0] == 1 && test_pdf_evac_args[1] == 1 &&
+               test_pdf_evac_args[2] == 1 && test_pdf_evac_args[3] == 1 &&
+               pdeath_player_evacs == kept_evacs + 1 && *(void **)(p1 + 0x70) == test_pdf_evac_room &&
+               (pdeath_player_killed_mask & 1) != 0 && (pdeath_player_killed_no_stay & 1) != 0);
+        assert(!pdeath_failed && !pnat_failed && pdeath_pass(152, NULL) && test_pdf_events("die:1") &&
+               pilot_slots[0].dead && (pdeath_dead & 1u) && d1->deaths == 1 && !d1->lost &&
+               d1->no_stay == 1 && d1->create_tick == 152 + pdeath_delay && !pdeath_failed && !pnat_failed);
+        /* B: direct kill of p1 -> evacuates AND spares p1 (returns 1, X4's own answer not asked). */
+        pilot_slots[0] = kept_slot1;
+        *d1 = kept_d1;
+        pdeath_dead = kept_dead;
+        test_pdf_spare_calls = 0;
+        assert(asked(p1) == 1 && test_pdf_spare_calls == 0 && test_pdf_evac_calls == 2 &&
+               pdeath_player_evacs == kept_evacs + 2 && (pdeath_player_killed_mask & 1) != 0);
+        assert(pdeath_pass(153, NULL) && test_pdf_events("die:1") && pilot_slots[0].dead &&
+               (pdeath_dead & 1u) && d1->deaths == 1 && !d1->lost && !pdeath_failed && !pnat_failed);
+        /* C: fallback GameOver guard (0x70498a) -> never stops the session; flags slot 1 for respawn. */
+        pilot_slots[0] = kept_slot1;
+        *d1 = kept_d1;
+        pdeath_dead = kept_dead;
         void (*guard)(void) = (void (*)(void))(pslot_page + PDEATH_STUB);
         guard();
-        assert(pdeath_game_overs == 1 && pdeath_failed && pnat_failed &&
-               pilot_stop_reason() == PDEATH_STOP_REASON && !pdeath_pass(152, NULL) &&
-               !strcmp(pdeath_why, "player_killed"));
-        pdeath_failed = 0;
-        pdeath_why = "-";
+        assert(pdeath_game_overs == 1 && !pdeath_failed && !pnat_failed &&
+               (pdeath_player_killed_mask & 1) != 0 && pdeath_pass(154, NULL) &&
+               test_pdf_events("die:1") && pilot_slots[0].dead && (pdeath_dead & 1u) &&
+               d1->deaths == 1 && !d1->lost && d1->no_stay == 1);
+        /* Restore state for the leaving+ejected check below. */
+        pilot_slots[0] = kept_slot1;
+        *d1 = kept_d1;
+        pdeath_dead = kept_dead;
         pdeath_stage = "live";
+        pdeath_why = "-";
         pdeath_game_overs = 0;
-        pnat_failed = 0;
-        pnat_fail_stage = NULL;
-        pilot_failures = 0;
+        pdeath_player_killed_mask = 0;
+        pdeath_player_killed_no_stay = 0;
+        pdeath_eject_test = NULL;
+        pveh_player_test = NULL;
+        memcpy(p1 + 0x70, &kept_p1_parent, 8);
     }
     /* 160: slot 1 leaving (a GET_UP replayed, X4's stand-up still pending) when its ship dies with it aboard: the eject's suit
      * holds a controller, so a death; the GET_UP is void. */
@@ -1961,7 +2026,7 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
     test_pdf_end(region, p2, &v);
     printf("pilot death and foot: both arm together; kill guard (body off at the seat's kill, spared where no scope opens); slot 2 dies seated, "
            "suit without body, slot 1 up meanwhile, respawn, body back, gets up; empty docked ship dies while walking (lost, no death, "
-           "stranded, respawn, up again); slot 1 walking keeps walking without its ship; killed on foot 163; leaving and ejected: GET_UP void PASS\n");
+           "stranded, respawn, up again); slot 1 walking keeps walking without its ship; killed on foot evacuates and respawns (no 163); leaving and ejected: GET_UP void PASS\n");
 }
 /* stop+1 with death, suit, respawn, foot, foot slots and bodies all armed (the session defaults), through the whole pass
  * (pnat_pass: the bodies off, the walking call site back, the seats released), X4's event phase after it and the next
@@ -2010,13 +2075,16 @@ static void test_pilot_death_foot_stop(unsigned char *region, unsigned char *inp
            !strcmp(pslot_stage, "released") && !s->seated && pdeath_guard_installed);
     test_pdf_stopped_clean(p2, controller);
     /* What d1s ran into, X4's own rule: the same body taken off its room unheld is killed 'removed', X4's event phase
-     * reaches the game over, the guard turns it into stop 163 player_killed. A real kill of a slot's player still stops so. */
+     * reaches the game over; the guard now never stops the session, instead recording the hit and flagging slot 2
+     * (identified via p2+0xd3 != 0) for deterministic respawn. */
     memcpy(p2 + 0x70, &room, 8);
     test_pfbody_connect(p2, test_pfbody_filter_object, NULL, NULL);
     assert(test_pfbody_removed == 1 && p2[PFBODY_LIFECYCLE] == 1);
     test_pfbody_x4_events();
-    assert(pdeath_game_overs == 1 && pdeath_failed && !strcmp(pdeath_why, "player_killed") && pnat_failed &&
-           pilot_stop_reason() == PDEATH_STOP_REASON);
+    assert(pdeath_game_overs == 1 && !pdeath_failed && !strcmp(pdeath_why, "-") && !pnat_failed &&
+           (pdeath_player_killed_mask & 2) != 0);
+    pdeath_player_killed_mask = 0;
+    pdeath_player_killed_no_stay = 0;
     pnat_failed = 0;
     pnat_fail_stage = NULL;
     pilot_failures = 0;
@@ -2060,7 +2128,7 @@ static void test_pilot_death_foot_stop(unsigned char *region, unsigned char *inp
     pnat_controller = controller;
     test_pdf_end(region, p2, &v);
     printf("pilot death and foot at the stop: everything armed, stop+1 through the whole pass takes the body off held (no 'removed' kill, "
-           "no game over, no camera of its own), the next pass clean; unheld it is d1s's 163 player_killed; slot 1 up with slot 2's body "
+           "no game over, no camera of its own), the next pass clean; unheld flags slot 2 for respawn (no 163); slot 1 up with slot 2's body "
            "in its room (parked held), both walking at the stop PASS\n");
 }
 

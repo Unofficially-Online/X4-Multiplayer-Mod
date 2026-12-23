@@ -79,6 +79,9 @@ fn slot_turn(k: u32, tick: u64, take: u64, controller: Address) -> Turn {
     if !suit_die_turn(k, tick) {
         return Turn::Refused;
     }
+    if !player_killed_turn(k, tick) {
+        return Turn::Refused;
+    }
     if k == 1 && vehicle1::left(slot, death, tick, controller.as_c()) {
         return Turn::Next; // out of its spacesuit by a teleport into a ship: no death
     }
@@ -201,6 +204,20 @@ fn suit_die_turn(k: u32, tick: u64) -> bool {
         event(CText::of(c"respawn"), k);
     }
     true
+}
+
+/// Consume a pending U::Player kill/evacuation for slot `k` (from KillRecursive or GameOver guard) and
+/// deterministically transition into the normal `pilot_death` respawn flow without ending the session.
+fn player_killed_turn(k: u32, tick: u64) -> bool {
+    let (killed, no_stay) = guard_install::take_player_killed(k);
+    if !killed || c_api::entry_dead(k) != 0 {
+        return true;
+    }
+    c_api::slot_lost_clear(k);
+    if no_stay {
+        c_api::no_stay_set(k, 1);
+    }
+    dying::die(k, tick)
 }
 
 /// A dead slot: its suit, then after the delay MD's new ship and the seat. With the stay bit slot 1 lives on
