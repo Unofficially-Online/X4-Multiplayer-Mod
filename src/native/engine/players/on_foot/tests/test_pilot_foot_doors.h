@@ -21,7 +21,8 @@ static int test_pfdoor_slot(unsigned char *player, void *component, void *trigge
 /* The fighter is in a carrier bay, but the player's held room is the fighter's cockpit. */
 static struct {
     pfwhy_class_fn vt[X4_SLOT_COMPONENT_IS_CLASS + 1];
-    unsigned char carrier[264], bay[264], fighter[264], cockpit[264], door[264], room[264];
+    unsigned char carrier[264], bay[264], fighter[264], cockpit[264], door[X4_OFF_POSITIONAL_ANIMATIONS + 8],
+            room[264];
     unsigned char controller[1024], player[264];
     int own_calls;
 } test_why;
@@ -54,6 +55,9 @@ static void test_pfwhy_first_player(void) {
     const pfwhy_own_fn own = pfwhy_own_of;
     unsigned char *(*const walker)(unsigned) = pfdoor_walker_of;
     static unsigned char box[8];
+    uintptr_t parts[2] = {0x1000u, 0x1040u};
+    uintptr_t *parts_p = parts;
+    memcpy(test_why.door + X4_OFF_POSITIONAL_ANIMATIONS, &parts_p, sizeof(parts_p));
     pfdoor_native = test_pfdoor_native;
     pfwhy_own_of = test_pfwhy_own;
     pfdoor_walker_of = test_pfdoor_walker;
@@ -155,7 +159,11 @@ static void test_pilot_foot_doors(void) {
     int (*const slot_at)(unsigned char *, void *, void *) = pfdoor_slot_at;
     pfdoor_slot_at = test_pfdoor_slot;
     const uint64_t issued = stats.issued;
-    unsigned char npc[8], door[8], box[8], box2[8];
+    unsigned char npc[8], door[X4_OFF_POSITIONAL_ANIMATIONS + 8], box[8], box2[8];
+    uintptr_t parts[2] = {0x1000u, 0x1040u};
+    uintptr_t *parts_p = parts;
+    memset(door, 0, sizeof(door));
+    memcpy(door + X4_OFF_POSITIONAL_ANIMATIONS, &parts_p, sizeof(parts_p));
     pfdoor_native = test_pfdoor_native;
     pfdoor_walker_of = test_pfdoor_walker;
     pfdoor_installed = 1;
@@ -195,6 +203,49 @@ static void test_pilot_foot_doors(void) {
     test_pfdoor_at = test_pfdoor_players[2];
     test_pfdoor_calls = 0;
     assert((pfdoor_present(NULL, npc, door, box) & 0xffu) == 0 && test_pfdoor_calls == 1);
+    /* R-CMLV: a freshly-entered ship below attention 7 (e.g. Xenon PE teleport arrival) has NULL or
+     * empty animations at +0x208 until view_points promotes it at the end of the tick. Presence must be
+     * held at 0 (preserving upper bytes, without incrementing pfdoor_opened or caching a stale miss) so
+     * UpdateTriggers leaves trigger->state at 4 and opens the doors once parts instantiate. */
+    {
+        unsigned char cold[X4_OFF_POSITIONAL_ANIMATIONS + 8];
+        uintptr_t empty[2] = {0x2000u, 0x2000u};
+        uintptr_t *empty_p = empty;
+        uintptr_t *null_p = NULL;
+        memset(cold, 0, sizeof(cold));
+        pfdoor_installed = 1;
+        memset(&pfdoor_last, 0, sizeof(pfdoor_last));
+        stats.issued = 504;
+        test_pfdoor_walking = 1u << 2;
+        test_pfdoor_at = npc; /* native yes (Player 1) suppressed while parts == NULL */
+        const LONG64 opened_before = pfdoor_opened;
+        test_pfdoor_calls = 0;
+        assert(pfdoor_present(NULL, npc, cold, box) == 0x1200u && test_pfdoor_calls == 1);
+        assert(pfdoor_opened == opened_before);
+        /* Slot 2 walking at the booth while parts == NULL: suppressed, slots not queried or cached */
+        test_pfdoor_at = test_pfdoor_players[2];
+        test_pfdoor_calls = 0;
+        assert(pfdoor_present(NULL, npc, cold, box) == 0x1200u && test_pfdoor_calls == 1);
+        assert(pfdoor_opened == opened_before && !pfdoor_last.valid);
+        /* Empty {begin == end} animations vector: still suppressed */
+        memcpy(cold + X4_OFF_POSITIONAL_ANIMATIONS, &empty_p, sizeof(empty_p));
+        test_pfdoor_calls = 0;
+        assert(pfdoor_present(NULL, npc, cold, box) == 0x1200u && test_pfdoor_calls == 1);
+        assert(pfdoor_opened == opened_before && !pfdoor_last.valid);
+        /* Once InitPartAnimations populates {begin != end}, presence succeeds and opens the door */
+        memcpy(cold + X4_OFF_POSITIONAL_ANIMATIONS, &parts_p, sizeof(parts_p));
+        test_pfdoor_calls = 0;
+        assert(pfdoor_present(NULL, npc, cold, box) == 0x1201u && test_pfdoor_calls == 2);
+        assert(pfdoor_opened == opened_before + 1);
+        /* Not installed: raw native answer passes through even with parts == NULL */
+        memcpy(cold + X4_OFF_POSITIONAL_ANIMATIONS, &null_p, sizeof(null_p));
+        pfdoor_installed = 0;
+        test_pfdoor_at = npc;
+        assert(pfdoor_present(NULL, npc, cold, box) == 0x1201u);
+        /* NULL component fails open */
+        pfdoor_installed = 1;
+        assert(pfdoor_present(NULL, npc, NULL, box) == 0x1201u);
+    }
     /* X4's cylinder: inside the half sizes, within the radius across (outside the box), the height
      * up and down */
     {

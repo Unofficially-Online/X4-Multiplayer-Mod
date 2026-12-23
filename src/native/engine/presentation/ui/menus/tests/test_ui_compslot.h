@@ -1255,8 +1255,8 @@ static void test_ui_compslot_lift_hull(void) {
 /* The booth= diagnostic (release 7c2bf1c34): each player's entries of both booths at a snapshot,
  * state.queued(hex).count, -1 where none; the press reads the booth under the presser's controller; the row is
  * appended to the bodies' row. */
-static unsigned char test_booth_player[2][8], test_booth[2][8], test_booth_record[2][8],
-        test_booth_entry[2][2][0x68];
+static unsigned char test_booth_player[2][8], test_booth[2][X4_OFF_POSITIONAL_ANIMATIONS + 8],
+        test_booth_record[2][8], test_booth_entry[2][2][0x68];
 static unsigned char *test_booth_player_of(unsigned k) {
     return k >= 1 && k <= 2 ? test_booth_player[k - 1] : NULL;
 }
@@ -1417,7 +1417,10 @@ static void test_ui_compslot_booth_doors(void) {
     memset(test_booth_entry, 0, sizeof(test_booth_entry));
     pftr_press press = {0};
     unsigned char *a = test_booth_entry[0][0], *b = test_booth_entry[0][1];
+    static uintptr_t test_booth_parts[2] = {0x1000u, 0x1040u};
+    uintptr_t *parts_p = test_booth_parts;
     for (unsigned i = 0; i < 2; i++) {
+        memcpy(test_booth[i] + X4_OFF_POSITIONAL_ANIMATIONS, &parts_p, sizeof(parts_p));
         press.component[i] = test_booth[i];
         press.record[i] = test_booth_record[i];
         press.unlocked[i] = 1;

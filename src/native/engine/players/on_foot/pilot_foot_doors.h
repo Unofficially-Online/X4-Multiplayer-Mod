@@ -140,6 +140,22 @@ static int (*pfdoor_slot_at)(unsigned char *, void *, void *) = pfdoor_slot_near
 
 /* ---- The wrapper ---- */
 
+/* R-CMLV: before Positional::InitPartAnimations runs (attention < 7, e.g. Xenon PE teleport arrival),
+ * component->animations (+0x208) is NULL or holds an empty sequence vector ({begin == end}). X4's
+ * GetPartInstance (0x7559b0) returns NULL then, so UpdateTriggers (0x73a0f0) still latches trigger->state = 2
+ * (open) without playing an animation, sealing the doors once parts instantiate closed at attention >= 7. */
+static int pfdoor_parts_unloaded(const void *component) {
+    const void *parts = NULL;
+    uintptr_t bounds[2] = {0, 0};
+    if (!component || !x4_positional_read_animations_at(component, &parts, sizeof(parts))) {
+        return 0;
+    }
+    if (!parts) {
+        return 1;
+    }
+    return read_local(parts, bounds, sizeof(bounds)) && bounds[0] == bounds[1];
+}
+
 /* Whether a walking slot's player stands at that trigger; the answer is kept for the rest of the tick. */
 static int pfdoor_slots_at(void *unused, void *component, void *trigger) {
     (void)unused;
@@ -188,6 +204,9 @@ static uint64_t pfdoor_present(void *unused, void *entity, void *component, void
     /* X4's bool is the low byte of rax. */
     if (!pfdoor_installed) {
         return answer;
+    }
+    if (pfdoor_parts_unloaded(component)) {
+        return answer & ~(uint64_t)0xffu;
     }
     uint64_t result = answer;
     if (!(answer & 0xffu) && pfdoor_slots_at(unused, component, trigger)) {
