@@ -794,7 +794,7 @@ def story_config(session):
     begin = set(stories) | set(plots)
     whole, new = begin, {}
     if block:
-        whole = set(session_start.late_slot_numbers(session)) | set(block.get('fresh') or ())
+        whole = set(block.get('late') or ()) | set(block.get('fresh') or ())
         for k, copy in block.get('new_plots') or ():
             new.setdefault(int(k), set()).add(copy)
         begin &= whole | set(new)

@@ -11913,7 +11913,16 @@ function T.attach(S,p,refuse)
   local ok,owner=pcall(env.GetComponentData,env.ConvertStringTo64Bit(decimal),'owner')
   return ok and owner or nil
  end
- R.slot_ship,R.faction_of=slot_ship,faction_of
+ local function is_company(id) return type(id)=='string' and (id=='player' or id:match('^x4lan_player%d+$')~=nil) end
+ local slot_company={}
+ -- Slot k's company faction: its ship's owner while that is a player company, else the last company it had (mirrors
+ -- native uitrade_slot_faction: selling the slot's active ship to a wharf must never turn the slot into terran/boron).
+ local function slot_faction(slot)
+  local faction=faction_of(slot_ship(slot))
+  if is_company(faction) then slot_company[slot]=faction;return faction end
+  return slot_company[slot] or faction
+ end
+ R.slot_ship,R.faction_of,R.slot_faction=slot_ship,faction_of,slot_faction
  -- nil when slot `slot` may change `subject` with `name`; else why (the same on every client: the world is the same).
  function R.authority(slot,subject,name,args)
   local id=T.id_text(env,subject)
@@ -11922,7 +11931,7 @@ function T.attach(S,p,refuse)
   if other and other~=slot then return 'slot_ship' end
   local mine=slot_ship(slot)
   if not mine then return 'no_ship' end
-  local faction=faction_of(mine)
+  local faction=slot_faction(slot)
   if not faction or faction_of(id)~=faction then return 'not_owner' end
   -- A ship a player holds a post on (flies it) trades through the trade computer only (docked, immediate): it takes no
   -- trade order. The slot's own ship it holds no post on (on foot, docked out of the seat, in its spacesuit) is a fleet
@@ -11993,10 +12002,10 @@ function T.attach(S,p,refuse)
  local function view()
   if not own or gate.ui_replay_local()~=1 then return nil end
   local ship=slot_ship(own)
-  local faction=faction_of(ship)
+  local faction=slot_faction(own)
   if not faction or faction=='player' then return nil end
   if not view_logged then view_logged=true;log('UI_TRADE_VIEW slot='..own..' faction='..tostring(faction)) end
-  return ship
+  return ship,faction
  end
  if stock.GetPlayerMoney then
   env.GetPlayerMoney=function(...)
@@ -12007,8 +12016,8 @@ function T.attach(S,p,refuse)
  if stock.GetTradeShipList then
   env.GetTradeShipList=function(...)
    local list=stock.GetTradeShipList(...)
-   local ship=view()
-   if ship and type(list)=='table' then
+   local ship,faction=view()
+   if ship and faction and faction_of(ship)==faction and type(list)=='table' then
     for _,entry in ipairs(trade_items(list)) do if T.id_text(env,entry.shipid)==ship then return list end end
     list[#list+1]={shipid=env.ConvertStringToLuaID(ship)};R.view=R.view+1
    end
@@ -12076,7 +12085,7 @@ function T.attach(S,p,refuse)
   if accounted or tick<(p.fleet_tick or 0) or not gate.ui_trade_account then return end
   accounted=true
   for slot=1,p.slots or 0 do
-   local faction=faction_of(slot_ship(slot))
+   local faction=slot_faction(slot)
    if faction and faction~='player' then
     local r,why=gate.ui_trade_account(slot)
     log(string.format('UI_TRADE_ACCOUNT tick=%d slot=%d faction=%s made=%s',tick,slot,tostring(faction),tostring(r or why)))
@@ -12087,7 +12096,7 @@ function T.attach(S,p,refuse)
   if funded or not p.trade_fund or tick<(p.fleet_tick or 0) then return end
   funded=true
   for slot=1,p.slots or 0 do
-   local faction=faction_of(slot_ship(slot))
+   local faction=slot_faction(slot)
    if faction and faction~='player' then
     gate.ui_replay_bypass(1)
     local scope=gate.ui_trade_scope(slot)
@@ -12481,7 +12490,7 @@ function F.settings(p,R,log)
   end
  end
  return function(tick)
-  local id=R.faction_of(R.slot_ship(p.own_slot))
+  local id=(R.slot_faction and R.slot_faction(p.own_slot)) or R.faction_of(R.slot_ship(p.own_slot))
   if id and id~=last_id then last_id=id;gate.player_settings_faction(id) end
   spawn(tick)
   local state=gate.player_settings_state()
@@ -12536,7 +12545,14 @@ function F.attach(S,p)
   local ok,owner=pcall(env.GetComponentData,env.ConvertStringTo64Bit(decimal),'owner')
   return ok and type(owner)=='string' and owner or nil
  end
- R.slot_ship,R.faction_of=slot_ship,faction_of
+ local function is_company(id) return type(id)=='string' and (id=='player' or id:match('^x4lan_player%d+$')~=nil) end
+ local slot_company={}
+ local function slot_faction(slot)
+  local faction=faction_of(slot_ship(slot))
+  if is_company(faction) then slot_company[slot]=faction;return faction end
+  return slot_company[slot] or faction
+ end
+ R.slot_ship,R.faction_of,R.slot_faction=slot_ship,faction_of,slot_faction
  -- nil when slot `slot` may change `subject` (a decimal runtime ID, '' none, 'gone': the native run skips it); else why. The
  -- same on every client: the world is.
  function R.authority(slot,subject,name)
@@ -12546,7 +12562,7 @@ function F.attach(S,p)
   local other=p.slot_ships()[subject]
   if other and other~=slot then return 'slot_ship' end
   if F.FOREIGN[name] then return nil end
-  local faction=faction_of(mine)
+  local faction=slot_faction(slot)
   if not faction or faction_of(subject)~=faction then return 'not_owner' end
  end
  -- One part at its apply; the record runs when whole.
@@ -12561,7 +12577,7 @@ function F.attach(S,p)
   end
   if state==0 then R.parts=R.parts+1;return true,'part' end
   local no=R.authority(slot,subject,name)
-  local ok,what=gate.ui_faction_run(slot,faction_of(slot_ship(slot)) or '',no)
+  local ok,what=gate.ui_faction_run(slot,slot_faction(slot) or '',no)
   if ok==1 then R.applied=R.applied+1 else R.skipped=R.skipped+1 end
   if slot==(p.own_slot or 1) and F.CREATES[name] then
    local okc,why=pcall(R.created,name,F.token_of(R.first[slot]),ok==1 and tonumber(tostring(what):match('=(%-?%d+)$')) or 0,tick)
@@ -12639,7 +12655,7 @@ function F.attach(S,p)
   if not signal then return '' end
   local parts={}
   for slot=1,p.slots or 0 do
-   local faction=faction_of(slot_ship(slot))
+   local faction=slot_faction(slot)
    local text='x'
    if faction then
     local ok,r=pcall(function() return ffi.string(C.GetDefaultResponseToSignalForFaction2(signal,faction,'')) end)
