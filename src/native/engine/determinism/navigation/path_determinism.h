@@ -280,7 +280,11 @@ static uint64_t path_det_saved(const path_det_member *e, unsigned gen, const uns
         return id;
     }
     const int sealed = world_identity_sealed != 0;
+#ifdef PATH_DET_LINUX_ID_CACHE
+    const uint64_t id = lxt_id_cache_query(runtime, klass);
+#else
     const uint64_t id = world_identity_key(runtime, klass);
+#endif
     *sealed_miss = (uint8_t)(sealed && *klass != WORLD_KEY_SAVED);
     return id;
 }

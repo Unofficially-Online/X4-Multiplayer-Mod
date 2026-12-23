@@ -178,6 +178,9 @@ static int gravidar_wait(void *worker, unsigned timeout) {
 static void lxg_shadow_cow(void *unit);
 static int lxg_shadow_owned(void);
 static void lxg_shadow_restore(void);
+static int lxrw_owned(void);
+static void lxrw_restore(void);
+static void lxrw_env_once(void);
 static int lxg_thread_prepare(void) {
     if ((gravidar_key_all || gravidar_time_sync) && !gravidar_thread_slot) {
         if (!lxg_thread_find()) {
@@ -392,9 +395,10 @@ static int gravidar_owned(void) {
     return (!gravidar_installed || rd64(LX(LX_GRAVIDAR_CALL_WORD_VA)) == gravidar_patched_word) &&
            (!gravidar_unit_installed || (gate_read_local(LX(LX_GRAVIDAR_UNIT_SLOT_VA), &slot, 8) &&
                                          slot == (uint64_t)(uintptr_t)gravidar_unit)) &&
-           lxg_shadow_owned();
+           lxg_shadow_owned() && lxrw_owned();
 }
 static void gravidar_restore(void) {
+    lxrw_restore();
     lxg_shadow_restore();
     int owned = gravidar_installed || gravidar_unit_installed;
     if (gravidar_installed &&
@@ -581,6 +585,7 @@ static int ai_sched_macro(const unsigned char *component, char out[96]) {
 }
 #include "gate_gravidar_wide.h"
 #include "gate_gravidar_shadow.h"
+#include "gate_radar_walk.h"
 /* Scanned-only sector marking for gravidar_wide 'sort' (Linux twin of gravidar_players/scanned.h):
  * Gravidar::Run only reads the zone groups of the sectors in this pass's round-robin slice
  * (cursor .. cursor + ai_sched_step(count) - 1) plus the player's priority sector (worker+LXG_PRIORITY).
@@ -645,6 +650,7 @@ static gravidar_publish_fn lxg_pick_publish(void) {
  * in 'shadow' mode, defer kicking until lxg_pass_kick right before path release. */
 static int lxg_before_release(void) {
     lxg_overlap_env_once();
+    lxrw_env_once();
     if (ai_sched_armed && !ai_sched_frame()) {
         InterlockedIncrement64(&ai_sched_failures);
         finish(84);

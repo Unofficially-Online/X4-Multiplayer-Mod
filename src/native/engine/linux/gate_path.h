@@ -65,6 +65,11 @@ static inline uint64_t lxp_created_lookup(uint64_t runtime) {
     }
     return created_lookup(runtime);
 }
+static uint64_t lxt_id_cache_query(uint64_t runtime, unsigned *klass);
+static int lxt_ppar_wait_installed;
+static void lxt_ppar_lists_reset(void);
+static int32_t lxt_ppar_lists_wait(void);
+static unsigned char *lxt_ppar_cursor_after(const unsigned char *batch);
 static uint64_t world_identity_key(uint64_t runtime, unsigned *klass) {
     uint64_t id = world_identity_loading(runtime); /* also before the seal: the event passes of the load */
     if (id) {
@@ -78,6 +83,7 @@ static uint64_t world_identity_key(uint64_t runtime, unsigned *klass) {
     *klass = WORLD_KEY_NONE;
     return 0;
 }
+#define PATH_DET_LINUX_ID_CACHE 1
 /* 0 while the portable keys are off (the saved table never changes after the seal). */
 static uint64_t world_identity_generation(void) {
     return world_key_portable() ? (uint64_t)InterlockedCompareExchange64(&world_created_generation, 0, 0) : 0;
@@ -97,6 +103,26 @@ static int lxp_precollect_ok;
 static unsigned lxp_precollect_count;
 static uint64_t lxp_precollect_skipped;
 static uint64_t lxp_precollect_us;
+static int lxp_pstamp_env; /* 0 unread, 1 off, 2 on */
+static int lxp_pstamp_open;
+static double lxp_pstamp_now;
+static uint32_t lxp_pstamp_bank;
+static uint64_t lxp_pstamp_plain_us, lxp_pstamp_steps, lxp_pstamp_lists, lxp_pstamp_late_sum;
+static unsigned lxp_pstamp_late_count;
+static const void *lxp_precollect_id_table;
+static int64_t lxp_precollect_id_count;
+static uint64_t lxp_precollect_id_created;
+static int lxp_pstamp_enabled(void) {
+    if (!lxp_pstamp_env) {
+        const char *env = getenv("X4MP_LINUX_PATH_STAMP");
+        lxp_pstamp_env = (!env || !env[0] ||
+                          (!(env[0] == '0' && env[1] == '\0') && strcmp(env, "off") != 0 &&
+                           strcmp(env, "false") != 0))
+                                 ? 2
+                                 : 1;
+    }
+    return lxp_pstamp_env == 2;
+}
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "determinism/navigation/path_determinism.h"
@@ -106,7 +132,179 @@ static uint64_t lxp_precollect_us;
 #undef __finally
 #undef read_local
 #undef LONG
+static unsigned char *lxp_pstamp_late[PATH_DET_CAPACITY];
+static int lxp_pstamp_plain(unsigned char *manager) {
+    if (lxp_precollect_ok != 1 || !lx_nrw_walk_refresh() || !manager) {
+        return 0;
+    }
+    if (lxp_precollect_id_table != (const void *)world_identities ||
+        lxp_precollect_id_count != (int64_t)InterlockedCompareExchange64(&world_identity_count, 0, 0) ||
+        lxp_precollect_id_created != world_identity_generation()) {
+        lxp_precollect_ok = 0;
+        return 0;
+    }
+    unsigned char *tls = gate_tls_self();
+    if (!tls) {
+        return 0;
+    }
+    const path_det_sync_fn sync = (path_det_sync_fn)(void *)X4P(PATH_DET_SYNC);
+    const volatile uint32_t *read_bank = (const volatile uint32_t *)X4P(PATH_DET_READ_BANK);
+    uint64_t saved_time, saved_previous;
+    memcpy(&saved_time, tls + PATH_DET_TLS_TIME, 8);
+    memcpy(&saved_previous, tls + PATH_DET_TLS_PREVIOUS, 8);
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    int ok = 0;
+    double before, now;
+    memcpy(&before, &saved_time, 8);
+    sync();
+    memcpy(&now, tls + PATH_DET_TLS_TIME, 8);
+    const uint32_t bank = *read_bank;
+    if (isfinite(now) && now > before && bank <= 1) {
+        uint64_t order = 0xcbf29ce484222325ULL, stamp = order, stamped = 0, current = 0, stale = 0,
+                 restamped = 0;
+        uint64_t now_bits = 0;
+        memcpy(&now_bits, &now, 8);
+        lxp_pstamp_now = now;
+        lxp_pstamp_bank = bank;
+        lxp_pstamp_late_count = 0;
+        const unsigned count = lxp_precollect_count;
+        for (unsigned i = 0; i < count; i++) {
+            if (i + 24 < count) {
+                unsigned char *ahead = path_det_items[i + 24].controller;
+                __builtin_prefetch(ahead);
+                __builtin_prefetch(ahead + 0xc0, 1);
+            }
+            if (i + 12 < count) {
+                unsigned char *ahead = path_det_items[i + 12].controller;
+                unsigned char *state = *(unsigned char **)(ahead + PATH_DET_NAV_STATE),
+                              *entry = *(unsigned char **)(ahead + PATH_DET_NAV_TRANSITIONS);
+                if (state) {
+                    __builtin_prefetch(state + (size_t)bank * PATH_DET_STATE_STRIDE + PATH_DET_STATE_EVENT);
+                }
+                if (entry) {
+                    __builtin_prefetch(entry + (size_t)bank * 16u);
+                }
+            }
+            unsigned char *c = path_det_items[i].controller;
+            const uint32_t cursor = *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK);
+            uint64_t when = now_bits;
+            uint32_t relation = 0;
+            if (cursor == bank) {
+                memcpy(&when, c + 0xc0, 8);
+                if (path_det_restamp && when != now_bits) {
+                    memcpy(c + 0xc0, &now_bits, 8);
+                    when = now_bits;
+                    ++restamped;
+                }
+                ++current;
+            } else {
+                double held;
+                memcpy(&held, c + 0xc0, 8);
+                if (!(now > held)) {
+                    memcpy(&when, &held, 8);
+                    relation = cursor == 2 ? 2 : 1;
+                    ++stale;
+                } else {
+                    unsigned char *state = *(unsigned char **)(c + PATH_DET_NAV_STATE),
+                                  *entries = *(unsigned char **)(c + PATH_DET_NAV_TRANSITIONS);
+                    int plain = 0;
+                    if (state && entries) {
+                        uint64_t pending;
+                        memcpy(&pending, entries + (size_t)bank * 16u, 8);
+                        if (!pending) {
+                            const unsigned char *bs = state + (size_t)bank * PATH_DET_STATE_STRIDE;
+                            double eta;
+                            memcpy(&eta, bs + PATH_DET_STATE_EVENT, 8);
+                            if (-0.9999 >= eta &&
+                                !(bs[PATH_DET_STATE_EVENT + 9] && !bs[PATH_DET_STATE_EVENT + 10])) {
+                                plain = 1;
+                            }
+                        }
+                    }
+                    if (plain) {
+                        memcpy(c + 0xc0, &now_bits, 8);
+                        *(volatile uint32_t *)(c + X4_OFF_NAVIGATION_CONTROLLER_REFRESHED_BANK) = bank;
+                    } else {
+                        lxp_pstamp_late[lxp_pstamp_late_count++] = c;
+                    }
+                    ++stamped;
+                }
+            }
+            if (path_det_items[i].klass != PATH_DET_LOCAL) {
+                order = path_det_mix(order, path_det_items[i].id);
+                stamp = path_det_mix(path_det_mix(path_det_mix(stamp, path_det_items[i].id), when), relation);
+            }
+        }
+        path_det_stamped += stamped;
+        path_det_current += current;
+        path_det_stale += stale;
+        path_det_skipped += lxp_precollect_skipped;
+        path_det_restamped += restamped;
+        path_det_players_last = path_det_walk_players;
+        path_det_players_total += path_det_walk_players;
+        path_det_order_hash = order;
+        path_det_stamp_hash = stamp;
+        memcpy(&path_det_last_time, &now, 8);
+        path_det_last_count = count;
+        path_det_last_bank = bank;
+        ++path_det_frames;
+        path_det_stage = "late";
+        ++lxp_pstamp_steps;
+        lxp_pstamp_late_sum += lxp_pstamp_late_count;
+        lxp_precollect_ok = 0;
+        ok = 1;
+    }
+    memcpy(tls + PATH_DET_TLS_TIME, &saved_time, 8);
+    memcpy(tls + PATH_DET_TLS_PREVIOUS, &saved_previous, 8);
+    QueryPerformanceCounter(&t1);
+    lxp_pstamp_plain_us = path_det_elapsed_us(t0, t1);
+    return ok;
+}
+static int lxp_pstamp_rest(void) {
+    unsigned char *tls = gate_tls_self();
+    if (!tls) {
+        path_det_stage = "tls";
+        return 0;
+    }
+    void *direct = lx_nrw_walk_refresh();
+    const path_det_refresh_fn refresh =
+            (path_det_refresh_fn)(direct ? direct : (void *)X4P(PATH_DET_REFRESH));
+    const path_det_sync_fn sync = (path_det_sync_fn)(void *)X4P(PATH_DET_SYNC);
+    uint64_t saved_time, saved_previous;
+    memcpy(&saved_time, tls + PATH_DET_TLS_TIME, 8);
+    memcpy(&saved_previous, tls + PATH_DET_TLS_PREVIOUS, 8);
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    int ok = 0;
+    double now;
+    sync();
+    memcpy(&now, tls + PATH_DET_TLS_TIME, 8);
+    if (now == lxp_pstamp_now) {
+        for (unsigned i = 0; i < lxp_pstamp_late_count; i++) {
+            refresh(lxp_pstamp_late[i]);
+        }
+        path_det_stage = "done";
+        ok = 1;
+    } else {
+        path_det_stage = "late_time";
+    }
+    memcpy(tls + PATH_DET_TLS_TIME, &saved_time, 8);
+    memcpy(tls + PATH_DET_TLS_PREVIOUS, &saved_previous, 8);
+    QueryPerformanceCounter(&t1);
+    path_det_collect_us = lxp_precollect_us > path_det_sort_us ? lxp_precollect_us - path_det_sort_us : 0;
+    path_det_refresh_us = lxp_pstamp_plain_us + path_det_elapsed_us(t0, t1);
+    path_det_total_us = lxp_precollect_us + path_det_refresh_us;
+    if (path_det_total_us > path_det_max_total_us) {
+        path_det_max_total_us = path_det_total_us;
+    }
+    return ok;
+}
 static int path_det_frame(unsigned char *manager) {
+    if (lxp_pstamp_open) {
+        lxp_pstamp_open = 0;
+        return lxp_pstamp_rest();
+    }
     void *refresh = lx_nrw_walk_refresh();
     return path_det_refresh_frame((path_det_refresh_fn)(refresh ? refresh : (void *)X4P(PATH_DET_REFRESH)),
                                   (path_det_sync_fn)(void *)X4P(PATH_DET_SYNC), manager, gate_tls_self(),
@@ -227,6 +425,9 @@ static void lxp_path_release(void *semaphore, unsigned count) {
         return;
     }
     if (valid) {
+        lxp_precollect_ok = 0;
+        lxp_pstamp_open = 0;
+        lxt_ppar_lists_reset();
         InterlockedExchange(&path_pass_open, 1);
     }
     release(semaphore, count);
@@ -247,15 +448,40 @@ static void lxp_path_release(void *semaphore, unsigned count) {
         *gate_tls_rng(base) = lockstep_seed(LX_SEED_DOMAIN, stats.issued, 0, 0, 0, 0);
         ++rng_seeds;
     }
-    /* Do NOT walk Pathing Manager batch lists concurrently during the pass: JobThreads /
-     * Pathing Manager can migrate agents between batches mid-pass, causing stage=duplicate
-     * (reason=79) or missed stamps. Always collect after the pathing join in path_det_frame. */
-    lxp_precollect_ok = 0;
+    /* Linux path_stamp stage 1: once Pathing Manager freezes batch lists & finishes lxt_id_cache
+     * updates (lxt_ppar_lists_state == 1), collect & sort the walk during the free wait window. */
+    if (lxt_ppar_wait_installed && lxp_pstamp_enabled() && (path_det_mask & PATH_DET_REFRESH_BIT) &&
+        !path_det_early_every && stats.active) {
+        if (lxt_ppar_lists_wait() == 1) {
+            LARGE_INTEGER pc0, pc1;
+            QueryPerformanceCounter(&pc0);
+            const uint64_t unmapped_before = path_det_unmapped;
+            const uint64_t created_before = path_det_created;
+            path_det_cursor_after = lxt_ppar_cursor_after;
+            const int made = path_det_collect(manager, X4P(PATH_DET_NAV_VTABLE), &lxp_precollect_count,
+                                              &lxp_precollect_skipped);
+            path_det_cursor_after = NULL;
+            QueryPerformanceCounter(&pc1);
+            lxp_precollect_us = path_det_elapsed_us(pc0, pc1);
+            if (made == 1) {
+                lxp_precollect_ok = 1;
+                lxp_precollect_id_table = path_det_id_table;
+                lxp_precollect_id_count = (int64_t)path_det_id_count;
+                lxp_precollect_id_created = path_det_id_created;
+                ++lxp_pstamp_lists;
+            } else {
+                path_det_unmapped = unmapped_before;
+                path_det_created = created_before;
+                lxp_precollect_ok = 0;
+            }
+        }
+    }
     /* The pass is done when its token arrives; replace exactly that token for the engine's join. */
     unsigned char *done = manager + LXP_DONE_SEMAPHORE;
     int waited = ((lxp_timed_wait_fn)(void *)LX(LX_SEM_TIMED_WAIT_VA))(done, LXP_JOIN_TIMEOUT_MS);
     lxg_hold_end();
     if (!waited) {
+        lxp_precollect_ok = 0;
         lxg_after_join();
         finish(23);
         return;
@@ -263,6 +489,7 @@ static void lxp_path_release(void *semaphore, unsigned count) {
     uint32_t prior;
     memcpy(&prior, done + LXP_SEM_COUNT, 4);
     if (prior) {
+        lxp_precollect_ok = 0;
         lxg_after_join();
         finish(24);
         return;
@@ -270,6 +497,11 @@ static void lxp_path_release(void *semaphore, unsigned count) {
     release(done, 1);
     ++path_joins;
     InterlockedExchange(&path_pass_open, 0);
+    /* Linux path_stamp stage 2: apply plain controller stamps right after Pathing joins (while
+     * Gravidar may still be finishing in parallel), deferring only event-posting refreshes. */
+    if (lxp_precollect_ok == 1 && (path_det_mask & PATH_DET_REFRESH_BIT) && stats.active) {
+        lxp_pstamp_open = lxp_pstamp_plain(manager);
+    }
     lxg_after_join();
     /* Before anything flushes events: wait for late batch command-list splices. */
     if (InterlockedCompareExchange(&tsnap_active, 0, 0) && stats.active && !tsnap_after_join(manager)) {

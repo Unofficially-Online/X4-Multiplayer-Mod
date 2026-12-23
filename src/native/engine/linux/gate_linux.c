@@ -424,6 +424,7 @@ static int lx_pslot_installed, lx_pslot_restored;
 static void lx_render_rng_restore(void);
 static int lx_rrng_installed;
 /* Headless parked host draw-skip (gate_parked.h, included below). */
+static void *lx_probe_lua_state;
 static int lx_park_step(uint64_t tick);
 static int lx_park_check(void);
 static int lx_park_restore(void);
@@ -434,6 +435,15 @@ static void lx_jolt_yield_lower_slack(void);
 static int lx_jolt_yield_restore(void);
 static void lx_cpref_ensure(void);
 static int lx_cpref_restore(void);
+/* Fast scope tracking (gate_scope_fast.h, included after gate_ui_replay.h). */
+static int lx_scope_fast_enabled(void);
+static void lx_scope_fast_ensure(void);
+static int lx_scope_fast_restore(void);
+static int lx_scope_ui_tracked(void);
+static int lx_scope_ui_active(void);
+static uint64_t lx_scope_ul_spared, lx_scope_ul_verified;
+static uint64_t lx_scope_view_spared, lx_scope_view_verified;
+static uint64_t lx_scope_rid_spared, lx_scope_rid_verified;
 /* Human ship flight controls (gate_pilot_inputs.h, included below). */
 static int lx_pilot_owned(void);
 static void lx_pilot_restore(void);
@@ -1272,6 +1282,9 @@ static void finish(unsigned reason) {
     if (!lx_cpref_restore()) {
         stats.restored = 0;
     }
+    if (!lx_scope_fast_restore()) {
+        stats.restored = 0;
+    }
     lx_oos_restore();
 #ifdef X4_RUST_BRIDGE
     if (!x4perf_restore_all()) {
@@ -2014,6 +2027,7 @@ static void gate_tick(void *frame, unsigned char loading) {
     if (stats.active && boot_phase == 3) {
         lx_jolt_yield_ensure();
         lx_cpref_ensure();
+        lx_scope_fast_ensure();
         lx_oos_ensure_installed();
     }
     gate_original_once(frame, loading);
@@ -2302,6 +2316,7 @@ static int lua_start(lua_State *L) {
 #include "gate_spline_phase.h"
 #include "gate_weave_phase.h"
 #include "gate_ui_replay.h"
+#include "gate_scope_fast.h"
 #include "gate_nav_local_hold.h"
 #include "gate_ship_sound_rng.h"
 #include "gate_present_rng.h"
@@ -2920,6 +2935,7 @@ static int lua_verify_stage(lua_State *L) {
 /* X4 removes ffi.load. Lua 5.1 module ABI resolved from X4's own LuaJIT
  * (libluajit-5.1.so.2, linked by the executable, so in the global scope). */
 GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
+    lx_probe_lua_state = (void *)L;
 #define RESOLVE(name)                              \
     p_##name = (void *)dlsym(RTLD_DEFAULT, #name); \
     if (!p_##name)                                 \
@@ -3358,6 +3374,10 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(gravidar_key_status);
     METHOD(gravidar_overlap);
     METHOD(gravidar_overlap_status);
+    METHOD(radar_walk);
+    METHOD(radar_walk_status);
+    METHOD(radar_warm);
+    METHOD(radar_warm_status);
     METHOD(oos_stride_status);
     METHOD(gravidar);
     METHOD(ai_schedule);
@@ -3369,6 +3389,8 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(travel_snapshot_status);
     METHOD(travel_determinism);
     METHOD(travel_determinism_status);
+    METHOD(path_pass_status);
+    METHOD(scope_fast_status);
     METHOD(runtime_ids);
     METHOD(runtime_ids_status);
     METHOD(runtime_ids_word);
