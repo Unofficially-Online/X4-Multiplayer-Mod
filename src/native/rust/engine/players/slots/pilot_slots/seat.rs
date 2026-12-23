@@ -283,12 +283,6 @@ pub fn seat_room(k: u32, room: Address) -> bool {
     true
 }
 
-/// Whether a seat populates the slot's controlled-object vector: an untaken on-foot board/start
-/// (spacesuit return or saved-on-foot) never claims ship control so a hired NPC pilot keeps the helm.
-fn sets_controlled_vector(untaken: bool, helm_board: bool) -> bool {
-    !(untaken && helm_board)
-}
-
 /// Slot k seated in `ship` (C's pslot_seat_ship): X4's take of the controls in slot k's scope, C_k checked,
 /// its own vtable; without a take (the untaken seat) the seat as the docked seat leaves it. False on failure.
 pub fn seat_ship(k: u32, ship: Address) -> bool {
@@ -338,14 +332,7 @@ pub fn seat_ship(k: u32, ship: Address) -> bool {
     }
     let post_index = u32::try_from(index).unwrap_or(0);
     c_api::record_post_set(s, post_index);
-    // An untaken on-foot board/start (spacesuit return or saved-on-foot) never takes ship controls;
-    // leave the player's controlled-object entry empty so a hired NPC pilot keeps control of the ship.
-    let controlled = if sets_controlled_vector(untaken, c_api::helm_board() != 0) {
-        ship
-    } else {
-        Address::NULL
-    };
-    c_api::record_vector(s, post_index).store_plain(controlled);
+    c_api::record_vector(s, post_index).store_plain(ship);
     c_api::record_ship_set(s, ship);
     c_api::record_room_set(s, room);
     c_api::record_walk_room_set(s, Address::NULL);
@@ -528,17 +515,4 @@ pub fn enroll_late(tick: u64, take: u64) -> bool {
         }
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sets_controlled_vector;
-
-    #[test]
-    fn on_foot_board_does_not_claim_controlled_vector() {
-        assert!(sets_controlled_vector(false, false));
-        assert!(sets_controlled_vector(true, false));
-        assert!(sets_controlled_vector(false, true));
-        assert!(!sets_controlled_vector(true, true));
-    }
 }

@@ -1556,6 +1556,8 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             test_ptele_ids[4] = 0x22fcc2u;
             test_ptele_objects[4] = bridge;
             (void)pdeath_take_events();
+            const int vector_was = pslot_vector_on;
+            pslot_vector_on = 1;
             for (unsigned pass = 0; pass < 2; pass++) { /* the room gone, then there */
                 assert(pslot_release(2) && !x->seated);
                 pfslots[2].walking = 0;
@@ -1565,10 +1567,22 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                 pilot_slots[1].renewed = 1;
                 pstart[2] = pass ? foot : gone;
                 assert(pslot_seat(2) && x->seated && x->docked && !x->controller && !x->walking &&
-                       !phelm_board && !pfbody_seat_ok(2));
+                       !phelm_board && !pfbody_seat_ok(2) && x->vector[x->post] == test_ptele_home[0]);
+                /* Regression (R-FVVT): saved-on-foot untaken seat keeps s->vector[s->post] == s->ship until
+                 * pstart_pass stands slot 2 up at pilot_start + PSTART_LAG, so GetPlayerOccupiedShipID
+                 * (pres_start at pilot_start) and pslot_post_diag see the occupied ship (no reason=162 / pq_miss=0xc). */
+                {
+                    unsigned char **vec_begin = NULL, **vec_end = NULL, *first = NULL;
+                    memcpy(&vec_begin, P2 + X4_OFF_ENTITY_OCCUPIED_BEGIN, 8);
+                    memcpy(&vec_end, P2 + X4_OFF_ENTITY_OCCUPIED_END, 8);
+                    for (unsigned char **vp = vec_begin; vp && vp < vec_end && !first; vp++) {
+                        first = *vp;
+                    }
+                    assert(first == test_ptele_home[0]);
+                }
                 assert(pfslot_undocked() && x->docked && !x->controller);
                 assert(pstart_pass(2, pilot_start + PSTART_LAG - 1) && !x->walking &&
-                       pstart[2].kind == PSTART_FOOT);
+                       pstart[2].kind == PSTART_FOOT && x->vector[x->post] == test_ptele_home[0]);
                 if (pass) {
                     test_ptele_start_refusal();
                 }
@@ -1588,15 +1602,17 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                 const char *e = pdeath_take_events();
                 if (!pass) {
                     assert(e && strstr(e, "nostart:2") && !x->walking && x->docked &&
-                           !test_ptele_room_count && x->ship == test_ptele_home[0]);
+                           !test_ptele_room_count && x->ship == test_ptele_home[0] &&
+                           x->vector[x->post] == test_ptele_home[0]);
                     continue;
                 }
                 assert(e && strstr(e, "board:2") && x->walking && pfslots[2].walking && !x->docked &&
-                       !x->controller && x->ship == test_ptele_home[0]);
+                       !x->controller && x->ship == test_ptele_home[0] && x->vector[x->post] == NULL);
                 assert(x->walk_room == bridge && pslot_at(x) == bridge && *(void **)(P2 + 0x70) == bridge &&
                        test_ptele_room_count == 1 && test_ptele_room_calls[0].self == P2 &&
                        test_ptele_room_calls[0].room == bridge && test_ptele_room_calls[0].scope == 2);
             }
+            pslot_vector_on = vector_was;
             assert(pstart_pass(2, pilot_start + PSTART_LAG + 1) && x->walking); /* nothing more */
             /* At a post aboard: on foot there, then at that post of the ship around it in the same step (its own ship stays its
              * ship); a post this X4 does not have, the pilot's, or a ship of another faction: it stands there. */

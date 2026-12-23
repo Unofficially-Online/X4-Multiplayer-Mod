@@ -262,6 +262,8 @@ x4::c_api! {
         fn slot_room(k: c_uint) -> Address = "pslots[k].room";
         fn set_walk_room(k: c_uint, room: Address) = "(void)(pslots[k].walk_room = room)";
         fn clear_slot_post(k: c_uint) = "(void)(pslots[k].docked = 0, pslots[k].at_post = 0, pslots[k].aboard = NULL)";
+        fn clear_seat_vector(k: c_uint) =
+            "(void)(pslots[k].post < PSLOT_VEC_MAX - 1 ? (pslots[k].vector[pslots[k].post] = NULL) : NULL)";
         fn slot_at(k: c_uint) -> Address = "pslot_at(&pslots[k])";
         fn slot_ship_dying(k: c_uint) -> c_int = "pslot_ship_dying(&pslots[k])";
         fn slot_dead(k: c_uint) -> c_int = "pilot_slots[k - 1].dead != 0";

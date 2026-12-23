@@ -95,11 +95,16 @@ static int ptele_board(unsigned k) {
     } else if (!pvehk_seat_room(k, room, "board")) {
         return 0;
     }
-    /* Clear the transient docked/post flags before entering slot k's scope so pslot_post_enter_cell
-     * does not claim the ship's pilot post while the hired NPC captain occupies the pilot chair. */
+    /* Clear the transient docked/post flags and controlled-object entry before entering slot k's scope so
+     * pslot_post_enter_cell does not claim the ship's pilot post and the boarding player never claims ship
+     * controls while a hired NPC captain occupies the pilot chair. (Saved-on-foot starts keep the vector
+     * populated through pres_start at pilot_start and clear it inside pfslot_stand at pilot_start+PSTART_LAG.) */
     x->docked = 0;
     x->at_post = 0;
     x->aboard = NULL;
+    if (x->post < PSLOT_VEC_MAX - 1) {
+        x->vector[x->post] = NULL;
+    }
     if (!pslot_enter(k)) {
         pdeath_why = "board_scope";
         return 0;

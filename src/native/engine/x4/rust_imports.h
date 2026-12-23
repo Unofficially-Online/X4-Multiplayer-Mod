@@ -18461,6 +18461,11 @@ X4_API void x4ptele_c_clear_slot_post(unsigned k) {
     (void)k;
     (void)(pslots[k].docked = 0, pslots[k].at_post = 0, pslots[k].aboard = NULL);
 }
+X4_API void x4ptele_c_clear_seat_vector(unsigned k);
+X4_API void x4ptele_c_clear_seat_vector(unsigned k) {
+    (void)k;
+    (void)(pslots[k].post < PSLOT_VEC_MAX - 1 ? (pslots[k].vector[pslots[k].post] = NULL) : NULL);
+}
 X4_API unsigned char *x4ptele_c_slot_at(unsigned k);
 X4_API unsigned char *x4ptele_c_slot_at(unsigned k) {
     (void)k;
@@ -44222,10 +44227,6 @@ X4_API int x4pslot_c_helm_flush(unsigned k);
 X4_API int x4pslot_c_helm_flush(unsigned k) {
     (void)k;
     return phelm_flush(k);
-}
-X4_API int x4pslot_c_helm_board(void);
-X4_API int x4pslot_c_helm_board(void) {
-    return phelm_board;
 }
 X4_API void x4pslot_c_helm_board_set(int on);
 X4_API void x4pslot_c_helm_board_set(int on) {
