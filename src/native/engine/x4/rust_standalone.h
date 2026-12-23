@@ -46225,14 +46225,8 @@ void x4pdeath_c_held(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
-void x4pdeath_c_held_allowed(void);
-void x4pdeath_c_held_allowed(void) {
-    __builtin_trap();
-}
-#endif
-#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
-void x4pdeath_c_held_first(void);
-void x4pdeath_c_held_first(void) {
+void x4pdeath_c_held_handlers_ok(void);
+void x4pdeath_c_held_handlers_ok(void) {
     __builtin_trap();
 }
 #endif
@@ -46245,12 +46239,6 @@ void x4pdeath_c_held_id(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_held_kind(void);
 void x4pdeath_c_held_kind(void) {
-    __builtin_trap();
-}
-#endif
-#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
-void x4pdeath_c_held_next(void);
-void x4pdeath_c_held_next(void) {
     __builtin_trap();
 }
 #endif

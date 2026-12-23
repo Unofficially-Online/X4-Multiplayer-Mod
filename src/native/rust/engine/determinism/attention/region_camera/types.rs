@@ -74,8 +74,12 @@ pub mod call {
     pub const ACTIVATE: u32 = 14;
     /// The lane build's objects with cached waypoints (C's RC_COLLECT_CALL).
     pub const COLLECT: u32 = 17;
-    /// First of ten Mass Traffic simulation 0x3dde10 calls (UpdateObject, MemberGetPlace, BuildLanes; C's RC_TRAFFIC_REL_CALL).
+    /// First of sixteen Mass Traffic simulation 0x3dde10 calls (UpdateObject, MemberGetPlace, BuildLanes; C's RC_TRAFFIC_REL_CALL).
     pub const TRAFFIC_REL: u32 = 75;
+    /// First of five BuildLanes 0x8b04f0 waypoint filter calls (0x8aff80, 0x8b38b0 x2, 0x8b4140 x2; C's RC_MT_WP_FILTER_CALL).
+    pub const MT_WP_FILTER: u32 = 91;
+    /// First of three BuildLanes 0x8b38b0 0x966d90 waypoint map emplace calls (C's RC_MT_WP_EMPLACE_CALL).
+    pub const MT_WP_EMPLACE: u32 = 96;
 }
 
 /// Camera mode using the latched views (C's RC_VIEW).
@@ -239,7 +243,7 @@ pub const SHADOW2: usize = 2048;
 /// Second pair of stand-in cameras (RC_CAMERAS2).
 pub const CAMERAS2: usize = 12288;
 /// Call sites checked for ownership (RC_CALLS).
-pub const CALLS: u32 = 91;
+pub const CALLS: u32 = 99;
 /// Jump sites checked for ownership (RC_JUMPS).
 pub const JUMPS: u32 = 10;
 
@@ -263,15 +267,15 @@ pub const INSTALL_WAITS: u64 = 600;
 /// Effect settings shadow on the stand-in page.
 pub const SETTINGS_SHADOW: usize = 0x40;
 /// Policy thunks start here on the stub page.
-pub const THUNKS: usize = 0xc00;
+pub const THUNKS: usize = 0xd00;
 /// Jump thunks follow the policy thunks.
-pub const JUMP_STUBS: usize = 0x1300;
+pub const JUMP_STUBS: usize = 0x1400;
 /// Space per call stub.
 pub const CALL_STRIDE: u32 = 0x20;
 /// Space per jump stub.
 pub const JUMP_STRIDE: u32 = 0x80;
 /// Number of ranges verified by the pin checker.
-pub const PIN_COUNT: usize = 180;
+pub const PIN_COUNT: usize = 187;
 
 /// Size in bytes of the shared data page.
 pub const PAGE_SIZE: usize = 0x16000;
@@ -393,4 +397,16 @@ pub struct FsCell {
     pub z: u32,
     /// The store that owns the cell (-1: none yet).
     pub owner: i32,
+}
+
+/// Return slot of X4's 0x966d90 waypoint RB-tree emplace (C's rc_mt_emplace_result_t).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MtEmplaceResult {
+    /// Found or newly inserted RB-tree node pointer.
+    pub node: Opaque,
+    /// Non-zero when a new node was inserted, zero when an equal key already existed.
+    pub inserted: u8,
+    /// Trailing ABI padding (16-byte return slot).
+    pub pad: [u8; 7],
 }

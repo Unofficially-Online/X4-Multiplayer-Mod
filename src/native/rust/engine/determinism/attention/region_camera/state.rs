@@ -16,7 +16,7 @@ use super::highway::highway_rows_log::HwRow;
 use super::stores::store_cells_count::FsCell;
 use super::types::{
     AreaActivateFn, AreaTransformFn, CALLS, EFFECT_ROWS, FILL_ENTRIES, FS_LISTED, HWROW_RING, JUMPS,
-    PICK_ROWS, PROBE_SITES, SHAPE_KEYS, SITES, STANDINS, stop,
+    MtEmplaceResult, PICK_ROWS, PROBE_SITES, SHAPE_KEYS, SITES, STANDINS, stop,
 };
 
 /// X4's camera offset of an effect (C's rc_effect_native's type: 0x9fcb90).
@@ -33,6 +33,16 @@ pub type CollectFn = extern "C" fn(Opaque, *mut Opaque) -> Opaque;
 pub type LaneCameraFn = extern "C" fn(Opaque, *mut f32, Opaque) -> Opaque;
 /// X4's published-cache relative transform 0x3dde10(component, out, target_space, flag) (C's rc_traffic_rel_fn).
 pub type TrafficRelFn = extern "C" fn(Opaque, *mut f32, Opaque, u8) -> Opaque;
+/// X4's BuildLanes waypoint filter 0x8b04f0(traffic, wp_vec) (C's rc_mt_wp_filter_fn).
+pub type MtWpFilterFn = extern "C" fn(Opaque, *mut Opaque);
+/// X4's BuildLanes 0x8b38b0 waypoint RB-tree emplace 0x966d90(tree, out, hint, wp) (C's rc_mt_wp_emplace_fn).
+pub type MtWpEmplaceFn = extern "C" fn(Opaque, *mut MtEmplaceResult, Opaque, *const c_void) -> *mut MtEmplaceResult;
+/// X4's BuildLanes 0x8b38b0 waypoint RB-tree node allocator 0xd03d0(tree) (C's rc_mt_wp_alloc_fn).
+pub type MtWpAllocFn = extern "C" fn(Opaque) -> Opaque;
+/// X4's BuildLanes 0x8b38b0 waypoint RB-tree node value constructor 0x96aa80(at, wp) (C's rc_mt_wp_construct_fn).
+pub type MtWpConstructFn = extern "C" fn(Opaque, *const c_void);
+/// X4's red-black tree insert rebalance leaf 0xb32e0(node) (C's rc_mt_rbtree_rebalance_fn).
+pub type MtRbtreeRebalanceFn = extern "C" fn(Opaque);
 
 /// X4's GetTransformRelativeTo(self, out PosRot, time, ancestor, 0) (C's rc_gtr_fn).
 pub type GtrFn = extern "C" fn(Opaque, *mut f32, f64, Opaque, u8);
@@ -146,6 +156,16 @@ pub struct State {
     pub lane_camera_native: Cell<Option<LaneCameraFn>>,
     /// Tests only: 0x3dde10 in place of X4's at Mass Traffic simulation sites (C's rc_traffic_rel_native).
     pub traffic_rel_native: Cell<Option<TrafficRelFn>>,
+    /// Tests only: 0x8b04f0 in place of X4's at BuildLanes waypoint filter sites (C's rc_mt_wp_filter_native).
+    pub mt_wp_filter_native: Cell<Option<MtWpFilterFn>>,
+    /// Tests only: 0x966d90 in place of X4's at BuildLanes 0x8b38b0 emplace sites (C's rc_mt_wp_emplace_native).
+    pub mt_wp_emplace_native: Cell<Option<MtWpEmplaceFn>>,
+    /// Tests only: 0xd03d0 node allocator in place of X4's (C's rc_mt_wp_alloc_native).
+    pub mt_wp_alloc_native: Cell<Option<MtWpAllocFn>>,
+    /// Tests only: 0x96aa80 node value constructor in place of X4's (C's rc_mt_wp_construct_native).
+    pub mt_wp_construct_native: Cell<Option<MtWpConstructFn>>,
+    /// Tests only: 0xb32e0 RB-tree rebalance leaf in place of X4's (C's rc_mt_rbtree_rebalance_native).
+    pub mt_rbtree_rebalance_native: Cell<Option<MtRbtreeRebalanceFn>>,
     /// field_fill 'views' (every view point; C's rc_fill_views).
     pub fill_views: Cell<i32>,
     /// Field::vfunc10 in progress with view point 1 in a highway (C's rc_fv_highway).
@@ -425,6 +445,11 @@ pub static STATE: State = State {
     collect_native: Cell::new(None),
     lane_camera_native: Cell::new(None),
     traffic_rel_native: Cell::new(None),
+    mt_wp_filter_native: Cell::new(None),
+    mt_wp_emplace_native: Cell::new(None),
+    mt_wp_alloc_native: Cell::new(None),
+    mt_wp_construct_native: Cell::new(None),
+    mt_rbtree_rebalance_native: Cell::new(None),
     fill_views: Cell::new(0),
     fv_highway: Cell::new(0),
     fv_thread: Cell::new(0),

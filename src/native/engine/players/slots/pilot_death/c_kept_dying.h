@@ -20,13 +20,11 @@ static int pdeath_release_held(void) {
                 continue;
             }
             unsigned which = kind ? PSTK_RANGE : PSTK_STATE;
-            pnat_node *upper = NULL, *n = pnat_first((pnat_node *)(map + 0x40 * which), (int)id, &upper);
-            for (; n && n != upper; n = pnat_next(n)) {
-                if (!pstk_handler_ok(n->handler)) {
-                    return 0;
-                }
+            const pstk_event release = {(unsigned char)which, (uint16_t)id, 0};
+            if (!pstk_replay_handlers_ok(map, &release)) {
+                return 0;
             }
-            pstk_walk(map + 0x40 * which, which, (int)id, 0);
+            pstk_replay_walk(map + 0x40 * which, which, (int)id, 0);
             pdeath_held[kind][id] = 0;
         }
     }

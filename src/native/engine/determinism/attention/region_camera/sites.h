@@ -165,7 +165,15 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {0x8b044eu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b02f0/0x8b033b */
         {0x8b399cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes callee 0x8b38b0 */
         {0x8bd61eu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* MassTraffic network 0x8bd540 */
-        {0x8bf714u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* MassTraffic ship-lane 0x8bf570 */
+        {0x8bf714u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* MassTraffic ship-lane 0x8bf570 */
+        {0x8b0276u, 0x8b04f0u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes CollectWaypoints 0x8aff80 filter */
+        {0x8b3a3fu, 0x8b04f0u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 out-waypoints filter */
+        {0x8b3a4cu, 0x8b04f0u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 in-waypoints filter */
+        {0x8b45ebu, 0x8b04f0u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b4140 waypoints A filter */
+        {0x8b45f7u, 0x8b04f0u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b4140 waypoints B filter */
+        {0x8b3acau, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 in-map emplace */
+        {0x8b3bceu, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 out-map insert */
+        {0x8b3c9au, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* BuildLanes 0x8b38b0 out-map lookup */
 /* Jumps (7-byte instructions replaced by jmp rel32 + 66 90 into a thunk that resumes at a later address). */
 static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {0x78854au,
@@ -601,7 +609,22 @@ static const rc_pin_t rc_pins[RC_PINS] = {
         {0x8bd5eeu, 0x3au, RC_POLICY RC_PADS_ZERO,
          "c1a0d03bcdd54f93ff2d5dd59f3696640e9f8459bcec8375b4a0cd8fdabe4891"},
         {0x8bf6e9u, 0x38u, RC_POLICY RC_PADS_ZERO,
-         "a9bb2841794f4d18a96d392994e8f9b20bb96574cb12f0652df766717cf4cc05"}};
+         "a9bb2841794f4d18a96d392994e8f9b20bb96574cb12f0652df766717cf4cc05"},
+        /* BuildLanes deterministic waypoint ordering: 0x8b04f0 filter sites + 0x8b38b0 0x966d90 RB-tree emplace + helpers. */
+        {0x8b0240u, 0x40u, RC_POLICY RC_PADS_ZERO,
+         "47353a11018fee010740fa57d9bc05e00106648aa7cb5bd52f96b35ed4c00e25"},
+        {0x8b3a37u, 0x279u, RC_POLICY RC_PADS_ZERO,
+         "d51aacaa68528b6f968a8f4b910a68c468bb212347cfdc658825d80fa476b24e"},
+        {0x8b45d0u, 0x40u, RC_POLICY RC_PADS_ZERO,
+         "68e9e2891aaaedef9f43383546c6d90650c7858ef9290fc8e6928c8c502ccda2"},
+        {0xd03d0u, 0x100u, RC_POLICY RC_PADS_ZERO,
+         "087833b9304951e24152113482a6ea6117d5aaad5571a490945efd16fde11e67"},
+        {0x96aa80u, 0xb0u, RC_POLICY RC_PADS_ZERO,
+         "f0e77d1505052472e455f863d6d2075a49bc652de5684490ed7eb1c6d75f4e1a"},
+        {0xb32e0u, 0x60u, RC_POLICY RC_PADS_ZERO,
+         "6d300b99dbcc926a081db5fdb5c887f07e6fcf0b26418ea7f2a7dd56c730f9fd"},
+        {0x966d90u, 0x60u, RC_POLICY RC_PADS_ZERO,
+         "c7616a7ee0af8958b68989535573d1c65caaa6e4c5036c189fa9e556776734f4"}};
 static const char *const rc_group_names[RC_GROUPS] = {
         "region",        "fields",       "traffic",       "effects",       "effect_rows", "highway",
         "scenes",        "context",      "policy",        "shape_refresh", "mining",      "xs_detail",

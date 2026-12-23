@@ -56353,29 +56353,19 @@ X4_API uint8_t x4pdeath_c_held(unsigned row, unsigned id) {
     (void)id;
     return pdeath_held[row][id];
 }
-X4_API pnat_node *x4pdeath_c_held_first(unsigned char *header, int id, pnat_node **upper);
-X4_API pnat_node *x4pdeath_c_held_first(unsigned char *header, int id, pnat_node **upper) {
-    (void)header;
+X4_API int x4pdeath_c_held_handlers_ok(unsigned char *map, unsigned kind, unsigned id);
+X4_API int x4pdeath_c_held_handlers_ok(unsigned char *map, unsigned kind, unsigned id) {
+    (void)map;
+    (void)kind;
     (void)id;
-    (void)upper;
-    return pnat_first((pnat_node *)header, id, upper);
-}
-X4_API int x4pdeath_c_held_allowed(pnat_node *node);
-X4_API int x4pdeath_c_held_allowed(pnat_node *node) {
-    (void)node;
-    return pstk_handler_ok(node->handler);
-}
-X4_API pnat_node *x4pdeath_c_held_next(pnat_node *node);
-X4_API pnat_node *x4pdeath_c_held_next(pnat_node *node) {
-    (void)node;
-    return pnat_next(node);
+    return pstk_replay_handlers_ok((unsigned char *)map, &(const pstk_event){(unsigned char)kind, (uint16_t)id, 0});
 }
 X4_API void x4pdeath_c_held_release(unsigned char *header, unsigned kind, int id);
 X4_API void x4pdeath_c_held_release(unsigned char *header, unsigned kind, int id) {
     (void)header;
     (void)kind;
     (void)id;
-    pstk_walk(header, kind, id, 0);
+    pstk_replay_walk(header, kind, id, 0);
 }
 X4_API unsigned char *x4pdeath_c_find_ship(uint64_t id);
 X4_API unsigned char *x4pdeath_c_find_ship(uint64_t id) {

@@ -42,10 +42,11 @@ use super::standin_answers_get::SceneAnswer;
 use super::standins_locate::{MANAGERS, PAIRS, SHADOWS};
 pub use super::standins_locate::{k_cameras, k_manager, k_shadow};
 use super::state::{
-    ActivateFn, BoundsFn, CollectFn, EffectFn, GetOffsetFn, GtrFn, HwSetFn, LaneCameraFn, PARTS, PICK_RING,
-    PoseAtFn, ProbeDistanceFn, ProbeOffsetFn, ProbeVectorFn, ProbeWalkFn, RC_CALLS, RC_JUMPS, RC_PICK_ROWS,
-    RC_PROBE_SITES, RC_SITES, RandFn, RsimAncestorFn, RsimDistanceFn, RsimPositionFn, SHAPE_KEY_TABLE, STATE,
-    TrafficRelFn, XsDistanceFn, XsExternalFn, XsTargetFn, ZoneTestFn,
+    ActivateFn, BoundsFn, CollectFn, EffectFn, GetOffsetFn, GtrFn, HwSetFn, LaneCameraFn, MtRbtreeRebalanceFn,
+    MtWpAllocFn, MtWpConstructFn, MtWpEmplaceFn, MtWpFilterFn, PARTS, PICK_RING, PoseAtFn, ProbeDistanceFn,
+    ProbeOffsetFn, ProbeVectorFn, ProbeWalkFn, RC_CALLS, RC_JUMPS, RC_PICK_ROWS, RC_PROBE_SITES, RC_SITES,
+    RandFn, RsimAncestorFn, RsimDistanceFn, RsimPositionFn, SHAPE_KEY_TABLE, STATE, TrafficRelFn, XsDistanceFn,
+    XsExternalFn, XsTargetFn, ZoneTestFn,
 };
 use super::status;
 use super::stores::cell_generations_filter::Generation;
@@ -64,10 +65,10 @@ use super::types::{
     FILL_AREA_DOMAIN, FILL_DOMAIN, FILL_ENTRIES, FILL_REFRESH_CALL, FILL_YIELD_CALL, FILL_YIELD_DOMAIN,
     FS_CELLS, FS_EXCLUDE_CALL, FS_GENERATE_CALL, FS_REMOVED_CALL, FS_RETURN_CALL, FS_RUN_CALL,
     FS_STORE_BYTES, FV_FAR, FV_GTR_CALL, FV_OFFSET_CALL, HWROW_CALL, HWROW_RING, MANAGER, MANAGER2,
-    PLAYER_IN_UNIVERSE, POSE_DEPTH, PROBE_CALL, PROBE_SITES, RSIM_CLUSTER_CALL, RSIM_EFFECT_CALL,
-    RSIM_POSITION_CALL, RSIM_SECTOR_CALL, SHADOW, SHAPE_INTERVAL_CALL, SHAPE_KEYS, SHAPE_RNG_DOMAIN,
-    SHAPE_UPDATE_CALL, SITES, SOUND_CALL, STANDINS, THUNK_SIZE, XS_DISTANCE_CALL, XS_EXTERNAL_CALL,
-    XS_TARGET_CALL, YieldCtx, call, group, object, row_group, slot,
+    MtEmplaceResult, PLAYER_IN_UNIVERSE, POSE_DEPTH, PROBE_CALL, PROBE_SITES, RSIM_CLUSTER_CALL,
+    RSIM_EFFECT_CALL, RSIM_POSITION_CALL, RSIM_SECTOR_CALL, SHADOW, SHAPE_INTERVAL_CALL, SHAPE_KEYS,
+    SHAPE_RNG_DOMAIN, SHAPE_UPDATE_CALL, SITES, SOUND_CALL, STANDINS, THUNK_SIZE, XS_DISTANCE_CALL,
+    XS_EXTERNAL_CALL, XS_TARGET_CALL, YieldCtx, call, group, object, row_group, slot,
 };
 use super::views::{effect_views_resolve, field_fill_apply, field_views_filter};
 use super::x4_needs::{CALL_SITES, FIELD_ADDRESSES, GROUP_NAMES, JUMP_SITES, LOADS, PINS, traffic_once};
@@ -419,6 +420,14 @@ pub fn stub_target(i: u32) -> Address {
         88 => Address::new(c_functions::rc_traffic_rel13 as *const () as usize),
         89 => Address::new(c_functions::rc_traffic_rel14 as *const () as usize),
         90 => Address::new(c_functions::rc_traffic_rel15 as *const () as usize),
+        91 => Address::new(c_functions::rc_mt_wp_filter0 as *const () as usize),
+        92 => Address::new(c_functions::rc_mt_wp_filter1 as *const () as usize),
+        93 => Address::new(c_functions::rc_mt_wp_filter2 as *const () as usize),
+        94 => Address::new(c_functions::rc_mt_wp_filter3 as *const () as usize),
+        95 => Address::new(c_functions::rc_mt_wp_filter4 as *const () as usize),
+        96 => Address::new(c_functions::rc_mt_wp_emplace0 as *const () as usize),
+        97 => Address::new(c_functions::rc_mt_wp_emplace1 as *const () as usize),
+        98 => Address::new(c_functions::rc_mt_wp_emplace2 as *const () as usize),
         _ => Address::NULL,
     }
 }
@@ -431,9 +440,9 @@ x4::c_api! {
         rc_k_shadow: [c_uint; VIEW_MAX] = SHADOWS;
         rc_k_cameras: [c_uint; VIEW_MAX] = PAIRS;
         rc_sites: [LoadSite; 26] = LOADS;
-        rc_calls: [CallSite; 91] = CALL_SITES;
+        rc_calls: [CallSite; 99] = CALL_SITES;
         rc_jumps: [JumpSite; 10] = JUMP_SITES;
-        rc_pins: [Pin; 180] = PINS;
+        rc_pins: [Pin; 187] = PINS;
         rc_group_names: [*const c_char; 26] = GROUP_NAMES;
         rc_gone: Volatile<c_long> = STATE.gone;
         rc_universe: Volatile<*mut c_void> = STATE.universe;
@@ -511,6 +520,11 @@ x4::c_api! {
         rc_collect_native: Option<extern "C" fn(Opaque, *mut Opaque) -> Opaque> = STATE.collect_native;
         rc_lane_camera_native: Option<extern "C" fn(Opaque, *mut f32, Opaque) -> Opaque> = STATE.lane_camera_native;
         rc_traffic_rel_native: Option<extern "C" fn(Opaque, *mut f32, Opaque, u8) -> Opaque> = STATE.traffic_rel_native;
+        rc_mt_wp_filter_native: Option<extern "C" fn(Opaque, *mut Opaque)> = STATE.mt_wp_filter_native;
+        rc_mt_wp_emplace_native: Option<extern "C" fn(Opaque, *mut MtEmplaceResult, Opaque, *const c_void) -> *mut MtEmplaceResult> = STATE.mt_wp_emplace_native;
+        rc_mt_wp_alloc_native: Option<extern "C" fn(Opaque) -> Opaque> = STATE.mt_wp_alloc_native;
+        rc_mt_wp_construct_native: Option<extern "C" fn(Opaque, *const c_void)> = STATE.mt_wp_construct_native;
+        rc_mt_rbtree_rebalance_native: Option<extern "C" fn(Opaque)> = STATE.mt_rbtree_rebalance_native;
         rc_fill_views: c_int = STATE.fill_views;
         rc_fv_highway: c_uint = STATE.fv_highway;
         rc_fv_thread: c_ulong = STATE.fv_thread;
@@ -716,6 +730,22 @@ x4::c_api! {
             traffic_rel(14, a, out, b, flag);
         #[hook] fn rc_traffic_rel15(a: Opaque, out: *mut f32, b: Opaque, flag: u8) -> Opaque =
             traffic_rel(15, a, out, b, flag);
+        #[hook] fn rc_mt_wp_filter0(traffic: Opaque, wp_vec: *mut Opaque) =
+            traffic_camera_resolve::mt_wp_filter(call::MT_WP_FILTER, address(traffic), Address::new(wp_vec as usize));
+        #[hook] fn rc_mt_wp_filter1(traffic: Opaque, wp_vec: *mut Opaque) =
+            traffic_camera_resolve::mt_wp_filter(call::MT_WP_FILTER + 1, address(traffic), Address::new(wp_vec as usize));
+        #[hook] fn rc_mt_wp_filter2(traffic: Opaque, wp_vec: *mut Opaque) =
+            traffic_camera_resolve::mt_wp_filter(call::MT_WP_FILTER + 2, address(traffic), Address::new(wp_vec as usize));
+        #[hook] fn rc_mt_wp_filter3(traffic: Opaque, wp_vec: *mut Opaque) =
+            traffic_camera_resolve::mt_wp_filter(call::MT_WP_FILTER + 3, address(traffic), Address::new(wp_vec as usize));
+        #[hook] fn rc_mt_wp_filter4(traffic: Opaque, wp_vec: *mut Opaque) =
+            traffic_camera_resolve::mt_wp_filter(call::MT_WP_FILTER + 4, address(traffic), Address::new(wp_vec as usize));
+        #[hook] fn rc_mt_wp_emplace0(tree: Opaque, out: *mut MtEmplaceResult, hint: Opaque, wp: *const c_void) -> *mut MtEmplaceResult =
+            traffic_camera_resolve::mt_wp_emplace(call::MT_WP_EMPLACE, address(tree), out, address(hint), Address::new(wp as usize));
+        #[hook] fn rc_mt_wp_emplace1(tree: Opaque, out: *mut MtEmplaceResult, hint: Opaque, wp: *const c_void) -> *mut MtEmplaceResult =
+            traffic_camera_resolve::mt_wp_emplace(call::MT_WP_EMPLACE + 1, address(tree), out, address(hint), Address::new(wp as usize));
+        #[hook] fn rc_mt_wp_emplace2(tree: Opaque, out: *mut MtEmplaceResult, hint: Opaque, wp: *const c_void) -> *mut MtEmplaceResult =
+            traffic_camera_resolve::mt_wp_emplace(call::MT_WP_EMPLACE + 2, address(tree), out, address(hint), Address::new(wp as usize));
         #[hook] fn rc_activate_pass(traffic: Opaque) = traffic_activation_log::activate(0, address(traffic));
         #[hook] fn rc_activate_update_a(traffic: Opaque) = traffic_activation_log::activate(1, address(traffic));
         #[hook] fn rc_activate_update_b(traffic: Opaque) = traffic_activation_log::activate(2, address(traffic));
@@ -1351,6 +1381,11 @@ x4::c_api! {
         #[c_define] RC_ACTIVATE_CALL = call::ACTIVATE;
         #[c_define] RC_COLLECT_CALL = call::COLLECT;
         #[c_define] RC_TRAFFIC_REL_CALL = call::TRAFFIC_REL;
+        #[c_define] RC_MT_WP_FILTER_CALL = call::MT_WP_FILTER;
+        #[c_define] RC_MT_WP_EMPLACE_CALL = call::MT_WP_EMPLACE;
+        #[c_define] RC_MT_WP_TREE_ALLOC = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_ALLOC.rva;
+        #[c_define] RC_MT_WP_TREE_CONSTRUCT = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT.rva;
+        #[c_define] RC_MT_RBTREE_REBALANCE = x4::data::mass_traffic::proposed::pin::RBTREE_REBALANCE.rva;
         #[c_define] RC_CAMERAS = CAMERAS;
         #[c_define] RC_EFFECT_ROW_RING = EFFECT_ROWS;
         #[c_define] RC_EFFECT_CAMERA_CALL = EFFECT_CAMERA_CALL;
@@ -1426,6 +1461,7 @@ x4::c_api! {
             mover: mover, has_pos: has_pos, has_ab: has_ab, pos: pos
         };
         #[c_typedef] type rc_fs_cell_t = FsCell { holder: holder, level: level, x: x, y: y, z: z, owner: owner };
+        #[c_typedef] type rc_mt_emplace_result_t = MtEmplaceResult { node: node, inserted: inserted, pad: pad };
     }
 }
 
@@ -1721,6 +1757,60 @@ pub fn call_native_traffic_rel(stub: u32, a: Address, out: Address, b: Address, 
         .unwrap_or_else(|| call_target(stub).as_c_fn().expect("rc_calls[RC_TRAFFIC_REL_CALL..]"));
     let answer = native(Opaque::of_value(a.value()), out.as_c().cast(), Opaque::of_value(b.value()), flag);
     address(answer)
+}
+
+/// X4's BuildLanes 0x8b04f0 waypoint filter behind stub `stub` (the test's stand-in first; calls 91..95).
+pub fn call_native_mt_wp_filter(stub: u32, traffic: Address, wp_vec: Address) {
+    let native: MtWpFilterFn = STATE
+        .mt_wp_filter_native
+        .get()
+        .unwrap_or_else(|| call_target(stub).as_c_fn().expect("rc_calls[RC_MT_WP_FILTER_CALL..]"));
+    native(Opaque::of_value(traffic.value()), wp_vec.as_c().cast());
+}
+
+/// X4's BuildLanes 0x8b38b0 0x966d90 emplace behind stub `stub` (the test's stand-in first; calls 96..98).
+pub fn call_native_mt_wp_emplace(
+    stub: u32,
+    tree: Address,
+    out: *mut MtEmplaceResult,
+    hint: Address,
+    wp: Address,
+) -> *mut MtEmplaceResult {
+    let native: MtWpEmplaceFn = STATE
+        .mt_wp_emplace_native
+        .get()
+        .unwrap_or_else(|| call_target(stub).as_c_fn().expect("rc_calls[RC_MT_WP_EMPLACE_CALL..]"));
+    native(Opaque::of_value(tree.value()), out, Opaque::of_value(hint.value()), wp.as_c().cast())
+}
+
+/// X4's BuildLanes 0x8b38b0 RB-tree node allocator 0xd03d0 (the test's stand-in first).
+pub fn call_mt_wp_alloc(tree: Address) -> Address {
+    let native: MtWpAllocFn = STATE.mt_wp_alloc_native.get().unwrap_or_else(|| {
+        x4::image::address(x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_ALLOC.rva)
+            .as_c_fn()
+            .expect("waypoint_tree_alloc 0xd03d0")
+    });
+    address(native(Opaque::of_value(tree.value())))
+}
+
+/// X4's BuildLanes 0x8b38b0 RB-tree node value constructor 0x96aa80 (the test's stand-in first).
+pub fn call_mt_wp_construct(at: Address, wp: Address) {
+    let native: MtWpConstructFn = STATE.mt_wp_construct_native.get().unwrap_or_else(|| {
+        x4::image::address(x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT.rva)
+            .as_c_fn()
+            .expect("waypoint_tree_construct 0x96aa80")
+    });
+    native(Opaque::of_value(at.value()), wp.as_c().cast());
+}
+
+/// X4's red-black tree insert rebalance leaf 0xb32e0 (the test's stand-in first).
+pub fn call_mt_rbtree_rebalance(node: Address) {
+    let native: MtRbtreeRebalanceFn = STATE.mt_rbtree_rebalance_native.get().unwrap_or_else(|| {
+        x4::image::address(x4::data::mass_traffic::proposed::pin::RBTREE_REBALANCE.rva)
+            .as_c_fn()
+            .expect("rbtree_rebalance 0xb32e0")
+    });
+    native(Opaque::of_value(node.value()));
 }
 
 /// X4's switch-on of a traffic object behind stub `stub` (the test's stand-in first).
