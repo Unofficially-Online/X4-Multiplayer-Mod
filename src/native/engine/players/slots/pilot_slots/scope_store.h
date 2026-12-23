@@ -116,8 +116,70 @@ static uint64_t pslot_hash(void) {
     }
     return h;
 }
-/* Slot k's first block: SIM from the canonical block (identical on every client),
- * DEVICE zero, LOCAL fixed (controls started 0x2f4b7e0 = 1, no deactivation share,
+/* Release one owned XLib::SharedPtr<U::Component> reference (matches X4's 0xd8e126 / 0xd84a08 sequence).
+ * Guarded reads skip synthetic/unmapped addresses in unit tests. */
+static void pslot_release_component_ref(unsigned char *object) {
+    LONG refs = 0, state = 0;
+    void **vtable = NULL;
+    void (*release)(void *) = NULL;
+    if (!object || !read_local(object + 0x40, &refs, 4) || !read_local(object + 0x44, &state, 4) ||
+        refs <= 0 || state != 2) {
+        return;
+    }
+    if (InterlockedDecrement((volatile LONG *)(object + 0x40)) != 0 ||
+        InterlockedCompareExchange((volatile LONG *)(object + 0x44), 3, 2) != 2) {
+        return;
+    }
+    if (read_local(object + 0x38, &vtable, 8) && vtable && read_local(vtable, &release, 8) && release) {
+        release(object + 0x38);
+    }
+}
+/* Release and zero every owned pointer region (environment_zone) in `store` before overwriting or ending a seat. */
+static void pslot_store_release_pointers(unsigned char *store, unsigned length) {
+    unsigned n = 0;
+    if (!store || !length) {
+        return;
+    }
+    for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+        const vpl_region *r = &vpl_regions[i];
+        if (r->base != VPL_BASE_IMAGE || !(PSLOT_CLASSES >> r->cls & 1u)) {
+            continue;
+        }
+        if (n + r->size > length) {
+            return;
+        }
+        if (r->pointer && r->size == 8) {
+            unsigned char *object = NULL;
+            memcpy(&object, store + n, 8);
+            memset(store + n, 0, 8);
+            pslot_release_component_ref(object);
+        }
+        n += r->size;
+    }
+}
+/* Zero every pointer region and its paired environment flags in `store` without dereferencing. */
+static void pslot_store_zero_pointers(unsigned char *store, unsigned length) {
+    unsigned n = 0;
+    if (!store || !length) {
+        return;
+    }
+    for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+        const vpl_region *r = &vpl_regions[i];
+        if (r->base != VPL_BASE_IMAGE || !(PSLOT_CLASSES >> r->cls & 1u)) {
+            continue;
+        }
+        if (n + r->size > length) {
+            return;
+        }
+        if (r->pointer || r->offset == PNAT_HIGHWAY) {
+            memset(store + n, 0, r->size);
+        }
+        n += r->size;
+    }
+}
+/* Slot k's first block: SIM from the canonical block (except environment and its refcounted environment_zone
+ * pointer, which start zeroed so UpdateEnvironment populates and addrefs slot k's own zone without aliasing
+ * slot 1's SharedPtr), DEVICE zero, LOCAL fixed (controls started 0x2f4b7e0 = 1, no deactivation share,
  * PlayerController contexts requested 0x2f4b829 = 1). */
 static unsigned pslot_store_init(unsigned char *store) {
     unsigned n = 0;
@@ -129,7 +191,7 @@ static unsigned pslot_store_init(unsigned char *store) {
         if (n + r->size > VPL_BLOCK_MAX) {
             return 0;
         }
-        if (r->cls == VPL_SIM) {
+        if (r->cls == VPL_SIM && !r->pointer && r->offset != PNAT_HIGHWAY) {
             memcpy(store + n, (const void *)(X4B(pnat_base, r->offset)), r->size);
         } else {
             memset(store + n, 0, r->size);

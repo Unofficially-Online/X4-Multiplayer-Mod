@@ -44,6 +44,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_attn_rebuilt), void
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_hex_raw), int (char *out, size_t capacity, int n, const uint8_t *data, size_t size)), "c_api.rs function pjoin_hex_raw: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_hex_put), int (char *out, size_t capacity, int n, const uint8_t *data, size_t size)), "c_api.rs function pjoin_hex_put: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_hex_get), int (const char *hex, size_t chars, uint8_t *data, size_t size)), "c_api.rs function pjoin_hex_get: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pjoin_store_pointers), int (uint8_t *store, unsigned length, int to_portable)), "c_api.rs function pjoin_store_pointers: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_join_park_at), int(lua_State *)), "c_api.rs lua lua_pilot_join_park_at: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_players_state), int(lua_State *)), "c_api.rs lua lua_pilot_players_state: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_join_state), int(lua_State *)), "c_api.rs lua lua_pilot_join_state: not a Lua method");

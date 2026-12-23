@@ -40,6 +40,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_bank_u8), int (unsi
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_own_player), uint8_t *(unsigned slot)), "c_api.rs function pslot_own_player: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_hash), uint64_t (void)), "c_api.rs function pslot_hash: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_store_init), unsigned (uint8_t *store)), "c_api.rs function pslot_store_init: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pslot_store_release_pointers), void (uint8_t *store, unsigned length)), "c_api.rs function pslot_store_release_pointers: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_global_part), uint8_t (void *controller)), "c_api.rs function pslot_global_part: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_global_parts), unsigned (void *controller)), "c_api.rs function pslot_global_parts: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pslot_take_answers), void (pslot_slot *s)), "c_api.rs function pslot_take_answers: not the C prototype");

@@ -169,6 +169,10 @@ unsigned x4pslot_pslot_store_init(uint8_t *store);
 static inline unsigned pslot_store_init(uint8_t *store) {
     return x4pslot_pslot_store_init(store);
 }
+void x4pslot_pslot_store_release_pointers(uint8_t *store, unsigned length);
+static inline void pslot_store_release_pointers(uint8_t *store, unsigned length) {
+    x4pslot_pslot_store_release_pointers(store, length);
+}
 uint8_t x4pslot_pslot_global_part(void *controller);
 static inline uint8_t pslot_global_part(void *controller) {
     return x4pslot_pslot_global_part(controller);

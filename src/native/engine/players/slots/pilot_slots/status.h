@@ -268,6 +268,7 @@ static int pslot_release(unsigned k) {
     }
     /* On foot (pilot_foot_slots), docked, or shipless: no controller; only the seat's pointers go back. */
     if (s->walking || s->docked || !s->ship) {
+        pslot_store_release_pointers(s->store, s->length);
         pslot_unseat_player(s);
         s->seated = 0;
         s->released = 1;
@@ -306,6 +307,7 @@ static int pslot_release(unsigned k) {
     if (!restored) {
         return pslot_fail("release_vtable_lost");
     }
+    pslot_store_release_pointers(s->store, s->length);
     pslot_unseat_player(s);
     s->seated = 0;
     s->released = 1;
@@ -330,6 +332,7 @@ static void pslot_retire(unsigned k) {
     s->docked = 0;
     s->at_post = 0;
     s->aboard = NULL;
+    pslot_store_release_pointers(s->store, s->length);
     pslot_unseat_player(s);
     s->room = NULL;
     s->ship = NULL;

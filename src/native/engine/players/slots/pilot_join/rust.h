@@ -105,4 +105,8 @@ int x4pjoin_pjoin_hex_get(const char *hex, size_t chars, uint8_t *data, size_t s
 static inline int pjoin_hex_get(const char *hex, size_t chars, uint8_t *data, size_t size) {
     return x4pjoin_pjoin_hex_get(hex, chars, data, size);
 }
+int x4pjoin_pjoin_store_pointers(uint8_t *store, unsigned length, int to_portable);
+static inline int pjoin_store_pointers(uint8_t *store, unsigned length, int to_portable) {
+    return x4pjoin_pjoin_store_pointers(store, length, to_portable);
+}
 #endif /* X4_RUST_SHELL_PILOT_JOIN_H */

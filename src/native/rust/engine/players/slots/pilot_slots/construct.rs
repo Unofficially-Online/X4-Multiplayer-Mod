@@ -228,6 +228,8 @@ pub fn drop_player(k: u32, s: *const PslotSlot) -> bool {
     c_api::record_room_set(s, Address::NULL);
     c_api::record_walk_room_set(s, Address::NULL);
     c_api::record_aboard_clear(s);
+    super::scope_store::zero_pointers(c_api::record_store(s), c_api::record_length(s));
+    super::scope_store::zero_pointers(c_api::record_first(s), c_api::record_first_length(s));
     if player.offset(component::REFERENCE_COUNT).decrement_i32() != 0
         || player.offset(component::REFERENCE_STATE).compare_exchange_i32(2, 3) != 2
     {

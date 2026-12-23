@@ -13,8 +13,8 @@ use super::types::{
     SlotReceived, StockStaged,
 };
 use super::{
-    lua_export, park_arm, players_decode, players_encode, resume_apply, status_write, tables_decode,
-    tables_encode, words_apply,
+    lua_export, park_arm, players_decode, players_encode, pointers_encode, resume_apply, status_write,
+    tables_decode, tables_encode, words_apply,
 };
 
 // ---- Byte views of C memory and of the module's own records (the hex text carries raw bytes) ----
@@ -180,6 +180,8 @@ x4::c_api! {
             tables_encode::hex_put(slice_mut(out.cast::<u8>(), capacity), n, slice(data, size));
         fn pjoin_hex_get(hex: *const c_char, chars: usize, data: *mut u8, size: usize) -> c_int =
             flag(tables_decode::hex_get(slice(hex.cast::<u8>(), chars), slice_mut(data, size)));
+        fn pjoin_store_pointers(store: *mut u8, length: c_uint, to_portable: c_int) -> c_int =
+            flag(pointers_encode::store_pointers(slice_mut(store, length as usize), length, to_portable != 0));
     }
     lua {
         lua_pilot_join_park_at = lua_export::pilot_join_park_at;
@@ -246,6 +248,10 @@ x4::c_api! {
         fn slot_controller(k: c_uint) -> Address = "pslots[k].controller";
         fn slot_store(k: c_uint) -> Address = "pslots[k].store";
         fn slot_first(k: c_uint) -> Address = "pslots[k].first";
+        fn slot_store_release_pointers(k: c_uint) =
+            "pslot_store_release_pointers(pslots[k].store, pslots[k].length)";
+        fn slot_first_release_pointers(k: c_uint) =
+            "pslot_store_release_pointers(pslots[k].first, pslots[k].first_length)";
         fn slot_length(k: c_uint) -> c_uint = "pslots[k].length";
         fn set_slot_length(k: c_uint, length: c_uint) = "(void)(pslots[k].length = length)";
         fn slot_first_length(k: c_uint) -> c_uint = "pslots[k].first_length";

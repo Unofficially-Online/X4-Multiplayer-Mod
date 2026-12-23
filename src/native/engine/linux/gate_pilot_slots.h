@@ -246,6 +246,61 @@ static int lx_vpl_exchange(unsigned classes, unsigned char *player, unsigned cha
     return pos == length;
 }
 
+/* Zero environment flags and refcounted environment_zone pointer in a gathered store so slot k never aliases
+ * slot 1's SharedPtr<U::Zone> without an AddRef (UpdateEnvironment populates and addrefs slot k's own zone). */
+static void lx_vpl_store_zero_env(unsigned classes, unsigned char *data, unsigned length) {
+    unsigned pos = 0;
+    for (unsigned i = 0; i < LX_VPL_REGION_COUNT; i++) {
+        const lx_vpl_region *r = &lx_vpl_regions[i];
+        if (!(classes & (1u << r->cls))) {
+            continue;
+        }
+        if (pos + r->size > length) {
+            return;
+        }
+        if (r->base == LX_VPL_BASE_IMAGE && (r->pointer || r->offset == LX_PC_ENV_VA)) {
+            memset(data + pos, 0, r->size);
+        }
+        pos += r->size;
+    }
+}
+
+/* Release and zero any owned SharedPtr<U::Zone> (environment_zone) in a slot store before overwrite or unseat. */
+static void lx_vpl_store_release_pointers(unsigned classes, unsigned char *data, unsigned length) {
+    unsigned pos = 0;
+    for (unsigned i = 0; i < LX_VPL_REGION_COUNT; i++) {
+        const lx_vpl_region *r = &lx_vpl_regions[i];
+        if (!(classes & (1u << r->cls))) {
+            continue;
+        }
+        if (pos + r->size > length) {
+            return;
+        }
+        if (r->base == LX_VPL_BASE_IMAGE && r->pointer && r->size == 8u) {
+            unsigned char *object = NULL;
+            int32_t refs = 0, state = 0;
+            memcpy(&object, data + pos, 8u);
+            memset(data + pos, 0, 8u);
+            if (object && gate_read_local(object + LX_COMP_REFS, &refs, 4) &&
+                gate_read_local(object + LX_COMP_STATE, &state, 4) && refs > 0 && state == 2) {
+                if (__atomic_sub_fetch((volatile int32_t *)(object + LX_COMP_REFS), 1, __ATOMIC_SEQ_CST) == 0) {
+                    int32_t expected = 2;
+                    if (__atomic_compare_exchange_n((volatile int32_t *)(object + LX_COMP_STATE), &expected, 3, 0,
+                                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+                        void **vt = NULL;
+                        void (*release)(void *) = NULL;
+                        if (gate_read_local(object + 0x38u, &vt, 8) && vt && gate_read_local(vt, &release, 8) &&
+                            release) {
+                            release(object + 0x38u);
+                        }
+                    }
+                }
+            }
+        }
+        pos += r->size;
+    }
+}
+
 static unsigned char **lx_universe_player_slot(void) {
     unsigned char *universe = NULL;
     if (!image || !gate_read_local(LX(LX_UNIVERSE_VA), &universe, 8)) {
@@ -494,15 +549,21 @@ static int lx_pslot_seat_ship(unsigned k, unsigned char *ship, unsigned char *ro
     if (!gate_read_local(s->player + LX_COMP_PARENT, &parent, 8) || parent != NULL) {
         return lx_pslot_fail("player_parented");
     }
-    /* Initialize slot k's isolated bank store (first seat snapshots canonical state). */
+    /* Initialize slot k's isolated bank store (first seat snapshots canonical state, zeroing environment +
+     * environment_zone so slot k never aliases slot 1's SharedPtr<U::Zone> without an AddRef). */
+    if (s->store.valid) {
+        lx_vpl_store_release_pointers(LX_PSLOT_CLASSES, s->store.data, s->store.length);
+    }
     if (s->first.valid) {
         s->store = s->first;
+        lx_vpl_store_zero_env(LX_PSLOT_CLASSES, s->store.data, s->store.length);
     } else {
         unsigned len = lx_vpl_gather(LX_PSLOT_CLASSES, lx_pslot_p1 ? lx_pslot_p1 : s->player,
                                      s->store.data, sizeof(s->store.data));
         if (!len) {
             return lx_pslot_fail("store_init");
         }
+        lx_vpl_store_zero_env(LX_PSLOT_CLASSES, s->store.data, len);
         s->store.length = len;
         s->store.valid = 1;
         s->first = s->store;
@@ -557,6 +618,9 @@ static void lx_pslot_unseat_slot(unsigned k) {
     lx_pslot_slot *s = &lx_pslots[k];
     if (!s->player) {
         return;
+    }
+    if (s->store.valid) {
+        lx_vpl_store_release_pointers(LX_PSLOT_CLASSES, s->store.data, s->store.length);
     }
     if (s->seated) {
         *(unsigned char *volatile *)(s->player + LX_COMP_PARENT) = NULL;
@@ -813,6 +877,7 @@ static int lx_pslot_pass(uint64_t tick, uint64_t take, uint64_t stop,
                                                       sizeof(lx_pslots[k].first.data))
                                       : 0u;
                     if (len) {
+                        lx_vpl_store_zero_env(LX_PSLOT_CLASSES, lx_pslots[k].first.data, len);
                         lx_pslots[k].first.length = len;
                         lx_pslots[k].first.valid = 1;
                     }

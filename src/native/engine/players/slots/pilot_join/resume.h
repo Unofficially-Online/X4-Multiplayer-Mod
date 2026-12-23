@@ -56,6 +56,7 @@ static int pjoin_resume(uint64_t tick, unsigned char *controller) {
                 pjoin_resume_why = "store_size";
                 return 0;
             }
+            pslot_store_release_pointers(pslots[k].store, pslots[k].length);
             memcpy(pslots[k].store, pjoin_store_rx[k], pjoin_store_rx_len[k]);
             if (!pjoin_store_pointers(pslots[k].store, pjoin_store_rx_len[k], 0)) {
                 pjoin_resume_why = "store_pointer";
@@ -98,6 +99,8 @@ static int pjoin_resume(uint64_t tick, unsigned char *controller) {
             return 0;
         }
         pslots[k].first_length = pjoin_first_rx_len[k];
+        /* `first` is a template copied into `store` on reseat; it must never retain an owned/unowned pointer. */
+        pslot_store_release_pointers(pslots[k].first, pslots[k].first_length);
     }
     /* The slots' frame hook as the session's take made it (pslot_seat_all installs it for every armed
      * session), so a joiner whose session had no other present slot needs it too (hook_lost). */

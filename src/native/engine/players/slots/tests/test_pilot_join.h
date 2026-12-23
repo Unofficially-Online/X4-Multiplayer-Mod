@@ -701,4 +701,89 @@ static void test_pilot_join_ofd_memory(void) {
     pslots[2].length = saved_length;
     pjoin_resume_why = saved_why;
     printf("pilot join: guest OFD_MEMORY RB-tree round-trips via |ofd<k>= and restores exact expiries without MD events PASS\n");
+    /* R-932E / R-FMJ9 regression: decoding a joiner's store environment_zone must AddRef the resolved U::Zone
+     * (and refuse state 3 so a dying zone is never resurrected); releasing the store drops the owned ref cleanly. */
+    {
+        static _Alignas(16) unsigned char live_zone[0x80];
+        const uint64_t zid = 0x2220000777ull, zsaved = 0x77777ull;
+        const pilot_find_fn saved_find = pdeath_find;
+        void *saved_map = pdeath_map;
+        unsigned char *saved_ship = test_pjoin_ship;
+        const uint64_t saved_id = test_pjoin_ship_id;
+        world_identity_entry *saved_ids = world_identities;
+        const LONG64 saved_count = world_identity_count;
+        const LONG saved_sealed = world_identity_sealed;
+        world_identities = (world_identity_entry *)VirtualAlloc(
+                NULL, WORLD_IDENTITY_CAPACITY * sizeof(*world_identities), MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE);
+        assert(world_identities);
+        world_identity_count = 0;
+        world_identity_sealed = 0;
+        assert(world_identity_record(zid, zsaved));
+        memset(live_zone, 0, sizeof(live_zone));
+        memcpy(live_zone + 8, &zid, 8);
+        test_pjoin_ship = live_zone;
+        test_pjoin_ship_id = zid;
+        pdeath_find = test_pjoin_find;
+        pdeath_map = live_zone;
+        unsigned char buf[VPL_BLOCK_MAX];
+        memset(buf, 0, layout);
+        /* 1. Encode live_zone -> zsaved leaves refcount untouched. */
+        {
+            LONG refs = 0, st = 1;
+            uint64_t p = (uint64_t)(uintptr_t)live_zone, out = 0;
+            memcpy(live_zone + 0x40, &refs, 4);
+            memcpy(live_zone + 0x44, &st, 4);
+            memcpy(buf + zone, &p, 8);
+            assert(pjoin_store_pointers(buf, layout, 1));
+            memcpy(&out, buf + zone, 8);
+            memcpy(&refs, live_zone + 0x40, 4);
+            memcpy(&st, live_zone + 0x44, 4);
+            assert(out == zsaved && refs == 0 && st == 1);
+        }
+        /* 2. Decode zsaved -> live_zone promotes state 1 -> 2 and increments refs 0 -> 1. */
+        {
+            LONG refs = 0, st = 0;
+            uint64_t out = 0;
+            assert(pjoin_store_pointers(buf, layout, 0));
+            memcpy(&out, buf + zone, 8);
+            memcpy(&refs, live_zone + 0x40, 4);
+            memcpy(&st, live_zone + 0x44, 4);
+            assert(out == (uint64_t)(uintptr_t)live_zone && refs == 1 && st == 2);
+        }
+        /* 3. Second decode on state=2 increments refs 1 -> 2; release brings it back 2 -> 1 and zeroes slot. */
+        {
+            LONG refs = 0, st = 0;
+            uint64_t out = 0;
+            memcpy(buf + zone, &zsaved, 8);
+            assert(pjoin_store_pointers(buf, layout, 0));
+            memcpy(&refs, live_zone + 0x40, 4);
+            assert(refs == 2);
+            pslot_store_release_pointers(buf, layout);
+            memcpy(&out, buf + zone, 8);
+            memcpy(&refs, live_zone + 0x40, 4);
+            memcpy(&st, live_zone + 0x44, 4);
+            assert(out == 0 && refs == 1 && st == 2);
+        }
+        /* 4. State 3 (already queued on ReleaseList): decode refuses and never resurrects. */
+        {
+            LONG refs = 0, st = 3;
+            memcpy(live_zone + 0x40, &refs, 4);
+            memcpy(live_zone + 0x44, &st, 4);
+            memcpy(buf + zone, &zsaved, 8);
+            assert(!pjoin_store_pointers(buf, layout, 0));
+            memcpy(&refs, live_zone + 0x40, 4);
+            memcpy(&st, live_zone + 0x44, 4);
+            assert(refs == 0 && st == 3);
+        }
+        VirtualFree(world_identities, 0, MEM_RELEASE);
+        world_identities = saved_ids;
+        world_identity_count = saved_count;
+        world_identity_sealed = saved_sealed;
+        pdeath_find = saved_find;
+        pdeath_map = saved_map;
+        test_pjoin_ship = saved_ship;
+        test_pjoin_ship_id = saved_id;
+        printf("pilot join: store_pointers AddRefs live environment_zone and refuses state 3 PASS\n");
+    }
 }

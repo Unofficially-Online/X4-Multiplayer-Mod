@@ -185,11 +185,14 @@ fn copy_bytes(from: Address, to: Address, n: u32) {
 }
 
 /// The seat's store: the first seat's canonical SIM block, a later seat (a suit, the way home, a respawn)
-/// from it again; false when the regions do not fit the block.
+/// from it again; false when the regions do not fit the block. Any owned SharedPtr in the previous store is
+/// released before overwriting, and pointer regions start zeroed so X4's UpdateEnvironment addrefs slot k's zone.
 fn seat_store(s: *const PslotSlot) -> bool {
+    scope_store::release_pointers(c_api::record_store(s), c_api::record_length(s));
     let first = c_api::record_first_length(s);
     if first != 0 {
         copy_bytes(c_api::record_first(s), c_api::record_store(s), first);
+        scope_store::zero_pointers(c_api::record_store(s), first);
         c_api::record_length_set(s, first);
         return true;
     }

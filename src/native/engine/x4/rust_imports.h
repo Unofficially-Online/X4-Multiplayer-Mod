@@ -3708,6 +3708,16 @@ X4_API unsigned char *x4pjoin_c_slot_first(unsigned k) {
     (void)k;
     return pslots[k].first;
 }
+X4_API void x4pjoin_c_slot_store_release_pointers(unsigned k);
+X4_API void x4pjoin_c_slot_store_release_pointers(unsigned k) {
+    (void)k;
+    pslot_store_release_pointers(pslots[k].store, pslots[k].length);
+}
+X4_API void x4pjoin_c_slot_first_release_pointers(unsigned k);
+X4_API void x4pjoin_c_slot_first_release_pointers(unsigned k) {
+    (void)k;
+    pslot_store_release_pointers(pslots[k].first, pslots[k].first_length);
+}
 X4_API unsigned x4pjoin_c_slot_length(unsigned k);
 X4_API unsigned x4pjoin_c_slot_length(unsigned k) {
     (void)k;
@@ -43729,6 +43739,11 @@ X4_API int x4pslot_c_region_sim(unsigned i);
 X4_API int x4pslot_c_region_sim(unsigned i) {
     (void)i;
     return vpl_regions[i].cls == VPL_SIM;
+}
+X4_API int x4pslot_c_region_pointer(unsigned i);
+X4_API int x4pslot_c_region_pointer(unsigned i) {
+    (void)i;
+    return vpl_regions[i].pointer;
 }
 X4_API unsigned x4pslot_c_block_max(void);
 X4_API unsigned x4pslot_c_block_max(void) {

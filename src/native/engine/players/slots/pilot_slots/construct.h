@@ -196,9 +196,12 @@ static int pslot_seat_init(pslot_slot *s, unsigned char *ship, unsigned char *ro
     if (ship) {
         read_local(ship + 8, &s->runtime, 8);
     }
-    /* The first seat's store: canonical SIM at the start; a later seat (after a death) starts from it. */
+    /* The first seat's store: canonical SIM at the start; a later seat (after a death) starts from it.
+     * Release any owned SharedPtr in the previous store before overwriting, and keep pointer regions zeroed. */
+    pslot_store_release_pointers(s->store, s->length);
     if (s->first_length) {
         memcpy(s->store, s->first, s->first_length);
+        pslot_store_zero_pointers(s->store, s->first_length);
         s->length = s->first_length;
     } else {
         if (!(s->length = pslot_store_init(s->store))) {
