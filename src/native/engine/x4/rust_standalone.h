@@ -60229,12 +60229,6 @@ void x4pslot_c_getters_clear(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
-void x4pslot_c_helm_board(void);
-void x4pslot_c_helm_board(void) {
-    __builtin_trap();
-}
-#endif
-#ifndef X4_RUST_OWN_IMPORTS_PILOT_SLOTS
 void x4pslot_c_helm_board_set(void);
 void x4pslot_c_helm_board_set(void) {
     __builtin_trap();
@@ -63891,6 +63885,12 @@ void x4ptele_c_body_why(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
 void x4ptele_c_capture_slot(void);
 void x4ptele_c_capture_slot(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_TELEPORT
+void x4ptele_c_clear_seat_vector(void);
+void x4ptele_c_clear_seat_vector(void) {
     __builtin_trap();
 }
 #endif

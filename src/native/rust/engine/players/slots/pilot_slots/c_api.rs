@@ -660,7 +660,6 @@ x4::c_api! {
         fn chair_seat(k: c_uint) = "pfslot_chair_seat(k)";
         fn helm_seat(k: c_uint) = "phelm_seat(k)";
         fn helm_flush(k: c_uint) -> c_int = "phelm_flush(k)";
-        fn helm_board() -> c_int = "phelm_board";
         fn helm_board_set(on: c_int) = "(void)(phelm_board = on)";
         fn start_post_saved(k: c_uint) -> c_int = "pslot_start_post[k][0] != 0";
         fn start_post_text(k: c_uint) -> CText = "pslot_start_post[k]";

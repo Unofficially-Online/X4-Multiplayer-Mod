@@ -137,9 +137,12 @@ pub fn board(slot: u32) -> bool {
     if !seat_untaken(slot, home, room) {
         return false;
     }
-    // Clear the transient docked/post flags before entering slot k's scope so pslot_post_enter_cell
-    // does not claim the ship's pilot post while the hired NPC captain occupies the pilot chair.
+    // Clear the transient docked/post flags and controlled-object entry before entering slot k's scope so
+    // pslot_post_enter_cell does not claim the ship's pilot post and the boarding player never claims ship
+    // controls while a hired NPC captain occupies the pilot chair. (Saved-on-foot starts keep the vector
+    // populated through pres_start at pilot_start and clear it inside pfslot_stand at pilot_start+PSTART_LAG.)
     c_api::clear_slot_post(slot);
+    c_api::clear_seat_vector(slot);
     if c_api::slot_enter(slot) == 0 {
         return refuse(CText::of(c"board_scope"));
     }

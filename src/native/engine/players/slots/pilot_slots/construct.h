@@ -284,11 +284,6 @@ static int pslot_seat_ship(unsigned k, unsigned char *ship) {
     if (!pslot_seat_init(s, ship, room, NULL, (unsigned)index, position)) {
         return 0;
     }
-    /* An untaken on-foot board/start (spacesuit return or saved-on-foot) never takes ship controls;
-     * leave the player's controlled-object entry empty so a hired NPC pilot keeps control of the ship. */
-    if (untaken && phelm_board) {
-        s->vector[s->post] = NULL;
-    }
     if (!pslot_enter(k)) {
         pslot_unseat_player(s);
         return pslot_fail("seat_scope");

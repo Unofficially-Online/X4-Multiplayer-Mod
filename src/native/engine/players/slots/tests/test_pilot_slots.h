@@ -445,6 +445,20 @@ static void test_pres_click(void *player) {
 static uint64_t test_pres_occupied(void) {
     return test_pres_answer_ship ? test_pres_answer_ship : *(uint64_t *)(test_pslot_ship2 + 8);
 }
+/* Mirrors X4's GetPlayerOccupiedShipID (0xb05e30): scans Player+0x308 (PRES_VECTOR) for the first ship. */
+static uint64_t test_pres_occupied_from_vector(void) {
+    unsigned char **begin = NULL, **end = NULL;
+    memcpy(&begin, pslot_p1 + PRES_VECTOR, 8);
+    memcpy(&end, pslot_p1 + PRES_VECTOR + 8, 8);
+    for (unsigned char **p = begin; p && p < end; p++) {
+        if (*p) {
+            uint64_t id = 0;
+            memcpy(&id, *p + PRES_ID, 8);
+            return id;
+        }
+    }
+    return 0;
+}
 static uint64_t test_pres_controlled(void) {
     return *(uint64_t *)(test_pslot_ship2 + 8);
 }
@@ -3474,6 +3488,58 @@ static void test_pilot_slots(void) {
     assert(test_pres_anchor_calls == 3 &&
            !memcmp(test_pres_universe_anchor + PRES_PARENT, &test_pres_room1, 8) && test_pslot_rng == 0x99);
     assert(test_pres_room_now() == (void *)test_pres_room1);
+    /* Regression (R-FVVT / v0.28.17 P0): slot 2 starting on foot (PSTART_FOOT) takes an untaken seat
+     * with phelm_board=1, then pres_start runs at pilot_start BEFORE pstart_pass stands it up at
+     * pilot_start+PSTART_LAG. s->vector[s->post] must hold s->ship through pres_start so
+     * GetPlayerOccupiedShipID (0xb05e30) returns the ship ID instead of 0 (reason=162 identity_occupied). */
+    {
+        const pstart_slot start_was = pstart[2];
+        const unsigned call_count_was = test_pslot_call_count;
+        const __typeof__(test_pslot_calls[0]) call0_was = test_pslot_calls[0];
+        const pslot_slot s2_saved = *s2;
+        const LONG64 untaken_was = pslot_untaken_seats;
+        const LONG64 anchor_moves_was = pres_anchor_moves;
+        const unsigned anchor_calls_was = test_pres_anchor_calls;
+        const char *const pslot_stage_was = pslot_stage;
+        const char *const pres_stage_was = pres_stage;
+        const char *const pres_why_was = pres_why;
+        uint64_t (*const occupied_was)(void) = pres_fn.occupied;
+        uint64_t ship2_id = 0;
+        memcpy(&ship2_id, test_pslot_ship2 + PRES_ID, 8);
+        memset(&pstart[2], 0, sizeof(pstart[2]));
+        pstart[2].kind = PSTART_FOOT;
+        assert(pslot_seat(2) && s2->seated && s2->docked && !s2->walking && !s2->controller &&
+               s2->vector[s2->post] == test_pslot_ship2);
+        pres_fn.occupied = test_pres_occupied_from_vector;
+        pres_failed = 0;
+        pres_why = "-";
+        pres_stage = "armed";
+        assert(pres_start(10) && pres_active && pres_asked_ship == ship2_id);
+        pres_stop();
+        assert(pres_restored);
+        /* Clearing s->vector[s->post] prematurely reproduces the exact R-FVVT identity_occupied failure. */
+        s2->vector[s2->post] = NULL;
+        pres_failed = 0;
+        pres_why = "-";
+        pres_stage = "armed";
+        assert(!pres_start(10) && !strcmp(pres_why, "identity_occupied") && !pres_active && !pres_open);
+        pres_unhook();
+        assert(pres_restored);
+        s2->vector[s2->post] = test_pslot_ship2;
+        assert(pslot_release(2) && !s2->seated);
+        pres_fn.occupied = occupied_was;
+        pres_failed = 0;
+        pres_why = pres_why_was;
+        pres_stage = pres_stage_was;
+        pres_anchor_moves = anchor_moves_was;
+        test_pres_anchor_calls = anchor_calls_was;
+        pslot_stage = pslot_stage_was;
+        pslot_untaken_seats = untaken_was;
+        pstart[2] = start_was;
+        *s2 = s2_saved;
+        test_pslot_call_count = call_count_was;
+        test_pslot_calls[0] = call0_was;
+    }
     DeleteCriticalSection((CRITICAL_SECTION *)(test_pres_self + PRES_UI_LOCK));
     pres_armed = 0;
     pres_slot = 0;
