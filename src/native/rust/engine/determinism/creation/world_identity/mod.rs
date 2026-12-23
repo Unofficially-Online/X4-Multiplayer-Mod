@@ -23,10 +23,18 @@ mod types;
 pub(crate) use reverse_find::visit_sorted;
 pub(crate) use steps_find::{proof, report};
 
-/// Portable key of `runtime` (saved ID, else created ID when armed, else 0) without a C FFI round-trip.
+/// Portable key of `runtime` (saved ID, else created ID, else 0 — matching C's `world_identity_portable`)
+/// without a C FFI round-trip.
 #[inline]
 pub(crate) fn portable_key(runtime: u64) -> u64 {
-    keys_compute::key(runtime).0
+    if runtime == 0 {
+        return 0;
+    }
+    let key = keys_compute::key(runtime).0;
+    if key != 0 || keys_compute::portable() {
+        return key;
+    }
+    c_api::created_lookup(runtime)
 }
 
 /// Apply this client's new setting at a completed step.

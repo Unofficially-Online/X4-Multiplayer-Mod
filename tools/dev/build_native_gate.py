@@ -416,7 +416,13 @@ def build(args, p):
         # Every compile is started here, the longest first; a run below waits for the programs it names.
         luaopen = out/'luaopen'
         stubs = luaopen_fixtures(source, luaopen, [a for a in cc_base if not str(a).endswith(('.c', '.o'))])
-        compile_(common+['-DX4MP_TEST_LUAOPEN', '-I', str(luaopen), str(source/'core/tests/test_gate.c'),
+        # When portable_math is in Rust, test_gate.c embeds test_portable_math_bits.c which compiles portable_math.c
+        # and portable_decimal.c directly under their un-prefixed C names to compare C vs Rust bit-for-bit.
+        pm_in_rust = any(Path(m).name == 'portable_math' for m in selected)
+        gate_test_objs = ([o for o in support_objs if not Path(o).name.startswith(('portable_math_', 'portable_decimal_'))]
+                          if pm_in_rust else list(support_objs))
+        gate_test_common = list(cc_rust) + gate_test_objs + rust_link
+        compile_(gate_test_common+['-DX4MP_TEST_LUAOPEN', '-I', str(luaopen), str(source/'core/tests/test_gate.c'),
                          '-lbcrypt', '-lws2_32', '-o', str(out/'test_gate.exe')], check=True)
         compile_(common+[str(MONOCYPHER/'tests/test.c'), str(MONOCYPHER/'tests/utils.c'),
                               '-o', str(out/'test_monocypher.exe')], check=True)
