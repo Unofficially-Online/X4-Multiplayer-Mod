@@ -1,0 +1,1310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__X4_WEBMAP_TITLE__</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg-panel: rgba(11, 17, 30, 0.86);
+    --bg-card: rgba(18, 27, 46, 0.78);
+    --border: rgba(96, 165, 250, 0.18);
+    --border-hi: rgba(56, 189, 248, 0.45);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a855f7;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 13px; }
+  #mapCanvas { position: fixed; inset: 0; width: 100%; height: 100%; cursor: grab; display: block; }
+  #mapCanvas:active { cursor: grabbing; }
+
+  /* Top Header Bar */
+  .topbar {
+    position: fixed; top: 12px; left: 12px; right: 12px; height: 48px; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 14px; border-radius: 12px;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-logo {
+    width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0;
+    background: linear-gradient(135deg, #0ea5e9, #6366f1);
+    display: grid; place-items: center; font-weight: 800; font-size: 12px; color: #fff;
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);
+  }
+  .brand-title { font-weight: 700; font-size: 14px; letter-spacing: 0.3px; white-space: nowrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px;
+    background: rgba(30, 41, 59, 0.85); border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text); white-space: nowrap;
+  }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px currentColor; }
+  .pill.warn .dot { background: var(--amber); }
+  .pill.bad .dot { background: var(--red); }
+  .pill.mode { border-color: rgba(168, 85, 247, 0.4); color: #d8b4fe; }
+  .topbar-mid { display: flex; align-items: center; gap: 8px; overflow: hidden; }
+  .topbar-right { display: flex; align-items: center; gap: 8px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(30, 41, 59, 0.85); color: var(--text);
+    cursor: pointer; font-size: 12px; font-weight: 600; text-decoration: none; transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--border-hi); background: rgba(56, 189, 248, 0.14); color: #fff; }
+  .btn.primary { background: linear-gradient(135deg, rgba(14, 165, 233, 0.25), rgba(99, 102, 241, 0.28)); border-color: rgba(56, 189, 248, 0.48); color: #e0f2fe; }
+  .btn.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.22); color: #fff; }
+  .btn.icon { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 15px; }
+
+  /* Left Squaremap Sidebar */
+  .sidebar {
+    position: fixed; top: 72px; left: 12px; bottom: 12px; width: 296px; z-index: 15;
+    display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    transition: transform 0.22s ease;
+  }
+  .sidebar.collapsed { transform: translateX(-312px); }
+  .search-wrap { padding: 10px; border-bottom: 1px solid var(--border); position: relative; }
+  .search-input {
+    width: 100%; padding: 8px 10px 8px 30px; border-radius: 8px;
+    border: 1px solid var(--border); background: rgba(7, 11, 20, 0.78); color: var(--text);
+    font-size: 12.5px; outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .search-icon { position: absolute; left: 20px; top: 19px; color: var(--muted); pointer-events: none; font-size: 13px; }
+  .search-results {
+    max-height: 220px; overflow-y: auto; margin-top: 6px; border-radius: 8px;
+    background: rgba(7, 11, 20, 0.94); border: 1px solid var(--border); display: none;
+  }
+  .search-results.open { display: block; }
+  .sr-item {
+    padding: 7px 10px; display: flex; justify-content: space-between; align-items: center;
+    cursor: pointer; border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  }
+  .sr-item:hover { background: rgba(56, 189, 248, 0.14); }
+  .sr-kind { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); font-family: var(--mono); }
+
+  .tabs { display: flex; border-bottom: 1px solid var(--border); background: rgba(7, 11, 20, 0.4); }
+  .tab {
+    flex: 1; padding: 9px 6px; text-align: center; cursor: pointer; font-weight: 600; font-size: 11.5px;
+    color: var(--muted); border-bottom: 2px solid transparent; transition: all 0.15s;
+  }
+  .tab.active { color: #fff; border-bottom-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+  .tab-body { flex: 1; overflow-y: auto; padding: 10px; display: none; }
+  .tab-body.active { display: block; }
+
+  .player-card {
+    padding: 9px 10px; border-radius: 9px; margin-bottom: 8px;
+    background: var(--bg-card); border: 1px solid var(--border);
+    transition: border-color 0.15s;
+  }
+  .player-card.following { border-color: var(--accent); box-shadow: 0 0 14px rgba(56, 189, 248, 0.22); }
+  .pc-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+  .pc-name { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+  .pc-meta { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+  .pc-meta strong { color: var(--text); font-weight: 600; }
+  .pc-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .mini-btn {
+    padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--border); background: rgba(15, 23, 42, 0.9); color: var(--text);
+  }
+  .mini-btn:hover, .mini-btn.active { border-color: var(--accent); color: #fff; background: rgba(56, 189, 248, 0.2); }
+
+  .layer-row {
+    display: flex; align-items: center; justify-content: space-between; padding: 7px 8px;
+    border-radius: 7px; cursor: pointer; user-select: none;
+  }
+  .layer-row:hover { background: rgba(255, 255, 255, 0.04); }
+  .layer-row input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+
+  .faction-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 7px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  }
+  .faction-row:hover { background: rgba(255, 255, 255, 0.05); }
+  .faction-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .faction-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .faction-counts { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+  /* Sector Mode Banner & Map Controls */
+  .sector-banner {
+    position: fixed; top: 72px; left: 50%; transform: translateX(-50%); z-index: 16;
+    display: none; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px;
+    background: var(--bg-panel); border: 1px solid var(--border-hi);
+    backdrop-filter: blur(10px); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  }
+  .sector-banner.show { display: inline-flex; }
+  .zoom-controls {
+    position: fixed; top: 72px; right: 12px; z-index: 15;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+
+  /* Bottom-right Chat & Telemetry Drawer */
+  .chat-drawer {
+    position: fixed; right: 12px; bottom: 12px; width: 340px; max-height: 280px; z-index: 15;
+    display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+    background: var(--bg-panel); border: 1px solid var(--border);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  }
+  .chat-drawer.collapsed .chat-list { display: none; }
+  .chat-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
+    font-weight: 700; font-size: 12px; user-select: none;
+  }
+  .chat-list {
+    padding: 8px 10px; overflow-y: auto; max-height: 228px;
+    display: flex; flex-direction: column; gap: 5px; font-size: 12px;
+  }
+  .chat-row { line-height: 1.38; word-break: break-word; }
+  .chat-ts { color: var(--muted); font-family: var(--mono); font-size: 10.5px; margin-right: 5px; }
+  .chat-author { font-weight: 700; margin-right: 4px; }
+  .chat-sys { color: var(--muted); font-style: italic; }
+
+  /* Floating Tooltip */
+  .tooltip {
+    position: fixed; z-index: 30; pointer-events: none; display: none;
+    max-width: 280px; padding: 9px 11px; border-radius: 9px;
+    background: rgba(7, 11, 20, 0.95); border: 1px solid var(--border-hi);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65); line-height: 1.45;
+  }
+  .tooltip.show { display: block; }
+  .tt-title { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+  .tt-sub { font-size: 11.5px; color: var(--muted); }
+  .tt-grid { margin-top: 5px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 11.5px; }
+  .tt-k { color: var(--muted); }
+  .tt-v { font-family: var(--mono); color: var(--text); text-align: right; }
+
+  .coords-bar {
+    position: fixed; left: 320px; bottom: 14px; z-index: 12;
+    padding: 5px 10px; border-radius: 8px; background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--muted);
+    transition: left 0.22s ease;
+  }
+  .sidebar.collapsed ~ .coords-bar { left: 16px; }
+  .empty-note { color: var(--muted); font-size: 12px; padding: 12px 4px; text-align: center; }
+
+  @media (max-width: 820px) {
+    .sidebar { width: 256px; }
+    .chat-drawer { width: 270px; }
+    .topbar-mid { display: none; }
+    .coords-bar { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="mapCanvas"></canvas>
+
+<header class="topbar">
+  <div class="brand">
+    <button class="btn icon" id="btnToggleSidebar" title="Toggle Sidebar">&#9776;</button>
+    <div class="brand-logo">X4</div>
+    <span class="brand-title" id="mapTitle">__X4_WEBMAP_TITLE__</span>
+  </div>
+  <div class="topbar-mid">
+    <span class="pill mode" id="pillMode">Split Companies</span>
+    <span class="pill" id="pillSync"><span class="dot"></span><span id="syncText">Connecting...</span></span>
+    <span class="pill" id="pillTick">Tick <strong id="tickVal">-</strong></span>
+    <span class="pill" id="pillStats"><strong id="sectorCount">0</strong> sectors &middot; <strong id="stationCount">0</strong> stations</span>
+  </div>
+  <div class="topbar-right">
+    <a class="btn primary" id="dashboardLink" href="#" style="display:none">AI Agents Dashboard &#8599;</a>
+    <button class="btn" id="btnResetView" title="Fit Galaxy">Fit Galaxy</button>
+  </div>
+</header>
+
+<aside class="sidebar" id="sidebar">
+  <div class="search-wrap">
+    <span class="search-icon">&#128269;</span>
+    <input class="search-input" id="searchInput" type="text" placeholder="Search sector, player, station, faction...">
+    <div class="search-results" id="searchResults"></div>
+  </div>
+  <div class="tabs">
+    <div class="tab active" data-tab="players">Players (<span id="playerTabCount">0</span>)</div>
+    <div class="tab" data-tab="layers">Layers</div>
+    <div class="tab" data-tab="factions">Factions</div>
+  </div>
+  <div class="tab-body active" id="tab-players">
+    <div class="empty-note">Waiting for map &amp; player telemetry...</div>
+  </div>
+  <div class="tab-body" id="tab-layers">
+    <label class="layer-row"><span>Online Players</span><input type="checkbox" data-layer="players" checked></label>
+    <label class="layer-row"><span>Player Company Ships</span><input type="checkbox" data-layer="playerShips" checked></label>
+    <label class="layer-row"><span>NPC Ships (Tactical)</span><input type="checkbox" data-layer="npcShips" checked></label>
+    <label class="layer-row"><span>Stations</span><input type="checkbox" data-layer="stations" checked></label>
+    <label class="layer-row"><span>Gates &amp; Highways</span><input type="checkbox" data-layer="links" checked></label>
+    <label class="layer-row"><span>Faction Borders</span><input type="checkbox" data-layer="borders" checked></label>
+    <label class="layer-row"><span>Sector Names</span><input type="checkbox" data-layer="labels" checked></label>
+  </div>
+  <div class="tab-body" id="tab-factions">
+    <div class="empty-note">No factions loaded yet.</div>
+  </div>
+</aside>
+
+<div class="sector-banner" id="sectorBanner">
+  <span class="swatch" id="sbSwatch"></span>
+  <strong id="sbName">Argon Prime</strong>
+  <span style="color:var(--muted);font-size:11.5px" id="sbMeta"></span>
+  <button class="mini-btn" id="btnExitSector">&#8592; Back to Galaxy</button>
+</div>
+
+<div class="zoom-controls">
+  <button class="btn icon" id="btnZoomIn" title="Zoom In">+</button>
+  <button class="btn icon" id="btnZoomOut" title="Zoom Out">&minus;</button>
+  <button class="btn icon" id="btnCenter" title="Reset Camera">&#8982;</button>
+</div>
+
+<div class="coords-bar" id="coordsBar">Galaxy View &middot; Double-click any sector for Tactical View</div>
+
+<section class="chat-drawer" id="chatDrawer">
+  <div class="chat-head" id="chatHead">
+    <span>Live Chat &amp; Telemetry <span style="color:var(--muted);font-weight:400" id="chatSaveAge"></span></span>
+    <span id="chatChevron">&#9662;</span>
+  </div>
+  <div class="chat-list" id="chatList">
+    <div class="empty-note">No in-game chat messages yet.</div>
+  </div>
+</section>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+(() => {
+  const CFG = __X4_WEBMAP_CONFIG_JSON__;
+  const BASE = CFG.basePath || '';
+  const API_MAP = (BASE ? BASE : '') + '/api/map.json';
+  const API_LIVE = (BASE ? BASE : '') + '/api/live.json';
+
+  if (CFG.dashboardUrl) {
+    const a = document.getElementById('dashboardLink');
+    a.href = CFG.dashboardUrl;
+    a.style.display = 'inline-flex';
+  }
+  if (CFG.title) {
+    document.getElementById('mapTitle').textContent = CFG.title;
+  }
+
+  const canvas = document.getElementById('mapCanvas');
+  const ctx = canvas.getContext('2d');
+  const tooltip = document.getElementById('tooltip');
+
+  const state = {
+    map: null,
+    live: null,
+    sectorsById: new Map(),
+    stationsBySector: new Map(),
+    gatesBySector: new Map(),
+    npcBySector: new Map(),
+    playerShipsBySector: new Map(),
+    palette: {},
+    mode: 'galaxy',        // 'galaxy' | 'sector'
+    activeSectorId: null,
+    followSlot: null,
+    highlightFaction: null,
+    hoverItem: null,
+    layers: {
+      players: true,
+      playerShips: true,
+      npcShips: true,
+      stations: true,
+      links: true,
+      borders: true,
+      labels: true,
+    },
+    cam: { x: 0, y: 0, zoom: 3.4, tx: 0, ty: 0, tzoom: 3.4 },
+    secCam: { x: 0, y: 0, zoom: 0.0018, tx: 0, ty: 0, tzoom: 0.0018 },
+    drag: { active: false, sx: 0, sy: 0, cx: 0, cy: 0, moved: false },
+    mouse: { x: 0, y: 0, inside: false },
+    stars: [],
+    pulseT: 0,
+  };
+
+  // Generate subtle deterministic background starfield
+  for (let i = 0; i < 220; i++) {
+    const h1 = Math.sin(i * 12.9898) * 43758.5453;
+    const h2 = Math.sin(i * 78.233) * 43758.5453;
+    state.stars.push({
+      x: h1 - Math.floor(h1),
+      y: h2 - Math.floor(h2),
+      r: (i % 5 === 0) ? 1.4 : 0.85,
+      a: 0.14 + (i % 7) * 0.045,
+    });
+  }
+
+  function factionColor(fid) {
+    const k = (fid || 'ownerless').toLowerCase();
+    return (state.palette[k] && state.palette[k].color) || '#475569';
+  }
+  function factionName(fid) {
+    const k = (fid || 'ownerless').toLowerCase();
+    return (state.palette[k] && state.palette[k].name) || fid || 'Unclaimed';
+  }
+  function hexToRgba(hex, a) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '#475569');
+    if (!m) return `rgba(71,85,105,${a})`;
+    const v = parseInt(m[1], 16);
+    return `rgba(${(v >> 16) & 255},${(v >> 8) & 255},${v & 255},${a})`;
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function fmtAge(sec) {
+    if (sec == null) return '';
+    if (sec < 60) return `${Math.round(sec)}s ago`;
+    if (sec < 3600) return `${Math.round(sec / 60)}m ago`;
+    return `${(sec / 3600).toFixed(1)}h ago`;
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function activeCam() { return state.mode === 'sector' ? state.secCam : state.cam; }
+
+  function worldToScreen(wx, wz, cam = activeCam()) {
+    const cx = window.innerWidth * 0.5;
+    const cy = window.innerHeight * 0.5;
+    // Note: in X4 +Z is north (up on map), so screenY = cy - (wz - cam.y) * zoom
+    return [cx + (wx - cam.x) * cam.zoom, cy - (wz - cam.y) * cam.zoom];
+  }
+  function screenToWorld(sx, sy, cam = activeCam()) {
+    const cx = window.innerWidth * 0.5;
+    const cy = window.innerHeight * 0.5;
+    return [cam.x + (sx - cx) / cam.zoom, cam.y - (sy - cy) / cam.zoom];
+  }
+
+  function fitGalaxy(immediate = false) {
+    state.mode = 'galaxy';
+    state.activeSectorId = null;
+    document.getElementById('sectorBanner').classList.remove('show');
+    if (!state.map || !state.map.sectors.length) return;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const s of state.map.sectors) {
+      if (s.gx < minX) minX = s.gx;
+      if (s.gx > maxX) maxX = s.gx;
+      if (s.gz < minZ) minZ = s.gz;
+      if (s.gz > maxZ) maxZ = s.gz;
+    }
+    const pad = 22;
+    const spanX = Math.max(40, (maxX - minX) + pad * 2);
+    const spanZ = Math.max(40, (maxZ - minZ) + pad * 2);
+    const availW = Math.max(300, window.innerWidth - 340);
+    const availH = Math.max(240, window.innerHeight - 120);
+    const z = Math.max(0.8, Math.min(14, Math.min(availW / spanX, availH / spanZ)));
+    const mx = (minX + maxX) * 0.5 - 24 / z;
+    const mz = (minZ + maxZ) * 0.5;
+    state.cam.tx = mx; state.cam.ty = mz; state.cam.tzoom = z;
+    if (immediate) { state.cam.x = mx; state.cam.y = mz; state.cam.zoom = z; }
+  }
+
+  function enterSector(sectorId) {
+    const sec = state.sectorsById.get(sectorId);
+    if (!sec) return;
+    state.mode = 'sector';
+    state.activeSectorId = sectorId;
+    const sts = state.stationsBySector.get(sectorId) || [];
+    const gts = state.gatesBySector.get(sectorId) || [];
+    let maxR = 140000;
+    for (const o of [...sts, ...gts]) {
+      const r = Math.hypot(o.x || 0, o.z || 0);
+      if (r > maxR && r < 1200000) maxR = r;
+    }
+    const radius = maxR * 1.18;
+    const avail = Math.min(window.innerWidth - 340, window.innerHeight - 140);
+    const z = Math.max(0.00035, Math.min(0.02, avail / (radius * 2)));
+    state.secCam.x = 0; state.secCam.y = 0; state.secCam.zoom = z * 0.7;
+    state.secCam.tx = 0; state.secCam.ty = 0; state.secCam.tzoom = z;
+
+    document.getElementById('sbSwatch').style.background = factionColor(sec.owner);
+    document.getElementById('sbName').textContent = sec.name;
+    document.getElementById('sbMeta').textContent = `${factionName(sec.owner)} · ${sec.station_count} stations · ${sec.ship_count} ships`;
+    document.getElementById('sectorBanner').classList.add('show');
+  }
+
+  function flyToSector(sectorId, openTactical = false) {
+    const sec = state.sectorsById.get(sectorId);
+    if (!sec) return;
+    if (openTactical) {
+      enterSector(sectorId);
+      return;
+    }
+    if (state.mode === 'sector') {
+      state.mode = 'galaxy';
+      state.activeSectorId = null;
+      document.getElementById('sectorBanner').classList.remove('show');
+    }
+    state.cam.tx = sec.gx;
+    state.cam.ty = sec.gz;
+    state.cam.tzoom = Math.max(state.cam.tzoom, 7.5);
+  }
+
+  function rebuildIndexes() {
+    state.sectorsById.clear();
+    state.stationsBySector.clear();
+    state.gatesBySector.clear();
+    state.npcBySector.clear();
+    state.playerShipsBySector.clear();
+    if (!state.map) return;
+
+    state.palette = Object.assign({}, state.map.faction_palette || {}, state.map.factions || {});
+    for (const s of state.map.sectors || []) {
+      state.sectorsById.set(s.id, s);
+    }
+    for (const st of state.map.stations || []) {
+      if (!state.stationsBySector.has(st.sector_id)) state.stationsBySector.set(st.sector_id, []);
+      state.stationsBySector.get(st.sector_id).push(st);
+    }
+    for (const g of state.map.gates || []) {
+      if (!state.gatesBySector.has(g.sector_id)) state.gatesBySector.set(g.sector_id, []);
+      state.gatesBySector.get(g.sector_id).push(g);
+    }
+    for (const n of state.map.npc_ships || []) {
+      const sid = n[0];
+      if (!state.npcBySector.has(sid)) state.npcBySector.set(sid, []);
+      state.npcBySector.get(sid).push(n);
+    }
+    rebuildPlayerShipIndex();
+    renderFactionsTab();
+    document.getElementById('sectorCount').textContent = (state.map.stats && state.map.stats.sectors) || 0;
+    document.getElementById('stationCount').textContent = (state.map.stats && state.map.stats.stations) || 0;
+  }
+
+  function rebuildPlayerShipIndex() {
+    state.playerShipsBySector.clear();
+    const ships = (state.live && state.live.player_ships && state.live.player_ships.length)
+      ? state.live.player_ships
+      : (state.map && state.map.player_ships) || [];
+    for (const sh of ships) {
+      if (!state.playerShipsBySector.has(sh.sector_id)) state.playerShipsBySector.set(sh.sector_id, []);
+      state.playerShipsBySector.get(sh.sector_id).push(sh);
+    }
+  }
+
+  function renderPlayersTab() {
+    const el = document.getElementById('tab-players');
+    const players = (state.live && state.live.players) || [];
+    document.getElementById('playerTabCount').textContent = players.length;
+    if (!players.length) {
+      el.innerHTML = '<div class="empty-note">No active player companies detected yet.<br>Waiting for save or live telemetry.</div>';
+      return;
+    }
+    el.innerHTML = players.map(p => {
+      const following = state.followSlot === p.slot;
+      const statusText = p.on_foot ? 'On Foot' : (p.docked ? 'Docked' : (p.speed > 5 ? `Flying (${Math.round(p.speed)} m/s)` : (p.online ? 'In Space' : 'Saved Pos')));
+      const dotColor = p.online ? '#22c55e' : '#64748b';
+      return `<div class="player-card ${following ? 'following' : ''}">
+        <div class="pc-head">
+          <div class="pc-name">
+            <span class="swatch" style="background:${esc(p.color || '#22c55e')}"></span>
+            <span>${esc(p.name || ('Company ' + p.slot))}</span>
+          </div>
+          <span style="font-size:10.5px;color:${dotColor};font-family:var(--mono)">${p.online ? 'LIVE' : 'SLOT ' + p.slot}</span>
+        </div>
+        <div class="pc-meta">
+          Sector: <strong>${esc(p.sector_name || 'Unknown')}</strong><br>
+          Ship: <strong>${esc(p.ship_name || p.ship_code || '-')}</strong>${p.ship_code ? ' (' + esc(p.ship_code) + ')' : ''}<br>
+          Status: ${esc(statusText)}${p.ship_count ? ` &middot; Fleet: ${p.ship_count}` : ''}
+        </div>
+        <div class="pc-actions">
+          <button class="mini-btn" data-jump-slot="${p.slot}">Locate</button>
+          <button class="mini-btn ${following ? 'active' : ''}" data-follow-slot="${p.slot}">${following ? 'Following' : 'Follow'}</button>
+          ${p.sector_id ? `<button class="mini-btn" data-tactical-sec="${esc(p.sector_id)}">Sector View</button>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderFactionsTab() {
+    const el = document.getElementById('tab-factions');
+    if (!state.map || !state.map.factions) return;
+    const rows = Object.values(state.map.factions).sort((a, b) => (b.sectors - a.sectors) || (b.stations - a.stations));
+    el.innerHTML = rows.map(f => `
+      <div class="faction-row" data-faction="${esc(f.id)}" style="${state.highlightFaction === f.id ? 'background:rgba(56,189,248,0.18)' : ''}">
+        <div class="faction-left">
+          <span class="swatch" style="background:${esc(f.color)}"></span>
+          <span class="faction-name">${esc(f.name)}</span>
+        </div>
+        <span class="faction-counts">${f.sectors}s / ${f.stations}st</span>
+      </div>`).join('');
+  }
+
+  function renderLiveHeaderAndChat() {
+    if (!state.live) return;
+    const srv = state.live.server || {};
+    document.getElementById('pillMode').textContent = srv.mode_label || (srv.mode === 'factions' ? 'Split Companies' : 'Co-op');
+    document.getElementById('tickVal').textContent = srv.tick != null ? Number(srv.tick).toLocaleString() + (srv.hz ? ` (${srv.hz} Hz)` : '') : '-';
+
+    const pillSync = document.getElementById('pillSync');
+    const syncText = document.getElementById('syncText');
+    pillSync.classList.remove('warn', 'bad');
+    if (srv.sync_state === 'out_of_sync') {
+      pillSync.classList.add('bad');
+      syncText.textContent = 'OUT OF SYNC';
+    } else if (srv.sync_state === 'waiting') {
+      pillSync.classList.add('warn');
+      syncText.textContent = 'Waiting for Save';
+    } else {
+      syncText.textContent = 'IN SYNC';
+    }
+
+    const ss = state.live.save_status || {};
+    const ageEl = document.getElementById('chatSaveAge');
+    ageEl.textContent = ss.loaded ? `· Save ${fmtAge(ss.age_s)}` : '· Waiting for save';
+
+    const chatEl = document.getElementById('chatList');
+    const rows = state.live.chat || [];
+    if (!rows.length) {
+      chatEl.innerHTML = '<div class="empty-note">No in-game chat messages yet.</div>';
+    } else {
+      const atBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 30;
+      chatEl.innerHTML = rows.map(c => {
+        const col = c.slot ? ((state.live.players || []).find(p => p.slot === c.slot)?.color || '#38bdf8') : '#94a3b8';
+        if (c.kind === 'say' || c.kind === 'me') {
+          return `<div class="chat-row"><span class="chat-ts">${esc((c.timestamp || '').slice(11, 19))}</span><span class="chat-author" style="color:${esc(col)}">${esc(c.name)}</span>${c.kind === 'me' ? ' ' : ': '}${esc(c.text)}</div>`;
+        }
+        return `<div class="chat-row chat-sys"><span class="chat-ts">${esc((c.timestamp || '').slice(11, 19))}</span>${esc(c.name ? c.name + ' ' : '')}${esc(c.text)}</div>`;
+      }).join('');
+      if (atBottom) chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    // Apply Follow Player camera tracking
+    if (state.followSlot != null) {
+      const p = (state.live.players || []).find(x => x.slot === state.followSlot);
+      if (p && p.sector_id) {
+        const sec = state.sectorsById.get(p.sector_id);
+        if (state.mode === 'sector') {
+          if (state.activeSectorId !== p.sector_id && sec) enterSector(p.sector_id);
+          state.secCam.tx = p.x || 0;
+          state.secCam.ty = p.z || 0;
+        } else if (sec) {
+          state.cam.tx = sec.gx;
+          state.cam.ty = sec.gz;
+        }
+      }
+    }
+  }
+
+  // Drawing Helpers
+  function drawHex(cx, cy, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i;
+      const x = cx + r * Math.cos(a);
+      const y = cy + r * Math.sin(a);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+
+  function drawStationIcon(sx, sy, kind, color, r) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#070b14';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    if (kind === 'hq') {
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i - Math.PI / 2;
+        const rad = i % 2 === 0 ? r * 1.45 : r * 0.9;
+        const x = sx + Math.cos(a) * rad, y = sy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = '#facc15';
+      ctx.fill(); ctx.stroke();
+    } else if (kind === 'shipyard') {
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI / 4) * i;
+        const rad = i % 2 === 0 ? r * 1.35 : r * 0.7;
+        const x = sx + Math.cos(a) * rad, y = sy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (kind === 'wharf') {
+      ctx.moveTo(sx, sy - r * 1.25);
+      ctx.lineTo(sx + r * 1.25, sy);
+      ctx.lineTo(sx, sy + r * 1.25);
+      ctx.lineTo(sx - r * 1.25, sy);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (kind === 'tradingstation' || kind === 'equipmentdock') {
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const x = sx + Math.cos(a) * r * 1.15, y = sy + Math.sin(a) * r * 1.15;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (kind === 'defense' || kind === 'pirate') {
+      ctx.moveTo(sx, sy - r * 1.15);
+      ctx.lineTo(sx + r * 1.05, sy + r * 0.9);
+      ctx.lineTo(sx - r * 1.05, sy + r * 0.9);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else {
+      ctx.rect(sx - r * 0.72, sy - r * 0.72, r * 1.44, r * 1.44);
+      ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function renderGalaxy() {
+    const W = window.innerWidth, H = window.innerHeight;
+    const cam = state.cam;
+    if (!state.map || !state.map.sectors.length) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 15px ' + getComputedStyle(document.body).fontFamily;
+      ctx.textAlign = 'center';
+      ctx.fillText('Waiting for X4 save file (.xml.gz) to load galaxy map...', W * 0.5, H * 0.5);
+      return;
+    }
+
+    // 1. Links (Jump Gates, Accelerators, Superhighways)
+    if (state.layers.links) {
+      for (const lk of state.map.links || []) {
+        const a = state.sectorsById.get(lk.from_sector);
+        const b = state.sectorsById.get(lk.to_sector);
+        if (!a || !b) continue;
+        const [x1, y1] = worldToScreen(a.gx, a.gz, cam);
+        const [x2, y2] = worldToScreen(b.gx, b.gz, cam);
+        ctx.save();
+        if (lk.kind === 'superhighway') {
+          ctx.strokeStyle = 'rgba(168, 85, 247, 0.72)';
+          ctx.lineWidth = Math.max(1.5, cam.zoom * 0.42);
+        } else if (lk.kind === 'accelerator') {
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)';
+          ctx.setLineDash([5, 4]);
+          ctx.lineWidth = Math.max(1.1, cam.zoom * 0.28);
+        } else {
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+          ctx.lineWidth = Math.max(1.1, cam.zoom * 0.28);
+        }
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 2. Hexagonal Sectors
+    const baseR = 8.4 * cam.zoom;
+    let hoveredSector = null;
+    for (const s of state.map.sectors) {
+      const [sx, sy] = worldToScreen(s.gx, s.gz, cam);
+      const r = baseR * (s.hex_scale || 1.0);
+      if (sx + r < -20 || sx - r > W + 20 || sy + r < -20 || sy - r > H + 20) continue;
+
+      const col = factionColor(s.owner);
+      const dimmed = state.highlightFaction && state.highlightFaction !== s.owner;
+      const dist = Math.hypot(state.mouse.x - sx, state.mouse.y - sy);
+      const isHover = state.mouse.inside && dist <= r * 0.92;
+      if (isHover) hoveredSector = s;
+
+      drawHex(sx, sy, r);
+      ctx.fillStyle = hexToRgba(col, dimmed ? 0.06 : (isHover ? 0.36 : 0.21));
+      ctx.fill();
+
+      if (state.layers.borders) {
+        ctx.strokeStyle = hexToRgba(col, dimmed ? 0.16 : (isHover ? 0.98 : 0.72));
+        ctx.lineWidth = isHover ? 2.3 : Math.max(1.0, Math.min(2.0, cam.zoom * 0.28));
+        ctx.stroke();
+      }
+
+      if (s.contested && !dimmed) {
+        ctx.save();
+        drawHex(sx, sy, r * 0.88);
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.75)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Station pips inside hex when moderately zoomed in
+      if (state.layers.stations && r >= 18 && s.station_count > 0 && !dimmed) {
+        const sts = state.stationsBySector.get(s.id) || [];
+        const scale = (r * 0.58) / 260000;
+        for (const st of sts) {
+          const px = sx + Math.max(-r * 0.6, Math.min(r * 0.6, (st.x || 0) * scale));
+          const py = sy - Math.max(-r * 0.6, Math.min(r * 0.6, (st.z || 0) * scale));
+          const isMajor = st.kind === 'shipyard' || st.kind === 'wharf' || st.kind === 'hq' || st.kind === 'tradingstation';
+          ctx.fillStyle = isMajor ? '#f8fafc' : hexToRgba(factionColor(st.owner), 0.72);
+          ctx.fillRect(px - (isMajor ? 1.8 : 1.1), py - (isMajor ? 1.8 : 1.1), isMajor ? 3.6 : 2.2, isMajor ? 3.6 : 2.2);
+        }
+      }
+
+      // Sector Label
+      if (state.layers.labels && r >= 13 && !dimmed) {
+        ctx.save();
+        ctx.fillStyle = isHover ? '#ffffff' : 'rgba(226, 232, 240, 0.88)';
+        const fsize = Math.max(9, Math.min(12.5, r * 0.27));
+        ctx.font = `600 ${fsize.toFixed(1)}px ${getComputedStyle(document.body).fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const label = s.name.length > 20 && r < 34 ? s.name.slice(0, 18) + '…' : s.name;
+        ctx.fillText(label, sx, sy + (r >= 28 ? r * 0.42 : 0));
+        ctx.restore();
+      }
+    }
+
+    // 3. Player Company Ships & Pulsing Live Player Markers
+    let hoveredPlayer = null;
+    if (state.layers.playerShips) {
+      for (const [sid, list] of state.playerShipsBySector.entries()) {
+        const sec = state.sectorsById.get(sid);
+        if (!sec) continue;
+        const [sx, sy] = worldToScreen(sec.gx, sec.gz, cam);
+        const r = baseR * (sec.hex_scale || 1.0);
+        for (let i = 0; i < Math.min(list.length, 8); i++) {
+          const sh = list[i];
+          const ang = (i / Math.max(1, list.length)) * Math.PI * 2;
+          const ox = sx + Math.cos(ang) * Math.min(r * 0.45, 14);
+          const oy = sy + Math.sin(ang) * Math.min(r * 0.45, 14);
+          ctx.beginPath();
+          ctx.arc(ox, oy, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = factionColor(sh.owner);
+          ctx.fill();
+          ctx.strokeStyle = '#070b14';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      }
+    }
+
+    if (state.layers.players && state.live && state.live.players) {
+      const bySec = new Map();
+      for (const p of state.live.players) {
+        if (!p.sector_id || !state.sectorsById.has(p.sector_id)) continue;
+        if (!bySec.has(p.sector_id)) bySec.set(p.sector_id, []);
+        bySec.get(p.sector_id).push(p);
+      }
+      const pulse = 0.5 + 0.5 * Math.sin(state.pulseT * 3.6);
+      for (const [sid, plist] of bySec.entries()) {
+        const sec = state.sectorsById.get(sid);
+        const [sx, sy] = worldToScreen(sec.gx, sec.gz, cam);
+        plist.forEach((p, idx) => {
+          const spread = plist.length > 1 ? 14 : 0;
+          const ang = (idx / plist.length) * Math.PI * 2 - Math.PI / 2;
+          const px = sx + Math.cos(ang) * spread;
+          const py = sy + Math.sin(ang) * spread;
+          const col = p.color || '#22c55e';
+
+          // Pulsing halo
+          ctx.beginPath();
+          ctx.arc(px, py, 8 + pulse * 7, 0, Math.PI * 2);
+          ctx.fillStyle = hexToRgba(col, 0.25 * (1 - pulse * 0.5));
+          ctx.fill();
+
+          // Core marker
+          ctx.beginPath();
+          ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = col;
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+
+          // Nameplate pill
+          ctx.save();
+          ctx.font = '700 11px ' + getComputedStyle(document.body).fontFamily;
+          const tag = p.name || ('P' + p.slot);
+          const tw = ctx.measureText(tag).width + 10;
+          ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(px - tw * 0.5, py - 24, tw, 16, 4);
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, px, py - 16);
+          ctx.restore();
+
+          if (state.mouse.inside && Math.hypot(state.mouse.x - px, state.mouse.y - py) <= 12) {
+            hoveredPlayer = p;
+          }
+        });
+      }
+    }
+
+    state.hoverItem = hoveredPlayer ? { type: 'player', data: hoveredPlayer } : (hoveredSector ? { type: 'sector', data: hoveredSector } : null);
+    updateTooltip();
+  }
+
+  function renderSectorTactical() {
+    const W = window.innerWidth, H = window.innerHeight;
+    const sec = state.sectorsById.get(state.activeSectorId);
+    if (!sec) { fitGalaxy(); return; }
+    const cam = state.secCam;
+
+    // 1. Tactical coordinate grid (50 km spacing)
+    const step = 50000;
+    const [wx0, wz1] = screenToWorld(0, 0, cam);
+    const [wx1, wz0] = screenToWorld(W, H, cam);
+    const gx0 = Math.floor(wx0 / step) * step;
+    const gz0 = Math.floor(wz0 / step) * step;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = gx0; x <= wx1; x += step) {
+      const [sx] = worldToScreen(x, 0, cam);
+      ctx.moveTo(sx, 0); ctx.lineTo(sx, H);
+    }
+    for (let z = gz0; z <= wz1; z += step) {
+      const [, sy] = worldToScreen(0, z, cam);
+      ctx.moveTo(0, sy); ctx.lineTo(W, sy);
+    }
+    ctx.stroke();
+
+    // Sector boundary hex ring (250 km reference)
+    const [ox, oy] = worldToScreen(0, 0, cam);
+    drawHex(ox, oy, 250000 * cam.zoom);
+    ctx.strokeStyle = hexToRgba(factionColor(sec.owner), 0.35);
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
+
+    let hit = null;
+
+    // 2. Gates & Accelerators
+    if (state.layers.links) {
+      for (const g of state.gatesBySector.get(sec.id) || []) {
+        const [sx, sy] = worldToScreen(g.x || 0, g.z || 0, cam);
+        const dest = state.sectorsById.get(g.to_sector);
+        const isHw = g.kind.startsWith('superhighway');
+        const col = isHw ? '#c084fc' : (g.kind === 'accelerator' ? '#38bdf8' : '#22d3ee');
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+
+        if (dest) {
+          ctx.font = '600 11px ' + getComputedStyle(document.body).fontFamily;
+          ctx.fillStyle = '#e0f2fe';
+          ctx.textAlign = 'center';
+          ctx.fillText(`→ ${dest.name}`, sx, sy - 13);
+        }
+        ctx.restore();
+        if (state.mouse.inside && Math.hypot(state.mouse.x - sx, state.mouse.y - sy) <= 13) {
+          hit = { type: 'gate', data: g, dest };
+        }
+      }
+    }
+
+    // 3. NPC Ships
+    if (state.layers.npcShips) {
+      for (const n of state.npcBySector.get(sec.id) || []) {
+        const [sx, sy] = worldToScreen(n[1], n[2], cam);
+        if (sx < -10 || sx > W + 10 || sy < -10 || sy > H + 10) continue;
+        const scls = n[4];
+        const sz = scls === 'xl' ? 4.4 : scls === 'l' ? 3.5 : scls === 'm' ? 2.6 : 1.9;
+        ctx.fillStyle = hexToRgba(factionColor(n[3]), 0.82);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - sz);
+        ctx.lineTo(sx + sz * 0.8, sy + sz);
+        ctx.lineTo(sx - sz * 0.8, sy + sz);
+        ctx.closePath();
+        ctx.fill();
+        if (!hit && state.mouse.inside && Math.hypot(state.mouse.x - sx, state.mouse.y - sy) <= 7) {
+          hit = { type: 'npc', data: n };
+        }
+      }
+    }
+
+    // 4. Stations
+    if (state.layers.stations) {
+      for (const st of state.stationsBySector.get(sec.id) || []) {
+        const [sx, sy] = worldToScreen(st.x || 0, st.z || 0, cam);
+        if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+        const major = st.kind === 'hq' || st.kind === 'shipyard' || st.kind === 'wharf' || st.kind === 'tradingstation' || st.kind === 'equipmentdock';
+        const r = major ? 7.5 : 5.2;
+        drawStationIcon(sx, sy, st.kind, factionColor(st.owner), r);
+        if (major || cam.zoom > 0.0026) {
+          ctx.fillStyle = 'rgba(226,232,240,0.82)';
+          ctx.font = '500 10.5px ' + getComputedStyle(document.body).fontFamily;
+          ctx.textAlign = 'center';
+          ctx.fillText(st.name || st.code, sx, sy + r + 11);
+        }
+        if (state.mouse.inside && Math.hypot(state.mouse.x - sx, state.mouse.y - sy) <= r + 4) {
+          hit = { type: 'station', data: st };
+        }
+      }
+    }
+
+    // 5. Player Company Ships
+    if (state.layers.playerShips) {
+      for (const sh of state.playerShipsBySector.get(sec.id) || []) {
+        const [sx, sy] = worldToScreen(sh.x || 0, sh.z || 0, cam);
+        const col = factionColor(sh.owner);
+        ctx.save();
+        ctx.fillStyle = col;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 6.5);
+        ctx.lineTo(sx + 5, sy + 5.5);
+        ctx.lineTo(sx, sy + 2.5);
+        ctx.lineTo(sx - 5, sy + 5.5);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+        if (state.mouse.inside && Math.hypot(state.mouse.x - sx, state.mouse.y - sy) <= 10) {
+          hit = { type: 'pship', data: sh };
+        }
+      }
+    }
+
+    // 6. Live Player Markers
+    if (state.layers.players && state.live && state.live.players) {
+      const pulse = 0.5 + 0.5 * Math.sin(state.pulseT * 4.0);
+      for (const p of state.live.players) {
+        if (p.sector_id !== sec.id) continue;
+        const [sx, sy] = worldToScreen(p.x || 0, p.z || 0, cam);
+        const col = p.color || '#22c55e';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 10 + pulse * 8, 0, Math.PI * 2);
+        ctx.fillStyle = hexToRgba(col, 0.28 * (1 - pulse * 0.5));
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.font = '700 11.5px ' + getComputedStyle(document.body).fontFamily;
+        const label = `${p.name || ('P' + p.slot)}${p.ship_code ? ' · ' + p.ship_code : ''}`;
+        const tw = ctx.measureText(label).width + 12;
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.9)';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(sx - tw * 0.5, sy - 27, tw, 18, 5);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, sx, sy - 18);
+        ctx.restore();
+
+        if (state.mouse.inside && Math.hypot(state.mouse.x - sx, state.mouse.y - sy) <= 14) {
+          hit = { type: 'player', data: p };
+        }
+      }
+    }
+
+    state.hoverItem = hit;
+    updateTooltip();
+  }
+
+  function updateTooltip() {
+    const h = state.hoverItem;
+    if (!h || state.drag.active) {
+      tooltip.classList.remove('show');
+      return;
+    }
+    let html = '';
+    if (h.type === 'sector') {
+      const s = h.data;
+      html = `<div class="tt-title">${esc(s.name)}</div>
+        <div class="tt-sub">${esc(factionName(s.owner))}${s.contested ? ' · Contested' : ''}</div>
+        <div class="tt-grid">
+          <span class="tt-k">Code</span><span class="tt-v">${esc(s.code || '-')}</span>
+          <span class="tt-k">Stations</span><span class="tt-v">${s.station_count}</span>
+          <span class="tt-k">Ships</span><span class="tt-v">${s.ship_count}</span>
+        </div>
+        <div class="tt-sub" style="margin-top:5px;color:#38bdf8">Double-click for Tactical View</div>`;
+    } else if (h.type === 'player') {
+      const p = h.data;
+      html = `<div class="tt-title" style="color:${esc(p.color || '#22c55e')}">${esc(p.name)}</div>
+        <div class="tt-sub">Slot ${p.slot} · ${esc(factionName(p.faction))}</div>
+        <div class="tt-grid">
+          <span class="tt-k">Sector</span><span class="tt-v">${esc(p.sector_name || '-')}</span>
+          <span class="tt-k">Ship</span><span class="tt-v">${esc(p.ship_name || p.ship_code || '-')}</span>
+          <span class="tt-k">Speed</span><span class="tt-v">${Math.round(p.speed || 0)} m/s</span>
+          <span class="tt-k">Coords</span><span class="tt-v">${Math.round((p.x||0)/1000)}km, ${Math.round((p.z||0)/1000)}km</span>
+        </div>`;
+    } else if (h.type === 'station') {
+      const st = h.data;
+      html = `<div class="tt-title">${esc(st.name || st.code)}</div>
+        <div class="tt-sub">${esc(st.kind.toUpperCase())} · ${esc(factionName(st.owner))}</div>
+        <div class="tt-grid">
+          <span class="tt-k">Code</span><span class="tt-v">${esc(st.code)}</span>
+          <span class="tt-k">Position</span><span class="tt-v">${Math.round((st.x||0)/1000)}km, ${Math.round((st.z||0)/1000)}km</span>
+        </div>`;
+    } else if (h.type === 'gate') {
+      const g = h.data;
+      html = `<div class="tt-title">${esc(g.kind.replace('_', ' ').toUpperCase())}</div>
+        <div class="tt-sub">${h.dest ? 'Leads to ' + esc(h.dest.name) : esc(g.code)}</div>
+        ${h.dest ? '<div class="tt-sub" style="margin-top:4px;color:#38bdf8">Click to jump to sector</div>' : ''}`;
+    } else if (h.type === 'pship') {
+      const sh = h.data;
+      html = `<div class="tt-title">${esc(sh.name || sh.code)}</div>
+        <div class="tt-sub">Company ${sh.slot} · Class ${esc((sh.ship_class || '').toUpperCase())}</div>
+        <div class="tt-grid"><span class="tt-k">Code</span><span class="tt-v">${esc(sh.code)}</span><span class="tt-k">Docked</span><span class="tt-v">${sh.docked ? 'Yes' : 'No'}</span></div>`;
+    } else if (h.type === 'npc') {
+      const n = h.data;
+      html = `<div class="tt-title">${esc(n[6] || n[5] || 'NPC Ship')}</div>
+        <div class="tt-sub">${esc(factionName(n[3]))} · Class ${esc(String(n[4] || '').toUpperCase())}</div>`;
+    }
+    tooltip.innerHTML = html;
+    tooltip.classList.add('show');
+    const tx = Math.min(window.innerWidth - 290, state.mouse.x + 16);
+    const ty = Math.min(window.innerHeight - 140, state.mouse.y + 16);
+    tooltip.style.left = tx + 'px';
+    tooltip.style.top = ty + 'px';
+  }
+
+  function frame(ts) {
+    state.pulseT = ts * 0.001;
+    const cam = activeCam();
+    cam.x += (cam.tx - cam.x) * 0.22;
+    cam.y += (cam.ty - cam.y) * 0.22;
+    cam.zoom += (cam.tzoom - cam.zoom) * 0.22;
+
+    const W = window.innerWidth, H = window.innerHeight;
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle deep-space vignette & stars
+    for (const s of state.stars) {
+      ctx.fillStyle = `rgba(186, 230, 253, ${s.a})`;
+      ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
+    }
+
+    if (state.mode === 'sector') renderSectorTactical();
+    else renderGalaxy();
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // Mouse & Wheel Interactions
+  canvas.addEventListener('mousedown', e => {
+    const cam = activeCam();
+    state.drag = { active: true, sx: e.clientX, sy: e.clientY, cx: cam.tx, cy: cam.ty, moved: false };
+    if (state.followSlot != null) { state.followSlot = null; renderPlayersTab(); }
+  });
+  window.addEventListener('mousemove', e => {
+    state.mouse = { x: e.clientX, y: e.clientY, inside: e.target === canvas };
+    const cam = activeCam();
+    if (state.drag.active) {
+      const dx = e.clientX - state.drag.sx;
+      const dy = e.clientY - state.drag.sy;
+      if (Math.hypot(dx, dy) > 4) state.drag.moved = true;
+      cam.tx = state.drag.cx - dx / cam.zoom;
+      cam.ty = state.drag.cy + dy / cam.zoom;
+      cam.x = cam.tx; cam.y = cam.ty;
+    } else if (state.mode === 'sector') {
+      const [wx, wz] = screenToWorld(e.clientX, e.clientY, cam);
+      document.getElementById('coordsBar').textContent = `Tactical Sector · X: ${(wx/1000).toFixed(1)} km · Z: ${(wz/1000).toFixed(1)} km`;
+    } else {
+      document.getElementById('coordsBar').textContent = 'Galaxy View · Double-click any sector for Tactical View';
+    }
+  });
+  window.addEventListener('mouseup', () => {
+    if (state.drag.active && !state.drag.moved && state.hoverItem && state.hoverItem.type === 'gate' && state.hoverItem.dest) {
+      enterSector(state.hoverItem.dest.id);
+    }
+    state.drag.active = false;
+  });
+  canvas.addEventListener('dblclick', () => {
+    if (state.mode === 'galaxy' && state.hoverItem && state.hoverItem.type === 'sector') {
+      enterSector(state.hoverItem.data.id);
+    } else if (state.mode === 'galaxy' && state.hoverItem && state.hoverItem.type === 'player' && state.hoverItem.data.sector_id) {
+      enterSector(state.hoverItem.data.sector_id);
+    }
+  });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const cam = activeCam();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    const [wx, wz] = screenToWorld(e.clientX, e.clientY, cam);
+    if (state.mode === 'galaxy') {
+      const nextZ = Math.max(0.7, Math.min(26, cam.tzoom * factor));
+      // Smoothly dive into tactical view if zooming deeply onto a hovered sector
+      if (nextZ > 22 && state.hoverItem && state.hoverItem.type === 'sector') {
+        enterSector(state.hoverItem.data.id);
+        return;
+      }
+      cam.tzoom = nextZ;
+      cam.tx = wx - (e.clientX - window.innerWidth * 0.5) / nextZ;
+      cam.ty = wz + (e.clientY - window.innerHeight * 0.5) / nextZ;
+    } else {
+      const nextZ = Math.max(0.00022, Math.min(0.035, cam.tzoom * factor));
+      if (e.deltaY > 0 && nextZ <= 0.00026) {
+        const prevSec = state.activeSectorId;
+        fitGalaxy();
+        if (prevSec) flyToSector(prevSec, false);
+        return;
+      }
+      cam.tzoom = nextZ;
+      cam.tx = wx - (e.clientX - window.innerWidth * 0.5) / nextZ;
+      cam.ty = wz + (e.clientY - window.innerHeight * 0.5) / nextZ;
+    }
+  }, { passive: false });
+
+  // UI Controls & Delegation
+  document.getElementById('btnToggleSidebar').onclick = () => document.getElementById('sidebar').classList.toggle('collapsed');
+  document.getElementById('btnResetView').onclick = () => { state.followSlot = null; state.highlightFaction = null; renderFactionsTab(); renderPlayersTab(); fitGalaxy(); };
+  document.getElementById('btnCenter').onclick = () => state.mode === 'sector' ? enterSector(state.activeSectorId) : fitGalaxy();
+  document.getElementById('btnExitSector').onclick = () => { const prev = state.activeSectorId; fitGalaxy(); if (prev) flyToSector(prev, false); };
+  document.getElementById('btnZoomIn').onclick = () => { const c = activeCam(); c.tzoom *= 1.3; };
+  document.getElementById('btnZoomOut').onclick = () => { const c = activeCam(); c.tzoom /= 1.3; };
+  document.getElementById('chatHead').onclick = () => {
+    const d = document.getElementById('chatDrawer');
+    d.classList.toggle('collapsed');
+    document.getElementById('chatChevron').innerHTML = d.classList.contains('collapsed') ? '&#9652;' : '&#9662;';
+  };
+
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.onclick = () => {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.tab-body').forEach(b => b.classList.remove('active'));
+      tab.classList.add('active');
+      document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+    };
+  });
+
+  document.querySelectorAll('input[data-layer]').forEach(cb => {
+    cb.onchange = () => { state.layers[cb.dataset.layer] = cb.checked; };
+  });
+
+  document.getElementById('tab-players').addEventListener('click', e => {
+    const jump = e.target.closest('[data-jump-slot]');
+    const fol = e.target.closest('[data-follow-slot]');
+    const tac = e.target.closest('[data-tactical-sec]');
+    if (jump) {
+      const slot = Number(jump.dataset.jumpSlot);
+      const p = (state.live?.players || []).find(x => x.slot === slot);
+      if (p && p.sector_id) flyToSector(p.sector_id, false);
+    } else if (fol) {
+      const slot = Number(fol.dataset.followSlot);
+      state.followSlot = (state.followSlot === slot) ? null : slot;
+      renderPlayersTab();
+      const p = (state.live?.players || []).find(x => x.slot === state.followSlot);
+      if (p && p.sector_id) flyToSector(p.sector_id, false);
+    } else if (tac) {
+      enterSector(tac.dataset.tacticalSec);
+    }
+  });
+
+  document.getElementById('tab-factions').addEventListener('click', e => {
+    const row = e.target.closest('[data-faction]');
+    if (!row) return;
+    const fid = row.dataset.faction;
+    state.highlightFaction = (state.highlightFaction === fid) ? null : fid;
+    renderFactionsTab();
+  });
+
+  // Search box
+  const searchInput = document.getElementById('searchInput');
+  const searchRes = document.getElementById('searchResults');
+  searchInput.addEventListener('input', () => {
+    const q = searchInput.value.trim().toLowerCase();
+    if (!q) { searchRes.classList.remove('open'); searchRes.innerHTML = ''; return; }
+    const hits = [];
+    for (const p of (state.live?.players || [])) {
+      if ((p.name || '').toLowerCase().includes(q) || (p.ship_name || '').toLowerCase().includes(q)) {
+        hits.push({ kind: 'player', label: p.name, sub: p.sector_name, sectorId: p.sector_id });
+      }
+    }
+    for (const s of (state.map?.sectors || [])) {
+      if (s.name.toLowerCase().includes(q) || (s.code || '').toLowerCase().includes(q) || factionName(s.owner).toLowerCase().includes(q)) {
+        hits.push({ kind: 'sector', label: s.name, sub: factionName(s.owner), sectorId: s.id });
+      }
+    }
+    for (const st of (state.map?.stations || [])) {
+      if (hits.length >= 20) break;
+      if ((st.name || '').toLowerCase().includes(q) || (st.code || '').toLowerCase().includes(q)) {
+        hits.push({ kind: st.kind, label: st.name || st.code, sub: state.sectorsById.get(st.sector_id)?.name || '', sectorId: st.sector_id, tactical: true });
+      }
+    }
+    if (!hits.length) {
+      searchRes.innerHTML = '<div class="empty-note">No matches</div>';
+    } else {
+      searchRes.innerHTML = hits.slice(0, 18).map((h, i) => `
+        <div class="sr-item" data-sr="${i}">
+          <div><div style="font-weight:600">${esc(h.label)}</div><div style="font-size:11px;color:var(--muted)">${esc(h.sub || '')}</div></div>
+          <span class="sr-kind">${esc(h.kind)}</span>
+        </div>`).join('');
+      searchRes._hits = hits.slice(0, 18);
+    }
+    searchRes.classList.add('open');
+  });
+  searchRes.addEventListener('click', e => {
+    const row = e.target.closest('[data-sr]');
+    if (!row || !searchRes._hits) return;
+    const h = searchRes._hits[Number(row.dataset.sr)];
+    if (h && h.sectorId) flyToSector(h.sectorId, Boolean(h.tactical));
+    searchRes.classList.remove('open');
+    searchInput.value = '';
+  });
+
+  // Data Polling
+  let lastMapGen = '';
+  async function fetchMap(first = false) {
+    try {
+      const resp = await fetch(API_MAP, { cache: 'no-cache' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.generated_at !== lastMapGen || !state.map) {
+        lastMapGen = data.generated_at || '';
+        const hadSectors = state.map && state.map.sectors && state.map.sectors.length > 0;
+        state.map = data;
+        rebuildIndexes();
+        if (first || !hadSectors) fitGalaxy(true);
+      }
+    } catch (_) {}
+  }
+
+  async function fetchLive() {
+    try {
+      const resp = await fetch(API_LIVE, { cache: 'no-store' });
+      if (!resp.ok) return;
+      state.live = await resp.json();
+      rebuildPlayerShipIndex();
+      renderPlayersTab();
+      renderLiveHeaderAndChat();
+    } catch (_) {}
+  }
+
+  fetchMap(true).then(fetchLive);
+  setInterval(fetchLive, 2500);
+  setInterval(() => fetchMap(false), 15000);
+})();
+</script>
+</body>
+</html>
