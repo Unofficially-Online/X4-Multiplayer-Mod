@@ -128,9 +128,11 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
     item.raw_shield = 0;
     item.raw_shield_changed = 0;
     if !object.is_null() {
-        let Some(vtable) = reader.read::<usize>(object) else {
+        // Read vtable (+0) and runtime ID (+8) in a single 16-byte guarded copy.
+        let Some(head) = reader.read::<[u64; 2]>(object) else {
             return false;
         };
+        let vtable = head[0] as usize;
         if !in_image(vtable) {
             return false;
         }
@@ -146,7 +148,7 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
             }
             prefetched_parent = Some(up);
         }
-        if !present(item, data, object, vtable, kind, prefetched_parent) {
+        if !present(item, data, object, vtable, head[1], kind, prefetched_parent) {
             return false;
         }
     }
@@ -160,22 +162,29 @@ fn present(
     data: &mut [Data; DOMAINS],
     object: Address,
     vtable: usize,
+    runtime: u64,
     kind: u32,
     prefetched_parent: Option<usize>,
 ) -> bool {
     let reader = reader();
-    if reader.read::<u64>(object.offset(component::RUNTIME_ID.offset)) != Some(item.runtime) {
+    if runtime != item.runtime {
         return false;
     }
-    let parent = match prefetched_parent {
-        Some(up) => up,
-        None => match reader.read::<usize>(object.offset(component::PARENT.offset)) {
-            Some(up) => up,
-            None => return false,
-        },
-    };
-    let Some(mode) = reader.read::<u32>(object.offset(component::CREATION_MODE)) else {
-        return false;
+    const { assert!(component::CREATION_MODE + 8 == component::PARENT.offset) };
+    let (mode, parent) = match prefetched_parent {
+        Some(up) => {
+            let Some(mode) = reader.read::<u32>(object.offset(component::CREATION_MODE)) else {
+                return false;
+            };
+            (mode, up)
+        }
+        None => {
+            // Read creation_mode (+0x68) and parent pointer (+0x70) in a single 16-byte guarded copy.
+            let Some(pair) = reader.read::<[u64; 2]>(object.offset(component::CREATION_MODE)) else {
+                return false;
+            };
+            (pair[0] as u32, pair[1] as usize)
+        }
     };
     item.r#type = kind;
     item.flags = FLAG_PRESENT;

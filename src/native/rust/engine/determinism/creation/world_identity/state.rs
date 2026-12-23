@@ -108,6 +108,8 @@ pub struct State {
     pub rev_table: Cell<Address>,
     /// The table's count when the index was built (-1: never built).
     pub rev_count: Cell<i64>,
+    /// The seal epoch when the index was built (0: unsealed/unbuilt).
+    pub rev_epoch: Cell<i64>,
     /// The reverse index's lock.
     pub rev_lock: SrwLock,
 }
@@ -123,6 +125,7 @@ pub static STATE: State = State {
     rev: Cell::new(None),
     rev_table: Cell::new(Address::new(0)),
     rev_count: Cell::new(-1),
+    rev_epoch: Cell::new(0),
     rev_lock: SrwLock::new(),
 };
 

@@ -58,6 +58,7 @@ fn visibility() {
     c::set_max_inline_us(0);
     c::inline_duration.set(0);
     c::clear_table(&c::records);
+    super::records_apply::bloom_clear();
     c::live.set(0);
     c::record_count.set(0);
     c::hidden_count.set(0);

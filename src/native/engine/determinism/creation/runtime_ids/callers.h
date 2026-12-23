@@ -29,10 +29,9 @@ static void rid_caller_store(rid_caller_t *c, uint64_t hash, const uint32_t *fra
         c->cue[RID_CUE - 1] = 0;
     }
 }
-/* One table entry per (phase, thread class, route, X4 return addresses[, cue]); load phase: the direct caller
- * only. */
-static void rid_caller_add_cue(const uint32_t *frames, unsigned phase, unsigned thread, unsigned route,
-                               const char *cue) {
+/* One table entry per (phase, thread class, route, X4 return addresses[, cue]); returns the caller hash. */
+static uint64_t rid_caller_add_cue_hash(const uint32_t *frames, unsigned phase, unsigned thread,
+                                        unsigned route, const char *cue) {
     const uint64_t hash = rid_caller_hash(frames, phase, thread, route, cue);
     AcquireSRWLockExclusive(&rid_callers_lock);
     unsigned at = (unsigned)hash & (RID_CALLERS - 1u);
@@ -45,12 +44,12 @@ static void rid_caller_add_cue(const uint32_t *frames, unsigned phase, unsigned 
             rid_caller_store(c, hash, frames, phase, thread, route, cue);
             ++rid_caller_count;
             ReleaseSRWLockExclusive(&rid_callers_lock);
-            return;
+            return hash;
         }
         if (c->hash == hash) {
             ++c->count;
             ReleaseSRWLockExclusive(&rid_callers_lock);
-            return;
+            return hash;
         }
     }
     rid_caller_t *late = &rid_callers_late[(unsigned)(hash >> 32) & (RID_CALLERS_LATE - 1u)];
@@ -67,6 +66,11 @@ static void rid_caller_add_cue(const uint32_t *frames, unsigned phase, unsigned 
     }
     ReleaseSRWLockExclusive(&rid_callers_lock);
     InterlockedIncrement64(&rid_caller_overflow);
+    return hash;
+}
+static void rid_caller_add_cue(const uint32_t *frames, unsigned phase, unsigned thread, unsigned route,
+                               const char *cue) {
+    (void)rid_caller_add_cue_hash(frames, phase, thread, route, cue);
 }
 __attribute__((unused)) static void rid_caller_add(const uint32_t *frames, unsigned phase, unsigned thread,
                                                    unsigned route) {

@@ -45,16 +45,16 @@ pub fn load_note(object: Address) {
     let Some(runtime) = runtime_of_object(object) else {
         return;
     };
-    let index = STATE.load_noted.fetch_add(1, Ordering::SeqCst);
+    let index = STATE.load_noted.fetch_add(1, Ordering::Relaxed);
     let load = STATE.load.get();
     let Some(load) = load.filter(|_| index < LOAD_NOTES as i64) else {
-        STATE.load_overflow.fetch_add(1, Ordering::SeqCst);
+        STATE.load_overflow.fetch_add(1, Ordering::Relaxed);
         return;
     };
     let note = &load.rows()[index as usize];
     note.thread.set(os::thread_id());
     note.reserved.set(0);
-    fence(Ordering::SeqCst);
+    fence(Ordering::Release);
     note.runtime.set(runtime);
     let min = STATE.load_stack_min.get();
     if min != 0 && runtime >= min && STATE.load_stack.get().is_some() {
@@ -88,12 +88,12 @@ fn load_stack_note(runtime: u64) {
 /// frame or of the load, with the thread's last error kept (C's created_assign_execute).
 pub fn assign_execute(object: Address, original: impl FnOnce() -> u64) -> u64 {
     let result = original();
-    STATE.calls.fetch_add(1, Ordering::SeqCst);
-    if STATE.recording.load(Ordering::SeqCst) != 0 {
+    STATE.calls.fetch_add(1, Ordering::Relaxed);
+    if STATE.recording.load(Ordering::Acquire) != 0 {
         let error = os::last_error();
         note_with(object, thread_class());
         os::set_last_error(error);
-    } else if STATE.load_recording.load(Ordering::SeqCst) != 0 {
+    } else if STATE.load_recording.load(Ordering::Acquire) != 0 {
         let error = os::last_error();
         load_note(object);
         os::set_last_error(error);

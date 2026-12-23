@@ -189,6 +189,8 @@ static volatile LONG64 noct_rows, noct_failures;
 static noct_record noct_records[NOCT_RECORDS];
 static noct_hidden_entry noct_hidden[NOCT_HIDDEN];
 static noct_inval noct_invals[NOCT_INVALS];
+/* 1024-bit bloom filter of object IDs present in records, snapshots or held_id (under noct_lock). */
+static uint64_t noct_id_bloom[16];
 /* live: records requested, built or no-op, not yet shown. */
 static unsigned noct_hidden_count, noct_record_count, noct_live;
 /* Record generations, the invalidation serial and count, the last join's tick, the next due tick

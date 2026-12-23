@@ -35,20 +35,28 @@ pub fn parse(source: Address) -> Option<u64> {
     if !(SHORTEST..=LONGEST).contains(&length) || capacity < length {
         return None;
     }
-    let address = if capacity < INLINE_BELOW { source } else { Address::new(word(&storage, 0) as usize) };
     let length = length as usize;
     let mut text = [0u8; TEXT_BYTES];
-    if !address.read_into(&mut text[..=length])
-        || text[0] != b'['
-        || text[1] != b'0'
-        || text[2] != b'x'
-        || text[length - 1] != b']'
-        || text[length] != 0
+    let slice: &[u8] = if capacity < INLINE_BELOW {
+        // Inline MSVC SSO string: all `length + 1` bytes (including NUL) are already in `storage[..16]`.
+        &storage[..=length]
+    } else {
+        let address = Address::new(word(&storage, 0) as usize);
+        if !address.read_into(&mut text[..=length]) {
+            return None;
+        }
+        &text[..=length]
+    };
+    if slice[0] != b'['
+        || slice[1] != b'0'
+        || slice[2] != b'x'
+        || slice[length - 1] != b']'
+        || slice[length] != 0
     {
         return None;
     }
     let mut value = 0u64;
-    for &c in &text[3..length - 1] {
+    for &c in &slice[3..length - 1] {
         let digit = match c {
             b'0'..=b'9' => c - b'0',
             b'a'..=b'f' => c - b'a' + 10,

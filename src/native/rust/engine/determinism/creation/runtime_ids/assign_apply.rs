@@ -16,14 +16,25 @@ pub fn assign(object: Opaque, caller: Address) -> u64 {
     let thread = c_api::created_thread_class();
     let frames = &frames[..count];
     let route = routes_resolve::route_of(frames);
-    if STATE.sealed.get() != 0 && c_api::unwind_compare_on() != 0 {
+    let sealed = STATE.sealed.get() != 0;
+    if sealed && c_api::unwind_compare_on() != 0 {
         routes_resolve::compare_route(frames);
     }
-    let mut cue = [0 as c_char; CUE];
-    if STATE.sealed.get() != 0 && names_read::is_cue(frames) {
-        names_read::cue_name(&mut cue);
-    } else if STATE.sealed.get() != 0 && names_read::is_ai(frames) {
-        names_read::ai_name(&mut cue);
+    let mut cue_buf = [0u8; CUE];
+    let mut cue_len = 0usize;
+    if sealed && (names_read::is_cue(frames) || names_read::is_ai(frames)) {
+        let mut cue = [0 as c_char; CUE];
+        if names_read::is_cue(frames) {
+            names_read::cue_name(&mut cue);
+        } else {
+            names_read::ai_name(&mut cue);
+        }
+        if cue[0] != 0 {
+            cue_len = cue.iter().position(|&c| c == 0).unwrap_or(CUE);
+            for (dst, &src) in cue_buf[..cue_len].iter_mut().zip(&cue[..cue_len]) {
+                *dst = src as u8;
+            }
+        }
     }
     x4::os::set_last_error(error);
     let mut assign: Option<AssignFn> = Some(match route {
@@ -37,9 +48,7 @@ pub fn assign(object: Opaque, caller: Address) -> u64 {
     }
     let result = c_api::created_assign_execute(assign, object);
     let after = x4::os::last_error();
-    let name_length = cue.iter().position(|&c| c == 0).unwrap_or(CUE);
-    let name: [u8; CUE] = cue.map(|c| c as u8);
-    let name = if cue[0] != 0 { Some(&name[..name_length]) } else { None };
+    let name = if cue_len != 0 { Some(&cue_buf[..cue_len]) } else { None };
     let key = callers_count::note_caller(frames, route, thread, name);
     rows_log::row_note(key, thread, route, result);
     if let Some(observer) = STATE.assign_observer.get() {

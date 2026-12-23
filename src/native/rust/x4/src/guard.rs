@@ -36,14 +36,26 @@ const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 const CONTEXT_RIP: usize = 0xf8;
 
 /// Copy `n` bytes from `source` to `dest`; 1, or 0 when a byte of `source` faulted (dest then partly written).
+/// Uses register moves for hot 1/4/8/16/32-byte reads (avoiding `rep movsb` startup latency) and falls back to
+/// `rep movsb` for all other lengths.
 ///
 /// # Safety
 /// `dest` must be writable for `n` bytes (our own buffer). `source` may be anything.
 #[cfg(windows)]
 #[unsafe(naked)]
 pub unsafe extern "C" fn copy_raw(dest: *mut u8, source: *const u8, n: usize) -> u32 {
-    // rdi and rsi are callee-saved in the Windows x64 ABI: kept in r9/r10 (volatile) around the copy.
     naked_asm!(
+        "cmp r8, 8",
+        "je 2f",
+        "cmp r8, 16",
+        "je 3f",
+        "cmp r8, 4",
+        "je 4f",
+        "cmp r8, 1",
+        "je 5f",
+        "cmp r8, 32",
+        "je 6f",
+        // rdi and rsi are callee-saved in the Windows x64 ABI: kept in r9/r10 (volatile) around `rep movsb`.
         "mov r9, rdi",
         "mov r10, rsi",
         "mov rdi, rcx",
@@ -60,6 +72,115 @@ pub unsafe extern "C" fn copy_raw(dest: *mut u8, source: *const u8, n: usize) ->
         "x4_guard_recovery_point:",
         "mov rdi, r9",
         "mov rsi, r10",
+        "xor eax, eax",
+        "ret",
+        ".globl x4_guard_fast_start",
+        "x4_guard_fast_start:",
+        "2:",
+        "mov rax, qword ptr [rdx]",
+        "mov qword ptr [rcx], rax",
+        "mov eax, 1",
+        "ret",
+        "3:",
+        "movups xmm0, xmmword ptr [rdx]",
+        "movups xmmword ptr [rcx], xmm0",
+        "mov eax, 1",
+        "ret",
+        "4:",
+        "mov eax, dword ptr [rdx]",
+        "mov dword ptr [rcx], eax",
+        "mov eax, 1",
+        "ret",
+        "5:",
+        "mov al, byte ptr [rdx]",
+        "mov byte ptr [rcx], al",
+        "mov eax, 1",
+        "ret",
+        "6:",
+        "movups xmm0, xmmword ptr [rdx]",
+        "movups xmm1, xmmword ptr [rdx + 16]",
+        "movups xmmword ptr [rcx], xmm0",
+        "movups xmmword ptr [rcx + 16], xmm1",
+        "mov eax, 1",
+        "ret",
+        ".globl x4_guard_fast_end",
+        "x4_guard_fast_end:",
+        ".globl x4_guard_fast_recovery",
+        "x4_guard_fast_recovery:",
+        "xor eax, eax",
+        "ret",
+    )
+}
+
+/// Access-violation-only guarded copy (C's `sample_copy_guarded`): guard pages continue exception search.
+///
+/// # Safety
+/// `dest` must be writable for `n` bytes (our own buffer). `source` may be anything.
+#[cfg(windows)]
+#[unsafe(naked)]
+pub unsafe extern "C" fn sample_copy_raw(dest: *mut u8, source: *const u8, n: usize) -> u32 {
+    naked_asm!(
+        "cmp r8, 8",
+        "je 2f",
+        "cmp r8, 16",
+        "je 3f",
+        "cmp r8, 4",
+        "je 4f",
+        "cmp r8, 1",
+        "je 5f",
+        "cmp r8, 32",
+        "je 6f",
+        "mov r9, rdi",
+        "mov r10, rsi",
+        "mov rdi, rcx",
+        "mov rsi, rdx",
+        "mov rcx, r8",
+        ".globl x4_guard_sample_fault_point",
+        "x4_guard_sample_fault_point:",
+        "rep movsb",
+        "mov rdi, r9",
+        "mov rsi, r10",
+        "mov eax, 1",
+        "ret",
+        ".globl x4_guard_sample_recovery_point",
+        "x4_guard_sample_recovery_point:",
+        "mov rdi, r9",
+        "mov rsi, r10",
+        "xor eax, eax",
+        "ret",
+        ".globl x4_guard_sample_fast_start",
+        "x4_guard_sample_fast_start:",
+        "2:",
+        "mov rax, qword ptr [rdx]",
+        "mov qword ptr [rcx], rax",
+        "mov eax, 1",
+        "ret",
+        "3:",
+        "movups xmm0, xmmword ptr [rdx]",
+        "movups xmmword ptr [rcx], xmm0",
+        "mov eax, 1",
+        "ret",
+        "4:",
+        "mov eax, dword ptr [rdx]",
+        "mov dword ptr [rcx], eax",
+        "mov eax, 1",
+        "ret",
+        "5:",
+        "mov al, byte ptr [rdx]",
+        "mov byte ptr [rcx], al",
+        "mov eax, 1",
+        "ret",
+        "6:",
+        "movups xmm0, xmmword ptr [rdx]",
+        "movups xmm1, xmmword ptr [rdx + 16]",
+        "movups xmmword ptr [rcx], xmm0",
+        "movups xmmword ptr [rcx + 16], xmm1",
+        "mov eax, 1",
+        "ret",
+        ".globl x4_guard_sample_fast_end",
+        "x4_guard_sample_fast_end:",
+        ".globl x4_guard_sample_fast_recovery",
+        "x4_guard_sample_fast_recovery:",
         "xor eax, eax",
         "ret",
     )
@@ -90,6 +211,22 @@ pub unsafe extern "C" fn copy_raw(dest: *mut u8, source: *const u8, n: usize) ->
 unsafe extern "C" {
     static x4_guard_fault_point: u8;
     static x4_guard_recovery_point: u8;
+    #[cfg(windows)]
+    static x4_guard_fast_start: u8;
+    #[cfg(windows)]
+    static x4_guard_fast_end: u8;
+    #[cfg(windows)]
+    static x4_guard_fast_recovery: u8;
+    #[cfg(windows)]
+    static x4_guard_sample_fault_point: u8;
+    #[cfg(windows)]
+    static x4_guard_sample_recovery_point: u8;
+    #[cfg(windows)]
+    static x4_guard_sample_fast_start: u8;
+    #[cfg(windows)]
+    static x4_guard_sample_fast_end: u8;
+    #[cfg(windows)]
+    static x4_guard_sample_fast_recovery: u8;
 }
 
 #[cfg(windows)]
@@ -108,12 +245,29 @@ extern "system" fn handler(info: *mut ExceptionPointers) -> i32 {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let rip = (*info).context.add(CONTEXT_RIP).cast::<u64>();
-        if *rip != (&raw const x4_guard_fault_point) as u64 {
-            return EXCEPTION_CONTINUE_SEARCH;
+        let pc = *rip;
+        if pc >= (&raw const x4_guard_fast_start) as u64 && pc < (&raw const x4_guard_fast_end) as u64 {
+            *rip = (&raw const x4_guard_fast_recovery) as u64;
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        *rip = (&raw const x4_guard_recovery_point) as u64;
+        if pc == (&raw const x4_guard_fault_point) as u64 {
+            *rip = (&raw const x4_guard_recovery_point) as u64;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        if code == EXCEPTION_ACCESS_VIOLATION {
+            if pc >= (&raw const x4_guard_sample_fast_start) as u64
+                && pc < (&raw const x4_guard_sample_fast_end) as u64
+            {
+                *rip = (&raw const x4_guard_sample_fast_recovery) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            if pc == (&raw const x4_guard_sample_fault_point) as u64 {
+                *rip = (&raw const x4_guard_sample_recovery_point) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+        }
     }
-    EXCEPTION_CONTINUE_EXECUTION
+    EXCEPTION_CONTINUE_SEARCH
 }
 
 #[cfg(windows)]
@@ -251,6 +405,17 @@ pub fn copy(dest: &mut [u8], source: *const u8) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn x4_guard_copy(dest: *mut u8, source: *const u8, n: usize) -> core::ffi::c_int {
     copy(crate::ffi::slice_mut(dest, n), source) as core::ffi::c_int
+}
+
+/// Access-violation-only guarded copy for C's `sample_copy_guarded` (guard pages continue exception search).
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub extern "C" fn x4_guard_sample_copy(dest: *mut u8, source: *const u8, n: usize) -> core::ffi::c_int {
+    if source.is_null() || !install() {
+        return 0;
+    }
+    // SAFETY: dest is a live mutable buffer of `n` bytes; access violations redirect to sample recovery.
+    unsafe { (sample_copy_raw(dest, source, n) != 0) as core::ffi::c_int }
 }
 
 /// The gate test's benchmark: `count` guarded 8-byte reads of `source` (Rust copy); the sum read.

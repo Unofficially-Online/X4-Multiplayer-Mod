@@ -194,6 +194,7 @@ static void noct_reset_counters(void) {
     noct_inline_us = noct_max_inline_us = noct_postponed = noct_max_records = noct_max_hidden =
             noct_drain_us = 0;
     memset(noct_records, 0, sizeof(noct_records));
+    memset(noct_id_bloom, 0, sizeof(noct_id_bloom));
     noct_record_count = noct_live = 0;
     noct_hidden_count = 0;
     noct_next_due = NOCT_NEVER;

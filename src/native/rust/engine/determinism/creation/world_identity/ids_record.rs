@@ -32,12 +32,14 @@ pub fn record(runtime: u64, saved: u64) -> bool {
     }
     let bucket = bucket(runtime);
     STATE.lock.with_exclusive(|| {
-        if SEALED.load(Ordering::SeqCst) != 0 {
-            SEALED_WRITES.fetch_add(1, Ordering::SeqCst);
+        if SEALED.load(Ordering::Relaxed) != 0 {
+            SEALED_WRITES.fetch_add(1, Ordering::Relaxed);
             return false;
         }
         // The table changes: no cache until it is sealed again.
-        EPOCH.swap(0, Ordering::SeqCst);
+        if EPOCH.load(Ordering::Relaxed) != 0 {
+            EPOCH.swap(0, Ordering::Release);
+        }
         for i in 0..PROBES {
             let at = (bucket + i) & (CAPACITY - 1);
             let entry = table.at(at);
@@ -45,11 +47,12 @@ pub fn record(runtime: u64, saved: u64) -> bool {
                 return entry.saved == saved;
             }
             if entry.runtime == 0 {
-                if COUNT.load(Ordering::SeqCst) >= (CAPACITY / 2) as i64 {
+                let count = COUNT.load(Ordering::Relaxed);
+                if count >= (CAPACITY / 2) as i64 {
                     return false;
                 }
                 table.set_at(at, Entry { runtime, saved });
-                COUNT.fetch_add(1, Ordering::SeqCst);
+                COUNT.store(count + 1, Ordering::Release);
                 return true;
             }
         }
@@ -86,7 +89,7 @@ pub fn lookup(runtime: u64) -> u64 {
         return 0;
     }
     // The seal was published under the exclusive lock, after every writer left.
-    if SEALED.load(Ordering::SeqCst) != 0 {
+    if SEALED.load(Ordering::Acquire) != 0 {
         let Some((slab, entries)) = cache_here() else {
             return probe(table, runtime);
         };

@@ -3,22 +3,31 @@
 use x4::Ordering;
 
 use super::c_api::{self, Finder};
-use super::frame_resolve::{classify, present, resolve};
+use super::frame_resolve::{classify, resolve};
 use super::live_find::find_runtime;
-use super::reads_guard::read_address;
+use super::reads_guard::read_bytes;
 use super::state::STATE;
 use super::types::{KIND_COMPONENT, LOAD_MAX, LOAD_NOTES, LOAD_THREADS, THREAD_MOVEWORKER};
 
 /// A load note that would become a created ID: present, a Component not excluded, neither imported nor named (C's
 /// created_load_candidate).
 fn load_candidate(finder: &Finder, runtime: u64) -> bool {
-    if runtime == 0 {
+    // Reject imported/already-named IDs before calling UniverseIDMap::Find and guarded object reads:
+    // world_identity is already sealed before created_load_resolve runs, so lookup is lock-free.
+    if runtime == 0 || c_api::world_identity_lookup(runtime) != 0 || find_runtime(runtime) != 0 {
         return false;
     }
-    let (ok, object) = present(finder, runtime);
-    ok && read_address(object).is_some_and(|vtable| classify(vtable.value()) == KIND_COMPONENT)
-        && c_api::world_identity_lookup(runtime) == 0
-        && find_runtime(runtime) == 0
+    let object = finder.find(runtime);
+    if object.is_null() {
+        return false;
+    }
+    let mut head = [0u8; 16];
+    if !read_bytes(object, &mut head) {
+        return false;
+    }
+    let vtable = usize::from_le_bytes(head[0..8].try_into().expect("vtable"));
+    let id = u64::from_le_bytes(head[8..16].try_into().expect("runtime"));
+    id == runtime && classify(vtable) == KIND_COMPONENT
 }
 
 /// The seal: the load-created objects of the dominant thread get IDs (tick 0). True also when the set is skipped;

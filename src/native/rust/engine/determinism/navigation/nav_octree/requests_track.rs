@@ -25,7 +25,11 @@ pub fn request(id: u64, flag: u32, original: impl FnOnce()) {
 
 /// Keep an invalidation serial for an outstanding build or a record that was discarded.
 fn discard(id: u64, site: u32) {
-    if c::snapshot() != 0 {
+    if !records_apply::bloom_maybe(id) {
+        c::add_invalidation();
+        return;
+    }
+    if c::snapshot() != 0 && c::snap_count() != 0 {
         snapshots_track::invalidate(id);
     }
     if !records_apply::deadline() {
@@ -33,12 +37,14 @@ fn discard(id: u64, site: u32) {
         return;
     }
     let mut kept = c::held() != 0 && c::held_id() == id;
-    for flag in 0..2 {
-        let key = id.wrapping_mul(2) | u64::from(flag);
-        if let Some(slot) = records_apply::find(key) {
-            lookups_count::note(id, site, flag, 0, INVALIDATED);
-            c::erase_record(slot);
-            kept = true;
+    if c::record_count.get() != 0 {
+        for flag in 0..2 {
+            let key = id.wrapping_mul(2) | u64::from(flag);
+            if let Some(slot) = records_apply::find(key) {
+                lookups_count::note(id, site, flag, 0, INVALIDATED);
+                c::erase_record(slot);
+                kept = true;
+            }
         }
     }
     c::add_invalidation();

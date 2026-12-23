@@ -109,11 +109,20 @@ static int sinit_find(uint32_t call) {
 /* A site's block filled with the mode's byte (the family mask and the index range pick the measure/cross
  * byte, the others zeros), counted, and the first instances queued for 'measure'. */
 static void sinit_fill(unsigned i, unsigned char *block) {
+    const unsigned size = sinit_sites[i].size;
+    const unsigned cat = sinit_sites[i].cat < SINIT_CATS ? sinit_sites[i].cat : 0;
+    if (sinit_mode == SINIT_ZERO) {
+        memset(block, 0, size);
+        InterlockedIncrement64(&sinit_fills[cat]);
+        InterlockedExchangeAdd64(&sinit_bytes, (LONG64)size);
+        InterlockedIncrement64(&sinit_count);
+        return;
+    }
     const int mine = (int)(sinit_cat_mask >> (sinit_sites[i].cat & 31u) & 1u) && i >= sinit_only_lo &&
                      i < sinit_only_hi;
-    memset(block, mine ? sinit_fill_byte : 0, sinit_sites[i].size);
-    InterlockedIncrement64(&sinit_fills[sinit_sites[i].cat < SINIT_CATS ? sinit_sites[i].cat : 0]);
-    InterlockedExchangeAdd64(&sinit_bytes, (LONG64)sinit_sites[i].size);
+    memset(block, mine ? sinit_fill_byte : 0, size);
+    InterlockedIncrement64(&sinit_fills[cat]);
+    InterlockedExchangeAdd64(&sinit_bytes, (LONG64)size);
     InterlockedIncrement64(&sinit_count);
     if (mine && sinit_mode == SINIT_MEASURE &&
         InterlockedIncrement(&sinit_site_seen[i]) <= (LONG)SINIT_MEASURE_PER_SITE) {
@@ -122,7 +131,7 @@ static void sinit_fill(unsigned i, unsigned char *block) {
             sinit_pending[k].block = block;
             sinit_pending[k].tick = stats.issued;
             sinit_pending[k].site = i;
-            sinit_pending[k].size = sinit_sites[i].size;
+            sinit_pending[k].size = size;
         }
     }
 }

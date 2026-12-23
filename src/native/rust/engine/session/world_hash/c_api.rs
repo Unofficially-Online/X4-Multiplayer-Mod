@@ -129,6 +129,7 @@ pub fn canonical_vtable(vtable: usize) -> usize {
 }
 
 /// The portable key of a runtime ID, 0 without one (world_identity_portable).
+#[allow(dead_code)]
 pub fn portable_key(runtime: u64) -> u64 {
     portable_c(runtime)
 }

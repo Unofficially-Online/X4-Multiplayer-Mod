@@ -52,6 +52,7 @@ static void noct_snap_note(uint64_t id, uint32_t flag) {
     memset(&noct_snaps[i], 0, sizeof(noct_snaps[i]));
     noct_snaps[i].key = key;
     noct_snaps[i].state = NOCT_S_PENDING;
+    noct_bloom_mark(id);
     ++noct_snap_count;
     noct_snap_fresh[noct_snap_fresh_count++] = key;
 }

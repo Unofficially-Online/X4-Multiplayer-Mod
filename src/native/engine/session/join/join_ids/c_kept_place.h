@@ -163,14 +163,14 @@ static uint64_t join_cue_assign(void *object) {
 
 /* rid_assign, a shared allocation: as before, while the joiner loads its saved slot or the load list, or a replay's slot. */
 static created_assign_fn join_ids_route(created_assign_fn shared, uint32_t caller) {
-    if (InterlockedCompareExchange(&join_ids_replay_on, 0, 0) &&
+    if (__atomic_load_n(&join_ids_replay_on, __ATOMIC_ACQUIRE) &&
         GetCurrentThreadId() == join_ids_replay_thread) {
         return join_ids_assign_replay;
     }
     if (join_ids_admit_load && join_ids_built) {
         return join_ids_assign_load; /* ATTN states at the admission (session/join/join_world.h) */
     }
-    if (!InterlockedCompareExchange(&join_ids_active, 0, 0)) {
+    if (!__atomic_load_n(&join_ids_active, __ATOMIC_ACQUIRE)) {
         return shared;
     }
     if (join_cue_ids_on && caller == JOIN_IDS_CUE_HANDLER) {
@@ -210,7 +210,7 @@ static void join_ids_note(void *node, unsigned kind) {
 static __attribute__((noinline)) uint64_t join_ids_node_hook(void *node, uint64_t key, uint64_t a,
                                                              uint64_t b) {
     const uint64_t result = ((join_ids_node_fn)(void *)(X4P(JOIN_IDS_NODE_ENTRY)))(node, key, a, b);
-    if (InterlockedCompareExchange(&join_ids_active, 0, 0)) {
+    if (__atomic_load_n(&join_ids_active, __ATOMIC_ACQUIRE)) {
         const DWORD error = GetLastError();
         join_ids_note(node, JOIN_IDS_COMPONENT);
         SetLastError(error);
@@ -220,7 +220,7 @@ static __attribute__((noinline)) uint64_t join_ids_node_hook(void *node, uint64_
 static __attribute__((noinline)) const void *join_ids_conn_hook(void *node, uint64_t key,
                                                                 const void *fallback) {
     const void *result = ((join_ids_attribute_fn)(void *)(X4P(JOIN_IDS_ATTRIBUTE)))(node, key, fallback);
-    if (InterlockedCompareExchange(&join_ids_active, 0, 0)) {
+    if (__atomic_load_n(&join_ids_active, __ATOMIC_ACQUIRE)) {
         const DWORD error = GetLastError();
         join_ids_note(node, JOIN_IDS_CONN);
         SetLastError(error);
@@ -235,7 +235,7 @@ static __attribute__((noinline)) void *join_ids_made_hook(void *a, void *b, void
 /* The ID import of a saved object (world_identity_observe): its ID against the save's; whatever is still
  * pending is dropped. */
 static void join_ids_imported(void *object, uint64_t saved) {
-    if (!InterlockedCompareExchange(&join_ids_active, 0, 0)) {
+    if (!__atomic_load_n(&join_ids_active, __ATOMIC_ACQUIRE)) {
         return;
     }
     join_ids_pending.kind = JOIN_IDS_NONE;

@@ -63,8 +63,14 @@ fn can_replace(entry: &Caller, route: u32) -> bool {
     entry.count.get() == 0 || u32::from(entry.route.get()) != ROUTE_SHARED || route == ROUTE_SHARED
 }
 
-/// Count one allocation under its key; a full half of the table counts an overflow (C's rid_caller_add_cue).
-pub fn caller_add(frames: &[u32; FRAMES], phase: u32, thread: u32, route: u32, cue: Option<&[u8]>) {
+/// Count one allocation under its key and return that key; a full half of the table counts an overflow.
+fn caller_add_returning_hash(
+    frames: &[u32; FRAMES],
+    phase: u32,
+    thread: u32,
+    route: u32,
+    cue: Option<&[u8]>,
+) -> u64 {
     let hash = caller_hash(frames, phase, thread, route, cue);
     let done = STATE.callers_lock.with_exclusive(|| {
         let mut at = hash as usize & (CALLERS - 1);
@@ -100,6 +106,12 @@ pub fn caller_add(frames: &[u32; FRAMES], phase: u32, thread: u32, route: u32, c
     if !done {
         STATE.caller_overflow.fetch_add(1, Ordering::SeqCst);
     }
+    hash
+}
+
+/// Count one allocation under its key; a full half of the table counts an overflow (C's rid_caller_add_cue).
+pub fn caller_add(frames: &[u32; FRAMES], phase: u32, thread: u32, route: u32, cue: Option<&[u8]>) {
+    let _ = caller_add_returning_hash(frames, phase, thread, route, cue);
 }
 
 /// Count an allocation with these frames (the first FRAMES, zero-padded) and answer its key (C's
@@ -108,8 +120,7 @@ pub fn note_caller(frames: &[u32], route: u32, thread: u32, cue: Option<&[u8]>) 
     let mut row = [0u32; FRAMES];
     let n = frames.len().min(FRAMES);
     row[..n].copy_from_slice(&frames[..n]);
-    caller_add(&row, u32::from(STATE.sealed.get() != 0), thread, route, cue);
-    caller_hash(&row, u32::from(STATE.sealed.get() != 0), thread, route, cue)
+    caller_add_returning_hash(&row, u32::from(STATE.sealed.get() != 0), thread, route, cue)
 }
 
 #[cfg(test)]

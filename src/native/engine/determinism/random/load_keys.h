@@ -45,10 +45,14 @@ static __thread struct {
  * threads' race. */
 static int lkey_other_thread(int import) {
     const LONG me = (LONG)GetCurrentThreadId();
-    if (import) {
-        InterlockedCompareExchange(&lkey_counts.load_thread, me, 0);
+    LONG t = lkey_counts.load_thread;
+    if (t == me) {
+        return 0;
     }
-    const LONG t = lkey_counts.load_thread;
+    if (import && !t) {
+        InterlockedCompareExchange(&lkey_counts.load_thread, me, 0);
+        t = lkey_counts.load_thread;
+    }
     if (!t || t == me) {
         return 0;
     }
@@ -128,9 +132,7 @@ static uint64_t *lkey_enter(uint64_t key, uint64_t *natural, uint64_t *start, do
     }
     *start = lkey_mode == LKEY_ON ? key : *natural;
     if (lkey_mode == LKEY_ON) {
-        const DWORD error = GetLastError();
         *rng = key;
-        SetLastError(error);
     }
     ++lkey_thread.depth;
     return rng;
@@ -138,9 +140,7 @@ static uint64_t *lkey_enter(uint64_t key, uint64_t *natural, uint64_t *start, do
 static void lkey_leave(uint64_t *rng, uint64_t natural, int unwound) {
     --lkey_thread.depth;
     if (lkey_mode == LKEY_ON) {
-        const DWORD error = GetLastError();
         *rng = natural;
-        SetLastError(error);
     }
     if (unwound) {
         InterlockedIncrement64(&lkey_counts.failures);

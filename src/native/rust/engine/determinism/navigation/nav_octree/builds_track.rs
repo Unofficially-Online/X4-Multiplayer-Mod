@@ -21,6 +21,7 @@ pub fn pop(original: impl FnOnce() -> u64, popped_flag: impl FnOnce() -> u8) -> 
             c::context.modify(|ctx| ctx.pop_serial = c::serial());
             c::set_held_id(id);
             c::set_held_flag(u32::from(popped_flag() & 1));
+            records_apply::bloom_mark(id);
         }
         id
     })

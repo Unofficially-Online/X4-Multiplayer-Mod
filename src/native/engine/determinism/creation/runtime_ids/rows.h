@@ -141,8 +141,7 @@ static uint64_t rid_note_caller_cue(const uint32_t *frames, unsigned count, unsi
     uint32_t row[RID_FRAMES];
     memset(row, 0, sizeof(row));
     memcpy(row, frames, (count < RID_FRAMES ? count : RID_FRAMES) * sizeof(*row));
-    rid_caller_add_cue(row, rid_sealed ? 1u : 0u, thread, route, cue);
-    return rid_caller_hash(row, rid_sealed ? 1u : 0u, thread, route, cue);
+    return rid_caller_add_cue_hash(row, rid_sealed ? 1u : 0u, thread, route, cue);
 }
 __attribute__((unused)) static void rid_note_caller(const uint32_t *frames, unsigned count, unsigned route,
                                                     unsigned thread) {

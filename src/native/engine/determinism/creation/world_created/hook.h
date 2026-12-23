@@ -6,14 +6,14 @@
 static unsigned created_thread_class(void);
 #else
 static unsigned created_thread_class(void) {
-    void **slots = NULL, *slot = NULL;
     unsigned char view = 0;
     if (GetCurrentThreadId() == main_thread) {
         return CREATED_MAIN;
     }
-    if (created_read((unsigned char *)NtCurrentTeb() + 0x58, &slots, 8) && slots &&
-        created_read(slots, &slot, 8) && slot &&
-        created_read((unsigned char *)slot + X4_OFF_THREAD_STATE_VIEW_SELECTOR, &view, 1) && view == 1) {
+    void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    void *slot = slots ? slots[0] : NULL;
+    if (slot && created_read((unsigned char *)slot + X4_OFF_THREAD_STATE_VIEW_SELECTOR, &view, 1) &&
+        view == 1) {
         return CREATED_MOVEWORKER;
     }
     return CREATED_OTHER;

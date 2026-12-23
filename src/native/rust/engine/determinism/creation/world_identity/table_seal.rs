@@ -18,7 +18,8 @@ pub fn seal() {
         EPOCH.swap(STATE.epochs.get(), Ordering::SeqCst);
     });
     STATE.rev_lock.with_exclusive(|| {
-        if !valid() {
+        let epoch = EPOCH.load(Ordering::Acquire);
+        if !valid() || STATE.rev_epoch.get() != epoch {
             build_locked();
         }
     });

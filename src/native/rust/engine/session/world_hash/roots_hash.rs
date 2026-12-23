@@ -15,7 +15,9 @@ use super::objects_read::record;
 use super::rows_skip;
 use super::state::{STATE, stage};
 use super::texts_write::{text_bytes, text_write};
-use super::types::{AGGREGATE_BYTES, BankPhase, DOMAINS, Data, Item, TIMING_BYTES};
+use super::types::{
+    AGGREGATE_BYTES, BankPhase, DOMAINS, Data, FLAG_HEALTH, FLAG_MOTION, Item, TIMING_BYTES,
+};
 
 /// Bytes one row adds to a domain's aggregate: the saved key and the digest.
 const AGGREGATE_ROW: usize = 8 + 32;
@@ -102,13 +104,42 @@ impl Part {
         let Some(row) = STATE.sha.row.get() else {
             return false;
         };
-        for ((data, hash), aggregate) in data.iter().zip(item.hash.iter_mut()).zip(self.aggregate.iter_mut())
+        let saved_bytes = item.saved.to_le_bytes();
+        let used = self.used;
+        // Absent objects and dead zones have identical 16-byte tails across all four domains.
+        if item.flags == 0
+            && data[0].length == 16
+            && data[1].length == 16
+            && data[2].length == 16
+            && data[3].length == 16
+            && data[0].data[..16] == data[1].data[..16]
+            && data[0].data[..16] == data[2].data[..16]
+            && data[0].data[..16] == data[3].data[..16]
         {
-            if !row.update(&data.data[..data.length as usize]) || !row.finish(hash) {
+            let mut digest = [0u8; 32];
+            if !row.digest(&data[0].data[..16], &mut digest) {
                 return false;
             }
-            aggregate[self.used..self.used + 8].copy_from_slice(&item.saved.to_le_bytes());
-            aggregate[self.used + 8..self.used + AGGREGATE_ROW].copy_from_slice(hash);
+            for (hash, aggregate) in item.hash.iter_mut().zip(self.aggregate.iter_mut()) {
+                *hash = digest;
+                aggregate[used..used + 8].copy_from_slice(&saved_bytes);
+                aggregate[used + 8..used + AGGREGATE_ROW].copy_from_slice(&digest);
+            }
+            return true;
+        }
+        // Non-destructible, non-positional objects share the exact same 16-byte tail in health (1) and motion (2).
+        let share_health_motion = (item.flags & (FLAG_HEALTH | FLAG_MOTION)) == 0
+            && data[1].length == 16
+            && data[2].length == 16
+            && data[1].data[..16] == data[2].data[..16];
+        for (d, (domain, aggregate)) in data.iter().zip(self.aggregate.iter_mut()).enumerate() {
+            if d == 2 && share_health_motion {
+                item.hash[2] = item.hash[1];
+            } else if !row.digest(&domain.data[..domain.length as usize], &mut item.hash[d]) {
+                return false;
+            }
+            aggregate[used..used + 8].copy_from_slice(&saved_bytes);
+            aggregate[used + 8..used + AGGREGATE_ROW].copy_from_slice(&item.hash[d]);
         }
         true
     }
@@ -134,6 +165,7 @@ impl Part {
 
     /// Read, hash and note row `i` held in `item` through the part's input buffers `data`, resetting only their
     /// lengths (only used bytes are ever hashed).
+    #[allow(clippy::too_many_arguments)]
     fn row_hash(
         &mut self,
         item: &mut Item,
@@ -142,6 +174,7 @@ impl Part {
         saved_count: u32,
         scans: u64,
         marks: Option<&mut [u64]>,
+        changed_list: Option<&mut [u32]>,
     ) -> bool {
         let timed = rows_skip::SKIP.timing.get() && i.is_multiple_of(rows_skip::SAMPLE);
         let t0 = if timed { os::performance_counter() } else { 0 };
@@ -173,7 +206,7 @@ impl Part {
         if timed {
             rows_skip::sample_add(t1 - t0, t2 - t1, os::performance_counter() - t2);
         }
-        self.row_end(item, &prev_hash, prev_nav_len, i, saved_count, scans, marks)
+        self.row_end(item, &prev_hash, prev_nav_len, i, saved_count, scans, marks, changed_list)
     }
 
     /// The row's read into `data` and its kept timing fields; the watch filled when it is this row's.
@@ -206,6 +239,7 @@ impl Part {
         saved_count: u32,
         scans: u64,
         marks: Option<&mut [u64]>,
+        changed_list: Option<&mut [u32]>,
     ) -> bool {
         let nav = &STATE.nav;
         if nav.build_ok.get() != 0 && item.nav_raw_length as usize == RAW_BYTES {
@@ -215,8 +249,12 @@ impl Part {
         self.used += AGGREGATE_ROW;
         if self.changed(item, prev_hash, prev_nav_len, scans) {
             let census = &STATE.census;
-            changed_set(census.changes.get(), i);
-            census.changes.set(census.changes.get() + 1);
+            let at = census.changes.get();
+            match changed_list {
+                Some(list) if (at as usize) < list.len() => list[at as usize] = i,
+                _ => changed_set(at, i),
+            }
+            census.changes.set(at + 1);
         }
         if rows_skip::SKIP.part.get() == rows_skip::VERIFY {
             let was_gone = match marks.as_deref() {
@@ -250,7 +288,8 @@ impl Part {
         end: u32,
         saved_count: u32,
         scans: u64,
-        mut marks: Option<&mut [u64]>,
+        marks: Option<&mut [u64]>,
+        changed_list: Option<&mut [u32]>,
     ) -> bool {
         let gone_fast = fast
             && !self.watched(item)
@@ -264,7 +303,7 @@ impl Part {
         if gone_fast {
             self.row_kept(item);
             rows_skip::SKIP.skipped.set(rows_skip::SKIP.skipped.get() + 1);
-        } else if !self.row_hash(item, i, data, saved_count, scans, marks.as_deref_mut()) {
+        } else if !self.row_hash(item, i, data, saved_count, scans, marks, changed_list) {
             return false;
         }
         if (self.used == AGGREGATE_BYTES || i + 1 == end) && !self.roots_feed() {
@@ -354,9 +393,30 @@ pub fn run(tick: u64, end: u32) -> bool {
             } else {
                 None
             };
+            let changed_table = STATE.tables.changed.get();
             let ok = items.with_rows_mut(saved_end as usize, |items| {
-                if let Some(marks_table) = marks_table {
-                    marks_table.with_rows_mut(saved_count as usize, |marks| {
+                let mut run_saved = |changed_slice: Option<&mut [u32]>| -> bool {
+                    let mut changed_slice = changed_slice;
+                    if let Some(marks_table) = marks_table {
+                        marks_table.with_rows_mut(saved_count as usize, |marks| {
+                            for i in start..saved_end {
+                                if !part.row_step(
+                                    &mut items[i as usize],
+                                    i,
+                                    &mut data,
+                                    fast,
+                                    end,
+                                    saved_count,
+                                    scans,
+                                    Some(marks),
+                                    changed_slice.as_deref_mut(),
+                                ) {
+                                    return false;
+                                }
+                            }
+                            true
+                        })
+                    } else {
                         for i in start..saved_end {
                             if !part.row_step(
                                 &mut items[i as usize],
@@ -366,29 +426,18 @@ pub fn run(tick: u64, end: u32) -> bool {
                                 end,
                                 saved_count,
                                 scans,
-                                Some(marks),
+                                None,
+                                changed_slice.as_deref_mut(),
                             ) {
                                 return false;
                             }
                         }
                         true
-                    })
-                } else {
-                    for i in start..saved_end {
-                        if !part.row_step(
-                            &mut items[i as usize],
-                            i,
-                            &mut data,
-                            fast,
-                            end,
-                            saved_count,
-                            scans,
-                            None,
-                        ) {
-                            return false;
-                        }
                     }
-                    true
+                };
+                match changed_table {
+                    Some(table) => table.with_rows_mut(total as usize, |changed| run_saved(Some(changed))),
+                    None => run_saved(None),
                 }
             });
             if !ok {
@@ -397,7 +446,7 @@ pub fn run(tick: u64, end: u32) -> bool {
         } else {
             for i in start..saved_end {
                 let mut item = item_at(i);
-                let ok = part.row_step(&mut item, i, &mut data, fast, end, saved_count, scans, None);
+                let ok = part.row_step(&mut item, i, &mut data, fast, end, saved_count, scans, None, None);
                 item_set(i, item);
                 if !ok {
                     return false;
@@ -423,6 +472,7 @@ pub fn run(tick: u64, end: u32) -> bool {
                         saved_count,
                         scans,
                         None,
+                        None,
                     ) {
                         return false;
                     }
@@ -435,7 +485,7 @@ pub fn run(tick: u64, end: u32) -> bool {
         } else {
             for i in created_start..end {
                 let mut item = item_at(i);
-                let ok = part.row_step(&mut item, i, &mut data, false, end, saved_count, scans, None);
+                let ok = part.row_step(&mut item, i, &mut data, false, end, saved_count, scans, None, None);
                 item_set(i, item);
                 if !ok {
                     return false;
