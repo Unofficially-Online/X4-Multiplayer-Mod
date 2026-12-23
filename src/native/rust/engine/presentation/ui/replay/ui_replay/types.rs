@@ -187,6 +187,8 @@ pub mod hook {
     pub const DOCKAT: u32 = 16;
     /// The dock request with a reason (as DOCKAT).
     pub const DOCKREASON: u32 = 17;
+    /// UndockPlayerShip's core (UIREP_H_UNDOCK).
+    pub const UNDOCK: u32 = 18;
     /// The cinematic camera's activate: the first of the five camera hooks.
     pub const CINE_ACTIVATE: u32 = 57;
     /// The cinematic camera's live stream.

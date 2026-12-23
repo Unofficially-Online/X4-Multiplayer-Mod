@@ -3,7 +3,10 @@
 use x4::data::controller;
 use x4::{Address, CText};
 
-use super::posts_resolve::{at_post, docked_seat, left_pilot_seat, post_aboard, post_player, ship_docks};
+use super::posts_resolve::{
+    at_post, docked_seat, in_pilot_seat, left_pilot_seat, post_aboard, post_player, ship_docked_seat,
+    ship_docks,
+};
 use super::state::{STATE, count};
 use super::types::{FootState, GRACE_TICKS, LEAVE_TICKS};
 use super::{c_api, fail, read_pointer};
@@ -83,17 +86,30 @@ pub fn check(
             fail(c"foot_flight_drift");
             return Check::Failed;
         }
-        // X4's fast travel puts slot 1 in the pilot's seat of its docked ship with no PlayerController:
-        // docked, as a save made there starts (the docked menu's Get Up is then slot 1's GET_UP); out of that
-        // seat without a GET_UP (a teleport): walking. Simulation state.
+        // X4's fast travel or chair click puts slot 1 in the pilot's seat of a docked ship with no
+        // PlayerController: docked, as a save made there starts (the docked menu's Get Up is then slot 1's
+        // GET_UP). When that docked ship is another ship than ship_now (e.g. walking onto a ship docked on a
+        // station or carrier, sitting down, and undocking later), adopt it immediately so Get Up works,
+        // SAVE_SLOT saves it, and undocking later sees ship == ship_now. Out of that seat without a GET_UP
+        // (a teleport): walking. Simulation state.
         let state = STATE.state.get();
-        if (state == FootState::WALKING || state == FootState::POST) && docked_seat(post_player(), ship_now) {
-            STATE.state.set(FootState::DOCKED);
-            STATE.transition_tick.set(tick);
-            count(&STATE.docks);
-        } else if state == FootState::DOCKED && left_pilot_seat(post_player()) {
-            STATE.state.set(FootState::WALKING);
-            STATE.transition_tick.set(tick);
+        let player = post_player();
+        if matches!(state, FootState::WALKING | FootState::POST | FootState::DOCKED) {
+            let seat_ship = if in_pilot_seat(player) { c_api::ship_around(player) } else { Address::NULL };
+            if !seat_ship.is_null() && seat_ship != ship_now {
+                if ship_docked_seat(seat_ship) && c_api::adopt_docked(seat_ship) != 0 {
+                    STATE.state.set(FootState::DOCKED);
+                    STATE.transition_tick.set(tick);
+                    count(&STATE.docks);
+                }
+            } else if (state == FootState::WALKING || state == FootState::POST) && docked_seat(player, ship_now) {
+                STATE.state.set(FootState::DOCKED);
+                STATE.transition_tick.set(tick);
+                count(&STATE.docks);
+            } else if state == FootState::DOCKED && left_pilot_seat(player) {
+                STATE.state.set(FootState::WALKING);
+                STATE.transition_tick.set(tick);
+            }
         }
         // At a post and walking follow X4's control position (simulation state).
         if STATE.state.get() == FootState::WALKING && at_post(post_player(), ship_now) {

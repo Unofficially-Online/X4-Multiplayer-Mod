@@ -257,6 +257,9 @@ static int uirep_run_native(unsigned slot, unsigned op, const unsigned char *dat
                 break;
             }
             uirep_forward(data[0], a);
+            if (slot == 1 && data[0] == UIREP_H_UNDOCK) {
+                pveh_allow(stats.issued);
+            }
             InterlockedIncrement64(&uirep_calls_applied);
             break;
         }

@@ -528,6 +528,8 @@ x4::c_api! {
         fn pveh_allow(tick: u64) = vehicle1::allow(tick);
         fn pveh_adopt_ok(tick: u64, ship_now: *const u8) -> c_int = flag(vehicle1::allowed(tick, ship_now));
         fn pveh_adopt(tick: u64, controller: Address) -> c_int = flag(vehicle1::adopt(tick, controller));
+        fn pveh_ship_inside(ship: *const u8) -> c_int = flag(vehicle1::ship_inside(Address::new(ship as usize)));
+        fn pveh_adopt_docked(ship: Address) -> c_int = flag(vehicle1::adopt_docked(ship));
         fn pveh_ship_around(player: *const u8) -> Address = vehicle1::around(Address::new(player as usize));
         fn pveh_ship_from(c: Address) -> Address = vehicle1::ship_from(c).unwrap_or(Address::NULL);
         fn pveh_aboard(s: *mut PilotSlot, d: *mut DeathSlot) -> c_int = flag(vehicle1::aboard(s, d));
@@ -1370,6 +1372,7 @@ x4::c_api! {
         fn pilot(k: c_uint) -> *mut PilotSlot = "&pilot_slots[k - 1]";
         fn death_record(k: c_uint) -> *mut DeathSlot = "&pdeath_slots[k - 1]";
         fn pilot_seen(s: *const PilotSlot) -> c_int = "s->seen";
+        fn pilot_resolved(s: *const PilotSlot) -> c_int = "s->resolved";
         fn pilot_found(s: *const PilotSlot) -> Address = "s->found";
         fn pilot_object(s: *const PilotSlot) -> Address = "s->object";
         fn release_body(k: c_uint) -> c_int = "pfbody_release_slot(k)";

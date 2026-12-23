@@ -1022,6 +1022,7 @@ x4::c_api! {
         fn death_armed_c() -> c_int = "pdeath_armed";
         fn death_mask() -> c_uint = "pdeath_dead";
         fn home_key_c(slot: c_uint, input: c_uint) -> c_int = "pvehk_home_key(slot, input)";
+        fn vehicle_allow(tick: u64) = "pveh_allow(tick)";
         fn plan_run_c(slot: c_uint, data: *const u8, why: *mut *const c_char) -> c_int = "uipev_run(slot, data, why)";
         fn plan_status_c(out: *mut c_char, capacity: usize) -> c_int = "uipev_status(out, capacity)";
         fn compslot_run_c(slot: c_uint, data: *const u8, why: *mut *const c_char) -> c_int = "uics_run(slot, data, why)";
@@ -1084,6 +1085,7 @@ x4::c_api! {
         UIREP_H_QUICKDOCK = hook::QUICKDOCK;
         UIREP_H_DOCKAT = hook::DOCKAT;
         UIREP_H_DOCKREASON = hook::DOCKREASON;
+        UIREP_H_UNDOCK = hook::UNDOCK;
         UIREP_H_CINE_ACTIVATE = hook::CINE_ACTIVATE;
         UIREP_H_CINE_LIVESTREAM = hook::CINE_LIVESTREAM;
         UIREP_H_CINE_TARGET = hook::CINE_TARGET;

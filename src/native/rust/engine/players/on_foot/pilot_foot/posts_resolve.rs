@@ -47,6 +47,22 @@ pub fn aboard_at(player_object: Address, ship: Address, want_pilot: bool) -> boo
     false
 }
 
+/// Pure control-position predicate for the pilot's seat (neither 0 nor `none`, and equal to `pilot`).
+fn pilot_seat_position(position: i32, pilot: i32, none: i32) -> bool {
+    position != 0 && position != none && position == pilot
+}
+
+/// X4's player read and at the pilot's control position (neither 0 nor none) (pfoot_in_pilot_seat).
+pub fn in_pilot_seat(player_object: Address) -> bool {
+    if player_object.is_null() || base().is_null() {
+        return false;
+    }
+    let Some(position) = player_object.offset(player::CONTROL_POSITION).read::<i32>() else { return false };
+    let Some(pilot) = at(player::global::CONTROL_POSITION_PILOT.rva).read::<i32>() else { return false };
+    let Some(none) = at(player::global::CONTROL_POSITION_NONE.rva).read::<i32>() else { return false };
+    pilot_seat_position(position, pilot, none)
+}
+
 /// X4's player read and NOT at the pilot's control position (none, or a post): out of the seat;
 /// false unread: a docked pilot stays docked (pfoot_left_pilot_seat).
 pub fn left_pilot_seat(player_object: Address) -> bool {
@@ -90,10 +106,16 @@ pub fn at_post(player_object: Address, ship: Address) -> bool {
     post_aboard(player_object, ship) || post_other(player_object)
 }
 
+/// The ship is docked or stored inside a container (station or carrier): no PlayerController yet
+/// (pfoot_ship_docked_seat).
+pub fn ship_docked_seat(ship: Address) -> bool {
+    ship_docks(ship) || (STATE.ship_docks_test.get().is_none() && c_api::ship_inside(ship) != 0)
+}
+
 /// In the pilot's seat of `ship` while it docks: where X4's fast travel (Shift+D, the undock menu's
 /// 'Go to Ship') puts its player, with no PlayerController (pfoot_docked_seat).
 pub fn docked_seat(player_object: Address, ship: Address) -> bool {
-    ship_docks(ship) && aboard_at(player_object, ship, true)
+    ship_docked_seat(ship) && aboard_at(player_object, ship, true)
 }
 
 /// The movement controller's vtable of `ship` (+0x200 movement controller, its first word); None unreadable.
@@ -129,4 +151,18 @@ pub fn ship_undocks(ship: Address) -> bool {
         return false;
     }
     controller_vtable(ship).is_some_and(|vtable| vtable == at(undock_movement_controller::global::VTABLE.rva))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pilot_seat_position;
+
+    #[test]
+    fn pilot_seat_position_rejects_zero_none_and_secondary_posts() {
+        assert!(!pilot_seat_position(0, 0, -7));
+        assert!(!pilot_seat_position(-7, -7, -7));
+        assert!(!pilot_seat_position(249, 313, -7));
+        assert!(!pilot_seat_position(-7, 313, -7));
+        assert!(pilot_seat_position(313, 313, -7));
+    }
 }

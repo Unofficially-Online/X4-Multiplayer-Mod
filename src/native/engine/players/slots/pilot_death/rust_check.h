@@ -561,6 +561,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_seat), int (unsign
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_allow), void (uint64_t tick)), "c_api.rs function pveh_allow: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_adopt_ok), int (uint64_t tick, const uint8_t *ship_now)), "c_api.rs function pveh_adopt_ok: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_adopt), int (uint64_t tick, unsigned char *controller)), "c_api.rs function pveh_adopt: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pveh_ship_inside), int (const uint8_t *ship)), "c_api.rs function pveh_ship_inside: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pveh_adopt_docked), int (unsigned char *ship)), "c_api.rs function pveh_adopt_docked: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_ship_around), unsigned char *(const uint8_t *player)), "c_api.rs function pveh_ship_around: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_ship_from), unsigned char *(unsigned char *c)), "c_api.rs function pveh_ship_from: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_aboard), int (pilot_slot *s, pdeath_slot *d)), "c_api.rs function pveh_aboard: not the C prototype");
