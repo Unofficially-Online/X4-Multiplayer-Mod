@@ -12403,6 +12403,7 @@ F.VIEW_HELPER={'getBlackLists','getFightRules','updateTradeRules'}
 -- empireData.mode[2]) and the menu's edited copy of that rule.
 F.INFO_MENU='PlayerInfoMenu'
 F.CREATES={CreateTradeRule='traderule',CreateBlacklist2='blacklist',CreateFightRule='fightrule'}
+F.EMPIRE_REFRESH={SetPlayerPaintTheme=true,SetPlayerClothingTheme=true,SetPlayerLogo=true}
 F.EDITED={traderule='editedTradeRule',blacklist='editedBlacklist',fightrule='editedFightRule'}
 F.TOKEN_KEEP=10   -- seconds a token holds the page at most
 -- A create's token (players/factions/ui_faction.h UIFAC_TOKEN: 0x7f000000 | slot << 16 | sequence), of `slot` when given.
@@ -12582,6 +12583,8 @@ function F.attach(S,p)
   if slot==(p.own_slot or 1) and F.CREATES[name] then
    local okc,why=pcall(R.created,name,F.token_of(R.first[slot]),ok==1 and tonumber(tostring(what):match('=(%-?%d+)$')) or 0,tick)
    if not okc then log('UI_FACTION_CREATED_ERROR tick='..tostring(tick)..' why='..tostring(why)) end
+  elseif ok==1 and slot==(p.own_slot or 1) and F.EMPIRE_REFRESH[name] then
+   pcall(R.empire_refresh)
   end
   R.first[slot]=nil
   return ok==1,what
@@ -12599,6 +12602,10 @@ function F.attach(S,p)
  local function now() return env.GetCurRealTime and env.GetCurRealTime() or (env.getElapsedTime and env.getElapsedTime()) or 0 end
  local function info_menu()
   for _,m in ipairs(p.menus and p.menus() or {}) do if type(m)=='table' and m.name==F.INFO_MENU then return m end end
+ end
+ function R.empire_refresh()
+  local menu=info_menu()
+  if type(menu)=='table' and menu.shown and not menu.noupdate and not menu.contextMenuMode then menu.over=true end
  end
  function R.created(name,token,real,tick)
   if not token then return end

@@ -2712,6 +2712,7 @@ class tags
 pin has  0xcb170  len=0x7e  status=proposed  -- pin 0x7e bytes sha 15bdf418895812f8...
 function has_cb170  0xcb170  pin=0  status=proposed  -- (tags, &tag): a tag in a record's tags
 global tag_get_up  0x395cac8  status=verified  -- int32 runtime value of the get-up tag 716e20 asks the record for
+global tag_hidden  0x3d6a3fc  status=proposed  -- int32 runtime value of the hidden tag checked by Theme::IsAvailable (PSS_TAG_HIDDEN)
 
 class target_point
 function action_container  0x7c7f90  pin=0  status=proposed  -- U::Ship's and U::TargetPoint's action lists (comment only)
@@ -2739,6 +2740,9 @@ global tag_trigger_nearby  0x395cf48  status=verified  -- comment only: the tag'
 
 class theme
 field id  0x10  status=proposed  -- a theme's ID, std::string (PSS_THEME_ID)
+field tags  0x148  status=proposed  -- a theme's tag set (PSS_THEME_TAGS)
+function get_paint_mod  0xe44360  pin=0  status=proposed  -- Theme::GetPaintMod(theme, faction) (PSS_THEME_MOD_FN); pinned, 0xa2 bytes
+function is_available  0xe444c0  pin=0  status=proposed  -- Theme::IsAvailable(theme, blueprints, faction, is_permit) (PSS_THEME_AVAIL_FN); pinned, 0x1e9 bytes
 
 class traffic_lock
 field reader_lock_readers  0x0  status=proposed  -- reader count of X4 reader locks (comment)

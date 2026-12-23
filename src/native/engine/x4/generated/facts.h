@@ -1268,9 +1268,16 @@ static const x4_function x4_fn_component_safe_pos_boxes = {0x5f7ef0u, 0x0u, "", 
 /* unverified: the constructor's seed draw (comment only) */
 #define X4_RVA_COMPONENT_CONSTRUCTOR_SEED 0x6bb620u
 static const x4_function x4_fn_component_constructor_seed = {0x6bb620u, 0x0u, "", "component.constructor_seed"};
+/* unverified: apply default paint mod of (object, faction) (PSS_REPAINT_FN); pinned, 0xcc bytes; replaced in C */
+#define X4_RVA_COMPONENT_REPAINT_DEFAULT_PAINT_MOD 0x6d82e0u
+static const x4_function x4_fn_component_repaint_default_paint_mod = {0x6d82e0u, 0x0u, "", "component.repaint_default_paint_mod"};
 /* unverified: paint theme of (object, faction) (PSS_PAINT_FN); pinned, 0x7c bytes; replaced in C */
 #define X4_RVA_COMPONENT_PAINT_THEME_FOR_FACTION 0x6d83b0u
 static const x4_function x4_fn_component_paint_theme_for_faction = {0x6d83b0u, 0x0u, "", "component.paint_theme_for_faction"};
+/* unverified: object's installed PaintMod pointer (PSS_OBJECT_PAINT) */
+#define X4_OFF_COMPONENT_PAINT_MOD 0x3a0u
+/* unverified: 1 when object uses default paint mod (not locked) (PSS_OBJECT_PAINT_DEFAULT) */
+#define X4_OFF_COMPONENT_PAINT_MOD_DEFAULT 0x3a8u
 /* unverified: counts a hold on a temporary component (component, on); pinned, 0x142 bytes */
 #define X4_RVA_COMPONENT_HOLD_TEMPORARY 0x6e54c0u
 static const x4_function x4_fn_component_hold_temporary = {0x6e54c0u, 0x0u, "", "component.hold_temporary"};
@@ -5803,6 +5810,9 @@ static const x4_function x4_fn_lua_get_owner_details = {0xafdfd0u, 0x10du, "fa05
 /* unverified: GetAskToSignalForFaction; pinned, 0x20 bytes */
 #define X4_RVA_LUA_GET_ASK_TO_SIGNAL_FOR_FACTION 0x186cd0u
 static const x4_function x4_fn_lua_get_ask_to_signal_for_faction = {0x186cd0u, 0x0u, "", "lua.get_ask_to_signal_for_faction"};
+/* unverified: GetAvailablePaintThemes(UIPaintTheme*, uint32_t) (PSS_AVAIL_THEMES_FN); pinned, 0x21f bytes */
+#define X4_RVA_LUA_GET_AVAILABLE_PAINT_THEMES 0x187490u
+static const x4_function x4_fn_lua_get_available_paint_themes = {0x187490u, 0x0u, "", "lua.get_available_paint_themes"};
 /* unverified: GetCurrentPlayerLogo: slot 706, +0x280 +0x578; pinned, 0xfa bytes */
 #define X4_RVA_LUA_GET_CURRENT_PLAYER_LOGO 0x18bda0u
 static const x4_function x4_fn_lua_get_current_player_logo = {0x18bda0u, 0x0u, "", "lua.get_current_player_logo"};
@@ -5812,6 +5822,9 @@ static const x4_function x4_fn_lua_get_default_response_to_signal_for_faction2 =
 /* unverified: GetFactionDefaultWeaponMode: argument 0 rewritten; pinned, 0x20 bytes */
 #define X4_RVA_LUA_GET_FACTION_DEFAULT_WEAPON_MODE 0x18e9d0u
 static const x4_function x4_fn_lua_get_faction_default_weapon_mode = {0x18e9d0u, 0x0u, "", "lua.get_faction_default_weapon_mode"};
+/* unverified: GetPaintThemeMod(themeid, factionid, UIPaintMod*) (PSS_PAINT_THEME_MOD_FN); pinned, 0x212 bytes */
+#define X4_RVA_LUA_GET_PAINT_THEME_MOD 0x1a2ec0u
+static const x4_function x4_fn_lua_get_paint_theme_mod = {0x1a2ec0u, 0x0u, "", "lua.get_paint_theme_mod"};
 /* unverified: GetPlayerClothingTheme: +0x6bc8; pinned, 0x46 bytes */
 #define X4_RVA_LUA_GET_PLAYER_CLOTHING_THEME 0x1a4200u
 /* unverified: GetPlayerPaintTheme: +0x6bb8, ID at +0x10; pinned, 0x46 bytes */
@@ -13668,6 +13681,8 @@ static const x4_function x4_pin_tags_has = {0xcb170u, 0x7eu, "15bdf418895812f828
 static const x4_function x4_fn_tags_has_cb170 = {0xcb170u, 0x0u, "", "tags.has_cb170"};
 /* checked: int32 runtime value of the get-up tag 716e20 asks the record for */
 #define X4_RVA_TAGS_TAG_GET_UP 0x395cac8u
+/* unverified: int32 runtime value of the hidden tag checked by Theme::IsAvailable (PSS_TAG_HIDDEN) */
+#define X4_RVA_TAGS_TAG_HIDDEN 0x3d6a3fcu
 
 /* ---- target_point ---- */
 
@@ -13699,6 +13714,13 @@ static const x4_function x4_fn_template_read_connections = {0x889cb0u, 0x0u, "",
 /* ---- theme ---- */
 
 #define X4_OFF_THEME_ID 0x10u /* unverified: a theme's ID, std::string (PSS_THEME_ID) */
+#define X4_OFF_THEME_TAGS 0x148u /* unverified: a theme's tag set (PSS_THEME_TAGS) */
+/* unverified: Theme::GetPaintMod(theme, faction) (PSS_THEME_MOD_FN); pinned, 0xa2 bytes */
+#define X4_RVA_THEME_GET_PAINT_MOD 0xe44360u
+static const x4_function x4_fn_theme_get_paint_mod = {0xe44360u, 0x0u, "", "theme.get_paint_mod"};
+/* unverified: Theme::IsAvailable(theme, blueprints, faction, is_permit) (PSS_THEME_AVAIL_FN); pinned, 0x1e9 bytes */
+#define X4_RVA_THEME_IS_AVAILABLE 0xe444c0u
+static const x4_function x4_fn_theme_is_available = {0xe444c0u, 0x0u, "", "theme.is_available"};
 
 /* ---- traffic_lock ---- */
 
@@ -16996,6 +17018,9 @@ static const x4_function x4_fn_ui_export_ffi_install_engine_mod = {0x1b12c0u, 0x
 /* unverified: UI guard entry (FFI export InstallPaintMod, group assets); hooked prefix 5 bytes; pinned, 512 bytes */
 #define X4_RVA_UI_EXPORT_FFI_INSTALL_PAINT_MOD 0x1b1700u
 static const x4_function x4_fn_ui_export_ffi_install_paint_mod = {0x1b1700u, 0x0u, "", "ui_export.ffi_install_paint_mod"};
+/* unverified: UI guard entry (FFI export SetPaintModLocked, group assets); hooked prefix 5 bytes; pinned, 138 bytes */
+#define X4_RVA_UI_EXPORT_FFI_SET_PAINT_MOD_LOCKED 0x1b8f60u
+static const x4_function x4_fn_ui_export_ffi_set_paint_mod_locked = {0x1b8f60u, 0x0u, "", "ui_export.ffi_set_paint_mod_locked"};
 /* unverified: UI guard entry (FFI export InstallWeaponMod, group assets); hooked prefix 5 bytes; pinned, 332 bytes */
 #define X4_RVA_UI_EXPORT_FFI_INSTALL_WEAPON_MOD 0x1b1980u
 static const x4_function x4_fn_ui_export_ffi_install_weapon_mod = {0x1b1980u, 0x0u, "", "ui_export.ffi_install_weapon_mod"};
@@ -18284,6 +18309,10 @@ static inline int x4_component_is_handle(x4_component handle) {
 #define x4_component_read_attention_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_COMPONENT_ATTENTION, (out), (size))
 #define x4_component_read_hull(handle, out, size) ((void)sizeof(x4_component_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_COMPONENT_HULL), (out), (size)))
 #define x4_component_read_hull_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_COMPONENT_HULL, (out), (size))
+#define x4_component_read_paint_mod(handle, out, size) ((void)sizeof(x4_component_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_COMPONENT_PAINT_MOD), (out), (size)))
+#define x4_component_read_paint_mod_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_COMPONENT_PAINT_MOD, (out), (size))
+#define x4_component_read_paint_mod_default(handle, out, size) ((void)sizeof(x4_component_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_COMPONENT_PAINT_MOD_DEFAULT), (out), (size)))
+#define x4_component_read_paint_mod_default_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_COMPONENT_PAINT_MOD_DEFAULT, (out), (size))
 #define x4_component_read_is_real_class_stub_displacement(handle, out, size) ((void)sizeof(x4_component_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_COMPONENT_IS_REAL_CLASS_STUB_DISPLACEMENT), (out), (size)))
 #define x4_component_read_is_real_class_stub_displacement_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_COMPONENT_IS_REAL_CLASS_STUB_DISPLACEMENT, (out), (size))
 #define x4_component_read_sound_emitter(handle, out, size) ((void)sizeof(x4_component_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_COMPONENT_SOUND_EMITTER), (out), (size)))
@@ -41914,6 +41943,8 @@ static inline int x4_theme_is_handle(x4_theme handle) {
 }
 #define x4_theme_read_id(handle, out, size) ((void)sizeof(x4_theme_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_THEME_ID), (out), (size)))
 #define x4_theme_read_id_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_THEME_ID, (out), (size))
+#define x4_theme_read_tags(handle, out, size) ((void)sizeof(x4_theme_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_THEME_TAGS), (out), (size)))
+#define x4_theme_read_tags_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_THEME_TAGS, (out), (size))
 
 /* ---- traffic_lock: sites, tables and accessors ---- */
 

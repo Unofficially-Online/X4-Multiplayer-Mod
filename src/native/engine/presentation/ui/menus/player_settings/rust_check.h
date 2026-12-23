@@ -48,6 +48,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pss_arm_using), int (void
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_pass), int (uint64_t tick)), "c_api.rs function pss_pass: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_restore), void (void)), "c_api.rs function pss_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_slot_ready), int (unsigned slot)), "c_api.rs function pss_slot_ready: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pss_slot_paint_theme), int (unsigned slot, void **out)), "c_api.rs function pss_slot_paint_theme: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_swap_enter), int (unsigned slot, unsigned kind, int cover)), "c_api.rs function pss_swap_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_apply_enter), int (unsigned slot)), "c_api.rs function pss_apply_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pss_apply_leave), int (int commit)), "c_api.rs function pss_apply_leave: not the C prototype");

@@ -104,7 +104,7 @@ class ClaimTests(unittest.TestCase):
     def test_every_claim_is_an_inventoried_ffi_entry_no_other_family_covers(self):
         rows = claims()
         self.assertEqual(len(rows), int(len(re.findall(r'\{"\w+",UIREP_FAMILY_', code(BUILD_H, True)))))
-        self.assertEqual(len(rows), 38)   # 29 + the station plan commit and CancelConstruction (test_native_gate_ui_construct.py) + 7 boarding
+        self.assertEqual(len(rows), 39)   # 29 + the station plan commit and CancelConstruction (test_native_gate_ui_construct.py) + 7 boarding + SetPaintModLocked
         for c in rows:
             entry = inv.INVENTORY.get(('ffi', c['name']))
             self.assertIsNotNone(entry, c['name'])
@@ -116,6 +116,36 @@ class ClaimTests(unittest.TestCase):
             self.assertNotIn(name, names)
         self.assertEqual({c['name'] for c in rows if c['slots'].startswith('INVENTORY')},
                          {n for n in names if n.startswith(('Install', 'Dismantle'))})
+        bt6 = next(c for c in rows if c['name'] == 'AddBuildTask6')
+        self.assertEqual((bt6['slots'], bt6['arg']), ('TASK6_PAINT', 8))
+        lock = next(c for c in rows if c['name'] == 'SetPaintModLocked')
+        self.assertEqual((lock['family'], lock['spec'], lock['ret'], lock['pred'], lock['slots']),
+                         ('assets', 'Ib', 'VOID', 'VOID', 'ANY'))
+
+    def test_ship_configuration_menu_refreshes_inside_presentation_on_paint_mod_apply(self):
+        lua, g = lua_client()
+        lua.execute(r'''
+          events={}
+          shipcfg={name='ShipConfigurationMenu',shown=true,upgradeplan='planA',crew='crewA',
+            prepareModWares=function() events[#events+1]='prepare' end,
+            getDataAndDisplay=function(plan,crew,a,b,keep) events[#events+1]='display:'..tostring(plan)..':'..tostring(crew)..':'..tostring(keep) end}
+          MENUS={shipcfg}
+          local present_open=false
+          local p={env=env,own_slot=2,menus=function() return MENUS end,
+            present=function(on)
+              events[#events+1]=on and 'present_on' or 'present_off'
+              present_open=on
+              return true
+            end}
+          X4LAN_UI_BUILD_CORE.applied({},p,2,{'InstallPaintMod=1'})
+          X4LAN_UI_BUILD_CORE.applied({},p,2,{'SetPaintModLocked'})
+          -- skipped records must not trigger a redraw
+          X4LAN_UI_BUILD_CORE.applied({},p,2,{'InstallPaintMod skipped=inventory'})
+        ''')
+        self.assertEqual(uirep.values(g.events), [
+            'present_on', 'prepare', 'display:planA:crewA:true', 'present_off',
+            'present_on', 'prepare', 'display:planA:crewA:true', 'present_off',
+        ])
 
     @unittest.skipUnless(FFI_H.is_file(), 'x4-re data/x4_ffi.h not at hand')
     def test_every_spec_matches_the_stock_prototype(self):

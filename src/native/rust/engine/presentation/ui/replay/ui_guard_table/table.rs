@@ -1654,6 +1654,14 @@ pub static ENTRIES: &[Entry] = &[
         pin: 0x1ae, sha: CText::of(c"6fc57c38fa71cf8fe591ab95e572d708f42260462d13c741751a30d73f0f67f3"),
     },
     Entry {
+        name: CText::of(c"SetPaintModLocked"), rva: 0x1b8f60,
+        kind: 0, group: 5, covered: 0, ret: 0,
+        size: 0, strings: 0, checkonly: -1, prefix: 5, tail: 0x0,
+        bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        rip: [0, 0], jcc_at: 0, jcc_len: 0, jcc_target: 0x0,
+        pin: 0x8a, sha: CText::of(c"dc3bfa743d99436a7647736fdeafb177848f53eaa25f51c46eb1917033a4c79e"),
+    },
+    Entry {
         name: CText::of(c"TakeShipFromInternalStorage"), rva: 0x1f1db0,
         kind: 0, group: 5, covered: 0, ret: 0,
         size: 0, strings: 0, checkonly: 2, prefix: 5, tail: 0x0,

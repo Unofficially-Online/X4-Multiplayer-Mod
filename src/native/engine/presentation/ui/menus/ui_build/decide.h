@@ -39,8 +39,10 @@ static int uibuild_claim_decide(unsigned index, const uint64_t *frame, uint64_t 
         neutral = (uint64_t)(uintptr_t)out;
     }
     unsigned slot = pstk_capture_slot;
-    if (uibuild_slot_refusal(
-                c, slot, c->slots == UIBUILD_SLOTS_INVENTORY_ARG ? uiguard_arg(frame, c->arg) : 0, &why)) {
+    uint64_t inv_arg = (c->slots == UIBUILD_SLOTS_INVENTORY_ARG || c->slots == UIBUILD_SLOTS_TASK6_PAINT)
+                               ? uiguard_arg(frame, c->arg)
+                               : 0;
+    if (uibuild_slot_refusal(c, slot, inv_arg, &why)) {
         uibuild_note(c->name, why);
         *ret = neutral;
         return 1;

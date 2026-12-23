@@ -16,9 +16,10 @@
  * one count after both). */
 static const uibuild_claim uibuild_claims[] = {
         /* ship building, upgrade, repair at shipyards, wharfs and equipment docks
-         * (menu_ship_configuration.lua buttonConfirm) */
+         * (menu_ship_configuration.lua buttonConfirm); arg 8 (AddBuildTask6Container*) carries an optional
+         * paintmod ware ID that reads the player's default paint theme and removes from the player's inventory */
         {"AddBuildTask6", UIREP_FAMILY_BUILD, "IizLuTbzX", UIBUILD_RET_U64, UIBUILD_PRED_TOKEN,
-         UIBUILD_SLOTS_ANY, 0, NULL},
+         UIBUILD_SLOTS_TASK6_PAINT, 8, NULL},
         {"SetBuildTaskTransferredMoney", UIREP_FAMILY_BUILD, "tu", UIBUILD_RET_VOID, UIBUILD_PRED_VOID,
          UIBUILD_SLOTS_ANY, 0, NULL},
         /* plots and the construction's settings (menu_map.lua, menu_station_configuration.lua) */
@@ -107,6 +108,9 @@ static const uibuild_claim uibuild_claims[] = {
          UIBUILD_SLOTS_ANY, 0, NULL},
         {"AbortBoardingOperation", UIREP_FAMILY_ASSETS, "Is", UIBUILD_RET_BOOL, UIBUILD_PRED_TRUE,
          UIBUILD_SLOTS_ANY, 0, NULL},
+        /* ship paint lock checkbox (menu_ship_configuration.lua): toggles object +0x3a8 default-paint flag */
+        {"SetPaintModLocked", UIREP_FAMILY_ASSETS, "Ib", UIBUILD_RET_VOID, UIBUILD_PRED_VOID,
+         UIBUILD_SLOTS_ANY, 0, NULL},
 };
 /* Factions mode, slots 2+: station construction, ship purchase/upgrade/repair/sale, ship claiming and
  * internal storage, ship equipment/paint mods (also entering the slot's own inventory scope), crew claims,
@@ -133,6 +137,7 @@ static const char *const uibuild_scoped_names[] = {UIBUILD_PLAN_CLAIM,
                                                    "InstallGroupedWeaponMod",
                                                    "InstallShipMod",
                                                    "InstallPaintMod",
+                                                   "SetPaintModLocked",
                                                    "DismantleWeaponMod",
                                                    "DismantleEngineMod",
                                                    "DismantleShieldMod",
@@ -207,6 +212,8 @@ static int mpp_call_enter(unsigned k);
 static uint64_t mpp_expect_push(unsigned k, const char *call);
 static void mpp_expect_cancel(uint64_t token);
 static int mpp_call_leave(unsigned k);
+/* presentation/ui/menus/player_settings.h: slot k's default paint theme pointer in factions mode. */
+static int pss_slot_paint_theme(unsigned slot, void **out);
 /* presentation/ui/menus/ui_construct.h: the station plans, included at the end. */
 static uint64_t uicons_rx_base(void);
 static uint64_t uicons_apply(unsigned slot, uint64_t container, const char **skip, int *ran);

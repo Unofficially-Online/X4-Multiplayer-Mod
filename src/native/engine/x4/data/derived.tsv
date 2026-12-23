@@ -74,6 +74,7 @@ component.known_to_other	0x554f00	0x0	-	0x555020	-
 component.weapon_walk_first	0x5b2450	0x0	-	0x5b2570	-
 component.safe_pos_boxes	0x5f7ef0	0x0	-	0x5f8010	-
 component.constructor_seed	0x6bb620	0x0	-	0x6bb740	-
+component.repaint_default_paint_mod	0x6d82e0	0x0	-	0x6d8400	-
 component.paint_theme_for_faction	0x6d83b0	0x0	-	0x6d84d0	-
 component.hold_temporary	0x6e54c0	0x0	-	0x6e55e0	-
 component.cache_node_transforms	0x74c770	0x0	-	0x74c890	-
@@ -1436,9 +1437,11 @@ lua.set_user_data	0x1ba0b0	0x3fe	2161ad8a03edd2ce7a8a1421986fb5a05932c6d509c78dc
 lua.set_fov_option	0x2a8515	0x97	cd4b345f7b749277f93056a7534e49dd45aa567aec0d6880bbd62e8d422f0ffd	0x2a8635	cd4b345f7b749277f93056a7534e49dd45aa567aec0d6880bbd62e8d422f0ffd
 lua.get_owner_details	0xafdfd0	0x10d	fa051cf54d291f07522934fbe06d2d1b9d6275743fda9f85de430ba446232883	0xafe0f0	fa051cf54d291f07522934fbe06d2d1b9d6275743fda9f85de430ba446232883
 lua.get_ask_to_signal_for_faction	0x186cd0	0x0	-	0x186d00	-
+lua.get_available_paint_themes	0x187490	0x0	-	0x1874c0	-
 lua.get_current_player_logo	0x18bda0	0x0	-	0x18bdd0	-
 lua.get_default_response_to_signal_for_faction2	0x18c7e0	0x0	-	0x18c810	-
 lua.get_faction_default_weapon_mode	0x18e9d0	0x0	-	0x18ea00	-
+lua.get_paint_theme_mod	0x1a2ec0	0x0	-	0x1a2ef0	-
 lua.get_player_clothing_theme	0x1a4200	0x0	-	0x1a4230	-
 lua.get_player_paint_theme	0x1a48c0	0x0	-	0x1a48f0	-
 lua.has_default_response_to_signal_for_faction	0x1b0b50	0x0	-	0x1b0b80	-
@@ -4148,6 +4151,7 @@ table.script_table_less_compare	0xcca8bf	0x0	-	0xcca9df	-
 tags.has	0xcb170	0x7e	15bdf418895812f828a0e1ccec525e68d5afa9bf0edda94ebf87978ae79062af	0xcb170	15bdf418895812f828a0e1ccec525e68d5afa9bf0edda94ebf87978ae79062af
 tags.has_cb170	0xcb170	0x0	-	0xcb170	-
 tags.tag_get_up	0x395cac8	0x0	-	0x395cac8	-
+tags.tag_hidden	0x3d6a3fc	0x0	-	0x3d6a3fc	-
 target_point.action_container	0x7c7f90	0x0	-	0x7c80b0	-
 target_points_list.exact_reciprocal_window_645030_site	0x645030	0x0	-	0x645150	-
 target_points_list.exact_reciprocal_window_64526e_site	0x64526e	0x0	-	0x64538e	-
@@ -4155,6 +4159,8 @@ teleport_lua_action.vtable	0x2b84840	0x0	-	0x2b848f0	-
 teleport_successful_event.vtable	0x2ba9858	0x0	-	0x2ba9838	-
 template.read_connections	0x889cb0	0x0	-	0x889dd0	-
 template.tag_trigger_nearby	0x395cf48	0x0	-	0x395cf48	-
+theme.get_paint_mod	0xe44360	0x0	-	0xe44480	-
+theme.is_available	0xe444c0	0x0	-	0xe445e0	-
 traffic_lock.network_switch_on_signal	0x82ee8c	0x0	-	0x82efac	-
 traffic_lock.network_switch_off_signal	0x82f1c5	0x0	-	0x82f2e5	-
 traffic_lock.network_signal_82f364	0x82f364	0x0	-	0x82f484	-
@@ -4990,6 +4996,7 @@ ui_export.ffi_dismantle_weapon_mod	0x179970	0x0	-	0x1799a0	-
 ui_export.ffi_drop_inventory	0x179b30	0x0	-	0x179b60	-
 ui_export.ffi_install_engine_mod	0x1b12c0	0x0	-	0x1b12f0	-
 ui_export.ffi_install_paint_mod	0x1b1700	0x0	-	0x1b1730	-
+ui_export.ffi_set_paint_mod_locked	0x1b8f60	0x0	-	0x1b8f90	-
 ui_export.ffi_install_weapon_mod	0x1b1980	0x0	-	0x1b19b0	-
 ui_export.ffi_learn_blueprint	0x1b4890	0x0	-	0x1b48c0	-
 ui_export.ffi_new_game	0x1b4b60	0x0	-	0x1b4b90	-

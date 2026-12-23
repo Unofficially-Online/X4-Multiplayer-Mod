@@ -86,7 +86,7 @@ class ClaimTests(unittest.TestCase):
                  'PutShipIntoStorage', 'TakeShipFromInternalStorage', 'RequestShipFromInternalStorage2'}
         mods = {'InstallWeaponMod', 'InstallEngineMod', 'InstallShieldMod', 'InstallGroupedWeaponMod',
                 'InstallShipMod', 'InstallPaintMod', 'DismantleWeaponMod', 'DismantleEngineMod',
-                'DismantleShieldMod', 'DismantleGroupedWeaponMod', 'DismantleShipMod'}
+                'DismantleShieldMod', 'DismantleGroupedWeaponMod', 'DismantleShipMod', 'SetPaintModLocked'}
         boarding = {'CreateBoardingOperation', 'UpdateBoardingOperation', 'AddAttackerToBoardingOperation', 'UpdateAttackerOfBoardingOperation',
                     'RemoveAttackerFromBoardingOperation', 'StartBoardingOperation', 'AbortBoardingOperation'}   # the slot's own faction boards
         crew = {'PerformCrewExchange2', 'AssignHiredActor', 'ReassignPeople', 'RemovePerson', 'ReleasePersonFromCrewTransfer'}   # its own people
@@ -94,8 +94,9 @@ class ClaimTests(unittest.TestCase):
         claims = {c['name']: c for c in uib.claims()}
         self.assertTrue(scoped <= set(claims))
         self.assertTrue(all(claims[n]['family'] == 'build' and claims[n]['slots'] == 'ANY' for n in construction))
-        self.assertTrue(all(claims[n]['slots'] == 'ANY' for n in ships | crew))
-        self.assertTrue(all(claims[n]['slots'] in ('INVENTORY', 'INVENTORY_ARG') for n in mods))
+        self.assertEqual(claims['AddBuildTask6']['slots'], 'TASK6_PAINT')
+        self.assertTrue(all(claims[n]['slots'] == 'ANY' for n in (ships - {'AddBuildTask6'}) | crew | {'SetPaintModLocked'}))
+        self.assertTrue(all(claims[n]['slots'] in ('INVENTORY', 'INVENTORY_ARG') for n in mods - {'SetPaintModLocked'}))
 
     def test_the_pins_cover_every_function_the_commit_calls_or_mirrors(self):
         pins = set(int(m, 16) for m in re.findall(r'\{(?:0x([0-9a-f]+)u|UICONS_\w+),0x[0-9a-f]+,"[0-9a-f]{64}"\}', code(CONSTRUCT_H, True)) if m)

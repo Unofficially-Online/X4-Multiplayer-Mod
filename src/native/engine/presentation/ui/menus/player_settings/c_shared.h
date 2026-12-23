@@ -25,14 +25,29 @@ static const struct {
         {0x1b0b50u, 1, 7, {0x40, 0x53, 0x55, 0x48, 0x83, 0xec, 0x28}, "HasDefaultResponseToSignalForFaction"},
         {0x186cd0u, 1, 6, {0x40, 0x57, 0x48, 0x83, 0xec, 0x20}, "GetAskToSignalForFaction"},
         {0x18e9d0u, 0, 7, {0x48, 0x83, 0xec, 0x28, 0x4c, 0x8b, 0xc9}, "GetFactionDefaultWeaponMode"}};
-/* Every patched entry: its first five bytes as pinned. */
+/* Every patched entry: its first bytes as pinned. */
 static const unsigned char pss_paint_orig[5] = {0x48, 0x83, 0xec, 0x28, 0x48},
-                           pss_mov_rbx[5] = {0x48, 0x89, 0x5c, 0x24, 0x08};
+                           pss_mov_rbx[5] = {0x48, 0x89, 0x5c, 0x24, 0x08},
+                           pss_theme_mod_orig[7] = {0x48, 0x83, 0xec, 0x28, 0x4c, 0x8b, 0xd1},
+                           pss_avail_themes_orig[10] = {0x40, 0x57, 0x41, 0x54, 0x41,
+                                                        0x55, 0x48, 0x83, 0xec, 0x50};
 /* What the readers and the scopes rely on: the readers' bodies, the setters and getters whose fields the
  * scopes exchange, the vector's push_back, the owner function. */
 static const pss_pin pss_pin_table[] = {
         {0x6d83b0u, 0x7c,
          "1a6ecb8b7edebf2ba4032ca0c64931eb964e03cf84bfe59d7a02629fca7534e0"}, /* paint theme of (object, faction): replaced */
+        {0x6d82e0u, 0xcc,
+         "cbabc90ccda22f383959619467025fdaa5e09108d5898868c1c95e3e98e1a96c"}, /* Object::Repaint(object, faction): replaced */
+        {0xe44360u, 0xa2,
+         "b099174753b846e23594c01b97b55aef290ae4b95353c4422864bff996d13b2a"}, /* Theme::GetPaintMod(theme, faction): rdx aliased */
+        {0xe444c0u, 0x1e9,
+         "20e06b834c70b9f5bd8b089dffdbc52abbeea0d518335da7abc2d8980672093b"}, /* Theme::IsAvailable(theme, bp, faction, permit): r8 aliased */
+        {0x187490u, 0x21f,
+         "ce380b1dd3da8587312afb4676ac05708a0ff99fa63aab576ef1da688bbcae2c"}, /* GetAvailablePaintThemes: icon ware aliased */
+        {0x1a2ec0u, 0x212,
+         "220760b190219b52f36af6671db028e4d5e824695e33fa57c53067d88648acbc"}, /* GetPaintThemeMod: icon lookup */
+        {0xcb170u, 0x7e,
+         "15bdf418895812f828a0e1ccec525e68d5afa9bf0edda94ebf87978ae79062af"}, /* TagSet::HasTag: hidden tag check */
         {0x8fa710u, 0xfd,
          "7007c8989d0fcbcbfbc68a9d066c3131bca9246dcd82fa063c998ef0cf0b577d"}, /* illegal to (ware, faction, holder): replaced */
         {0x6bf530u, 0x155,

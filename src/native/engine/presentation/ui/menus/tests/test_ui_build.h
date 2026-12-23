@@ -283,6 +283,7 @@ TUB(34)
 TUB(35)
 TUB(36)
 TUB(37)
+TUB(38)
 static void tub_float(uint64_t station, float v) {
     assert(station == 0x7001);
     tub_level = v;
@@ -297,7 +298,7 @@ static void *const tub_fns[] = {
         (void *)tub_fn_20, (void *)tub_fn_21, (void *)tub_fn_22, (void *)tub_fn_23, (void *)tub_fn_24,
         (void *)tub_fn_25, (void *)tub_fn_26, (void *)tub_fn_27, (void *)tub_fn_28, (void *)tub_fn_29,
         (void *)tub_fn_30, (void *)tub_fn_31, (void *)tub_fn_32, (void *)tub_fn_33, (void *)tub_fn_34,
-        (void *)tub_fn_35, (void *)tub_fn_36, (void *)tub_fn_37};
+        (void *)tub_fn_35, (void *)tub_fn_36, (void *)tub_fn_37, (void *)tub_fn_38};
 _Static_assert(sizeof(tub_fns) / sizeof(*tub_fns) == UIBUILD_CLAIMS, "a stand-in per claim");
 /* The plot's size and centre at the apply (GetBuildPlotSize, GetBuildPlotCenterOffset). */
 static float tub_plot_size[3] = {7000, 8000, 9000}, tub_plot_center[3] = {1, 2, 3};
@@ -1327,6 +1328,57 @@ static void test_ui_build(void) {
     memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
     tub_reset_counts();
     assert(tub_apply(1, 508, NULL, NULL) == 1 && tub_calls[tub_claim("InstallShipMod")] == 1);
+    /* AddBuildTask6 with a non-empty paintmod ware requires the slot's own inventory scope on slot 2+, just like
+     * InstallPaintMod(useinventory=1); without paint (NULL or ""), slot 2 can build without mpp_armed. */
+    {
+        uibuild_task6info painted = {NULL, 0, NULL, 0, "paintmod_0048"};
+        uibuild_task6info empty_paint = {NULL, 0, NULL, 0, ""};
+        tub_capture_phase(1);
+        assert(((tub_bt6_fn)tub_entry("AddBuildTask6"))(0x7001, 0, "m", &loadout, 100, &xfer, 0, "P2",
+                                                        &painted) == 0 &&
+               !uibuild_open_records);
+        {
+            char rows[512];
+            assert(uibuild_refusals_text(rows, sizeof(rows)) && strstr(rows, ":AddBuildTask6:inventory"));
+        }
+        assert(((tub_bt6_fn)tub_entry("AddBuildTask6"))(0x7001, 0, "m", &loadout, 100, &xfer, 0, "P2",
+                                                        &empty_paint) != 0 &&
+               uibuild_open_records == 1);
+        /* SetPaintModLocked is captured and replayed for slot 2. */
+        typedef void (*tub_lock_fn)(uint64_t, unsigned char);
+        ((tub_lock_fn)tub_entry("SetPaintModLocked"))(0x7002, 1);
+        assert(uibuild_open_records == 2);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        tub_reset_counts();
+        assert(tub_apply(2, 508, NULL, NULL) == 1 && tub_calls[tub_claim("AddBuildTask6")] == 1 &&
+               tub_calls[tub_claim("SetPaintModLocked")] == 1 &&
+               !strcmp(tub_seen[tub_claim("SetPaintModLocked")], "7002;b1;"));
+        /* With mpp_armed, AddBuildTask6 with paint enters and leaves slot 2's own scope. */
+        const int m = mpp_armed;
+        const LONG64 scopes = uibuild_own_scopes;
+        mpp_armed = 1;
+        uibuild_own_enter = tub_own_enter;
+        uibuild_own_leave = tub_own_leave;
+        tub_own_log[0] = 0;
+        tub_own_fail = 0;
+        tub_capture_phase(1);
+        assert(((tub_bt6_fn)tub_entry("AddBuildTask6"))(0x7001, 0, "m", &loadout, 100, &xfer, 0, "P2",
+                                                        &painted) != 0 &&
+               uibuild_open_records == 1);
+        tub_capture_phase(0);
+        assert(uibuild_flush("test"));
+        tub_take_queue();
+        memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
+        tub_reset_counts();
+        assert(tub_apply(2, 509, NULL, NULL) == 1 && tub_calls[tub_claim("AddBuildTask6")] == 1 &&
+               !strcmp(tub_own_log, "e2:0;l2:1;") && uibuild_own_scopes == scopes + 1);
+        mpp_armed = m;
+        uibuild_own_enter = NULL;
+        uibuild_own_leave = NULL;
+    }
     /* With missions per player slot 2's inventory mods are its own: applied inside slot 2's scope (entered before X4's
      * function, left after it); slot 1's run without one; a scope that cannot be entered or left stops the replay. */
     {
@@ -1418,6 +1470,7 @@ static void test_ui_build(void) {
                                              "InstallGroupedWeaponMod",
                                              "InstallShipMod",
                                              "InstallPaintMod",
+                                             "SetPaintModLocked",
                                              "DismantleWeaponMod",
                                              "DismantleEngineMod",
                                              "DismantleShieldMod",

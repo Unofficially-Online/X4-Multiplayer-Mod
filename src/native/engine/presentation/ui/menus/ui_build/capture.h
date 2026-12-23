@@ -231,9 +231,22 @@ static int uibuild_encode(const uibuild_claim *c, const uint64_t *frame, uibuild
     }
     return !w->why;
 }
-/* A claim that takes from or gives to the player's inventory (a paint mod only when its argument says so). */
+/* Nonzero when AddBuildTask6's additionalinfo carries a non-empty paintmod ware ID. */
+static int uibuild_task6_has_paint(uint64_t arg) {
+    if (!arg) {
+        return 0;
+    }
+    uibuild_task6info x;
+    char first = 0;
+    if (!read_local((const void *)(uintptr_t)arg, &x, sizeof(x)) || !x.paint) {
+        return 0;
+    }
+    return read_local(x.paint, &first, 1) && first != 0;
+}
+/* A claim that takes from or gives to the player's inventory (a paint mod or build task with a paint mod). */
 static int uibuild_inventory_claim(const uibuild_claim *c, uint64_t arg) {
-    return c->slots == UIBUILD_SLOTS_INVENTORY || (c->slots == UIBUILD_SLOTS_INVENTORY_ARG && (arg & 0xffu));
+    return c->slots == UIBUILD_SLOTS_INVENTORY || (c->slots == UIBUILD_SLOTS_INVENTORY_ARG && (arg & 0xffu)) ||
+           (c->slots == UIBUILD_SLOTS_TASK6_PAINT && uibuild_task6_has_paint(arg));
 }
 /* The slot rule of a claim at the capture: 1 refused, with why. */
 static int uibuild_slot_refusal(const uibuild_claim *c, unsigned slot, uint64_t arg, const char **why) {

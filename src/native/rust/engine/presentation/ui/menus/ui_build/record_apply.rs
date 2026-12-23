@@ -12,9 +12,9 @@ use super::c_api::{self, Claim, RecordReader, What};
 use super::claims_refuse;
 use super::state::STATE;
 use super::types::{
-    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_LUA, KIND_PLOT, PLOT_BOX_BYTES, PLOT_XFORM_BYTES,
-    RECORD_HEAD, RET_BOOL, RET_REASON, RET_STRUCT_REASON, RET_U64, RET_VOID, RX_IDLE, RX_LUA, RX_READY,
-    SLOTS, SLOTS_INVENTORY_ARG,
+    ARGS, FLAG_AFTER, FLAG_SCOPED, HASH_SEED, KIND_LUA, KIND_PLOT, PLAYER_PAINT, PLOT_BOX_BYTES,
+    PLOT_XFORM_BYTES, RECORD_HEAD, RET_BOOL, RET_REASON, RET_STRUCT_REASON, RET_U64, RET_VOID, RX_IDLE,
+    RX_LUA, RX_READY, SLOTS, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT,
 };
 
 /// The longest reason text of a row (C's `char text[48]` with its zero).
@@ -245,7 +245,11 @@ fn call_run(
 ) -> Step {
     let plan = claim.name.is(PLAN_CLAIM);
     let mut scoped = STATE.factions.get() != 0 && slot >= 2;
-    let argument = if claim.slots == SLOTS_INVENTORY_ARG { a[usize::from(claim.arg)] } else { 0 };
+    let argument = if claim.slots == SLOTS_INVENTORY_ARG || claim.slots == SLOTS_TASK6_PAINT {
+        a[usize::from(claim.arg)]
+    } else {
+        0
+    };
     let mut skip = CText::NULL;
     // the skip reasons in C's order: the slot's refusal (its why), gone, depends, another slot's ship, the AFTER
     // condition, ReserveBuildPlot's faction
@@ -293,9 +297,19 @@ fn call_run(
     let entry = if plan { Address::NULL } else { entry_of(id) };
     let mut plan_skip = CText::NULL;
     let mut plan_ran = 0;
-    // An inventory mod of slots 2+: X4's "the player" is the slot's own for the call. A scope that cannot be
-    // entered stops the replay: the record never runs on slot 1's inventory on some clients.
+    // An inventory mod (or build task with a paintmod) of slots 2+: X4's "the player" is the slot's own for the
+    // call. A scope that cannot be entered stops the replay: the record never runs on slot 1's inventory on some
+    // clients. For AddBuildTask6 with paint, also mirror slot k's active default paint theme into slot k's player
+    // entity (+0x6bb8) so X4's free-default-paint check matches slot k's theme.
     let own = slot >= 2 && claims_refuse::inventory_claim(claim, argument);
+    let task6_paint = own && claim.slots == SLOTS_TASK6_PAINT;
+    let p1 = if task6_paint { c_api::player_object() } else { Address::NULL };
+    let paint_theme = if task6_paint {
+        c_api::slot_paint_theme(slot)
+            .unwrap_or_else(|| if !p1.is_null() { p1.offset(PLAYER_PAINT).read::<Address>().unwrap_or(Address::NULL) } else { Address::NULL })
+    } else {
+        Address::NULL
+    };
     if own {
         let entered = match STATE.own_enter.get() {
             Some(enter) => enter(slot),
@@ -309,6 +323,21 @@ fn call_run(
         }
         STATE.own_scopes.fetch_add(1, SeqCst);
     }
+    let (pk, saved_paint_theme, paint_swapped) = if task6_paint {
+        let pk = c_api::player_object();
+        if !pk.is_null() && pk != p1 {
+            if let Some(saved) = pk.offset(PLAYER_PAINT).read::<Address>() {
+                pk.offset(PLAYER_PAINT).store_plain(paint_theme);
+                (pk, saved, true)
+            } else {
+                (Address::NULL, Address::NULL, false)
+            }
+        } else {
+            (Address::NULL, Address::NULL, false)
+        }
+    } else {
+        (Address::NULL, Address::NULL, false)
+    };
     let float_call = c_api::claim_spec(id).contains(&b'f');
     let expected = if plan { 0 } else { c_api::expect_push(slot, claim.name) };
     let ran = catch(Filter::AccessViolation, || {
@@ -324,6 +353,9 @@ fn call_run(
             Some(call(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11]))
         }
     });
+    if paint_swapped {
+        pk.offset(PLAYER_PAINT).store_plain(saved_paint_theme);
+    }
     // a NULL entry is C's call through NULL: an access violation the __except takes
     let (result, fault) = match ran {
         Ok(Some(result)) => (result, false),

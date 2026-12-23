@@ -5,13 +5,22 @@ use x4::{Address, CText, os};
 use super::c_api;
 use super::scopes_restore::close;
 use super::state::{STATE, bump};
-use super::types::{DEPTH, KIND_APPLY, KIND_PRESENT, KIND_VIEW, PLAYER_SLOTS, REGIONS};
-use super::world_read::load_pointer;
+use super::types::{AT_PAINT, DEPTH, KIND_APPLY, KIND_PRESENT, KIND_VIEW, PLAYER_SLOTS, REGIONS};
+use super::world_read::{live, load_pointer};
 
 /// Slot `slot` (2..N) has a table in use (pss_slot_ready).
 pub fn slot_ready(slot: u32) -> bool {
     let k = slot as usize;
     (2..=PLAYER_SLOTS).contains(&k) && STATE.slots[k].used.get() != 0 && STATE.slots[k].filled.get() != 0
+}
+
+/// Some(slot k's paint theme pointer, possibly NULL) when player_settings is armed and slot k is ready,
+/// else None (pss_slot_paint_theme).
+pub fn slot_paint_theme(slot: u32) -> Option<Address> {
+    if STATE.armed.get() == 0 || !slot_ready(slot) {
+        return None;
+    }
+    Some(load_pointer(live(slot as usize, AT_PAINT)))
 }
 
 /// Enter a scope of `kind` for `slot`: true entered; false refused and counted (another slot's scope is open, an

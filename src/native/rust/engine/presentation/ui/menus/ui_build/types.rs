@@ -40,7 +40,7 @@ pub const RECORDS_CAP: usize = 255;
 /// Space for literal string positions.
 pub const STRINGS_CAP: usize = 16384;
 /// The claims of ui_build/c_shared.h (UIBUILD_CLAIMS).
-pub const CLAIMS: usize = 38;
+pub const CLAIMS: usize = 39;
 /// The player slots (pilot_inputs' PILOT_SLOTS).
 pub const SLOTS: usize = 8;
 /// The UI guard's table size (ui_guard's UIGUARD_MAX).
@@ -221,6 +221,10 @@ pub const RET_STRUCT_REASON: u8 = 4;
 pub const SLOTS_INVENTORY: u8 = 1;
 /// A claim's slots: inventory when its argument `arg` says so (UIBUILD_SLOTS_INVENTORY_ARG).
 pub const SLOTS_INVENTORY_ARG: u8 = 2;
+/// A claim's slots: AddBuildTask6's additionalinfo carries a non-empty paintmod ware ID (UIBUILD_SLOTS_TASK6_PAINT).
+pub const SLOTS_TASK6_PAINT: u8 = 3;
+/// U::Player default paint theme pointer offset (UIBUILD_PLAYER_PAINT).
+pub const PLAYER_PAINT: usize = 0x6bb8;
 /// The menu's answer at the capture: true (UIBUILD_PRED_TRUE).
 pub const PRED_TRUE: u8 = 1;
 /// The menu's answer at the capture: X4's own with the check-only flag set (UIBUILD_PRED_CHECK).

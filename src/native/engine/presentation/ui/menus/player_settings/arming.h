@@ -28,11 +28,16 @@ static int pss_refuse(const char *why) {
     pss_arm_why = why;
     return 0;
 }
-/* X4's three functions this module calls. */
+/* X4's functions this module calls. */
 static void pss_use_image(void) {
     pss_fn.macro_props = (unsigned char *(*)(void *))(void *)(X4P(PSS_MACRO_PROPS));
     pss_fn.has_licence = (unsigned char (*)(void *, uint32_t, void *))(void *)(X4P(PSS_HAS_LICENCE));
     pss_fn.push_back = (void (*)(void *, void *const *))(void *)(X4P(PSS_PUSH_BACK));
+    pss_fn.theme_paint_mod = (void *(*)(void *, void *))(void *)(X4P(PSS_THEME_MOD_FN));
+    pss_fn.has_tag = (unsigned char (*)(void *, void *))(void *)(X4P(PSS_HAS_TAG_FN));
+    pss_fn.paint_theme_mod =
+            (unsigned char (*)(const char *, const char *, void *))(void *)(X4P(PSS_PAINT_THEME_MOD_FN));
+    pss_fn.avail_themes_orig = NULL;
 }
 /* After gate.ui_faction, before the first tick, on the UI thread: 1, or 0 and why. The hooks go in at the
  * replay's first pass. */
@@ -43,7 +48,8 @@ static int pss_arm_using(void) {
     if (!uifac_armed) {
         return pss_refuse("needs_ui_faction");
     }
-    if (!pss_fn.macro_props || !pss_fn.has_licence || !pss_fn.push_back) {
+    if (!pss_fn.macro_props || !pss_fn.has_licence || !pss_fn.push_back || !pss_fn.theme_paint_mod ||
+        !pss_fn.has_tag || !pss_fn.paint_theme_mod) {
         return pss_refuse("functions");
     }
     for (unsigned h = 0; h < PSS_HOOKS; h++) {

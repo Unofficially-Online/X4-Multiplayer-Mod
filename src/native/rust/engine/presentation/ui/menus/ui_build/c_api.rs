@@ -436,6 +436,16 @@ pub fn entry_count(planned: Address) -> usize {
     count
 }
 
+/// Some(slot k's paint theme pointer) when player_settings is armed and slot k is ready, else None.
+pub fn slot_paint_theme(slot: u32) -> Option<Address> {
+    let mut raw: *mut c_void = core::ptr::null_mut();
+    if slot_paint_theme_c(slot, &mut raw) != 0 {
+        Some(Address::new(raw as usize))
+    } else {
+        None
+    }
+}
+
 x4::c_api! {
     module "presentation/ui/menus/ui_build" prefix x4ubld;
     state {
@@ -721,6 +731,9 @@ x4::c_api! {
         fn plot_install() -> c_int = "uibuild_plot_install()";
         fn plot_run(station: u64, sector: u64, plot_box: *const u8, transform: *const u8) =
             "uibuild_plot_run(station, sector, plot_box, transform)";
+        fn player_object() -> Address = "pnat_player()";
+        fn slot_paint_theme_c(slot: c_uint, out: *mut *mut c_void) -> c_int =
+            "pss_slot_paint_theme(slot, out)";
     }
     constants {
         UIBUILD_TASKS = x4_needs::TASKS;
@@ -778,6 +791,8 @@ x4::c_api! {
         UIBUILD_RET_STRUCT_REASON = RET_STRUCT_REASON;
         UIBUILD_SLOTS_INVENTORY = SLOTS_INVENTORY;
         UIBUILD_SLOTS_INVENTORY_ARG = SLOTS_INVENTORY_ARG;
+        UIBUILD_SLOTS_TASK6_PAINT = SLOTS_TASK6_PAINT;
+        UIBUILD_PLAYER_PAINT = PLAYER_PAINT;
         UIBUILD_PRED_TRUE = PRED_TRUE;
         UIBUILD_PRED_CHECK = PRED_CHECK;
         UIBUILD_PRED_TOKEN = PRED_TOKEN;
