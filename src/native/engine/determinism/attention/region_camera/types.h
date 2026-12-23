@@ -113,7 +113,7 @@ enum {
 #define RC_EFFECT_DISTANCE 0.5f
 #define RC_SITES 26u
 #include "x4/ui/traffic_hook.h"
-#define RC_CALLS 85u
+#define RC_CALLS 91u
 #define RC_SCAN_CALL 68u /* 0xee92ff in 0xee7290's candidate loop: 0x768f40(region, &position) (field_scan) */
 #define RC_FILL_AREA_CALL 42u /* 0xee6d32 in the refresh 0xee6a80: 0x78a690, a node's resource area */
 #define RC_FILL_REFRESH_CALL 43u /* 0xeeb98a in the render pass 0xeeb650: the refresh 0xee6a80 */
@@ -145,11 +145,11 @@ enum {
 /* 0x82ee9e, 0x831a54, 0x831ab9: 0x8aacb0 (switch a traffic object on); then 0x8ad25d */
 #define RC_ACTIVATE_CALL 14u
 #define RC_COLLECT_CALL 17u /* 0x8ad25d in 0x8ad220: 0x8afaf0, the zone's objects with cached waypoints */
-#define RC_TRAFFIC_REL_CALL 75u /* 75..84: Mass Traffic simulation 0x3dde10 calls (UpdateObject, MemberGetPlace, BuildLanes) */
+#define RC_TRAFFIC_REL_CALL 75u /* 75..90: Mass Traffic simulation 0x3dde10 calls (UpdateObject, MemberGetPlace, BuildLanes, job distance, network, ship-lane) */
 #define RC_ZONE_TEST_CALL 12u /* 0x83f26f in 0x83ef20: 0x3e35d0, component vs camera (view caches) */
 /* 0x8ab419 in 0x8ab1e0: 0x979ef0, the camera in the frame zone (view caches) */
 #define RC_LANE_CAMERA_CALL 13u
-#define RC_PINS 175u
+#define RC_PINS 180u
 #define RC_THUNK_SITES 10u
 #define RC_CONTEXT_CALL 11u /* index of SetParent's 0x97dff0 call in rc_calls */
 #define RC_EFFECT_ROW_RING 65536u

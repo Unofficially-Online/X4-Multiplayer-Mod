@@ -152,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 85]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 91]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -267,6 +267,12 @@ pub static CALL_SITES: Cell<[CallSite; 85]> = Cell::new([
     call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM6_SITE, group::POLICY, NO_MOVE),
     call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM7_SITE, group::POLICY, NO_MOVE),
     call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM8_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::JOB_DISTANCE_TRANSFORM1_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::JOB_DISTANCE_TRANSFORM2_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM9_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM10_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::NETWORK_TRANSFORM_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::SHIP_LANE_TRANSFORM_SITE, group::POLICY, NO_MOVE),
 ]);
 
 /// Jumps in the order checked by the ownership pass. Read-only after initialization.
@@ -326,7 +332,7 @@ pub static JUMP_SITES: Cell<[JumpSite; 10]> = Cell::new([
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 175]> = Cell::new([
+pub static PINS: Cell<[Pin; 180]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -508,6 +514,11 @@ pub static PINS: Cell<[Pin; 175]> = Cell::new([
     pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B79A0_TRANSFORM_BLOCK, group::POLICY),
     pin(&data::mass_traffic::proposed::function::BUILD_LANES_8B9520, group::POLICY),
     pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B09C0_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::JOB_DISTANCE_8A22B0_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B02F0_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B38B0_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::NETWORK_8BD540_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::SHIP_LANE_8BF570_TRANSFORM_BLOCK, group::POLICY),
 ]);
 
 /// Names used by the status row. Read-only after initialization.

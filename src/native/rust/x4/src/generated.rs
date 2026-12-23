@@ -44526,6 +44526,9 @@ pub mod mass_traffic {
             /// unverified: pin 0x49 bytes from 0x8ab426 around 0x8ab442 call 0x3dde10, before exact_reciprocal 0x8ab520 (group policy)
             pub const UPDATE_OBJECT_TRANSFORM_BLOCK: Function =
                 Function::new(0x8ab426, 0x49, c"b474fab8ab89e41dbdb33db8607d7c7adeea88ec9b5a1dd1417071f5aeabec0f", c"mass_traffic.update_object_transform_block");
+            /// unverified: pin 0xa0 bytes around MassTraffic job distance 0x8a22b0 calls 0x3dde10 at 0x8a2601/0x8a2687, before exact_reciprocal 0x8a27cd (group policy)
+            pub const JOB_DISTANCE_8A22B0_TRANSFORM_BLOCK: Function =
+                Function::new(0x8a25f0, 0xa0, c"20d70ee6a097dd64aaa97fc9548def5f2773b91d978fe9074cc76566fdb44a7b", c"mass_traffic.job_distance_8a22b0_transform_block");
             /// unverified: pin 0x3c1 bytes from 0x8ac140 (group traffic_rows)
             pub const RENDER_OBJECT_WINDOW_BLOCK: Function =
                 Function::new(0x8ac140, 0x3c1, c"248ebfaa1a8a04e42d095e9197ff79136a9775555664cc4b955fc545acecf001", c"mass_traffic.render_object_window_block");
@@ -44535,9 +44538,15 @@ pub mod mass_traffic {
             /// unverified: pin 0x133 bytes from 0x8acc09 (group traffic_rows)
             pub const RENDER_OBJECT_TAIL_BLOCK: Function =
                 Function::new(0x8acc09, 0x133, c"5d11eae47fbb3ad9db4fcb4b652901479acbbd51e50dd94853c5eac9ffacd88d", c"mass_traffic.render_object_tail_block");
+            /// unverified: pin 0x59 bytes around BuildLanes callee 0x8b02f0/0x8b033b call 0x3dde10 at 0x8b044e (group policy)
+            pub const BUILD_LANES_8B02F0_TRANSFORM_BLOCK: Function =
+                Function::new(0x8b03ff, 0x59, c"c57d28bccebdf847c3ccd440c0858ac880be33dfd5b3fbe74099c1eb33502cdb", c"mass_traffic.build_lanes_8b02f0_transform_block");
             /// unverified: pin 0x4d bytes around BuildLanes callee 0x8b09c0 call 0x3dde10 at 0x8b0baa (group policy)
             pub const BUILD_LANES_8B09C0_TRANSFORM_BLOCK: Function =
                 Function::new(0x8b0b8a, 0x4d, c"335d428d6575dadfeca2d115bc09bae69acbc125b24056d921e7ea64ad3eda6b", c"mass_traffic.build_lanes_8b09c0_transform_block");
+            /// unverified: pin 0x32 bytes around BuildLanes callee 0x8b38b0 call 0x3dde10 at 0x8b399c (group policy)
+            pub const BUILD_LANES_8B38B0_TRANSFORM_BLOCK: Function =
+                Function::new(0x8b397a, 0x32, c"88a0bf2fe8fb5d28d11db2ef0919175841ca3bd10af7b6a55955e819fc012d18", c"mass_traffic.build_lanes_8b38b0_transform_block");
             /// unverified: pin 0x4f bytes around BuildLanes callee 0x8b4880 call 0x3dde10 at 0x8b4baf, before exact_reciprocal 0x8b5542 (group policy)
             pub const BUILD_LANES_8B4880_TRANSFORM_BLOCK: Function =
                 Function::new(0x8b4b8a, 0x4f, c"c582900fe5ac0fa1dadb57fed851f959e2662789f1656a20c34c876bf42685fc", c"mass_traffic.build_lanes_8b4880_transform_block");
@@ -44547,6 +44556,12 @@ pub mod mass_traffic {
             /// unverified: pin 0x97 bytes around BuildLanes callee 0x8b79a0 calls 0x3dde10 at 0x8b7e2a/0x8b7e78, before exact_reciprocal 0x8b830c (group policy)
             pub const BUILD_LANES_8B79A0_TRANSFORM_BLOCK: Function =
                 Function::new(0x8b7e10, 0x97, c"05e3d159d64654a7dbceca1f59a735309e530464a0460c8401cdfa9bcf0c84f7", c"mass_traffic.build_lanes_8b79a0_transform_block");
+            /// unverified: pin 0x3a bytes around MassTraffic network 0x8bd540 call 0x3dde10 at 0x8bd61e, before exact_reciprocal 0x8bd9aa (group policy)
+            pub const NETWORK_8BD540_TRANSFORM_BLOCK: Function =
+                Function::new(0x8bd5ee, 0x3a, c"c1a0d03bcdd54f93ff2d5dd59f3696640e9f8459bcec8375b4a0cd8fdabe4891", c"mass_traffic.network_8bd540_transform_block");
+            /// unverified: pin 0x38 bytes around MassTraffic ship-lane 0x8bf570 call 0x3dde10 at 0x8bf714 (group policy)
+            pub const SHIP_LANE_8BF570_TRANSFORM_BLOCK: Function =
+                Function::new(0x8bf6e9, 0x38, c"a9bb2841794f4d18a96d392994e8f9b20bb96574cb12f0652df766717cf4cc05", c"mass_traffic.ship_lane_8bf570_transform_block");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -44852,6 +44867,60 @@ pub mod mass_traffic {
                 0x8bef21,
                 &[],
                 Some(&crate::generated::mass_traffic::proposed::function::MEMBER_GET_PLACE),
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 85: e8 call of 0x3dde10 in MassTraffic job distance 0x8a22b0 (src), group policy
+            pub const JOB_DISTANCE_TRANSFORM1_SITE: Site = Site::new(
+                0x8a2601,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 86: e8 call of 0x3dde10 in MassTraffic job distance 0x8a22b0 (dst), group policy
+            pub const JOB_DISTANCE_TRANSFORM2_SITE: Site = Site::new(
+                0x8a2687,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 87: e8 call of 0x3dde10 in BuildLanes callee 0x8b02f0/0x8b033b, group policy
+            pub const BUILD_LANES_TRANSFORM9_SITE: Site = Site::new(
+                0x8b044e,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 88: e8 call of 0x3dde10 in BuildLanes callee 0x8b38b0, group policy
+            pub const BUILD_LANES_TRANSFORM10_SITE: Site = Site::new(
+                0x8b399c,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 89: e8 call of 0x3dde10 in MassTraffic network 0x8bd540, group policy
+            pub const NETWORK_TRANSFORM_SITE: Site = Site::new(
+                0x8bd61e,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 90: e8 call of 0x3dde10 in MassTraffic ship-lane 0x8bf570, group policy
+            pub const SHIP_LANE_TRANSFORM_SITE: Site = Site::new(
+                0x8bf714,
+                &[],
+                None,
                 0x3dde10,
                 SiteKind::Call,
                 0x00,
