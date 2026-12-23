@@ -420,3 +420,23 @@ Two layers now recover cleanly without ending the session:
   calls `pnat_async_fail("player_killed")` or sets `pdeath_failed`. Instead it records `pdeath_game_overs`, identifies
   any dying slot via `Component+0xd3 != 0` (defaulting to slot 1), and flags `pdeath_player_killed_mask` so the next
   `pdeath_pass` transitions that slot into the normal `pilot_death` respawn flow.
+
+## 23 Dec: `pdeath_release_held` accepts and dispatches all replay handlers (R-5MCX, R-TLNK)
+
+Live two-player session `R-5MCX` (slot 2) / `R-TLNK` (slot 1) on `v0.28.17.1` ran 81,637 ticks with zero desyncs before
+both clients deterministically stopped on tick 81,638 with `reason=163 (pilot death) death_why=respawn_foreign_handler`. Earlier in the session (around tick 75,440), slot 1
+walked on foot and moved the mouse, sending `PSTK_RANGE` `id=7` / `id=8` (mouselook yaw/pitch, `PFOOT_SPLIT_ID`, last
+values `-6.0f` and `+0.5f`). When `pstk_frame` replayed those events, `pstk_replay_handlers_ok` accepted both
+`U::FirstPersonController`'s range handler (`0xd7d5c0`, via `pfoot_handler_ok`) and the camera handler (`0x122d970`,
+skipped during replay via `pfoot_replay_skips`), and `pdeath_note` marked `pdeath_held[1][7] = 1` and
+`pdeath_held[1][8] = 1` (mouse-delta ranges rarely end on `0.0f`). When slot 1's ship later died on tick 81,633 and
+`stay_first` adopted X4's emergency-eject spacesuit five ticks later (`81633 + PDEATH_SUIT_LAG`), `pdeath_seat(1)`
+called `pdeath_release_held()`, which still checked only `pstk_handler_ok` (the six flight/UI handlers) and walked
+with raw `pstk_walk`. Neither `0xd7d5c0` nor `0x122d970` is in `pstk_handlers`, so `pdeath_release_held` returned 0
+(`respawn_foreign_handler`). The same mismatch also affected any held `pilot_foot` walking state (`0x1a..0x24`, `0x57`)
+or walking range (`0xd..0x10`), and raw `pstk_walk` would have called the local camera handler on `7`/`8` or run
+`0xd7d3b0` without `pfoot_replay_state`'s session clock.
+
+`pdeath_release_held()` (C `c_kept_dying.h` and Rust `respawn.rs`) now checks `pstk_replay_handlers_ok` and dispatches
+releases via `pstk_replay_walk`, keeping exact parity with `pstk_frame` and drop releases (`pstk_release_record`) while
+remaining fail-closed against genuinely foreign handlers.

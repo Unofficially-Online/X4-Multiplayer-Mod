@@ -1,5 +1,4 @@
 //! Preserve held state and range releases across the first player's death, then seat the replacement.
-use core::ptr;
 
 use x4::data::{component, input::proposed, player_controller, space_suit};
 use x4::{Address, CText, image};
@@ -26,7 +25,7 @@ pub fn note(record: *const StockEvent) {
     }
 }
 
-/// Walk each held binding only after all handlers for that ID have been accepted.
+/// Walk each held binding through the replay dispatcher only after all replay handlers for that ID are accepted.
 pub fn release_held() -> bool {
     let map = c_api::flight_input().offset(proposed::MAPPING);
     for (row, kind) in [(0, STATE), (1, RANGE)] {
@@ -35,13 +34,8 @@ pub fn release_held() -> bool {
             if c_api::held(row, id) == 0 {
                 continue;
             }
-            let mut upper = ptr::null_mut();
-            let mut node = c_api::held_first(header, id as i32, &mut upper);
-            while !node.is_null() && node != upper {
-                if c_api::held_allowed(node) == 0 {
-                    return false;
-                }
-                node = c_api::held_next(node);
+            if c_api::held_handlers_ok(map, kind, id) == 0 {
+                return false;
             }
             c_api::held_release(header, kind, id as i32);
             c_api::held_set(row, id, 0);

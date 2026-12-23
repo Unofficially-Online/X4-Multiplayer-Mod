@@ -1425,11 +1425,9 @@ x4::c_api! {
         fn held_value(x: *const StockEvent) -> c_uint = "x->value";
         fn held_set(row: c_uint, id: c_uint, value: u8) = "(void)(pdeath_held[row][id] = value)";
         fn held(row: c_uint, id: c_uint) -> u8 = "pdeath_held[row][id]";
-        fn held_first(header: Address, id: c_int, upper: *mut *mut InputNode) -> *mut InputNode =
-            "pnat_first((pnat_node *)header, id, upper)";
-        fn held_allowed(node: *mut InputNode) -> c_int = "pstk_handler_ok(node->handler)";
-        fn held_next(node: *mut InputNode) -> *mut InputNode = "pnat_next(node)";
-        fn held_release(header: Address, kind: c_uint, id: c_int) = "pstk_walk(header, kind, id, 0)";
+        fn held_handlers_ok(map: Address, kind: c_uint, id: c_uint) -> c_int =
+            "pstk_replay_handlers_ok((unsigned char *)map, &(const pstk_event){(unsigned char)kind, (uint16_t)id, 0})";
+        fn held_release(header: Address, kind: c_uint, id: c_int) = "pstk_replay_walk(header, kind, id, 0)";
         fn find_ship(id: u64) -> Address = "pdeath_find(pdeath_map, id, 4)";
         fn suited_set(k: c_uint, on: c_int) = "(void)(pdeath_slots[k - 1].in_suit = on)";
         fn suit_tick(k: c_uint) -> u64 = "pdeath_slots[k - 1].suit_tick";
@@ -1918,6 +1916,5 @@ x4::c_api! {
     opaque {
         type pilot_slot = PilotSlot;
         type pstk_event = StockEvent;
-        type pnat_node = InputNode;
     }
 }
