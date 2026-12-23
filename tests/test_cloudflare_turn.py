@@ -363,5 +363,48 @@ class MasterTurnApiTests(unittest.TestCase):
             fake_broker.forget.assert_called_with(gid)
 
 
+class PrepareTurnErrorTests(unittest.TestCase):
+    def _make_host(self):
+        from lockstep.launcher import nethost
+        logs = []
+        host = object.__new__(nethost.HostJob)
+        host.flow = mock.Mock(
+            net={'masterclient': masterclient},
+            config=mock.Mock(port=47000, relay_only=False),
+            log=logs.append,
+        )
+        game = {'game_id': '0123456789abcdef', 'secret': 's' * 32, 'network': {'mode': 'relay'},
+                'open': False, 'auto_open_promoted': [], 'turn_available': True}
+        return host, game, logs
+
+    def test_prepare_turn_catches_turn_timeout_master_error_and_oserror(self):
+        """R-GEPN: prepare_turn must unpack netplay.master_error_types(self.net) so TurnClientError, MasterError,
+        and OSError fall back cleanly to the master server relay instead of raising TypeError."""
+        host, game, logs = self._make_host()
+        master = mock.Mock()
+        master.turn_credentials.return_value = {
+            'turn': {'urls': ['turn:127.0.0.1:3478?transport=udp'], 'username': 'u', 'credential': 'p'},
+            'peers': ['127.0.0.1'],
+        }
+        with mock.patch.dict(os.environ, {'X4MP_NO_TURN': ''}):
+            # 1) Cloudflare TURN allocation times out -> TurnClientError caught cleanly
+            with mock.patch.object(lturn, 'TurnHostBridge', side_effect=lturn.TurnClientError('all TURN endpoints failed (timed out)')):
+                self.assertIsNone(host.prepare_turn(master, game))
+            self.assertTrue(any('falling back to master server relay' in line and 'timed out' in line for line in logs), logs)
+
+            # 2) MasterError from master.turn_credentials -> caught cleanly
+            logs.clear()
+            master.turn_credentials.side_effect = masterclient.MasterError(503, 'turn_unavailable', 'TURN down')
+            self.assertIsNone(host.prepare_turn(master, game))
+            self.assertTrue(any('falling back to master server relay' in line for line in logs), logs)
+
+            # 3) OSError from TurnHostBridge -> caught cleanly
+            logs.clear()
+            master.turn_credentials.side_effect = None
+            with mock.patch.object(lturn, 'TurnHostBridge', side_effect=OSError('network unreachable')):
+                self.assertIsNone(host.prepare_turn(master, game))
+            self.assertTrue(any('falling back to master server relay' in line and 'network unreachable' in line for line in logs), logs)
+
+
 if __name__ == '__main__':
     unittest.main()

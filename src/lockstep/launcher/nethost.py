@@ -1988,7 +1988,7 @@ class HostJob(netplay.Job):
             bridge = turn.TurnHostBridge(self.config.port, creds, peers=peers or (), log=self.flow.log)
             game['turn_bridge'] = bridge
             return {'host': bridge.relayed_ip, 'port': bridge.relayed_port}
-        except (netplay.master_error_types(self.net), turn.TurnClientError, OSError) as error:
+        except (*netplay.master_error_types(self.net), turn.TurnClientError, OSError) as error:
             self.flow.log(f'netplay: Cloudflare TURN unavailable ({error}): falling back to master server relay')
             return None
 

@@ -1445,34 +1445,37 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
                    for j in all_slots}
     for key in keys:
         k = int(key)
-        if out['slots'][key].get('late') and not ((sidecar.get('slots') or {}).get(key) or {}).get('ship'):
+        row = rows.get(key) or {}
+        if (out['slots'][key].get('late') and not row.get('ship')
+                and not row.get('player') and not row.get('walking') and not aboard_of(sidecar, k)):
             still_late.append(k)
             hulls[key] = late_hull(k)
             continue
         ship, state = slot_state(k, sidecar, removed, out['mode'], all_slots)
-        if not ship:
+        on_foot_or_aboard = bool(state['walking'] or aboard_of(sidecar, k))
+        if not ship and not (k >= 2 and k not in fresh and on_foot_or_aboard):
             raise ContinueError(f'slot {k}: the milestone names no ship for it (no SAVE_SLOT row and no saved player object)')
-        got = components.get(ship)
+        got = components.get(ship) if ship else None
         home = None
         if got is not None and got['class'] == SUIT:   # out in the spacesuit at the save: in it again, where it was
             saved = removed.get(player_of(k, sidecar, removed, all_slots) or '') or {}
             home = suit_home(k, saved, first, components, {header['player']['ship'], *hulls.values()})
             state.update(suit=ship, home=home or '')
-        place = (places or {}).get(k) if (state['walking'] or aboard_of(sidecar, k)) and 'suit' not in state else None
+        place = (places or {}).get(k) if on_foot_or_aboard and 'suit' not in state else None
         room = components.get(place['room']) if place else None
         if room and not _vessel(room['class']):   # on foot at the save: in that room again, where it stood (or at that ship's post)
             state.update(foot=place, post=None)
-        missing_ship = got is None or not _vessel(got['class'])
+        missing_ship = not ship or got is None or not _vessel(got['class'])
         foreign_owner = not missing_ship and got['owner'] not in ('player', f'x4lan_player{k}')
         if missing_ship or foreign_owner:
             bad_owner = got['owner'] if foreign_owner else None
             # A player standing on foot (or at a post aboard another ship) can sell their active ship at an NPC wharf
-            # (R-FG9V terran, R-SY4W boron), leaving SAVE_SLOT pointing at a ship now owned by that NPC faction (or
-            # already dismantled). Recover via another ship of slot k's company, else a deterministic replacement hull
-            # via X4LAN_LateHulls while keeping all saved inventory, library, missions, stories and on-foot position.
+            # (R-FG9V terran, R-SY4W boron; R-EK6X / R-WLMM dismantled before save -> SAVE_SLOT ship=-), leaving
+            # SAVE_SLOT pointing at a ship now owned by that NPC faction, already dismantled, or cleared ('-').
+            # Recover via another ship of slot k's company, else a deterministic replacement hull via X4LAN_LateHulls
+            # while keeping all saved inventory, library, missions, stories and on-foot position.
             # Never recover seated slots or ships owned by another player's pool faction (preserves Issue #10 guard).
-            on_foot_or_aboard = bool(state['walking'] or aboard_of(sidecar, k))
-            if on_foot_or_aboard and k not in fresh and not (bad_owner and _is_other_player_faction(bad_owner, k)):
+            if on_foot_or_aboard and k >= 2 and k not in fresh and not (bad_owner and _is_other_player_faction(bad_owner, k)):
                 company_owners = {f'x4lan_player{k}'} if out['mode'] == 'factions' else {'player'}
                 taken = {header['player']['ship'], *hulls.values()} | {s for j, ss in other_named.items() if j != k for s in ss}
                 preferred = (first.get('hulls') or {}).get(key)
@@ -1501,6 +1504,8 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
                         slots_state[key] = state
                         continue
         if missing_ship:
+            if not ship:
+                raise ContinueError(f'slot {k}: the milestone names no ship for it (on foot with no remaining owned ship and no replacement hull available)')
             raise ContinueError(f'slot {k}: ship {ship} is not a ship of the save ({got and got["class"]})')
         if foreign_owner:
             raise ContinueError(f"slot {k}: ship {ship} belongs to {got['owner']}, not to the players")
@@ -1545,6 +1550,10 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
                 'seed': header.get('seed'), 'build': header.get('build'), 'player_ship': header['player']['ship'],
                 'player_macro': header['player']['macro'], 'player_sector': header['player']['sector'], 'fixture': [],
                 'fixture_form': 'none', 'hulls': hulls, 'continue': block, 'saved_game': saved_game_of(sidecar)})
+    if header['player'].get('shipless'):
+        out['shipless'] = True
+    else:
+        out.pop('shipless', None)
     return out, slots_state
 
 
@@ -2295,8 +2304,21 @@ def prepare(o, log=print):
         header = looked_at[0] if looked_at else \
             scenarios.snapshot_header(prepared, ship=((sidecar.get('slots') or {}).get('1') or {}).get('ship'))
     except ValueError as error:
-        raise ContinueError(f"{save}: X4's own player has no ship there ({error}): neither aboard one nor one it last "
-                            'controlled') from None
+        header = None
+        if player1_walks(sidecar) and 'on foot' in str(error):
+            # Slot 1 was on foot and sold/dismantled its last controlled ship (e.g. SAVE_SLOT ship=-):
+            # continue as a shipless walking slot 1 (SHIPLESS_SHIP), like shipless starts.
+            try:
+                cand = scenarios.snapshot_header(prepared, shipless=True)
+            except ValueError:
+                cand = None
+            if cand is not None and cand['player'].get('sector') and cand['player'].get('room'):
+                cand['player']['ship'] = session_start.gamestarts.SHIPLESS_SHIP
+                header = cand
+                log(f'{save.name}: slot 1 was on foot with no resolved ship ({error}); continuing slot 1 shipless where it stood')
+        if header is None:
+            raise ContinueError(f"{save}: X4's own player has no ship there ({error}): neither aboard one nor one it last "
+                                'controlled') from None
     if header['start'] != first['base_start']:
         raise ContinueError(f"{save}: a save of {header['start']}, the session's base start is {first['base_start']}")
     if looked_at:
@@ -2375,12 +2397,16 @@ def prepare(o, log=print):
     for key, state in sorted(states.items(), key=lambda kv: int(kv[0])):
         rec = state.get('recovered')
         if rec:
-            why = f"belongs to {rec['owner']}" if rec.get('owner') else 'is no longer in the save'
+            if rec.get('from'):
+                why = f"belongs to {rec['owner']}" if rec.get('owner') else 'is no longer in the save'
+                desc = f"saved ship {rec['from']} {why}"
+            else:
+                desc = 'had no ship at save (sold or dismantled)'
             if rec['how'] == 'owned':
-                log(f"slot {key}: saved ship {rec['from']} {why} (on foot at save); continuing with owned ship "
+                log(f"slot {key}: {desc} (on foot at save); continuing with owned ship "
                     f"{session['hulls'][key]} ({session['slots'][key]['ship']} in {session['slots'][key]['sector']})")
             else:
-                log(f"slot {key}: saved ship {rec['from']} {why} (on foot at save, no other owned ships); spawning "
+                log(f"slot {key}: {desc} (on foot at save, no other owned ships); spawning "
                     f"replacement {session['slots'][key]['ship']} in {session['slots'][key]['sector']}")
         log(f"slot {key}: ship {session['hulls'][key]} ({session['slots'][key]['ship']} in {session['slots'][key]['sector']}), "
             f"{len(state['inventory'])} ware(s) back"
@@ -2404,7 +2430,9 @@ def prepare(o, log=print):
     run = f'python tools/x4ls.py play --clients {recipe["players"]} --overlay "{out / "overlay"}" --snapshot "{prepared}"' +         (f' --open {",".join(map(str, recipe["open"]))}' if recipe['open'] else '')
     place = header['player'].get('place') or 'room'
     on = f"room {header['player'].get('room')}" if place == 'room' else f"{place} {header['player'].get('room')} ({header['player'].get('place_macro')})"
-    where = (f"slot 1 walks where it stood ({on}), its ship {session['player_macro']} in "
+    where = (f"slot 1 walks where it stood ({on}), shipless in {session['player_sector']}"
+             if header['player'].get('shipless') else
+             f"slot 1 walks where it stood ({on}), its ship {session['player_macro']} in "
              f"{session['player_sector']}" if header['player'].get('aboard') is False else
              f"slot 1 flies {session['player_macro']} in {session['player_sector']}")
     log(f"continued session {out}: from {sidecar['name']}; {where}; play it with:\n  {run}")

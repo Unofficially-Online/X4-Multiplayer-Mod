@@ -25,6 +25,50 @@ _ORIG_SUBPROCESS_RUN = subprocess.run
 _SHA256_CACHE_LOCK = threading.Lock()
 _SHA256_CACHE = {}   # (resolved_str, size, mtime_ns) -> hex_digest
 _SHA256_CACHE_MAX = 128
+_RENAME_RETRY_DELAYS = (0.05, 0.1, 0.15, 0.25, 0.35, 0.5, 0.5, 0.5, 0.5)   # ~2.9 s for transient Windows AV/indexer locks
+
+
+def _is_transient_fs_lock(error):
+    """True for transient Windows AV / Search Indexer lock errors (WinError 5 Access Denied, 32 Sharing Violation)."""
+    return isinstance(error, PermissionError) or getattr(error, 'winerror', None) in (5, 32)
+
+
+def _rmtree_retry(path, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
+    """Remove directory tree `path`, retrying transient Windows PermissionError / WinError 5/32 locks."""
+    path = Path(path)
+    for attempt in range(len(delays) + 1):
+        if not path.exists():
+            return
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            if not _is_transient_fs_lock(error) or attempt >= len(delays):
+                raise
+            sleep(delays[attempt])
+
+
+def _rename_retry(src, dst, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
+    """Rename `src` -> `dst`, retrying transient Windows PermissionError / WinError 5/32 locks (Defender/indexer,
+    R-A834) with short backoff."""
+    src, dst = Path(src), Path(dst)
+    for attempt in range(len(delays) + 1):
+        try:
+            src.rename(dst)
+            return
+        except OSError as error:
+            if not _is_transient_fs_lock(error) or attempt >= len(delays):
+                raise
+            sleep(delays[attempt])
+
+
+def _replace_dir(work, final, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
+    """Replace `final` (if present) with `work`, retrying transient Windows AV/indexer locks on both rmtree and
+    rename (R-A834)."""
+    _rmtree_retry(final, delays=delays, sleep=sleep)
+    _rename_retry(work, final, delays=delays, sleep=sleep)
 
 from . import linuxplat, lobby, perflog, session
 
@@ -433,9 +477,7 @@ def save_template(kit, base_start, snapshot, template_session, mods_key=None, lo
         shutil.copyfile(snapshot, save_dest)
     data, _ = portable_snapshot(template_session)
     write_session_json(work / SESSION_JSON, data)
-    if folder.exists():
-        shutil.rmtree(folder, ignore_errors=True)
-    work.rename(folder)
+    _replace_dir(work, folder)
     log(f'host: saved base-start template {folder.name} (SHA-256 {sha256_file(folder / SESSION_SAVE)[:16]})')
     return folder / SESSION_SAVE, data
 
@@ -489,9 +531,7 @@ def build_from_template(kit, template_save, template_session, spec, players, mod
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
-    if final.exists():
-        shutil.rmtree(final)
-    work.rename(final)
+    _replace_dir(work, final)
     portable_session(final)
     mark_built(kit, final)
     log(f'host: built session from base template in {int((time.monotonic() - began) * 1000)} ms ({key}; 0 s capture)')
@@ -1128,7 +1168,7 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
                 perflog.record('resync', 'continue_prepare_ms', (time.monotonic() - t_prep) * 1000.0,
                                cache_hit=True, ahead=bool(made is not None), players=players)
                 return files
-            shutil.rmtree(final)
+            _rmtree_retry(final)
         files = make_milestone_session(kit, milestone, players, open_slots, progress, log, prepare, session, overlay,
                                        keep_flight, new_start, game, more, key, final,
                                        slot_cards=slot_cards, slot_starts=slot_starts, card_rules=card_rules)
@@ -1223,9 +1263,7 @@ def make_milestone_session(kit, milestone, players, open_slots, progress, log, p
         refusal = KitError(f'The game could not be continued from {Path(milestone).name}: {error}')
         refusal.help = getattr(error, 'help', None)
         raise refusal from None
-    if final.exists():
-        shutil.rmtree(final)
-    work.rename(final)
+    _replace_dir(work, final)
     if progress:
         progress(1.0)
     return session_of_overlay(final / 'overlay', final / SESSION_SAVE)
@@ -1323,9 +1361,7 @@ def make_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_S
         log(f'host: capture failed {int(dt_ms)} ms (its capture X4 '
             + ('had started)' if capture_started else 'never started)'))
         raise error
-    if final.exists():
-        shutil.rmtree(final)
-    work.rename(final)
+    _replace_dir(work, final)
     portable_session(final)   # its files named the work folder, which is gone now
     mark_built(kit, final)
     seconds = time.time() - started
@@ -1561,8 +1597,8 @@ def rebuild_session(kit, folder, log=print, run=None):
     if same:
         shutil.rmtree(fresh)
     else:
-        (folder / SHIPPED_FOLDER).rename(folder / 'overlay.old')
-        fresh.rename(folder / SHIPPED_FOLDER)
+        _rename_retry(folder / SHIPPED_FOLDER, folder / 'overlay.old')
+        _rename_retry(fresh, folder / SHIPPED_FOLDER)
         shutil.rmtree(folder / 'overlay.old', ignore_errors=True)
         log(f'netplay: the kept session {folder.name} has this release\'s overlay now')
     mark_built(kit, folder)
@@ -2151,11 +2187,11 @@ def session_changed(kit, files, changes, log=print, run=None):
         shutil.rmtree(leftover, ignore_errors=True)
     build_overlay(recipe, files.snapshot, kit.gate_dll, fresh, log=log, run=run, joiner=False)
     shutil.rmtree(fresh.with_name(fresh.name + '.base'), ignore_errors=True)
-    overlay.rename(old)
+    _rename_retry(overlay, old)
     try:
-        fresh.rename(overlay)
+        _rename_retry(fresh, overlay)
     except OSError:
-        old.rename(overlay)   # the session keeps the overlay it had
+        _rename_retry(old, overlay)   # the session keeps the overlay it had
         raise
     shutil.rmtree(old, ignore_errors=True)
     return session_of_overlay(overlay, files.snapshot)

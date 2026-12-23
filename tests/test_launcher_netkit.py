@@ -417,5 +417,68 @@ class ShippedSessions(unittest.TestCase):
             folder.cleanup()
 
 
+class TransientLockRetryTests(unittest.TestCase):
+    def test_rename_retry_and_replace_dir_recover_from_windows_permission_error(self):
+        """R-A834: transient Windows Defender / indexer PermissionError [WinError 5] on directory rename or rmtree
+        retries with backoff and succeeds once the lock releases."""
+        folder = fakes.Folder()
+        try:
+            work = folder.path / 'continue-r-abc.new-123'
+            final = folder.path / 'continue-r-abc'
+            work.mkdir()
+            (work / 'marker.txt').write_text('new', encoding='utf-8')
+            final.mkdir()
+            (final / 'old.txt').write_text('old', encoding='utf-8')
+
+            slept = []
+            real_rename = Path.rename
+            real_rmtree = netkit.shutil.rmtree
+            rm_attempts = [0]
+            ren_attempts = [0]
+
+            def flaky_rmtree(p, *args, **kwargs):
+                rm_attempts[0] += 1
+                if rm_attempts[0] <= 2:
+                    raise PermissionError(13, 'Access is denied', str(p))
+                return real_rmtree(p, *args, **kwargs)
+
+            def flaky_rename(self_path, target):
+                ren_attempts[0] += 1
+                if ren_attempts[0] <= 3:
+                    raise PermissionError(13, 'Access is denied', str(self_path))
+                return real_rename(self_path, target)
+
+            with mock.patch.object(netkit.shutil, 'rmtree', side_effect=flaky_rmtree), \
+                 mock.patch.object(Path, 'rename', flaky_rename):
+                netkit._replace_dir(work, final, sleep=slept.append)
+
+            self.assertFalse(work.exists())
+            self.assertEqual((final / 'marker.txt').read_text(encoding='utf-8'), 'new')
+            self.assertFalse((final / 'old.txt').exists())
+            self.assertEqual((rm_attempts[0], ren_attempts[0], len(slept)), (3, 4, 5))
+        finally:
+            folder.cleanup()
+
+    def test_rename_retry_raises_on_persistent_lock_and_non_lock_errors(self):
+        folder = fakes.Folder()
+        try:
+            src = folder.path / 'src'
+            dst = folder.path / 'dst'
+            src.mkdir()
+            slept = []
+            with mock.patch.object(Path, 'rename', side_effect=PermissionError(13, 'Access is denied')):
+                with self.assertRaises(PermissionError):
+                    netkit._rename_retry(src, dst, delays=(0.01, 0.02), sleep=slept.append)
+            self.assertEqual(slept, [0.01, 0.02])
+
+            slept.clear()
+            with mock.patch.object(Path, 'rename', side_effect=FileNotFoundError(2, 'missing')):
+                with self.assertRaises(FileNotFoundError):
+                    netkit._rename_retry(src, dst, delays=(0.01, 0.02), sleep=slept.append)
+            self.assertEqual(slept, [])
+        finally:
+            folder.cleanup()
+
+
 if __name__ == '__main__':
     unittest.main()
