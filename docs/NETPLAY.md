@@ -559,7 +559,7 @@ What the page sends, exactly:
 
 `tools/make_release_kit.py --gate-dll DLL --out DIR [--master URL] [--python-embed ZIP] [--crypto-dll DLL]
 [--sessions DIR | --prebuild-sessions 2,3,4 [--prebuild-starts discover,terran1,...] [--game DIR] [--lanes DIR]]`
-makes a kit: `repo/` (git archive of HEAD without `tests/` and `reports/`, `make_release_kit.REPO_LEFT_OUT`: nothing a
+makes a kit: `repo/` (git archive of HEAD without developer-only trees `make_release_kit.REPO_LEFT_OUT` — `tests/`, `reports/`, `src/native/`, `src/rust/`, `docs/native/`, `third_party/`, `.github/`, and dev-only `tools/dev/` subtrees: nothing a
 player's PC runs reads them), `native/x4lan_gate_64.dll`, `python/` (embedded), `steam-menu/`, `helper.pyw`, `second.pyw`, `release.json`,
 `master.json` (only with `--master`), `KIT.txt`, `VERIFY.cmd`, `kit-manifest.json`, and with `--sessions` or
 `--prebuild-sessions` ready-made host sessions in `sessions/` (below). `--master` takes a URL

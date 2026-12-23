@@ -286,11 +286,26 @@ class RealKit(unittest.TestCase):
         self.assertNotIn('server = true', config)
         tracked = sorted(name for name in git('ls-tree', '-r', '-z', '--name-only', 'HEAD').split('\0') if name)
         left_out = tuple(name + '/' for name in release_kit.REPO_LEFT_OUT)
-        self.assertEqual(release_kit.REPO_LEFT_OUT, ('tests', 'reports'))
-        # exactly HEAD's tracked files but the test suite and the reports (nothing a player's PC runs reads them), nothing
-        # untracked
-        self.assertEqual(files_under(self.kit / 'repo'), [name for name in tracked if not name.startswith(left_out)])
-        self.assertTrue(any(name.startswith('tests/') for name in tracked) and (self.kit / 'repo' / 'tools' / 'dev').is_dir())
+        self.assertEqual(
+            release_kit.REPO_LEFT_OUT,
+            ('tests', 'reports', 'src/native', 'src/rust', 'docs/native', 'third_party', '.github',
+             'tools/dev/showcase', 'tools/dev/inplace_proto', 'tools/dev/linux_people', 'tools/dev/headshake',
+             'tools/dev/plain_control'),
+        )
+        # exactly HEAD's tracked files minus developer-only source/report/test/doc subtrees (nothing a player's PC
+        # runs reads them), nothing untracked
+        repo_files = files_under(self.kit / 'repo')
+        self.assertEqual(repo_files, [name for name in tracked if not name.startswith(left_out)])
+        self.assertTrue(any(name.startswith('tests/') for name in tracked))
+        self.assertTrue(any(name.startswith('src/native/') for name in tracked))
+        self.assertFalse(any(name.startswith(('src/native/', 'src/rust/', 'docs/native/', 'third_party/', '.github/'))
+                             for name in repo_files))
+        # runtime & cross-platform essentials must stay in repo/
+        for must_have in ('src/lockstep/launcher/wineplat.py', 'src/lockstep/launcher/linuxplat.py',
+                          'tools/x4ls.py', 'tools/dev/native_gate_lobby.lua', 'tools/linux/install.sh',
+                          'docs/LINUX-PROTON.md', 'docs/LINUX-NATIVE.md', 'docs/NETPLAY.md'):
+            self.assertIn(must_have, repo_files)
+        self.assertTrue((self.kit / 'repo' / 'tools' / 'dev').is_dir())
         lines = (self.kit / 'python' / 'python312._pth').read_text().split()
         self.assertEqual(lines, ['python312.zip', '.', '..\\repo\\src', '..\\repo\\tools', '..\\repo\\tools\\dev'])
         for name, call in (('helper.pyw', 'steamplay.main(KIT, None)'), ('second.pyw', 'steamplay.second(KIT, None)')):

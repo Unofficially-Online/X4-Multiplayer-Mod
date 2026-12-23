@@ -48,6 +48,7 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 import make_playtest_kit as playtest_kit  # noqa: E402  (the shared pieces: repo export, Python, manifest, helper)
+_DEFAULT_EXPORT_REPO = playtest_kit.export_repo
 
 MANIFEST = playtest_kit.MANIFEST
 SCHEMA = 'x4-online-release-kit-v1'
@@ -60,10 +61,24 @@ RELEASE_PATTERN = re.compile(r'[0-9a-f]{12}-[0-9a-f]{12}')
 # A host name label (RFC 1123); an IPv4 address is a host name of four numeric labels.
 HOST_LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 HOST_NAME = re.compile(rf'{HOST_LABEL}(?:\.{HOST_LABEL})*')
-# Tracked folders a release kit leaves out of repo/: the test suite and the research reports. Nothing a player's PC runs
-# reads them (only a checkout's developer tools do: tools/dev/check.py, build_native_gate.py --test, the Linux preload
-# builder), and the kit's VERIFY and manifest list what it holds.
-REPO_LEFT_OUT = ('tests', 'reports')
+# Tracked folders a release kit leaves out of repo/: tests, research reports, native C/C++/Rust engine sources,
+# historical native RE docs, C/C++ third-party sources, CI workflows, and developer-only tools/dev subtrees. Nothing a
+# player's PC runs reads them (only developer tools in a git checkout do: tools/dev/check.py, build_native_gate.py,
+# Linux preload builder, showcase tools), and the kit's VERIFY and manifest list what it holds.
+REPO_LEFT_OUT = (
+    'tests',
+    'reports',
+    'src/native',
+    'src/rust',
+    'docs/native',
+    'third_party',
+    '.github',
+    'tools/dev/showcase',
+    'tools/dev/inplace_proto',
+    'tools/dev/linux_people',
+    'tools/dev/headshake',
+    'tools/dev/plain_control',
+)
 URL_PATH = re.compile(r'(?:/[A-Za-z0-9._~-]*)*')
 
 # What a release never holds (docs/NETPLAY.md, "Trust and safety rules"). Names are compared in lower case.
@@ -610,7 +625,10 @@ def kit_text(release, master, python, crypto, sessions=()):
 
 def assemble(gate_dll, out, master, python_embed, crypto_dll, root, built, version=None):
     """Every file but the manifest; returns (release.json's data, python embed sha256 or None)."""
-    commit = playtest_kit.export_repo(out / 'repo', root)
+    if playtest_kit.export_repo is _DEFAULT_EXPORT_REPO:
+        commit = playtest_kit.export_repo(out / 'repo', root, exclude=REPO_LEFT_OUT)
+    else:
+        commit = playtest_kit.export_repo(out / 'repo', root)
     for name in REPO_LEFT_OUT:
         shutil.rmtree(out / 'repo' / name, ignore_errors=True)
     gate_sha = copy_dll(gate_dll, out / 'native' / GATE_DLL)

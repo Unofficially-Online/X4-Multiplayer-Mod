@@ -55,12 +55,20 @@ def git(*args, cwd=ROOT):
     return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True).stdout
 
 
-def export_repo(out, root=ROOT):
-    """The tracked files of HEAD into out (no .git, nothing untracked: no logs, no build outputs)."""
+def export_repo(out, root=ROOT, exclude=()):
+    """The tracked files of HEAD into out (no .git, nothing untracked: no logs, no build outputs).
+    exclude: relative posix directory prefixes (e.g. ('tests', 'src/native')) skipped before extraction."""
     data = git('archive', '--format=tar', 'HEAD', cwd=root)
     out.mkdir(parents=True)
+    prefixes = tuple(p.strip('/') + '/' for p in exclude if p)
+    exact = {p.strip('/') for p in exclude if p}
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-        tar.extractall(out, filter='data')
+        if prefixes:
+            members = [m for m in tar.getmembers()
+                       if m.name not in exact and not m.name.startswith(prefixes)]
+            tar.extractall(out, members=members, filter='data')
+        else:
+            tar.extractall(out, filter='data')
     return git('rev-parse', 'HEAD', cwd=root).decode().strip()
 
 
