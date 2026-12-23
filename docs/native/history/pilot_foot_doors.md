@@ -50,3 +50,23 @@ simulation state only.
 
 Status (the bodies row): `doors=installed/asks/slot asks/opened/other room/far`; opened counts a trigger nobody else
 stood at, held by a slot's player.
+
+## 23 Dec 2026: Xenon PE teleporter doors sealed after teleport arrival (`R-CMLV`)
+
+When a player teleported onto an owned Xenon PE (`ship_xen_m_corvette_02`) sitting in an adjacent zone at attention 6
+(`adjacentzone`, below attention 7 `visible`), `Component::HasGeometry` (0x3e6a10) had not yet run
+`Positional::InitPartAnimations` (0x755110), so `component->animations` (+0x208) was NULL during the arrival tick's
+simulation step before `view_points_frame` promoted the ship to attention 9 at the end of the tick.
+
+On that arrival tick, `U::Player::Update` ran `RefreshInteractables` (0x739a80, adding the ship's transporter doors
+with `trigger->state = 4`) and then `UpdateTriggers` (0x73a0f0). Because `pfdoor_present` returned 1 immediately,
+`UpdateTriggers` called `TriggerAnimationEvent` (0x73a9e0), whose `GetPartInstance` (0x7559b0) saw `[component + 0x208]
+== NULL` and returned NULL without queueing any animation or listener. `UpdateTriggers` (`0x73a8dc`) then converted the
+0 return into `trigger->state = 2` (open) anyway. At the end of the tick `view_points` raised the ship to attention 9
+and instantiated `anim_door_left`/`anim_door_right` in their default closed pose with solid collision; on subsequent
+ticks `trigger->state == 2` prevented `UpdateTriggers` from ever firing the open animation again.
+
+Fix: `pfdoor_present` (`pilot_foot_doors.h` / `presence_resolve.rs`) checks `[component + 0x208]` (matching
+`GetPartInstance` 0x7559b0) and returns `answer & ~0xff` while animations are NULL or empty (`begin == end`). The
+trigger stays at `state = 4` on the arrival tick and opens cleanly on the next tick once `view_points` populates the
+ship's part animations.

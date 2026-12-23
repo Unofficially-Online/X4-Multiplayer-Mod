@@ -3,6 +3,7 @@
 use x4::Address;
 use x4::c::Opaque;
 use x4::c::c_int;
+use x4::data::positional;
 
 use super::c_api;
 use super::state::STATE;
@@ -14,6 +15,34 @@ const LOW_BYTE: u64 = 0xff;
 const TRIGGER_MOTION: usize = 0x10;
 /// The motion's direction while the door closes.
 const CLOSING: i32 = 3;
+
+/// Pure decision helper for `parts_unloaded`: true when the component's part animations (+0x208) are NULL or
+/// point to an empty `{begin == end}` sequence vector, failing open on null components or unreadable memory.
+fn parts_unloaded_with<P, B>(component: Opaque, read_ptr: P, read_bounds: B) -> bool
+where
+    P: FnOnce(Address) -> Option<usize>,
+    B: FnOnce(Address) -> Option<[usize; 2]>,
+{
+    if component.value() == 0 {
+        return false;
+    }
+    let Some(parts_raw) = read_ptr(Address::new(component.value()).offset(positional::ANIMATIONS)) else {
+        return false;
+    };
+    if parts_raw == 0 {
+        return true;
+    }
+    read_bounds(Address::new(parts_raw)).is_some_and(|bounds| bounds[0] == bounds[1])
+}
+
+/// True when the component's part animations (+0x208) are not loaded yet (NULL or empty `{begin, end}`),
+/// matching GetPartInstance (0x7559b0). Returning present=1 before Positional::InitPartAnimations runs
+/// (attention < 7, e.g. Xenon PE teleport arrival R-CMLV) causes UpdateTriggers (0x73a0f0) to latch
+/// trigger->state = 2 (open) without playing an animation, sealing the doors once parts instantiate closed
+/// at attention >= 7.
+fn parts_unloaded(component: Opaque) -> bool {
+    parts_unloaded_with(component, Address::read::<usize>, Address::read::<[usize; 2]>)
+}
 
 /// Whether a walking slot's player stands at that trigger; the answer is kept for the tick (pfdoor_slots_at).
 fn slots_at(component: Opaque, trigger_at: Opaque) -> bool {
@@ -72,6 +101,9 @@ pub fn present(unused: Opaque, entity: Opaque, component: Opaque, trigger_at: Op
     if c_api::installed() == 0 {
         return answer;
     }
+    if parts_unloaded(component) {
+        return answer & !LOW_BYTE;
+    }
     let result = if answer & LOW_BYTE == 0 && slots_at(component, trigger_at) {
         (answer & !LOW_BYTE) | 1
     } else {
@@ -82,4 +114,82 @@ pub fn present(unused: Opaque, entity: Opaque, component: Opaque, trigger_at: Op
         c_api::entry_yes(trigger_at);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Address;
+    use x4::c::Opaque;
+    use x4::data::positional;
+
+    use super::parts_unloaded_with;
+
+    #[test]
+    fn null_component_fails_open() {
+        assert!(!parts_unloaded_with(
+            Opaque::of_value(0),
+            |_| panic!("must not read"),
+            |_| panic!("must not read")
+        ));
+    }
+
+    #[test]
+    fn unreadable_animations_slot_fails_open() {
+        assert!(!parts_unloaded_with(
+            Opaque::of_value(0x1000),
+            |addr| {
+                assert_eq!(addr, Address::new(0x1000 + positional::ANIMATIONS));
+                None
+            },
+            |_| panic!("must not read bounds"),
+        ));
+    }
+
+    #[test]
+    fn null_animations_pointer_is_unloaded() {
+        assert!(parts_unloaded_with(
+            Opaque::of_value(0x1000),
+            |addr| {
+                assert_eq!(addr, Address::new(0x1000 + positional::ANIMATIONS));
+                Some(0)
+            },
+            |_| panic!("must not read null bounds"),
+        ));
+    }
+
+    #[test]
+    fn unreadable_bounds_fails_open() {
+        assert!(!parts_unloaded_with(
+            Opaque::of_value(0x1000),
+            |_| Some(0x3000),
+            |addr| {
+                assert_eq!(addr, Address::new(0x3000));
+                None
+            },
+        ));
+    }
+
+    #[test]
+    fn empty_animations_vector_is_unloaded() {
+        assert!(parts_unloaded_with(
+            Opaque::of_value(0x1000),
+            |_| Some(0x3000),
+            |addr| {
+                assert_eq!(addr, Address::new(0x3000));
+                Some([0x2000, 0x2000])
+            },
+        ));
+    }
+
+    #[test]
+    fn populated_animations_vector_is_loaded() {
+        assert!(!parts_unloaded_with(
+            Opaque::of_value(0x1000),
+            |_| Some(0x3000),
+            |addr| {
+                assert_eq!(addr, Address::new(0x3000));
+                Some([0x1000, 0x1040])
+            },
+        ));
+    }
 }
