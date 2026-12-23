@@ -902,3 +902,225 @@ class CardRoundTest(unittest.TestCase):
         self.assertEqual(calls, ['fetch', 'install', 'ready'])
         self.assertEqual(game['files'], 'NEW')
         self.assertFalse(job.session_remade(game, {'files': new}))
+
+    def test_editor_text_for_json_card_writes_base_gamestart_id_and_name(self):
+        import xml.etree.ElementTree as ET
+        from lockstep.launcher import session as launcher_session
+        c = card()
+        json_path = Path(self.tmp.name) / '1.json'
+        json_path.write_text(json.dumps(c), encoding='utf-8')
+        text = customstarts.editor_text(json_path, c)
+        root = ET.fromstring(text)
+        self.assertEqual(root.tag, 'gamestarts')
+        gs = root.find('gamestart')
+        self.assertIsNotNone(gs)
+        self.assertEqual(gs.get('id'), 'custom_budgeted')
+        self.assertEqual(gs.get('name'), 'My fighter')
+        self.assertNotEqual(gs.get('id'), 'card')
+        # Creative card also restores id="custom_creative"
+        c_cre = customstarts.make_card(EDITOR_SAVE.replace('custom_budgeted', 'custom_creative'), 'Creative Host')
+        json_cre = Path(self.tmp.name) / '1_cre.json'
+        json_cre.write_text(json.dumps(c_cre), encoding='utf-8')
+        gs_cre = ET.fromstring(customstarts.editor_text(json_cre, c_cre)).find('gamestart')
+        self.assertEqual(gs_cre.get('id'), 'custom_creative')
+        self.assertEqual(gs_cre.get('name'), 'Creative Host')
+        # autostart.lua import failure emits X4LS_AUTOSTART ERROR and capture_failed() catches it immediately
+        autostart = (ROOT / 'src/lockstep/launcher/autostart.lua').read_text(encoding='utf-8')
+        self.assertIn('X4LS_AUTOSTART ERROR', autostart)
+        self.assertTrue(launcher_session.capture_failed('[X4LAN] X4LS_AUTOSTART ERROR: import x4ls_card1_deadbeef not found\n'))
+        self.assertFalse(launcher_session.capture_failed('[X4LAN] X4LS_AUTOSTART imported x4ls_card1_deadbeef.xml\n'))
+
+    def test_host_card_clears_inherited_story_slots(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import netkit
+        kit = SimpleNamespace(gate_dll=Path(self.tmp.name) / 'gate.dll')
+        kit.gate_dll.write_bytes(b'dll')
+        netkit.set_player_cards({1: card()}, Path(self.tmp.name) / 'cards')
+        try:
+            cmd = netkit.new_session_command(kit, 2, 'coop', 'x4ep1_gamestart_terran1',
+                                             Path(self.tmp.name) / 'out', story=True)
+            self.assertIn('--card', cmd)
+            self.assertNotIn('--story', cmd)
+        finally:
+            netkit.set_player_cards({}, None)
+
+    def test_lobby_cards_and_picks_accept_slot_1_when_host_is_slot_2(self):
+        c = card()
+        taken, refused = customstarts.lobby_cards(
+            [{'slot': 1, 'card': c}, {'slot': 2, 'host': True, 'card': c}],
+            host_slot=2,
+            rules={'cards': True, 'creative': True, 'budget': None},
+        )
+        self.assertEqual(refused, [])
+        self.assertEqual(list(taken.keys()), [1])
+        self.assertEqual(taken[1]['sha256'], c['sha256'])
+        picks, refused_p = customstarts.lobby_picks(
+            [{'slot': 1, 'card': customstarts.pick_card('x4ep1_gamestart_fight')},
+             {'slot': 2, 'host': True, 'card': customstarts.pick_card('x4ep1_gamestart_discover')}],
+            host_slot=2,
+            allowed={'x4ep1_gamestart_fight': 'Fight', 'x4ep1_gamestart_discover': 'Discover'},
+        )
+        self.assertEqual(refused_p, [])
+        self.assertEqual(picks, {1: 'x4ep1_gamestart_fight'})
+
+    def test_continued_game_remakes_with_client_custom_start_and_skips_unchanged_saved_card(self):
+        from types import SimpleNamespace
+        import native_gate_milestones as milestones
+        c_slot1 = customstarts.make_card(EDITOR_SAVE.replace('My fighter', 'Hua').replace('50000', '77000'), 'Hua')
+        c_slot2_old = customstarts.make_card(EDITOR_SAVE.replace('My fighter', 'Hugh').replace('50000', '88000'), 'Hugh')
+        c_slot2_new = customstarts.make_card(EDITOR_SAVE.replace('My fighter', 'Hugh2').replace('50000', '99000'), 'Hugh2')
+        save_path = Path(self.tmp.name) / 'host-left-t1681.xml.gz'
+        save_path.write_bytes(b'save')
+        sidecar = {
+            'format': milestones.SIDECAR_FORMAT, 'name': 'host-left-t1681', 'file': save_path.name,
+            'sha256': '0' * 64, 'tick': 1681,
+            'session': {
+                'players': 2, 'mode': 'coop', 'base_start': 'custom_creative',
+                'cards': {'2': {'name': 'Hugh', 'sha256': c_slot2_old['sha256']}},
+                'slots': {'2': {'gamestart': 'card2_' + c_slot2_old['sha256'][:8]}},
+            },
+        }
+        save_path.with_name('host-left-t1681.json').write_text(json.dumps(sidecar), encoding='utf-8')
+        cont_calls = []
+        job, game = self.host()
+        job.cancelled = __import__('threading').Event()
+        job.saved = {'save': save_path, 'players': 2, 'mode': 'coop', 'start': 'custom_creative'}
+        job.host_slot = 2   # ex-client re-hosts as slot 2!
+        job.base_start = 'custom_creative'
+        job.continue_players = 2
+        job.continue_open = ()
+        job.continue_starts = {}
+        job.continue_new_slots = ()
+        job.resync_round = lambda: False
+
+        def fake_continue(saved, progress, cancelled, **kw):
+            cont_calls.append(kw)
+            return 'CONTINUED_FILES'
+        job.flow.backend.continue_session = fake_continue
+        lobby_host = SimpleNamespace(
+            prepared=None,
+            rows=lambda with_cards=False: [{'slot': 1, 'card': c_slot1}, {'slot': 2, 'host': True}],
+            publish_files=lambda prepared=None: self.calls.append(('publish', prepared)),
+        )
+        cont_game = dict(game, continued=True)
+        # Re-host on slot 2: ex-host joining slot 1 picks Hua -> Master card_round remakes with slot_cards={1: Hua}
+        answer = {'stamp': 5, 'players': [{'slot': 1, 'card': c_slot1}, {'slot': 2, 'host': True}]}
+        self.assertTrue(job.card_round(cont_game, lobby_host, answer))
+        self.assertEqual(len(cont_calls), 1)
+        self.assertEqual(sorted(cont_calls[0]['slot_cards']), [1])
+        self.assertEqual(cont_calls[0]['slot_cards'][1]['sha256'], c_slot1['sha256'])
+        self.assertEqual(cont_game['files'], 'CONTINUED_FILES')
+        self.assertFalse(job.card_round(cont_game, lobby_host, dict(answer, stamp=10)))
+        # LAN path also remakes for continued game
+        cont_calls.clear()
+        lan_game = {'files': 'OLD', 'continued': True}
+        job.offer_files = lambda files, lh, token: self.calls.append(('offer', files, token))
+        self.assertTrue(job.lan_card_round(lan_game, lobby_host, 'tok'))
+        self.assertEqual(sorted(cont_calls[0]['slot_cards']), [1])
+        self.assertFalse(job.lan_card_round(lan_game, lobby_host, 'tok'))
+        # Host is slot 1, returning slot 2 still has SAME card Hugh from save -> skipped (keeps saved ship!)
+        cont_calls.clear()
+        job.host_slot = 1
+        cont_game2 = dict(game, continued=True)
+        same_answer = {'stamp': 12, 'players': [{'slot': 1, 'host': True}, {'slot': 2, 'card': c_slot2_old}]}
+        self.assertFalse(job.card_round(cont_game2, lobby_host, same_answer))
+        self.assertEqual(cont_calls, [])
+        # Slot 2 selects a DIFFERENT custom start Hugh2 -> remakes with slot_cards={2: Hugh2}!
+        diff_answer = {'stamp': 13, 'players': [{'slot': 1, 'host': True}, {'slot': 2, 'card': c_slot2_new}]}
+        self.assertTrue(job.card_round(cont_game2, lobby_host, diff_answer))
+        self.assertEqual(sorted(cont_calls[0]['slot_cards']), [2])
+        self.assertEqual(cont_calls[0]['slot_cards'][2]['sha256'], c_slot2_new['sha256'])
+        # Automatic resync round NEVER overrides saved ships
+        cont_calls.clear()
+        job.resync_round = lambda: True
+        self.assertFalse(job.card_round(dict(game, continued=True), lobby_host, diff_answer))
+        self.assertEqual(cont_calls, [])
+
+    def test_milestone_apply_continue_starts_slot_1_and_slot_2_generates_late_hulls_md_and_config(self):
+        import xml.etree.ElementTree as ET
+        from lockstep.launcher import milestone
+        import native_gate_milestones as milestones
+        # Build minimal synthetic catalog supporting custom_budgeted + card
+        class FakeCatalog:
+            libraries = Path(self.tmp.name)
+            extra = ()
+            starts = {'custom_budgeted': ET.fromstring(
+                '<gamestart id="custom_budgeted"><location galaxy="xu_ep2_universe_macro" sector="cluster_14_sector001_macro"/>'
+                '<player money="10000"><ship macro="ship_arg_s_scout_01_a_macro"/></player></gamestart>')}
+            records = {'custom_budgeted': gamestarts.describe(starts['custom_budgeted'])}
+            def record(self, sid):
+                return self.records[sid]
+            def defaults(self, sid):
+                return {}
+        wares_dir = Path(self.tmp.name) / 'base' / 'libraries'
+        wares_dir.mkdir(parents=True, exist_ok=True)
+        (wares_dir / 'wares.xml').write_text(
+            '<wares>'
+            '<ware id="software_trademk1"><price average="1000"/></ware>'
+            '<ware id="paintmod_0006"><price average="100"/></ware>'
+            '<ware id="software_scannerobjectmk3"><price average="500"/></ware>'
+            '<ware id="paintmod_0048"><price average="100"/></ware>'
+            '</wares>', encoding='utf-8')
+        cat = FakeCatalog()
+        c1 = customstarts.make_card(EDITOR_SAVE.replace('My fighter', 'Hua').replace('50000', '77000'), 'Hua')
+        c2 = customstarts.make_card(EDITOR_SAVE.replace('My fighter', 'Hugh2').replace('50000', '88000'), 'Hugh2')
+        sess = {
+            'format': session_start.SESSION_FORMAT, 'base_start': 'custom_budgeted', 'base_class': 'b',
+            'mode': 'coop', 'players': 2, 'fixture': [], 'fixture_form': 'none',
+            'snapshot': {'path': 's.xml.gz', 'sha256': 'a' * 64, 'bytes': 10},
+            'player_ship': '000000000006ca68', 'player_macro': 'ship_arg_s_scout_01_a_macro',
+            'player_sector': 'cluster_14_sector001_macro',
+            'hulls': {'2': '000000000006ca7a'},
+            'slots': {'2': {'gamestart': 'custom_budgeted', 'class': 'b', 'sector': 'cluster_14_sector001_macro',
+                            'ship': 'ship_arg_s_scout_01_a_macro', 'world_omitted': [], 'story': None, 'plots': [], 'kit': None}},
+            'continue': {
+                'format': milestones.CONTINUE_FORMAT, 'name': 'save1', 'kind': 'player', 'story': None,
+                'milestone': None, 'slot': 2, 'title': None, 'tick': 500,
+                'from': {'file': 'save1.xml.gz', 'sha256': 'b' * 64},
+                'slots': {'2': {'inventory': [{'ware': 'software_scannerobjectmk3', 'amount': 1}]}},
+            },
+        }
+        milestone.apply_continue_starts(sess, {1: c1, 2: c2}, {}, cat, macros=MACROS, log=lambda _: None)
+        self.assertEqual(sess['player_ship'], milestone.late_hull(1))
+        self.assertEqual(sess['hulls']['2'], milestone.late_hull(2))
+        self.assertEqual(sess['continue']['late'], [1, 2])
+        self.assertNotIn('2', sess['continue']['slots'])
+        self.assertIn('late_slot1', sess)
+        self.assertEqual(sess['late_slot1']['money'], 77000)
+        self.assertEqual(sess['slots']['2']['kit']['money'], 88000)
+        # Passes check_continue, late_config_lines, and generates X4LAN_LateHulls with Seat1 + Ship1 + Ship2!
+        milestones.check_continue(sess['continue'])
+        cfg = session_start.late_config_lines(sess)
+        self.assertEqual(cfg, [f"X4LAN_CONFIG.native_gate_late_slots = {{[1]='{milestone.late_hull(1)}',[2]='{milestone.late_hull(2)}'}}"])
+        md = session_start.late_hulls_md(sess)
+        self.assertIn('X4LAN_LateHulls.Ship1', md)
+        self.assertIn('X4LAN_LateHulls.Ship2', md)
+        self.assertIn('teleport_player', md)
+        self.assertIn('Seat1', md)
+        self.assertIn('77000Cr', md)
+
+        # Sector-only SCE card (no <position>, place['near']=True) places deterministically in open space without 'near'
+        sce_xml = (ROOT / 'tests/fixtures/customstarts/editor_sce_host.xml').read_text(encoding='utf-8')
+        c_sce = customstarts.make_card(sce_xml, 'SceSectorOnly')
+        sess2 = copy.deepcopy(sess)
+        sess2.pop('late_slot1', None)
+        sess2['continue']['late'] = []
+        sce_macros = set(MACROS) | {'ship_arg_s_scout_01_a_macro', 'engine_arg_s_travel_01_mk2_macro',
+                                    'weapon_gen_s_laser_01_mk1_macro', 'shield_arg_s_standard_01_mk1_macro',
+                                    'countermeasure_flares_01_macro', 'eq_arg_satellite_01_macro',
+                                    'thruster_gen_s_allround_01_mk1_macro'}
+        (wares_dir / 'wares.xml').write_text(
+            '<wares>'
+            '<ware id="software_trademk1"><price average="1000"/></ware>'
+            '<ware id="software_scannerlongrangemk2"><price average="1000"/></ware>'
+            '<ware id="inv_algaescrubber"><price average="100"/></ware>'
+            '<ware id="weapon_gen_s_laser_01_mk1"><price average="1000"/></ware>'
+            '</wares>', encoding='utf-8')
+        milestone.apply_continue_starts(sess2, {1: c_sce}, {}, cat, macros=sce_macros, log=lambda _: None)
+        self.assertEqual(sess2['late_slot1']['hull']['sector'], 'cluster_29_sector001_macro')
+        self.assertEqual((sess2['late_slot1']['hull']['x'], sess2['late_slot1']['hull']['y'], sess2['late_slot1']['hull']['z']),
+                         (5000, 2000, 5000))
+        self.assertFalse(sess2['late_slot1']['hull'].get('near'))
+        self.assertIn('X4LAN_LateHulls.Ship1', session_start.late_hulls_md(sess2))
+        from lockstep.launcher import __main__ as cli_main
+        self.assertEqual(cli_main.slot_map(['1=a.json', '2=b.xml'], '--card', Path), {1: Path('a.json'), 2: Path('b.xml')})

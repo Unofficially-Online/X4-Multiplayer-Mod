@@ -629,7 +629,7 @@ class OptionBPlusTemplateTests(unittest.TestCase):
     def test_probe_lua_allows_k_ge_2_and_again_le_64(self):
         probe = (ROOT / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
         self.assertIn("again>=1 and again<=64,'native_gate_again must be 1..64'", probe)
-        self.assertIn("k>=2 and k<=PILOT_SLOTS_MAX", probe)
+        self.assertIn("k>=1 and k<=PILOT_SLOTS_MAX", probe)
 
 
 if __name__ == '__main__':

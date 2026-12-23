@@ -28,7 +28,7 @@ if type(import) == 'string' and import:match('^[A-Za-z0-9_]+$') then
     end
   end
   if not found then
-    DebugError('[X4LAN] X4LS_AUTOSTART import ' .. import .. ' not found among ' .. tostring(n) .. ' saved custom starts')
+    DebugError('[X4LAN] X4LS_AUTOSTART ERROR: import ' .. import .. ' not found among ' .. tostring(n) .. ' saved custom starts')
     return
   end
   ffi.C.ResetCustomGameStart(gamestart)

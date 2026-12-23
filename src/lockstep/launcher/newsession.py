@@ -122,7 +122,8 @@ def host_card(o, cat, install=None, log=print, macros=None):
     log(f"slot 1: the host's own custom start '{card['name']}' ({card['base']}, worth {record['value']:,} Cr): X4's own "
         'new game of it, as X4\'s editor starts it')
     cards = {k: v for k, v in o.cards.items() if k != 1}
-    return replace(o, base_start=card['base'], cards=cards), (name, text), record
+    story = tuple(k for k in o.story if k in o.starts)
+    return replace(o, base_start=card['base'], cards=cards, story=story), (name, text), record
 
 
 def apply_cards(o, cat, install=None, log=print, macros=None):
