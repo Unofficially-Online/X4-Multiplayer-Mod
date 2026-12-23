@@ -95,6 +95,11 @@ static int ptele_board(unsigned k) {
     } else if (!pvehk_seat_room(k, room, "board")) {
         return 0;
     }
+    /* Clear the transient docked/post flags before entering slot k's scope so pslot_post_enter_cell
+     * does not claim the ship's pilot post while the hired NPC captain occupies the pilot chair. */
+    x->docked = 0;
+    x->at_post = 0;
+    x->aboard = NULL;
     if (!pslot_enter(k)) {
         pdeath_why = "board_scope";
         return 0;
@@ -113,6 +118,9 @@ static int ptele_board(unsigned k) {
         } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
                                                                      : EXCEPTION_CONTINUE_SEARCH) {
             fault = 1;
+        }
+        if (!fault) {
+            pfbody_park_in(x, room, -1);
         }
     }
     const int left = pslot_leave(k);

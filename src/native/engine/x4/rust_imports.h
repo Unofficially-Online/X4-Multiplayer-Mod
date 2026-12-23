@@ -6455,6 +6455,11 @@ X4_API void x4pfslot_c_seat_vector(unsigned k) {
     (void)k;
     pslot_seat_vector(&pslots[k]);
 }
+X4_API void x4pfslot_c_clear_seat_vector(unsigned k);
+X4_API void x4pfslot_c_clear_seat_vector(unsigned k) {
+    (void)k;
+    (void)(pslot_vector_on && pslots[k].post < PSLOT_VEC_MAX - 1 ? (pslots[k].vector[pslots[k].post] = NULL) : NULL);
+}
 X4_API void x4pfslot_c_slot_set_routes(unsigned k);
 X4_API void x4pfslot_c_slot_set_routes(unsigned k) {
     (void)k;
@@ -15077,6 +15082,14 @@ X4_API void x4pnat_c_stock_parked(uint64_t tick);
 X4_API void x4pnat_c_stock_parked(uint64_t tick) {
     (void)tick;
     (void)(pstk_flight = 0, pstk_flight_known = 1, pstk_capture_start = tick, pstk_first_apply = tick + pilot_delay_for(tick));
+}
+X4_API void x4pnat_c_stock_flight_clear(void);
+X4_API void x4pnat_c_stock_flight_clear(void) {
+    (void)(pstk_flight = 0, pstk_flight_known = 1);
+}
+X4_API void x4pnat_c_stock_reedge_space(void);
+X4_API void x4pnat_c_stock_reedge_space(void) {
+    (void)((pstk_capturing && pstk_capture_slot == 1 && pstk_local_active == 1) ? pstk_record_event(PSTK_SPACE, 8, 1u) : 0);
 }
 X4_API void x4pnat_c_set_replay_phase(int v);
 X4_API void x4pnat_c_set_replay_phase(int v) {
@@ -44185,6 +44198,10 @@ X4_API int x4pslot_c_helm_flush(unsigned k);
 X4_API int x4pslot_c_helm_flush(unsigned k) {
     (void)k;
     return phelm_flush(k);
+}
+X4_API int x4pslot_c_helm_board(void);
+X4_API int x4pslot_c_helm_board(void) {
+    return phelm_board;
 }
 X4_API void x4pslot_c_helm_board_set(int on);
 X4_API void x4pslot_c_helm_board_set(int on) {

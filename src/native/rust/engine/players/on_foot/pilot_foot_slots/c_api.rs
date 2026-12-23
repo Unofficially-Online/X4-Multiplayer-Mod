@@ -557,6 +557,8 @@ x4::c_api! {
         fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
         fn slot_release(k: c_uint) -> c_int = "pslot_release(k)";
         fn seat_vector(k: c_uint) = "pslot_seat_vector(&pslots[k])";
+        fn clear_seat_vector(k: c_uint) =
+            "(void)(pslot_vector_on && pslots[k].post < PSLOT_VEC_MAX - 1 ? (pslots[k].vector[pslots[k].post] = NULL) : NULL)";
         fn slot_set_routes(k: c_uint) = "pslot_set_routes(&pslots[k], 1)";
         fn slot_ship_dying(k: c_uint) -> c_int = "pslot_ship_dying(&pslots[k])";
         fn local_ship() -> Address = "pnat_ship";

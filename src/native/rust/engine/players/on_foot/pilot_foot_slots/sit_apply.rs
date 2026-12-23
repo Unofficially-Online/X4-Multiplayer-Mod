@@ -97,6 +97,7 @@ pub fn sit_down_at(k: u32, position: i32) -> bool {
             return fail_with(c"slot_pilot_position");
         };
         c_api::slot_player(k).offset(player::CONTROL_POSITION).store_plain(pilot);
+        c_api::seat_vector(k);
         end_walk(k);
         c_api::set_slot_docked(k, 1);
         c_api::set_slot_dock_checked(k, 1);

@@ -71,6 +71,7 @@ static int pfslot_take(unsigned k) {
         return pfslot_fail("slot_pilot_position");
     }
     memcpy(s->player + PFSLOT_POSITION, &position, 4);
+    pslot_seat_vector(s);
     /* Use the slot's flight control during the take, then restore the local input byte. */
     volatile unsigned char *flag_at = NULL;
     unsigned char flag_was = 0;

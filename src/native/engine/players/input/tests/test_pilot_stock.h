@@ -1018,6 +1018,59 @@ static void test_pilot_stock(void) {
            !strcmp(pnat_stage, "stock_flight_drift"));
     *flight = 1;
     pnat_failed = 0;
+    /* Issue #39 Part 1: deterministic same-ship new PlayerController adoption (e.g. bare UndockPlayerShip(false)
+     * after docked NPC conversation close): ResetBank zeroes *flight while pstk_flight was 1. Adopting the new
+     * controller reconciles flight control to 0 on every client and re-edges SPACE on Client 1 when active,
+     * avoiding stock_flight_drift even past PFOOT_GRACE, while steady-state drift still stops with reason 155. */
+    {
+        unsigned char undocked_ctl[0x100];
+        memset(undocked_ctl, 0, sizeof(undocked_ctl));
+        memcpy(undocked_ctl + 0x28, &pnat_ship, 8);
+        const int foot_armed_was = pfoot_armed, foot_state_was = pfoot_state;
+        const uint64_t foot_tr_was = pfoot_transition_tick, issued_was = stats.issued;
+        const LONG64 foot_adopted_was = pfoot_adopted;
+        const char *foot_stage_was = pfoot_stage;
+        unsigned char *ctl_was = pnat_controller;
+        const unsigned flight_was = pstk_flight, flight_known_was = pstk_flight_known;
+        const int local_active_was = pstk_local_active;
+        const pstk_record build_was = pstk_build;
+        pfoot_armed = 1;
+        pfoot_state = PFOOT_DOCKED;
+        pfoot_transition_tick = 10;
+        pnat_controller = NULL;
+        pstk_flight = 1;
+        pstk_flight_known = 1;
+        *flight = 0;
+        pstk_local_active = 1;
+        memset(&pstk_build, 0, sizeof(pstk_build));
+        stats.issued = 12;
+        assert(pnat_check(undocked_ctl, counter, contexts));
+        assert(pnat_controller == undocked_ctl && *flight == 0 && pnat_flight_seen == 0 && pstk_flight == 0 &&
+               pstk_flight_known == 1 && pstk_build.count == 1 && pstk_build.events[0].kind == PSTK_SPACE &&
+               pstk_build.events[0].id == 8u && pstk_build.events[0].value == 1u);
+        /* Past PFOOT_GRACE: reconciled state stays clean with no stock_flight_drift. */
+        stats.issued = 12 + PFOOT_GRACE + 10;
+        assert(pnat_check(undocked_ctl, counter, contexts));
+        /* Steady state (same controller, past PFOOT_GRACE): genuine drift still fails closed with reason 155. */
+        *flight = 1;
+        assert(!pnat_check(undocked_ctl, counter, contexts) && !strcmp(pnat_stage, "stock_flight_drift") &&
+               pilot_stop_reason() == PSTK_STOP_REASON);
+        pnat_failed = 0;
+        pnat_stage = "live";
+        pilot_stage = "live";
+        *flight = 1;
+        pfoot_armed = foot_armed_was;
+        pfoot_state = foot_state_was;
+        pfoot_transition_tick = foot_tr_was;
+        pfoot_adopted = foot_adopted_was;
+        pfoot_stage = foot_stage_was;
+        pnat_controller = ctl_was;
+        pstk_flight = flight_was;
+        pstk_flight_known = flight_known_was;
+        pstk_local_active = local_active_was;
+        pstk_build = build_was;
+        stats.issued = issued_was;
+    }
     /* SPACE left on the capturing client (a menu): recorded, replayed through d9c250 and Flight Stopped. */
     stats.issued = 12;
     test_pstk_call_count = 0;

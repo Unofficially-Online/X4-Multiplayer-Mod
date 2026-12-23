@@ -116,6 +116,9 @@ pub fn stand(k: u32, now: f64, placing: bool, placed: &mut Placed) -> bool {
     }
     let none = at(player::global::CONTROL_POSITION_NONE.rva).load_plain::<i32>();
     c_api::slot_player(k).offset(player::CONTROL_POSITION).store_plain(none);
+    // Standing clears the player's controlled-object entry even on paths without Controllable::ReleaseControl
+    // (docked stand-up and spacesuit boarding), so a walking player never falsely claims ship.controlled.
+    c_api::clear_seat_vector(k);
     fpc.offset(first_person_controller::SEATED).store_plain::<u8>(0);
     c_api::slot_player(k).offset(player::proposed::FIRST_PERSON_CONTROLS).store_plain::<u8>(1);
     bank_apply::start(1); // the live bank is slot k's in this scope
