@@ -1094,6 +1094,140 @@ class ContinueTests(unittest.TestCase):
             self.prepare(self.three('000000000003ce50', '000000000003ce11'))
         self.assertFalse((self.root / 'new/session.json').exists())
 
+    def walking_sold_save(self, slot2_owner='terran', extra_ships=(), mode='factions', ship_present=True):
+        """A save where slot 2 stood on foot (room [0x78]) and sold its active ship [0x3ce11] to an NPC wharf
+        (R-FG9V terran, R-SY4W boron), optionally owning other ships in its company (`extra_ships`)."""
+        foot_md = ['<script id="400" name="X4LAN_UiReplay">',
+                   '<cue id="401" name="Avatar" state="active" time="100.5">',
+                   '<vars>',
+                   '<value name="$slot" type="integer" value="2"/>',
+                   '<value name="$walks" type="integer" value="1"/>',
+                   '<value name="$room" type="component" value="[0x78]"/>',
+                   '<value name="$body" type="component" value="[0x1680f2]"/>',
+                   '<value name="$polls" type="integer" value="50"/>',
+                   '<value name="$yaw" type="float" value="0.25"/>',
+                   '<value name="$px" type="float" value="1.5"/>',
+                   '<value name="$y" type="float" value="0.5"/>',
+                   '<value name="$pz" type="float" value="-2.0"/>',
+                   '</vars>', '</cue>', '</script>']
+        room = ['<component class="station" macro="station_ter_wharf_01_macro" owner="terran" id="[0x70]">',
+                '<connections>', '<connection connection="rooms">',
+                '<component class="room" macro="room_ter_corridor_01_macro" id="[0x78]"/>',
+                '</connection>', '</connections>', '</component>']
+        text = save_text(1, slot2_owner=slot2_owner)
+        if not ship_present:
+            # Remove the sold ship [0x3ce11] completely (already dismantled by the wharf)
+            text = re.sub(r'<component class="ship_s"[^>]*id="\[0x3ce11\]"[^>]*>.*?</component>\n', '', text, count=1, flags=re.S)
+        insert = '\n'.join(room + list(extra_ships)) + '\n'
+        text = text.replace('<connection connection="ships">\n', '<connection connection="ships">\n' + insert, 1)
+        text = text.replace('<md>\n', '<md>\n' + '\n'.join(foot_md) + '\n', 1)
+        first = json.loads(json.dumps(FIRST))
+        first['mode'] = mode
+        rows = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
+                '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': True,
+                      'inventory': [{'ware': 'weapon_x', 'amount': 2}], 'research': ['research_radioreceiver'],
+                      'active': [1, 'plot']}}
+        return self.milestone(text, slots=rows, session=first, recipe=dict(RECIPE, mode=mode))
+
+    def test_walking_slot_with_sold_ship_recovers_with_another_owned_ship(self):
+        """R-FG9V / R-SY4W (Tier 1): slot 2 was on foot and sold its active ship to terran/boron while owning another
+        ship of its company. Continue recovers with that owned ship and keeps slot 2 on foot in its saved room."""
+        backup = ['<component class="ship_m" macro="ship_ter_m_trans_container_01_a_macro" owner="x4lan_player2" id="[0x4aa10]">',
+                  '<offset/>', '</component>']
+        logs = []
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            result, _ = self.prepare(self.walking_sold_save('terran', extra_ships=backup, mode='factions'), log=logs.append)
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['hulls']['2'], '000000000004aa10')
+        self.assertEqual(session['slots']['2']['ship'], 'ship_ter_m_trans_container_01_a_macro')
+        self.assertNotIn('late_slots', session)
+        self.assertNotIn('late', session['continue'])
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertEqual(session['continue']['slots']['2']['inventory'], [{'ware': 'weapon_x', 'amount': 2}])
+        self.assertEqual(session['continue']['slots']['2']['research'], ['research_radioreceiver'])
+        self.assertTrue(any('belongs to terran (on foot at save); continuing with owned ship 000000000004aa10' in line for line in logs), logs)
+
+        # Coop mode: recovers with a spare `player`-owned ship (never slot 1's ship), even if the sold ship was dismantled
+        self.setUp()
+        coop_backup = ['<component class="ship_s" macro="ship_arg_s_fighter_01_a_macro" owner="player" id="[0x4bb20]">',
+                       '<offset/>', '</component>']
+        logs = []
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            result, _ = self.prepare(self.walking_sold_save('boron', extra_ships=coop_backup, mode='coop', ship_present=False),
+                                     log=logs.append)
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['hulls']['2'], '000000000004bb20')
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertTrue(any('is no longer in the save (on foot at save); continuing with owned ship 000000000004bb20' in line for line in logs), logs)
+
+    def test_walking_slot_with_sold_ship_and_no_other_ships_spawns_late_replacement_hull(self):
+        """R-FG9V / R-SY4W (Tier 2): slot 2 sold its ONLY ship to boron/terran while on foot and owns zero pilotable
+        ships in the save. Continue spawns a deterministic replacement hull via X4LAN_LateHulls (top-level late_slots,
+        NOT continue.late) while preserving slot 2's saved inventory, research, foot room, and story ownership."""
+        _, milestones_mod, _, session_start = milestone.tools()
+        import native_gate_players as players_mod
+
+        class FakeCatalog:
+            def record(self, sid):
+                return {'player': {'blueprints': [], 'research': []}}
+
+            def defaults(self, sid):
+                return {'blueprints': [], 'research': []}
+
+        fake_tpl = {
+            'ship': {'macro': 'ship_ter_s_fighter_01_a_macro', 'equipment': [], 'ammunition': {}, 'software': [],
+                     'thrusters': [], 'groups': [], 'units': {}, 'crew': []},
+            'place': {'sector': 'cluster_100_sector001_macro', 'zone': 'zone_001_cluster_100_sector001_macro',
+                      'x': 100.0, 'y': 200.0, 'z': 300.0, 'yaw': 45.0, 'near': True},
+            'class': 'b',
+        }
+        logs = []
+        with mock.patch.object(session_start.gamestarts, 'galaxy_of', return_value='xu_ep2_universe_macro'), \
+             mock.patch.object(session_start.gamestarts, 'template', return_value=fake_tpl), \
+             mock.patch.object(session_start.gamestarts, 'per_player_refusal', return_value=None), \
+             mock.patch.object(session_start, 'hq_plot', return_value=None):
+            result, _ = self.prepare(self.walking_sold_save('boron', extra_ships=(), mode='factions'),
+                                     log=logs.append, catalog=FakeCatalog())
+        self.assertEqual(result['outcome'], 'ready')
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual(session['hulls']['2'], milestone.late_hull(2))
+        self.assertEqual(session['late_slots'], [2])
+        self.assertNotIn('late', session['continue'])
+        self.assertTrue(session['slots']['2']['late'])
+        self.assertIsNone(session['slots']['2']['kit'])
+        self.assertEqual(session['slots']['2']['ship'], 'ship_ter_s_fighter_01_a_macro')
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertEqual(session['continue']['slots']['2']['inventory'], [{'ware': 'weapon_x', 'amount': 2}])
+        self.assertTrue(any('belongs to boron (on foot at save, no other owned ships); spawning replacement' in line for line in logs), logs)
+        # Overlay builders: X4LAN_LateHulls spawns slot 2's hull, while slot 2's existing stories do NOT restart and keep ownership
+        self.assertEqual(session_start.late_slot_numbers(session), [2])
+        self.assertEqual(session_start.late_config_lines(session),
+                         [f"X4LAN_CONFIG.native_gate_late_slots = {{[2]='{milestone.late_hull(2)}'}}"])
+        self.assertIsNotNone(session_start.late_hulls_md(session))
+        with mock.patch.object(session_start.plot_copies, 'slot_plots', return_value={2: session['slots']['2']['plots']}):
+            story_lines, _, _, _ = players_mod.story_config(session)
+        self.assertEqual([l for l in story_lines if 'native_gate_story' in l], [])
+        self.assertTrue(any('GS_Terran1_P2' in l for l in milestones_mod.owned_lines(session)))
+
+    def test_factions_walking_slot_never_steals_player1_ship_or_other_players_ship(self):
+        """In factions mode, slot 2 must never recover with a ship owned by `player` (slot 1's company) or another
+        slot's pool faction (`x4lan_player3`), and seated foreign ships remain refused (Issue #10 guard)."""
+        p1_spare = ['<component class="ship_s" macro="ship_arg_s_fighter_01_a_macro" owner="player" id="[0x4cc30]">',
+                    '<offset/>', '</component>']
+        # No x4lan_player2 ships and no catalog -> cannot steal slot 1's spare `player` ship
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            with self.assertRaisesRegex(SystemExit, 'belongs to terran'):
+                self.prepare(self.walking_sold_save('terran', extra_ships=p1_spare, mode='factions'))
+        # A ship belonging to another player's pool faction (x4lan_player3) is NEVER recovered even while walking
+        self.setUp()
+        p2_backup = ['<component class="ship_s" macro="ship_ter_s_fighter_01_a_macro" owner="x4lan_player2" id="[0x4dd40]">',
+                     '<offset/>', '</component>']
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            with self.assertRaisesRegex(SystemExit, 'belongs to x4lan_player3'):
+                self.prepare(self.walking_sold_save('x4lan_player3', extra_ships=p2_backup, mode='factions'))
+
 
 class HostTests(unittest.TestCase):
     def test_a_hosted_game_from_a_milestone_is_made_once_and_kept(self):
