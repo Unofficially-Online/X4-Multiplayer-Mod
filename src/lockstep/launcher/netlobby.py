@@ -1332,12 +1332,37 @@ class LobbyBackend(netplay.Backend):
 
     def prepare_ahead(self, saved):
         """The host's resync: the continued game of the desync save `saved` (savedgames entry) made now, beside the
-        leave to the start menu (netkit.prepare_ahead); the next round's CONTINUE takes it (continue_session)."""
+        leave to the start menu (netkit.prepare_ahead), and packed ahead for master upload; the next round's CONTINUE
+        takes it (continue_session)."""
         if not netkit.ahead_on():
             return None
+        saved_players = int(saved['players'])
+        ahead_players = saved_players
+        ahead_open = ()
+        info = (getattr(self, 'flow', None) and getattr(self.flow, 'session_info', None) or {}).get('rejoin')
+        if isinstance(info, dict) and info.get('open'):
+            info_players = int(info.get('players') or 0)
+            if info_players > saved_players:
+                host_slot = int(info.get('slot') or 1)
+                new = range(saved_players + 1, info_players + 1)
+                ahead_players = info_players
+                if host_slot == 1:
+                    ahead_open = tuple(sorted(int(k) for k in info['open']
+                                              if str(k).isdigit() and int(k) in new))
+        pack_dir = None
+        o = getattr(self, 'o', None)
+        if isinstance(getattr(o, 'master_url', None), str) and o.master_url and callable(getattr(self, 'work_folder', None)):
+            try:
+                pack_dir = self.work_folder() / 'upload'
+            except (OSError, AttributeError):
+                pack_dir = None
         self.log(f"resync: the continued game is prepared ahead from {Path(saved['save']).name}, beside the leave")
-        return netkit.prepare_ahead(self.kit, saved['save'], int(saved['players']), self.log,
-                                    game=getattr(self.game, 'install', None))
+        kw = {'game': getattr(self.game, 'install', None)}
+        if ahead_open:
+            kw['open_slots'] = ahead_open
+        if pack_dir is not None:
+            kw['pack_dir'] = pack_dir
+        return netkit.prepare_ahead(self.kit, saved['save'], ahead_players, self.log, **kw)
 
     def installed_dlcs(self):
         return game.installed_dlcs(self.game.install)
@@ -1891,6 +1916,9 @@ def run_rounds(o, log=print):
             if o is None:
                 return result
     finally:
+        from . import nethost
+        netkit.drop_packs_ahead()
+        nethost.cancel_pre_upload(log)
         release_reports(log, 'no next round')   # a report held for a round that does not come is made before the end
         if kept is not None and kept.proc is not None and kept.proc.poll() is None:   # no round took it: closed
             log(f'{netkit.RESTART_MARK}: lobby X4 pid {kept.proc.pid} kept for a next round that did not come: closed')
@@ -2060,6 +2088,8 @@ def run_once(o, log=print, kept=None):
                 start.turn_bridge.close()
             except OSError:
                 pass
+        if start is not None and not start.late:
+            start_resync_pre_upload(o, flow, lobby_game, result, log)
         handed = start is not None and not start.late and hand_over(o, flow, lobby_game, result, log)
         finish(o, lobby_game, run_dir, state_file, result, log, keep=handed)
         if start is not None:   # a game was played: its automatic report (sent once nobody plays; report.py)
@@ -2600,6 +2630,75 @@ def inplace_prepare(lobby_game, start, again, log):
         log(f'resync in place: the gate DLL copies could not be made: {error}')
         ok = False
     return max(0, INPLACE_COPIES + 1 - lobby_game.played) if ok else 0
+
+
+def start_resync_pre_upload(o, flow, lobby_game, result, log):
+    """After a host resync ends (and flow.end_session has already ended the old game and parked netkeep),
+    overlap continued-session packaging, create_game, and master upload with X4's return to the start menu (or
+    X4 restart). Returns the running PreUpload or None when not applicable."""
+    from . import nethost, savedgames
+    if not isinstance(result, dict) or not isinstance(result.get('rejoin'), dict):
+        return None
+    if result['rejoin'].get('role') != 'host':
+        return None
+    if not (isinstance(getattr(o, 'master_url', None), str) and o.master_url):
+        return None
+    config = getattr(flow, 'config', None)
+    if config is None or not nethost.pre_upload_on(config):
+        return None
+    kit = getattr(config, 'kit', None)
+    if kit is None or getattr(kit, 'gate_dll', None) is None:
+        return None
+    info = result.get('rejoin_info')
+    next_text = rejoin.next_round(result, info)
+    if not next_text:
+        return None
+    req = netplay.parse_request(next_text)
+    if req is None or req.kind != 'CONTINUE':
+        return None
+    saved = None
+    save_path = result['rejoin'].get('save')
+    if save_path and Path(save_path).is_file():
+        try:
+            saved = savedgames.read_entry(Path(save_path))
+        except (OSError, ValueError, TypeError):
+            saved = None
+    if saved is None and callable(getattr(flow, 'saved_game', None)):
+        try:
+            saved = flow.saved_game(req.save)
+        except Exception:   # noqa: BLE001
+            saved = None
+    if not isinstance(saved, dict) or not saved.get('save') or not Path(saved['save']).is_file():
+        return None
+    if not callable(getattr(flow, 'master', None)):
+        return None
+    backend = getattr(flow, 'backend', None)
+    work_dir = backend.work_folder() if callable(getattr(backend, 'work_folder', None)) else Path(lobby_game.run_dir) / 'netplay'
+    chat_name = flow.chat_name() if callable(getattr(flow, 'chat_name', None)) else ''
+    runs_folder = flow.saved_games_folder() if callable(getattr(flow, 'saved_games_folder', None)) else None
+    save_reports = flow.save_reports_on() if callable(getattr(flow, 'save_reports_on', None)) else True
+    watch = (getattr(flow, 'session_info', None) or {}).get('rejoin_watch')
+    settle = getattr(getattr(watch, 'tell', None), 'settle', None)
+    next_rejoin = rejoin.next_info(result, dict(info), log)
+    try:
+        return nethost.start_pre_upload(
+            config=config,
+            net=getattr(flow, 'net', None),
+            master_fn=flow.master,
+            saved=saved,
+            request=req,
+            rejoin_info=next_rejoin,
+            work_dir=work_dir,
+            chat_name=chat_name,
+            runs_folder=runs_folder,
+            install=getattr(lobby_game, 'install', None),
+            save_reports=save_reports,
+            settle=settle,
+            log=log,
+        )
+    except Exception as error:   # noqa: BLE001 - never blocks hand_over
+        log(f'resync: pre-upload could not start ({type(error).__name__}: {error})')
+        return None
 
 
 def hand_over(o, flow, lobby_game, result, log):

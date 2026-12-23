@@ -62,6 +62,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
 ROOT = Path(__file__).resolve().parents[3]
 DEV = ROOT / 'tools/dev'
 SESSION_SAVE = 'session-save.xml.gz'
@@ -350,30 +352,29 @@ def gz_lines(path):
     return io.BufferedReader(gzip.GzipFile(path, 'rb'), 1 << 20)
 
 
-# resync-time-6 (18 Dec): the copy's deflate on several cores (X4MP_GZ_THREADS=N). OFF by default: savepack packs a session
-# save for the joiners by re-making its ONE deflate stream (PackError 'another one' for pieces), so a threaded save would go
-# unpacked (2.5x the upload) for ~1 s saved here.
+# resync-time-6 (18 Dec) + v0.29.0: the copy's deflate runs on several cores by default (savepack supports both
+# single-stream and _ParallelGzip 4 MiB piece-synced single-member gzip byte-for-byte, so the upload stays packed while
+# saving ~1 s of deflate time). X4MP_GZ_THREADS=1 (or 0): single-threaded deflate as before.
 GZ_THREADS_SWITCH = 'X4MP_GZ_THREADS'
 GZ_PIECE = 4 << 20
 # Opt-in parallel deterministic single-member RFC-1952 deflate packing (_ParallelGzip), overlapped with copy /
 # copy-beside-scan. Single-member is required by X4's CheckGzipHeader() (multi-member ISIZE fails save load).
-# OFF by default so savepack's single-thread gzip expectations stay 100% bit-identical.
 FAST_RESYNC_PACK_SWITCH = 'X4LS_FAST_RESYNC_PACK'
 
 
 def fast_resync_pack_on(environ=None):
-    """Whether X4LS_FAST_RESYNC_PACK is enabled (default OFF to keep savepack single-thread parity)."""
+    """Whether X4LS_FAST_RESYNC_PACK is enabled (default OFF to keep explicit worker-count override opt-in)."""
     environ = os.environ if environ is None else environ
     return str(environ.get(FAST_RESYNC_PACK_SWITCH, '')).strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 def gz_threads(environ=None):
-    """The threads that deflate a continued save: X4MP_GZ_THREADS (a number; 'auto': up to 4, one core left over); unset: 1."""
+    """The threads that deflate a continued save: X4MP_GZ_THREADS (a number; 'auto' or unset: up to 4, one core left over)."""
     environ = os.environ if environ is None else environ
     value = str(environ.get(GZ_THREADS_SWITCH, '')).strip()
     if value.isdigit():
         return max(1, min(16, int(value)))
-    return max(1, min(4, (os.cpu_count() or 1) - 1)) if value == 'auto' else 1
+    return max(1, min(4, (os.cpu_count() or 1) - 1)) if value in ('', 'auto') else 1
 
 
 class _FastResyncPackWriter:
@@ -434,18 +435,42 @@ class _FastResyncPackWriter:
 import io as _io
 
 
+class _HashingFile:
+    """Thin binary-file wrapper that computes SHA-256 and compressed byte length on the fly as bytes are written."""
+
+    def __init__(self, path):
+        self._file = open(path, 'wb')
+        self._hash = hashlib.sha256()
+        self.written = 0
+
+    def write(self, data):
+        n = self._file.write(data)
+        self._hash.update(data)
+        self.written += len(data)
+        return n
+
+    def flush(self):
+        self._file.flush()
+
+    def close(self):
+        self._file.close()
+
+    def hexdigest(self):
+        return self._hash.hexdigest()
+
+
 class _ParallelGzip(_io.RawIOBase):
     """A raw writer of ONE gzip member whose deflate runs in pieces on threads (zlib frees the GIL), as pigz does: each
     piece a raw deflate primed with the 32 KB before it (so a reference may reach back across pieces as in one stream),
     ended by a sync flush (the last by the stream's end); the CRC-32 and length over the whole text in the trailer. Any
-    gzip reader reads it as one member; its text is the same as gzip.GzipFile's, its bytes are not."""
+    gzip reader reads it as one member; savepack packs and unpacks it byte-for-byte identically."""
 
     def __init__(self, path, level, threads, piece=None):
         import concurrent.futures
         import zlib
         super().__init__()
         self.zlib, self.level, self.piece = zlib, level, piece or GZ_PIECE
-        self.file = open(path, 'wb')
+        self.file = _HashingFile(path)
         self.file.write(b'\x1f\x8b\x08\x00\x00\x00\x00\x00' + (b'\x04' if level == 1 else b'\x00') + b'\xff')
         self.pool = concurrent.futures.ThreadPoolExecutor(threads)
         self.waiting, self.most = [], threads * 2
@@ -453,7 +478,7 @@ class _ParallelGzip(_io.RawIOBase):
 
     def _deflate(self, data, prior, last):
         z = self.zlib
-        c = z.compressobj(self.level, z.DEFLATED, -15, 9, z.Z_DEFAULT_STRATEGY, *((prior,) if prior else ()))
+        c = z.compressobj(self.level, z.DEFLATED, -15, z.DEF_MEM_LEVEL, z.Z_DEFAULT_STRATEGY, *((prior,) if prior else ()))
         return c.compress(data) + c.flush(z.Z_FINISH if last else z.Z_SYNC_FLUSH)
 
     def _send(self, data, last):
@@ -487,6 +512,9 @@ class _ParallelGzip(_io.RawIOBase):
             self.file.close()
             super().close()
 
+    def out_digest(self):
+        return self.file.hexdigest(), self.file.written
+
 
 def gz_writer(path, level=1, threads=None, *, fast_pack=None, block_size=None):
     """The copy, written through one buffer (GzipFile.write is Python per call) at a fast level: a continued session's own file
@@ -502,22 +530,36 @@ def gz_writer(path, level=1, threads=None, *, fast_pack=None, block_size=None):
         else:
             env_threads = gz_threads()
             workers = env_threads if str(os.environ.get(GZ_THREADS_SWITCH, '')).strip() else max(1, min(os.cpu_count() or 1, 8))
-        return io.BufferedWriter(_ParallelGzip(path, level, workers, piece=block_size or GZ_PIECE), 1 << 20)
+        raw = _ParallelGzip(path, level, workers, piece=block_size or GZ_PIECE)
+        bw = io.BufferedWriter(raw, 1 << 20)
+        bw.out_digest = raw.out_digest
+        return bw
     threads = gz_threads() if threads is None else threads
     if threads > 1:
-        return io.BufferedWriter(_ParallelGzip(path, level, threads), 1 << 20)
+        raw = _ParallelGzip(path, level, threads)
+        bw = io.BufferedWriter(raw, 1 << 20)
+        bw.out_digest = raw.out_digest
+        return bw
 
     class Writer(io.BufferedWriter):
-        def __init__(self, gz):
+        def __init__(self, gz, backing):
             super().__init__(gz, 1 << 20)
             self.gz = gz
+            self._backing = backing
 
         def close(self):
             try:
                 super().close()
             finally:
-                self.gz.close()
-    return Writer(gzip.GzipFile(path, 'wb', compresslevel=level))
+                try:
+                    self.gz.close()
+                finally:
+                    self._backing.close()
+
+        def out_digest(self):
+            return self._backing.hexdigest(), self._backing.written
+    backing = _HashingFile(path)
+    return Writer(gzip.GzipFile(filename=os.path.basename(str(path)), mode='wb', compresslevel=level, fileobj=backing), backing)
 
 
 class _Sink:
@@ -895,7 +937,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     if fast_on() and marks is None:
         from . import onecopy
         try:
-            plan, took = onecopy.Plan(save, sys.modules[__name__], rest is not None), 'on'
+            plan, took = onecopy.Plan(save, sys.modules[__name__], rest is not None, rest_ids=rest), 'on'
             found, ships, vessels, homes = plan.found, plan.ships, plan.vessels, plan.homes
         except onecopy.PlanError as error:
             took = f'not taken ({error})'
@@ -949,8 +991,9 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     still, blank, dropping, drop_close, pending, connection = None, None, 0, False, None, None
     number, spanned = 0, 0
     runs = runs_on()
+    out_stream = (writer or gz_writer)(out)
     with (gz_lines(save) if plan is None else onecopy.Inflated(save)) as raw, \
-            contextlib.closing((writer or gz_writer)(out) if plan is None else onecopy.Behind((writer or gz_writer)(out))) as target:
+            contextlib.closing(out_stream if plan is None else onecopy.Behind(out_stream)) as target:
         sink = _Sink(target) if resting else target
         source, figures = _Source(raw) if plan is None else onecopy.Source(raw, plan.starts(resting), sys.modules[__name__], plan.pools if late else None), _Figures()
         while True:
@@ -1110,6 +1153,10 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
         report.update(counts if rest is not None else {'ships': []})
     if tally is not None:
         tally.update(lines=number, run_lines=spanned, fast=took)
+        out_digest_fn = getattr(out_stream, 'out_digest', None)
+        if callable(out_digest_fn):
+            out_sha, out_bytes = out_digest_fn()
+            tally.update(sha256=out_sha, bytes=out_bytes)
     return keep, removed
 
 
@@ -1276,10 +1323,12 @@ def look_on(environ=None):
     return str(environ.get(LOOK_SWITCH, '')).strip() != '0'   # unset (or empty) = on
 
 
-def looked_up(save, sidecar, first, kept, removed, ships):
+def looked_up(save, sidecar, first, kept, removed, ships, pre_look=None, pre_searched=()):
     """(header, places, components) of the SAVE as snapshot_header, places_of and session_start.components give them for the
     prepared copy (it keeps every ship and X4's own player where they are), for SHIPS and the rooms of the places. Raises
-    LookupError when this reading does not cover the save: those three then read it."""
+    LookupError when this reading does not cover the save: those three then read it. pre_look: (first_block, chains,
+    foot_lines) fused into the reference scan to avoid decompressing the save a second time; pre_searched: IDs already
+    searched across the entire universe during pre_look (so absent IDs are never re-scanned)."""
     _, _, scenarios, _ = tools()
     import native_gate_save_look as save_look
     players, rows = first['players'], sidecar.get('slots') or {}
@@ -1296,13 +1345,21 @@ def looked_up(save, sidecar, first, kept, removed, ships):
             raise LookupError(str(error)) from None
         chains.update(found)
         return head, lines
-    head, lines = look(asked, FOOT_SCRIPT if away else None)
+    searched = set(pre_searched) if pre_look is not None else set()
+    if pre_look is not None:
+        head, pre_chains, lines = pre_look
+        chains.update(pre_chains)
+        missing_init = asked - set(chains) - searched
+        if missing_init:
+            look(missing_init)
+    else:
+        head, lines = look(asked, FOOT_SCRIPT if away else None)
     places = places_of(save, sidecar, players, lines)
     player = chains.get(int(kept, 16))
     if player is None:
         raise LookupError("X4's own player is not in the save by its ID")
     last = _saved(player[-1].get('lastcontrolled'))
-    more = {int(i, 16) for i in [last, *(p['room'] for p in places.values())] if i} - asked
+    more = {int(i, 16) for i in [last, *(p['room'] for p in places.values())] if i} - set(chains) - searched
     if more:
         look(more)
     header = scenarios.header_of(head, player, own, chains.get)
@@ -1425,7 +1482,7 @@ def leave_out(sidecar, recipe, players):
 
 
 def continue_session(sidecar, first, save, header, removed, components, places=None, opened=(), *,
-                     fallback_ships=None, replacement_hull=None):
+                     fallback_ships=None, replacement_hull=None, save_sha=None, save_bytes=None):
     """session.json of the continued session (native_gate_session_start.session_of checks it). opened: the slots the
     session that saved had open for a hot join; one never joined keeps its ship and gets its start's story in this
     session (the continue block's 'fresh'). fallback_ships(owners, exclude) / replacement_hull(k, slot_info): optional
@@ -1546,7 +1603,8 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
     if fresh:   # never joined: no story of its own begun yet (it begins at its handover, as a new player's)
         block['fresh'] = fresh
     milestones.check_continue(block)
-    out.update({'snapshot': {'path': str(Path(save).resolve()), 'sha256': sha256(save), 'bytes': Path(save).stat().st_size},
+    out.update({'snapshot': {'path': str(Path(save).resolve()), 'sha256': save_sha or sha256(save),
+                             'bytes': save_bytes if save_bytes is not None else Path(save).stat().st_size},
                 'seed': header.get('seed'), 'build': header.get('build'), 'player_ship': header['player']['ship'],
                 'player_macro': header['player']['macro'], 'player_sector': header['player']['sector'], 'fixture': [],
                 'fixture_form': 'none', 'hulls': hulls, 'continue': block, 'saved_game': saved_game_of(sidecar)})
@@ -2054,7 +2112,7 @@ def step_definitions(sidecar, first, log=print, overlay=None, gamedata=None):
     return definition
 
 
-def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gamedata=None):
+def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gamedata=None, look=None):
     """The continue's repoint of what scripts keep of the players (tools/dev/native_gate_player_refs.py): every reference
     of the save that is not its holder's own current player object, one row each in OUT/player-refs.txt; returns
     {'keep': X4's own player object (16 hex digits) as the scan found it or None, 'edits': one_player's edits, 'block':
@@ -2064,7 +2122,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     _, milestones, _, session_start = tools()
     rows = sidecar.get('slots') or {}
     objects = refs.objects_of(rows)
-    s = refs.scan(save, objects)
+    s = refs.scan(save, objects, look=look) if look is not None else refs.scan(save, objects)
     log(f'player references: the save was read {s.how}')
     scripts = milestones.script_owners(first.get('slots'))
     stock = {e['script'] for slot in (first.get('slots') or {}).values() for e in slot.get('plots') or []} | set(session_start.session_base_story(first))
@@ -2081,7 +2139,7 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
     if wanted is None:
         log("player references: X4's own player object is not named by the sidecar; not repointed")
         return {'keep': None, 'edits': dict(active), 'block': None, 'missions': refs.saved_owners(s, missions),
-                'mission_keys': refs.mission_keys(s)}
+                'mission_keys': refs.mission_keys(s), 'look': getattr(s, 'look', None)}
     removed = {o for o in s.players if o != wanted}
     findings, counts = refs.judge(s, objects, removed, scripts, wanted)
     try:
@@ -2105,7 +2163,8 @@ def player_refs(save, sidecar, first, keep, out, log=print, overlay=None, gameda
         else:
             edits[line] = edit
     return {'keep': f'{wanted:016x}', 'edits': edits, 'block': refs.block(p) if p and (p.entries or p.ships) else None,
-            'missions': refs.saved_owners(s, missions), 'mission_keys': refs.mission_keys(s)}   # a course nobody's
+            'missions': refs.saved_owners(s, missions), 'mission_keys': refs.mission_keys(s),
+            'look': getattr(s, 'look', None)}   # a course nobody's
 
 
 def saved_game_of(sidecar):
@@ -2198,7 +2257,8 @@ def prepare(o, log=print):
         save, sidecar = other[0], read_sidecar(other[0], None)
     if o.session and not sidecar.get('stand_in'):
         raise ContinueError(f'{save} has its own sidecar: --session is for a save without one')
-    if sha256(save) != sidecar.get('sha256'):
+    from . import netkit
+    if netkit.sha256_file(save) != sidecar.get('sha256'):
         raise ContinueError(f'{save} is not the save its sidecar names (SHA-256 differs)')
     if type(sidecar.get('bytes')) is int and save.stat().st_size != sidecar['bytes']:
         raise ContinueError(f"{save} is not the save its sidecar names ({save.stat().st_size} bytes, the sidecar says {sidecar['bytes']})")
@@ -2256,6 +2316,19 @@ def prepare(o, log=print):
             data['root'] = Path(o.gamedata) if o.gamedata else game_data_root(log, o.game, why=why)
             data['why'] = why[0] if why else (NO_X4_TEXT, NO_X4_HELP)
         return data['root']
+    look_req = None
+    if look_on():
+        rows = sidecar.get('slots') or {}
+        own_ship = (rows.get('1') or {}).get('ship')
+        away = [k for k in range(2, first['players'] + 1) if (rows.get(str(k)) or {}).get('walking') or aboard_of(sidecar, k)]
+        posts = [aboard_of(sidecar, k) for k in away]
+        init_ids = {int(i, 16) for i in [
+            keep, own_ship,
+            *((rows.get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)),
+            *(first.get('hulls') or {}).values(),
+            *(at['room'] for at in posts if at),
+        ] if i}
+        look_req = {'ids': init_ids, 'script': FOOT_SCRIPT if away else None}
     began = time.monotonic()
     beside = None
     if beside_on():
@@ -2264,7 +2337,7 @@ def prepare(o, log=print):
         except OSError as error:
             log(f'one player: the copy beside the scan did not start ({error}): it runs after the scan')
     try:
-        refs = player_refs(save, sidecar, first, keep, out, log, o.overlay, game_data)
+        refs = player_refs(save, sidecar, first, keep, out, log, o.overlay, game_data, look=look_req)
     except BaseException:
         if beside is not None:
             beside.end()
@@ -2297,7 +2370,9 @@ def prepare(o, log=print):
     looked_at = None
     if look_on():
         try:
-            looked_at = looked_up(save, sidecar, first, kept, removed, ships)
+            looked_at = looked_up(save, sidecar, first, kept, removed, ships,
+                                  pre_look=refs.get('look'),
+                                  pre_searched=(look_req or {}).get('ids', ()))
         except LookupError as error:
             log(f'continue: header, places and components: the save is walked for them ({error})')
     try:
@@ -2351,7 +2426,8 @@ def prepare(o, log=print):
         return _replacement_hull(k, slot_info, first, cat) if cat is not None else None
 
     session, states = continue_session(sidecar, first, prepared, header, removed, components, places, opened_before,
-                                       fallback_ships=fallback_ships, replacement_hull=replacement_hull)
+                                       fallback_ships=fallback_ships, replacement_hull=replacement_hull,
+                                       save_sha=tally.get('sha256'), save_bytes=tally.get('bytes'))
     session['continue']['missions'] = [k if k <= first['players'] else 0 for k in refs['missions']] \
         if isinstance(refs['missions'], list) else refs['missions']   # a slot left out owns nothing (leave_out)
     if refs.get('mission_keys') is not None:   # the probe pairs the load's list with the saved missions by them, not by place
@@ -2414,11 +2490,36 @@ def prepare(o, log=print):
             + (f", at the post {state['foot']['post']} there" if (state.get('foot') or {}).get('post') else '')
             + (f", out in its spacesuit again (left {state['home'] or 'no ship'})" if state.get('suit') else '')
             + ('' if state['player_saved'] else ', its player object was not in the save (on foot: parked)'))
-    cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py')] + \
-        resume.overlay_command(recipe, prepared, out / SESSION_JSON, o.gate_dll, out / 'overlay', o.minutes, o.sets, o.save_every,
-                               build_play_overlay.PLAY_LUA_BLOCK)
+    overlay_args = resume.overlay_command(recipe, prepared, out / SESSION_JSON, o.gate_dll, out / 'overlay',
+                                          o.minutes, o.sets, o.save_every, build_play_overlay.PLAY_LUA_BLOCK)
     sessioned = time.monotonic()
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    snap_sha = (session.get('snapshot') or {}).get('sha256')
+    if subprocess.run is _ORIG_SUBPROCESS_RUN:
+        inproc_args = list(overlay_args)
+        if snap_sha and '--snapshot-sha' not in inproc_args:
+            inproc_args += ['--snapshot-sha', str(snap_sha)]
+        buf_out, buf_err = _io.StringIO(), _io.StringIO()
+        code = 0
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(ROOT)
+            with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+                rc = build_play_overlay.main(inproc_args)
+                code = int(rc) if isinstance(rc, int) else 0
+        except SystemExit as exc:
+            if exc.code is None:
+                code = 0
+            elif isinstance(exc.code, int):
+                code = exc.code
+            else:
+                buf_err.write(str(exc.code) + '\n')
+                code = 1
+        finally:
+            os.chdir(old_cwd)
+        result = subprocess.CompletedProcess([], code, buf_out.getvalue(), buf_err.getvalue())
+    else:
+        cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py')] + overlay_args
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     fast_note = ', fast-resync-pack on' if fast_resync_pack_on() else ''
     log(f'continue: stages after the copy: header + places + components {looked - copied:.1f} s (CPU {used:.1f} s, '
         f'{"looked up" if looked_at else "walked"}), session {sessioned - looked:.1f} s, '

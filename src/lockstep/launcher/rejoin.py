@@ -1424,6 +1424,11 @@ class Watch:
             self.log(f"rejoin: restart from {self.saved['save'].name} (save {self.saved['id']}, tick {self.saved['tick']}): "
                      + ('the session had ended: this PC continues it now' if self.stopped else
                         'every client ends its session now, then this PC continues it'))
+            if callable(self.on_saved):   # the continued game prepared beside the leave (same as resync saving)
+                try:
+                    self.on_saved(self.saved)
+                except Exception as error:   # noqa: BLE001 - the continue prepares it itself then
+                    self.log(f'rejoin: the continued game was not prepared ahead: {type(error).__name__}: {error}')
         if self.phase in ('joining', 'joincheck'):
             self.join_poll(now)
             return

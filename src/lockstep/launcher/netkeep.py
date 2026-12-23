@@ -83,6 +83,17 @@ def park(entry, log=print, park_s=PARK_S, timer=None, clock=time.monotonic):
     entry.timer.start()
 
 
+def peek(ports, park_s=PARK_S, clock=time.monotonic):
+    """The kept set-up of these ports (still kept for take()), or None if absent or expired."""
+    with _LOCK:
+        entry = _KEPT.get(tuple(ports))
+    if entry is None or entry.dropped:
+        return None
+    if clock() - entry.at > park_s:
+        return None
+    return entry
+
+
 def take(ports, park_s=PARK_S, clock=time.monotonic):
     """The kept set-up of these ports (it is no longer kept: the caller adopts or drops it), or None."""
     with _LOCK:
