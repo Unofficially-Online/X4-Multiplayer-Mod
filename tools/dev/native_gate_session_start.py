@@ -820,14 +820,14 @@ def is_late_hull(saved):
 
 
 def late_slot_numbers(session):
-    """Late slot numbers of a session: top-level 'late_slots' (fresh base-template games, no 'continue' block) or
-    continue['late'] (continued saves with added players)."""
+    """Late slot numbers of a session: top-level 'late_slots' (fresh base-template games, or continued returning slots
+    whose ship was sold/dismantled while on foot and replaced via X4LAN_LateHulls) and/or continue['late'] (continued
+    saves with added or custom-start players)."""
     if not isinstance(session, dict):
         return []
-    raw = session.get('late_slots')
-    if not raw:
-        raw = (session.get('continue') or {}).get('late')
-    return [int(k) for k in (raw or [])]
+    out = {int(k) for k in (session.get('late_slots') or ())}
+    out.update(int(k) for k in ((session.get('continue') or {}).get('late') or ()))
+    return sorted(out)
 
 
 def can_use_template(spec, cards=None):

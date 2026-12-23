@@ -56,6 +56,77 @@ def known_documents():
     return None
 
 
+class ProfileFolderError(SystemExit):
+    """Windows' Documents folder (where X4 reads and writes its profiles) is missing, broken or unwritable."""
+
+
+def is_onedrive_path(path):
+    """True when `path` lies inside a OneDrive folder ('OneDrive', 'OneDrive - ...')."""
+    return any(part.lower().startswith('onedrive') for part in Path(path).parts)
+
+
+def _error_detail(error):
+    if error is None:
+        return 'folder does not exist'
+    winerror = getattr(error, 'winerror', None)
+    text = getattr(error, 'strerror', None) or str(error)
+    if winerror is not None:
+        return f'WinError {winerror}: {text}'
+    return text
+
+
+def profile_folder_error(path, error=None):
+    """Plain-English explanation when Windows' Documents / X4 profile folder cannot be accessed or created.
+    X4.exe itself calls SHGetKnownFolderPath(FOLDERID_Documents) directly (with no CLI override and no fallback to
+    %USERPROFILE%\\Documents), so a broken OneDrive Documents folder must be fixed in Windows rather than silently
+    redirected here."""
+    detail = _error_detail(error)
+    if is_onedrive_path(path):
+        return (
+            f"Cannot access X4's multiplayer profile folder at {path} ({detail}). "
+            "Windows' Documents folder is pointing to a OneDrive folder that no longer exists or cannot be written to "
+            "(X4 itself reads Windows' Documents folder directly). "
+            "Open File Explorer, right-click Documents -> Properties -> Location -> Restore Default "
+            "(or turn off Documents backup in OneDrive; if Windows Security Controlled folder access is on, allow X4 Online), "
+            "then try again."
+        )
+    return (
+        f"Cannot access X4's multiplayer profile folder at {path} ({detail}). "
+        "X4 stores its profiles in Windows' Documents folder. "
+        "Check that the folder exists and is writable; if Windows Security -> Ransomware protection -> "
+        "Controlled folder access is turned on, allow X4 Online (or turn it off), then try again."
+    )
+
+
+def check_documents():
+    """Verify Windows' Documents folder is present and readable before preparing a profile (or in `x4ls doctor`).
+    Raises ProfileFolderError (a SystemExit) when FOLDERID_Documents points to a deleted or broken OneDrive folder."""
+    if os.name != 'nt':
+        return
+    docs = documents_folder()
+    try:
+        if not docs.is_dir():
+            raise ProfileFolderError(profile_folder_error(docs))
+        with os.scandir(docs) as entries:
+            next(entries, None)
+    except ProfileFolderError:
+        raise
+    except OSError as error:
+        raise ProfileFolderError(profile_folder_error(docs, error)) from error
+    x4_dir = documents()
+    try:
+        os.lstat(x4_dir)
+    except FileNotFoundError:
+        return   # Egosoft\X4 not created yet (X4 has not been run yet): prepare() will create it
+    except OSError as error:
+        raise ProfileFolderError(profile_folder_error(x4_dir, error)) from error
+    try:
+        with os.scandir(x4_dir) as entries:
+            next(entries, None)
+    except OSError as error:
+        raise ProfileFolderError(profile_folder_error(x4_dir, error)) from error
+
+
 def documents():
     return documents_folder() / 'Egosoft/X4'
 
@@ -64,8 +135,11 @@ def profile_dir(profile, root=None):
     if profile not in (*PROFILES, CAPTURE_PROFILE):
         raise SystemExit(f'profile {profile} is not a disposable launcher profile')
     path = (Path(root) if root else documents()) / str(profile)
-    if game.is_link_or_reparse(path):
-        raise SystemExit(f'{path} is a link; refusing')
+    try:
+        if game.is_link_or_reparse(path):
+            raise SystemExit(f'{path} is a link; refusing')
+    except OSError as error:
+        raise ProfileFolderError(profile_folder_error(path, error)) from error
     return path
 
 
@@ -350,13 +424,18 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     path = profile_dir(profile, root)
     if root is None:
         refuse_in_use(profile)   # the real profiles only: a test's own folder has no X4 on it
+        check_documents()
     source = own_source(own, root)
     # a player's start without an own profile keeps what the last multiplayer game set (ownsettings.keep_without_own)
     player = own is not None and ownsettings.enabled()
-    if source and path.is_dir():
+    try:
+        path_is_dir = path.is_dir()
+    except OSError as error:
+        raise ProfileFolderError(profile_folder_error(path, error)) from error
+    if source and path_is_dir:
         kept = ownsettings.remember(path, source)
     else:
-        kept = ownsettings.remember_player(path) if player and path.is_dir() else {}
+        kept = ownsettings.remember_player(path) if player and path_is_dir else {}
     ui_memory = kept_ui_memory(path, source) if own is not None else {}
     libraries, library_notes = kept_libraries(path, source) if own is not None else ({}, [])
     custom_starts = kept_custom_starts(path) if own is not None else {}
@@ -367,36 +446,41 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     if keep is not None:
         library_notes.append(f'{STATION_PLANS} (kept in multiplayer)')
     global locked_notes
-    locked_notes = clear_profile(path, keep=keep) if path.exists() else []
-    (path / 'save').mkdir(parents=True, exist_ok=True)
-    (path / 'config.xml').write_text(with_settings(config_xml(width, height, fast, borderless), settings))
-    last_note = ''
-    ownsettings.last_held = []
-    if source:
-        last_note = ownsettings.apply(path, source, kept, settings)
-    elif player:
-        last_note = ownsettings.keep_without_own(path, kept, settings)
-    elif own is not None:
-        last_note = 'own settings: none (X4LS_OWN_SETTINGS=0)'
-    if player and any(part.lower().startswith('onedrive') for part in path.parts):   # 'OneDrive', 'OneDrive - ...'
-        # a cloud-synced Documents folder: two PCs of one account share this profile folder, and each start rewrites it
-        last_note += '; the multiplayer profile is in a OneDrive folder'
-    (path / 'content.xml').write_text(content_xml(extension_ids), encoding='utf-8')
-    for name, data in ui_memory.items():
-        (path / name).write_bytes(data)
-    for name, data in libraries.items():
-        (path / name).write_bytes(data)
-    if custom_starts:
-        cs_dir = path / CUSTOM_STARTS_DIR
-        cs_dir.mkdir(parents=True, exist_ok=True)
-        for name, (data, mtime) in custom_starts.items():
-            dst = cs_dir / name
-            dst.write_bytes(data)
-            try:
-                os.utime(dst, (mtime, mtime))
-            except OSError:
-                pass
-        library_notes.append(f'{CUSTOM_STARTS_DIR} ({len(custom_starts)} kept in multiplayer)')
+    try:
+        locked_notes = clear_profile(path, keep=keep) if path.exists() else []
+        (path / 'save').mkdir(parents=True, exist_ok=True)
+        (path / 'config.xml').write_text(with_settings(config_xml(width, height, fast, borderless), settings))
+        last_note = ''
+        ownsettings.last_held = []
+        if source:
+            last_note = ownsettings.apply(path, source, kept, settings)
+        elif player:
+            last_note = ownsettings.keep_without_own(path, kept, settings)
+        elif own is not None:
+            last_note = 'own settings: none (X4LS_OWN_SETTINGS=0)'
+        if player and is_onedrive_path(path):
+            # a cloud-synced Documents folder: two PCs of one account share this profile folder, and each start rewrites it
+            last_note += '; the multiplayer profile is in a OneDrive folder'
+        (path / 'content.xml').write_text(content_xml(extension_ids), encoding='utf-8')
+        for name, data in ui_memory.items():
+            (path / name).write_bytes(data)
+        for name, data in libraries.items():
+            (path / name).write_bytes(data)
+        if custom_starts:
+            cs_dir = path / CUSTOM_STARTS_DIR
+            cs_dir.mkdir(parents=True, exist_ok=True)
+            for name, (data, mtime) in custom_starts.items():
+                dst = cs_dir / name
+                dst.write_bytes(data)
+                try:
+                    os.utime(dst, (mtime, mtime))
+                except OSError:
+                    pass
+            library_notes.append(f'{CUSTOM_STARTS_DIR} ({len(custom_starts)} kept in multiplayer)')
+    except ProfileLocked:
+        raise
+    except OSError as error:
+        raise ProfileFolderError(profile_folder_error(path, error)) from error
     if library_notes or locked_notes:
         last_note = '; '.join(filter(None, [*locked_notes, last_note] + library_notes))
     if snapshot:

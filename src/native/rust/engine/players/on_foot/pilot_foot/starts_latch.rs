@@ -3,7 +3,7 @@ use x4::data::{component, player, player_controller, walking_bank};
 use x4::{Address, CText};
 
 use super::bank_compute;
-use super::posts_resolve::{aboard_at, post_aboard, post_player, ship_docks};
+use super::posts_resolve::{aboard_at, post_aboard, post_player, ship_docked_seat};
 use super::state::{STATE, count};
 use super::types::FootState;
 use super::{at, base, c_api, read_pointer};
@@ -31,7 +31,7 @@ pub fn docked_start(tick: u64, controller: Address, ship: Address) -> bool {
     if !STATE.armed.is_set()
         || !controller.is_null()
         || ship.is_null()
-        || !ship_docks(ship)
+        || !ship_docked_seat(ship)
         || !aboard_at(post_player(), ship, true)
     {
         return false;

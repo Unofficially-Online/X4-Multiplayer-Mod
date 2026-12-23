@@ -33,6 +33,31 @@ static int test_pfoot_ship_free(const unsigned char *ship) {
     (void)ship;
     return 0;
 }
+static unsigned char *test_pfoot_around_ship;
+static unsigned char *test_pfoot_around(const unsigned char *player) {
+    (void)player;
+    return test_pfoot_around_ship;
+}
+static unsigned char *test_pfoot_find_ship_obj;
+static uint64_t test_pfoot_find_ship_id;
+static void *test_pfoot_find_ship(void *map, uint64_t id, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return id && id == test_pfoot_find_ship_id ? test_pfoot_find_ship_obj : NULL;
+}
+static const unsigned char *test_pfoot_only_docked_ship;
+static int test_pfoot_ship_docks_only(const unsigned char *ship) {
+    return ship && ship == test_pfoot_only_docked_ship;
+}
+static unsigned char test_pfoot_is_container_yes(void *obj, int cls) {
+    (void)obj;
+    return (unsigned char)(cls == 0x6f);
+}
+static unsigned char test_pfoot_is_container_no(void *obj, int cls) {
+    (void)obj;
+    (void)cls;
+    return 0;
+}
 static void test_pfoot_action(int id) {
     test_pstk_log('u', id, 0, NULL);
     pnat_base[PFOOT_BANK + 0x39] ^= 1;
@@ -778,6 +803,214 @@ static void test_pilot_foot(void) {
             TEST_FT_AT(gunner);
 #undef TEST_FT_AT
 #undef TEST_FT_CHECK
+        }
+        /* Walking onto ANOTHER docked ship (R-MK7J / R-8B8T, reason=185 foot_controller): sitting in its
+         * pilot chair (no PlayerController) adopts it immediately into PFOOT_DOCKED so Get Up works,
+         * SAVE_SLOT saves it, and undocking > PVEH_WINDOW ticks later sees ship == pnat_ship_now. Nested
+         * ships (B docked on A while A is docked at a station) pick nearest ship B. Refuses when pilot_death
+         * is unarmed, on slot 2..N's ship, on a spacesuit, on a dying ship, on an undocked ship, or at a
+         * secondary post. */
+        {
+            static _Alignas(16) unsigned char ship_b[0x200], ship_c[0x200], ctrl_b[0x100], cockpit_b[0x100];
+            const int death_armed_was = pdeath_armed, in_suit_was = pveh_in_suit, fire_was = pfire_armed;
+            const unsigned count_was = pilot_slot_count;
+            const pilot_slot slot0_was = pilot_slots[0], slot1_was = pilot_slots[1];
+            const pdeath_slot d0_was = pdeath_slots[0];
+            const pslot_slot ps2_was = pslots[2];
+            const pilot_find_fn find_was = pdeath_find;
+            void *const map_was = pdeath_map;
+            const void *const pd_player_was = pdeath_player;
+            unsigned char *(*const around_was)(const unsigned char *) = pveh_around_test;
+            const uint64_t adopts_was = pveh_adopts, allow_was = pveh_allow_until;
+            const LONG64 docks_was = pfoot_docks, adopted_was = pfoot_adopted,
+                         walks_was = pfoot_walk_passes, getups_was = pfoot_getups_replayed;
+            const uint64_t trans_was = pfoot_transition_tick, leave_was = pfoot_leave_tick;
+            const char *const stage_was = pfoot_stage;
+            unsigned char *const ship_was_nat = pnat_ship, *const ctl_was_nat = pnat_controller;
+            unsigned char *parent_was = NULL;
+            memcpy(&parent_was, player + 0x70, 8);
+
+            memset(ship_b, 0, sizeof(ship_b));
+            memset(ship_c, 0, sizeof(ship_c));
+            memset(ctrl_b, 0, sizeof(ctrl_b));
+            memset(cockpit_b, 0, sizeof(cockpit_b));
+            const uint64_t id_b = 0x319afULL, id_c = 0x319b0ULL;
+            memcpy(ship_b + 8, &id_b, 8);
+            memcpy(ship_c + 8, &id_c, 8);
+            void *q = ship_b;
+            memcpy(ctrl_b + 0x28, &q, 8);
+            /* Nested parent chain: player -> cockpit_b -> ship_b -> pnat_ship (carrier A). */
+            unsigned char *up_b = cockpit_b;
+            memcpy(player + 0x70, &up_b, 8);
+            up_b = ship_b;
+            memcpy(cockpit_b + 0x70, &up_b, 8);
+            up_b = pnat_ship;
+            memcpy(ship_b + 0x70, &up_b, 8);
+
+            pfire_armed = 0;
+            pveh_in_suit = 0;
+            pdeath_find = test_pfoot_find_ship;
+            pdeath_map = ship_b;
+            pdeath_player = NULL;
+            pveh_around_test = test_pfoot_around;
+            test_pfoot_find_ship_obj = ship_b;
+            test_pfoot_find_ship_id = id_b;
+            test_pfoot_around_ship = ship_b;
+            pilot_slot_count = 2;
+            pilot_slots[0].dead = 0;
+            pilot_slots[1].resolved = 0;
+            pilot_slots[1].object = NULL;
+            pslots[2].seated = 0;
+            pslots[2].ship = NULL;
+            pdeath_slots[0].lost = 0;
+            pdeath_slots[0].state = PDEATH_ALIVE;
+            (void)pdeath_take_events();
+
+            /* Refused when pilot_death is unarmed. */
+            pdeath_armed = 0;
+            pveh_allow_until = 0;
+            pfoot_state = PFOOT_WALKING;
+            pnat_controller = NULL;
+            test_pfoot_only_docked_ship = ship_b;
+            pfoot_ship_docks_test = test_pfoot_ship_docks_only;
+            memcpy(player + PFOOT_POSITION, &pilot, 4);
+            assert(pfoot_check(147470, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_was_nat);
+
+            /* Refused for another player's slot ship (pilot_slots[1] or pslots[2]), dying ship, suit, or undocked. */
+            pdeath_armed = 1;
+            pilot_slots[1].resolved = 1;
+            pilot_slots[1].object = ship_b;
+            assert(pfoot_check(147471, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_was_nat);
+            pilot_slots[1].resolved = 0;
+            pilot_slots[1].object = NULL;
+            pslots[2].seated = 1;
+            pslots[2].ship = ship_b;
+            assert(pfoot_check(147472, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_was_nat);
+            pslots[2].seated = 0;
+            pslots[2].ship = NULL;
+            ship_b[PDEATH_LIFECYCLE] = 1;
+            assert(pfoot_check(147473, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_was_nat);
+            ship_b[PDEATH_LIFECYCLE] = 0;
+            void *suit_vt = (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE));
+            memcpy(ship_b, &suit_vt, 8);
+            assert(pfoot_check(147474, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_was_nat);
+            memset(ship_b, 0, 8);
+            pfoot_ship_docks_test = test_pfoot_ship_free;
+            assert(pfoot_check(147475, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_was_nat);
+            /* Secondary post: never adopts ship_b. */
+            pfoot_ship_docks_test = test_pfoot_ship_docks;
+            memcpy(player + PFOOT_POSITION, &gunner, 4);
+            assert(pfoot_check(147476, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pnat_ship == ship_was_nat);
+
+            /* Exact R-MK7J + nested-carrier flow: BOTH carrier A (pnat_ship) and docked fighter B report docked;
+             * sitting in B's pilot chair adopts B immediately even with pveh_allow_until == 0. */
+            memcpy(player + PFOOT_POSITION, &pilot, 4);
+            pfoot_state = PFOOT_WALKING;
+            pveh_allow_until = 147480 + PVEH_WINDOW;
+            assert(pfoot_check(147480, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_DOCKED && !strcmp(pfoot_stage, "docked") &&
+                   pnat_ship == ship_b && pilot_slots[0].runtime == id_b && pilot_slots[0].object == ship_b &&
+                   !pnat_controller && pveh_allow_until == 0 && pveh_adopts == adopts_was + 1 &&
+                   pfoot_docks == docks_was + 1);
+            {
+                const char *e = pdeath_take_events();
+                assert(e && strstr(e, "seat1:1"));
+            }
+            /* Wait > PVEH_WINDOW (2869 ticks, like R-MK7J 147480 -> 150349): stays docked, no re-adopt. */
+            assert(pfoot_check(150349, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_DOCKED && pnat_ship == ship_b &&
+                   pveh_adopts == adopts_was + 1 && pfoot_docks == docks_was + 1);
+            /* Undock completes at tick 150350: PlayerController for ship_b is adopted cleanly (no reason=185). */
+            assert(pfoot_check(150350, ctrl_b, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                   pfoot_state == PFOOT_SEATED && !strcmp(pfoot_stage, "seated") &&
+                   pnat_controller == ctrl_b && pnat_ship == ship_b &&
+                   pfoot_adopted == adopted_was + 1);
+
+            /* GetUp from newly adopted docked ship B: PFOOT_DOCKED -> PFOOT_LEAVING -> PFOOT_WALKING on B. */
+            pfoot_state = PFOOT_DOCKED;
+            pnat_controller = NULL;
+            pfoot_note_replay(0u, PFOOT_GET_UP, 150360);
+            assert(pfoot_state == PFOOT_LEAVING && pfoot_leave_tick == 150360);
+            memcpy(player + PFOOT_POSITION, &none, 4);
+            assert(pfoot_check(150361, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && pnat_ship == ship_b);
+
+            /* Direct docked-to-docked switch (PFOOT_DOCKED on B -> docked pilot seat of C). */
+            pfoot_state = PFOOT_DOCKED;
+            memcpy(player + PFOOT_POSITION, &pilot, 4);
+            test_pfoot_find_ship_obj = ship_c;
+            test_pfoot_find_ship_id = id_c;
+            test_pfoot_around_ship = ship_c;
+            assert(pfoot_check(150370, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_DOCKED && pnat_ship == ship_c &&
+                   pilot_slots[0].runtime == id_c && pveh_adopts == adopts_was + 2);
+            (void)pdeath_take_events();
+
+            /* Container-ancestor check (pveh_ship_inside): docked/stored ship under carrier/station container
+             * (0x6f) is detected even with no DockMovementController, while a free ship in a zone is not. */
+            {
+                static void *vt_container[0x11f0u / 8u], *vt_zone[0x11f0u / 8u];
+                static _Alignas(16) unsigned char carrier_c[0x100], dockbay_c[0x100], zone_c[0x100],
+                        stored_c[0x100];
+                vt_container[0x11e8u / 8u] = (void *)test_pfoot_is_container_yes;
+                vt_zone[0x11e8u / 8u] = (void *)test_pfoot_is_container_no;
+                memset(carrier_c, 0, sizeof(carrier_c));
+                memset(dockbay_c, 0, sizeof(dockbay_c));
+                memset(zone_c, 0, sizeof(zone_c));
+                memset(stored_c, 0, sizeof(stored_c));
+                void *vtc = vt_container, *vtz = vt_zone;
+                unsigned char *p_zone = zone_c, *p_bay = dockbay_c, *p_carrier = carrier_c;
+                memcpy(carrier_c, &vtc, 8);
+                memcpy(dockbay_c, &vtz, 8);
+                memcpy(zone_c, &vtz, 8);
+                memcpy(stored_c, &vtc, 8);
+                memcpy(stored_c + 0x70, &p_zone, 8);
+                assert(!pveh_ship_inside(stored_c)); /* free in space: parent is zone */
+                memcpy(dockbay_c + 0x70, &p_carrier, 8);
+                memcpy(stored_c + 0x70, &p_bay, 8);
+                assert(pveh_ship_inside(stored_c)); /* docked/stored under carrier container */
+                assert(!pveh_ship_inside(NULL));
+            }
+
+            /* Restore everything cleanly. */
+            memcpy(player + 0x70, &parent_was, 8);
+            memcpy(player + PFOOT_POSITION, &gunner, 4);
+            pfoot_ship_docks_test = NULL;
+            test_pfoot_only_docked_ship = NULL;
+            test_pfoot_around_ship = NULL;
+            test_pfoot_find_ship_obj = NULL;
+            test_pfoot_find_ship_id = 0;
+            pveh_around_test = around_was;
+            pdeath_find = find_was;
+            pdeath_map = map_was;
+            pdeath_player = pd_player_was;
+            pdeath_armed = death_armed_was;
+            pveh_in_suit = in_suit_was;
+            pfire_armed = fire_was;
+            pilot_slot_count = count_was;
+            pilot_slots[0] = slot0_was;
+            pilot_slots[1] = slot1_was;
+            pdeath_slots[0] = d0_was;
+            pslots[2] = ps2_was;
+            pveh_adopts = adopts_was;
+            pveh_allow_until = allow_was;
+            pfoot_docks = docks_was;
+            pfoot_adopted = adopted_was;
+            pfoot_walk_passes = walks_was;
+            pfoot_getups_replayed = getups_was;
+            pfoot_transition_tick = trans_was;
+            pfoot_leave_tick = leave_was;
+            pfoot_stage = stage_was;
+            pnat_ship = ship_was_nat;
+            pnat_controller = ctl_was_nat;
+            pfoot_state = PFOOT_POST;
         }
         /* A save made with player 1 on foot (7 Dec): the start walks; a PlayerController, at the pilot's seat or a post, or
          * without a room: not this. A sit-down then is adopted. */

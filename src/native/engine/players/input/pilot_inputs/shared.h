@@ -68,6 +68,11 @@ static int pdeath_armed, pdeath_failed;
 #if !defined(X4MP_RUST_PILOT_INPUTS) || !defined(X4MP_RUST_PILOT_FOOT)
 static int pveh_adopt_ok(uint64_t tick, const unsigned char *ship_now);
 #endif
+#ifndef X4MP_RUST_PILOT_FOOT /* C users before players/slots/pilot_death.h: pilot_foot/states.h & state_check.h */
+static unsigned char *pveh_ship_around(const unsigned char *player);
+static int pveh_ship_inside(const unsigned char *ship);
+static int pveh_adopt_docked(unsigned char *ship);
+#endif
 #ifndef X4MP_RUST_PILOT_INPUTS /* only this module's C calls it before players/slots/pilot_death.h */
 static void pveh_allow(uint64_t tick);
 #endif

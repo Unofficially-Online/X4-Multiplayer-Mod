@@ -1264,17 +1264,49 @@ static void test_ui_replay(void) {
         assert(seen == 5 && !memcmp(test_uirep_call_vector, offset, 16));
         assert(!strcmp(test_uirep_call_string, "attackenemies"));
         /* The second call's arguments were the weapon group's: ids as ids, the bool, the word. */
-        /* Slot 1 applies canonical, with slot 1's player. */
-        uirep_ui_depth = 1;
-        stats.slot = 1;
-        assert(uirep_call_quickdock((uint64_t)(uintptr_t)test_uirep_p1, 0, 0, 0, 0, 0, 0, 0) == 1);
-        uirep_ui_depth = 0;
-        length = uirep_take(310, UIREP_SECTION_MAX, section);
-        assert(uirep_stage(1, section, length, 311, &why));
-        test_uirep_call_count = 0;
-        assert(uirep_frame(313, &why) && test_uirep_count('K') == 1 &&
-               test_uirep_calls[0].a == test_uirep_p1 && test_uirep_calls[0].scope == 0 &&
-               !test_uirep_count('{'));
+        /* Slot 1 applies canonical, with slot 1's player. UndockPlayerShip (UIREP_H_UNDOCK) re-arms
+         * pveh_allow(stats.issued) for slot 1 (not slot 2+) as defense-in-depth for docked ship switches. */
+        {
+            const uint64_t saved_allow = pveh_allow_until, saved_issued = stats.issued, saved_pstop = pilot_stop;
+            const int saved_death = pdeath_armed;
+            pveh_allow_until = 0;
+            pilot_stop = 200000;
+            stats.issued = 150225;
+            uirep_ui_depth = 1;
+            stats.slot = 1;
+            assert(uirep_call_quickdock((uint64_t)(uintptr_t)test_uirep_p1, 0, 0, 0, 0, 0, 0, 0) == 1);
+            uirep_ui_depth = 0;
+            length = uirep_take(310, UIREP_SECTION_MAX, section);
+            assert(uirep_stage(1, section, length, 311, &why));
+            test_uirep_call_count = 0;
+            assert(uirep_frame(313, &why) && test_uirep_count('K') == 1 &&
+                   test_uirep_calls[0].a == test_uirep_p1 && test_uirep_calls[0].scope == 0 &&
+                   !test_uirep_count('{'));
+            assert(pveh_allow_until == 0); /* QuickDock does not arm pveh_allow */
+            uirep_ui_depth = 1;
+            assert(uirep_call_undock((uint64_t)(uintptr_t)test_uirep_p1, 0, 0, 0, 0, 0, 0, 0) == 55 + 0);
+            uirep_ui_depth = 0;
+            length = uirep_take(311, UIREP_SECTION_MAX, section);
+            assert(uirep_stage(1, section, length, 312, &why));
+            test_uirep_call_count = 0;
+            assert(uirep_frame(314, &why) && test_uirep_count('K') == 1);
+            pdeath_armed = 1;
+            assert(pveh_allow_until == 150225 + PVEH_WINDOW && pveh_adopt_ok(150350, test_uirep_p1));
+            /* Slot 2's Undock never touches slot 1's pveh_allow_until. */
+            pveh_allow_until = 0;
+            stats.slot = 2;
+            uirep_ui_depth = 1;
+            assert(uirep_call_undock((uint64_t)(uintptr_t)test_uirep_p1, 0, 0, 0, 0, 0, 0, 0) == 55 + 0);
+            uirep_ui_depth = 0;
+            length = uirep_take(312, UIREP_SECTION_MAX, section);
+            assert(uirep_stage(2, section, length, 313, &why));
+            test_uirep_call_count = 0;
+            assert(uirep_frame(315, &why) && test_uirep_count('K') == 1 && pveh_allow_until == 0);
+            pdeath_armed = saved_death;
+            pveh_allow_until = saved_allow;
+            stats.issued = saved_issued;
+            pilot_stop = saved_pstop;
+        }
         stats.slot = 2;
         /* AutopilotStart on a target the other clients cannot name (live 4 Dec: Shift+A on a course to a temporary zone of
          * the simulation's, refused 48 times as 'unmapped'): sent as its sector and the place in the sector's frame;

@@ -235,6 +235,9 @@ fn run_call(slot: u32, data: &[u8], why: Why) -> Ran {
         return Ran::Applied;
     }
     c_api::forward(hook_index, &a);
+    if slot == 1 && hook_index == hook::UNDOCK {
+        c_api::vehicle_allow(c_api::stats_issued());
+    }
     STATE.calls_applied.fetch_add(1, Ordering::SeqCst);
     Ran::Applied
 }

@@ -395,6 +395,9 @@ x4::c_api! {
         fn other_speaking(slot: c_uint) -> c_int = "cvo_other_speaking(slot)";
         fn plan_canon() = "pres_plan_canon()";
         fn adopt_ok(tick: u64, ship: Address) -> c_int = "pveh_adopt_ok(tick, ship)";
+        fn ship_around(player: Address) -> Address = "pveh_ship_around(player)";
+        fn ship_inside(ship: Address) -> c_int = "pveh_ship_inside(ship)";
+        fn adopt_docked(ship: Address) -> c_int = "pveh_adopt_docked(ship)";
         fn claim() -> c_int = "pfoot_claim()";
         fn guard_armed() -> c_int = "uiguard_armed_now()";
         fn claim_ready() -> c_int = "pfoot_claim_ready()";

@@ -44,6 +44,13 @@ static int pfoot_aboard_at(const unsigned char *player, const unsigned char *shi
     }
     return 0;
 }
+/* X4's player read and at the pilot's control position (neither 0 nor none). */
+static int pfoot_in_pilot_seat(const unsigned char *player) {
+    int position = 0, pilot = 0, none = 0;
+    return pfoot_position_read(player, &position, &pilot) &&
+           read_local(X4B(pnat_base, PFOOT_POSITION_NONE), &none, 4) &&
+           position && position != none && position == pilot;
+}
 /* X4's player read and NOT at the pilot's control position (none, or a post): out of the seat. 0 unread:
  * a docked pilot stays docked (a normal dock while seated never turns walking by a failed read). */
 static int pfoot_left_pilot_seat(const unsigned char *player) {
@@ -108,17 +115,22 @@ static int pfoot_ship_undocks(const unsigned char *ship) {
            vtable == (void *)(X4B(pnat_base, PFOOT_UNDOCK_VTABLE));
 }
 
+/* The ship is docked or stored inside a container (station or carrier): no PlayerController yet. */
+static int pfoot_ship_docked_seat(const unsigned char *ship) {
+    return pfoot_ship_docks(ship) || (!pfoot_ship_docks_test && pveh_ship_inside(ship));
+}
+
 /* In the pilot's seat of `ship` while it docks: where X4's fast travel (Shift+D, the undock menu's
  * 'Go to Ship') puts its player, with no PlayerController. */
 static int pfoot_docked_seat(const unsigned char *player, const unsigned char *ship) {
-    return pfoot_ship_docks(ship) && pfoot_aboard_at(player, ship, 1);
+    return pfoot_ship_docked_seat(ship) && pfoot_aboard_at(player, ship, 1);
 }
 
 /* take+1: a save made in the pilot's seat of a docked ship starts docked; the undocking's PlayerController
  * is adopted later. 1 = PFOOT_DOCKED taken. */
 static volatile LONG64 pfoot_docked_starts;
 static int pfoot_docked_start(uint64_t tick, const unsigned char *controller, const unsigned char *ship) {
-    if (!pfoot_armed || controller || !ship || !pfoot_ship_docks(ship) ||
+    if (!pfoot_armed || controller || !ship || !pfoot_ship_docked_seat(ship) ||
         !pfoot_aboard_at(pfoot_post_player(), ship, 1)) {
         return 0;
     }

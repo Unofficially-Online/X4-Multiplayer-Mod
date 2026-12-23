@@ -3184,12 +3184,15 @@ def finish(o, lobby_game, run_dir, state_file, result, log, keep=False):
         try:
             profile.collect(lobby_game.profile_id, lobby_game.log_name, run_dir / f'client{o.lane}')
             profile.unstage(lobby_game.profile_id)
-        except SystemExit as error:
+        except (SystemExit, OSError) as error:
             log(f'lobby: the profile was not collected: {error}')
         if lobby_game.view.exists():
             game.remove_view_unless_held(lobby_game.view, log)
         from . import hotjoin   # a drop-in game's join saves (about 200 MB each) are the master's now
-        hotjoin.remove_join_files({o.lane: profile.profile_dir(lobby_game.profile_id) / 'save'})
+        try:
+            hotjoin.remove_join_files({o.lane: profile.profile_dir(lobby_game.profile_id) / 'save'})
+        except (SystemExit, OSError):
+            pass
     state_file.unlink(missing_ok=True)
     if o.steam_fix and (o.state / 'steam-fix.json').exists():
         steam.restore(o.state / 'steam-fix.json')

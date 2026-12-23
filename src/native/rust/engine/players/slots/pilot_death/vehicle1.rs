@@ -7,7 +7,7 @@ use x4::{Address, CText, image};
 use super::c_api::{self, PilotSlot};
 use super::pins_verify::event;
 use super::state::STATE;
-use super::types::DeathSlot;
+use super::types::{DeathSlot, PLAYER_SLOTS};
 use super::{dying, suit_launch, x4_needs};
 
 /// A recent seat change permits vehicle adoption through the last tick of this window.
@@ -71,6 +71,80 @@ pub fn adopt(tick: u64, controller: Address) -> bool {
     if c_api::in_suit() != 0 {
         suit_launch::start(1, ship, tick);
     }
+    true
+}
+
+/// Another player's slot (2..N) holds `ship` as its controlled or seated ship (pveh_other_slot_ship).
+fn other_slot_ship(ship: Address) -> bool {
+    let limit = c_api::slot_count().min(PLAYER_SLOTS);
+    (2..=limit).any(|j| {
+        let slot = c_api::pilot(j);
+        (c_api::pilot_resolved(slot) != 0 && c_api::pilot_object(slot) == ship)
+            || (c_api::seated(j) != 0 && c_api::occupied_ship(j) == ship)
+    })
+}
+
+/// Walk up to 16 parents of `ship`, returning true if any ancestor is a container (`U::Container`, class 0x6f).
+fn ship_inside_walk(
+    mut at: Address,
+    mut parent_of: impl FnMut(Address) -> Option<Address>,
+    mut is_container: impl FnMut(Address) -> Option<bool>,
+) -> bool {
+    for _ in 0..16 {
+        let Some(parent) = (!at.is_null()).then(|| parent_of(at)).flatten().filter(|p| !p.is_null()) else {
+            return false;
+        };
+        at = parent;
+        match is_container(at) {
+            Some(true) => return true,
+            Some(false) => {}
+            None => return false,
+        }
+    }
+    false
+}
+
+/// A container ancestor (`U::Container`, class 0x6f) above `ship` means it is docked on a pad or stored inside a
+/// station or carrier rather than flying free in a zone (pveh_ship_inside).
+pub fn ship_inside(ship: Address) -> bool {
+    ship_inside_walk(
+        ship,
+        |at| at.offset(component::PARENT.offset).read::<Address>(),
+        |at| {
+            let table = at.read::<Address>().filter(|p| !p.is_null())?;
+            catch(Filter::AccessViolation, || x4_needs::is_container(at, table)).ok()
+        },
+    )
+}
+
+/// Slot 1 sat down in the pilot's seat of another docked ship (no PlayerController yet): adopt that ship
+/// immediately so PFOOT_DOCKED tracks it, Get Up works, SAVE_SLOT saves it, and undocking later sees
+/// `ship == pnat_ship_now` without relying on a bounded `pveh_allow_until` window (pveh_adopt_docked).
+pub fn adopt_docked(ship: Address) -> bool {
+    let slot = c_api::pilot(1);
+    let death = c_api::death_record(1);
+    if c_api::armed() == 0 || c_api::is_dead(slot) != 0 || c_api::in_suit() != 0 {
+        return false;
+    }
+    let Some(id) = identity(ship) else {
+        return false;
+    };
+    if !live(ship) || suited(ship) || other_slot_ship(ship) {
+        return false;
+    }
+    let previous = c_api::vehicle_id(slot);
+    c_api::vehicle_renew(slot, id);
+    if c_api::resolve(slot) == 0 || c_api::pilot_object(slot) != ship {
+        c_api::vehicle_revert(slot, previous);
+        return false;
+    }
+    dying::end_fire(slot, 1);
+    c_api::uncontrolled(ship);
+    c_api::vehicle_live(death);
+    c_api::vehicle_suit(0);
+    c_api::allow_set(0);
+    c_api::adopts_add();
+    event(CText::of(c"seat1"), 1);
     true
 }
 
@@ -164,4 +238,43 @@ pub fn left(slot: *mut PilotSlot, death: *mut DeathSlot, tick: u64, controller: 
     c_api::aboard_set(tick.wrapping_add(WINDOW));
     aboard(slot, death);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ship_inside_walk_detects_container_ancestor_and_bounds_depth() {
+        let ship = Address::new(0x1000);
+        let dockbay = Address::new(0x2000);
+        let carrier = Address::new(0x3000);
+        let zone = Address::new(0x4000);
+
+        // Ship itself is a container, but only ancestors count: ship -> zone -> false.
+        assert!(!ship_inside_walk(
+            ship,
+            |at| (at == ship).then_some(zone),
+            |at| Some(at == ship || at == carrier),
+        ));
+
+        // Ship docked under dockbay -> carrier -> true.
+        assert!(ship_inside_walk(
+            ship,
+            |at| match at {
+                a if a == ship => Some(dockbay),
+                a if a == dockbay => Some(carrier),
+                _ => None,
+            },
+            |at| Some(at == carrier),
+        ));
+
+        // Null ship, unreadable parent, and faulted class test fail closed.
+        assert!(!ship_inside_walk(Address::NULL, |_| Some(carrier), |_| Some(true)));
+        assert!(!ship_inside_walk(ship, |_| None, |_| Some(true)));
+        assert!(!ship_inside_walk(ship, |_| Some(dockbay), |_| None));
+
+        // Depth cap (16) stops infinite parent loops.
+        assert!(!ship_inside_walk(ship, |_| Some(dockbay), |_| Some(false)));
+    }
 }

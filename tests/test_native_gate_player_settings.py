@@ -210,6 +210,26 @@ class LuaTests(unittest.TestCase):
         lua.execute("pss_calls={};S1=pss_session(1);S1.frame(10)")
         self.assertEqual(values(g.pss_calls), ['faction:player'])
 
+    def test_selling_slot_ship_to_npc_faction_keeps_cached_company_faction(self):
+        """R-FG9V / R-SY4W: when slot 2 sells its active ship to terran or boron, Lua's slot_faction keeps the cached
+        player company (`x4lan_player2`) and never switches player_settings_faction or authority to terran/boron."""
+        lua, g = client()
+        lua.execute("""
+          S=pss_session(2)
+          S.frame(119)
+          -- Slot 2's active ship ('200') is sold to boron; slot 2 still owns fleet ship '202' (x4lan_player2)
+          OWNERS['200']='boron'
+          OWNERS['202']='x4lan_player2'
+          OWNERS['203']='boron'
+          S.frame(120)
+          S.frame(121)
+          auth_own=S.faction.authority(2,'202','SetFactionRelation')
+          auth_npc=S.faction.authority(2,'203','SetFactionRelation')
+        """)
+        self.assertEqual(values(g.pss_calls), ['faction:x4lan_player2'])   # never 'faction:boron'
+        self.assertIsNone(g.auth_own)
+        self.assertEqual(g.auth_npc, 'not_owner')
+
     def test_the_spawn_check_on_every_client(self):
         lua, g = client()
         lua.execute("S=pss_session(1,{50,'ship_test_macro'});for t=48,53 do S.frame(t) end")
