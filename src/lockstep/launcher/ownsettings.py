@@ -242,7 +242,11 @@ def roots():
             continue
         folder = Path(documents) / 'Egosoft' / 'X4'
         key = os.path.normcase(str(folder))
-        if key not in seen and folder.is_dir():
+        try:
+            exists = folder.is_dir()
+        except OSError:
+            exists = False
+        if key not in seen and exists:
             seen.add(key)
             out.append(folder)
     return out

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import extension, game, netcli, session, steam
+from . import extension, game, netcli, profile, session, steam
 
 
 def doctor(args):
@@ -14,6 +14,8 @@ def doctor(args):
     print('X4:', install)
     build = game.verify_exe(install)
     print(f"X4.exe: accepted build {build['name']} (Steam build {build['steam']}, X4 build {build['number']})")
+    profile.check_documents()
+    print('Documents:', profile.documents())
     ok, message = steam.status()
     print('Steam:', message)
     if args.overlay:
