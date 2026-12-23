@@ -141,3 +141,25 @@ once (wait 0 ms).
 ## 2026-12-02: one gate for both X4 builds
 
 The sites and pins (in the region camera's tables) are mapped to the hotfix build through the build table.
+
+## 2026-12-23: deterministic BuildLanes waypoint and station-octree ordering
+
+The open 2026-11-11 lane-count mismatch ("942 lanes vs 909; first 431 equal, rest connect other waypoint pairs inside the
+stations") and a live `v0.28.17.1` desync on one `ShipExtraSmall` (`80e41131aed1412a`) in zone `0x3e00b` at tick 58,433
+came from raw heap-pointer ordering inside `MassTraffic::BuildLanes` (`0x8ad220`):
+
+- `0x8b38b0` (station NavOctree waypoint pairing) inserts station waypoints into two local RB-trees via `0x966d90`
+  (`0x8b3aca`, `0x8b3bce`, `0x8b3c9a`), whose comparator sorts by raw `(Component* heap pointer, WaypointDef*, idx)`.
+  `0x8b38b0` then iterates the in-map in raw `Component*` pointer order, calling `0x8b2a90 -> 0x108cc00` (NavOctree A*)
+  and assigning sequential synthetic node IDs (`(*counter)++`) and inserting graph edges in pointer order. Downstream,
+  `0x8b09c0` walks graph nodes in `(RuntimeID, WaypointDef*, idx)` order — which for synthetic nodes is pointer-ordered
+  `synth_id` — breaking distance ties differently, and `0x8ae7b0` runs Dijkstra and enforces per-station/per-pair lane
+  caps in graph-edge insertion order, building different station lanes and spawning XS ships on different lanes.
+- `0x8afaf0` (`RC_COLLECT_CALL`, call 17) collects zone objects in view-bank children order, and `0x8b04f0` (`0x8b0276`
+  in `0x8aff80`, `0x8b3a3f`/`0x8b3a4c` in `0x8b38b0`, `0x8b45eb`/`0x8b45f7` in `0x8b4140`) leaves collected waypoints in
+  module-children order.
+
+Under `RC_POLICY`, call 17 now sorts the collected `Component*` vector in-place by `Component->RuntimeID`, calls 91..95
+(`0x8b04f0`) sort collected `Waypoint` vectors in-place by `(Component->RuntimeID, WaypointDef*, idx)`, and calls 96..98
+(`0x966d90`) perform the exact RB-tree emplace using X4's node allocator (`0xd03d0`), constructor (`0x96aa80`), and
+rebalance leaf (`0xb32e0`) but ordered by `(Component->RuntimeID, WaypointDef*, idx)`.

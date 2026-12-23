@@ -44511,6 +44511,15 @@ pub mod mass_traffic {
             /// unverified: pin 0x133 bytes from 0x8bee50 around MemberGetPlace call 0x3dde10 at 0x8bef21 (group policy)
             pub const MEMBER_GET_PLACE: Function =
                 Function::new(0x8bee50, 0x133, c"c137eecd080158b493609dd027eb36241721197418eb0a59570f3ed2e9cd8dd2", c"mass_traffic.member_get_place");
+            /// unverified: node allocator for BuildLanes 0x8b38b0 waypoint map (group policy)
+            pub const WAYPOINT_TREE_ALLOC: Function =
+                Function::new(0xd03d0, 0x100, c"087833b9304951e24152113482a6ea6117d5aaad5571a490945efd16fde11e67", c"mass_traffic.waypoint_tree_alloc");
+            /// unverified: node value constructor for BuildLanes 0x8b38b0 waypoint map (group policy)
+            pub const WAYPOINT_TREE_CONSTRUCT: Function =
+                Function::new(0x96aa80, 0xb0, c"f0e77d1505052472e455f863d6d2075a49bc652de5684490ed7eb1c6d75f4e1a", c"mass_traffic.waypoint_tree_construct");
+            /// unverified: BuildLanes 0x8b38b0 waypoint map emplace (group policy)
+            pub const WAYPOINT_TREE_EMPLACE: Function =
+                Function::new(0x966d90, 0x60, c"c7616a7ee0af8958b68989535573d1c65caaa6e4c5036c189fa9e556776734f4", c"mass_traffic.waypoint_tree_emplace");
             /// unverified: pin 0x2cf bytes from 0x8c0180 (group traffic_pass)
             pub const SHIP_UPDATE_FILTERS: Function =
                 Function::new(0x8c0180, 0x2cf, c"a53207497e887ccba90982cec7470a1a2fc91a27721ed4442af314728a7e6568", c"mass_traffic.ship_update_filters");
@@ -44562,6 +44571,18 @@ pub mod mass_traffic {
             /// unverified: pin 0x38 bytes around MassTraffic ship-lane 0x8bf570 call 0x3dde10 at 0x8bf714 (group policy)
             pub const SHIP_LANE_8BF570_TRANSFORM_BLOCK: Function =
                 Function::new(0x8bf6e9, 0x38, c"a9bb2841794f4d18a96d392994e8f9b20bb96574cb12f0652df766717cf4cc05", c"mass_traffic.ship_lane_8bf570_transform_block");
+            /// unverified: pin 0x40 bytes around BuildLanes CollectWaypoints 0x8aff80 call 0x8b04f0 at 0x8b0276 (group policy)
+            pub const BUILD_LANES_8AFF80_FILTER_BLOCK: Function =
+                Function::new(0x8b0240, 0x40, c"47353a11018fee010740fa57d9bc05e00106648aa7cb5bd52f96b35ed4c00e25", c"mass_traffic.build_lanes_8aff80_filter_block");
+            /// unverified: pin 0x279 bytes around BuildLanes 0x8b38b0 calls 0x8b04f0 at 0x8b3a3f/0x8b3a4c and 0x966d90 at 0x8b3aca/0x8b3bce/0x8b3c9a (group policy)
+            pub const BUILD_LANES_8B38B0_MAP_BLOCK: Function =
+                Function::new(0x8b3a37, 0x279, c"d51aacaa68528b6f968a8f4b910a68c468bb212347cfdc658825d80fa476b24e", c"mass_traffic.build_lanes_8b38b0_map_block");
+            /// unverified: pin 0x40 bytes around BuildLanes 0x8b4140 calls 0x8b04f0 at 0x8b45eb/0x8b45f7 (group policy)
+            pub const BUILD_LANES_8B4140_FILTER_BLOCK: Function =
+                Function::new(0x8b45d0, 0x40, c"68e9e2891aaaedef9f43383546c6d90650c7858ef9290fc8e6928c8c502ccda2", c"mass_traffic.build_lanes_8b4140_filter_block");
+            /// unverified: red-black tree insert rebalance leaf for BuildLanes 0x8b38b0 waypoint map (group policy)
+            pub const RBTREE_REBALANCE: Function =
+                Function::new(0xb32e0, 0x60, c"6d300b99dbcc926a081db5fdb5c887f07e6fcf0b26418ea7f2a7dd56c730f9fd", c"mass_traffic.rbtree_rebalance");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -44922,6 +44943,78 @@ pub mod mass_traffic {
                 &[],
                 None,
                 0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 91: e8 call of 0x8b04f0 in BuildLanes CollectWaypoints 0x8aff80, group policy
+            pub const BUILD_LANES_WP_FILTER0_SITE: Site = Site::new(
+                0x8b0276,
+                &[],
+                None,
+                0x8b04f0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 92: e8 call of 0x8b04f0 in BuildLanes 0x8b38b0 (out-waypoints), group policy
+            pub const BUILD_LANES_WP_FILTER1_SITE: Site = Site::new(
+                0x8b3a3f,
+                &[],
+                None,
+                0x8b04f0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 93: e8 call of 0x8b04f0 in BuildLanes 0x8b38b0 (in-waypoints), group policy
+            pub const BUILD_LANES_WP_FILTER2_SITE: Site = Site::new(
+                0x8b3a4c,
+                &[],
+                None,
+                0x8b04f0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 94: e8 call of 0x8b04f0 in BuildLanes 0x8b4140 (wp-vec A), group policy
+            pub const BUILD_LANES_WP_FILTER3_SITE: Site = Site::new(
+                0x8b45eb,
+                &[],
+                None,
+                0x8b04f0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 95: e8 call of 0x8b04f0 in BuildLanes 0x8b4140 (wp-vec B), group policy
+            pub const BUILD_LANES_WP_FILTER4_SITE: Site = Site::new(
+                0x8b45f7,
+                &[],
+                None,
+                0x8b04f0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 96: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (in-map), group policy
+            pub const BUILD_LANES_WP_EMPLACE1_SITE: Site = Site::new(
+                0x8b3aca,
+                &[],
+                None,
+                0x966d90,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 97: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map insert), group policy
+            pub const BUILD_LANES_WP_EMPLACE2_SITE: Site = Site::new(
+                0x8b3bce,
+                &[],
+                None,
+                0x966d90,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 98: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map lookup), group policy
+            pub const BUILD_LANES_WP_EMPLACE3_SITE: Site = Site::new(
+                0x8b3c9a,
+                &[],
+                None,
+                0x966d90,
                 SiteKind::Call,
                 0x00,
             );

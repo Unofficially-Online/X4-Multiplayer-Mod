@@ -87,12 +87,70 @@ static void rc_activate_update_b(void *traffic) {
 }
 typedef void *(*rc_collect_fn)(void *, void **);
 static rc_collect_fn rc_collect_native; /* tests only: replaces 0x8afaf0 */
-/* The build's objects with cached waypoints (diagnostic): how many it found. */
+/* Component RuntimeID at +0x8 (0 when NULL). */
+static inline uint64_t rc_mt_comp_id(const void *comp) {
+    uint64_t id = 0;
+    if (comp) {
+        memcpy(&id, (const unsigned char *)comp + 8, sizeof(id));
+    }
+    return id;
+}
+/* Deterministic Component* order by RuntimeID (pointer tie-break only when both IDs are 0). */
+static int rc_mt_comp_less(const void *a, const void *b) {
+    const uint64_t a_id = rc_mt_comp_id(a), b_id = rc_mt_comp_id(b);
+    if (a_id != b_id) {
+        return a_id < b_id;
+    }
+    return a_id == 0 && (uintptr_t)a < (uintptr_t)b;
+}
+static void rc_mt_comp_sift(void **arr, size_t root, size_t n) {
+    for (;;) {
+        size_t child = root * 2u + 1u;
+        if (child >= n) {
+            return;
+        }
+        if (child + 1u < n && rc_mt_comp_less(arr[child], arr[child + 1u])) {
+            child++;
+        }
+        if (!rc_mt_comp_less(arr[root], arr[child])) {
+            return;
+        }
+        void *tmp = arr[root];
+        arr[root] = arr[child];
+        arr[child] = tmp;
+        root = child;
+    }
+}
+/* In-place heapsort of std::vector<RefPtr<Component>> by Component->RuntimeID (zero allocation). */
+static void rc_mt_sort_components(void **vector) {
+    const uintptr_t begin = (uintptr_t)vector[0], end = (uintptr_t)vector[1];
+    if (!begin || end <= begin || ((end - begin) & 7u) != 0u) {
+        return;
+    }
+    const size_t n = (size_t)((end - begin) / 8u);
+    if (n <= 1u) {
+        return;
+    }
+    void **arr = (void **)begin;
+    for (size_t i = n / 2u; i > 0u; i--) {
+        rc_mt_comp_sift(arr, i - 1u, n);
+    }
+    for (size_t m = n; m > 1u; m--) {
+        void *tmp = arr[0];
+        arr[0] = arr[m - 1u];
+        arr[m - 1u] = tmp;
+        rc_mt_comp_sift(arr, 0u, m - 1u);
+    }
+}
+/* The build's objects with cached waypoints: sort by RuntimeID so BuildLanes processes stations deterministically. */
 static void *rc_collect(void *traffic, void **vector) {
     InterlockedIncrement64(&rc_stub_calls[RC_COLLECT_CALL]);
     void *result = (rc_collect_native ? rc_collect_native
                                       : (rc_collect_fn)(void *)(X4P(rc_calls[RC_COLLECT_CALL].target)))(
             traffic, vector);
+    if (rc_policy && !rc_world_gone() && vector) {
+        rc_mt_sort_components(vector);
+    }
     if (rc_pick_rows_ticks && traffic && vector) {
         uint64_t count = vector[1] >= vector[0] ? ((uintptr_t)vector[1] - (uintptr_t)vector[0]) / 8 : 0;
         const uint64_t word = tp_thread_word(); /* b= pend= the thread's RNG word before this build */
@@ -199,5 +257,198 @@ static void *rc_traffic_rel14(void *a, float *out, void *b, unsigned char flag) 
 }
 static void *rc_traffic_rel15(void *a, float *out, void *b, unsigned char flag) {
     return rc_traffic_rel(RC_TRAFFIC_REL_CALL + 15u, a, out, b, flag);
+}
+/* Deterministic Waypoint (0x60 bytes: +0x00 Component*, +0x08 WaypointDef*, +0x10 uint32 idx) comparator:
+ * orders by (Component->RuntimeID, WaypointDef*, idx) instead of raw Component* heap address. */
+static int rc_mt_wp_cmp(const void *a, const void *b) {
+    void *a_comp = NULL, *b_comp = NULL, *a_def = NULL, *b_def = NULL;
+    uint32_t a_idx = 0, b_idx = 0;
+    memcpy(&a_comp, (const unsigned char *)a + 0x00, sizeof(a_comp));
+    memcpy(&b_comp, (const unsigned char *)b + 0x00, sizeof(b_comp));
+    const uint64_t a_id = rc_mt_comp_id(a_comp), b_id = rc_mt_comp_id(b_comp);
+    if (a_id != b_id) {
+        return a_id < b_id ? -1 : 1;
+    }
+    if (a_id == 0 && a_comp != b_comp) {
+        return (uintptr_t)a_comp < (uintptr_t)b_comp ? -1 : 1;
+    }
+    memcpy(&a_def, (const unsigned char *)a + 0x08, sizeof(a_def));
+    memcpy(&b_def, (const unsigned char *)b + 0x08, sizeof(b_def));
+    if ((uintptr_t)a_def != (uintptr_t)b_def) {
+        return (uintptr_t)a_def < (uintptr_t)b_def ? -1 : 1;
+    }
+    memcpy(&a_idx, (const unsigned char *)a + 0x10, sizeof(a_idx));
+    memcpy(&b_idx, (const unsigned char *)b + 0x10, sizeof(b_idx));
+    if (a_idx != b_idx) {
+        return a_idx < b_idx ? -1 : 1;
+    }
+    return 0;
+}
+static void rc_mt_wp_swap(unsigned char *a, unsigned char *b) {
+    unsigned char tmp[0x60];
+    memcpy(tmp, a, sizeof(tmp));
+    memcpy(a, b, sizeof(tmp));
+    memcpy(b, tmp, sizeof(tmp));
+}
+static void rc_mt_wp_sift(unsigned char *base, size_t root, size_t n) {
+    for (;;) {
+        size_t child = root * 2u + 1u;
+        if (child >= n) {
+            return;
+        }
+        if (child + 1u < n && rc_mt_wp_cmp(base + child * 0x60u, base + (child + 1u) * 0x60u) < 0) {
+            child++;
+        }
+        if (rc_mt_wp_cmp(base + root * 0x60u, base + child * 0x60u) >= 0) {
+            return;
+        }
+        rc_mt_wp_swap(base + root * 0x60u, base + child * 0x60u);
+        root = child;
+    }
+}
+/* In-place heapsort of std::vector<Waypoint> (stride 0x60) by (Component->RuntimeID, WaypointDef*, idx). */
+static void rc_mt_sort_waypoints(void **wp_vec) {
+    const uintptr_t begin = (uintptr_t)wp_vec[0], end = (uintptr_t)wp_vec[1];
+    if (!begin || end <= begin || ((end - begin) % 0x60u) != 0u) {
+        return;
+    }
+    const size_t n = (size_t)((end - begin) / 0x60u);
+    if (n <= 1u) {
+        return;
+    }
+    unsigned char *base = (unsigned char *)begin;
+    for (size_t i = n / 2u; i > 0u; i--) {
+        rc_mt_wp_sift(base, i - 1u, n);
+    }
+    for (size_t m = n; m > 1u; m--) {
+        rc_mt_wp_swap(base, base + (m - 1u) * 0x60u);
+        rc_mt_wp_sift(base, 0u, m - 1u);
+    }
+}
+typedef void (*rc_mt_wp_filter_fn)(void *, void **);
+static rc_mt_wp_filter_fn rc_mt_wp_filter_native; /* tests only: replaces 0x8b04f0 */
+/* BuildLanes 0x8b04f0 waypoint filter calls (calls 91..95): run native filter then sort deterministically. */
+static void rc_mt_wp_filter(unsigned call, void *traffic, void **wp_vec) {
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    (rc_mt_wp_filter_native ? rc_mt_wp_filter_native
+                            : (rc_mt_wp_filter_fn)(void *)(X4P(rc_calls[call].target)))(traffic, wp_vec);
+    if (rc_policy && !rc_world_gone() && wp_vec) {
+        rc_mt_sort_waypoints(wp_vec);
+    }
+}
+static void rc_mt_wp_filter0(void *traffic, void **wp_vec) {
+    rc_mt_wp_filter(RC_MT_WP_FILTER_CALL, traffic, wp_vec);
+}
+static void rc_mt_wp_filter1(void *traffic, void **wp_vec) {
+    rc_mt_wp_filter(RC_MT_WP_FILTER_CALL + 1u, traffic, wp_vec);
+}
+static void rc_mt_wp_filter2(void *traffic, void **wp_vec) {
+    rc_mt_wp_filter(RC_MT_WP_FILTER_CALL + 2u, traffic, wp_vec);
+}
+static void rc_mt_wp_filter3(void *traffic, void **wp_vec) {
+    rc_mt_wp_filter(RC_MT_WP_FILTER_CALL + 3u, traffic, wp_vec);
+}
+static void rc_mt_wp_filter4(void *traffic, void **wp_vec) {
+    rc_mt_wp_filter(RC_MT_WP_FILTER_CALL + 4u, traffic, wp_vec);
+}
+typedef rc_mt_emplace_result_t *(*rc_mt_wp_emplace_fn)(void *, rc_mt_emplace_result_t *, void *, const void *);
+typedef void *(*rc_mt_wp_alloc_fn)(void *);
+typedef void (*rc_mt_wp_construct_fn)(void *, const void *);
+typedef void (*rc_mt_rbtree_rebalance_fn)(void *);
+static rc_mt_wp_emplace_fn rc_mt_wp_emplace_native; /* tests only: replaces 0x966d90 */
+static rc_mt_wp_alloc_fn rc_mt_wp_alloc_native; /* tests only: replaces 0xd03d0 */
+static rc_mt_wp_construct_fn rc_mt_wp_construct_native; /* tests only: replaces 0x96aa80 */
+static rc_mt_rbtree_rebalance_fn rc_mt_rbtree_rebalance_native; /* tests only: replaces 0xb32e0 */
+/* BuildLanes 0x8b38b0 waypoint RB-tree emplace (calls 96..98 -> 0x966d90): identical RB-tree layout and
+ * allocator/constructor/rebalance helpers, but ordered by (Component->RuntimeID, WaypointDef*, idx) instead
+ * of raw Component* heap address so synthetic node IDs and graph edge insertion order match across peers. */
+static rc_mt_emplace_result_t *rc_mt_wp_emplace(unsigned call, void *tree, rc_mt_emplace_result_t *out, void *hint,
+                                                const void *wp) {
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    if (!rc_policy || rc_world_gone() || !tree || !out || !wp) {
+        return (rc_mt_wp_emplace_native
+                        ? rc_mt_wp_emplace_native
+                        : (rc_mt_wp_emplace_fn)(void *)(X4P(rc_calls[call].target)))(tree, out, hint, wp);
+    }
+    rc_mt_wp_alloc_fn alloc_fn =
+            rc_mt_wp_alloc_native ? rc_mt_wp_alloc_native : (rc_mt_wp_alloc_fn)(void *)(X4P(RC_MT_WP_TREE_ALLOC));
+    rc_mt_wp_construct_fn construct_fn = rc_mt_wp_construct_native
+                                                 ? rc_mt_wp_construct_native
+                                                 : (rc_mt_wp_construct_fn)(void *)(X4P(RC_MT_WP_TREE_CONSTRUCT));
+    rc_mt_rbtree_rebalance_fn rebalance_fn = rc_mt_rbtree_rebalance_native
+                                                     ? rc_mt_rbtree_rebalance_native
+                                                     : (rc_mt_rbtree_rebalance_fn)(void *)(X4P(RC_MT_RBTREE_REBALANCE));
+    unsigned char *const t = (unsigned char *)tree;
+    unsigned char *cur = NULL;
+    memcpy(&cur, t + 0x08, sizeof(cur));
+    if (!cur) {
+        unsigned char *const n = (unsigned char *)alloc_fn(tree);
+        void *const hdr = t;
+        const uint64_t one = 1;
+        const uint32_t black = 1;
+        memcpy(t + 0x08, &n, sizeof(n));
+        memcpy(t + 0x20, &n, sizeof(n));
+        memcpy(n + 0x00, &hdr, sizeof(hdr));
+        construct_fn(n + 0x20, wp);
+        memcpy(t + 0x28, &one, sizeof(one));
+        memcpy(n + 0x18, &black, sizeof(black));
+        out->node = n;
+        out->inserted = 1;
+        return out;
+    }
+    unsigned char *n = NULL;
+    for (;;) {
+        const int cmp = rc_mt_wp_cmp(wp, cur + 0x20);
+        if (cmp < 0) {
+            unsigned char *left = NULL;
+            memcpy(&left, cur + 0x08, sizeof(left));
+            if (left) {
+                cur = left;
+                continue;
+            }
+            n = (unsigned char *)alloc_fn(tree);
+            memcpy(cur + 0x08, &n, sizeof(n));
+            memcpy(n + 0x00, &cur, sizeof(cur));
+            void *leftmost = NULL;
+            memcpy(&leftmost, t + 0x20, sizeof(leftmost));
+            if (leftmost == cur) {
+                memcpy(t + 0x20, &n, sizeof(n));
+            }
+            break;
+        }
+        if (cmp > 0) {
+            unsigned char *right = NULL;
+            memcpy(&right, cur + 0x10, sizeof(right));
+            if (right) {
+                cur = right;
+                continue;
+            }
+            n = (unsigned char *)alloc_fn(tree);
+            memcpy(cur + 0x10, &n, sizeof(n));
+            memcpy(n + 0x00, &cur, sizeof(cur));
+            break;
+        }
+        out->node = cur;
+        out->inserted = 0;
+        return out;
+    }
+    out->node = n;
+    out->inserted = 1;
+    construct_fn(n + 0x20, wp);
+    uint64_t count = 0;
+    memcpy(&count, t + 0x28, sizeof(count));
+    count++;
+    memcpy(t + 0x28, &count, sizeof(count));
+    rebalance_fn(n);
+    return out;
+}
+static rc_mt_emplace_result_t *rc_mt_wp_emplace0(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp) {
+    return rc_mt_wp_emplace(RC_MT_WP_EMPLACE_CALL, tree, out, hint, wp);
+}
+static rc_mt_emplace_result_t *rc_mt_wp_emplace1(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp) {
+    return rc_mt_wp_emplace(RC_MT_WP_EMPLACE_CALL + 1u, tree, out, hint, wp);
+}
+static rc_mt_emplace_result_t *rc_mt_wp_emplace2(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp) {
+    return rc_mt_wp_emplace(RC_MT_WP_EMPLACE_CALL + 2u, tree, out, hint, wp);
 }
 #endif

@@ -152,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 91]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 99]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -273,6 +273,14 @@ pub static CALL_SITES: Cell<[CallSite; 91]> = Cell::new([
     call(&data::mass_traffic::proposed::site::BUILD_LANES_TRANSFORM10_SITE, group::POLICY, NO_MOVE),
     call(&data::mass_traffic::proposed::site::NETWORK_TRANSFORM_SITE, group::POLICY, NO_MOVE),
     call(&data::mass_traffic::proposed::site::SHIP_LANE_TRANSFORM_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_FILTER0_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_FILTER1_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_FILTER2_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_FILTER3_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_FILTER4_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_EMPLACE1_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_EMPLACE2_SITE, group::POLICY, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_EMPLACE3_SITE, group::POLICY, NO_MOVE),
 ]);
 
 /// Jumps in the order checked by the ownership pass. Read-only after initialization.
@@ -332,7 +340,7 @@ pub static JUMP_SITES: Cell<[JumpSite; 10]> = Cell::new([
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 180]> = Cell::new([
+pub static PINS: Cell<[Pin; 187]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -519,6 +527,13 @@ pub static PINS: Cell<[Pin; 180]> = Cell::new([
     pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B38B0_TRANSFORM_BLOCK, group::POLICY),
     pin(&data::mass_traffic::proposed::pin::NETWORK_8BD540_TRANSFORM_BLOCK, group::POLICY),
     pin(&data::mass_traffic::proposed::pin::SHIP_LANE_8BF570_TRANSFORM_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8AFF80_FILTER_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B38B0_MAP_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::BUILD_LANES_8B4140_FILTER_BLOCK, group::POLICY),
+    pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_ALLOC, group::POLICY),
+    pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::RBTREE_REBALANCE, group::POLICY),
+    pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_EMPLACE, group::POLICY),
 ]);
 
 /// Names used by the status row. Read-only after initialization.

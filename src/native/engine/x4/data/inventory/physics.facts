@@ -292,6 +292,13 @@ function build_lanes_8b9520  0x8b9520  status=proposed  -- pin 0x56d bytes from 
 pin network_8bd540_transform_block  0x8bd5ee  len=0x3a  status=proposed  -- pin 0x3a bytes around MassTraffic network 0x8bd540 call 0x3dde10 at 0x8bd61e, before exact_reciprocal 0x8bd9aa (group policy)
 function member_get_place  0x8bee50  status=proposed  -- pin 0x133 bytes from 0x8bee50 around MemberGetPlace call 0x3dde10 at 0x8bef21 (group policy)
 pin ship_lane_8bf570_transform_block  0x8bf6e9  len=0x38  status=proposed  -- pin 0x38 bytes around MassTraffic ship-lane 0x8bf570 call 0x3dde10 at 0x8bf714 (group policy)
+pin build_lanes_8aff80_filter_block  0x8b0240  len=0x40  status=proposed  -- pin 0x40 bytes around BuildLanes CollectWaypoints 0x8aff80 call 0x8b04f0 at 0x8b0276 (group policy)
+pin build_lanes_8b38b0_map_block  0x8b3a37  len=0x279  status=proposed  -- pin 0x279 bytes around BuildLanes 0x8b38b0 calls 0x8b04f0 at 0x8b3a3f/0x8b3a4c and 0x966d90 at 0x8b3aca/0x8b3bce/0x8b3c9a (group policy)
+pin build_lanes_8b4140_filter_block  0x8b45d0  len=0x40  status=proposed  -- pin 0x40 bytes around BuildLanes 0x8b4140 calls 0x8b04f0 at 0x8b45eb/0x8b45f7 (group policy)
+function waypoint_tree_alloc  0xd03d0  pin=0x100  status=proposed  -- node allocator for BuildLanes 0x8b38b0 waypoint map (group policy)
+function waypoint_tree_construct  0x96aa80  pin=0xb0  status=proposed  -- node value constructor for BuildLanes 0x8b38b0 waypoint map (group policy)
+pin rbtree_rebalance  0xb32e0  len=0x60  status=proposed  -- red-black tree insert rebalance leaf for BuildLanes 0x8b38b0 waypoint map (group policy)
+function waypoint_tree_emplace  0x966d90  pin=0x60  status=proposed  -- BuildLanes 0x8b38b0 waypoint map emplace (group policy)
 function ship_update_filters  0x8c0180  status=proposed  -- pin 0x2cf bytes from 0x8c0180 (group traffic_pass)
 function make_real_ship  0x8bfb40  pin=0  status=proposed  -- makes a mass traffic member a real ship, from the reuse cache (comment only)
 function draw  0xfb36d0  pin=0  status=proposed  -- the draw the traffic pass stub replaces (original target of call 53)
@@ -341,6 +348,14 @@ site build_lanes_transform9_site  0x8b044e  kind=call  target=0x3dde10  status=p
 site build_lanes_transform10_site  0x8b399c  kind=call  target=0x3dde10  status=proposed  -- call 88: e8 call of 0x3dde10 in BuildLanes callee 0x8b38b0, group policy
 site network_transform_site  0x8bd61e  kind=call  target=0x3dde10  status=proposed  -- call 89: e8 call of 0x3dde10 in MassTraffic network 0x8bd540, group policy
 site ship_lane_transform_site  0x8bf714  kind=call  target=0x3dde10  status=proposed  -- call 90: e8 call of 0x3dde10 in MassTraffic ship-lane 0x8bf570, group policy
+site build_lanes_wp_filter0_site  0x8b0276  kind=call  target=0x8b04f0  status=proposed  -- call 91: e8 call of 0x8b04f0 in BuildLanes CollectWaypoints 0x8aff80, group policy
+site build_lanes_wp_filter1_site  0x8b3a3f  kind=call  target=0x8b04f0  status=proposed  -- call 92: e8 call of 0x8b04f0 in BuildLanes 0x8b38b0 (out-waypoints), group policy
+site build_lanes_wp_filter2_site  0x8b3a4c  kind=call  target=0x8b04f0  status=proposed  -- call 93: e8 call of 0x8b04f0 in BuildLanes 0x8b38b0 (in-waypoints), group policy
+site build_lanes_wp_filter3_site  0x8b45eb  kind=call  target=0x8b04f0  status=proposed  -- call 94: e8 call of 0x8b04f0 in BuildLanes 0x8b4140 (wp-vec A), group policy
+site build_lanes_wp_filter4_site  0x8b45f7  kind=call  target=0x8b04f0  status=proposed  -- call 95: e8 call of 0x8b04f0 in BuildLanes 0x8b4140 (wp-vec B), group policy
+site build_lanes_wp_emplace1_site  0x8b3aca  kind=call  target=0x966d90  status=proposed  -- call 96: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (in-map), group policy
+site build_lanes_wp_emplace2_site  0x8b3bce  kind=call  target=0x966d90  status=proposed  -- call 97: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map insert), group policy
+site build_lanes_wp_emplace3_site  0x8b3c9a  kind=call  target=0x966d90  status=proposed  -- call 98: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map lookup), group policy
 global ship_cache  0x2f5f190  status=verified  -- reuse cache tree, macro to ship (comment only)
 global lock  0x3949b28  status=audited  -- the lock of the mass traffic
 

@@ -232,7 +232,15 @@ static void *rc_stub_target(unsigned i) {
                                      (void *)rc_traffic_rel12,
                                      (void *)rc_traffic_rel13,
                                      (void *)rc_traffic_rel14,
-                                     (void *)rc_traffic_rel15};
+                                     (void *)rc_traffic_rel15,
+                                     (void *)rc_mt_wp_filter0,
+                                     (void *)rc_mt_wp_filter1,
+                                     (void *)rc_mt_wp_filter2,
+                                     (void *)rc_mt_wp_filter3,
+                                     (void *)rc_mt_wp_filter4,
+                                     (void *)rc_mt_wp_emplace0,
+                                     (void *)rc_mt_wp_emplace1,
+                                     (void *)rc_mt_wp_emplace2};
     return i < RC_CALLS ? targets[i] : NULL;
 }
 /* Bytes before the stub's jump: the call's move, if any. */

@@ -6,11 +6,13 @@ use x4::Address;
 use x4::data::traffic_object;
 
 use super::c_api::{
-    build_dump, call_native_activate, call_native_collect, pick_rows_ticks, stub_count, thread_word,
+    build_dump, call_native_activate, call_native_collect, pick_rows_ticks, policy, stub_count, thread_word,
 };
 use super::object_standin_resolve::object_two;
 use super::pick_rows_log::{Extra, note};
+use super::traffic_camera_resolve::sort_components;
 use super::types::{call, object};
+use super::world_watch::world_gone;
 
 /// The policy row's sites of the three switch-on calls (pass, update a, update b).
 const ACTIVATE_ROWS: [u32; 3] = [0x105, 0x106, 0x107];
@@ -46,10 +48,13 @@ pub fn activate(which: u32, traffic: Address) {
     }
 }
 
-/// The lane build's collection (call 17): X4's answer, then a row with the count it found.
+/// The lane build's collection (call 17): X4's answer, deterministic RuntimeID sort, then a diagnostic row.
 pub fn collect(traffic: Address, vector: Address) -> Address {
     stub_count(call::COLLECT);
     let answer = call_native_collect(traffic, vector);
+    if policy() != 0 && !world_gone() && !vector.is_null() {
+        sort_components(vector);
+    }
     if pick_rows_ticks() != 0 && !traffic.is_null() && !vector.is_null() {
         let begin = vector.load_plain::<u64>();
         let end = vector.offset(VECTOR_END).load_plain::<u64>();

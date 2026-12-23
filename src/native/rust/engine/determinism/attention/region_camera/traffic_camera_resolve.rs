@@ -4,20 +4,22 @@
 //! simulation's transforms (and the MoveWorker's latched pose copy for view points), never from published component
 //! view caches; for any other camera or when policy is off, X4 answers. X4's traffic pass threads call them through
 //! the call stubs.
-use x4::data::{camera, class_id};
+use core::cmp::Ordering as CmpOrdering;
+use x4::data::{camera, class_id, component};
 use x4::{Address, Ordering};
 
 use super::ancestors_find::ancestor;
 use super::c_api::{
-    call_native_lane_camera, call_native_traffic_rel, call_native_zone_test, k_cameras, page,
-    pick_rows_ticks, policy, stub_count, view_sector,
+    call_mt_rbtree_rebalance, call_mt_wp_alloc, call_mt_wp_construct, call_native_lane_camera,
+    call_native_mt_wp_emplace, call_native_mt_wp_filter, call_native_traffic_rel, call_native_zone_test,
+    k_cameras, page, pick_rows_ticks, policy, stub_count, view_sector,
 };
 use super::object_standin_resolve::k_cluster_of;
 use super::pick_rows_log::{Extra, note};
 use super::state::STATE;
 use super::transform_compute::{forward, relative};
 use super::transform_get::{thread_time, transform_in};
-use super::types::{CAMERA_SIZE, STANDINS, call, object};
+use super::types::{CAMERA_SIZE, MtEmplaceResult, STANDINS, call, object};
 use super::world_watch::world_gone;
 
 /// The policy row's site of the zone test.
@@ -162,6 +164,220 @@ pub fn traffic_relative(stub: u32, a: Address, out: Address, b: Address, flag: u
     call_native_traffic_rel(stub, a, out, b, flag)
 }
 
+/// Stride of X4's BuildLanes `Waypoint` struct (`Component*`, `WaypointDef*`, `u32 idx`, pad, `PosRot`).
+const WP_SIZE: usize = 0x60;
+
+/// Component RuntimeID at +0x8 (0 when NULL).
+fn comp_id(comp: Address) -> u64 {
+    if comp.is_null() { 0 } else { comp.offset(component::RUNTIME_ID.offset).load_plain::<u64>() }
+}
+
+/// Deterministic Component* order by RuntimeID (raw address tie-break only when both IDs are 0).
+fn comp_less(a: Address, b: Address) -> bool {
+    let a_id = comp_id(a);
+    let b_id = comp_id(b);
+    if a_id != b_id { a_id < b_id } else { a_id == 0 && a.value() < b.value() }
+}
+
+/// Restore the max-heap invariant for a component-pointer slice at `root`.
+fn comp_sift(base: Address, mut root: usize, n: usize) {
+    loop {
+        let mut child = root * 2 + 1;
+        if child >= n {
+            return;
+        }
+        if child + 1 < n {
+            let left = Address::new(base.offset(child * 8).load_plain::<usize>());
+            let right = Address::new(base.offset((child + 1) * 8).load_plain::<usize>());
+            if comp_less(left, right) {
+                child += 1;
+            }
+        }
+        let r_val = Address::new(base.offset(root * 8).load_plain::<usize>());
+        let c_val = Address::new(base.offset(child * 8).load_plain::<usize>());
+        if !comp_less(r_val, c_val) {
+            return;
+        }
+        base.offset(root * 8).store_plain(c_val.value());
+        base.offset(child * 8).store_plain(r_val.value());
+        root = child;
+    }
+}
+
+/// In-place heapsort of `std::vector<RefPtr<Component>>` by `Component->RuntimeID` (zero allocation).
+pub fn sort_components(vector: Address) {
+    let begin = vector.load_plain::<usize>();
+    let end = vector.offset(8).load_plain::<usize>();
+    if begin == 0 || end <= begin || ((end - begin) & 7) != 0 {
+        return;
+    }
+    let n = (end - begin) / 8;
+    if n <= 1 {
+        return;
+    }
+    let base = Address::new(begin);
+    for i in (1..=n / 2).rev() {
+        comp_sift(base, i - 1, n);
+    }
+    for m in (2..=n).rev() {
+        let first = base.load_plain::<usize>();
+        let last = base.offset((m - 1) * 8).load_plain::<usize>();
+        base.store_plain(last);
+        base.offset((m - 1) * 8).store_plain(first);
+        comp_sift(base, 0, m - 1);
+    }
+}
+
+/// Deterministic Waypoint comparator: `(Component->RuntimeID, WaypointDef*, idx)`.
+fn wp_cmp(a: Address, b: Address) -> CmpOrdering {
+    let a_comp = Address::new(a.load_plain::<usize>());
+    let b_comp = Address::new(b.load_plain::<usize>());
+    let a_id = comp_id(a_comp);
+    let b_id = comp_id(b_comp);
+    if a_id != b_id {
+        return a_id.cmp(&b_id);
+    }
+    if a_id == 0 && a_comp != b_comp {
+        return a_comp.value().cmp(&b_comp.value());
+    }
+    let a_def = a.offset(0x08).load_plain::<usize>();
+    let b_def = b.offset(0x08).load_plain::<usize>();
+    if a_def != b_def {
+        return a_def.cmp(&b_def);
+    }
+    let a_idx = a.offset(0x10).load_plain::<u32>();
+    let b_idx = b.offset(0x10).load_plain::<u32>();
+    a_idx.cmp(&b_idx)
+}
+
+/// Swap two `0x60`-byte waypoint entries in place.
+fn wp_swap(a: Address, b: Address) {
+    let va = a.load_plain::<[u8; WP_SIZE]>();
+    let vb = b.load_plain::<[u8; WP_SIZE]>();
+    a.store_plain(vb);
+    b.store_plain(va);
+}
+
+/// Restore the max-heap invariant for a `0x60`-byte waypoint slice at `root`.
+fn wp_sift(base: Address, mut root: usize, n: usize) {
+    loop {
+        let mut child = root * 2 + 1;
+        if child >= n {
+            return;
+        }
+        if child + 1 < n
+            && wp_cmp(base.offset(child * WP_SIZE), base.offset((child + 1) * WP_SIZE)) == CmpOrdering::Less
+        {
+            child += 1;
+        }
+        if wp_cmp(base.offset(root * WP_SIZE), base.offset(child * WP_SIZE)) != CmpOrdering::Less {
+            return;
+        }
+        wp_swap(base.offset(root * WP_SIZE), base.offset(child * WP_SIZE));
+        root = child;
+    }
+}
+
+/// In-place heapsort of `std::vector<Waypoint>` (stride `0x60`) by `(Component->RuntimeID, WaypointDef*, idx)`.
+pub fn sort_waypoints(wp_vec: Address) {
+    let begin = wp_vec.load_plain::<usize>();
+    let end = wp_vec.offset(8).load_plain::<usize>();
+    if begin == 0 || end <= begin || ((end - begin) % WP_SIZE) != 0 {
+        return;
+    }
+    let n = (end - begin) / WP_SIZE;
+    if n <= 1 {
+        return;
+    }
+    let base = Address::new(begin);
+    for i in (1..=n / 2).rev() {
+        wp_sift(base, i - 1, n);
+    }
+    for m in (2..=n).rev() {
+        wp_swap(base, base.offset((m - 1) * WP_SIZE));
+        wp_sift(base, 0, m - 1);
+    }
+}
+
+/// BuildLanes 0x8b04f0 waypoint filter calls (calls 91..95): run native filter then sort deterministically.
+pub fn mt_wp_filter(stub: u32, traffic: Address, wp_vec: Address) {
+    stub_count(stub);
+    call_native_mt_wp_filter(stub, traffic, wp_vec);
+    if policy() != 0 && !world_gone() && !wp_vec.is_null() {
+        sort_waypoints(wp_vec);
+    }
+}
+
+/// BuildLanes 0x8b38b0 waypoint RB-tree emplace (calls 96..98 -> 0x966d90) using native helpers,
+/// ordered by `(Component->RuntimeID, WaypointDef*, idx)` instead of raw `Component*` heap address.
+pub fn mt_wp_emplace(
+    stub: u32,
+    tree: Address,
+    out: *mut MtEmplaceResult,
+    hint: Address,
+    wp: Address,
+) -> *mut MtEmplaceResult {
+    stub_count(stub);
+    if policy() == 0 || world_gone() || tree.is_null() || out.is_null() || wp.is_null() {
+        return call_native_mt_wp_emplace(stub, tree, out, hint, wp);
+    }
+    let out_addr = Address::new(out as usize);
+    let mut cur = Address::new(tree.offset(0x08).load_plain::<usize>());
+    if cur.is_null() {
+        let n = call_mt_wp_alloc(tree);
+        tree.offset(0x08).store_plain(n.value());
+        tree.offset(0x20).store_plain(n.value());
+        n.offset(0x00).store_plain(tree.value());
+        call_mt_wp_construct(n.offset(0x20), wp);
+        tree.offset(0x28).store_plain(1u64);
+        n.offset(0x18).store_plain(1u32);
+        out_addr.store_plain(n.value());
+        out_addr.offset(8).store_plain(1u8);
+        return out;
+    }
+    let n = loop {
+        match wp_cmp(wp, cur.offset(0x20)) {
+            CmpOrdering::Less => {
+                let left = Address::new(cur.offset(0x08).load_plain::<usize>());
+                if !left.is_null() {
+                    cur = left;
+                    continue;
+                }
+                let node = call_mt_wp_alloc(tree);
+                cur.offset(0x08).store_plain(node.value());
+                node.offset(0x00).store_plain(cur.value());
+                if Address::new(tree.offset(0x20).load_plain::<usize>()) == cur {
+                    tree.offset(0x20).store_plain(node.value());
+                }
+                break node;
+            }
+            CmpOrdering::Greater => {
+                let right = Address::new(cur.offset(0x10).load_plain::<usize>());
+                if !right.is_null() {
+                    cur = right;
+                    continue;
+                }
+                let node = call_mt_wp_alloc(tree);
+                cur.offset(0x10).store_plain(node.value());
+                node.offset(0x00).store_plain(cur.value());
+                break node;
+            }
+            CmpOrdering::Equal => {
+                out_addr.store_plain(cur.value());
+                out_addr.offset(8).store_plain(0u8);
+                return out;
+            }
+        }
+    };
+    out_addr.store_plain(n.value());
+    out_addr.offset(8).store_plain(1u8);
+    call_mt_wp_construct(n.offset(0x20), wp);
+    let count = tree.offset(0x28).load_plain::<u64>();
+    tree.offset(0x28).store_plain(count + 1);
+    call_mt_rbtree_rebalance(n);
+    out
+}
+
 /// C's `rc_pick_rows_ticks && camera`: rows are kept and a camera was asked about.
 fn rows_open_for(standin: Address) -> bool {
     pick_rows_ticks() != 0 && !standin.is_null()
@@ -220,5 +436,51 @@ mod tests {
         let out = compose_relative(&member_in, &owner_ta, &zone_tb);
         // Member in cluster: (1000, 15, 0) with owner rotation; in zone: (15, 0, 0) with identity rotation.
         assert_eq!(out, [15.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    }
+
+    /// Sorting components and waypoints orders by Component->RuntimeID regardless of heap address order.
+    #[test]
+    fn sort_components_and_waypoints_ignore_heap_address_order() {
+        use super::{WP_SIZE, sort_components, sort_waypoints, wp_cmp};
+        use core::cmp::Ordering;
+
+        // Allocate three fake components in ascending address order, but assign descending RuntimeIDs.
+        #[repr(align(16))]
+        struct FakeComp {
+            _pad: u64,
+            _id: u64,
+        }
+        let c_hi = FakeComp { _pad: 0, _id: 300 };
+        let c_lo = FakeComp { _pad: 0, _id: 100 };
+        let c_mid = FakeComp { _pad: 0, _id: 200 };
+        let p_hi = (&c_hi as *const FakeComp) as usize;
+        let p_lo = (&c_lo as *const FakeComp) as usize;
+        let p_mid = (&c_mid as *const FakeComp) as usize;
+
+        // Component vector sort orders by RuntimeID (100, 200, 300).
+        let mut ptrs = [p_hi, p_mid, p_lo];
+        let ptrs_start = ptrs.as_mut_ptr() as usize;
+        let mut vec = [ptrs_start, ptrs_start + 3 * core::mem::size_of::<usize>()];
+        sort_components(Address::new(vec.as_mut_ptr() as usize));
+        assert_eq!(ptrs, [p_lo, p_mid, p_hi]);
+
+        // Waypoint vector sort orders by (RuntimeID, def, idx) and preserves payload bytes.
+        let mut wps = [[0u8; WP_SIZE]; 4];
+        let fill = |slot: &mut [u8; WP_SIZE], comp: usize, def: usize, idx: u32, tag: u8| {
+            slot[0..8].copy_from_slice(&comp.to_ne_bytes());
+            slot[8..16].copy_from_slice(&def.to_ne_bytes());
+            slot[16..20].copy_from_slice(&idx.to_ne_bytes());
+            slot[0x20] = tag;
+        };
+        fill(&mut wps[0], p_hi, 0x1000, 0, 4);
+        fill(&mut wps[1], p_lo, 0x2000, 2, 2);
+        fill(&mut wps[2], p_mid, 0x1000, 0, 3);
+        fill(&mut wps[3], p_lo, 0x2000, 1, 1);
+
+        let wps_start = wps.as_mut_ptr() as usize;
+        let mut wp_vec = [wps_start, wps_start + 4 * WP_SIZE];
+        sort_waypoints(Address::new(wp_vec.as_mut_ptr() as usize));
+        assert_eq!([wps[0][0x20], wps[1][0x20], wps[2][0x20], wps[3][0x20]], [1, 2, 3, 4]);
+        assert_eq!(wp_cmp(Address::new(wps[0].as_ptr() as usize), Address::new(wps[0].as_ptr() as usize)), Ordering::Equal);
     }
 }
