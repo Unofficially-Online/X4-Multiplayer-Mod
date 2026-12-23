@@ -265,6 +265,17 @@ static void test_head_own(void) {
         assert(hown_status(row, sizeof(row)) && strstr(row, " head=- "));
     }
     test_hown_at = test_hown_universe;
+    /* A link with a zeroed vtable on the camera chain stops hown_heads safely instead of faulting. */
+    {
+        unsigned char dead_link[0xa0];
+        memset(dead_link, 0, sizeof(dead_link));
+        unsigned char *dead_ptr = dead_link;
+        memcpy(test_hown_camera + HOWN_CHAIN, &dead_ptr, 8);
+        hown_mode = HOWN_ON;
+        test_hown_end(c1);
+        hown_drop();
+        memset(test_hown_camera + HOWN_CHAIN, 0, 8);
+    }
     /* Arming refuses an unknown mode and a late call. */
     {
         const int installed = hown_installed;

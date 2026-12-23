@@ -175,6 +175,9 @@ pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
     } else {
         None
     };
+    // Retire already-finished movement controllers on player_camera synchronously on MoveWorker before
+    // launching GameRender on a helper thread (GitHub #43 defense-in-depth alongside camera_guard).
+    let _ = crate::perf::camera_guard::age_player_camera();
     context.word = STATE.word.get();
     ISSUED.fetch_add(1, Ordering::Relaxed);
     Some(Call {

@@ -1,7 +1,7 @@
 //! The X4 bytes the split relies on, and the other mod that would change what slot 10 draws (C's render_rng_pins,
 //! render_rng_foreign_patch).
 use x4::data::{camera, game_client, game_render, move_worker, random, universe_id_map};
-use x4::{image, os, require};
+use x4::{Address, image, os, require};
 
 /// The framediet DLL, which wraps this entry (rng_split) and the camera context entries (C's
 /// L"x4lan_framediet_64.dll"); its skips would change what slot 10 draws and allocates.
@@ -21,9 +21,14 @@ const fn wide<const N: usize>(text: &[u8; N]) -> [u16; N] {
 /// X4's own bytes, in C's order: GameRender's Move, GameClient's render, Camera's render, the generator's step,
 /// AutoIDMap's insert count and the VBI dispatch (slots 0..16 in index order).
 pub fn pins() -> bool {
+    let camera_render_ok = crate::perf::camera_guard::pin_view(
+        Address::new(image::base() as usize),
+        &camera::proposed::pin::RENDER_START,
+    )
+    .unwrap_or_else(|| require::pin_ok(&camera::proposed::pin::RENDER_START));
     require::pin_ok(&game_render::proposed::pin::MOVE_121C1F0)
         && require::pin_ok(&game_client::proposed::pin::RENDER_WHOLE)
-        && require::pin_ok(&camera::proposed::pin::RENDER_START)
+        && camera_render_ok
         && require::pin_ok(&random::proposed::pin::FLOAT_RANGE_WHOLE)
         && require::pin_ok(&universe_id_map::proposed::pin::INSERT_AT_SLOT_COUNT)
         && require::pin_ok(&move_worker::proposed::pin::RUN_VBI_DISPATCH)

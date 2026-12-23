@@ -48,10 +48,10 @@ pub fn reset() {
 
 /// Enter `pilot_walk_camera` on a SCOPE-serialized presentation helper thread.
 pub(crate) fn helper_enter(camera: Address, walking: bool) {
-    chain_set::enter(camera, || walking);
+    crate::perf::camera_guard::locked(|| chain_set::enter(camera, || walking));
 }
 
 /// Leave `pilot_walk_camera` on a helper thread via CAS restore (skipping frame-thread shake ageing).
 pub(crate) fn helper_leave() {
-    chain_restore::leave_without_age();
+    crate::perf::camera_guard::locked(chain_restore::leave_without_age);
 }
