@@ -7,8 +7,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hudev_ok), int), "c_api.r
 _Static_assert(_Generic(&(hudev_ok), volatile int *: 1, default: 0) == 0, "c_api.rs state hudev_ok: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudev_why), const char *), "c_api.rs state hudev_why: not the C type");
 _Static_assert(_Generic(&(hudev_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state hudev_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(hudev_raised), uint64_t[4]), "c_api.rs state hudev_raised: not the C type");
-_Static_assert(_Generic(&(hudev_raised), volatile uint64_t (*)[4]: 1, default: 0) == 0, "c_api.rs state hudev_raised: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hudev_raised), uint64_t[6]), "c_api.rs state hudev_raised: not the C type");
+_Static_assert(_Generic(&(hudev_raised), volatile uint64_t (*)[6]: 1, default: 0) == 0, "c_api.rs state hudev_raised: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudev_refused), uint64_t), "c_api.rs state hudev_refused: not the C type");
 _Static_assert(_Generic(&(hudev_refused), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state hudev_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudev_own_slot_test), int (*)(void)), "c_api.rs state hudev_own_slot_test: not the C type");

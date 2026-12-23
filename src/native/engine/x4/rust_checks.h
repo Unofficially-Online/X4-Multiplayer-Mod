@@ -1685,6 +1685,8 @@ int64_t x4hudev_const_HUDEV_MISSION_PIN_COUNT(void);
 int64_t x4hudev_const_HUDEV_KINDS(void);
 int64_t x4hudev_const_HUDEV_WEAPONS(void);
 int64_t x4hudev_const_HUDEV_SHIP(void);
+int64_t x4hudev_const_HUDEV_FLIGHT_STARTED(void);
+int64_t x4hudev_const_HUDEV_FLIGHT_STOPPED(void);
 int64_t x4hudev_const_HUDEV_UI(void);
 int64_t x4hudev_const_HUDEV_UI_CELL(void);
 int64_t x4hudev_const_HUDEV_HINT_SIZE(void);
@@ -22086,6 +22088,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4hudev_const_HUDEV_SHIP() != X4_RUST_CONST_BITS(HUDEV_SHIP)) {
         printf("rust shells: presentation/ui/hud_events: HUDEV_SHIP differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4hudev_const_HUDEV_FLIGHT_STARTED() != X4_RUST_CONST_BITS(HUDEV_FLIGHT_STARTED)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_FLIGHT_STARTED differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4hudev_const_HUDEV_FLIGHT_STOPPED() != X4_RUST_CONST_BITS(HUDEV_FLIGHT_STOPPED)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_FLIGHT_STOPPED differs from C's\n");
         abort();
     }
     ++checked;

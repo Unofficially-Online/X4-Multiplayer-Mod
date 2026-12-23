@@ -1754,7 +1754,11 @@ static void test_pilot_slots_post(void) {
 }
 /* The HUD's flight control events (phud_*): X4's two dispatch functions and the UI listeners' typed handlers as far as
  * the module sees them. */
-static unsigned test_phud_passed[2], test_phud_handled[2];
+static unsigned test_phud_passed[2], test_phud_handled[2], test_phud_fallback_hits[2];
+static int test_phud_fallback(unsigned which) {
+    ++test_phud_fallback_hits[which ? 1 : 0];
+    return 1;
+}
 static void test_phud_pass_started(void *e, void *l, void *s, double t) {
     (void)e;
     (void)l;
@@ -4763,6 +4767,50 @@ static void test_pilot_slots(void) {
         *(void **)ui_started = plain;
         phud_edge(2, 1, 5.0);
         assert(test_phud_handled[1] == 1 && !phud_listeners[1][0]); /* gone: dropped */
+        /* Fallback when no listener was ever noted (R-UWGA: Player 1 never triggered flightControlStarted)
+         * or after a UI reload dropped the old listener: queues the named Lua event on X4's UI controller. */
+        memset(phud_listeners, 0, sizeof(phud_listeners));
+        memset(test_phud_fallback_hits, 0, sizeof(test_phud_fallback_hits));
+        phud_fallback_test = test_phud_fallback;
+        phud_delivered = 0;
+        phud_recent_n = 0;
+        phud_edge(2, 1, 6.0);
+        assert(test_phud_fallback_hits[1] == 1 && !test_phud_fallback_hits[0] && phud_delivered == 1 &&
+               phud_recent_n == 1 && phud_recent[0].which == 1);
+        phud_edge(2, 0, 7.0);
+        assert(test_phud_fallback_hits[1] == 1 && test_phud_fallback_hits[0] == 1 && phud_delivered == 2 &&
+               phud_recent_n == 2 && phud_recent[1].which == 0);
+        /* Valid noted listener takes precedence (no redundant fallback raise). */
+        *(void **)ui_started = region + PHUD_STARTED_UI;
+        phud_listeners[1][0] = ui_started;
+        phud_edge(2, 1, 8.0);
+        assert(test_phud_handled[1] == 2 && test_phud_fallback_hits[1] == 1 && phud_delivered == 3);
+        /* After a UI reload invalidates the noted listener, it is dropped and the fallback delivers. */
+        *(void **)ui_started = plain;
+        phud_edge(2, 1, 9.0);
+        assert(!phud_listeners[1][0] && test_phud_handled[1] == 2 && test_phud_fallback_hits[1] == 2 &&
+               phud_delivered == 4);
+        /* Off-UI-thread (simulation thread) fallback latches pending for ui_thread drain, and direct
+         * listener delivery clears any older latched pending state. */
+        phud_fallback_test = NULL;
+        phud_fallback_clear();
+        {
+            const DWORD saved_ui = ui_thread;
+            const int saved_active = stats.active;
+            stats.active = 1;
+            ui_thread = GetCurrentThreadId() + 1;
+            phud_edge(2, 1, 10.0);
+            assert(phud_fallback_pending == 2 && phud_delivered == 4);
+            phud_edge(2, 0, 11.0);
+            assert(phud_fallback_pending == 1 && phud_delivered == 4);
+            *(void **)ui_started = region + PHUD_STARTED_UI;
+            phud_listeners[1][0] = ui_started;
+            phud_edge(2, 1, 12.0);
+            assert(phud_fallback_pending == 0 && test_phud_handled[1] == 3 && phud_delivered == 5);
+            ui_thread = saved_ui;
+            stats.active = saved_active;
+        }
+        phud_fallback_clear();
         phud_original[0] = was0;
         phud_original[1] = was1;
         phud_installed = was_installed;

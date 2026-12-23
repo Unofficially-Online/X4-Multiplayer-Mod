@@ -43537,6 +43537,15 @@ X4_API void x4pslot_c_hud_recent_next(void);
 X4_API void x4pslot_c_hud_recent_next(void) {
     (void)++phud_recent_n;
 }
+X4_API int x4pslot_c_hud_fallback_raise(unsigned which);
+X4_API int x4pslot_c_hud_fallback_raise(unsigned which) {
+    (void)which;
+    return phud_fallback_raise(which);
+}
+X4_API void x4pslot_c_hud_fallback_clear(void);
+X4_API void x4pslot_c_hud_fallback_clear(void) {
+    phud_fallback_clear();
+}
 X4_API unsigned char *x4pslot_c_ctl_end_original(void);
 X4_API unsigned char *x4pslot_c_ctl_end_original(void) {
     return (unsigned char *)pslot_ctl_end_original;

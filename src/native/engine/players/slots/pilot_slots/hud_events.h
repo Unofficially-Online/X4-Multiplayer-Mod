@@ -8,7 +8,7 @@ static int phud_is_ui(unsigned which, void *listener) {
     return listener && pnat_base && read_local(listener, &vtable, 8) &&
            vtable == (void *)(X4B(pnat_base, (which ? PHUD_STARTED_UI : PHUD_STOPPED_UI)));
 }
-static void phud_call(unsigned which, void *listener, double now) {
+static int phud_call(unsigned which, void *listener, double now) {
     int fault = 0;
     __try {
         (*(phud_handler_fn **)listener)[which ? PHUD_STARTED_HANDLER : PHUD_STOPPED_HANDLER](listener, NULL,
@@ -18,9 +18,8 @@ static void phud_call(unsigned which, void *listener, double now) {
         fault = 1;
     }
     InterlockedIncrement64(fault ? &phud_faults : &phud_delivered);
-    phud_recent[phud_recent_n % PHUD_RECENT].which = which;
-    phud_recent[phud_recent_n % PHUD_RECENT].tick = stats.issued;
-    ++phud_recent_n;
+    phud_record_delivery(which);
+    return !fault;
 }
 static void phud_dispatch(unsigned which, void *event, void *listener, void *source, double time) {
     if (pstk_capture_slot >= 2 && phud_is_ui(which, listener)) {
@@ -57,11 +56,14 @@ static void phud_started(void *event, void *listener, void *source, double time)
 static void phud_stopped(void *event, void *listener, void *source, double time) {
     phud_dispatch(0, event, listener, source, time);
 }
-/* The noted listeners of one class get their own typed handler called. */
+/* The noted listeners of one class get their own typed handler called; when none is noted (Player 1
+ * never fired that class, or a UI reload dropped it), fall back to queuing the named Lua event on X4's
+ * UI controller so Client 2+'s center HUD (crosshair, boost bar, speed/hull bars) never stalls. */
 static void phud_deliver(unsigned which, double now) {
     if (!phud_installed) {
         return;
     }
+    unsigned delivered = 0;
     for (unsigned i = 0; i < PHUD_LISTENERS; i++) {
         void *listener = phud_listeners[which][i];
         if (!listener) {
@@ -71,7 +73,15 @@ static void phud_deliver(unsigned which, double now) {
             phud_listeners[which][i] = NULL;
             continue;
         } /* gone (a UI reload) */
-        phud_call(which, listener, now);
+        if (phud_call(which, listener, now)) {
+            ++delivered;
+        }
+    }
+    if (delivered) {
+        phud_fallback_clear();
+    } else if (phud_fallback_raise(which)) {
+        InterlockedIncrement64(&phud_delivered);
+        phud_record_delivery(which);
     }
 }
 /* This client's own slot's replayed SPACE edge (pilot_stock): its HUD's listeners of that class. */
@@ -95,6 +105,7 @@ static int phud_install(void) {
     phud_original[0] = (phud_dispatch_fn)(X4B(pnat_base, PHUD_STOPPED_DISPATCH));
     memset(phud_listeners, 0, sizeof(phud_listeners));
     phud_state = -1;
+    phud_fallback_clear();
     if (!pnat_swap8(X4B(pnat_base, PHUD_STARTED_EVENT) + PHUD_DISPATCH_SLOT, (void *)phud_original[1],
                     (void *)phud_started, 1)) {
         return 0;
@@ -120,5 +131,6 @@ static int phud_uninstall(void) {
     }
     phud_installed = 0;
     memset(phud_listeners, 0, sizeof(phud_listeners));
+    phud_fallback_clear();
     return 1;
 }

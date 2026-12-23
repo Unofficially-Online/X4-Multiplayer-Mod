@@ -75,9 +75,17 @@ fn is_ui(which: u32, listener: Address) -> bool {
         && listener.read::<Address>() == Some(native(ui_vtable(which)))
 }
 
+/// Record one delivery in the recent diagnostic ring.
+fn record_delivery(which: u32) {
+    let at = c_api::hud_recent_count();
+    c_api::hud_recent_which_set(at, which);
+    c_api::hud_recent_tick_set(at, c_api::issued());
+    c_api::hud_recent_next();
+}
+
 /// The listener's typed handler of this event class called; an access violation in it is counted, not
-/// passed on (C's phud_call); the delivery noted in the recent list.
-fn call(which: u32, listener: Address, now: f64) {
+/// passed on (C's phud_call); the delivery noted in the recent list. Returns true when it did not fault.
+fn call(which: u32, listener: Address, now: f64) -> bool {
     let slot = if which == STARTED {
         event_listener::slot::ON_FLIGHT_CONTROL_STARTED
     } else {
@@ -93,10 +101,8 @@ fn call(which: u32, listener: Address, now: f64) {
     } else {
         c_api::hud_delivered_add();
     }
-    let at = c_api::hud_recent_count();
-    c_api::hud_recent_which_set(at, which);
-    c_api::hud_recent_tick_set(at, c_api::issued());
-    c_api::hud_recent_next();
+    record_delivery(which);
+    !faulted
 }
 
 /// The event's source is the canonical player, by object or by its runtime ID (as X4 hands it on).
@@ -142,11 +148,13 @@ pub fn stopped(event: *mut c_void, listener: *mut c_void, source: *mut c_void, t
 }
 
 /// The noted listeners of one class get their own typed handler called; one that is no UI listener any more
-/// (a UI reload) is dropped (C's phud_deliver).
+/// (a UI reload) is dropped. When no listener succeeded (Player 1 never fired that class, or a UI reload
+/// dropped it), fall back to queuing the named Lua event on X4's UI controller (C's phud_deliver).
 fn deliver(which: u32, now: f64) {
     if c_api::hud_installed() == 0 {
         return;
     }
+    let mut delivered = 0u32;
     for i in 0..HUD_LISTENERS {
         let listener = c_api::hud_listener(which, i);
         if listener.is_null() {
@@ -156,7 +164,15 @@ fn deliver(which: u32, now: f64) {
             c_api::hud_listener_set(which, i, Address::NULL);
             continue;
         }
-        call(which, listener, now);
+        if call(which, listener, now) {
+            delivered += 1;
+        }
+    }
+    if delivered > 0 {
+        c_api::hud_fallback_clear();
+    } else if c_api::hud_fallback_raise(which) != 0 {
+        c_api::hud_delivered_add();
+        record_delivery(which);
     }
 }
 
@@ -190,6 +206,7 @@ pub fn install() -> bool {
     c_api::hud_original_set(0, native(dispatch_rva(0)));
     c_api::hud_listeners_clear();
     c_api::hud_state_set(-1);
+    c_api::hud_fallback_clear();
     if c_api::swap8(dispatch_entry(STARTED), c_api::hud_original(STARTED), wrapper(STARTED)) == 0 {
         return false;
     }
@@ -213,5 +230,6 @@ pub fn uninstall() -> bool {
     }
     c_api::hud_installed_set(0);
     c_api::hud_listeners_clear();
+    c_api::hud_fallback_clear();
     true
 }
