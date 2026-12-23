@@ -55,11 +55,24 @@ static void (*fnot_told_test)(unsigned k, unsigned char *event, double time);
 static void *fnot_owner_of(void *object) {
     return fnot_owner_test ? fnot_owner_test(object) : uitrade_owner(object);
 }
-/* Slot k (2..N) whose own company `owner` is (the owner of slot k's ship), 0 none. */
+/* Slot k (2..N) whose own company `owner` is (persistent company faction, pilot ship, or seated ship), 0 none. */
 static unsigned fnot_company(void *owner) {
-    for (unsigned k = 2; owner && k <= pilot_slot_count && k <= PILOT_SLOTS; k++) {
-        unsigned char *const ship = pilot_slots[k - 1].object;
+    if (!owner) {
+        return 0;
+    }
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        if (!fnot_owner_test) {
+            void *const faction = uitrade_slot_faction(k);
+            if (faction && faction == owner) {
+                return k;
+            }
+        }
+        unsigned char *const ship = k <= pilot_slot_count ? pilot_slots[k - 1].object : NULL;
         if (ship && fnot_owner_of(ship) == owner) {
+            return k;
+        }
+        unsigned char *const seat = pslots[k].ship;
+        if (seat && seat != ship && fnot_owner_of(seat) == owner) {
             return k;
         }
     }
@@ -195,17 +208,18 @@ static void fnot_post(unsigned p, unsigned char *source, unsigned char *event, d
         return;
     }
     const int entered = pstk_scope_slot == j ? 0 : pslot_enter(j);
+    int faction = 0;
     if (pstk_scope_slot == j) {
-        const int faction = mpp_faction_enter(j);
+        faction = mpp_faction_enter(j);
         pvehk_forward(j, event, time);
         InterlockedIncrement64(&fnot_forwarded);
-        if (faction) {
-            mpp_faction_leave(j);
-        }
     } else {
         InterlockedIncrement64(&fnot_unscoped);
     }
     fnot_x4_post(target, event, time, immediate);
+    if (faction) {
+        mpp_faction_leave(j);
+    }
     if (entered) {
         (void)pslot_leave(j);
     }

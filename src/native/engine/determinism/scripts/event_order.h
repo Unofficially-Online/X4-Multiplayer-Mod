@@ -378,6 +378,9 @@ static void event_order_deliver_with(event_order_deliver_fn native, unsigned cha
         if (scope && event_order_scope_leave) {
             event_order_scope_leave(scope);
         }
+        if (event_order_scope_after) {
+            event_order_scope_after(e.source, e.event, due);
+        }
     }
 }
 static void event_order_deliver(void *source, void *event, double time) {

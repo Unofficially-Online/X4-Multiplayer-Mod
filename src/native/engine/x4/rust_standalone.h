@@ -4723,6 +4723,12 @@ void x4eorder_c_saturated_at(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_EVENT_ORDER
+void x4eorder_c_scope_after(void);
+void x4eorder_c_scope_after(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_EVENT_ORDER
 void x4eorder_c_scope_enter(void);
 void x4eorder_c_scope_enter(void) {
     __builtin_trap();
@@ -5247,6 +5253,12 @@ void x4fnot_c_records_at(void) {
 #ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
 void x4fnot_c_seq_at(void);
 void x4fnot_c_seq_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
+void x4fnot_c_slot_faction(void);
+void x4fnot_c_slot_faction(void) {
     __builtin_trap();
 }
 #endif
@@ -48225,6 +48237,30 @@ void x4pdeath_c_taken_in(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_tele_fade_site(void);
 void x4pdeath_c_tele_fade_site(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_trade_faction_enter(void);
+void x4pdeath_c_trade_faction_enter(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_trade_faction_leave(void);
+void x4pdeath_c_trade_faction_leave(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_trade_player_faction(void);
+void x4pdeath_c_trade_player_faction(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_trade_slot_faction(void);
+void x4pdeath_c_trade_slot_faction(void) {
     __builtin_trap();
 }
 #endif

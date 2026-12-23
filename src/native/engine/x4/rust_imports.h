@@ -14624,6 +14624,11 @@ X4_API unsigned char *x4fnot_c_player_faction_cell(void);
 X4_API unsigned char *x4fnot_c_player_faction_cell(void) {
     return (unsigned char *)uitrade_player_faction();
 }
+X4_API unsigned char *x4fnot_c_slot_faction(unsigned k);
+X4_API unsigned char *x4fnot_c_slot_faction(unsigned k) {
+    (void)k;
+    return (unsigned char *)uitrade_slot_faction(k);
+}
 X4_API unsigned char *x4fnot_c_trade_owner(unsigned char *object);
 X4_API unsigned char *x4fnot_c_trade_owner(unsigned char *object) {
     (void)object;
@@ -54186,7 +54191,7 @@ X4_API void x4pdeath_c_events_pins(void) {
 X4_API void x4pdeath_c_deliver_scope_set(int on);
 X4_API void x4pdeath_c_deliver_scope_set(int on) {
     (void)on;
-    (void)(event_order_scope_enter = on ? pvehk_deliver_enter : NULL, event_order_scope_leave = on ? pvehk_deliver_leave : NULL, event_order_scope_forward = on ? pvehk_deliver_forward : NULL);
+    (void)(event_order_scope_enter = on ? pvehk_deliver_enter : NULL, event_order_scope_leave = on ? pvehk_deliver_leave : NULL, event_order_scope_forward = on ? pvehk_deliver_forward : NULL, event_order_scope_after = on ? pvehk_deliver_after : NULL);
 }
 X4_API void x4pdeath_c_enter_install(void);
 X4_API void x4pdeath_c_enter_install(void) {
@@ -55418,6 +55423,25 @@ X4_API void x4pdeath_c_event_forward(unsigned k, unsigned char *event, double ti
     (void)event;
     (void)time;
     pvehk_forward(k, event, time);
+}
+X4_API unsigned char *x4pdeath_c_trade_slot_faction(unsigned k);
+X4_API unsigned char *x4pdeath_c_trade_slot_faction(unsigned k) {
+    (void)k;
+    return (unsigned char *)uitrade_slot_faction(k);
+}
+X4_API unsigned char *x4pdeath_c_trade_player_faction(void);
+X4_API unsigned char *x4pdeath_c_trade_player_faction(void) {
+    return (unsigned char *)(uitrade_player_faction() ? *uitrade_player_faction() : NULL);
+}
+X4_API int x4pdeath_c_trade_faction_enter(unsigned k);
+X4_API int x4pdeath_c_trade_faction_enter(unsigned k) {
+    (void)k;
+    return mpp_faction_enter(k);
+}
+X4_API void x4pdeath_c_trade_faction_leave(unsigned k);
+X4_API void x4pdeath_c_trade_faction_leave(unsigned k) {
+    (void)k;
+    mpp_faction_leave(k);
 }
 X4_API void x4pdeath_c_event_flag(uint8_t flag);
 X4_API void x4pdeath_c_event_flag(uint8_t flag) {
@@ -57203,6 +57227,10 @@ X4_API unsigned char *x4eorder_c_scope_leave(void) {
 X4_API unsigned char *x4eorder_c_scope_forward(void);
 X4_API unsigned char *x4eorder_c_scope_forward(void) {
     return (unsigned char *)(void *)event_order_scope_forward;
+}
+X4_API unsigned char *x4eorder_c_scope_after(void);
+X4_API unsigned char *x4eorder_c_scope_after(void) {
+    return (unsigned char *)(void *)event_order_scope_after;
 }
 X4_API unsigned char *x4eorder_c_catch_up(void);
 X4_API unsigned char *x4eorder_c_catch_up(void) {

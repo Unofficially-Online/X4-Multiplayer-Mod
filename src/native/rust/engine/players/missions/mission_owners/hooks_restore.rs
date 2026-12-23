@@ -5,7 +5,9 @@ use x4::{image, patch};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{CREATE_SITES, REMOVE_NOTIFY_SITE, SCHED_SITES};
+use super::types::{
+    CREATE_SITES, FACTION_CONST_SITE, FACTION_EXPR_SITE, REMOVE_NOTIFY_SITE, SCHED_SITES,
+};
 
 /// The constructor's two call sites.
 const CREATE_RVAS: [u32; CREATE_SITES] =
@@ -27,9 +29,26 @@ fn remove_notify_uninstall() {
     }
 }
 
+/// Restore the constant-folded `faction.player` hooks (`Expression_Evaluate` and `Value_Evaluate`) if still ours.
+fn faction_literal_uninstall() {
+    if STATE.faction_expr_installed.get() != 0
+        && image::bytes_are(FACTION_EXPR_SITE, &STATE.faction_expr_patched.get())
+        && patch::write_code(image::address(FACTION_EXPR_SITE), &STATE.faction_expr_original.get())
+    {
+        STATE.faction_expr_installed.set(0);
+    }
+    if STATE.faction_const_installed.get() != 0
+        && image::bytes_are(FACTION_CONST_SITE, &STATE.faction_const_patched.get())
+        && patch::write_code(image::address(FACTION_CONST_SITE), &STATE.faction_const_original.get())
+    {
+        STATE.faction_const_installed.set(0);
+    }
+}
+
 /// X4's two calls back; false when one was not ours any more (mpp_hook_uninstall).
 pub fn hook_uninstall() -> bool {
     let mut ok = true;
+    faction_literal_uninstall();
     remove_notify_uninstall();
     for (i, &rva) in CREATE_RVAS.iter().enumerate() {
         if STATE.site_installed.at(i) != 0 {

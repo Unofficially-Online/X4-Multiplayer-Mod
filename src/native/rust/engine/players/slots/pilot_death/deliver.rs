@@ -1,11 +1,16 @@
 //! Deliver deferred events in the seated player's scope and keep events with only shared listeners.
 use x4::c::Opaque;
-use x4::data::{event_source, listener_entry::proposed};
+use x4::data::{cue, event_source, listener_entry::proposed};
+use x4::guard::{Filter, catch};
 use x4::{Address, CText, image};
 
-use super::c_api;
+use super::forward_calls::MAX;
 use super::state::STATE;
 use super::types::PLAYER_SLOTS;
+use super::{c_api, x4_needs};
+
+/// `U::TradeCompletedEvent::GetType()` (`0x1f2`).
+pub const TRADE_COMPLETED_TYPE: u32 = 0x1f2;
 
 /// A negative slot means its scope was open already and belongs to the caller.
 pub fn enter(source: Opaque) -> i32 {
@@ -49,6 +54,227 @@ pub fn forward(scope: i32, event: Opaque, time: f64) {
     }
 }
 
+/// Snapshot up to `MAX` listeners from a listener entry.
+fn snapshot(entry: Address, out: &mut [Address; MAX]) -> usize {
+    if entry.is_null() {
+        return 0;
+    }
+    let Some(mut at) = entry.offset(proposed::BEGIN).read::<Address>() else {
+        return 0;
+    };
+    let Some(end) = entry.offset(proposed::END).read::<Address>() else {
+        return 0;
+    };
+    if at.is_null() {
+        return 0;
+    }
+    let mut n = 0;
+    while at.value() < end.value() && n < MAX {
+        let Some(cue) = at.read::<Address>() else {
+            break;
+        };
+        out[n] = cue;
+        n += 1;
+        at = at.offset(8);
+    }
+    n
+}
+
+/// Whether `cue` is registered on `source` for `kind` (live: X4's check; test: scan the mock list).
+fn is_registered(source: Address, cue: Address, kind: u32) -> bool {
+    if source.is_null() || cue.is_null() {
+        return false;
+    }
+    if c_api::due_test() != 0 {
+        let mut list = [Address::NULL; MAX];
+        let n = snapshot(listeners(source, kind, 0), &mut list);
+        return list[..n].contains(&cue);
+    }
+    let at = image::address_in(c_api::native_base(), event_source::function::IS_LISTENER_REGISTERED.rva);
+    let check: extern "C" fn(Address, Address, u32) -> u8 = at.as_c_fn().expect("listener check");
+    check(source, cue, kind) != 0
+}
+
+/// True when `slot` shares the canonical player faction (co-op mode), false in split-company mode.
+fn slot_is_coop(slot: u32) -> bool {
+    if slot == 1 {
+        return true;
+    }
+    if !(2..=PLAYER_SLOTS).contains(&slot) {
+        return false;
+    }
+    if let Some(test) = STATE.trade_coop_test.get() {
+        return test(slot) != 0;
+    }
+    if c_api::due_test() != 0 {
+        return false;
+    }
+    let p1_faction = if c_api::scope_slot() == 0 {
+        c_api::trade_player_faction()
+    } else {
+        c_api::trade_slot_faction(1)
+    };
+    let slot_faction = c_api::trade_slot_faction(slot);
+    !p1_faction.is_null() && !slot_faction.is_null() && slot_faction == p1_faction
+}
+
+/// Pure decision helper for unit tests: whether `source_slot`'s trade should fan out to `target_slot`.
+#[cfg(test)]
+fn should_fan_out_trade(source_slot: u32, target_slot: u32, source_coop: bool, target_coop: bool) -> bool {
+    source_slot != 0 && target_slot != 0 && source_slot != target_slot && source_coop && target_coop
+}
+
+/// Check if `source` has at least one cue eligible under `(only_owner, skip_on)`.
+fn has_matching_trade_listener(source: Address, only_owner: u32, skip_on: Address) -> bool {
+    let mut list = [Address::NULL; MAX];
+    let n = snapshot(listeners(source, TRADE_COMPLETED_TYPE, 0), &mut list);
+    let cue_vt = image::address_in(c_api::native_base(), cue::global::VTABLE.rva);
+    let testing = c_api::owner_test() != 0;
+    for &c in &list[..n] {
+        if c.is_null() || !is_registered(source, c, TRADE_COMPLETED_TYPE) {
+            continue;
+        }
+        if c.read::<Address>() != Some(cue_vt) {
+            continue;
+        }
+        if !skip_on.is_null() && is_registered(skip_on, c, TRADE_COMPLETED_TYPE) {
+            continue;
+        }
+        if only_owner != 0 {
+            if !testing {
+                c_api::once_check(c);
+            }
+            if c_api::cue_owner(c) != only_owner {
+                continue;
+            }
+        }
+        return true;
+    }
+    false
+}
+
+/// Notify matching `TradeCompletedEvent` listeners from `source`, delivering with event source `target`.
+fn notify_trade_listeners(
+    source: Address,
+    target: Address,
+    event: Address,
+    due: f64,
+    only_owner: u32,
+    skip_on: Address,
+) {
+    let mut list = [Address::NULL; MAX];
+    let n = snapshot(listeners(source, TRADE_COMPLETED_TYPE, 0), &mut list);
+    if n == 0 {
+        return;
+    }
+    let cue_vt = image::address_in(c_api::native_base(), cue::global::VTABLE.rva);
+    let testing = c_api::owner_test() != 0;
+    for &c in &list[..n] {
+        if c.is_null() || !is_registered(source, c, TRADE_COMPLETED_TYPE) {
+            continue;
+        }
+        if c.read::<Address>() != Some(cue_vt) {
+            continue;
+        }
+        if !skip_on.is_null() && is_registered(skip_on, c, TRADE_COMPLETED_TYPE) {
+            continue;
+        }
+        if only_owner != 0 {
+            if !testing {
+                c_api::once_check(c);
+            }
+            if c_api::cue_owner(c) != only_owner {
+                continue;
+            }
+        }
+        x4_needs::notify(cue_vt, c, target, due, TRADE_COMPLETED_TYPE, event);
+    }
+}
+
+/// Run `f` inside slot `k`'s scope and faction (live), or directly in mock listener tests.
+fn with_slot_scope(k: u32, f: impl FnOnce()) {
+    if c_api::due_test() != 0 {
+        f();
+        return;
+    }
+    let entered = c_api::scope_slot() != k && c_api::scope_enter(k) != 0;
+    if c_api::scope_slot() == k {
+        let faction = c_api::trade_faction_enter(k) != 0;
+        f();
+        if faction {
+            c_api::trade_faction_leave(k);
+        }
+    }
+    if entered {
+        c_api::scope_leave(k);
+    }
+}
+
+/// Post-delivery hook for `U::TradeCompletedEvent` (`0x1f2`): recovers owned cues on `P_1`
+/// after continue/hot-join and fans out shared-company co-op trades without crossing companies.
+pub fn after(source: Opaque, event: Opaque, due: f64) {
+    let first = c_api::first_player();
+    if c_api::forward_on() == 0 || source.is_null() || event.is_null() || first.is_null() {
+        return;
+    }
+    let src = Address::new(source.value());
+    let source_slot = if src == first {
+        1
+    } else {
+        (2..=PLAYER_SLOTS).find(|&k| c_api::slot_player(k) == src).unwrap_or(0)
+    };
+    if source_slot == 0 {
+        return;
+    }
+    let ev = Address::new(event.value());
+    let _ = catch(Filter::AccessViolation, || {
+        let Some(table) = ev.read::<Address>().filter(|p| !p.is_null()) else {
+            return;
+        };
+        if x4_needs::event_type(table, ev) != TRADE_COMPLETED_TYPE {
+            return;
+        }
+        // Step A: continue / hot-join recovery — owned slot k >= 2 cue left on P_1 (both modes).
+        if source_slot >= 2
+            && c_api::seated(source_slot) != 0
+            && has_matching_trade_listener(first, source_slot, src)
+        {
+            with_slot_scope(source_slot, || {
+                notify_trade_listeners(first, src, ev, due, source_slot, src);
+            });
+        }
+        // Step B: co-op fan-out (never crosses split-company boundaries).
+        if !slot_is_coop(source_slot) {
+            return;
+        }
+        if source_slot >= 2 && has_matching_trade_listener(first, 1, Address::NULL) {
+            notify_trade_listeners(first, first, ev, due, 1, Address::NULL);
+        }
+        for m in 2..=PLAYER_SLOTS {
+            if m == source_slot || c_api::seated(m) == 0 || !slot_is_coop(m) {
+                continue;
+            }
+            let player_m = c_api::slot_player(m);
+            if player_m.is_null() {
+                continue;
+            }
+            let own_has = has_matching_trade_listener(player_m, 0, Address::NULL);
+            let p1_has = source_slot != 1 && has_matching_trade_listener(first, m, player_m);
+            if !own_has && !p1_has {
+                continue;
+            }
+            with_slot_scope(m, || {
+                if own_has {
+                    notify_trade_listeners(player_m, player_m, ev, due, 0, Address::NULL);
+                }
+                if p1_has {
+                    notify_trade_listeners(first, player_m, ev, due, m, player_m);
+                }
+            });
+        }
+    });
+}
+
 /// Missing and unreadable entries are empty, as are matching endpoints.
 pub fn empty(entry: Address) -> bool {
     if entry.is_null() {
@@ -85,11 +311,27 @@ fn batch(entry: Address) -> Address {
     fake
 }
 
-/// Force batching only for a seated player with no listeners when the first player has some.
+/// Force batching only for a seated player with no listeners when the first player has some,
+/// or for `P_1`'s `TradeCompletedEvent` when a seated co-op slot has listeners.
 pub fn lookup(source: Address, kind: u32, create: u8) -> Address {
     let entry = listeners(source, kind, create);
     let first = c_api::first_player();
-    if c_api::forward_on() == 0 || source.is_null() || first.is_null() || source == first {
+    if c_api::forward_on() == 0 || source.is_null() || first.is_null() {
+        return entry;
+    }
+    if source == first {
+        if kind == TRADE_COMPLETED_TYPE && empty(entry) {
+            for k in 2..=PLAYER_SLOTS {
+                let player = c_api::slot_player(k);
+                if !player.is_null()
+                    && c_api::seated(k) != 0
+                    && slot_is_coop(k)
+                    && !empty(listeners(player, kind, 0))
+                {
+                    return batch(entry);
+                }
+            }
+        }
         return entry;
     }
     for k in 2..=PLAYER_SLOTS {
@@ -124,5 +366,30 @@ pub fn install() {
 pub fn restore() {
     if c_api::due_installed() != 0 && c_api::due_unpatch() != 0 {
         c_api::due_set(0);
+    }
+}
+
+#[cfg(test)]
+mod trade_delivery_tests {
+    use super::should_fan_out_trade;
+
+    /// Verifies co-op trade fan-out runs only between distinct active co-op slots.
+    #[test]
+    fn coop_fans_out_between_distinct_coop_slots_only() {
+        assert!(should_fan_out_trade(1, 2, true, true));
+        assert!(should_fan_out_trade(2, 1, true, true));
+        assert!(should_fan_out_trade(2, 3, true, true));
+        assert!(!should_fan_out_trade(2, 2, true, true));
+        assert!(!should_fan_out_trade(0, 2, true, true));
+        assert!(!should_fan_out_trade(1, 0, true, true));
+    }
+
+    /// Verifies split-company mode never fans out trades across distinct player companies.
+    #[test]
+    fn split_company_never_crosses_between_slots() {
+        assert!(!should_fan_out_trade(1, 2, true, false));
+        assert!(!should_fan_out_trade(2, 1, false, true));
+        assert!(!should_fan_out_trade(2, 3, false, false));
+        assert!(!should_fan_out_trade(2, 3, false, true));
     }
 }

@@ -85,3 +85,11 @@ static void mpp_faction_leave(unsigned k) {
     mpp_faction_open = 0;
     mpp_faction_saved = mpp_faction_put = NULL;
 }
+/* Resolve a constant-folded faction.player literal pointer inside a split-company slot 2..N mission scope. */
+static uintptr_t mpp_faction_literal(uintptr_t value) {
+    if (value && mpp_faction_open >= 2 && mpp_faction_saved && mpp_faction_put &&
+        value == (uintptr_t)mpp_faction_saved && GetCurrentThreadId() == ui_thread) {
+        return (uintptr_t)mpp_faction_put;
+    }
+    return value;
+}

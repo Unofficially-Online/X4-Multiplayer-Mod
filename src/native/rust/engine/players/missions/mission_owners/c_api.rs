@@ -222,6 +222,8 @@ x4::c_api! {
         mpp_hook_why: CText = STATE.hook_why;
         mpp_remove_notify_installed: c_int = STATE.remove_notify_installed;
         mpp_remove_notify_held: Volatile<i64> = STATE.counts.remove_notify_held;
+        mpp_faction_expr_installed: c_int = STATE.faction_expr_installed;
+        mpp_faction_const_installed: c_int = STATE.faction_const_installed;
         mpp_faction_of: Option<extern "C" fn(c_uint) -> Opaque> = STATE.faction_of;
         mpp_faction_saved: Opaque = STATE.faction_saved;
         mpp_faction_put: Opaque = STATE.faction_put;
@@ -325,6 +327,7 @@ x4::c_api! {
         fn mpp_generate(k: c_uint) -> c_int = flag(offers_set::generate(k));
         fn mpp_faction_enter(k: c_uint) -> c_int = flag(faction_apply::faction_enter(k));
         fn mpp_faction_leave(k: c_uint) = faction_apply::faction_leave(k);
+        fn mpp_faction_literal(value: usize) -> usize = faction_apply::faction_literal(value);
         fn mpp_show_slot() -> c_uint = frames_resolve::show_slot();
         fn mpp_cmd_reset() = commands::reset();
         fn mpp_cmd_note(slot: c_uint, runtime: u64) = commands::note(slot, runtime);

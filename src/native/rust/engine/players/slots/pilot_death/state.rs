@@ -280,6 +280,8 @@ pub struct State {
     pub handovers: AtomicI64,
     /// Optional highway byte supplied by a handover test.
     pub handover_highway_test: Cell<Address>,
+    /// Optional co-op predicate for trade-completed delivery tests (`pvehk_trade_coop_test`).
+    pub trade_coop_test: Cell<Option<extern "C" fn(c_uint) -> c_int>>,
     /// C's pvehk_forward_on: a flag.
     pub forward_on: Cell<c_int>,
     /// C's pvehk_chains_on: a flag.
@@ -491,6 +493,7 @@ pub static STATE: State = State {
     handover_on: Cell::new(0),
     handovers: AtomicI64::new(0),
     handover_highway_test: Cell::new(Address::NULL),
+    trade_coop_test: Cell::new(None),
     forward_on: Cell::new(0),
     chains_on: Cell::new(0),
     forward_events: AtomicI64::new(0),

@@ -107,6 +107,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_delivered_inside), 
 _Static_assert(_Generic(&(pvehk_delivered_inside), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pvehk_delivered_inside: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_delivered_unseated), volatile int64_t), "c_api.rs state pvehk_delivered_unseated: not the C type");
 _Static_assert(_Generic(&(pvehk_delivered_unseated), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pvehk_delivered_unseated: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_trade_coop_test), int (*)(unsigned)), "c_api.rs state pvehk_trade_coop_test: not the C type");
+_Static_assert(_Generic(&(pvehk_trade_coop_test), int (*volatile (*))(unsigned): 1, default: 0) == 0, "c_api.rs state pvehk_trade_coop_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_due_fake), uint8_t[48]), "c_api.rs state pvehk_due_fake: not the C type");
 _Static_assert(_Generic(&(pvehk_due_fake), volatile uint8_t (*)[48]: 1, default: 0) == 0, "c_api.rs state pvehk_due_fake: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_due_patched), uint8_t[5]), "c_api.rs state pvehk_due_patched: not the C type");
@@ -498,6 +500,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_event_raw), void (u
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_deliver_enter), int (void *source)), "c_api.rs function pvehk_deliver_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_deliver_leave), void (int scope)), "c_api.rs function pvehk_deliver_leave: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_deliver_forward), void (int scope, void *event, double time)), "c_api.rs function pvehk_deliver_forward: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_deliver_after), void (void *source, void *event, double time)), "c_api.rs function pvehk_deliver_after: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_due_none), int (unsigned char *entry)), "c_api.rs function pvehk_due_none: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_due_lookup), unsigned char *(unsigned char *source, unsigned kind, uint8_t create)), "c_api.rs function pvehk_due_lookup: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pvehk_due_install), void (void)), "c_api.rs function pvehk_due_install: not the C prototype");

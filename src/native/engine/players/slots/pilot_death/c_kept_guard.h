@@ -60,6 +60,7 @@ static int pdeath_guard_install(void) {
     event_order_scope_enter = pvehk_deliver_enter;
     event_order_scope_leave = pvehk_deliver_leave; /* ...and its due events in its scope */
     event_order_scope_forward = pvehk_deliver_forward;
+    event_order_scope_after = pvehk_deliver_after;
     pvehk_enter_install(); /* X4's entry of a suited player (suit_entry.h) */
     pvehk_fade_install(); /* the fade of an exit or an entry: on the client whose player it is */
     pvehk_menu_install(); /* the menu of a seat change: on the client whose player it is */
@@ -77,6 +78,7 @@ static void pdeath_restore(void) {
     event_order_scope_enter = NULL;
     event_order_scope_leave = NULL;
     event_order_scope_forward = NULL;
+    event_order_scope_after = NULL;
     pvehk_due_restore();
     pvehk_place_restore();
     pvehk_now_restore();
