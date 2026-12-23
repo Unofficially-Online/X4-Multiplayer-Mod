@@ -6965,5 +6965,67 @@ class TraceRowsTests(unittest.TestCase):
             self.assertIn("ticklog.write('" + name, body)
 
 
+class MixedPlatformFpRedirectTests(unittest.TestCase):
+    """Cross-OS Windows <-> Native Linux fp_redirect exports and probe arming/stop handling."""
+    setUp = SnapshotProbeTests.setUp
+    MODULES = StatusStrideTests.MODULES
+    run_ticks = StatusStrideTests.run_ticks
+    lines = StatusStrideTests.lines
+
+    def test_windows_gate_exports_all_fp_redirect_methods(self):
+        root = Path(__file__).resolve().parents[1]
+        gate_c = (root / 'src/native/engine/core/gate.c').read_text(encoding='utf-8')
+        methods_h = (root / 'src/native/engine/core/gate/methods.h').read_text(encoding='utf-8')
+        methods_rs = (root / 'src/native/rust/engine/core/gate/luaopen/methods.rs').read_text(encoding='utf-8')
+        self.assertIn('#include "determinism/float/fp_redirect_win.h"', gate_c)
+        self.assertIn('#include "determinism/float/lua/fp_redirect_lua.h"', gate_c)
+        for name in ('fp_redirect', 'fp_redirect_watch', 'fp_redirect_status', 'fp_redirect_row',
+                     'fp_redirect_solver', 'fp_redirect_drones',
+                     'fp_attack', 'fp_attack_watch', 'fp_attack_status', 'fp_attack_row'):
+            self.assertIn(f'METHOD({name});', methods_h)
+            self.assertIn(f'c"{name}"', methods_rs)
+
+    def test_mixed_platform_fp_redirect_arms_drains_and_stops_cleanly(self):
+        extra = '''
+          X4LAN_CONFIG.native_gate_fp_redirect='redirect'
+          X4LAN_CONFIG.native_gate_fp_redirect_ticks=3
+          X4LAN_CONFIG.native_gate_fp_redirect_solver='redirect'
+          X4LAN_CONFIG.native_gate_fp_redirect_drones='redirect'
+          local gate=package.loadlib('gate')()
+          fp_calls={}
+          gate.fp_redirect=function(mode,ticks) fp_calls.main=mode..':'..ticks; return 1 end
+          gate.fp_redirect_watch=function(id) return 1 end
+          gate.fp_redirect_solver=function(mode) fp_calls.solver=mode; return 1 end
+          gate.fp_redirect_drones=function(mode) fp_calls.drones=mode; return 1 end
+          gate.fp_redirect_status=function() return 'mode=redirect armed=1' end
+          gate.fp_redirect_row=function(i) return i==0 and 'tick=1 diff=0' or nil end
+        '''
+        lines = self.run_ticks(2, extra)
+        self.assertEqual(self.lua.globals().fp_calls.main, 'redirect:3')
+        self.assertEqual(self.lua.globals().fp_calls.solver, 'redirect')
+        self.assertEqual(self.lua.globals().fp_calls.drones, 'redirect')
+        self.assertTrue(any('FP_REDIRECT_ARMED mode=redirect watched=0 ticks=3' in l for l in lines))
+        self.assertTrue(any('FP_REDIRECT_SOLVER_ARMED mode=redirect' in l for l in lines))
+        self.assertTrue(any('FP_REDIRECT_DRONES_ARMED mode=redirect' in l for l in lines))
+        self.assertTrue(any('FP_REDIRECT_ROW tick=1 diff=0' in l for l in lines))
+        # Also verify stop cleanup logs FP_REDIRECT_STOP without error
+        self.lua.execute('state.active=0;state.reason=1;' + STOP_FIELDS + 'update()')
+        all_logs = list(self.lua.globals().logs.values())
+        self.assertTrue(any('FP_REDIRECT_STOP mode=redirect armed=1' in l for l in all_logs))
+        self.assertFalse(any('STOP_ROW_FAILED' in l for l in all_logs))
+
+    def test_missing_fp_redirect_export_does_not_cascade_stop_row_failed(self):
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_fp_redirect='redirect'
+          X4LAN_CONFIG.native_gate_fp_redirect_ticks=3
+          state.boot_phase=0;is_menu=true
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+        all_logs = list(self.lua.globals().logs.values())
+        self.assertTrue(any('fp redirect refused' in l for l in all_logs))
+        self.assertFalse(any('STOP_ROW_FAILED' in l for l in all_logs))
+
+
 if __name__ == '__main__':
     unittest.main()

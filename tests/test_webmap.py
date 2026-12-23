@@ -439,6 +439,127 @@ class TestLuaOptInWebMapExporter(unittest.TestCase):
             else:
                 os.environ.pop('X4MP_WEBMAP_FILE', None)
 
+    def test_probe_headless_webmap_tick_inert_when_unset_and_writes_when_set(self):
+        """Headless Linux servers skip native_gate_syncview UI frames; native_gate_probe.lua writes X4MP_WEBMAP_FILE
+        every ~60 ticks when set and is strictly inert when unset."""
+        from lupa.luajit21 import LuaRuntime
+
+        probe_lua = (ROOT / 'tools' / 'dev' / 'native_gate_probe.lua').read_text(encoding='utf-8')
+        harness = (
+            'local state = { active = 1, issued = 0, completed = 0, boot_phase = 3, slot = 1, report_tick = 0, rng = "0" }\n'
+            'local gate = {\n'
+            '  boot = function() return 0 end,\n'
+            '  poll = function() return state end,\n'
+            '  load_requested = function() state.boot_phase = 1; return 1 end,\n'
+            '  tick_now = function() return 30 end,\n'
+            '  sync_view = function() return "age_ms=10 count=1 view=60|0|0|0|1:abcd|1:10|2|4" end,\n'
+            '  report = function(tick) state.report_tick = tick; return 1 end,\n'
+            '  stop = function() state.active = 0; return 1 end,\n'
+            '}\n'
+            'package.loadlib = function() return function() return gate end end\n'
+            'local ffi_mock = {\n'
+            '  cdef = function() end,\n'
+            '  typeof = function() return true end,\n'
+            '  string = function(s) return tostring(s) end,\n'
+            '  C = {\n'
+            '    GetSaveFolderPath = function() return "/tmp/45850/save" end,\n'
+            '    GetCurrentGameTime = function() return 7 end,\n'
+            '    IsStartmenu = function() return false end,\n'
+            '    ReloadSaveList = function() end,\n'
+            '    IsSaveListLoadingComplete = function() return true end,\n'
+            '    GetObjectPositionInSector = function(id)\n'
+            '      if id == 101 then return { x = 4200.5, y = 0, z = -1800.0, yaw = 45.0 } end\n'
+            '      return { x = -900.0, y = 0, z = 3100.0, yaw = 180.0 }\n'
+            '    end,\n'
+            '  }\n'
+            '}\n'
+            'require = function(name) assert(name == "ffi"); return ffi_mock end\n'
+            'DebugError = function() end\n'
+            'RegisterEvent = function() end\n'
+            'SetScript = function(_, fn) _G._probe_update = fn end\n'
+            'GetSaveList = function() return { { filename = "save_009" } } end\n'
+            'LoadGame = function() end\n'
+            'GetCurTime = function() return state.issued / 30.0 end\n'
+            'GetPlayerOccupiedShipID = function() return 101 end\n'
+            'GetComponentData = function(id, prop)\n'
+            '  local is_p1 = (id == 101 or id == "101")\n'
+            '  if prop == "sector" then return is_p1 and "Argon Prime" or "Grand Exchange I" end\n'
+            '  if prop == "name" then return is_p1 and "Server Scout" or "Remote Vanguard" end\n'
+            '  if prop == "idcode" then return is_p1 and "SRV-001" or "REM-002" end\n'
+            '  if prop == "macro" then return "ship_arg_s_scout_01_a_macro" end\n'
+            '  if prop == "speed" then return is_p1 and 120.0 or 310.0 end\n'
+            '  if prop == "isdocked" then return false end\n'
+            '  return nil\n'
+            'end\n'
+            'X4LAN_SHA256 = { digest = function() return string.rep("a", 64) end }\n'
+            'X4LAN_CHAT = { names = { [1] = "LinuxVPS", [2] = "Claude-Opus-1" } }\n'
+            'X4LAN_SYNCVIEW = nil\n'
+            'X4LAN_CONFIG = {\n'
+            '  test_profile = "45850",\n'
+            '  native_gate_defaults = false,\n'
+            '  native_gate_test = true,\n'
+            '  native_gate_hash = "clock",\n'
+            '  native_gate_snapshot_sha = string.rep("a", 64),\n'
+            '  slot = "p1",\n'
+            '  port = 47000,\n'
+            '  token = string.rep("c", 32),\n'
+            '  native_gate_tick_hz = 30,\n'
+            '  native_gate_player_identity_plan = {\n'
+            '    mode = "factions",\n'
+            '    slots = {\n'
+            '      { faction = "player", ship = "65" },\n'
+            '      { faction = "x4lan_player2", ship = "ca" },\n'
+            '    },\n'
+            '  },\n'
+            '}\n'
+            '_G._test_state = state\n'
+        )
+        old_env = os.environ.pop('X4MP_WEBMAP_FILE', None)
+        try:
+            # 1. Unset: strictly inert, writes nothing even when _probe_update() ticks
+            lua1 = LuaRuntime(unpack_returned_tuples=True)
+            lua1.execute(harness)
+            lua1.execute(probe_lua)
+            lua1.execute('_test_state.issued = 60; _probe_update()')
+            self.assertFalse(lua1.globals().X4LAN_WEBMAP_TICK())
+
+            # 2. Set (headless: X4LAN_SYNCVIEW == nil): _probe_update() writes at tick 60, throttles tick 90, updates at tick 120
+            with tempfile.TemporaryDirectory() as td:
+                out_file = Path(td) / 'live-map.json'
+                os.environ['X4MP_WEBMAP_FILE'] = str(out_file)
+                lua2 = LuaRuntime(unpack_returned_tuples=True)
+                lua2.execute(harness)
+                lua2.execute(probe_lua)
+
+                lua2.execute('_test_state.issued = 60; _probe_update()')
+                self.assertTrue(out_file.is_file())
+                first = json.loads(out_file.read_text(encoding='utf-8'))
+                self.assertEqual(first['mode'], 'factions')
+                self.assertEqual(first['tick'], 60)
+                self.assertAlmostEqual(first['hz'], 30.0, places=1)
+                self.assertEqual(first['sync_state'], 'in_sync')
+                self.assertEqual(len(first['players']), 2)
+                self.assertEqual(first['players'][0]['name'], 'LinuxVPS')
+                self.assertEqual(first['players'][0]['sector'], 'Argon Prime')
+                self.assertAlmostEqual(first['players'][0]['x'], 4200.5, places=1)
+                self.assertEqual(first['players'][1]['name'], 'Claude-Opus-1')
+                self.assertEqual(first['players'][1]['sector'], 'Grand Exchange I')
+
+                # Within 60-tick stride: skipped (file stays at tick 60)
+                lua2.execute('_test_state.issued = 90; _probe_update()')
+                mid = json.loads(out_file.read_text(encoding='utf-8'))
+                self.assertEqual(mid['tick'], 60)
+
+                # 60 ticks later: updated via _probe_update()
+                lua2.execute('_test_state.issued = 120; _probe_update()')
+                second = json.loads(out_file.read_text(encoding='utf-8'))
+                self.assertEqual(second['tick'], 120)
+        finally:
+            if old_env is not None:
+                os.environ['X4MP_WEBMAP_FILE'] = old_env
+            else:
+                os.environ.pop('X4MP_WEBMAP_FILE', None)
+
 
 if __name__ == '__main__':
     unittest.main()

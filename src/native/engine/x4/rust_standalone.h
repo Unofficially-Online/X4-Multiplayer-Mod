@@ -8059,6 +8059,36 @@ void x4gate_c_fpres_tick_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_fr_installed_c(void);
+void x4gate_c_fr_installed_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_fr_len_overlaps_c(void);
+void x4gate_c_fr_len_overlaps_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_fr_len_unpatch_c(void);
+void x4gate_c_fr_len_unpatch_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_fr_restore_c(void);
+void x4gate_c_fr_restore_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_fr_stop_due_c(void);
+void x4gate_c_fr_stop_due_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
 void x4gate_c_frames_drawn(void);
 void x4gate_c_frames_drawn(void) {
     __builtin_trap();

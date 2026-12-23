@@ -10610,7 +10610,6 @@ static const x4_function x4_pin_math_constant_2 = {0x2cbe748u, 0x4u, "ffe8a9dbe9
 /* unverified: pin 8 bytes: read-only math constant or table entry the sampler or sinf reads */
 #define X4_RVA_MATH_CONSTANT_17 0x2cbe8e0u
 static const x4_function x4_pin_math_constant_17 = {0x2cbe8e0u, 0x8u, "c3f113d6cbe802411220c98356d28b3c4ce2b9b769df839bd479276aff85c18e", "math.constant_17"};
-/* Not in the build table yet: on a later build reach it from the neighbour the sources name. */
 /* unverified: pin 4 bytes: read-only math constant or table entry the sampler or sinf reads */
 #define X4_RVA_MATH_CONSTANT_16 0x2cbe918u
 static const x4_function x4_pin_math_constant_16 = {0x2cbe918u, 0x4u, "d88c86f15bbea365d658ad95a81d45367c465f7af6f7264fb077f01747ddc77d", "math.constant_16"};
@@ -10618,7 +10617,6 @@ static const x4_function x4_pin_math_constant_16 = {0x2cbe918u, 0x4u, "d88c86f15
 /* unverified: pin 8 bytes: read-only math constant or table entry the sampler or sinf reads */
 #define X4_RVA_MATH_CONSTANT_15 0x2cbe960u
 static const x4_function x4_pin_math_constant_15 = {0x2cbe960u, 0x8u, "8b5319c77d1df2dcfcc3c1d94ab549a29d2b8b9f61372dc803146cbb1d2800b9", "math.constant_15"};
-/* Not in the build table yet: on a later build reach it from the neighbour the sources name. */
 /* unverified: pin 4 bytes: read-only math constant or table entry the sampler or sinf reads */
 #define X4_RVA_MATH_CONSTANT_5 0x2cbeab4u
 static const x4_function x4_pin_math_constant_5 = {0x2cbeab4u, 0x4u, "3a1d8964b4fe305b5d25d90b8ba168d95e559961da4a9b22df4558cc257e7e11", "math.constant_5"};
@@ -13162,14 +13160,11 @@ static const x4_function x4_fn_range_expression_evaluate = {0xc59be0u, 0x0u, "",
 /* audited: the .rdata 4x4 float identity matrix (pooled) */
 #define X4_RVA_RDATA_FLOAT_IDENTITY_4X4 0x23127c0u
 #define X4_RVA_RDATA_FLOAT_INV_PI 0x2cbe394u /* audited: the .rdata float 1/pi (pooled) */
-/* Not in the build table yet: on a later build reach it from the neighbour the sources name. */
 #define X4_RVA_RDATA_FLOAT_TWO_OVER_PI 0x2cbe484u /* audited: the .rdata float 2/pi (pooled) */
 #define X4_RVA_RDATA_FLOAT_ONE 0x2cbe5d4u /* audited: the .rdata float 1.0 (pooled) */
 #define X4_RVA_RDATA_DOUBLE_0_01 0x2cbe610u /* audited: the .rdata double 0.01 (pooled; many readers) */
 #define X4_RVA_RDATA_DOUBLE_0_1 0x2cbe6e8u /* audited: the .rdata double 0.1 (pooled; many readers) */
-/* Not in the build table yet: on a later build reach it from the neighbour the sources name. */
 #define X4_RVA_RDATA_FLOAT_TWO 0x2cbe918u /* audited: the .rdata float 2.0 (pooled) */
-/* Not in the build table yet: on a later build reach it from the neighbour the sources name. */
 #define X4_RVA_RDATA_FLOAT_PI 0x2cbeab4u /* audited: the .rdata float pi (pooled) */
 
 /* ---- recast_config ---- */

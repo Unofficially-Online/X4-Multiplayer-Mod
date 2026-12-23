@@ -4215,7 +4215,7 @@ local function drain_gravidar_watch(final)
    log('STEP_TRACE_ROW '..row);row_cursors.step_trace=row_cursors.step_trace+1
   end
  end
- if cfg.native_gate_fp_redirect then -- the refresh recomputed next to native: watched ships' inputs and both results (native_gate_fp_redirect)
+ if cfg.native_gate_fp_redirect and gate.fp_redirect_row then -- the refresh recomputed next to native: watched ships' inputs and both results (native_gate_fp_redirect)
   for _=1,4096 do
    local row=gate.fp_redirect_row(row_cursors.fp_redirect)
    if not row then break end
@@ -13252,7 +13252,7 @@ stages.step_stop=function(s)
   if cfg.native_gate_supply_wants~=nil then log('SUPPLY_WANTS_STOP '..tostring(gate.supply_wants_status())) end
   if cfg.native_gate_loadout_order then log('LOADOUT_ORDER_STOP '..tostring(gate.loadout_order_status())) end
   if cfg.native_gate_step_trace then log('STEP_TRACE_STOP '..tostring(gate.step_trace_status())) end
-  if cfg.native_gate_fp_redirect then log('FP_REDIRECT_STOP '..tostring(gate.fp_redirect_status())) end
+  if cfg.native_gate_fp_redirect and gate.fp_redirect_status then log('FP_REDIRECT_STOP '..tostring(gate.fp_redirect_status())) end
   if cfg.native_gate_fp_attack_capture then log('FP_ATTACK_STOP '..tostring(gate.fp_attack_status())) end
   if cfg.native_gate_coverage then log('COVERAGE_STOP '..tostring(gate.coverage_status())) end
   if cfg.native_gate_order_canon then log('ORDER_CANON_STOP '..tostring(gate.order_canon_status())) end
@@ -16322,6 +16322,178 @@ SetScript('onUpdate',function()
  end
  return ticklog.step()
 end)
+-- Opt-in, presentation-only live map exporter (X4MP_WEBMAP_FILE): runs every ~60 simulation ticks (~2s) from
+-- ticklog.step() so headless Linux servers (which skip UI presentation frames and native_gate_syncview.lua) and
+-- Windows hosts alike keep live-map.json fresh. Strictly inert when X4MP_WEBMAP_FILE is unset (zero overhead,
+-- zero RNG/digest/lockstep impact).
+do
+ local wm_path, wm_last_tick
+ local WM_STRIDE = 60
+ local function wm_json_str(s)
+  s = tostring(s or '')
+  s = s:gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r'):gsub('\t', '\\t')
+  return '"' .. s .. '"'
+ end
+ local function wm_nonzero(id)
+  if id == nil or id == false or id == 0 or id == '' or id == '0' then return false end
+  local n = tonumber(id)
+  if n ~= nil then return n ~= 0 end
+  local s = tostring(id):gsub('ULL$', ''):gsub('LL$', '')
+  return s ~= '' and s ~= '0' and s ~= '0x0'
+ end
+ local function wm_to_lua_id(raw)
+  if not wm_nonzero(raw) then return nil end
+  if type(ConvertStringToLuaID) == 'function' then
+   local ok, lid = pcall(ConvertStringToLuaID, tostring(raw):gsub('ULL$', ''):gsub('LL$', ''))
+   if ok and wm_nonzero(lid) then return lid end
+  end
+  return raw
+ end
+ local function wm_comp_prop(lid, prop)
+  if not lid or type(GetComponentData) ~= 'function' then return nil end
+  local ok, val = pcall(GetComponentData, lid, prop)
+  return ok and val or nil
+ end
+ local function wm_resolve()
+  if wm_path ~= nil then return wm_path end
+  local v = type(_G.os) == 'table' and type(_G.os.getenv) == 'function' and _G.os.getenv('X4MP_WEBMAP_FILE') or ''
+  wm_path = (type(v) == 'string' and v ~= '') and v or false
+  return wm_path
+ end
+ local function wm_write_direct(path, tick, hz, sync_state)
+  if type(_G.io) ~= 'table' or type(_G.io.open) ~= 'function' then return false end
+  local plan = type(cfg.native_gate_player_identity_plan) == 'table' and cfg.native_gate_player_identity_plan or nil
+  local mode = (plan and plan.mode) or 'coop'
+  local names = {}
+  if type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.names) == 'table' then
+   for k, v in pairs(X4LAN_CHAT.names) do names[tonumber(k) or k] = tostring(v) end
+  end
+  local chat_name_of = type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.section) == 'table'
+   and type(X4LAN_CHAT.section.name_of) == 'function' and X4LAN_CHAT.section.name_of or nil
+  local players_json = {}
+  local function emit_slot(slot_num, ship_raw, faction_id)
+   local ship_lua = wm_to_lua_id(ship_raw)
+   if not ship_lua and not ship_raw then return end
+   local sec_name, sec_macro = '', ''
+   if ship_lua then
+    local sn = wm_comp_prop(ship_lua, 'sector')
+    if type(sn) == 'string' then sec_name = sn end
+    local sid = wm_comp_prop(ship_lua, 'sectorid')
+    if wm_nonzero(sid) then
+     if sec_name == '' then sec_name = tostring(wm_comp_prop(sid, 'name') or '') end
+     sec_macro = tostring(wm_comp_prop(sid, 'macro') or '')
+    end
+   end
+   local px, pz, pyaw = 0, 0, 0
+   if ship_raw and ffi and ffi.C and ffi.C.GetObjectPositionInSector then
+    local okp, pos = pcall(function() return ffi.C.GetObjectPositionInSector(ship_raw) end)
+    if okp and pos then
+     px, pz, pyaw = tonumber(pos.x) or 0, tonumber(pos.z) or 0, tonumber(pos.yaw) or 0
+    end
+   end
+   local sname = ship_lua and tostring(wm_comp_prop(ship_lua, 'name') or '') or ''
+   local scode = ship_lua and tostring(wm_comp_prop(ship_lua, 'idcode') or '') or ''
+   local smacro = ship_lua and tostring(wm_comp_prop(ship_lua, 'macro') or '') or ''
+   local spd = ship_lua and (tonumber(wm_comp_prop(ship_lua, 'speed')) or 0) or 0
+   local docked = ship_lua and (wm_comp_prop(ship_lua, 'isdocked') == true) or false
+   local pname = names[slot_num]
+   if not pname and chat_name_of then
+    local okn, nm = pcall(chat_name_of, slot_num)
+    if okn and type(nm) == 'string' and nm ~= '' then pname = nm end
+   end
+   pname = pname or ('Player ' .. tostring(slot_num))
+   players_json[#players_json + 1] = string.format(
+    '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%.1f,"docked":%s,"on_foot":false}',
+    slot_num, wm_json_str(pname), wm_json_str(faction_id or 'player'),
+    wm_json_str(sec_name), wm_json_str(sec_macro), wm_json_str(sname), wm_json_str(scode), wm_json_str(smacro),
+    px, pz, pyaw, spd, docked and 'true' or 'false')
+  end
+  local local_slot = (type(cfg.slot) == 'string' and tonumber(cfg.slot:sub(2))) or 1
+  local local_ship
+  if type(GetPlayerOccupiedShipID) == 'function' then
+   local ok, v = pcall(GetPlayerOccupiedShipID)
+   if ok and wm_nonzero(v) then local_ship = v end
+  end
+  if not local_ship and ffi and ffi.C and ffi.C.GetPlayerOccupiedShipID then
+   local ok, v = pcall(function() return ffi.C.GetPlayerOccupiedShipID() end)
+   if ok and wm_nonzero(v) then local_ship = v end
+  end
+  local emitted = {}
+  if plan and type(plan.slots) == 'table' then
+   for idx, srow in ipairs(plan.slots) do
+    if type(srow) == 'table' then
+     local fac = srow.faction or (idx == 1 and 'player' or ('x4lan_player' .. tostring(idx)))
+     if idx == local_slot and local_ship then
+      emit_slot(idx, local_ship, fac); emitted[idx] = true
+     elseif type(srow.ship) == 'string' and srow.ship ~= '' then
+      local sid_num = tonumber(srow.ship, 16)
+      if sid_num then emit_slot(idx, sid_num, fac); emitted[idx] = true end
+     end
+    end
+   end
+  end
+  if not emitted[local_slot] and local_ship then
+   emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)))
+  end
+  local payload = string.format(
+   '{"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
+   wm_json_str(mode), tonumber(tick) or 0,
+   hz and string.format('%.1f', tonumber(hz) or 0) or 'null',
+   wm_json_str(sync_state or 'in_sync'),
+   table.concat(players_json, ','))
+  local tmp = path .. '.tmp'
+  local fh = _G.io.open(tmp, 'wb')
+  if not fh then return false end
+  fh:write(payload); fh:close()
+  if type(_G.os) == 'table' and type(_G.os.rename) == 'function' then
+   _G.os.remove(path); _G.os.rename(tmp, path)
+  end
+  return true
+ end
+ ticklog.webmap_tick = function(force)
+  local path = wm_resolve()
+  if not path then return false end
+  local ok_p, st = false, nil
+  if gate and type(gate.poll) == 'function' then ok_p, st = pcall(gate.poll) end
+  local tick = (ok_p and type(st) == 'table') and (tonumber(st.issued) or tonumber(st.completed)) or 0
+  if tick < 1 then return false end
+  if not force and wm_last_tick and tick >= wm_last_tick and (tick - wm_last_tick) < WM_STRIDE then
+   return false
+  end
+  if ffi and ffi.C and ffi.C.IsStartmenu then
+   local ok_m, menu_up = pcall(function() return ffi.C.IsStartmenu() end)
+   if ok_m and menu_up == true then return false end
+  end
+  wm_last_tick = tick
+  local hz = tonumber(cfg.native_gate_tick_hz) or 30
+  if gate and type(gate.tick_now) == 'function' then
+   local ok_h, v = pcall(gate.tick_now)
+   if ok_h and tonumber(v) and tonumber(v) > 0 then hz = tonumber(v) end
+  end
+  local sync_tbl
+  local sync_state = 'in_sync'
+  if gate and type(gate.sync_view) == 'function' then
+   local ok_s, text = pcall(gate.sync_view)
+   if ok_s and type(text) == 'string' then
+    local v = text:match('view=(.*)$')
+    local mm = v and tonumber(v:match('^[^|]*|(%d+)|')) or 0
+    if mm and mm > 0 then
+     sync_state = 'out_of_sync'
+     sync_tbl = {mismatches = mm}
+    end
+   end
+  end
+  local sv = X4LAN_SYNCVIEW
+  if type(sv) == 'table' and type(sv.webmap_poll) == 'function' then
+   sv.cfg = sv.cfg or cfg
+   sv.slot = sv.slot or (type(cfg.slot) == 'string' and tonumber(cfg.slot:sub(2))) or 1
+   sv.ffi = sv.ffi or ffi
+   return sv.webmap_poll(tick / math.max(1, hz), {step = tick, steps_s = hz, sync = sync_tbl}, true, true)
+  end
+  return wm_write_direct(path, tick, hz, sync_state)
+ end
+ X4LAN_WEBMAP_TICK = ticklog.webmap_tick
+end
 -- Called on the UI thread, either here in onUpdate or once from the enclosing Move's return.
 function ticklog.step()
  -- the menu block's local; absent where the handler runs on its own (tests lift it out with stubs)
@@ -16358,6 +16530,7 @@ function ticklog.step()
   probe_last_us=gate.qpc_us()-probe_started
   if X4LAN_SYNCVIEW then X4LAN_SYNCVIEW.probe_us=probe_last_us end
  end
+ if ok and ticklog.webmap_tick then pcall(ticklog.webmap_tick) end
  if not ok then
   ticklog.flush() -- held ticks, the failing one up to the error, precede the ERROR line
   log('ERROR '..tostring(error))
@@ -16467,7 +16640,7 @@ function ticklog.step()
    if cfg.native_gate_supply_wants~=nil then ticklog.try(function() log('SUPPLY_WANTS_STOP '..tostring(gate.supply_wants_status())) end) end
    if cfg.native_gate_loadout_order then ticklog.try(function() log('LOADOUT_ORDER_STOP '..tostring(gate.loadout_order_status())) end) end
    if cfg.native_gate_step_trace then ticklog.try(function() log('STEP_TRACE_STOP '..tostring(gate.step_trace_status())) end) end
-   if cfg.native_gate_fp_redirect then ticklog.try(function() log('FP_REDIRECT_STOP '..tostring(gate.fp_redirect_status())) end) end
+   if cfg.native_gate_fp_redirect and gate.fp_redirect_status then ticklog.try(function() log('FP_REDIRECT_STOP '..tostring(gate.fp_redirect_status())) end) end
    if cfg.native_gate_fp_attack_capture then ticklog.try(function() log('FP_ATTACK_STOP '..tostring(gate.fp_attack_status())) end) end
    if cfg.native_gate_coverage then ticklog.try(function() log('COVERAGE_STOP '..tostring(gate.coverage_status())) end) end
    if cfg.native_gate_order_canon then ticklog.try(function() log('ORDER_CANON_STOP '..tostring(gate.order_canon_status())) end) end

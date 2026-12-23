@@ -1985,7 +1985,7 @@ function M._webmap_resolve_path()
   return M.webmap_path
 end
 
-function M.webmap_poll(t, view, game)
+function M.webmap_poll(t, view, game, force)
   local path = M._webmap_resolve_path()
   if not path then
     return false
@@ -1993,7 +1993,7 @@ function M.webmap_poll(t, view, game)
   if not game or type(_G.io) ~= 'table' or type(_G.io.open) ~= 'function' then
     return false
   end
-  if M.webmap_at and t >= M.webmap_at and (t - M.webmap_at) < M.WEBMAP_POLL_S then
+  if not force and M.webmap_at and t >= M.webmap_at and (t - M.webmap_at) < M.WEBMAP_POLL_S then
     return false
   end
   M.webmap_at = t
@@ -2002,7 +2002,7 @@ function M.webmap_poll(t, view, game)
   local plan = type(cfg.native_gate_player_identity_plan) == 'table' and cfg.native_gate_player_identity_plan or nil
   local mode = (plan and plan.mode) or 'coop'
   local tick = view and view.step or 0
-  local hz = view and view.steps_s or nil
+  local hz = view and (view.steps_s or view.sps or view.target) or nil
   local sync_state = 'in_sync'
   if view and view.sync and view.sync.mismatches and view.sync.mismatches > 0 then
     sync_state = 'out_of_sync'
@@ -2014,6 +2014,9 @@ function M.webmap_poll(t, view, game)
       names[tonumber(k) or k] = tostring(v)
     end
   end
+  local chat_name_of = type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.section) == 'table'
+    and type(X4LAN_CHAT.section.name_of) == 'function' and X4LAN_CHAT.section.name_of or nil
+  local ffi_ref = M.ffi or (type(M.ffi_lib) == 'function' and M.ffi_lib()) or nil
 
   local players_json = {}
   local function emit_slot(slot_num, ship_raw, faction_id)
@@ -2032,8 +2035,8 @@ function M.webmap_poll(t, view, game)
       end
     end
     local px, pz, pyaw = 0, 0, 0
-    if ship_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C and M.ffi.C.GetObjectPositionInSector then
-      local okp, pos = pcall(function() return M.ffi.C.GetObjectPositionInSector(ship_raw) end)
+    if ship_raw and ffi_ref and type(ffi_ref) == 'table' and ffi_ref.C and ffi_ref.C.GetObjectPositionInSector then
+      local okp, pos = pcall(function() return ffi_ref.C.GetObjectPositionInSector(ship_raw) end)
       if okp and pos then
         px, pz, pyaw = tonumber(pos.x) or 0, tonumber(pos.z) or 0, tonumber(pos.yaw) or 0
       end
@@ -2043,7 +2046,12 @@ function M.webmap_poll(t, view, game)
     local smacro = ship_lua and tostring(comp_prop(ship_lua, 'macro') or '') or ''
     local spd = ship_lua and (tonumber(comp_prop(ship_lua, 'speed')) or 0) or 0
     local docked = ship_lua and (comp_prop(ship_lua, 'isdocked') == true) or false
-    local pname = names[slot_num] or ('Player ' .. tostring(slot_num))
+    local pname = names[slot_num]
+    if not pname and chat_name_of then
+      local okn, nm = pcall(chat_name_of, slot_num)
+      if okn and type(nm) == 'string' and nm ~= '' then pname = nm end
+    end
+    pname = pname or ('Player ' .. tostring(slot_num))
     players_json[#players_json + 1] = string.format(
       '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%.1f,"docked":%s,"on_foot":false}',
       slot_num, M._json_str(pname), M._json_str(faction_id or 'player'),

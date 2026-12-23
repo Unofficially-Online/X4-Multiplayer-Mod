@@ -5,12 +5,15 @@ import hashlib
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'src'))
 DUMMY_GATE = b'MZ a dummy gate DLL for the release kit test'
 DUMMY_CRYPTO = b'MZ a dummy wire crypto DLL'
 BUILT = '2026-11-23T12:34:56Z'
@@ -365,6 +368,50 @@ class RealKit(unittest.TestCase):
         # what VERIFY.cmd runs is in the kit (from the commit)
         self.assertTrue((self.kit / 'repo' / 'tools' / 'make_release_kit.py').is_file())
         self.assertTrue((self.kit / 'repo' / 'tools' / 'make_playtest_kit.py').is_file())
+
+    def test_check_gate_options_succeeds_in_pruned_kit(self):
+        """Regression test (v0.29.0): check_gate_options.py must work inside a pruned release kit (no src/native)
+        and stay 100% identical to the dev checkout's rules parsed from src/native/engine/core/gate.c + boot.h."""
+        self.assertFalse((self.kit / 'repo' / 'src' / 'native').exists())
+        kit_script = self.kit / 'repo' / 'tools' / 'dev' / 'check_gate_options.py'
+        self.assertTrue(kit_script.is_file())
+        # 1. Exact rule parity between pruned kit (via -B subprocess so no __pycache__ is created inside self.kit)
+        #    and the live dev checkout parsed from src/native/engine/core/gate.c + core/gate/boot.h
+        dev_spec = importlib.util.spec_from_file_location('dev_check_gate_options', ROOT / 'tools' / 'dev' / 'check_gate_options.py')
+        dev_mod = importlib.util.module_from_spec(dev_spec)
+        dev_spec.loader.exec_module(dev_mod)
+        parity = subprocess.run(
+            [sys.executable, '-B', '-c',
+             'import json, sys; sys.path.insert(0, sys.argv[1]); import check_gate_options as c; print(json.dumps(c.rules()))',
+             str(kit_script.parent)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+        self.assertEqual([tuple(pair) for pair in json.loads(parity.stdout)], dev_mod.rules())
+        # 2. CLI check succeeds on a representative session config inside the pruned kit (-B avoids __pycache__)
+        cfg_ok = self.base / 'session_ok.lua'
+        cfg_ok.write_text(
+            "X4LAN_CONFIG.native_gate_test = true\n"
+            "X4LAN_CONFIG.slot = 'p1'\n"
+            "X4LAN_CONFIG.port = 47000\n"
+            "X4LAN_CONFIG.token = '" + ('a' * 32) + "'\n"
+            "X4LAN_CONFIG.native_gate_snapshot_sha = '" + ('b' * 64) + "'\n"
+            "X4LAN_CONFIG.native_gate_defaults = true\n",
+            encoding='utf-8',
+        )
+        ok_run = subprocess.run([sys.executable, '-B', str(kit_script), str(cfg_ok)], capture_output=True, text=True)
+        self.assertEqual(ok_run.returncode, 0, ok_run.stdout + ok_run.stderr)
+        self.assertIn('options=', ok_run.stdout)
+        # 3. Boot-bit refusal rules are still enforced in the pruned kit (not silently skipped)
+        cfg_bad = self.base / 'session_bad.lua'
+        cfg_bad.write_text(
+            "X4LAN_CONFIG.native_gate_defaults = false\n"
+            "X4LAN_CONFIG.native_gate_spline_join = true\n",
+            encoding='utf-8',
+        )
+        bad_run = subprocess.run([sys.executable, '-B', str(kit_script), str(cfg_bad)], capture_output=True, text=True)
+        self.assertEqual(bad_run.returncode, 1, bad_run.stdout + bad_run.stderr)
+        self.assertIn('REFUSED by rule:', bad_run.stdout)
 
 
 if __name__ == '__main__':

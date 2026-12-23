@@ -46721,6 +46721,19 @@ X4_API void x4gate_c_bpose_unpatch_c(unsigned char *s, uint8_t *c, size_t n) {
     (void)n;
     bpose_unpatch_copy(s, c, n);
 }
+X4_API int x4gate_c_fr_len_overlaps_c(unsigned char *s, size_t n);
+X4_API int x4gate_c_fr_len_overlaps_c(unsigned char *s, size_t n) {
+    (void)s;
+    (void)n;
+    return fr_len_overlaps(s, n);
+}
+X4_API void x4gate_c_fr_len_unpatch_c(unsigned char *s, uint8_t *c, size_t n);
+X4_API void x4gate_c_fr_len_unpatch_c(unsigned char *s, uint8_t *c, size_t n) {
+    (void)s;
+    (void)c;
+    (void)n;
+    fr_len_unpatch_copy(s, c, n);
+}
 X4_API int x4gate_c_sinit_overlaps_c(unsigned char *s, size_t n);
 X4_API int x4gate_c_sinit_overlaps_c(unsigned char *s, size_t n) {
     (void)s;
@@ -48220,6 +48233,10 @@ X4_API void x4gate_c_nlh_step_restore_c(void);
 X4_API void x4gate_c_nlh_step_restore_c(void) {
     nlh_step_restore();
 }
+X4_API void x4gate_c_fr_restore_c(void);
+X4_API void x4gate_c_fr_restore_c(void) {
+    fr_restore();
+}
 X4_API void x4gate_c_ptrace_restore_c(void);
 X4_API void x4gate_c_ptrace_restore_c(void) {
     ptrace_restore();
@@ -48683,6 +48700,10 @@ X4_API int x4gate_c_ptf_installed_c(void) {
 X4_API int x4gate_c_solver_any_installed_c(void);
 X4_API int x4gate_c_solver_any_installed_c(void) {
     return bpose_installed || osolv_installed || nsolv_installed;
+}
+X4_API int x4gate_c_fr_installed_c(void);
+X4_API int x4gate_c_fr_installed_c(void) {
+    return fr_installed != 0;
 }
 X4_API int x4gate_c_rmid_installed_c(void);
 X4_API int x4gate_c_rmid_installed_c(void) {
@@ -50946,6 +50967,10 @@ X4_API int x4gate_c_ma_stop_due_c(void) {
 X4_API int x4gate_c_eco_stop_due_c(void);
 X4_API int x4gate_c_eco_stop_due_c(void) {
     return eco_installed && !eco_check();
+}
+X4_API int x4gate_c_fr_stop_due_c(void);
+X4_API int x4gate_c_fr_stop_due_c(void) {
+    return fr_installed && !fr_check();
 }
 X4_API int x4gate_c_lstr_stop_due_c(void);
 X4_API int x4gate_c_lstr_stop_due_c(void) {

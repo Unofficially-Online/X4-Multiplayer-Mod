@@ -217,6 +217,8 @@ pub const SECOND: &[Step] = &[
     Step::Stop(c_api::ma_stop_due_c, 175),
     // ECO_STOP_REASON
     Step::Stop(c_api::eco_stop_due_c, 177),
+    // FR_STOP_REASON
+    Step::Stop(c_api::fr_stop_due_c, 179),
     // LSTR_STOP_REASON
     Step::Stop(c_api::lstr_stop_due_c, 127),
     // LKEY_STOP_REASON

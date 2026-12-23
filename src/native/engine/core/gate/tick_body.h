@@ -583,6 +583,11 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             gate_original_once(original, frame, loading);
             return;
         }
+        if (fr_installed && !fr_check()) {
+            finish(FR_STOP_REASON);
+            gate_original_once(original, frame, loading);
+            return;
+        }
         if (lstr_installed && !lstr_check()) {
             finish(LSTR_STOP_REASON);
             gate_original_once(original, frame, loading);

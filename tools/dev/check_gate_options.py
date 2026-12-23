@@ -47,40 +47,71 @@ def c_text(tokens):
     return out
 
 
+# Fallback copy of core/gate/boot.h lua_boot's refusal terms for pruned release kits (tools/make_release_kit.py omits
+# src/native). Dev checkouts parse live core/gate.c + core/gate/*.h; tests/test_release_kit.py asserts exact parity.
+_SHIPPED_BOOT_RULES = (
+    '(((uint64_t)options&REQUEST_OPTION)&&(!((uint64_t)options&SOLVER_OPTION)||!((uint64_t)options&896)))',
+    '(((uint64_t)options&SOLVER_OPTION)&&(!((uint64_t)options&70368744177664ULL)||!((uint64_t)options&28)||!((uint64_t)options&1)))',
+    '(((uint64_t)options&562949953421312ULL)&&!((uint64_t)options&281474976710656ULL))',
+    '(((uint64_t)options&140737488355328ULL)&&!((uint64_t)options&281474976710656ULL))',
+    '(((uint64_t)options&281474976710656ULL)&&(((uint64_t)options&72567767433216ULL)!=72567767433216ULL))',
+    '(((uint64_t)options&REGISTRY_MD_BIT)&&(!((uint64_t)options&70368744177664ULL)||!((uint64_t)options&96)||!((uint64_t)options&1)||!((uint64_t)options&2199023255552ULL)))',
+    '(((uint64_t)options&35184372088832ULL)&&!((uint64_t)options&17592186044416ULL))',
+    '(((uint64_t)options&17592186044416ULL)&&(((uint64_t)options&6291456)!=6291456))',
+    '(((uint64_t)options&4398046511104ULL)&&!((uint64_t)options&2199023255552ULL))',
+    '(((uint64_t)options&549755813888ULL)&&!((uint64_t)options&274877906944ULL))',
+    '(((uint64_t)options&274877906944ULL)&&!((uint64_t)options&137438953472ULL))',
+    '(((uint64_t)options&137438953472ULL)&&(!((uint64_t)options&68719476736ULL)||!((uint64_t)options&1)))',
+    '(((uint64_t)options&68719476736ULL)&&!((uint64_t)options&96))',
+    '(((uint64_t)options&34359738368ULL)&&(!((uint64_t)options&8589934592ULL)||!((uint64_t)options&512)||!((uint64_t)options&1)))',
+    '(((uint64_t)options&17179869184ULL)&&(!((uint64_t)options&8589934592ULL)||!((uint64_t)options&512)))',
+    '(((uint64_t)options&0x80000000ULL)&&!((uint64_t)options&16))',
+    '(((uint64_t)options&0x100000000ULL)&&!((uint64_t)options&8))',
+)
+
+
+def _compile_rule(line):
+    expr = line.replace('(uint64_t)options', 'o').replace('ULL', '')
+    expr = expr.replace('&&', ' and ').replace('||', ' or ').replace('!(', 'not (')
+    for name, value in NAMED.items():
+        expr = expr.replace(name, str(value))
+    return (line, expr)
+
+
 def rules():
     """(rule, Python expression) of each term of lua_boot's refusal in core/gate.c, the condition
-    if(!boot_option_mask_valid(options) || RULE || RULE ...), read from its tokens (its line layout does not matter)."""
+    if(!boot_option_mask_valid(options) || RULE || RULE ...), read from its tokens (its line layout does not matter).
+    Falls back to _SHIPPED_BOOT_RULES when src/native is pruned from a release kit."""
     global _RULES_CACHE
     if _RULES_CACHE is not None:
         return _RULES_CACHE
     engine = ROOT/'src/native/engine'
-    source = re.sub(r'^#include "(core/gate/\w+\.h)"$', lambda m: (engine/m.group(1)).read_text(),
-                    (engine/'core/gate.c').read_text(), flags=re.M)   # the unit with its parts (core/gate/)
-    tokens = [value for kind, value, _ in native_format.tokens(source) if kind not in ('comment', 'eod')]
-    head = ['if', '(', '!', 'boot_option_mask_valid', '(', 'options', ')', '||']
-    at = next(i for i in range(len(tokens)) if tokens[i:i + len(head)] == head)
-    terms, term, depth = [], [], 0
-    for value in tokens[at + 1:]:
-        if value == '(':
-            depth += 1
-        elif value == ')':
-            depth -= 1
-            if depth == 0:
+    gate_c = engine/'core/gate.c'
+    if gate_c.is_file():
+        source = re.sub(r'^#include "(core/gate/\w+\.h)"$', lambda m: (engine/m.group(1)).read_text(),
+                        gate_c.read_text(), flags=re.M)   # the unit with its parts (core/gate/)
+        tokens = [value for kind, value, _ in native_format.tokens(source) if kind not in ('comment', 'eod')]
+        head = ['if', '(', '!', 'boot_option_mask_valid', '(', 'options', ')', '||']
+        at = next(i for i in range(len(tokens)) if tokens[i:i + len(head)] == head)
+        terms, term, depth = [], [], 0
+        for value in tokens[at + 1:]:
+            if value == '(':
+                depth += 1
+            elif value == ')':
+                depth -= 1
+                if depth == 0:
+                    terms.append(term)
+                    break
+            if depth == 1 and value == '||':
                 terms.append(term)
-                break
-        if depth == 1 and value == '||':
-            terms.append(term)
-            term = []
-        elif depth >= 1 and not (depth == 1 and value == '('):
-            term.append(value)
-    result = []
-    for line in (c_text(term) for term in terms[1:]):
-        expr = line.replace('(uint64_t)options', 'o').replace('ULL', '')
-        expr = expr.replace('&&', ' and ').replace('||', ' or ').replace('!(', 'not (')
-        for name, value in NAMED.items(): expr = expr.replace(name, str(value))
-        result.append((line, expr))
-    _RULES_CACHE = result
-    return result
+                term = []
+            elif depth >= 1 and not (depth == 1 and value == '('):
+                term.append(value)
+        lines = [c_text(t) for t in terms[1:]]
+    else:
+        lines = _SHIPPED_BOOT_RULES
+    _RULES_CACHE = [_compile_rule(line) for line in lines]
+    return _RULES_CACHE
 
 
 # Options armed by native_gate_probe.lua after the boot: accepted values and the

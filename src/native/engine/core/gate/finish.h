@@ -102,6 +102,7 @@ static void finish(unsigned reason) {
     lkey_restore();
     slotw_restore();
     nlh_step_restore(); /* the preview hold: X4's Linear step back in its vtable entry */
+    fr_restore();
     ptrace_restore();
     sorder_restore();
     cplay_restore();
@@ -290,6 +291,9 @@ static void finish(unsigned reason) {
         stats.restored = 0;
     }
     if (bpose_installed || osolv_installed || nsolv_installed) {
+        stats.restored = 0;
+    }
+    if (fr_installed) {
         stats.restored = 0;
     }
     if (rmid_installed) {

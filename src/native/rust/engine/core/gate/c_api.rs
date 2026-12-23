@@ -348,6 +348,8 @@ x4::c_api! {
         fn ptf_unpatch_c(s: Address, c: *mut u8, n: usize) = "ptf_unpatch_copy(s, c, n)";
         fn bpose_overlaps_c(s: Address, n: usize) -> c_int = "bpose_overlaps(s, n)";
         fn bpose_unpatch_c(s: Address, c: *mut u8, n: usize) = "bpose_unpatch_copy(s, c, n)";
+        fn fr_len_overlaps_c(s: Address, n: usize) -> c_int = "fr_len_overlaps(s, n)";
+        fn fr_len_unpatch_c(s: Address, c: *mut u8, n: usize) = "fr_len_unpatch_copy(s, c, n)";
         fn sinit_overlaps_c(s: Address, n: usize) -> c_int = "sinit_overlaps(s, n)";
         fn sinit_unpatch_c(s: Address, c: *mut u8, n: usize) = "sinit_unpatch_copy(s, c, n)";
         fn ppar_overlaps_c(s: Address, n: usize) -> c_int = "ppar_overlaps(s, n)";
@@ -694,6 +696,7 @@ x4::c_api! {
         fn lkey_restore_c() = "lkey_restore()";
         fn slotw_restore_c() = "slotw_restore()";
         fn nlh_step_restore_c() = "nlh_step_restore()";
+        fn fr_restore_c() = "fr_restore()";
         fn ptrace_restore_c() = "ptrace_restore()";
         fn sorder_restore_c() = "sorder_restore()";
         fn cplay_restore_c() = "cplay_restore()";
@@ -810,6 +813,7 @@ x4::c_api! {
         fn nlh_step_installed_c() -> c_int = "nlh_step_installed != 0";
         fn ptf_installed_c() -> c_int = "ptf_installed != 0";
         fn solver_any_installed_c() -> c_int = "bpose_installed || osolv_installed || nsolv_installed";
+        fn fr_installed_c() -> c_int = "fr_installed != 0";
         fn rmid_installed_c() -> c_int = "rmid_installed != 0";
         fn mt_installed_c() -> c_int = "mt_installed != 0";
         fn rc_installed_c() -> c_int = "rc_installed != 0";
@@ -1368,6 +1372,7 @@ x4::c_api! {
         fn po_stop_due_c() -> c_int = "po_installed && !po_check()";
         fn ma_stop_due_c() -> c_int = "ma_installed && !ma_check()";
         fn eco_stop_due_c() -> c_int = "eco_installed && !eco_check()";
+        fn fr_stop_due_c() -> c_int = "fr_installed && !fr_check()";
         fn lstr_stop_due_c() -> c_int = "lstr_installed && !lstr_check()";
         fn lkey_stop_due_c() -> c_int = "lkey_installed && !lkey_check()";
         fn slotw_stop_due_c() -> c_int = "slotw.installed && !slotw_check()";
@@ -1881,7 +1886,7 @@ fn exec_span(base: *const u8, lo: *mut u32, hi: *mut u32) -> c_int {
 type Patcher = (fn(Address, usize) -> c_int, fn(Address, *mut u8, usize));
 
 /// How many modules have code patches (fp_patch_overlaps / fp_patch_view's list).
-pub const PATCHERS: usize = 36;
+pub const PATCHERS: usize = 37;
 
 /// The modules with code patches, in C's order.
 const PATCHER_CALLS: [Patcher; PATCHERS] = [
@@ -1898,6 +1903,7 @@ const PATCHER_CALLS: [Patcher; PATCHERS] = [
     (|s, n| pbud_overlaps_c(s, n), |s, c, n| pbud_unpatch_c(s, c, n)),
     (|s, n| ptf_overlaps_c(s, n), |s, c, n| ptf_unpatch_c(s, c, n)),
     (|s, n| bpose_overlaps_c(s, n), |s, c, n| bpose_unpatch_c(s, c, n)),
+    (|s, n| fr_len_overlaps_c(s, n), |s, c, n| fr_len_unpatch_c(s, c, n)),
     (|s, n| sinit_overlaps_c(s, n), |s, c, n| sinit_unpatch_c(s, c, n)),
     (|s, n| ppar_overlaps_c(s, n), |s, c, n| ppar_unpatch_c(s, c, n)),
     (|s, n| ppass_overlaps_c(s, n), |s, c, n| ppass_unpatch_c(s, c, n)),

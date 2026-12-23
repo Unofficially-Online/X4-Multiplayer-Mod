@@ -513,6 +513,8 @@ static int world_nav_live_prefixes(void) {
 #include "determinism/threads/worker_layout.h" /* pathing batches and Jolt laid out as for W workers */
 #include "determinism/navigation/path_transforms.h"
 #include "determinism/physics/body_pose.h"
+/* The flight parameter refresh recomputed next to native (determinism/float/fp_redirect.h; default off). */
+#include "determinism/float/fp_redirect_win.h"
 #include "presentation/ui/map_fresh.h" /* the places every player's map shows, refreshed alike */
 #include "determinism/scripts/radar/radar_walk.h" /* the radar scan fetches its next objects ahead */
 #include "determinism/float/area_range.h"
@@ -901,6 +903,10 @@ static int lua_fast_reads(lua_State *L) {
 #include "presentation/ui/lua/hud_weapons_lua.h"
 #include "players/slots/cover_slots/cover_slots_lua.h"
 #include "determinism/scripts/lua/loadout_order_lua.h"
+/* the status with Windows' own fields (FR26, determinism/float/fp_redirect_win.h) */
+#define fr_status fr_status_win
+#include "determinism/float/lua/fp_redirect_lua.h"
+#undef fr_status
 #include "determinism/creation/lua/macro_arena_lua.h"
 #include "determinism/scripts/lua/pick_order_lua.h"
 #include "determinism/scripts/lua/order_canon_lua.h"

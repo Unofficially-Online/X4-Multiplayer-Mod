@@ -117,6 +117,7 @@ const UNDER_LOCK: &[Step] = &[
     Step::Call(c_api::slotw_restore_c),
     // the preview hold: X4's Linear step back in its vtable entry
     Step::Call(c_api::nlh_step_restore_c),
+    Step::Call(c_api::fr_restore_c),
     Step::Call(c_api::ptrace_restore_c),
     Step::Call(c_api::sorder_restore_c),
     Step::Call(c_api::cplay_restore_c),
@@ -261,6 +262,7 @@ const LATE: &[Step] = &[
     Step::Held(c_api::nlh_step_installed_c),
     Step::Held(c_api::ptf_installed_c),
     Step::Held(c_api::solver_any_installed_c),
+    Step::Held(c_api::fr_installed_c),
     Step::Held(c_api::rmid_installed_c),
     Step::Held(c_api::mt_installed_c),
     Step::Held(c_api::rc_installed_c),

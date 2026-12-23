@@ -53,7 +53,8 @@ static int fp_patch_overlaps(const void *source, size_t bytes) {
            nsolv_overlaps(source, bytes) || xrcp_overlaps(source, bytes) || pcol_overlaps(source, bytes) ||
            pmath_overlaps(source, bytes) || nrw_overlaps(source, bytes) || scw_overlaps(source, bytes) ||
            navs_overlaps(source, bytes) || pdec_overlaps(source, bytes) || pbud_overlaps(source, bytes) ||
-           ptf_overlaps(source, bytes) || bpose_overlaps(source, bytes) || sinit_overlaps(source, bytes) ||
+           ptf_overlaps(source, bytes) || bpose_overlaps(source, bytes) || fr_len_overlaps(source, bytes) ||
+           sinit_overlaps(source, bytes) ||
            ppar_overlaps(source, bytes) || ppass_overlaps(source, bytes) || travel_overlaps(source, bytes) ||
            seta_overlaps(source, bytes) || park_overlaps(source, bytes) || gshadow_overlaps(source, bytes) ||
            gplay_overlaps(source, bytes) || gturn_overlaps(source, bytes) ||
@@ -154,6 +155,7 @@ static void fp_patch_view(const void *source, void *copy, size_t bytes) {
     pbud_unpatch_copy(source, copy, bytes);
     ptf_unpatch_copy(source, copy, bytes);
     bpose_unpatch_copy(source, copy, bytes);
+    fr_len_unpatch_copy(source, copy, bytes);
     sinit_unpatch_copy(source, copy, bytes);
     ppar_unpatch_copy(source, copy, bytes);
     ppass_unpatch_copy(source, copy, bytes);
