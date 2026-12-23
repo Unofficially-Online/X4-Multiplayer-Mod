@@ -3951,20 +3951,37 @@ def site_pings(client, net, log=print):
         base = client.echo_address() if callable(getattr(client, 'echo_address', None)) else None
     except errors:
         return {}
-    out = {}
+    targets = []
     for site in listed[:8]:
         if not isinstance(site, dict):
             continue
         region, host, port = site.get('region'), site.get('host') or (base[0] if base else ''), site.get('echo_port')
         if not isinstance(region, str) or not host or not isinstance(port, int):
             continue
+        targets.append((region, host, port))
+    if not targets:
+        return {}
+    out = {}
+
+    def _ping_one(target):
+        region, host, port = target
         try:
-            seen = nat.public_endpoint(host, echo_port=port)
+            seen_ep = nat.public_endpoint(host, echo_port=port)
         except errors as error:
             log(f'netplay: no echo from relay site {region}: {error}')
-            continue
-        if seen:
-            out[region] = int(round(float(seen[2])))
+            return region, None
+        return region, int(round(float(seen_ep[2]))) if seen_ep else None
+
+    if len(targets) == 1:
+        region, ms = _ping_one(targets[0])
+        if ms is not None:
+            out[region] = ms
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(targets), thread_name_prefix='x4mp-site-ping') as pool:
+        for region, ms in pool.map(_ping_one, targets):
+            if ms is not None:
+                out[region] = ms
     return out
 
 

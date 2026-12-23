@@ -114,11 +114,13 @@ TCP_STAND_IN_BACKLOG = 4
 # SSDP_POLL_INTERVAL is shorter so a cancelled background discovery exits promptly once PCP succeeds.
 POLL_INTERVAL = 0.2
 SSDP_POLL_INTERVAL = 0.05
-# Default per-protocol discovery timeout (local LAN routers answer in <20 ms; 1.5 s covers 3 PCP retries / 2 SSDP sends).
-DEFAULT_MAP_TIMEOUT = 1.5
+# Default per-protocol discovery timeout (local LAN routers answer in <20 ms; 1.0 s covers 3 PCP sends / 2 SSDP sends).
+DEFAULT_MAP_TIMEOUT = 1.0
 # After client.probe() returns, the master has ALREADY sent its UDP probe datagram before replying over HTTP.
-# Wait PROBE_GRACE when TCP succeeded (in-flight UDP jitter), or PROBE_TCP_FAIL_GRACE when TCP already failed.
-PROBE_TCP_FAIL_GRACE = 0.15
+# Wait PROBE_GRACE when TCP succeeded (in-flight UDP jitter), or PROBE_TCP_FAIL_GRACE when TCP failed quickly;
+# if TCP already spent >= PROBE_TCP_ELAPSED_DRAIN_S timing out, drain any buffered UDP packet immediately (0 ms wait).
+PROBE_TCP_FAIL_GRACE = 0.05
+PROBE_TCP_ELAPSED_DRAIN_S = 0.4
 # Process-local cache TTL (seconds) for gateway method hints and negative discovery results on the current network.
 NAT_CACHE_TTL = 300.0
 _NAT_CACHE_LOCK = threading.Lock()
@@ -380,12 +382,14 @@ def natpmp_result_name(result):
     return NATPMP_RESULTS[result] if result < len(NATPMP_RESULTS) else f'result_{result}'
 
 
-def udp_exchange(server, request, accept, timeout):
+def udp_exchange(server, request, accept, timeout, *, short_circuit=None, short_timeout=0.45):
     """Sends request to server (ip, port) until accept(datagram) returns something, retransmitting after 250 ms and
     then at doubling intervals; returns that, or None after timeout seconds.
 
     The socket is connected, so only the server's datagrams arrive, and an ICMP "port unreachable" (no service
-    there) ends the exchange at once: MappingRefused('unreachable')."""
+    there) ends the exchange at once: MappingRefused('unreachable'). When `short_circuit` (a threading.Event, e.g.
+    UPnP SSDP already found a router) is set, the deadline tightens to `started + min(timeout, short_timeout)` after
+    still allowing at least two LAN PCP sends (0 ms + 250 ms)."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect(server)
         started = time.perf_counter()
@@ -394,6 +398,8 @@ def udp_exchange(server, request, accept, timeout):
         interval = RETRANSMIT_FIRST
         while True:
             now = time.perf_counter()
+            if short_circuit is not None and short_circuit.is_set():
+                deadline = min(deadline, started + min(timeout, short_timeout))
             if now >= deadline:
                 return None
             try:
@@ -476,10 +482,11 @@ class NonceStore:
 class PcpBackend:
     method = 'pcp'
 
-    def __init__(self, gateway, timeout, store):
+    def __init__(self, gateway, timeout, store, short_circuit=None):
         self.gateway = gateway
         self.timeout = timeout
         self.store = store
+        self.short_circuit = short_circuit
         self.local_ip = local_ip_towards(gateway)
         self.external_ip = None
 
@@ -497,7 +504,7 @@ class PcpBackend:
 
         def accept(data):
             return pcp_map_parse(data, nonce, protocol, internal_port)
-        return udp_exchange(self.gateway, request, accept, timeout)
+        return udp_exchange(self.gateway, request, accept, timeout, short_circuit=self.short_circuit)
 
     def _granted(self, reply):
         if reply is None:
@@ -1055,15 +1062,20 @@ def map_ports(udp_port, tcp_port, lease=3600, timeout=DEFAULT_MAP_TIMEOUT, log=N
 
     # Start read-only UPnP SSDP discovery concurrently with PCP so both complete within one timeout window.
     ssdp_cancel = None
+    ssdp_ready = None
     ssdp_thread = None
     ssdp_found = []
     if mapping is None and 'pcp' in methods and 'upnp' in methods:
         ssdp_cancel = threading.Event()
+        ssdp_ready = threading.Event()
         ssdp_target = _address(ssdp, SSDP_MULTICAST[1])
 
         def _discover():
             try:
-                ssdp_found.extend(discover_igds(timeout, ssdp_target, interfaces, cancel=ssdp_cancel))
+                found = discover_igds(timeout, ssdp_target, interfaces, cancel=ssdp_cancel)
+                ssdp_found.extend(found)
+                if found:
+                    ssdp_ready.set()
             except OSError:
                 pass
 
@@ -1076,8 +1088,8 @@ def map_ports(udp_port, tcp_port, lease=3600, timeout=DEFAULT_MAP_TIMEOUT, log=N
                 reasons.append('pcp: no default gateway')
             else:
                 try:
-                    mapping = _map_with(PcpBackend(gateway_address, timeout, store), udp_port, tcp_port, lease,
-                                        extra_tcp_ports=extra_tcp_ports)
+                    mapping = _map_with(PcpBackend(gateway_address, timeout, store, short_circuit=ssdp_ready),
+                                        udp_port, tcp_port, lease, extra_tcp_ports=extra_tcp_ports)
                 except MappingRefused as refusal:
                     reasons.append(f'pcp: {refusal.reason}')
                     natpmp_worth_trying = refusal.version0
@@ -1275,18 +1287,20 @@ class _TcpStandIn:
 def _probe_arrived(sock, nonce, deadline):
     while True:
         left = deadline - time.perf_counter()
-        if left <= 0:
-            return False
-        sock.settimeout(left)
+        sock.settimeout(max(0.0, left))
         try:
             data, _ = sock.recvfrom(REPLY_MAX)
-        except socket.timeout:
+        except (socket.timeout, BlockingIOError):
             return False
         except ConnectionResetError:
+            if left <= 0:
+                return False
             continue
         fields = data.split(b'|')
         if fields[:3] == [b'X4MPPROBE', b'1', nonce.encode('ascii')]:
             return True
+        if left <= 0:
+            return False
 
 
 def reachable(client, udp_port, tcp_port, timeout=4.0, *, bind='0.0.0.0'):
@@ -1312,11 +1326,16 @@ def reachable(client, udp_port, tcp_port, timeout=4.0, *, bind='0.0.0.0'):
         answer = client.probe(udp_port, tcp_port, nonce)
         now = time.perf_counter()
         # The master sends the UDP probe BEFORE attempting TCP connect and BEFORE replying to HTTP.
-        # So any reachable UDP packet is already buffered or in flight (<= PROBE_GRACE); waiting out the
-        # full `timeout` after a failed TCP connect was burning 3.5+ s of dead sleep on closed routers.
-        grace = PROBE_GRACE if answer.get('tcp') else PROBE_TCP_FAIL_GRACE
+        # When TCP already spent >= PROBE_TCP_ELAPSED_DRAIN_S failing on a closed router, any reachable UDP datagram
+        # is already in the kernel socket buffer -> non-blocking drain with 0 ms extra sleep.
+        if answer.get('tcp'):
+            grace = PROBE_GRACE
+        elif now - started >= PROBE_TCP_ELAPSED_DRAIN_S:
+            grace = 0.0
+        else:
+            grace = PROBE_TCP_FAIL_GRACE
         deadline = min(started + timeout, now + grace)
-        if deadline < now:
+        if grace > 0.0 and deadline < now:
             deadline = now + min(grace, 0.05)
         udp_ok = _probe_arrived(udp_sock, nonce, deadline) if udp_sock is not None else False
     finally:

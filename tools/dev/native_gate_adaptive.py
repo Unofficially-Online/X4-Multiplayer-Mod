@@ -391,7 +391,7 @@ class AdaptiveBarrier(Barrier):
             if f[0] == 'NGLOAD':
                 return self.rate_load(data, address, now)
             if f[0] == 'NGLEAVE':
-                return self.leave(data, address)
+                return self.leave(data, address, now)
             if f[0] == 'NGBUSY':
                 return self.busy_note(data, address, now)
             if f[0] == 'NGFWDON':

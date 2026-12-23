@@ -577,6 +577,8 @@ SYNC_RESYNC = b'|ee:5e5c'
 RESYNC_WORD = re.compile(r'(0|1|2(?::[0-9a-f,-]{0,110}){0,3})')
 RESYNC_END_S = 30.0   # after '2': every client still there is stopped this long after the word (most leave at once)
 SYNC_EVERY_S = 1.0
+RESYNC_SYNC_EVERY_S = 0.2   # while ending for a resync: resend '2:...' every 200 ms to slots that have not left yet
+CONTROL_POLL_S = 0.1        # --control-file mtime check interval (cheap stat(); fast kick/resync reaction)
 # A client inside a long step (NGBUSY, diagnostics/watches/step_watch.h; 8 Dec: one client's X4 held a step 55 s while its gate's
 # synchronous loads waited on X4's asset loader, and the relay dropped it after the 15 s stall bound, which ended the
 # session because it was the host). Its gate's watch thread says so once a second from BUSY_AFTER_S into the step:
@@ -1032,7 +1034,7 @@ class Barrier:
             self.rate_policy.load(load[0], now, *load[1:])
         return []
 
-    def leave(self, data, address):
+    def leave(self, data, address, now=None):
         """NGLEAVE|1|<token>|<slot>|<reason>: a client's gate stopped for good (its player quit, left, or its gate stopped), from the
         slot's own report address only (session/leave.h). With a stall drop the slot is dropped as soon as the others wait for
         it, not after the bound. Never answered; a client sends it more than once."""
@@ -1048,6 +1050,8 @@ class Barrier:
         if slot in self.slots and slot not in self.left and self.peers.get(slot) == address and not self.failed and not self.done:
             self.left[slot] = int(f[4])
             self.notices.append(f'NATIVE_GATE LEFT slot={slot} reason={self.left[slot]} released={self.released} at={self.wall_at()}')
+            if now is not None and self.resync_ending():
+                self.resync_due(now)
         return []
 
     def busy_note(self, data, address, now):
@@ -1188,7 +1192,7 @@ class Barrier:
         if data.startswith(b'NGLOAD|'):
             return self.rate_load(data, address, now)
         if data.startswith(b'NGLEAVE|'):
-            return self.leave(data, address)
+            return self.leave(data, address, now)
         if data.startswith(b'NGBUSY|'):
             return self.busy_note(data, address, now)
         if data.startswith(b'NGEXTS|'):
@@ -1558,7 +1562,9 @@ class Barrier:
 
     def sync_packets(self, now, every=SYNC_EVERY_S):
         """The NGSYNC datagrams due now (one per client with an address, once every `every` seconds), or []."""
-        if getattr(self, 'compared', None) is None or now - getattr(self, 'sync_at', float('-inf')) < every:
+        ending = self.resync_ending()
+        interval = min(every, RESYNC_SYNC_EVERY_S) if ending else every
+        if getattr(self, 'compared', None) is None or now - getattr(self, 'sync_at', float('-inf')) < interval:
             return []
         self.sync_at = now
         shares = getattr(self, 'held_shares', None)   # the relay's loop sets it (PaceWatch.shares)
@@ -1566,7 +1572,8 @@ class Barrier:
         self.sync_busy = self.busy_text(now)
         gone = getattr(self, 'dropped', {}) or {}
         waiting = self.sync_waiting(now)
-        return [(self.peers[s], self.sync_text(s, waiting)) for s in self.slots if s in self.peers and s not in gone]
+        return [(self.peers[s], self.sync_text(s, waiting)) for s in self.slots
+                if s in self.peers and s not in gone and (not ending or s not in self.left)]
 
     def prune(self, upto):
         """Forget the ticks more than HISTORY_TICKS below the released one, of those up to `upto` (the last one written to
@@ -1636,7 +1643,10 @@ class Barrier:
             self.notices.append(f'NATIVE_GATE RESYNC_{"SAVING" if word == "1" else "ENDING"} tick={self.released} '
                                 f'word={word} at={self.resync["wall"]}')
         gone = getattr(self, 'dropped', {}) or {}
-        return [(self.peers[s], self.sync_text(s)) for s in self.slots if s in self.peers and s not in gone and s not in self.left]
+        packets = [(self.peers[s], self.sync_text(s)) for s in self.slots if s in self.peers and s not in gone and s not in self.left]
+        if word.startswith('2'):
+            self.resync_due(now)
+        return packets
 
     def resync_slot_word(self, slot, word, now):
         """The join resync (fastsync-2, X4MP_JOIN_RESYNC): the host's '2:<where>' for ONE slot (control 'resync-slot K W'):
@@ -3118,8 +3128,8 @@ def main():
                 print(f'NATIVE_GATE RELAY P2P_TEST relay_cut slot={cut_slot} addresses={len(relay_cut)-1}', flush=True)
             if relay_cut and data is not None and address in relay_cut:
                 data = None
-            if args.control_file and time.perf_counter() >= control['next']:   # the host's word (kick K), once a second
-                control['next'] = time.perf_counter()+1
+            if args.control_file and time.perf_counter() >= control['next']:   # the host's word (kick/resync)
+                control['next'] = time.perf_counter() + CONTROL_POLL_S
                 replies += read_control(time.perf_counter())
             if barrier.rate:   # the dynamic step rate's policy (a new entry rides the next permits; notices only)
                 replies += barrier.rate_poll(time.perf_counter())

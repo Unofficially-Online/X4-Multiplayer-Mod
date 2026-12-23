@@ -840,7 +840,10 @@ class HostJob(netplay.Job):
                 'parked': sorted(int(k) for k in getattr(start, 'stand_in', ()) or ()),
                 # the join resync (rejoin.JOIN_SWITCH): its players come back into this running game; a master game only
                 # when the master gives a join game's slots again while it runs (sync-4; an older one: the full resync)
-                'join_ok': master is None or bool(game.get('slots_back'))}
+                'join_ok': master is None or bool(game.get('slots_back')),
+                # resync delta-pack base save (previous round's session-save.xml.gz path & SHA-256)
+                'base_save': str(getattr(game.get('files'), 'snapshot', '') or ''),
+                'base_save_sha256': str(getattr(game.get('files'), 'sha256', '') or '')}
         # A game with drop-in slots restarts as any other (10 Dec; it was never restarted: its saves were off and not
         # listed, and the master's relay did not take the word). Its next round continues the save with the same open
         # slots (next_round: players=, open=): one nobody joined is open again, one a player dropped into is theirs. The
@@ -1416,6 +1419,8 @@ class HostJob(netplay.Job):
             began = time.monotonic()
             self.upload(master, game, files)
             self.net_row('upload', time.monotonic() - began, 'redone')
+        game['delta_pack'] = bool(getattr(self, 'uploaded_delta', False))
+        game['full_uploaded'] = False
         lobby_host.game_id = game['game_id']
         self.flow.game_seen(game['game_id'], self.own_slot(), total, 'host')
         lobby_host.code = game['code']
@@ -1687,19 +1692,50 @@ class HostJob(netplay.Job):
         found = [str(row.get('ip')) for row in rows if isinstance(row, dict) and netplay.session.IPV4.fullmatch(str(row.get('ip')))]
         return list(dict.fromkeys(found)) or [lobby.local_address()]
 
+    def delta_base(self, files=None):
+        """Previous round's session-save.xml.gz path for resync delta packing, or None when full packing is required.
+
+        Only used on resync rounds with no open drop-in slots (drop-in players join after game start when the master
+        forbids replacing session files) and when X4MP_SAVE_DELTA is enabled."""
+        if not self.resync_round() or not delta_wanted():
+            return None
+        if files is not None and drop_in(files):
+            return None
+        rejoin_cfg = getattr(self.config, 'rejoin', None)
+        if not isinstance(rejoin_cfg, dict):
+            return None
+        snap = Path(files.snapshot) if (files is not None and getattr(files, 'snapshot', None)) else None
+        raw = str(rejoin_cfg.get('base_save') or '').strip()
+        cand = Path(raw) if raw else None
+        if cand is None or not cand.is_file():
+            base_sha = str(rejoin_cfg.get('base_save_sha256') or '').strip()
+            kit = getattr(self.config, 'kit', None)
+            cand = netkit.local_save(kit, base_sha) if (kit is not None and base_sha) else None
+        if cand is None or not cand.is_file():
+            return None
+        if snap is not None:
+            try:
+                if cand.resolve() == snap.resolve():
+                    return None
+            except OSError:
+                pass
+        return cand
+
     def upload(self, master, game, files):
         errors = netplay.master_error_types(self.net)
         folder = self.flow.backend.work_folder() / 'upload'
         paths = netkit.upload_files(files, folder, kit=self.config.kit)
         cap = save_cap(game.get('file_caps'))
         saved = Path(paths[netkit.SESSION_SAVE]).stat().st_size
-        paths[netkit.SESSION_SAVE] = self.save_for_upload(paths[netkit.SESSION_SAVE], saved, cap, folder)
+        self.uploaded_delta = False
+        paths[netkit.SESSION_SAVE] = self.save_for_upload(paths[netkit.SESSION_SAVE], saved, cap, folder, files=files)
         size = sum(Path(path).stat().st_size for path in paths.values())
         plain = f'Uploading the session for the other players ({size >> 20} MB)...'
         self.show('preparing', plain)
         sent = 0
         upload_t0 = time.monotonic()
         packed_save = Path(paths[netkit.SESSION_SAVE]).name != netkit.SESSION_SAVE
+        used_delta = bool(self.uploaded_delta)
         try:
             for name, path in paths.items():
                 self.check()
@@ -1714,15 +1750,52 @@ class HostJob(netplay.Job):
                         note_uplink(Path(path).stat().st_size, time.monotonic() - began)
                 except errors as error:
                     perflog.record('host', 'upload_session', (time.monotonic() - upload_t0) * 1000.0,
-                                   bytes=sent, packed=packed_save, ok=False, err=type(error).__name__)
+                                   bytes=sent, packed=packed_save, delta=used_delta, ok=False, err=type(error).__name__)
                     if name == netkit.SESSION_SAVE and getattr(error, 'code', '') == 'too_large':
                         raise netplay.JobFailed(*too_large_lines(saved, Path(path).stat().st_size, None),
                                                 f'The server says: {netplay.error_why(error)}') from None
                     raise netplay.JobFailed(f'The upload of {name} failed:', netplay.error_why(error)) from None
             perflog.record('host', 'upload_session', (time.monotonic() - upload_t0) * 1000.0,
-                           bytes=sent, packed=packed_save, ok=True)
+                           bytes=sent, packed=packed_save, delta=used_delta, ok=True)
         finally:
             (folder / savepack_name()).unlink(missing_ok=True)
+
+    def upload_full_fallback(self, master, game, files):
+        """A joiner lacked the previous round's base save for delta unpack: pack and upload the full session save
+        under session-save.xml.gz so the master replaces it in-lobby and wakes the joiner's poll."""
+        from . import savepack
+        errors = netplay.master_error_types(self.net)
+        folder = self.flow.backend.work_folder() / 'upload'
+        folder.mkdir(parents=True, exist_ok=True)
+        save_path = Path(files.snapshot)
+        saved = save_path.stat().st_size
+        cap = save_cap(game.get('file_caps'))
+        full_path = folder / (savepack_name() + '.full')
+        upload_path = save_path
+        try:
+            if saved > cap or pack_wanted(saved):
+                job = savepack.PackJob(save_path, full_path, preset=pack_preset(netplay.resync_net(self.config)), base=None)
+                self.on_end(job.stop)
+                try:
+                    packed, _ = job.wait(self.check)
+                    if packed.stat().st_size < saved or saved > cap:
+                        upload_path = packed
+                except savepack.PackError as error:
+                    if saved > cap:
+                        raise netplay.JobFailed(*too_large_lines(saved, None, cap),
+                                                f'It cannot be packed smaller: {error}.') from None
+                    self.flow.log(f'netplay: full fallback save is not packed ({error}): uploaded as it is')
+            began = time.monotonic()
+            master.upload(game['game_id'], game['secret'], netkit.SESSION_SAVE, upload_path)
+            size = upload_path.stat().st_size
+            self.flow.log(f'netplay: uploaded full session save ({size} bytes in {time.monotonic() - began:.1f} s) '
+                          'for a joiner without the previous round\'s base save')
+            game['delta_pack'] = False
+            game['full_uploaded'] = True
+        except errors as error:
+            self.flow.log(f'netplay: full save fallback upload failed: {netplay.error_why(error)}')
+        finally:
+            full_path.unlink(missing_ok=True)
 
     def early_pack(self, files):
         """A PackJob for the session save when it will go to a master packed (pack_wanted), started now: its seconds
@@ -1741,11 +1814,12 @@ class HostJob(netplay.Job):
         preset = pack_preset(netplay.resync_net(self.config))
         if preset != savepack.XZ_PRESET:
             self.net_row(f'pack preset {preset} (uplink {UPLINK["bps"] * 8 / 1e6:.1f} Mbit/s)', 0, 'slow uplink')
-        job = savepack.PackJob(files.snapshot, folder / savepack_name(), preset=preset)
+        base = self.delta_base(files)
+        job = savepack.PackJob(files.snapshot, folder / savepack_name(), preset=preset, base=base)
         self.on_end(job.stop)
         return job
 
-    def save_for_upload(self, save, size, cap, folder):
+    def save_for_upload(self, save, size, cap, folder, files=None):
         """The session save as it goes to the master: packed for the transport (savepack: the joiners unpack the very
         same bytes) when it is larger than PACK_OVER or the server's cap, else itself. A save that cannot be packed
         exactly goes as it is when it fits (one log line); JobFailed with the sizes and the limit when it does not fit
@@ -1755,7 +1829,9 @@ class HostJob(netplay.Job):
             return save
         job = getattr(self, 'pack_job', None)
         if job is None or job.source != Path(save):
-            job = savepack.PackJob(save, Path(folder) / savepack_name(), preset=pack_preset(netplay.resync_net(self.config)))
+            base = self.delta_base(files)
+            job = savepack.PackJob(save, Path(folder) / savepack_name(),
+                                   preset=pack_preset(netplay.resync_net(self.config)), base=base)
             self.on_end(job.stop)
             self.pack_job = job
         if not job.finished.is_set():
@@ -1768,7 +1844,7 @@ class HostJob(netplay.Job):
             with resyncline.Ticker(lambda text: self.show('preparing', text, f'Packing the saved game for upload '
                                                           f'({mib(size)})...', progress={'what': 'pack', 'done': job.done}),
                                    resyncline.YOU_PACKING, on=resyncline.round_after(self.config)):
-                packed, _ = job.wait(self.check, lambda done: self.progress('pack', done))
+                packed, header = job.wait(self.check, lambda done: self.progress('pack', done))
             resync_row(self.flow.log, 'packed')
         except savepack.PackError as error:
             if size <= cap:
@@ -1776,14 +1852,17 @@ class HostJob(netplay.Job):
                 return save
             raise netplay.JobFailed(*too_large_lines(size, None, cap), f'It cannot be packed smaller: {error}.') from None
         packed_size = packed.stat().st_size
-        self.flow.log(f'netplay: the session save ({size} bytes; the master takes at most {cap}) packed to {packed_size} '
-                      f'bytes in {job.seconds:.1f} s on its own thread')
+        is_delta = isinstance(header, dict) and header.get('format') == savepack.DELTA_FORMAT
+        self.flow.log(f'netplay: the session save ({size} bytes; the master takes at most {cap}) '
+                      + ('delta-packed' if is_delta else 'packed')
+                      + f' to {packed_size} bytes in {job.seconds:.1f} s on its own thread')
         if packed_size >= size and size <= cap:
             packed.unlink(missing_ok=True)
             return save
         if packed_size > cap:
             packed.unlink(missing_ok=True)
             raise netplay.JobFailed(*too_large_lines(size, packed_size, cap))
+        self.uploaded_delta = is_delta
         return packed
 
     def announce(self, public, code, name, players):
@@ -1813,6 +1892,13 @@ class HostJob(netplay.Job):
             if watch.gone():
                 raise netplay.JobFailed('The master server no longer holds this game.')
             players = netplay.player_rows(answer, [{'slot': self.own_slot(), 'ready': True, 'host': True}])
+            if game.get('delta_pack') and not game.get('full_uploaded') and files is not None:
+                need = [row for row in players if not row.get('host')
+                        and str(((row.get('step') or {}).get('why') or '')).startswith(NEED_FULL_PREFIX)]
+                if need:
+                    self.flow.log(f'netplay: player {need[0]["slot"]} lacks the previous round\'s save for delta unpack: '
+                                  'uploading the full session save')
+                    self.upload_full_fallback(master, game, files)
             lobby_host.checkin_slots = {row['slot'] for row in players if not row['host']}
             self.rejoin_waiting({row['slot'] for row in players}, game['players_max'])
             lobby_host.poll()
@@ -2798,6 +2884,14 @@ OLD_SAVE_CAP = 64 << 20        # session-save.xml.gz on a master that does not s
 FILE_CAP_MAX = 1 << 40
 PACK_OVER = 8 << 20            # a larger session save goes to the master packed (savepack: about 44 % of its size)
 SAVE_PACK_VARIABLE = 'X4MP_SAVE_PACK'   # 0: a save goes packed only when it is over the master's cap
+SAVE_DELTA_VARIABLE = 'X4MP_SAVE_DELTA' # 0: disable resync delta packing (always upload full packed save)
+NEED_FULL_PREFIX = 'need_full:'         # joiner step.why prefix requesting full save fallback when base save is missing
+
+
+def delta_wanted(environ=None):
+    """Whether resync delta packing is enabled (default True; X4MP_SAVE_DELTA=0 disables it)."""
+    setting = ((os.environ if environ is None else environ).get(SAVE_DELTA_VARIABLE) or '').strip()
+    return setting != '0'
 
 
 def ms_since(then, clock=time.time):

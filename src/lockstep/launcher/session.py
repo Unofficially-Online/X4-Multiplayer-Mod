@@ -2413,6 +2413,21 @@ def alive_for(o, clients, stopped, ended, exited, environ=None):
                  notes, extensions=initial_exts).start()
 
 
+MONITOR_POLL_S = 2.0          # low-CPU log poll interval during normal play
+MONITOR_RESYNC_POLL_S = 0.1   # fast poll while a resync is saving/ending/restarting (cuts end_session_ms 2.04s -> ~0.1s)
+
+
+def monitor_poll_interval(rejoin_watch):
+    """Sleep duration between monitor_play ticks: 100 ms during an active resync transition, 2 s otherwise."""
+    if rejoin_watch is None:
+        return MONITOR_POLL_S
+    if getattr(rejoin_watch, 'phase', '') in ('saving', 'ending', 'restart'):
+        return MONITOR_RESYNC_POLL_S
+    if getattr(rejoin_watch, 'role', '') == 'join' and getattr(rejoin_watch, 'seen_word', None) == '1':
+        return MONITOR_RESYNC_POLL_S
+    return MONITOR_POLL_S
+
+
 def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None):
     """x4ls play: nothing a client logs ends the session. Every row a test session fails on goes to errors.log (the
     console shows the first of each kind per client), the relay's DESYNC/RESYNC/CLOCK_SPLIT/STALL/DROP notices go to
@@ -2571,7 +2586,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
             (run_dir / 'desyncs.log').open('a', encoding='utf-8') as desyncs:
         try:
             while True:
-                time.sleep(2)
+                time.sleep(monitor_poll_interval(o.rejoin))
                 stamp = time.strftime('%H:%M:%S')
                 for line in relay_tail.lines():
                     if armed_at is None and line.startswith('NATIVE_GATE tick=0 '):
