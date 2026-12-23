@@ -95,3 +95,65 @@ static const char *pss_faction_arg(const char *id) {
     InterlockedIncrement64(&pss_rewrites);
     return pss_own_id;
 }
+/* Theme lookup faction aliasing: X4's paint themes (libraries/themes.xml and DLCs/mods) only carry a
+ * <group faction="player"/> entry and fall back to error_theme (paintmod_0015). A slot's own company faction
+ * (x4lan_player2..N) therefore aliases to the canonical player faction when querying a theme's group map. */
+static void *pss_theme_faction(void *faction) {
+    return pss_slot_of(faction) ? pss_true_player_faction() : faction;
+}
+/* 0x6d82e0: apply object's default paint mod for faction, resolving slot k's chosen theme with canonical
+ * player group lookup so x4lan_player2..N ships get their chosen paint instead of error_theme. */
+static void pss_repaint(unsigned char *object, void *faction) {
+    void *theme = pss_paint_for(object, faction);
+    if (!theme) {
+        return;
+    }
+    void *mod = pss_fn.theme_paint_mod(theme, pss_theme_faction(faction));
+    if (mod) {
+        memcpy(object + PSS_OBJECT_PAINT, &mod, 8);
+        object[PSS_OBJECT_PAINT_DEFAULT] = 1;
+    }
+}
+/* 0xe444c0's faction choice for Theme::IsAvailable(theme, bp, faction, is_permit):
+ *   0   -> leave r8 untouched (stock path: Player 1, NPCs, NULL)
+ *   1   -> hidden from this player (return false immediately, preserving X4's hidden-tag filter)
+ *   ptr -> replace r8 with canonical player faction so <group faction="player"/> matches. */
+static uintptr_t pss_theme_avail_faction(unsigned char *theme, void *faction) {
+    if (!pss_slot_of(faction)) {
+        return 0;
+    }
+    if (faction == *uitrade_player_faction() && pss_fn.has_tag(theme + PSS_THEME_TAGS, X4P(PSS_TAG_HIDDEN))) {
+        return 1u;
+    }
+    return (uintptr_t)pss_true_player_faction();
+}
+/* 0x187490: GetAvailablePaintThemes(UIPaintTheme *result, uint32_t resultlen). Calls X4's original body via
+ * its trampoline (which populates the list using Theme::IsAvailable), then fixes each entry's Icon ware ID
+ * for x4lan_player2..N where the inline theme->faction_map lookup fell back to error_theme. */
+static uint32_t pss_avail_themes(unsigned char *result, uint32_t resultlen) {
+    uint32_t (*orig)(unsigned char *, uint32_t) =
+            pss_fn.avail_themes_orig
+                    ? pss_fn.avail_themes_orig
+                    : (uint32_t (*)(unsigned char *, uint32_t))(void *)(pss_page + PSS_AVAIL_TRAMP_AT);
+    uint32_t n = orig(result, resultlen);
+    if (!n || !result || !pss_armed || !pss_slot_of(*uitrade_player_faction())) {
+        return n;
+    }
+    for (uint32_t i = 0; i < n && i < resultlen; i++) {
+        const char *id = NULL;
+        memcpy(&id, result + 0x20u * i, 8);
+        if (!id || !id[0]) {
+            continue;
+        }
+        unsigned char mod[0x20];
+        memset(mod, 0, sizeof(mod));
+        if (pss_fn.paint_theme_mod(id, "player", mod)) {
+            const char *ware = NULL;
+            memcpy(&ware, mod + 0x10u, 8);
+            if (ware) {
+                memcpy(result + 0x20u * i + 0x18u, &ware, 8);
+            }
+        }
+    }
+    return n;
+}

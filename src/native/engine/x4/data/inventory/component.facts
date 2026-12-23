@@ -68,7 +68,10 @@ rva known_to_other  0x554f00  status=proposed  -- comment only: third virtual kn
 function weapon_walk_first  0x5b2450  pin=0  status=proposed  -- walk of a component's weapons: the first (walk, list, -, mask); pinned 0x1c1
 function safe_pos_boxes  0x5f7ef0  pin=0  status=proposed  -- a child's boxes, called per child when the cache is built (comment)
 function constructor_seed  0x6bb620  pin=0  status=proposed  -- the constructor's seed draw (comment only)
+function repaint_default_paint_mod  0x6d82e0  pin=0  status=proposed  -- apply default paint mod of (object, faction) (PSS_REPAINT_FN); pinned, 0xcc bytes; replaced in C
 function paint_theme_for_faction  0x6d83b0  pin=0  status=proposed  -- paint theme of (object, faction) (PSS_PAINT_FN); pinned, 0x7c bytes; replaced in C
+field paint_mod  0x3a0  status=proposed  -- object's installed PaintMod pointer (PSS_OBJECT_PAINT)
+field paint_mod_default  0x3a8  status=proposed  -- 1 when object uses default paint mod (not locked) (PSS_OBJECT_PAINT_DEFAULT)
 function hold_temporary  0x6e54c0  pin=0  status=proposed  -- counts a hold on a temporary component (component, on); pinned, 0x142 bytes
 function cache_node_transforms  0x74c770  pin=0  status=proposed  -- a reader: the cache's node transforms (comment only)
 rva published_part_pose  0x74ccb0  status=proposed  -- a part's published pose, else the part's own (comment)

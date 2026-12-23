@@ -7,6 +7,14 @@
 static int pss_slot_ready(unsigned slot) {
     return slot >= 2 && slot <= PILOT_SLOTS && pss_slots[slot].used && pss_slots[slot].filled;
 }
+/* 1 when slot k owns a paint theme table (pss armed & ready; *out may be NULL = None), 0 otherwise. */
+static int pss_slot_paint_theme(unsigned slot, void **out) {
+    if (!pss_armed || !pss_slot_ready(slot)) {
+        return 0;
+    }
+    *out = pss_load_ptr(pss_live(slot, PSS_AT_PAINT));
+    return 1;
+}
 /* 1 entered, 0 refused and counted: another slot's scope is open, an apply inside anything, or nothing to
  * hold. */
 static int pss_swap_enter(unsigned slot, unsigned kind, int cover) {

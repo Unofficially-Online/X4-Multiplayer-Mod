@@ -5,10 +5,15 @@
 use x4::hook::Code;
 use x4::{data, image};
 
-use super::answers_resolve::{clothing_for, faction_argument, illegal_to, paint_for};
+use super::answers_resolve::{
+    avail_themes, clothing_for, faction_argument, illegal_to, paint_for, repaint, theme_avail_faction,
+    theme_faction,
+};
 use super::c_api;
 use super::types::{
-    ArgumentFn, ClothingFn, HOOK_ARG0, HOOK_CLOTHING, HOOK_ILLEGAL, HOOK_PAINT, IllegalFn, PaintFn, STUB,
+    AVAIL_TRAMP_LEN, ArgumentFn, AvailThemesFn, ClothingFn, HOOK_ARG0, HOOK_AVAIL_THEMES, HOOK_CLOTHING,
+    HOOK_ILLEGAL, HOOK_PAINT, HOOK_REPAINT, HOOK_THEME_AVAIL, HOOK_THEME_MOD, IllegalFn, PaintFn, RepaintFn,
+    STUB, ThemeAvailFn, ThemeFactionFn,
 };
 
 /// `movups [rsp+0x20..0x50], xmm0..3`.
@@ -44,6 +49,13 @@ const CHOICE_TAIL: [u8; 40] = [
 const ARGUMENT_HEAD: [u8; 10] = [0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x48, 0x83, 0xec, 0x68];
 /// The argument rewrite's tail: add rsp 0x68, pop r9 r8 rdx rcx.
 const ARGUMENT_TAIL: [u8; 10] = [0x48, 0x83, 0xc4, 0x68, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59];
+/// Theme::GetPaintMod's first 7 bytes (sub rsp, 0x28; mov r10, rcx).
+const THEME_MOD_ORIG: [u8; 7] = [0x48, 0x83, 0xec, 0x28, 0x4c, 0x8b, 0xd1];
+/// GetAvailablePaintThemes' first 10 bytes (push rdi; push r12; push r13; sub rsp, 0x50).
+const AVAIL_THEMES_ORIG: [u8; 10] = [0x40, 0x57, 0x41, 0x54, 0x41, 0x55, 0x48, 0x83, 0xec, 0x50];
+/// Theme::IsAvailable's dispatch after ARGUMENT_TAIL: 0 -> .go, 1 -> .ret0, ptr -> mov r8, rax.
+const THEME_AVAIL_DISPATCH: [u8; 14] =
+    [0x48, 0x85, 0xc0, 0x74, 0x09, 0x48, 0x83, 0xf8, 0x01, 0x74, 0x0e, 0x49, 0x89, 0xc0];
 /// `int3`, the stub's filler.
 const INT3: u8 = 0xcc;
 /// The ModRM byte of `call [rip+d32]`.
@@ -87,7 +99,7 @@ fn x4_code(rva: u32) -> usize {
 /// Hook `hook`'s stub bytes: the whole reader, the clothing choice or a getter's argument (pss_write_stub).
 pub fn stub(hook: u32) -> [u8; STUB as usize] {
     let mut stub = StubBytes { bytes: [INT3; STUB as usize], length: 0 };
-    if hook == HOOK_PAINT || hook == HOOK_ILLEGAL {
+    if hook == HOOK_PAINT || hook == HOOK_ILLEGAL || hook == HOOK_REPAINT || hook == HOOK_AVAIL_THEMES {
         // The whole function in Rust: r9..r11 and xmm0..5 kept as the native ones leave them.
         stub.put(&WHOLE_HEAD);
         stub.put(&SAVE_XMM);
@@ -95,11 +107,15 @@ pub fn stub(hook: u32) -> [u8; STUB as usize] {
         stub.put(&LOAD_XMM);
         stub.put(&WHOLE_TAIL);
         let reader = if hook == HOOK_PAINT {
-            Code::of::<PaintFn>(paint_for)
+            Code::of::<PaintFn>(paint_for).address().value()
+        } else if hook == HOOK_ILLEGAL {
+            Code::of::<IllegalFn>(illegal_to).address().value()
+        } else if hook == HOOK_REPAINT {
+            Code::of::<RepaintFn>(repaint).address().value()
         } else {
-            Code::of::<IllegalFn>(illegal_to)
+            Code::of::<AvailThemesFn>(avail_themes).address().value()
         };
-        stub.write_word(0x68, reader.address().value());
+        stub.write_word(0x68, reader);
     } else if hook == HOOK_CLOTHING {
         // The choice in Rust, then X4's own frame and body: the theme path, the default path or X4's own.
         stub.put(&CHOICE_HEAD);
@@ -117,6 +133,33 @@ pub fn stub(hook: u32) -> [u8; STUB as usize] {
             x4_code(data::npc::proposed::site::CLOTHING_THEME_FOR_FACTION_DEFAULT_PATH.rva),
         );
         stub.write_word(0x78, x4_code(data::npc::proposed::site::CLOTHING_THEME_FOR_FACTION_AFTER_ENTRY.rva));
+    } else if hook == HOOK_THEME_AVAIL {
+        // Theme::IsAvailable(rcx=theme, rdx=bp, r8=faction, r9b=permit): filter hidden tag and alias r8.
+        stub.put(&ARGUMENT_HEAD);
+        stub.put(&SAVE_XMM);
+        stub.put(&[0x4c, 0x89, 0xc2]); // mov rdx, r8
+        stub.put_indirect(CALL_RIP, 0x70);
+        stub.put(&LOAD_XMM);
+        stub.put(&ARGUMENT_TAIL);
+        stub.put(&THEME_AVAIL_DISPATCH);
+        stub.put(&c_api::hook_original(HOOK_THEME_AVAIL)); // mov [rsp+8], rbx
+        stub.put_indirect(JUMP_RIP, 0x78);
+        stub.put(&[0x31, 0xc0, 0xc3]); // xor eax, eax; ret
+        stub.write_word(0x70, Code::of::<ThemeAvailFn>(theme_avail_faction).address().value());
+        stub.write_word(0x78, x4_code(data::theme::proposed::function::IS_AVAILABLE.rva) + 5);
+    } else if hook == HOOK_THEME_MOD {
+        // Theme::GetPaintMod(rcx=theme, rdx=faction): rewrite rdx through theme_faction.
+        stub.put(&ARGUMENT_HEAD);
+        stub.put(&SAVE_XMM);
+        stub.put(&[0x48, 0x8b, 0x8c, 0x24, 0x78, 0, 0, 0]); // mov rcx, [rsp+0x78]
+        stub.put_indirect(CALL_RIP, 0x70);
+        stub.put(&[0x48, 0x89, 0x84, 0x24, 0x78, 0, 0, 0]); // mov [rsp+0x78], rax
+        stub.put(&LOAD_XMM);
+        stub.put(&ARGUMENT_TAIL);
+        stub.put(&THEME_MOD_ORIG);
+        stub.put_indirect(JUMP_RIP, 0x78);
+        stub.write_word(0x70, Code::of::<ThemeFactionFn>(theme_faction).address().value());
+        stub.write_word(0x78, x4_code(data::theme::proposed::function::GET_PAINT_MOD.rva) + THEME_MOD_ORIG.len());
     } else {
         // The faction ID argument rewritten in its saved register, then the entry's first instructions.
         let getter = c_api::getter(hook - HOOK_ARG0);
@@ -134,4 +177,54 @@ pub fn stub(hook: u32) -> [u8; STUB as usize] {
         stub.write_word(0x78, x4_code(getter.rva) + getter.prologue_length);
     }
     stub.bytes
+}
+
+/// The trampoline of GetAvailablePaintThemes: first 10 bytes + abs jump to +10 (pss_write_avail_tramp).
+pub fn avail_tramp() -> [u8; AVAIL_TRAMP_LEN] {
+    let mut bytes = [INT3; AVAIL_TRAMP_LEN];
+    bytes[..AVAIL_THEMES_ORIG.len()].copy_from_slice(&AVAIL_THEMES_ORIG);
+    bytes[10] = 0xff;
+    bytes[11] = JUMP_RIP;
+    bytes[12..16].copy_from_slice(&0i32.to_le_bytes());
+    let target = x4_code(data::lua::proposed::function::GET_AVAILABLE_PAINT_THEMES.rva) + AVAIL_THEMES_ORIG.len();
+    bytes[16..24].copy_from_slice(&(target as u64).to_le_bytes());
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avail_themes_trampoline_layout_matches_x4_prologue() {
+        let mut bytes = [INT3; AVAIL_TRAMP_LEN];
+        bytes[..AVAIL_THEMES_ORIG.len()].copy_from_slice(&AVAIL_THEMES_ORIG);
+        bytes[10] = 0xff;
+        bytes[11] = JUMP_RIP;
+        bytes[12..16].copy_from_slice(&0i32.to_le_bytes());
+        assert_eq!(&bytes[..10], &[0x40, 0x57, 0x41, 0x54, 0x41, 0x55, 0x48, 0x83, 0xec, 0x50]);
+        assert_eq!(&bytes[10..16], &[0xff, 0x25, 0, 0, 0, 0]);
+        assert_eq!(AVAIL_TRAMP_LEN, 24);
+    }
+
+    #[test]
+    fn theme_avail_dispatch_offsets_match_stub_layout() {
+        // test rax, rax (3) + je +9 (2) skips cmp rax,1 (4) + je +14 (2) + mov r8,rax (3) = 9 bytes.
+        // je +14 skips mov r8,rax (3) + mov [rsp+8],rbx (5) + jmp [rip+d32] (6) = 14 bytes to xor eax,eax; ret.
+        assert_eq!(THEME_AVAIL_DISPATCH.len(), 14);
+        assert_eq!(THEME_AVAIL_DISPATCH[4], 9);
+        assert_eq!(THEME_AVAIL_DISPATCH[10], 14);
+        let code_len = ARGUMENT_HEAD.len()
+            + SAVE_XMM.len()
+            + 3
+            + 6
+            + LOAD_XMM.len()
+            + ARGUMENT_TAIL.len()
+            + THEME_AVAIL_DISPATCH.len()
+            + 5
+            + 6
+            + 3;
+        assert_eq!(code_len, 97);
+        assert!(code_len <= 0x70, "stub must stay below pointer slots at 0x70..0x80");
+    }
 }

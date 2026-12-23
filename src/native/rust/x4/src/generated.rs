@@ -3425,6 +3425,10 @@ pub mod component {
         pub const HULL: usize = 0x280;
         /// unverified: the flags (cached parent + pose) X4's map behaviours pass to AddCacheSpecification 0x3d5180 with truncation class 0x49
         pub const CACHE_SPEC_FLAGS_PARENT_AND_POSE: u32 = 0x9;
+        /// unverified: object's installed PaintMod pointer (PSS_OBJECT_PAINT)
+        pub const PAINT_MOD: usize = 0x3a0;
+        /// unverified: 1 when object uses default paint mod (not locked) (PSS_OBJECT_PAINT_DEFAULT)
+        pub const PAINT_MOD_DEFAULT: usize = 0x3a8;
         /// unverified: the view cache index is 0 or 1 (two banks)
         pub const VIEW_CACHE_BANKS: u32 = 0x1;
         /// unverified: Kill reason after a non-ricochet hit
@@ -3656,6 +3660,9 @@ pub mod component {
             /// unverified: the constructor's seed draw (comment only)
             pub const CONSTRUCTOR_SEED: Function =
                 Function::new(0x6bb620, 0x0, c"", c"component.constructor_seed");
+            /// unverified: apply default paint mod of (object, faction) (PSS_REPAINT_FN); pinned, 0xcc bytes; replaced in C
+            pub const REPAINT_DEFAULT_PAINT_MOD: Function =
+                Function::new(0x6d82e0, 0x0, c"", c"component.repaint_default_paint_mod");
             /// unverified: paint theme of (object, faction) (PSS_PAINT_FN); pinned, 0x7c bytes; replaced in C
             pub const PAINT_THEME_FOR_FACTION: Function =
                 Function::new(0x6d83b0, 0x0, c"", c"component.paint_theme_for_faction");
@@ -13298,6 +13305,9 @@ pub mod lua {
             /// unverified: GetAskToSignalForFaction; pinned, 0x20 bytes
             pub const GET_ASK_TO_SIGNAL_FOR_FACTION: Function =
                 Function::new(0x186cd0, 0x0, c"", c"lua.get_ask_to_signal_for_faction");
+            /// unverified: GetAvailablePaintThemes(UIPaintTheme*, uint32_t) (PSS_AVAIL_THEMES_FN); pinned, 0x21f bytes
+            pub const GET_AVAILABLE_PAINT_THEMES: Function =
+                Function::new(0x187490, 0x0, c"", c"lua.get_available_paint_themes");
             /// unverified: GetCurrentPlayerLogo: slot 706, +0x280 +0x578; pinned, 0xfa bytes
             pub const GET_CURRENT_PLAYER_LOGO: Function =
                 Function::new(0x18bda0, 0x0, c"", c"lua.get_current_player_logo");
@@ -13307,6 +13317,9 @@ pub mod lua {
             /// unverified: GetFactionDefaultWeaponMode: argument 0 rewritten; pinned, 0x20 bytes
             pub const GET_FACTION_DEFAULT_WEAPON_MODE: Function =
                 Function::new(0x18e9d0, 0x0, c"", c"lua.get_faction_default_weapon_mode");
+            /// unverified: GetPaintThemeMod(themeid, factionid, UIPaintMod*) (PSS_PAINT_THEME_MOD_FN); pinned, 0x212 bytes
+            pub const GET_PAINT_THEME_MOD: Function =
+                Function::new(0x1a2ec0, 0x0, c"", c"lua.get_paint_theme_mod");
             /// unverified: HasDefaultResponseToSignalForFaction; pinned, 0x20 bytes
             pub const HAS_DEFAULT_RESPONSE_TO_SIGNAL_FOR_FACTION: Function =
                 Function::new(0x1b0b50, 0x0, c"", c"lua.has_default_response_to_signal_for_faction");
@@ -40979,6 +40992,11 @@ pub mod tags {
             pub const HAS: Function =
                 Function::new(0xcb170, 0x7e, c"15bdf418895812f828a0e1ccec525e68d5afa9bf0edda94ebf87978ae79062af", c"tags.has");
         }
+        pub mod global {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: int32 runtime value of the hidden tag checked by Theme::IsAvailable (PSS_TAG_HIDDEN)
+            pub const TAG_HIDDEN: Global = Global { rva: 0x3d6a3fc };
+        }
     }
 }
 
@@ -41089,6 +41107,17 @@ pub mod theme {
         use super::*;
         /// unverified: a theme's ID, std::string (PSS_THEME_ID)
         pub const ID: usize = 0x10;
+        /// unverified: a theme's tag set (PSS_THEME_TAGS)
+        pub const TAGS: usize = 0x148;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: Theme::GetPaintMod(theme, faction) (PSS_THEME_MOD_FN); pinned, 0xa2 bytes
+            pub const GET_PAINT_MOD: Function =
+                Function::new(0xe44360, 0x0, c"", c"theme.get_paint_mod");
+            /// unverified: Theme::IsAvailable(theme, blueprints, faction, is_permit) (PSS_THEME_AVAIL_FN); pinned, 0x1e9 bytes
+            pub const IS_AVAILABLE: Function =
+                Function::new(0xe444c0, 0x0, c"", c"theme.is_available");
+        }
     }
 }
 
@@ -50497,6 +50526,9 @@ pub mod ui_export {
             /// unverified: UI guard entry (FFI export InstallPaintMod, group assets); hooked prefix 5 bytes; pinned, 512 bytes
             pub const FFI_INSTALL_PAINT_MOD: Function =
                 Function::new(0x1b1700, 0x0, c"", c"ui_export.ffi_install_paint_mod");
+            /// unverified: UI guard entry (FFI export SetPaintModLocked, group assets); hooked prefix 5 bytes; pinned, 138 bytes
+            pub const FFI_SET_PAINT_MOD_LOCKED: Function =
+                Function::new(0x1b8f60, 0x0, c"", c"ui_export.ffi_set_paint_mod_locked");
             /// unverified: UI guard entry (FFI export InstallWeaponMod, group assets); hooked prefix 5 bytes; pinned, 332 bytes
             pub const FFI_INSTALL_WEAPON_MOD: Function =
                 Function::new(0x1b1980, 0x0, c"", c"ui_export.ffi_install_weapon_mod");

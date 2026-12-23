@@ -119,7 +119,8 @@ for part in (
     _ffi('assets', '''AssignHiredActor ClaimShip CreateNPCFromPerson PerformCrewExchange2 PutShipIntoStorage ReassignPeople
         ReleasePersonFromCrewTransfer RemovePerson RequestShipFromInternalStorage2 SellPlayerShip TakeShipFromInternalStorage
         InstallEngineMod InstallGroupedWeaponMod InstallPaintMod InstallShieldMod InstallShipMod InstallWeaponMod
-        DismantleEngineMod DismantleGroupedWeaponMod DismantleShieldMod DismantleShipMod DismantleWeaponMod'''),
+        DismantleEngineMod DismantleGroupedWeaponMod DismantleShieldMod DismantleShipMod DismantleWeaponMod
+        SetPaintModLocked'''),
     _lua('assets', '''SetComponentName AddAmmo AddCargo AddInventory AddUnits RemoveAmmo RemoveCargo RemoveInventory AddLicence
         AddKnownItem SetNPCBlackboard SetNPCSkill'''),
     _ffi('build', '''AddBuildTask6 SetConstructionSequenceFromConstructionMap ReserveBuildPlot ExtendBuildPlot PayBuildPlotSize

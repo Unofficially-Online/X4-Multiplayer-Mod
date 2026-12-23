@@ -139,13 +139,20 @@ class MirrorTests(unittest.TestCase):
             self.assertEqual(names.get(rva), name)
             self.assertTrue(any(r == rva for r, _, _ in pins()), name)
 
+    def test_the_paint_theme_aliasing_hooks_are_wired(self):
+        for sym in ('PSS_H_REPAINT', 'PSS_H_THEME_MOD', 'PSS_H_THEME_AVAIL', 'PSS_H_AVAIL_THEMES',
+                    'pss_repaint', 'pss_theme_faction', 'pss_theme_avail_faction', 'pss_avail_themes',
+                    'pss_slot_paint_theme'):
+            self.assertIn(sym, PSS_H, sym)
+        self.assertEqual(len(pins()), 27)
+
     @unittest.skipUnless(X4_EXE.is_file(), 'the pinned X4.exe is not at hand')
     def test_the_pins_hold_on_the_pinned_image(self):
         import pefile
         pe = pefile.PE(str(X4_EXE), fast_load=True)
         image = pe.get_memory_mapped_image()
         rows = pins()
-        self.assertEqual(len(rows), 21)
+        self.assertEqual(len(rows), 27)
         for rva, size, digest in rows:
             self.assertEqual(hashlib.sha256(bytes(image[rva:rva + size])).hexdigest(), digest, hex(rva))
         # The entries the stubs replace begin with the bytes the header expects.
@@ -248,6 +255,23 @@ class LuaTests(unittest.TestCase):
         lua.execute("S=faction_session(2);S.frame(120)")
         self.assertEqual(values(g.pss_calls), [])
         self.assertFalse(any('PLAYER_SETTINGS' in line for line in values(g.logs)))
+
+    def test_player_info_menu_refreshes_on_empire_paint_theme_apply(self):
+        lua, g = client()
+        lua.execute(r'''
+          menu={name='PlayerInfoMenu',shown=true,over=false}
+          MENUS={menu}
+          gate.ui_faction_part=function(slot,hex) return 1,'SetPlayerPaintTheme','' end
+          gate.ui_faction_run=function(slot,fac,no) return 1,'SetPlayerPaintTheme' end
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,env=env,log=log,mask=1+32768,
+            slot_ships=function() return SLOT_SHIPS end,own_slot=2,slots=2,
+            menus=function() return MENUS end})
+          S.ops[X4LAN_UI_FACTION.OP](2,'000001',120)
+        ''')
+        self.assertTrue(g.menu.over)
+        # Another slot's apply must not disturb this client's menu.
+        lua.execute("menu.over=false;S.ops[X4LAN_UI_FACTION.OP](1,'000001',121)")
+        self.assertFalse(g.menu.over)
 
 
 @unittest.skipUnless(FFI_H.is_file(), 'x4-re data/x4_ffi.h not at hand')

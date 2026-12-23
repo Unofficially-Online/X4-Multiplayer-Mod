@@ -11540,7 +11540,7 @@ X4_API const uint8_t *x4pss_c_arg_bytes(unsigned i) {
 X4_API const uint8_t *x4pss_c_hook_original_at(unsigned hook);
 X4_API const uint8_t *x4pss_c_hook_original_at(unsigned hook) {
     (void)hook;
-    return (hook == PSS_H_PAINT ? pss_paint_orig : hook >= PSS_H_ARG0 ? pss_args[hook - PSS_H_ARG0].bytes : pss_mov_rbx);
+    return (hook == PSS_H_PAINT ? pss_paint_orig : hook == PSS_H_THEME_MOD ? pss_theme_mod_orig : hook == PSS_H_AVAIL_THEMES ? pss_avail_themes_orig : hook >= PSS_H_ARG0 ? pss_args[hook - PSS_H_ARG0].bytes : pss_mov_rbx);
 }
 X4_API void x4pss_c_memory_copy(uint8_t *to, const uint8_t *from, size_t size);
 X4_API void x4pss_c_memory_copy(uint8_t *to, const uint8_t *from, size_t size) {
@@ -12326,6 +12326,16 @@ X4_API void x4ubld_c_plot_run(uint64_t station, uint64_t sector, const uint8_t *
     (void)plot_box;
     (void)transform;
     uibuild_plot_run(station, sector, plot_box, transform);
+}
+X4_API unsigned char *x4ubld_c_player_object(void);
+X4_API unsigned char *x4ubld_c_player_object(void) {
+    return pnat_player();
+}
+X4_API int x4ubld_c_slot_paint_theme_c(unsigned slot, void **out);
+X4_API int x4ubld_c_slot_paint_theme_c(unsigned slot, void **out) {
+    (void)slot;
+    (void)out;
+    return pss_slot_paint_theme(slot, out);
 }
 #endif
 

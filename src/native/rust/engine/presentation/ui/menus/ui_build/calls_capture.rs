@@ -17,7 +17,7 @@ use super::state::STATE;
 use super::types::{
     ARGS, BATCH_MAX, FAMILY_BUILD, FLAG_AFTER, FLAG_SCOPED, GUARD_MAX, HEAD, KIND_CALL, KIND_LUA, KIND_PLOT,
     LUA_MAX, PLOT_BOX_BYTES, PLOT_XFORM_BYTES, PRED_CHECK, PRED_TOKEN, PRED_TRUE, RECORD_HEAD, RECORDS_MAX,
-    RET_REASON, RET_STRUCT_REASON, SLOTS_INVENTORY_ARG, TOKEN,
+    RET_REASON, RET_STRUCT_REASON, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT, TOKEN,
 };
 
 /// The claim that commits a plan (UIBUILD_PLAN_CLAIM).
@@ -137,8 +137,11 @@ pub fn claim_decide(index: u32, frame: Address) -> Option<u64> {
         Some(neutral)
     };
     let slot = c_api::capture_slot();
-    let argument =
-        if claim.slots == SLOTS_INVENTORY_ARG { c_api::arg(frame, usize::from(claim.arg)) } else { 0 };
+    let argument = if claim.slots == SLOTS_INVENTORY_ARG || claim.slots == SLOTS_TASK6_PAINT {
+        c_api::arg(frame, usize::from(claim.arg))
+    } else {
+        0
+    };
     let mut why = CText::NULL;
     if slot_refusal(claim, slot, argument, &mut why) {
         return refuse(why);

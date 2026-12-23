@@ -8,6 +8,16 @@
 #define PSS_OWNER_SLOT 706u
 #define PSS_OWNER_FN 0x4b7680u
 #define PSS_PAINT_FN 0x6d83b0u
+#define PSS_REPAINT_FN 0x6d82e0u /* Object::Repaint(object, faction) -> applies default paintmod */
+#define PSS_THEME_MOD_FN 0xe44360u /* Theme::GetPaintMod(theme, faction) */
+#define PSS_THEME_AVAIL_FN 0xe444c0u /* Theme::IsAvailable(theme, blueprints, faction, is_permit) */
+#define PSS_AVAIL_THEMES_FN 0x187490u /* GetAvailablePaintThemes(UIPaintTheme*, uint32_t) */
+#define PSS_PAINT_THEME_MOD_FN 0x1a2ec0u /* GetPaintThemeMod(themeid, factionid, UIPaintMod*) */
+#define PSS_HAS_TAG_FN 0xcb170u /* TagSet::HasTag(tags, &tag) */
+#define PSS_TAG_HIDDEN 0x3d6a3fcu /* int32 hidden tag checked by Theme::IsAvailable */
+#define PSS_OBJECT_PAINT 0x3a0u /* Object: installed PaintMod pointer */
+#define PSS_OBJECT_PAINT_DEFAULT 0x3a8u /* Object: 1 when paint mod is default (not locked) */
+#define PSS_THEME_TAGS 0x148u /* Theme: tag set checked for hidden/permit */
 #define PSS_CLOTHING_FN 0x6bf530u
 #define PSS_CLOTHING_GO 0x6bf5adu /* r9 = the theme, rbx the faction, rdi the NPC, the frame set up */
 #define PSS_CLOTHING_DEFAULT 0x6bf59du /* the NPC macro's default theme */
@@ -48,14 +58,21 @@ enum {
 #define PSS_AT_RESERVE 0x60u
 /* The four getters by faction ID whose argument is rewritten: the size of pss_args. */
 #define PSS_ARGS 4u
-/* The patched entries: the three readers, then the four getters. */
+/* The patched entries: the three readers, the four paint theme hooks, then the four getters. */
 enum {
     PSS_H_PAINT = 0,
     PSS_H_CLOTHING,
     PSS_H_ILLEGAL,
+    PSS_H_REPAINT,
+    PSS_H_THEME_MOD,
+    PSS_H_THEME_AVAIL,
+    PSS_H_AVAIL_THEMES,
     PSS_H_ARG0,
     PSS_HOOKS = PSS_H_ARG0 + PSS_ARGS
 };
+/* The trampoline of GetAvailablePaintThemes sits behind the hook stubs on the same page. */
+#define PSS_AVAIL_TRAMP_AT (PSS_STUB * PSS_HOOKS)
+#define PSS_AVAIL_TRAMP_LEN 0x18u
 /* A pinned function: its RVA, its size and the hash of its bytes. */
 typedef struct {
     unsigned rva, size;
@@ -67,6 +84,10 @@ typedef struct {
     unsigned char *(*macro_props)(void *); /* 0x7a93f0 */
     unsigned char (*has_licence)(void *, uint32_t, void *); /* 0x9dd220 */
     void (*push_back)(void *, void *const *); /* 0xcb8c0 */
+    void *(*theme_paint_mod)(void *, void *); /* 0xe44360 */
+    unsigned char (*has_tag)(void *, void *); /* 0xcb170 */
+    unsigned char (*paint_theme_mod)(const char *, const char *, void *); /* 0x1a2ec0 */
+    uint32_t (*avail_themes_orig)(unsigned char *, uint32_t); /* NULL -> page trampoline; tests set fake */
 } pss_fns;
 /* A slot's faction and table (pss_slots). */
 typedef struct {

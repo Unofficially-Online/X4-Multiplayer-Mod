@@ -2,12 +2,14 @@
 //! faction ID argument: X4 calls these through the entry stubs, on any thread; the same world gives the same
 //! answer everywhere.
 use x4::c::Opaque;
-use x4::{Address, data, os};
+use x4::{Address, data, image, os};
 
 use super::c_api;
 use super::state::{STATE, bump};
-use super::types::{AT_CLOTHING, AT_PAINT, AT_WARES, KIND_APPLY};
-use super::world_read::{canonical, is_player, live, load_pointer, slot_of, vector_holds, wares_hold};
+use super::types::{AT_CLOTHING, AT_PAINT, AT_WARES, AVAIL_TRAMP_AT, AvailThemesFn, KIND_APPLY};
+use super::world_read::{
+    canonical, is_player, live, load_pointer, slot_of, true_player_faction, vector_holds, wares_hold,
+};
 
 /// An X4 pointer argument as an address.
 fn address_of(pointer: Opaque) -> Address {
@@ -133,4 +135,89 @@ pub extern "C" fn faction_argument(id: Opaque) -> Opaque {
     }
     bump(&STATE.counters.rewrites);
     c_api::own_id_pointer()
+}
+
+/// Theme lookup faction aliasing: X4's paint themes (libraries/themes.xml and DLCs/mods) only carry a
+/// `<group faction="player"/>` entry and fall back to error_theme (paintmod_0015). A slot's own company
+/// faction (x4lan_player2..N) therefore aliases to the canonical player faction when querying a theme's group map
+/// (pss_theme_faction).
+pub extern "C" fn theme_faction(faction: Opaque) -> Opaque {
+    let faction_at = address_of(faction);
+    if slot_of(faction_at) != 0 { opaque_of(true_player_faction()) } else { faction }
+}
+
+/// 0x6d82e0's whole body: apply object's default paint mod for faction, resolving slot k's chosen theme with
+/// canonical player group lookup so x4lan_player2..N ships get their chosen paint instead of error_theme
+/// (pss_repaint).
+pub extern "C" fn repaint(object: Opaque, faction: Opaque) {
+    let theme = paint_for(object, faction);
+    if theme.is_null() {
+        return;
+    }
+    let paint_mod = c_api::theme_paint_mod(address_of(theme), address_of(theme_faction(faction)));
+    if !paint_mod.is_null() {
+        let object = address_of(object);
+        object.offset(data::component::proposed::PAINT_MOD).store_plain(paint_mod);
+        object.offset(data::component::proposed::PAINT_MOD_DEFAULT).store_plain(1u8);
+    }
+}
+
+/// 0xe444c0's faction choice for Theme::IsAvailable(theme, bp, faction, is_permit):
+/// 0 leaves r8 untouched (stock path: Player 1, NPCs, NULL), 1 rejects hidden themes (return false immediately),
+/// else returns canonical player faction pointer to substitute for r8 (pss_theme_avail_faction).
+pub extern "C" fn theme_avail_faction(theme: Opaque, faction: Opaque) -> usize {
+    let faction_at = address_of(faction);
+    if slot_of(faction_at) == 0 {
+        return 0;
+    }
+    if faction_at == c_api::player_faction()
+        && c_api::has_tag(
+            address_of(theme).offset(data::theme::proposed::TAGS),
+            image::address(data::tags::proposed::global::TAG_HIDDEN.rva),
+        ) != 0
+    {
+        return 1;
+    }
+    true_player_faction().value()
+}
+
+/// 0x187490's whole body: GetAvailablePaintThemes(UIPaintTheme *result, uint32_t resultlen). Calls X4's original
+/// body via its trampoline (or test fake), then fixes each entry's Icon ware ID for x4lan_player2..N where X4's
+/// inline theme->faction_map lookup fell back to error_theme (pss_avail_themes).
+pub extern "C" fn avail_themes(result: Opaque, resultlen: u32) -> u32 {
+    let count = match STATE.functions.get().avail_themes_orig {
+        Some(orig) => orig(address_of(result).as_c().cast(), resultlen),
+        None => {
+            let tramp = c_api::page_offset(AVAIL_TRAMP_AT)
+                .as_c_fn::<AvailThemesFn>()
+                .expect("pss_avail_tramp");
+            tramp(result, resultlen)
+        }
+    };
+    if count == 0 || result.is_null() || STATE.armed.get() == 0 || slot_of(c_api::player_faction()) == 0 {
+        return count;
+    }
+    let base = address_of(result);
+    let limit = count.min(resultlen);
+    for i in 0..limit {
+        let entry = base.offset(0x20 * i as usize);
+        let id = load_pointer(entry);
+        if id.is_null() {
+            continue;
+        }
+        let mut first = [0u8; 1];
+        if !id.read_into(&mut first) || first[0] == 0 {
+            continue;
+        }
+        let mut paint_mod = [0u8; 0x20];
+        if c_api::paint_theme_mod(id, c"player".as_ptr(), paint_mod.as_mut_ptr()) != 0 {
+            let mut ware_bytes = [0u8; 8];
+            ware_bytes.copy_from_slice(&paint_mod[0x10..0x18]);
+            let ware = u64::from_le_bytes(ware_bytes);
+            if ware != 0 {
+                entry.offset(0x18).store_plain(ware);
+            }
+        }
+    }
+    count
 }

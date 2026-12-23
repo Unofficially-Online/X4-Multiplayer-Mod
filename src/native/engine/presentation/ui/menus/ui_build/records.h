@@ -183,7 +183,9 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
     }
     const char *skip = NULL;
     int plan = !strcmp(c->name, UIBUILD_PLAN_CLAIM), scoped = uibuild_factions && slot >= 2;
-    if (uibuild_slot_refusal(c, slot, c->slots == UIBUILD_SLOTS_INVENTORY_ARG ? a[c->arg] : 0, &skip)) {
+    const uint64_t inv_arg =
+            (c->slots == UIBUILD_SLOTS_INVENTORY_ARG || c->slots == UIBUILD_SLOTS_TASK6_PAINT) ? a[c->arg] : 0;
+    if (uibuild_slot_refusal(c, slot, inv_arg, &skip)) {
     } else if (gone == 1) {
         skip = "gone";
     } else if (gone == 2) {
@@ -236,10 +238,18 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
     uint64_t result = 0;
     int fault = 0, plan_ran = 0;
     const char *plan_skip = NULL;
-    /* An inventory mod of slots 2+: X4's "the player" is the slot's own for the call. A scope that cannot be
-     * entered stops the replay: the record never runs on slot 1's inventory on some clients. */
-    const int own =
-            slot >= 2 && uibuild_inventory_claim(c, c->slots == UIBUILD_SLOTS_INVENTORY_ARG ? a[c->arg] : 0);
+    /* An inventory mod (or build task with a paintmod) of slots 2+: X4's "the player" is the slot's own for
+     * the call. A scope that cannot be entered stops the replay: the record never runs on slot 1's inventory on
+     * some clients. For AddBuildTask6 with paint, also mirror slot k's active default paint theme into
+     * slot k's player entity (+0x6bb8) so X4's free-default-paint check matches slot k's theme. */
+    const int own = slot >= 2 && uibuild_inventory_claim(c, inv_arg);
+    unsigned char *const p1 = own && c->slots == UIBUILD_SLOTS_TASK6_PAINT ? pnat_player() : NULL;
+    void *paint_theme = NULL;
+    if (own && c->slots == UIBUILD_SLOTS_TASK6_PAINT) {
+        if (!pss_slot_paint_theme(slot, &paint_theme) && p1) {
+            read_local(p1 + UIBUILD_PLAYER_PAINT, &paint_theme, 8);
+        }
+    }
     if (own) {
         if (!(uibuild_own_enter ? uibuild_own_enter : mpp_call_enter)(slot)) {
             if (scoped) {
@@ -249,6 +259,16 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
             return -1;
         }
         InterlockedIncrement64(&uibuild_own_scopes);
+    }
+    unsigned char *pk = NULL;
+    void *saved_paint_theme = NULL;
+    int paint_swapped = 0;
+    if (own && c->slots == UIBUILD_SLOTS_TASK6_PAINT) {
+        pk = pnat_player();
+        if (pk && pk != p1 && read_local(pk + UIBUILD_PLAYER_PAINT, &saved_paint_theme, 8)) {
+            memcpy(pk + UIBUILD_PLAYER_PAINT, &paint_theme, 8);
+            paint_swapped = 1;
+        }
     }
     const uint64_t expected = plan ? 0 : mpp_expect_push(slot, c->name);
     __try {
@@ -266,6 +286,9 @@ static int uibuild_step(unsigned slot, uint64_t tick, char *what, size_t capacit
     } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
                                                                  : EXCEPTION_CONTINUE_SEARCH) {
         fault = 1;
+    }
+    if (paint_swapped) {
+        memcpy(pk + UIBUILD_PLAYER_PAINT, &saved_paint_theme, 8);
     }
     if (expected && (fault || !(result & UINT8_MAX))) {
         mpp_expect_cancel(expected);

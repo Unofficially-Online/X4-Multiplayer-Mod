@@ -221,9 +221,11 @@ function set_user_data  0x1ba0b0  status=proposed  -- pin of SetUserData
 pin set_fov_option  0x2a8515  len=0x97  status=proposed  -- pin of Lua::SetFOVOption (0x2a8440) +0xd5: the player camera, mode and FOV accesses
 function get_owner_details  0xafdfd0  status=proposed  -- pin of the Lua export GetOwnerDetails
 function get_ask_to_signal_for_faction  0x186cd0  pin=0  status=proposed  -- GetAskToSignalForFaction; pinned, 0x20 bytes
+function get_available_paint_themes  0x187490  pin=0  status=proposed  -- GetAvailablePaintThemes(UIPaintTheme*, uint32_t) (PSS_AVAIL_THEMES_FN); pinned, 0x21f bytes
 function get_current_player_logo  0x18bda0  pin=0  status=proposed  -- GetCurrentPlayerLogo: slot 706, +0x280 +0x578; pinned, 0xfa bytes
 function get_default_response_to_signal_for_faction2  0x18c7e0  pin=0  status=proposed  -- GetDefaultResponseToSignalForFaction2: argument 1 rewritten; pinned, 0x20 bytes
 function get_faction_default_weapon_mode  0x18e9d0  pin=0  status=proposed  -- GetFactionDefaultWeaponMode: argument 0 rewritten; pinned, 0x20 bytes
+function get_paint_theme_mod  0x1a2ec0  pin=0  status=proposed  -- GetPaintThemeMod(themeid, factionid, UIPaintMod*) (PSS_PAINT_THEME_MOD_FN); pinned, 0x212 bytes
 rva get_player_clothing_theme  0x1a4200  status=proposed  -- GetPlayerClothingTheme: +0x6bc8; pinned, 0x46 bytes
 rva get_player_paint_theme  0x1a48c0  status=proposed  -- GetPlayerPaintTheme: +0x6bb8, ID at +0x10; pinned, 0x46 bytes
 function has_default_response_to_signal_for_faction  0x1b0b50  pin=0  status=proposed  -- HasDefaultResponseToSignalForFaction; pinned, 0x20 bytes
@@ -597,6 +599,7 @@ function ffi_dismantle_weapon_mod  0x179970  pin=0  status=proposed  -- UI guard
 function ffi_drop_inventory  0x179b30  pin=0  status=proposed  -- UI guard entry (FFI export DropInventory, group flight); hooked prefix 5 bytes; pinned, 512 bytes
 function ffi_install_engine_mod  0x1b12c0  pin=0  status=proposed  -- UI guard entry (FFI export InstallEngineMod, group assets); hooked prefix 5 bytes; pinned, 339 bytes
 function ffi_install_paint_mod  0x1b1700  pin=0  status=proposed  -- UI guard entry (FFI export InstallPaintMod, group assets); hooked prefix 5 bytes; pinned, 512 bytes
+function ffi_set_paint_mod_locked  0x1b8f60  pin=0  status=proposed  -- UI guard entry (FFI export SetPaintModLocked, group assets); hooked prefix 5 bytes; pinned, 138 bytes
 function ffi_install_weapon_mod  0x1b1980  pin=0  status=proposed  -- UI guard entry (FFI export InstallWeaponMod, group assets); hooked prefix 5 bytes; pinned, 332 bytes
 function ffi_learn_blueprint  0x1b4890  pin=0  status=proposed  -- UI guard entry (FFI export LearnBlueprint, group conflict); hooked prefix 7 bytes; pinned, 242 bytes
 function ffi_new_game  0x1b4b60  pin=0  status=proposed  -- UI guard entry (FFI export NewGame, group session); hooked prefix 5 bytes; pinned, 66 bytes

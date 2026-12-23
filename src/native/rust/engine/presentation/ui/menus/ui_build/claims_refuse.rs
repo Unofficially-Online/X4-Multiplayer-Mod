@@ -1,15 +1,32 @@
 //! The slot rules of a claimed call (C's uibuild_inventory_claim, uibuild_slot_refusal, uibuild_other_ship): at the
 //! capture a refused call never enters a batch; at the apply every client skips the same record for the same rule.
-use x4::CText;
+use x4::{Address, CText};
 
 use super::c_api::{self, Claim};
 use super::state::STATE;
-use super::types::{ARGS, SLOTS_INVENTORY, SLOTS_INVENTORY_ARG};
+use super::types::{ARGS, SLOTS_INVENTORY, SLOTS_INVENTORY_ARG, SLOTS_TASK6_PAINT, Task6Info};
 
-/// `claim` with argument `argument` takes from or gives to the player's inventory (a paint mod only when its
-/// argument's low byte says so).
+/// True when AddBuildTask6's additionalinfo carries a non-empty paintmod ware ID (uibuild_task6_has_paint).
+pub fn task6_has_paint(argument: u64) -> bool {
+    if argument == 0 {
+        return false;
+    }
+    let Some(info) = Address::new(argument as usize).read::<Task6Info>() else {
+        return false;
+    };
+    if info.paint.is_null() {
+        return false;
+    }
+    let mut first = [0u8; 1];
+    info.paint.read_into(&mut first) && first[0] != 0
+}
+
+/// `claim` with argument `argument` takes from or gives to the player's inventory (a paint mod or a build task
+/// carrying a paint mod).
 pub fn inventory_claim(claim: &Claim, argument: u64) -> bool {
-    claim.slots == SLOTS_INVENTORY || (claim.slots == SLOTS_INVENTORY_ARG && argument & 0xff != 0)
+    claim.slots == SLOTS_INVENTORY
+        || (claim.slots == SLOTS_INVENTORY_ARG && argument & 0xff != 0)
+        || (claim.slots == SLOTS_TASK6_PAINT && task6_has_paint(argument))
 }
 
 /// `claim` is refused for slot `slot` with argument `argument`: true, its why into `why` (written only then).
@@ -45,4 +62,34 @@ pub fn other_ship(claim: &Claim, a: &[u64; ARGS], slot: u32) -> bool {
             other
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task6_has_paint_rejects_null_info_pointer() {
+        assert!(!task6_has_paint(0));
+    }
+
+    #[test]
+    fn inventory_claim_distinguishes_slot_rules() {
+        let base = Claim {
+            name: CText::of(c"AddBuildTask6"),
+            family: 0,
+            spec: CText::of(c"IizLuTbzX"),
+            ret: 0,
+            pred: 0,
+            slots: SLOTS_TASK6_PAINT,
+            arg: 8,
+            after: CText::NULL,
+        };
+        assert!(!inventory_claim(&base, 0));
+        let always = Claim { slots: SLOTS_INVENTORY, ..base };
+        assert!(inventory_claim(&always, 0));
+        let by_arg = Claim { slots: SLOTS_INVENTORY_ARG, arg: 2, ..base };
+        assert!(!inventory_claim(&by_arg, 0));
+        assert!(inventory_claim(&by_arg, 1));
+    }
 }

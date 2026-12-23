@@ -1998,9 +1998,15 @@ int64_t x4pss_const_PSS_ARGS(void);
 int64_t x4pss_const_PSS_H_PAINT(void);
 int64_t x4pss_const_PSS_H_CLOTHING(void);
 int64_t x4pss_const_PSS_H_ILLEGAL(void);
+int64_t x4pss_const_PSS_H_REPAINT(void);
+int64_t x4pss_const_PSS_H_THEME_MOD(void);
+int64_t x4pss_const_PSS_H_THEME_AVAIL(void);
+int64_t x4pss_const_PSS_H_AVAIL_THEMES(void);
 int64_t x4pss_const_PSS_H_ARG0(void);
 int64_t x4pss_const_PSS_HOOKS(void);
 int64_t x4pss_const_PSS_STUB(void);
+int64_t x4pss_const_PSS_AVAIL_TRAMP_AT(void);
+int64_t x4pss_const_PSS_AVAIL_TRAMP_LEN(void);
 int64_t x4pss_const_PSS_PAGE(void);
 int64_t x4pss_const_PSS_DEPTH(void);
 int64_t x4pss_const_PSS_ID_MAX(void);
@@ -2012,6 +2018,16 @@ int64_t x4pss_const_PSS_PLAYER_VTABLE(void);
 int64_t x4pss_const_PSS_OWNER_SLOT(void);
 int64_t x4pss_const_PSS_OWNER_FN(void);
 int64_t x4pss_const_PSS_PAINT_FN(void);
+int64_t x4pss_const_PSS_REPAINT_FN(void);
+int64_t x4pss_const_PSS_THEME_MOD_FN(void);
+int64_t x4pss_const_PSS_THEME_AVAIL_FN(void);
+int64_t x4pss_const_PSS_AVAIL_THEMES_FN(void);
+int64_t x4pss_const_PSS_PAINT_THEME_MOD_FN(void);
+int64_t x4pss_const_PSS_HAS_TAG_FN(void);
+int64_t x4pss_const_PSS_TAG_HIDDEN(void);
+int64_t x4pss_const_PSS_OBJECT_PAINT(void);
+int64_t x4pss_const_PSS_OBJECT_PAINT_DEFAULT(void);
+int64_t x4pss_const_PSS_THEME_TAGS(void);
 int64_t x4pss_const_PSS_CLOTHING_FN(void);
 int64_t x4pss_const_PSS_CLOTHING_GO(void);
 int64_t x4pss_const_PSS_CLOTHING_DEFAULT(void);
@@ -2155,6 +2171,8 @@ int64_t x4ubld_const_UIBUILD_RET_REASON(void);
 int64_t x4ubld_const_UIBUILD_RET_STRUCT_REASON(void);
 int64_t x4ubld_const_UIBUILD_SLOTS_INVENTORY(void);
 int64_t x4ubld_const_UIBUILD_SLOTS_INVENTORY_ARG(void);
+int64_t x4ubld_const_UIBUILD_SLOTS_TASK6_PAINT(void);
+int64_t x4ubld_const_UIBUILD_PLAYER_PAINT(void);
 int64_t x4ubld_const_UIBUILD_PRED_TRUE(void);
 int64_t x4ubld_const_UIBUILD_PRED_CHECK(void);
 int64_t x4ubld_const_UIBUILD_PRED_TOKEN(void);
@@ -24233,6 +24251,26 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4pss_const_PSS_H_REPAINT() != X4_RUST_CONST_BITS(PSS_H_REPAINT)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_H_REPAINT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_H_THEME_MOD() != X4_RUST_CONST_BITS(PSS_H_THEME_MOD)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_H_THEME_MOD differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_H_THEME_AVAIL() != X4_RUST_CONST_BITS(PSS_H_THEME_AVAIL)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_H_THEME_AVAIL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_H_AVAIL_THEMES() != X4_RUST_CONST_BITS(PSS_H_AVAIL_THEMES)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_H_AVAIL_THEMES differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4pss_const_PSS_H_ARG0() != X4_RUST_CONST_BITS(PSS_H_ARG0)) {
         printf("rust shells: presentation/ui/menus/player_settings: PSS_H_ARG0 differs from C's\n");
         abort();
@@ -24245,6 +24283,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pss_const_PSS_STUB() != X4_RUST_CONST_BITS(PSS_STUB)) {
         printf("rust shells: presentation/ui/menus/player_settings: PSS_STUB differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_AVAIL_TRAMP_AT() != X4_RUST_CONST_BITS(PSS_AVAIL_TRAMP_AT)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_AVAIL_TRAMP_AT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_AVAIL_TRAMP_LEN() != X4_RUST_CONST_BITS(PSS_AVAIL_TRAMP_LEN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_AVAIL_TRAMP_LEN differs from C's\n");
         abort();
     }
     ++checked;
@@ -24300,6 +24348,56 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pss_const_PSS_PAINT_FN() != X4_RUST_CONST_BITS(PSS_PAINT_FN)) {
         printf("rust shells: presentation/ui/menus/player_settings: PSS_PAINT_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_REPAINT_FN() != X4_RUST_CONST_BITS(PSS_REPAINT_FN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_REPAINT_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_THEME_MOD_FN() != X4_RUST_CONST_BITS(PSS_THEME_MOD_FN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_THEME_MOD_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_THEME_AVAIL_FN() != X4_RUST_CONST_BITS(PSS_THEME_AVAIL_FN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_THEME_AVAIL_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_AVAIL_THEMES_FN() != X4_RUST_CONST_BITS(PSS_AVAIL_THEMES_FN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_AVAIL_THEMES_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_PAINT_THEME_MOD_FN() != X4_RUST_CONST_BITS(PSS_PAINT_THEME_MOD_FN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_PAINT_THEME_MOD_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_HAS_TAG_FN() != X4_RUST_CONST_BITS(PSS_HAS_TAG_FN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_HAS_TAG_FN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_TAG_HIDDEN() != X4_RUST_CONST_BITS(PSS_TAG_HIDDEN)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_TAG_HIDDEN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_OBJECT_PAINT() != X4_RUST_CONST_BITS(PSS_OBJECT_PAINT)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_OBJECT_PAINT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_OBJECT_PAINT_DEFAULT() != X4_RUST_CONST_BITS(PSS_OBJECT_PAINT_DEFAULT)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_OBJECT_PAINT_DEFAULT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_const_PSS_THEME_TAGS() != X4_RUST_CONST_BITS(PSS_THEME_TAGS)) {
+        printf("rust shells: presentation/ui/menus/player_settings: PSS_THEME_TAGS differs from C's\n");
         abort();
     }
     ++checked;
@@ -24395,6 +24493,26 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pss_layout_pss_fns(3u) != (uint64_t)(offsetof(pss_fns, push_back))) {
         printf("rust shells: presentation/ui/menus/player_settings: pss_fns: offsetof(pss_fns, push_back) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_layout_pss_fns(4u) != (uint64_t)(offsetof(pss_fns, theme_paint_mod))) {
+        printf("rust shells: presentation/ui/menus/player_settings: pss_fns: offsetof(pss_fns, theme_paint_mod) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_layout_pss_fns(5u) != (uint64_t)(offsetof(pss_fns, has_tag))) {
+        printf("rust shells: presentation/ui/menus/player_settings: pss_fns: offsetof(pss_fns, has_tag) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_layout_pss_fns(6u) != (uint64_t)(offsetof(pss_fns, paint_theme_mod))) {
+        printf("rust shells: presentation/ui/menus/player_settings: pss_fns: offsetof(pss_fns, paint_theme_mod) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pss_layout_pss_fns(7u) != (uint64_t)(offsetof(pss_fns, avail_themes_orig))) {
+        printf("rust shells: presentation/ui/menus/player_settings: pss_fns: offsetof(pss_fns, avail_themes_orig) differs\n");
         abort();
     }
     ++checked;
@@ -25165,6 +25283,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ubld_const_UIBUILD_SLOTS_INVENTORY_ARG() != X4_RUST_CONST_BITS(UIBUILD_SLOTS_INVENTORY_ARG)) {
         printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_SLOTS_INVENTORY_ARG differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ubld_const_UIBUILD_SLOTS_TASK6_PAINT() != X4_RUST_CONST_BITS(UIBUILD_SLOTS_TASK6_PAINT)) {
+        printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_SLOTS_TASK6_PAINT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ubld_const_UIBUILD_PLAYER_PAINT() != X4_RUST_CONST_BITS(UIBUILD_PLAYER_PAINT)) {
+        printf("rust shells: presentation/ui/menus/ui_build: UIBUILD_PLAYER_PAINT differs from C's\n");
         abort();
     }
     ++checked;

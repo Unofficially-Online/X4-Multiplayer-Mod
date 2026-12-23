@@ -4,8 +4,11 @@ use x4::{data, image};
 
 use super::c_api;
 use super::state::STATE;
-use super::stubs_encode::stub;
-use super::types::{ENTRY_BYTES, HOOK_ARG0, HOOK_CLOTHING, HOOK_ILLEGAL, HOOK_PAINT, HOOKS, STUB};
+use super::stubs_encode::{avail_tramp, stub};
+use super::types::{
+    AVAIL_TRAMP_AT, ENTRY_BYTES, HOOK_ARG0, HOOK_AVAIL_THEMES, HOOK_CLOTHING, HOOK_ILLEGAL, HOOK_PAINT,
+    HOOK_REPAINT, HOOK_THEME_AVAIL, HOOK_THEME_MOD, HOOKS, STUB,
+};
 
 /// Where an entry stands: X4's bytes, our jump, or anything else.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,6 +27,10 @@ pub fn hook_rva(hook: u32) -> u32 {
         HOOK_PAINT => data::component::proposed::function::PAINT_THEME_FOR_FACTION.rva,
         HOOK_CLOTHING => data::npc::proposed::function::CLOTHING_THEME_FOR_FACTION.rva,
         HOOK_ILLEGAL => data::ware::proposed::function::IS_ILLEGAL_TO.rva,
+        HOOK_REPAINT => data::component::proposed::function::REPAINT_DEFAULT_PAINT_MOD.rva,
+        HOOK_THEME_MOD => data::theme::proposed::function::GET_PAINT_MOD.rva,
+        HOOK_THEME_AVAIL => data::theme::proposed::function::IS_AVAILABLE.rva,
+        HOOK_AVAIL_THEMES => data::lua::proposed::function::GET_AVAILABLE_PAINT_THEMES.rva,
         _ => c_api::getter(hook - HOOK_ARG0).rva,
     }
 }
@@ -48,5 +55,5 @@ pub fn intact() -> bool {
     (0..HOOKS).all(|hook| {
         let want = stub(hook);
         entry_of(hook) == Entry::Ours && c_api::page().is_some_and(|page| page.holds(STUB * hook, &want))
-    })
+    }) && c_api::page().is_some_and(|page| page.holds(AVAIL_TRAMP_AT, &avail_tramp()))
 }

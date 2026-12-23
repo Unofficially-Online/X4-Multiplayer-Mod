@@ -7,9 +7,11 @@ use super::c_api;
 use super::hooks_restore::{fail, uninstall};
 use super::hooks_verify::{Entry, entry_of, hook_rva, intact};
 use super::state::STATE;
-use super::stubs_encode::stub;
+use super::stubs_encode::{avail_tramp, stub};
 use super::tables_write::refresh;
-use super::types::{HOOK_CLOTHING, HOOK_ILLEGAL, HOOK_PAINT, HOOKS, STUB};
+use super::types::{
+    AVAIL_TRAMP_AT, HOOK_AVAIL_THEMES, HOOK_CLOTHING, HOOK_ILLEGAL, HOOK_PAINT, HOOK_REPAINT, HOOKS, STUB,
+};
 
 /// A whole reader's stub: push r9, r10, r11, sub rsp 0x80.
 const WHOLE: [UnwindOp; 4] = [
@@ -39,13 +41,14 @@ const ARGUMENT: [UnwindOp; 5] = [
 /// on top) and calls us from the page; its pushes and stack allocation are registered (pss_unwind).
 pub fn unwind() -> bool {
     (0..HOOKS).all(|hook| {
-        let ops: &[UnwindOp] = if hook == HOOK_PAINT || hook == HOOK_ILLEGAL {
-            &WHOLE
-        } else if hook == HOOK_CLOTHING {
-            &CHOICE
-        } else {
-            &ARGUMENT
-        };
+        let ops: &[UnwindOp] =
+            if hook == HOOK_PAINT || hook == HOOK_ILLEGAL || hook == HOOK_REPAINT || hook == HOOK_AVAIL_THEMES {
+                &WHOLE
+            } else if hook == HOOK_CLOTHING {
+                &CHOICE
+            } else {
+                &ARGUMENT
+            };
         let begin = c_api::page_offset(STUB * hook);
         patch::add_unwind(c_api::image_base(), c"player_settings", begin, STUB, hook_rva(hook), ops)
     })
@@ -70,6 +73,7 @@ pub fn install() -> bool {
             let rel = patch::rel32(site, c_api::page_offset(STUB * hook));
             STATE.patched.set_at(hook as usize, patch::jump_bytes(rel));
         }
+        ok &= code.copy(AVAIL_TRAMP_AT, &avail_tramp());
         ok
     });
     if !written || !unwind() {

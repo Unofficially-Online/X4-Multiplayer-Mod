@@ -7,10 +7,10 @@
  * faction's logo), the readers for every owner (slot table, X4's player, X4's own path; while a scope holds slot k's values),
  * the view and the presentation (the fields, the cover, the getters' "player"), refusals, coop, a scope left open, a patch
  * lost, the stop. The image test: the pins, the entries' first bytes, the offsets as X4's code uses them, tampering. */
-static unsigned char tps_theme[4][0x40], tps_ware[3][0x180], tps_fac[3][0x400], tps_fdata[3][0x600],
+static unsigned char tps_theme[4][0x160], tps_ware[3][0x180], tps_fac[3][0x400], tps_fdata[3][0x600],
         tps_props[0x800], tps_npc[0x200];
 static unsigned char *tps_region;
-static void *tps_seen_rbx, *tps_seen_rdi;
+static void *tps_seen_rbx, *tps_seen_rdi, *tps_seen_theme_fac;
 static int tps_licence;
 /* An MSVC std::string of up to 15 bytes, inline. */
 static void tps_string(unsigned char *s, const char *text) {
@@ -94,9 +94,50 @@ static unsigned char tps_has_licence(void *holder, uint32_t type, void *faction)
     (void)faction;
     return (unsigned char)tps_licence;
 }
+static void *tps_theme_paint_mod(void *theme, void *faction) {
+    tps_seen_theme_fac = faction;
+    return faction == tps_fac[0] ? theme : (void *)(uintptr_t)0xbad0u;
+}
+static unsigned char tps_has_tag(void *tags, void *tag) {
+    (void)tag;
+    return tags == (void *)(tps_theme[3] + PSS_THEME_TAGS) ? 1 : 0;
+}
+static const char tps_real_ware_a[] = "paintmod_real_a";
+static const char tps_err_ware[] = "paintmod_0015";
+static unsigned char tps_paint_theme_mod(const char *id, const char *faction, void *out) {
+    if (!id || !faction || strcmp(faction, "player") || strcmp(id, "paint_a")) {
+        return 0;
+    }
+    const char *w = tps_real_ware_a;
+    memcpy((unsigned char *)out + 0x10, &w, 8);
+    return 1;
+}
+static uint32_t tps_avail_themes_orig(unsigned char *result, uint32_t len) {
+    if (!result || !len) {
+        return 0;
+    }
+    const char *id = "paint_a", *err = tps_err_ware;
+    memset(result, 0, 0x20);
+    memcpy(result, &id, 8);
+    memcpy(result + 0x18, &err, 8);
+    return 1;
+}
 /* The hooked entries, called as X4's code calls them. */
 static void *tps_paint(void *object, void *faction) {
     return ((void *(*)(void *, void *))(void *)(tps_region + PSS_PAINT_FN))(object, faction);
+}
+static void tps_repaint(void *object, void *faction) {
+    ((void (*)(void *, void *))(void *)(tps_region + PSS_REPAINT_FN))(object, faction);
+}
+static void *tps_theme_mod(void *theme, void *faction) {
+    return ((void *(*)(void *, void *))(void *)(tps_region + PSS_THEME_MOD_FN))(theme, faction);
+}
+static uintptr_t tps_theme_avail(void *theme, void *bp, void *faction, unsigned char permit) {
+    return ((uintptr_t (*)(void *, void *, void *, unsigned char))(
+            void *)(tps_region + PSS_THEME_AVAIL_FN))(theme, bp, faction, permit);
+}
+static uint32_t tps_avail_themes(unsigned char *result, uint32_t len) {
+    return ((uint32_t (*)(unsigned char *, uint32_t))(void *)(tps_region + PSS_AVAIL_THEMES_FN))(result, len);
 }
 static uint64_t tps_clothing(void *npc, void *faction) {
     return ((uint64_t (*)(void *, void *))(void *)(tps_region + PSS_CLOTHING_FN))(npc, faction);
@@ -255,9 +296,28 @@ static void test_player_settings(void) {
     } /* energycells: illegal to "argon" */
     uint32_t licence = 7;
     memcpy(tps_ware[0] + PSS_WARE_LICENCE, &licence, 4);
-    /* Code at the hooked entries: X4's first bytes; the clothing function's three continuations and the four getters. */
+    /* Code at the hooked entries: X4's first bytes; the clothing function's three continuations, the four paint
+     * theme hooks, and the four getters. */
     tps_code(PSS_PAINT_FN, pss_paint_orig, 5);
     tps_code(PSS_ILLEGAL_FN, pss_mov_rbx, 5);
+    tps_code(PSS_REPAINT_FN, pss_mov_rbx, 5);
+    {
+        /* Theme::GetPaintMod stand-in: prologue + mov rax, rdx; add rsp, 0x28; ret (returns faction arg). */
+        static const unsigned char tail[] = {0x48, 0x89, 0xd0, 0x48, 0x83, 0xc4, 0x28, 0xc3};
+        tps_code(PSS_THEME_MOD_FN, pss_theme_mod_orig, sizeof(pss_theme_mod_orig));
+        tps_code(PSS_THEME_MOD_FN + sizeof(pss_theme_mod_orig), tail, sizeof(tail));
+    }
+    {
+        /* Theme::IsAvailable stand-in: prologue + mov rax, r8; ret (returns faction arg if not rejected). */
+        static const unsigned char tail[] = {0x4c, 0x89, 0xc0, 0xc3};
+        tps_code(PSS_THEME_AVAIL_FN, pss_mov_rbx, 5);
+        tps_code(PSS_THEME_AVAIL_FN + 5, tail, sizeof(tail));
+    }
+    {
+        static const unsigned char tail[] = {0x48, 0x83, 0xc4, 0x50, 0x41, 0x5d, 0x41, 0x5c, 0x5f, 0x31, 0xc0, 0xc3};
+        tps_code(PSS_AVAIL_THEMES_FN, pss_avail_themes_orig, sizeof(pss_avail_themes_orig));
+        tps_code(PSS_AVAIL_THEMES_FN + sizeof(pss_avail_themes_orig), tail, sizeof(tail));
+    }
     {
         static const unsigned char head[] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20,
                                              0x48, 0xc7, 0xc0, 0x0c, 0x57, 0,    0,    0x48, 0x8b, 0x5c,
@@ -360,8 +420,13 @@ static void test_player_settings(void) {
     assert(uiguard_arm_using(1u << UIGUARD_G_FLIGHT));
     assert(uifac_arm_using());
     assert(!pss_arm_using() && !strcmp(pss_arm_why, "functions"));
-    pss_fn = (pss_fns){
-            .macro_props = tps_props_of, .has_licence = tps_has_licence, .push_back = tps_push_back};
+    pss_fn = (pss_fns){.macro_props = tps_props_of,
+                       .has_licence = tps_has_licence,
+                       .push_back = tps_push_back,
+                       .theme_paint_mod = tps_theme_paint_mod,
+                       .has_tag = tps_has_tag,
+                       .paint_theme_mod = tps_paint_theme_mod,
+                       .avail_themes_orig = tps_avail_themes_orig};
     region[PSS_ILLEGAL_FN] ^= 1;
     assert(!pss_arm_using() && !strcmp(pss_arm_why, "entry_changed"));
     region[PSS_ILLEGAL_FN] ^= 1;
@@ -404,6 +469,43 @@ static void test_player_settings(void) {
         const char *player = "player";
         assert(tps_arg(3, player) == player && tps_arg(0, player) == player);
     } /* outside a UI scope: as given */
+    /* ---- paint theme faction aliasing for x4lan_player2..N (Theme::GetPaintMod, Theme::IsAvailable,
+     * Object::Repaint, GetAvailablePaintThemes) ---- */
+    {
+        /* Theme::GetPaintMod: slot 2's faction aliases to canonical player; P1 and NPC stay untouched. */
+        assert(tps_theme_mod(tps_theme[0], tps_fac[1]) == tps_fac[0]);
+        assert(tps_theme_mod(tps_theme[0], tps_fac[0]) == tps_fac[0]);
+        assert(tps_theme_mod(tps_theme[0], (void *)0xa460) == (void *)0xa460);
+        /* Theme::IsAvailable: slot 2 aliases to canonical player; hidden theme (tps_theme[3]) is rejected when
+         * faction == *g_PlayerFaction; P1/NPC/NULL stay untouched. */
+        assert(tps_theme_avail(tps_theme[0], NULL, tps_fac[1], 0) == (uintptr_t)tps_fac[0]);
+        assert(tps_theme_avail(tps_theme[0], NULL, (void *)0xa460, 0) == 0xa460u);
+        assert(tps_theme_avail(tps_theme[0], NULL, NULL, 0) == 0);
+        tps_put(tps_region + UITRADE_PLAYER_FACTION, tps_fac[1]);
+        uifac_view_open = 1;
+        uifac_view_saved = tps_fac[0];
+        assert(tps_theme_avail(tps_theme[0], NULL, tps_fac[1], 0) == (uintptr_t)tps_fac[0]);
+        assert(tps_theme_avail(tps_theme[3], NULL, tps_fac[1], 0) == 0); /* hidden tag rejected */
+        /* GetAvailablePaintThemes: for slot 2 (*g_PlayerFaction == tps_fac[1]), Icon is rewritten from
+         * error_theme ("paintmod_0015") to the player group's real ware ("paintmod_real_a"). */
+        unsigned char out[0x20];
+        assert(tps_avail_themes(out, 1) == 1 && !strcmp((const char *)tps_get(out + 0x18), tps_real_ware_a));
+        uifac_view_open = 0;
+        uifac_view_saved = NULL;
+        tps_put(tps_region + UITRADE_PLAYER_FACTION, tps_fac[0]);
+        assert(tps_avail_themes(out, 1) == 1 && !strcmp((const char *)tps_get(out + 0x18), tps_err_ware));
+        /* Object::Repaint: slot 2's ship gets its slot theme resolved through canonical player, not error_theme. */
+        tps_put(ship2 + PSS_OBJECT_PAINT, NULL);
+        ship2[PSS_OBJECT_PAINT_DEFAULT] = 0;
+        tps_seen_theme_fac = NULL;
+        tps_repaint(ship2, tps_fac[1]);
+        assert(tps_seen_theme_fac == tps_fac[0] && tps_get(ship2 + PSS_OBJECT_PAINT) == tps_theme[0] &&
+               ship2[PSS_OBJECT_PAINT_DEFAULT] == 1);
+        /* pss_slot_paint_theme helper for ui_build's AddBuildTask6 paint scope. */
+        void *pt = (void *)0x1;
+        assert(!pss_slot_paint_theme(1, &pt));
+        assert(pss_slot_paint_theme(2, &pt) && pt == tps_theme[0]);
+    }
     /* ---- two clients presenting different slots start identical (census f3set): X4's player's loadout quantity and quality
      * (+0x8a6ac/+0x8a6b0) hold heap bytes of each process (X4 never constructs, loads or saves them; client 2 read "a3b25632"
      * live, client 1 zero). Client 1 presents slot 1, client 2 slot 2: its presentation scope (slot 2's values in X4's

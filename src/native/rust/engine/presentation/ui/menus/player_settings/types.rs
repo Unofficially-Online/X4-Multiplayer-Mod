@@ -30,12 +30,24 @@ pub const HOOK_PAINT: u32 = 0;
 pub const HOOK_CLOTHING: u32 = 1;
 /// The hook of the ware illegal reader (PSS_H_ILLEGAL).
 pub const HOOK_ILLEGAL: u32 = 2;
+/// The hook of Object::Repaint (PSS_H_REPAINT).
+pub const HOOK_REPAINT: u32 = 3;
+/// The hook of Theme::GetPaintMod (PSS_H_THEME_MOD).
+pub const HOOK_THEME_MOD: u32 = 4;
+/// The hook of Theme::IsAvailable (PSS_H_THEME_AVAIL).
+pub const HOOK_THEME_AVAIL: u32 = 5;
+/// The hook of GetAvailablePaintThemes (PSS_H_AVAIL_THEMES).
+pub const HOOK_AVAIL_THEMES: u32 = 6;
 /// The first getter's hook (PSS_H_ARG0).
-pub const HOOK_ARG0: u32 = 3;
+pub const HOOK_ARG0: u32 = 7;
 /// Every patched entry (PSS_HOOKS).
 pub const HOOKS: u32 = HOOK_ARG0 + ARGS;
 /// A stub's room on the page (PSS_STUB).
 pub const STUB: u32 = 0x80;
+/// The offset on the page of GetAvailablePaintThemes' trampoline (PSS_AVAIL_TRAMP_AT).
+pub const AVAIL_TRAMP_AT: u32 = STUB * HOOKS;
+/// The trampoline's length in bytes (PSS_AVAIL_TRAMP_LEN).
+pub const AVAIL_TRAMP_LEN: usize = 0x18;
 /// The page of the stubs (PSS_PAGE).
 pub const PAGE: usize = 0x1000;
 /// The depth of nested scopes (PSS_DEPTH).
@@ -53,6 +65,14 @@ pub const KIND_PRESENT: u32 = 3;
 
 /// X4's paint theme reader: (object, faction) -> the theme, NULL none.
 pub type PaintFn = extern "C" fn(Opaque, Opaque) -> Opaque;
+/// X4's Object::Repaint: (object, faction) -> applies default paint mod.
+pub type RepaintFn = extern "C" fn(Opaque, Opaque);
+/// X4's Theme::GetPaintMod faction alias: (faction) -> faction to look up in theme->faction_map.
+pub type ThemeFactionFn = extern "C" fn(Opaque) -> Opaque;
+/// X4's Theme::IsAvailable faction choice: (theme, faction) -> 0 stock, 1 hidden/false, ptr canonical player.
+pub type ThemeAvailFn = extern "C" fn(Opaque, Opaque) -> usize;
+/// X4's GetAvailablePaintThemes: (UIPaintTheme*, resultlen) -> count.
+pub type AvailThemesFn = extern "C" fn(Opaque, u32) -> u32;
 /// The clothing reader's choice: (NPC, faction) -> 0 X4's own path, 1 the default theme, else the theme.
 pub type ClothingFn = extern "C" fn(Opaque, Opaque) -> usize;
 /// X4's ware illegal reader: (ware, faction, licence holder) -> 1 illegal.

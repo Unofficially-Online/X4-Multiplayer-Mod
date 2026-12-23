@@ -78,8 +78,10 @@ enum {
 enum {
     UIBUILD_SLOTS_ANY = 0,
     UIBUILD_SLOTS_INVENTORY,
-    UIBUILD_SLOTS_INVENTORY_ARG
+    UIBUILD_SLOTS_INVENTORY_ARG,
+    UIBUILD_SLOTS_TASK6_PAINT
 };
+#define UIBUILD_PLAYER_PAINT 0x6bb8u /* U::Player default paint theme pointer (AddBuildTask6) */
 #define UIBUILD_FAMILIES (UIREP_FAMILY_BUILD | UIREP_FAMILY_ASSETS)
 
 /* ---- The claims ---- */

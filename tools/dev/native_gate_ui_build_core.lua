@@ -324,12 +324,15 @@ end
 function K.applied(S,p,slot,seen)
  local own=slot==(p.own_slot or 1)
  local now=p.env.getElapsedTime and p.env.getElapsedTime() or 0
- local plan,other,plot=false,false,nil
+ local plan,other,plot,mod_changed=false,false,nil,false
  for _,what in ipairs(seen) do
   if what:find('^SetConstructionSequenceFromConstructionMap') or what:find('^CancelConstruction') then plan=true
   elseif what:find('^ReserveBuildPlot=') then plot=what:match('^ReserveBuildPlot=(%d+)$')
   else
    other=true
+   if not what:find(' skipped=') and (what:find('^Install%a*Mod') or what:find('^Dismantle%a*Mod') or what:find('^SetPaintModLocked')) then
+    mod_changed=true
+   end
    -- a plot was resized, paid or removed: the open menus read the plot again once the calls have stopped coming
    -- (a person holds a size arrow: every step is its own call, applied a few ticks after its click)
    if what:find('^ExtendBuildPlot') or what:find('^PayBuildPlotSize') or what:find('^RemoveBuildPlot') then
@@ -339,6 +342,17 @@ function K.applied(S,p,slot,seen)
     if what:find('^ExtendBuildPlot=1') then S.plot_resizer=slot end
    end
   end
+ end
+ local shipcfg=K.shown_menu(p,'ShipConfigurationMenu')
+ if shipcfg and mod_changed then
+  pcall(K.viewed,p,function()
+   if type(shipcfg.prepareModWares)=='function' then shipcfg.prepareModWares() end
+   if type(shipcfg.getDataAndDisplay)=='function' then
+    shipcfg.getDataAndDisplay(shipcfg.upgradeplan,shipcfg.crew,nil,nil,true)
+   else
+    shipcfg.refresh=true
+   end
+  end)
  end
  local station=K.shown_menu(p,'StationConfigurationMenu')
  if station then

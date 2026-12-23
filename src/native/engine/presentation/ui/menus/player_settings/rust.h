@@ -80,6 +80,10 @@ int x4pss_pss_slot_ready(unsigned slot);
 static inline int pss_slot_ready(unsigned slot) {
     return x4pss_pss_slot_ready(slot);
 }
+int x4pss_pss_slot_paint_theme(unsigned slot, void **out);
+static inline int pss_slot_paint_theme(unsigned slot, void **out) {
+    return x4pss_pss_slot_paint_theme(slot, out);
+}
 int x4pss_pss_swap_enter(unsigned slot, unsigned kind, int cover);
 static inline int pss_swap_enter(unsigned slot, unsigned kind, int cover) {
     return x4pss_pss_swap_enter(slot, kind, cover);

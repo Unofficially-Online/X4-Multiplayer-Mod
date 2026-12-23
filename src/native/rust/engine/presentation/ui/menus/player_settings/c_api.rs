@@ -10,7 +10,7 @@ use x4::{Address, CText, Row, data};
 
 use super::receipt_write::{entity_own, frame_text};
 use super::scopes_write::{
-    apply_enter, apply_leave, enter, present_hook, slot_ready, view_enter, view_leave,
+    apply_enter, apply_leave, enter, present_hook, slot_paint_theme, slot_ready, view_enter, view_leave,
 };
 use super::state::{STATE, SlotTable};
 use super::stubs_encode::stub;
@@ -31,11 +31,27 @@ pub struct Functions {
     pub has_licence: Option<extern "C" fn(*mut c_void, u32, *mut c_void) -> u8>,
     /// The ware vector's push_back(vector, &ware).
     pub push_back: Option<extern "C" fn(*mut c_void, *const *mut c_void)>,
+    /// Theme::GetPaintMod(theme, faction) -> PaintMod*.
+    pub theme_paint_mod: Option<extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>,
+    /// TagSet::HasTag(tags, &tag) -> bool.
+    pub has_tag: Option<extern "C" fn(*mut c_void, *mut c_void) -> u8>,
+    /// GetPaintThemeMod(themeid, factionid, UIPaintMod*) -> bool.
+    pub paint_theme_mod: Option<extern "C" fn(*const c_char, *const c_char, *mut c_void) -> u8>,
+    /// GetAvailablePaintThemes original (NULL -> page trampoline; tests set fake).
+    pub avail_themes_orig: Option<extern "C" fn(*mut u8, u32) -> u32>,
 }
 
 impl Functions {
     /// No functions (before arming).
-    pub const NONE: Self = Self { macro_props: None, has_licence: None, push_back: None };
+    pub const NONE: Self = Self {
+        macro_props: None,
+        has_licence: None,
+        push_back: None,
+        theme_paint_mod: None,
+        has_tag: None,
+        paint_theme_mod: None,
+        avail_themes_orig: None,
+    };
 
     /// The running image's functions (pss_use_image).
     pub fn from_image() -> Self {
@@ -43,12 +59,21 @@ impl Functions {
             macro_props: Some(data::r#macro::proposed::function::PROPERTIES.as_c_fn()),
             has_licence: Some(data::faction::proposed::function::HAS_LICENCE.as_c_fn()),
             push_back: Some(data::small_vector::proposed::function::PUSH_BACK.as_c_fn()),
+            theme_paint_mod: Some(data::theme::proposed::function::GET_PAINT_MOD.as_c_fn()),
+            has_tag: Some(data::tags::proposed::function::HAS_CB170.as_c_fn()),
+            paint_theme_mod: Some(data::lua::proposed::function::GET_PAINT_THEME_MOD.as_c_fn()),
+            avail_themes_orig: None,
         }
     }
 
     /// Every function is there (pss_arm_using's check, in C's order).
     pub fn complete(&self) -> bool {
-        self.macro_props.is_some() && self.has_licence.is_some() && self.push_back.is_some()
+        self.macro_props.is_some()
+            && self.has_licence.is_some()
+            && self.push_back.is_some()
+            && self.theme_paint_mod.is_some()
+            && self.has_tag.is_some()
+            && self.paint_theme_mod.is_some()
     }
 }
 
@@ -69,6 +94,33 @@ pub fn push_back(vector: Address, ware: Address) {
     let push_back = STATE.functions.get().push_back.expect("pss_fn.push_back");
     let ware: *mut c_void = ware.as_c().cast();
     push_back(vector.as_c().cast(), &raw const ware);
+}
+
+/// X4's Theme::GetPaintMod(theme, faction) (pss_fn.theme_paint_mod).
+pub fn theme_paint_mod(theme: Address, faction: Address) -> Address {
+    let f = STATE.functions.get().theme_paint_mod.expect("pss_fn.theme_paint_mod");
+    Address::new(f(theme.as_c().cast(), faction.as_c().cast()) as usize)
+}
+
+/// X4's TagSet::HasTag(tags, tag) (pss_fn.has_tag).
+pub fn has_tag(tags: Address, tag: Address) -> u8 {
+    let f = STATE.functions.get().has_tag.expect("pss_fn.has_tag");
+    f(tags.as_c().cast(), tag.as_c().cast())
+}
+
+/// X4's GetPaintThemeMod(themeid, factionid, out) (pss_fn.paint_theme_mod).
+pub fn paint_theme_mod(theme_id: Address, faction_id: *const c_char, out: *mut u8) -> u8 {
+    let f = STATE.functions.get().paint_theme_mod.expect("pss_fn.paint_theme_mod");
+    f(theme_id.as_c().cast_const().cast(), faction_id, out.cast())
+}
+
+/// pss_slot_paint_theme's C shape.
+fn slot_paint_theme_c(slot: c_uint, out: *mut *mut c_void) -> c_int {
+    let Some(theme) = slot_paint_theme(slot) else {
+        return 0;
+    };
+    Word::from_c(out).expect("pss_slot_paint_theme out").set(theme.as_c().cast());
+    1
 }
 
 /// The address of slot k's block in the table.
@@ -206,6 +258,7 @@ x4::c_api! {
         fn pss_pass(tick: u64) -> c_int = flag(hooks_install::pass(tick));
         fn pss_restore() = hooks_restore::restore();
         fn pss_slot_ready(slot: c_uint) -> c_int = flag(slot_ready(slot));
+        fn pss_slot_paint_theme(slot: c_uint, out: *mut *mut c_void) -> c_int = slot_paint_theme_c(slot, out);
         fn pss_swap_enter(slot: c_uint, kind: c_uint, cover: c_int) -> c_int = flag(enter(slot, kind, cover != 0));
         fn pss_apply_enter(slot: c_uint) -> c_int = flag(apply_enter(slot));
         fn pss_apply_leave(commit: c_int) -> c_int = flag(apply_leave(commit != 0));
@@ -270,7 +323,7 @@ x4::c_api! {
         fn arg_register(i: c_uint) -> c_uint = "(unsigned)pss_args[i].arg";
         fn arg_prologue(i: c_uint) -> c_uint = "(unsigned)pss_args[i].prologue";
         fn arg_bytes(i: c_uint) -> *const u8 = "pss_args[i].bytes";
-        fn hook_original_at(hook: c_uint) -> *const u8 = "(hook == PSS_H_PAINT ? pss_paint_orig : hook >= PSS_H_ARG0 ? pss_args[hook - PSS_H_ARG0].bytes : pss_mov_rbx)";
+        fn hook_original_at(hook: c_uint) -> *const u8 = "(hook == PSS_H_PAINT ? pss_paint_orig : hook == PSS_H_THEME_MOD ? pss_theme_mod_orig : hook == PSS_H_AVAIL_THEMES ? pss_avail_themes_orig : hook >= PSS_H_ARG0 ? pss_args[hook - PSS_H_ARG0].bytes : pss_mov_rbx)";
         fn memory_copy(to: *mut u8, from: *const u8, size: usize) = "(void)memcpy(to, from, size)";
         fn memory_compare(a: *const u8, b: *const u8, size: usize) -> c_int = "memcmp(a, b, size)";
         fn memory_zero(to: *mut u8, size: usize) = "(void)memset(to, 0, size)";
@@ -290,9 +343,15 @@ x4::c_api! {
         PSS_H_PAINT = HOOK_PAINT;
         PSS_H_CLOTHING = HOOK_CLOTHING;
         PSS_H_ILLEGAL = HOOK_ILLEGAL;
+        PSS_H_REPAINT = HOOK_REPAINT;
+        PSS_H_THEME_MOD = HOOK_THEME_MOD;
+        PSS_H_THEME_AVAIL = HOOK_THEME_AVAIL;
+        PSS_H_AVAIL_THEMES = HOOK_AVAIL_THEMES;
         PSS_H_ARG0 = HOOK_ARG0;
         PSS_HOOKS = HOOKS;
         PSS_STUB = STUB;
+        PSS_AVAIL_TRAMP_AT = AVAIL_TRAMP_AT;
+        PSS_AVAIL_TRAMP_LEN = AVAIL_TRAMP_LEN;
         PSS_PAGE = PAGE;
         PSS_DEPTH = DEPTH;
         PSS_ID_MAX = ID_MAX;
@@ -304,6 +363,16 @@ x4::c_api! {
         PSS_OWNER_SLOT = data::entity::slot::GET_OWNER.0;
         PSS_OWNER_FN = data::entity::proposed::rva::GET_OWNER;
         PSS_PAINT_FN = data::component::proposed::function::PAINT_THEME_FOR_FACTION.rva;
+        PSS_REPAINT_FN = data::component::proposed::function::REPAINT_DEFAULT_PAINT_MOD.rva;
+        PSS_THEME_MOD_FN = data::theme::proposed::function::GET_PAINT_MOD.rva;
+        PSS_THEME_AVAIL_FN = data::theme::proposed::function::IS_AVAILABLE.rva;
+        PSS_AVAIL_THEMES_FN = data::lua::proposed::function::GET_AVAILABLE_PAINT_THEMES.rva;
+        PSS_PAINT_THEME_MOD_FN = data::lua::proposed::function::GET_PAINT_THEME_MOD.rva;
+        PSS_HAS_TAG_FN = data::tags::proposed::function::HAS_CB170.rva;
+        PSS_TAG_HIDDEN = data::tags::proposed::global::TAG_HIDDEN.rva;
+        PSS_OBJECT_PAINT = data::component::proposed::PAINT_MOD;
+        PSS_OBJECT_PAINT_DEFAULT = data::component::proposed::PAINT_MOD_DEFAULT;
+        PSS_THEME_TAGS = data::theme::proposed::TAGS;
         PSS_CLOTHING_FN = data::npc::proposed::function::CLOTHING_THEME_FOR_FACTION.rva;
         PSS_CLOTHING_GO = data::npc::proposed::site::CLOTHING_THEME_FOR_FACTION_THEME_PATH.rva;
         PSS_CLOTHING_DEFAULT = data::npc::proposed::site::CLOTHING_THEME_FOR_FACTION_DEFAULT_PATH.rva;
@@ -321,7 +390,15 @@ x4::c_api! {
         PSS_WARE_LICENCE = data::ware::proposed::LICENCE_TYPE;
     }
     layouts {
-        type pss_fns = Functions { macro_props: macro_props, has_licence: has_licence, push_back: push_back };
+        type pss_fns = Functions {
+            macro_props: macro_props,
+            has_licence: has_licence,
+            push_back: push_back,
+            theme_paint_mod: theme_paint_mod,
+            has_tag: has_tag,
+            paint_theme_mod: paint_theme_mod,
+            avail_themes_orig: avail_themes_orig,
+        };
         type pss_slot_t = SlotTable { values: values, faction: faction, used: used, filled: filled };
     }
     c_includes {

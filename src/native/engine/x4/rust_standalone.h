@@ -81229,6 +81229,12 @@ void x4ubld_c_player_faction(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
+void x4ubld_c_player_object(void);
+void x4ubld_c_player_object(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
 void x4ubld_c_plot_install(void);
 void x4ubld_c_plot_install(void) {
     __builtin_trap();
@@ -81315,6 +81321,12 @@ void x4ubld_c_ship_held_other(void) {
 #ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
 void x4ubld_c_slot_faction(void);
 void x4ubld_c_slot_faction(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_UI_BUILD
+void x4ubld_c_slot_paint_theme_c(void);
+void x4ubld_c_slot_paint_theme_c(void) {
     __builtin_trap();
 }
 #endif
