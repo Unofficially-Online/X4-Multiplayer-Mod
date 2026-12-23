@@ -153,6 +153,7 @@ x4::c_api! {
         ul_keyed: [u64; UL_TARGETS] = STATE.keyed;
         ul_unkeyed: u64 = STATE.unkeyed;
         ul_replayed: u64 = STATE.replayed;
+        ul_replayed_depth: u32 = STATE.replayed_depth;
         ul_tls_word_fn: Option<extern "C" fn() -> *mut u64> = STATE.tls_word_fn;
         ul_lua_base: usize = STATE.lua_base;
         ul_lua_end: usize = STATE.lua_end;

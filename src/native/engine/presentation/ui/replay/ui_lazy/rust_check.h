@@ -37,6 +37,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ul_unkeyed), uint64_t), "
 _Static_assert(_Generic(&(ul_unkeyed), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state ul_unkeyed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ul_replayed), uint64_t), "c_api.rs state ul_replayed: not the C type");
 _Static_assert(_Generic(&(ul_replayed), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state ul_replayed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ul_replayed_depth), uint32_t), "c_api.rs state ul_replayed_depth: not the C type");
+_Static_assert(_Generic(&(ul_replayed_depth), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state ul_replayed_depth: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ul_tls_word_fn), uint64_t *(*)(void)), "c_api.rs state ul_tls_word_fn: not the C type");
 _Static_assert(_Generic(&(ul_tls_word_fn), uint64_t *(*volatile (*))(void): 1, default: 0) == 0, "c_api.rs state ul_tls_word_fn: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ul_lua_base), size_t), "c_api.rs state ul_lua_base: not the C type");

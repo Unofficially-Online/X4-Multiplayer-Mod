@@ -209,12 +209,12 @@ ALL_MENUS = r"""
   MAP=stock_menu('MapMenu',{'onUpdate','onRenderTargetMouseUp','cleanup','setupInfoSubmenuRows','setupCrewInfoSubmenuRows',
     'setupLoadoutInfoSubmenuRows','createOrderQueue','createStandingOrdersMenu','plotCourse','buttonNewOrder',
     'copyDefaultOrderForPlanning','buttonDefaultOrderConfirm','buttonDefaultOrderDiscard','refreshInfoFrame2','buttonBuyPlot',
-    'buttonSellShips','selectCV','slidercellStorageWarePriceOverride'})
+    'buttonSellShips','selectCV','slidercellStorageWarePriceOverride','dropdownBuildRule'})
   MAP.searchTableMode='info'
   INTERACT=stock_menu('InteractMenu',{'insertInteractionContent','prepareActions','plotCourse','buttonPerformPlayerAction','buttonComm',
     'buttonInfo','buttonDeployToStation'})
   CRAFT=stock_menu('CraftingMenu',{'onUpdate','refreshInfoFrame','buttonInventoryCraft'})
-  STATION=stock_menu('StationConfigurationMenu',{'buttonConfirmMoney','buttonSetMoneyToEstimate','buttonBuyPlot','buttonConfirm','buttonCancelTrade'})
+  STATION=stock_menu('StationConfigurationMenu',{'buttonConfirmMoney','buttonSetMoneyToEstimate','buttonBuyPlot','buttonConfirm','buttonCancelTrade','dropdownBuildRule'})
   SHIPCONF=stock_menu('ShipConfigurationMenu',{'buttonConfirm','buttonInstallMod'})
   OVERVIEW=stock_menu('StationOverviewMenu',{'updateExpandedNode','display','setupFlowchartData'})
   ALL={MAP,INTERACT,CRAFT,STATION,SHIPCONF,OVERVIEW}
@@ -289,12 +289,13 @@ WRAPPED = {'Helper.closeMenu', 'Helper.closeMenuAndOpenNewMenu', 'InteractMenu.b
            'InteractMenu.insertInteractionContent', 'InteractMenu.plotCourse', 'InteractMenu.prepareActions',
            'MapMenu.buttonBuyPlot', 'MapMenu.buttonDefaultOrderConfirm', 'MapMenu.buttonDefaultOrderDiscard',
            'MapMenu.buttonNewOrder', 'MapMenu.buttonSellShips', 'MapMenu.cleanup', 'MapMenu.copyDefaultOrderForPlanning',
-           'MapMenu.createOrderQueue', 'MapMenu.createStandingOrdersMenu', 'MapMenu.onRenderTargetMouseUp', 'MapMenu.onUpdate',
+           'MapMenu.createOrderQueue', 'MapMenu.createStandingOrdersMenu', 'MapMenu.dropdownBuildRule', 'MapMenu.onRenderTargetMouseUp', 'MapMenu.onUpdate',
            'MapMenu.plotCourse', 'MapMenu.selectCV', 'MapMenu.setupCrewInfoSubmenuRows', 'MapMenu.setupInfoSubmenuRows',
            'MapMenu.setupLoadoutInfoSubmenuRows', 'MapMenu.slidercellStorageWarePriceOverride', 'CraftingMenu.onUpdate',
            'ShipConfigurationMenu.buttonConfirm', 'ShipConfigurationMenu.buttonInstallMod',
            'StationConfigurationMenu.buttonBuyPlot', 'StationConfigurationMenu.buttonConfirm',
-           'StationConfigurationMenu.buttonConfirmMoney', 'StationConfigurationMenu.buttonSetMoneyToEstimate'}
+           'StationConfigurationMenu.buttonConfirmMoney', 'StationConfigurationMenu.buttonSetMoneyToEstimate',
+           'StationConfigurationMenu.dropdownBuildRule'}
 
 
 

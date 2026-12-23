@@ -43,62 +43,96 @@ static unsigned char *ul_trampoline(unsigned i) {
 static void ul_cargo(void *container, double now, uint64_t force) {
     uint64_t bits, seed = 0;
     memcpy(&bits, &now, 8);
+    const uint64_t replayed_before = ul_replayed;
     if (ul_ui_query(UL_CARGO, container, bits, force & 0xff)) {
         return;
     }
-    uint64_t *word = ul_key_word(UL_CARGO, container, bits, &seed);
-    if (!word) {
-        ((ul_cargo_fn)(void *)ul_trampoline(UL_CARGO))(container, now, force);
-        return;
+    const int in_step = ul_replayed != replayed_before;
+    if (in_step) {
+        ++ul_replayed_depth;
     }
-    uint64_t saved = *word;
-    *word = seed;
+    uint64_t *word = ul_key_word(UL_CARGO, container, bits, &seed);
+    uint64_t saved = 0;
+    if (word) {
+        saved = *word;
+        *word = seed;
+    }
     __try {
         ((ul_cargo_fn)(void *)ul_trampoline(UL_CARGO))(container, now, force);
     } __finally {
-        *word = saved;
+        if (word) {
+            *word = saved;
+        }
+        if (in_step) {
+            --ul_replayed_depth;
+        }
     }
 }
 static uint64_t ul_trade(void *container, uint64_t force, uint64_t a3, uint64_t a4) {
+    const uint64_t replayed_before = ul_replayed;
     if (ul_ui_query(UL_TRADE, container, force & 0xff, a3 & 0xff)) {
         return 0;
     }
-    uint64_t seed = 0, *word = ul_key_word(UL_TRADE, container, 0, &seed);
-    if (!word) {
-        return ((ul_trade_fn)(void *)ul_trampoline(UL_TRADE))(container, force, a3, a4);
+    const int in_step = ul_replayed != replayed_before;
+    if (in_step) {
+        ++ul_replayed_depth;
     }
-    uint64_t saved = *word, result = 0;
-    *word = seed;
+    uint64_t seed = 0, *word = ul_key_word(UL_TRADE, container, 0, &seed);
+    uint64_t saved = 0, result = 0;
+    if (word) {
+        saved = *word;
+        *word = seed;
+    }
     __try {
         result = ((ul_trade_fn)(void *)ul_trampoline(UL_TRADE))(container, force, a3, a4);
     } __finally {
-        *word = saved;
+        if (word) {
+            *word = saved;
+        }
+        if (in_step) {
+            --ul_replayed_depth;
+        }
     }
     return result;
 }
 #include "x4/ui_lazy/units.h"
 static uint64_t ul_units(void *container, void *filter, uint64_t flag) {
+    const uint64_t replayed_before = ul_replayed;
     if (ul_ui_query(UL_UNITS, container, ul_filter_class(filter), flag & 0xff)) {
         return ul_units_peek(container, filter, flag);
     }
-    uint64_t seed = 0, *word = ul_key_word(UL_UNITS, container, 0, &seed);
-    if (!word) {
-        return ((ul_units_fn)(void *)ul_trampoline(UL_UNITS))(container, filter, flag);
+    const int in_step = ul_replayed != replayed_before;
+    if (in_step) {
+        ++ul_replayed_depth;
     }
-    uint64_t saved = *word, result = 0;
-    *word = seed;
+    uint64_t seed = 0, *word = ul_key_word(UL_UNITS, container, 0, &seed);
+    uint64_t saved = 0, result = 0;
+    if (word) {
+        saved = *word;
+        *word = seed;
+    }
     __try {
         result = ((ul_units_fn)(void *)ul_trampoline(UL_UNITS))(container, filter, flag);
     } __finally {
-        *word = saved;
+        if (word) {
+            *word = saved;
+        }
+        if (in_step) {
+            --ul_replayed_depth;
+        }
     }
     return result;
 }
 static void ul_build(void *container, double now, uint64_t force) {
     uint64_t bits;
     memcpy(&bits, &now, 8);
+    const uint64_t replayed_before = ul_replayed;
     if (ul_ui_query(UL_BUILD, container, bits, force & 0xff)) {
         return;
+    }
+    const int in_step = ul_replayed != replayed_before;
+    if (in_step) {
+        ++ul_replayed_depth;
     }
     /* a container of a player's own faction (factions mode): built as that player's */
     const int own = fpres_sim_enter(container);
@@ -107,6 +141,9 @@ static void ul_build(void *container, double now, uint64_t force) {
     } __finally {
         if (own) {
             fpres_sim_leave();
+        }
+        if (in_step) {
+            --ul_replayed_depth;
         }
     }
 }

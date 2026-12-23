@@ -18,6 +18,7 @@ static volatile LONG64 ul_failures, ul_other[UL_TARGETS];
 static uint64_t ul_lua[UL_TARGETS], ul_sim[UL_TARGETS], ul_blocked, ul_unmapped, ul_keyed[UL_TARGETS],
         ul_unkeyed;
 static uint64_t ul_replayed;   /* forced updates of replayed calls: run, not blocked */
+static uint32_t ul_replayed_depth; /* nesting depth inside an admitted replayed lazy step (UI thread) */
 static uint64_t *(*ul_tls_word_fn)(void); /* tests substitute */
 static uintptr_t ul_lua_base, ul_lua_end; /* lua51_64.dll in memory */
 static const char *ul_stage = "idle";

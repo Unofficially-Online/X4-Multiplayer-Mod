@@ -73,13 +73,32 @@ static uint64_t *test_ul_word(void) {
     return test_ul_word_ptr;
 }
 static uint64_t test_ul_seen;
-static uint64_t test_ul_trade_native(void *c, uint64_t f, uint64_t a3, uint64_t a4) {
+static unsigned test_ul_nest_cargo_calls, test_ul_nest_units_calls;
+static void test_ul_nest_cargo(void *c, double now, uint64_t force) {
     (void)c;
+    (void)now;
+    (void)force;
+    ++test_ul_nest_cargo_calls;
+}
+static uint64_t test_ul_nest_units(void *c, void *filter, uint64_t flag) {
+    (void)c;
+    (void)filter;
+    (void)flag;
+    ++test_ul_nest_units_calls;
+    return 42;
+}
+static int test_ul_trade_nest;
+static uint64_t test_ul_trade_native(void *c, uint64_t f, uint64_t a3, uint64_t a4) {
     (void)f;
     (void)a3;
     (void)a4;
     test_ul_seen = *test_ul_word_ptr;
     *test_ul_word_ptr ^= 1;
+    if (test_ul_trade_nest) {
+        /* Mirrors Container::UpdateTradeOffers(this, 1, 0) calling unforced UpdateProduction and units. */
+        ul_cargo(c, 25.0, 0);
+        assert(ul_units(c, NULL, 0) == 42);
+    }
     return 0x55;
 }
 static unsigned test_ul_map_calls;
@@ -422,21 +441,51 @@ static void test_ui_lazy(void) {
         ul_mode = UL_KEY;
         assert(ul_status(out, sizeof(out)) > 0 && strstr(out, "mode=key ") &&
                strstr(out, " keyed=1/2/0 unkeyed=2"));
-        /* Replayed forced trade offer updates run keyed in 'key' mode; unforced ones stay blocked. */
+        /* Replayed forced trade offer updates run keyed in 'key' mode, and nested unforced cargo/units calls
+         * inside them (e.g. SetContainerBuildMethod -> UpdateTradeOffers -> UpdateProduction/GetTotalUnitCapacity)
+         * run keyed too; standalone unforced queries stay blocked and depth returns to 0. */
         {
-            const uint64_t replayed0 = ul_replayed, blocked0 = ul_blocked, lua_t0 = ul_lua[UL_TRADE];
+            const uint64_t replayed0 = ul_replayed, blocked0 = ul_blocked;
+            const uint64_t lua_t0 = ul_lua[UL_TRADE], lua_c0 = ul_lua[UL_CARGO], lua_u0 = ul_lua[UL_UNITS];
+            {
+                void *to_c = (void *)test_ul_nest_cargo, *to_u = (void *)test_ul_nest_units;
+                unsigned char *tc = ul_trampoline(UL_CARGO), *tu = ul_trampoline(UL_UNITS);
+                tc[0] = 0xff;
+                tc[1] = 0x25;
+                memset(tc + 2, 0, 4);
+                memcpy(tc + 6, &to_c, 8);
+                tu[0] = 0xff;
+                tu[1] = 0x25;
+                memset(tu + 2, 0, 4);
+                memcpy(tu + 6, &to_u, 8);
+            }
             const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
             test_ul_lua = 1;
             word = 5;
             test_ul_seen = 0;
-            assert(ul_trade(station, 1, 0, 0) == 0x55 && word == 5 &&
+            test_ul_nest_cargo_calls = test_ul_nest_units_calls = 0;
+            test_ul_trade_nest = 1;
+            assert(ul_trade(station, 1, 0, 0) == 0x55 && word == 5 && ul_replayed_depth == 0 &&
                    test_ul_seen == lockstep_seed(UL_KEY_DOMAIN, 1077, 0x1f2df, UL_TRADE, next, 0) &&
-                   ul_keyed[UL_TRADE] == 3 && ul_replayed == replayed0 + 1 && ul_lua[UL_TRADE] == lua_t0);
+                   test_ul_nest_cargo_calls == 1 && test_ul_nest_units_calls == 1 &&
+                   ul_keyed[UL_TRADE] == 3 && ul_keyed[UL_CARGO] == 2 && ul_keyed[UL_UNITS] == 1 &&
+                   ul_replayed == replayed0 + 3 &&
+                   ul_lua[UL_TRADE] == lua_t0 && ul_lua[UL_CARGO] == lua_c0 && ul_lua[UL_UNITS] == lua_u0);
+            test_ul_trade_nest = 0;
             test_ul_seen = 0;
-            assert(ul_trade(station, 0, 0, 0) == 0 && test_ul_seen == 0 &&
+            assert(ul_trade(station, 0, 0, 0) == 0 && test_ul_seen == 0 && ul_replayed_depth == 0 &&
                    ul_lua[UL_TRADE] == lua_t0 + 1 && ul_blocked == blocked0 + 1);
+            ul_cargo(station, 25.0, 0);
+            assert(test_ul_nest_cargo_calls == 1 && ul_lua[UL_CARGO] == lua_c0 + 1 && ul_blocked == blocked0 + 2);
+            const uint8_t saved_pending = *(uint8_t *)(station + 0x684);
+            *(uint8_t *)(station + 0x684) = 0;
+            assert(ul_units(station, NULL, 0) == 17 && test_ul_nest_units_calls == 1 &&
+                   ul_lua[UL_UNITS] == lua_u0 + 1 && ul_blocked == blocked0 + 3);
+            *(uint8_t *)(station + 0x684) = saved_pending;
             InterlockedExchange(&uirep_replaying, replaying);
             ul_lua[UL_TRADE] = lua_t0;
+            ul_lua[UL_CARGO] = lua_c0;
+            ul_lua[UL_UNITS] = lua_u0;
             ul_blocked = blocked0;
             ul_replayed = replayed0;
         }

@@ -143,9 +143,11 @@ static int ul_ui_query(unsigned target, const void *container, uint64_t a1, uint
         }
         return 0;
     }
-    /* A replayed call that forces the update, or reaches a container's builds, is a simulation step. */
+    /* A replayed call that forces the update, reaches a container's builds, or runs nested inside
+     * an admitted replayed step (e.g. Container::UpdateTradeOffers calling UpdateProduction/units)
+     * is a simulation step. */
     if (((target == UL_CARGO && (a2 & 0xff)) || (target == UL_TRADE && (a1 & 0xff)) ||
-         target == UL_BUILD) &&
+         target == UL_BUILD || (ul_replayed_depth > 0 && target <= UL_BUILD)) &&
         InterlockedCompareExchange(&uirep_replaying, 0, 0)) {
         ++ul_replayed;
         if (window) {

@@ -51,6 +51,8 @@ uint64_t *x4ulz_state_ul_unkeyed(void);
 #define ul_unkeyed (*x4ulz_state_ul_unkeyed())
 uint64_t *x4ulz_state_ul_replayed(void);
 #define ul_replayed (*x4ulz_state_ul_replayed())
+uint32_t *x4ulz_state_ul_replayed_depth(void);
+#define ul_replayed_depth (*x4ulz_state_ul_replayed_depth())
 uint64_t *(*(*x4ulz_state_ul_tls_word_fn(void)))(void);
 #define ul_tls_word_fn (*x4ulz_state_ul_tls_word_fn())
 size_t *x4ulz_state_ul_lua_base(void);

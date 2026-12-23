@@ -50,6 +50,8 @@ pub struct State {
     pub unkeyed: Cell<u64>,
     /// Forced updates of replayed calls: run, not blocked (ul_replayed).
     pub replayed: Cell<u64>,
+    /// Nesting depth inside an admitted replayed lazy step on the UI thread (ul_replayed_depth).
+    pub replayed_depth: Cell<u32>,
     /// The TLS word's source in place of actor_all_tls_rng (ul_tls_word_fn; tests substitute).
     pub tls_word_fn: Cell<Option<TlsWordFn>>,
     /// lua51_64.dll's first byte in memory (ul_lua_base; the kept module search writes it).
@@ -100,6 +102,7 @@ pub static STATE: State = State {
     keyed: Cell::new([0; TARGETS]),
     unkeyed: Cell::new(0),
     replayed: Cell::new(0),
+    replayed_depth: Cell::new(0),
     tls_word_fn: Cell::new(None),
     lua_base: Cell::new(0),
     lua_end: Cell::new(0),

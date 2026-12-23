@@ -13526,7 +13526,7 @@ M.WAIT_KEEP=10        -- seconds a page waits for its own call before it is draw
 -- a frame of ours, its inventory page's OnlineGetUserItems was refused by X4 (a restricted function checks every frame:
 -- X4LAN_UI_REPLAY_CORE.RESTRICTED) and the menu failed. The map has its own part (wrap_map).
 M.CATCHUP={DockedMenu='field',ResearchMenu='field',DiplomacyMenu='field',TerraformingMenu='field',PlayerInfoMenu='field',
- CraftingMenu='refreshInfoFrame'}
+ StationConfigurationMenu='field',CraftingMenu='refreshInfoFrame'}
 M.STATUS_EVERY=1800
 -- The player information's Global Orders rule pages (a trade rule, a blacklist, a fight rule): the stock page keeps a
 -- person's edits in its edited copy, but the name and the default boxes reach its redraw only once an edit of the lists
@@ -13743,9 +13743,23 @@ function M.session(p)
    return unpack(out,2,out.n)
   end
  end
+ -- Stock MapMenu and StationConfigurationMenu set menu.noupdate = true in the Preferred Build Method dropdown's
+ -- onDropDownActivated handler and never clear it in menu.dropdownBuildRule (nor define onDropDownDeactivated),
+ -- leaving wrap_map / M.CATCHUP redraws frozen after picking a build method. Clear noupdate before tail-calling
+ -- the stock handler so no frame of ours sits under it (restricted-function check).
+ local function wrap_build_rule(menu)
+  if type(menu)~='table' or menu.x4lan_build_rule or type(menu.dropdownBuildRule)~='function' then return end
+  menu.x4lan_build_rule=true
+  local stock_fn=menu.dropdownBuildRule
+  menu.dropdownBuildRule=function(...)
+   menu.noupdate=false
+   return stock_fn(...)
+  end
+ end
  wrap_map=function(m)
   if m.x4lan_menus then return end
   m.x4lan_menus=true
+  wrap_build_rule(m)
   local update=m.onUpdate
   if type(update)=='function' then
    local function ask()
@@ -13821,6 +13835,8 @@ function M.session(p)
   if not U.on then return end
   local m=menu_of('MapMenu')
   if m then wrap_map(m) end
+  local sc=menu_of('StationConfigurationMenu')
+  if sc then wrap_build_rule(sc) end
   if U.again and tick>=U.again then U.again=nil;U.due=true end
   if m and m.shown and not (p.page_owner and p.page_owner()) then
    local ok=pcall(plan_check,m)
@@ -13839,7 +13855,7 @@ function M.session(p)
   for name,how in pairs(U.ask) do
    local menu=menu_of(name)
    if not (menu and menu.shown) then U.ask[name]=nil
-   elseif not menu.noupdate and not menu.contextMenuMode then
+   elseif not menu.noupdate and not menu.contextMenuMode and not menu.contextMode and not menu.activatemap then
     if how=='field' then
      if name=='PlayerInfoMenu' then local okk,kept=pcall(M.keep_edits,menu);if okk and kept then U.kept=(U.kept or 0)+1 end end
      if env.getElapsedTime and not menu.refresh then menu.refresh=env.getElapsedTime()-1 end
