@@ -1665,6 +1665,31 @@ def local_save(kit, sha):
     return None
 
 
+def local_save_for_delta(kit, sha):
+    """Find a local base save matching `sha` for resync delta reconstruction.
+
+    Tries exact gzip SHA-256 match first (local_save); falls back to a kept session whose recipe names
+    `snapshot_sha == sha` (covers cross-platform Linux zlib-ng joiners whose repacked gzip bytes differ while
+    their decompressed XML is identical; savepack.unpack_delta verifies base_xml_sha256 strictly)."""
+    exact = local_save(kit, sha)
+    if exact is not None:
+        return exact
+    if not isinstance(sha, str) or not HEX64.fullmatch(sha) or not kit.sessions.is_dir():
+        return None
+    for folder in sorted(kit.sessions.iterdir()):
+        save = folder / SESSION_SAVE
+        if not folder.is_dir() or not save.is_file() or folder.name.endswith(KEPT_SUFFIX):
+            continue
+        for recipe_path in (folder / SHIPPED_FOLDER / RECIPE, folder / RECIPE):
+            try:
+                named = json.loads(recipe_path.read_text(encoding='utf-8')).get('snapshot_sha')
+            except (OSError, ValueError, AttributeError):
+                continue
+            if named == sha:
+                return save
+    return None
+
+
 # ---- a session as a release kit ships it ----
 def portable_snapshot(data):
     """session.json's form without the path of the PC that made it: the save is named by its file name (beside

@@ -26,6 +26,7 @@ HEX64 = re.compile(r'[0-9a-f]{64}')
 HEX32 = re.compile(r'[0-9a-f]{32}')
 LINE_MAX = 400
 CHUNK = 1 << 20
+SOCK_BUFFER = 4 * 1024 * 1024
 TIMEOUT_S = 60
 CONNECTIONS_MAX = 8
 NONCES_MAX = 4096
@@ -203,6 +204,10 @@ class FileHost:
         path, size, digest = entry
         if offset > size:
             return self.refuse(conn, 'offset')
+        try:
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SOCK_BUFFER)
+        except OSError:
+            pass
         conn.sendall(f'OK|{size}|{digest}\n'.encode('ascii'))
         with open(path, 'rb') as source:
             source.seek(offset)
@@ -258,7 +263,8 @@ def fetch(host, port, token, slot, name, dest, expect_sha, progress=None, retrie
             continue
         if got is None:
             continue
-        if sha256_file(part) != expect_sha:
+        actual_sha = got if isinstance(got, str) else sha256_file(part)
+        if actual_sha != expect_sha:
             part.unlink()
             last = FetchError(f'{name}: the downloaded bytes do not match the announced SHA-256')
             continue
@@ -268,9 +274,14 @@ def fetch(host, port, token, slot, name, dest, expect_sha, progress=None, retrie
 
 
 def fetch_once(host, port, token, slot, name, part, offset, expect_sha, progress, timeout):
-    """One connection: the bytes from offset into part. True when complete, None when a resume is needed."""
+    """One connection: the bytes from offset into part. Returns inline SHA-256 hex (when offset == 0) or True
+    when complete, None when a resume is needed."""
     with socket.create_connection((host, port), timeout=timeout) as conn:
         conn.settimeout(timeout)
+        try:
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCK_BUFFER)
+        except OSError:
+            pass
         conn.sendall(request_line(token, slot, name, offset))
         fields = read_head(conn)
         if fields[0] == 'NO' and offset and len(fields) > 1 and fields[1] == 'offset':
@@ -283,14 +294,20 @@ def fetch_once(host, port, token, slot, name, part, offset, expect_sha, progress
         if offset > size:
             part.unlink()
             return None
-        with open(part, 'ab') as out:
+        digest = hashlib.sha256() if offset == 0 else None
+        mode = 'wb' if offset == 0 else 'ab'
+        with open(part, mode) as out:
             got = offset
             while got < size:
                 data = conn.recv(min(CHUNK, size - got))
                 if not data:
                     break
                 out.write(data)
+                if digest is not None:
+                    digest.update(data)
                 got += len(data)
                 if progress:
                     progress(got, size)
-    return True if got >= size else None
+    if got < size:
+        return None
+    return digest.hexdigest() if digest is not None else True

@@ -42,7 +42,8 @@ ROOT = Path(__file__).resolve().parents[3]
 # JSON answers are small (a list of at most 100 games); a larger one is refused rather than read into memory.
 ANSWER_MAX = 4 * 1024 * 1024
 ERROR_TEXT_MAX = 200
-CHUNK = 64 * 1024
+CHUNK = 256 * 1024
+UPLOAD_BLOCKSIZE = 256 * 1024   # http.client defaults to 8 KiB; 256 KiB cuts Python/TLS upload syscalls 32x
 USER_AGENT = 'x4mp-launcher/1'
 AUTH_HEADER = 'X-X4MP-Auth'
 SHA256_HEADER = 'X-X4MP-Sha256'
@@ -54,6 +55,7 @@ NO_CARD = object()   # ready(card=NO_CARD): the ready's 'card' set to null (the 
 # on the way, so an upload ran at 64 KiB per round trip whatever the player's line (field 18 Dec: 1.4-6 Mbit/s at
 # 70-220 ms; measured on a real path: 4 MiB = 2-3.4x the speed at 7 ms). 4 MiB fills 150 Mbit/s at 220 ms.
 SEND_BUFFER = 4 * 1024 * 1024
+RECV_BUFFER = 4 * 1024 * 1024
 # One connect attempt while another address of the host remains. The master's name has an IPv6 address as well as its
 # IPv4 one: a PC with IPv6 that cannot reach it there waited the whole call timeout (10 s) on every call before IPv4.
 NET_FAST_VARIABLE = 'X4MP_NET_FAST'   # '0': the master's connections the old way (urllib's own connect, 64 KiB buffer)
@@ -76,6 +78,10 @@ def connect(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
             except OSError:
                 pass   # the stack's own buffer then
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RECV_BUFFER)
+            except OSError:
+                pass
             wait = limit
             if index < len(infos) - 1:
                 wait = CONNECT_TRY_S if limit is None else min(limit, CONNECT_TRY_S)
@@ -100,12 +106,14 @@ def net_fast():
 
 class _HTTPConnection(http.client.HTTPConnection):
     def __init__(self, *args, **kwargs):
+        kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
         super().__init__(*args, **kwargs)
         self._create_connection = connect
 
 
 class _HTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, *args, **kwargs):
+        kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
         super().__init__(*args, **kwargs)
         self._create_connection = connect
 
@@ -429,12 +437,12 @@ class MasterClient:
         _add_x4_build(body)
         return self._call('POST', '/games', body=body)
 
-    def upload(self, game_id, secret, name, path):
+    def upload(self, game_id, secret, name, path, sha256=None):
         """Streams a file to the game ({name, size, sha256}); MasterError('upload_mismatch') if the server stored
-        something else."""
+        something else. Optional precomputed `sha256` avoids re-reading the file from disk before streaming."""
         path = Path(path)
         size = path.stat().st_size
-        digest = _file_sha256(path)
+        digest = str(sha256).lower() if sha256 else _file_sha256(path)
         headers = {'Content-Type': 'application/octet-stream', 'Content-Length': str(size), SHA256_HEADER: digest}
         with path.open('rb') as handle:
             request = self._request('PUT', f'/games/{_segment(game_id)}/files/{_segment(name)}', auth=secret,
@@ -724,12 +732,13 @@ class MasterClient:
         part = dest.with_name(dest.name + '.part')
         for attempt in range(2):
             try:
-                resumed = self._fetch(game_id, ticket, name, part, size, progress)
+                resumed, got_sha = self._fetch(game_id, ticket, name, part, size, progress)
             except MasterError as error:
                 if error.code == 'download_mismatch':
                     part.unlink(missing_ok=True)      # the server sent too much: nothing of it is worth resuming
                 raise
-            if part.stat().st_size == size and _file_sha256(part) == expected:
+            actual_sha = got_sha if (got_sha is not None and not resumed) else _file_sha256(part)
+            if part.stat().st_size == size and actual_sha == expected:
                 os.replace(part, dest)
                 return dest
             part.unlink()
@@ -738,13 +747,13 @@ class MasterClient:
         raise MasterError('download_mismatch', f'{name}: the bytes do not match the announced size and sha-256', 0)
 
     def _fetch(self, game_id, ticket, name, part, size, progress):
-        """Fills part up to size bytes; True when it continued an earlier .part."""
+        """Fills part up to size bytes; returns (resumed, inline_sha256_or_None)."""
         have = part.stat().st_size if part.is_file() else 0
         if have > size:
             part.unlink()
             have = 0
         if part.is_file() and have == size:
-            return True
+            return True, None
         headers = {'Range': f'bytes={have}-'} if have else {}
         request = self._request('GET', f'/games/{_segment(game_id)}/files/{_segment(name)}', auth=ticket,
                                 headers=headers)
@@ -752,7 +761,7 @@ class MasterClient:
             response = self._open(request)
         except MasterError as error:
             if error.status == HTTP_RANGE_NOT_SATISFIABLE and have:
-                return True        # the .part already holds everything the server has; the check decides
+                return True, None  # the .part already holds everything the server has; the check decides
             raise
         with response:
             if have and response.status != HTTP_PARTIAL:
@@ -760,12 +769,13 @@ class MasterClient:
             elif have and not response.headers.get('Content-Range', '').startswith(f'bytes {have}-'):
                 raise MasterError('bad_answer', 'the server answered another range', response.status)
             resumed = bool(have)
-            self._copy(response, part, have, size, progress)
-        return resumed
+            got_sha = self._copy(response, part, have, size, progress)
+        return resumed, got_sha
 
     @staticmethod
     def _copy(response, part, have, size, progress):
         mode = 'ab' if have else 'wb'
+        digest = hashlib.sha256() if not have else None
         with part.open(mode) as out:
             while have < size:
                 try:
@@ -777,8 +787,11 @@ class MasterClient:
                 if have + len(block) > size:
                     raise MasterError('download_mismatch', 'the server sent more bytes than announced', response.status)
                 out.write(block)
+                if digest is not None:
+                    digest.update(block)
                 have += len(block)
                 if progress is not None:
                     progress(have, size)
         if have < size:
             raise MasterError('unreachable', f'the download broke off after {have} of {size} bytes', 0)
+        return digest.hexdigest() if digest is not None else None

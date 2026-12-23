@@ -45,7 +45,7 @@ class MasterLimits:
     global_echo_per_s: float = 1000
     global_echo_burst: float = 2000
     probe_valid_s: float = 3600            # a passed probe counts for the direct/relay decision this long (one lease)
-    probe_timeout_s: float = 3             # the probe's TCP connect
+    probe_timeout_s: float = 1.5           # the probe's TCP connect (1 RTT + 1 SYN retry; halves closed-router wait)
     load_wait_s: float = 30                # the load second: 30 s after the last ready player ...
     start_wait_s: float = 20               # ... and at least 20 s after the start;
     page_lead_s: float = 3                 # but this long after the start, a whole second, when every player's ready

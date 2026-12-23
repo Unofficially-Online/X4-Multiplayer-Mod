@@ -546,9 +546,9 @@ class JoinJob(netplay.Job):
                 already = dest.is_file() and netkit.sha256_file(dest) == own['sha256']
                 if already:
                     kept.append(name)
-                self.packed_save(master, game, folder, spec, own, byte_progress(self, 'download', before, total, size))
+                fetched = self.packed_save(master, game, folder, spec, own, byte_progress(self, 'download', before, total, size))
                 if not already:
-                    dl_bytes += size
+                    dl_bytes += int(fetched) if isinstance(fetched, int) else size
                 files = {**files, name: own}
                 before += size
                 continue
@@ -572,7 +572,8 @@ class JoinJob(netplay.Job):
                     self.leave(game)   # the place is free again at once for the player it belongs to
                     raise PlaceTaken(*why)
         perflog.record('join', 'download_session', (time.monotonic() - dl_t0) * 1000.0,
-                       bytes=dl_bytes, cache_hit=(dl_bytes == 0), mode='master')
+                       bytes=dl_bytes, cache_hit=(dl_bytes == 0), mode='master',
+                       delta=bool(game.pop('used_delta', False)))
         if kept:
             self.flow.log(f'netplay: the session files of this game are here already from an earlier join of it '
                           f'({", ".join(kept)}; save SHA-256 {str(files[netkit.SESSION_SAVE].get("sha256") or "")[:16]}, '
@@ -798,14 +799,88 @@ class JoinJob(netplay.Job):
         self.show('preparing', 'This PC has the host\'s session already: no download.', progress={'what': 'download', 'done': 1.0})
         return True
 
+    DELTA_FALLBACK_WAIT_S = 90
+    NEED_FULL_PREFIX = 'need_full:'
+
+    def _request_full_save_fallback(self, master, game, folder, delta_spec, own, base_sha, progress):
+        """Ask the host (via master step) to replace the delta upload with the full save, then poll lobby until
+        session-save.xml.gz changes and download + unpack the full save."""
+        from . import savepack
+        errors = netplay.master_error_types(self.net)
+        reason = f'{self.NEED_FULL_PREFIX}{str(base_sha or "")[:12]}'
+        self.flow.log(f'netplay: this PC lacks the previous round\'s base save ({str(base_sha or "")[:12]}): '
+                      'asking the host for the full session save')
+        self.show('preparing', 'Requesting full saved game from host...', progress={'what': 'download', 'done': 0.0})
+        try:
+            master.step(game['game_id'], game['ticket'], {'what': 'download', 'why': reason})
+        except errors as error:
+            self.flow.log(f'netplay: could not send full-save request step: {netplay.error_why(error)}')
+        if callable(getattr(self, 'tell_step', None)):
+            try:
+                self.tell_step('download', why=reason)
+            except Exception:   # noqa: BLE001
+                pass
+        delta_sha = str(delta_spec.get('sha256') or '')
+        deadline = time.monotonic() + self.DELTA_FALLBACK_WAIT_S
+        stamp = 0
+        full_spec = None
+        while time.monotonic() < deadline:
+            self.check()
+            try:
+                answer = master.lobby(game['game_id'], game['ticket'], since=stamp, wait=5)
+            except errors as error:
+                raise netplay.JobFailed('Lost connection while waiting for the host\'s full saved game:',
+                                        netplay.error_why(error)) from None
+            if isinstance(answer, dict):
+                stamp = int(answer.get('stamp') or stamp)
+                if answer.get('state') == 'ended':
+                    raise netplay.JobFailed('The host ended the game before sending the full saved game.')
+                listed = (answer.get('files') or {}).get(netkit.SESSION_SAVE)
+                if isinstance(listed, dict) and listed.get('sha256') and listed['sha256'] != delta_sha:
+                    full_spec = listed
+                    break
+            self.sleep(0.2)
+        if full_spec is None:
+            raise netplay.JobFailed('The host did not upload the full saved game in time for delta fallback.',
+                                    'Try joining again.')
+        dest = Path(folder) / netkit.SESSION_SAVE
+        full_pack = Path(folder) / (netkit.SESSION_SAVE + '.pack')
+        full_size = int(full_spec.get('size') or 0)
+        self.show('preparing', f'Downloading the full session from the master server ({full_size >> 20} MB)...',
+                  progress={'what': 'download', 'done': 0.0})
+        self.fetch_clean(netkit.SESSION_SAVE, full_pack, lambda: master.download(
+            game['game_id'], game['ticket'], netkit.SESSION_SAVE, full_pack, full_spec.get('sha256'), full_size,
+            progress=progress), errors)
+        if not savepack.is_pack(full_pack):
+            os.replace(full_pack, dest)
+            own['size'] = dest.stat().st_size
+            return full_size
+        self.show('preparing', 'Unpacking the saved game...', progress={'what': 'unpack', 'done': 0.0})
+        began = time.monotonic()
+        try:
+            savepack.unpack(full_pack, dest, expect_sha=own['sha256'], progress=lambda done: self.progress('unpack', done),
+                            check=self.check, allow_other_zlib=True)
+        except savepack.PackError as error:
+            raise netplay.JobFailed('The host\'s saved game could not be unpacked here:',
+                                    str(error)[:netplay.LINE_MAX_CHARS]) from None
+        full_pack.unlink(missing_ok=True)
+        own['size'] = dest.stat().st_size
+        got_sha = netkit.sha256_file(dest)
+        if got_sha != own['sha256']:
+            own['repacked_sha256'] = got_sha
+        self.flow.log(f'netplay: fell back to full session save ({full_size} bytes): unpacked to {own["size"]} bytes '
+                      f'in {time.monotonic() - began:.1f} s')
+        return full_size
+
     def packed_save(self, master, game, folder, spec, own, progress):
         """The session save the host uploaded packed (spec: the pack the master lists; own: the save's SHA-256 the recipe
-        names): this PC's copy when it has one, else the pack downloaded and unpacked to session-save.xml.gz, checked
-        against own. A download that is no pack is put in place as it is (the session checks refuse it in their words)."""
+        names): this PC's copy when it has one, else the pack (or resync delta-pack) downloaded and unpacked to
+        session-save.xml.gz, checked against own. A download that is no pack is put in place as it is (the session checks
+        refuse it in their words). Returns total bytes downloaded."""
         from . import savepack
         dest = Path(folder) / netkit.SESSION_SAVE
         if (dest.is_file() and netkit.sha256_file(dest) == own['sha256']) or self.have_already(netkit.SESSION_SAVE, own, dest):
-            return
+            return 0
         pack = Path(folder) / (netkit.SESSION_SAVE + '.pack')
         size = int(spec.get('size') or 0)
         self.show('preparing', f'Downloading the session from the master server ({size >> 20} MB packed)...',
@@ -815,7 +890,44 @@ class JoinJob(netplay.Job):
             netplay.master_error_types(self.net))
         if not savepack.is_pack(pack):
             os.replace(pack, dest)
-            return
+            return size
+        header = None
+        try:
+            header = savepack.peek_header(pack)
+        except savepack.PackError:
+            header = None
+        if isinstance(header, dict) and header.get('format') == savepack.DELTA_FORMAT:
+            base_sha = header.get('base_sha256', '')
+            base_path = netkit.local_save_for_delta(self.config.kit, base_sha)
+            if base_path is not None:
+                self.show('preparing', 'Applying resync save delta...', progress={'what': 'unpack', 'done': 0.0})
+                began = time.monotonic()
+                try:
+                    savepack.unpack_delta(pack, base_path, dest, expect_sha=own['sha256'],
+                                          progress=lambda done: self.progress('unpack', done),
+                                          check=self.check, allow_other_zlib=True)
+                    pack.unlink(missing_ok=True)
+                    own['size'] = dest.stat().st_size
+                    got_sha = netkit.sha256_file(dest)
+                    game['used_delta'] = True
+                    if got_sha != own['sha256']:
+                        own['repacked_sha256'] = got_sha
+                        self.flow.log(f'netplay: the host\'s session save came as a resync delta ({size} bytes): '
+                                      f'reconstructed to {own["size"]} bytes in {time.monotonic() - began:.1f} s '
+                                      'with local zlib (XML verified identical to host\'s)')
+                    else:
+                        self.flow.log(f'netplay: the host\'s session save came as a resync delta ({size} bytes): '
+                                      f'reconstructed to {own["size"]} bytes in {time.monotonic() - began:.1f} s, '
+                                      'its SHA-256 the session\'s')
+                    return size
+                except savepack.DeltaBaseError as error:
+                    self.flow.log(f'netplay: local base save did not match resync delta ({error}): requesting full save')
+                except savepack.PackError as error:
+                    raise netplay.JobFailed('The host\'s resync delta save could not be unpacked here:',
+                                            str(error)[:netplay.LINE_MAX_CHARS]) from None
+            pack.unlink(missing_ok=True)
+            extra = self._request_full_save_fallback(master, game, folder, spec, own, base_sha, progress)
+            return size + extra
         self.show('preparing', 'Unpacking the saved game...', progress={'what': 'unpack', 'done': 0.0})
         began = time.monotonic()
         try:
@@ -834,6 +946,7 @@ class JoinJob(netplay.Job):
         else:
             self.flow.log(f'netplay: the host\'s session save came packed ({size} bytes): unpacked to {own["size"]} bytes '
                           f'in {time.monotonic() - began:.1f} s, its SHA-256 the session\'s')
+        return size
 
     def checked_session(self, folder, expected):
         with perflog.span('join', 'overlay_prepare'):
