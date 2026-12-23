@@ -16,7 +16,7 @@ use x4::patch::{self, CodePage};
 use x4::sync::Lock;
 use x4::{Address, Cell, Row, image, mem, os, pin_ok};
 
-use crate::perf::pose_guard;
+use crate::perf::{camera_guard, pose_guard};
 
 /// X4's PostEvent arguments; its return register is preserved.
 type Post = extern "C" fn(*mut u8, *mut u8, f64, u8) -> usize;
@@ -220,9 +220,14 @@ pub(crate) fn ready() -> bool {
     ok
 }
 
-/// Picture launch readiness: event sites ready, plus pose_guard installed when window modes 4..=6 want it.
+/// Picture launch readiness: event sites ready, camera_guard installed (GitHub #43), plus pose_guard installed
+/// when window modes 4..=6 want it.
 pub(crate) fn ready_picture() -> bool {
     if !ready() {
+        return false;
+    }
+    if !camera_guard::ensure() {
+        REFUSED.fetch_add(1, Relaxed);
         return false;
     }
     if crate::perf::background::window::pose_guard() && !pose_guard::ensure() {
@@ -246,8 +251,10 @@ fn wants_pose_guard(active_mask: u32, window_guarded: bool) -> bool {
     (active_mask & BIT_UI) != 0 || ((active_mask & BIT_PICTURE) != 0 && window_guarded)
 }
 
-/// Synchronize `pose_guard::User::PictureWindow` with the combined picture + UI helper active mask.
+/// Synchronize `pose_guard::User::PictureWindow` and `camera_guard::User::PictureWindow` with the combined
+/// picture + UI helper active mask.
 fn sync_pose_guard(active_mask: u32) {
+    camera_guard::open(camera_guard::User::PictureWindow, active_mask != 0);
     pose_guard::open(
         pose_guard::User::PictureWindow,
         wants_pose_guard(active_mask, crate::perf::background::window::pose_guard()),
@@ -348,6 +355,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("uit_ev_helper", HELPER.load(Relaxed));
     row.u64("uit_ev_enter_ns", ENTER_NS.load(Relaxed));
     row.u64("uit_ev_refused", REFUSED.load(Relaxed));
+    camera_guard::fields(row);
 }
 
 #[cfg(test)]

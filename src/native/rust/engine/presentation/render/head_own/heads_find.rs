@@ -15,39 +15,75 @@ pub struct Heads {
     pub first: Option<Address>,
 }
 
-/// X4's function in the link's vtable at `slot` (C's plain `vt[slot]`, called unchecked: a NULL entry faults).
-fn vtable_entry<F: x4::facts::CFn>(vtable: Address, slot: x4::facts::Slot, name: &str) -> F {
-    vtable.offset(slot.offset()).load_plain::<Address>().as_c_fn::<F>().expect(name)
+#[inline]
+fn read_guarded<T: x4::mem::Plain>(addr: Address) -> Option<T> {
+    #[cfg(not(test))]
+    {
+        addr.read::<T>()
+    }
+    #[cfg(test)]
+    {
+        (!addr.is_null()).then(|| addr.load_plain::<T>())
+    }
+}
+
+/// X4's function in the link's vtable at `slot`, read through guarded memory (`None` when NULL or unreadable).
+fn vtable_entry<F: x4::facts::CFn>(vtable: Address, slot: x4::facts::Slot) -> Option<F> {
+    read_guarded::<Address>(vtable.offset(slot.offset()))?.as_c_fn::<F>()
 }
 
 /// The camera's heads: the one whose owner is `controller` (None: none asked) and the first one (hown_heads).
-/// The walk stops at the asked head, at a NULL link or after LINKS links.
+/// The walk stops at the asked head, at a NULL/unreadable vtable or link, or after LINKS links.
 pub fn heads(camera_at: Address, controller: Option<Address>) -> Heads {
     let mut found = Heads { mine: None, first: None };
-    let Some(mut link) = camera_at.offset(camera::MOVEMENT_CONTROLLER).read::<Address>() else {
+    let Some(mut link) = read_guarded::<Address>(camera_at.offset(camera::MOVEMENT_CONTROLLER)) else {
         return found;
     };
     let class = c_int::try_from(camera_controller::proposed::CLASS_COCKPIT_HEAD).expect("HOWN_HEAD_CLASS");
     let mut n = 0;
     while !link.is_null() && n < LINKS {
-        // C's `*(void *const *const *)link`: the link's vtable, a plain read.
-        let vtable = link.load_plain::<Address>();
-        let is_of_class: IsOfClass =
-            vtable_entry(vtable, camera_controller::proposed::slot::IS_OF_CLASS, "HOWN_ISA_SLOT");
+        let Some(vtable) = read_guarded::<Address>(link).filter(|vt| !vt.is_null()) else {
+            return found;
+        };
+        let Some(is_of_class) = vtable_entry::<IsOfClass>(vtable, camera_controller::proposed::slot::IS_OF_CLASS)
+        else {
+            return found;
+        };
         if is_of_class(link, class) != 0 {
             if found.first.is_none() {
                 found.first = Some(link);
             }
             if let Some(controller) = controller
-                && link.offset(head::PLAYER_CONTROLLER).read::<Address>() == Some(controller)
+                && read_guarded::<Address>(link.offset(head::PLAYER_CONTROLLER)) == Some(controller)
             {
                 found.mine = Some(link);
                 return found;
             }
         }
-        let next: NextLink = vtable_entry(vtable, camera_controller::proposed::slot::NEXT, "HOWN_NEXT_SLOT");
+        let Some(next) = vtable_entry::<NextLink>(vtable, camera_controller::proposed::slot::NEXT) else {
+            return found;
+        };
         link = next(link);
         n += 1;
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A camera controller link with a NULL vtable (e.g. concurrently zeroed on free) must stop the walk safely
+    /// instead of faulting when loading vtable slots `+0x18` / `+0xa0`.
+    #[test]
+    fn heads_stops_safely_on_null_vtable() {
+        let mut cam = [0u8; 0x40];
+        let mut dead_link = [0u8; 0xa0]; // vtable at +0 is NULL (0)
+        let link_addr = dead_link.as_mut_ptr() as usize;
+        cam[camera::MOVEMENT_CONTROLLER..camera::MOVEMENT_CONTROLLER + 8]
+            .copy_from_slice(&link_addr.to_ne_bytes());
+        let found = heads(Address::new(cam.as_mut_ptr() as usize), None);
+        assert!(found.first.is_none());
+        assert!(found.mine.is_none());
+    }
 }

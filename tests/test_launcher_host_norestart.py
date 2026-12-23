@@ -282,14 +282,14 @@ class SameX4Capture(unittest.TestCase):
         self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
 
     def test_the_foreign_line_only_for_the_kept_capture_x4(self):
-        # host-norestart-3 + Fix 1A: native_gate_again_foreign is enabled whenever `again` is true OR (`foreign` is
-        # true and capture-keep is on via SAME_X4_KEEP_ENV=1 or X4MP_ZERO_RESTART=1).
+        # host-norestart-3 + Fix 1A + GitHub #42: native_gate_again_foreign is enabled whenever `again` is true OR
+        # (`foreign` is true and capture-keep is explicitly opted in via SAME_X4_KEEP_ENV=1). X4MP_ZERO_RESTART=1 alone
+        # does NOT enable same_x4_keep because a fresh-capture NewGame leaves live IDs past the lockstep base.
         game = mock.Mock(foreign=True, again=False)
         self.assertEqual(netlobby.foreign_lines(game, {}), '')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '1'}),
                          'X4LAN_CONFIG.native_gate_again_foreign = true\n')
-        self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '1'}),
-                         'X4LAN_CONFIG.native_gate_again_foreign = true\n')
+        self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '1'}), '')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.SAME_X4_KEEP_ENV: '0'}), '')
         self.assertEqual(netlobby.foreign_lines(game, {netlobby.ZERO_RESTART_SWITCH: '0'}), '')
         game.foreign = False
@@ -336,14 +336,34 @@ class SameX4Capture(unittest.TestCase):
         self.assertFalse(netlobby.zero_restart_on({}))
         self.assertFalse(netlobby.same_x4_on({}))
         self.assertFalse(netlobby.same_x4_keep({}))
-        self.assertFalse(netlobby.again_join_on({}))
+        self.assertTrue(netlobby.again_join_on({}))
+        self.assertFalse(netlobby.again_join_on({netlobby.AGAIN_JOIN_SWITCH: '0'}))
         opt_in = {netlobby.ZERO_RESTART_SWITCH: '1'}
         self.assertTrue(netlobby.zero_restart_on(opt_in))
         self.assertTrue(netlobby.same_x4_on(opt_in))
-        self.assertTrue(netlobby.same_x4_keep(opt_in))
+        # GitHub #42: X4MP_ZERO_RESTART=1 enables same-X4 capture (no second X4) and in-place resync/join,
+        # but never keeps a foreign fresh-capture X4 in place (avoids runtime ids refused again_foreign_used).
+        self.assertFalse(netlobby.same_x4_keep(opt_in))
+        self.assertTrue(netlobby.same_x4_keep({netlobby.SAME_X4_KEEP_ENV: '1'}))
+        self.assertTrue(netlobby.same_x4_keep({netlobby.ZERO_RESTART_SWITCH: '1', netlobby.SAME_X4_KEEP_ENV: '1'}))
         self.assertTrue(netlobby.again_join_on(opt_in))
         self.assertFalse(netlobby.same_x4_on({netlobby.ZERO_RESTART_SWITCH: '1', netlobby.SAME_X4_ENV: '0'}))
         self.assertTrue(netlobby.same_x4_on({netlobby.ZERO_RESTART_SWITCH: '0', netlobby.SAME_X4_ENV: '1'}))
+
+    def test_issue42_zero_restart_restarts_foreign_capture_x4_instead_of_reusing_in_place(self):
+        # GitHub #42 regression: even with X4MP_ZERO_RESTART=1 (Experimental default), a fresh-session capture
+        # marks the lobby X4 as foreign and refuses in-place take with FOREIGN_UNIVERSE so X4 restarts once cleanly.
+        self.x4_plays(['X4LS_AUTOSTART new game custom_creative', 'NATIVE_SNAPSHOT SAVED slot=save_009'])
+        out = self.folder.path / 'issue42.gz'
+        with mock.patch.dict(os.environ, {netlobby.ZERO_RESTART_SWITCH: '1'}):
+            with mock.patch.object(netlobby.session, 'snapshot_seed', return_value=session.SESSION_SEED):
+                answer = self.backend.same_x4_capture({'overlay': str(self.overlay), 'gamestart': 'custom_creative',
+                                                       'seed': session.SESSION_SEED, 'save_to': str(out)},
+                                                      poll_s=0.05, settle_s=0.01, menu_s=0.2)
+            self.assertEqual(answer['outcome'], 'saved')
+            self.assertTrue(self.page.foreign)
+            self.assertEqual(self.page.refusal(self.overlay, session.SESSION_SEED), netlobby.FOREIGN_UNIVERSE)
+            self.assertEqual(netlobby.foreign_lines(self.page), '')
 
     def test_import_start_forwarded_and_cleaned_up_in_same_x4_capture(self):
         xml = '<gamestart id="x4mp_card_1"/>\n'

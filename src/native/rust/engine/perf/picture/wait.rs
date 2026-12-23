@@ -96,11 +96,21 @@ pub fn prepare(dispatch: impl FnOnce(fn(usize, usize)) -> Option<(u64, u64)>) ->
         MISSES.fetch_add(1, Ordering::Relaxed);
         return true;
     }
+    if !guarded && !crate::perf::camera_guard::ensure() {
+        MISSES.fetch_add(1, Ordering::Relaxed);
+        return true;
+    }
     INPUT.set(Some(call));
     OUTPUT.set(None);
     let start = os::now_ns();
     events::arm_picture(guarded);
+    if !guarded {
+        crate::perf::camera_guard::open(crate::perf::camera_guard::User::PictureWindow, true);
+    }
     let dispatched = dispatch(run);
+    if !guarded {
+        crate::perf::camera_guard::open(crate::perf::camera_guard::User::PictureWindow, false);
+    }
     events::arm_picture(false);
     let Some((cpu, missed)) = dispatched else {
         // Do not touch either cell after a failed fence.
@@ -170,9 +180,16 @@ pub(crate) fn window_input() -> bool {
         MISSES.fetch_add(1, Ordering::Relaxed);
         return false;
     }
+    if !guarded && !crate::perf::camera_guard::ensure() {
+        MISSES.fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
     INPUT.set(Some(call));
     OUTPUT.set(None);
     events::arm_picture(guarded);
+    if !guarded {
+        crate::perf::camera_guard::open(crate::perf::camera_guard::User::PictureWindow, true);
+    }
     true
 }
 
@@ -185,6 +202,9 @@ pub(crate) fn window_run(first: usize, end: usize) {
 /// `cost` is the join's (cpu, missed) or None after a failed fence.
 pub(crate) fn window_output(keep: bool, cost: Option<(u64, u64)>, wall: u64) -> bool {
     events::arm_picture(false);
+    if !scoped() {
+        crate::perf::camera_guard::open(crate::perf::camera_guard::User::PictureWindow, false);
+    }
     let Some((cpu, missed)) = cost else {
         FAULTS.fetch_add(1, Ordering::Relaxed);
         return false;

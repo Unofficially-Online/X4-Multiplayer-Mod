@@ -52,6 +52,11 @@ pub fn hash_in(base: Address, rva: u32, size: u32, sha: CText) -> c_int {
     flag(hash_text(image::address_in(base, rva), size, sha) != 0)
 }
 
+/// Hash a copied byte slice against `sha` (used by `camera_guard::unmask_bytes` pin view).
+pub fn hash_buffer(bytes: &[u8], sha: CText) -> c_int {
+    flag(hash_text(Address::new(bytes.as_ptr() as usize), bytes.len() as u32, sha) != 0)
+}
+
 /// The base copy's first `size` bytes as X4 has them: a copy of the image with X4's five bytes over our jump,
 /// hashed (fpcb_pin_hash's copy; size <= the pinned size).
 pub fn hash_with_head(base: Address, rva: u32, size: u32, sha: CText) -> c_int {

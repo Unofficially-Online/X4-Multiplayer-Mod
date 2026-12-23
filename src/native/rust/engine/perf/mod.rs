@@ -6,6 +6,7 @@
 pub(crate) mod background;
 pub(crate) mod bank_writer;
 pub(crate) mod bubble_remerge;
+pub(crate) mod camera_guard;
 pub(crate) mod m2_bypasses;
 pub(crate) mod m3_bypasses;
 pub(crate) mod oos_stride;
@@ -46,6 +47,7 @@ pub(crate) fn step_begin(tick: u64) {
 /// Put back the sites the perf modules own at the gate's stop; false when any site stays armed.
 pub(crate) fn restore() -> bool {
     let mut ok = pose_guard::restore();
+    ok &= camera_guard::restore();
     ok &= own_ui::restore();
     ok &= m2_bypasses::restore();
     ok &= m3_bypasses::restore();

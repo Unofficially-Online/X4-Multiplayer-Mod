@@ -105,8 +105,13 @@ static void hown_heads(unsigned char *camera, const void *controller, unsigned c
         return;
     }
     for (unsigned n = 0; link && n < HOWN_LINKS; n++) {
-        void *const *vt = *(void *const *const *)(void *)link;
-        if (((hown_isa_fn)vt[HOWN_ISA_SLOT])(link, HOWN_HEAD_CLASS)) {
+        void *const *vt = NULL;
+        hown_isa_fn isa = NULL;
+        hown_next_fn next_fn = NULL;
+        if (!read_local(link, &vt, 8) || !vt || !read_local(vt + HOWN_ISA_SLOT, &isa, 8) || !isa) {
+            return;
+        }
+        if (isa(link, HOWN_HEAD_CLASS)) {
             unsigned char *owner = NULL;
             if (!*first) {
                 *first = link;
@@ -116,7 +121,10 @@ static void hown_heads(unsigned char *camera, const void *controller, unsigned c
                 return;
             }
         }
-        link = ((hown_next_fn)vt[HOWN_NEXT_SLOT])(link);
+        if (!read_local(vt + HOWN_NEXT_SLOT, &next_fn, 8) || !next_fn) {
+            return;
+        }
+        link = next_fn(link);
     }
 }
 /* X4's head drop, at its entry: at a controller's end only its own head goes, else X4's own rule. */

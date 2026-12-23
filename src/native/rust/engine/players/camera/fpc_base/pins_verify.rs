@@ -31,6 +31,10 @@ pub fn pin_hash(base: Address, rva: u32, size: u32, sha: CText) -> c_int {
     if c_api::own_pin_view(base, rva, size, sha, &mut seen) != 0 {
         return seen;
     }
+    let mut copy = [0u8; 0x400];
+    if let Some(len) = crate::perf::camera_guard::unmask_bytes(base, rva, size, &mut copy) {
+        return c_api::hash_buffer(&copy[..len], sha);
+    }
     let pinned = fpc_class::proposed::pin::COPY_CAMERA_BASE.size;
     if rva != COPY_ENTRY || !STATE.installed.is_set() || base != c_api::image_base() || size > pinned {
         return c_api::hash_in(base, rva, size, sha);

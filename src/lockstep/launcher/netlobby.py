@@ -149,12 +149,11 @@ def foreign_lines(lobby_game, environ=None, again=None):
 
 
 def same_x4_keep(environ=None):
-    """Whether the X4 that made the capture takes the session in place (SAME_X4_KEEP_ENV or X4MP_ZERO_RESTART=1)."""
+    """Whether the X4 that made a fresh-session capture takes the session in place (explicit X4MP_HOST_SAME_X4_KEEP=1
+    opt-in only; never inherited from X4MP_ZERO_RESTART because a capture NewGame leaves live engine IDs past the
+    lockstep base in X4's ID table -> runtime ids refused stage=again_foreign_used, GitHub #42)."""
     env = os.environ if environ is None else environ
-    raw = str(env.get(SAME_X4_KEEP_ENV, '')).strip()
-    if raw:
-        return raw == '1'
-    return zero_restart_on(env)
+    return str(env.get(SAME_X4_KEEP_ENV, '')).strip() == '1'
 INPLACE_MENU_WAIT_S = 120     # from the menu word to X4's start menu
 INPLACE_ROUND_WAIT_S = 900    # a kept X4's round: its start within this, else the restart of before (InPlaceGuard)
 INPLACE_GONE_S = 3            # a kept X4's round without a live host or join job this long: the restart of before
