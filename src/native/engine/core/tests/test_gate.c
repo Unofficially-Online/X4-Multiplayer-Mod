@@ -2138,6 +2138,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_psuit_slots();
     test_pvehk_menu_conversation();
     test_pvehk_menu_undock();
+    test_pdeath_release_held_foot();
     test_pilot_room_attention();
     test_pilot_player_attention();
     test_pilot_slots_post();

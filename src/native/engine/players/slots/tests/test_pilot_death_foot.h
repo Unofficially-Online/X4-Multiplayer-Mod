@@ -2884,3 +2884,163 @@ static void test_pvehk_menu_undock(void) {
     pstk_capture_slot = capture_was;
     printf("undock key's fast travel menu: a site of the menu rule, slot 1's key opens it on client 1 of 8 only PASS\n");
 }
+
+/* R-5MCX regression: pdeath_release_held accepts and dispatches all replay handlers (stock flight, pilot_foot
+ * walking states under the session clock, walking ranges, and split mouselook ranges skipping the camera handler),
+ * while staying fail-closed on genuinely foreign handlers and when pilot_foot is unarmed. */
+static struct {
+    unsigned stock_state, foot_state, foot_range, camera_range, foreign_state;
+    int last_stock_id, last_foot_state_id, last_foot_range_ids[4];
+    unsigned char last_stock_val, last_foot_state_val;
+    float last_foot_range_vals[4];
+    double foot_state_clock_seen;
+} test_prh;
+static int test_prh_time(double *out) {
+    *out = 4102.95;
+    return 1;
+}
+static void test_prh_stock_state(int id, unsigned char v) {
+    ++test_prh.stock_state;
+    test_prh.last_stock_id = id;
+    test_prh.last_stock_val = v;
+}
+static void test_prh_foot_state(int id, unsigned char v) {
+    ++test_prh.foot_state;
+    test_prh.last_foot_state_id = id;
+    test_prh.last_foot_state_val = v;
+    memcpy(&test_prh.foot_state_clock_seen, X4B(pnat_base, PFOOT_REAL_TIME), 8);
+}
+static void test_prh_foot_range(int id, float v) {
+    if (test_prh.foot_range < 4) {
+        test_prh.last_foot_range_ids[test_prh.foot_range] = id;
+        test_prh.last_foot_range_vals[test_prh.foot_range] = v;
+    }
+    ++test_prh.foot_range;
+}
+static void test_prh_camera_range(int id, float v) {
+    (void)id;
+    (void)v;
+    ++test_prh.camera_range;
+}
+static void test_prh_foreign_state(int id, unsigned char v) {
+    (void)id;
+    (void)v;
+    ++test_prh.foreign_state;
+}
+static void test_pdeath_release_held_foot(void) {
+    unsigned char *const base_was = pnat_base;
+    unsigned char *const input_was = pnat_input;
+    const pnat_fns fn_was = pnat_fn;
+    const int foot_was = pfoot_armed;
+    CRITICAL_SECTION *const lock_was = pfoot_time_lock;
+    const LONG64 clock_was = pfoot_clock_calls;
+    const unsigned nodes_was = test_pnat_node_count;
+    const void *stk_ptrs_was[PSTK_HANDLERS];
+    const void *foot_ptrs_was[3];
+    unsigned char held_was[2][512];
+    memcpy(stk_ptrs_was, pstk_handler_ptrs, sizeof(stk_ptrs_was));
+    memcpy(foot_ptrs_was, pfoot_handler_ptrs, sizeof(foot_ptrs_was));
+    memcpy(held_was, pdeath_held, sizeof(held_was));
+
+    unsigned char *region = VirtualAlloc(NULL, TEST_PNAT_REGION, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    assert(region);
+    static __attribute__((aligned(16))) unsigned char input[0x6500];
+    memset(input, 0, sizeof(input));
+    unsigned char *map = input + 0x63e0;
+    for (unsigned kind = 0; kind < 3; kind++) {
+        pnat_node *h = (pnat_node *)(map + 0x40 * kind);
+        memset(h, 0, 0x40);
+        h->parent = h;
+    }
+    test_pnat_node_count = 0;
+    /* Stock flight state 0xd, walking state 0x1a, walking range 0xd, mouselook ranges 7 & 8 (walking + camera). */
+    test_pnat_insert(map + 0x40 * PSTK_STATE, 0xd, (void *)test_prh_stock_state);
+    test_pnat_insert(map + 0x40 * PSTK_STATE, 0x1a, (void *)test_prh_foot_state);
+    test_pnat_insert(map + 0x40 * PSTK_RANGE, 0xd, (void *)test_prh_foot_range);
+    test_pnat_insert(map + 0x40 * PSTK_RANGE, 7, (void *)test_prh_foot_range);
+    test_pnat_insert(map + 0x40 * PSTK_RANGE, 7, (void *)test_prh_camera_range);
+    test_pnat_insert(map + 0x40 * PSTK_RANGE, 8, (void *)test_prh_foot_range);
+    test_pnat_insert(map + 0x40 * PSTK_RANGE, 8, (void *)test_prh_camera_range);
+    /* A genuinely foreign handler on state 2. */
+    test_pnat_insert(map + 0x40 * PSTK_STATE, 2, (void *)test_prh_foreign_state);
+
+    pnat_base = region;
+    pnat_input = input;
+    pnat_fn.time = test_prh_time;
+    pfoot_time_lock = NULL;
+    pfoot_armed = 1;
+    memset(pstk_handler_ptrs, 0, sizeof(pstk_handler_ptrs));
+    pstk_handler_ptrs[1] = (void *)test_prh_stock_state;
+    pfoot_handler_ptrs[0] = (void *)test_prh_foot_state;
+    pfoot_handler_ptrs[1] = (void *)test_prh_foot_range;
+    pfoot_handler_ptrs[2] = NULL;
+    memset(pdeath_held, 0, sizeof(pdeath_held));
+    memset(&test_prh, 0, sizeof(test_prh));
+
+    const double real_before = 12.25;
+    memcpy(X4B(pnat_base, PFOOT_REAL_TIME), &real_before, 8);
+
+    /* Exact R-5MCX held state: mouselook ranges 7 (-6.0f) and 8 (+0.5f) left held after walking on foot,
+     * plus walking state 0x1a, walking range 0xd, and stock state 0xd. */
+    const pstk_event evs[] = {
+            {PSTK_STATE, 0xd, 1u},
+            {PSTK_STATE, 0x1a, 1u},
+            {PSTK_RANGE, 7, 0xc0c00000u},
+            {PSTK_RANGE, 8, 0x3f000000u},
+            {PSTK_RANGE, 0xd, 0x3f800000u},
+    };
+    for (unsigned i = 0; i < sizeof(evs) / sizeof(*evs); i++) {
+        pdeath_note(&evs[i]);
+    }
+    assert(pdeath_held[0][0xd] == 1 && pdeath_held[0][0x1a] == 1 && pdeath_held[1][7] == 1 &&
+           pdeath_held[1][8] == 1 && pdeath_held[1][0xd] == 1);
+
+    const LONG64 clock_before = pfoot_clock_calls;
+    assert(pdeath_release_held() == 1);
+    assert(!pdeath_held[0][0xd] && !pdeath_held[0][0x1a] && !pdeath_held[1][7] && !pdeath_held[1][8] &&
+           !pdeath_held[1][0xd]);
+    assert(test_prh.stock_state == 1 && test_prh.last_stock_id == 0xd && test_prh.last_stock_val == 0);
+    assert(test_prh.foot_state == 1 && test_prh.last_foot_state_id == 0x1a && test_prh.last_foot_state_val == 0 &&
+           test_prh.foot_state_clock_seen == 4102.95 && pfoot_clock_calls == clock_before + 1);
+    {
+        double real_after = 0;
+        memcpy(&real_after, X4B(pnat_base, PFOOT_REAL_TIME), 8);
+        assert(real_after == real_before);
+    }
+    assert(test_prh.foot_range == 3 && test_prh.camera_range == 0 && test_prh.foreign_state == 0);
+    assert(test_prh.last_foot_range_ids[0] == 7 && test_prh.last_foot_range_vals[0] == 0.0f &&
+           test_prh.last_foot_range_ids[1] == 8 && test_prh.last_foot_range_vals[1] == 0.0f &&
+           test_prh.last_foot_range_ids[2] == 0xd && test_prh.last_foot_range_vals[2] == 0.0f);
+
+    /* Fail closed on a genuinely foreign handler. */
+    {
+        const pstk_event foreign = {PSTK_STATE, 2, 1u};
+        pdeath_note(&foreign);
+        assert(pdeath_release_held() == 0 && pdeath_held[0][2] == 1 && test_prh.foreign_state == 0);
+        pdeath_held[0][2] = 0;
+    }
+
+    /* Fail closed on mouselook range 7 when pilot_foot is unarmed. */
+    {
+        const pstk_event look = {PSTK_RANGE, 7, 0xc0c00000u};
+        pfoot_armed = 0;
+        pdeath_note(&look);
+        assert(pdeath_release_held() == 0 && pdeath_held[1][7] == 1 && test_prh.foot_range == 3 &&
+               test_prh.camera_range == 0);
+        pdeath_held[1][7] = 0;
+    }
+
+    VirtualFree(region, 0, MEM_RELEASE);
+    pnat_base = base_was;
+    pnat_input = input_was;
+    pnat_fn = fn_was;
+    pfoot_armed = foot_was;
+    pfoot_time_lock = lock_was;
+    pfoot_clock_calls = clock_was;
+    test_pnat_node_count = nodes_was;
+    memcpy(pstk_handler_ptrs, stk_ptrs_was, sizeof(stk_ptrs_was));
+    memcpy(pfoot_handler_ptrs, foot_ptrs_was, sizeof(foot_ptrs_was));
+    memcpy(pdeath_held, held_was, sizeof(held_was));
+    printf("pilot death held release (R-5MCX): stock flight, pilot_foot walking state under session clock, "
+           "walking range, split mouselook skipping camera handler, fail-closed on foreign/unarmed PASS\n");
+}
