@@ -4219,6 +4219,11 @@ int64_t x4rc_const_RC_LANE_CAMERA_CALL(void);
 int64_t x4rc_const_RC_ACTIVATE_CALL(void);
 int64_t x4rc_const_RC_COLLECT_CALL(void);
 int64_t x4rc_const_RC_TRAFFIC_REL_CALL(void);
+int64_t x4rc_const_RC_MT_WP_FILTER_CALL(void);
+int64_t x4rc_const_RC_MT_WP_EMPLACE_CALL(void);
+int64_t x4rc_const_RC_MT_WP_TREE_ALLOC(void);
+int64_t x4rc_const_RC_MT_WP_TREE_CONSTRUCT(void);
+int64_t x4rc_const_RC_MT_RBTREE_REBALANCE(void);
 int64_t x4rc_const_RC_CAMERAS(void);
 int64_t x4rc_const_RC_EFFECT_ROW_RING(void);
 int64_t x4rc_const_RC_EFFECT_CAMERA_CALL(void);
@@ -4281,6 +4286,7 @@ uint64_t x4rc_layout_rc_yield_ctx_t(uint32_t index);
 uint64_t x4rc_layout_rc_fill_calls_t(uint32_t index);
 uint64_t x4rc_layout_rc_pick_row_t(uint32_t index);
 uint64_t x4rc_layout_rc_fs_cell_t(uint32_t index);
+uint64_t x4rc_layout_rc_mt_emplace_result_t(uint32_t index);
 int64_t x4bpose_const_BPOSE_SITES(void);
 int64_t x4bpose_const_BPOSE_SITE_CREATE(void);
 int64_t x4bpose_const_BPOSE_SITE_GREET(void);
@@ -42728,6 +42734,31 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4rc_const_RC_MT_WP_FILTER_CALL() != X4_RUST_CONST_BITS(RC_MT_WP_FILTER_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_MT_WP_FILTER_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_MT_WP_EMPLACE_CALL() != X4_RUST_CONST_BITS(RC_MT_WP_EMPLACE_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_MT_WP_EMPLACE_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_MT_WP_TREE_ALLOC() != X4_RUST_CONST_BITS(RC_MT_WP_TREE_ALLOC)) {
+        printf("rust shells: determinism/attention/region_camera: RC_MT_WP_TREE_ALLOC differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_MT_WP_TREE_CONSTRUCT() != X4_RUST_CONST_BITS(RC_MT_WP_TREE_CONSTRUCT)) {
+        printf("rust shells: determinism/attention/region_camera: RC_MT_WP_TREE_CONSTRUCT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_MT_RBTREE_REBALANCE() != X4_RUST_CONST_BITS(RC_MT_RBTREE_REBALANCE)) {
+        printf("rust shells: determinism/attention/region_camera: RC_MT_RBTREE_REBALANCE differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4rc_const_RC_CAMERAS() != X4_RUST_CONST_BITS(RC_CAMERAS)) {
         printf("rust shells: determinism/attention/region_camera: RC_CAMERAS differs from C's\n");
         abort();
@@ -43400,6 +43431,26 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4rc_layout_rc_fs_cell_t(6u) != (uint64_t)(offsetof(rc_fs_cell_t, owner))) {
         printf("rust shells: determinism/attention/region_camera: rc_fs_cell_t: offsetof(rc_fs_cell_t, owner) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_mt_emplace_result_t(0u) != (uint64_t)(sizeof(rc_mt_emplace_result_t))) {
+        printf("rust shells: determinism/attention/region_camera: rc_mt_emplace_result_t: sizeof(rc_mt_emplace_result_t) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_mt_emplace_result_t(1u) != (uint64_t)(offsetof(rc_mt_emplace_result_t, node))) {
+        printf("rust shells: determinism/attention/region_camera: rc_mt_emplace_result_t: offsetof(rc_mt_emplace_result_t, node) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_mt_emplace_result_t(2u) != (uint64_t)(offsetof(rc_mt_emplace_result_t, inserted))) {
+        printf("rust shells: determinism/attention/region_camera: rc_mt_emplace_result_t: offsetof(rc_mt_emplace_result_t, inserted) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_layout_rc_mt_emplace_result_t(3u) != (uint64_t)(offsetof(rc_mt_emplace_result_t, pad))) {
+        printf("rust shells: determinism/attention/region_camera: rc_mt_emplace_result_t: offsetof(rc_mt_emplace_result_t, pad) differs\n");
         abort();
     }
     ++checked;

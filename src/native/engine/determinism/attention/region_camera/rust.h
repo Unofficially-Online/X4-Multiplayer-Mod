@@ -231,13 +231,13 @@
 #define RC_SETTINGS_SHADOW 0x40ull
 #endif
 #ifndef RC_THUNKS
-#define RC_THUNKS 0xc00ull
+#define RC_THUNKS 0xd00ull
 #endif
 #ifndef RC_JUMP_STUBS
-#define RC_JUMP_STUBS 0x1300ull
+#define RC_JUMP_STUBS 0x1400ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 180ull
+#define RC_PINS 187ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,7 +255,7 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 91u
+#define RC_CALLS 99u
 #endif
 #ifndef RC_JUMPS
 #define RC_JUMPS 10u
@@ -412,6 +412,21 @@
 #endif
 #ifndef RC_TRAFFIC_REL_CALL
 #define RC_TRAFFIC_REL_CALL 75u
+#endif
+#ifndef RC_MT_WP_FILTER_CALL
+#define RC_MT_WP_FILTER_CALL 91u
+#endif
+#ifndef RC_MT_WP_EMPLACE_CALL
+#define RC_MT_WP_EMPLACE_CALL 96u
+#endif
+#ifndef RC_MT_WP_TREE_ALLOC
+#define RC_MT_WP_TREE_ALLOC X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_ALLOC
+#endif
+#ifndef RC_MT_WP_TREE_CONSTRUCT
+#define RC_MT_WP_TREE_CONSTRUCT X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_CONSTRUCT
+#endif
+#ifndef RC_MT_RBTREE_REBALANCE
+#define RC_MT_RBTREE_REBALANCE X4_RVA_MASS_TRAFFIC_RBTREE_REBALANCE
 #endif
 #ifndef RC_CAMERAS
 #define RC_CAMERAS 0x1000ull
@@ -572,6 +587,7 @@ typedef struct rc_yield_ctx_t rc_yield_ctx_t;
 typedef struct rc_fill_calls_t rc_fill_calls_t;
 typedef struct rc_pick_row_t rc_pick_row_t;
 typedef struct rc_fs_cell_t rc_fs_cell_t;
+typedef struct rc_mt_emplace_result_t rc_mt_emplace_result_t;
 typedef void (*rc_context_fn)(void *, void *, void *);
 typedef void (*rc_gtr_fn)(void *, float *, double, void *, uint8_t);
 struct rc_field_address_t {
@@ -671,6 +687,11 @@ struct rc_fs_cell_t {
     uint32_t z;
     int32_t owner;
 };
+struct rc_mt_emplace_result_t {
+    void *node;
+    uint8_t inserted;
+    uint8_t pad[7];
+};
 
 /* ---- The module's thread-locals (zero at a thread's start), read in place by the Rust ---- */
 
@@ -688,11 +709,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[91];
+rc_call_t (*x4rc_state_rc_calls(void))[99];
 #define rc_calls (*x4rc_state_rc_calls())
 rc_jump_t (*x4rc_state_rc_jumps(void))[10];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[180];
+rc_pin_t (*x4rc_state_rc_pins(void))[187];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -846,6 +867,16 @@ void *(*(*x4rc_state_rc_lane_camera_native(void)))(void *, float *, void *);
 #define rc_lane_camera_native (*x4rc_state_rc_lane_camera_native())
 void *(*(*x4rc_state_rc_traffic_rel_native(void)))(void *, float *, void *, uint8_t);
 #define rc_traffic_rel_native (*x4rc_state_rc_traffic_rel_native())
+void (*(*x4rc_state_rc_mt_wp_filter_native(void)))(void *, void **);
+#define rc_mt_wp_filter_native (*x4rc_state_rc_mt_wp_filter_native())
+rc_mt_emplace_result_t *(*(*x4rc_state_rc_mt_wp_emplace_native(void)))(void *, rc_mt_emplace_result_t *, void *, const void *);
+#define rc_mt_wp_emplace_native (*x4rc_state_rc_mt_wp_emplace_native())
+void *(*(*x4rc_state_rc_mt_wp_alloc_native(void)))(void *);
+#define rc_mt_wp_alloc_native (*x4rc_state_rc_mt_wp_alloc_native())
+void (*(*x4rc_state_rc_mt_wp_construct_native(void)))(void *, const void *);
+#define rc_mt_wp_construct_native (*x4rc_state_rc_mt_wp_construct_native())
+void (*(*x4rc_state_rc_mt_rbtree_rebalance_native(void)))(void *);
+#define rc_mt_rbtree_rebalance_native (*x4rc_state_rc_mt_rbtree_rebalance_native())
 int *x4rc_state_rc_fill_views(void);
 #define rc_fill_views (*x4rc_state_rc_fill_views())
 unsigned *x4rc_state_rc_fv_highway(void);
@@ -1239,6 +1270,22 @@ void *x4rc_rc_traffic_rel14(void *a, float *out, void *b, uint8_t flag);
 #define rc_traffic_rel14 x4rc_rc_traffic_rel14
 void *x4rc_rc_traffic_rel15(void *a, float *out, void *b, uint8_t flag);
 #define rc_traffic_rel15 x4rc_rc_traffic_rel15
+void x4rc_rc_mt_wp_filter0(void *traffic, void **wp_vec);
+#define rc_mt_wp_filter0 x4rc_rc_mt_wp_filter0
+void x4rc_rc_mt_wp_filter1(void *traffic, void **wp_vec);
+#define rc_mt_wp_filter1 x4rc_rc_mt_wp_filter1
+void x4rc_rc_mt_wp_filter2(void *traffic, void **wp_vec);
+#define rc_mt_wp_filter2 x4rc_rc_mt_wp_filter2
+void x4rc_rc_mt_wp_filter3(void *traffic, void **wp_vec);
+#define rc_mt_wp_filter3 x4rc_rc_mt_wp_filter3
+void x4rc_rc_mt_wp_filter4(void *traffic, void **wp_vec);
+#define rc_mt_wp_filter4 x4rc_rc_mt_wp_filter4
+rc_mt_emplace_result_t *x4rc_rc_mt_wp_emplace0(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp);
+#define rc_mt_wp_emplace0 x4rc_rc_mt_wp_emplace0
+rc_mt_emplace_result_t *x4rc_rc_mt_wp_emplace1(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp);
+#define rc_mt_wp_emplace1 x4rc_rc_mt_wp_emplace1
+rc_mt_emplace_result_t *x4rc_rc_mt_wp_emplace2(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp);
+#define rc_mt_wp_emplace2 x4rc_rc_mt_wp_emplace2
 void x4rc_rc_activate_pass(void *traffic);
 #define rc_activate_pass x4rc_rc_activate_pass
 void x4rc_rc_activate_update_a(void *traffic);

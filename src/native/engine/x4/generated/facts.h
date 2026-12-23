@@ -14855,6 +14855,27 @@ static const x4_function x4_fn_mass_traffic_member_get_place = {0x8bee50u, 0x133
 /* unverified: pin 0x38 bytes around MassTraffic ship-lane 0x8bf570 call 0x3dde10 at 0x8bf714 (group policy) */
 #define X4_RVA_MASS_TRAFFIC_SHIP_LANE_8BF570_TRANSFORM_BLOCK 0x8bf6e9u
 static const x4_function x4_pin_mass_traffic_ship_lane_8bf570_transform_block = {0x8bf6e9u, 0x38u, "a9bb2841794f4d18a96d392994e8f9b20bb96574cb12f0652df766717cf4cc05", "mass_traffic.ship_lane_8bf570_transform_block"};
+/* unverified: pin 0x40 bytes around BuildLanes CollectWaypoints 0x8aff80 call 0x8b04f0 at 0x8b0276 (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8AFF80_FILTER_BLOCK 0x8b0240u
+static const x4_function x4_pin_mass_traffic_build_lanes_8aff80_filter_block = {0x8b0240u, 0x40u, "47353a11018fee010740fa57d9bc05e00106648aa7cb5bd52f96b35ed4c00e25", "mass_traffic.build_lanes_8aff80_filter_block"};
+/* unverified: pin 0x279 bytes around BuildLanes 0x8b38b0 calls 0x8b04f0 at 0x8b3a3f/0x8b3a4c and 0x966d90 at 0x8b3aca/0x8b3bce/0x8b3c9a (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B38B0_MAP_BLOCK 0x8b3a37u
+static const x4_function x4_pin_mass_traffic_build_lanes_8b38b0_map_block = {0x8b3a37u, 0x279u, "d51aacaa68528b6f968a8f4b910a68c468bb212347cfdc658825d80fa476b24e", "mass_traffic.build_lanes_8b38b0_map_block"};
+/* unverified: pin 0x40 bytes around BuildLanes 0x8b4140 calls 0x8b04f0 at 0x8b45eb/0x8b45f7 (group policy) */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_8B4140_FILTER_BLOCK 0x8b45d0u
+static const x4_function x4_pin_mass_traffic_build_lanes_8b4140_filter_block = {0x8b45d0u, 0x40u, "68e9e2891aaaedef9f43383546c6d90650c7858ef9290fc8e6928c8c502ccda2", "mass_traffic.build_lanes_8b4140_filter_block"};
+/* unverified: node allocator for BuildLanes 0x8b38b0 waypoint map (group policy) */
+#define X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_ALLOC 0xd03d0u
+static const x4_function x4_fn_mass_traffic_waypoint_tree_alloc = {0xd03d0u, 0x100u, "087833b9304951e24152113482a6ea6117d5aaad5571a490945efd16fde11e67", "mass_traffic.waypoint_tree_alloc"};
+/* unverified: node value constructor for BuildLanes 0x8b38b0 waypoint map (group policy) */
+#define X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_CONSTRUCT 0x96aa80u
+static const x4_function x4_fn_mass_traffic_waypoint_tree_construct = {0x96aa80u, 0xb0u, "f0e77d1505052472e455f863d6d2075a49bc652de5684490ed7eb1c6d75f4e1a", "mass_traffic.waypoint_tree_construct"};
+/* unverified: red-black tree insert rebalance leaf for BuildLanes 0x8b38b0 waypoint map (group policy) */
+#define X4_RVA_MASS_TRAFFIC_RBTREE_REBALANCE 0xb32e0u
+static const x4_function x4_pin_mass_traffic_rbtree_rebalance = {0xb32e0u, 0x60u, "6d300b99dbcc926a081db5fdb5c887f07e6fcf0b26418ea7f2a7dd56c730f9fd", "mass_traffic.rbtree_rebalance"};
+/* unverified: BuildLanes 0x8b38b0 waypoint map emplace (group policy) */
+#define X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_EMPLACE 0x966d90u
+static const x4_function x4_fn_mass_traffic_waypoint_tree_emplace = {0x966d90u, 0x60u, "c7616a7ee0af8958b68989535573d1c65caaa6e4c5036c189fa9e556776734f4", "mass_traffic.waypoint_tree_emplace"};
 /* unverified: pin 0x2cf bytes from 0x8c0180 (group traffic_pass) */
 #define X4_RVA_MASS_TRAFFIC_SHIP_UPDATE_FILTERS 0x8c0180u
 static const x4_function x4_fn_mass_traffic_ship_update_filters = {0x8c0180u, 0x2cfu, "a53207497e887ccba90982cec7470a1a2fc91a27721ed4442af314728a7e6568", "mass_traffic.ship_update_filters"};
@@ -45198,6 +45219,30 @@ static const x4_site x4_site_mass_traffic_network_transform_site = {0x8bd61eu, 0
 /* unverified: call 90: e8 call of 0x3dde10 in MassTraffic ship-lane 0x8bf570, group policy */
 #define X4_RVA_MASS_TRAFFIC_SHIP_LANE_TRANSFORM_SITE 0x8bf714u
 static const x4_site x4_site_mass_traffic_ship_lane_transform_site = {0x8bf714u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 91: e8 call of 0x8b04f0 in BuildLanes CollectWaypoints 0x8aff80, group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_FILTER0_SITE 0x8b0276u
+static const x4_site x4_site_mass_traffic_build_lanes_wp_filter0_site = {0x8b0276u, 0u, NULL, NULL, 0x8b04f0u, X4_SITE_CALL, 0x00};
+/* unverified: call 92: e8 call of 0x8b04f0 in BuildLanes 0x8b38b0 (out-waypoints), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_FILTER1_SITE 0x8b3a3fu
+static const x4_site x4_site_mass_traffic_build_lanes_wp_filter1_site = {0x8b3a3fu, 0u, NULL, NULL, 0x8b04f0u, X4_SITE_CALL, 0x00};
+/* unverified: call 93: e8 call of 0x8b04f0 in BuildLanes 0x8b38b0 (in-waypoints), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_FILTER2_SITE 0x8b3a4cu
+static const x4_site x4_site_mass_traffic_build_lanes_wp_filter2_site = {0x8b3a4cu, 0u, NULL, NULL, 0x8b04f0u, X4_SITE_CALL, 0x00};
+/* unverified: call 94: e8 call of 0x8b04f0 in BuildLanes 0x8b4140 (wp-vec A), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_FILTER3_SITE 0x8b45ebu
+static const x4_site x4_site_mass_traffic_build_lanes_wp_filter3_site = {0x8b45ebu, 0u, NULL, NULL, 0x8b04f0u, X4_SITE_CALL, 0x00};
+/* unverified: call 95: e8 call of 0x8b04f0 in BuildLanes 0x8b4140 (wp-vec B), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_FILTER4_SITE 0x8b45f7u
+static const x4_site x4_site_mass_traffic_build_lanes_wp_filter4_site = {0x8b45f7u, 0u, NULL, NULL, 0x8b04f0u, X4_SITE_CALL, 0x00};
+/* unverified: call 96: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (in-map), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_EMPLACE1_SITE 0x8b3acau
+static const x4_site x4_site_mass_traffic_build_lanes_wp_emplace1_site = {0x8b3acau, 0u, NULL, NULL, 0x966d90u, X4_SITE_CALL, 0x00};
+/* unverified: call 97: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map insert), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_EMPLACE2_SITE 0x8b3bceu
+static const x4_site x4_site_mass_traffic_build_lanes_wp_emplace2_site = {0x8b3bceu, 0u, NULL, NULL, 0x966d90u, X4_SITE_CALL, 0x00};
+/* unverified: call 98: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map lookup), group policy */
+#define X4_RVA_MASS_TRAFFIC_BUILD_LANES_WP_EMPLACE3_SITE 0x8b3c9au
+static const x4_site x4_site_mass_traffic_build_lanes_wp_emplace3_site = {0x8b3c9au, 0u, NULL, NULL, 0x966d90u, X4_SITE_CALL, 0x00};
 static inline x4_mass_traffic x4_mass_traffic_none(void) {
     x4_mass_traffic none = {0};
     return none;

@@ -223,6 +223,39 @@ static void *test_rcp_collect(void *traffic, void **vector) {
     vector[1] = test_rcp_collect_items + 3;
     return vector;
 }
+/* BuildLanes waypoint filter / RB-tree emplace stand-ins (calls 91..98). */
+static unsigned test_mt_wp_filter_calls, test_mt_wp_emplace_native_calls, test_mt_rbtree_rebalance_calls;
+static unsigned char test_mt_tree_pool[16][0x90];
+static unsigned test_mt_tree_alloc_idx;
+static void test_mt_wp_filter_native(void *traffic, void **wp_vec) {
+    (void)traffic;
+    (void)wp_vec;
+    test_mt_wp_filter_calls++;
+}
+static rc_mt_emplace_result_t *test_mt_wp_emplace_native(void *tree, rc_mt_emplace_result_t *out, void *hint,
+                                                         const void *wp) {
+    (void)tree;
+    (void)hint;
+    (void)wp;
+    test_mt_wp_emplace_native_calls++;
+    out->node = (void *)(uintptr_t)0xdeadbeefu;
+    out->inserted = 7;
+    return out;
+}
+static void *test_mt_wp_alloc(void *tree) {
+    (void)tree;
+    assert(test_mt_tree_alloc_idx < 16u);
+    unsigned char *n = test_mt_tree_pool[test_mt_tree_alloc_idx++];
+    memset(n, 0, 0x90u);
+    return n;
+}
+static void test_mt_wp_construct(void *at, const void *wp) {
+    memcpy(at, wp, 0x60u);
+}
+static void test_mt_rbtree_rebalance(void *node) {
+    *(uint32_t *)((unsigned char *)node + 0x18) = 0;
+    test_mt_rbtree_rebalance_calls++;
+}
 /* Shape refresh stand-ins: the macro getter 0x7ad890, Random::FloatState, the native interval and refresh, a compound
  * shape whose slot 3 (0x18) returns the bounds test_shape_box (min xyz, pad, max xyz, pad). */
 static unsigned char test_shape_macro_data[0x300];
@@ -1628,6 +1661,100 @@ static void test_region_camera(void) {
                    vec);
             assert(rc_pick_row(3, prow, sizeof(prow)) > 0 && strstr(prow, " site=108 ") &&
                    strstr(prow, " a=3 b=0 pend=0"));
+            /* BuildLanes deterministic ordering: rc_collect sorts Component* by RuntimeID, rc_mt_wp_filter0..4
+             * sort 0x60-byte Waypoints by (RuntimeID, def, idx), and rc_mt_wp_emplace0..2 order the RB-tree
+             * by (RuntimeID, def, idx) regardless of raw Component* heap addresses. */
+            static unsigned char mt_comp[3][0x20];
+            memset(mt_comp, 0, sizeof(mt_comp));
+            /* Ascending addresses, descending RuntimeIDs: comp[0]=300, comp[1]=200, comp[2]=100. */
+            *(uint64_t *)(mt_comp[0] + 8) = 300u;
+            *(uint64_t *)(mt_comp[1] + 8) = 200u;
+            *(uint64_t *)(mt_comp[2] + 8) = 100u;
+            test_rcp_collect_items[0] = mt_comp[0];
+            test_rcp_collect_items[1] = mt_comp[1];
+            test_rcp_collect_items[2] = mt_comp[2];
+            assert(((void *(*)(void *, void **))(void *)rc_stub(RC_COLLECT_CALL))(test_rcp_traffic, vec) == vec);
+            assert(test_rcp_collect_items[0] == mt_comp[2] && test_rcp_collect_items[1] == mt_comp[1] &&
+                   test_rcp_collect_items[2] == mt_comp[0]);
+            memset(test_rcp_collect_items, 0, sizeof(test_rcp_collect_items));
+            rc_mt_wp_filter_native = test_mt_wp_filter_native;
+            rc_mt_wp_emplace_native = test_mt_wp_emplace_native;
+            rc_mt_wp_alloc_native = test_mt_wp_alloc;
+            rc_mt_wp_construct_native = test_mt_wp_construct;
+            rc_mt_rbtree_rebalance_native = test_mt_rbtree_rebalance;
+            static unsigned char mt_wps[4][0x60];
+            for (unsigned idx = 0; idx < 5u; idx++) {
+                memset(mt_wps, 0, sizeof(mt_wps));
+                void *c0 = mt_comp[0], *c1 = mt_comp[1], *c2 = mt_comp[2];
+                void *d_lo = (void *)(uintptr_t)0x1000u, *d_hi = (void *)(uintptr_t)0x2000u;
+                uint32_t i1 = 1u, i2 = 2u;
+                memcpy(mt_wps[0] + 0x00, &c0, 8);
+                memcpy(mt_wps[0] + 0x08, &d_lo, 8);
+                mt_wps[0][0x20] = 4u;
+                memcpy(mt_wps[1] + 0x00, &c2, 8);
+                memcpy(mt_wps[1] + 0x08, &d_hi, 8);
+                memcpy(mt_wps[1] + 0x10, &i2, 4);
+                mt_wps[1][0x20] = 2u;
+                memcpy(mt_wps[2] + 0x00, &c1, 8);
+                memcpy(mt_wps[2] + 0x08, &d_lo, 8);
+                mt_wps[2][0x20] = 3u;
+                memcpy(mt_wps[3] + 0x00, &c2, 8);
+                memcpy(mt_wps[3] + 0x08, &d_hi, 8);
+                memcpy(mt_wps[3] + 0x10, &i1, 4);
+                mt_wps[3][0x20] = 1u;
+                void *wp_vec[2] = {mt_wps, mt_wps + 4};
+                test_mt_wp_filter_calls = 0;
+                const LONG64 before = rc_stub_calls[RC_MT_WP_FILTER_CALL + idx];
+                ((void (*)(void *, void **))(void *)rc_stub(RC_MT_WP_FILTER_CALL + idx))(test_rcp_traffic, wp_vec);
+                assert(test_mt_wp_filter_calls == 1u &&
+                       rc_stub_calls[RC_MT_WP_FILTER_CALL + idx] == before + 1 &&
+                       mt_wps[0][0x20] == 1u && mt_wps[1][0x20] == 2u && mt_wps[2][0x20] == 3u &&
+                       mt_wps[3][0x20] == 4u);
+            }
+            /* RB-tree emplace through all 3 stubs (calls 96..98): insert 200, 300, 100, then duplicate 200. */
+            static unsigned char mt_tree[0x40];
+            memset(mt_tree, 0, sizeof(mt_tree));
+            void *hdr = mt_tree;
+            memcpy(mt_tree + 0x00, &hdr, 8);
+            memcpy(mt_tree + 0x20, &hdr, 8);
+            *(uint32_t *)(mt_tree + 0x18) = 1u;
+            test_mt_tree_alloc_idx = 0;
+            test_mt_rbtree_rebalance_calls = 0;
+            test_mt_wp_emplace_native_calls = 0;
+            rc_mt_emplace_result_t res;
+            memset(&res, 0, sizeof(res));
+            /* Insert RuntimeID=200 (mt_wps[2], tag=3) as root via emplace0. */
+            assert(((rc_mt_emplace_result_t *(*)(void *, rc_mt_emplace_result_t *, void *, const void *))(void *)
+                            rc_stub(RC_MT_WP_EMPLACE_CALL))(mt_tree, &res, NULL, mt_wps[2]) == &res &&
+                   res.inserted == 1u && *(uint64_t *)(mt_tree + 0x28) == 1u);
+            unsigned char *n200 = (unsigned char *)res.node;
+            /* Insert RuntimeID=300 (mt_wps[3], tag=4) via emplace1: comp[0] < comp[1] by address, but 300 > 200 -> right child. */
+            assert(((rc_mt_emplace_result_t *(*)(void *, rc_mt_emplace_result_t *, void *, const void *))(void *)
+                            rc_stub(RC_MT_WP_EMPLACE_CALL + 1u))(mt_tree, &res, NULL, mt_wps[3]) == &res &&
+                   res.inserted == 1u && *(void **)(n200 + 0x10) == res.node &&
+                   *(uint64_t *)(mt_tree + 0x28) == 2u);
+            /* Insert RuntimeID=100 (mt_wps[0], tag=1) via emplace2: comp[2] > comp[1] by address, but 100 < 200 -> left child & new leftmost. */
+            assert(((rc_mt_emplace_result_t *(*)(void *, rc_mt_emplace_result_t *, void *, const void *))(void *)
+                            rc_stub(RC_MT_WP_EMPLACE_CALL + 2u))(mt_tree, &res, NULL, mt_wps[0]) == &res &&
+                   res.inserted == 1u && *(void **)(n200 + 0x08) == res.node &&
+                   *(void **)(mt_tree + 0x20) == res.node && *(uint64_t *)(mt_tree + 0x28) == 3u &&
+                   test_mt_rbtree_rebalance_calls == 2u);
+            /* Duplicate lookup of RuntimeID=200 returns existing node with inserted=0 and no allocation. */
+            assert(((rc_mt_emplace_result_t *(*)(void *, rc_mt_emplace_result_t *, void *, const void *))(void *)
+                            rc_stub(RC_MT_WP_EMPLACE_CALL + 2u))(mt_tree, &res, NULL, mt_wps[2]) == &res &&
+                   res.inserted == 0u && res.node == n200 && test_mt_tree_alloc_idx == 3u &&
+                   test_mt_wp_emplace_native_calls == 0u);
+            /* Policy off falls back to native emplace. */
+            rc_policy = 0;
+            assert(((rc_mt_emplace_result_t *(*)(void *, rc_mt_emplace_result_t *, void *, const void *))(void *)
+                            rc_stub(RC_MT_WP_EMPLACE_CALL))(mt_tree, &res, NULL, mt_wps[0]) == &res &&
+                   res.inserted == 7u && test_mt_wp_emplace_native_calls == 1u);
+            rc_policy = 1;
+            rc_mt_wp_filter_native = NULL;
+            rc_mt_wp_emplace_native = NULL;
+            rc_mt_wp_alloc_native = NULL;
+            rc_mt_wp_construct_native = NULL;
+            rc_mt_rbtree_rebalance_native = NULL;
             rc_activate_native = NULL;
             rc_collect_native = NULL;
             test_rcp_traffic[0x1d0] = 0;

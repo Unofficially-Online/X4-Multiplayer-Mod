@@ -32,8 +32,8 @@ _Static_assert(VIEW_MAX == 8u && RC_K_BLOCK(VIEW_MAX) == RC_PAGE_SIZE, "one stan
 #endif
 /* policy thunks on the stub page, RC_THUNK_SIZE apart, after the calls' 0x20 bytes each */
 #ifndef X4MP_RUST_REGION_CAMERA
-#define RC_THUNKS 0xc00u
-#define RC_JUMP_STUBS 0x1300u /* jump thunks (rc_jumps) on the stub page, 0x80 apart */
+#define RC_THUNKS 0xd00u
+#define RC_JUMP_STUBS 0x1400u /* jump thunks (rc_jumps) on the stub page, 0x80 apart */
 #define RC_MINING_STOP 166u
 #define RC_XS_STOP 167u
 #define RC_PROBE_STOP 168u
@@ -113,7 +113,7 @@ enum {
 #define RC_EFFECT_DISTANCE 0.5f
 #define RC_SITES 26u
 #include "x4/ui/traffic_hook.h"
-#define RC_CALLS 91u
+#define RC_CALLS 99u
 #define RC_SCAN_CALL 68u /* 0xee92ff in 0xee7290's candidate loop: 0x768f40(region, &position) (field_scan) */
 #define RC_FILL_AREA_CALL 42u /* 0xee6d32 in the refresh 0xee6a80: 0x78a690, a node's resource area */
 #define RC_FILL_REFRESH_CALL 43u /* 0xeeb98a in the render pass 0xeeb650: the refresh 0xee6a80 */
@@ -146,10 +146,15 @@ enum {
 #define RC_ACTIVATE_CALL 14u
 #define RC_COLLECT_CALL 17u /* 0x8ad25d in 0x8ad220: 0x8afaf0, the zone's objects with cached waypoints */
 #define RC_TRAFFIC_REL_CALL 75u /* 75..90: Mass Traffic simulation 0x3dde10 calls (UpdateObject, MemberGetPlace, BuildLanes, job distance, network, ship-lane) */
+#define RC_MT_WP_FILTER_CALL 91u /* 91..95: BuildLanes 0x8b04f0 waypoint filter calls (0x8aff80, 0x8b38b0 x2, 0x8b4140 x2) */
+#define RC_MT_WP_EMPLACE_CALL 96u /* 96..98: BuildLanes 0x8b38b0 0x966d90 waypoint map emplace calls */
+#define RC_MT_WP_TREE_ALLOC 0xd03d0u /* BuildLanes 0x8b38b0 RB-tree node allocator */
+#define RC_MT_WP_TREE_CONSTRUCT 0x96aa80u /* BuildLanes 0x8b38b0 RB-tree node value constructor */
+#define RC_MT_RBTREE_REBALANCE 0xb32e0u /* BuildLanes 0x8b38b0 RB-tree insert rebalance leaf */
 #define RC_ZONE_TEST_CALL 12u /* 0x83f26f in 0x83ef20: 0x3e35d0, component vs camera (view caches) */
 /* 0x8ab419 in 0x8ab1e0: 0x979ef0, the camera in the frame zone (view caches) */
 #define RC_LANE_CAMERA_CALL 13u
-#define RC_PINS 180u
+#define RC_PINS 187u
 #define RC_THUNK_SITES 10u
 #define RC_CONTEXT_CALL 11u /* index of SetParent's 0x97dff0 call in rc_calls */
 #define RC_EFFECT_ROW_RING 65536u
@@ -316,4 +321,9 @@ typedef struct {
     uint32_t level, x, y, z;
     int32_t owner;
 } rc_fs_cell_t;
+typedef struct {
+    void *node;
+    unsigned char inserted;
+    unsigned char pad[7];
+} rc_mt_emplace_result_t;
 #endif
