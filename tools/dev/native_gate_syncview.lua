@@ -59,6 +59,7 @@ M.MOD_NAME = "Silver's X4 MP Mod"
 M.PRESENCE_POLL_S = 5.0        -- seconds between read-only live sector/activity UI queries
 M.PRESENCE_LOG_S = 5.0         -- minimum seconds between PRESENCE_STATE bridge log rows
 M.STEAM_REFRESH_S = 15.0       -- minimum seconds between identical Steam Rich Presence refreshes
+M.WEBMAP_POLL_S = 2.0          -- opt-in X4MP_WEBMAP_FILE presentation-only export cadence (inert when unset)
 
 local function log(text)
   if type(DebugError) == 'function' then
@@ -1899,6 +1900,7 @@ function M.draw()
   local game = in_game()
   if refreshed and M.view then
     pcall(M.presence_poll, t, game)
+    pcall(M.webmap_poll, t, M.view, game)
     if M.steam_enabled() then
       pcall(M.steam_update, t, M.view, game)
     end
@@ -1960,6 +1962,139 @@ function M.start(o)
   log('SYNCVIEW_START overlay=' .. tostring(M.on) .. ' key=Ctrl+Shift+S sync_view=' ..
     tostring(o.gate ~= nil and type(o.gate.sync_view) == 'function'))
   return M
+end
+
+-- Opt-in presentation-only live map telemetry exporter (strictly inert unless X4MP_WEBMAP_FILE is set).
+-- Never mutates simulation state, RNG, wire data, or screen UI.
+function M._json_str(s)
+  s = tostring(s or '')
+  s = s:gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r'):gsub('\t', '\\t')
+  return '"' .. s .. '"'
+end
+
+function M._webmap_resolve_path()
+  if M.webmap_path ~= nil then
+    return M.webmap_path
+  end
+  local env_path = type(_G.os) == 'table' and type(_G.os.getenv) == 'function' and _G.os.getenv('X4MP_WEBMAP_FILE') or ''
+  if type(env_path) == 'string' and env_path ~= '' then
+    M.webmap_path = env_path
+  else
+    M.webmap_path = false
+  end
+  return M.webmap_path
+end
+
+function M.webmap_poll(t, view, game)
+  local path = M._webmap_resolve_path()
+  if not path then
+    return false
+  end
+  if not game or type(_G.io) ~= 'table' or type(_G.io.open) ~= 'function' then
+    return false
+  end
+  if M.webmap_at and t >= M.webmap_at and (t - M.webmap_at) < M.WEBMAP_POLL_S then
+    return false
+  end
+  M.webmap_at = t
+
+  local cfg = M.cfg or {}
+  local plan = type(cfg.native_gate_player_identity_plan) == 'table' and cfg.native_gate_player_identity_plan or nil
+  local mode = (plan and plan.mode) or 'coop'
+  local tick = view and view.step or 0
+  local hz = view and view.steps_s or nil
+  local sync_state = 'in_sync'
+  if view and view.sync and view.sync.mismatches and view.sync.mismatches > 0 then
+    sync_state = 'out_of_sync'
+  end
+
+  local names = {}
+  if type(X4LAN_CHAT) == 'table' and type(X4LAN_CHAT.names) == 'table' then
+    for k, v in pairs(X4LAN_CHAT.names) do
+      names[tonumber(k) or k] = tostring(v)
+    end
+  end
+
+  local players_json = {}
+  local function emit_slot(slot_num, ship_raw, faction_id)
+    local ship_lua = to_lua_id(ship_raw)
+    if not ship_lua and not ship_raw then
+      return
+    end
+    local sec_name, sec_macro = '', ''
+    if ship_lua then
+      local sn = comp_prop(ship_lua, 'sector')
+      if type(sn) == 'string' then sec_name = sn end
+      local sid = comp_prop(ship_lua, 'sectorid')
+      if is_nonzero_id(sid) then
+        if sec_name == '' then sec_name = tostring(comp_prop(sid, 'name') or '') end
+        sec_macro = tostring(comp_prop(sid, 'macro') or '')
+      end
+    end
+    local px, pz, pyaw = 0, 0, 0
+    if ship_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C and M.ffi.C.GetObjectPositionInSector then
+      local okp, pos = pcall(function() return M.ffi.C.GetObjectPositionInSector(ship_raw) end)
+      if okp and pos then
+        px, pz, pyaw = tonumber(pos.x) or 0, tonumber(pos.z) or 0, tonumber(pos.yaw) or 0
+      end
+    end
+    local sname = ship_lua and tostring(comp_prop(ship_lua, 'name') or '') or ''
+    local scode = ship_lua and tostring(comp_prop(ship_lua, 'idcode') or '') or ''
+    local smacro = ship_lua and tostring(comp_prop(ship_lua, 'macro') or '') or ''
+    local spd = ship_lua and (tonumber(comp_prop(ship_lua, 'speed')) or 0) or 0
+    local docked = ship_lua and (comp_prop(ship_lua, 'isdocked') == true) or false
+    local pname = names[slot_num] or ('Player ' .. tostring(slot_num))
+    players_json[#players_json + 1] = string.format(
+      '{"slot":%d,"name":%s,"faction":%s,"online":true,"sector":%s,"sector_macro":%s,"ship_name":%s,"ship_code":%s,"ship_macro":%s,"x":%.1f,"z":%.1f,"yaw":%.1f,"speed":%.1f,"docked":%s,"on_foot":false}',
+      slot_num, M._json_str(pname), M._json_str(faction_id or 'player'),
+      M._json_str(sec_name), M._json_str(sec_macro), M._json_str(sname), M._json_str(scode), M._json_str(smacro),
+      px, pz, pyaw, spd, docked and 'true' or 'false'
+    )
+  end
+
+  local local_slot = tonumber(M.slot) or 1
+  local local_ship = read_player_id(GetPlayerOccupiedShipID, 'GetPlayerOccupiedShipID')
+  local emitted = {}
+  if plan and type(plan.slots) == 'table' then
+    for idx, srow in ipairs(plan.slots) do
+      if type(srow) == 'table' then
+        local fac = srow.faction or (idx == 1 and 'player' or ('x4lan_player' .. tostring(idx)))
+        if idx == local_slot and local_ship then
+          emit_slot(idx, local_ship, fac)
+          emitted[idx] = true
+        elseif type(srow.ship) == 'string' and srow.ship ~= '' then
+          local sid_num = tonumber(srow.ship, 16)
+          if sid_num then
+            emit_slot(idx, sid_num, fac)
+            emitted[idx] = true
+          end
+        end
+      end
+    end
+  end
+  if not emitted[local_slot] and local_ship then
+    emit_slot(local_slot, local_ship, local_slot == 1 and 'player' or ('x4lan_player' .. tostring(local_slot)))
+  end
+
+  local payload = string.format(
+    '{"mode":%s,"tick":%d,"hz":%s,"sync_state":%s,"players":[%s]}',
+    M._json_str(mode), tonumber(tick) or 0,
+    hz and string.format('%.1f', tonumber(hz) or 0) or 'null',
+    M._json_str(sync_state),
+    table.concat(players_json, ',')
+  )
+  local tmp = path .. '.tmp'
+  local fh = _G.io.open(tmp, 'wb')
+  if not fh then
+    return false
+  end
+  fh:write(payload)
+  fh:close()
+  if type(_G.os) == 'table' and type(_G.os.rename) == 'function' then
+    _G.os.remove(path)
+    _G.os.rename(tmp, path)
+  end
+  return true
 end
 
 return M

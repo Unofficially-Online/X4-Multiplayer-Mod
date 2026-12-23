@@ -1,4 +1,4 @@
-"""x4ls command line: doctor, session, play, join, starts, new-session, resume, continue, snapshot, triage, clean, steam-fix, master."""
+"""x4ls command line: doctor, session, play, join, starts, new-session, resume, continue, snapshot, triage, clean, steam-fix, master, webmap."""
 import argparse
 import dataclasses
 import json
@@ -276,6 +276,18 @@ def main(argv=None):
     ms.add_argument('--data-max-gib', type=float, default=8, help='every uploaded file together')
     ms.add_argument('--turn-env', type=Path, default=None,
                     help='path to Cloudflare TURN env file (CF_TURN_KEY_ID / CF_TURN_API_TOKEN); defaults to /etc/x4mp-master/turn.env if present')
+
+    wm = sub.add_parser('webmap', help='serve a live Squaremap-style interactive X4 galaxy map over HTTP (no external CDN)')
+    wm.add_argument('--lanes', type=Path, help='session lanes directory to watch for saves, live-map.json, and chat.log')
+    wm.add_argument('--runs', type=Path, help='optional runs directory to also watch for saves and telemetry')
+    wm.add_argument('--save', type=Path, help='explicit X4 .xml.gz (or .xml) save file to render')
+    wm.add_argument('--live-file', type=Path, help='optional live-map.json path written by X4MP_WEBMAP_FILE')
+    wm.add_argument('--host', default='127.0.0.1', help='bind address (default 127.0.0.1)')
+    wm.add_argument('--port', type=int, default=8088, help='HTTP listen port (default 8088)')
+    wm.add_argument('--base-path', default='', help='URL path prefix when hosted behind a reverse proxy (e.g. /x4map)')
+    wm.add_argument('--dashboard-url', default='', help='optional top-bar link URL (e.g. /x4agents/)')
+    wm.add_argument('--title', default='X4 Online Live Map', help='map page title')
+    wm.add_argument('--poll-seconds', type=float, default=2.0, help='background file watch interval in seconds (default 2.0)')
 
     lb = sub.add_parser('lobby', help='open X4 in its main menu and choose there: Multiplayer, Host a game or Join a game '
                                       '(netplay: a code, the public list, the LAN; a kit with a server: Join)')
@@ -563,6 +575,20 @@ def main(argv=None):
         return 0
     if args.command == 'master':
         return run_master(args)
+    if args.command == 'webmap':
+        from ..webmap import WebMapOptions, run as run_webmap
+        return run_webmap(WebMapOptions(
+            lanes=args.lanes,
+            runs=args.runs,
+            save=args.save,
+            live_file=args.live_file,
+            host=args.host,
+            port=args.port,
+            base_path=args.base_path,
+            dashboard_url=args.dashboard_url,
+            title=args.title,
+            poll_seconds=args.poll_seconds,
+        ))
     if args.command == 'games':
         return netcli.run_games(args)
     if args.command == 'saved-games':
