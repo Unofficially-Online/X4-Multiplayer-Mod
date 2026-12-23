@@ -932,6 +932,8 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         peye_pose_fn saved_pose = peye_fpc_pose;
         void **saved_stock = peye_fpc_stock;
         unsigned char *saved_ship1 = pilot_slots[0].object;
+        unsigned char *saved_parent1 = NULL;
+        memcpy(&saved_parent1, p1 + PRES_PARENT, 8);
         static void *stock_vt[64];
         static unsigned char ctl[0x100];
         pres_slot = 2;
@@ -960,6 +962,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         peye_fpc_pose = saved_pose;
         peye_fpc_stock = saved_stock;
         pilot_slots[0].object = saved_ship1;
+        memcpy(p1 + PRES_PARENT, &saved_parent1, 8);
     }
     /* Fail closed: the FPC no longer P_2's movement controller; P_2 moved off its room. */
     {

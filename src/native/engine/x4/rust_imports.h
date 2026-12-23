@@ -14653,6 +14653,16 @@ X4_API unsigned char *x4fnot_c_pilot_slot_object(unsigned i) {
     (void)i;
     return (unsigned char *)pilot_slots[i].object;
 }
+X4_API int x4fnot_c_pilot_slot_dead(unsigned i);
+X4_API int x4fnot_c_pilot_slot_dead(unsigned i) {
+    (void)i;
+    return pilot_slots[i].dead;
+}
+X4_API uint64_t x4fnot_c_pilot_slot_runtime(unsigned i);
+X4_API uint64_t x4fnot_c_pilot_slot_runtime(unsigned i) {
+    (void)i;
+    return pilot_slots[i].runtime;
+}
 X4_API unsigned char *x4fnot_c_slot_one_player(void);
 X4_API unsigned char *x4fnot_c_slot_one_player(void) {
     return pslot_p1;
@@ -14666,6 +14676,21 @@ X4_API unsigned char *x4fnot_c_slot_ship(unsigned k);
 X4_API unsigned char *x4fnot_c_slot_ship(unsigned k) {
     (void)k;
     return (unsigned char *)pslots[k].ship;
+}
+X4_API int x4fnot_c_slot_seated(unsigned k);
+X4_API int x4fnot_c_slot_seated(unsigned k) {
+    (void)k;
+    return pslots[k].seated;
+}
+X4_API uint64_t x4fnot_c_slot_runtime(unsigned k);
+X4_API uint64_t x4fnot_c_slot_runtime(unsigned k) {
+    (void)k;
+    return pslots[k].runtime;
+}
+X4_API unsigned char *x4fnot_c_component_of(uint64_t runtime);
+X4_API unsigned char *x4fnot_c_component_of(uint64_t runtime) {
+    (void)runtime;
+    return uirep_component(runtime);
 }
 X4_API unsigned x4fnot_c_stock_scope_slot(void);
 X4_API unsigned x4fnot_c_stock_scope_slot(void) {

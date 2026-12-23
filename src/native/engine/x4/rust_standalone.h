@@ -5149,6 +5149,12 @@ void x4fnot_c_cell_test_set(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
+void x4fnot_c_component_of(void);
+void x4fnot_c_component_of(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
 void x4fnot_c_forward_on(void);
 void x4fnot_c_forward_on(void) {
     __builtin_trap();
@@ -5185,8 +5191,20 @@ void x4fnot_c_pilot_slot_count(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
+void x4fnot_c_pilot_slot_dead(void);
+void x4fnot_c_pilot_slot_dead(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
 void x4fnot_c_pilot_slot_object(void);
 void x4fnot_c_pilot_slot_object(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
+void x4fnot_c_pilot_slot_runtime(void);
+void x4fnot_c_pilot_slot_runtime(void) {
     __builtin_trap();
 }
 #endif
@@ -5271,6 +5289,18 @@ void x4fnot_c_slot_one_player(void) {
 #ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
 void x4fnot_c_slot_player(void);
 void x4fnot_c_slot_player(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
+void x4fnot_c_slot_runtime(void);
+void x4fnot_c_slot_runtime(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_NOTICES
+void x4fnot_c_slot_seated(void);
+void x4fnot_c_slot_seated(void) {
     __builtin_trap();
 }
 #endif

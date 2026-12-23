@@ -58,3 +58,29 @@ pub fn replay_skips(kind_of: u32, id_of: i32, handler: Address) -> bool {
         && id(kind_of, id_of) == ReplayId::SPLIT
         && handler != c_api::handler(c_api::RANGE_HANDLER)
 }
+
+#[cfg(test)]
+mod tests {
+    use x4::data::input;
+
+    use super::{id, split_now};
+    use crate::players::on_foot::pilot_foot::state::STATE;
+    use crate::players::on_foot::pilot_foot::types::{ReplayId, kind};
+
+    /// Regression for R-RK64/R-YECS: mouselook ranges always classify as SPLIT (so pstk_dispatch_split
+    /// strips the walking bank handler locally even when split_now() is false while a menu is open).
+    #[test]
+    fn mouselook_ranges_split_even_with_first_person_off() {
+        let was_on = STATE.on.is_set();
+        let was_local = STATE.local_fp.get();
+        STATE.on.set(false);
+        STATE.local_fp.set(0);
+
+        assert_eq!(id(kind::RANGE, input::proposed::RANGE_MOUSELOOK_YAW as i32), ReplayId::SPLIT);
+        assert_eq!(id(kind::RANGE, input::proposed::RANGE_MOUSELOOK_PITCH as i32), ReplayId::SPLIT);
+        assert!(!split_now());
+
+        STATE.on.set(was_on);
+        STATE.local_fp.set(was_local);
+    }
+}

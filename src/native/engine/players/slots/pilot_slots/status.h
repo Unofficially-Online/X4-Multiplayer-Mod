@@ -275,6 +275,8 @@ static int pslot_release(unsigned k) {
         s->docked = 0;
         s->at_post = 0;
         s->aboard = NULL;
+        s->ship = NULL;
+        s->runtime = 0;
         return 1;
     } /* docked: X4 took it at the dock */
     void **vtable = NULL, *release = NULL;
@@ -307,6 +309,8 @@ static int pslot_release(unsigned k) {
     pslot_unseat_player(s);
     s->seated = 0;
     s->released = 1;
+    s->ship = NULL;
+    s->runtime = 0;
     if (fault) {
         return pslot_fail("release_fault");
     }
@@ -328,6 +332,8 @@ static void pslot_retire(unsigned k) {
     s->aboard = NULL;
     pslot_unseat_player(s);
     s->room = NULL;
+    s->ship = NULL;
+    s->runtime = 0;
 }
 static int pslot_release_all(void) {
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {

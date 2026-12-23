@@ -201,9 +201,14 @@ x4::c_api! {
         fn trade_owner(object: Address) -> Address = "(unsigned char *)uitrade_owner(object)";
         fn pilot_slot_count() -> c_uint = "pilot_slot_count";
         fn pilot_slot_object(i: c_uint) -> Address = "(unsigned char *)pilot_slots[i].object";
+        fn pilot_slot_dead(i: c_uint) -> c_int = "pilot_slots[i].dead";
+        fn pilot_slot_runtime(i: c_uint) -> u64 = "pilot_slots[i].runtime";
         fn slot_one_player() -> Address = "pslot_p1";
         fn slot_player(k: c_uint) -> Address = "pslots[k].player";
         fn slot_ship(k: c_uint) -> Address = "(unsigned char *)pslots[k].ship";
+        fn slot_seated(k: c_uint) -> c_int = "pslots[k].seated";
+        fn slot_runtime(k: c_uint) -> u64 = "pslots[k].runtime";
+        fn component_of(runtime: u64) -> Address = "uirep_component(runtime)";
         fn stock_scope_slot() -> c_uint = "pstk_scope_slot";
         fn slots_enter(k: c_uint) -> c_int = "pslot_enter(k)";
         fn slots_leave(k: c_uint) = "(void)pslot_leave(k)";

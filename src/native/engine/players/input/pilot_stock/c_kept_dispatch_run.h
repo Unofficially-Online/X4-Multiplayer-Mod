@@ -9,12 +9,29 @@ static void pstk_local_run(unsigned kind, unsigned char *map, int id, uint32_t v
     InterlockedDecrement(&uirep_dispatch_depth);
     pres_local_leave(presented);
 }
+/* Same, skipping one simulation-only handler (e.g. X4's walking range handler on mouselook). */
+static void pstk_local_run_without(unsigned kind, unsigned char *map, int id, uint32_t value,
+                                   const void *skip) {
+    int presented = pres_local_enter();
+    pnat_node *upper = NULL, *n = pnat_first((pnat_node *)(map + 0x40 * kind), id, &upper);
+    InterlockedIncrement(&uirep_dispatch_depth);
+    while (n && n != upper) {
+        pnat_node *next = pnat_next(n);
+        if (n->handler != skip) {
+            pstk_call(n->handler, kind, id, value);
+        }
+        n = next;
+    }
+    InterlockedDecrement(&uirep_dispatch_depth);
+    pres_local_leave(presented);
+}
 
 /* ---- Mouselook while walking ---- */
 
-/* Mouselook with slot 1 walking (pilot_foot): the camera's handlers here, the walking one in the replay. */
+/* Mouselook with pilot_foot live: presentation handlers run locally without X4's walking range handler
+ * (which writes X4's global walking bank even with FIRST_PERSON off); the walking part rides the replay. */
 static void pstk_dispatch_split(unsigned char *map, int id, uint32_t value) {
-    if (!pfoot_split_now()) { /* seated, nobody walking: a presentation id as before */
+    if (!pfoot_split_now()) { /* no FIRST_PERSON context active: presentation only, never dirty PFOOT_BANK */
         if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
             InterlockedIncrement64(&pstk_local_unfocused);
             return;
@@ -24,24 +41,13 @@ static void pstk_dispatch_split(unsigned char *map, int id, uint32_t value) {
             InterlockedIncrement64(&pstk_dropped);
             return;
         }
-        pstk_local_run(PSTK_RANGE, map, id, value);
+        pstk_local_run_without(PSTK_RANGE, map, id, value, pfoot_handler_ptrs[1]);
         return;
     }
     if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
         InterlockedIncrement64(&pstk_local_unfocused); /* the camera's part: focus rule */
     } else {
-        int presented = pres_local_enter();
-        pnat_node *upper = NULL, *n = pnat_first((pnat_node *)(map + 0x40 * PSTK_RANGE), id, &upper);
-        InterlockedIncrement(&uirep_dispatch_depth);
-        while (n && n != upper) {
-            pnat_node *next = pnat_next(n);
-            if (n->handler != pfoot_handler_ptrs[1]) {
-                pstk_call(n->handler, PSTK_RANGE, id, value);
-            }
-            n = next;
-        }
-        InterlockedDecrement(&uirep_dispatch_depth);
-        pres_local_leave(presented);
+        pstk_local_run_without(PSTK_RANGE, map, id, value, pfoot_handler_ptrs[1]);
     }
     InterlockedIncrement64(&pfoot_split_local);
     /* slot 1's, or this client's own walking slot's */

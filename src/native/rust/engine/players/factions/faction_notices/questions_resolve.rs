@@ -29,11 +29,25 @@ fn company(owner: Address) -> u32 {
                 return k;
             }
         }
-        let ship = if k <= count { c_api::pilot_slot_object(k - 1) } else { Address::NULL };
+        let mut ship = if k <= count { c_api::pilot_slot_object(k - 1) } else { Address::NULL };
+        if live && !ship.is_null() {
+            let runtime = c_api::pilot_slot_runtime(k - 1);
+            if c_api::pilot_slot_dead(k - 1) != 0
+                || (runtime != 0 && c_api::component_of(runtime) != ship)
+            {
+                ship = Address::NULL;
+            }
+        }
         if !ship.is_null() && owner_of(ship) == owner {
             return k;
         }
-        let seat = c_api::slot_ship(k);
+        let mut seat = c_api::slot_ship(k);
+        if live && !seat.is_null() {
+            let runtime = c_api::slot_runtime(k);
+            if c_api::slot_seated(k) == 0 || (runtime != 0 && c_api::component_of(runtime) != seat) {
+                seat = Address::NULL;
+            }
+        }
         if !seat.is_null() && seat != ship && owner_of(seat) == owner {
             return k;
         }
@@ -100,4 +114,18 @@ pub fn is_players(q: u32, object: Address) -> u8 {
         STATE.company_answers.fetch_add(1, Ordering::SeqCst);
     }
     u8::from(yes)
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Address;
+
+    use super::{company, is_players, owner};
+
+    #[test]
+    fn null_inputs_short_circuit_safely() {
+        assert_eq!(company(Address::NULL), 0);
+        assert!(owner(4, Address::NULL).is_null());
+        assert_eq!(is_players(0, Address::NULL), 0);
+    }
 }
