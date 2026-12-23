@@ -1267,9 +1267,10 @@ static void test_ui_replay(void) {
         /* Slot 1 applies canonical, with slot 1's player. UndockPlayerShip (UIREP_H_UNDOCK) re-arms
          * pveh_allow(stats.issued) for slot 1 (not slot 2+) as defense-in-depth for docked ship switches. */
         {
-            const uint64_t saved_allow = pveh_allow_until, saved_issued = stats.issued;
+            const uint64_t saved_allow = pveh_allow_until, saved_issued = stats.issued, saved_pstop = pilot_stop;
             const int saved_death = pdeath_armed;
             pveh_allow_until = 0;
+            pilot_stop = 200000;
             stats.issued = 150225;
             uirep_ui_depth = 1;
             stats.slot = 1;
@@ -1304,6 +1305,7 @@ static void test_ui_replay(void) {
             pdeath_armed = saved_death;
             pveh_allow_until = saved_allow;
             stats.issued = saved_issued;
+            pilot_stop = saved_pstop;
         }
         stats.slot = 2;
         /* AutopilotStart on a target the other clients cannot name (live 4 Dec: Shift+A on a course to a temporary zone of

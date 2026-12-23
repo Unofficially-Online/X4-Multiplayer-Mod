@@ -55,6 +55,7 @@ static unsigned char test_pfoot_is_container_yes(void *obj, int cls) {
 }
 static unsigned char test_pfoot_is_container_no(void *obj, int cls) {
     (void)obj;
+    (void)cls;
     return 0;
 }
 static void test_pfoot_action(int id) {
