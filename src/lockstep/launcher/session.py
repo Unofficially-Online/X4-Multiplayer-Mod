@@ -32,7 +32,7 @@ KIND = re.compile(r'NATIVE_GATE (ERROR \S+|REFUSED \S+|STOP .*?reason=\d+)|(Erro
 STOP_ANY = re.compile(r'NATIVE_GATE STOP .*?reason=(\d+)')
 # The probe's own refusal (a Lua error in native_gate_probe.lua) before the gate armed: that client never plays (hj11, 8 Nov:
 # a Linux-only key refused at boot, and the session waited out its --timeout of 25 minutes).
-PROBE_REFUSED = re.compile(r'NATIVE_GATE ERROR \[string "[^"]*native_gate_probe\.lua"\]:\d+: (.*)')
+PROBE_REFUSED = re.compile(r'NATIVE_GATE ERROR (?:\[string "[^"]*native_gate_probe\.lua"\]|[^\s:]*native_gate_probe\.lua):\d+: (.*)')
 # A play session ends one tick after its pilot window: at window end + 1 every client hands its controls back to X4
 # (pilot_controls_release), and from then on each window plays on alone, so later ticks are not the same world any more.
 # It used to run to end + 3: with a person holding the controls the last two ticks then differed and the summary said
@@ -2667,6 +2667,9 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                             refused_why[k] = refused.group(1).strip()[:240]
                             log(f'client {k}: the probe refused the overlay before its gate armed, so it cannot play: '
                                 f'{refused.group(1).strip()[:240]}')
+                            if alive is not None and alive.gone(k):
+                                # gate never armed so no NGLEAVE will be sent: tell the relay immediately so peers do not wait 200 s on load
+                                log(f'client {k}: told the relay it refused before arming: the other players will not wait for the load timeout')
                         stop = STOP_ANY.search(line)
                         if stop and k not in stopped:
                             stopped[k] = int(stop.group(1))
@@ -2674,6 +2677,10 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                                 log(f'client {k}: its gate stopped (reason {stopped[k]}): the relay drops it after its stall '
                                     f'bound and the others play on')
                         scan(k, line)
+                        if alive is not None and k in ended and k not in armed and not isinstance(stopped.get(k), int) and alive.gone(k):
+                            # probe ended the session before arming (e.g. tick-0 pin error, R-XGZL): no NGLEAVE will arrive
+                            log(f'client {k}: told the relay its session ended before arming ({ended[k]}): '
+                                f'the other players will not wait for the load timeout')
                     if proc.poll() is not None and k not in exited:
                         exited[k] = proc.returncode
                         exit_why[k] = exitwhy.reason(proc.returncode, exitwhy.note_text(crash_notes[k]))
@@ -2683,7 +2690,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         log(f'client {k}: X4 exited ({proc.returncode})' + ('' if over else '; the others play on'))
                         log(f'client {k}: why: {exit_why[k]}')
                         if alive is not None and k not in stopped and k not in ended and alive.gone(k):
-                            # no stop row, no session end: its gate said no NGLEAVE; the relay drops it at once
+                            # no stop row, no session end: its gate sent no NGLEAVE; the relay drops it at once
                             log(f'client {k}: told the relay its X4 is gone (no stop row): the others hear it at once')
                 if keeper.pending or keeper.milestone_pending or keeper.zipping() or (counts.get('desync') and keeper.frozen_before is None and keeper.kept):
                     keeper.poll(first_desync())

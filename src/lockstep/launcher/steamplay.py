@@ -255,7 +255,7 @@ def x4_running():
 
 
 class Helper:
-    NAMES = ('state', 'join', 'stop', *(f'join{k}' for k in range(2, 9)))   # its pipes: <prefix>-<name>
+    NAMES = ('state', 'join', 'stop', 'kit', *(f'join{k}' for k in range(2, 9)))   # its pipes: <prefix>-<name>
 
     def __init__(self, kit, snapshot, prefix=PIPE, log=None, start=None, running=x4_running, status=None):
         self.kit, self.snapshot, self.prefix = Path(kit), snapshot, prefix
@@ -315,6 +315,8 @@ class Helper:
 
     def answer(self, name):
         """A pipe was opened: `name` is the request. Never waits: X4's menu reads this in its frame."""
+        if name == 'kit':
+            return str(self.kit)
         slot = int(name[4:]) if name.startswith('join') and name[4:].isdigit() else None
         if (name == 'join' or slot) and not self.stopping:
             with self.lock:
@@ -455,23 +457,96 @@ def helper_pids(kit):
     return pids
 
 
-def stop_bounded(prefix, kit, wait=15, ask_stop=None, pids=None, end=None):
+def other_kit_helpers(kit, is_kit_dir=None):
+    """The pythonw/python processes running helper.pyw from ANOTHER X4 Online install folder (this kit and this process
+    left out): returns [(pid, kit_dir_str), ...]. Only processes whose script is <dir>/helper.pyw AND whose <dir> has
+    release.json or kit-manifest.json count, so arbitrary Python scripts stay untouched (22 Dec, R-NLPE: a v0.27.x helper
+    from %LOCALAPPDATA%\\X4 Online kept holding x4online-owner after the player installed v0.28.14 to another folder)."""
+    own_script = os.path.normcase(os.path.normpath(str(Path(kit) / 'helper.pyw')))
+    query = ("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | "
+             "ForEach-Object { [string]$_.ProcessId + '|' + $_.CommandLine }")
+    try:
+        out = subprocess.run(['powershell', '-NoProfile', '-Command', query], capture_output=True, text=True,
+                             timeout=30, creationflags=HIDDEN).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    check_dir = is_kit_dir or (lambda d: (d / 'release.json').is_file() or (d / 'kit-manifest.json').is_file())
+    found = []
+    for line in out.splitlines():
+        pid, _, command = line.partition('|')
+        words = command_words(command)
+        if not (pid.strip().isdigit() and int(pid) != os.getpid() and len(words) == 2):
+            continue
+        script_norm = os.path.normcase(os.path.normpath(words[1]))
+        if script_norm == own_script or os.path.basename(script_norm) != 'helper.pyw':
+            continue
+        other_dir = Path(words[1]).parent
+        if check_dir(other_dir):
+            found.append((int(pid), str(other_dir)))
+    return found
+
+
+def other_kit_helper_pids(kit, is_kit_dir=None):
+    """Just the PIDs from other_kit_helpers(kit)."""
+    return [pid for pid, _ in other_kit_helpers(kit, is_kit_dir=is_kit_dir)]
+
+
+def stop_bounded(prefix, kit, wait=15, ask_stop=None, pids=None, end=None, include_other_kits=False):
     """stop() with a deadline, then the remaining helpers of this kit ended by their pid. An installer's StopHelper runs
     this: an update started from another Windows session (msiexec over ssh, a deployment tool) reached the running
     helper's pipe but never got its answer, and the install waited for ever (26 Nov, on the Linux test machine's
-    Windows side: 10 minutes until the old helper was ended by hand). ask_stop, pids, end: a test's stand-ins."""
+    Windows side: 10 minutes until the old helper was ended by hand). When stopping the shared release pipe (or when
+    include_other_kits is set), stale helpers from duplicate X4 Online install folders are ended too. ask_stop, pids,
+    end: a test's stand-ins."""
     result = []
     worker = threading.Thread(target=lambda: result.append((ask_stop or stop)(prefix, wait)), daemon=True)
     worker.start()
     worker.join(wait + 5)
     if result and result[0]:
         return True
-    left = (pids or helper_pids)(kit)
+    left = list((pids or helper_pids)(kit))
+    if pids is None and (include_other_kits or prefix == RELEASE.pipe):
+        for pid in other_kit_helper_pids(kit):
+            if pid not in left:
+                left.append(pid)
     for pid in left:
         try:
             (end or (lambda number: os.kill(number, 9)))(pid)
         except OSError:
             pass
+    return True
+
+
+def _kit_log(kit, text):
+    try:
+        path = Path(kit) / 'repo' / '.local' / 'helper.log'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as f:
+            f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {text}\n')
+    except OSError:
+        pass
+
+
+def replace_stale_helper(kit, identity, log=None, ask_kit=None, stop_fn=None, other_helpers=None):
+    """When the shared release pipe is held by an older helper (no 'kit' pipe, e.g. v0.27.x) or a helper from a
+    different X4 Online install folder, stop it so THIS kit's helper can take over instead of letting X4 talk to a stale
+    release (22 Dec, R-NLPE). Returns True when a stale helper was stopped, False when this kit already owns the pipe."""
+    if identity is not RELEASE:
+        return False
+    running = (ask_kit or (lambda p: ask(p, 'kit', timeout=0.5)))(identity.pipe)
+    want = os.path.normcase(os.path.normpath(str(kit)))
+    if running and os.path.normcase(os.path.normpath(running.strip())) == want:
+        return False
+    emit = log or (lambda text: _kit_log(kit, text))
+    if running and running.strip():
+        emit(f'helper takeover: another X4 Online install ({running.strip()}) owns pipe {identity.pipe}; '
+             f'stopping it to run {kit} (duplicate install detected)')
+    else:
+        others = (other_helpers or other_kit_helpers)(kit)
+        where = ', '.join(f'pid {p} ({d})' for p, d in others) if others else 'older release without kit pipe'
+        emit(f'helper takeover: stale X4 Online helper ({where}) owns pipe {identity.pipe}; '
+             f'stopping it to run {kit}')
+    (stop_fn or stop_bounded)(identity.pipe, kit, wait=5, include_other_kits=True)
     return True
 
 
@@ -793,8 +868,11 @@ def beside_refusal(players, log, fits=None, free_mutex=None):
 
 
 def ensure_helper(kit, identity, owner=None, popen=None):
-    """The helper started when none runs (apart from this process); True when one was started."""
+    """The helper started when none runs (apart from this process); True when one was started. For the shared release
+    pipe, also replaces an older or duplicate-install helper that is squatting on the pipe."""
     handle = first_instance(identity.pipe) if owner is None else owner()
+    if handle is None and owner is None and replace_stale_helper(kit, identity):
+        handle = first_instance(identity.pipe)
     if handle is not None:   # no helper runs: one is started, apart from this process
         if owner is None:
             import _winapi
@@ -1131,7 +1209,9 @@ def main(kit, snapshot=None, argv=None):
         subprocess.Popen(['explorer.exe', str(shortcut)])   # Explorer starts the helper again, without the guard
         return 0
     owner = first_instance(identity.pipe)
-    if owner is None:   # one is running already: nothing to do, and nothing to say
+    if owner is None and replace_stale_helper(kit, identity):
+        owner = first_instance(identity.pipe)
+    if owner is None:   # one is running already (this kit's own): nothing to do, and nothing to say
         return 0
     boot_t0 = time.monotonic()
     local = kit / 'repo' / '.local'
@@ -1174,8 +1254,9 @@ TEXT_END = 'tend'
 TEXT_DIGITS = tuple(f't{digit}' for digit in '0123456789abcdef')
 TEXT_NAMES = (TEXT_BEGIN, TEXT_END, *TEXT_DIGITS)
 TEXT_HEX_MAX = 400   # hex digits: a request of 200 bytes (the page's longest is a 100-byte code)
-# openlog: the page's "Open log folder", a fixed name of its own so that it works when a spelled request does not
-LEGACY_NAMES = ('state', 'stop', 'join', 'openlog', *(f'join{slot}' for slot in range(2, 9)))
+# openlog: the page's "Open log folder", a fixed name of its own so that it works when a spelled request does not.
+# kit: returns this helper's install folder so a newer or moved install can detect and replace a stale helper (R-NLPE).
+LEGACY_NAMES = ('state', 'stop', 'join', 'openlog', 'kit', *(f'join{slot}' for slot in range(2, 9)))
 TEXT_STALE_S = 5.0   # a spelled request whose next digit or end has not come for this long was cut off (logged)
 STAMP = re.compile(r'^return \{stamp = \d+')
 
@@ -1846,6 +1927,8 @@ class NetHelper:
     def answer(self, name):
         """A pipe was opened: its name is the request (a spelled one at tend). Never waits: X4's menu reads this in its
         frame."""
+        if name == 'kit':
+            return str(self.kit_dir)
         self.page_heard = time.time()
         if not self.page_seen:
             self.page_seen = True
