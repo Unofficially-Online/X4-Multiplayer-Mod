@@ -220,6 +220,27 @@ class PackJobTests(unittest.TestCase):
         with gzip.open(out, 'rb') as f:
             self.assertEqual(f.read(), self.xml)
 
+    def test_parallel_gzip_save_packs_and_unpacks_byte_for_byte(self):
+        """A save written by milestone._ParallelGzip (multi-threaded deflate with Z_SYNC_FLUSH pieces) packs
+        with piece size in the header and unpacks byte-for-byte identically to the original .xml.gz."""
+        from unittest import mock
+        from lockstep.launcher import milestone
+        piece = 64 * 1024
+        big_xml = self.xml * 6   # ~300 KB -> spans multiple 64 KiB parallel pieces
+        save = self.root / 'parallel.xml.gz'
+        with mock.patch.object(milestone, 'GZ_PIECE', piece), \
+             mock.patch.object(savepack, 'PARALLEL_PIECE', piece):
+            with milestone.gz_writer(save, threads=4) as writer:
+                self.assertIsInstance(writer.raw, milestone._ParallelGzip)
+                writer.write(big_xml)
+            packed = self.root / 'parallel.pack'
+            header = savepack.pack(save, packed)
+            self.assertEqual(header.get('piece'), piece)
+            self.assertEqual(header['sha256'], hashlib.sha256(save.read_bytes()).hexdigest())
+            self.assertEqual(header['xml_sha256'], hashlib.sha256(big_xml).hexdigest())
+            out = savepack.unpack(packed, self.root / 'parallel-out.xml.gz', expect_sha=header['sha256'])
+            self.assertEqual(out.read_bytes(), save.read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()

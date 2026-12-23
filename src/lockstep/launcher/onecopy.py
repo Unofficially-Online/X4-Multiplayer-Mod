@@ -19,10 +19,11 @@ READ = 256 << 10   # of the gzip file
 AHEAD = 3          # blocks waiting between two threads
 GATHER = 1 << 20   # small writes gathered for the writer's thread
 
-TOKENS = re.compile(rb'\n[ \t]*(</component>|<component\b[^\n]*)')
+TOKENS = re.compile(rb'\n[ \t]*(</component>|<component\b[^\n]*(?<!/)>)')
 OPEN = b'<component class="'
 SHIP = b'<component class="ship_'
 PLAYER = b'class="player"'
+UNIVERSE_END = b'\n</universe>'
 # a ship is in none of these: an open one ends the search for the ship a player is in
 PLACES = {'station', 'zone', 'sector', 'cluster', 'galaxy'}
 POOLS = b'\n<refs type="'   # the first pool: every line an edit can be on (the pools, the MD, the missions, the AI) is after it
@@ -168,7 +169,7 @@ def _reduce(tokens, stack):
         if t == b'</component>':
             if stack:
                 pop()
-        elif not t.endswith(b'/>'):
+        else:
             if not t.startswith(OPEN):
                 raise PlanError(f'a component line of another shape: {t[:80]!r}')
             push(t)
@@ -178,18 +179,58 @@ class Plan:
     """The first pass. m: the milestone module (its line rules). found, ships, vessels, homes: as one_player's first pass
     gives them; starts(resting): where the line loop must begin, {offset in the text: stack there}."""
 
-    def __init__(self, save, m, resting, block=None):
+    def __init__(self, save, m, resting, block=None, rest_ids=None):
         self.save, self.m, self.block = save, m, block or BLOCK
         self.found, self.ships, self.vessels, self.homes = [], {}, {}, {}
         self.places, self.ship_at = {}, {}
         self.pools = None   # the offset of the first pool's line
         self.names = [b' name="' + name + b'"' for name in (*m.FRESH_SCRIPTS, m.FOOT_SCRIPT.encode())]
         self.resting = resting   # ships rest: their lines are wanted
+        self._rest_tokens = (
+            [(sid, b' id="[0x%x]"' % int(sid, 16)) for sid in sorted({f'{int(s, 16):016x}' for s in rest_ids if s})]
+            if (resting and rest_ids is not None) else None
+        )
+        self._in_universe = True
         try:
             with Inflated(save, self.block) as text:
                 self._scan(text)
+            if self.resting and self._rest_tokens is not None:
+                missing = ({s for s in self.ships.values() if s} | set(self.homes.values())) - set(self.ship_at)
+                if missing:
+                    self._find_ships(save, missing)
         except (zlib.error, EOFError, OSError) as error:
             raise PlanError(f'{type(error).__name__}: {error}') from None
+
+    def _find_ships(self, save, missing):
+        """Rare fallback when a player's ship or spacesuit home was not listed in rest_ids."""
+        tokens = [(sid, b' id="[0x%x]"' % int(sid, 16)) for sid in sorted(missing)]
+        rest, at = b'\n', -1
+        with Inflated(save, self.block) as text:
+            while tokens:
+                data = text.read()
+                buf = rest + data
+                if data:
+                    cut = buf.rfind(b'\n')
+                    if cut <= 0:
+                        rest = buf
+                        continue
+                    buf, rest = buf[:cut], buf[cut:]
+                elif buf == b'\n':
+                    return
+                for sid, tok in list(tokens):
+                    p = buf.find(tok)
+                    while p >= 0:
+                        ls = buf.rfind(b'\n', 0, p)
+                        if buf.startswith(SHIP, ls + 1):
+                            self.ship_at[sid] = at + ls + 1
+                            tokens = [(s, t) for s, t in tokens if s != sid]
+                            break
+                        p = buf.find(tok, p + 1)
+                if UNIVERSE_END in buf:
+                    return
+                at += len(buf)
+                if not data:
+                    return
 
     def _scan(self, text):
         stack, rest, at = [], b'\n', -1   # at: the offset of rest's first byte (the line end before its first line)
@@ -215,19 +256,40 @@ class Plan:
         if self.pools is None:
             p = buf.find(POOLS)
             self.pools = at + p + 1 if p >= 0 else None
-        done = 0
-        for p, kind in sorted(self._events(buf)):
-            _reduce(TOKENS.findall(buf, done, p), stack)   # the lines before this one (p: its line end before)
-            done = p
-            self._event(kind, at + p + 1, stack)
-        _reduce(TOKENS.findall(buf, done), stack)
-        if self.resting:
-            p = buf.find(SHIP)
-            while p >= 0:
-                end = buf.find(b'\n', p)
-                a = self.m._attrs(buf[p:end if end >= 0 else len(buf)])
-                self.ship_at[self.m._saved(a.get('id'))] = at + buf.rfind(b'\n', 0, p) + 1
-                p = buf.find(SHIP, p + 1)
+        if self._in_universe:
+            done = 0
+            for p, kind in sorted(self._events(buf)):
+                _reduce(TOKENS.findall(buf, done, p), stack)   # the lines before this one (p: its line end before)
+                done = p
+                self._event(kind, at + p + 1, stack)
+            uni_end = buf.find(UNIVERSE_END)
+            if uni_end >= 0:
+                if uni_end > done:
+                    _reduce(TOKENS.findall(buf, done, uni_end), stack)
+                self._in_universe = False
+                stack.clear()
+            else:
+                _reduce(TOKENS.findall(buf, done), stack)
+            if self.resting:
+                if self._rest_tokens is not None:
+                    for sid, tok in self._rest_tokens:
+                        p = buf.find(tok)
+                        while p >= 0:
+                            ls = buf.rfind(b'\n', 0, p)
+                            if buf.startswith(SHIP, ls + 1):
+                                self.ship_at[sid] = at + ls + 1
+                                break
+                            p = buf.find(tok, p + 1)
+                else:
+                    p = buf.find(SHIP)
+                    while p >= 0:
+                        end = buf.find(b'\n', p)
+                        a = self.m._attrs(buf[p:end if end >= 0 else len(buf)])
+                        self.ship_at[self.m._saved(a.get('id'))] = at + buf.rfind(b'\n', 0, p) + 1
+                        p = buf.find(SHIP, p + 1)
+        else:
+            for p, kind in sorted(self._events(buf)):
+                self._event(kind, at + p + 1, stack)
 
     def _events(self, buf):
         """(line end before the line, what it is) of every line of this block the copy may change outside a resting ship."""

@@ -57,10 +57,11 @@ class ParallelGzipTests(unittest.TestCase):
         self.assertEqual(milestone.gz_threads({milestone.GZ_THREADS_SWITCH: '0'}), 1)
         self.assertEqual(milestone.gz_threads({milestone.GZ_THREADS_SWITCH: '1'}), 1)
         self.assertEqual(milestone.gz_threads({milestone.GZ_THREADS_SWITCH: '6'}), 6)
-        self.assertEqual(milestone.gz_threads({}), 1)   # off by default: savepack re-makes ONE deflate stream
         with mock.patch.object(os, 'cpu_count', return_value=16):
+            self.assertEqual(milestone.gz_threads({}), 4)   # on by default now that savepack supports parallel gzip
             self.assertEqual(milestone.gz_threads({milestone.GZ_THREADS_SWITCH: 'auto'}), 4)
         with mock.patch.object(os, 'cpu_count', return_value=1):
+            self.assertEqual(milestone.gz_threads({}), 1)
             self.assertEqual(milestone.gz_threads({milestone.GZ_THREADS_SWITCH: 'auto'}), 1)
 
 

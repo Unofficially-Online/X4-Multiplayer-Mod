@@ -1188,11 +1188,72 @@ def milestone_session(kit, milestone, players, open_slots=(), progress=None, log
 PREPARING = {}
 PREPARING_LOCK = threading.Lock()
 AHEAD_FORMS = {}
+AHEAD_PACKS = {}              # str(Path(snapshot).resolve()) -> savepack.PackJob (pre-packed beside the leave)
+AHEAD_PACKS_LOCK = threading.Lock()
+AHEAD_PACKS_MAX = 4
 AHEAD_SWITCH = 'X4MP_PREPARE_AHEAD'   # '0': the continue prepares after the CONTINUE again (a before / after measurement)
 
 
 def ahead_on():
     return os.environ.get(AHEAD_SWITCH, '1').strip() != '0'
+
+
+def start_pack_ahead(files, pack_dir, preset=None, base=None, log=print):
+    """Start packing `files.snapshot` with savepack.PackJob right after prepare_ahead finishes so packing overlaps
+    X4's leave to the start menu. Returns the PackJob or None when packing is not wanted."""
+    from . import nethost, savepack
+    try:
+        snap = Path(files.snapshot).resolve()
+        size = snap.stat().st_size
+    except (OSError, TypeError, AttributeError):
+        return None
+    if not nethost.pack_wanted(size):
+        return None
+    key = str(snap)
+    with AHEAD_PACKS_LOCK:
+        existing = AHEAD_PACKS.get(key)
+        if existing is not None and not existing.stopped:
+            return existing
+        if len(AHEAD_PACKS) >= AHEAD_PACKS_MAX:
+            oldest_key = next(iter(AHEAD_PACKS))
+            old_job = AHEAD_PACKS.pop(oldest_key)
+            old_job.stop()
+        folder = Path(pack_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f'ahead-{str(getattr(files, "sha256", "") or "save")[:16]}.pack'
+        eff_preset = savepack.XZ_PRESET if preset is None else preset
+        job_kw = {'preset': eff_preset}
+        if base is not None:
+            job_kw['base'] = base
+        job = savepack.PackJob(snap, dest, **job_kw)
+        AHEAD_PACKS[key] = job
+    log(f'resync: packing the continued save ahead for upload ({size / (1 << 20):.1f} MiB, beside the leave)')
+    return job
+
+
+def take_pack_ahead(snapshot):
+    """Claim a pre-started savepack.PackJob for `snapshot` (if any), removing it from AHEAD_PACKS."""
+    try:
+        key = str(Path(snapshot).resolve())
+    except (OSError, TypeError):
+        return None
+    with AHEAD_PACKS_LOCK:
+        job = AHEAD_PACKS.pop(key, None)
+    if job is not None and job.stopped:
+        return None
+    return job
+
+
+def drop_packs_ahead():
+    """Stop and clean up any unclaimed pre-started PackJobs (called when the launcher ends)."""
+    with AHEAD_PACKS_LOCK:
+        jobs = list(AHEAD_PACKS.values())
+        AHEAD_PACKS.clear()
+    for job in jobs:
+        try:
+            job.stop()
+        except Exception:   # noqa: BLE001
+            pass
 
 
 class preparing:
@@ -1222,17 +1283,23 @@ class preparing:
         return False
 
 
-def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading.Thread):
-    """The session a resync's CONTINUE will ask for (milestone_session with the saved players, no drop-in slots, no new
-    players), made now in a thread. Returns the thread; a failure is only logged (the CONTINUE then makes it itself and
-    says why)."""
+def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading.Thread,
+                  open_slots=(), pack_dir=None, base_save=None):
+    """The session a resync's CONTINUE will ask for (milestone_session with the saved players and any open slots),
+    made now in a thread; when `pack_dir` is provided (master games), also kicks off savepack.PackJob immediately
+    so both prepare and pack overlap X4's leave to the start menu. Returns the thread; a failure is only logged
+    (the CONTINUE then makes it itself and says why)."""
+    opened = tuple(sorted(int(k) for k in (open_slots or ())))
+
     def run():
         began = time.monotonic()
         try:
-            milestone_session(kit, milestone, players, (), None, log, game=game, ahead=True)
+            files = milestone_session(kit, milestone, players, opened, None, log, game=game, ahead=True)
             log(f'resync: the continued game was prepared ahead in {time.monotonic() - began:.1f} s')
             from . import rejoin
             rejoin.resync_step(log, 'prepared')
+            if pack_dir is not None and files is not None:
+                start_pack_ahead(files, pack_dir, base=None if opened else base_save, log=log)
         except (KitError, OSError, ValueError, SystemExit) as error:
             log(f'resync: the continued game was not prepared ahead ({error}): the continue makes it')
     worker = start(target=run, name='netkit-prepare-ahead', daemon=True)

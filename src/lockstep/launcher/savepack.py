@@ -44,6 +44,8 @@ DELTA_OPS_MAX = 256 << 20            # sanity cap on decompressed delta opcode s
 DELTA_MAX_LIT_RATIO = 0.65           # abort delta early and fall back to full pack if >65% of XML is literal bytes
 DELTA_MAX_PACK_RATIO = 0.35          # for saves >= 1 MiB: only ship delta when it beats full XZ (~40-44% of gz)
 DELTA_SMALL_PACK_RATIO = 0.75        # for tiny test saves (< 1 MiB) where fixed header overhead matters
+PARALLEL_PIECE = 4 << 20             # milestone._ParallelGzip piece size (Z_SYNC_FLUSH with 32 KiB sliding dictionary)
+PARALLEL_PIECE_MAX = 64 << 20
 GZIP_MAGIC = b'\x1f\x8b'
 _COPY_STRUCT = struct.Struct('<BqQ')
 _INS_STRUCT = struct.Struct('<BQ')
@@ -123,6 +125,49 @@ def deflater(level):
     return zlib.compressobj(level, zlib.DEFLATED, -zlib.MAX_WBITS, zlib.DEF_MEM_LEVEL, zlib.Z_DEFAULT_STRATEGY)
 
 
+def parallel_deflate_piece(data, prior, level, last):
+    """Deflate one piece of milestone._ParallelGzip (primed with the 32 KiB before it, Z_SYNC_FLUSH / Z_FINISH)."""
+    c = zlib.compressobj(level, zlib.DEFLATED, -zlib.MAX_WBITS, zlib.DEF_MEM_LEVEL, zlib.Z_DEFAULT_STRATEGY,
+                         *((prior,) if prior else ()))
+    return c.compress(data) + c.flush(zlib.Z_FINISH if last else zlib.Z_SYNC_FLUSH)
+
+
+class _ParallelDeflatePipe:
+    """XML in -> parallel-gzip deflate pieces in strict order via ThreadPoolExecutor (for pack verify and unpack)."""
+
+    def __init__(self, level, piece, emit, threads=None):
+        self.level, self.piece, self.emit = level, piece, emit
+        self.threads = threads or pack_threads()
+        self.pool = ThreadPoolExecutor(self.threads, thread_name_prefix='save-pack-gz', initializer=lower_this_thread)
+        self.held = bytearray()
+        self.prior = b''
+        self.pending = deque()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        return False
+
+    def _submit(self, data, last):
+        self.pending.append(self.pool.submit(parallel_deflate_piece, data, self.prior, self.level, last))
+        self.prior = data[-32768:]
+        while len(self.pending) > (0 if last else self.threads * 2):
+            self.emit(self.pending.popleft().result())
+
+    def add(self, data):
+        self.held += data
+        while len(self.held) >= self.piece:
+            chunk = bytes(self.held[:self.piece])
+            del self.held[:self.piece]
+            self._submit(chunk, False)
+
+    def close(self):
+        self._submit(bytes(self.held), True)
+        self.held = bytearray()
+
+
 class Blocks:
     """Bytes in, fixed CHUNK blocks out to fn (the last block on close): the deflater sees the same blocks on both sides."""
 
@@ -176,28 +221,45 @@ class Same:
         return self.equal and not self.ours and not self.again
 
 
-def pick_level(path, head_len, xfl):
-    """The deflate level whose output starts like the file's deflate stream (over the first PROBE_BYTES of XML), or None."""
+def pick_deflate(path, head_len, xfl, parallel_piece=None):
+    """(level, piece): the deflate level (and 0 for single-stream, or piece bytes for milestone._ParallelGzip) whose
+    output starts like the file's deflate stream over the first PROBE_BYTES of XML, or (None, 0)."""
+    if parallel_piece is None:
+        parallel_piece = PARALLEL_PIECE
+    probe = max(PROBE_BYTES, (parallel_piece + (64 << 10)) if parallel_piece else 0)
     inflater = zlib.decompressobj(-zlib.MAX_WBITS)
     deflate_bytes = bytearray()
     xml = bytearray()
     with open(path, 'rb') as handle:
         handle.seek(head_len)
-        while len(xml) < PROBE_BYTES and not inflater.eof:
+        while len(xml) < probe and not inflater.eof:
             block = handle.read(CHUNK)
             if not block:
                 break
             deflate_bytes += block
-            xml += inflater.decompress(block, PROBE_BYTES - len(xml))
-            while inflater.unconsumed_tail and len(xml) < PROBE_BYTES:
-                xml += inflater.decompress(inflater.unconsumed_tail, PROBE_BYTES - len(xml))
+            xml += inflater.decompress(block, probe - len(xml))
+            while inflater.unconsumed_tail and len(xml) < probe:
+                xml += inflater.decompress(inflater.unconsumed_tail, probe - len(xml))
+    # Check parallel-piece (Z_SYNC_FLUSH at parallel_piece) BEFORE single-stream: single-stream's prefix before the
+    # sync flush is identical to piece 0, whereas piece 0 + Z_SYNC_FLUSH only matches a true _ParallelGzip stream.
+    if parallel_piece and len(xml) > parallel_piece:
+        first = bytes(xml[:parallel_piece])
+        for level in candidate_levels(xfl):
+            out = parallel_deflate_piece(first, b'', level, False)
+            if out and deflate_bytes.startswith(out):
+                return level, parallel_piece
     whole = len(xml) - len(xml) % CHUNK
     for level in candidate_levels(xfl):
         packer = deflater(level)
         out = b''.join(packer.compress(bytes(xml[start:start + CHUNK])) for start in range(0, whole, CHUNK))
         if out and deflate_bytes.startswith(out):
-            return level
-    return None if whole else candidate_levels(xfl)[0]   # a save this small: the whole pass decides
+            return level, 0
+    return (None, 0) if whole else (candidate_levels(xfl)[0], 0)   # a save this small: the whole pass decides
+
+
+def pick_level(path, head_len, xfl):
+    """The deflate level whose output starts like the file's deflate stream (over the first PROBE_BYTES of XML), or None."""
+    return pick_deflate(path, head_len, xfl)[0]
 
 
 def _write_header_inplace_or_move(out, part, body_at, text):
@@ -221,13 +283,12 @@ def pack(source, dest, progress=None, check=None, preset=None):
         start = handle.read(HEADER_MAX)
     head_len = gzip_head_length(start)
     head = start[:head_len]
-    level = pick_level(source, head_len, head[8])
+    level, piece = pick_deflate(source, head_len, head[8])
     if level is None:
         raise PackError('the session save was not written by this launcher\'s gzip (its deflate stream is another one)')
     digest = hashlib.sha256(head)
     xml_digest = hashlib.sha256()
     inflater = zlib.decompressobj(-zlib.MAX_WBITS)
-    again = deflater(level)
     same = Same()
     part = dest.with_name(dest.name + '.part')
     xml_size = 0
@@ -238,26 +299,40 @@ def pack(source, dest, progress=None, check=None, preset=None):
 
     def _verify_worker():
         lower_this_thread()
-        blocks = Blocks(lambda block: same.add_again(again.compress(block)))
+        if piece:
+            pipe_ctx = _ParallelDeflatePipe(level, piece, same.add_again)
+            again = None
+            blocks = None
+        else:
+            pipe_ctx = _NullCtx()
+            again = deflater(level)
+            blocks = Blocks(lambda block: same.add_again(again.compress(block)))
         try:
-            while True:
-                item = verify_q.get()
-                if item is None:
-                    break
-                ours_chunk, xml_chunk = item
-                if ours_chunk:
-                    same.add_ours(ours_chunk)
-                if xml_chunk:
-                    xml_digest.update(xml_chunk)
-                    blocks.add(xml_chunk)
-                if not same.equal:
-                    verify_abort.set()
-                    break
-            if same.equal and not verify_abort.is_set():
-                blocks.close()
-                same.add_again(again.flush())
-                if not same.equal:
-                    verify_abort.set()
+            with pipe_ctx as par:
+                while True:
+                    item = verify_q.get()
+                    if item is None:
+                        break
+                    ours_chunk, xml_chunk = item
+                    if ours_chunk:
+                        same.add_ours(ours_chunk)
+                    if xml_chunk:
+                        xml_digest.update(xml_chunk)
+                        if par is not None:
+                            par.add(xml_chunk)
+                        else:
+                            blocks.add(xml_chunk)
+                    if not same.equal:
+                        verify_abort.set()
+                        break
+                if same.equal and not verify_abort.is_set():
+                    if par is not None:
+                        par.close()
+                    else:
+                        blocks.close()
+                        same.add_again(again.flush())
+                    if not same.equal:
+                        verify_abort.set()
         except BaseException as err:   # noqa: BLE001
             verify_err[0] = err
             verify_abort.set()
@@ -332,6 +407,8 @@ def pack(source, dest, progress=None, check=None, preset=None):
                       'level': level, 'chunk': CHUNK, 'zlib': zlib.ZLIB_RUNTIME_VERSION, 'packer': 'xz',
                       'streams': list(xz.lengths),
                       'head': head.hex(), 'tail': tail.hex()}
+            if piece:
+                header['piece'] = piece
             text = json.dumps(header, sort_keys=True).encode('ascii')
             if len(text) > HEADER_MAX:
                 raise PackError('the session save\'s gzip header is too long to pack')
@@ -373,6 +450,7 @@ class _InflatedXml:
         self.head = b''
         self.tail = b''
         self.level = 0
+        self.piece = 0
 
     def __enter__(self):
         try:
@@ -387,22 +465,33 @@ class _InflatedXml:
             raise self.error_cls(str(error)) from None
         self.head = start[:head_len]
         if self.verify_deflate:
-            level = pick_level(self.path, head_len, self.head[8])
+            level, piece = pick_deflate(self.path, head_len, self.head[8])
             if level is None:
                 raise self.error_cls('the session save was not written by this launcher\'s gzip (its deflate stream is another one)')
             self.level = level
+            self.piece = piece
         digest = hashlib.sha256(self.head)
         xml_digest = hashlib.sha256()
         inflater = zlib.decompressobj(-zlib.MAX_WBITS)
-        again = deflater(self.level) if self.verify_deflate else None
         same = Same() if self.verify_deflate else None
-        blocks = Blocks(lambda block: same.add_again(again.compress(block))) if self.verify_deflate else None
+        if self.verify_deflate and self.piece:
+            pipe_ctx = _ParallelDeflatePipe(self.level, self.piece, same.add_again)
+            again = None
+            blocks = None
+        elif self.verify_deflate:
+            pipe_ctx = _NullCtx()
+            again = deflater(self.level)
+            blocks = Blocks(lambda block: same.add_again(again.compress(block)))
+        else:
+            pipe_ctx = _NullCtx()
+            again = None
+            blocks = None
         mem = bytearray()
         tmp = None
         tail = b''
         xml_size = 0
         try:
-            with open(self.path, 'rb') as handle:
+            with open(self.path, 'rb') as handle, pipe_ctx as par:
                 handle.seek(head_len)
                 while True:
                     if self.check:
@@ -424,7 +513,11 @@ class _InflatedXml:
                     if xml:
                         xml_size += len(xml)
                         xml_digest.update(xml)
-                        if blocks is not None:
+                        if par is not None:
+                            par.add(xml)
+                            if not same.equal:
+                                break
+                        elif blocks is not None:
                             blocks.add(xml)
                             if not same.equal:
                                 break
@@ -436,12 +529,14 @@ class _InflatedXml:
                             tmp.write(xml)
                         else:
                             mem += xml
-            if same is not None:
-                if same.equal:
-                    blocks.close()
-                    same.add_again(again.flush())
-                if not same.equal:
-                    raise self.error_cls('the session save cannot be written again byte for byte here (another writer or zlib)')
+                if same is not None and same.equal:
+                    if par is not None:
+                        par.close()
+                    else:
+                        blocks.close()
+                        same.add_again(again.flush())
+            if same is not None and not same.equal:
+                raise self.error_cls('the session save cannot be written again byte for byte here (another writer or zlib)')
             if not inflater.eof:
                 raise self.error_cls('the session save is cut short (its gzip stream does not end)')
             if len(tail) != 8:
@@ -709,6 +804,8 @@ def pack_delta(source, base, dest, progress=None, check=None, preset=None, max_l
                         'head': new_ctx.head.hex(),
                         'tail': new_ctx.tail.hex(),
                     }
+                    if new_ctx.piece:
+                        header['piece'] = new_ctx.piece
                     text = json.dumps(header, sort_keys=True).encode('ascii')
                     if len(text) > HEADER_MAX:
                         raise PackError('the session save\'s gzip header is too long to pack')
@@ -734,6 +831,14 @@ def pack_delta(source, base, dest, progress=None, check=None, preset=None, max_l
         raise PackError(f'the delta session save could not be written ({error.__class__.__name__}: {error})') from None
     finally:
         part.unlink(missing_ok=True)
+
+
+class _NullCtx:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *exc):
+        return False
 
 
 def pack_threads():
@@ -918,15 +1023,16 @@ def read_header(handle):
         raise PackError('the session save is packed in a way this launcher does not know (another release?)')
     try:
         level, chunk = int(header['level']), int(header['chunk'])
+        piece = int(header.get('piece') or 0)
         head, tail = bytes.fromhex(header['head']), bytes.fromhex(header['tail'])
         size, xml_size, sha = int(header['size']), int(header['xml_size']), str(header['sha256'])
     except (KeyError, TypeError, ValueError):
         raise PackError('the packed session save\'s header is damaged') from None
-    if not 1 <= level <= 9 or chunk != CHUNK or len(tail) != 8 or len(sha) != 64:
+    if not 1 <= level <= 9 or chunk != CHUNK or not (0 <= piece <= PARALLEL_PIECE_MAX) or len(tail) != 8 or len(sha) != 64:
         raise PackError('the session save is packed in a way this launcher does not know (another release?)')
     if not (0 <= size <= SIZE_MAX and 0 <= xml_size <= SIZE_MAX):
         raise PackError('the session save is packed in a way this launcher does not know (another release?)')
-    out = {'level': level, 'head': head, 'tail': tail, 'size': size, 'xml_size': xml_size, 'sha256': sha,
+    out = {'level': level, 'piece': piece, 'head': head, 'tail': tail, 'size': size, 'xml_size': xml_size, 'sha256': sha,
            'xml_sha256': str(header.get('xml_sha256') or ''),
            'zlib': str(header.get('zlib') or ''), 'format': header['format'], 'streams': stream_lengths(header)}
     if header['format'] == DELTA_FORMAT:
@@ -973,29 +1079,43 @@ def unpack(source, dest, expect_sha=None, progress=None, check=None, allow_other
             xml_digest = hashlib.sha256()
             xml_crc = 0
             out.write(header['head'])
-            packer = deflater(header['level'])
+            piece = int(header.get('piece') or 0)
 
-            def put(block):
-                nonlocal xml_crc
-                xml_crc = zlib.crc32(block, xml_crc)
-                xml_digest.update(block)
-                data = packer.compress(block)
+            def emit_deflated(data):
                 if data:
                     digest.update(data)
                     out.write(data)
-            blocks = Blocks(put)
-            if header['streams'] is not None:   # format 2: the streams decoded on threads, deflated here in order
-                xml_size = unpack_streams(handle, header, blocks, total, progress, check)
-                if handle.read(1):
-                    raise PackError('the packed session save has bytes after its end')
+
+            if piece:
+                par_ctx = _ParallelDeflatePipe(header['level'], piece, emit_deflated)
+                packer = None
             else:
-                xml_size = unpack_one_pass(handle, header, blocks, total, progress, check)
-            if xml_size != header['xml_size']:
-                raise PackError('the packed session save is cut short')
-            blocks.close()
-            put_end = packer.flush()
-            digest.update(put_end)
-            out.write(put_end)
+                par_ctx = _NullCtx()
+                packer = deflater(header['level'])
+
+            with par_ctx as par:
+                def put(block):
+                    nonlocal xml_crc
+                    xml_crc = zlib.crc32(block, xml_crc)
+                    xml_digest.update(block)
+                    if par is not None:
+                        par.add(block)
+                    else:
+                        emit_deflated(packer.compress(block))
+                blocks = Blocks(put)
+                if header['streams'] is not None:   # format 2: the streams decoded on threads, deflated here in order
+                    xml_size = unpack_streams(handle, header, blocks, total, progress, check)
+                    if handle.read(1):
+                        raise PackError('the packed session save has bytes after its end')
+                else:
+                    xml_size = unpack_one_pass(handle, header, blocks, total, progress, check)
+                if xml_size != header['xml_size']:
+                    raise PackError('the packed session save is cut short')
+                blocks.close()
+                if par is not None:
+                    par.close()
+                else:
+                    emit_deflated(packer.flush())
             digest.update(header['tail'])
             out.write(header['tail'])
             size = out.tell()
@@ -1163,79 +1283,93 @@ def unpack_delta(source, base, dest, expect_sha=None, progress=None, check=None,
                     xml_digest = hashlib.sha256()
                     xml_crc = 0
                     out.write(header['head'])
-                    packer = deflater(header['level'])
+                    piece = int(header.get('piece') or 0)
 
-                    def put(block):
-                        nonlocal xml_crc
-                        xml_crc = zlib.crc32(block, xml_crc)
-                        xml_digest.update(block)
-                        data = packer.compress(block)
+                    def emit_deflated(data):
                         if data:
                             digest.update(data)
                             out.write(data)
 
-                    blocks = Blocks(put)
-                    i = 0
-                    ops_len = len(ops_raw)
-                    lpos = 0
-                    llen = len(lits)
-                    blen = base_xml.xml_size
-                    prev_end = 0
-                    xml_size = 0
-                    unpack_copy = _UNPACK_COPY.unpack_from
-                    unpack_ins = _UNPACK_INS.unpack_from
-                    target_xml = header['xml_size']
-                    step_count = 0
-                    while i < ops_len:
-                        step_count += 1
-                        if check and (step_count & 0x3FF) == 0:
-                            check()
-                        op = ops_raw[i]
-                        if op == 0:
-                            if i + 17 > ops_len:
-                                raise PackError('the delta opcode stream is cut short')
-                            rel, length = unpack_copy(ops_raw, i + 1)
-                            i += 17
-                            bpos = prev_end + rel
-                            if bpos < 0 or length < 0 or bpos + length > blen:
-                                raise PackError('the delta copy range is out of bounds')
-                            xml_size += length
-                            if xml_size > target_xml:
-                                raise PackError('the delta session save holds more than its header says')
-                            pos = bpos
-                            end = bpos + length
-                            while pos < end:
-                                step = min(CHUNK, end - pos)
-                                blocks.add(bv[pos:pos + step])
-                                pos += step
-                            prev_end = end
-                        elif op == 1:
-                            if i + 9 > ops_len:
-                                raise PackError('the delta opcode stream is cut short')
-                            (length,) = unpack_ins(ops_raw, i + 1)
-                            i += 9
-                            if length < 0 or lpos + length > llen:
-                                raise PackError('the delta literal range is out of bounds')
-                            xml_size += length
-                            if xml_size > target_xml:
-                                raise PackError('the delta session save holds more than its header says')
-                            pos = lpos
-                            end = lpos + length
-                            while pos < end:
-                                step = min(CHUNK, end - pos)
-                                blocks.add(lv[pos:pos + step])
-                                pos += step
-                            lpos = end
+                    if piece:
+                        par_ctx = _ParallelDeflatePipe(header['level'], piece, emit_deflated)
+                        packer = None
+                    else:
+                        par_ctx = _NullCtx()
+                        packer = deflater(header['level'])
+
+                    with par_ctx as par:
+                        def put(block):
+                            nonlocal xml_crc
+                            xml_crc = zlib.crc32(block, xml_crc)
+                            xml_digest.update(block)
+                            if par is not None:
+                                par.add(block)
+                            else:
+                                emit_deflated(packer.compress(block))
+
+                        blocks = Blocks(put)
+                        i = 0
+                        ops_len = len(ops_raw)
+                        lpos = 0
+                        llen = len(lits)
+                        blen = base_xml.xml_size
+                        prev_end = 0
+                        xml_size = 0
+                        unpack_copy = _UNPACK_COPY.unpack_from
+                        unpack_ins = _UNPACK_INS.unpack_from
+                        target_xml = header['xml_size']
+                        step_count = 0
+                        while i < ops_len:
+                            step_count += 1
+                            if check and (step_count & 0x3FF) == 0:
+                                check()
+                            op = ops_raw[i]
+                            if op == 0:
+                                if i + 17 > ops_len:
+                                    raise PackError('the delta opcode stream is cut short')
+                                rel, length = unpack_copy(ops_raw, i + 1)
+                                i += 17
+                                bpos = prev_end + rel
+                                if bpos < 0 or length < 0 or bpos + length > blen:
+                                    raise PackError('the delta copy range is out of bounds')
+                                xml_size += length
+                                if xml_size > target_xml:
+                                    raise PackError('the delta session save holds more than its header says')
+                                pos = bpos
+                                end = bpos + length
+                                while pos < end:
+                                    step = min(CHUNK, end - pos)
+                                    blocks.add(bv[pos:pos + step])
+                                    pos += step
+                                prev_end = end
+                            elif op == 1:
+                                if i + 9 > ops_len:
+                                    raise PackError('the delta opcode stream is cut short')
+                                (length,) = unpack_ins(ops_raw, i + 1)
+                                i += 9
+                                if length < 0 or lpos + length > llen:
+                                    raise PackError('the delta literal range is out of bounds')
+                                xml_size += length
+                                if xml_size > target_xml:
+                                    raise PackError('the delta session save holds more than its header says')
+                                pos = lpos
+                                end = lpos + length
+                                while pos < end:
+                                    step = min(CHUNK, end - pos)
+                                    blocks.add(lv[pos:pos + step])
+                                    pos += step
+                                lpos = end
+                            else:
+                                raise PackError('the delta opcode stream is damaged')
+                            if progress and target_xml and (step_count & 0xFF) == 0:
+                                progress(0.25 + 0.70 * min(1.0, xml_size / target_xml))
+                        if lpos != llen or xml_size != target_xml:
+                            raise PackError('the delta session save is cut short')
+                        blocks.close()
+                        if par is not None:
+                            par.close()
                         else:
-                            raise PackError('the delta opcode stream is damaged')
-                        if progress and target_xml and (step_count & 0xFF) == 0:
-                            progress(0.25 + 0.70 * min(1.0, xml_size / target_xml))
-                    if lpos != llen or xml_size != target_xml:
-                        raise PackError('the delta session save is cut short')
-                    blocks.close()
-                    put_end = packer.flush()
-                    digest.update(put_end)
-                    out.write(put_end)
+                            emit_deflated(packer.flush())
                     digest.update(header['tail'])
                     out.write(header['tail'])
                     size = out.tell()

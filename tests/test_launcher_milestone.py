@@ -1408,6 +1408,68 @@ class HostTests(unittest.TestCase):
             self.assertEqual((calls[0], files.players, files.snapshot.name), (3, 2, 'session-save.xml.gz'))
             self.assertNotIn('.new-', files.overlay.parent.name)
 
+    def test_fused_single_pass_skips_second_save_look_and_hashes_on_the_fly(self):
+        """Fused _LookTap extracts header + places + components + FOOT_SCRIPT during the single reference scan
+        (0 save_look.look calls), gz_writer hashes the output save on the fly (matching sha256_file), and when
+        subprocess.run is unpatched build_play_overlay.main runs in-process with --snapshot-sha."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save = root / f'{NAME}.xml.gz'
+            with gzip.open(save, 'wb') as f:
+                f.write(save_text(2).encode())
+            body = save.read_bytes()
+            sidecar = {
+                'format': 'X4LAN_MILESTONE_SAVE_1',
+                'name': NAME,
+                'kind': 'milestone',
+                'tick': 540,
+                'file': save.name,
+                'bytes': len(body),
+                'sha256': hashlib.sha256(body).hexdigest(),
+                'prepared': True,
+                'session': json.loads(json.dumps(FIRST)),
+                'recipe': dict(RECIPE),
+                'slots': {
+                    '1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
+                    '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': []},
+                },
+            }
+            (root / f'{NAME}.json').write_text(json.dumps(sidecar), encoding='utf-8')
+            dll = root / 'gate.dll'
+            dll.write_bytes(b'gate')
+            out = root / 'out'
+            logs = []
+            bpo, _, _, _ = milestone.tools()
+            import native_gate_save_look as look_mod
+            look_calls = []
+            real_look = look_mod.look
+
+            def spy_look(*args, **kwargs):
+                look_calls.append(args)
+                return real_look(*args, **kwargs)
+
+            seen_argv = []
+
+            def fake_bpo_main(argv):
+                seen_argv.append(list(argv))
+                ov = Path(argv[argv.index('--out') + 1])
+                ov.mkdir(parents=True, exist_ok=True)
+                (ov / 'play-recipe.json').write_text('{}', encoding='utf-8')
+                return 0
+
+            with mock.patch.object(look_mod, 'look', side_effect=spy_look), \
+                 mock.patch.object(bpo, 'main', side_effect=fake_bpo_main):
+                result = milestone.prepare(milestone.ContinueOptions(milestone=save, gate_dll=dll, out=out), log=logs.append)
+            self.assertEqual(result['outcome'], 'ready')
+            self.assertEqual(look_calls, [])
+            out_save = out / milestone.SESSION_SAVE
+            sess = json.loads((out / 'session.json').read_text(encoding='utf-8'))
+            self.assertEqual(sess['snapshot']['sha256'], netkit.sha256_file(out_save))
+            self.assertEqual(sess['snapshot']['bytes'], out_save.stat().st_size)
+            self.assertEqual(len(seen_argv), 1)
+            self.assertIn('--snapshot-sha', seen_argv[0])
+            self.assertEqual(seen_argv[0][seen_argv[0].index('--snapshot-sha') + 1], sess['snapshot']['sha256'])
+
 
 if __name__ == '__main__':
     unittest.main()

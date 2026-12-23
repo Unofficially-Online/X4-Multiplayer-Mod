@@ -216,15 +216,16 @@ def fast_on(environ=None):
     return str(environ.get(FAST_SWITCH, '')).strip() != '0' and spans_on(environ)   # unset (or empty) = on
 
 
-def scan(save, objects, spans=None, fast=None):
+def scan(save, objects, spans=None, fast=None, look=None):
     """One streaming pass over a save (X4 writes one element per line). objects: {saved number: (slot, kind)}. spans:
     the wider C-speed passes (SPANS_SWITCH; None: the switch decides); the same Scan either way. fast: the pass of
-    native_gate_refs_fast (None: FAST_SWITCH, when spans is not given): the same answers; s.how says which it was."""
+    native_gate_refs_fast (None: FAST_SWITCH, when spans is not given): the same answers; s.how says which it was.
+    look: optional {'ids': iterable of saved ints, 'script': MD script name or None} fused into the fast pass."""
     how = 'line by line'
     if fast or (fast is None and spans is None and fast_on()):
         import native_gate_refs_fast
         try:
-            return native_gate_refs_fast.scan(save, objects, sys.modules[__name__])
+            return native_gate_refs_fast.scan(save, objects, sys.modules[__name__], look=look)
         except native_gate_refs_fast.Other as error:
             how += f' ({error})'
     s, hits, children = Scan(), {}, {}
@@ -237,13 +238,13 @@ def scan(save, objects, spans=None, fast=None):
     return s
 
 
-def read_lines(s, objects, lines, hits, children, spans=True, in_md=False):
+def read_lines(s, objects, lines, hits, children, spans=True, in_md=False, init_script=None, init_cues=None):
     """The line loop of scan: what the lines say goes into s, hits and children. lines(skip) -> (number, line) ...; skip()
     names what begins the next line the loop needs, or None: every line. in_md: the lines are of the MD."""
     idle, ai_idle, md_idle, md_out = (IDLE_SPANS, AI_SPANS, MD_SPANS, MD_SPANS_OUT) if spans else \
         (IDLE_STARTS, AI_STARTS, None, None)
     pool, ref, index, key = None, None, 0, None
-    script, cues = None, []
+    script, cues = init_script, list(init_cues) if init_cues else []
     in_vars = None                    # 'cue', 'md' or None
     ai_script, ai_entity, ai_rows, ai_target = None, None, [], None
     mission = None

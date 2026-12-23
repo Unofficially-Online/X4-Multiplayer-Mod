@@ -7,6 +7,7 @@ its own relay, so the old code was not kept), and waited there until their time 
 nothing of them in its new game, started alone after rejoin.START_AFTER_S.
 
 Real sockets on this PC (the host's lobbies on loopback), fakes of the master (tests/netplay_fakes.py); no X4 runs."""
+import json
 import socket
 import sys
 import tempfile
@@ -376,6 +377,160 @@ class RelayPathJoinerFindsTheContinuedGame(unittest.TestCase):
             found = job.look_up(Master(), OLD_CODE, None, None)
         self.assertEqual(found['game_id'], NEW_ID)
         self.assertEqual(len(slept), 2)                     # not found, then the old game: asked again twice
+
+
+class ResyncRestartAndPreUploadOverlapTests(unittest.TestCase):
+    """Phase 2 overlap: /restart invokes prepare_ahead, early_pack reuses pack-ahead, and PreUpload overlaps
+    create_game + upload with X4 returning to the start menu (and cleans up cleanly on mismatch/cancel)."""
+
+    def tearDown(self):
+        from lockstep.launcher import netkeep, netkit
+        nethost.cancel_pre_upload()
+        netkit.drop_packs_ahead()
+        netkeep.drop_all()
+
+    def test_restart_phase_invokes_on_saved_prepare_ahead_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            saved_entry = {'id': 'r1', 'save': run / 'save.xml.gz', 'players': 2, 'label': 't100', 'tick': 100}
+            seen = []
+            watch = rejoin.Watch('host', run, time.time(), log=lambda *_: None, tell=lambda w: True,
+                                 where=lambda: '2:-:-:-', own_relay=True, on_saved=seen.append)
+            watch.phase = 'restart'
+            watch.since = time.time() - rejoin.RESTART_TELL_S - 1
+            watch.saved = saved_entry
+            watch.poll()
+            watch.poll()
+            self.assertEqual(seen, [saved_entry])
+
+    def test_early_pack_reuses_pack_ahead_and_skips_when_pre_upload_covers(self):
+        from lockstep.launcher import netkit
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / 'session-save.xml.gz'
+            snap.write_bytes(b'x' * 128)
+            files = types.SimpleNamespace(snapshot=snap, sha256='12' * 32)
+            ended = []
+            logs = []
+            job = nethost.HostJob.__new__(nethost.HostJob)
+            cfg = types.SimpleNamespace(master_url='http://example.invalid', rejoin={'game_id': OLD_ID})
+            job.flow = types.SimpleNamespace(config=cfg, log=logs.append,
+                                             backend=types.SimpleNamespace(work_folder=lambda: Path(tmp) / 'work'))
+            job.on_end = ended.append
+
+            class FakePackJob:
+                def __init__(self, source, destination, preset=None):
+                    self.source = Path(source)
+                    self.destination = Path(destination)
+                    self.stopped = False
+
+                def stop(self):
+                    self.stopped = True
+
+            with mock.patch.object(nethost, 'pack_wanted', return_value=True), \
+                 mock.patch('lockstep.launcher.savepack.PackJob', FakePackJob):
+                ahead = netkit.start_pack_ahead(files, Path(tmp) / 'up', log=lambda *_: None)
+                got = job.early_pack(files)
+            self.assertIs(got, ahead)
+            self.assertEqual(ended, [ahead.stop])
+            self.assertTrue(any('reusing the continued save pack started ahead' in l for l in logs))
+
+            # When an active PreUpload already covers this snapshot, early_pack skips redundant packing
+            fake_pre = types.SimpleNamespace(
+                cancelled=threading.Event(), done=threading.Event(), ok=False,
+                snapshot_key=str(snap.resolve()), cancel=lambda: None,
+            )
+            with nethost._PRE_UPLOAD_LOCK:
+                nethost._PRE_UPLOAD[0] = fake_pre
+            self.assertIsNone(job.early_pack(files))
+
+    def test_pre_upload_overlaps_and_claims_on_match_and_deletes_on_mismatch(self):
+        from lockstep.launcher import netkeep, netkit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dll = root / 'gate.dll'
+            dll.write_bytes(b'dll')
+            save = root / 'session-save.xml.gz'
+            save.write_bytes(b'gz-data')
+            overlay = root / 'overlay'
+            overlay.mkdir()
+            recipe = {'players': 2, 'mode': 'coop', 'open': [], 'minutes': 0,
+                      'session': {'base_start': 'x4ep1_gamestart_discover', 'snapshot': {'path': str(save)}}}
+            (overlay / 'play-recipe.json').write_text(json.dumps(recipe), encoding='utf-8')
+            files = netkit.SessionFiles(overlay=overlay, snapshot=save, recipe=recipe,
+                                        players=2, sha256=netkit.sha256_file(save))
+            kit = types.SimpleNamespace(gate_dll=dll, sessions=root / 'sessions', release='0.29.0', kind='checkout')
+            config = netplay.FlowConfig(kit=kit, release='0.29.0', master_url='http://example.invalid',
+                                        port=47200, rejoin={'game_id': OLD_ID, 'secret': 's' * 32})
+            saved = {'save': save, 'players': 2, 'game_name': 'Friday', 'names': {1: 'Host', 2: 'Wing'}}
+            req = netplay.parse_request('CONTINUE|0|0123456789abcdef|Friday|slot=1')
+            self.assertIsNotNone(req)
+
+            created_calls = []
+            uploaded_files = []
+            deleted_calls = []
+
+            class FakeMaster:
+                def create_game(self, name, public, release, players_max, save_sha256, continues=None, **kw):
+                    created_calls.append((name, public, players_max, save_sha256, continues))
+                    return {'game_id': NEW_ID, 'code': OLD_CODE, 'secret': 'a' * 32, 'host_ticket': 'b' * 32}
+
+                def upload(self, game_id, secret, name, path):
+                    uploaded_files.append((game_id, name, Path(path).stat().st_size))
+
+                def heartbeat(self, game_id, auth, tick=0, state='lobby'):
+                    pass
+
+                def delete(self, game_id, secret):
+                    deleted_calls.append((game_id, secret))
+
+            master = FakeMaster()
+            kept = netkeep.Kept((47200, 47200), None, None, lambda m: None,
+                                reach={'tcp': True, 'udp': True, 'ip': '1.2.3.4'},
+                                echo=(True, 12), pings={'eu': 20})
+            netkeep.park(kept)
+
+            logs = []
+            with mock.patch.object(netkit, 'milestone_session', return_value=files), \
+                 mock.patch.object(netkit, 'session_unlimited', lambda k, f, l: f), \
+                 mock.patch.object(nethost.session, 'adaptive_window', return_value=True):
+                pre = nethost.start_pre_upload(
+                    config=config, net={'masterclient': types.SimpleNamespace(MasterError=fakes.MasterError)},
+                    master_fn=lambda: (master, ''), saved=saved, request=req,
+                    rejoin_info={'game_id': OLD_ID, 'secret': 's' * 32},
+                    work_dir=root / 'work', chat_name='Host', log=logs.append,
+                )
+                self.assertTrue(pre.done.wait(5))
+            self.assertTrue(pre.ok, logs)
+            self.assertEqual(len(created_calls), 1)
+            self.assertEqual(created_calls[0][4], {'game_id': OLD_ID, 'secret': 's' * 32})
+            self.assertEqual(sorted(x[1] for x in uploaded_files),
+                             sorted([netkit.SESSION_JSON, netkit.SESSION_SAVE, netkit.RECIPE]))
+            # netkeep must still be parked (peeked, NOT popped!) so Round 2's HostJob reuses it too
+            self.assertIsNotNone(netkeep.peek((47200, 47200)))
+
+            # Claiming with the exact matching key returns pre without deleting the master game
+            match_key = nethost.pre_upload_match_key(files, 'Friday', False, 2, (), False, 1, OLD_ID, True, None)
+            claimed = nethost.take_pre_upload(match_key, log=logs.append)
+            self.assertIs(claimed, pre)
+            self.assertTrue(claimed.claimed)
+            self.assertEqual(deleted_calls, [])
+            if claimed.heartbeat is not None:
+                claimed.heartbeat.stop()
+
+            # Start another PreUpload and claim with a MISMATCHED key (direct changed False): must delete at master
+            with mock.patch.object(netkit, 'milestone_session', return_value=files), \
+                 mock.patch.object(netkit, 'session_unlimited', lambda k, f, l: f), \
+                 mock.patch.object(nethost.session, 'adaptive_window', return_value=True):
+                pre2 = nethost.start_pre_upload(
+                    config=config, net={'masterclient': types.SimpleNamespace(MasterError=fakes.MasterError)},
+                    master_fn=lambda: (master, ''), saved=saved, request=req,
+                    rejoin_info={'game_id': OLD_ID, 'secret': 's' * 32},
+                    work_dir=root / 'work2', chat_name='Host', log=logs.append,
+                )
+                self.assertTrue(pre2.done.wait(5))
+            wrong_key = nethost.pre_upload_match_key(files, 'Friday', False, 2, (), False, 1, OLD_ID, False, None)
+            self.assertIsNone(nethost.take_pre_upload(wrong_key, log=logs.append))
+            self.assertEqual(deleted_calls, [(NEW_ID, 'a' * 32)])
 
 
 if __name__ == '__main__':

@@ -10,9 +10,11 @@ goes on the clipboard; a public game is announced on the LAN with its code (land
 Without a master (none configured, or it does not answer): the LAN lobby, with a long invite code (X4MP-...) for a
 private game, and announced on the LAN for a public one. A joiner downloads the session from this PC's file service.
 """
+import json
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -76,6 +78,8 @@ class HostJob(netplay.Job):
     def run(self):
         legacy = self.request.kind == 'HOST' and self.request.players == 0
         lobby_only_check(self.request, self.config)
+        if not self.resync_round():
+            cancel_pre_upload(self.flow.log)
         if callable(getattr(self.flow, 'log_identity', None)):
             self.flow.log_identity(slot=self.own_slot(), role='host')
         self.saved = None   # CONTINUE: the save the game goes on from (savedgames.entry)
@@ -1351,76 +1355,121 @@ class HostJob(netplay.Job):
         if served is not None:
             self.flow.log(f'netplay: server game: drop-in window asked for players up to '
                           f'{max(served.values()):g} ms (pings {served})')
-        def create():
-            own = self.own_slot()
-            start_field = ({'gamestart': self.base_start} if (pending and getattr(self, 'base_start', ''))
-                           else (game_start_field(files) if not pending else {}))
-            adaptive_flag = (not os.environ.get('X4LS_FIXED_WINDOW')) if pending else session.adaptive_window(files.overlay)
-            extra = {'session_pending': True, 'manifest': manifest} if pending else {}
-            return master.create_game(name, public, self.config.release, total, '' if pending else files.sha256,
-                                      open_slots=opened,
-                                      want='direct' if joinable else 'relay' if (opened and not own_relay) or only else 'auto',
-                                      direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None, lan=lan,
-                                      adaptive=adaptive_flag or served is not None,
-                                      pings=served if served is not None else pings, **start_field,
-                                      **({'slot_keys': self.slot_keys()} if self.slot_keys() else {}),
-                                      **({'host_slot': own} if own != 1 else {}), **self.continues(master),
-                                      **({'rejoin_slots': rejoin_slots} if joinable else {}),
-                                      **({'vlan': vlan} if vlan else {}),
-                                      **self.report_save_field(master),
-                                      **self.slot_fields(total), **extra)
-        began = time.monotonic()
-        try:
-            try:
-                created = create()
-            except errors as error:
-                if self.own_slot() == 1 or 'slot' not in netplay.error_why(error):
-                    raise
-                created = None   # a master before 7 Dec: slot_keys of slots 2..N only (below)
-            if self.own_slot() != 1 and (not isinstance(created, dict) or created.get('host_slot') != self.own_slot()):
-                # A master before 7 Dec has every host in slot 1: this PC then plays player 1, as before (the page says so).
-                if isinstance(created, dict) and netplay.GAME_ID.fullmatch(str(created.get('game_id') or '')):
-                    self.end_game(master, {'game_id': created['game_id'], 'secret': str(created.get('secret') or '')})
-                self.flow.log(f'netplay: the master server is older: this PC hosts as player 1, not as its player {self.own_slot()}')
-                self.older_master = self.own_slot()
-                self.host_slot = 1
-                lobby_host.host_slot = 1
-                lobby_host.slot_keys = {int(k): v for k, v in self.slot_keys().items()}
-                created = create()
-        except errors as error:
-            raise netplay.JobFailed('The master server did not take the game:', netplay.error_why(error)) from None
-        game = checked_created(created)
-        dt_create = time.monotonic() - began
-        self.net_row('create_game', dt_create, 'redone')
-        perflog.record('host', 'create_game', dt_create * 1000.0, pending=bool(pending), players=total)
-        game['rejoin'] = isinstance(created, dict) and bool(created.get('rejoin'))   # its relay can restart the game (0.26.3)
-        game['turn_available'] = isinstance(created, dict) and bool(created.get('turn'))
-        game['turn_bridge'] = None
-        def _close_unused_turn():
-            br = game.pop('turn_bridge', None)
-            if br is not None:
-                try:
-                    br.close()
-                except OSError:
-                    pass
-        self.on_end(_close_unused_turn)
-        # a join game's slots joined again while it runs (sync-4): the join resync's players come back through it
-        game['slots_back'] = isinstance(created, dict) and created.get('rejoin_slots') == 1
-        game['name'] = name
-        game['summary'] = (game_summary_pending(name, public, getattr(self, 'base_start', ''), total, opened)
-                           if pending else game_summary(name, public, files))
-        self.on_end(lambda: self.end_game(master, game))
-        game['beat'] = 'lobby'
-        beat = netplay.Heartbeat(master, game['game_id'], game['secret'], errors, self.flow.log,
-                                 state=lambda: (game['beat'], self.session_tick()))
-        self.on_end(beat.stop)
-        game['heartbeat'] = beat
-        if not pending:
+        continues_id = str((getattr(self.config, 'rejoin', None) or {}).get('game_id') or '')
+        pre = None
+        if not pending and self.resync_round():
+            match_key = pre_upload_match_key(files, name, public, total, opened, joinable,
+                                             self.own_slot(), continues_id, direct, vlan)
+            pre = take_pre_upload(match_key, check=self.check,
+                                  show=lambda text: self.show('preparing', text, network=network),
+                                  log=self.flow.log)
+        if pre is not None:
+            created = pre.created
+            game = pre.game
+            self.net_row('create_game', 0.0, 'reused (pre-uploaded)')
+            perflog.record('host', 'create_game', 0.0, pending=False, players=total, pre_upload=True)
+            game['rejoin'] = isinstance(created, dict) and bool(created.get('rejoin'))
+            game['turn_available'] = isinstance(created, dict) and bool(created.get('turn'))
+            game['turn_bridge'] = None
+            def _close_unused_turn():
+                br = game.pop('turn_bridge', None)
+                if br is not None:
+                    try:
+                        br.close()
+                    except OSError:
+                        pass
+            self.on_end(_close_unused_turn)
+            game['slots_back'] = isinstance(created, dict) and created.get('rejoin_slots') == 1
+            game['name'] = name
+            game['summary'] = game_summary(name, public, files)
+            self.on_end(lambda: self.end_game(master, game))
+            game['beat'] = 'lobby'
+            beat = pre.heartbeat
+            if beat is not None:
+                beat.client = master
+                beat.log = self.flow.log
+                beat.state = lambda: (game['beat'], self.session_tick())
+            else:
+                beat = netplay.Heartbeat(master, game['game_id'], game['secret'], errors, self.flow.log,
+                                         state=lambda: (game['beat'], self.session_tick()))
+            self.on_end(beat.stop)
+            game['heartbeat'] = beat
+            self.net_row('upload', 0.0, 'reused (pre-uploaded)')
+            perflog.record('host', 'upload_session', 0.0, bytes=pre.uploaded_bytes,
+                           packed=pre.packed, delta=bool(getattr(pre, 'uploaded_delta', False)), ok=True, pre_upload=True)
+            game['delta_pack'] = bool(getattr(pre, 'uploaded_delta', False))
+            game['full_uploaded'] = False
+        else:
+            def create():
+                own = self.own_slot()
+                start_field = ({'gamestart': self.base_start} if (pending and getattr(self, 'base_start', ''))
+                               else (game_start_field(files) if not pending else {}))
+                adaptive_flag = (not os.environ.get('X4LS_FIXED_WINDOW')) if pending else session.adaptive_window(files.overlay)
+                extra = {'session_pending': True, 'manifest': manifest} if pending else {}
+                return master.create_game(name, public, self.config.release, total, '' if pending else files.sha256,
+                                          open_slots=opened,
+                                          want='direct' if joinable else 'relay' if (opened and not own_relay) or only else 'auto',
+                                          direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None, lan=lan,
+                                          adaptive=adaptive_flag or served is not None,
+                                          pings=served if served is not None else pings, **start_field,
+                                          **({'slot_keys': self.slot_keys()} if self.slot_keys() else {}),
+                                          **({'host_slot': own} if own != 1 else {}), **self.continues(master),
+                                          **({'rejoin_slots': rejoin_slots} if joinable else {}),
+                                          **({'vlan': vlan} if vlan else {}),
+                                          **self.report_save_field(master),
+                                          **self.slot_fields(total), **extra)
             began = time.monotonic()
-            self.upload(master, game, files)
-            self.net_row('upload', time.monotonic() - began, 'redone')
-        game['delta_pack'] = bool(getattr(self, 'uploaded_delta', False))
-        game['full_uploaded'] = False
+            try:
+                try:
+                    created = create()
+                except errors as error:
+                    if self.own_slot() == 1 or 'slot' not in netplay.error_why(error):
+                        raise
+                    created = None   # a master before 7 Dec: slot_keys of slots 2..N only (below)
+                if self.own_slot() != 1 and (not isinstance(created, dict) or created.get('host_slot') != self.own_slot()):
+                    # A master before 7 Dec has every host in slot 1: this PC then plays player 1, as before (the page says so).
+                    if isinstance(created, dict) and netplay.GAME_ID.fullmatch(str(created.get('game_id') or '')):
+                        self.end_game(master, {'game_id': created['game_id'], 'secret': str(created.get('secret') or '')})
+                    self.flow.log(f'netplay: the master server is older: this PC hosts as player 1, not as its player {self.own_slot()}')
+                    self.older_master = self.own_slot()
+                    self.host_slot = 1
+                    lobby_host.host_slot = 1
+                    lobby_host.slot_keys = {int(k): v for k, v in self.slot_keys().items()}
+                    created = create()
+            except errors as error:
+                raise netplay.JobFailed('The master server did not take the game:', netplay.error_why(error)) from None
+            game = checked_created(created)
+            dt_create = time.monotonic() - began
+            self.net_row('create_game', dt_create, 'redone')
+            perflog.record('host', 'create_game', dt_create * 1000.0, pending=bool(pending), players=total)
+            game['rejoin'] = isinstance(created, dict) and bool(created.get('rejoin'))   # its relay can restart the game (0.26.3)
+            game['turn_available'] = isinstance(created, dict) and bool(created.get('turn'))
+            game['turn_bridge'] = None
+            def _close_unused_turn():
+                br = game.pop('turn_bridge', None)
+                if br is not None:
+                    try:
+                        br.close()
+                    except OSError:
+                        pass
+            self.on_end(_close_unused_turn)
+            # a join game's slots joined again while it runs (sync-4): the join resync's players come back through it
+            game['slots_back'] = isinstance(created, dict) and created.get('rejoin_slots') == 1
+            game['name'] = name
+            game['summary'] = (game_summary_pending(name, public, getattr(self, 'base_start', ''), total, opened)
+                               if pending else game_summary(name, public, files))
+            self.on_end(lambda: self.end_game(master, game))
+            game['beat'] = 'lobby'
+            beat = netplay.Heartbeat(master, game['game_id'], game['secret'], errors, self.flow.log,
+                                     state=lambda: (game['beat'], self.session_tick()))
+            self.on_end(beat.stop)
+            game['heartbeat'] = beat
+            if not pending:
+                began = time.monotonic()
+                self.upload(master, game, files)
+                self.net_row('upload', time.monotonic() - began, 'redone')
+            game['delta_pack'] = bool(getattr(self, 'uploaded_delta', False))
+            game['full_uploaded'] = False
         lobby_host.game_id = game['game_id']
         self.flow.game_seen(game['game_id'], self.own_slot(), total, 'host')
         lobby_host.code = game['code']
@@ -1726,7 +1775,8 @@ class HostJob(netplay.Job):
         folder = self.flow.backend.work_folder() / 'upload'
         paths = netkit.upload_files(files, folder, kit=self.config.kit)
         cap = save_cap(game.get('file_caps'))
-        saved = Path(paths[netkit.SESSION_SAVE]).stat().st_size
+        original_save = Path(paths[netkit.SESSION_SAVE])
+        saved = original_save.stat().st_size
         self.uploaded_delta = False
         paths[netkit.SESSION_SAVE] = self.save_for_upload(paths[netkit.SESSION_SAVE], saved, cap, folder, files=files)
         size = sum(Path(path).stat().st_size for path in paths.values())
@@ -1758,6 +1808,8 @@ class HostJob(netplay.Job):
             perflog.record('host', 'upload_session', (time.monotonic() - upload_t0) * 1000.0,
                            bytes=sent, packed=packed_save, delta=used_delta, ok=True)
         finally:
+            if Path(paths[netkit.SESSION_SAVE]) != original_save:
+                Path(paths[netkit.SESSION_SAVE]).unlink(missing_ok=True)
             (folder / savepack_name()).unlink(missing_ok=True)
 
     def upload_full_fallback(self, master, game, files):
@@ -1799,10 +1851,19 @@ class HostJob(netplay.Job):
 
     def early_pack(self, files):
         """A PackJob for the session save when it will go to a master packed (pack_wanted), started now: its seconds
-        overlap X4's start, the ports and the registration (a resync's restart takes this path too). None otherwise."""
+        overlap X4's start, the ports and the registration (a resync's restart takes this path too). Reuses a PackJob
+        already started by prepare_ahead when present, and skips starting a second pack if a matching PreUpload is
+        already packing/uploading this save. None otherwise."""
         from . import savepack
         if not self.config.master_url:
             return None
+        if self.resync_round() and pre_upload_covers(files.snapshot):
+            return None
+        ahead_job = netkit.take_pack_ahead(files.snapshot)
+        if ahead_job is not None:
+            self.on_end(ahead_job.stop)
+            self.flow.log('resync: reusing the continued save pack started ahead beside the leave')
+            return ahead_job
         try:
             size = Path(files.snapshot).stat().st_size
         except (OSError, TypeError):
@@ -3158,3 +3219,499 @@ def session_network_line(start, game):
     if getattr(start, 'path', '') == 'turn':
         return f'Cloudflare TURN: local relay (UDP {start.port}) bridged via edge.'
     return 'Through the master server\'s relay.'
+
+
+# ---- resync pre-upload: create_game + savepack + upload overlapping X4's return to the start menu ----
+PRE_UPLOAD_SWITCH = 'X4MP_PRE_UPLOAD'   # '0': disable resync pre-upload (upload after X4 reaches start menu)
+PRE_UPLOAD_TTL_S = 180.0
+_PRE_UPLOAD_LOCK = threading.Lock()
+_PRE_UPLOAD = [None]
+
+
+def pre_upload_on(config=None, environ=None):
+    """True when resync host pre-upload is enabled (default ON whenever X4MP_RESYNC_NET != 0)."""
+    env = os.environ if environ is None else environ
+    if (env.get(PRE_UPLOAD_SWITCH) or '1').strip() == '0':
+        return False
+    if environ is not None:
+        return (env.get(netplay.RESYNC_NET_SWITCH) or '1').strip() != '0'
+    return netplay.resync_net(config)
+
+
+def pre_upload_match_key(files, name, public, total, opened, joinable, host_slot, continues_id, direct, vlan):
+    """Exact compatibility tuple for claiming a pre-uploaded master game in HostJob.host_master."""
+    recipe_json = json.dumps(netkit.sanitized(files.recipe), sort_keys=True)
+    return (
+        str(getattr(files, 'sha256', '') or ''),
+        recipe_json,
+        str(name or ''),
+        bool(public),
+        int(total),
+        tuple(sorted(int(k) for k in (opened or ()))),
+        bool(joinable),
+        int(host_slot),
+        str(continues_id or ''),
+        bool(direct),
+        json.dumps(vlan, sort_keys=True) if vlan else '',
+    )
+
+
+def _lan_candidates_for(net, log):
+    netifs = (net or {}).get('netifs')
+    if netifs is None:
+        return [lobby.local_address()]
+    try:
+        rows = netifs.addresses()
+    except OSError as error:
+        log(f'netplay: the interfaces could not be listed: {error}')
+        return [lobby.local_address()]
+    found = [str(row.get('ip')) for row in rows
+             if isinstance(row, dict) and netplay.session.IPV4.fullmatch(str(row.get('ip')))]
+    return list(dict.fromkeys(found)) or [lobby.local_address()]
+
+
+def _vlan_offer_for(config, net, port, tcp_port, log):
+    if not netplay.vlan_path(config):
+        return None
+    netifs = (net or {}).get('netifs')
+    override = netplay.vlan_override()
+    if override is not None:
+        site = getattr(netifs, 'site_address', None) if netifs is not None else None
+        found = [(ip, 'other') for ip in override if not (callable(site) and site(ip))]
+    elif netifs is None or not callable(getattr(netifs, 'virtual_addresses', None)):
+        return None
+    else:
+        try:
+            found = netifs.virtual_addresses(netifs.addresses())
+        except OSError as error:
+            log(f'netplay: the interfaces could not be listed: {error}')
+            return None
+    found = found[:VLAN_OFFER_MAX]
+    if not found:
+        return None
+    kinds = list(dict.fromkeys(kind for _, kind in found))
+    return {'candidates': [ip for ip, _ in found], 'udp_port': port, 'tcp_port': tcp_port,
+            'kinds': kinds}
+
+
+def _slot_keys_for(saved, own_slot):
+    from . import rejoin, savedgames
+    if not saved:
+        return {}
+    keys = savedgames.slot_keys(saved, own_slot)
+    for k in range(1, int(saved.get('players') or 0) + 1):
+        if k != own_slot and str(k) not in keys:
+            keys[str(k)] = rejoin.slot_key(k)
+    return keys
+
+
+def _slot_fields_for(saved, chat_name, players_max):
+    fields = {}
+    own = netplay.clean_name(chat_name or '')
+    if own:
+        fields['host_name'] = own
+    names = {int(k): netplay.clean_name(v) for k, v in ((saved or {}).get('names') or {}).items()
+             if str(k).isdigit() and isinstance(v, str) and netplay.clean_name(v)}
+    had = int((saved or {}).get('players') or 0)
+    new = tuple(range(had + 1, players_max + 1)) if saved and 0 < had < players_max else ()
+    if names:
+        fields['slot_names'] = names
+    if new:
+        fields['new_slots'] = new
+    return fields
+
+
+def _delta_base_for(rejoin_cfg, kit, files=None):
+    """Previous round's session-save.xml.gz path for resync delta packing, or None when full packing is required."""
+    if not delta_wanted() or not isinstance(rejoin_cfg, dict):
+        return None
+    if files is not None and drop_in(files):
+        return None
+    snap = Path(files.snapshot) if (files is not None and getattr(files, 'snapshot', None)) else None
+    raw = str(rejoin_cfg.get('base_save') or '').strip()
+    cand = Path(raw) if raw else None
+    if cand is None or not cand.is_file():
+        base_sha = str(rejoin_cfg.get('base_save_sha256') or '').strip()
+        cand = netkit.local_save(kit, base_sha) if (kit is not None and base_sha) else None
+    if cand is None or not cand.is_file():
+        return None
+    if snap is not None:
+        try:
+            if cand.resolve() == snap.resolve():
+                return None
+        except OSError:
+            pass
+    return cand
+
+
+class PreUpload:
+    """Overlaps continued-session packaging, master create_game, and file upload with X4's return to the start
+    menu during a host resync. Strictly cleaned up (heartbeat stopped + master.delete) on cancel, error, or mismatch."""
+
+    def __init__(self, *, config, net, master_fn, saved, request, rejoin_info, work_dir, chat_name,
+                 runs_folder=None, install=None, save_reports=True, settle=None, log=print):
+        self.config = config
+        self.net = net
+        self.master_fn = master_fn
+        self.saved = with_older_names(saved, runs_folder) if runs_folder else saved
+        self.request = request
+        self.rejoin_info = dict(rejoin_info or {})
+        self.work_dir = Path(work_dir)
+        self.chat_name = chat_name or ''
+        self.install = install
+        self.save_reports = bool(save_reports)
+        self.settle = settle
+        self.log = log
+        self.lock = threading.Lock()
+        self.cancelled = threading.Event()
+        self.done = threading.Event()
+        self.started_at = time.monotonic()
+        self.snapshot_key = None
+        self.key = None
+        self.status_text = 'Uploading the continued session for the other players...'
+        self.master = None
+        self.created = None
+        self.game = None
+        self.heartbeat = None
+        self.pack_job = None
+        self.uploaded_bytes = 0
+        self.packed = False
+        self.uploaded_delta = False
+        self.ok = False
+        self.claimed = False
+        self.cleaned = False
+        self.upload_dir = self.work_dir / 'pre-upload'
+        self.thread = threading.Thread(target=self._run, name='nethost-pre-upload', daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def _check_cancel(self):
+        if self.cancelled.is_set():
+            raise netplay.Cancelled()
+
+    def cancel(self):
+        self.cancelled.set()
+        with self.lock:
+            pack_job = self.pack_job
+        if pack_job is not None:
+            try:
+                pack_job.stop()
+            except Exception:   # noqa: BLE001
+                pass
+        if self.done.is_set():
+            self.cleanup()
+
+    def cleanup(self):
+        with self.lock:
+            if self.claimed or self.cleaned:
+                return
+            self.cleaned = True
+            beat = self.heartbeat
+            self.heartbeat = None
+            game = self.game
+            master = self.master
+            pack_job = self.pack_job
+            self.pack_job = None
+        if pack_job is not None:
+            try:
+                pack_job.stop()
+            except Exception:   # noqa: BLE001
+                pass
+        if beat is not None:
+            try:
+                beat.stop()
+            except Exception:   # noqa: BLE001
+                pass
+        if master is not None and isinstance(game, dict) and game.get('game_id') and game.get('secret'):
+            try:
+                master.delete(game['game_id'], game['secret'])
+            except Exception as error:   # noqa: BLE001
+                self.log(f'resync: pre-uploaded game was not deleted at the master: {netplay.error_why(error)}')
+        shutil.rmtree(self.upload_dir, ignore_errors=True)
+
+    def _run(self):
+        import inspect
+        from . import netkeep, rejoin, savepack, savedgames
+        began = time.monotonic()
+        try:
+            self._check_cancel()
+            if callable(self.settle):
+                try:
+                    self.settle(2.0)
+                except Exception:   # noqa: BLE001
+                    pass
+            self._check_cancel()
+            saved = self.saved
+            req = self.request
+            slot, _how = savedgames.own_slot(saved, self.chat_name)
+            given = int(getattr(req, 'slot', 0) or 0)
+            if given and 1 <= given <= int(saved['players']):
+                slot = given
+            players = int(getattr(req, 'players', 0) or 0)
+            more = bool(players) and players != int(saved['players'])
+            if more:
+                if new_players_refusal(saved, players):
+                    return
+                players = players or int(saved['players'])
+                can_open = (slot == 1) if getattr(req, 'open_slots', ()) else True
+                plan = continue_plan(saved, req, can_open=can_open, returning=False)
+                total = plan['players']
+                opened = tuple(plan['open'])
+                new_start = plan['new_start']
+            else:
+                total = int(saved['players'])
+                opened = ()
+                new_start = None
+            files = netkit.milestone_session(self.config.kit, saved['save'], total, opened, None, self.log,
+                                             new_start=new_start if more else None, game=self.install)
+            self._check_cancel()
+            self.snapshot_key = str(Path(files.snapshot).resolve())
+            files = netkit.session_unlimited(self.config.kit, files, self.log)
+            want_rejoin = (netplay.slots_on(self.config) and not netplay.relay_only(self.config) and slot == 1)
+            if want_rejoin or files.recipe.get('rejoin'):
+                try:
+                    files = netkit.session_with_rejoin(self.config.kit, files, want_rejoin, self.log)
+                except (netkit.KitError, OSError):
+                    if not want_rejoin:
+                        return
+            self._check_cancel()
+            opened = drop_in(files)
+            total = files.players
+            start_players = total - len(opened)
+            name = (req.name or (saved and saved.get('game_name'))
+                    or (f'{start_players}+{len(opened)}-player game' if opened else f'{total}-player game'))
+            public = bool(req.public)
+            port = self.config.port
+            tcp_port = port
+            only = netplay.relay_only(self.config)
+            own_relay = bool(opened) and netplay.dropin_direct(self.config) and not only
+            joinable = bool(files.recipe.get('rejoin'))
+            rejoin_slots = rejoin_of(files)
+            if joinable and only:
+                return
+            kept = netkeep.peek((port, tcp_port))
+            if (opened and not own_relay) or only:
+                direct = False
+            elif netplay.no_direct():
+                direct = False
+            elif kept is not None:
+                reach = dict(kept.reach or {})
+                direct = bool(reach.get('tcp') and reach.get('udp'))
+            else:
+                return   # no parked NAT/probe state: let HostJob run ports_and_probe normally
+            if joinable and not direct:
+                return
+            master, _note = self.master_fn()
+            if master is None:
+                return
+            self._check_cancel()
+            errors = netplay.master_error_types(self.net)
+            if kept is not None and kept.pings is not None:
+                pings = dict(kept.pings)
+            else:
+                pings = netplay.site_pings(master, self.net, self.log)
+            self._check_cancel()
+            lan = {'candidates': _lan_candidates_for(self.net, self.log), 'udp_port': port, 'tcp_port': tcp_port}
+            auto = not joinable and not ((opened and not own_relay) or only)
+            vlan = _vlan_offer_for(self.config, self.net, port, tcp_port, self.log) if auto and not direct else None
+            served = netplay.server_pings(pings) if opened else None
+            continues_id = str(self.rejoin_info.get('game_id') or '')
+            continues_secret = str(self.rejoin_info.get('secret') or '')
+            continues_kw = {}
+            if continues_id and continues_secret:
+                try:
+                    if 'continues' in inspect.signature(master.create_game).parameters:
+                        continues_kw = {'continues': {'game_id': continues_id, 'secret': continues_secret}}
+                except (TypeError, ValueError, AttributeError):
+                    pass
+            report_kw = {}
+            if not self.save_reports:
+                try:
+                    if 'report_save' in inspect.signature(master.create_game).parameters:
+                        report_kw = {'report_save': False}
+                except (TypeError, ValueError, AttributeError):
+                    pass
+            slot_keys = _slot_keys_for(saved, slot)
+            slot_fields = _slot_fields_for(saved, self.chat_name, total)
+            self.key = pre_upload_match_key(files, name, public, total, opened, joinable,
+                                            slot, continues_id, direct, vlan)
+            self._check_cancel()
+            self.log(f'resync: pre-uploading the continued game to the master beside X4\'s leave ({name})')
+            created = master.create_game(
+                name, public, self.config.release, total, files.sha256,
+                open_slots=opened,
+                want='direct' if joinable else 'relay' if (opened and not own_relay) or only else 'auto',
+                direct={'udp_port': port, 'tcp_port': tcp_port} if direct else None,
+                lan=lan,
+                adaptive=session.adaptive_window(files.overlay) or served is not None,
+                pings=served if served is not None else pings,
+                **game_start_field(files),
+                **({'slot_keys': slot_keys} if slot_keys else {}),
+                **({'host_slot': slot} if slot != 1 else {}),
+                **continues_kw,
+                **({'rejoin_slots': rejoin_slots} if joinable else {}),
+                **({'vlan': vlan} if vlan else {}),
+                **report_kw,
+                **slot_fields,
+            )
+            if slot != 1 and (not isinstance(created, dict) or created.get('host_slot') != slot):
+                if isinstance(created, dict) and netplay.GAME_ID.fullmatch(str(created.get('game_id') or '')):
+                    try:
+                        master.delete(created['game_id'], str(created.get('secret') or ''))
+                    except Exception:   # noqa: BLE001
+                        pass
+                return   # older master: let HostJob run its slot-1 fallback + notice
+            game = checked_created(created)
+            beat = netplay.Heartbeat(master, game['game_id'], game['secret'], errors, self.log,
+                                     state=lambda: ('lobby', 0))
+            with self.lock:
+                self.master = master
+                self.created = created
+                self.game = game
+                self.heartbeat = beat
+            self._check_cancel()
+            folder = self.upload_dir
+            paths = netkit.upload_files(files, folder, kit=self.config.kit)
+            cap = save_cap(game.get('file_caps'))
+            original_save = Path(paths[netkit.SESSION_SAVE])
+            saved_size = original_save.stat().st_size
+            packed_path = original_save
+            used_delta = False
+            if saved_size > cap or pack_wanted(saved_size):
+                job = netkit.take_pack_ahead(files.snapshot)
+                if job is None:
+                    base = _delta_base_for(self.rejoin_info, self.config.kit, files)
+                    job_kw = {'preset': pack_preset(netplay.resync_net(self.config))}
+                    if base is not None:
+                        job_kw['base'] = base
+                    job = savepack.PackJob(original_save, folder / savepack_name(), **job_kw)
+                with self.lock:
+                    self.pack_job = job
+                try:
+                    packed, header = job.wait(self._check_cancel)
+                    packed_size = packed.stat().st_size
+                    if packed_size < saved_size and packed_size <= cap:
+                        packed_path = packed
+                        used_delta = isinstance(header, dict) and header.get('format') == savepack.DELTA_FORMAT
+                    else:
+                        packed.unlink(missing_ok=True)
+                        if saved_size > cap:
+                            return
+                except savepack.PackError:
+                    if saved_size > cap:
+                        return
+                finally:
+                    with self.lock:
+                        self.pack_job = None
+            paths[netkit.SESSION_SAVE] = packed_path
+            size = sum(Path(p).stat().st_size for p in paths.values())
+            self.status_text = f'Uploading the session for the other players ({size >> 20} MB)...'
+            packed_save = Path(paths[netkit.SESSION_SAVE]).name != netkit.SESSION_SAVE
+            sent = 0
+            try:
+                for fname, fpath in paths.items():
+                    self._check_cancel()
+                    t_one = time.monotonic()
+                    master.upload(game['game_id'], game['secret'], fname, fpath)
+                    fsize = Path(fpath).stat().st_size
+                    sent += fsize
+                    if fname == netkit.SESSION_SAVE:
+                        note_uplink(fsize, time.monotonic() - t_one)
+            finally:
+                if packed_path != original_save:
+                    packed_path.unlink(missing_ok=True)
+                shutil.rmtree(folder, ignore_errors=True)
+            self._check_cancel()
+            dt = time.monotonic() - began
+            with self.lock:
+                if self.cancelled.is_set():
+                    return
+                self.uploaded_bytes = sent
+                self.packed = packed_save
+                self.uploaded_delta = used_delta
+                self.ok = True
+            self.log(f'resync: pre-uploaded continued game {game["game_id"]} ({sent} bytes'
+                     + (', delta' if used_delta else '') + f') in {dt:.1f} s beside the leave')
+            rejoin.resync_step(self.log, 'pre_uploaded')
+            perflog.record('host', 'pre_upload_ms', dt * 1000.0, bytes=sent, packed=packed_save,
+                           delta=used_delta, ok=True)
+        except netplay.Cancelled:
+            pass
+        except Exception as error:   # noqa: BLE001 - never blocks or breaks the resync; HostJob uploads normally
+            self.log(f'resync: pre-upload skipped ({type(error).__name__}: {error}): the continue uploads normally')
+        finally:
+            if not self.ok or self.cancelled.is_set():
+                self.cleanup()
+            self.done.set()
+
+
+def start_pre_upload(**kwargs):
+    """Start a resync PreUpload in the background, cancelling any older unclaimed one."""
+    cancel_pre_upload(kwargs.get('log', print))
+    pre = PreUpload(**kwargs)
+    with _PRE_UPLOAD_LOCK:
+        _PRE_UPLOAD[0] = pre
+    return pre.start()
+
+
+def pre_upload_covers(snapshot):
+    """True when an active or completed PreUpload already covers `snapshot` (so early_pack skips duplicate packing)."""
+    try:
+        key = str(Path(snapshot).resolve())
+    except (OSError, TypeError):
+        return False
+    with _PRE_UPLOAD_LOCK:
+        pre = _PRE_UPLOAD[0]
+    if pre is None or pre.cancelled.is_set():
+        return False
+    if pre.done.is_set() and not pre.ok:
+        return False
+    return pre.snapshot_key == key
+
+
+def take_pre_upload(match_key, check=None, show=None, log=print):
+    """Wait for and claim a matching PreUpload, or cancel & delete it on mismatch/cancel/timeout. Returns PreUpload or None."""
+    with _PRE_UPLOAD_LOCK:
+        pre = _PRE_UPLOAD[0]
+        _PRE_UPLOAD[0] = None
+    if pre is None:
+        return None
+    if pre.cancelled.is_set():
+        pre.cleanup()
+        return None
+    if time.monotonic() - pre.started_at > PRE_UPLOAD_TTL_S:
+        log('resync: pre-uploaded game expired before the continue claimed it: discarded')
+        pre.cancel()
+        return None
+    try:
+        while not pre.done.is_set():
+            if pre.key is not None and pre.key != match_key:
+                log('resync: pre-uploaded game parameters changed: discarding pre-upload')
+                pre.cancel()
+                return None
+            if callable(check):
+                check()
+            if callable(show):
+                show(pre.status_text)
+            pre.done.wait(0.2)
+    except BaseException:
+        pre.cancel()
+        raise
+    with pre.lock:
+        if pre.ok and not pre.cancelled.is_set() and pre.key == match_key and pre.game is not None:
+            pre.claimed = True
+            return pre
+    pre.cancel()
+    return None
+
+
+def cancel_pre_upload(log=print):
+    """Cancel and clean up any unclaimed PreUpload (called on launcher exit or non-resync host)."""
+    with _PRE_UPLOAD_LOCK:
+        pre = _PRE_UPLOAD[0]
+        _PRE_UPLOAD[0] = None
+    if pre is not None:
+        pre.cancel()
+

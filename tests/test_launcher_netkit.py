@@ -480,5 +480,79 @@ class TransientLockRetryTests(unittest.TestCase):
             folder.cleanup()
 
 
+class PrepareAheadPackTests(unittest.TestCase):
+    def tearDown(self):
+        netkit.drop_packs_ahead()
+
+    def test_prepare_ahead_starts_pack_ahead_with_open_slots_and_take_claims_it(self):
+        """prepare_ahead passes open_slots through and, when pack_dir is given, kicks off savepack.PackJob
+        immediately so packing overlaps X4's leave to the start menu."""
+        folder = fakes.Folder()
+        try:
+            snap = folder.path / 'session-save.xml.gz'
+            snap.write_bytes(b'x' * 64)
+            pack_dir = folder.path / 'upload'
+            fake_files = mock.Mock(snapshot=snap, sha256='ab' * 32)
+            seen = []
+            fake_jobs = []
+
+            class FakePackJob:
+                def __init__(self, source, destination, preset=None):
+                    self.source = Path(source)
+                    self.destination = Path(destination)
+                    self.preset = preset
+                    self.stopped = False
+                    fake_jobs.append(self)
+
+                def stop(self):
+                    self.stopped = True
+
+            def fake_milestone_session(kit, milestone, players, open_slots=(), progress=None, log=print, **kw):
+                seen.append((players, tuple(open_slots), kw.get('ahead')))
+                return fake_files
+
+            with mock.patch.object(netkit, 'milestone_session', side_effect=fake_milestone_session), \
+                 mock.patch('lockstep.launcher.nethost.pack_wanted', return_value=True), \
+                 mock.patch('lockstep.launcher.savepack.PackJob', FakePackJob):
+                worker = netkit.prepare_ahead(mock.Mock(), snap, 3, log=lambda *_: None,
+                                              open_slots=(3,), pack_dir=pack_dir)
+                worker.join(5)
+            self.assertEqual(seen, [(3, (3,), True)])
+            self.assertEqual(len(fake_jobs), 1)
+            claimed = netkit.take_pack_ahead(snap)
+            self.assertIs(claimed, fake_jobs[0])
+            self.assertIsNone(netkit.take_pack_ahead(snap))   # claimed once
+        finally:
+            folder.cleanup()
+
+    def test_drop_packs_ahead_stops_unclaimed_jobs(self):
+        folder = fakes.Folder()
+        try:
+            snap = folder.path / 's.xml.gz'
+            snap.write_bytes(b'x' * 64)
+            stopped = []
+
+            class FakePackJob:
+                def __init__(self, source, destination, preset=None):
+                    self.source = Path(source)
+                    self.destination = Path(destination)
+                    self.stopped = False
+
+                def stop(self):
+                    self.stopped = True
+                    stopped.append(self)
+
+            with mock.patch('lockstep.launcher.nethost.pack_wanted', return_value=True), \
+                 mock.patch('lockstep.launcher.savepack.PackJob', FakePackJob):
+                job = netkit.start_pack_ahead(mock.Mock(snapshot=snap, sha256='cd' * 32), folder.path / 'up',
+                                              log=lambda *_: None)
+            self.assertIsNotNone(job)
+            netkit.drop_packs_ahead()
+            self.assertEqual(stopped, [job])
+            self.assertIsNone(netkit.take_pack_ahead(snap))
+        finally:
+            folder.cleanup()
+
+
 if __name__ == '__main__':
     unittest.main()
