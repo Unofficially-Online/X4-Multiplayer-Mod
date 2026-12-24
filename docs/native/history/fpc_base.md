@@ -87,3 +87,21 @@ kept: left as they were; ui: poses left out, the last and the largest movement t
 Other modules pin 0xd83220 (the foot slots, the walk and seat cameras, armed earlier and asked again at a UI reload):
 `fpcb_pin_hash` shows them X4's own bytes, the entry's five stock bytes in place of the jump; the same for the
 camera's head functions under head_own's hooks.
+
+## 24 Dec: player 1 seated on another ship or an L/XL bridge (R-JRX7 / R-KCQK)
+
+Seen in a two-player vanilla session (`R-JRX7` / `R-KCQK`, tick 306,000, single differing object: slot 1's avatar NPC
+`800082e039181c1d` motion in bridge room `0x4055c`). At tick 302,793 slot 1 teleported onto a docked `U::ShipExtraLarge`
+(`0x403fe`, bridge `0x40411`) while `pilot_slots[0].object` remained its previous ship (`0x2a05a`), and sat down at
+ticks 303,105 and 303,971. Because `fpcb_p1_base` only checked `pilot_slots[0].object` and never asked the seat's own
+connection target, every seated tick (`original=` grew by 2,349 ticks) ran X4's `0xd83220`, copying client 1's still
+docked camera on client 1 and client 2's flying ship cockpit head (sway + 0.135836 rad yaw) on client 2 into slot 1's
+FPC base (`+0x2a0`). On an L/XL bridge with no stand-up connection, X4's stand-up (`0x7176f0`/`0x717c30`) seeds the
+standing pose from the FPC's pose (`+0x2a0`), so slot 1 stood up at a different position (tick 303,659) and yaw (tick
+305,766: `0` vs `0.135836` rad) and walked 40 cm apart.
+
+Fix: `fpcb_p1_base` (C and Rust twins) checks `CONTROL_POSITION_NONE` to leave on-foot calls alone, then resolves
+canonical `(parent, position)` through `pfslot_seat_lookup_at` (safe inside presentation scopes where `p1`'s fields hold
+slot k's) whenever `pilot_slots[0].object` does not match or answers no anchor: trying the occupied ship first, then the
+seat's own connection target (L/XL bridges and secondary posts). If player 1 is seated aboard a ship and neither answers
+an anchor, `fpcb_p1_base` returns `-1` (`kept`, `fpcb_at_seat=0`) and never runs X4's local-camera copy.

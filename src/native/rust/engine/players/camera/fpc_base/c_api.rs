@@ -173,6 +173,9 @@ x4::c_api! {
         fn foot_fpc(k: c_uint) -> Address = "pfslots[k].fpc";
         fn seat_target_set() -> c_int = "fpcb_target_of != NULL";
         fn seat_target_call(k: c_uint) -> Address = "fpcb_target_of(&pslots[k])";
+        fn p1_lookup_set() -> c_int = "fpcb_p1_lookup_of != NULL";
+        fn p1_lookup_call(parent: Address, position: c_int, ship_out: *mut *mut c_void) -> Address =
+            "fpcb_p1_lookup_of(parent, position, ship_out)";
         fn at_seat_set(seated: c_int) = "(void)InterlockedExchange(&fpcb_at_seat, seated)";
         fn ui_arm() = "fpcb_ui_arm()";
         fn ui_restore() = "fpcb_ui_restore()";

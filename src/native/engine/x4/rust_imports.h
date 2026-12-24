@@ -8711,6 +8711,17 @@ X4_API unsigned char *x4fpcb_c_seat_target_call(unsigned k) {
     (void)k;
     return fpcb_target_of(&pslots[k]);
 }
+X4_API int x4fpcb_c_p1_lookup_set(void);
+X4_API int x4fpcb_c_p1_lookup_set(void) {
+    return fpcb_p1_lookup_of != NULL;
+}
+X4_API unsigned char *x4fpcb_c_p1_lookup_call(unsigned char *parent, int position, void **ship_out);
+X4_API unsigned char *x4fpcb_c_p1_lookup_call(unsigned char *parent, int position, void **ship_out) {
+    (void)parent;
+    (void)position;
+    (void)ship_out;
+    return fpcb_p1_lookup_of(parent, position, ship_out);
+}
 X4_API void x4fpcb_c_at_seat_set(int seated);
 X4_API void x4fpcb_c_at_seat_set(int seated) {
     (void)seated;

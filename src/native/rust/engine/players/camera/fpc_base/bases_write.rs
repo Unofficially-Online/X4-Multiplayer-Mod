@@ -7,7 +7,7 @@ use x4::{Address, Ordering};
 
 use super::anchor_compute::anchor;
 use super::c_api;
-use super::places_find::{canonical_place, seat_target, slot_of};
+use super::places_find::{canonical_place, is_position_none, p1_lookup, seat_target, slot_of};
 use super::state::STATE;
 use super::types::{MODE_ON, Pose};
 
@@ -73,34 +73,66 @@ fn slot_base(fpc: Address, k: u32) -> c_int {
     1
 }
 
-/// The canonical player's base: 1 its seat, 0 X4's copy (fpcb_p1_base).
+/// Fallback verdict when no seat anchor was found for player 1: keep the base (-1) when seated aboard a
+/// ship (never copy local camera), else run X4's copy (0).
+fn p1_missing_anchor(at_own_ship: bool, has_occ_ship: bool) -> c_int {
+    if at_own_ship || has_occ_ship { -1 } else { 0 }
+}
+
+/// The `fpcb_at_seat` flag stored for the UI camera from `p1_base`'s result: 1 only when a seat anchor was
+/// written, never truthy on kept (-1) or X4's copy (0).
+fn at_seat_flag(seated: c_int) -> c_int {
+    if seated > 0 { 1 } else { 0 }
+}
+
+/// The canonical player's base: 1 its seat, -1 seated with no anchor (kept, never local camera), 0 X4's copy
+/// (fpcb_p1_base).
 fn p1_base(fpc: Address, p1: Address) -> c_int {
     let ship = c_api::canonical_ship();
-    if STATE.mode.get() != MODE_ON || STATE.seat.get().is_none() || ship.is_null() {
+    if STATE.mode.get() != MODE_ON || STATE.seat.get().is_none() {
         return 0;
     }
     let Some((parent, position)) = canonical_place(p1) else {
         return 0;
     };
-    let cockpit = cockpit_of(ship);
-    if parent != ship && parent != cockpit {
-        return 0; // not at its seat (on foot, docked elsewhere)
+    if is_position_none(position) {
+        return 0; // on foot
     }
+    let at_own_ship = !ship.is_null() && {
+        let cockpit = cockpit_of(ship);
+        parent == ship || parent == cockpit
+    };
     let mut base = Pose::anchor_start();
     let mut word = 0u64;
     let rng = c_api::rng_hold(&mut word);
-    let found = anchor(ship, &mut base, parent, &position);
+    let mut found = if at_own_ship { anchor(ship, &mut base, parent, &position) } else { false };
+    let mut occ_ship = None;
+    if !found {
+        // An L/XL bridge seat of pilot_slots[0].object (ship answered none), or seated aboard another ship
+        // (e.g. teleported to a docked ship or secondary post while pilot_slots[0].object still holds the
+        // previous ship).
+        let (found_ship, at) = p1_lookup(parent, position);
+        occ_ship = found_ship;
+        if let Some(other) = occ_ship.filter(|other| *other != ship) {
+            found = anchor(other, &mut base, parent, &position);
+        }
+        if !found
+            && let Some(target) = at.filter(|target| *target != ship && Some(*target) != occ_ship)
+        {
+            found = anchor(target, &mut base, parent, &position);
+        }
+    }
     c_api::rng_back(rng, word);
     if !found {
-        return 0;
+        return p1_missing_anchor(at_own_ship, occ_ship.is_some());
     }
     base_store(fpc, &base);
     STATE.seated.fetch_add(1, Ordering::SeqCst);
     1
 }
 
-/// 1: the controller got its seat as its base (the canonical player's or slot k's); -1: a slot's, kept; 0: X4's
-/// copy (fpcb_seat_base).
+/// 1: the controller got its seat as its base (the canonical player's or slot k's); -1: kept (never local
+/// camera); 0: X4's copy (fpcb_seat_base).
 pub fn seat_base(fpc: Address) -> c_int {
     let p1 = c_api::canonical_player();
     STATE.calls.fetch_add(1, Ordering::SeqCst);
@@ -117,12 +149,12 @@ pub fn seat_base(fpc: Address) -> c_int {
     STATE.p1.fetch_add(1, Ordering::SeqCst);
     let seated = p1_base(fpc, p1);
     // Stored once, after: the UI may ask on another thread.
-    c_api::at_seat_set(seated);
+    c_api::at_seat_set(at_seat_flag(seated));
     seated
 }
 
-/// Before X4's copy: the seat when it is one, kept for a slot's, else X4's own (fpcb_copy without the call).
-/// True when X4's copy is to run.
+/// Before X4's copy: the seat when it is one, kept when seated with no anchor, else X4's own (fpcb_copy
+/// without the call). True when X4's copy is to run.
 pub fn copy_needed(fpc: Address) -> bool {
     let seat = seat_base(fpc);
     if seat > 0 {
@@ -134,4 +166,24 @@ pub fn copy_needed(fpc: Address) -> bool {
     }
     STATE.original.fetch_add(1, Ordering::SeqCst);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{at_seat_flag, p1_missing_anchor};
+
+    #[test]
+    fn seated_player_never_falls_back_to_local_camera() {
+        assert_eq!(p1_missing_anchor(false, false), 0);
+        assert_eq!(p1_missing_anchor(true, false), -1);
+        assert_eq!(p1_missing_anchor(false, true), -1);
+        assert_eq!(p1_missing_anchor(true, true), -1);
+    }
+
+    #[test]
+    fn ui_at_seat_flag_is_true_only_when_anchor_was_written() {
+        assert_eq!(at_seat_flag(1), 1);
+        assert_eq!(at_seat_flag(0), 0);
+        assert_eq!(at_seat_flag(-1), 0);
+    }
 }

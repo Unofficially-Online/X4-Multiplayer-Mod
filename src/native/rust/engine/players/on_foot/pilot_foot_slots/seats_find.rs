@@ -16,13 +16,9 @@ pub fn is_of(component: Address, class: i32, slot_offset: usize) -> bool {
     c_api::class_test(vtable, slot_offset, component, class)
 }
 
-/// The first component above `component` of class `class` (IsClass slot), at most 32 up; None without one or when a
-/// parent is unreadable (pfslot_ancestor).
-pub fn ancestor(component: Address, class: i32) -> Option<Address> {
-    if component.is_null() {
-        return None;
-    }
-    let mut c = read_pointer(component.offset(component::PARENT.offset))?;
+/// The first component at or above `start` of class `class` (IsClass slot), at most 32 up; None without one
+/// or when a parent is unreadable (pfslot_ancestor_from).
+pub fn ancestor_from(mut c: Address, class: i32) -> Option<Address> {
     for _ in 0..ANCESTOR_DEPTH {
         if c.is_null() {
             break;
@@ -33,6 +29,16 @@ pub fn ancestor(component: Address, class: i32) -> Option<Address> {
         c = read_pointer(c.offset(component::PARENT.offset))?;
     }
     None
+}
+
+/// The first component above `component` of class `class` (IsClass slot), at most 32 up; None without one or when a
+/// parent is unreadable (pfslot_ancestor).
+pub fn ancestor(component: Address, class: i32) -> Option<Address> {
+    if component.is_null() {
+        return None;
+    }
+    let c = read_pointer(component.offset(component::PARENT.offset))?;
+    ancestor_from(c, class)
 }
 
 /// The FirstPersonController in a player's movement controller chain, as X4 finds it for its own player: each
@@ -58,11 +64,20 @@ pub fn fpc_of(player_object: Address) -> Address {
     Address::NULL
 }
 
-/// The seat's record for the player's control position and `out` = {target, connection} (both null: none), on the
-/// ship, else the room above it or the ship's cockpit room, as X4 finds them (pfslot_seat_lookup; callers guard).
-pub fn seat_lookup(player_object: Address, out: &mut [Address; 2]) -> Address {
-    let ship = ancestor(player_object, component::proposed::CLASS_SHIP as i32);
-    let mut dock = ancestor(player_object, class_id::proposed::ROOM as i32);
+/// The seat's record for canonical `(parent, position)` and `out` = {target, connection} (both null: none),
+/// on the ship at or above `parent`, else the room at or above `parent` or the ship's cockpit room
+/// (pfslot_seat_lookup_at; callers guard). Writes `ship_out` when provided.
+pub fn seat_lookup_at(
+    parent: Address,
+    position: i32,
+    out: &mut [Address; 2],
+    ship_out: Option<&mut Address>,
+) -> Address {
+    let ship = ancestor_from(parent, component::proposed::CLASS_SHIP as i32);
+    let mut dock = ancestor_from(parent, class_id::proposed::ROOM as i32);
+    if let Some(slot) = ship_out {
+        *slot = ship.unwrap_or(Address::NULL);
+    }
     if dock.is_none()
         && let Some(ship) = ship
         && let Some(room) = read_pointer(c_api::ship_room(ship))
@@ -71,7 +86,6 @@ pub fn seat_lookup(player_object: Address, out: &mut [Address; 2]) -> Address {
     {
         dock = Some(room);
     }
-    let position = player_object.offset(player::CONTROL_POSITION).load_plain::<i32>();
     let none = control_position::proposed::CONNECTION_TYPE_NONE as i32;
     let mut kind = none;
     if ship.is_some() && dock.is_some() {
@@ -94,4 +108,19 @@ pub fn seat_lookup(player_object: Address, out: &mut [Address; 2]) -> Address {
         }
     }
     record
+}
+
+/// The seat's record for the player's control position and `out` = {target, connection} (both null: none), on the
+/// ship, else the room above it or the ship's cockpit room, as X4 finds them (pfslot_seat_lookup; callers guard).
+pub fn seat_lookup(player_object: Address, out: &mut [Address; 2]) -> Address {
+    if player_object.is_null() {
+        *out = [Address::NULL; 2];
+        return Address::NULL;
+    }
+    let Some(parent) = read_pointer(player_object.offset(component::PARENT.offset)) else {
+        *out = [Address::NULL; 2];
+        return Address::NULL;
+    };
+    let position = player_object.offset(player::CONTROL_POSITION).load_plain::<i32>();
+    seat_lookup_at(parent, position, out, None)
 }
