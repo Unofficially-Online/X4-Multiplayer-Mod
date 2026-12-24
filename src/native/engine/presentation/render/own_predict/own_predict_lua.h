@@ -115,11 +115,17 @@ static int lua_own_predict_hud(lua_State *L) {
     int ok = 0;
     if (accept_ui() && (on == 1.0 || on == 2.0)) {
         ok = ophud_enter_as(on == 2.0); /* 2: the diagnostic's own scope */
+        if (on == 1.0 && ophud_in_ui && !fpres_open && !pres_paused) {
+            fpres_view_mark(stats.slot);
+        }
     } else if (accept_ui() && on == 0.0) {
         if (ophud_open) {
             ophud_leave();
         } else {
             ++ophud_unbalanced;
+        }
+        if (ophud_in_ui && !fpres_open) {
+            fpres_view_mark(0);
         }
         ok = 1;
     }

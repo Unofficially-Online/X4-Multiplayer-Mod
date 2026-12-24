@@ -50,8 +50,13 @@ WORLD = r'''
     if key=='money' then return d=='200' and 10 or 0 end
   end
   OFFERS={['300']={{id='9001',ware='energycells',isselloffer=true},{id='9002',ware='ore',isbuyoffer=true}}}
+  TRADE_LIST_CALLS={}
   local function offers(station) local out={};for i,o in ipairs(OFFERS[dec(station)] or {}) do out[i]={id=make_id(o.id),ware=o.ware,isbuyoffer=o.isbuyoffer,isselloffer=o.isselloffer,ismissionoffer=o.ismissionoffer} end;return out end
-  env.GetTradeList=function(station) return offers(station) end
+  env.GetTradeList=function(station,ware,onlyknown)
+    TRADE_LIST_CALLS[#TRADE_LIST_CALLS+1]={station=dec(station),ware=ware,onlyknown=onlyknown,n=select('#',station,ware,onlyknown)}
+    if HIDE_WHEN_ONLYKNOWN and onlyknown~=false then return {} end
+    return offers(station)
+  end
   env.GetTradeData=function(offer)
     for station,list in pairs(OFFERS) do for _,o in ipairs(list) do if o.id==ids[offer] then return {station=make_id(station),ware=o.ware} end end end
     return {}
@@ -602,6 +607,31 @@ class ApplyTests(unittest.TestCase):
         pushed = captured(lua, g, 2, "env.AddTradeToShipQueue(make_id('9003'),env.ConvertStringTo64Bit('200'),5,true)")
         lua.execute(f"S2=trade_session(1);stock_calls={{}};DUE={{[51]='2:{pushed[0][1]}:{pushed[0][2]}'}};S2.apply(51)")
         self.assertEqual(values(g.stock_calls), ['AddTradeToShipQueue(id:9003;id:200;5;true)@x4lan_player2'])
+
+    def test_offer_ref_and_resolve_offer_pass_onlyknown_false(self):
+        # Split Companies (v0.29.0.1 R-HH8P / R-DJ34): when a station is outside Slot 1's radar coverage,
+        # GetTradeList(station) (onlyknown=true default) returns {}. Both T.offer_ref and T.resolve_offer
+        # must pass GetTradeList(station, nil, false) so canonical replay resolves identically on every client.
+        lua, g = client()
+        lua.execute("OWNERS['500']='x4lan_player2';HIDE_WHEN_ONLYKNOWN=true")
+        pushed = captured(lua, g, 2, "env.AddTradeToShipQueue(make_id('9001'),env.ConvertStringTo64Bit('500'),10,false)")
+        self.assertEqual(len(pushed), 1)
+        capture_calls = values(g.TRADE_LIST_CALLS)
+        self.assertEqual(len(capture_calls), 1)
+        self.assertEqual((capture_calls[0].station, capture_calls[0].ware, capture_calls[0].onlyknown, capture_calls[0].n),
+                         ('300', None, False, 3))
+
+        # Apply on Slot 1 (where onlyknown=true would return {}): resolves and applies identically without offer_changed.
+        other, h = client()
+        other.execute("OWNERS['500']='x4lan_player2';HIDE_WHEN_ONLYKNOWN=true;S=trade_session(1)")
+        due = f"2:{pushed[0][1]}:{pushed[0][2]}"
+        other.execute(f"DUE={{[50]='{due}'}};S.apply(50)")
+        self.assertEqual(values(h.stock_calls), ['AddTradeToShipQueue(id:9001;id:500;10;false)@x4lan_player2'])
+        self.assertEqual(values(h.results), ['50:1'])
+        apply_calls = values(h.TRADE_LIST_CALLS)
+        self.assertEqual(len(apply_calls), 1)
+        self.assertEqual((apply_calls[0].station, apply_calls[0].ware, apply_calls[0].onlyknown, apply_calls[0].n),
+                         ('300', None, False, 3))
 
     def test_the_authority_rule(self):
         cases = (

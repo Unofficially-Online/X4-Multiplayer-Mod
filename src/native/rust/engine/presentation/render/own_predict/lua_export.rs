@@ -147,6 +147,26 @@ pub fn own_predict_hud_arm(lua: &mut Lua) -> i32 {
     2
 }
 
+/// Decide the `fpres_view_mark` update for `gate.own_predict_hud(on)`:
+/// - `on == 0.0` inside a UI move without an open `fpres` scope clears `view_slot` to `0` so the probe frame
+///   runs canonical on Slot 1 (symmetric with `pilot_present_pause` -> `fpres_leave` on Slot 2+).
+/// - `on == 1.0` inside a UI move without an open `fpres` scope and not paused by `pilot_present_pause`
+///   restores `view_slot` to `slot`.
+/// - `on == 2.0` (diagnostic scope inside `frame()`), outside UI move, or inside an open `fpres` scope
+///   leaves `view_slot` untouched.
+fn hud_view_mark(on: f64, in_ui: bool, fpres_open: bool, pres_paused: bool, slot: u32) -> Option<u32> {
+    if !in_ui || fpres_open {
+        return None;
+    }
+    if on == 0.0 {
+        Some(0)
+    } else if on == 1.0 && !pres_paused {
+        Some(slot)
+    } else {
+        None
+    }
+}
+
 /// gate.own_predict_hud(0|1|2): (1) the displayed poses in place after the probe's frame, (2) a diagnostic scope
 /// of its own, (0) the scope closed (lua_own_predict_hud).
 pub fn own_predict_hud(lua: &mut Lua) -> i32 {
@@ -154,11 +174,29 @@ pub fn own_predict_hud(lua: &mut Lua) -> i32 {
     let mut ok = 0;
     if c_api::accept_ui() != 0 && (on == 1.0 || on == 2.0) {
         ok = c_api::hud_enter_as(c_int::from(on == 2.0));
+        if let Some(slot) = hud_view_mark(
+            on,
+            c_api::hud_in_ui() != 0,
+            c_api::fpres_open() != 0,
+            c_api::pres_paused() != 0,
+            c_api::stats_slot(),
+        ) {
+            c_api::fpres_view_mark(slot);
+        }
     } else if c_api::accept_ui() != 0 && on == 0.0 {
         if c_api::hud_open() != 0 {
             crate::presentation::ui::own_predict_hud::lua_leave(|| c_api::hud_leave());
         } else {
             c_api::hud_unbalanced_count();
+        }
+        if let Some(slot) = hud_view_mark(
+            on,
+            c_api::hud_in_ui() != 0,
+            c_api::fpres_open() != 0,
+            c_api::pres_paused() != 0,
+            c_api::stats_slot(),
+        ) {
+            c_api::fpres_view_mark(slot);
         }
         ok = 1;
     }
@@ -178,4 +216,35 @@ pub fn own_predict_hud_status(lua: &mut Lua) -> i32 {
     let n = c_api::hud_status(out.as_mut_ptr().cast::<c_char>(), HUD_STATUS_BYTES);
     lua.push_text(&out[..usize::try_from(n).unwrap_or(0)]);
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hud_view_mark;
+
+    /// `gate.own_predict_hud(0)/(1)` clears and restores `fpres_view_slot` on Slot 1 without disturbing
+    /// `fpres_open` scopes, paused Slot 2+ presentation scopes, diagnostic `(2)` scopes, or calls outside UI move.
+    #[test]
+    fn hud_view_mark_clears_and_restores_symmetrically() {
+        // Slot 1 inside ophud_ui_move: (0) clears to 0, (1) restores to 1, (2) diagnostic leaves untouched.
+        assert_eq!(hud_view_mark(0.0, true, false, false, 1), Some(0));
+        assert_eq!(hud_view_mark(1.0, true, false, false, 1), Some(1));
+        assert_eq!(hud_view_mark(2.0, true, false, false, 1), None);
+
+        // Slot 2 after pilot_present_pause (pres_paused = true): (0) safe clear, (1) defers to pilot_present_resume.
+        assert_eq!(hud_view_mark(0.0, true, false, true, 2), Some(0));
+        assert_eq!(hud_view_mark(1.0, true, false, true, 2), None);
+
+        // Slot 2 fallback frame without pres_enter (pres_paused = false, fpres_open = false): symmetric clear/restore.
+        assert_eq!(hud_view_mark(0.0, true, false, false, 2), Some(0));
+        assert_eq!(hud_view_mark(1.0, true, false, false, 2), Some(2));
+
+        // Open fpres scope (fpres_open = true): never touched.
+        assert_eq!(hud_view_mark(0.0, true, true, false, 2), None);
+        assert_eq!(hud_view_mark(1.0, true, true, false, 2), None);
+
+        // Outside UI move (in_ui = false): never touched.
+        assert_eq!(hud_view_mark(0.0, false, false, false, 1), None);
+        assert_eq!(hud_view_mark(1.0, false, false, false, 1), None);
+    }
 }

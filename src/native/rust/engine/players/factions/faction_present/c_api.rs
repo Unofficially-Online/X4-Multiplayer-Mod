@@ -465,6 +465,8 @@ x4::c_api! {
         fn set_sim_slot(k: c_uint) = "(void)(fpres_sim_slot = k)";
         fn sim_saved() -> Opaque = "fpres_sim_saved";
         fn set_sim_saved(value: Opaque) = "(void)(fpres_sim_saved = value)";
+        fn probe_frame() -> c_int = "InterlockedCompareExchange(&rid_probe_frame, 0, 0) != 0";
+        fn replaying() -> c_int = "InterlockedCompareExchange(&uirep_replaying, 0, 0) != 0";
         fn trade_scope_open() -> c_int = "(int)(uitrade_scope_open != 0)";
         fn trade_scope_saved() -> Opaque = "(void *)uitrade_scope_saved";
         fn mission_faction_open() -> c_int = "(int)(mpp_faction_open != 0)";
