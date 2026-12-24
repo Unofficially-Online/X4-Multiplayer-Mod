@@ -2,17 +2,20 @@
 Synthetic: log rows, saves in X4's line shape and sidecars written here; the overlay builder is a stand-in. No X4."""
 import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import xml.etree.ElementTree as ET
+import zlib
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1040,6 +1043,88 @@ class ContinueTests(unittest.TestCase):
         self.setUp()   # ...or the sidecar's length is not the file's
         with self.assertRaisesRegex(SystemExit, f'{size} bytes, the sidecar says {size + 1}'):
             self.prepare(self.milestone(verified=True, bytes=size + 1))
+
+    def crashed_autosave(self, rewrite=None, text=None):
+        """An autosave of 0.28.3 .. 0.29.0.2 whose launcher died within the 15 minutes after it: the real collector takes the file the
+        game wrote and its thread writes the game's name into it, but nobody notes the file's new hash any more."""
+        tick = 18192
+        text = (text or save_text(2)).replace('<info>', f'<info>\n<save name="MP save {tick}" date="1798092855"/>', 1).encode()
+        self.assertIn(b'MP save 18192', text)
+        c = zlib.compressobj(1, zlib.DEFLATED, -15, 8)       # as X4 writes it (24 Dec: two real autosaves came out byte for byte)
+        body = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x04\x0a' + c.compress(text) + c.flush() + struct.pack('<II', zlib.crc32(text), len(text))
+        profile, folder = self.root / 'profile', self.root / 'run/saves'
+        (profile / 'mpsave').mkdir(parents=True)
+        (profile / f'mpsave/s{tick}.xml.gz').write_bytes(body)
+        with mock.patch.object(saves, 'RETAG_SYNC_BYTES', 0):
+            keeper = saves.Collector(folder, context={'session': json.loads(json.dumps(FIRST)), 'recipe': dict(RECIPE)})
+            keeper.line(1, f'NATIVE_GATE PERIODIC_SAVE saved tick={tick} file=mpsave/s{tick}.xml.gz bytes={len(body)} '
+                           f'sha256={hashlib.sha256(body).hexdigest()} ms=2666 at={tick + 1}', profile)
+            with mock.patch.object(keeper, 'zip_poll', lambda: None):   # ...the launcher is gone before it looks again
+                keeper.poll()
+                self.assertTrue(keeper.zipper.wait(30))
+        path, side = folder / f'c1-t{tick}.xml.gz', folder / f'c1-t{tick}.json'
+        if rewrite:
+            plain = gzip.decompress(path.read_bytes())
+            path.write_bytes(rewrite(plain))
+        data = json.loads(side.read_text(encoding='utf-8'))
+        self.assertEqual((data['sha256'], data['verified'], 'xml_sha256' in data), (hashlib.sha256(body).hexdigest(), True, False))
+        self.assertNotEqual(path.read_bytes(), body)
+        data['slots'] = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
+                         '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': []}}
+        side.write_text(json.dumps(data), encoding='utf-8')
+        return path, side
+
+    @staticmethod
+    def writer_of_0283(plain):   # 0.28.3 .. 0.28.6 wrote the renamed file with this, later ones with saves._parallel_gzip_write
+        out = io.BytesIO()
+        with gzip.GzipFile(filename='', fileobj=out, mode='wb', compresslevel=1, mtime=0) as z:
+            z.write(plain)
+        return out.getvalue()
+
+    def test_an_autosave_renamed_after_its_record_continues_after_a_crash(self):
+        for rewrite in (None, self.writer_of_0283):
+            self.setUp()
+            path, side = self.crashed_autosave(rewrite)
+            before, said = (path.read_bytes(), side.read_bytes()), []
+            result, _ = self.prepare(path, log=said.append)
+            self.assertEqual(result['outcome'], 'ready')
+            self.assertTrue(any('byte for byte' in line for line in said), said)
+            self.assertEqual((path.read_bytes(), side.read_bytes()), before)          # the player's files stay as they are
+            state = json.loads((self.root / 'new/continued-from.json').read_text())
+            self.assertEqual(state['sha256'], json.loads(before[1])['sha256'])        # ...and the save keeps its id for a later /restart
+
+    def test_a_renamed_autosave_that_is_not_the_games_stays_refused(self):
+        def flipped(plain):                                   # one digit of the world differs, a whole gzip file, the right name inside
+            self.assertIn(b'rz="0.57"', plain)
+            return gzip.compress(plain.replace(b'rz="0.57"', b'rz="0.58"', 1), 1)
+
+        def cut(plain):
+            return gzip.compress(plain, 1)[:-200]
+
+        def torn(plain):
+            raw = bytearray(gzip.compress(plain, 1))
+            raw[len(raw) // 2] ^= 0xFF
+            return bytes(raw)
+
+        def longer(plain):
+            return gzip.compress(plain, 1) + gzip.compress(b'<!-- more -->', 1)
+
+        def another_name(plain):
+            return gzip.compress(plain.replace(b'<save name="', b'<save name="x" other="', 1), 1)
+        flying = save_text(2, flying=True)
+        for rewrite in (flipped, cut, torn, longer, another_name):
+            self.setUp()
+            path, side = self.crashed_autosave(rewrite, text=flying)
+            before = (path.read_bytes(), side.read_bytes())
+            with self.assertRaisesRegex(SystemExit, 'SHA-256 differs'):
+                self.prepare(path)
+            self.assertFalse((self.root / 'new').exists())
+            self.assertEqual((path.read_bytes(), side.read_bytes()), before)
+        self.setUp()   # a record that knows the renamed file's hash already: another file is no renamed one
+        path, side = self.crashed_autosave()
+        side.write_text(json.dumps(dict(json.loads(side.read_text()), xml_sha256='0' * 64)))
+        with self.assertRaisesRegex(SystemExit, 'SHA-256 differs'):
+            self.prepare(path)
 
     def round_two(self, fresh=False):
         """A save of a continued game whose returning player 2 was a drop-in place and did not come back (issue #9, 16 Dec):

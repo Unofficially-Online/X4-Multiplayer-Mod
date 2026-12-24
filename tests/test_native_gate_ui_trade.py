@@ -792,6 +792,40 @@ class FrameTests(unittest.TestCase):
             lua.execute(f'S=trade_session({slot});LOCAL=1;mine=env.GetPlayerMoney();n=#env.GetTradeShipList();LOCAL=0')
             self.assertEqual((g.mine, g.n), (777, 1), (slot, coop))
 
+    def test_fpres_open_trade_view_never_poisons_slot_company_after_ship_sale(self):
+        """Local trade view calls while fpres_open==1 must never poison slot_company[2] to 'player',
+        so selling slot 2's active ship still keeps canonical authority 'x4lan_player2' identically on slots 1 and 2."""
+        c1, g1 = client()
+        c2, g2 = client()
+        for slot, lua in ((1, c1), (2, c2)):
+            lua.execute(f'''
+              FPRES=0
+              gate.faction_present_open=function() return FPRES end
+              S=trade_session({slot})
+              S.frame(10)
+            ''')
+        # On Slot 2, local UI reads during an open faction-present view see slot 2's ship swapped to 'player'.
+        c2.execute('''
+          LOCAL=1;FPRES=1;OWNERS['200']='player'
+          money_during_fpres=env.GetPlayerMoney()
+          ships_during_fpres=#env.GetTradeShipList()
+          LOCAL=0;FPRES=0;OWNERS['200']='x4lan_player2'
+        ''')
+        self.assertEqual(g2.money_during_fpres, 777)
+        self.assertEqual(g2.ships_during_fpres, 1)
+        # Capture Slot 2's SetVirtualCargoMode on its station '300' (x4lan_player2).
+        c2.execute("LOCAL=1;env.SetVirtualCargoMode(make_id('300'),true,-1);LOCAL=0")
+        pushed = values(g2.pushed)
+        self.assertEqual(len(pushed), 1)
+        due = f"2:{pushed[0][1]}:{pushed[0][2]}"
+        # Slot 2 sells its active ship '200' to an NPC wharf ('terran') on both clients, then both apply the due event.
+        for slot, lua, g in ((1, c1, g1), (2, c2, g2)):
+            lua.execute(f"OWNERS['200']='terran';DUE={{[20]='{due}'}};S.apply(20)")
+            self.assertEqual(values(g.results), ['20:1'], f'slot {slot} refused: {values(g.logs)}')
+            self.assertFalse(any('not_owner' in line for line in values(g.logs)), values(g.logs))
+            self.assertTrue(any(call.startswith('SetVirtualCargoMode(id:300;true;-1)@') for call in values(g.stock_calls)),
+                            values(g.stock_calls))
+
 
 class ScriptTests(unittest.TestCase):
     def test_the_ops_call_the_stock_entries_as_the_menus_do(self):

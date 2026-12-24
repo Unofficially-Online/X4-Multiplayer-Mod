@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import secrets
 import shutil
@@ -225,22 +226,38 @@ class NotInPlace(SystemExit):
     nothing was changed, and the caller starts an X4 of its own instead."""
 
 
+OPEN_PORTS = range(20000, 45000)   # an open session's: below Windows' own picks (49152 up) and below every port the launcher names (47000 up)
+
+
 def free_udp_port(tcp_bind=None):
     """A free UDP port for the relay. With tcp_bind the number is also free for TCP on that address: the join file
-    service listens on the relay's number, and Windows keeps TCP ranges of its own that a UDP pick can land in (the
-    service's bind then failed with WinError 10013 after the relay had started)."""
-    for _ in range(64):
+    service listens on the relay's number. Windows hands its UDP ports out in a row and reserves whole blocks for TCP
+    (24 Dec: 400 in a row, all 64 picks in one, and the open session did not start; WinError 10013), so the numbers are
+    drawn at random from OPEN_PORTS, and Windows is only asked when none of those is free."""
+    def windows_pick():
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.bind(('127.0.0.1', 0))
-            port = s.getsockname()[1]
-        if tcp_bind is None:
-            return port
+            return s.getsockname()[1]
+
+    def free(kind, address, port):
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as t:
-                t.bind((tcp_bind, port))
-            return port
+            with socket.socket(socket.AF_INET, kind) as s:
+                if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):   # Windows: also not free when a program holds it on another address
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                s.bind((address, port))
+            return True
         except OSError:
-            continue
+            return False
+    if tcp_bind is None:
+        return windows_pick()
+    for port in random.sample(OPEN_PORTS, 64):
+        if all(free(kind, address, port) for kind, address in (
+                (socket.SOCK_DGRAM, '127.0.0.1'), (socket.SOCK_DGRAM, tcp_bind), (socket.SOCK_STREAM, tcp_bind))):
+            return port
+    for _ in range(64):
+        port = windows_pick()
+        if free(socket.SOCK_STREAM, tcp_bind, port):
+            return port
     raise SystemExit('no port is free for both the relay (UDP) and the join files (TCP); name one with --port')
 
 

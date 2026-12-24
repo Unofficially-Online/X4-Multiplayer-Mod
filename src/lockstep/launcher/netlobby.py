@@ -2637,10 +2637,20 @@ def inplace_prepare(lobby_game, start, again, log):
 
 
 def start_resync_pre_upload(o, flow, lobby_game, result, log):
+    """resync_pre_upload, which only saves time: whatever fails in it, the resync goes on without it (24 Dec: an error here
+    ended the host's launcher in the middle of a resync, and nobody could join the continued game)."""
+    try:
+        return resync_pre_upload(o, flow, lobby_game, result, log)
+    except Exception as error:   # noqa: BLE001 - never blocks hand_over
+        log(f'resync: the upload ahead could not start ({type(error).__name__}: {error}): the resync goes on without it')
+        return None
+
+
+def resync_pre_upload(o, flow, lobby_game, result, log):
     """After a host resync ends (and flow.end_session has already ended the old game and parked netkeep),
     overlap continued-session packaging, create_game, and master upload with X4's return to the start menu (or
     X4 restart). Returns the running PreUpload or None when not applicable."""
-    from . import nethost, savedgames
+    from . import milestone, nethost, savedgames
     if not isinstance(result, dict) or not isinstance(result.get('rejoin'), dict):
         return None
     if result['rejoin'].get('role') != 'host':
@@ -2663,15 +2673,9 @@ def start_resync_pre_upload(o, flow, lobby_game, result, log):
     saved = None
     save_path = result['rejoin'].get('save')
     if save_path and Path(save_path).is_file():
-        try:
-            saved = savedgames.read_entry(Path(save_path))
-        except (OSError, ValueError, TypeError):
-            saved = None
+        saved = savedgames.entry(milestone.sidecar_of(save_path))
     if saved is None and callable(getattr(flow, 'saved_game', None)):
-        try:
-            saved = flow.saved_game(req.save)
-        except Exception:   # noqa: BLE001
-            saved = None
+        saved = flow.saved_game(req.save)
     if not isinstance(saved, dict) or not saved.get('save') or not Path(saved['save']).is_file():
         return None
     if not callable(getattr(flow, 'master', None)):
@@ -2684,25 +2688,21 @@ def start_resync_pre_upload(o, flow, lobby_game, result, log):
     watch = (getattr(flow, 'session_info', None) or {}).get('rejoin_watch')
     settle = getattr(getattr(watch, 'tell', None), 'settle', None)
     next_rejoin = rejoin.next_info(result, dict(info), log)
-    try:
-        return nethost.start_pre_upload(
-            config=config,
-            net=getattr(flow, 'net', None),
-            master_fn=flow.master,
-            saved=saved,
-            request=req,
-            rejoin_info=next_rejoin,
-            work_dir=work_dir,
-            chat_name=chat_name,
-            runs_folder=runs_folder,
-            install=getattr(lobby_game, 'install', None),
-            save_reports=save_reports,
-            settle=settle,
-            log=log,
-        )
-    except Exception as error:   # noqa: BLE001 - never blocks hand_over
-        log(f'resync: pre-upload could not start ({type(error).__name__}: {error})')
-        return None
+    return nethost.start_pre_upload(
+        config=config,
+        net=getattr(flow, 'net', None),
+        master_fn=flow.master,
+        saved=saved,
+        request=req,
+        rejoin_info=next_rejoin,
+        work_dir=work_dir,
+        chat_name=chat_name,
+        runs_folder=runs_folder,
+        install=getattr(lobby_game, 'install', None),
+        save_reports=save_reports,
+        settle=settle,
+        log=log,
+    )
 
 
 def hand_over(o, flow, lobby_game, result, log):

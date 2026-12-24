@@ -11919,7 +11919,12 @@ function T.attach(S,p,refuse)
  -- native uitrade_slot_faction: selling the slot's active ship to a wharf must never turn the slot into terran/boron).
  local function slot_faction(slot)
   local faction=faction_of(slot_ship(slot))
-  if is_company(faction) then slot_company[slot]=faction;return faction end
+  if is_company(faction) then
+   if not ((gate.faction_present_open and gate.faction_present_open()==1) or (gate.ui_replay_local and gate.ui_replay_local()==1)) then
+    slot_company[slot]=faction
+   end
+   return faction
+  end
   return slot_company[slot] or faction
  end
  R.slot_ship,R.faction_of,R.slot_faction=slot_ship,faction_of,slot_faction
@@ -12000,6 +12005,7 @@ function T.attach(S,p,refuse)
  local own=p.own_slot
  local view_logged
  local function view()
+  if gate.faction_present_open and gate.faction_present_open()==1 then return nil end
   if not own or gate.ui_replay_local()~=1 then return nil end
   local ship=slot_ship(own)
   local faction=slot_faction(own)
@@ -12115,6 +12121,7 @@ function T.attach(S,p,refuse)
   fund(tick)
   local rows={tostring(gate.ui_trade_frame() or 'UITRADE_1:-')}
   for slot=1,p.slots or 0 do
+   if not slot_company[slot] then slot_faction(slot) end
    local ship=slot_ship(slot)
    local reserve='x'
    if ship then
@@ -12550,7 +12557,12 @@ function F.attach(S,p)
  local slot_company={}
  local function slot_faction(slot)
   local faction=faction_of(slot_ship(slot))
-  if is_company(faction) then slot_company[slot]=faction;return faction end
+  if is_company(faction) then
+   if not ((gate.faction_present_open and gate.faction_present_open()==1) or (gate.ui_replay_local and gate.ui_replay_local()==1)) then
+    slot_company[slot]=faction
+   end
+   return faction
+  end
   return slot_company[slot] or faction
  end
  R.slot_ship,R.faction_of,R.slot_faction=slot_ship,faction_of,slot_faction

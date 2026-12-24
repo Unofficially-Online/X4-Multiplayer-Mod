@@ -3222,20 +3222,20 @@ def session_network_line(start, game):
 
 
 # ---- resync pre-upload: create_game + savepack + upload overlapping X4's return to the start menu ----
-PRE_UPLOAD_SWITCH = 'X4MP_PRE_UPLOAD'   # '0': disable resync pre-upload (upload after X4 reaches start menu)
+# '1': on. Off by default since 24 Dec: its game has the old join code at once, so joiners are in it before the host claims it, and
+# when the host then makes another one (another set of addresses, 180 s over, a failed upload) they are out of the resync.
+PRE_UPLOAD_SWITCH = 'X4MP_PRE_UPLOAD'
 PRE_UPLOAD_TTL_S = 180.0
 _PRE_UPLOAD_LOCK = threading.Lock()
 _PRE_UPLOAD = [None]
 
 
 def pre_upload_on(config=None, environ=None):
-    """True when resync host pre-upload is enabled (default ON whenever X4MP_RESYNC_NET != 0)."""
+    """True when the resync host's upload ahead is asked for (X4MP_PRE_UPLOAD=1, and X4MP_RESYNC_NET is not 0)."""
     env = os.environ if environ is None else environ
-    if (env.get(PRE_UPLOAD_SWITCH) or '1').strip() == '0':
+    if (env.get(PRE_UPLOAD_SWITCH) or '0').strip() != '1':
         return False
-    if environ is not None:
-        return (env.get(netplay.RESYNC_NET_SWITCH) or '1').strip() != '0'
-    return netplay.resync_net(config)
+    return netplay.resync_net(config, env)
 
 
 def pre_upload_match_key(files, name, public, total, opened, joinable, host_slot, continues_id, direct, vlan):

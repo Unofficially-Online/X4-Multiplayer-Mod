@@ -7,6 +7,7 @@ its own relay, so the old code was not kept), and waited there until their time 
 nothing of them in its new game, started alone after rejoin.START_AFTER_S.
 
 Real sockets on this PC (the host's lobbies on loopback), fakes of the master (tests/netplay_fakes.py); no X4 runs."""
+import hashlib
 import json
 import socket
 import sys
@@ -531,6 +532,60 @@ class ResyncRestartAndPreUploadOverlapTests(unittest.TestCase):
             wrong_key = nethost.pre_upload_match_key(files, 'Friday', False, 2, (), False, 1, OLD_ID, False, None)
             self.assertIsNone(nethost.take_pre_upload(wrong_key, log=logs.append))
             self.assertEqual(deleted_calls, [(NEW_ID, 'a' * 32)])
+
+
+class PreUploadAfterTheHostsResync(unittest.TestCase):
+    """What netlobby does when a host's resync has ended the round, with the real saved-games code (24 Dec: it called a function savedgames
+    does not have; the host's launcher died there, his X4 stood on the ended page and nobody could join again)."""
+
+    def ended(self, root):
+        folder = root / 'run/saves/player'
+        folder.mkdir(parents=True)
+        save = folder / 'Friday-desync-t3151.xml.gz'
+        save.write_bytes(b'the world')
+        sha = hashlib.sha256(save.read_bytes()).hexdigest()
+        (folder / 'Friday-desync-t3151.json').write_text(json.dumps({
+            'format': savedgames.SIDECAR_FORMAT, 'kind': 'player', 'name': 'desync-t3151', 'save_file': 'desync', 'tick': 3151, 'file': save.name,
+            'sha256': sha, 'session': {'players': 2, 'mode': 'coop'}, 'recipe': {'players': 2}, 'slots': {}}), encoding='utf-8')
+        info = {'game_id': 'c' * 16, 'secret': 's' * 32, 'name': 'Friday', 'slot': 1, 'players': 2}
+        result = {'rejoin': {'role': 'host', 'save': str(save), 'save_id': sha[:16], 'tick': 3151}, 'rejoin_info': info}
+        config = types.SimpleNamespace(kit=types.SimpleNamespace(gate_dll=root / 'gate.dll'))
+        flow = types.SimpleNamespace(config=config, master=lambda: (None, ''), net={}, saved_game=lambda save_id: None)
+        lobby = types.SimpleNamespace(run_dir=root / 'run', install=None)
+        return save, sha, types.SimpleNamespace(master_url='http://127.0.0.1:1'), flow, lobby, result
+
+    def test_the_resyncs_save_is_handed_over(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            save, sha, o, flow, lobby, result = self.ended(Path(tmp))
+            with mock.patch.object(nethost, 'pre_upload_on', return_value=True), \
+                 mock.patch.object(nethost, 'start_pre_upload', return_value='started') as start:
+                self.assertEqual(netlobby.start_resync_pre_upload(o, flow, lobby, result, print), 'started')
+            given = start.call_args.kwargs
+            self.assertEqual((Path(given['saved']['save']), given['saved']['id'], given['request'].save), (save, sha[:16], sha[:16]))
+
+    def test_its_switches(self):
+        self.assertEqual([nethost.pre_upload_on(None, env) for env in (
+            {}, {'X4MP_PRE_UPLOAD': '0'}, {'X4MP_PRE_UPLOAD': '1'}, {'X4MP_PRE_UPLOAD': '1', 'X4MP_RESYNC_NET': '0'})],
+            [False, False, True, False])
+
+    def test_by_default_nothing_is_uploaded_ahead(self):
+        """As every resync ran until now: the host's next round finds no game made ahead and makes its own (host_master)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict('os.environ'):
+            nethost.os.environ.pop('X4MP_PRE_UPLOAD', None)
+            _, _, o, flow, lobby, result = self.ended(Path(tmp))
+            with mock.patch.object(nethost, 'start_pre_upload') as start:
+                self.assertIsNone(netlobby.start_resync_pre_upload(o, flow, lobby, result, print))
+            start.assert_not_called()
+            self.assertIsNone(nethost.take_pre_upload(('any', 'game')))
+
+    def test_whatever_fails_in_it_the_resync_goes_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, o, flow, lobby, result = self.ended(Path(tmp))
+            for broken in (AttributeError('no such function'), RuntimeError('anything')):
+                said = []
+                with mock.patch.object(nethost, 'pre_upload_on', return_value=True), mock.patch.object(savedgames, 'entry', side_effect=broken):
+                    self.assertIsNone(netlobby.start_resync_pre_upload(o, flow, lobby, result, said.append))
+                self.assertTrue(any('goes on without' in line for line in said), said)
 
 
 if __name__ == '__main__':

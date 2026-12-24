@@ -2257,10 +2257,15 @@ def prepare(o, log=print):
         save, sidecar = other[0], read_sidecar(other[0], None)
     if o.session and not sidecar.get('stand_in'):
         raise ContinueError(f'{save} has its own sidecar: --session is for a save without one')
-    from . import netkit
+    from . import netkit, saves
+    renamed = False
     if netkit.sha256_file(save) != sidecar.get('sha256'):
-        raise ContinueError(f'{save} is not the save its sidecar names (SHA-256 differs)')
-    if type(sidecar.get('bytes')) is int and save.stat().st_size != sidecar['bytes']:
+        renamed = saves.only_renamed(save, sidecar)
+        if not renamed:
+            raise ContinueError(f'{save} is not the save its sidecar names (SHA-256 differs)')
+        log(f'{save.name}: its sidecar names the hash from before X4 Online wrote the game\'s name into the save; with that '
+            'undone it is the save the game wrote, byte for byte: it continues')
+    if not renamed and type(sidecar.get('bytes')) is int and save.stat().st_size != sidecar['bytes']:
         raise ContinueError(f"{save} is not the save its sidecar names ({save.stat().st_size} bytes, the sidecar says {sidecar['bytes']})")
     if sidecar.get('verified') is False:   # its file is not the one the game hashed when it saved (saves.Collector): its
         # content may not be the world the players had (an outside reading, issue #10, 16 Dec: one went on to 'ready')

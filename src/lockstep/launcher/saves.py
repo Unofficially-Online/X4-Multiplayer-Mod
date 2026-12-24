@@ -587,6 +587,52 @@ def patch_save_xml_name(path, description, level=1):
         return None
 
 
+# A periodic save as X4 itself writes it (session/periodic_save.h: the title 'MP save <step>', native_gate_save_level 1): one
+# gzip member with this header, X4's own zlib at level 1. MEASURED 24 Dec: the same bytes come out of zlib 1.3.1 here.
+GAME_GZIP_HEAD = b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x04\x0a'
+GAME_SAVE_NAME = 'MP save {tick}'
+
+
+def only_renamed(path, sidecar):
+    """True when a periodic save differs from the file its sidecar names by nothing but the name this launcher wrote inside
+    it. 0.28.3 .. 0.29.0.2 noted a big save's hash before that rewrite and the new one only at the next save or the
+    session's regular end: after a crash the newest autosave was refused. The proof is the noted hash itself: with the
+    game's own name back and packed as the game packs, the bytes must have the sidecar's SHA-256 and length. Only reads."""
+    tick, sha, size = sidecar.get('tick'), sidecar.get('sha256'), sidecar.get('bytes')
+    if (sidecar.get('kind') != 'periodic' or sidecar.get('verified') is not True or sidecar.get('xml_sha256')
+            or type(tick) is not int or type(size) is not int or not str(path).endswith('.xml.gz')):
+        return False   # with xml_sha256 the rewrite was noted: a file with another hash is another file
+    digest, length = hashlib.sha256(GAME_GZIP_HEAD), len(GAME_GZIP_HEAD)
+    unpack, pack = zlib.decompressobj(16 + zlib.MAX_WBITS), zlib.compressobj(1, zlib.DEFLATED, -zlib.MAX_WBITS, 8)
+    crc = count = 0
+    head = b''   # the first 4 KB, until the name in them is the game's again; then None
+    try:
+        with open(path, 'rb') as source:
+            for raw in iter(lambda: source.read(1 << 20), b''):
+                if unpack.eof:
+                    return False
+                plain = unpack.decompress(raw)
+                if head is not None:
+                    head += plain
+                    if len(head) < 4096 and not unpack.eof:
+                        continue
+                    plain, renamed = _patch_xml_head(head, GAME_SAVE_NAME.format(tick=tick))
+                    if not renamed:
+                        return False
+                    head = None
+                crc, count = zlib.crc32(plain, crc), count + len(plain)
+                packed = pack.compress(plain)
+                digest.update(packed)
+                length += len(packed)
+    except (OSError, zlib.error):
+        return False
+    if not unpack.eof or unpack.unused_data:
+        return False
+    tail = pack.flush() + struct.pack('<II', crc, count & 0xFFFFFFFF)
+    digest.update(tail)
+    return digest.hexdigest() == sha and length + len(tail) == size
+
+
 def gzip_save(path, level=6, description=None):
     """<name>.xml -> <name>.xml.gz beside it (written as .part, synced, renamed), then the .xml goes. Returns (gz path,
     its SHA-256, its size). When `description` is given and the XML has an X4 <save name="..."/> header, updates it on
@@ -673,6 +719,11 @@ class Gzipper:
         with self.lock:
             return self.count
 
+    def unread(self):
+        """Files done that results() has not handed back yet."""
+        with self.lock:
+            return len(self.done)
+
     def results(self):
         with self.lock:
             out, self.done = self.done, []
@@ -711,8 +762,9 @@ class Collector:
         self.zipper = Gzipper()                            # raw saves (.xml) gzipped off the steps
 
     def zipping(self):
-        """Raw saves still being gzipped."""
-        return self.zipper.busy()
+        """Saves still being gzipped or renamed inside, and those done whose sidecar does not say so yet: until it does, the
+        sidecar names the file's old hash and Continue refuses the save."""
+        return self.zipper.busy() + self.zipper.unread()
 
     def file_stem(self, base_name):
         prefix = safe_filename_prefix(self.game.get('name'))

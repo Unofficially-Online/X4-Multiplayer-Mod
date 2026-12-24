@@ -72,6 +72,29 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(any('gzipped to c1-t18000.xml.gz' in line for line in self.log))
         self.assertEqual(self.keeper.zipping(), 0)
 
+    def test_a_big_saves_new_name_reaches_its_sidecar_before_the_next_save(self):
+        # Over RETAG_SYNC_BYTES the name inside the save is written on the zipper's thread: the file gets another hash. The session's loop polls only while the
+        # collector says there is work; a rewrite that ended between two looks waited for the next save (15 minutes), and Continue refused the file until then.
+        import random
+        noise = random.Random(1).randbytes(saves.RETAG_SYNC_BYTES + 100000).hex().encode()
+        xml = b'<?xml version="1.0" encoding="UTF-8"?>\n<savegame>\n<info>\n<save name="s18000"/>\n</info>\n' + noise + b'</savegame>\n'
+        body = gzip.compress(xml, 1)
+        self.assertGreater(len(body), saves.RETAG_SYNC_BYTES)
+        self.save(1, 18000, body)
+        self.keeper.poll()
+        self.assertTrue(self.keeper.zipper.wait(30))          # the rewrite is over before the loop looks again
+        for _ in range(3):                                    # the session's loop (session.py): it polls only while there is work
+            if self.keeper.pending or self.keeper.zipping():
+                self.keeper.poll()
+        folder = Path(self.dir.name) / 'run/saves'
+        name = [n for n in self.names() if n.endswith('.xml.gz')][0]
+        data = json.loads((folder / name.replace('.xml.gz', '.json')).read_text())
+        raw = (folder / name).read_bytes()
+        self.assertNotEqual(raw, body)                        # it was rewritten
+        self.assertEqual((data['sha256'], data['bytes']), (hashlib.sha256(raw).hexdigest(), len(raw)))
+        self.assertEqual(data['xml_sha256'], hashlib.sha256(body).hexdigest())
+        self.assertFalse(self.keeper.zipping())
+
     def test_a_raw_save_pruned_while_it_is_gzipped_goes_with_its_gz(self):
         held = threading.Event()
 

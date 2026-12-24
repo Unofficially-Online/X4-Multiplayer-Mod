@@ -250,27 +250,53 @@ class EarlyJoinTests(unittest.TestCase):
 
 
 class PortTests(unittest.TestCase):
-    def test_a_port_free_for_udp_and_tcp(self):
-        """The join file service shares the relay's number: a UDP pick whose TCP side is taken (or kept by Windows,
-        WinError 10013) is skipped."""
-        taken = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        taken.bind(('127.0.0.1', 0))
-        self.addCleanup(taken.close)
-        busy, real, picks = taken.getsockname()[1], socket.socket, []
+    def ports(self, refused, sample=None):
+        """free_udp_port for an open session on a PC whose TCP refuses the numbers `refused` says; the numbers asked."""
+        real, asked = socket.socket, []
 
         class Fake(real):
             def bind(self, address):
-                if self.type == socket.SOCK_DGRAM and len(picks) < 2:
-                    picks.append(address)
-                    super().bind(('127.0.0.1', 0))
-                    self.getsockname = lambda: ('127.0.0.1', busy)   # the first two UDP picks: the busy number
-                    return
+                asked.append((self.type, address[1]))
+                if self.type == socket.SOCK_STREAM and refused(address[1]):
+                    raise PermissionError(10013, 'reserved')
                 super().bind(address)
-        with mock.patch.object(session.socket, 'socket', Fake):
-            port = session.free_udp_port('127.0.0.1')
-        self.assertEqual(len(picks), 2)
-        self.assertNotEqual(port, busy)   # (not bound again here: another process may take a free port at any time)
-        self.assertIsInstance(session.free_udp_port(), int)
+        with mock.patch.object(session.socket, 'socket', Fake), \
+                mock.patch.object(session.random, 'sample', sample or session.random.sample):
+            return session.free_udp_port('127.0.0.1'), asked
+
+    def test_the_relays_port_is_free_for_the_join_files_too(self):
+        """Windows reserves blocks of TCP ports (24 Dec: 400 in a row, and Windows hands out UDP ports in a row too): the
+        numbers are drawn from a range below its own, and one that TCP refuses is not taken."""
+        port, asked = self.ports(lambda port: port >= 45000 or port % 2)   # Windows' own numbers refused, and every second one
+        self.assertIn(port, session.OPEN_PORTS)
+        self.assertEqual(port % 2, 0)
+        self.assertNotIn(0, [number for _, number in asked])   # Windows was not asked for a number
+        for named in (47000, 47001, 47100, 47101, 47102):
+            self.assertNotIn(named, session.OPEN_PORTS)
+
+    def test_a_reserved_block_is_left(self):
+        """All picks but the last in one reserved block: the last one is the port."""
+        good = self.ports(lambda port: 30000 <= port < 30400)[0]
+        port, asked = self.ports(lambda port: 30000 <= port < 30400, lambda numbers, n: [*range(30000, 30000 + n - 1), good])
+        self.assertEqual(port, good)
+        self.assertGreater(len(asked), 64)
+
+    def test_a_port_another_program_holds_is_left(self):
+        good = self.ports(lambda _port: False)[0]
+        for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            with socket.socket(socket.AF_INET, kind) as taken:
+                taken.bind(('127.0.0.1', 0))
+                busy = taken.getsockname()[1]
+                port, _ = self.ports(lambda _port: False, lambda numbers, n, busy=busy: [busy] * (n - 1) + [good])
+                self.assertEqual(port, good)
+
+    def test_windows_is_asked_when_the_whole_range_is_refused(self):
+        port, asked = self.ports(lambda port: port in session.OPEN_PORTS)
+        self.assertNotIn(port, session.OPEN_PORTS)
+        self.assertIn(0, [number for _, number in asked])
+        with self.assertRaises(SystemExit):
+            self.ports(lambda _port: True)
+        self.assertIsInstance(session.free_udp_port(), int)   # not an open session: as Windows says
 
 
 class HostJoinsTests(unittest.TestCase):
