@@ -606,6 +606,10 @@ x4::c_api! {
         fn hud_leave() = "ophud_leave()";
         fn hud_unbalanced_count() = "(void)++ophud_unbalanced";
         fn hud_status(out: *mut c_char, capacity: usize) -> c_int = "ophud_status(out, capacity)";
+        fn hud_in_ui() -> c_int = "ophud_in_ui";
+        fn pres_paused() -> c_int = "pres_paused";
+        fn fpres_open() -> c_int = "fpres_open";
+        fn fpres_view_mark(slot: c_uint) = "fpres_view_mark(slot)";
         fn region_count() -> c_uint = "(unsigned)VPL_REGION_COUNT";
         fn region_in_store(i: c_uint) -> c_int =
             "vpl_regions[i].base == VPL_BASE_IMAGE && (PSLOT_CLASSES >> vpl_regions[i].cls & 1u)";

@@ -6193,8 +6193,20 @@ void x4fpres_c_pnat_base(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_FACTION_PRESENT
+void x4fpres_c_probe_frame(void);
+void x4fpres_c_probe_frame(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_PRESENT
 void x4fpres_c_replay_component(void);
 void x4fpres_c_replay_component(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FACTION_PRESENT
+void x4fpres_c_replaying(void);
+void x4fpres_c_replaying(void) {
     __builtin_trap();
 }
 #endif
@@ -41233,6 +41245,18 @@ void x4opred_c_floats_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
+void x4opred_c_fpres_open(void);
+void x4opred_c_fpres_open(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
+void x4opred_c_fpres_view_mark(void);
+void x4opred_c_fpres_view_mark(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
 void x4opred_c_hud_arm(void);
 void x4opred_c_hud_arm(void) {
     __builtin_trap();
@@ -41241,6 +41265,12 @@ void x4opred_c_hud_arm(void) {
 #ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
 void x4opred_c_hud_enter_as(void);
 void x4opred_c_hud_enter_as(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
+void x4opred_c_hud_in_ui(void);
+void x4opred_c_hud_in_ui(void) {
     __builtin_trap();
 }
 #endif
@@ -41403,6 +41433,12 @@ void x4opred_c_pose_from_bank_c(void) {
 #ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
 void x4opred_c_predict_pins(void);
 void x4opred_c_predict_pins(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_OWN_PREDICT
+void x4opred_c_pres_paused(void);
+void x4opred_c_pres_paused(void) {
     __builtin_trap();
 }
 #endif

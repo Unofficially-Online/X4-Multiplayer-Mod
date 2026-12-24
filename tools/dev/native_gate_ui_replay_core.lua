@@ -11867,7 +11867,7 @@ function T.offer_ref(env,offer,ship)
  local ship_text=T.id_text(env,ship)
  for source=0,1 do
   local list
-  if source==0 then list=env.GetTradeList(td.station)
+  if source==0 then list=env.GetTradeList(td.station,nil,false)
   elseif ship_text and env.GetWareExchangeTradeList then list=env.GetWareExchangeTradeList(env.ConvertStringToLuaID(ship_text),td.station) end
   for _,entry in ipairs(trade_items(list)) do
    if T.id_text(env,entry.id)==want then
@@ -11890,7 +11890,7 @@ function T.resolve_offer(env,ref,ship)
  local c=ref.c
  local kind,mission,source,at,count=c%4,math.floor(c/4)%2==1,math.floor(c/8)%2,math.floor(c/16)%256,math.floor(c/4096)
  local list
- if source==0 then list=env.GetTradeList(ref.s)
+ if source==0 then list=env.GetTradeList(ref.s,nil,false)
  elseif T.id_text(env,ship) and env.GetWareExchangeTradeList then list=env.GetWareExchangeTradeList(env.ConvertStringToLuaID(T.id_text(env,ship)),ref.s) end
  local same=trade_matches(list,ref.w,kind,mission)
  if #same~=count or not same[at] then return nil,'offer_changed' end

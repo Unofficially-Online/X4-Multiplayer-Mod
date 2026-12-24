@@ -469,11 +469,31 @@ fn covered(company: usize, object: Opaque) -> bool {
     COVER_SPACES[..n].iter().any(|s| s.load(Ordering::Relaxed) == space.value() as u64)
 }
 
+/// True when any canonical/non-presentation scope is active or off the UI thread, so `fpres_live` must fall
+/// through to X4's shared live view rather than filtering per local company.
+fn view_blocked_by_scope() -> bool {
+    #[cfg(not(test))]
+    {
+        c_api::sim_slot() != 0
+            || c_api::probe_frame() != 0
+            || c_api::replaying() != 0
+            || c_api::trade_scope_open() != 0
+            || c_api::mission_faction_open() != 0
+            || c_api::faction_view_open() != 0
+            || c_api::stock_scope_slot() != 0
+            || x4::os::thread_id() != c_api::ui_thread()
+    }
+    #[cfg(test)]
+    {
+        tests::test_view_blocked_by_scope()
+    }
+}
+
 /// The local company of a presentation frame: its slot, 0 none (outside a frame, off the UI thread, in a
-/// simulation scope, or not own companies).
+/// simulation/probe/replay/faction/stock scope, or not own companies).
 fn view_company() -> usize {
     let slot = STATE.view_slot.get() as usize;
-    if slot == 0 || slot > COMPANIES || c_api::sim_slot() != 0 || x4::os::thread_id() != c_api::ui_thread() {
+    if slot == 0 || slot > COMPANIES || view_blocked_by_scope() {
         return 0;
     }
     let own = if slot == 1 {
@@ -557,9 +577,71 @@ mod tests {
 
     use super::{
         COMPANY_FACTION, CREDITED, PENDING_LEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
-        credit_covered_sim_with, drain_known_with, either_allowed, on, place, stamp_at,
+        credit_covered_sim_with, drain_known_with, either_allowed, live, on, place, stamp_at, view_company,
     };
     use crate::players::factions::faction_present::state::STATE;
+
+    /// Synthetic canonical-scope flags read by `view_blocked_by_scope()` in Rust unit tests.
+    #[derive(Clone, Copy)]
+    struct TestViewScopes {
+        sim_slot: u32,
+        probe_frame: i32,
+        replaying: i32,
+        trade_scope_open: i32,
+        mission_faction_open: i32,
+        faction_view_open: i32,
+        stock_scope_slot: i32,
+        on_ui_thread: bool,
+    }
+
+    impl Default for TestViewScopes {
+        fn default() -> Self {
+            Self {
+                sim_slot: 0,
+                probe_frame: 0,
+                replaying: 0,
+                trade_scope_open: 0,
+                mission_faction_open: 0,
+                faction_view_open: 0,
+                stock_scope_slot: 0,
+                on_ui_thread: true,
+            }
+        }
+    }
+
+    /// Scope state installed by unit tests for `view_blocked_by_scope()`.
+    static TEST_VIEW_SCOPES: Cell<TestViewScopes> = Cell::new(TestViewScopes {
+        sim_slot: 0,
+        probe_frame: 0,
+        replaying: 0,
+        trade_scope_open: 0,
+        mission_faction_open: 0,
+        faction_view_open: 0,
+        stock_scope_slot: 0,
+        on_ui_thread: true,
+    });
+
+    /// Unit-test stand-in mirroring the exact production predicate in `view_blocked_by_scope()`.
+    pub(super) fn test_view_blocked_by_scope() -> bool {
+        let s = TEST_VIEW_SCOPES.get();
+        s.sim_slot != 0
+            || s.probe_frame != 0
+            || s.replaying != 0
+            || s.trade_scope_open != 0
+            || s.mission_faction_open != 0
+            || s.faction_view_open != 0
+            || s.stock_scope_slot != 0
+            || !s.on_ui_thread
+    }
+
+    /// Count of synthetic `test_live` calls.
+    static LIVE_CALLS: Cell<usize> = Cell::new(0);
+
+    /// Test `fpres_live` trampoline answering 1 and counting calls.
+    extern "C" fn test_live(_object: *mut c_void) -> u8 {
+        LIVE_CALLS.set(LIVE_CALLS.get() + 1);
+        1
+    }
 
     /// Serialize tests that touch the shared vision statics.
     static TEST_LOCK: SrwLock = SrwLock::new();
@@ -848,6 +930,69 @@ mod tests {
             CLUSTER.set(0);
             STATE.set_known_test.set(was_set_known);
             STATE.component_test.set(was_comp);
+            STATE.vision_on.set(was_vision);
+            STATE.armed.set(was_armed);
+            STATE.discover_on.set(was_discover);
+        });
+    }
+
+    /// `live()` falls through to shared `live_call` whenever a canonical/probe/replay/trade/faction/stock scope
+    /// is active (or off the UI thread), even when `STATE.view_slot == 1` in Split Companies mode.
+    #[test]
+    fn live_falls_through_to_shared_during_canonical_scopes() {
+        TEST_LOCK.with_exclusive(|| {
+            let was_vision = STATE.vision_on.is_set();
+            let was_armed = STATE.armed.is_set();
+            let was_discover = STATE.discover_on.is_set();
+            let was_view_slot = STATE.view_slot.get();
+            let was_live_test = STATE.live_test.get();
+            let was_scopes = TEST_VIEW_SCOPES.get();
+
+            STATE.armed.set(true);
+            STATE.discover_on.set(true);
+            STATE.vision_on.set(true);
+            STATE.live_test.set(Some(test_live));
+            clear();
+            COMPANY_FACTION[1].store(0x4002_0000, Ordering::SeqCst);
+            STATE.view_slot.set(1);
+
+            // Presentation baseline on UI thread with no canonical scope: company 1 view is active.
+            TEST_VIEW_SCOPES.set(TestViewScopes::default());
+            assert_eq!(view_company(), 1);
+
+            let obj = Opaque::of_value(0x5000_1234);
+            let cases: [(&str, TestViewScopes); 8] = [
+                ("probe_frame", TestViewScopes { probe_frame: 1, ..TestViewScopes::default() }),
+                ("replaying", TestViewScopes { replaying: 1, ..TestViewScopes::default() }),
+                ("trade_scope_open", TestViewScopes { trade_scope_open: 1, ..TestViewScopes::default() }),
+                ("mission_faction_open", TestViewScopes { mission_faction_open: 1, ..TestViewScopes::default() }),
+                ("faction_view_open", TestViewScopes { faction_view_open: 1, ..TestViewScopes::default() }),
+                ("stock_scope_slot", TestViewScopes { stock_scope_slot: 1, ..TestViewScopes::default() }),
+                ("sim_slot", TestViewScopes { sim_slot: 2, ..TestViewScopes::default() }),
+                ("off_ui_thread", TestViewScopes { on_ui_thread: false, ..TestViewScopes::default() }),
+            ];
+
+            for (name, scopes) in cases {
+                TEST_VIEW_SCOPES.set(scopes);
+                let shared_before = STATE.view_shared.load(Ordering::SeqCst);
+                let company_before = STATE.view_company.load(Ordering::SeqCst);
+                let calls_before = LIVE_CALLS.get();
+
+                assert_eq!(view_company(), 0, "{name} must disable per-company view");
+                assert_eq!(live(obj), 1, "{name} must fall through to shared live_call");
+                assert_eq!(STATE.view_shared.load(Ordering::SeqCst), shared_before + 1, "{name} view_shared");
+                assert_eq!(STATE.view_company.load(Ordering::SeqCst), company_before, "{name} view_company");
+                assert_eq!(LIVE_CALLS.get(), calls_before + 1, "{name} live_call count");
+            }
+
+            // Leaving all canonical scopes restores Company 1 presentation view.
+            TEST_VIEW_SCOPES.set(TestViewScopes::default());
+            assert_eq!(view_company(), 1);
+
+            clear();
+            TEST_VIEW_SCOPES.set(was_scopes);
+            STATE.live_test.set(was_live_test);
+            STATE.view_slot.set(was_view_slot);
             STATE.vision_on.set(was_vision);
             STATE.armed.set(was_armed);
             STATE.discover_on.set(was_discover);

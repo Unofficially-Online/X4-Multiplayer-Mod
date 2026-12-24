@@ -303,6 +303,16 @@ static void tcv_stamp(void) {
     fpres_vision_stamp(tcv_id(1), ship, 1);
     fpres_vision_stamp(tcv_id(4), npc, 1); /* not a source: nothing */
 }
+/* Minimal Lua stack shims for calling lua_own_predict_hud(0|1|2) directly in the company vision test. */
+static double tcv_hud_arg;
+static double tcv_hud_number(lua_State *L, int idx) {
+    (void)L;
+    return idx == 1 ? tcv_hud_arg : 0.0;
+}
+static void tcv_hud_push(lua_State *L, double v) {
+    (void)L;
+    (void)v;
+}
 #endif
 static void test_faction_present(void) {
     static unsigned char before[sizeof(tfp_arena)];
@@ -771,6 +781,7 @@ static void test_faction_present(void) {
         fpres_owner_test = tcv_owner_of;
         fpres_source_test = tcv_source;
         fpres_live_test = tcv_live;
+        fpres_target_player_test = tfp_target_none;
         fpres_discover_on = 1;
         fpres_vision_on = 1;
         fpres_vision_clear();
@@ -905,6 +916,97 @@ static void test_faction_present(void) {
         assert(fpres_live(tcv_obj[3]) == 1 && tcv_live_asked == 6);
         fpres_view_slot = 0;
         fpres_sim_scopes = 0;
+        /* Canonical/probe/replay/trade/mission/faction/stock scopes force fpres_live() to fall through to X4's
+         * shared live view even when fpres_view_slot == 1 (Split Companies AddTradeToShipQueue fix). */
+        {
+            const LONG saved_probe = InterlockedCompareExchange(&rid_probe_frame, 0, 0);
+            const LONG saved_rep = InterlockedCompareExchange(&uirep_replaying, 0, 0);
+            const int saved_trade = uitrade_scope_open, saved_mpp = mpp_faction_open,
+                      saved_uifac = uifac_view_open;
+            const unsigned saved_pstk = pstk_scope_slot;
+            ui_thread = GetCurrentThreadId();
+            fpres_component_test = tcv_component;
+            InterlockedExchange(&rid_probe_frame, 0);
+            InterlockedExchange(&uirep_replaying, 0);
+            uitrade_scope_open = mpp_faction_open = uifac_view_open = 0;
+            pstk_scope_slot = 0;
+            fpres_view_mark(1);
+            assert(fpres_view_slot == 1 && fpres_live(tcv_obj[2]) == 0); /* hidden from company 1 in presentation */
+            InterlockedExchange(&rid_probe_frame, 1);
+            assert(fpres_live(tcv_obj[2]) == 1);
+            InterlockedExchange(&rid_probe_frame, 0);
+            InterlockedExchange(&uirep_replaying, 1);
+            assert(fpres_live(tcv_obj[2]) == 1);
+            InterlockedExchange(&uirep_replaying, 0);
+            uitrade_scope_open = 1;
+            assert(fpres_live(tcv_obj[2]) == 1);
+            uitrade_scope_open = 0;
+            mpp_faction_open = 1;
+            assert(fpres_live(tcv_obj[2]) == 1);
+            mpp_faction_open = 0;
+            uifac_view_open = 1;
+            assert(fpres_live(tcv_obj[2]) == 1);
+            uifac_view_open = 0;
+            pstk_scope_slot = 1;
+            assert(fpres_live(tcv_obj[2]) == 1);
+            pstk_scope_slot = 0;
+            assert(fpres_live(tcv_obj[2]) == 0); /* company 1 filtering back once canonical scopes close */
+            fpres_view_mark(0);
+            fpres_component_test = NULL;
+            InterlockedExchange(&rid_probe_frame, saved_probe);
+            InterlockedExchange(&uirep_replaying, saved_rep);
+            uitrade_scope_open = saved_trade;
+            mpp_faction_open = saved_mpp;
+            uifac_view_open = saved_uifac;
+            pstk_scope_slot = saved_pstk;
+        }
+        /* Symmetry: gate.own_predict_hud(0)/(1) clears and restores fpres_view_slot on Slot 1 inside ophud_ui_move,
+         * leaves diagnostic (2) and paused Slot 2+ scopes untouched, and never disturbs an open fpres_enter scope. */
+        {
+            __typeof__(p_lua_tonumber) const old_number = p_lua_tonumber;
+            __typeof__(p_lua_pushnumber) const old_push = p_lua_pushnumber;
+            const int saved_in_ui = ophud_in_ui, saved_paused = pres_paused, saved_open = ophud_open;
+            const unsigned saved_slot = stats.slot;
+            const uint64_t saved_unbal = ophud_unbalanced, saved_enters = ophud_enters;
+            p_lua_tonumber = tcv_hud_number;
+            p_lua_pushnumber = tcv_hud_push;
+            ui_thread = GetCurrentThreadId();
+            ophud_in_ui = 1;
+            ophud_open = 0;
+            pres_paused = 0;
+            stats.slot = 1;
+            fpres_view_mark(1);
+            assert(fpres_view_slot == 1);
+            tcv_hud_arg = 0.0;
+            assert(lua_own_predict_hud(NULL) == 1 && fpres_view_slot == 0);
+            tcv_hud_arg = 2.0;
+            assert(lua_own_predict_hud(NULL) == 1 && fpres_view_slot == 0);
+            tcv_hud_arg = 0.0;
+            assert(lua_own_predict_hud(NULL) == 1 && fpres_view_slot == 0);
+            tcv_hud_arg = 1.0;
+            assert(lua_own_predict_hud(NULL) == 1 && fpres_view_slot == 1);
+            /* Slot 2 paused by pilot_present_pause: own_predict_hud(1) leaves view_slot=0 for pilot_present_resume. */
+            stats.slot = 2;
+            pres_paused = 1;
+            fpres_view_mark(0);
+            tcv_hud_arg = 1.0;
+            assert(lua_own_predict_hud(NULL) == 1 && fpres_view_slot == 0);
+            /* Open fpres_enter(2) scope: own_predict_hud(0) does not disturb fpres_view_slot. */
+            pres_paused = 0;
+            assert(fpres_enter(2) == 1 && fpres_view_slot == 2);
+            tcv_hud_arg = 0.0;
+            assert(lua_own_predict_hud(NULL) == 1 && fpres_view_slot == 2);
+            fpres_leave();
+            assert(fpres_view_slot == 0);
+            ophud_in_ui = saved_in_ui;
+            pres_paused = saved_paused;
+            ophud_open = saved_open;
+            ophud_unbalanced = saved_unbal;
+            ophud_enters = saved_enters;
+            stats.slot = saved_slot;
+            p_lua_tonumber = old_number;
+            p_lua_pushnumber = old_push;
+        }
         /* With company vision on, the "either" rule is off for both spaces and objects: a sector or ship
          * player 1 knows does not leak onto x4lan_player2's map. Turning company vision off restores the
          * shared fallback. */
@@ -941,6 +1043,7 @@ static void test_faction_present(void) {
         fpres_owner_test = NULL;
         fpres_source_test = NULL;
         fpres_live_test = NULL;
+        fpres_target_player_test = NULL;
         ui_thread = thread_was;
         gate_tick_hz = hz_was;
         stats.issued = issued_was;

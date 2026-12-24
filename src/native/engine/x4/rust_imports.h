@@ -7173,6 +7173,14 @@ X4_API void x4fpres_c_set_sim_saved(void *value) {
     (void)value;
     (void)(fpres_sim_saved = value);
 }
+X4_API int x4fpres_c_probe_frame(void);
+X4_API int x4fpres_c_probe_frame(void) {
+    return InterlockedCompareExchange(&rid_probe_frame, 0, 0) != 0;
+}
+X4_API int x4fpres_c_replaying(void);
+X4_API int x4fpres_c_replaying(void) {
+    return InterlockedCompareExchange(&uirep_replaying, 0, 0) != 0;
+}
 X4_API int x4fpres_c_trade_scope_open(void);
 X4_API int x4fpres_c_trade_scope_open(void) {
     return (int)(uitrade_scope_open != 0);
@@ -9416,6 +9424,23 @@ X4_API int x4opred_c_hud_status(char *out, size_t capacity) {
     (void)out;
     (void)capacity;
     return ophud_status(out, capacity);
+}
+X4_API int x4opred_c_hud_in_ui(void);
+X4_API int x4opred_c_hud_in_ui(void) {
+    return ophud_in_ui;
+}
+X4_API int x4opred_c_pres_paused(void);
+X4_API int x4opred_c_pres_paused(void) {
+    return pres_paused;
+}
+X4_API int x4opred_c_fpres_open(void);
+X4_API int x4opred_c_fpres_open(void) {
+    return fpres_open;
+}
+X4_API void x4opred_c_fpres_view_mark(unsigned slot);
+X4_API void x4opred_c_fpres_view_mark(unsigned slot) {
+    (void)slot;
+    fpres_view_mark(slot);
 }
 X4_API unsigned x4opred_c_region_count(void);
 X4_API unsigned x4opred_c_region_count(void) {
