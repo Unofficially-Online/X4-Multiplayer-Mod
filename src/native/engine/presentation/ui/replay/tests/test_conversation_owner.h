@@ -269,6 +269,127 @@ static void test_conversation_end_look(void) {
     ui_thread = ui_was;
     cvo_end_reset();
 }
+/* A talk's kind and the partner's turn are the talker's, never those of this PC's camera (six players' reports). */
+static struct {
+    unsigned char *player;
+    uint64_t ship, rooms[2]; /* the controlled ship; the partner's room, the player's */
+    int x4_kind, person, can_turn, camera_calls;
+    unsigned char partner[0x200], players[3];
+    void *table[(CVO_CAN_TURN / 8) + 1];
+} tcvo_kind;
+static int tcvo_kind_x4(unsigned char *manager) {
+    (void)manager;
+    return tcvo_kind.x4_kind;
+}
+static uint64_t *tcvo_kind_controlled(void *unused, uint64_t *out) {
+    (void)unused;
+    *out = tcvo_kind.ship;
+    return out;
+}
+static uint64_t *tcvo_kind_room(unsigned char *positional, uint64_t *out, unsigned char flag) {
+    assert(flag == 1);
+    *out = tcvo_kind.rooms[positional != tcvo_kind.partner];
+    return out;
+}
+static unsigned char *tcvo_kind_player(void) {
+    return tcvo_kind.player;
+}
+static char tcvo_kind_class(unsigned char *object, unsigned class_id) {
+    assert(object == tcvo_kind.partner);
+    return class_id == CVO_CLASS_PERSON && tcvo_kind.person;
+}
+static char tcvo_kind_can_turn(unsigned char *object, unsigned state, unsigned flag) {
+    assert(object == tcvo_kind.partner && state == 77 && !flag);
+    return (char)tcvo_kind.can_turn;
+}
+static void tcvo_kind_place(void *component, float *inout, double time, void *space, unsigned char flag) {
+    (void)time;
+    (void)space;
+    assert(!flag);
+    inout[0] = (float)((unsigned char *)component - tcvo_kind.players) + 1.0f;
+    inout[2] = 5.0f;
+}
+static void tcvo_kind_offset(void *camera, float *out, double time, void *space) {
+    (void)camera;
+    (void)time;
+    (void)space;
+    ++tcvo_kind.camera_calls;
+    out[0] = 99.0f;
+}
+static float tcvo_kind_turn(unsigned slot) {
+    float out[16] = {0};
+    int room = 0;
+    cvo_turn_slot = slot;
+    cvo_turn_offset(NULL, out, 0.0, &room);
+    cvo_turn_slot = 0;
+    return out[0];
+}
+static void test_conversation_talk_kind(void) {
+    const DWORD ui_was = ui_thread;
+    const int armed_was = cvo_armed;
+    unsigned char *const guest_was = pslots[2].player;
+    unsigned char manager[512] = {0}, *const partner = tcvo_kind.partner;
+    void **const table = tcvo_kind.table;
+    const unsigned state = 77;
+    memset(&tcvo_kind, 0, sizeof(tcvo_kind));
+    table[CVO_IS_CLASS / 8] = (void *)tcvo_kind_class;
+    table[CVO_CAN_TURN / 8] = (void *)tcvo_kind_can_turn;
+    memcpy(partner, &table, sizeof(table));
+    memcpy(partner + CVO_ACTOR_STATE, &state, sizeof(state));
+    memcpy(manager + CVO_ACTOR_FIELD, &partner, sizeof(partner));
+    tcvo_kind.player = &tcvo_kind.players[1];
+    tcvo_kind.person = tcvo_kind.can_turn = 1;
+    tcvo_kind.rooms[0] = tcvo_kind.rooms[1] = 4711;
+    cvo_kind.x4 = tcvo_kind_x4;
+    cvo_kind.controlled = tcvo_kind_controlled;
+    cvo_kind.room = tcvo_kind_room;
+    cvo_kind.player = tcvo_kind_player;
+    cvo_turn.gtr = tcvo_kind_place;
+    cvo_turn.offset = tcvo_kind_offset;
+    ui_thread = GetCurrentThreadId();
+    cvo_armed = 1;
+    cvo_mode_reset();
+    /* X4's own answer stands but for the camera's */
+    for (int kind = 1; kind <= 3; ++kind) {
+        tcvo_kind.x4_kind = kind;
+        assert(cvo_choose(manager) == kind && !cvo_kind_camera);
+    }
+    /* this PC's camera shows something else: the talker stands in the partner's room, so the partner turns */
+    tcvo_kind.x4_kind = CVO_KIND_CAMERA;
+    assert(cvo_choose(manager) == CVO_KIND_ROOM && cvo_kind_camera == 1);
+    /* X4's other tests keep their say */
+    tcvo_kind.rooms[1] = 4712;
+    assert(cvo_choose(manager) == CVO_KIND_CAMERA);
+    tcvo_kind.rooms[1] = 4711;
+    tcvo_kind.ship = 9;
+    assert(cvo_choose(manager) == CVO_KIND_CAMERA);
+    tcvo_kind.ship = 0;
+    tcvo_kind.person = 0;
+    assert(cvo_choose(manager) == CVO_KIND_CAMERA);
+    tcvo_kind.person = 1;
+    tcvo_kind.can_turn = 0;
+    assert(cvo_choose(manager) == CVO_KIND_CAMERA);
+    tcvo_kind.can_turn = 1;
+    tcvo_kind.player = NULL;
+    assert(cvo_choose(manager) == CVO_KIND_CAMERA);
+    tcvo_kind.player = &tcvo_kind.players[1];
+    /* outside a session X4's answer is nobody else's business */
+    cvo_armed = 0;
+    assert(cvo_choose(manager) == CVO_KIND_CAMERA && cvo_kind_camera == 1);
+    /* the turn: X4's camera outside a session, else the talker's own place, player 1's too */
+    assert(tcvo_kind_turn(0) == 99.0f && tcvo_kind.camera_calls == 1 && cvo_turn_x4 == 1);
+    cvo_armed = 1;
+    pslots[2].player = &tcvo_kind.players[2];
+    assert(tcvo_kind_turn(0) == 2.0f && tcvo_kind_turn(1) == 2.0f && tcvo_kind_turn(2) == 3.0f);
+    assert(tcvo_kind.camera_calls == 1 && cvo_turn_ours == 3 && !cvo_turn_failed);
+    pslots[2].player = guest_was;
+    cvo_mode_reset();
+    memset(&cvo_kind, 0, sizeof(cvo_kind));
+    cvo_turn.gtr = NULL;
+    cvo_turn.offset = NULL;
+    cvo_armed = armed_was;
+    ui_thread = ui_was;
+}
 /* Corrupt either call in the private region. An intact peer cannot excuse a bad call. */
 static void tcvo_check_pair(unsigned char *region, const unsigned sites[2], unsigned target) {
     unsigned char *saved = image;
@@ -768,6 +889,7 @@ static void test_conversation_owner(void) {
         assert(cvo_screen_pins(region, (uintptr_t)region));
     }
     test_conversation_end_look();
+    test_conversation_talk_kind();
     cvo_armed = armed;
     cvo_installed = installed;
     cvo_owner = owner;

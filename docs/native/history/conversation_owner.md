@@ -72,3 +72,20 @@ starts next is that player's). But many questions start none: the Hyperion sight
 game player 2's answers took the conversation, the manager stayed idle, and for 150 ticks each every further answer
 and every comm of both players was refused as busy (21 refusals). An answer's hold is now CVO_ANSWER_GRACE ticks
 (about a second); the grace rides the join state (v3).
+
+## A talk asked the camera of each PC (24 Dec)
+
+Players' reports of 21 and 22 December, six games, sector loading off: a talk on foot, and two steps later the partner
+turns on the talker's PC only. The turn is simulation, so the PCs were apart from there on. X4's set-up of a talk
+(0x117ae90) reads this PC's camera twice:
+
+1. Its choice of the kind (0x117ada0) begins with "does this PC's camera show another view than the normal one"
+   (camera +0x868) and then answers 4, whoever talks. Only answer 2 turns the partner and gives the talker the look at
+   them. MEASURED in five games: mode=2 on the talker's PC, mode=4 on the other; two talks of the same games with mode=2
+   on both PCs stayed equal. Now: when X4 answers 4 and its own remaining tests say the talker stands in the partner's
+   room, the answer is 2 on every PC. The row counts it (camera=).
+2. The direction of the turn (0x117b156) comes from this PC's camera. Since November the talker's own place stood in for
+   it for slots 2 to 8, not for player 1: on player 2's PC the partner turned to player 2's camera (turn=0/1/0 on both
+   PCs, one game). Now the talker's place for every player; a talk nobody owns takes player 1's.
+
+C test: test_conversation_talk_kind.

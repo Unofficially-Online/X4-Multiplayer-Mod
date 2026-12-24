@@ -477,6 +477,7 @@ static void cvo_end_status(status_row *row) {
     status_i64(row, "look", cvo_look_stale);
     status_append_text(row, "/");
     status_append_uint(row, cvo_look_slot);
+    status_i64(row, "camera", cvo_kind_camera);
 }
 static void cvo_mode_status(status_row *row) {
     if (cvo_mode_installed[0] && cvo_mode_installed[1]) {

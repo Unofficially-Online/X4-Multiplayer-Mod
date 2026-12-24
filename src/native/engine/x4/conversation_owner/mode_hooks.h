@@ -28,6 +28,24 @@ static void cvo_mode_setup(void *manager, char again) {
     cvo_mode_owner = k;
 }
 static const unsigned char cvo_mode_jump[6] = {0xff, 0x25, 0, 0, 0, 0};
+#define CVO_KIND_JUMP 96u /* the page's fourth jump (the end's is at 64) */
+/* The choice's call, pinned by cvo_mode_pins. */
+static int cvo_kind_install(void) {
+    unsigned char want[5];
+    cvo_rel_call(CVO_CHOOSER_CALL, CVO_CHOOSER, want);
+    const int32_t rel =
+            (int32_t)((intptr_t)(cvo_mode_page + CVO_KIND_JUMP) - (intptr_t)(X4P(CVO_CHOOSER_CALL) + 5));
+    cvo_kind.patched[0] = want[0];
+    memcpy(cvo_kind.patched + 1, &rel, 4);
+    return cvo_kind.installed = pview_cas(CVO_CHOOSER_CALL, want, cvo_kind.patched, 5);
+}
+static void cvo_kind_restore(void) {
+    unsigned char original[5];
+    cvo_rel_call(CVO_CHOOSER_CALL, CVO_CHOOSER, original);
+    if (cvo_kind.installed && pview_cas(CVO_CHOOSER_CALL, cvo_kind.patched, original, 5)) {
+        cvo_kind.installed = 0;
+    }
+}
 static int cvo_mode_install(void) {
     if (!cvo_mode_pins()) {
         return 0;
@@ -45,16 +63,20 @@ static int cvo_mode_install(void) {
     }
     const cvo_setup_fn target = cvo_mode_setup;
     const cvo_offset_fn turn = cvo_turn_offset;
+    const cvo_chooser_fn choose = cvo_choose;
     memset(cvo_mode_page, CVO_PAD, 64);
     memcpy(cvo_mode_page, cvo_mode_jump, 6);
     memcpy(cvo_mode_page + 6, &target, 8);
     memcpy(cvo_mode_page + 32, cvo_mode_jump, 6);
     memcpy(cvo_mode_page + 38, &turn, 8); /* the turn's call (below) */
+    memset(cvo_mode_page + CVO_KIND_JUMP, CVO_PAD, 32);
+    memcpy(cvo_mode_page + CVO_KIND_JUMP, cvo_mode_jump, 6);
+    memcpy(cvo_mode_page + CVO_KIND_JUMP + 6, &choose, 8);
     if (!VirtualProtect(cvo_mode_page, PVIEW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
         return 0;
     }
     FlushInstructionCache(GetCurrentProcess(), cvo_mode_page, PVIEW_PAGE);
-    const int ready = cvo_pair_install(&cvo_mode.setup, cvo_mode_sites, CVO_SETUP, rel);
+    const int ready = cvo_pair_install(&cvo_mode.setup, cvo_mode_sites, CVO_SETUP, rel) && cvo_kind_install();
     { /* the turn's call: only when it is X4's call of GetOffset (else the camera, as before: turn=-) */
         unsigned char want[5];
         cvo_rel_call(CVO_TURN_SITE, CVO_CAMERA_OFFSET, want);
@@ -69,6 +91,7 @@ static int cvo_mode_install(void) {
     return ready;
 }
 static void cvo_mode_restore(void) {
+    cvo_kind_restore();
     if (cvo_turn_installed) {
         unsigned char original[5];
         cvo_rel_call(CVO_TURN_SITE, CVO_CAMERA_OFFSET, original);
@@ -85,6 +108,9 @@ static int cvo_mode_intact(void) {
     if (cvo_turn_installed && memcmp(X4P(CVO_TURN_SITE), cvo_turn_patched, 5)) {
         return 0;
     }
+    if (cvo_kind.installed && memcmp(X4P(CVO_CHOOSER_CALL), cvo_kind.patched, 5)) {
+        return 0;
+    }
     return 1;
 }
 
@@ -94,6 +120,7 @@ static void cvo_mode_reset(void) {
     cvo_mode_calls = cvo_mode_scoped = cvo_mode_inside = cvo_mode_unscoped = 0;
     cvo_turn_slot = 0;
     cvo_turn_ours = cvo_turn_x4 = cvo_turn_failed = 0;
+    cvo_kind_camera = 0;
     cvo_turn_last[0] = cvo_turn_last[1] = 0.0f;
 }
 

@@ -116,4 +116,5 @@ fn end_status(row: &mut Row) {
         row.text("end", "-");
     }
     row.i64("look", c_api::look_stale()).append_text("/").append_uint(c_api::look_slot());
+    row.i64("camera", c_api::kind_camera());
 }

@@ -215,6 +215,7 @@ x4::c_api! {
         fn turn_x4() -> i64 = "cvo_turn_x4";
         fn turn_failed() -> i64 = "cvo_turn_failed";
         fn turn_last(index: c_uint) -> f32 = "cvo_turn_last[index]";
+        fn kind_camera() -> i64 = "cvo_kind_camera";
         fn cancel_intact_c() -> c_int = "cvc_intact()";
         fn cancel_installed() -> c_int = "cvc_installed";
         fn cancel_kept() -> i64 = "cvc_kept";

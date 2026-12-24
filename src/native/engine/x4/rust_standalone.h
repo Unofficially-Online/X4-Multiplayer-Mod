@@ -3823,6 +3823,12 @@ void x4cvo_c_join_state_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
+void x4cvo_c_kind_camera(void);
+void x4cvo_c_kind_camera(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_CONVERSATION_OWNER
 void x4cvo_c_look_slot(void);
 void x4cvo_c_look_slot(void) {
     __builtin_trap();

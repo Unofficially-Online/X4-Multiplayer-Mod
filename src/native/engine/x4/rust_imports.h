@@ -25899,6 +25899,10 @@ X4_API float x4cvo_c_turn_last(unsigned index) {
     (void)index;
     return cvo_turn_last[index];
 }
+X4_API int64_t x4cvo_c_kind_camera(void);
+X4_API int64_t x4cvo_c_kind_camera(void) {
+    return cvo_kind_camera;
+}
 X4_API int x4cvo_c_cancel_intact_c(void);
 X4_API int x4cvo_c_cancel_intact_c(void) {
     return cvc_intact();
