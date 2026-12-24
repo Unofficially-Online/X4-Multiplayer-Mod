@@ -147,6 +147,20 @@ static int pjoin_store_pointers(unsigned char *store, unsigned length, int to_po
                     if (!object) {
                         return 0;
                     }
+                    /* environment_zone is an XLib::SharedPtr<U::Zone>; acquire an owned reference for the
+                     * joiner's store and refuse to resurrect a component already queued on ReleaseList (state 3). */
+                    {
+                        LONG state = 0;
+                        if (read_local((unsigned char *)object + 0x44, &state, 4)) {
+                            if (state == 3) {
+                                return 0;
+                            }
+                            if (state == 1 || state == 2) {
+                                InterlockedCompareExchange((volatile LONG *)((unsigned char *)object + 0x44), 2, 1);
+                                InterlockedIncrement((volatile LONG *)((unsigned char *)object + 0x40));
+                            }
+                        }
+                    }
                     v = (uint64_t)(uintptr_t)object;
                 }
             }

@@ -7,7 +7,7 @@ use core::ffi::c_void;
 
 use x4::Address;
 use x4::call::vtable_entry_of_live;
-use x4::data::{player, player_controller};
+use x4::data::{component, player, player_controller, x_lib_object::proposed as reference};
 use x4::facts::Global;
 use x4::image;
 
@@ -29,7 +29,7 @@ type AssistFn = extern "C" fn(*mut c_void, u8) -> u8;
 type AgentModeFn = extern "C" fn(*mut c_void) -> u8;
 
 /// One image region of the scope classes: its 9.00 RVA, its size, whether it is SIM (taken from the canonical
-/// block at a first store).
+/// block at a first store), and whether it holds a refcounted component pointer (environment_zone).
 #[derive(Clone, Copy)]
 struct Region {
     /// The region's 9.00 RVA.
@@ -38,6 +38,8 @@ struct Region {
     size: u32,
     /// A SIM region (else DEVICE or LOCAL).
     sim: bool,
+    /// A component SharedPtr (must never be aliased without AddRef).
+    pointer: bool,
 }
 
 /// The scope classes' image regions, in the table's order.
@@ -46,6 +48,7 @@ fn regions() -> impl Iterator<Item = Region> {
         offset: c_api::region_offset(i),
         size: c_api::region_size(i),
         sim: c_api::region_sim(i) != 0,
+        pointer: c_api::region_pointer(i) != 0,
     })
 }
 
@@ -162,19 +165,109 @@ pub fn hash() -> u64 {
     })
 }
 
-/// Slot k's first block (C's pslot_store_init): SIM from the canonical block, DEVICE zero, LOCAL fixed (the
-/// controls started and the contexts requested at 1); its length, 0 when the regions do not fit the block.
+/// Release one owned XLib::SharedPtr<U::Component> reference (matches X4's 0xd8e126 / 0xd84a08 sequence).
+/// Guarded reads skip synthetic/unmapped addresses in unit tests.
+fn release_component_ref(object: Address) {
+    release_component_ref_with(object, |a| a.read::<i32>(), |a| a.read::<Address>());
+}
+
+/// Testable core of `release_component_ref` with injectable guarded readers.
+fn release_component_ref_with(
+    object: Address,
+    read_i32: impl Fn(Address) -> Option<i32>,
+    read_addr: impl Fn(Address) -> Option<Address>,
+) {
+    if object.is_null() {
+        return;
+    }
+    let Some(refs) = read_i32(object.offset(component::REFERENCE_COUNT)) else {
+        return;
+    };
+    let Some(state) = read_i32(object.offset(component::REFERENCE_STATE)) else {
+        return;
+    };
+    if refs <= 0 || state != 2 {
+        return;
+    }
+    if object.offset(component::REFERENCE_COUNT).decrement_i32() != 0
+        || object.offset(component::REFERENCE_STATE).compare_exchange_i32(2, 3) != 2
+    {
+        return;
+    }
+    let interface = object.offset(reference::XLIB_REFERENCE_INTERFACE);
+    let Some(vtable) = read_addr(interface).filter(|v| !v.is_null()) else {
+        return;
+    };
+    let Some(entry) =
+        read_addr(vtable.offset(reference::slot::REFERENCE_INTERFACE_RELEASE.offset())).filter(|e| !e.is_null())
+    else {
+        return;
+    };
+    type ReleaseFn = extern "C" fn(*mut c_void);
+    if let Some(release) = entry.as_c_fn::<ReleaseFn>() {
+        release(interface.value() as *mut c_void);
+    }
+}
+
+/// Release and zero every owned pointer region (environment_zone) in `store` before overwriting or ending a seat
+/// (C's pslot_store_release_pointers).
+pub fn release_pointers(store: Address, length: u32) {
+    if store.is_null() || length == 0 {
+        return;
+    }
+    let mut n = 0u32;
+    for r in regions() {
+        if n + r.size > length {
+            return;
+        }
+        if r.pointer && r.size == 8 {
+            let slot = store.offset(n as usize);
+            let object = slot.load_plain::<Address>();
+            slot.store_plain(Address::NULL);
+            release_component_ref(object);
+        }
+        n += r.size;
+    }
+}
+
+/// Zero every pointer region and its paired environment flags in `store` without dereferencing (defensive clear
+/// after copying `first`, and post-teardown cleanup in `drop_player`).
+pub fn zero_pointers(store: Address, length: u32) {
+    if store.is_null() || length == 0 {
+        return;
+    }
+    let environment = player::global::ON_HIGHWAY.rva;
+    let mut n = 0u32;
+    for r in regions() {
+        if n + r.size > length {
+            return;
+        }
+        if r.pointer || r.offset == environment {
+            for j in 0..r.size as usize {
+                store.offset(n as usize + j).store_plain(0u8);
+            }
+        }
+        n += r.size;
+    }
+}
+
+/// Slot k's first block (C's pslot_store_init): SIM from the canonical block (except environment and its
+/// refcounted environment_zone pointer, which start zeroed so UpdateEnvironment populates and addrefs slot k's own
+/// zone without aliasing slot 1's SharedPtr), DEVICE zero, LOCAL fixed (the controls started and the contexts
+/// requested at 1); its length, 0 when the regions do not fit the block.
 pub fn store_init(store: Address) -> u32 {
     let started = player_controller::global::INPUT_CONTROLS_STARTED.rva;
     let requested = player_controller::global::INPUT_CONTEXTS_REQUESTED.rva;
+    let environment = player::global::ON_HIGHWAY.rva;
     let mut n = 0u32;
     for r in regions() {
         if n + r.size > c_api::block_max() {
             return 0;
         }
+        let copy_sim = r.sim && !r.pointer && r.offset != environment;
         let from = image::address_in(c_api::native_base(), r.offset);
         for j in 0..r.size as usize {
-            let byte = if r.sim { from.offset(j).load_plain::<u8>() } else { 0 };
+            let byte = if copy_sim { from.offset(j).load_plain::<u8>() } else { 0 };
             store.offset(n as usize + j).store_plain(byte);
         }
         if r.offset == started || r.offset == requested {
@@ -239,5 +332,69 @@ pub fn set_routes(s: *const PslotSlot, live: bool) {
             crate::perf::pose_guard::player_route(i, c_api::fn_player(i))
         };
         c_api::record_route_exchange(s, i, to);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    static RELEASED: AtomicUsize = AtomicUsize::new(0);
+    static LAST_IFACE: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn fake_release(iface: *mut c_void) {
+        RELEASED.fetch_add(1, Ordering::SeqCst);
+        LAST_IFACE.store(iface as usize, Ordering::SeqCst);
+    }
+
+    #[repr(C, align(16))]
+    struct FakeZone {
+        raw: [u8; 0x80],
+    }
+
+    #[test]
+    fn release_component_ref_respects_xlib_refcount_and_state() {
+        let vt: [usize; 1] = [fake_release as *const () as usize];
+        let mut z = FakeZone { raw: [0; 0x80] };
+        let base = Address::new(z.raw.as_mut_ptr() as usize);
+        base.offset(reference::XLIB_REFERENCE_INTERFACE).store_plain(vt.as_ptr() as usize);
+        base.offset(component::REFERENCE_COUNT).store_plain(2i32);
+        base.offset(component::REFERENCE_STATE).store_plain(2i32);
+
+        RELEASED.store(0, Ordering::SeqCst);
+        LAST_IFACE.store(0, Ordering::SeqCst);
+
+        let read_i32 = |a: Address| Some(a.load_plain::<i32>());
+        let read_addr = |a: Address| Some(a.load_plain::<Address>());
+
+        // Null is a no-op.
+        release_component_ref_with(Address::NULL, read_i32, read_addr);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+
+        // Unreadable pointer is a safe no-op.
+        release_component_ref_with(base, |_| None, |_| None);
+        assert_eq!(base.offset(component::REFERENCE_COUNT).load_plain::<i32>(), 2);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+
+        // refs 2 -> 1: decrements count, keeps state 2, does not invoke ReleaseList push.
+        release_component_ref_with(base, read_i32, read_addr);
+        assert_eq!(base.offset(component::REFERENCE_COUNT).load_plain::<i32>(), 1);
+        assert_eq!(base.offset(component::REFERENCE_STATE).load_plain::<i32>(), 2);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 0);
+
+        // refs 1 -> 0: decrements to 0, transitions state 2 -> 3, calls vtable[0](obj + 0x38).
+        release_component_ref_with(base, read_i32, read_addr);
+        assert_eq!(base.offset(component::REFERENCE_COUNT).load_plain::<i32>(), 0);
+        assert_eq!(base.offset(component::REFERENCE_STATE).load_plain::<i32>(), 3);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
+        assert_eq!(LAST_IFACE.load(Ordering::SeqCst), base.offset(reference::XLIB_REFERENCE_INTERFACE).value());
+
+        // Already state 3 (queued on ReleaseList): second release is a no-op.
+        release_component_ref_with(base, read_i32, read_addr);
+        assert_eq!(base.offset(component::REFERENCE_COUNT).load_plain::<i32>(), 0);
+        assert_eq!(base.offset(component::REFERENCE_STATE).load_plain::<i32>(), 3);
+        assert_eq!(RELEASED.load(Ordering::SeqCst), 1);
     }
 }

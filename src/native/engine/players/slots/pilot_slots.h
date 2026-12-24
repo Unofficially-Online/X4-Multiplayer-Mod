@@ -126,6 +126,8 @@ static int pslot_drop_player(pslot_slot *s) {
     s->room = NULL;
     s->walk_room = NULL;
     s->aboard = NULL;
+    pslot_store_zero_pointers(s->store, s->length);
+    pslot_store_zero_pointers(s->first, s->first_length);
     if (InterlockedDecrement((volatile LONG *)(p + 0x40)) != 0) {
         return 0;
     }

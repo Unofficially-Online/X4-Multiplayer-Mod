@@ -165,6 +165,8 @@ x4::c_api! {
         fn pslot_own_player(slot: c_uint) -> *mut u8 = scope_store::own_player(slot).as_c();
         fn pslot_hash() -> u64 = scope_store::hash();
         fn pslot_store_init(store: *mut u8) -> c_uint = scope_store::store_init(Address::new(store.addr()));
+        fn pslot_store_release_pointers(store: *mut u8, length: c_uint) =
+            scope_store::release_pointers(Address::new(store.addr()), length);
         fn pslot_global_part(controller: *mut c_void) -> u8 = u8::from(scope_store::global_part(controller));
         fn pslot_global_parts(controller: *mut c_void) -> c_uint = scope_store::global_parts(controller);
         fn pslot_take_answers(s: *mut PslotSlot) = scope_store::take_answers(s.cast_const());
@@ -523,6 +525,7 @@ x4::c_api! {
         fn region_offset(i: c_uint) -> c_uint = "vpl_regions[i].offset";
         fn region_size(i: c_uint) -> c_uint = "vpl_regions[i].size";
         fn region_sim(i: c_uint) -> c_int = "vpl_regions[i].cls == VPL_SIM";
+        fn region_pointer(i: c_uint) -> c_int = "vpl_regions[i].pointer";
         fn block_max() -> c_uint = "(unsigned)VPL_BLOCK_MAX";
         fn fnv(data: *const u8, n: usize, h: u64) -> u64 = "vpl_fnv(data, n, h)";
         fn on_ui_thread() -> c_int = "GetCurrentThreadId() == ui_thread";

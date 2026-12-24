@@ -1151,6 +1151,110 @@ static int test_absent_stage(unsigned k, uint64_t c) {
  * nor accepted; HANDOVER(3, H=12) applied at 8 builds its player at 10 and seats it at 11 (the late enrollment), its
  * records are required from 15 = H+delay (missing: 155), the slot scope replays them from there. A missing record of slot
  * 2, which is not absent, stops (155) all along. ABORT ends its records again from the row that carried it. */
+static unsigned test_pslot_env_releases;
+static void *test_pslot_env_last_iface;
+static void test_pslot_env_release_cb(void *iface) {
+    ++test_pslot_env_releases;
+    test_pslot_env_last_iface = iface;
+}
+/* R-932E / R-FMJ9 regression: environment_zone (0x6b661e8) is an XLib::SharedPtr<U::Zone>.
+ * pslot_store_init must zero environment (0x6b661d0) and environment_zone instead of copying slot 1's
+ * live pointer without an AddRef; pslot_store_release_pointers must release owned zone refs on reseat/unseat
+ * and safely ignore synthetic unmapped pointers or already-released (state 3) zones. */
+static void test_pilot_slots_env_zone_refs(unsigned char *region) {
+    static _Alignas(16) unsigned char z0[0x80], z2[0x80];
+    static void *vt[2];
+    vt[0] = (void *)test_pslot_env_release_cb;
+    vt[1] = NULL;
+    memset(z0, 0, sizeof(z0));
+    memset(z2, 0, sizeof(z2));
+    {
+        void *vtp = vt;
+        LONG r1 = 1, r2 = 2, st2 = 2;
+        memcpy(z0 + 0x38, &vtp, 8);
+        memcpy(z0 + 0x40, &r1, 4);
+        memcpy(z0 + 0x44, &st2, 4);
+        memcpy(z2 + 0x38, &vtp, 8);
+        memcpy(z2 + 0x40, &r2, 4);
+        memcpy(z2 + 0x44, &st2, 4);
+    }
+    unsigned char *saved_base = pnat_base;
+    pnat_base = region;
+    unsigned char saved_env[0x20];
+    memcpy(saved_env, region + PNAT_HIGHWAY, sizeof(saved_env));
+    /* Populate canonical live environment (highway flags + floats) and environment_zone = z0. */
+    memset(region + PNAT_HIGHWAY, 0x55, 0x18);
+    {
+        unsigned char *zp = z0;
+        memcpy(region + X4_RVA_UNIVERSE_PLAYER_CONTROLLER_ENVIRONMENT_ZONE, &zp, 8);
+    }
+    unsigned env_off = 0, zone_off = 0, env_size = 0, total = 0;
+    for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+        const vpl_region *r = &vpl_regions[i];
+        if (r->base != VPL_BASE_IMAGE || !(PSLOT_CLASSES >> r->cls & 1u)) {
+            continue;
+        }
+        if (r->offset == PNAT_HIGHWAY) {
+            env_off = total;
+            env_size = r->size;
+        }
+        if (r->pointer) {
+            zone_off = total;
+        }
+        total += r->size;
+    }
+    assert(env_size == 0x18u && zone_off + 8u <= total);
+    unsigned char store[VPL_BLOCK_MAX];
+    memset(store, 0xaa, sizeof(store));
+    const unsigned len = pslot_store_init(store);
+    assert(len == total);
+    /* Canonical environment and environment_zone must NOT be aliased into store; z0 refs stay untouched. */
+    for (unsigned j = 0; j < env_size; j++) {
+        assert(store[env_off + j] == 0);
+    }
+    {
+        void *got = (void *)1;
+        LONG refs = 0;
+        memcpy(&got, store + zone_off, 8);
+        memcpy(&refs, z0 + 0x40, 4);
+        assert(got == NULL && refs == 1);
+    }
+    /* Owned reference in store (refs 2 -> 1 -> 0 -> vtable[0] release). */
+    test_pslot_env_releases = 0;
+    test_pslot_env_last_iface = NULL;
+    {
+        unsigned char *zp = z2;
+        void *got = NULL;
+        LONG refs = 0, st = 0;
+        memcpy(store + zone_off, &zp, 8);
+        pslot_store_release_pointers(store, len);
+        memcpy(&got, store + zone_off, 8);
+        memcpy(&refs, z2 + 0x40, 4);
+        memcpy(&st, z2 + 0x44, 4);
+        assert(got == NULL && refs == 1 && st == 2 && test_pslot_env_releases == 0);
+        /* Second release drops z2's last ref (1 -> 0, state 2 -> 3) and fires release callback once. */
+        memcpy(store + zone_off, &zp, 8);
+        pslot_store_release_pointers(store, len);
+        memcpy(&got, store + zone_off, 8);
+        memcpy(&refs, z2 + 0x40, 4);
+        memcpy(&st, z2 + 0x44, 4);
+        assert(got == NULL && refs == 0 && st == 3 && test_pslot_env_releases == 1 &&
+               test_pslot_env_last_iface == (void *)(z2 + 0x38));
+        /* Already state 3: releasing again is a safe no-op. */
+        memcpy(store + zone_off, &zp, 8);
+        pslot_store_release_pointers(store, len);
+        assert(test_pslot_env_releases == 1);
+        /* Synthetic unmapped sentinel address: safely zeroed without faulting. */
+        uintptr_t bad = 0x2222u;
+        memcpy(store + zone_off, &bad, 8);
+        pslot_store_release_pointers(store, len);
+        memcpy(&got, store + zone_off, 8);
+        assert(got == NULL && test_pslot_env_releases == 1);
+    }
+    memcpy(region + PNAT_HIGHWAY, saved_env, sizeof(saved_env));
+    pnat_base = saved_base;
+    printf("pilot slots: environment_zone SharedPtr zeroed on store_init and released on overwrite/unseat PASS\n");
+}
 static void test_pilot_slots_absent(unsigned char *region, unsigned char *input, unsigned char *p1) {
     const char *why = "";
     char text[4096];
@@ -4733,6 +4837,7 @@ static void test_pilot_slots(void) {
             region,
             p1); /* X4's move of slots 2 and 3 to a carrier's bridge (players/slots/tests/test_pilot_teleport.h) */
     test_pilot_slots_absent(region, input, p1);
+    test_pilot_slots_env_zone_refs(region);
     test_pilot_slot_switch();
     printf("pilot stock slots 2..N arming/construct/seat/vtable copy/routes/authority/update hook/capture/staging/replay/release/fail-closed tests PASS\n");
     test_pslot_reset();

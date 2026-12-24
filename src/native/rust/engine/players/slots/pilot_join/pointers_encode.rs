@@ -45,6 +45,17 @@ pub fn store_pointers(store: &mut [u8], length: u32, to_portable: bool) -> bool 
                     if object.is_null() {
                         return false;
                     }
+                    // environment_zone is an XLib::SharedPtr<U::Zone>; acquire an owned reference for the
+                    // joiner's store and refuse to resurrect a component already queued on ReleaseList (state 3).
+                    if let Some(state) = object.offset(data::component::REFERENCE_STATE).read::<i32>() {
+                        if state == 3 {
+                            return false;
+                        }
+                        if state == 1 || state == 2 {
+                            object.offset(data::component::REFERENCE_STATE).compare_exchange_i32(1, 2);
+                            object.offset(data::component::REFERENCE_COUNT).increment_i32();
+                        }
+                    }
                     v = object.value() as u64;
                 }
             }

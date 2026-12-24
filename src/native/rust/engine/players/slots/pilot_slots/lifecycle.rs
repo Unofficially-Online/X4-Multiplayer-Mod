@@ -44,6 +44,7 @@ fn any_seated() -> bool {
 
 /// The seat's state back to unseated: no post, nothing aboard, P_k's seat pointers back (on foot, docked).
 fn unseat(s: *const PslotSlot) {
+    scope_store::release_pointers(c_api::record_store(s), c_api::record_length(s));
     construct::unseat_player(s);
     c_api::record_seated_set(s, 0, 1);
     c_api::record_walking_clear(s);
@@ -93,6 +94,7 @@ pub fn release(k: u32) -> bool {
     if !restored {
         return fail(c"release_vtable_lost");
     }
+    scope_store::release_pointers(c_api::record_store(s), c_api::record_length(s));
     construct::unseat_player(s);
     c_api::record_seated_set(s, 0, 1);
     c_api::record_ship_set(s, Address::NULL);
@@ -118,6 +120,7 @@ pub fn retire(k: u32) {
     c_api::record_docked_clear(s);
     c_api::record_at_post_set(s, 0);
     c_api::record_aboard_clear(s);
+    scope_store::release_pointers(c_api::record_store(s), c_api::record_length(s));
     construct::unseat_player(s);
     c_api::record_room_set(s, Address::NULL);
     c_api::record_ship_set(s, Address::NULL);

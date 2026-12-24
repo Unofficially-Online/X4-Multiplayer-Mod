@@ -118,6 +118,7 @@ fn slots_rebuild() -> i32 {
             if length as usize > BLOCK_MAX_BYTES {
                 return refuse(c"store_size");
             }
+            c_api::slot_store_release_pointers(k);
             let store = c_api::store_of(k);
             STATE.store_received.with_mut(|rows| {
                 store[..length as usize].copy_from_slice(&rows[k as usize][..length as usize])
@@ -165,6 +166,8 @@ fn first_stores_write() -> i32 {
             return refuse(c"first_pointer");
         }
         c_api::set_slot_first_length(k, STATE.first_received_bytes.at(k as usize));
+        // `first` is a template copied into `store` on reseat; it must never retain an owned/unowned pointer.
+        c_api::slot_first_release_pointers(k);
     }
     1
 }
