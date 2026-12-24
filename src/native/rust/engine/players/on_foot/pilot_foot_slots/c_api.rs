@@ -354,6 +354,28 @@ fn seat_lookup_c(player_object: *mut u8, out: *mut *mut void) -> *mut u8 {
     seats_find::seat_lookup(Address::new(player_object as usize), out).as_c()
 }
 
+/// pfslot_seat_lookup_at's body over canonical `(parent, position)`, out pair, and optional ship_out.
+fn seat_lookup_at_c(
+    parent: *mut u8,
+    position: c_int,
+    out: *mut *mut void,
+    ship_out: *mut *mut void,
+) -> *mut u8 {
+    let out: &mut [Address] = x4::ffi::slice_mut(out.cast::<Address>(), 2);
+    let out: &mut [Address; 2] = out.try_into().expect("pfslot_seat_lookup_at out");
+    let mut ship = Address::NULL;
+    let record = seats_find::seat_lookup_at(
+        Address::new(parent as usize),
+        position,
+        out,
+        if ship_out.is_null() { None } else { Some(&mut ship) },
+    );
+    if !ship_out.is_null() {
+        x4::ffi::put(ship_out, ship.as_c().cast::<void>());
+    }
+    record.as_c()
+}
+
 /// pfslot_stand's C shape: `*placed` written on success when the caller passes one.
 fn stand_c(k: c_uint, now: f64, place: c_int, placed: *mut c_int) -> c_int {
     let mut answer = super::placement_apply::Placed::Nowhere;
@@ -446,6 +468,7 @@ x4::c_api! {
             seats_find::ancestor(component, cls).unwrap_or(Address::NULL);
         fn pfslot_is(component: *mut void, cls: c_int, slot: c_uint) -> c_int = flag(seats_find::is_of(Address::new(component as usize), cls, slot as usize / 8 * 8));
         fn pfslot_seat_lookup_player(player: *mut u8, out: *mut *mut void) -> *mut u8 = seat_lookup_c(player, out);
+        fn pfslot_seat_lookup_at(parent: *mut u8, position: c_int, out: *mut *mut void, ship_out: *mut *mut void) -> *mut u8 = seat_lookup_at_c(parent, position, out, ship_out);
         fn pfslot_chair(k: c_uint, instant: u8) -> c_int = flag(chair_apply::post(k, instant));
         fn pfslot_chair_seat(k: c_uint) = chair_apply::seat(k);
         fn pfslot_ship_inside(ship: *const u8) -> c_int = flag(docks_resolve::ship_inside(at(ship)));

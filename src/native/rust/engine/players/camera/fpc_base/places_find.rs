@@ -1,7 +1,7 @@
 //! Whose controller X4 copies and where that player is: the canonical player's place, slot k by its controller.
-use core::ffi::c_int;
+use core::ffi::{c_int, c_void};
 
-use x4::Address;
+use x4::{Address, image};
 use x4::data::{component, player, positional};
 
 use super::c_api;
@@ -20,6 +20,37 @@ pub fn canonical_place(p1: Address) -> Option<(Address, c_int)> {
     }
     let position = p1.offset(player::CONTROL_POSITION).read::<c_int>()?;
     Some((parent, position))
+}
+
+/// True when `position` is X4's "no control position" (on foot); false when unreadable (e.g. unit tests
+/// without an image base) (fpcb_is_position_none).
+pub fn is_position_none(position: c_int) -> bool {
+    let base = c_api::image_base();
+    if base.is_null() {
+        return false;
+    }
+    image::address_in(base, player::global::CONTROL_POSITION_NONE.rva)
+        .read::<c_int>()
+        .is_some_and(|none| none == position)
+}
+
+/// The canonical player's occupied ship and seat target for canonical `(parent, position)` through
+/// `fpcb_p1_lookup_of`, inside an access-violation guard (fpcb_p1_lookup).
+pub fn p1_lookup(parent: Address, position: c_int) -> (Option<Address>, Option<Address>) {
+    if c_api::p1_lookup_set() == 0 {
+        return (None, None);
+    }
+    let mut occ_ship: *mut c_void = core::ptr::null_mut();
+    let caught = x4::guard::catch(x4::guard::Filter::AccessViolation, || {
+        c_api::p1_lookup_call(parent, position, &mut occ_ship)
+    });
+    match caught {
+        Ok(at) => {
+            let ship = Address::new(occ_ship as usize);
+            ((!ship.is_null()).then_some(ship), (!at.is_null()).then_some(at))
+        }
+        Err(_) => (None, None),
+    }
 }
 
 /// The slot k (2..N) whose player owns the controller `fpc` (its movement controller or the one its stand-up

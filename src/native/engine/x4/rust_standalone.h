@@ -5455,6 +5455,18 @@ void x4fpcb_c_own_pin_view(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_FPC_BASE
+void x4fpcb_c_p1_lookup_call(void);
+void x4fpcb_c_p1_lookup_call(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FPC_BASE
+void x4fpcb_c_p1_lookup_set(void);
+void x4fpcb_c_p1_lookup_set(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_FPC_BASE
 void x4fpcb_c_pnat_base(void);
 void x4fpcb_c_pnat_base(void) {
     __builtin_trap();

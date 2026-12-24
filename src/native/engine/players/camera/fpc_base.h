@@ -3,7 +3,6 @@
  * simulation reads from a player's entity differed per PC. Here a seated player's base is its seat's
  * UI anchor, for player 1 and every slot k; the UI's camera then leaves out the head and shake links.
  * Turn on: native_gate_fpc_base = true (on by default) | 'observe'.
- * Limits: player 1 at a bridge seat with no anchor still follows the local camera.
  * History: docs/native/history/fpc_base.md */
 
 #ifndef X4MP_RUST_FPC_BASE /* the C module; Rust: src/native/rust/engine */
@@ -153,31 +152,75 @@ static int fpcb_slot_base(unsigned char *fpc, unsigned k) {
 
 /* ---- Player 1 and the entry ---- */
 
-/* The canonical player's base: 1 its seat, 0 X4's copy. */
+/* True when `position` is X4's "no control position" (on foot); 0 when unreadable (e.g. unit tests without
+ * an image base). */
+static int fpcb_is_position_none(int position) {
+    int none = 0;
+    return pnat_base && read_local(X4B(pnat_base, PEYE_POSITION_NONE), &none, 4) && position == none;
+}
+static void *fpcb_p1_lookup(unsigned char *parent, int position, void **ship_out) {
+    void *target = NULL;
+    *ship_out = NULL;
+    if (!fpcb_p1_lookup_of) {
+        return NULL;
+    }
+    __try {
+        target = fpcb_p1_lookup_of(parent, position, ship_out);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+        target = NULL;
+        *ship_out = NULL;
+    }
+    return target;
+}
+/* The canonical player's base: 1 its seat, -1 seated with no anchor (kept, never local camera), 0 X4's copy. */
 static int fpcb_p1_base(unsigned char *fpc, unsigned char *p1) {
     unsigned char *ship = pilot_slots[0].object, *parent = NULL, *cockpit = NULL;
     int position = 0;
-    if (fpcb_mode != FPCB_ON || !fpcb_seat || !ship || !fpcb_canonical_place(p1, &parent, &position)) {
+    if (fpcb_mode != FPCB_ON || !fpcb_seat || !fpcb_canonical_place(p1, &parent, &position)) {
         return 0;
     }
-    if (!read_local(ship + PSLOT_ROOM, &cockpit, 8)) {
-        cockpit = NULL;
+    if (fpcb_is_position_none(position)) {
+        return 0; /* on foot */
     }
-    if (parent != ship && parent != cockpit) {
-        return 0; /* not at its seat (on foot, docked elsewhere) */
+    int at_own_ship = 0;
+    if (ship) {
+        if (!read_local(ship + PSLOT_ROOM, &cockpit, 8)) {
+            cockpit = NULL;
+        }
+        at_own_ship = parent == ship || parent == cockpit;
     }
     __attribute__((aligned(16))) float base[16];
     uint64_t word = 0, *rng = pres_rng_hold(&word);
-    const int found = fpcb_anchor(ship, base, parent, &position);
+    int found = 0;
+    if (at_own_ship) {
+        found = fpcb_anchor(ship, base, parent, &position);
+    }
+    void *occ_ship = NULL;
+    if (!found) {
+        /* An L/XL bridge seat of pilot_slots[0].object (ship answered none), or seated aboard another ship
+         * (e.g. teleported to a docked ship or secondary post while pilot_slots[0].object still holds the
+         * previous ship). */
+        void *at = fpcb_p1_lookup(parent, position, &occ_ship);
+        if (occ_ship && occ_ship != (void *)ship) {
+            found = fpcb_anchor(occ_ship, base, parent, &position);
+        }
+        if (!found && at && at != (void *)ship && at != occ_ship) {
+            found = fpcb_anchor(at, base, parent, &position);
+        }
+    }
     pres_rng_back(rng, word);
     if (!found) {
-        return 0;
+        /* Seated aboard a ship without a found anchor: keep the base pose deterministic across clients
+         * rather than copying this client's local camera. */
+        return (at_own_ship || occ_ship) ? -1 : 0;
     }
     memcpy(fpc + FPCB_BASE, base, 64);
     InterlockedIncrement64(&fpcb_seated);
     return 1;
 }
-/* 1: the FPC got its seat as its base (the canonical player's or slot k's); -1: a slot's, kept; 0: X4's copy. */
+/* 1: the FPC got its seat as its base (the canonical player's or slot k's); -1: kept (never local camera);
+ * 0: X4's copy. */
 static int fpcb_seat_base(unsigned char *fpc) {
     unsigned char *p1 = pslot_p1, *ctl = NULL;
     InterlockedIncrement64(&fpcb_calls);
@@ -187,7 +230,7 @@ static int fpcb_seat_base(unsigned char *fpc) {
     }
     InterlockedIncrement64(&fpcb_p1);
     const int seated = fpcb_p1_base(fpc, p1);
-    InterlockedExchange(&fpcb_at_seat, seated); /* stored once, after: the UI may ask on another thread */
+    InterlockedExchange(&fpcb_at_seat, seated > 0); /* stored once, after: the UI may ask on another thread */
     return seated;
 }
 static __attribute__((noinline)) void fpcb_copy(unsigned char *fpc) {

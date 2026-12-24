@@ -1,10 +1,15 @@
 /* players/camera/fpc_base.h: whose FPC base becomes its seat (synthetic: the players, their ships, the seat function, the seat's
  * own target and X4's copy are substituted; the entry, the trampoline's source bytes and the seat function are checked
  * against the image below). */
-static unsigned test_fpcb_copied, test_fpcb_seats, test_fpcb_targets;
+static unsigned test_fpcb_copied, test_fpcb_seats, test_fpcb_targets, test_fpcb_p1_lookups;
 static void *test_fpcb_copy_of;
 static unsigned char test_fpcb_bridge[0x100]; /* a seat's own target (an L bridge): answers every position */
+static unsigned char test_fpcb_other_ship[0x800]; /* another ship p1 sits in (docked S/M): answers position != 7 */
+static unsigned char test_fpcb_xl_ship[0x800]; /* docked XL ship: ship itself answers 0, target answers 1 */
 static int test_fpcb_no_target;
+static void *test_fpcb_p1_ship_ans, *test_fpcb_p1_target_ans;
+static unsigned char *test_fpcb_p1_seen_parent;
+static int test_fpcb_p1_seen_pos;
 static void test_fpcb_original(void *fpc) {
     ++test_fpcb_copied;
     test_fpcb_copy_of = fpc;
@@ -16,6 +21,18 @@ static unsigned char test_fpcb_seat(void *ship, float *out, void *room, const in
         out[0] = 0.0f;
         out[1] = 1.25f;
         out[2] = -2.5f;
+        return 1;
+    }
+    if (ship == (void *)test_fpcb_xl_ship) {
+        return 0; /* XL ship itself has no UI anchor; must fall through to bridge seat target */
+    }
+    if (ship == (void *)test_fpcb_other_ship) {
+        if (*position == 7) {
+            return 0;
+        }
+        out[0] = 0.0f;
+        out[1] = 0.75f;
+        out[2] = -1.25f;
         return 1;
     }
     if (*position == 7) {
@@ -30,6 +47,15 @@ static void *test_fpcb_target(const pslot_slot *s) {
     ++test_fpcb_targets;
     (void)s;
     return test_fpcb_no_target ? NULL : (void *)test_fpcb_bridge;
+}
+static void *test_fpcb_p1_lookup(unsigned char *parent, int position, void **ship_out) {
+    ++test_fpcb_p1_lookups;
+    test_fpcb_p1_seen_parent = parent;
+    test_fpcb_p1_seen_pos = position;
+    if (ship_out) {
+        *ship_out = test_fpcb_p1_ship_ans;
+    }
+    return test_fpcb_p1_target_ans;
 }
 static void test_fpcb_base_is(const unsigned char *fpc, float y, float z) {
     float b[16];
@@ -150,6 +176,7 @@ static void test_fpc_base(void) {
     const fpcb_seat_fn saved_seat = fpcb_seat;
     const fpcb_fn saved_original = fpcb_original_test;
     void *(*const saved_target)(const pslot_slot *) = fpcb_target_of;
+    void *(*const saved_p1_lookup)(unsigned char *, int, void **) = fpcb_p1_lookup_of;
     unsigned char *at = fpc, *parent = room, *cockpit = room, *none = NULL;
     int position = 3;
     memcpy(saved_slots, pslots, sizeof(pslots));
@@ -171,10 +198,15 @@ static void test_fpc_base(void) {
     fpcb_seat = test_fpcb_seat;
     fpcb_original_test = test_fpcb_original;
     fpcb_target_of = test_fpcb_target;
+    fpcb_p1_lookup_of = test_fpcb_p1_lookup;
     fpcb_calls = fpcb_p1 = fpcb_seated = fpcb_original = fpcb_slots = fpcb_slot_seated = fpcb_slot_target =
             fpcb_kept = 0;
-    test_fpcb_copied = test_fpcb_seats = test_fpcb_targets = 0;
+    test_fpcb_copied = test_fpcb_seats = test_fpcb_targets = test_fpcb_p1_lookups = 0;
     test_fpcb_no_target = 0;
+    test_fpcb_p1_ship_ans = NULL;
+    test_fpcb_p1_target_ans = NULL;
+    test_fpcb_p1_seen_parent = NULL;
+    test_fpcb_p1_seen_pos = 0;
     /* On: the canonical player's FPC, seated in its ship's cockpit room, gets the seat; X4's copy does not run. */
     fpcb_at_seat = 0;
     fpcb_mode = FPCB_ON;
@@ -193,26 +225,97 @@ static void test_fpc_base(void) {
     memset(fpc + FPCB_BASE, 0x11, 64);
     fpcb_copy(fpc);
     assert(fpcb_seated == 2 && test_fpcb_copied == 1);
-    /* On foot elsewhere (a station room): X4's copy. */
+    /* On foot elsewhere (a station room: no ship ancestor, no target): X4's copy. */
     parent = slot2_room;
     memcpy(p1 + FPCB_PARENT, &parent, 8);
+    test_fpcb_p1_ship_ans = NULL;
+    test_fpcb_p1_target_ans = NULL;
     fpcb_copy(fpc);
-    assert(test_fpcb_copied == 2 && fpcb_seated == 2 && !fpcb_at_seat);
+    assert(test_fpcb_copied == 2 && fpcb_seated == 2 && !fpcb_at_seat && test_fpcb_p1_lookups == 1 &&
+           test_fpcb_p1_seen_parent == slot2_room && test_fpcb_p1_seen_pos == 3);
     /* A presentation scope holds slot k's room and position on the player: the canonical ones count. */
     pres_parent_saved = room;
     memcpy(&pres_position_saved, &position, 4);
     InterlockedExchange(&pres_open, 1);
     fpcb_copy(fpc);
-    assert(fpcb_seated == 3 && test_fpcb_copied == 2);
+    assert(fpcb_seated == 3 && test_fpcb_copied == 2 && fpcb_at_seat == 1);
     InterlockedExchange(&pres_open, 0);
     pres_parent_saved = NULL;
-    /* No seat found: X4's copy (the canonical player's seat is asked of its ship only, open). */
+    /* L/XL bridge seat of pilot_slots[0].object (ship answers no seat for position 7): resolved via seat target,
+     * never X4's local-camera copy. */
     parent = room;
     memcpy(p1 + FPCB_PARENT, &parent, 8);
     position = 7;
     memcpy(p1 + FPCB_POSITION, &position, 4);
+    test_fpcb_p1_ship_ans = ship;
+    test_fpcb_p1_target_ans = test_fpcb_bridge;
+    memset(fpc + FPCB_BASE, 0x11, 64);
     fpcb_copy(fpc);
-    assert(test_fpcb_copied == 3 && fpcb_seated == 3 && test_fpcb_seats == 4 && !test_fpcb_targets);
+    test_fpcb_base_is(fpc, 1.25f, -2.5f);
+    assert(test_fpcb_copied == 2 && fpcb_seated == 4 && fpcb_at_seat == 1 && test_fpcb_p1_lookups == 2 &&
+           test_fpcb_seats == 5 && !test_fpcb_targets);
+    /* Seated in pilot_slots[0].object with neither ship nor seat target answering: kept (-1), never local camera,
+     * and fpcb_at_seat is 0 (not truthy). */
+    test_fpcb_p1_target_ans = NULL;
+    memset(fpc + FPCB_BASE, 0x44, 64);
+    fpcb_copy(fpc);
+    assert(fpc[FPCB_BASE] == 0x44 && fpc[FPCB_BASE + 63] == 0x44 && test_fpcb_copied == 2 && fpcb_seated == 4 &&
+           fpcb_kept == 1 && !fpcb_at_seat && test_fpcb_p1_lookups == 3 && test_fpcb_seats == 6);
+    /* R-JRX7 / R-KCQK repro: player 1 teleported onto a docked XL ship (parent = other bridge room !=
+     * pilot_slots[0].object) and sat at its bridge seat -> occ_ship answers 0, seat target answers 1. */
+    parent = slot2_room;
+    memcpy(p1 + FPCB_PARENT, &parent, 8);
+    position = 3;
+    memcpy(p1 + FPCB_POSITION, &position, 4);
+    test_fpcb_p1_ship_ans = test_fpcb_xl_ship;
+    test_fpcb_p1_target_ans = test_fpcb_bridge;
+    memset(fpc + FPCB_BASE, 0x55, 64);
+    fpcb_copy(fpc);
+    test_fpcb_base_is(fpc, 1.25f, -2.5f);
+    assert(test_fpcb_copied == 2 && fpcb_seated == 5 && fpcb_at_seat == 1 && test_fpcb_p1_lookups == 4 &&
+           test_fpcb_seats == 8);
+    /* Same docked XL bridge inside a presentation scope (p1's live parent/position swapped to slot k's):
+     * lookup receives canonical (pres_parent_saved, pres_position_saved). */
+    {
+        unsigned char *swapped_parent = room;
+        int swapped_pos = 99;
+        memcpy(p1 + FPCB_PARENT, &swapped_parent, 8);
+        memcpy(p1 + FPCB_POSITION, &swapped_pos, 4);
+        pres_parent_saved = slot2_room;
+        pres_position_saved = 5;
+        InterlockedExchange(&pres_open, 1);
+        memset(fpc + FPCB_BASE, 0x55, 64);
+        fpcb_copy(fpc);
+        InterlockedExchange(&pres_open, 0);
+        pres_parent_saved = NULL;
+        test_fpcb_base_is(fpc, 1.25f, -2.5f);
+        assert(test_fpcb_p1_seen_parent == slot2_room && test_fpcb_p1_seen_pos == 5 && fpcb_seated == 6 &&
+               test_fpcb_copied == 2 && fpcb_at_seat == 1);
+        memcpy(p1 + FPCB_PARENT, &parent, 8);
+        memcpy(p1 + FPCB_POSITION, &position, 4);
+    }
+    /* Seated aboard another docked S/M ship (even with pilot_slots[0].object == NULL): occ_ship answers directly. */
+    pilot_slots[0].object = NULL;
+    test_fpcb_p1_ship_ans = test_fpcb_other_ship;
+    test_fpcb_p1_target_ans = NULL;
+    memset(fpc + FPCB_BASE, 0x66, 64);
+    fpcb_copy(fpc);
+    test_fpcb_base_is(fpc, 0.75f, -1.25f);
+    assert(test_fpcb_copied == 2 && fpcb_seated == 7 && fpcb_at_seat == 1);
+    /* Seated aboard another ship with no anchor on ship or target: kept (-1), never local camera. */
+    test_fpcb_p1_ship_ans = test_fpcb_xl_ship;
+    test_fpcb_p1_target_ans = NULL;
+    memset(fpc + FPCB_BASE, 0x77, 64);
+    fpcb_copy(fpc);
+    assert(fpc[FPCB_BASE] == 0x77 && fpc[FPCB_BASE + 63] == 0x77 && fpcb_kept == 2 && test_fpcb_copied == 2 &&
+           !fpcb_at_seat);
+    pilot_slots[0].object = ship;
+    test_fpcb_p1_ship_ans = NULL;
+    test_fpcb_p1_target_ans = NULL;
+    parent = room;
+    memcpy(p1 + FPCB_PARENT, &parent, 8);
+    position = 3;
+    memcpy(p1 + FPCB_POSITION, &position, 4);
     /* Slot 2's player in its suit (a ship without a cockpit room: its seat's room is the suit), its controller made at its
      * first stand-up: 3 Dec, X4 copied each client's own camera into it every tick. Now the seat, X4's copy not run. */
     {
@@ -233,7 +336,7 @@ static void test_fpc_base(void) {
         s->walking = 0;
         fpcb_copy(fpc2);
         test_fpcb_base_is(fpc2, -0.0383f, -0.1493f);
-        assert(test_fpcb_copied == 3 && fpcb_slots == 1 && fpcb_slot_seated == 1 && test_fpcb_seats == 5 &&
+        assert(test_fpcb_copied == 2 && fpcb_slots == 1 && fpcb_slot_seated == 1 && test_fpcb_seats == 13 &&
                fpc2[FPCB_BASE + 64] == 0x33 && fpc2[FPCB_BASE - 1] == 0x33);
         /* In a ship's cockpit room: the seat of that ship. */
         up = room2;
@@ -244,7 +347,7 @@ static void test_fpc_base(void) {
         memset(fpc2 + FPCB_BASE, 0x33, 64);
         fpcb_copy(fpc2);
         test_fpcb_base_is(fpc2, -0.0383f, -0.1493f);
-        assert(fpcb_slot_seated == 2 && test_fpcb_copied == 3);
+        assert(fpcb_slot_seated == 2 && test_fpcb_copied == 2);
         /* Found by the controller its stand-up made while another one is its movement controller. */
         memcpy(p2 + FPCB_MOVEMENT, &none, 8);
         pfslots[2].fpc = fpc2;
@@ -261,42 +364,42 @@ static void test_fpc_base(void) {
         fpcb_copy(fpc2);
         test_fpcb_base_is(fpc2, 1.25f, -2.5f);
         assert(fpcb_slot_seated == 4 && fpcb_slot_target == 1 && test_fpcb_targets == 1 &&
-               test_fpcb_seats == 9 && test_fpcb_copied == 3);
+               test_fpcb_seats == 17 && test_fpcb_copied == 2);
         /* Neither answers: the base stays, X4's copy not run. */
         test_fpcb_no_target = 1;
         memset(fpc2 + FPCB_BASE, 0x33, 64);
         fpcb_copy(fpc2);
-        assert(fpc2[FPCB_BASE] == 0x33 && fpc2[FPCB_BASE + 63] == 0x33 && fpcb_kept == 1 &&
-               test_fpcb_copied == 3 && fpcb_slot_seated == 4 && test_fpcb_targets == 2);
+        assert(fpc2[FPCB_BASE] == 0x33 && fpc2[FPCB_BASE + 63] == 0x33 && fpcb_kept == 3 &&
+               test_fpcb_copied == 2 && fpcb_slot_seated == 4 && test_fpcb_targets == 2);
         test_fpcb_no_target = 0;
         pos = 3;
         memcpy(p2 + FPCB_POSITION, &pos, 4);
         /* Walking, or its parent another room than its seat's: kept, no seat asked. */
         s->walking = 1;
         fpcb_copy(fpc2);
-        assert(fpcb_kept == 2 && fpc2[FPCB_BASE] == 0x33 && test_fpcb_seats == 10);
+        assert(fpcb_kept == 4 && fpc2[FPCB_BASE] == 0x33 && test_fpcb_seats == 18);
         s->walking = 0;
         up = slot2_room;
         memcpy(p2 + FPCB_PARENT, &up, 8);
         fpcb_copy(fpc2);
-        assert(fpcb_kept == 3 && fpc2[FPCB_BASE] == 0x33 && test_fpcb_seats == 10);
+        assert(fpcb_kept == 5 && fpc2[FPCB_BASE] == 0x33 && test_fpcb_seats == 18);
         up = room2;
         memcpy(p2 + FPCB_PARENT, &up, 8);
-        assert(test_fpcb_copied == 3 && fpcb_slots == 7 && fpcb_p1 == 5);
+        assert(test_fpcb_copied == 2 && fpcb_slots == 7 && fpcb_p1 == 10);
     }
     /* Observe: counted, X4's copy runs, for the canonical player and a slot alike. */
     position = 3;
     memcpy(p1 + FPCB_POSITION, &position, 4);
     fpcb_mode = FPCB_OBSERVE;
     fpcb_copy(fpc);
-    assert(test_fpcb_copied == 4 && fpcb_p1 == 6 && fpcb_seated == 3);
+    assert(test_fpcb_copied == 3 && fpcb_p1 == 11 && fpcb_seated == 7);
     fpcb_copy(fpc2);
-    assert(test_fpcb_copied == 5 && test_fpcb_copy_of == fpc2 && fpcb_slots == 8 && fpcb_slot_seated == 4);
+    assert(test_fpcb_copied == 4 && test_fpcb_copy_of == fpc2 && fpcb_slots == 8 && fpcb_slot_seated == 4);
     {
         char row[320];
         assert(fpcb_status(row, sizeof(row)) &&
                strstr(row,
-                      " mode=observe calls=15 p1=6 seated=3 original=5 slots=8 slot_seated=4 slot_target=1 kept=3 ") &&
+                      " mode=observe calls=20 p1=11 seated=7 original=4 slots=8 slot_seated=4 slot_target=1 kept=5 ") &&
                strstr(row, " ui=0/0/0/0"));
     }
     assert(!fpcb_at_seat);
@@ -317,6 +420,7 @@ static void test_fpc_base(void) {
     fpcb_seat = saved_seat;
     fpcb_original_test = saved_original;
     fpcb_target_of = saved_target;
+    fpcb_p1_lookup_of = saved_p1_lookup;
     memcpy(pslots, saved_slots, sizeof(pslots));
     memcpy(pfslots, saved_foot, sizeof(pfslots));
     fpcb_calls = fpcb_p1 = fpcb_seated = fpcb_original = fpcb_slots = fpcb_slot_seated = fpcb_slot_target =

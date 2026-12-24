@@ -140,6 +140,10 @@ uint8_t *x4pfslot_pfslot_seat_lookup_player(uint8_t *player, void **out);
 static inline uint8_t *pfslot_seat_lookup_player(uint8_t *player, void **out) {
     return x4pfslot_pfslot_seat_lookup_player(player, out);
 }
+uint8_t *x4pfslot_pfslot_seat_lookup_at(uint8_t *parent, int position, void **out, void **ship_out);
+static inline uint8_t *pfslot_seat_lookup_at(uint8_t *parent, int position, void **out, void **ship_out) {
+    return x4pfslot_pfslot_seat_lookup_at(parent, position, out, ship_out);
+}
 int x4pfslot_pfslot_chair(unsigned k, uint8_t instant);
 static inline int pfslot_chair(unsigned k, uint8_t instant) {
     return x4pfslot_pfslot_chair(k, instant);

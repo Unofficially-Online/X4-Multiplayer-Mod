@@ -6,11 +6,7 @@ static int pfslot_is(void *component, int cls, unsigned slot) {
     void **vtable = *(void ***)component;
     return ((unsigned char (*)(void *, int))vtable[slot / 8u])(component, cls) != 0;
 }
-static unsigned char *pfslot_ancestor(unsigned char *component, int cls) {
-    unsigned char *c = NULL;
-    if (!component || !read_local(component + 0x70, &c, 8)) {
-        return NULL;
-    }
+static unsigned char *pfslot_ancestor_from(unsigned char *c, int cls) {
     for (unsigned depth = 0; c && depth < 32; depth++) {
         if (pfslot_is(c, cls, 0x11e8u)) {
             return c;
@@ -20,6 +16,13 @@ static unsigned char *pfslot_ancestor(unsigned char *component, int cls) {
         }
     }
     return NULL;
+}
+static unsigned char *pfslot_ancestor(unsigned char *component, int cls) {
+    unsigned char *c = NULL;
+    if (!component || !read_local(component + 0x70, &c, 8)) {
+        return NULL;
+    }
+    return pfslot_ancestor_from(c, cls);
 }
 /* The FirstPersonController in a player's movement controller chain (9fc670 for any player). */
 /* Walk the controller chain once. A give-back must be the only controller of its class. */
@@ -46,20 +49,24 @@ static unsigned char *pfslot_controller_of(unsigned char *object, int cls, int u
 static unsigned char *pfslot_fpc_of(unsigned char *player) {
     return pfslot_controller_of(player, PFSLOT_FPC_CLASS, 0);
 }
-/* The seat's connection and its record for P_k's control position, as X4's stand-up and sit-down find them:
- * on the ship, else on the docked ancestor (or the ship's cockpit room). out = {target, connection}, both
- * NULL when there is none; returns the record or NULL. Callers catch faults. */
-static unsigned char *pfslot_seat_lookup(pslot_slot *s, pfslot_pair out) {
-    unsigned char *ship = pfslot_ancestor(s->player, PFSLOT_SHIP_CLASS),
-                  *dock = pfslot_ancestor(s->player, PFSLOT_DOCK_CLASS);
+/* The seat's connection and its record for canonical (parent, position), as X4's stand-up and sit-down
+ * find them: on the ship at or above `parent`, else on the room at or above `parent` (or the ship's cockpit
+ * room). Writes *ship_out when non-NULL; out = {target, connection}, both NULL when there is none; returns
+ * the record or NULL. Callers catch faults. */
+static unsigned char *pfslot_seat_lookup_at(unsigned char *parent, int position, pfslot_pair out,
+                                            void **ship_out) {
+    unsigned char *ship = pfslot_ancestor_from(parent, PFSLOT_SHIP_CLASS),
+                  *dock = pfslot_ancestor_from(parent, PFSLOT_DOCK_CLASS);
+    if (ship_out) {
+        *ship_out = ship;
+    }
     if (!dock && ship) {
         unsigned char *room = NULL;
         if (read_local(ship + PSLOT_ROOM, &room, 8) && room && pfslot_is(room, PSLOT_ROOM_CLASS, 0x11e8u)) {
             dock = room;
         }
     }
-    int position = 0, type = PFSLOT_CONN_NONE;
-    memcpy(&position, s->player + PFSLOT_POSITION, 4);
+    int type = PFSLOT_CONN_NONE;
     if (ship && dock) {
         type = pfslot_fn.conn_type(position);
     }
@@ -78,6 +85,19 @@ static unsigned char *pfslot_seat_lookup(pslot_slot *s, pfslot_pair out) {
         }
     }
     return record;
+}
+/* The seat's connection and its record for P_k's control position, as X4's stand-up and sit-down find them:
+ * on the ship, else on the docked ancestor (or the ship's cockpit room). out = {target, connection}, both
+ * NULL when there is none; returns the record or NULL. Callers catch faults. */
+static unsigned char *pfslot_seat_lookup(pslot_slot *s, pfslot_pair out) {
+    unsigned char *parent = NULL;
+    int position = 0;
+    if (!s->player || !read_local(s->player + 0x70, &parent, 8)) {
+        out[0] = out[1] = NULL;
+        return NULL;
+    }
+    memcpy(&position, s->player + PFSLOT_POSITION, 4);
+    return pfslot_seat_lookup_at(parent, position, out, NULL);
 }
 /* The same lookup by the player alone: the Rust build's export (c_kept.h's pfslot_seat_lookup passes
  * s->player); unused in the C build. */
