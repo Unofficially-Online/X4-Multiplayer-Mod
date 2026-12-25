@@ -449,6 +449,44 @@ class RuntimeNametagsTests(unittest.TestCase):
         # Stationary tags -> signature unchanged -> no redundant frame rebuild!
         self.assertEqual(len(env.g.frames_built), 1)
 
+    def test_the_tags_wait_for_x4s_menus_at_rest_and_never_ask_for_the_small_set(self):
+        """25 Dec: the tags' frame that asked for X4's small set of menu parts, left alone while the map closed, cost the
+        map its tables for good (native_gate_chat.lua X4LAN_VIEW_REST)."""
+        env = FakeNametagsEnv()
+        env.run("""
+            state.sectors['1001'] = 500
+            state.sectors['2002'] = 500
+            state.distances['1001:2002'] = 800
+            state.screen['2002'] = {x = 0, y = 0, onScreen = true}
+            gate_state.ships[2] = 2002
+            rest, pictures = false, 0
+            X4LAN_VIEW_REST = {ours = {X4LanNametags = true}, picture = function() pictures = pictures + 1 end, free = function() return rest end}
+            X4LAN_NAMETAGS.start{cfg = {}, gate = gate, slot = 1, clients = 2}
+            function step(x) state.screen['2002'].x = x; clock = clock + 0.05; X4LAN_NAMETAGS.update() end
+            step(0)
+        """)
+        tags = env.g.X4LAN_NAMETAGS
+        built = lambda: len(env.g.frames_built)
+        self.assertEqual((bool(tags.shown), built(), env.g.pictures), (False, 0, 1))
+        env.run("rest = true; step(0)")
+        self.assertEqual((tags.shown, built()), (True, 1))
+        self.assertFalse(env.g.frames_built[1].properties.useMiniWidgetSystem)
+        env.run("rest = false; step(100)")             # up: drawn again at any time
+        self.assertEqual(built(), 2)
+        env.run("state.hud_active = false; step(100)")   # it goes at rest only
+        self.assertEqual((tags.shown, env.g.frames_cleared), (True, 0))
+        env.run("rest = true; step(100)")
+        self.assertEqual((bool(tags.shown), env.g.frames_cleared), (False, 1))
+        # beside a menu that takes clicks: twice a second, not with every movement
+        env.run("state.hud_active = true; View.menus[1] = {id = 'Helper4', name = 'DockedMenu', numframes = 1}; View.currentFrames = 1; step(0)")
+        before = built()
+        env.run("for i = 1, 20 do step(i * 10) end")
+        self.assertIn(built() - before, (2, 3))
+        env.run("View.menus[1].name = 'TopLevelMenu'")
+        before = built()
+        env.run("for i = 1, 20 do step(i * 10) end")
+        self.assertGreater(built() - before, 15)
+
     def test_hides_on_hud_hide_startmenu_and_non_map_fullscreen_menus(self):
         env = FakeNametagsEnv()
         env.run("""

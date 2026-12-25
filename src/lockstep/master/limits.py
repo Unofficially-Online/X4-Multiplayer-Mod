@@ -28,6 +28,8 @@ class MasterLimits:
     ended_keep_s: float = 60               # an ended game still answers its players' polls (state 'ended') this long
     restart_keep_s: float = 600            # ... a game the host restarts after a desync (resync '2...'): kept, its code
                                            # reserved for its restart (create's continues), this long
+    keep_every_s: float = 30               # the live games are written this often (keep.py), and as the server stops
+    keep_games_s: float = 3600             # games written longer ago than this are not read back at a start
     socket_timeout_s: float = 30           # a stalled connection gives up after this long without progress
     connections_max: int = 512             # open HTTP connections (a long poll holds one for up to 25 s)
     connections_per_ip: int = 32           # ... from one address (players behind one NAT share it)

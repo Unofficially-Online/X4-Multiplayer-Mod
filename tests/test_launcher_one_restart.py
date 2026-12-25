@@ -741,11 +741,12 @@ class DropInInPlace(Case):
         flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(base / 'work'),
                             net=fakes.network(None), log=logs.append)
         self.flows.append(flow)
+        flow.session_info['rejoin'] = {'role': 'join', 'mode': 'relay', 'slot': 2, 'code': 'ABCDEFGH', 'game_id': 'g1'}
         start = netplay.SessionStart(slot=2, clients=2, relay_host='203.0.113.50', port=47205, token='ef' * 16,
                                      arm_at=1700000000, overlay=dropin / 'overlay', snapshot=dropin / 'session-save.xml.gz',
                                      mode='relay', late=True)
         recipe = {'players': 2, 'open': [2], 'join_mode': 'report', 'session': {'seed': '276944566'}}
-        early, others = [], []
+        early, others, plays = [], [], []
         real_join = netlobby.session.join
 
         def join(options, log=print):
@@ -753,14 +754,19 @@ class DropInInPlace(Case):
                 others.append(options)
                 return {'outcome': 'played', 'own_x4': True}
             return real_join(options, log)
-        with mock.patch('lockstep.launcher.hotjoin.build_joiner_overlay', lambda *args: (joiner, recipe)), \
+        # (nobody answers at the relay's address: three questions of a minute each)
+        with mock.patch('lockstep.launcher.joinfiles.fetch_session', lambda *args, **kwargs: None), \
+                mock.patch('lockstep.launcher.hotjoin.build_joiner_overlay', lambda *args: (joiner, recipe)), \
                 mock.patch('lockstep.launcher.hotjoin.EarlyJoin.__call__',
                            lambda job, view, profile_id, proc, log: early.append((Path(view), profile_id, job.log_name))), \
                 mock.patch.object(netlobby.session, 'join', join), \
-                mock.patch.object(netlobby.session, 'monitor_play', lambda *args: {'outcome': 'played'}), \
+                mock.patch.object(netlobby.session, 'monitor_play', lambda *args: plays.append(args[0]) or {'outcome': 'played'}), \
                 mock.patch.object(netlobby.session, 'other_clients', lambda: []), \
                 mock.patch.object(netlobby.session, 'x4_running', lambda: False):
             result = netlobby.late_join(o, flow, game, start, logs.append)
+        for options in [*plays, *others]:   # the host's Resync takes this player along, whichever X4 plays the slot
+            self.assertIs(options.rejoin, flow.session_info['rejoin_watch'])
+        self.assertEqual(len(plays) + len(others), 1)
         return game, logs, result, early, others, flow
 
     def test_the_page_x4_plays_the_drop_in_slot(self):

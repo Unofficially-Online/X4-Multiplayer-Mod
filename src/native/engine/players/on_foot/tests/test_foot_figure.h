@@ -15,8 +15,9 @@ static void test_ffig_body(void *body, void *view, unsigned char a, float b, uin
     test_ffig_last = body;
 }
 /* The NPC routine: its body's queueing (through the wrapper, as the patched call site does), then the rest. */
-static void test_ffig_native(void *self, void *view, unsigned char a, uint32_t b, uint32_t c, void *d) {
-    (void)b;
+static float test_ffig_share; /* the fourth argument X4's routine got */
+static void test_ffig_native(void *self, void *view, unsigned char a, float b, uint32_t c, void *d) {
+    test_ffig_share = b;
     (void)c;
     (void)d;
     ffig_body(self, view, a, 2.5f, 1, 2, 3, 4);
@@ -165,8 +166,8 @@ static void test_foot_figure(void) {
     assert(test_ffig_calls == 2 && test_ffig_bodies == 2 &&
            !ffig_skips); /* no own figure: every body is queued */
     InterlockedExchange64(&ffig_own_id, 0x162824);
-    ffig_draw(own, NULL, 0, 0, 0, NULL);
-    assert(test_ffig_calls == 3 && test_ffig_bodies == 2 && ffig_skips == 1 &&
+    ffig_draw(own, NULL, 0, 0.625f, 0, NULL);
+    assert(test_ffig_share == 0.625f && test_ffig_calls == 3 && test_ffig_bodies == 2 && ffig_skips == 1 &&
            !ffig_hiding); /* its routine ran, its body was not queued */
     ffig_draw(other, NULL, 0, 0, 0, NULL);
     assert(test_ffig_calls == 4 && test_ffig_bodies == 3 && test_ffig_last == other && ffig_skips == 1);

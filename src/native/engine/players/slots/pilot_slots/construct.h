@@ -247,7 +247,32 @@ static int pslot_seat_room(unsigned k, unsigned char *room) {
     s->aboard = NULL;
     return 1;
 }
-static int pslot_seat_ship(unsigned k, unsigned char *ship) {
+/* Walking slot k lets go of its parked ship and stays where it stands (C twin of lifecycle.rs let_go): the record
+ * becomes that of a walker without a ship (pslot_seat_room), its walk, its place and its store untouched. Its caller
+ * has asked that the room is not in that ship. 0 and nothing changed for a slot that does not walk in another room
+ * than its seat's, or with a scope or a presentation open. */
+static int pslot_let_go(unsigned k) {
+    pslot_slot *s = &pslots[k];
+    if (k < 2 || k > PILOT_SLOTS || pstk_scope_slot || pres_open || !s->seated || !s->walking || s->controller ||
+        !s->ship || !s->walk_room) {
+        return 0;
+    }
+    pslot_post_drop(k, s);
+    memset(s->vector, 0, sizeof(s->vector));
+    s->post = 0;
+    s->ship = NULL;
+    s->room = NULL;
+    s->runtime = 0;
+    s->roomless = 0;
+    s->docked = 0;
+    s->dock_checked = 0;
+    s->at_post = 0;
+    s->aboard = NULL;
+    void *nothing[3] = {&s->vector[0], &s->vector[0], &s->vector[0]};
+    memcpy(s->player + 0x308, nothing, sizeof(nothing));
+    return 1;
+}
+static int pslot_seat_ship_taken(unsigned k, unsigned char *ship) {
     pslot_slot *s = &pslots[k];
     unsigned char *room = NULL, *parent = (unsigned char *)1, *post = NULL;
     void **vtable = NULL, *take = NULL, *release = NULL;
@@ -407,6 +432,14 @@ static int pslot_seat_ship(unsigned k, unsigned char *ship) {
     s->aboard = NULL;
     return 1;
 }
+/* The seat, with the ship slot k's in the eyes of a highway from its first moment (highway_players.h): a ship in a
+ * highway's traffic leaves it first. */
+static int pslot_seat_ship(unsigned k, unsigned char *ship) {
+    const int free = hwp_take_begin(k, ship);
+    const int seated = free ? pslot_seat_ship_taken(k, ship) : pslot_fail("seat_highway");
+    hwp_take_end();
+    return seated;
+}
 static int pslot_seat(unsigned k) {
     pslot_slot *s = &pslots[k];
     pilot_slot *ps = &pilot_slots[k - 1];
@@ -451,6 +484,15 @@ static int pslot_seat(unsigned k) {
 
 /* ---- Late seats (C twin of seat.rs) ---- */
 
+/* X4 keeps a destroyed ship registered as a wreck (about 30 minutes, with its ID and its place) and makes no
+ * controller for it: its state is not 0, or it is dying. A ship that cannot be read counts as one. */
+static int pslot_wrecked(const unsigned char *ship) {
+    uint32_t state = 1;
+    unsigned char lifecycle = 1;
+    return !read_local(ship + X4_CAM_CULL_COMP_STATE_OFFSET, &state, 4) || state ||
+           !read_local(ship + X4_OFF_COMPONENT_LIFECYCLE, &lifecycle, 1) || lifecycle;
+}
+
 static int pslot_seat_live(unsigned k) {
     unsigned char *o = pilot_slots[k - 1].object;
     void *parent[2] = {NULL, NULL};
@@ -479,8 +521,9 @@ static int pslot_seat_live(unsigned k) {
     return ok;
 }
 /* An absent slot (hot join) enrolled at E after take: its player at E-2, its seat at E-1, as take-2 and
- * take-1 do for the others. Its ship as the identity plan left it must still be there: one lost before
- * (AI-flown, nobody's) stops (161). */
+ * take-1 do for the others. Its ship as the identity plan left it may be gone or a wreck by now (AI-flown,
+ * nobody's): then the slot comes in as one whose ship was just lost (pdeath_pass at E), or, without the respawn,
+ * stops (161). */
 static int pslot_enroll_late(uint64_t tick, uint64_t take) {
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         if (!(pslot_mask >> (k - 1) & 1u) || !pilot_slot_absent(k) || pilot_enroll[k - 1] == UINT64_MAX ||
@@ -493,9 +536,11 @@ static int pslot_enroll_late(uint64_t tick, uint64_t take) {
         }
         if (tick + 1 == e && !pslots[k].seated) {
             pilot_slot *ps = &pilot_slots[k - 1];
-            if (!ps->resolved || !ps->object) {
+            if (!ps->resolved || !ps->object || pslot_wrecked(ps->object)) {
                 if (pslot_respawn_armed) {
                     pslot_absent_lost_mask |= 1u << (k - 1);
+                    pslot_start_post[k][0] = 0; /* the lost ship's post is none of the new one's */
+                    InterlockedIncrement64(&pslot_late_lost);
                     continue;
                 }
                 return pslot_fail("absent_ship_lost");

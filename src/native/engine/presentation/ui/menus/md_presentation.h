@@ -1,6 +1,7 @@
 /* MD presentation: what a mission's cue shows runs on its owner's client only.
- * MD runs on every client, so a cue one player owns showed its hints, menus, tint, fades and music to
- * every player. On the other clients the stock action is skipped; it changes no simulation state. Not
+ * MD runs on every client, so a cue one player owns showed its hints, menus, tint, fades, music and
+ * a live stream's banner to every player. On the other clients the stock action is skipped; it changes
+ * no simulation state. Not
  * the conversation's own menu: it marks the conversation manager, so it runs everywhere.
  * Also here: MD's player.isinfullscreenmenu answers false everywhere, so no script waits on one PC's menu.
  * Turn on: native_gate_missions_per_player, native_gate_help_per_player (both on); menu state: always.
@@ -11,7 +12,7 @@
 static unsigned cvo_event_slot_now(void); /* conversation_owner.h, included after this module */
 
 /* How it works.
- * The 13 actions below are Scripts::*Action objects; MD's interpreter calls their vtable slot 3.
+ * The 16 actions below are Scripts::*Action objects; MD's interpreter calls their vtable slot 3.
  * Each slot points at a wrapper. In an MD frame of a cue that slot k owns (mpp_show_slot), a client whose
  * own slot is not k skips the action; everywhere else X4's own function runs.
  * open_menu can cancel a running conversation, which is simulation state: that cancel is decided alike on
@@ -20,7 +21,7 @@ static unsigned cvo_event_slot_now(void); /* conversation_owner.h, included afte
 /* Entry points (the Lua surface is presentation/ui/menus/lua/md_presentation_lua.h; the probe, frame thread).
  *   mdp_arm()                        gate.md_presentation(1): with missions per player, before the first tick
  *   mdp_help(on)                     gate.md_presentation_help(on): right after the arm
- *   mdp_wrap_0..12(node, exec, frame)  called by X4: slot 3 of the 13 actions, in MD frames
+ *   mdp_wrap_0..15(node, exec, frame)  called by X4: slot 3 of the 16 actions, in MD frames
  *   mdp_status(out, capacity)        gate.md_presentation_status(): the OWNER_PRESENTATION row
  *   mdp_restore()                    core/gate.c, at the stop
  *   mdm_arm()                        gate.md_menu_state(1): every session, after the gate's start
@@ -248,6 +249,9 @@ MDP_WRAP(9)
 MDP_WRAP(10)
 MDP_WRAP(11)
 MDP_WRAP(12)
+MDP_WRAP(13)
+MDP_WRAP(14)
+MDP_WRAP(15)
 #include "presentation/ui/menus/md_presentation/signals.h"
 #include "presentation/ui/menus/md_presentation/c_kept_slot.h" /* the wrappers' table, the slot swap */
 /* Every slot back that still holds our wrapper; 1 when none of ours is left. */

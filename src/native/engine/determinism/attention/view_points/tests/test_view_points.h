@@ -36,9 +36,13 @@ static int test_vp_native(void *object) {
 static struct {
     test_vp_object far_object, room, walker;
 } test_vp_guest;
+static int test_vp_far_is_ship;
 static int test_vp_is_a(void *object, int cls) {
     if (cls == X4_CLASS_ID_CONTAINER) {
         return object == &test_vp_guest.far_object || object == &test_vp_a || object == &test_vp_b;
+    }
+    if (cls == X4_CLASS_ID_SHIP) {
+        return test_vp_far_is_ship && object == &test_vp_guest.far_object;
     }
     if (cls == 0x58) {
         return object == &test_vp_root || object == &test_vp_sector2;
@@ -475,6 +479,15 @@ static void test_view_points(void) {
         test_vp_guest.far_object.parent = &test_vp_zone;
         assert(view_frame(9) && !view_points_latched.followed);
         assert(x4_component_pointer(view_points[1]) == &test_vp_b);
+        /* Another ship in the same zone needs the point, one that carries their own does not. */
+        test_vp_far_is_ship = 1;
+        assert(view_frame(9) && view_points_latched.followed == 1);
+        assert(x4_component_pointer(view_points[1]) == &test_vp_guest.far_object);
+        test_vp_b.parent = &test_vp_guest.far_object;
+        assert(view_frame(9) && !view_points_latched.followed);
+        assert(x4_component_pointer(view_points[1]) == &test_vp_b);
+        test_vp_b.parent = &test_vp_zone;
+        test_vp_far_is_ship = 0;
         test_vp_guest.far_object.parent = &test_vp_zone2;
         test_vp_guest.room.parent = &test_vp_b;
         assert(view_frame(9) && !view_points_latched.followed);

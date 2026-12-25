@@ -3,9 +3,11 @@
 /* ---- A player's own notices (native_gate_notices_per_player, native_gate_shared_groups) ---- */
 
 /* An event frame of an unowned cue in a notice script, whose event names a player's ship or that player, is
- * that player's frame. Modes frames are player 1's. With shared groups the rule holds in every script but
- * the denied ones, for slots 2..N, by the event's object only. */
-static const char *const mpp_notice_names[MPP_NOTICE_SCRIPTS] = {"Notifications", "NPC_UseCases", "Modes"};
+ * that player's frame. Modes frames are player 1's. CinematicCamera has a rule of its own
+ * (mpp_camera_slot). With shared groups the rule holds in every script but the denied ones, for slots 2..N,
+ * by the event's object only. */
+static const char *const mpp_notice_names[MPP_NOTICE_SCRIPTS] = {"Notifications", "NPC_UseCases", "Modes",
+                                                                 "CinematicCamera"};
 /* The switches (gate.mpp_notices, gate.shared_groups, before step 1) and the frame thread's state. */
 static int mpp_notices_on;
 static int mpp_groups_on; /* native_gate_shared_groups: the rule in every script, slots 2..N, by the object */
@@ -15,7 +17,8 @@ static unsigned mpp_notice_open,
         mpp_notice_depth; /* the slot of the notice frames on the MD stack now, and how many */
 static uintptr_t mpp_notice_scripts[MPP_NOTICE_SCRIPTS], mpp_notice_not[64];
 static volatile LONG64 mpp_notice_frames, mpp_notice_claims, mpp_notice_forwarded;
-/* 1: this cue is of one of the notice scripts (the script object is remembered either way). */
+/* Which notice script this cue is of, counted from 1 in the names' order, 0 none (the script object is
+ * remembered either way). */
 static int mpp_notice_script(const unsigned char *cue) {
     uintptr_t def = 0, script = 0;
     char name[CUE_PATH_NAME_MAX];
@@ -28,7 +31,7 @@ static int mpp_notice_script(const unsigned char *cue) {
     }
     for (unsigned i = 0; i < MPP_NOTICE_SCRIPTS; i++) {
         if (mpp_notice_scripts[i] == script) {
-            return 1;
+            return (int)i + 1;
         }
     }
     const unsigned seen = (unsigned)((script >> 4) % 64u);
@@ -39,7 +42,7 @@ static int mpp_notice_script(const unsigned char *cue) {
     for (unsigned i = 0; n > 0 && i < MPP_NOTICE_SCRIPTS; i++) {
         if ((size_t)n == strlen(mpp_notice_names[i]) && !memcmp(name, mpp_notice_names[i], (size_t)n)) {
             mpp_notice_scripts[i] = script;
-            return 1;
+            return (int)i + 1;
         }
     }
     mpp_notice_not[seen] = script;
@@ -71,11 +74,14 @@ static unsigned mpp_slot_by_id(uint64_t id) {
     return pvehk_computer_slot_by_id(id);
 }
 static struct {
-    volatile LONG64 scoped, param, deeds1;
+    volatile LONG64 scoped, param, deeds1, camera;
+    unsigned camera_by; /* who started the live stream last, 0 nobody yet */
 } mpp_notice_counts;
 #define mpp_notice_scoped mpp_notice_counts.scoped
 #define mpp_notice_param mpp_notice_counts.param
 #define mpp_notice_deeds1 mpp_notice_counts.deeds1
+#define mpp_camera_frames mpp_notice_counts.camera
+#define mpp_camera_by mpp_notice_counts.camera_by
 #include "x4/ui/collection.h"
 
 static int mpp_deed1_now(void) {
@@ -89,6 +95,31 @@ static unsigned mpp_group_slot(const unsigned char *cue, uint64_t id) {
         return 0;
     }
     InterlockedIncrement64(&mpp_group_frames);
+    return k;
+}
+static unsigned cvo_event_slot_now(void); /* conversation_owner.h, behind this file */
+/* The slot whose live stream this event frame starts or steers, 0 none. X4 tells the script what a player
+ * asks of its camera by signals on that player's own entity; a conversation's outcome starts a stream too.
+ * Every other event names what the camera watches, maybe a player's ship: that player did nothing, the
+ * frame is nobody's and shows for the streamer (mpp_camera_shown). The answer opens scopes, so it never reads
+ * who streams: a client that joined during a stream does not know. */
+static unsigned mpp_camera_slot(uint64_t id) {
+    const unsigned scope = pstk_scope_slot;
+    const int scoped = scope >= 2 && scope <= PILOT_SLOTS;
+    const int start = !strcmp(script_rng_current->id.name, MPP_CAMERA_START);
+    unsigned k = 0;
+    if (id && pslot_p1 && mpp_id_at(pslot_p1) == id) {
+        k = scoped && pvehk_forward_slot == scope ? scope : 1u; /* slot k's signal, forwarded */
+    }
+    for (unsigned i = 2; id && !k && i <= PILOT_SLOTS; i++) {
+        k = pslots[i].player && mpp_id_at(pslots[i].player) == id ? i : 0u;
+    }
+    if (!k && start) { /* a conversation: slot k's runs in its scope */
+        k = scoped ? scope : !scope && cvo_event_slot_now() == 1 ? 1u : 0u;
+    }
+    if (k && start) {
+        mpp_camera_by = k;
+    }
     return k;
 }
 /* The slot whose notice this frame is, 0 none: by the event's object, else its parameter, else an open
@@ -113,8 +144,12 @@ static unsigned mpp_notice_slot(const unsigned char *cue) {
     if (!named && !by_param && !deed1 && (scope < 2 || scope > PILOT_SLOTS)) {
         return 0;
     }
-    if (!mpp_notices_on || !mpp_notice_script(cue)) {
+    const int script = mpp_notices_on ? mpp_notice_script(cue) : 0;
+    if (!script) {
         return named && mpp_groups_on ? mpp_group_slot(cue, id) : 0u;
+    }
+    if (script == MPP_NOTICE_CAMERA) {
+        return mpp_camera_slot(named ? id : 0);
     }
     unsigned k = named ? mpp_slot_by_id(id) : 0u;
     if (k == 1 && pvehk_forward_slot >= 2 && pstk_scope_slot == pvehk_forward_slot) {

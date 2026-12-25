@@ -7,7 +7,7 @@ use core::ffi::c_void;
 
 use x4::Address;
 use x4::call::vtable_entry_of_live;
-use x4::data::{component, player, player_controller, x_lib_object::proposed as reference};
+use x4::data::{component, player, player_controller, player_input, x_lib_object::proposed as reference};
 use x4::facts::Global;
 use x4::image;
 
@@ -132,25 +132,52 @@ pub fn bank_fnv(s: *const PslotSlot) -> u32 {
     0
 }
 
-/// One byte of slot k's stored bank by its RVA; None when slot k has no seat or the layout does not hold it
-/// (C's pslot_bank_u8).
-pub fn bank_u8(slot: u32, rva: u32) -> Option<u8> {
-    if !(2..=PLAYER_SLOTS).contains(&slot) {
-        return None;
-    }
-    let s = c_api::slot_record(slot).cast_const();
-    if c_api::record_seated(s) == 0 {
-        return None;
-    }
+/// Where a slot's store keeps `bytes` of the image by their RVA, None when no region of the layout holds
+/// them (C's pslot_stored).
+fn stored(s: *const PslotSlot, rva: u32, bytes: u32) -> Option<Address> {
     let length = c_api::record_length(s);
     let mut n = 0u32;
     for r in regions() {
-        if r.offset <= rva && rva < r.offset + r.size && n + r.size <= length {
-            return Some(c_api::record_store(s).offset((n + (rva - r.offset)) as usize).load_plain::<u8>());
+        if r.offset <= rva && rva + bytes <= r.offset + r.size && n + r.size <= length {
+            return Some(c_api::record_store(s).offset((n + (rva - r.offset)) as usize));
         }
         n += r.size;
     }
     None
+}
+
+/// Slot k's record while it is seated.
+fn seated(slot: u32) -> Option<*const PslotSlot> {
+    let s = (2..=PLAYER_SLOTS).contains(&slot).then(|| c_api::slot_record(slot).cast_const())?;
+    (c_api::record_seated(s) != 0).then_some(s)
+}
+
+/// One byte of slot k's stored bank by its RVA; None when slot k has no seat or the layout does not hold it
+/// (C's pslot_bank_u8).
+pub fn bank_u8(slot: u32, rva: u32) -> Option<u8> {
+    Some(stored(seated(slot)?, rva, 1)?.load_plain::<u8>())
+}
+
+/// How far slot k's throttle is open (its setpoint), None when no controller of its flies a ship (C's
+/// pslot_throttle).
+pub fn throttle(slot: u32) -> Option<f32> {
+    let s = seated(slot).filter(|&s| !c_api::record_controller(s).is_null())?;
+    Some(stored(s, player_input::global::THROTTLE_SETPOINT.rva, 4)?.load_plain::<f32>())
+}
+
+/// Slot k's throttle opened as far as it was at the save, as X4's constructor does for its own player at a load
+/// (0xd83de0): the setpoint, and the bound byte 0, else the next update takes the setpoint from the ship's speed
+/// (C's pslot_throttle_open).
+pub fn throttle_open(slot: u32, setpoint: f32) -> bool {
+    let s = c_api::slot_record(slot).cast_const();
+    let at = stored(s, player_input::global::THROTTLE_SETPOINT.rva, 4);
+    let bound = stored(s, player_controller::global::BANK_BOUND.rva, 1);
+    let (false, Some(at), Some(bound)) = (c_api::record_controller(s).is_null(), at, bound) else {
+        return false;
+    };
+    at.store_plain(setpoint);
+    bound.store_plain(0u8);
+    true
 }
 
 /// Slot k's own player P_k, NULL outside 2..N (C's pslot_own_player).

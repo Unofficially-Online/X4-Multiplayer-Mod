@@ -6,11 +6,10 @@ use x4::{Address, CText};
 
 use super::state::STATE;
 use super::types::{
-    BLOCK_MAX_BYTES, CREATED_MARK, FOOT_AT_POST, FOOT_WALKING, IDS_MAX, OFD_MAX, OFD_MEMORY, OFD_MEMORY_ADD,
+    BLOCK_MAX_BYTES, CREATED_MARK, FOOT_AT_POST, FOOT_DOCKED, FOOT_WALKING, IDS_MAX, OFD_MAX, OFD_MEMORY, OFD_MEMORY_ADD,
     OFD_NODE_EXPIRY, OFD_NODE_ID, OFD_NODE_LEFT, OFD_NODE_PARENT, OFD_NODE_RIGHT, OFD_TREE, OFD_TREE_COUNT,
     OFD_TREE_LEFTMOST, OFD_TREE_ROOT, OfdEntry, PCTL_WORDS, PILOT_RING_ENTRIES, PilotStaged, RECORD_BYTES,
-    RUNTIME_IDS_SET, SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS, STOCK_BYTES_MAX, STOCK_RING_ENTRIES,
-    SlotReceived, StockStaged,
+    SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS, STOCK_BYTES_MAX, STOCK_RING_ENTRIES, SlotReceived, StockStaged,
 };
 use super::{
     lua_export, park_arm, players_decode, players_encode, pointers_encode, resume_apply, status_write,
@@ -90,7 +89,7 @@ pub fn m5_get_at(name: &[u8], value: &[u8]) -> c_int {
     m5_get(name.as_ptr().cast::<c_char>(), name.len(), value.as_ptr().cast::<c_char>(), value.len())
 }
 
-/// sscanf(text, "v1/m%x%n", mask, used); `text` runs to the C string's 0.
+/// sscanf(text, "v2/m%x%n", mask, used); `text` runs to the C string's 0.
 pub fn scan_mask_at(text: &[u8], mask: &mut c_uint, used: &mut c_int) -> c_int {
     scan_mask(text.as_ptr().cast::<c_char>(), mask, used)
 }
@@ -209,7 +208,8 @@ x4::c_api! {
         fn slotk_mask() -> c_uint = "pjoin_slotk_mask";
         fn set_slotk_mask(mask: c_uint) = "(void)(pjoin_slotk_mask = mask)";
         fn adopted() -> c_uint = "pjoin_adopted";
-        fn join_range(k: c_uint, step: c_uint, end: c_uint) -> u32 = "pjoin_range[k][step][end]";
+        fn took(k: c_uint, step: c_uint, at: c_uint) -> u64 = "pjoin_took[k][step][at]";
+        fn took_set(k: c_uint, step: c_uint, at: c_uint, id: u64) = "(void)(pjoin_took[k][step][at] = id)";
         fn created_enabled() -> c_int = "created_enabled()";
         fn created_lock_shared() = "AcquireSRWLockShared(&created_lock)";
         fn created_unlock_shared() = "ReleaseSRWLockShared(&created_lock)";
@@ -227,9 +227,6 @@ x4::c_api! {
         fn created_runtime_of(id: u64) -> u64 = "created_runtime_of(id)";
         fn world_identity_portable(runtime: u64) -> u64 = "world_identity_portable(runtime)";
         fn pilot_reverse(saved: u64) -> u64 = "pilot_reverse(saved)";
-        fn runtime_ids_mode() -> c_int = "rid_mode";
-        fn runtime_ids_map() -> Address = "rid_map()";
-        fn runtime_slot_generation(map: Address, slot: u32) -> u32 = "rid_slot_generation(map, slot)";
         fn ids_replay(ids: *const u64, n: c_uint) -> c_int = "join_ids_replay(ids, n)";
         fn ids_replay_n() -> c_uint = "join_ids_replay_n";
         fn ids_replay_done() -> c_uint = "join_ids_replay_done";
@@ -337,6 +334,7 @@ x4::c_api! {
         fn native_install(controller: Address) -> c_int = "pnat_install(controller)";
         fn native_install_on_ship(ship: Address) -> c_int = "pnat_install_on(NULL, ship)";
         fn walking_start(tick: u64, controller: Address, ship: Address) -> c_int = "pfoot_walking_start(tick, controller, ship)";
+        fn docked_start(tick: u64, controller: Address, ship: Address) -> c_int = "pfoot_docked_start(tick, controller, ship)";
         fn post_start(tick: u64, controller: Address, ship: Address) -> c_int = "pfoot_post_start(tick, controller, ship)";
         fn body_armed() -> c_int = "pfbody_armed";
         fn body_mask() -> c_uint = "pfbody_mask";
@@ -356,7 +354,7 @@ x4::c_api! {
         fn m5_adopt_ships() -> c_int = "pjoin_m5_adopt_ships()";
         fn m5_apply() = "pjoin_m5_apply()";
         fn m5_foot_state() -> u32 = "pjoin_m5_foot_state()";
-        fn scan_mask(text: *const c_char, mask: &mut c_uint, used: &mut c_int) -> c_int = "sscanf(text, \"v1/m%x%n\", mask, used)";
+        fn scan_mask(text: *const c_char, mask: &mut c_uint, used: &mut c_int) -> c_int = "sscanf(text, \"v2/m%x%n\", mask, used)";
         fn scan_slot(text: *const c_char, k: &mut c_uint, used: &mut c_int) -> c_int = "sscanf(text, \"|%u:%n\", k, used)";
         fn scan_range(text: *const c_char, step: c_uint, a: &mut c_uint, b: &mut c_uint, used: &mut c_int) -> c_int = "sscanf(text, step ? \",%x-%x%n\" : \"%x-%x%n\", a, b, used)";
         fn scan_id(text: *const c_char, id: &mut u64, created: &mut u64, tick: &mut c_uint, used: &mut c_int) -> c_int = "sscanf(text, \"%llx:%llx:%x%n\", (unsigned long long *)id, (unsigned long long *)created, tick, used)";
@@ -376,12 +374,12 @@ x4::c_api! {
         PJOIN_SEAT = STEP_SEAT;
         PFOOT_POST = FOOT_AT_POST;
         PFOOT_WALKING = FOOT_WALKING;
+        PFOOT_DOCKED = FOOT_DOCKED;
         PSTK_BYTES_MAX = STOCK_BYTES_MAX;
         PILOT_RECORD_BYTES = RECORD_BYTES;
         PJOIN_IDS_MAX = IDS_MAX;
         PJOIN_PCTL_WORDS = PCTL_WORDS;
         CREATED_BIT = CREATED_MARK;
-        RID_SET = RUNTIME_IDS_SET;
         VPL_UNIVERSE = x4::data::universe::global::INSTANCE.rva;
         VPS_SINGLETON = x4::data::universe::PLAYER.offset;
         PJOIN_OFD_MEMORY = OFD_MEMORY;

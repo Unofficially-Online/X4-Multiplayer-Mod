@@ -92,13 +92,15 @@ pub fn runtime_ids_ui_elements(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.runtime_ids_ui_elements_status(): on, allocations and misses of the UI element rule.
+/// gate.runtime_ids_ui_elements_status(): on, allocations and misses of the UI element rule;
+/// the numbers the UI's own listeners took in the load.
 pub fn runtime_ids_ui_elements_status(lua: &mut Lua) -> i32 {
-    let mut out = [0u8; 96];
+    let mut out = [0u8; 128];
     lua.push_status_row(c"runtime_ids_ui_elements_status", &mut out, |row| {
         row.int("on", STATE.ui_elements_on.get());
         row.i64("allocs", STATE.ui_element_allocs.load(Ordering::SeqCst));
         row.i64("misses", STATE.ui_element_misses.load(Ordering::SeqCst));
+        row.i64("load_calls", STATE.load_ui_calls.load(Ordering::SeqCst));
         row.length()
     });
     1

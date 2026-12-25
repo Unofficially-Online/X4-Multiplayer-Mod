@@ -12,7 +12,8 @@ import re
 import sys
 
 VERSION = 1
-WIRE = {'say': 1, 'me': 2, 'name': 3, 'respawn': 4}
+WIRE = {'say': 1, 'me': 2, 'name': 3, 'respawn': 4, 'home': 5}
+BODYLESS = ('name', 'respawn', 'home')
 WIRE_NAMES = {v: k for k, v in WIRE.items()}
 TEXT_CHARS, TEXT_BYTES = 200, 400
 NAME_CHARS, NAME_BYTES = 24, 64
@@ -109,7 +110,7 @@ def pct(text):
 def encode_message(kind, name, text=''):
     if kind not in WIRE:
         raise Refused('kind')
-    bodyless = kind in ('name', 'respawn')
+    bodyless = kind in BODYLESS
     name, text = clean_name(name), ('' if bodyless else clean(text))
     if not name:
         raise Refused('name')
@@ -129,7 +130,7 @@ def decode_message(text):
     n = b[1]
     if 2 + n > len(b):
         raise Refused('message_length')
-    bodyless = kind in ('name', 'respawn')
+    bodyless = kind in BODYLESS
     name, body = clean_name(b[2:2 + n]), clean(b[2 + n:])
     if not name:
         raise Refused('message_name')

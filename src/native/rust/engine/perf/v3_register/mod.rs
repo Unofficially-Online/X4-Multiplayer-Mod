@@ -16,8 +16,9 @@
 //!
 //! Exact, so no part of the simulation: a client whose ships are all awake computes the same. And every client has the
 //! same ships awake, for all that decides it is the simulation's: a wake that was missed after all would be missed by
-//! all. So a ship's row holds the word of its formation place too, and after a join's step every client starts anew, as
-//! the joiner does (`join_forget`).
+//! all. So a ship's row holds the word of its formation place too.
+//! After the step of a late join the register stays out, on the joiner too, until the round ends (`joined`): no late
+//! join with sleepers has been played green. A Resync or a load begins another round, with the register.
 //! 0 off (unset); 1 every ship is visited as ever and each one that would sleep is asked whether its visit would have
 //! changed anything (`v3_missed`, why and who: the wakes that are not known); 2 on. "0/2": client 1's, client 2's.
 //! Runs beside X4MP_PIPE_FAR=2 with parts 2 and 4 and without 1 (X4MP_PIPE_FAR_PARTS=6), in path_pass's own pass with
@@ -147,6 +148,8 @@ static DONE: Cell<Option<u8>> = Cell::new(None);
 static LAYOUT: Cell<Layout> = Cell::new(Layout::NONE);
 /// The hashes.
 static HASHES: Cell<[u64; BATCHES]> = Cell::new([0; BATCHES]);
+/// The step after which a player joined this round, the last one's (0: nobody did). The register is out since.
+static JOINED: AtomicU64 = AtomicU64::new(0);
 /// A ship was dealt into a batch in this step.
 static ASSIGNED: AtomicU32 = AtomicU32::new(0);
 /// What happened (the status row): `COUNT_NAMES`.
@@ -179,16 +182,22 @@ fn mode() -> u32 {
     read
 }
 
-/// A step begins (frame thread): X4's order calls are ours before the first pass that needs them.
+/// A step begins (frame thread): X4's order calls are ours before the first pass that needs them. A joiner needs none.
 pub(crate) fn step_begin() {
-    if mode() != 0 {
+    if value() != 0 {
         wake::arm();
     }
 }
 
 /// X4's calls back at the gate's stop; false: one is someone else's.
 pub(crate) fn restore() -> bool {
+    JOINED.store(0, Relaxed); // the next round's joiner says so before its first step
     wake::restore()
+}
+
+/// The register's value for a pass of this round.
+fn value() -> u32 {
+    if JOINED.load(Relaxed) == 0 { mode() } else { 0 }
 }
 
 /// The pathing thread, RunPass's place: until `begin` this pass is not the register's.
@@ -236,7 +245,7 @@ pub(crate) fn begin(
     ships: u32,
     starts: impl Iterator<Item = Start>,
 ) -> bool {
-    let mode = mode();
+    let mode = value();
     let on = mode != 0
         && own
         && period() == TURN
@@ -367,9 +376,11 @@ fn carry(tables: [u8; 2], was: Option<u32>, i: u32) -> u64 {
     word
 }
 
-/// The frame thread, after the step of a join: no client knows who sleeps, as the joiner.
-pub(crate) fn join_forget() {
+/// The frame thread, after step `step`, whose end a joiner loads: on every PC that plays, and on the joiner at its
+/// admission. From the next pass on every ship is visited.
+pub(crate) fn joined(step: u64) {
     DONE.set(None);
+    JOINED.store(step, Relaxed);
 }
 
 /// The end of the walk's view (pathing thread): each ship's turn written down, the sleepers left out.
@@ -454,7 +465,7 @@ mod to_c {
             i32::from(stamp.is_some())
         }
     }
-    x4::c_api_function! { [] x4v3r join_forget() = super::join_forget() }
+    x4::c_api_function! { [] x4v3r joined(step: u64) = super::joined(step) }
     x4::c_api_function! { [] x4v3r apply_orders(manager: usize) = super::wake::apply_orders(manager) }
 }
 
@@ -499,6 +510,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     }
     let pass = PASS.get();
     row.uint("v3_last", pass.ships[1]);
+    row.u64("v3_joined", JOINED.load(Relaxed));
     wake::fields(row);
     asks::fields(row);
 }

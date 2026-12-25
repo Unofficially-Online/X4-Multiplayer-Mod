@@ -28,13 +28,12 @@ static uint32_t pjoin_created_tick(uint64_t runtime) {
     ReleaseSRWLockShared(&created_lock);
     return tick;
 }
-/* "v1/m<slot mask>|k:c0-c1,s0-s1,b0-b1;<runtime>:<created>:<tick>,...|..." for every slot of the mask, hex; a
- * slot without a player says so (k:none). The IDs listed are the slots the construct and seat steps allocated
- * (the body's connect is undone by the park at T and redone by the guard on every client alike). 0 when it
- * does not fit. */
+/* "v2/m<slot mask>|k:c0-c1,s0-s1,b0-b1;<runtime>:<created>:<tick>,...|..." for every slot of the mask, hex; a
+ * slot without a player says so (k:none). The IDs listed are those the construct and seat steps took, in their
+ * order (the body's connect is undone by the park at T and redone by the guard on every client alike); a step's
+ * range says which of the list are its own, from the 0th on. 0 when it does not fit. */
 static int pjoin_state(char *out, size_t capacity) {
-    unsigned char *map = rid_mode == RID_SET ? rid_map() : NULL;
-    int n = snprintf(out, capacity, "v1/m%x", pslot_mask);
+    int n = snprintf(out, capacity, "v2/m%x", pslot_mask);
     for (unsigned k = 2; n > 0 && (size_t)n < capacity && k <= PILOT_SLOTS; k++) {
         if (!(pslot_mask >> (k - 1) & 1u)) {
             continue;
@@ -44,17 +43,17 @@ static int pjoin_state(char *out, size_t capacity) {
             continue;
         }
         n += snprintf(out + n, capacity - (size_t)n, "|%u:", k);
-        for (unsigned step = 0; n > 0 && (size_t)n < capacity && step < PJOIN_STEPS; step++) {
-            n += snprintf(out + n, capacity - (size_t)n, "%s%x-%x", step ? "," : "", pjoin_range[k][step][0],
-                          pjoin_range[k][step][1]);
+        for (unsigned step = 0, at = 0; n > 0 && (size_t)n < capacity && step < PJOIN_STEPS; step++) {
+            const unsigned end = at + (unsigned)pjoin_took[k][step][0];
+            n += snprintf(out + n, capacity - (size_t)n, "%s%x-%x", step ? "," : "", at, end);
+            at = end;
         }
         char sep = ';';
         static const unsigned listed[2] = {PJOIN_CONSTRUCT, PJOIN_SEAT};
-        for (unsigned i = 0; map && n > 0 && (size_t)n < capacity && i < 2; i++) {
-            const uint32_t a = pjoin_range[k][listed[i]][0], b = pjoin_range[k][listed[i]][1];
-            for (uint32_t slot = a; n > 0 && (size_t)n < capacity && a && slot < b && slot - a < 64u;
-                 slot++) {
-                const uint64_t runtime = ((uint64_t)(rid_slot_generation(map, slot) & 0xffffu) << 25) | slot;
+        for (unsigned i = 0; n > 0 && (size_t)n < capacity && i < 2; i++) {
+            const uint64_t *took = pjoin_took[k][listed[i]];
+            for (uint32_t at = 1; n > 0 && (size_t)n < capacity && at <= took[0]; at++) {
+                const uint64_t runtime = took[at];
                 const uint64_t created = created_lookup(runtime);
                 n += snprintf(out + n, capacity - (size_t)n, "%c%llx:%llx:%x", sep,
                               (unsigned long long)runtime, (unsigned long long)created,

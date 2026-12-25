@@ -631,6 +631,7 @@ x4::c_api! {
         fn under(component: Address, ship: Address) -> c_int = "uics_under(component, ship)";
         fn trade_owner(object: Address) -> Address = "(unsigned char *)uitrade_owner(object)";
         fn slot_faction(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn company_named(faction: Address) -> c_int =
             "fpres_named(faction, \"player\") || fpres_pool_faction(faction)";
         fn own_companies() -> c_int = "uibuild_factions";

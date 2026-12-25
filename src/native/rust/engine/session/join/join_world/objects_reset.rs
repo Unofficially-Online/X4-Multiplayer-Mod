@@ -10,6 +10,7 @@
 //! replace it), the switches and every counter (the JOIN status row reads them by name).
 use x4::Address;
 use x4::c::*;
+use x4::data::{component, component_lifecycle};
 use x4::image;
 
 use super::animation_capture::in_image;
@@ -36,6 +37,8 @@ pub const NPC_SLOT: usize = 0x5a0;
 pub const NPCA_ACTIVE: usize = 0x370;
 /// An NPC's activation stamps (C's JOIN_NPCA_STAMPS).
 pub const NPCA_STAMPS: usize = 0x5b0;
+/// The flag of a dead NPC that a script still holds (C's JOIN_NPCA_DEAD).
+const NPCA_DEAD: u32 = 4;
 /// An animation state's index (C's JOIN_NPCA_INDEX).
 pub const NPCA_INDEX: usize = 0x1f0;
 
@@ -244,6 +247,16 @@ pub fn capture_npca(t: Tables) {
         if o.is_null() {
             continue;
         }
+        // an ended person that a script still holds: X4 saves it, and it came back alive at the joiner
+        if reader.read::<u8>(o.offset(component::LIFECYCLE))
+            == Some(component_lifecycle::proposed::DEAD as u8)
+        {
+            let r = NpcaRecord { portable, flags: NPCA_DEAD, index: 0, stamps: [0; NPCA_BYTES] };
+            if !t.push_npca(&mut cap, &r) {
+                return;
+            }
+            continue;
+        }
         let Some(active) = reader.read::<u8>(o.offset(NPCA_ACTIVE)) else {
             continue;
         };
@@ -294,7 +307,16 @@ pub fn admit_npca(s: Tables, mine: Tables) {
     for r in s.npca() {
         let o = npca_object(c_api::runtime_of(mine, r.portable));
         if o.is_null() {
-            add(&c_api::npca_missing);
+            // a dead one that no script holds is not in the save
+            if r.flags & NPCA_DEAD == 0 {
+                add(&c_api::npca_missing);
+            }
+            continue;
+        }
+        if r.flags & NPCA_DEAD != 0 {
+            let dead = component_lifecycle::proposed::DEAD as u8;
+            let changed = c_api::poke(o.offset(component::LIFECYCLE), &[dead]) != 0;
+            add(if changed { &c_api::npca_written } else { &c_api::npca_equal });
             continue;
         }
         // a failed read may leave part of the pointer written, as C's

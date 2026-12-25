@@ -44,6 +44,13 @@ pub fn stage(slot: u32, claims: &[Claim], r: u64, delay: u32, sealed: u64) -> u3
     staged
 }
 
+/// Ticks an incoming claim waited for room in its owner's input before it was sealed.
+pub fn waited(staged: &Staged, lookahead: u32) -> u32 {
+    let behind = staged.apply.saturating_sub(staged.observe);
+    let sent = 1 + u64::from(lookahead);
+    if staged.claim.kind == INCOMING { behind.saturating_sub(sent) as u32 } else { 0 }
+}
+
 /// Reserve a ring entry for `apply`, counting an overflow if the row is full.
 pub fn place_for(apply: u64) -> Option<(usize, usize)> {
     let at = (apply % RING as u64) as usize;

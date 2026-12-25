@@ -1,8 +1,12 @@
 # X4 builds the gate accepts
 
+**Supported: the current X4 version from Steam, build 634655. Older versions are no longer supported** (since X4 Online
+0.29.3). Build 611726 is still in the gate's table, because the sources name its addresses, but it is no longer tested
+and faults that show only there are not repaired.
+
 | Build | Steam build | X4 build | X4.exe size | SHA-256 | PE timestamp |
 |---|---|---|---|---|---|
-| X4 9.00 | 23660954 | 611726 | 55,412,768 | `19750a65…6891` | `0x6a1eaded` |
+| X4 9.00 (no longer supported) | 23660954 | 611726 | 55,412,768 | `19750a65…6891` | `0x6a1eaded` |
 | X4 9.00 hotfix of 2 Dec 2026 | 27093066 | 634655 | 55,413,280 | `747d7977…a5cd` | `0x6b0ef151` |
 
 Any other `X4.exe` is refused, as before: by the launcher (`game.verify_exe`: size and full SHA-256) and by the gate

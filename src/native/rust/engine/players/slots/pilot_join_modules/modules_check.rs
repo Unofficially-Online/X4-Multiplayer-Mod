@@ -6,7 +6,7 @@ use super::Checked;
 use super::c_api;
 use super::state::STATE;
 use super::types::{
-    AT_POST, FireSlot, GUNS, Gun, HIT_RING_SIZE, SEATED, SLOTS, STAGED_MAX, START_SUIT, VERSION, WALKING,
+    AT_POST, DOCKED, FireSlot, GUNS, Gun, HIT_RING_SIZE, SEATED, SLOTS, STAGED_MAX, START_SUIT, VERSION, WALKING,
 };
 
 /// Check the session's enabled modules and reject a death or suit transition in any slot.
@@ -76,7 +76,7 @@ fn seats_check() -> Checked {
     if c_api::rx_missiles.get() != 0 {
         return Err(c"missiles_at_T");
     }
-    if !matches!(c_api::rx_foot.get(), SEATED | AT_POST | WALKING) || c_api::rx_walking.get() != 0 {
+    if !matches!(c_api::rx_foot.get(), SEATED | AT_POST | WALKING | DOCKED) || c_api::rx_walking.get() != 0 {
         return Err(c"foot_at_T");
     }
     for i in 1..SLOTS {

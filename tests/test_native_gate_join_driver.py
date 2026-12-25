@@ -746,7 +746,7 @@ class Overlays(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'package_v5: the package carries no AGENT section'):
             overlays.check_world_table(v5, 'strict')
         # Version 6: one AGENT record per FLIGHT record.
-        agents = [(0x2003, *range(18), bytes(12), 0, 0, 0, 0, 0), (0x2004, *range(18), bytes(12), 0, 0, 0, 1, 0)]
+        agents = [(0x2003, *range(18), bytes(12), 0, 0, 0, 0, 0, *range(6)), (0x2004, *range(18), bytes(12), 0, 0, 0, 1, 0, *range(6))]
         v6 = join.read_package(join.write_package(dict(package['sections']['gate']),
                                                   {join.SEC_IDS: ids, join.SEC_PATH: path, join.SEC_FLIGHT: flight,
                                                    join.SEC_SPLINE: [(0x2003, 1, 0, bytes(160))], join.SEC_AGENT: agents}, version=6))

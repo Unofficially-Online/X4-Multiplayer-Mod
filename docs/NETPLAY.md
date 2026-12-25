@@ -275,10 +275,10 @@ and the round trip time.
 - **Errors** (`error`): 400 `bad_request`, `bad_json`, `bad_code`, `bad_name`, `bad_sha256`, `bad_gzip`, `bad_method`, `short_body`,
   `bad_proxy`, `ipv4_only`; 403 `forbidden`; 404 `not_found`; 409 `incompatible`, `full`, `started`, `state`, `not_ready`,
   `not_asked`, `busy`, `unreachable`, `no_recipe`, `bad_recipe`; 413 `too_large`; 416 `bad_range`; 429 `rate_limited`,
-  `too_many_games`; 503 `server_full`, `relays_full`, `relay_failed`, `no_public_host`, `storage`; 500 `internal`.
+  `too_many_games`; 503 `server_full`, `relays_full`, `relay_failed`, `no_public_host`, `storage`, `stopping`; 500 `internal`.
 - **File caps:** the upload row used to list three names and three caps in different orders; it now names each cap's
   file (the save is the large one). Join files 512 MiB each, raw bytes as the saver sends them. All stored files together count against `--data-max-gib` (8); the relays' own folders (logs, report) are
-  not counted but go with their game. The master is in memory: a restart forgets every game and empties `DATA/games`.
+  not counted but go with their game. What a restart of the server keeps: "A restart of the server" below.
 - **Auth:** every authenticated call takes the secret or ticket in `X-X4MP-Auth` (the header wins when the body or
   the query has one too); the body's `secret`/`ticket` and the lobby's `?ticket=` work as well. The game's secret
   stands for the host's ticket. Join files are uploaded with the saver's ticket (or the secret), only for a tick the relay asked for.
@@ -340,6 +340,30 @@ and the round trip time.
   used for everything that depends on the client's IP. The echo and the relays are UDP and never pass the proxy. The
   proxy's host name should resolve to IPv4 only: a player whose HTTP went over IPv6 has no address to allow on a relay.
   `tools/deploy_master_server.py --proxy-prefix /x4mp` writes a location block to include (`--print-nginx` shows it).
+
+### A restart of the server (25 Dec)
+
+A game in direct mode runs on its host's own relay and does not notice when the server is away. Until 25 Dec the server
+forgot every game as it stopped: such a game played on, but its heartbeats were answered `not_found`, nobody could join it
+with its code, a public game was gone from the list and its Resync got a new code (seen in a player's game that lived
+through a change of the server). Now (`src/lockstep/master/keep.py`):
+
+- **What goes on:** every lobby and every started game without a relay on this server (direct, virtual LAN, Cloudflare
+  TURN), with its players, tickets, code, session files and its host's passed probe (a host probes once, as it opens its
+  lobby: without it the lobby would start over the server's relay). The players' launchers need no change: a request that fails
+  while the server is away is made again, only `not_found` means the game is over.
+- **What ends:** a game on the server's own relay. The relay is a process that holds the game's steps and stops with the
+  service. Its players hear `ended` as before, and its code is kept `restart_keep_s` (600 s) for its Resync (`continues`).
+- **The file:** `DATA/games.json`, written first of all as the server stops and, for a stop nobody announced, within a
+  second or two of a player's coming or going and of a game's start or end, else every `keep_every_s` (30 s); read before the first request of the next start. It holds secrets and addresses: mode 0600, and the
+  log says numbers of games only. It is taken whole or not at all (the SHA-256 of its bytes stands before them), not when it
+  is older than `keep_games_s` (an hour); a game that cannot be written or read, or whose files are not there, is left out
+  alone. Nothing of it ends the server.
+- A restored game has the time of a new one for its next heartbeat (`heartbeat_s`, 90 s): one whose host is gone ends then.
+- A start that is under way as the server stops is answered 503 `stopping`; the lobby is there again after the restart.
+- Not kept: rate limits, an upload under way.
+
+Tests: `tests/test_master_restart.py`.
 
 ### LAN discovery (no server needed)
 
@@ -420,7 +444,7 @@ on the PC whose relay runs the session); rows `PERMIT_PARTS`; client: ` parts=<k
 in the adaptive status row. Test: `--drop-over 1472` loses every larger datagram, as such a path does.
 A relay of an older release ignores `NGPARTON`: such a session plays as it did before, the fault included, until its relay is new.
 
-Not a smaller input budget for each player instead: hit claims live 8 steps (`HIT_WINDOW`), and one that finds no room in
+Not a smaller input budget for each player instead: hit claims live 24 steps (`HIT_WINDOW`), and one that finds no room in
 time is thrown away. Replayed on the three heaviest recorded battles, such a budget lost 20 to 41 % of the hits on a
 player's ship with 5 players (0.2 to 2 % with 3).
 
@@ -1364,7 +1388,7 @@ word and no save. Now a netplay game ends with its host, after the others saved 
   (protocols 3 and 4, `--join`) has no such phase yet; `x4ls play` sessions none (the others play on, as for tests).
 - **The host's launcher** keeps its relay while that runs: once its own X4 closed and the relay said HOST_LEFT, it waits
   until the relay is done (the others left or were stopped) or S + 15 s ("the host left: this PC's relay serves the other
-  players while they save the game").
+  players while they save the game"). So too when its X4 is still open after its session ended.
 - **Each other client** (the probe's `mp_menu_session_watch`, `native_gate_host_left`, on unless `false`): the gate's drop
   mask names slot 1 (and slot 1 had played here: a test's stand-in slot 1 is no host leaving). A notice "The host left the
   game. It is saved for every player still here, then it ends."; the lowest player still there asks for the host-left save
@@ -1375,6 +1399,9 @@ word and no save. Now a netplay game ends with its host, after the others saved 
   by) the client stops its gate and ends its session: the ended page says "The host left the game." and where the save is
   ("it is under Continue a game on the Multiplayer page"). Rows `HOST_LEFT_SEEN`, `HOST_LEFT_SAVE asked`, `HOST_LEFT_END`.
   The save is collected by that PC's launcher as any person's save (`RUN/saves/player/host-left-t<T>`).
+  When no save for everyone came (it failed, the 100 s went by, or the relay ended first: a direct game whose host closed
+  the launcher or switched the PC off), each client saves its own world after its gate stopped, as when the relay goes
+  silent (row `HOST_LEFT_LOCAL_SAVE`, the same name `host-left-t<T>`).
 - **The relay goes silent** (the host's PC or its connection gone: no LEAVE, no stop): a client whose sync view (NGSYNC,
   once a second) is older than 60 s for 3 s of its own frames writes its save rows, stops its gate, saves its own world with
   X4's SaveGame (only it plays that world from then on; `save_010` in the session profile, row `LOCAL_SAVE written`, which
@@ -1384,8 +1411,8 @@ word and no save. Now a netplay game ends with its host, after the others saved 
 - **At the first desync** the host asks once for a save when the split verdict is `apart`. A split that heals
   leaves this save available for a later desync. Set `native_gate_desync_save_apart=false` to ask immediately at the
   first difference, or `native_gate_desync_save=false` to disable automatic desync saves. A manual Resync still asks
-  for its own save. The split stays under review until the digests match for 60 compared steps or the game
-  classifies it as `apart`. It is apart if it still differs 60 steps from the start, has not healed after
+  for its own save. The split stays under review until the digests match for 65 compared steps or the game
+  classifies it as `apart`. It is apart if it still differs, or differs again, 60 steps from the start, has not healed after
   600 steps, starts on a census step, or is the third healed split in 1800 steps.
   The adaptive relay sends the latest split's first and last step in `NGSYNC|1` field 14
   (counting from zero). Set `X4LS_SYNC_NEWEST_SPLIT=0` on the relay to restore its old first-difference timestamp.
@@ -1606,14 +1633,15 @@ again, yet the page said OUT OF SYNC for good ("will not come back together"), t
 host's PC wrote a 54 MB desync save and every PC sent its whole X4 log. Now each split is judged on its own by one rule
 (`native_gate_syncview.lua` `X4LAN_SPLIT_JUDGE`; the launcher's `rejoin.py` mirrors it on the relay's rows):
 
-- *healed*: no differing step for 60 compared steps after its last one: the game is in sync. One quiet line ("One step
+- *healed*: no differing step for 65 compared steps after its last one (a ship's place is compared once in 64 steps, so
+  ships that stay apart look equal for 63): the game is in sync. One quiet line ("One step
   differed at step N and matched again: the game is in sync."), no red, no Resync advice, no desync save; the desync
   report keeps its part 1 only (about 1 MB: the log window with the parts that differed, the census before it).
 - *apart* (a real desync, as before: the out-of-sync notice, the host's Resync, the desync save, report part 2): still
-  differing 60 steps after its first step; not healed 600 steps after it (equal at single steps only); a split at a census
+  differing 60 steps after its first step, or differing again that long after it; not healed 600 steps after it (equal at single steps only); a split at a census
   step (`native_gate_world_hash_stride`, 1800: the census joins the digest at that one step, so its difference is one
   step); or three healed splits within 1800 steps. Apart stays apart until a resync.
-- *checking* until then (a second or two): nothing on the screen.
+- *checking* until then (two to four seconds): nothing on the screen.
 
 The relay's NGSYNC carries three more fields for it (`SYNC_SPLIT_PLAYERS` in `native_gate_relay.py`): the newest split
 (first and last differing step), each player's network round trip alone (the median of the pongs' lower ends over 30 s:
@@ -1634,6 +1662,10 @@ The host's prepare (the continue's reference scan and one-player copy) runs by s
 `X4MP_COPY_RUNS` are on by default (17 Dec, after the live OFF / ON pair; the same bytes as line by line); `=0` turns each off.
 A resync in place checks this PC's free memory (3 GB) once X4 is at its start menu, its game unloaded
 (`X4MP_INPLACE_FREE_AFTER_MENU`, on; `=0`: before the leave, as before 18 Dec): only a PC still short there restarts X4.
+Since 25 Dec it asks Windows' commit (RAM and page file not promised yet) for what this load really takes: X4's private
+bytes with the round that ended less those at the menu, 1 GB that stays behind and 1 GB spare, never less than 2.7 GB; and
+X4's pages are not pushed out before the free RAM is read. The row says all: "resync in place: .. GB of memory free at the
+start menu, .. GB of commit left; the load takes about .. GB".
 Each step of a resync writes `resync: <step> <ms>` (ms since the press / since the joiner heard of it) into
 launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP_RESYNC_ROWS=0` writes none.
 
@@ -1757,6 +1789,12 @@ launcher.log, up to `resync: load_step` (the continued game's first step); `X4MP
   resync stays in place (live 13 Dec: forced rebuilds survived in place, in sync) and the player is told once: the
   launcher's log and the next round's resync news say "NVIDIA DLSS / frame generation is off until you restart X4."
   `X4MP_LOST_DEVICE_RESTART=1` (default off): this PC's X4 restarts at that resync instead (`netlobby.hand_over`).
+- **A resync's round whose X4 does not load** (`loadguard.py`): X4 has not begun its load 60 s after the common second
+  and has written nothing to its log for 60 s: the launcher starts it again into the same round by itself, once a round
+  (`netlobby.start_over`; the others wait at the load; text "X4 did not start loading. It is being started again.").
+  X4 began its load and has written nothing for 5 minutes: nothing happens by itself, the window says so and offers
+  "Start X4 again", the same way back. An X4 that still writes is slow, not stuck. Test rigs: `X4LS_TEST_LOAD_NEVER=1`
+  (a kept X4 is never told its load second).
 - **The host's launcher** then waits for its relay's end (at most 40 s) and starts its next round itself.
   A host that acknowledged the end of this session can return to the menu in place. If the relay finishes
   and the local session monitor has no `SESSION_ENDED` for this round, the host launches a fresh X4 using
@@ -2334,7 +2372,10 @@ is on the Multiplayer page; off, nothing is made or sent but by Send report. `.l
 `version` (2 since 0.27.0) and `send`: a file below version 2 (0.26.5.x wrote `send: false` at every save, the default
 as well as a click; releases before 0.26.5.1 wrote `auto: true`) is read as on, for every player at the update, also
 one who had turned it off by hand, and is written back at once at version 2; from then on `send` is the player's own
-switch and an off is kept across updates. The older key `auto` is dropped. Automatic reports queued while it was off
+switch and an off is kept across updates. The older key `auto` is dropped. Only where there is no file at all are the
+defaults in force: a damaged or empty file turns every report switch off until the player sets it, and so does one that
+does not open (another program has it), until it was read; nothing is written over it before that. Automatic
+reports queued while it was off
 wait on disk (sent once it is on, dropped 7 days after they were made). Only the players' installed launcher (its
 code a release kit's `repo/`: `release.json` beside it, no git checkout; `netplay.installed_launcher`) sends by
 itself: every other one (a development checkout, a tree pushed to a test PC, a playtest kit) is a test launcher and

@@ -103,6 +103,17 @@ static int pdeath_kill_guard(unsigned char *component) {
     }
     return component == p1;
 }
+/* A walking slot whose parked ship is another player's company's now (they gave it away) lets go of it in the first
+ * pass behind the gift: a walker without a ship, where it stands. The ship's end and its guns are its new owner's
+ * then (C twin of pass.rs given_turn). */
+static void pdeath_given(unsigned k) {
+    pslot_slot *x = &pslots[k];
+    if (k < 2 || pilot_slots[k - 1].dead || pdeath_slots[k - 1].lost || pdeath_slots[k - 1].out || !x->walking ||
+        !uitrade_ship_given(k, x->ship) || !pdeath_walks_on(k)) {
+        return;
+    }
+    pdeath_event("given", k);
+}
 /* First thing in a pass, before the pieces that rely on the slot ships. */
 static int pdeath_pass(uint64_t tick, unsigned char *controller) {
     uint64_t take = pilot_start - PILOT_SUPPRESS_LEAD;
@@ -224,6 +235,7 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
                 continue;
             }
         } /* X4 took it home */
+        pdeath_given(k);
         if (!s->dead && !d->lost &&
             (pdeath_dying(s) ||
              (k >= 2 && !s->resolved && pslots[k].seated && pslots[k].walking && !pslots[k].ship &&

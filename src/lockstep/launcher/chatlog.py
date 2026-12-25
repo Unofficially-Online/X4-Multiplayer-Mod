@@ -63,7 +63,10 @@ class ChatLog:
             kind = fields.get('kind', 'notice')
             out = f'[client {client}, {kind}] {out}'
         out = f'{self.clock()}  {out}'
-        with self.path.open('a', encoding='utf-8') as f:
-            f.write(out + '\n')
+        try:
+            with self.path.open('a', encoding='utf-8') as f:
+                f.write(out + '\n')
+        except OSError:   # a full disk costs the row, never the game
+            return out
         self.lines += 1
         return out

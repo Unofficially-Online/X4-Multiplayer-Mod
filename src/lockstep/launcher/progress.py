@@ -118,6 +118,12 @@ GAME_KINDS = ('host', 'continue', 'join')   # the waits a launch's 'later' line 
 # measured length (at least STUCK_MIN_S): the window never waits without saying so
 STUCK_FACTOR = 3.0
 STUCK_MIN_S = 60
+# an X4 that went silent inside a resync's load (loadguard.Guard, HANG_S): the words and the one button (progresswin)
+LOAD_HANGS = {'left': 'X4 does not answer',
+              'note': 'X4 has written nothing for 5 minutes while it loads the save: it probably stopped. You can wait, or '
+                      'start it again: it then loads the same game. If the others play already, you come back at the '
+                      "host's next Resync.",
+              'ask': {'label': 'Start X4 again', 'act': 'x4_again'}}
 ICON_AGAIN = 'Close this window and click the X4 Online icon again.'
 STUCK = {
     'opening': ('X4 Online to start', ICON_AGAIN + ' If it happens again, restart Windows.'),
@@ -189,7 +195,7 @@ PREPARE_ROWS = (
 )
 LOAD_FIRST = re.compile(r"Loading saved game '[^']*', first pass")
 LOAD_SECOND = re.compile(r"Loading saved game '[^']*', second pass")
-GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d+)')
+GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d{1,18})\b')   # 20 digits: a gate that ends before its first step (no step)
 RELAY_TICK = re.compile(r'NATIVE_GATE tick=(\d+) ')
 RELAY_STALL = re.compile(r'NATIVE_GATE STALL slot=(\d+) tick=(\d+)')
 RELAY_LOAD = re.compile(r'NATIVE_GATE (STALL|STALL_END|DROP) slot=(\d+) tick=(\d+)')   # who the load waits for
@@ -317,6 +323,7 @@ class Tracker:
         self.best = 0.0
         self.state = 'active'
         self.failure = None
+        self.hangs = False    # this PC's X4 went silent inside its load (Feed.load_hangs)
         self.ended_at = None
         self.names = {int(k): str(v) for k, v in (names or {}).items() if str(k).isdigit() and v}
         self.own_slot = int(own_slot or 0)
@@ -667,7 +674,9 @@ class Tracker:
             if step == 'loading':
                 self.load_texts(out, now, slow)
             stuck = self.stuck(now)
-            if stuck:
+            if self.hangs and step == 'loading':
+                out.update(LOAD_HANGS, stuck=True)
+            elif stuck:
                 out['left'] = 'This is taking too long'
                 out['note'] = f'This is taking too long: X4 Online is waiting for {stuck[0]}. {stuck[1]}'
                 out['stuck'] = True
@@ -856,6 +865,44 @@ class Feed:
                                            in_sync=True, resyncing=False)
                     except Exception:   # noqa: BLE001
                         pass
+            self.write_now()
+
+    def load_hangs(self, on):
+        """loadguard.Guard: this PC's X4 went silent inside its load (the window offers to start it again), or it writes
+        again. An answer to an earlier offer is no answer to this one."""
+        with self.lock:
+            answer_file(self.path).unlink(missing_ok=True)
+            if self.tracker is not None and self.tracker.state == 'active':
+                self.tracker.hangs = bool(on)
+                if on:   # it asks for an answer: also when the player closed the window earlier in this wait
+                    closed_marker(self.path).unlink(missing_ok=True)
+                    self.dismissed = False
+                self.write_now()
+
+    def load_asked(self):
+        """True once, when the player pressed the window's button for this wait (progresswin.write_answer)."""
+        path = answer_file(self.path)
+        try:
+            wait = path.read_text(encoding='utf-8').strip()
+            path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            return False
+        t = self.tracker
+        return t is not None and t.hangs and wait == str(self.wait_id or '')
+
+    def load_again(self, text):
+        """X4 starts again into the same round (netlobby.start_over): the load step begins anew, with these words."""
+        with self.lock:
+            t = self.tracker
+            if t is None or t.state != 'active':
+                return
+            t.hangs = False
+            t.load_marks.clear()
+            self.arm_at = None
+            for kept in (t.floors, t.caps):
+                kept.pop('loading', None)
+            t.entered['loading'] = t.last_event = t.clock()
+            t.detail('loading', text)
             self.write_now()
 
     def rejoin(self, role, value, info=None):
@@ -1372,6 +1419,11 @@ ENV_STEP = 'X4MP_PROGRESS_STEP'       # the step the first stage had reached (a 
 ENV_AGAIN = 'X4MP_PROGRESS_AGAIN'     # the installed X4 Online icon the window's Try again opens
 
 
+def answer_file(path):
+    """Where the window writes that its button was pressed (progresswin.write_answer): the wait it belongs to."""
+    return Path(str(path) + '.asked')
+
+
 def closed_marker(path):
     path = Path(path)
     return path.with_name(path.name + '.closed')
@@ -1391,6 +1443,10 @@ PLAIN = (
     (re.compile(r'X4: Foundations is no longer in the folder chosen', re.I),
      'X4: Foundations is no longer in the folder chosen for X4 Online. Click the X4 Online icon again: its window '
      'offers "Choose the X4 folder".'),
+    (re.compile(r'the game ended while this PC was joining it'), 'The game ended while you were joining it. If the host '
+     'starts it again, wait until its lobby is open, then join again.'),
+    (re.compile(r'the join was refused: [^()]*\((?:no_files|saver_gone)\)'), 'The copy of the running game that another '
+     "player's PC makes for you did not come. Join again; if it says the same, the host can press Resync to bring you in."),
     (re.compile(r'the join was refused: [^()]*\((\S+)\)'), lambda m: 'The copy of the running game that was made for you '
      f'did not pass its check ({m.group(1)}). Join again; if it says the same, the host can press Resync to bring you in.'),
     (re.compile(r'is not an X4 build the gate accepts', re.I), lambda: 'This X4 is a version X4 Online does not '
@@ -1619,6 +1675,18 @@ def client_line(k, line):
 
 def relay_line(line):
     _call('relay_line', line)
+
+
+def load_hangs(on):
+    _call('load_hangs', on)
+
+
+def load_asked():
+    return bool(_call('load_asked'))
+
+
+def load_again(text):
+    _call('load_again', text)
 
 
 def end(result=None):

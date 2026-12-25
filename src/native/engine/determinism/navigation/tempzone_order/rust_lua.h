@@ -13,6 +13,10 @@ int x4tzo_lua_tempzone_live(lua_State *L);
 static int lua_tempzone_live(lua_State *L) {
     return x4tzo_lua_tempzone_live(L);
 }
+int x4tzo_lua_tempzone_near(lua_State *L);
+static int lua_tempzone_near(lua_State *L) {
+    return x4tzo_lua_tempzone_near(L);
+}
 int x4tzo_lua_tempzone_order_status(lua_State *L);
 static int lua_tempzone_order_status(lua_State *L) {
     return x4tzo_lua_tempzone_order_status(L);

@@ -12,8 +12,10 @@ use super::{holder_find, lua_export, player_raise, room_raise, status_write, x4_
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS; the Rust name differs, FAQ S30).
 pub const PLAYER_SLOTS: usize = 8;
-/// The hooked room classes (PRAT_VTABLES: U::Room, U::Cockpit, U::ControlRoom).
-pub const VTABLES: usize = 3;
+/// The hooked room classes (PRAT_VTABLES: U::Room, U::Cockpit, U::ControlRoom, U::DockingBay).
+pub const VTABLES: usize = 4;
+/// The landing pad's place among them (PRAT_BAY).
+pub const BAY: u32 = 3;
 /// X4's room compute (slot 703): the room's attention level (C's prat_compute_fn).
 pub type ComputeFn = extern "C" fn(*mut c_void) -> i32;
 /// X4's SetAttention(component, level) (C's prat_set_fn).
@@ -81,6 +83,7 @@ x4::c_api! {
         prat_asked: Volatile<i64> = STATE.asked;
         prat_raised: Volatile<i64> = STATE.raised;
         prat_raised_first: Volatile<i64> = STATE.raised_first;
+        prat_raised_bays: Volatile<i64> = STATE.raised_bays;
         prat_recomputed: Volatile<i64> = STATE.recomputed;
         ppat_on: c_int = STATE.player_on;
         ppat_checks: Volatile<i64> = STATE.checks;
@@ -144,6 +147,7 @@ x4::c_api! {
         PPAT_CONTEXT_WAKE = data::ai_script_context::WAKE_MASK;
         PILOT_SLOTS = PLAYER_SLOTS;
         PRAT_VTABLES = VTABLES;
+        PRAT_BAY = BAY;
         PRAT_DEPTH = holder_find::DEPTH;
         PRAT_INROOM = data::attention_level::proposed::INROOM;
         PRAT_ATTENTION = data::component::ATTENTION.offset;

@@ -193,6 +193,85 @@
         mpp_active_own_test = NULL;
         mpp_hud_refresh_test = NULL;
     }
+    /* A course is one client's own: 'gained' and 'lost' the active place, raised in a Guidance frame, reach the Guidance
+     * script's cues only. Outside such a frame, and any other event, every listener hears. */
+    {
+        static _Alignas(16) unsigned char other[0x200], near_cue[0x200], scripts[2][0x80];
+        static const char *const names[2] = {"RML_Patrol", "Guidance"};
+        unsigned char *const cue[2] = {other, near_cue};
+        const LONG64 unheard_was = mpp_course_unheard;
+        const int armed_was = mpp_armed;
+        mpp_armed = 1;
+        memset(scripts, 0, sizeof(scripts));
+        for (unsigned i = 0; i < 2; i++) {
+            const uintptr_t script_ptr = (uintptr_t)scripts[i];
+            memset(cue[i], 0, 0x200);
+            memcpy(cue[i] + UIMIS_DEFINITION_MODULE, &script_ptr, 8);
+            test_npc_string(scripts[i] + UIMIS_MODULE_NAME, names[i]);
+        }
+        const uint32_t events[4] = {X4_MD_EVENT_MISSION_ACTIVATED, X4_MD_EVENT_MISSION_DEACTIVATED, 0x633u, 0u};
+        mpp_a1_open = 0;
+        mpp_a1_guidance = 0;
+        for (unsigned frame = 0; frame < 3; frame++) { /* no frame, the Guidance script's, its delayed actions */
+            script_rng_current = frame == 1 ? &guidance : NULL;
+            mpp_a1_open = mpp_a1_guidance = frame == 2;
+            for (unsigned e = 0; e < 4; e++) {
+                memcpy(other + 0x18, &events[e], 4);
+                memcpy(near_cue + 0x18, &events[e], 4);
+                assert(mpp_course_silent(other) == (frame && e < 2));
+                assert(!mpp_course_silent(near_cue));
+            }
+        }
+        assert(mpp_course_unheard == unheard_was + 4 && !mpp_course_silent(NULL));
+        memcpy(other + 0x18, &events[0], 4);
+        mpp_armed = 0;
+        assert(!mpp_course_silent(other)); /* off = X4's own */
+        mpp_armed = armed_was;
+        script_rng_current = NULL;
+        mpp_a1_open = mpp_a1_guidance = 0;
+    }
+    /* The host clicks a mission while their own course runs: the course ends by X4's own script and the click runs on
+     * the mission every client has; without a course, or on another client, nothing is told and nothing changes. */
+    {
+        const int armed_was = mpp_armed;
+        const LONG64 ended_was = mpp_course_ended;
+        mpp_armed = 1;
+        memcpy(manager + UIMIS_MISSIONS, three, 16);
+        tmo_local_slot = 1;
+        mpp_a1_known = 1;
+        mpp_active[1] = 83;
+        mpp_course[1] = 84;
+        mpp_course_base[1] = 83;
+        mpp_a1_left = 84;
+        TMO_SET(84, 2);
+        tmo_course_raised = 0;
+        mpp_course_raise_test = tmo_course_raise;
+        mpp_course_end(2); /* player 2's click on client 1 */
+        assert(!tmo_course_raised && mpp_course[1] == 84 && TMO_ACTIVE(84, 2));
+        mpp_course_end(1);
+        assert(tmo_course_raised == 1 && !mpp_course[1] && mpp_active[1] == 83 && TMO_ACTIVE(83, 1) &&
+               mpp_a1_left == 83 && mpp_course_ended == ended_was + 1);
+        mpp_course_end(1);
+        assert(tmo_course_raised == 1 && TMO_ACTIVE(83, 1));
+        /* the display is a mission that is no course: nobody is told that it lost a place it never had */
+        mpp_course[1] = 82;
+        mpp_course_base[1] = 83;
+        mpp_a1_left = 82;
+        TMO_SET(82, 0);
+        mpp_course_end(1);
+        assert(tmo_course_raised == 1 && !mpp_course[1] && TMO_ACTIVE(83, 1) && mpp_a1_left == 83);
+        /* client 2: the course is the display of slot 2, X4's value is slot 1's all the time */
+        tmo_local_slot = 2;
+        mpp_active[2] = 82;
+        mpp_course[2] = 84;
+        mpp_course_base[2] = 82;
+        mpp_course_end(1); /* the host's click on client 2 */
+        assert(tmo_course_raised == 1 && mpp_course[2] == 84 && TMO_ACTIVE(83, 1));
+        mpp_course_end(2);
+        assert(tmo_course_raised == 2 && !mpp_course[2] && mpp_active[2] == 82 && TMO_ACTIVE(83, 1));
+        mpp_course_raise_test = NULL;
+        mpp_armed = armed_was;
+    }
     mpp_course_test = NULL;
     mpp_mission_owner_test = NULL;
     mpp_local_slot_test = NULL;

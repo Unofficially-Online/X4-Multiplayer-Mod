@@ -135,6 +135,7 @@ pub fn status(row: &mut Row, heads: &HeadsText) {
     row.ctext("tele_why", STATE.tele_why.get());
     row.i64("ext", c_api::ext_skipped()).append_text("/").append_i64(c_api::ext_kept());
     row.i64("stream", c_api::stream_skipped()).append_text("/").append_i64(c_api::stream_kept());
+    row.i64("activate", c_api::activate_skipped()).append_text("/").append_i64(c_api::activate_kept());
     row.i64("own_view", STATE.own_views.load(Ordering::SeqCst));
     let global = c_api::blur_value();
     let value = if global.is_null() { None } else { global.read::<f32>() };

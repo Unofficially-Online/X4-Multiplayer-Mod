@@ -63,6 +63,93 @@ static uint64_t test_jids_assign_void(void *object) {
 static uint64_t test_jids_cue_saved(void) {
     return 690475u;
 } /* the save's ordinal: CUEI maps it to the runtime ID */
+/* The list of a long session: freed slots came back to its front, so its head may be any slot, and the next one is not
+ * one more. A slot of the session's that the load did not place is in neither the list nor the pool. */
+static void test_join_ids_recycled(test_rid_process *r) {
+    unsigned char o[16];
+    uint64_t *link = test_rid_entry(r->map, 0x160000u);
+    /* 1..0x4fff and 0x160000 off the list; 0x180000 at its front, before 0x5000. */
+    *(uint32_t *)(r->map + RID_F_HEAD) = 0x5000u;
+    *(uint32_t *)(r->map + RID_F_FREE) -= 0x4fffu + 1u;
+    *test_rid_entry(r->map, 0x15ffffu) = 0x15fffeu | (uint64_t)0x160001u << 32;
+    *test_rid_entry(r->map, 0x160001u) = 0x15ffffu | (uint64_t)0x160002u << 32;
+    *link = 0;
+    *test_rid_entry(r->map, 0x17ffffu) = 0x17fffeu | (uint64_t)0x180001u << 32;
+    *test_rid_entry(r->map, 0x180001u) = 0x17ffffu | (uint64_t)0x180002u << 32;
+    *test_rid_entry(r->map, 0x180000u) = (uint64_t)0x5000u << 32;
+    *test_rid_entry(r->map, 0x5000u) = 0x180000u | (uint64_t)0x5001u << 32;
+    *(uint32_t *)(r->map + RID_F_HEAD) = 0x180000u;
+    rid_slot_set_generation(r->map, 0x180000u, 2);
+    test_rid_select(r->map);
+    test_rid_current = r;
+    /* What a step took, whatever the numbers: three off the front, then none, then more than are kept. */
+    pjoin_mark(2, PJOIN_CONSTRUCT, 0);
+    for (unsigned i = 0; i < 3; i++) {
+        (void)test_rid_insert(r);
+    }
+    pjoin_mark(2, PJOIN_CONSTRUCT, 1);
+    const uint64_t *took = pjoin_took[2][PJOIN_CONSTRUCT];
+    assert(took[0] == 3 && took[1] == (2ull << 25 | 0x180000u) && took[2] == 0x5000u && took[3] == 0x5001u);
+    pjoin_mark(2, PJOIN_SEAT, 0);
+    pjoin_mark(2, PJOIN_SEAT, 1);
+    assert(!pjoin_took[2][PJOIN_SEAT][0]);
+    pjoin_mark(2, PJOIN_SEAT, 0);
+    for (unsigned i = 0; i < PJOIN_TOOK_MAX; i++) {
+        (void)test_rid_insert(r);
+    }
+    pjoin_mark(2, PJOIN_SEAT, 1);
+    assert(pjoin_took[2][PJOIN_SEAT][0] == PJOIN_TOOK_MAX);
+    pjoin_mark(2, PJOIN_SEAT, 0);
+    for (unsigned i = 0; i <= PJOIN_TOOK_MAX; i++) {
+        (void)test_rid_insert(r);
+    }
+    pjoin_mark(2, PJOIN_SEAT, 1);
+    assert(!pjoin_took[2][PJOIN_SEAT][0]);
+    memset(pjoin_took[2], 0, sizeof(pjoin_took[2]));
+    /* The replay: a number above the head and one with another generation than the slot has here are the session's all
+     * the same. Without recycling both refuse, as before. */
+    const uint64_t two[2] = {3ull << 25 | 0x160000u, 0x4000u};
+    const rid_counts_t before = rid_counts(r->map);
+    join_ids_recycle_blocks = 0;
+    assert(!join_ids_replay(two, 2) && join_ids_replay_got[0] == two[0] &&
+           join_ids_replay_got[1] == JOIN_IDS_NO_SLOT);
+    join_ids_recycle_blocks = 2;
+    rid_assign_native = test_jids_assign_void;
+    assert(join_ids_replay(two, 2) && !join_ids_replay_got[0] && !join_ids_replay_got[1]);
+    for (unsigned i = 0; i < 2; i++) {
+        uint64_t at;
+        (void)rid_assign(o, X4P(0x997000u));
+        memcpy(&at, o + 8, 8);
+        assert(at == two[i]);
+    }
+    assert(join_ids_replay_end() && rid_slot_generation(r->map, 0x160000u) == 3u &&
+           rid_slot_used(r->map, 0x160000u) && rid_slot_used(r->map, 0x4000u));
+    const rid_counts_t after = rid_counts(r->map);
+    assert(after.head == before.head && after.tail == before.tail && after.free == before.free);
+    /* Refused, each with the number and why: past the package's blocks, in use, twice, free on the session, waiting
+     * there. */
+    rrc_item *const saved_pool = rrc->pool;
+    const uint32_t saved_n = rrc->pool_n;
+    rrc_item waits[1];
+    memset(waits, 0, sizeof(waits));
+    waits[0].slot = 0x3000u;
+    rrc->pool = waits;
+    rrc->pool_n = 1;
+    const struct {
+        uint64_t ids[2], got, why;
+    } bad[] = {{{0x2000u, 0x200001u}, 0x200001u, JOIN_IDS_NO_SLOT},
+               {{0x2000u, 0x4000u}, 0x4000u, JOIN_IDS_IN_USE},
+               {{0x2000u, 1ull << 25 | 0x2000u}, 1ull << 25 | 0x2000u, JOIN_IDS_TWICE},
+               {{0x2000u, 0x170000u}, 0x170000u, JOIN_IDS_FREE},
+               {{0x3000u, 0x2000u}, 0x3000u, JOIN_IDS_FREE}};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+        assert(!join_ids_replay(bad[i].ids, 2) && join_ids_replay_got[0] == bad[i].got &&
+               join_ids_replay_got[1] == bad[i].why);
+    }
+    rrc->pool = saved_pool;
+    rrc->pool_n = saved_n;
+    rid_assign_native = test_rid_assign_stub;
+}
 static void test_join_ids(void) {
     void *saved_map = *(void **)(X4P(RID_MAP));
     uint32_t saved_active = stats.active;
@@ -316,6 +403,7 @@ static void test_join_ids(void) {
         assert(join_ids_place(r.map, object, last) == last && !join_ids_place(r.map, object, last) &&
                rid_counts(r.map).free == 0x200000u - 2u);
         assert(!join_ids_place(r.map, object, last + 1u)); /* past the package's blocks */
+        test_join_ids_recycled(&r);
         join_ids_recycle_blocks = 0;
         join_ids_want = want;
         test_rid_free_process(&r);

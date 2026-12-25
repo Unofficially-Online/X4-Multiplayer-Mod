@@ -11,11 +11,16 @@ use super::c_api::{self, JoinEngine};
 pub const LSTN_AI_VT: u32 = x4::data::ai_script_context::global::VTABLE.rva;
 /// AI::AICallStackContext's vtable (C's JOIN_LSTN_STACK_VT).
 pub const LSTN_STACK_VT: u32 = x4::data::ai_call_stack_context::global::VTABLE.rva;
+/// MD::Cue's vtable (C's JOIN_LSTN_CUE_VT).
+pub const LSTN_CUE_VT: u32 = x4::data::cue::global::VTABLE.rva;
+/// A story script's cue (C's JOIN_LSTN_CUE).
+pub const LSTN_CUE: c_uint = 4;
 /// An AICallStackContext's script context pointer.
 const STACK_CONTEXT: usize = 0xc8;
 
 // Kinds: 1 an AIScriptContext, 2 an AICallStackContext (owner and script from the context's key, 0 without one),
-// 3 a component (owner its portable key), 0 anything else (owner its vtable's RVA when in the image, else 0).
+// 3 a component (owner its portable key), 4 a story script's cue (owner its runtime ID, the session's at the joiner
+// too: CUEI), 0 anything else (owner its vtable's RVA when in the image, else 0).
 /// A listener's kind, owner and script (C's join_lstn_key).
 pub fn listener_key(
     engine: *const JoinEngine,
@@ -44,6 +49,10 @@ pub fn listener_key(
             c_api::context_key(engine, context, owner, script);
         }
         return kind;
+    }
+    if vtable == image::p(LSTN_CUE_VT) as usize {
+        *owner = reader.read::<u64>(listener.offset(8)).unwrap_or(0);
+        return LSTN_CUE;
     }
     if let Some(runtime) = reader.read::<u64>(listener.offset(8))
         && runtime != 0

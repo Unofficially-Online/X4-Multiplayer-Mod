@@ -52,7 +52,7 @@ pub fn alert(ship: Address, now: f64) {
         return;
     }
     let player = c_api::slot_player(k);
-    if player.is_null() || c_api::slot_ship(k) != ship {
+    if player.is_null() || c_api::slot_ship(k) != ship || c_api::ship_given(k, ship) != 0 {
         return;
     }
     if c_api::already_piloted(ship, player) != 0 {

@@ -29,6 +29,8 @@ static void rid_again_status(status_row *row) {
     status_append_uint(row, rid_again_blocks);
     status_append_text(row, "/evicted:");
     status_append_uint(row, rid_again_evicted);
+    status_append_text(row, "/back:");
+    status_append_uint(row, rid_spare_back);
     if (rid_again_foreign) { /* path 1 head, 2 floor (0: not looked yet); the list head before -> after */
         status_append_text(row, "/foreign:");
         status_append_int(row, rid_again_foreign - 1);

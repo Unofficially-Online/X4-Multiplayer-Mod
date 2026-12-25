@@ -118,15 +118,27 @@ static x4_component view_walk_container(unsigned k, uint64_t *runtime) {
     return container;
 }
 
-/* After a teleport the destination needs a view point to bring up its attention and physics scene.
- * Keep the ship as long as its zone still covers the walking player. */
+/* `container` is a ship, and not one that carries the player's `own`. */
+static int view_other_ship(x4_component container, x4_component own) {
+    for (unsigned depth = 0; !x4_is_null(own) && depth < VIEW_CLASS_SEARCH_DEPTH; ++depth) {
+        if (x4_same(own, container)) {
+            return 0;
+        }
+        own = x4_component_parent(own);
+    }
+    const x4_bool ship = x4_component_is_class(container, X4_CLASS_ID_SHIP);
+    return ship.ok && ship.value;
+}
+
+/* After a teleport the destination needs a view point to bring up its attention and physics scene: when it lies
+ * in another zone than the ship, or is another ship. A station in the ship's zone needs none. */
 static x4_component view_follow(unsigned slot, x4_component ship, uint64_t *id) {
     const x4_component container = view_class_of(view_slot_parent(slot), X4_CLASS_ID_CONTAINER);
     if (x4_is_null(container) || x4_same(container, ship)) {
         return x4_component_none();
     }
     const x4_component zone = view_zone_of(container);
-    if (x4_is_null(zone) || x4_same(zone, view_zone_of(ship))) {
+    if (x4_is_null(zone) || (x4_same(zone, view_zone_of(ship)) && !view_other_ship(container, ship))) {
         return x4_component_none();
     }
     const x4_u64 there = x4_component_runtime_id(container);

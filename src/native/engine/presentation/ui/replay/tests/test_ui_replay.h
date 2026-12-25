@@ -1132,6 +1132,19 @@ static void test_ui_replay(void) {
             assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch") &&
                    test_uirep_call_count == logged + 1);
             test_uirep_portable_salt = 0;
+            /* X4 has ended it (its life byte, in one step on every PC) and this PC's menus still hold it: gone as
+             * well, its identity lost or not, whatever its place says; dying in this very step is not ended */
+            for (unsigned lost = 0; lost < 2; lost++) {
+                test_uirep_portable_salt = lost;
+                test_uirep_target[0xd3] = 2;
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 3 + lost &&
+                       test_uirep_call_count == logged + 1);
+            }
+            test_uirep_target[0xd3] = 1;
+            assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch"));
+            test_uirep_target[0xd3] = 0;
+            test_uirep_portable_salt = 0;
+            uirep_stale = stale + 2;
             /* sent before the object had an identity (made in that step): it is that object */
             memset(e.bytes + UIREP_HEAD + 2 + 8, 0, 4);
             assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 2 &&
@@ -1162,6 +1175,20 @@ static void test_ui_replay(void) {
                 id[1] = 0x7f;
                 assert(uirep_run_section(1, &e, &why) && uirep_elsewhere == elsewhere + 2 &&
                        test_uirep_call_count == logged + 4);
+                /* the ID is an ended stranger's here: the object is found all the same; ended itself, it is gone */
+                id[1] = 0x7a;
+                test_uirep_sector[0xd3] = 2;
+                assert(uirep_run_section(1, &e, &why) && uirep_elsewhere == elsewhere + 3 &&
+                       test_uirep_call_count == logged + 5);
+                test_uirep_sector[0xd3] = 0;
+                test_uirep_target[0xd3] = 2;
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 5 &&
+                       uirep_elsewhere == elsewhere + 3 && test_uirep_call_count == logged + 5);
+                test_uirep_target[0xd3] = 0;
+                uirep_stale = stale + 4;
+                uirep_elsewhere = elsewhere + 2;
+                test_uirep_call_count = logged + 4;
+                id[1] = 0x7f;
                 uirep_elsewhere_test = 0x7a03; /* the search names an object of another identity: not taken */
                 assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 5 &&
                        test_uirep_call_count == logged + 4);
@@ -1439,6 +1466,34 @@ static void test_ui_replay(void) {
         }
         assert(seen == 5 && !memcmp(test_uirep_call_vector, offset, 16));
         assert(!strcmp(test_uirep_call_string, "attackenemies"));
+        /* The same calls when X4 has ended the object they name and this PC still has it in the ID table (its own
+         * menus hold it): the three that name it run on no PC, with its identity (an object of the save keeps it) or
+         * without; the two that name none run. A living object with another identity stops, as ever. */
+        {
+            uirep_staged e;
+            const char *w = NULL;
+            const LONG64 ended = uirep_ended_refs;
+            memset(&e, 0, sizeof(e));
+            memcpy(e.bytes, section, length);
+            e.length = length;
+            for (unsigned lost = 0; lost < 2; lost++) {
+                const LONG64 stale = uirep_stale, ran = uirep_calls_applied;
+                test_uirep_portable_salt = lost;
+                test_uirep_target[0xd3] = 2;
+                test_uirep_call_count = 0;
+                assert(!uirep_section_refs_differ(&e) && uirep_run_section(2, &e, &w) && !w &&
+                       uirep_stale == stale + 3 && uirep_calls_applied == ran + 2 &&
+                       test_uirep_count('K') == 2);
+            }
+            test_uirep_target[0xd3] = 0;
+            assert(uirep_ended_refs >= ended + 6);
+            char row[1024], shown[40];
+            snprintf(shown, sizeof(shown), " ended=%lld ", (long long)uirep_ended_refs);
+            assert(uirep_status(row, sizeof(row)) && strstr(row, shown));
+            assert(uirep_section_refs_differ(&e) && !uirep_run_section(2, &e, &w) &&
+                   !strcmp(w, "ui_ref_mismatch"));
+            test_uirep_portable_salt = 0;
+        }
         /* The second call's arguments were the weapon group's: ids as ids, the bool, the word. */
         /* Slot 1 applies canonical, with slot 1's player. UndockPlayerShip (UIREP_H_UNDOCK) re-arms
          * pveh_allow(stats.issued) for slot 1 (not slot 2+) as defense-in-depth for docked ship switches. */
@@ -2146,6 +2201,15 @@ static void test_ui_replay(void) {
             pilot_slots[1].object = saved_object2;
             uirep_post_ship_test = NULL;
             assert(uirep_q_calls == calls2 + 1 && uirep_q_skipped == skipped2 + 2);
+            /* Ended by X4, but still in this PC's ID table: gone, its identity lost or not. */
+            for (unsigned lost = 0; lost < 2; lost++) {
+                test_uirep_portable_salt = lost;
+                test_uirep_target[0xd3] = 2;
+                assert(uirep_queue_run(2, events[3], lengths[3], what, sizeof(what)) == 0 &&
+                       !strcmp(what, "EnableOrder gone") && uirep_q_calls == calls2 + 1);
+            }
+            test_uirep_target[0xd3] = 0;
+            test_uirep_portable_salt = 0;
         }
         uirep_num_orders_override = NULL;
         uirep_queue_reset();

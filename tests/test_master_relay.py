@@ -392,6 +392,33 @@ class RelayGameTests(MasterCase):
         self.call('DELETE', f'/api/v1/games/{game["game_id"]}', {'secret': game['secret']}, ip=HOST_IP)
         self.assertEqual(self.master.budget.used, 0)
 
+    def test_a_join_whose_save_never_comes_leaves_nothing_behind(self):
+        import gzip
+        original, wait = hotjoin.join_tools, serve.FILES_QUIET_S
+        hotjoin.join_tools = lambda: FakeJoin
+        self.addCleanup(setattr, hotjoin, 'join_tools', original)
+        self.addCleanup(setattr, serve, 'FILES_QUIET_S', wait)
+        game, tickets, start = self.start_game(players=2, open_slots=(2,), present_ips=())
+        relay, late = start['relay'], self.join(game, ip=OTHER_IP).json
+        own, save = self.master.games[game['game_id']], b'the join save'
+        room = (self.master.budget.used, own.bytes_stored)
+        package = f'save={sha256(save)}=900'.encode() + bytes(4096)
+        running = self.saved_join(game, 900, package, save)
+        self.assertEqual(self.upload(game, 'j900.x4join.gz', gzip.compress(package), auth=game['host_ticket']).status, 200)
+        self.assertEqual(sorted(own.join_sizes), ['j900.x4join', 'j900.x4join.gz'])
+        serve.FILES_QUIET_S = 1
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(joinfiles.JoinRefused) as told:
+            joinfiles.fetch('127.0.0.1', relay['port'], relay['token'], late['slot'], 'j900.xml.gz', Path(folder) / 'j900.xml.gz',
+                            offer_wait_s=30)
+        self.assertEqual(told.exception.why, 'no_files')
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and (own.join_sizes or list((running.run_dir / 'join').iterdir())):
+            time.sleep(0.05)
+        self.assertEqual((own.join_sizes, list((running.run_dir / 'join').iterdir())), ({}, []))
+        self.assertEqual((self.master.budget.used, own.bytes_stored), room)
+        self.assertNotIn('send_join', self.lobby(game, game['host_ticket'], ip=HOST_IP).json)
+        self.assertError(self.upload(game, 'j900.xml.gz', save, auth=game['host_ticket']), 409, 'not_asked')
+
     def test_a_drop_in_slot_whose_join_never_ran_is_free_again(self):
         game, tickets, start = self.start_game(players=3, open_slots=(3,), present_ips=(PLAYER_IP,))
         first = self.join(game, ip=OTHER_IP).json

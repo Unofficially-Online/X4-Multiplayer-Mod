@@ -95,13 +95,19 @@ fn block_exists(map: Address, block: u32) -> bool {
     !map.offset(id_registry::proposed::BANKS + block as usize * 8).load_plain::<Address>().is_null()
 }
 
-/// The two local lists' blocks, allocated, zeroed and linked under X4's map lock (C's rid_local_build).
+/// A block for a local list: one the last session left, or a new one.
+fn block_take() -> Opaque {
+    let spare = super::map_again::spare_take();
+    if spare.is_null() { allocate(BLOCK_BYTES as usize) } else { Opaque::of_value(spare.value()) }
+}
+
+/// The two local lists' blocks, taken, zeroed and linked under X4's map lock (C's rid_local_build).
 pub fn build(map: Address) -> bool {
     if block_exists(map, LOCAL_UI_BLOCK) || block_exists(map, LOCAL_VIEW_BLOCK) {
         return refuse(c"local_blocks");
     }
-    let ui = allocate(BLOCK_BYTES as usize);
-    let view = allocate(BLOCK_BYTES as usize);
+    let ui = block_take();
+    let view = block_take();
     if ui.is_null() || view.is_null() {
         return refuse(c"local_allocate");
     }

@@ -1,5 +1,5 @@
 //! Key state and the foreground check.
-use x4::os;
+use x4::os::{self, Front};
 
 use super::state::STATE;
 
@@ -9,7 +9,12 @@ pub fn foreground() -> bool {
     if forced != 0 {
         return forced > 0;
     }
-    os::foreground_window_is_ours()
+    front() == Front::Ours
+}
+
+/// Whose window is in front, for the log.
+pub fn front() -> Front {
+    os::front_window()
 }
 
 /// The key's state for the UI (the system's bits as an unsigned 16-bit value), or -1 for a virtual key outside

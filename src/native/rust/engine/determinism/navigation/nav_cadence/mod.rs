@@ -18,4 +18,5 @@ mod states_log;
 mod switches_arm;
 mod types;
 
+pub use deadlines_set::had_call;
 pub use state::STATE;

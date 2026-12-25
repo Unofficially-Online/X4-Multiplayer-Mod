@@ -81,6 +81,8 @@ uint64_t *x4pfire_state_pfire_follow_taken(void);
 #define pfire_follow_taken (*x4pfire_state_pfire_follow_taken())
 uint64_t *x4pfire_state_pfire_follow_left(void);
 #define pfire_follow_left (*x4pfire_state_pfire_follow_left())
+uint64_t *x4pfire_state_pfire_yielded(void);
+#define pfire_yielded (*x4pfire_state_pfire_yielded())
 uint64_t *x4pfire_state_pfire_last_tick(void);
 #define pfire_last_tick (*x4pfire_state_pfire_last_tick())
 unsigned *x4pfire_state_pfire_last_slot(void);

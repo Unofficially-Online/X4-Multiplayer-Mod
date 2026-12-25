@@ -124,6 +124,10 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # And aiscripts/lib.request.orders.xml's default order of a ship without a commander is the player faction's (Wait, docked
 # ships staying) for every player's company ship in own companies, not an NPC's Patrol or build-job search
 # (native_gate_player_defaultorder.xml, the same list of companies).
+# And aiscripts/orders.base.xml has the NPC pilot of a ship wait for every player who just got up from its seat, as for player 1
+# (native_gate_player_waiting.xml; what it asks is kept by md/setup.xml's patch, native_gate_player_groups.xml), and
+# md/npc_state_machines.xml's pilot at its post does not free such a ship at once (native_gate_player_pilots.xml).
+# aiscripts/move.undock.xml: a docked ship waits for each player on foot in the station or on board (native_gate_player_undockwait.xml).
 # And md/story_hyperion.xml's sighting call (the Hyperion Pack's only way into its story) waits 300 s after the ENTERING
 # player's own mentors spoke, not after any player's (native_gate_hyperion_quiet.xml, with native_gate_player_groups.xml's
 # time per slot in md/setup.xml); a patch of another extension's file, under extensions/<that extension>/ of ours.
@@ -147,6 +151,9 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'aiscripts/masstraffic.police.xml': 'native_gate_player_police.xml',
               'aiscripts/order.wait.xml': 'native_gate_player_staydocked.xml',
               'aiscripts/lib.request.orders.xml': 'native_gate_player_defaultorder.xml',
+              'aiscripts/orders.base.xml': 'native_gate_player_waiting.xml',
+              'aiscripts/move.undock.xml': 'native_gate_player_undockwait.xml',
+              'md/npc_state_machines.xml': 'native_gate_player_pilots.xml',
               'md/cover.xml': 'native_gate_player_cover_manager.xml',
               'md/genericmissions.xml': 'native_gate_generic_offers.xml',
               'md/npc_instantiation.xml': 'native_gate_npc_spaces.xml',

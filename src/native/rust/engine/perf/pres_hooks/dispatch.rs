@@ -20,7 +20,7 @@ use super::sites::{
     IDX_GET_PLAYER_CONTROLLED_SHIP, IDX_GET_PLAYER_SOFT_TARGET, IDX_GET_PLAYER_SOFT_TARGET_OBJ,
     IDX_IS_CAM_OR_PLAYER_SHIP, IDX_OWNED_BY_PLAYER_OR_SHIP, IDX_PLAYER_CAN_SHOW_DOCKING_GUIDANCE,
     IDX_PLAYER_IS_SEATED, IDX_SHOULD_RENDER_FOR_PLAYER, IDX_WALKABLE_ROOM, IDX_WEAPON_AIM_INDICATOR, PoseFn,
-    Raw4, Raw5, Raw6, SITES,
+    Raw4, Raw5, Raw7, RawTimed, SITES,
 };
 
 /// Maximum concurrent presentation helper threads bound at once (zero heap allocation).
@@ -1017,7 +1017,7 @@ fn through4(i: usize, a: usize, b: usize, c: usize, d: usize) -> usize {
     original(a, b, c, d)
 }
 
-/// Dispatch 5-argument hooks (`0x55b2d0`, `0x7461c0`) preserving caller's 5th stack argument verbatim.
+/// Dispatch the 5-argument hook (`0x55b2d0`) preserving the caller's 5th stack argument verbatim.
 fn through5(i: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize {
     let original = sites::original5(i);
     let Some(binding) = BINDINGS.current() else {
@@ -1032,24 +1032,46 @@ fn through5(i: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize
     original(a, b, c, d, e)
 }
 
-/// Dispatch 6-argument hook (`0x3d8cd0`) redirecting `rcx` or `r8` when matching `slot 1`'s player.
-fn through6(i: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> usize {
-    let original = sites::original6(i);
+/// Dispatch the timed hook (`0x7461c0`): the time goes on in `xmm2`, where X4's movement controllers read it.
+pub(super) fn through_timed(
+    original: RawTimed,
+    i: usize,
+    a: usize,
+    b: usize,
+    time: f64,
+    d: usize,
+    e: usize,
+) -> usize {
     let Some(binding) = BINDINGS.current() else {
-        return original(a, b, c, d, e, f);
+        return original(a, b, time, d, e);
+    };
+    if super::mode_now() == 2
+        && let Some(pk) = redirect_player_rcx(i, &binding, a)
+    {
+        SERVED[i].fetch_add(1, Relaxed);
+        return original(pk, b, time, d, e);
+    }
+    original(a, b, time, d, e)
+}
+
+/// Dispatch the 7-argument hook (`0x3d8cd0`) redirecting `rcx` or `r8` when matching `slot 1`'s player.
+pub(super) fn through7(original: Raw7, i: usize, args: [usize; 7]) -> usize {
+    let [a, b, c, d, e, f, g] = args;
+    let Some(binding) = BINDINGS.current() else {
+        return original(a, b, c, d, e, f, g);
     };
     if super::mode_now() == 2 && binding.pk_ptr != 0 {
         let next_a = redirect_player_rcx(i, &binding, a).unwrap_or(a);
         let next_c = redirect_player_rcx(i, &binding, c).unwrap_or(c);
         if next_a != a || next_c != c {
             SERVED[i].fetch_add(1, Relaxed);
-            return original(next_a, b, next_c, d, e, f);
+            return original(next_a, b, next_c, d, e, f, g);
         }
     }
-    original(a, b, c, d, e, f)
+    original(a, b, c, d, e, f, g)
 }
 
-/// Generate one `extern "C"` wrapper per `Raw4` site plus the `Raw5` and `Raw6` wrappers.
+/// Generate one `extern "C"` wrapper per `Raw4` site plus the `Raw5`, `RawTimed` and `Raw7` wrappers.
 macro_rules! wrappers4 {
     ($($name:ident = $i:path;)*) => {
         $(
@@ -1070,18 +1092,19 @@ macro_rules! wrappers4 {
             through5(IDX_ENTITY_FORWARD_CONTROLLED, a, b, c, d, e)
         }
 
-        /// Entry wrapper for 5-argument site `0x7461c0` (`Positional::GetLocalTransform`).
+        /// Entry wrapper for timed site `0x7461c0` (`Positional::GetLocalTransform`).
         extern "C" fn get_local_transform_hook(
             a: usize,
             b: usize,
-            c: usize,
+            time: f64,
             d: usize,
             e: usize,
         ) -> usize {
-            through5(IDX_GET_LOCAL_TRANSFORM, a, b, c, d, e)
+            let original = sites::original_timed(IDX_GET_LOCAL_TRANSFORM);
+            through_timed(original, IDX_GET_LOCAL_TRANSFORM, a, b, time, d, e)
         }
 
-        /// Entry wrapper for 6-argument site `0x3d8cd0` (`Component::AncestorTransformCheck`).
+        /// Entry wrapper for 7-argument site `0x3d8cd0` (`Component::AncestorTransformCheck`).
         extern "C" fn ancestor_transform_check_hook(
             a: usize,
             b: usize,
@@ -1089,8 +1112,10 @@ macro_rules! wrappers4 {
             d: usize,
             e: usize,
             f: usize,
+            g: usize,
         ) -> usize {
-            through6(IDX_ANCESTOR_TRANSFORM_CHECK, a, b, c, d, e, f)
+            let original = sites::original7(IDX_ANCESTOR_TRANSFORM_CHECK);
+            through7(original, IDX_ANCESTOR_TRANSFORM_CHECK, [a, b, c, d, e, f, g])
         }
 
         /// Entry wrapper for `FirstPersonController::GetPose` (`0xd81ec0`, vtable-free helper `pilot_eye`).
@@ -1107,8 +1132,8 @@ macro_rules! wrappers4 {
         pub(super) fn wrapper(i: usize) -> Option<Code> {
             match i {
                 IDX_ENTITY_FORWARD_CONTROLLED => Some(Code::of::<Raw5>(entity_forward_controlled_hook)),
-                IDX_GET_LOCAL_TRANSFORM => Some(Code::of::<Raw5>(get_local_transform_hook)),
-                IDX_ANCESTOR_TRANSFORM_CHECK => Some(Code::of::<Raw6>(ancestor_transform_check_hook)),
+                IDX_GET_LOCAL_TRANSFORM => Some(Code::of::<RawTimed>(get_local_transform_hook)),
+                IDX_ANCESTOR_TRANSFORM_CHECK => Some(Code::of::<Raw7>(ancestor_transform_check_hook)),
                 IDX_FPC_GET_POSE => Some(Code::of::<PoseFn>(fpc_pose_hook)),
                 $($i => Some(Code::of::<Raw4>($name)),)*
                 _ => None,

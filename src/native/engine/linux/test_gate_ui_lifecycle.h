@@ -56,6 +56,16 @@ static void test_ui_replay_and_codes_linux(void) {
     uint64_t rt = 0;
     unsigned char *comp = NULL;
     assert(lx_uirep_resolve(ref, &rt, &comp) == 1 && rt == 0x55550001ULL && comp == tui_comp_buf);
+    /* X4 has ended it (life byte 2), a menu of this PC still holds it -> 0 gone, whatever its check bytes; a dying
+     * one is found */
+    tui_comp_buf[LXW_OBJ_STATE] = 2;
+    assert(lx_uirep_resolve(ref, &rt, &comp) == 0);
+    ref[8] ^= 0xff;
+    assert(lx_uirep_resolve(ref, &rt, &comp) == 0);
+    ref[8] ^= 0xff;
+    tui_comp_buf[LXW_OBJ_STATE] = 1;
+    assert(lx_uirep_resolve(ref, &rt, &comp) == 1);
+    tui_comp_buf[LXW_OBJ_STATE] = 0;
     /* Corrupt check bytes -> -1 mismatch */
     ref[8] ^= 0xff;
     assert(lx_uirep_resolve(ref, &rt, &comp) == -1);

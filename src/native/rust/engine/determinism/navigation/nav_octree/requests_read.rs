@@ -29,7 +29,7 @@ fn link(at: Address) -> Option<Address> {
 }
 
 /// An unreadable left link ends a descent, but a failed parent climb rejects the set.
-fn successor(node: Address) -> Option<Address> {
+pub fn successor(node: Address) -> Option<Address> {
     let mut next = link(node.offset(x4_tree_node::RIGHT))?;
     if !next.is_null() {
         while let Some(left) = link(next.offset(x4_tree_node::LEFT)) {

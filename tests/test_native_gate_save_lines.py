@@ -34,6 +34,9 @@ def et_components(path, ids):
             out[saved] = {'class': e.get('class'), 'macro': e.get('macro'), 'owner': e.get('owner'),
                           'zone': next((n.get('macro') for n in reversed(above) if n.get('class') == 'zone'), None),
                           'sector': next((n.get('macro') for n in reversed(above) if n.get('class') == 'sector'), None)}
+            holder = next((n for n in reversed(above) if n.get('class') == 'station' or n.get('class', '').startswith('ship_')), None)
+            if holder is not None:
+                out[saved]['in'] = {key: holder.get(key) for key in ('id', 'class', 'macro', 'owner')}
     return out
 
 

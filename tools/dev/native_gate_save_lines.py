@@ -78,3 +78,10 @@ def value(raw):
 def attributes(raw):
     """{name: value} of a tag's attribute bytes, the values as ElementTree gives them."""
     return {k.decode(): value(v) for k, v in ATTR.findall(raw)}
+
+
+def holder(above):
+    """{'in': {id, class, macro, owner}} of the ship or station nearest around a component, {} when none is; above: the
+    attributes of the components around it, the outermost first."""
+    held = lambda c: c.get('class') == 'station' or (c.get('class') or '').startswith('ship_')
+    return next(({'in': {key: c.get(key) for key in ('id', 'class', 'macro', 'owner')}} for c in reversed(above) if held(c)), {})

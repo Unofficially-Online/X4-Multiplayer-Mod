@@ -19,7 +19,9 @@ import sys
 TAG, VERSION = 0x4d, 1
 MAX_BYTES = 240
 PILOT_BYTES, PILOT_VERSION = 28, 1
-HIT_BYTES, HIT_VERSION, HITS_MAX, HIT_WINDOW = 26, 1, 8, 8
+HITS_MAX, HIT_WINDOW = 14, 24
+LOT_VERSION, LOT_HEAD, LOT_TARGET, LOT_CLAIM, LOT_SPREAD = 2, 4, 8, 16, 31
+HIT_BYTES, HIT_VERSION, HITS_OLD_MAX = 26, 1, 8               # the first form of a claim: read only (recorded games)
 INCOMING, OUTGOING = 1, 2
 KIND = {'pilot': 0x01, 'chat': 0x43, 'hits': 0x48, 'join': 0x4a, 'navmesh': 0x4e, 'octree': 0x4f, 'orders': 0x50, 'stock': 0x53,
         'ui': 0x55, 'save': 0x56, 'ffi': 0x58, 'hybrid': 0x59, 'mapview': 0x5a, 'ids': 0x49}
@@ -226,10 +228,12 @@ def _id(value):
 
 
 def encode_hits(claims):
-    """[{kind, observe16, projectile, target, point:[x,y,z]}] -> payload hex (count + 26-byte claims, LE)."""
+    """[{kind, observe16, projectile, target, point:[x,y,z]}] -> payload hex, a lot: count, version and number of targets,
+    the oldest claim's observe16, each target once, then 16 bytes a claim (LE)."""
     if not isinstance(claims, list) or not 1 <= len(claims) <= HITS_MAX:
         raise Refused('count')
-    out, seen = bytearray([len(claims)]), set()
+    seen, targets, rows = set(), [], []
+    first = claims[0].get('observe16') if isinstance(claims[0], dict) else None
     for c in claims:
         if c.get('kind') not in (INCOMING, OUTGOING) or not isinstance(c.get('observe16'), int) or not 0 <= c['observe16'] <= 65535:
             raise Refused('claim')
@@ -240,28 +244,79 @@ def encode_hits(claims):
         point = c.get('point')
         if not isinstance(point, (list, tuple)) or len(point) != 3 or any(not isinstance(v, int) or not -32767 <= v <= 32767 for v in point):
             raise Refused('point')
-        out += bytes([HIT_VERSION << 4 | c['kind'], 0]) + c['observe16'].to_bytes(2, 'little')
-        out += projectile.to_bytes(8, 'little') + target.to_bytes(8, 'little')
+        if target not in targets:
+            targets.append(target)
+        at = (c['observe16'] - first + 0x8000) % 0x10000 - 0x8000
+        rows.append((at, targets.index(target), c['kind'], projectile, point))
+    oldest = min(row[0] for row in rows)
+    if max(row[0] for row in rows) - oldest > LOT_SPREAD or LOT_HEAD + LOT_TARGET * len(targets) + LOT_CLAIM * len(rows) > MAX_BYTES - 4:
+        raise Refused('room')
+    out = bytearray([len(rows), LOT_VERSION << 4 | len(targets)]) + ((first + oldest) & 0xffff).to_bytes(2, 'little')
+    for target in targets:
+        out += target.to_bytes(8, 'little')
+    for at, which, kind, projectile, point in rows:
+        out += (at - oldest | which << 5 | (kind == OUTGOING) << 9).to_bytes(2, 'little') + projectile.to_bytes(8, 'little')
         for v in point:
             out += (v & 0xffff).to_bytes(2, 'little')
     return out.hex()
 
 
+def _point(b):
+    point = []
+    for k in range(3):
+        v = int.from_bytes(b[2 * k:2 * k + 2], 'little')
+        if v == 0x8000:
+            raise Refused('point')
+        point.append(v - 0x10000 if v >= 0x8000 else v)
+    return point
+
+
+def _decode_lot(b):
+    count, named = b[0], b[1] & 15
+    if len(b) < LOT_HEAD or count > HITS_MAX or not 1 <= named <= count or len(b) != LOT_HEAD + LOT_TARGET * named + LOT_CLAIM * count:
+        raise Refused('length')
+    first = int.from_bytes(b[2:4], 'little')
+    targets = [int.from_bytes(b[LOT_HEAD + LOT_TARGET * k:LOT_HEAD + LOT_TARGET * (k + 1)], 'little') for k in range(named)]
+    if 0 in targets:
+        raise Refused('identity')
+    if len(set(targets)) != named:
+        raise Refused('claim')
+    claims, seen, names, ticks = [], set(), 0, []
+    for i in range(count):
+        c = b[LOT_HEAD + LOT_TARGET * named + LOT_CLAIM * i:][:LOT_CLAIM]
+        word = int.from_bytes(c[:2], 'little')
+        after, which = word & 31, word >> 5 & 15
+        if word >> 10 or which > names or which >= named:
+            raise Refused('claim')
+        names += which == names
+        ticks.append(after)
+        point, projectile = _point(c[10:]), int.from_bytes(c[2:10], 'little')
+        if not projectile:
+            raise Refused('identity')
+        if projectile in seen:
+            raise Refused('duplicate')
+        seen.add(projectile)
+        claims.append({'kind': OUTGOING if word >> 9 else INCOMING, 'observe16': (first + after) & 0xffff,
+                       'projectile': f'{projectile:016x}', 'target': f'{targets[which]:016x}', 'point': point})
+    if names < named or min(ticks):
+        raise Refused('claim')
+    return claims
+
+
 def decode_hits(text):
     b = _bytes(text)
-    if len(b) < 1 or not b[0] or b[0] > HITS_MAX or len(b) != 1 + b[0] * HIT_BYTES:
+    if len(b) < 2 or not b[0]:
+        raise Refused('length')
+    if b[1] >> 4 == LOT_VERSION:
+        return _decode_lot(b)
+    if b[0] > HITS_OLD_MAX or len(b) != 1 + b[0] * HIT_BYTES:
         raise Refused('length')
     claims, seen = [], set()
     for i in range(b[0]):
         c = b[1 + i * HIT_BYTES:1 + (i + 1) * HIT_BYTES]
         if c[0] >> 4 != HIT_VERSION or c[0] & 15 not in (INCOMING, OUTGOING) or c[1]:
             raise Refused('claim')
-        point = []
-        for k in range(3):
-            v = int.from_bytes(c[20 + 2 * k:22 + 2 * k], 'little')
-            if v == 0x8000:
-                raise Refused('point')
-            point.append(v - 0x10000 if v >= 0x8000 else v)
+        point = _point(c[20:])
         projectile, target = int.from_bytes(c[4:12], 'little'), int.from_bytes(c[12:20], 'little')
         if not projectile or not target:
             raise Refused('identity')

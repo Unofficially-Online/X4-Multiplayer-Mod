@@ -388,6 +388,11 @@ ACTIVE_TYPE = re.compile(r'[A-Za-z0-9_]{1,40}|-')   # a slot's active mission: [
 AMOUNT_MAX = 10 ** 9
 
 
+# Why a player saved on foot begins in its own ship's seat: the room was in a ship of nobody of the players, in a small one
+# of theirs that a pilot of the game flies, or the save has no such room.
+PUT_BACK = ('stranger', 'npc_ship', 'no_room')
+
+
 def check_continue(block):
     """A session's 'continue' block (src/lockstep/launcher/milestone.py writes it; a joiner gets it from the host's session.json,
     so every value that reaches the config as Lua is checked here): the milestone's name and per slot 2..N its saved
@@ -412,11 +417,17 @@ def check_continue(block):
         post = slot.get('post')   # saved at a secondary control post: its name (players/slots/pilot_slots.h pslot_start_post)
         if post is not None and not (isinstance(post, str) and POST.fullmatch(post)):
             raise MilestoneError(f'continue: slot {k}: post')
+        throttle = slot.get('throttle')   # how far it was open at the save (X4's save has its own player's only)
+        if throttle is not None and not (type(throttle) in (int, float) and abs(throttle) <= 1):
+            raise MilestoneError(f'continue: slot {k}: throttle')
         foot = slot.get('foot')   # saved on foot: the room's saved ID and the place in it (players/slots/pilot_start.h)
         if foot is not None and not (isinstance(foot, dict) and set(foot) - {'post'} == {'room', *FOOT_KEYS} and SAVED_ID.fullmatch(str(foot['room']))
                                      and (foot.get('post') is None or (isinstance(foot['post'], str) and POST.fullmatch(foot['post']))) and all(
                 type(foot[key]) in (int, float) and abs(foot[key]) <= (1 if key in ('fx', 'fz') else 100000) for key in FOOT_KEYS)):
             raise MilestoneError(f'continue: slot {k}: foot')
+        put_back = slot.get('put_back')   # saved on foot, and begins in its own ship's seat: why (milestone.py PUT_BACK)
+        if put_back is not None and (put_back not in PUT_BACK or foot is not None):
+            raise MilestoneError(f'continue: slot {k}: put back')
         suit = slot.get('suit')   # saved out in its spacesuit, the slot's hull: the ship it left ('' none)
         if suit is not None and not (isinstance(suit, str) and (suit == '' or SAVED_ID.fullmatch(suit))):
             raise MilestoneError(f'continue: slot {k}: suit')
@@ -484,10 +495,14 @@ def continue_lines(session):
             fields.append(f"active={{{int(slot['active'][0])},'{slot['active'][1]}'}}")
         if slot.get('post'):
             fields.append(f"post='{slot['post']}'")
+        if slot.get('throttle') is not None:
+            fields.append(f"throttle={float(slot['throttle'])!r}")
         if slot.get('foot'):
             foot = slot['foot']
             fields.append(f"foot={{room='{foot['room']}'," + ','.join(f'{key}={float(foot[key])!r}' for key in FOOT_KEYS)
                           + (f",post='{foot['post']}'" if foot.get('post') else '') + '}')
+        if slot.get('put_back'):
+            fields.append(f"put_back='{slot['put_back']}'")
         if slot.get('suit') is not None:
             fields.append(f"suit='{slot['suit']}'")
         parts.append(f'[{int(k)}]={{' + ','.join(fields) + '}')

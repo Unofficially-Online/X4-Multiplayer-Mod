@@ -176,7 +176,7 @@ class ProbeTests(unittest.TestCase):
         # the sit-down's walk home (a seat an NPC holds keeps the slot on foot); phelm_stand after the release, before the
         # placement; every replay's signals flushed after the slot's scope; a joiner's rebuild and the board post nothing.
         slots = module(ENGINE/'players/slots/pilot_slots.h')
-        seat = function(slots, 'pslot_seat_ship')
+        seat = function(slots, 'pslot_seat_ship_taken')
         self.assertLess(seat.index(code('pfslot_chair_seat(k);')), seat.index(code('if(ok) phelm_seat(k);')))
         self.assertLess(seat.index(code('if(ok) phelm_seat(k);')), seat.index(code('int left=pslot_leave(k);')))
         self.assertLess(seat.index(code('int left=pslot_leave(k);')), seat.index(code('phelm_flush(k)')))
@@ -573,7 +573,7 @@ class MirrorTests(unittest.TestCase):
         self.assertEqual(sit.count(code('pfslot_chair(k,0)')), 2)
         self.assertLess(sit.index(code('pvehk_control(k,1)')), sit.rindex(code('pfslot_chair(k,0)')))   # after the control events, as 716670
         slots = module(ENGINE/'players/slots/pilot_slots.h')
-        seat = function(slots, 'pslot_seat_ship')
+        seat = function(slots, 'pslot_seat_ship_taken')
         # (a seat without a take, the board's, has no chair to post: players/slots/pilot_teleport.h)
         self.assertLess(seat.index(code('((void(*)(void*))take)(ship)')), seat.index(code('if(ok && !untaken) pfslot_chair_seat(k);')))
         self.assertLess(seat.index(code('if(ok && !untaken) pfslot_chair_seat(k);')), seat.index(code('int left=pslot_leave(k);')))

@@ -7,9 +7,46 @@ static int tz_request_site(uint32_t site) {
     return site == TZ_PATH_CREATE || site == TZ_PATH_FIND || site == TZ_SWITCH_CREATE ||
            site == TZ_SWITCH_FIND;
 }
+/* native_gate_tempzone_near: a ship thrown out of its sector.
+ * In players' games a small craft was thrown twice as far with every change of its zone, 5e25 m in the end; such a
+ * zone is saved, and past the end of the numbers X4's next save ends the game. The pathing job of a ship that far
+ * out, or at a place that is no number, asks for the zone over the sector's middle. X4 then changes the ship's zone
+ * and does the rest itself: a ship more than 1e7 m from its new zone's middle is put there, its flight begun anew
+ * (0xe92430). The place comes from the simulation, so every PC does it in the same step. */
+static const _Alignas(16) float tz_near_place[16] = {0.0f, TZ_NEAR_HEIGHT, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+                                                     0.0f, 1.0f,           0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+static const void *tz_near_of(const void *position) {
+    float at[3];
+    if (!read_local(position, at, sizeof(at))) {
+        return position;
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        if (!(at[i] >= -TZ_NEAR_LIMIT && at[i] <= TZ_NEAR_LIMIT)) { /* no number: no comparison holds */
+            InterlockedIncrement64(&tz_near_asks);
+            return tz_near_place;
+        }
+    }
+    return position;
+}
+/* After tz_arm('order'), before the first admitted frame, on the UI thread. */
+static int tz_near_arm(void) {
+    if (tz_near) {
+        return stats.active != 0; /* identical rerun after a loading-UI reload */
+    }
+    if (!stats.active || stats.issued || GetCurrentThreadId() != ui_thread || !tz_installed ||
+        tz_mode != TZ_ORDER) {
+        return 0;
+    }
+    tz_near_asks = 0;
+    tz_near = 1;
+    return 1;
+}
 /* Every call of FUN_140785db0 while armed; ret is the caller's return address. */
 static int64_t *tz_find_run(tz_find_fn original, uintptr_t ret, void *sector, int64_t *out,
                             const void *position, unsigned char create) {
+    if (tz_near && tz_request_site(tz_site(ret)) && InterlockedCompareExchange(&tz_active, 0, 0)) {
+        position = tz_near_of(position);
+    }
     if (create && InterlockedCompareExchange(&tz_active, 0, 0) && !tz_request_site(tz_site(ret))) {
         const unsigned asking = path_thread_class();
         /* native_gate_tempzone_record: the whole request is the record's (its own last error kept) */
@@ -123,6 +160,7 @@ static int tz_arm(int mode, unsigned options) {
             tz_overflow = tz_requests = tz_max = tz_drew = tz_unmapped = tz_gone = 0;
     tz_blocked = tz_open = 0;
     tz_live_reset(); /* a new install starts without 'live'; tz_live_arm follows when the session asks for it */
+    tz_near = 0;     /* and without 'near'; tz_near_arm likewise */
     tz_record_clear();
     tz_record_reset(); /* and without the record; tz_record_arm likewise */
     memcpy(&tz_original_word, X4P(TZ_FIND), 8);

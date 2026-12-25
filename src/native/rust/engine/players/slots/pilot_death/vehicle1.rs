@@ -74,13 +74,15 @@ pub fn adopt(tick: u64, controller: Address) -> bool {
     true
 }
 
-/// Another player's slot (2..N) holds `ship` as its controlled or seated ship (pveh_other_slot_ship).
+/// Another player's slot (2..N) holds `ship` as its controlled or seated ship; not one they gave away
+/// (pveh_other_slot_ship).
 fn other_slot_ship(ship: Address) -> bool {
     let limit = c_api::slot_count().min(PLAYER_SLOTS);
     (2..=limit).any(|j| {
         let slot = c_api::pilot(j);
-        (c_api::pilot_resolved(slot) != 0 && c_api::pilot_object(slot) == ship)
-            || (c_api::seated(j) != 0 && c_api::occupied_ship(j) == ship)
+        ((c_api::pilot_resolved(slot) != 0 && c_api::pilot_object(slot) == ship)
+            || (c_api::seated(j) != 0 && c_api::occupied_ship(j) == ship))
+            && c_api::ship_given(j, ship) == 0
     })
 }
 

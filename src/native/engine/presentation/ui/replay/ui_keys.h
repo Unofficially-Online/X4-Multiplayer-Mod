@@ -7,12 +7,20 @@
  * History: docs/native/history/ui_keys.md */
 
 #ifndef X4MP_RUST_UI_KEYS /* the C module; Rust: src/native/rust/engine */
+
+#else
+#include "presentation/ui/replay/ui_keys/rust.h"
+#endif
+#include "core/front_window.h"
+#ifndef X4MP_RUST_UI_KEYS
+
 /* Entry points: Lua methods registered in core/gate.c, called by tools/dev/native_gate_chat.lua on X4's UI
  * thread at every chat poll.
  *   lua_ui_key          gate.ui_key(vk): GetAsyncKeyState in front, 0 behind, nil outside 1..254
  *   lua_ui_key_map      gate.ui_key_map(code, map): MapVirtualKeyW, map 1 or 2, else nil
  *   lua_ui_char_key     gate.ui_char_key(code point): VkKeyScanW, vk + 256 * (Shift 1, Ctrl 2, Alt 4)
- *   lua_ui_foreground   gate.ui_foreground(): 1 while the window is in front; refreshes the cursor's mode */
+ *   lua_ui_foreground   gate.ui_foreground(): 1 while the window is in front, whose is, 1 in X4's text mode;
+ *                       refreshes the cursor's mode */
 
 /* ---- State ---- */
 
@@ -28,12 +36,7 @@ static void (*ui_focus_reset_test)(void); /* tests: in place of X4's refresh */
 
 /* 1 while this process has the foreground window: with two X4 windows on one PC only one reacts. */
 static int ui_key_foreground(void) {
-    if (ui_key_foreground_override) {
-        return ui_key_foreground_override > 0;
-    }
-    HWND window = GetForegroundWindow();
-    DWORD pid = 0;
-    return window && GetWindowThreadProcessId(window, &pid) && pid == GetCurrentProcessId();
+    return ui_key_foreground_override ? ui_key_foreground_override > 0 : front_window() == FRONT_OURS;
 }
 /* The key's state for the UI, or -1 for a virtual key outside 1..254. */
 static int ui_key_state(int vk) {
@@ -75,12 +78,14 @@ static void ui_focus_note(int front) {
     }
     ui_focus_was = front ? 1 : 0;
 }
-/* gate.ui_foreground(): the chat's notice when the window is not in front. */
+/* gate.ui_foreground(): the chat's notice when the window is not in front, and whose is (enum front_owner). */
 static int lua_ui_foreground(lua_State *L) {
     const int front = ui_key_foreground();
     ui_focus_note(front);
     p_lua_pushnumber(L, front ? 1.0 : 0.0);
-    return 1;
+    p_lua_pushnumber(L, (double)front_window());
+    p_lua_pushnumber(L, (double)pstk_text_mode());
+    return 3;
 }
 
 /* ---- Key map ---- */
@@ -113,6 +118,4 @@ static int lua_ui_char_key(lua_State *L) {
 #ifdef X4MP_RUST_SHELL_CHECK
 #include "presentation/ui/replay/ui_keys/rust_check.h"
 #endif
-#else
-#include "presentation/ui/replay/ui_keys/rust.h"
 #endif

@@ -1,6 +1,7 @@
 /* native_gate_region_camera / _region_fields / _mass_traffic_camera: stand-in
  * camera layout, slots and stubs, group arming, lazy install, per-frame update,
  * replacements, checks, stop, the pinned build. */
+#include "x4/tests/test_keeps.h"
 static __declspec(align(16)) unsigned char test_rc_object[0x100], test_rc_zone[0x100], test_rc_sector[0x100];
 static void *test_rc_vtable[0x11e8 / 8 + 1];
 static char test_rc_is_class(void *object, int klass) {
@@ -1401,6 +1402,9 @@ static void test_region_camera(void) {
         out = NULL;
         assert(rc_scene_zone7(NULL, &out) == &out && out == test_rc_zone);
         assert(rc_scene_active8() == c2);
+        /* as X4 calls it: what it holds in the registers its own function leaves alone is there afterwards */
+        test_keeps_all(rc_stub(8), (uintptr_t)c2);
+        before[8]++; /* the call just made */
         out = NULL;
         assert(rc_scene_sector9(NULL, &out) == &out && out == test_rc_sector);
         out = NULL;
@@ -2017,6 +2021,24 @@ static void test_region_camera(void) {
             assert(rc_effect_camera(NULL, pos, frame, test_rcp_part_b) == pos &&
                    rc_effect_policy_near == near_before);
             view_latched = 1;
+            /* the player's object that the asked camera hangs on went in this very step: X4 is not asked, the effect is
+             * out of everybody's sight; for player 2's camera (GetOffset) and for player 1's (X4's own answer) */
+            {
+                const uint64_t here = view_ids[1], first = view_ids[0], other = view_ids[2];
+                const unsigned offsets = test_rcp_offset_calls, natives = test_rcp_effect_calls;
+                view_ids[1] = 0x778;
+                view_ids[2] = 0x777;
+                assert(rc_effect_camera(NULL, pos, frame, test_rcp_part_b) == pos && pos[0] > 1e17f &&
+                       pos[1] > 1e17f && pos[2] > 1e17f && rc_effect_policy_gone == 1);
+                view_ids[1] = here;
+                view_ids[2] = other;
+                view_ids[0] = 0x779;
+                assert(rc_effect_camera(NULL, pos, frame, test_rcp_part_a) == pos && pos[0] > 1e17f &&
+                       rc_effect_policy_gone == 2 && test_rcp_offset_calls == offsets &&
+                       test_rcp_effect_calls == natives);
+                view_ids[0] = first;
+                rc_effect_policy_gone = 0;
+            }
             /* slot 8's view point (index 7) alone in sector_b: it answers, near= counts it */
             {
                 void *kp[5];
@@ -4366,6 +4388,19 @@ static uint64_t test_fs_generate_native(void *entry, void *centre, void *list, v
     *(void **)((unsigned char *)entry + 0x8e0) = (void *)0x5eed;
     return 7;
 }
+#ifndef X4MP_RUST_REGION_CAMERA
+static unsigned test_fs_rans, test_fs_zones;
+static void test_fs_kept(unsigned char *zone, void *ctx) {
+    assert(zone == (unsigned char *)0x5eed && ctx == &test_fs_zones);
+    ++test_fs_zones;
+}
+static void test_fs_ran(void) {
+    ++test_fs_rans;
+    rc_fs_ran = NULL;
+    test_fs_zones = 0;
+    rc_fs_kept_zones(test_fs_kept, &test_fs_zones);
+}
+#endif
 static void test_fs_exclude_native(void *store, void *a, void *b, void *c, int32_t size, float *position,
                                    void *d) {
     (void)a;
@@ -4518,7 +4553,13 @@ static void test_rc_field_stores(void) {
     }
     test_fs_vp2_cluster = test_fs_cluster_a; /* view point 2 now in X4's holder */
     test_fs_gen_calls = 0;
+#ifndef X4MP_RUST_REGION_CAMERA
+    rc_fs_ran = test_fs_ran; /* a late join's call: behind every store's pass, once */
+#endif
     rc_fs_pass(manager + 0x60);
+#ifndef X4MP_RUST_REGION_CAMERA
+    assert(test_fs_rans == 1 && !rc_fs_ran && test_fs_zones == 3); /* the three cells of X4's store keep zones */
+#endif
     assert(test_fs_gen_calls == 3 &&
            rc_fs_skips == 3); /* X4's store generated its three again; view point 2's three skipped */
     for (unsigned i = 0; i < 3; i++) {
@@ -4527,6 +4568,11 @@ static void test_rc_field_stores(void) {
     /* An entry with content in X4's store and none in the other the other way round: the first holder keeps it. */
     *(void **)(test_fs_entry(manager + 0x60, 1) + 0x8e0) = NULL;
     *(void **)(test_fs_entry(rc_fs_store[1], 1) + 0x8e0) = (void *)0x5eed;
+#ifndef X4MP_RUST_REGION_CAMERA
+    test_fs_zones = 0;
+    rc_fs_kept_zones(test_fs_kept, &test_fs_zones);
+    assert(test_fs_zones == 3); /* two of X4's store, one of the other */
+#endif
     test_fs_gen_calls = 0;
     const LONG64 skips = rc_fs_skips;
     rc_fs_current = 0;
@@ -4937,6 +4983,120 @@ static void test_tp_place(void *a, void *b, void *c, void *d) {
     (void)d;
     ++test_tp_places;
 }
+/* A craft of the traffic whose zone changes: X4's write (0x6e59b0) and its order that turns the numbers. */
+static __declspec(align(16)) unsigned char test_tset_craft[0x300], test_tset_controller[0x80],
+        test_tset_agent[0xf00], test_tset_zones[2][0x80];
+static int test_tset_gone;
+static unsigned char *test_tset_component(uint64_t id) {
+    return !test_tset_gone && id == 0xc1 ? test_tset_craft : NULL;
+}
+static float *test_tset_target(unsigned bank) {
+    return (float *)(void *)(test_tset_agent + 0xad0 + bank * 0x1a0 + 0xd0);
+}
+static void test_tset_write(void *craft, void *pos, void *posrot, void *carrier) {
+    (void)carrier;
+    assert(craft == test_tset_craft);
+    const uint32_t bank = *(uint32_t *)(X4P(0x38f4ee4));
+    memcpy(test_tset_target(bank), pos, 64);
+    memcpy(test_tset_target(bank) + 16, posrot, 64);
+}
+/* The agent counts in zone `to` from now on; the order turns both banks when it says so. */
+static void test_tset_order(uint64_t to, float shift) {
+    memcpy(test_tset_agent + 0xef8, &to, 8);
+    for (unsigned bank = 0; bank < 2; bank++) {
+        test_tset_target(bank)[0] += shift;
+        test_tset_target(bank)[16] += shift;
+    }
+}
+static void test_rc_traffic_settle(void) {
+    static const uint64_t ids[2] = {0xa1, 0xb2}, craft_id = 0xc1;
+    const tp_place_fn place = tp_place_native;
+    const uint32_t read_bank = *(uint32_t *)(X4P(0x38f4ee4));
+    void *const pointers[6] = {test_tset_zones[0], test_tset_controller, X4P(0x2c51158), test_tset_craft,
+                               test_tset_agent, test_tset_agent + 0xad0};
+    memcpy(test_tset_craft + 0x8, &craft_id, 8);
+    memcpy(test_tset_craft + 0x70, &pointers[0], 8);
+    memcpy(test_tset_craft + 0x200, &pointers[1], 8);
+    memcpy(test_tset_controller, &pointers[2], 8);
+    memcpy(test_tset_controller + 0x28, &pointers[3], 8);
+    memcpy(test_tset_controller + 0x40, &pointers[4], 8);
+    memcpy(test_tset_controller + 0x30, &pointers[5], 8);
+    for (unsigned k = 0; k < 2; k++) {
+        memcpy(test_tset_zones[k] + 0x8, &ids[k], 8);
+    }
+    float pos[16] = {7, 1, 2}, after[16] = {9, 1, 2};
+    char status[1200];
+    tp_place_native = test_tset_write;
+    tp_component_native = test_tset_component;
+    for (uint32_t bank = 0; bank < 2; bank++) {
+        *(uint32_t *)(X4P(0x38f4ee4)) = bank;
+        /* In its own zone: nothing is kept, nothing is written once more. */
+        tp_reset();
+        tp_mode = TP_VIEW;
+        tp_thread = GetCurrentThreadId();
+        void *zone = test_tset_zones[0];
+        memcpy(test_tset_craft + 0x70, &zone, 8);
+        test_tset_order(ids[0], 0);
+        tp_place_a(test_tset_craft, pos, after, NULL);
+        test_tset_target(bank)[0] = 70;
+        tp_settle();
+        assert(test_tset_target(bank)[0] == 70 && !tp_turned_kept);
+        /* Another zone since this step's event: the order turns the new target once more; it is put right. */
+        zone = test_tset_zones[1];
+        memcpy(test_tset_craft + 0x70, &zone, 8);
+        tp_place_b(test_tset_craft, pos, after, NULL);
+        test_tset_order(ids[1], 3000);
+        assert(test_tset_target(bank)[0] == 3007);
+        test_tset_target(1 - bank)[0] = 55;
+        tp_settle();
+        assert(test_tset_target(bank)[0] == 7 && test_tset_target(bank)[16] == 9 &&
+               test_tset_target(1 - bank)[0] == 55);
+        assert(tp_turned_kept == 1 && tp_turned_righted == 1 && !tp_turned_left &&
+               (LONG64)tp_turned_metres == 3000);
+        tp_settle(); /* once only */
+        assert(tp_turned_kept == 1);
+        /* An order that turns nothing (a warp to a given place): the numbers are right and stay. */
+        test_tset_order(ids[0], 0);
+        tp_place_a(test_tset_craft, pos, after, NULL);
+        test_tset_order(ids[1], 0);
+        tp_settle();
+        assert(test_tset_target(bank)[0] == 7 && tp_turned_kept == 2 && tp_turned_righted == 1);
+        /* Never told (it hangs in something that is no zone of its own), or gone: left alone. */
+        test_tset_order(ids[0], 0);
+        tp_place_a(test_tset_craft, pos, after, NULL);
+        test_tset_target(bank)[0] = 71;
+        tp_settle();
+        assert(test_tset_target(bank)[0] == 71 && tp_turned_left == 1);
+        tp_place_a(test_tset_craft, pos, after, NULL);
+        test_tset_gone = 1;
+        test_tset_order(ids[1], 3000);
+        tp_settle();
+        test_tset_gone = 0;
+        assert(test_tset_target(bank)[0] == 3007 && tp_turned_left == 2 && tp_turned_righted == 1);
+        /* The picture's own call places nothing in 'view' and keeps nothing; a full list counts. */
+        test_tset_order(ids[0], 0);
+        tp_thread = 0;
+        tp_place_a(test_tset_craft, pos, after, NULL);
+        tp_thread = GetCurrentThreadId();
+        tp_settle();
+        assert(tp_turned_kept == 4);
+        for (unsigned k = 0; k < TP_KEPT + 3; k++) {
+            tp_place_a(test_tset_craft, pos, after, NULL);
+        }
+        tp_settle();
+        assert(tp_turned_kept == 4 + (LONG64)TP_KEPT && tp_turned_full == 3);
+        tp_status(status, sizeof(status));
+        char want[80];
+        snprintf(want, sizeof(want), ",turned:1/%u/%u/3/3000@", 4 + TP_KEPT, 2 + TP_KEPT);
+        assert(strstr(status, want));
+    }
+    *(uint32_t *)(X4P(0x38f4ee4)) = read_bank;
+    tp_component_native = NULL;
+    tp_place_native = place;
+    tp_thread = 0;
+    tp_reset();
+    puts("traffic pass: a target written before the order that turns its craft's numbers is put right behind it");
+}
 static void *test_tp_filter(void *a, void *b, double c, double d, double e, void *f) {
     (void)b;
     (void)c;
@@ -5162,12 +5322,12 @@ static void test_rc_traffic_pass(void) {
     assert(rc_calls[TP_NEAR_CALL].rva == 0x82f207u && rc_calls[TP_NEAR_CALL + 1].rva == 0x8c0b0bu &&
            rc_calls[TP_NEAR_CALL].target == 0x83ef20u && rc_calls[TP_NEAR_CALL + 1].target == 0x83ef20u);
     /* Status. */
-    char status[400];
+    char status[600];
     tp_mode = TP_VIEW;
     tp_status(status, sizeof(status));
     assert(strstr(
             status,
-            "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,filter:1/1/2,draw_skip:2,relative:1,grown:0,near:6/4,"));
+            "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,turned:0/0/0/0/0@0,filter:1/1/2,draw_skip:2,relative:1,grown:0,near:6/4,"));
     assert(strstr(status, ",render:2/1/0,still:2/0/0,quiet:"));
     tp_reset();
     tp_status(status, sizeof(status));
@@ -5176,6 +5336,7 @@ static void test_rc_traffic_pass(void) {
     tq_late_native = NULL;
     tp_traffic_native = NULL;
     tp_place_native = NULL;
+    test_rc_traffic_settle();
     tp_filter_native = NULL;
     tp_draw_native = NULL;
     tp_relative_native = NULL;

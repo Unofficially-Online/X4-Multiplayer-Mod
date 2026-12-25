@@ -10,7 +10,7 @@ use x4::data::{component, r#macro};
 use x4::{Address, Cell, Row, lockstep};
 
 use super::types::{CAPTURED, EMPTY, KEY_NONE, NOCT_FRESH, PENDING, Part, Snapshot};
-use super::{builds_track, c_api as c};
+use super::{builds_track, c_api as c, join_extras};
 
 /// Models with an octree, two flags each: X4 has some three hundred things big enough.
 const ROOM: usize = 4096;
@@ -60,7 +60,7 @@ static OWN: Cell<u64> = Cell::new(0);
 static SHOWN: Cell<u64> = Cell::new(0);
 
 /// The first macro of an object's model.
-fn root(object: Address) -> Option<u64> {
+pub fn root(object: Address) -> Option<u64> {
     let mut at = c::count(object.offset(component::MACRO))?;
     for _ in 0..DEPTH {
         if at == 0 {
@@ -102,8 +102,8 @@ pub fn settle(count: usize, tick: u64, key_at: impl Fn(usize) -> u64) {
         }
         let model = root | key & 1;
         let place = find(model);
-        if place.is_some_and(|index| index < known) {
-            continue;
+        if place.is_some_and(|index| index < known) || join_extras::noted(key) {
+            continue; // the session's octree is not from a joiner's own request
         }
         let mut class = KEY_NONE;
         let portable = c::world_key(key >> 1, &mut class);
@@ -228,6 +228,34 @@ pub fn known(key: u64, root: u64) -> Option<(u64, u64)> {
 pub fn shown(portable: u64, flag: u64, content: u64) {
     let sum = [portable, flag, content].iter().fold(SHOWN.get(), |sum, word| lockstep::mix(sum ^ word));
     SHOWN.set(sum);
+}
+
+/// The class and portable key of the object the model's octree is from, if it is known.
+pub fn origin(model: u64) -> Option<(u32, u64)> {
+    find(model).map(|index| ORIGINS.at(index)).map(|origin| (origin.class, origin.portable))
+}
+
+/// The models known now, the last one first: one may be forgotten on the way.
+pub fn each_from_last(mut body: impl FnMut(u64)) {
+    for index in (0..COUNT.get()).rev() {
+        body(MODELS.at(index).key);
+    }
+}
+
+/// The model's octree is gone: its next one is worked out from whoever asks first then.
+pub fn forget(model: u64) {
+    let Some(index) = find(model) else {
+        return;
+    };
+    if let Some(block) = CBlock::<Part>::from_c(MODELS.at(index).parts.as_c().cast()) {
+        block.free();
+    }
+    let last = COUNT.get() - 1;
+    COUNT.set(last);
+    MODELS.set_at(index, MODELS.at(last));
+    ORIGINS.set_at(index, ORIGINS.at(last));
+    MODELS.set_at(last, Snapshot { state: EMPTY, ..Snapshot::CLEAR });
+    ORIGINS.set_at(last, Origin::NONE);
 }
 
 /// Forget every model (arming).

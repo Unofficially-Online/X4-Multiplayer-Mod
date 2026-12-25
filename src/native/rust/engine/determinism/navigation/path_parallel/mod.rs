@@ -26,6 +26,7 @@ mod site_patch;
 mod state;
 mod status_write;
 mod tables_make;
+mod thrown;
 pub(super) mod types;
 mod update_replay;
 mod walk_due;

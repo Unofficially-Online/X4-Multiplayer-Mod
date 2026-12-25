@@ -52,7 +52,7 @@ static unsigned hit_side(const hit_world *w, uint64_t id, unsigned slots) {
 }
 static unsigned hit_validate(const hit_world *w, const hit_staged *s, unsigned slots, unsigned delay,
                              int policy, int64_t world_mm[3]) {
-    /* delay is the slack in ticks: the wire delay plus the lookahead window */
+    /* delay is the slack in ticks: the wire delay, the lookahead window, and what the claim waited to be sent */
     hit_projectile p;
     hit_target t;
     const hit_claim *c = &s->claim;
@@ -171,7 +171,7 @@ static unsigned hit_resolve(const hit_world *w, uint64_t t, unsigned slots, unsi
     for (unsigned k = 0; k < n; k++) {
         const hit_staged *s = &hit_stage_ring[at][order[k]];
         int64_t world_mm[3] = {0, 0, 0};
-        unsigned result = hit_validate(w, s, slots, delay + lookahead, policy, world_mm);
+        unsigned result = hit_validate(w, s, slots, delay + lookahead + hit_waited(s, lookahead), policy, world_mm);
         if (result == HIT_DEFERRED && !hit_defer(s, t + hit_defer_ticks(lookahead))) {
             result = HIT_REFUSED_PVP;
         }

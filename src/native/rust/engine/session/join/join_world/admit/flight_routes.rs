@@ -5,12 +5,14 @@ use x4::{Address, Row, image};
 
 use super::super::agent_state::{AGENT_MODEL, CONTROLLER, SPLINE_VTABLE, nav_agent};
 use super::super::c_api::{self, Tables, poke};
-use super::super::flight_read::{AGENT_PENDING, AGENT_WAYPOINT, AGENT_WAYPOINTS, agent_read, flight_vector};
+use super::super::flight_read::{
+    AGENT_PENDING, AGENT_WAITED, AGENT_WAYPOINT, AGENT_WAYPOINTS, agent_read, flight_vector,
+};
 use super::super::health_read::read_in_place;
 use super::super::records::*;
 use super::super::route_capture::*;
 use super::super::shapes_flight::{FLIGHT_LINEAR, STEER_VTABLE, UNDOCK_VTABLE, route_count};
-use super::super::status_write::{AGENT_FIELDS, agent_field};
+use super::super::status_write::{AGENT_FIELDS, AGENT_MADE_FIELD, agent_field};
 use super::super::x4_needs::{
     MODEL_OWNER, MODEL_SPLINE, PARAM_TURN, POINT_REFERENCE, POINT_STATE, POINT_TAIL,
 };
@@ -254,7 +256,8 @@ pub fn admit_flight(s: Tables, mine: Tables) -> c_int {
     1
 }
 
-/// Record differences in field order, writing only the writable inputs and version 7 flags.
+/// Record differences in field order, writing only the writable inputs, version 7 flags, the updates since the last
+/// of them was set and the limits of its making.
 fn agent_changes(
     agent: Address,
     r: &AgentRecord,
@@ -283,9 +286,20 @@ fn agent_changes(
             let flag = i - AGENT_VALUES;
             poke(agent.offset(c_api::agent_flag_at(flag)), &[r.flag[flag]]);
             fixed = true;
+        } else if i >= AGENT_MADE_FIELD {
+            let made = i - AGENT_MADE_FIELD;
+            poke(agent.offset(c_api::agent_made_at(made)), &r.made[made].to_le_bytes());
+            fixed = true;
+        } else if v7 && i == AGENT_MADE_FIELD - 1 {
+            poke(agent.offset(AGENT_WAITED), &r.waited.to_le_bytes());
+            fixed = true;
         } else if !v7 || !(flags_end..flags_end + 2).contains(&i) {
             state = true;
         }
+    }
+    // Where this PC's ship waited for nothing, `own` has 0 for what is left of its last wait: 0 told is no difference then.
+    if v7 && r.flag[AGENT_FLAG_COUNT - 1] != 0 {
+        poke(agent.offset(AGENT_WAITED), &r.waited.to_le_bytes());
     }
     (first.filter(|_| fixed), state)
 }

@@ -271,6 +271,9 @@ static unsigned mpp_frame_enter_owner(void *cue) {
         if (!shown && !scope && mpp_shown_count) {
             shown = mpp_shown_of(cue);
         }
+        if (!shown && !scope) {
+            shown = mpp_camera_shown(cue);
+        }
         if (shown && (!mpp_shown_depth || mpp_shown_slot == shown)) {
             if (!mpp_shown_depth++) {
                 mpp_shown_slot = shown;

@@ -145,13 +145,23 @@ static int lua_ui_trade_account(lua_State *L) {
     p_lua_pushnumber(L, r);
     return 1;
 }
-/* gate.ui_trade_company(slot, id): a joiner's slot keeps the company the session's PCs kept for it: 1, or 0 when refused. */
+/* gate.ui_trade_company(slot, id): the slot's company is this one from now on; id '': none settled. 1, or 0 when refused. */
 static int lua_ui_trade_company(lua_State *L) {
     double slot = p_lua_tonumber(L, 1);
     const char *id = p_lua_tolstring(L, 2, NULL);
     int kept = accept_ui() && uitrade_wanted() && isfinite(slot) && floor(slot) == slot && slot >= 1 &&
                slot <= PILOT_SLOTS && id && uitrade_company_keep((unsigned)slot, id);
     p_lua_pushnumber(L, kept);
+    return 1;
+}
+/* gate.ui_trade_given(slot): 1 when the ship the slot flew last is another player's company's now (uitrade_ship_given), else 0. */
+static int lua_ui_trade_given(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1);
+    uint64_t runtime = accept_ui() && uitrade_wanted() && isfinite(slot) && floor(slot) == slot && slot >= 1 &&
+                                       slot <= PILOT_SLOTS && slot <= pilot_slot_count
+                               ? pilot_slots[(unsigned)slot - 1].runtime
+                               : 0;
+    p_lua_pushnumber(L, runtime && uitrade_ship_given((unsigned)slot, uirep_component(runtime)));
     return 1;
 }
 /* gate.ui_trade_frame() and gate.ui_trade_status(): readable rows, nil when off. */

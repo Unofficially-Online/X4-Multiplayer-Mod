@@ -23,6 +23,18 @@ static void tp_status_zones(status_row *row) {
     status_append_u64(row, tp_place[0]);
     status_append_text(row, "/");
     status_append_u64(row, tp_place_skipped);
+    status_append_text(row, ",turned:");
+    status_append_i64(row, tp_turned_righted);
+    status_append_text(row, "/");
+    status_append_i64(row, tp_turned_kept);
+    status_append_text(row, "/");
+    status_append_i64(row, tp_turned_left);
+    status_append_text(row, "/");
+    status_append_i64(row, tp_turned_full);
+    status_append_text(row, "/");
+    status_append_i64(row, (LONG64)tp_turned_metres);
+    status_append_text(row, "@");
+    status_append_i64(row, tp_turned_step);
     status_append_text(row, ",filter:");
     status_append_u64(row, tp_filter[1]);
     status_append_text(row, "/");

@@ -1,0 +1,40 @@
+# Facts for perf/ui_render_fast (UI::CUIController::Render fast path, X4MP_UI_RENDER_FAST).
+# Part (a): AssetManager type-4 name lookup (0xfef2f0) and its 5 call sites.
+
+area ui_render_fast
+function asset_lookup_type4  0xfef2f0  pin=0  -- AssetManager linear scan for type-4 (mesh/UI) handle by name; no sum: 634655 keeps its text at another place of the thread block, and texture_find patches it inside
+global asset_manager_ptr  0x391bd78  -- pointer to global AssetManager singleton (type-4 array +0x104220, count +0x104350)
+global asset_handle_invalid  0x31beb00  -- 8-byte sentinel returned on asset lookup miss (0x000000ff00000000)
+const asset_type4_array  0x104220  -- offset in AssetManager of append-only type-4 AssetSlot* array
+const asset_type4_count  0x104350  -- offset in AssetManager of type-4 slot count (published via xchg)
+const asset_slot_stride  0x58  -- byte stride of one AssetSlot entry
+const asset_slot_hash  0x10  -- offset in AssetSlot of probed FNV-1 u64 hash
+const asset_slot_name  0x28  -- offset in AssetSlot of MSVC std::string normalized asset name
+const asset_type4_limit  0x18000  -- hard upper bound of pre-allocated type-4 slots (98304)
+site lookup_text_dtor  0xb34b69  kind=call  target=asset_lookup_type4  -- TextRenderObject::vfunc0 call to 0xfef2f0
+site lookup_text_render  0xb35163  kind=call  target=asset_lookup_type4  -- TextRenderObject::vfunc3 call to 0xfef2f0
+site lookup_mesh_a  0xf514b5  kind=call  target=asset_lookup_type4  -- 0xf51360 call to 0xfef2f0
+site lookup_mesh_b1  0x1033147  kind=call  target=asset_lookup_type4  -- 0x1032df0 first call to 0xfef2f0
+site lookup_mesh_b2  0x1033256  kind=call  target=asset_lookup_type4  -- 0x1032df0 second call to 0xfef2f0
+
+# Part (b): AnarkRenderEngine::vfunc29 z-sort qsort comparator (0x13af670 / 0x13af6e0).
+function anark_sort_render_list  0x13af670  -- AnarkRenderEngine::vfunc29 sorting render lists via qsort
+function anark_z_compare  0x13af6e0  -- AnarkRenderEngine z-order comparator passed to qsort
+function crt_qsort  0x1a111a0  -- UCRT qsort called by AnarkRenderEngine::vfunc29
+const node_z_offset  0x100  -- byte offset of translation Z (mat[3][2] = (node+0xc8)+0x38) in RenderObject
+site sort_qsort_call  0x13af6bb  kind=call  target=crt_qsort  -- call qsort inside AnarkRenderEngine::vfunc29
+
+# Part (c): __RTDynamicCast vtable fast-path across closed ReleasePresentationNode hierarchy.
+function rt_dynamic_cast  0x19efb18  -- MSVC __RTDynamicCast called by Anark UI render nodes
+global vtable_render_object  0x2bc0c18  -- UI::XAnark::RenderObject vtable
+global vtable_text_render_object  0x2bc0bb0  -- UI::XAnark::TextRenderObject vtable (inherits RenderObject)
+global vtable_material_node  0x2bc0bd8  -- UI::XAnark::MaterialNode vtable
+global vtable_texture_node  0x2bc0b90  -- UI::XAnark::TextureNode vtable
+global vtable_release_presentation_node  0x2bc0c40  -- UI::XAnark::ReleasePresentationNode base vtable
+site cast_ro_vfunc7  0xb31df9  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->RenderObject cast (vfunc7)
+site cast_ro_vfunc5  0xb31d2b  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->RenderObject cast (vfunc5)
+site cast_ro_vfunc14  0xb328cc  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->RenderObject cast (vfunc14)
+site cast_ro_vfunc4  0xb314d4  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->RenderObject cast (vfunc4)
+site cast_ro_vfunc6  0xb31db1  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->RenderObject cast (vfunc6)
+site cast_material_node  0xb3403d  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->MaterialNode cast (0xb33ec0)
+site cast_texture_node  0xb3425f  kind=call  target=rt_dynamic_cast  -- ReleasePresentationNode->TextureNode cast (0xb341b0)

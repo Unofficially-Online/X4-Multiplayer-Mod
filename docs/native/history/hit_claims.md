@@ -34,7 +34,7 @@ The periodic save report is 9 bytes: its version, the save's tick (u32, little e
 ms (u32, little endian), from tools/dev/native_gate_probe.lua. The map view sectors (the sectors a player's map shows,
 tools/dev/native_gate_map_fresh_core.lua) are a version byte and then 1 to 4 changes of 6 bytes.
 
-### Hit claim v1 (26 bytes)
+### Hit claim v1 (26 bytes; since 25 Dec only read, see the end)
 
 The hits payload is a count u8 (1..8) and the claims, little endian:
 
@@ -74,3 +74,14 @@ consumes the projectile, and at t+D the deferred claim is refused as consumed (a
 first). With no victim claim the deferred claim applies at t+D. Its geometry was validated at t, so t+D checks
 everything but the distance (the projectile flew on, its native hit on a slot ship blanked); a projectile gone by
 then (lifetime, a native hit elsewhere) is refused as 'projectile'. Never two hits for one projectile.
+
+## 25 Dec: a lot of hits, 16 bytes each
+
+A burst names the same ship again and again. A hits section is now a lot (version 2): how many hits, how many ships and
+parts they name and the tick of the oldest (4 bytes); each ship or part once (8 bytes); then the hits, 16 bytes each: how
+many ticks after the oldest, which target and the kind in one 16-bit word, the projectile's key, the point. Up to 14 go in
+one blob (8 before), 12 beside a firing player's own record (7 before). The encoding is one per content: targets in the
+order in which the hits name them, none twice or unnamed, the oldest hit at 0.
+
+Clients with version 1 cannot read it, so they must not join. The first form is still read: recorded games have it.
+112 hits may be staged for one tick (64 before: 8 slots with a full lot each), and a tick's receipt has 8,192 bytes.

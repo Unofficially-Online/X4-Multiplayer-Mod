@@ -1,17 +1,38 @@
 //! The focus rule (C: pilot_stock/focus_keys.h): two windows on one PC: keyboard and mouse only reach the window
 //! with the focus, a pad may reach both. A control that engages is recorded only with the focus (a release
 //! always, so nothing stays held); scripted input does not come through here.
+//! What X4 hands over counts as in X4 alone, unless another X4 is in front (`takes`). The cursor is not handed over, it is
+//! read behind another window too, so it asks for the focus itself (`focused`).
+use core::sync::atomic::Ordering::Relaxed;
+
+use x4::os::{self, Front};
+
 use super::state::STATE;
 use super::types::{KIND_ACTION, KIND_RANGE, KIND_STATE};
 
-/// This client's window has the focus; a test forces it (pstk_focus_forced: 1 focused, -1 not, 0 the real
+/// The cursor and the aim are this client's; a test forces it (pstk_focus_forced: 1 focused, -1 not, 0 the real
 /// window) (C: pstk_focused).
 pub fn focused() -> bool {
     let forced = STATE.focus_forced.get();
     if forced != 0 {
         return forced > 0;
     }
-    x4::os::foreground_window_is_ours()
+    os::front_window() == Front::Ours
+}
+
+/// A control of this kind that engages, just handed over by X4, counts (C: pstk_takes).
+pub fn takes(kind: u32) -> bool {
+    let forced = STATE.focus_forced.get();
+    if forced != 0 {
+        return forced > 0;
+    }
+    let front = os::front_window();
+    if front != Front::Ours && front != Front::OtherX4 {
+        let is_range = kind == u32::from(KIND_RANGE);
+        let counter = if is_range { &STATE.front_ranges } else { &STATE.front_other };
+        counter.fetch_add(1, Relaxed);
+    }
+    front != Front::OtherX4
 }
 
 /// X4's primary and secondary fire states and ranges (C: pstk_is_fire).

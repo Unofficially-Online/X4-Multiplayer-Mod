@@ -145,6 +145,26 @@ session default):
 Status: `both=1`, and per player `2nd<k>=` steps held / with nothing in the group / gun steps held by it / of these in a
 shot / launchers started / launcher steps in a shot / steps a guided one had no target.
 
+## A ship another player flew last (2026-12-25)
+
+READING, by a review of the gifts: in a shared company, a slot on foot keeps the lease of the guns of the ship it flew
+last. When another player sits down at that ship's controls, two slots hold the same controllers. The trigger is written
+in the order of the slots, the one on foot wanting 0: with the higher number it wrote last, and the ship never fired;
+with the lower one the shots came, but the aim is looked up at the first lease that has the controller, the one on foot,
+who has no aim: straight ahead, whatever the mouse did. (Player 1 is refused such a ship; players 2..N are not.)
+
+Now, before anybody leases in a step, a slot whose last ship another player (2..N) sits at the controls of lets its guns
+and launchers go, and leases nothing while that lasts. Who sits there is the seats' own record (`pslot_at_helm`: seated,
+not on foot, not at another post), the same on every client at a step. Nothing else changes: the one on foot in a ship
+nobody flies keeps its guns at rest, as before (an AI captain there does not get them: a thing of its own).
+
+With gifts of ships there is a second case, found by the same reviewer: player 1 can sit down in a ship player 2 gave them.
+A ship given to another player (`uitrade_ship_given`, the gifts' one rule) is therefore not the giver's for its guns either,
+whoever sits in it; an AI captain there has them back too. Synthetic test only: the giver at rest wrote over player 1's
+trigger, given the ship shoots.
+
+Status: `yielded=` how often a slot let go. Not in the native Linux gate yet.
+
 ## The stock reference test
 
 native_gate_pilot_fire_stock (test only): the slots whose guns are never leased keep X4's own controllers, so X4's own

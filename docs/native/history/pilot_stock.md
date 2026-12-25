@@ -258,3 +258,28 @@ stay in step. A list that cannot be read stops the arming (`closed_keys`). PILOT
 
 Refused still: teleport 0x16c / 0x16d. For good: pause, save, load and the reduced speed mode 0x176, which slows the whole game's clock
 (`0x122c070` ends in X4's time warp factor).
+
+## 25 Dec: the focus rule goes by what X4 alone does
+
+The rule exists for two X4 on one PC, but it asked whether this process owns the window in front. X4 alone (read in its
+code) takes its keys from window messages, which Windows sends only to the window with the keyboard; it lets go of the
+held keys by itself when its window goes to the back; its sticks and pads are read behind another window too
+(DirectInput in the background, XInput without a question); only its mouse movement asks for its own window in front.
+So what X4 itself hands over (`pstk_takes`) counts unless the window in front is another X4's (window class "X4",
+another process): a stick flies on while the player clicks on another monitor, as in X4 alone, and nobody who types in
+another program steers the ship, because those keys never reach X4. The cursor and the aim (`pstk_focused`) stay
+neutral while another window is in front.
+
+This was written for two reports of 0.29.2 (no menu by the keyboard any more) and is NOT their cure: `unfocused_drops`
+is cursor / aim / keys, and its keys were 0 in both. `front_other=K/R` in the PILOT_INPUTS row: keys and ranges that
+counted although the window in front was not ours. The row FRONT_WINDOW (native_gate_chat.lua) names the kind of window
+at each change.
+
+## 25 Dec: the last key X4 handed over
+
+The two reports could not say whether the player pressed nothing or the key got lost on its way. `key=N@T/K/I` in the
+PILOT_INPUTS row: how many keys and buttons X4 handed over (taken or not, no sticks, no scripted ones), and the last
+one's step, kind and action number; never a letter. X4's text mode (ActivateDirectInput: a text field is active) drops
+nearly every key in X4's window procedure, before that count. The chat's rows: TEXT_MODE at each change, MENU_STATE
+each minute (menus open, last key, text mode since which step, window in front), TEXT_MODE_OFF when the mode was on
+for 2 s with no menu open, or at /unstuck: it is then switched off.

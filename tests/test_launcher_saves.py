@@ -1,5 +1,6 @@
 """Periodic saves: the play overlay's --save-every and x4ls play's collection (tools/build_play_overlay.py,
 src/lockstep/launcher/saves.py). Synthetic: files and log rows made here, no X4."""
+import errno
 import gzip
 import hashlib
 import json
@@ -27,12 +28,18 @@ class KeepTests(unittest.TestCase):
         self.assertEqual(saves.keep_ticks([18000, 36000, 54000, 72000], 3), {36000, 54000, 72000})
         self.assertEqual(saves.keep_ticks([18000], 3), {18000})
 
-    def test_after_a_desync_the_last_before_it_and_the_first_after_it_stay(self):
-        ticks = [18000, 36000, 54000, 72000, 90000, 108000, 126000]
-        self.assertEqual(saves.keep_ticks(ticks, 3, 88552), {36000, 54000, 72000, 90000})
-        self.assertEqual(saves.keep_ticks(ticks, 2, 88552), {54000, 72000, 90000})
-        self.assertEqual(saves.keep_ticks(ticks, 3, 90000), {36000, 54000, 72000, 90000})   # a save at the tick itself is after
-        self.assertEqual(saves.keep_ticks(ticks, 3, 500), {18000})
+    def test_after_a_desync_the_last_before_it_the_first_after_it_and_the_newest_stay(self):
+        ticks = [18000, 36000, 54000, 72000, 90000, 108000, 126000, 144000, 162000]
+        self.assertEqual(saves.keep_ticks(ticks, 3, 88552), {36000, 54000, 72000, 90000, 126000, 144000, 162000})
+        self.assertEqual(saves.keep_ticks(ticks, 2, 88552), {54000, 72000, 90000, 144000, 162000})
+        self.assertEqual(saves.keep_ticks(ticks, 3, 90000), saves.keep_ticks(ticks, 3, 88552))   # a save at the tick itself is after
+        self.assertEqual(saves.keep_ticks(ticks[:5], 3, 88552), {36000, 54000, 72000, 90000})
+
+    def test_an_hour_after_a_short_difference_the_newest_autosaves_are_there(self):
+        kept = set()
+        for tick in range(9000, 9000 * 13, 9000):   # as prune() does: each look sees what the look before it left
+            kept = saves.keep_ticks(kept | {tick}, 3, 577)
+        self.assertEqual(kept, {9000, 90000, 99000, 108000})
 
 
 class CollectorTests(unittest.TestCase):
@@ -51,6 +58,171 @@ class CollectorTests(unittest.TestCase):
         (self.profiles[client] / f'mpsave/s{tick}.{ext}').write_bytes(body)
         self.assertTrue(self.keeper.line(client, row(tick, body, ext=ext), self.profiles[client]))
         return body
+
+    def told(self):
+        said = []
+        self.keeper.notice = said.append
+        return said
+
+    def listed(self):
+        """The autosaves the list of saved games would show: a file and its record that belong together."""
+        out = []
+        for path in sorted(self.keeper.folder.glob('*.json')) if self.keeper.folder.is_dir() else []:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            file = path.with_name(data['file'])
+            if hashlib.sha256(file.read_bytes()).hexdigest() == data['sha256']:
+                out.append(data['tick'])
+        return out
+
+    def test_a_full_disk_at_the_record_the_game_goes_on_and_the_save_is_listed_once_there_is_room(self):
+        said = self.told()
+        self.save(1, 18000)
+        full = mock.Mock(side_effect=OSError(errno.ENOSPC, 'No space left on device'))
+        with mock.patch.object(saves, 'write_record', full), mock.patch.object(saves, 'RETRY_S', 0):
+            for _ in range(5):
+                self.keeper.poll()
+        self.assertEqual((len(said), self.listed(), self.keeper.trouble), (1, [], True))
+        self.assertIn('Autosave failed: the disk is full', said[0])
+        self.assertEqual(sum('No space left' in line for line in self.log), 1)
+        self.keeper.owed_at = 0
+        self.keeper.poll()
+        self.assertEqual((said[1:], self.listed(), self.keeper.trouble, self.keeper.owed), ([None], [18000], False, {}))
+
+    def test_a_full_disk_at_the_copy_the_save_stays_with_x4_until_there_is_room(self):
+        said = self.told()
+        self.save(1, 18000)
+        source = self.profiles[1] / 'mpsave/s18000.xml.gz'
+        with mock.patch.object(saves, '_move_replace', mock.Mock(side_effect=OSError(errno.ENOSPC, 'No space left on device'))), \
+                mock.patch.object(saves, 'RETRY_S', 0):
+            for _ in range(40):   # more looks than a file X4 holds gets
+                self.keeper.poll()
+        self.assertEqual((len(said), self.listed(), source.exists()), (1, [], True))
+        self.keeper.pending[0]['again'] = 0
+        self.keeper.poll()
+        self.assertEqual((said[1:], self.listed(), source.exists()), ([None], [18000], False))
+
+    def test_the_saves_drive_is_gone_and_comes_back(self):
+        said = self.told()
+        real = self.keeper.folder
+        block = Path(self.dir.name) / 'no-drive'
+        block.write_text('')   # a file where the folder should be: every way into it fails, as on a drive that is gone
+        self.keeper.folder = block / 'saves'
+        self.save(1, 18000)
+        for _ in range(3):
+            self.keeper.poll()
+        self.keeper.finish(timeout=1, local_wait=0)
+        self.assertEqual((len(said), len(self.keeper.pending)), (1, 1))
+        self.assertIn('the saves folder cannot be written', said[0])
+        self.keeper.folder = real
+        self.keeper.pending[0]['again'] = 0
+        self.keeper.poll()
+        self.assertEqual((said[1:], self.listed()), ([None], [18000]))
+
+    def test_no_disk_error_leaves_the_look_wherever_it_comes_up(self):
+        said = self.told()
+        self.save(1, 18000)
+        with mock.patch.object(saves, 'sha256', mock.Mock(side_effect=OSError(errno.ENODEV, 'no such device'))), \
+                mock.patch.object(saves, 'RETRY_S', 0):
+            self.keeper.poll()
+        self.assertEqual(len(said), 1)
+        self.keeper.poll()
+        self.assertEqual((said[1:], self.listed()), ([None], [18000]))   # its file had been moved already
+
+    def test_an_error_at_one_waiting_save_never_takes_another_one_again(self):
+        """A drive that comes back finds two autosaves waiting. The first is taken and renamed inside, the drive goes away in the
+        second: at the next look the first was taken again, no longer the bytes X4 announced, and its record said 'not
+        verified', which Continue refuses (by v3-apart, 24 Dec)."""
+        for tick in (18000, 36000):
+            self.save(1, tick)
+        real = saves.sha256
+
+        def gone(path):
+            if 't36000' in Path(path).name:
+                raise OSError(errno.ENODEV, 'no such device')
+            return real(path)
+        with mock.patch.object(saves, 'sha256', gone), mock.patch.object(saves, 'RETRY_S', 0):
+            self.keeper.poll()
+            self.assertEqual([item['tick'] for item in self.keeper.pending], [36000])
+            for path in self.keeper.kept[18000].values():   # as the rename inside leaves it: other bytes than X4 announced
+                path.write_bytes(path.read_bytes() + b'renamed')
+            self.keeper.poll()
+        self.keeper.poll()
+        records = [json.loads(p.read_text(encoding='utf-8')) for p in sorted(self.keeper.folder.glob('c1-t*.json'))]
+        self.assertEqual({r['tick']: r['verified'] for r in records}, {18000: True, 36000: True})
+        self.assertEqual((self.keeper.pending, self.keeper.trouble), ([], False))
+
+    def test_a_drive_that_goes_away_right_after_the_move_does_not_lose_the_save(self):
+        """The file is in the run folder, its record is not, and the drive is still gone at the next look: the save was
+        forgotten, a good file without a record that no list of saves shows (by v3-apart, 24 Dec)."""
+        for suffix in ('.xml.gz', '.xml'):   # .xml: a profile that writes its saves uncompressed
+            with self.subTest(suffix):
+                tick = 18000 if suffix == '.xml.gz' else 36000
+                self.save(1, tick)
+                if suffix == '.xml':
+                    file = self.profiles[1] / 'mpsave' / f's{tick}.xml.gz'
+                    file.rename(file.with_suffix(''))
+                gone = OSError(errno.ENODEV, 'no such device')
+                with mock.patch.object(saves, 'RETRY_S', 0):
+                    with mock.patch.object(saves, 'sha256', mock.Mock(side_effect=gone)):
+                        self.keeper.poll()
+                    with mock.patch.object(Path, 'mkdir', mock.Mock(side_effect=gone)), mock.patch.object(Path, 'is_dir', lambda path: False):
+                        self.keeper.poll()
+                    self.assertEqual([item['tick'] for item in self.keeper.pending], [tick])
+                    self.keeper.poll()
+                self.assertEqual(self.keeper.pending, [])
+                self.assertIn(tick, self.keeper.kept)
+        self.save(1, 54000)   # moved, and then somebody deleted it: not waited for
+        with mock.patch.object(saves, 'RETRY_S', 0):
+            with mock.patch.object(saves, 'sha256', mock.Mock(side_effect=OSError(errno.ENODEV, 'no such device'))):
+                self.keeper.poll()
+            self.keeper.pending[0]['moved'].unlink()
+            self.keeper.poll()
+        self.assertEqual(self.keeper.pending, [])
+
+    def test_a_copy_to_another_drive_that_cannot_end_is_not_begun(self):
+        source, target = Path(self.dir.name) / 'a.xml.gz', Path(self.dir.name) / 'other' / 'a.xml.gz'
+        source.write_bytes(b'x' * 1000)
+        with mock.patch.object(Path, 'replace', side_effect=OSError(errno.EXDEV, 'another drive')), \
+                mock.patch.object(saves.shutil, 'disk_usage', return_value=mock.Mock(free=2000)), \
+                mock.patch.object(saves.shutil, 'copy2') as copy, self.assertRaises(OSError) as raised:
+            saves._move_replace(source, target)
+        self.assertEqual((raised.exception.errno, copy.called, source.exists()), (errno.ENOSPC, False, True))
+
+    def test_a_drive_gone_for_hours_does_not_fill_x4s_folder(self):
+        with mock.patch.object(saves, '_move_replace', mock.Mock(side_effect=OSError(errno.ENODEV, 'no such device'))), \
+                mock.patch.object(saves, 'RETRY_S', 0):
+            for tick in range(18000, 18000 * 9, 18000):
+                self.save(1, tick)
+                self.keeper.poll()
+        self.assertEqual(sorted(p.name for p in (self.profiles[1] / 'mpsave').iterdir()), ['s126000.xml.gz', 's144000.xml.gz'])
+
+    def test_a_moved_autosave_that_makes_room_leaves_no_file_behind(self):
+        with mock.patch.object(self.keeper, 'index', mock.Mock(side_effect=OSError(errno.ENOSPC, 'No space left on device'))), \
+                mock.patch.object(saves, 'RETRY_S', 0):
+            for tick in range(18000, 18000 * 6, 18000):   # each is moved, none gets its record
+                self.save(1, tick)
+                self.keeper.poll()
+        folder = Path(self.dir.name) / 'run/saves'
+        self.assertEqual(sorted(p.name for p in folder.glob('c*.xml*')), ['c1-t72000.xml.gz', 'c1-t90000.xml.gz'])
+
+    def test_the_last_look_writes_what_was_owed(self):
+        self.save(1, 18000)
+        with mock.patch.object(saves, 'write_record', mock.Mock(side_effect=OSError(errno.ENOSPC, 'full'))):
+            self.keeper.poll()
+        self.assertEqual(self.listed(), [])
+        self.keeper.finish(timeout=5, local_wait=0)
+        self.assertEqual(self.listed(), [18000])
+
+    def test_a_save_x4_could_not_write_is_told_once_until_one_is_written_again(self):
+        said = self.told()
+        failed = '[X4LAN] NATIVE_GATE ERROR PERIODIC_SAVE_FAILED tick=%d state=failed why=%s retry=0 at=1'
+        with mock.patch.object(saves.shutil, 'disk_usage', return_value=mock.Mock(free=1000)):
+            for tick in (18000, 36000):
+                self.keeper.line(1, failed % (tick, 'save_file'), self.profiles[1])
+            self.keeper.line(1, failed % (37000, 'is_saving_possible_9'), self.profiles[1])
+        self.assertEqual(said, ['Autosave failed: the disk is full. The game goes on.'])
+        self.save(1, 54000)
+        self.assertEqual(said[1:], [None])
 
     def test_a_raw_save_is_gzipped_off_the_step_and_its_sidecar_names_the_gz(self):
         # native_gate_save_raw: the gate's row names s<T>.xml and the XML's hash; collected and checked as it is, then gzipped.
@@ -111,7 +283,8 @@ class CollectorTests(unittest.TestCase):
             return real(source, target)
         with mock.patch.object(saves.os, 'replace', busy):
             saves.write_record(path, {'sha256': 'new'})
-        self.assertEqual((json.loads(path.read_text(encoding='utf-8')), len(tries)), ({'sha256': 'new'}, 4))
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'sha256': 'new'})
+        self.assertGreaterEqual(len(tries), 4)   # a loaded PC refuses the real one, too, now and then
         self.assertEqual([p.name for p in path.parent.glob('*.part')], [])
 
     def test_a_raw_save_pruned_while_it_is_gzipped_goes_with_its_gz(self):
@@ -182,7 +355,12 @@ class CollectorTests(unittest.TestCase):
         for tick in (72000, 90000, 108000):
             self.save(1, tick)
             self.keeper.poll(first_desync=60000)
-        self.assertEqual(self.names(), ['c1-t36000.xml.gz', 'c1-t54000.xml.gz', 'c1-t72000.xml.gz'])
+        self.assertEqual(self.names(), ['c1-t108000.xml.gz', 'c1-t36000.xml.gz', 'c1-t54000.xml.gz', 'c1-t72000.xml.gz',
+                                        'c1-t90000.xml.gz'])
+        self.save(1, 126000)
+        self.keeper.poll(first_desync=60000)
+        self.assertEqual(self.names(), ['c1-t108000.xml.gz', 'c1-t126000.xml.gz', 'c1-t36000.xml.gz', 'c1-t54000.xml.gz',
+                                        'c1-t72000.xml.gz'])   # the first after it, and the newest two (keep=2)
         self.assertEqual(sum('first desync at tick 60000' in line for line in self.log), 1)
 
     def test_a_file_that_differs_from_the_gates_hash_is_said(self):

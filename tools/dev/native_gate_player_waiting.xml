@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- When a player gets up from the seat of a ship, its NPC pilot waits, for every player as for player 1.
+
+     X4's order library (aiscripts/orders.base) begins a ship's next order when its pilot is back in the seat. In the
+     minute behind the player's getting up it does not: a docked ship that would take off stays where it is ("dock and
+     wait"), a flying one stands still ("wait for signal"), until the player takes the seat again, takes another ship's,
+     tells the pilot to go on, or gives a new order. X4 knows whom to wait for by two values of md/setup.xml, the last
+     ship of the player and the time the seat was left; both are player 1's alone, for no player 2..N is a control
+     entity of X4's. So their pilot went on at once with the order the ship had, and took off with its player aboard
+     (p82-land-foot, 25 Dec: landed at one station, the order named another).
+
+     md/setup.xml's patch (native_gate_player_groups.xml) keeps the same two values and X4's setting "ships wait for
+     me" per player: global.$X4LAN_LastShips, $X4LAN_LeftTimes, $X4LAN_TaxiWaits, by the player's number, set in the
+     same step on every PC and in the save. Here, before X4's own question, the same question is asked with them, and
+     the same two orders are the answer. Nothing is written to a global value here: the order is known by its own
+     release signal, X4's 'playerownedship_proceed'. X4's own block behind it finds nothing left to do.
+
+     A company's ship counts as a player's ship (own companies: global.$X4LAN_Companies, native_gate_player_identity.xml).
+     No player 2..N, or none that got up: X4's script as it is. Our own lines only; the stock script is patched in
+     memory by X4's own diff loading, never on disk. -->
+<diff>
+ <add sel="/aiscript/attention/actions/do_if[@value='global.$Time_PlayerStoppedControl? and (this != player.entity) and (@global.$LastPlayerShip == $object) and $object.isplayerowned']" pos="before">
+  <do_if value="global.$X4LAN_LastShips? and $object.order and $object.isclass.ship and (this != player.entity) and ($object.isplayerowned or (@global.$X4LAN_Companies.{'$' + $object.owner.id} == true))">
+   <set_value name="$x4lan_left" exact="0"/>
+   <do_all exact="global.$X4LAN_LastShips.count" counter="$x4lan_i">
+    <do_if value="global.$X4LAN_LastShips.{$x4lan_i} == $object and global.$X4LAN_TaxiWaits.{$x4lan_i} and global.$X4LAN_LeftTimes.{$x4lan_i} != null">
+     <do_if value="player.age le global.$X4LAN_LeftTimes.{$x4lan_i} + 1min">
+      <set_value name="$x4lan_left" exact="$x4lan_i"/>
+     </do_if>
+    </do_if>
+   </do_all>
+   <do_if value="$x4lan_left">
+    <do_if value="$object.dock">
+     <do_if value="$undock?">
+      <create_order object="$object" id="'DockAndWait'" immediate="true">
+       <param name="destination" value="$object.dock.container"/>
+       <param name="releasesignal" value="['playerownedship_proceed']"/>
+       <param name="showroom" value="$object.dock.isshowroom"/>
+      </create_order>
+      <debug_text text="'[X4LAN] PILOT_WAITS slot=%s ship=%s docked=1 time=%s'.[$x4lan_left, $object.idcode, player.age]"/>
+     </do_if>
+     <remove_value name="$undock"/>
+     <remove_value name="$uselaunchtubes"/>
+    </do_if>
+    <do_elseif value="$object.order.id != 'WaitForSignal' or $object.order.$releasesignal != ['playerownedship_proceed']">
+     <create_order object="$object" id="'WaitForSignal'" immediate="true">
+      <param name="releasesignal" value="['playerownedship_proceed']"/>
+      <param name="timeout" value="0s"/>
+      <param name="alignwithecliptic" value="false"/>
+     </create_order>
+     <debug_text text="'[X4LAN] PILOT_WAITS slot=%s ship=%s docked=0 time=%s'.[$x4lan_left, $object.idcode, player.age]"/>
+    </do_elseif>
+   </do_if>
+   <remove_value name="$x4lan_left"/>
+   <remove_value name="$x4lan_i"/>
+  </do_if>
+ </add>
+ <!-- The take-off itself (native_gate_player_undockwait.xml): a company's ship can be told to go on, too. -->
+ <replace sel="/aiscript/attention/actions/do_if[@value='$undock?']/create_order/param[@name='releasesignal']/@value">if ($object.isplayerowned or (@global.$X4LAN_Companies.{'$' + $object.owner.id} == true)) and not this.$skipwait? and @$object.dock.isdockingallowed then ['playerownedship_proceed'] else null</replace>
+</diff>

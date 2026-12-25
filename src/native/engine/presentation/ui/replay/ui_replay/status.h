@@ -38,6 +38,7 @@ static void uirep_status_counts(status_row *row) {
     status_i64(row, "lua", uirep_applied_lua);
     status_i64(row, "lua_errors", uirep_lua_errors);
     status_i64(row, "stale", uirep_stale);
+    status_i64(row, "ended", uirep_ended_refs); /* of them: X4 had ended the object, this PC still had it */
     if (uirep_elsewhere) { /* only with sector loading on, and each PC's own number */
         status_i64(row, "elsewhere", uirep_elsewhere);
     }

@@ -24,7 +24,7 @@
  *   native_gate_pilot_foot_bodies   on by default; this part is installed with its room change
  *   No stop reason: a door that cannot be asked about stays as X4 has it.
  *   Status: doors=installed/asks/slot_asks/opened/other_room/far in the bodies' row (pfbody_status); opened
- *   counts a trigger nobody else stood at, held by a slot's player. */
+ *   counts a trigger nobody else stood at, held by a slot's player. door_nobody= in the why row. */
 
 #include "players/on_foot/pilot_foot_doors/types.h"
 
@@ -184,9 +184,10 @@ static int pfdoor_slots_at(void *unused, void *component, void *trigger) {
     }
     return present;
 }
-/* X4's four calls land here: X4's answer, else whether a walking slot stands there. */
+/* X4's four calls land here: X4's answer, else whether a walking slot stands there. No entity: the ask of
+ * c_kept_nobody.h, where X4 found nobody. */
 static uint64_t pfdoor_present(void *unused, void *entity, void *component, void *trigger) {
-    const uint64_t answer = pfdoor_native(unused, entity, component, trigger);
+    const uint64_t answer = entity ? pfdoor_native(unused, entity, component, trigger) : 0;
     /* A booth a second player's press locked stays closed until its carry (pilot_foot_transport.h). */
     if (pfdoor_installed && pftr_door_held(component, trigger)) {
         int motion[3];
@@ -220,6 +221,7 @@ static uint64_t pfdoor_present(void *unused, void *entity, void *component, void
 
 #include "players/on_foot/pilot_foot_doors/locks.h"
 #include "players/on_foot/pilot_foot_doors/c_kept_lock.h"
+#include "players/on_foot/pilot_foot_doors/c_kept_nobody.h"
 
 /* ---- Install and restore ---- */
 
@@ -228,6 +230,7 @@ static uint64_t pfdoor_present(void *unused, void *entity, void *component, void
 static void pfdoor_install(int on) {
     if (!on) {
         pflock_install(0);
+        pfnobody_install(0);
     }
     if (on && !pfdoor_installed) {
         DWORD old, ignored;
@@ -271,6 +274,7 @@ static void pfdoor_install(int on) {
         }
         pfdoor_installed = 1;
         pflock_install(1);
+        pfnobody_install(1);
     } else if (!on && pfdoor_installed) {
         if (pview_cas(PFDOOR_PRESENT, pfdoor_patched, pfdoor_head, 5)) {
             pfdoor_installed = 0;

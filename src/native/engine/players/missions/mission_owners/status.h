@@ -192,6 +192,9 @@ static void mpp_status_changes(status_row *row) {
     status_append_i64(row, mpp_new_given);
     status_append_text(row, "/");
     status_append_i64(row, mpp_actor_noted);
+    status_i64(row, "coursemsg", mpp_course_unheard);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_course_ended);
     const LONG64 n = mpp_gone_seen;
     status_i64(row, "gone_by", n);
     for (LONG64 i = n > MPP_GONE_KEEP ? n - MPP_GONE_KEEP : 0; i < n; i++) {
@@ -222,6 +225,11 @@ static int mpp_status(char *out, size_t cap) {
     }
     if (status_fits(&row)) {
         status_i64(&row, "deeds1", mpp_notice_deeds1);
+    }
+    if (status_fits(&row)) {
+        status_uint(&row, "camera", mpp_camera_by);
+        status_append_text(&row, "/");
+        status_append_i64(&row, mpp_camera_frames);
     }
     if (status_fits(&row)) {
         status_i64(&row, "courses", mpp_active_courses);

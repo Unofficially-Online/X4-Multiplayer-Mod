@@ -6,7 +6,8 @@
 //! two camera loads hand a foreign player (rbp) no camera, so X4's own null checks skip the camera's blocks.
 //! The live stream's UI call, replayed on every client for the streamer (rdx), runs this client's UI
 //! controller and camera zoom: its controller load sends a foreign streamer past the zoom's call (its zoom
-//! set to 1).
+//! set to 1). The cinematic camera key's UI call is its twin up to the zoom's call: a second copy of the
+//! same stub, with its own counts.
 //! Every site is installed at the first tick: pilot death and pilot helm pin the functions at their arming.
 //! Three sites cross a 16-byte block (one compare-and-swap cannot hold them): all sites switch in one thread
 //! freeze, none while a frozen thread stands inside one.
@@ -31,12 +32,16 @@ pub const EXT_SITE: u32 = super::x4_needs::ext_load_site();
 pub const WATCH_SITE: u32 = super::x4_needs::watch_load_site();
 /// The live stream's UI controller load (C's hown_stream_write judges it).
 pub const STREAM_SITE: u32 = super::x4_needs::stream_load_site();
+/// The cinematic camera key's UI controller load (the same C writer, its own counts).
+pub const ACTIVATE_SITE: u32 = super::x4_needs::activate_load_site();
 /// The judged sites, in the order of the C side's hown_tele_sites: the first CALLS are reset calls.
-pub const SITES: usize = 5;
+pub const SITES: usize = 6;
 /// The reset calls among them (the handler's, the stand-up's), judged by the stub at STUB.
 pub const CALLS: usize = 2;
+/// Slot 114's camera loads after them, one stub each.
+pub const EXT_LOADS: usize = 2;
 /// Each judged site's address, in that order.
-const AT: [u32; SITES] = [SITE, STAND_SITE, EXT_SITE, WATCH_SITE, STREAM_SITE];
+const AT: [u32; SITES] = [SITE, STAND_SITE, EXT_SITE, WATCH_SITE, STREAM_SITE, ACTIVATE_SITE];
 /// Size of those two instructions.
 pub const SITE_BYTES: usize = 7;
 /// Location on the head module's near page (after the blur's stub).
@@ -53,15 +58,19 @@ pub const EXT_STUB_BYTES: usize = 62;
 pub const STREAM_STUB: u32 = 0x1c0;
 /// Bytes of the live stream's stub (C's hown_stream_write).
 pub const STREAM_STUB_BYTES: usize = 77;
+/// The cinematic camera key's copy of it (STREAM_STUB_BYTES), the page's last stub.
+pub const ACTIVATE_STUB: u32 = 0x210;
 
 /// Site i's stub on the page.
 const fn stub(i: usize) -> u32 {
     if i < CALLS {
         STUB
-    } else if i + 1 == SITES {
+    } else if i < CALLS + EXT_LOADS {
+        EXT_STUB + (i - CALLS) as u32 * EXT_STUB_STEP
+    } else if AT[i] == STREAM_SITE {
         STREAM_STUB
     } else {
-        EXT_STUB + (i - CALLS) as u32 * EXT_STUB_STEP
+        ACTIVATE_STUB
     }
 }
 
@@ -74,7 +83,9 @@ pub fn write(code: &mut CodeWriter<PAGE_BYTES>) -> bool {
         && code.copy(STUB, &bytes)
         && c_api::stream_bytes(stream.as_mut_ptr()) as usize == stream.len()
         && code.copy(STREAM_STUB, &stream)
-        && (CALLS..SITES - 1).all(|i| {
+        && c_api::activate_bytes(stream.as_mut_ptr()) as usize == stream.len()
+        && code.copy(ACTIVATE_STUB, &stream)
+        && (CALLS..CALLS + EXT_LOADS).all(|i| {
             c_api::ext_bytes((i - CALLS) as c_uint, ext.as_mut_ptr()) as usize == ext.len()
                 && code.copy(stub(i), &ext)
         })
@@ -154,7 +165,7 @@ fn switch(base: Address, from: &Sites, to: &Sites) -> Result<(), &'static CStr> 
         }
         let held = (0..SITES).find(|&i| at[i].load_plain::<[u8; SITE_BYTES]>() != from[i]);
         let result = match held {
-            Some(i) => Err([c"site", c"stand", c"ext", c"watch", c"stream"][i]),
+            Some(i) => Err([c"site", c"stand", c"ext", c"watch", c"stream", c"activate"][i]),
             None => match (0..SITES).find(|&i| !patch::write_code_checked(at[i], &to[i])) {
                 Some(i) => {
                     (0..i).for_each(|k| {
@@ -230,10 +241,12 @@ mod tests {
         let patched = site(-0x100);
         assert_eq!(&patched[5..], &[0x66, 0x90]);
         assert_eq!(SITE_BYTES, patched.len());
-        assert_eq!(AT, [0x70544a, 0x716f1f, 0x703faa, 0x704303, 0x9fb8f3]);
-        assert_eq!([stub(0), stub(1), stub(2), stub(3), stub(4)], [0x100, 0x100, 0x140, 0x180, 0x1c0]);
+        assert_eq!(AT, [0x70544a, 0x716f1f, 0x703faa, 0x704303, 0x9fb8f3, 0x9fb737]);
+        let stubs: [u32; SITES] = core::array::from_fn(stub);
+        assert_eq!(stubs, [0x100, 0x100, 0x140, 0x180, 0x1c0, 0x210]);
         assert!(STUB as usize + STUB_BYTES <= EXT_STUB as usize && EXT_STUB_BYTES <= EXT_STUB_STEP as usize);
-        assert!(stub(SITES - 2) + EXT_STUB_STEP <= STREAM_STUB);
-        assert!(STREAM_STUB as usize + STREAM_STUB_BYTES <= PAGE_BYTES);
+        assert!(stub(CALLS + EXT_LOADS - 1) + EXT_STUB_STEP <= STREAM_STUB);
+        assert!(STREAM_STUB as usize + STREAM_STUB_BYTES <= ACTIVATE_STUB as usize);
+        assert!(ACTIVATE_STUB as usize + STREAM_STUB_BYTES <= PAGE_BYTES);
     }
 }

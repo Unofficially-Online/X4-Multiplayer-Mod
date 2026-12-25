@@ -92,7 +92,7 @@ static uint64_t rid_next(unsigned char *map) {
 static int rid_again_on;
 static uint32_t rid_low_given, rid_low_room, rid_again_used, rid_again_blocks;
 /* Test only. With native_gate_again_evict, detach any remaining occupied slots from the old session.
- * Keep the old storage allocated. */
+ */
 static int rid_again_evict;
 static uint32_t rid_again_evicted;
 /* native_gate_again_foreign: this X4 made a universe without runtime IDs before (the host's capture). A head
@@ -150,6 +150,22 @@ static uint32_t rid_low_room_of(unsigned char *map, uint32_t base) {
 /* The next session's start: the slots from the base up unused and in order again; below it nothing is written,
  * the menu lives there. Refused when the menu's list ran past the base and a slot up there is used: it may be
  * the menu's. */
+/* The later banks the last session left, detached below: the two local lists take one each (rid_local_build), the others
+ * go back to X4's heap at the seal, when the map has not named them since the arm. Before, four banks of 11 MB
+ * stayed behind with every Resync. */
+static void *rid_spare[32];
+static uint32_t rid_spare_back; /* used again or freed */
+static void *rid_spare_take(void) {
+    for (unsigned b = 0; b < 32u; b++) {
+        void *bank = rid_spare[b];
+        if (bank) {
+            rid_spare[b] = NULL;
+            ++rid_spare_back;
+            return bank;
+        }
+    }
+    return NULL;
+}
 static int rid_again(unsigned char *map, uint32_t base) {
     const uint32_t menu = *(volatile uint32_t *)(map + RID_F_HEAD), last = RID_BLOCK_LAST;
     const int past = !menu || menu > base;
@@ -200,6 +216,9 @@ static int rid_again(unsigned char *map, uint32_t base) {
     }
     unsigned char *none = NULL;
     for (unsigned b = 1; b < 32u; b++) {
+        if (!rid_spare[b]) {
+            memcpy(&rid_spare[b], map + RID_F_BLOCKS + b * 8u, 8);
+        }
         memcpy(map + RID_F_BLOCKS + b * 8u, &none, 8);
     }
     for (uint32_t slot = base; slot <= last; slot++) {

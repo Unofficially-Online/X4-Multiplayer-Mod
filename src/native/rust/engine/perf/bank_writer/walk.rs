@@ -376,6 +376,8 @@ fn is_class(component: usize, class: u32) -> bool {
 /// (`player_owned`: its other pose readers touch the same map); without the hook, every call that MAY reach it
 /// (`pose_risk`, own-9's guard). PropagateCacheFlags calls made under the lock:
 pub(super) static POSE_LOCKED: AtomicU64 = AtomicU64::new(0);
+/// Calls made under the same lock for a component that turns a part by its ship's flight (`Walk::turns_a_part`).
+pub(super) static ALIGNED: AtomicU64 = AtomicU64::new(0);
 
 /// The functions `pose_risk` and `player_owned` tell apart (absolute addresses in this X4).
 #[derive(Clone, Copy)]
@@ -520,6 +522,8 @@ pub(super) struct Walk {
     local_limits: u64,
     /// Thread-local pose-locked calls counter (flushed once per drain).
     local_pose_locked: u64,
+    /// Thread-local calls under the lock for a component that turns a part by its ship's flight (flushed likewise).
+    local_aligned: u64,
     /// Children of zones this walk wrote (taken by `zones::flush`).
     pub(super) local_children: u64,
 }
@@ -557,6 +561,7 @@ impl Walk {
             local_calls: 0,
             local_limits: 0,
             local_pose_locked: 0,
+            local_aligned: 0,
             local_children: 0,
         }
     }
@@ -618,6 +623,25 @@ impl Walk {
             self.ctrl_cache[cslot] = (cvt, risky);
             risky
         }
+    }
+
+    /// X4's pass over the parts of `component` (`flags` and its dirty bits ask for them) may turn one by its ship's
+    /// flight, nearly every engine does: 0x757620 keeps the numbers of ONE ship and time for the whole game, and
+    /// 0x75e6f0 makes a block per model at its first use and frees the one it finds. Neither has a lock: X4's walk is
+    /// one thread, ours are several.
+    #[inline(always)]
+    fn turns_a_part(&mut self, component: usize, flags: u32) -> bool {
+        let view = component + n::VIEW_CACHE + self.bank as usize * n::VIEW_BANK_STRIDE;
+        if flags & n::DIRTY_ATTACHED == 0
+            || ld::<u32>(view + n::VIEW_DIRTY) & n::DIRTY_ANIMATED == 0
+            || self.cached_local_transform(ld::<usize>(component)) != self.known.positional
+            || ld::<usize>(component + n::ANIMATIONS) == 0
+        {
+            return false;
+        }
+        let model = ld::<usize>(component + n::MACRO);
+        let defaults = if model == 0 { 0 } else { ld::<usize>(model + n::MACRO_DEFAULTS) };
+        defaults != 0 && ld::<usize>(defaults + n::DEFAULTS_ALIGNED_PART) != 0
     }
 
     /// `load`, then the job's subtree.
@@ -734,6 +758,10 @@ impl Walk {
             POSE_LOCKED.fetch_add(self.local_pose_locked, Relaxed);
             self.local_pose_locked = 0;
         }
+        if self.local_aligned != 0 {
+            ALIGNED.fetch_add(self.local_aligned, Relaxed);
+            self.local_aligned = 0;
+        }
     }
 
     /// The live entry is truncated (X4's byte or our mark).
@@ -763,7 +791,7 @@ impl Walk {
     }
 
     /// X4's PropagateCacheFlags(component) from site 1 (children, `flags`) or 2 (attachments, all flags), under the
-    /// pose lock when the component may reach a player's pose.
+    /// pose lock when the component may reach a player's pose or turns a part by its ship's flight.
     #[inline]
     fn call(&mut self, component: usize, flags: u32, site: u8) {
         self.local_calls += 1;
@@ -778,8 +806,12 @@ impl Walk {
                 pcf(component, bank, all_addr);
             }
         };
+        let asked = if site == 1 { flags } else { ld::<u32>(all_addr) };
         if self.needs_pose_guard(component) {
             self.local_pose_locked += 1;
+            crate::perf::pose_guard::locked(run);
+        } else if self.turns_a_part(component, asked) {
+            self.local_aligned += 1;
             crate::perf::pose_guard::locked(run);
         } else {
             run();
@@ -1105,6 +1137,7 @@ pub(super) fn is_heavy(c: usize, bank: u32, below: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
 
     /// Known pose facts of the tests.
@@ -1341,6 +1374,101 @@ mod tests {
             ns / total_comps as f64,
             expected_calls,
         );
+    }
+
+    /// A component as `turns_a_part` reads it: class table, animations, model, the model's defaults.
+    struct Turner {
+        component: std::boxed::Box<[u64; 0x220 / 8]>,
+        _behind: (std::boxed::Box<[usize; 660]>, std::boxed::Box<[usize; 4]>, std::boxed::Box<[usize; 0x270 / 8]>),
+    }
+
+    impl Turner {
+        fn new(local: usize, part: usize) -> Self {
+            let mut table = std::boxed::Box::new([0usize; 660]);
+            table[n::LOCAL_TRANSFORM_SLOT] = local;
+            let mut defaults = std::boxed::Box::new([0usize; 0x270 / 8]);
+            defaults[n::DEFAULTS_ALIGNED_PART / 8] = part;
+            let mut model = std::boxed::Box::new([0usize; 4]);
+            model[n::MACRO_DEFAULTS / 8] = defaults.as_ptr() as usize;
+            let mut component = std::boxed::Box::new([0u64; 0x220 / 8]);
+            component[0] = table.as_ptr() as u64;
+            component[n::MACRO / 8] = model.as_ptr() as u64;
+            component[n::ANIMATIONS / 8] = 1;
+            component[(n::VIEW_CACHE + n::VIEW_DIRTY) / 8] = u64::from(n::DIRTY_ATTACHED) << 32;
+            Self { component, _behind: (table, model, defaults) }
+        }
+
+        fn at(&self) -> usize {
+            self.component.as_ptr() as usize
+        }
+    }
+
+    const POSITIONAL: usize = 0x1002;
+    static INSIDE: AtomicU64 = AtomicU64::new(0);
+    static MOST: AtomicU64 = AtomicU64::new(0);
+
+    /// X4's call, 30 ms long: how many threads were in it at once.
+    extern "C" fn slow_pcf(_: usize, _: u32, _: usize) {
+        MOST.fetch_max(INSIDE.fetch_add(1, Relaxed) + 1, Relaxed);
+        std::thread::sleep(core::time::Duration::from_millis(30));
+        INSIDE.fetch_sub(1, Relaxed);
+    }
+
+    fn turner_walk(all: &u32) -> Walk {
+        let mut res = Resolved::EMPTY;
+        res.propagate_cache_flags = slow_pcf as *const () as usize;
+        res.cache_flags_all = all as *const u32 as usize;
+        res.positional_local_transform = POSITIONAL;
+        let mut walk = Walk::for_pass(0, 1.0, &res);
+        walk.known.hooked = true;
+        walk
+    }
+
+    /// Four threads, each with its own walk, at one component: the most that were in X4's call at once, and the
+    /// calls the walks counted as locked for a turning part.
+    fn four_at_once(turner: &Turner) -> (u64, u64) {
+        MOST.store(0, Relaxed);
+        let (at, counted) = (turner.at(), AtomicU64::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    let all = u32::MAX;
+                    let mut walk = turner_walk(&all);
+                    walk.call(at, n::DIRTY_ATTACHED, 1);
+                    counted.fetch_add(walk.local_aligned, Relaxed);
+                });
+            }
+        });
+        (MOST.load(Relaxed), counted.load(Relaxed))
+    }
+
+    /// Two ships' engines on two threads shared X4's one store of a ship's flight numbers: a component that turns a
+    /// part goes through X4's call alone, every other one as before.
+    #[test]
+    fn a_component_that_turns_a_part_goes_alone() {
+        let all = u32::MAX;
+        let mut walk = turner_walk(&all);
+        let engine = Turner::new(POSITIONAL, 1);
+        let plain = Turner::new(POSITIONAL, 0);
+        let base = Turner::new(0x1001, 1);
+        assert!(walk.turns_a_part(engine.at(), n::DIRTY_ATTACHED));
+        assert!(!walk.turns_a_part(engine.at(), n::DIRTY_PARENT), "its parts were not asked for");
+        assert!(!walk.turns_a_part(plain.at(), n::DIRTY_ATTACHED), "a model without such a part");
+        assert!(!walk.turns_a_part(base.at(), n::DIRTY_ATTACHED), "no positional: X4 turns nothing");
+        let still = Turner::new(POSITIONAL, 1);
+        Address::new(still.at() + n::VIEW_CACHE + n::VIEW_DIRTY).store_plain::<u32>(0);
+        assert!(!walk.turns_a_part(still.at(), u32::MAX), "nothing dirty");
+        let stiff = Turner::new(POSITIONAL, 1);
+        Address::new(stiff.at() + n::ANIMATIONS).store_plain::<usize>(0);
+        assert!(!walk.turns_a_part(stiff.at(), u32::MAX), "no animations");
+        let bare = Turner::new(POSITIONAL, 1);
+        Address::new(bare.at() + n::MACRO).store_plain::<usize>(0);
+        assert!(!walk.turns_a_part(bare.at(), u32::MAX), "no model");
+
+        let (most, counted) = four_at_once(&plain);
+        assert!(most > 1, "without the lock the threads are in X4's call together: {most}");
+        assert_eq!(counted, 0);
+        assert_eq!(four_at_once(&engine), (1, 4));
     }
 
     /// Prove cached `Walk::needs_pose_guard` matches reference `guard_of` bit-for-bit across hooked and unhooked

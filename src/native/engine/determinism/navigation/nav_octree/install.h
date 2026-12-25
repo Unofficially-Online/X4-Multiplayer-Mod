@@ -190,6 +190,9 @@ static void noct_reset_counters(void) {
     noct_join_nwaits = 0;
     noct_join_native_records = noct_join_waited_ms = noct_join_wait_left = noct_join_shown_added = 0;
     noct_join_hold = 0;
+    noct_join_nextra = 0;
+    noct_join_sweep = 0;
+    memset(noct_join_swept, 0, sizeof(noct_join_swept));
     noct_closed = noct_busy = noct_held = noct_deferred = noct_joining = noct_drained = 0;
     noct_rows = noct_failures = 0;
     noct_pops = noct_builds = noct_deferrals = noct_join_builds = noct_free_builds = noct_build_us =

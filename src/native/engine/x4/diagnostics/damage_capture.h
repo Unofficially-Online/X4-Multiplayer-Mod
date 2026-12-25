@@ -49,7 +49,7 @@ static const unsigned dring_area_offsets[DRING_FIELDS] = {0xa8,  0xc0,  0x128, 0
                                                           0x190, 0x1b0, 0x1f8, 0x230};
 typedef struct {
     volatile LONG64 seq;
-    uint64_t tick, victim, kind_arg, time, hull[2], shield[2], changed[2];
+    uint64_t tick, victim, factor, time, hull[2], shield[2], changed[2];
     uint32_t source_vt;
     uint32_t site, thread;
     uint8_t kind, shielded;
@@ -64,7 +64,7 @@ static dring_entry dring_ring[DRING_ENTRIES];
 static dring_area dring_areas[DRING_AREAS];
 static volatile LONG64 dring_claimed, dring_area_claimed, dring_calls, dring_unread,
         dring_kept_kind[DRING_KINDS];
-typedef void (*dring_fn)(void *, void *, uint64_t, double, void *, void *);
+typedef void (*dring_fn)(void *, void *, float, double, void *, void *); /* the third: the damage's factor, xmm2 */
 static dring_fn dring_native; /* X4's ApplyDamage (tests: a stand-in) */
 static unsigned char *dring_page; /* near the image: the stub (+0) and its target word (+8) */
 static unsigned char dring_original[DRING_POINTS][5], dring_patched[DRING_POINTS][5];
@@ -214,10 +214,10 @@ static void dring_capture_area(const uint64_t *regs, uint64_t tick, uint64_t id,
 
 /* regs: the caller's r15, xmm6 (low 8 bytes), xmm7 (low 8 bytes), as dring_entry kept them; ret: the
  * site + 5. */
-static void dring_hook(void *victim, void *source, uint64_t kind, double time, void *hull_hit,
+static void dring_hook(void *victim, void *source, float factor, double time, void *hull_hit,
                        void *shield_hit, const uint64_t *regs, const unsigned char *ret) {
     if (!InterlockedCompareExchange(&dring_live, 0, 0) || !victim) {
-        dring_native(victim, source, kind, time, hull_hit, shield_hit);
+        dring_native(victim, source, factor, time, hull_hit, shield_hit);
         return;
     }
     InterlockedIncrement64(&dring_calls);
@@ -235,15 +235,17 @@ static void dring_hook(void *victim, void *source, uint64_t kind, double time, v
             dring_read(tls + 0x328, &prev, 8);
         }
     }
-    dring_native(victim, source, kind, time, hull_hit, shield_hit);
+    dring_native(victim, source, factor, time, hull_hit, shield_hit);
     dring_health(v, &hull[1], &shield[1], &changed[1], &after_shielded);
     if (hull[0] == hull[1] && shield[0] == shield[1] && changed[0] == changed[1] &&
         shielded == after_shielded) {
         return;
     }
     uint64_t id = 0;
+    uint32_t bits;
     dring_read(v + 8, &id, 8);
     memcpy(&tb, &time, 8);
+    memcpy(&bits, &factor, 4);
     const uint32_t thread = GetCurrentThreadId();
     const uint64_t tick = stats.issued;
     InterlockedIncrement64(&dring_kept_kind[kind_of < DRING_KINDS ? kind_of : 0]);
@@ -253,7 +255,7 @@ static void dring_hook(void *victim, void *source, uint64_t kind, double time, v
         InterlockedExchange64(&e->seq, 0);
         e->tick = tick;
         e->victim = id;
-        e->kind_arg = kind & 0xffffffffu;
+        e->factor = bits;
         e->time = tb;
         e->site = site ? dring_sites[site - 1].site : 0;
         e->thread = thread;
@@ -274,7 +276,7 @@ static void dring_hook(void *victim, void *source, uint64_t kind, double time, v
 /* The sites' common entry (the stub's jmp lands here; [rsp] = the site + 5, the 5th and 6th arguments
  * at rsp+0x28/+0x30): a 0x68 frame (rsp 16-aligned at the call), r15/xmm6/xmm7 kept at
  * +0x48/+0x50/+0x58, the stack arguments copied to the call's own slots, &kept and the return address
- * as the 7th and 8th; rcx, rdx, r8 and xmm3 (the four register arguments) untouched. Unwind
+ * as the 7th and 8th; rcx, rdx, xmm2 and xmm3 (the four register arguments) untouched. Unwind
  * information (.seh_proc) lets a stack walk or an exception pass through to X4's caller. */
 static void *const dring_hook_ref __attribute__((used)) = (void *)dring_hook;
 __asm__(".text\n.p2align 4\n.def dring_call_entry; .scl 3; .type 32; .endef\n"

@@ -1,11 +1,11 @@
 //! The queue editor's apply (C's queue.h): one queue event of a slot runs in the probe's frame on every client;
 //! a create's apply records the index X4 gave (an alias), and the slot's later events captured before it applied
 //! take the real index. Every client derives the same aliases from the same events.
-use x4::{Address, Ordering, Row};
+use x4::{Ordering, Row};
 
 use super::state::STATE;
 use super::types::{ARGS, PILOT_SLOTS, Q_ALIASES, Q_PENDING, QueueAlias, REF, answer};
-use super::{c_api, refs_encode, ships_check};
+use super::{c_api, natives_apply, refs_encode, ships_check};
 
 /// What a queue event did on this client (the answer of uirep_queue_run).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,8 +60,7 @@ fn word_at(data: &[u8], at: usize) -> u32 {
 /// (uirep_resolve: 1, 0, -1).
 fn resolve(reference: &[u8; REF]) -> Result<(u64, bool), ()> {
     let (runtime, check) = refs_encode::get_ref(reference);
-    let component = if runtime != 0 { c_api::component_of(runtime) } else { Address::NULL };
-    if component.is_null() {
+    if natives_apply::living(runtime).is_null() {
         return Ok((runtime, false));
     }
     if refs_encode::check_of(runtime) == check { Ok((runtime, true)) } else { Err(()) }

@@ -1,4 +1,4 @@
-/* Tempzone order (Lua): gate.tempzone_order, gate.tempzone_record, gate.tempzone_live,
+/* Tempzone order (Lua): gate.tempzone_order, gate.tempzone_record, gate.tempzone_live, gate.tempzone_near,
  * gate.tempzone_order_status and gate.tempzone_order_row (determinism/navigation/tempzone_order.h).
  * The probe (tools/dev/native_gate_probe.lua) calls them on the UI thread. core/gate.c includes this file
  * where these functions stood in the unit.
@@ -25,6 +25,11 @@ static int lua_tempzone_record(lua_State *L) {
 /* gate.tempzone_live(): native_gate_tempzone_live, right after gate.tempzone_order('order'). */
 static int lua_tempzone_live(lua_State *L) {
     p_lua_pushnumber(L, tz_live_arm());
+    return 1;
+}
+/* gate.tempzone_near(): native_gate_tempzone_near, right after gate.tempzone_order('order'). */
+static int lua_tempzone_near(lua_State *L) {
+    p_lua_pushnumber(L, tz_near_arm());
     return 1;
 }
 

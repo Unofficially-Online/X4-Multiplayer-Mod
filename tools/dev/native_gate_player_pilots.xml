@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A pilot back in the seat of a player's last ship does not free it by itself, for every player as for player 1.
+
+     When an NPC pilot takes its post (md/npc_state_machines.xml, ENTER_ai_pilot_at_post) in a ship of the player that is
+     not the player's last one, X4 sends the ship the signal 'playerownedship_proceed': nobody is waited for there. The
+     last ship is player 1's (global.$LastPlayerShip): the pilot of a player 2..N who had just got up freed the ship it
+     was to hold (native_gate_player_waiting.xml). Here a ship that is any player's last one
+     (global.$X4LAN_LastShips, native_gate_player_groups.xml) is left alone, and a company's ship is a player's ship.
+     Without the list: X4's own condition. Our own expression only, patched in memory by X4's own diff loading. -->
+<diff>
+ <replace sel="//cue[@name='ENTER_ai_pilot_at_post']/actions/do_if/do_if[@value='$NPC.isplayerowned and global.$LastPlayerShip? and @global.$LastPlayerShip != $NPC.controlled']/@value">($NPC.isplayerowned and global.$LastPlayerShip? and @global.$LastPlayerShip != $NPC.controlled and not @global.$X4LAN_LastShips.indexof.{$NPC.controlled}) or (global.$X4LAN_LastShips? and (@global.$X4LAN_Companies.{'$' + $NPC.owner.id} == true) and not global.$X4LAN_LastShips.indexof.{$NPC.controlled})</replace>
+</diff>

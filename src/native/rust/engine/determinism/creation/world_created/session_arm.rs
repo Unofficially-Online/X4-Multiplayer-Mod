@@ -154,6 +154,7 @@ pub fn load_arm() -> bool {
             return false;
         }
     }
+    crate::diagnostics::mem_count::buffer(&STATE.load);
     STATE.load_armed.store(1, Ordering::SeqCst);
     STATE.load_recording.store(1, Ordering::SeqCst);
     true

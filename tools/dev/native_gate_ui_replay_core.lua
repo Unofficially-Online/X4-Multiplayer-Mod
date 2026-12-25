@@ -1919,13 +1919,22 @@ function K.preview_menus(menus)
   end
  end
 end
--- Slot k's company faction, for the trade and the faction family: its ship's owner while that is a player company, else
--- the last company it had (mirrors native uitrade_slot_faction: selling the slot's active ship to a wharf must never turn
--- the slot into terran/boron). Kept once a step, for every slot, in the probe's frame: the same step and the same world on
+-- Slot k's company faction, for the trade and the faction family. It is settled in the step in which the slot's ship first
+-- has the owner the session's plan names for the slot (p.company_of): from then on neither a ship it sells nor one it gives
+-- to another player nor one it is given changes it (25 Dec: giving away the ship one had flown last gave the giver the
+-- receiver's windows and money). Before that, and without a plan: its ship's owner while that is a player company, else the
+-- last company it had (mirrors native uitrade_slot_faction: selling the slot's active ship to a wharf must never turn the
+-- slot into terran/boron). Kept once a step, for every slot, in the probe's frame: the same step and the same world on
 -- every PC. A read from a PC's own menus keeps nothing: there the slot's own faction may stand in the player faction's place.
+function K.company_of(plan)
+ if type(plan)~='table' or plan.mode~='factions' or type(plan.slots)~='table' then return nil end
+ return function(slot) local s=plan.slots[slot];return type(s)=='table' and s.faction or nil end
+end
 function K.companies(p)
- local gate,env,kept=p.gate,p.env,{}
- local R={kept=kept}
+ local gate,env,kept,settled=p.gate,p.env,{},{}
+ local R={kept=kept,settled=settled}
+ -- A new world: the gate forgets what the world before it settled.
+ for slot=1,p.company_of and gate.ui_trade_company and p.slots or 0 do gate.ui_trade_company(slot,'') end
  function R.slot_ship(slot) for d,s in pairs(p.slot_ships()) do if s==slot then return d end end end
  function R.faction_of(decimal)
   if not decimal then return nil end
@@ -1933,16 +1942,46 @@ function K.companies(p)
   return ok and type(owner)=='string' and owner or nil
  end
  function R.is_company(id) return type(id)=='string' and (id=='player' or id:match('^x4lan_player%d+$')~=nil) end
+ local function viewed() return gate.faction_present_open~=nil and gate.faction_present_open()==1 end
+ -- Settled only when the gate has it too (1); a gate that refuses (0) is asked again in the next step, one without the
+ -- question (native Linux) leaves it to these scripts ('none').
+ local refused={}
+ local function settle(slot,id)
+  if not (p.company_of and p.company_of(slot)==id) then return nil end
+  kept[slot]=id
+  local native=gate.ui_trade_company and gate.ui_trade_company(slot,id) or 'none'
+  settled[slot]=native~=0 or nil
+  if native~=0 then return native end
+  if refused[slot] then return nil end
+  refused[slot]=true
+  return 0
+ end
+ -- The company slot k plays for whatever they fly: nil before it is settled, and in one shared company.
+ function R.settled_faction(slot) return settled[slot] and R.slot_faction(slot) or nil end
  function R.slot_faction(slot)
+  if settled[slot] then
+   -- in a PC's own menus its own company and X4's player faction have changed places (players/factions/faction_present.h)
+   local id,mine=kept[slot],kept[p.own_slot]
+   if not (mine and viewed()) then return id end
+   return id==mine and 'player' or id=='player' and mine or id
+  end
   local faction=R.faction_of(R.slot_ship(slot))
   if R.is_company(faction) then return faction end
   return kept[slot] or faction
  end
  function R.keep()
-  if (gate.faction_present_open and gate.faction_present_open()==1) or (gate.ui_replay_local and gate.ui_replay_local()==1) then return end
+  if viewed() or (gate.ui_replay_local and gate.ui_replay_local()==1) then return end
+  local function seen(slot,faction)
+   if settled[slot] then return end
+   kept[slot]=faction
+   local native=settle(slot,faction)
+   if native then p.log('SLOT_COMPANY slot='..slot..' company='..faction..' native='..tostring(native)) end
+  end
+  -- X4's own player is of X4's player faction from the start, with a ship or without one (they gave their only ship away)
+  if p.company_of and p.company_of(1)=='player' then seen(1,'player') end
   for decimal,slot in pairs(p.slot_ships()) do
    local faction=R.faction_of(decimal)
-   if R.is_company(faction) then kept[slot]=faction end
+   if R.is_company(faction) then seen(slot,faction) end
   end
  end
  -- For a joiner (the join package's 'slot_company'): 'v1|' and slot:company, by slot. The joiner has not seen a ship that
@@ -1960,7 +1999,7 @@ function K.companies(p)
    local slot,id=part:match('^(%d+):([%w_]+)$')
    assert(slot and R.is_company(id),'slot company join state')
    kept[tonumber(slot)]=id
-   local native=gate.ui_trade_company and gate.ui_trade_company(tonumber(slot),id) or 0
+   local native=settle(tonumber(slot),id) or not p.company_of and gate.ui_trade_company and gate.ui_trade_company(tonumber(slot),id) or 'none'
    p.log('SLOT_COMPANY_JOINED slot='..slot..' company='..id..' native='..tostring(native))
   end
  end
@@ -3191,6 +3230,22 @@ function K.session(p)
  -- 8 s after its start (live 9 Dec, 0.26.5-pre4: accepted, paid 10 s later). Named the tick before, the manager's
  -- space change (its stock 1 ms delay) runs before the selection's missions (50 ms to 4 s after the signal), as for player
  -- 1, whose own sector change reaches the manager at once. Stateless: the same ticks on every client and for a joiner.
+ -- What each player has set for "my ship waits for me" (1) and "my ships wait for me" (2), added up, by the player's
+ -- number, 8 long; nil when all wait (X4's default: nothing to name). From the gate's own table of the settings, the same
+ -- on every client at a step (player_settings.h, the row PLAYER_SETTINGS_STATE); a player without values of its own (one
+ -- faction for all) has player 1's, as X4 reads them.
+ function S.ship_waits()
+  local state=gate.player_settings_state and gate.player_settings_state()
+  if not state then return nil end
+  local own={}
+  for k,ships,taxi in state:gmatch('slot=(%d+) wait=(%d)/(%d)') do own[tonumber(k)]=tonumber(taxi)+2*tonumber(ships) end
+  local out,off={},false
+  for k=1,8 do
+   out[k]=own[k] or own[1] or 3
+   if k>1 and k<=p.slots and out[k]~=3 then off=true end
+  end
+  return off and out or nil
+ end
  function S.player_groups(tick)
   local g=p.groups
   local arrival=S.room_arrival
@@ -3205,10 +3260,10 @@ function K.session(p)
    for k=2,p.slots do if S.slot_offers_due(tick+1,k) then scheduled=true;break end end
   end
   if not scheduled and not arrival then return end
-  local list={}
+  local list,numbers={},{}
   for k=1,p.slots do
    local id=g.player(k)
-   if id then list[#list+1]=id end
+   if id then list[#list+1]=id;numbers[#numbers+1]=k end
   end
   if #list==0 then return end
   S.replaying=true;gate.ui_replay_bypass(1)
@@ -3218,6 +3273,12 @@ function K.session(p)
   -- A walking slot just arrived. Refresh the stock interior script before the first walking update.
   -- Keep other scripts on their existing schedule. A regular naming already covers this arrival.
   local ok,why
+  -- the players' numbers, when one of them left or has not come yet (what the scripts keep by a player's number)
+  if scheduled and numbers[#numbers]~=#numbers then
+   pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Slots',numbers)
+  end
+  local waits=scheduled and S.ship_waits()
+  if waits then pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Waits',waits) end
   if scheduled then ok,why=pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Players',list)
   else ok,why=pcall(env.AddUITriggeredEvent,'X4LAN_PlayerGroups','Arrival',list) end
   gate.ui_replay_bypass(0);S.replaying=false
@@ -4252,7 +4313,7 @@ end
 -- read; per slot), so in the canonical frame client k's toggle read slot 1's autopilot (off), took the start branch for
 -- slot 1's player and answered false before any capture: player k's autopilot stayed on. The docked menu's button and
 -- the map's Shift+A (C.ToggleAutoPilot(false)) run in client k's presentation scope and stop slot k's (live, rk16).
-K.SCOPED={walk_route=true,walk_to=true,crew_board=true,dock_look=true,room_changed=true,room_mark=true,person_look=true,part_press=true,walk_trail=true,interact_do=true,interact_n=true,picker_pick=true,view_alive=true,tp_why=true,body_at=true,obj_dist=true,body_look=true,body_here=true,body_tree=true,body_census=true,interact_on=true,interact_rows=true,interact_click=true,company_look=true,fleet_look=true,build_look=true,account=true,ap_toggle=true,seat_take=true,hud_weapons=true,cover_ui=true,cover_button=true,stance_set=true,place=true,suit_to=true,dock_named=true,panel_find=true,hack_yes=true,inv_total=true,trader_pick=true,trader_look=true,itemtrader_buy=true,itemtrader_sell=true,suit_launcher=true,suit_weapon=true,bombs_look=true,foot_where=true,transport_list=true,transport_to=true,transport_named=true,target_slot=true,target_obj=true,target_none=true,target_home=true,dock_home=true,suit_home=true,guidance_slot=true,guidance_end=true,guidance_set=true,guidance_look=true,guidance_pos=true,guidance_asteroid=true,course_look=true,inv_read=true,inv_drop=true,inv_research_seen=true,inv_research_hqs=true,toplevel_tab=true,menu_back=true,escort_colour=true,escort_select=true,escort_map=true,aim_look=true,crosshair_look=true,highway_legs=true,seat_look=true,seat_menu=true,transport_aboard=true,goto_ship=true,getup_menu=true,suit_kit=true,inv_kit=true}
+K.SCOPED={mouse_at=true,walk_route=true,walk_to=true,crew_board=true,dock_look=true,room_changed=true,room_mark=true,person_look=true,part_press=true,walk_trail=true,interact_do=true,interact_n=true,picker_pick=true,view_alive=true,tp_why=true,body_at=true,obj_dist=true,body_look=true,body_here=true,body_tree=true,body_census=true,interact_on=true,interact_rows=true,interact_click=true,company_look=true,fleet_look=true,build_look=true,account=true,ap_toggle=true,seat_take=true,hud_weapons=true,cover_ui=true,cover_button=true,stance_set=true,place=true,suit_to=true,dock_named=true,panel_find=true,hack_yes=true,inv_total=true,trader_pick=true,trader_look=true,itemtrader_buy=true,itemtrader_sell=true,suit_launcher=true,suit_weapon=true,bombs_look=true,foot_where=true,transport_list=true,transport_to=true,transport_named=true,target_slot=true,target_obj=true,target_none=true,target_home=true,dock_home=true,suit_home=true,guidance_slot=true,guidance_end=true,guidance_set=true,guidance_look=true,guidance_pos=true,guidance_asteroid=true,course_look=true,inv_read=true,inv_drop=true,inv_research_seen=true,inv_research_hqs=true,toplevel_tab=true,menu_back=true,escort_colour=true,escort_select=true,escort_map=true,aim_look=true,crosshair_look=true,highway_legs=true,seat_look=true,seat_menu=true,transport_aboard=true,goto_ship=true,getup_menu=true,suit_kit=true,inv_kit=true}
 -- The factions company_look reads its relations to (an own company's relations come from its own start).
 K.COMPANY_FACTIONS={'argon','antigone','hatikvah','teladi','ministry','paranid','holyorder','alliance','split','freesplit','terran','pioneers','boron','scaleplate','xenon','khaak'}
 -- own_look reads this client's player as its own screens show it: in the probe's canonical frame X4's player is slot
@@ -4341,6 +4402,41 @@ K.SCOPED.person_look=true
 -- the ship's own sector first, then any. Returns its Lua ID and whether it is in that sector, or nil.
 -- The teleport tests' target (tele-4, 13 Dec): a slot or saved ID as tools.ship_id, or 'station': the player
 -- faction's station nearest slot 1's ship (the station_ready fixture's; the same answer on every client).
+function K.mouse_at(tools,button,a,b,n)
+ if button~='left' then return string.format('mouse=%s x=%.4f y=%.4f n=%d',button,a,b,n or 1) end
+ local menu,H=tools.menu('InteractMenu'),tools.env.Helper
+ if not menu or type(menu.actions)~='table' then return 'mouse=none no_menu' end
+ local script
+ for _,list in pairs(menu.actions) do
+  for _,entry in ipairs(list) do
+   if entry.type==a and tostring(entry.text):find(b,1,true) and not script then script=entry.script end
+  end
+ end
+ if not script then return 'mouse=none no_entry' end
+ for _,w in ipairs(menu.frame and menu.frame.content or {}) do
+  if w.type=='table' then
+   local num=function(v) return tonumber(v) or 0 end
+   local top,group,fixed=num((tools.env.GetTopRow or function() return 1 end)(w.id)),0,0
+   local x=num(menu.frame.properties.x)+num(w.properties.x)+num(w.properties.width)/2
+   local y=num(menu.frame.properties.y)+num(w.properties.y)
+   for i,row in ipairs(w.rows) do
+    local p=row.properties or {}
+    if p.fixed then fixed=i end
+    if p.fixed or i>=math.max(top,1)+fixed then
+     if (row.group or 0)~=group then
+      y=y+((group~=0) and num(H.standardContainerOffset) or 0)+((row.group or 0)~=0 and num(H.standardContainerOffset) or 0);group=row.group or 0
+     end
+     local h=num(row:getHeight())
+     local cell=row[1]
+     if cell and cell.handlers and cell.handlers.onClick==script then
+      return string.format('mouse=left x=%.4f y=%.4f row=%d',x/H.viewWidth,(y+num(p.paddingTop)+h/2)/H.viewHeight,i)
+     end
+     y=y+h+num(p.paddingTop)+num(p.paddingBottom)+(p.borderBelow~=false and num(H.borderSize) or 0)
+    end
+   end
+  end
+ end
+ return 'mouse=none no_row' end
 function K.tp_target(tools,ref)
  local start=type(ref)=='string' and tonumber(ref:match('^start:(%d+)$'))
  if start then           -- the ship slot K flew when first asked (the fixture asks before anyone moves)
@@ -7096,7 +7192,7 @@ end
 --    (RemoveItemFromConstructionMap2 on the menu's entry: the last one, or the first), unconfirmed until sb_confirm.
 --  {tick,'sb_tasks'}: read only: the plot's station's build tasks, in progress and queued (ID, faction, queue position,
 --    missing resources), as the stock menus read them.
-K.SB_OPS={sb_settle=true,sb_kit=true,sb_plot=true,sb_licence=true,sb_open=true,sb_load=true,sb_confirm=true,sb_estimate=true,sb_assign=true,sb_select=true,
+K.SB_OPS={sb_settle=true,sb_kit=true,sb_plot=true,sb_licence=true,sb_use=true,sb_open=true,sb_load=true,sb_confirm=true,sb_estimate=true,sb_assign=true,sb_select=true,
  sb_price=true,sb_trade=true,sb_slide=true,sb_trade_confirm=true,sb_trade_close=true,sb_look=true,sb_trade_look=true,sb_storage=true,
  sb_bigplan=true,sb_planned_all=true,sb_edit=true,sb_tasks=true}
 K.SB_TRY_CALLS=12   -- sb_plot's reads (a poll step, one every 10 ticks) before it places the plot on the next side
@@ -7259,6 +7355,14 @@ function K.sb_op(e,tools)
     parts[#parts+1]=(progress and 'building=' or 'queued=')..n..(#rows>0 and ':'..table.concat(rows,',') or '')
    end
    return 'tasks '..table.concat(parts,' ') end end
+ -- {tick,'sb_use',STATION}: the ops below work on this standing station of the player's (a saved ID), not on a new plot
+ if op=='sb_use' then return function()
+   local b=tools.build
+   if type(b)~='table' or type(b.session)~='table' then return 'no_build_core' end
+   b.session.plots=type(b.session.plots)=='table' and b.session.plots or {}
+   b.session.plots[tools.own_slot or 1]=K.sb_digits(tools.ship_id(e[3]))
+   local plot=K.sb_plot_of(tools)
+   return 'station='..tostring(plot)..' owned='..tostring(env.GetComponentData(env.ConvertStringToLuaID(plot),'isplayerowned') and true or false) end end
  if op=='sb_open' then return function()
    local plot=K.sb_plot_of(tools)
    if not plot then return 'no_plot' end
@@ -7888,13 +7992,14 @@ function K.script(plan,start,tools)
     return table.concat(parts,' ') end
   --  {tick,'station_ready',SLOT[,EAST]}: a standing, producing station of the player faction with a manager and an
   --    account below that slot's ship (EAST metres aside), an Argon construction vessel to hire and a freighter of
-  --    the player's near it (cue StationReady).
+  --    the player's near it (cue StationReady). {tick,'station_ready',SLOT,EAST,'hq'}: that station is the owner's
+  --    headquarters instead, without money; ...,'sub'}: its freighter trades for it (the station's subordinate).
   --  {tick,'station_owner',SAVED_STATION,SLOT}: test only: that station belongs to SLOT's ship's owner from now on (the player
   --    faction in coop, the slot's company in factions mode; cue StationOwner), relayed as the UI event it is.
   elseif op=='station_owner' then call=function()
     tools.env.AddUITriggeredEvent('X4LAN_UiReplay','StationOwner',{station=tools.saved_lua(e[3]),ship=tools.slot_lua(e[4])});return 'lua' end
   elseif op=='station_ready' then call=function()
-    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','StationReady',{ship=tools.slot_lua(e[3]),east=e[4] or 0});return 'lua' end
+    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','StationReady',{ship=tools.slot_lua(e[3]),east=e[4] or 0,hq=(e[5]=='hq') and 1 or 0,sub=(e[5]=='sub') and 1 or 0});return 'lua' end
   -- Player Information's Account Management (menu_playerinfo mode 'accounts'; 4 Dec, action test empire), in the open
   -- PlayerInfoMenu of this client, on the player station nearest this client's player's ship (K.own_station: one in its
   -- own sector first), as a person's slider and buttons:
@@ -7947,7 +8052,7 @@ function K.script(plan,start,tools)
     local env=tools.env
     local okship,ship=pcall(tools.slot_lua,tools.own_slot)
     local owner=okship and ship and env.GetComponentData(ship,'owner') or nil
-    local station=K.own_station(tools,owner)
+    local station=e[5] and env.ConvertStringToLuaID(K.sb_digits(tools.ship_id(e[5]))) or K.own_station(tools,owner)   -- e[5]: this one (a saved ID)
     if not station then return 'no_station owner='..tostring(owner) end
     local where=tostring(e[3])
     local build,map=(where=='build' or where=='mapbuild'),where:sub(1,3)=='map'
@@ -9102,12 +9207,17 @@ function K.script(plan,start,tools)
     end
     return 'shown='..(#names>0 and table.concat(names,',') or 'none')..' ' end
   -- {tick,'map_focus',K}: this client's open map focuses slot K's ship, as a double-click on it in the map or in its object
-  -- list does (menu_map.lua: C.SetFocusMapComponent(holomap, component, true)): the map then follows that ship.
+  -- list does (menu_map.lua: C.SetFocusMapComponent(holomap, component, true)): the map then follows that ship. K may be
+  -- any object an interact_do takes (a saved ID, 'start:K').
   elseif op=='map_focus' then call=function()
     local menu=tools.menu('MapMenu')
     if not (menu and menu.holomap and menu.holomap~=0) then return 'no_map' end
-    tools.C.SetFocusMapComponent(menu.holomap,tools.slot_id(e[3]),true)
+    tools.C.SetFocusMapComponent(menu.holomap,type(e[3])=='number' and tools.slot_id(e[3]) or K.tp_target(tools,e[3]),true)
     return 'focused' end
+  -- {tick,'mouse_at','right'|'move'|'wheel',FX,FY[,N]} / {tick,'mouse_at','left',TYPE,TEXT}: read only, for a click by a
+  -- real pointer: the place on this client's screen as fractions of it. 'left': the middle of the open interact menu's row
+  -- whose entry is of TYPE and holds TEXT. A tool outside the game reads the row and does it; the game itself does nothing.
+  elseif op=='mouse_at' then call=function() return K.mouse_at(tools,e[3],e[4],e[5],e[6]) end
   -- {tick,'hint_look'}: read only: X4's help text queue on this client (helptext.lua's __CORE_HELPTEXT_QUEUE): how many
   -- hints wait, and the one in front (its text id, duration, the start of its text); 'none': no hint on the screen.
   elseif op=='hint_look' then call=function()
@@ -9241,7 +9351,8 @@ function K.script(plan,start,tools)
      end
     end
     return 'rows='..rows..' greyed='..greyed..(#parts>0 and ' '..table.concat(parts,',') or '') end
-  --  {tick,'interact_do',SHIP,TYPE}: interact_on SHIP and, in the same call, the first entry of TYPE run by its own handler
+  --  {tick,'interact_do',SHIP,TYPE[,TEXT[,N]]}: interact_on SHIP and, in the same call, the first entry of TYPE (whose text
+  --    holds TEXT; the Nth of them) run by its own handler
   --    (the stock menu closes itself once the mouse is outside its box, which a test's cursor is: a person clicks inside).
   --    'opened rows=N <type>:open|off|grey clicked' or '... none'.
   elseif op=='interact_do' then call=function()
@@ -9251,11 +9362,14 @@ function K.script(plan,start,tools)
     if not ok then return 'failed '..tostring(why) end
     local menu=tools.menu('InteractMenu')
     if not menu or type(menu.actions)~='table' then return 'no_menu' end
-    local rows,found=0,nil
+    local rows,found,left=0,nil,e[6] or 1
     for _,list in pairs(menu.actions) do
      for _,entry in ipairs(list) do
       rows=rows+1
-      if not found and entry.type==e[4] and type(entry.script)=='function' then found=entry end
+      if not found and entry.type==e[4] and type(entry.script)=='function' and (e[5]==nil or tostring(entry.text):find(e[5],1,true)) then
+       left=left-1
+       if left==0 then found=entry end
+      end
      end
     end
     if not found then return 'opened rows='..rows..' '..tostring(e[4])..':none' end
@@ -9793,8 +9907,9 @@ function K.script(plan,start,tools)
     else ok,why=tr.give_money(e[3],e[4]) end
     return ok and 'sent' or 'refused why='..tostring(why) end
   -- Read only, scoped (K.SCOPED): {tick,'transfer_look'}: this client's own company as its menus read it (its faction
-  -- view: its company is 'player'): money (the account), ships and stations (X4's own counts). The transfer scenarios'
-  -- own-window read (company_look's name is taken twice in some trees).
+  -- view: its company is 'player'): money (the account), ships and stations (X4's own counts), given: the players whose
+  -- last flown ship is another player's company's now (gate.ui_trade_given; '-' none). The transfer scenarios' own-window
+  -- read (company_look's name is taken twice in some trees).
   elseif op=='transfer_look' then call=function()
     for _,decl in ipairs({'uint32_t GetNumAllFactionShips(const char* factionid);','uint32_t GetNumAllFactionStations(const char* factionid);'}) do
       pcall(tools.ffi.cdef,decl)
@@ -9802,25 +9917,30 @@ function K.script(plan,start,tools)
     local function try(f) local ok,v=pcall(f);return ok and tostring(v) or 'err' end
     return 'money='..try(function() return string.format('%.0f',tonumber(tools.env.GetPlayerMoney())) end)..
       ' ships='..try(function() return tonumber(tools.C.GetNumAllFactionShips('player')) end)..
-      ' stations='..try(function() return #(tools.env.GetContainedStationsByOwner('player',nil,true) or {}) end) end
+      ' stations='..try(function() return #(tools.env.GetContainedStationsByOwner('player',nil,true) or {}) end)..
+      ' given='..try(function()
+        local gone={}
+        for k=1,tools.slots do if tools.gate.ui_trade_given(k)==1 then gone[#gone+1]=k end end
+        return #gone>0 and table.concat(gone,',') or '-' end) end
   -- Read only, not scoped: {tick,'owner_ships',FACTION}: X4's own count of that faction's ships (the registry the
   -- property list reads), beside the scoped company_look's ships= (a gift's receiver: does its list hold the ship).
   elseif op=='owner_ships' then call=function()
     pcall(tools.ffi.cdef,'uint32_t GetNumAllFactionShips(const char* factionid);')
     return 'faction='..tostring(e[3])..' ships='..tostring(tonumber(tools.C.GetNumAllFactionShips(e[3]))) end
   -- {tick,'give_station',TO,WHICH}: the station's right click 'Give to <player>' confirmed, on a station of this
-  -- player's company: WHICH 'first' = the first by ID code that is not the headquarters, 'hq' = the headquarters (its
-  -- gift is refused at the apply). 'sent code=..' or why not.
+  -- player's company: WHICH 'first' = the oldest (lowest component ID), 'hq' = the newest: the fixture's headquarters,
+  -- made after the station to give (station_ready ... 'hq'; Lua has no headquarters key: MD's apply decides and
+  -- refuses it). 'sent code=..' or why not.
   elseif op=='give_station' then call=function()
     local tr=X4LAN_TRANSFER
     if type(tr)~='table' or not tr.company then return 'off' end
     local list={}
     for _,st in ipairs(tools.env.GetContainedStationsByOwner(tr.company(),nil,true) or {}) do
-     local code,hq=tools.env.GetComponentData(st,'idcode','isheadquarters')
-     if (e[4]=='hq')==(hq and true or false) then list[#list+1]={code=tostring(code),st=st} end
+     local id=tonumber((tostring(tools.env.ConvertIDTo64Bit(st)):gsub('ULL$',''))) or 0
+     list[#list+1]={code=tostring(tools.env.GetComponentData(st,'idcode')),st=st,id=id}
     end
-    table.sort(list,function(x,y) return x.code<y.code end)
-    if not list[1] then return 'nobody' end
+    if e[4]=='hq' then table.sort(list,function(x,y) return x.id>y.id end) else table.sort(list,function(x,y) return x.id<y.id end) end
+    if not list[1] or (e[4]=='hq' and not list[2]) then return 'nobody' end
     local ok,why=tr.give_station(list[1].st,e[3])
     return (ok and 'sent' or 'refused why='..tostring(why))..' code='..list[1].code end
   -- {tick,'give_crew',FROM,TO_SHIP,TO,COUNT}: the crew transfer page's Confirm between this player's ship FROM and
@@ -9831,7 +9951,8 @@ function K.script(plan,start,tools)
     if type(tr)~='table' then return 'off' end
     local people,seeds={},{}
     for _,p in ipairs(tools.ship_people(e[3])) do
-     if #people<e[6] and (p.role=='service' or p.role=='marine') then
+     local fits=type(p.name)=='string' and #p.name<=((X4LAN_TRANSFER_CORE or {}).NAME_MAX or 32)   -- a longer name is refused
+     if #people<e[6] and (p.role=='service' or p.role=='marine') and fits then
       people[#people+1]={name=p.name,role=p.role};seeds[#seeds+1]=p.role..':'..(tostring(p.seed):gsub('ULL$',''))
      end
     end
@@ -10548,9 +10669,12 @@ function K.script(plan,start,tools)
   -- Test only (MD OwnLike, canonical): {tick,'own_slot',SHIP,SLOT}: that saved ship becomes the company of slot SLOT's ship
   -- with its pilot and crew (own companies: that player's own faction x4lan_player<k>; coop: the player faction). The fleet
   -- fixture (native_gate_ui_replay_fleet) hands every listed ship to `player`, slot 1's company in factions mode, where the
-  -- trade family and the others refuse an order of slot 2..N on it (not_owner, on every client alike).
+  -- trade family and the others refuse an order of slot 2..N on it (not_owner, on every client alike). SLOT a saved ID: it
+  -- goes over to that ship's faction (a pattern that is in space: X4 refuses one held in reserve), so a player stands in or
+  -- beside a ship that is not theirs.
   elseif op=='own_slot' then call=function()
-    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','OwnLike',{ship=tools.saved_lua(e[3]),like=tools.slot_lua(e[4])})
+    local like=type(e[4])=='string' and tools.saved_lua(e[4]) or tools.slot_lua(e[4])
+    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','OwnLike',{ship=tools.saved_lua(e[3]),like=like})
     return 'lua' end
   -- Test only (MD OwnLike, canonical): {tick,'own_named',NAME,SLOT}: the ship of that name (ownerless or the player's: a
   -- Timelines reward copy, X4LAN_TimelinesP<k>) becomes the company of slot SLOT's ship, as a claim makes it (bug-research-1).
@@ -12132,7 +12256,8 @@ function T.attach(S,p,refuse)
   local other=p.slot_ships()[id]
   if other and other~=slot then return 'slot_ship' end
   local mine=slot_ship(slot)
-  if not mine then return 'no_ship' end
+  -- a player without a ship (given away, not in another one yet) still has their company and its money
+  if not mine and not S.companies.settled_faction(slot) then return 'no_ship' end
   local faction=slot_faction(slot)
   if not faction or faction_of(id)~=faction then return 'not_owner' end
   -- A ship a player holds a post on (flies it) trades through the trade computer only (docked, immediate): it takes no
@@ -12208,7 +12333,7 @@ function T.attach(S,p,refuse)
   local faction=slot_faction(own)
   if not faction or faction=='player' then return nil end
   if not view_logged then view_logged=true;log('UI_TRADE_VIEW slot='..own..' faction='..tostring(faction)) end
-  return ship,faction
+  return ship or '',faction   -- '': no ship now, their company's money all the same
  end
  if stock.GetPlayerMoney then
   env.GetPlayerMoney=function(...)
@@ -12220,7 +12345,7 @@ function T.attach(S,p,refuse)
   env.GetTradeShipList=function(...)
    local list=stock.GetTradeShipList(...)
    local ship,faction=view()
-   if ship and faction and faction_of(ship)==faction and type(list)=='table' then
+   if ship and ship~='' and faction and faction_of(ship)==faction and type(list)=='table' then
     for _,entry in ipairs(trade_items(list)) do if T.id_text(env,entry.shipid)==ship then return list end end
     list[#list+1]={shipid=env.ConvertStringToLuaID(ship)};R.view=R.view+1
    end
@@ -12748,8 +12873,7 @@ function F.attach(S,p)
  -- nil when slot `slot` may change `subject` (a decimal runtime ID, '' none, 'gone': the native run skips it); else why. The
  -- same on every client: the world is.
  function R.authority(slot,subject,name)
-  local mine=slot_ship(slot)
-  if not mine then return 'no_ship' end
+  if not slot_ship(slot) and not S.companies.settled_faction(slot) then return 'no_ship' end   -- as the trade family's
   if subject=='' or subject=='gone' then return nil end
   local other=p.slot_ships()[subject]
   if other and other~=slot then return 'slot_ship' end

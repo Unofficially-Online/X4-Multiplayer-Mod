@@ -2,6 +2,10 @@
  * save of ours (double and float callers, told apart by return address) and the stand-ins tests set. Included by
  * session/join/join_precise.h at this spot, and at the end of join_precise/rust.h. */
 
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+extern void x4nones_asked(uint32_t call); /* rust determinism/attention/none_saved: counted, for its status row */
+extern void x4nones_guard(uint32_t in, uint32_t open); /* the same: X4's calls that come to the hook, and that do not */
+#endif
 typedef void *(*join_fmt_fn)(void *, double, unsigned);
 static void *join_fmt_native(void *out, double v, unsigned precision) {
     return ((join_fmt_fn)(void *)(X4P(JOIN_FMT_ENTRY)))(out, v, precision);
@@ -22,13 +26,17 @@ static int join_fmtf_caller(uintptr_t ret) {
     return 0;
 }
 /* A number that is none (infinite, or not a number) has no digits: X4's formatter throws at it, nobody catches
- * that, and every PC's X4 ends in the same save. It is written as 0 and counted. */
+ * that, and every PC's X4 ends in the same save. It is written as 0 and counted. (READ in X4: it throws at an infinite
+ * one only and writes 'nan' for the other, which says nothing either.) */
 static double join_fmt_number(double v, uintptr_t ret) {
     if (isfinite(v)) {
         return v;
     }
-    InterlockedExchange(&join_fmt_none_call, (LONG)(ret - (uintptr_t)image));
+    InterlockedExchange(&join_fmt_none_call, (LONG)(X4R(ret)));
     InterlockedIncrement64(&join_fmt_none);
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    x4nones_asked((uint32_t)(X4R(ret)));
+#endif
     return 0.0;
 }
 static __attribute__((noinline)) void *join_fmt_hook(void *out, double v, unsigned precision) {

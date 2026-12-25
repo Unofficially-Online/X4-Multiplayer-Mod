@@ -1,31 +1,34 @@
 /* players/slots/pilot_join.h, the joiner's side: the package's pilot_players text (live w1q, slot 2 built, slot 3 absent). */
 static void test_pilot_join_players(void) {
     const char *w1q =
-            "v1/m6|2:16467c-16467e,16469c-16469d,16469d-1646ae;16467c:8001273562e1e15e:127,16467d:800127c8e4f05e6e:127,16469c:0:0|3:none";
+            "v2/m6|2:0-2,2-3,3-14;16467c:8001273562e1e15e:127,16467d:800127c8e4f05e6e:127,16469c:0:0|3:none";
     assert(pjoin_parse_players(w1q) && pjoin_rx_mask == 2 && pjoin_rx_slots == 6);
     const pjoin_slot_rx *r = &pjoin_rx[2];
     assert(r->n == 3 && r->listed && r->ids[0] == 0x16467cull && r->ids[1] == 0x16467dull &&
            r->ids[2] == 0x16469cull);
     assert(r->created[0] == 0x8001273562e1e15eull && r->created[1] == 0x800127c8e4f05e6eull &&
            !r->created[2] && r->tick[0] == 0x127 && !r->tick[2]);
-    assert(r->range[PJOIN_CONNECT][0] == 0x16469d && r->range[PJOIN_CONNECT][1] == 0x1646ae &&
+    assert(r->range[PJOIN_CONNECT][0] == 3 && r->range[PJOIN_CONNECT][1] == 0x14 &&
            !pjoin_rx[3].listed);
-    /* A generation in the ID's top bits: the slot part must still follow the ranges. */
-    assert(pjoin_parse_players("v1/m2|2:10-11,20-21,0-0;20000010:0:0,20000020:0:0") &&
-           pjoin_rx[2].ids[0] == 0x20000010ull);
+    /* Numbers of a list with freed slots at its front: a generation in the top bits, and in no order. */
+    assert(pjoin_parse_players("v2/m2|2:0-2,2-3,3-3;20000020:0:0,10:0:0,4000000f:0:0") &&
+           pjoin_rx[2].ids[0] == 0x20000020ull && pjoin_rx[2].ids[1] == 0x10u &&
+           pjoin_rx[2].ids[2] == 0x4000000full);
     /* Refusals, each named. */
     static const struct {
         const char *text, *why;
-    } bad[] = {{"v2/m6|2:none", "players_head"},
-               {"v1/m7", "players_head"},
-               {"v1/m4|2:none", "players_slot"},
-               {"v1/m6|5:none", "players_slot"},
-               {"v1/m6|2:10-11,20-21", "players_range"},
-               {"v1/m6|2:10-11,20-21,0-0;10:0:0", "players_order"},
-               {"v1/m6|2:10-11,20-21,0-0;10:0:0,21:0:0", "players_order"},
-               {"v1/m6|2:10-11,20-21,0-0;10:0:0,20:0:0,30:0:0", "players_count"},
-               {"v1/m6|2:10-11,20-21,0-0;10:0:0,zz", "players_ids"},
-               {"v1/m6|2:0-0,0-0,0-0", "players_count"}};
+    } bad[] = {{"v1/m6|2:none", "players_head"},
+               {"v2/m7", "players_head"},
+               {"v2/m4|2:none", "players_slot"},
+               {"v2/m6|5:none", "players_slot"},
+               {"v2/m6|2:0-1,1-2", "players_range"},
+               {"v2/m6|2:0-1,1-2,2-2;10:0:0", "players_count"},
+               {"v2/m6|2:0-1,0-2,2-2;10:0:0,21:0:0", "players_count"},
+               {"v2/m6|2:1-2,2-3,3-3;10:0:0,20:0:0,30:0:0", "players_count"},
+               {"v2/m6|2:0-9,9-2,2-2;10:0:0,20:0:0", "players_range"},
+               {"v2/m6|2:0-9,9-9,9-9;10:0:0,20:0:0", "players_count"},
+               {"v2/m6|2:0-1,1-2,2-2;10:0:0,zz", "players_ids"},
+               {"v2/m6|2:0-0,0-0,0-0", "players_count"}};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
         pjoin_resume_why = "-";
         if (pjoin_parse_players(bad[i].text) || strcmp(pjoin_resume_why, bad[i].why)) {
@@ -33,7 +36,7 @@ static void test_pilot_join_players(void) {
             assert(0);
         }
     }
-    pjoin_parse_players("v1/m0");
+    pjoin_parse_players("v2/m0");
     memset(pjoin_rx, 0, sizeof(pjoin_rx));
     pjoin_rx_mask = 0;
     pjoin_rx_slots = 0;
@@ -809,6 +812,10 @@ static void test_pilot_join_modules(void) {
         assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && pjoin_tables_parse(text) &&
                pjoin_m5_check() && pjoin_m5_foot_state() == PFOOT_WALKING);
         memset(pstart, 0, sizeof(pstart));
+        pfoot_state = PFOOT_DOCKED; /* ...in the pilot's seat of a docked ship: carried (25 Dec) */
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && pjoin_tables_parse(text) &&
+               pjoin_m5_check() && pjoin_m5_foot_state() == PFOOT_DOCKED);
+        memset(pstart, 0, sizeof(pstart));
         pfoot_state = PFOOT_LEAVING; /* ...its get-up still under way: not carried */
         assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && pjoin_tables_parse(text) &&
                !pjoin_m5_check() && !strcmp(pjoin_resume_why, "foot_at_T"));
@@ -1052,7 +1059,7 @@ static void *test_pkat_find(void *map, uint64_t runtime, unsigned mode) {
     return NULL;
 }
 static void test_pkat_levels(void) {
-    assert(pjoin_parse_players("v1/m2|2:10-13,20-21,21-21;"
+    assert(pjoin_parse_players("v2/m2|2:0-3,3-4,4-4;"
                                "10:8000010000000001:1,11:8000010000000002:1,"
                                "12:8000010000000004:1,20:0:0"));
     memset(pjoin_pk_attn_count, 0, sizeof(pjoin_pk_attn_count));
@@ -1070,7 +1077,7 @@ static void test_pkat_levels(void) {
     assert(pjoin_pk_attn_count[0] == 2 && !pjoin_pk_attn_count[1] && pjoin_pk_attn_count[2] == 1);
     pjoin_attn_rebuilt(2);
     assert(pjoin_pk_attn_count[0] == 2 && pjoin_pk_attn_count[1] == 2);
-    assert(pjoin_parse_players("v1/m2|2:12-13,20-20,20-20;"
+    assert(pjoin_parse_players("v2/m2|2:0-1,1-1,1-1;"
                                "12:8000010000000003:1"));
     pjoin_attn_rebuilt(2);
     assert(*(uint32_t *)(test_pkat_objects[2] + JOIN_ATTENTION) == 9);

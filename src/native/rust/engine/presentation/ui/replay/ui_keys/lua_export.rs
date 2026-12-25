@@ -3,7 +3,7 @@ use x4::float::{to_i32_c, to_u32_c};
 use x4::lua::Lua;
 use x4::os;
 
-use super::{focus_latch, keys_read};
+use super::{c_api, focus_latch, keys_read};
 
 /// gate.ui_key(vk): the key's state while the window is in front, 0 behind, nil outside 1..254.
 pub fn ui_key(lua: &mut Lua) -> i32 {
@@ -16,12 +16,15 @@ pub fn ui_key(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.ui_foreground(): 1 while the window is in front; refreshes the cursor's mode when it comes back.
+/// gate.ui_foreground(): 1 while the window is in front, whose is (os::Front), 1 in X4's text mode; refreshes the cursor's
+/// mode when it comes back.
 pub fn ui_foreground(lua: &mut Lua) -> i32 {
     let front = keys_read::foreground();
     focus_latch::note(front);
     lua.push_number(if front { 1.0 } else { 0.0 });
-    1
+    lua.push_number(f64::from(keys_read::front() as u8));
+    lua.push_number(f64::from(c_api::text_mode()));
+    3
 }
 
 /// gate.ui_key_map(code, map): the system's key mapping for map 1 or 2, else nil.

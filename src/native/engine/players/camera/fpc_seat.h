@@ -66,9 +66,23 @@ static __attribute__((noinline)) unsigned char fpcx_answer_from(const unsigned c
     }
     return fpcs.mode == FPCS_ON ? replayed : x4;
 }
-static unsigned char fpcx_answer(const unsigned char *fpc) {
-    return fpcx_answer_from(fpc, (uintptr_t)__builtin_return_address(0));
-}
+/* What the stub goes to (rcx: the controller, [rsp]: the call's return address). X4's own function writes rax and rcx
+ * alone, and X4 uses that: xmm2 has a number of its own across the call in the look. So does this one, whatever the
+ * compiler makes of the answer. */
+static void *const fpcx_keep[1] __attribute__((used)) = {(void *)fpcx_answer_from};
+__asm__(".text\n.p2align 4\n.def fpcx_entry; .scl 3; .type 32; .endef\n.seh_proc fpcx_entry\nfpcx_entry:\n"
+        " subq $0xa8,%rsp\n .seh_stackalloc 0xa8\n .seh_endprologue\n"
+        " movaps %xmm0,0x20(%rsp)\n movaps %xmm1,0x30(%rsp)\n movaps %xmm2,0x40(%rsp)\n"
+        " movaps %xmm3,0x50(%rsp)\n movaps %xmm4,0x60(%rsp)\n movaps %xmm5,0x70(%rsp)\n"
+        " movq %rdx,0x80(%rsp)\n movq %r8,0x88(%rsp)\n movq %r9,0x90(%rsp)\n"
+        " movq %r10,0x98(%rsp)\n movq %r11,0xa0(%rsp)\n"
+        " movq 0xa8(%rsp),%rdx\n call *fpcx_keep(%rip)\n"
+        " movaps 0x20(%rsp),%xmm0\n movaps 0x30(%rsp),%xmm1\n movaps 0x40(%rsp),%xmm2\n"
+        " movaps 0x50(%rsp),%xmm3\n movaps 0x60(%rsp),%xmm4\n movaps 0x70(%rsp),%xmm5\n"
+        " movq 0x80(%rsp),%rdx\n movq 0x88(%rsp),%r8\n movq 0x90(%rsp),%r9\n"
+        " movq 0x98(%rsp),%r10\n movq 0xa0(%rsp),%r11\n"
+        " addq $0xa8,%rsp\n ret\n.seh_endproc\n");
+extern char fpcx_entry[];
 /* Once per tick from the gate's frame: a cutscene camera on this PC while a slot walks
  * (counted only). */
 static void fpcx_cut_guard(void) {

@@ -22,6 +22,21 @@ pub fn component(runtime: u64) -> Address {
     c_api::x4_find(map, runtime, registry::FIND_MODE_COMPONENT)
 }
 
+/// The life byte of an object X4 has ended.
+const ENDED: u8 = 2;
+
+/// X4 has ended this object (C's uirep_ended): in one step on every client, while it leaves the ID table only when
+/// its last handle is given up, which a client's own menus hold. A wreck is not ended.
+pub(super) fn ended(object: Address) -> bool {
+    object.offset(component::LIFECYCLE).read::<u8>() == Some(ENDED)
+}
+
+/// The object of a runtime ID, NULL when there is none or X4 has ended it.
+pub(super) fn living(runtime: u64) -> Address {
+    let object = if runtime != 0 { component(runtime) } else { Address::NULL };
+    if !object.is_null() && ended(object) { Address::NULL } else { object }
+}
+
 /// A reference as this client finds it (C's uirep_resolve's answer).
 #[derive(Clone, Copy)]
 pub enum Resolved {
@@ -56,7 +71,7 @@ fn resolve_portable_by_check(check: u32) -> Option<(u64, Address)> {
     let saved = crate::determinism::creation::world_identity::find_by_portable_check(check);
     let created = crate::determinism::creation::world_created::find_by_portable_check(check);
     let alt_rt = combine_portable_matches(saved, created)?;
-    let alt_obj = component(alt_rt);
+    let alt_obj = living(alt_rt);
     if alt_obj.is_null() || refs_encode::check_of(alt_rt) != check {
         return None;
     }
@@ -80,7 +95,7 @@ mod to_c {
 /// A reference's object (C's uirep_resolve), with the runtime ID and the object as found (NULL when gone).
 pub fn resolve(bytes: &[u8; REF]) -> (Resolved, u64, Address) {
     let (runtime, check) = refs_encode::get_ref(bytes);
-    let object = if runtime != 0 { component(runtime) } else { Address::NULL };
+    let object = living(runtime);
     // With sector loading on a runtime ID alone names nothing: it can be a stranger's on another PC. So a reference
     // sent without an identity is gone on every PC, the sender's too, and an identity that is not here is gone as well.
     let apart = x4::perf_hooks::satt_mode() == 2;

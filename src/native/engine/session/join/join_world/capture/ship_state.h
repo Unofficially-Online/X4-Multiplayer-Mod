@@ -384,11 +384,14 @@ static void join_admit_stnw(const join_tables *s, const join_tables *mine) {
 
 /* ---- RCNT: the admission ---- */
 
-/* While the boot event hold (native_gate_join_hold_boot_events) keeps an event, the event still owns the
- * reference the load's PostEvent took on its source, and gives it back once delivered. Lowered to the
- * session's count with it inside, an object ended one below the session's and was deleted early. So the count
- * compared is the own one less those references (join_rcnt_kept_refs). Counted in the JOIN status row
- * (rcnt_held=). */
+/* The counts are compared, never written: a reference count belongs to one PC. Until 24 Dec the admission lowered
+ * a count 1..4 higher than the session's to it. What a load left too many were the references of the views'
+ * children VIEWK cuts out (it gives them back itself now); the rest are holders of this PC alone, and one that
+ * lets go later deletes the object (C33: a message of the joiner's UI held one reference on each of 22 pieces of
+ * a station part under construction; lowered to 1, all were deleted in the first step).
+ * While the boot event hold (native_gate_join_hold_boot_events) keeps an event, the event still owns the
+ * reference the load's PostEvent took on its source, and gives it back once delivered. The count compared is the
+ * own one less those references (join_rcnt_kept_refs). Counted in the JOIN status row (rcnt_held=). */
 /* session/join/join.h, behind the boot event hold */
 /* the C twin's only */
 static uint32_t join_rcnt_kept_refs(unsigned char *object, double now);
@@ -396,13 +399,10 @@ static uint32_t join_rcnt_kept_refs(unsigned char *object, double now);
 static uint64_t join_rcnt_held_objects, join_rcnt_held_refs;
 /* A waiting event holds a reference on its source as well (PostEvent takes it, the event's destructor gives it
  * back), and the two PCs do not wait for the same events: a load posts some of its own (two or three
- * RelationRangeChangedEvents to everything with a gun), which go in the first step or, of EVQT's classes, behind
- * this. So the counts are compared without them, the joiner's queue and kept events on one side, the package's
- * EVQT records of the object (every class is in them) on the other. Else such an object was lowered to the
- * session's count with the events' references inside, and X4 deleted it when they went (C33: the equipment of a
- * station part under construction). Counted in the JOIN status row (rcnt_events=): objects with more of them here
- * than the session has, how many references more, and objects that events alone hold on the session (never
- * lowered to: EVQT removes before it posts, and the count would pass 0). */
+ * RelationRangeChangedEvents to everything with a gun). So the counts are compared without them, the joiner's
+ * queue and kept events on one side, the package's EVQT records of the object (every class is in them) on the
+ * other. Counted in the JOIN status row (rcnt_events=): objects with more of them here than the session has, how
+ * many references more, and objects that events alone hold on the session. */
 #define JOIN_RCNT_QUEUE 0x20u /* an event source's tree of waiting events: +0x20 its first, +0x28 its size */
 #define JOIN_RCNT_QUEUED_MAX 4096u /* as EVQT reads them */
 #define JOIN_RCNT_EVENT_HOLDS 0x10u /* an event's handle, the source's +0x38 with the count at +8 */
@@ -450,7 +450,7 @@ static uint32_t join_rcnt_session_waiting(const join_tables *s, uint64_t portabl
     return n;
 }
 static void join_admit_rcnt(const join_tables *s, const join_tables *mine) {
-    join_rcnt_lowered = join_rcnt_equal = join_rcnt_kept = join_rcnt_missing = 0;
+    join_rcnt_higher = join_rcnt_equal = join_rcnt_kept = join_rcnt_missing = 0;
     join_rcnt_held_objects = join_rcnt_held_refs = 0;
     join_rcnt_event_objects = join_rcnt_event_refs = join_rcnt_event_alone = 0;
     if (!join_rcnt_on) {
@@ -483,7 +483,7 @@ static void join_admit_rcnt(const join_tables *s, const join_tables *mine) {
         const uint32_t waiting = join_rcnt_waiting(o), theirs = join_rcnt_session_waiting(s, r->portable);
 #endif
         if (own < waiting || r->count < theirs) {
-            ++join_rcnt_kept; /* the events alone hold more, or the queue is not known: nothing is touched */
+            ++join_rcnt_kept; /* the events alone hold more, or the queue is not known */
             continue;
         }
         if (waiting > theirs) {
@@ -495,17 +495,14 @@ static void join_admit_rcnt(const join_tables *s, const join_tables *mine) {
         join_rcnt_event_alone += !want;
         if (own == want) {
             ++join_rcnt_equal;
-            continue;
-        }
-#ifdef JW_PLANT_RCNTLIMIT
-        own += own - want == 4u;
+        } else if (own > want) {
+            ++join_rcnt_higher;
+#ifdef JW_PLANT_RCNTLOWER
+            InterlockedExchangeAdd((volatile LONG *)(o + 0x40), -(LONG)(own - want));
 #endif
-        if (own < want || own - want > 4u || !want) {
+        } else {
             ++join_rcnt_kept;
-            continue;
         }
-        InterlockedExchangeAdd((volatile LONG *)(o + 0x40), -(LONG)(own - want));
-        ++join_rcnt_lowered;
     }
 }
 #endif

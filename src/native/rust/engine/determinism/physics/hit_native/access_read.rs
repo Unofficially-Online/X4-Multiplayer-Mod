@@ -54,7 +54,7 @@ fn parent(object: Address) -> Option<Address> {
     object.offset(component::PARENT.offset).read::<Address>().filter(|next| *next != object)
 }
 
-/// A resolved but absent slot ends the search immediately and owns no hit.
+/// A resolved but absent slot ends the search immediately and owns no hit. A ship its player gave away is not theirs.
 pub fn slot_of(mut object: Address) -> u32 {
     for _ in 0..DEPTH {
         if object.is_null() {
@@ -62,7 +62,10 @@ pub fn slot_of(mut object: Address) -> u32 {
         }
         let mut i = 0;
         while i < c_api::slot_count() {
-            if c_api::resolved(i) != 0 && c_api::slot_object(i) == object {
+            if c_api::resolved(i) != 0
+                && c_api::slot_object(i) == object
+                && c_api::ship_given(i + 1, object) == 0
+            {
                 return if c_api::present(i + 1, gate::tick()) != 0 { i + 1 } else { 0 };
             }
             i += 1;
@@ -75,12 +78,13 @@ pub fn slot_of(mut object: Address) -> u32 {
     0
 }
 
-/// Saved ID only for a resolved ship already handed to its player.
+/// Saved ID only for a resolved ship already handed to its player, and not given to another since.
 pub fn saved(slot: u32) -> u64 {
     if slot != 0
         && slot <= c_api::slot_count()
         && c_api::resolved(slot - 1) != 0
         && c_api::present(slot, gate::tick()) != 0
+        && c_api::ship_given(slot, c_api::slot_object(slot - 1)) == 0
     {
         c_api::saved(slot - 1)
     } else {

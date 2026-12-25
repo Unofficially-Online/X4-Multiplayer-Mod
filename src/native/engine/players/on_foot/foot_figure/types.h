@@ -10,7 +10,7 @@
 #define FFIG_BODY 0x382a70u
 #define FFIG_BODY_SITE 0x6bf405u /* the NPC routine's call of it */
 #define FFIG_BODY_STUB 0xf60u /* on the slots' near page, after the transporter's (0xf40) */
-typedef void (*ffig_draw_fn)(void *, void *, unsigned char, uint32_t, uint32_t, void *);
+typedef void (*ffig_draw_fn)(void *, void *, unsigned char, float, uint32_t, void *); /* the fourth in xmm3 */
 typedef void (*ffig_body_fn)(void *, void *, unsigned char, float, uint64_t, uint64_t, uint64_t, uint64_t);
 
 /* ---- X4 code we hook: the crosshair's picks ---- */

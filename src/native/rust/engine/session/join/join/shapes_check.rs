@@ -9,8 +9,8 @@ use x4::data::{return_unit_event, trade_cargo_arrived_event};
 use super::c_api::{KeptShape, TablesOut, actor_capacity, bclk_entries};
 use super::records::{
     AnisRecord, AresRecord, AttkRecord, BodyRecord, DEFR_TRADE, DEFR_UNIT, DefrRecord, GRAVB_ROLES,
-    IKV_GROUPS, IKV_JOINTS, KEYS_ATTENTION_ACTOR, KEYS_TABLES, KidsRecord, LIVEF_BITS, NeedRecord,
-    RefpRecord, ShootRecord, SpwnRecord, SrcsRecord, ViewlRecord,
+    GUN_BARRELS, IKV_GROUPS, IKV_JOINTS, KEYS_ATTENTION_ACTOR, KEYS_TABLES, KidsRecord, LDC_ACCEL,
+    LIVEF_BITS, NeedRecord, RefpRecord, ShootRecord, SpwnRecord, SrcsRecord, ViewlRecord,
 };
 
 /// A check's outcome: Err with the refusal's reason.
@@ -192,8 +192,9 @@ fn shoot_ok(r: &ShootRecord) -> bool {
 }
 
 /// Whether an ATTK record holds, by (portable, kind): attack times (kind 0), a ship's evasion (kind 1: a time, a
-/// float, no attacker), a gun's chosen target (kind 2: at most a target), its aim point (kind 3: four floats) or a
-/// shooter in a player's list (kind 4: the player and a time; of this kind one for each player).
+/// float, no attacker), a gun's chosen target (kind 2: at most a target), its aim point (kind 3: four floats), a
+/// shooter in a player's list (kind 4: the player and a time; of this kind one for each player) or a gun's barrels
+/// and whether it aims and turns back (kind 5: two numbers below GUN_BARRELS and two flags, not all 0).
 fn attk_ok(before: Option<&AttkRecord>, r: &AttkRecord) -> bool {
     let kind_ok = match r.pad {
         0 => (r.times[0] | r.times[1] | r.times[2]) != 0,
@@ -207,6 +208,14 @@ fn attk_ok(before: Option<&AttkRecord>, r: &AttkRecord) -> bool {
         2 => (r.times[0] | r.times[1] | r.times[2]) == 0 && r.method == 0,
         3 => r.times[2] == 0 && r.attacker == 0 && r.method == 0,
         4 => r.attacker != 0 && r.times[0] != 0 && (r.times[1] | r.times[2]) == 0 && r.method == 0,
+        5 => {
+            r.times != [0; 3]
+                && r.times[0] < GUN_BARRELS
+                && r.times[1] < GUN_BARRELS
+                && r.times[2] <= 3
+                && r.attacker == 0
+                && r.method == 0
+        }
         _ => false,
     };
     let place = |x: &AttkRecord| (x.portable, x.pad, if r.pad == 4 { x.attacker } else { 0 });
@@ -238,7 +247,7 @@ fn viewp_spec(t: TablesOut, version: u32) -> Shaped {
 /// Whether a BODY record holds: which body 0 or 1, its moving mark 0 or 1, by (portable, which).
 fn body_ok(before: Option<&BodyRecord>, r: &BodyRecord) -> bool {
     r.portable != 0
-        && r.which <= 1
+        && r.which <= 2
         && r.pad <= 1
         && before.is_none_or(|p| (p.portable, p.which) < (r.portable, r.which))
 }
@@ -264,7 +273,10 @@ fn ldc_agtt(t: TablesOut, version: u32) -> Shaped {
         return Ok(());
     }
     let ldc = t.ldc_records();
-    require(keyed(ldc, |r| r.portable) && ldc.iter().all(|r| zero(&r.pad)), c"ldc_shape")?;
+    require(
+        keyed(ldc, |r| r.portable) && ldc.iter().all(|r| r.kind <= LDC_ACCEL && zero(&r.pad)),
+        c"ldc_shape",
+    )?;
     require(keyed(t.navt_records(), |r| r.portable), c"navt_shape")?;
     let nmesh = t.nmesh_records();
     let words = nmesh.get(2..).unwrap_or_default();
@@ -336,7 +348,7 @@ fn npca_bnds(t: TablesOut, version: u32) -> Shaped {
         return Ok(());
     }
     let npca = t.npca_records();
-    require(keyed(npca, |r| r.portable) && npca.iter().all(|r| r.flags != 0 && r.flags <= 3), c"npca_shape")?;
+    require(keyed(npca, |r| r.portable) && npca.iter().all(|r| r.flags != 0 && r.flags <= 4), c"npca_shape")?;
     require(keyed(t.jobg_records(), |r| r.hash), c"jobg_shape")?;
     let code = match t.code_records() {
         [] => true,
@@ -424,7 +436,7 @@ fn ares_srcs(t: TablesOut, version: u32) -> Shaped {
     let lstn_ok = lstn
         .iter()
         .enumerate()
-        .all(|(i, a)| a.source != 0 && a.kind <= 3 && a.flags & !1 == 0 && (i == 0 || t.lstn_order(i) < 0));
+        .all(|(i, a)| a.source != 0 && a.kind <= 4 && a.flags & !1 == 0 && (i == 0 || t.lstn_order(i) < 0));
     require(lstn_ok, c"lstn_shape")?;
     let undk = t.undk_records();
     let undk_ok = undk.iter().all(|a| a.flags & !0x3f == 0 && a.reserved == 0 && zero(&a.state[8..16]));

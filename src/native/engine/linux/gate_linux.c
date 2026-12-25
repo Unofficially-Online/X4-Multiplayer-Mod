@@ -3463,6 +3463,7 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(player_timer);
     METHOD(player_timer_status);
     METHOD(tempzone_order);
+    METHOD(tempzone_near);
     METHOD(tempzone_order_status);
     METHOD(tempzone_order_row);
     METHOD(warp_rng);

@@ -32,6 +32,11 @@ static unsigned tmo_hud_refreshes;
 static void tmo_hud_refresh(void) {
     ++tmo_hud_refreshes;
 }
+static unsigned tmo_course_raised; /* times the course's cue was told that it lost the active place */
+static void tmo_course_raise(const unsigned char *cue) {
+    (void)cue;
+    ++tmo_course_raised;
+}
 static unsigned tmo_owner_table(uint64_t id) {
     return mpp_owner_of(id);
 }
@@ -1090,7 +1095,7 @@ static void test_mission_owners(void) {
 #undef TMO_PLOT
             char text[2048];
             assert(mpp_status(text, sizeof(text)) > 0);
-            assert(strstr(text, " newactive=1/6/5/8 gone_by=1/1014:55:-"));
+            assert(strstr(text, " newactive=1/6/5/8 ") && strstr(text, " gone_by=1/1014:55:-"));
             mpp_gone_seen = 0;
             tmo_local_slot = 1;
             mpp_mission_owner_test = NULL;
@@ -2177,6 +2182,7 @@ static void test_mission_owners(void) {
             mpp_count = 0;
             mpp_notices_on = 1;
         }
+#include "x4/mission_owners/test_camera.h"
 #undef TMO_EVENT
         memcpy(pilot_slots, slots_was, sizeof(pilot_slots));
         pslots[2].ship = ship_was;

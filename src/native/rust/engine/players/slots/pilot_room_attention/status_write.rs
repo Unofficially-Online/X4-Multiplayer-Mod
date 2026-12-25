@@ -28,6 +28,7 @@ pub fn part(row: &mut Row) {
     row.append_i64(STATE.recomputed.load(Ordering::SeqCst)).append_text(" rat_why=").append_chars(&why);
     row.append_text(" rat1=").append_int(c_api::first()).append_text(":");
     row.append_i64(STATE.raised_first.load(Ordering::SeqCst));
+    row.append_text(" ratbay=").append_i64(STATE.raised_bays.load(Ordering::SeqCst));
 }
 
 /// Counters followed by the latest player, parent, computer, AI context and wake readings in slot order.

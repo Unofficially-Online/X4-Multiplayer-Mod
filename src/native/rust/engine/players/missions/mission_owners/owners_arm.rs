@@ -82,7 +82,8 @@ pub fn arm() -> bool {
     STATE.tree_roots.set(0);
     STATE.tree_slot.set(0);
     zero(&[&c.tree_full, &c.tree_claims, &c.tree_watched, &c.place1_frames]);
-    zero(&[&c.notice_param, &c.notice_scoped, &c.notice_deeds1]);
+    zero(&[&c.notice_param, &c.notice_scoped, &c.notice_deeds1, &c.camera_frames]);
+    STATE.camera_by.set(0);
     STATE.place_scripts_denied.fill(0);
     STATE.place_scripts_allowed.fill(0);
     c_api::set_armed(1);

@@ -296,3 +296,17 @@ older games had it without a stop. X4's own menus were never concerned: they run
 So the site table's rule asks the entry's depth too: outside the probe's mark, on the frame thread, inside the UI
 move's entry is the ui list, whether X4's function is on the stack or not. In X4's own order this answers as the frames
 did. `determinism/navigation/tempzone_local.h` asks the same function: a course plotted from such a step makes no zone.
+
+## 2026-12-25: the UI's own listeners in the load (`load_calls=`)
+
+A continued game of two players parted at its first step: one X4 had given out five shared numbers more in the load
+(1,465,512 against 1,465,507). Their places are four of the table's `NotifyOn*` rows, once more each (start dialog twice,
+stop dialog, voice output, conversation finished): the listeners of two UI widgets (`dialogmenu.lua`,
+`subchannelbar.lua`), which that PC's UI had set up a second time before the seal, and the other's had not. When the UI
+comes up beside the end of the load is a matter of that PC alone.
+
+Before the seal the table's view rows and a few known UI ways were asked, not its direct UI calls. Now an exact direct
+call of AssignNewID with the route ui (28 `NotifyOn*`, three cockpit animation listeners, the start menu) takes the ui
+list in the load too, every time; what is freed goes back to that list by its number. So the shared numbers of a load go
+down by the same few on every PC: all players of a session need the same version, as ever. `RUNTIME_IDS_UI_ELEMENTS ...
+load_calls=N` counts them, above 0 on every PC; N may differ between the PCs, that is the point.

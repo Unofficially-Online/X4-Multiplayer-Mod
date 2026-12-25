@@ -6,12 +6,13 @@
 
 /* in Rust: session/join/join_world/state.rs */
 /* A ship the session created and docked held two more references on the joiner from its load on and never
- * dropped them: once destroyed, it was never deleted there. The capture takes the count of every object the
- * session created. With native_gate_join_rcnt (a join default) the admission lowers a count that is 1..4
- * higher to the session's, never to zero; a lower count is kept. Experiment: a load holder that released its
- * reference later would free the object early. Counted in the JOIN status row (rcnt=). */
+ * dropped them: once destroyed, it was never deleted there. They were its bay's two views', which VIEWK cuts and
+ * gives back since 24 Dec. The capture takes the count of every object the session created. With
+ * native_gate_join_rcnt (a join default) the admission compares: rcnt= in the JOIN status row counts the objects
+ * with more here than there (a holder of this PC's own, or a reference that no part gave back), equal, less or not
+ * comparable, and missing. */
 static int join_rcnt_on;
-static uint64_t join_rcnt_lowered, join_rcnt_equal, join_rcnt_kept, join_rcnt_missing;
+static uint64_t join_rcnt_higher, join_rcnt_equal, join_rcnt_kept, join_rcnt_missing;
 /* in Rust: session/join/join_world/objects_reset.rs */
 /* Every object the session created: any object whose vtable lies in the image (ships and bays were not
  * enough). */
@@ -210,7 +211,14 @@ static void join_admit_trdn(const join_tables *s, const join_tables *mine) {
  * joiner's load evaluates them at too low an attention: they stayed inactive and NPC Move skipped their
  * behaviour block. The capture takes every NPC whose flag or animation state is set. With
  * native_gate_join_npca (a join default) the admission makes a missing animation state with X4's own call,
- * which draws nothing, then writes the flag and the stamps. Counted in the JOIN status row (npca=). */
+ * which draws nothing, then writes the flag and the stamps. Counted in the JOIN status row (npca=).
+ *
+ * A script's person that the script has ended (lifecycle 2) stays in the script's list of people until the
+ * script lets go of it, and X4 saves that list: at the joiner's load the person came back alive, and its world
+ * had one object too many. The capture names such a person with the flag JOIN_NPCA_DEAD alone; the admission
+ * gives it the session's lifecycle and nothing else. */
+#define JOIN_NPCA_DEAD 4u
+#define JOIN_NPCA_LIFE 0xd3u /* U::Component: 0 alive, 1 dying, 2 dead */
 #define JOIN_NPCA_ACTIVE 0x370u
 #define JOIN_NPCA_STAMPS 0x5b0u
 #define JOIN_NPCA_INDEX 0x1f0u
@@ -242,9 +250,18 @@ static void join_capture_npca(join_tables *t) {
         if (!t->ids[i].portable) {
             continue;
         }
-        unsigned char *o = join_npca_object(t->ids[i].runtime), *anim = NULL, active = 0;
+        unsigned char *o = join_npca_object(t->ids[i].runtime), *anim = NULL, active = 0, life = 0;
         join_npca_rec r;
         uint64_t index = 0;
+        if (o && join_read(o + JOIN_NPCA_LIFE, &life, 1) && life == 2) {
+            memset(&r, 0, sizeof(r));
+            r.portable = t->ids[i].portable;
+            r.flags = JOIN_NPCA_DEAD;
+            if (!JOIN_PUSH(t->npca, t->nnpca, cap, r)) {
+                return;
+            }
+            continue;
+        }
         if (!o || !join_read(o + JOIN_NPCA_ACTIVE, &active, 1) || !join_read(o + JOIN_NPC_SLOT, &anim, 8) ||
             (!active && !anim)) {
             continue;
@@ -286,7 +303,16 @@ static void join_admit_npca(const join_tables *s, const join_tables *mine) {
         const join_npca_rec *r = &s->npca[i];
         unsigned char *o = join_npca_object(join_runtime_of(mine, r->portable)), *anim = NULL;
         if (!o) {
-            ++join_npca_missing;
+            join_npca_missing += !(r->flags & JOIN_NPCA_DEAD); /* a dead one no script holds is not saved */
+            continue;
+        }
+        if (r->flags & JOIN_NPCA_DEAD) {
+            const unsigned char dead = 2;
+            if (join_poke((uintptr_t)(o + JOIN_NPCA_LIFE), &dead, 1)) {
+                ++join_npca_written;
+            } else {
+                ++join_npca_equal;
+            }
             continue;
         }
         (void)join_read(o + JOIN_NPC_SLOT, &anim, 8);

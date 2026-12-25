@@ -212,6 +212,30 @@ static int join_low_heapish(uint64_t q) {
     }
     return 0;
 }
+/* The solver block's only addresses of other memory: the lists {begin, end, capacity} of its switched controllers, two
+ * an axis. X4 builds the same motion of three axes at +0x6a00, +0xb800 and +0x12cd0, and four of one axis at +0x3e0,
+ * +0x42e8, +0x105e0 and +0x17ad0: 26 lists. */
+static int join_solver_list_word(unsigned at) {
+    static const struct {
+        uint32_t list, axes;
+    } first[7] = {{0x81c8u, 3u},  {0xcfc8u, 3u},  {0x14498u, 3u}, {0xe28u, 1u},
+                  {0x4d30u, 1u}, {0x11028u, 1u}, {0x18518u, 1u}};
+    for (unsigned k = 0; k < 7u; k++) {
+        for (unsigned axis = 0; axis < first[k].axes; axis++) {
+            const uint32_t behind = at - (first[k].list + axis * 0x4f0u);
+            if (behind < 24u || behind - 0x1b0u < 24u) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+/* Two small numbers (each below 64 Ki: a pair of turn counters) or packed flags (every byte 0 or 1) that read
+ * as an address above 4 GiB: (0, 1) is 0x100000000, and memory may lie there. Such a word outside the lists is
+ * the ship's state and rides as it is; marked, the joiner kept its own counters. */
+static int join_solver_number(uint64_t q) {
+    return (!(q & 0xffff0000u) && !(q >> 48)) || !(q & 0xfefefefefefefefeull);
+}
 /* A solver block's bytes into r: its pointers into itself or the image made relative and listed, every
  * address of this process's memory marked JOIN_SOLVER_HEAP (version 12; below 4 GiB too under Wine);
  * JOIN_SOLVER_OVERFLOW and the bytes raw when the list does not fit. 0: unreadable. */
@@ -238,6 +262,9 @@ static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
             }
             uint64_t q;
             memcpy(&q, r->data + at, 8);
+            if (JOIN_HEAPISH(q) && join_solver_number(q) && !join_solver_list_word(at)) {
+                continue;
+            }
             if ((JOIN_HEAPISH(q) && join_mapped(q)) || (low && join_low_heapish(q) && join_mapped_low(q))) {
                 q = JOIN_SOLVER_HEAP;
                 memcpy(r->data + at, &q, 8);

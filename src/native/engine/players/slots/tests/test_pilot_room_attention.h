@@ -120,6 +120,32 @@ static void test_pilot_room_attention(void) {
             printf("pilot slots room attention status: %s\n", row);
         }
         assert(n > 0 && strstr(row, " rat=1:9/5/4 rat_why=-") && strstr(row, " rat1=0:0"));
+        assert(strstr(row, " ratbay=0"));
+    }
+    /* A landing pad: the booth at its edge stands on this room's level, so the pad under a player is inroom like any
+     * room they are in, and an empty one keeps X4's answer. Red with three classes: the pass left it at 7. */
+    {
+        _Alignas(16) static unsigned char pad[512], empty[512];
+        const int32_t low = 7;
+        const LONG64 raised = prat_raised;
+        memset(pad, 0, sizeof(pad));
+        memset(empty, 0, sizeof(empty));
+        test_prat_pointer(pad, X4P(0x2ad9ca0u)); /* U::DockingBay */
+        test_prat_pointer(empty, X4P(0x2ad9ca0u));
+        test_prat_pointer(pad + PRAT_PARENT, ships[2]);
+        test_prat_pointer(empty + PRAT_PARENT, ships[2]);
+        memcpy(pad + PRAT_ATTENTION, &low, 4);
+        memcpy(empty + PRAT_ATTENTION, &low, 4);
+        pad[PRAT_LIVE] = empty[PRAT_LIVE] = 1;
+        test_prat_pointer(players[2] + PRAT_PARENT, pad);
+        prat_test.level = 7;
+        assert(prat_room_attention(pad) == PRAT_INROOM && prat_room_attention(empty) == 7);
+        assert(prat_raised == raised + 1 && prat_raised_bays == 1);
+        prat_test.calls = 0;
+        prat_pass();
+        assert(prat_test.calls == 2 && prat_test.last == pad); /* slot 2's cockpit, then the pad */
+        prat_test.level = 9;
+        test_prat_pointer(players[2] + PRAT_PARENT, ships[2]);
     }
     /* The first player's office and cockpit, including a temporary presentation parent. */
     {

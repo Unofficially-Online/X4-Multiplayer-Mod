@@ -15,10 +15,6 @@
 
 /* ---- Functions ---- */
 
-uint32_t x4pslot_pjoin_head(void);
-static inline uint32_t pjoin_head(void) {
-    return x4pslot_pjoin_head();
-}
 void x4pslot_pjoin_mark(unsigned k, unsigned step, int after);
 static inline void pjoin_mark(unsigned k, unsigned step, int after) {
     x4pslot_pjoin_mark(k, step, after);
@@ -256,6 +252,10 @@ static inline int pslot_release(unsigned k) {
 void x4pslot_pslot_retire(unsigned k);
 static inline void pslot_retire(unsigned k) {
     x4pslot_pslot_retire(k);
+}
+int x4pslot_pslot_let_go(unsigned k);
+static inline int pslot_let_go(unsigned k) {
+    return x4pslot_pslot_let_go(k);
 }
 int x4pslot_pslot_drop_players(void);
 static inline int pslot_drop_players(void) {

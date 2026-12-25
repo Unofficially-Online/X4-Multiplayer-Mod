@@ -21,6 +21,7 @@ A join of a game the master holds is refused with the game's code, so the joiner
 """
 from dataclasses import dataclass
 import hmac
+import os
 from pathlib import Path
 import re
 import select
@@ -68,6 +69,16 @@ class Player:
     name: str = ''             # its chat name (the hello's name, 9 Dec; '' from an older launcher)
     card: dict | None = None   # its custom start card / start pick (lobby-first LAN)
     files_sha: str = ''        # the session save SHA-256 this joiner confirmed ready with
+
+
+def one_listener(server):
+    """The options of a listening TCP socket whose port belongs to one program. On Windows SO_REUSEADDR lets a second
+    program listen on the same port, and each takes some of the calls: a player behind a Resync got the code of another
+    game whose host had its lobby on that port too, and never came back (25 Dec). Without it Windows refuses the second
+    one, and a port whose lobby just closed is free at once even while its players' connections end; elsewhere the option
+    only allows the latter."""
+    if os.name != 'nt':
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
 
 AWAY_S = 180   # a joiner who left for X4's restart or with an error is shown this long on the host's page
@@ -129,9 +140,13 @@ class GameHost:
         self.held_by = {}          # open/rejoin slot -> name key of the player who played it (its own slot when it returns)
         self.told = None
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.server.bind((bind, port))
-        self.server.listen(BACKLOG)
+        try:
+            one_listener(self.server)
+            self.server.bind((bind, port))
+            self.server.listen(BACKLOG)
+        except OSError:
+            self.server.close()
+            raise
         self.server.setblocking(False)
 
     def release_players(self):

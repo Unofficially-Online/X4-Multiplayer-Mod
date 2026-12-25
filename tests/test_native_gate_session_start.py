@@ -1379,14 +1379,13 @@ class KitGlueTests(unittest.TestCase):
                 ok, details = identity.compare([c.log() for c in clients], plan)
                 self.assertTrue(ok, details)
 
-    def test_a_refused_kit_step_stops_the_session(self):
+    def test_a_refused_kit_step_is_said_and_ends_nobodys_game(self):
         plan = identity.build_plan(2, 'coop', kits=[KIT_C])
         refused = [s['ordinal'] for s in identity.steps(identity.validate(plan)) if s['step'] == 'known'][0]
         client = identity_tests.Client(1, plan, clients=2)
-        with self.assertRaises(LuaError) as caught:
-            identity_tests.run([client], 31, refuse=refused)
-        self.assertIn(f'refused:{refused}', str(caught.exception))
-        # A pool faction without its own account (live l2a) refuses the wallet step loudly: the session stops at the fold.
+        identity_tests.run([client], 31, refuse=refused)
+        self.assertIn(f'PLAYER_IDENTITY FAULT step=known slot=2 answer={refused}:refused_', client.log())
+        # A pool faction without its own account (live l2a) refuses the wallet step loudly.
         lua, K = lua_core()
         plan = identity.build_plan(2, 'factions', kits=[KIT_F])
         LP, _ = lua_validate(lua, K, plan)
@@ -1394,7 +1393,7 @@ class KitGlueTests(unittest.TestCase):
         rows = [f'{i}|applied|-' for i in range(1, len(steps) + 1)]
         wallet = [i for i in range(1, len(steps) + 1) if steps[i].step == 'wallet'][0]
         rows[wallet - 1] = f'{wallet}|refused_wallet_account|account=none'
-        self.assertEqual(K.results(steps, lua.table_from(rows))[1], f'refused:{wallet}:refused_wallet_account')
+        self.assertEqual(list(K.results(steps, lua.table_from(rows))[1].values()), [f'{wallet}:refused_wallet_account'])
 
 
 class KitMdTests(unittest.TestCase):

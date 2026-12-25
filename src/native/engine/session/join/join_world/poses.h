@@ -100,8 +100,10 @@ static int join_gravp_views_equal(const join_tables *s, uint32_t i) {
 static uint64_t join_gravp_settled_extra;
 /* GRAVP stale: the published attention word is as stale as the pose. So an object whose two views the session
  * had equal is classed by its live attention at T as well (ATTN): below JOIN_VIEWF_KEEP it is restored like a
- * low one, below JOIN_GRAVP_SETTLED_KEEP like a settled one. An object without an ATTN record, or one in
- * flight, stays as it was. Rides on native_gate_join_gravp_settled. */
+ * low one, below JOIN_GRAVP_SETTLED_KEEP like a settled one. X4 publishes an object at a low live attention no
+ * more, so one whose attention fell in the middle of a move keeps two different poses: below JOIN_VIEWF_KEEP
+ * both views come back, equal or not. An object without an ATTN record, or one in flight at a higher live
+ * attention, stays as it was. Rides on native_gate_join_gravp_settled. */
 static uint64_t join_gravp_stale;
 /* views left to the engine: a publication in progress at T (status gravp_settled's last number) */
 static uint64_t join_gravp_progress;
@@ -143,28 +145,11 @@ static int join_spec_in_progress(const join_tables *s, uint64_t portable) {
     memcpy(&last, &s->spec[lo].last, 8);
     return last > now - 0.05 && last < now + 0.05; /* a frame is 1/30 s */
 }
-/* Whether the session's two views of a ship hold different cached parents (GRAVD, sorted by portable ID and
- * view). */
-static int join_gravd_parents_apart(const join_tables *s, uint64_t portable) {
-    uint32_t lo = 0, hi = s->ngravd;
-    while (lo < hi) {
-        const uint32_t mid = lo + (hi - lo) / 2u;
-        if (s->gravd[mid].portable < portable) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
-        }
-    }
-    return lo + 1u < s->ngravd && s->gravd[lo].portable == portable &&
-           s->gravd[lo + 1u].portable == portable &&
-           !((s->gravd[lo].flags | s->gravd[lo + 1u].flags) & JOIN_GRAVD_UNMAPPED) &&
-           s->gravd[lo].parent != s->gravd[lo + 1u].parent;
-}
 /* How the restore takes an object: 1 through the whole window, 2 at the first boundary only (extra), 0 not
  * (the joiner's own). equal: the session's two views hold one pose. *stale: classed by the live attention
- * where the published one left it out. A ship at a low live attention whose two views hold different cached
- * parents is a publication that stopped half way (a fighter moved from a carrier's pad into its storage: one
- * view the pad, the other the storage, for good); it is not in flight. */
+ * where the published one left it out. At a low live attention two different poses are a publication that
+ * stopped half way, for good (a ship that flew on, or a fighter moved from a carrier's pad into its storage:
+ * one view the pad, the other the storage); that is not in flight. */
 static int join_gravp_class(const join_tables *s, uint64_t portable, int equal, int *stale) {
     *stale = 0;
     if (join_gravp_settled_on && join_spec_in_progress(s, portable)) {
@@ -178,18 +163,13 @@ static int join_gravp_class(const join_tables *s, uint64_t portable, int equal, 
     if (!join_gravp_settled_on) {
         return 0;
     }
-    if (!equal) {
-        if (join_gravp_live_attention(s, portable) < JOIN_VIEWF_KEEP &&
-            join_gravd_parents_apart(s, portable)) {
-            *stale = 1;
-            return 1;
-        }
-        return 0;
-    }
     const uint32_t live = join_gravp_live_attention(s, portable);
     if (live < JOIN_VIEWF_KEEP) {
         *stale = 1;
         return 1;
+    }
+    if (!equal) {
+        return 0; /* in flight */
     }
     if (join_gravp_attention_below(s, portable, JOIN_GRAVP_SETTLED_KEEP)) {
         return 2;
@@ -292,6 +272,24 @@ static uint32_t join_viewf_bits;
 /* in Rust: session/join/join_world/state.rs */
 static uint64_t join_parent_last;
 /* in Rust: session/join/join_world/poses_restore.rs */
+/* One reference given back as the engine does. 0: it is the last one and stays; -1: the count does not read. */
+static int join_ref_give(unsigned char *object) {
+    LONG seen = 0;
+    if (!object || !join_read(object + JOIN_REF_COUNT, &seen, 4)) {
+        return -1;
+    }
+    volatile LONG *count = (volatile LONG *)(object + JOIN_REF_COUNT);
+    for (;;) {
+        seen = *count;
+        if (seen <= 1) {
+            return 0;
+        }
+        if (InterlockedCompareExchange(count, seen - 1, seen) == seen) {
+            return 1;
+        }
+    }
+}
+/* in Rust: session/join/join_world/poses_restore.rs */
 static int join_view_parent_set(unsigned char *slot, unsigned char *want) {
     unsigned char *have = NULL;
     LONG seen = 0;
@@ -306,19 +304,7 @@ static int join_view_parent_set(unsigned char *slot, unsigned char *want) {
         (void)InterlockedIncrement((volatile LONG *)(want + JOIN_REF_COUNT));
     }
     memcpy(slot, &want, 8);
-    if (have && join_read(have + JOIN_REF_COUNT, &seen, 4)) {
-        volatile LONG *count = (volatile LONG *)(have + JOIN_REF_COUNT);
-        for (;;) {
-            seen = *count;
-            if (seen <= 1) {
-                ++join_parent_last;
-                break;
-            }
-            if (InterlockedCompareExchange(count, seen - 1, seen) == seen) {
-                break;
-            }
-        }
-    }
+    join_parent_last += !join_ref_give(have);
     return 1;
 }
 /* in Rust: session/join/join_world/state.rs */

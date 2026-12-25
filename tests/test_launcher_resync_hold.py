@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
-from lockstep.launcher import resynchold  # noqa: E402
+from lockstep.launcher import loadview, progress, resynchold  # noqa: E402
 from test_report_flow import FlowCase  # noqa: E402
 
 
@@ -32,6 +32,20 @@ class HoldAlone(unittest.TestCase):
         h.line(row(660))
         self.assertEqual(self.said, [('held', resynchold.TEXT['held'])])
         self.assertEqual(h.fields()['state'], 'held')
+
+    def test_a_round_that_ends_before_its_first_step_did_not_hold(self):
+        # 25 Dec, a player's game: X4's stop rows without a step said 'Resync held' on the page of a game that never ran
+        h = self.hold()
+        h.line('[=ERROR=] 9.07 [X4LAN] NATIVE_GATE TRAVEL_DETERMINISM_STOP armed=0 installed=0 tick=18446744073709551615 passes=0')
+        self.assertEqual((self.said, h.state, h.step), ([], 'watching', 0))
+        h.line(row(600))
+        self.assertEqual([v for v, _ in self.said], ['held'])
+
+    def test_no_reader_takes_the_stop_row_for_a_step(self):
+        row = 'NATIVE_GATE PATH_PARALLEL_STOP armed=0 tick=18446744073709551615 passes=0'
+        for module in (resynchold, loadview, progress):
+            self.assertIsNone(module.GATE_TICK.search(row), module.__name__)
+            self.assertEqual(module.GATE_TICK.search('NATIVE_GATE PATH_PARALLEL tick=1 order=size tick=18446744073709551615').group(1), '1')
 
     def test_a_split_inside_says_so_on_the_host(self):
         h = self.hold(host=True)

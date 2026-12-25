@@ -278,6 +278,7 @@ PROBE_REQUIRES_ALL = {
     'native_gate_warp_rng': (('true', 'split', 'observe'), ('native_gate_world_identities',)),
     'native_gate_tempzone_order': (('true', 'order', 'observe'), ('native_gate_world_identities', 'native_gate_serial_pathing')),
     'native_gate_tempzone_live': (('true',), ('native_gate_tempzone_order',)),
+    'native_gate_tempzone_near': (('true',), ('native_gate_tempzone_order',)),
     'native_gate_tempzone_record': (('true',), ('native_gate_tempzone_order', 'native_gate_region_pass')),
     'native_gate_path_transforms': (('sim', 'observe', 'all', 'all+outside'), ('native_gate_serial_pathing',)),
     'native_gate_path_transforms_dock_rows': (('true',), ('native_gate_path_transforms',)),
@@ -1271,6 +1272,11 @@ def probe_rules(config_text, enabled):
     for value in re.findall(r'X4LAN_CONFIG\.native_gate_tempzone_live\s*=\s*([^\s;]+)', config_text):
         if value.strip('\'"') == 'true' and not any(mode in ('true', 'order') for mode in tempzone_modes):
             failures.append(dict(rule="native_gate_tempzone_live needs native_gate_tempzone_order 'order'",
+                                 bits=['native_gate_tempzone_order']))
+    # native_gate_tempzone_near changes where a ship asks in 'order' (the probe refuses it elsewhere).
+    for value in re.findall(r'X4LAN_CONFIG\.native_gate_tempzone_near\s*=\s*([^\s;]+)', config_text):
+        if value.strip('\'"') == 'true' and not any(mode in ('true', 'order') for mode in tempzone_modes):
+            failures.append(dict(rule="native_gate_tempzone_near needs native_gate_tempzone_order 'order'",
                                  bits=['native_gate_tempzone_order']))
     # native_gate_tempzone_record answers the region pass's cell zones in 'order' (it needs the synced region pass too).
     region_modes = [value.strip('\'"') for value in re.findall(r'X4LAN_CONFIG\.native_gate_region_pass\s*=\s*([^\s;]+)', config_text)]

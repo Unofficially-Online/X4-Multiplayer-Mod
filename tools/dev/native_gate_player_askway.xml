@@ -32,6 +32,8 @@
  <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_if[1]/do_if[1]/@value">if $X4LAN_Company == faction.player then not $actor.isplayerowned else $actor.owner != $X4LAN_Company</replace>
  <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_if[1]/do_if[1]/set_owner/@faction">$X4LAN_Company</replace>
  <replace sel="/mdscript/cues/cue[@name='NPCAssigned']/cues/cue[@name='NPCAssigned_Transfer']/actions/do_if[3]/do_if[4]/do_else/do_elseif[1]/create_npc_from_template/@owner">$X4LAN_Company</replace>
+ <!-- "Proceed with current orders", X4's word to a pilot who waits for its player: for the player's own company, too. -->
+ <replace sel="/mdscript/cues/cue[@name='DefaultComm']/actions/do_else[2]/do_if[2]/do_if/do_if/do_if/do_if[1]/@value">($locobject.isplayerowned or (@global.$X4LAN_Companies.{'$' + $locobject.owner.id} == true)) and @$locobject.order.$releasesignal.{1} == 'playerownedship_proceed'</replace>
  <replace sel="/mdscript/cues/cue[@name='AskForWayFinishedHandler']/actions/do_if/signal_cue_instantly[@cue='md.Guidance.NewTarget']">
   <do_if value="@global.$X4LAN_Players.indexof.{player.entity} gt 0">
    <raise_lua_event name="'X4LAN_AskWay%s'.[global.$X4LAN_Players.indexof.{player.entity}]" param="event.param2.{1}"/>

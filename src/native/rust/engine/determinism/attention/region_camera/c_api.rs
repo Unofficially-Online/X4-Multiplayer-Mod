@@ -325,6 +325,9 @@ pub fn kept_entry() -> Address {
 // Effect distance takes two stack arguments, then a pointer to the saved sector in rbx.
 // The core supplies the SEH frame and restores the possibly changed sector before returning.
 x4::rbx_entry!(rc_ev_entry, c_functions::rc_ev_distance, 2);
+// X4's own function for the active camera writes rax alone, and the highway's scene counts on it: it holds the player's
+// camera in rcx across the call and compares the answer with it.
+x4::keeping_entry!(rc_active8_entry, c_functions::rc_scene_active8);
 
 /// Select the exact exported entry used by C, including the neighbouring modules and the effect assembly.
 pub fn stub_target(i: u32) -> Address {
@@ -337,7 +340,7 @@ pub fn stub_target(i: u32) -> Address {
         5 => Address::new(c_functions::rc_controllable_b as *const () as usize),
         6 => Address::new(c_functions::rc_scene_sector6 as *const () as usize),
         7 => Address::new(c_functions::rc_scene_zone7 as *const () as usize),
-        8 => Address::new(c_functions::rc_scene_active8 as *const () as usize),
+        8 => Address::new(rc_active8_entry as *const () as usize),
         9 => Address::new(c_functions::rc_scene_sector9 as *const () as usize),
         10 => Address::new(c_functions::rc_scene_sector10 as *const () as usize),
         11 => Address::new(c_functions::rc_context_events as *const () as usize),
@@ -538,6 +541,7 @@ x4::c_api! {
         rc_effect_policy_standin: Volatile<i64> = STATE.effect_policy_standin;
         rc_effect_policy_near: Volatile<i64> = STATE.effect_policy_near;
         rc_effect_policy_first: Volatile<i64> = STATE.effect_policy_first;
+        rc_effect_policy_gone: Volatile<i64> = STATE.effect_policy_gone;
         rc_effect_native: Option<extern "C" fn(Opaque, Opaque, f64, Opaque) -> Opaque> = STATE.effect_native;
         rc_get_offset_native: Option<extern "C" fn(Opaque, Opaque, f64, Opaque)> = STATE.get_offset_native;
         rc_vp_sector: [Volatile<*mut c_void>; VIEW_MAX] = STATE.vp_sector;

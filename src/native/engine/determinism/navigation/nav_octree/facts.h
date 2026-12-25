@@ -10,6 +10,7 @@
 #define NOCT_REQUEST 0x1092870u
 #define NOCT_INVALIDATE 0x75b130u
 #define NOCT_GET 0x1092300u
+#define NOCT_TAKE_OUT X4_RVA_NAV_OCTREE_CACHE_TAKE_OUT
 #define NOCT_EXISTING 0x1093e60u /* root-keyed octree already there (maps +0xa0/+0x120) */
 #define NOCT_SLOT1 0x1095830u /* ObjectNavOctreeBuilder slot 1: collects children, transforms, parts */
 #define NOCT_SLOT1_ENTRY 0x2c68f70u /* its vtable entry */
@@ -119,4 +120,5 @@ typedef void **(*noct_existing_fn)(void *, void **, void *, uint32_t);
 typedef void (*noct_slot1_fn)(void *);
 typedef void **(*noct_lookup_fn)(void **, uint64_t);
 typedef void (*noct_append_fn)(void *, void *, void *, void *);
+typedef void (*noct_take_fn)(void *, void *, uint64_t);
 #endif

@@ -134,6 +134,14 @@ it nor player one in it (`PLAYER_TIMER calls=` stood still), and the six set-up 
 the players are set up, player one's place is now read from X4's own player, who is player one on every PC then.
 Seen in two reports of release 0.28.18.1; the saves themselves are whole.
 
+## On foot in another ship of the same zone (25 Dec)
+
+A walker's view point went along only into another zone, for a step from the docked ship onto its station needs no new
+one. But who teleports by the map into another ship close by stood there without a point: a player of 0.29.0.3 could
+not walk in a small ship's cockpit for a minute, until the two ships' zones were no longer the same (the rows of that
+game: the point went to the ship 1,190 steps after the teleport, on the other PC at once). Now it goes along into any
+other ship, unless that one carries the player's own.
+
 ## Writing code across two 16-byte blocks
 
 Bytes that span two aligned blocks are written by two compare-and-swaps, and another thread can run the code in

@@ -100,20 +100,36 @@ class SyncView(unittest.TestCase):
 
     def test_a_one_step_split_that_matched_again_is_in_sync(self):
         """11 Dec, the owner's games: one step differed (577; 23392 and 30561 in another game) and the next was equal again;
-        the page said OUT OF SYNC for good. Each split is judged on its own: equal again for 60 compared steps = healed,
+        the page said OUT OF SYNC for good. Each split is judged on its own: equal again for 65 compared steps = healed,
         a quiet note; a second one later is healed too; the relay's split field names it exactly."""
         kinds, st = self.judge(['570|0|-|0|1:aa,2:aa||-|-|||-||',
                                 '585|1|577|0|1:aa,2:aa||-|-|||577:577||',          # one step differed, equal again
-                                '640|1|577|0|1:aa,2:aa||-|-|||577:577||',          # 63 equal steps after it
+                                '641|1|577|0|1:aa,2:aa||-|-|||577:577||',          # 64 equal steps: one round of the ships' places
+                                '642|1|577|0|1:aa,2:aa||-|-|||577:577||',
                                 '30570|2|577|0|1:aa,2:aa||-|-|||30561:30561||',    # a second one, much later
-                                '30625|2|577|0|1:aa,2:aa||-|-|||30561:30561||'])
-        self.assertEqual(kinds, ['in_sync', 'checking', 'healed', 'checking', 'healed'])
+                                '30626|2|577|0|1:aa,2:aa||-|-|||30561:30561||'])
+        self.assertEqual(kinds, ['in_sync', 'checking', 'checking', 'healed', 'checking', 'healed'])
         self.assertEqual((st.healed_split.start, st.healed_split.steps), (30561, 1))
         self.g.sync_text = TOKEN_FREE + '585|1|577|0|1:aa,2:aa||-|-|||577:577||'
         self.assertEqual(self.texts()[0], 'IN SYNC  (checking a difference at step 577)')
-        self.g.sync_text = TOKEN_FREE + '640|1|577|0|1:aa,2:aa||-|-|||577:577||'
+        self.g.sync_text = TOKEN_FREE + '642|1|577|0|1:aa,2:aa||-|-|||577:577||'
         self.assertEqual(self.texts()[0], 'IN SYNC  (One step differed at step 577 and matched again)')
         self.assertEqual(self.M.verdict(self.M.view)[1], 'text_positive')
+
+    def test_ships_that_stay_apart_are_never_told_in_sync(self):
+        """25 Dec, a player's game: two ships apart from step 7127 on. A ship's place joins the digest at one step in 64, so
+        the digests differed at 7127, 7191, 7255 and were equal between; the page said 'matched again: the game is in
+        sync' twice. Differing again a round later is apart at once, and it began at the first of them."""
+        kinds, st = self.judge(['7130|1|7127|0|1:aa,2:aa||-|-|||7127:7127||', '7190|1|7127|0|1:aa,2:aa||-|-|||7127:7127||',
+                                '7195|2|7127|0|1:aa,2:aa||-|-|||7191:7191||'])
+        self.assertEqual((kinds, st.apart.why, st.apart.start), (['checking', 'checking', 'apart'], 'stays', 7127))
+        # the same without a look at the last step before the second one
+        self.assertEqual(self.judge(['7130|1|7127|0|1:aa,2:aa||-|-|||7127:7127||',
+                                     '7250|2|7127|0|1:aa,2:aa||-|-|||7191:7191||'])[0], ['checking', 'apart'])
+        # nobody looked between two blips (a load): the first healed, the second is judged on its own
+        kinds, st = self.judge(['585|1|577|0|1:aa,2:aa||-|-|||577:577||', '905|2|577|0|1:aa,2:aa||-|-|||900:900||',
+                                '970|2|577|0|1:aa,2:aa||-|-|||900:900||'])
+        self.assertEqual((kinds, st.healed_split.start, st.healed_split.steps), (['checking', 'checking', 'healed'], 900, 1))
 
     def test_what_stays_a_real_desync(self):
         # still differing 60 steps after its first step
@@ -124,10 +140,10 @@ class SyncView(unittest.TestCase):
         self.assertEqual((kinds, st.apart.why), (['apart'], 'census'))
         self.assertEqual(self.judge(['16210|1|16200|0|1:aa,2:aa||-|-|||16200:16200||'], stride=900)[0], ['apart'])
         self.assertEqual(self.judge(['16210|1|16200|0|1:aa,2:aa||-|-|||16200:16200||'], stride=7000)[0], ['checking'])
-        # equal at single steps only (9 Dec): not healed 600 steps after the split
-        kinds, st = self.judge(['130|5|120|0|1:aa,2:aa||-|-|||120:128||', '400|30|120|0|1:aa,2:aa||-|-|||120:390||',
-                                '721|31|120|0|1:aa,2:aa||-|-|||120:700||'])
-        self.assertEqual((kinds, st.apart.why), (['checking', 'checking', 'apart'], 'flicker'))
+        # equal at single steps only (9 Dec): differing again 60 steps after its first step
+        kinds, st = self.judge(['130|5|120|0|1:aa,2:aa||-|-|||120:128||', '181|30|120|0|1:aa,2:aa||-|-|||120:179||',
+                                '182|31|120|0|1:aa,2:aa||-|-|||120:180||'])
+        self.assertEqual((kinds, st.apart.why), (['checking', 'checking', 'apart'], 'stays'))
         # a game that keeps parting: the third healed split within 1800 steps
         views = []
         for n, start in enumerate((5000, 5600, 6200), 1):
@@ -151,7 +167,7 @@ class SyncView(unittest.TestCase):
         self.g.logged = self.lua.table()
         self.lua.execute("DebugError = function(text) logged[#logged + 1] = text end")
         for view in ('585|1|577|0|1:aa,2:aa||-|-|||577:577||', '590|1|577|0|1:aa,2:aa||-|-|||577:577||',
-                     '640|1|577|0|1:aa,2:aa||-|-|||577:577||', '700|1|577|0|1:aa,2:aa||-|-|||577:577||',
+                     '645|1|577|0|1:aa,2:aa||-|-|||577:577||', '700|1|577|0|1:aa,2:aa||-|-|||577:577||',
                      '900|2|577|1|1:aa,2:bb||-|-|||890:900||', '960|60|577|1|1:aa,2:bb||-|-|||890:960||'):
             self.g.sync_text = TOKEN_FREE + view
             self.M.read()
@@ -159,7 +175,19 @@ class SyncView(unittest.TestCase):
         self.assertEqual(rows, ['[X4LAN] SYNCVIEW_SPLIT kind=checking start=577 last=577 steps=-',
                                 '[X4LAN] SYNCVIEW_SPLIT kind=healed start=577 last=577 steps=1',
                                 '[X4LAN] SYNCVIEW_SPLIT kind=checking start=890 last=900 steps=-',
-                                '[X4LAN] SYNCVIEW_SPLIT kind=apart start=890 last=960 steps=59 why=stays'])
+                                '[X4LAN] SYNCVIEW_SPLIT kind=apart start=890 last=960 steps=59 why=stays digests=1:aa,2:bb'])
+
+    def test_the_apart_row_names_the_pc_that_is_apart_now(self):
+        """The host's launcher brings back the PC these values name: not the one of an earlier split that healed."""
+        self.g.logged = self.lua.table()
+        self.lua.execute("DebugError = function(text) logged[#logged + 1] = text end")
+        for view in ('577|1|577|0|1:aa,2:bb,3:aa||-|-|||577:577||', '640|1|577|0|1:aa,2:aa,3:aa||-|-|||577:577||',
+                     '700|1|577|0|1:aa,2:aa,3:aa||-|-|||577:577||', '900|2|577|1|1:cc,2:cc,3:dd||-|-|||890:900||',
+                     '960|60|577|1|1:cc,2:cc,3:dd||-|-|||890:960||'):
+            self.g.sync_text = TOKEN_FREE + view
+            self.M.read()
+        rows = [row for row in lua_list(self.g.logged) if 'kind=apart' in row]
+        self.assertEqual([row.rsplit('digests=', 1)[-1] for row in rows], ['1:cc,2:cc,3:dd'])
 
     def test_each_players_network_and_pc_and_who_slows_the_game(self):
         """11 Dec, the owner: "<player 3>'s ping is ridiculously high": that PC needs 54 ms a step. Two numbers per player:

@@ -1,7 +1,7 @@
 """A game on the master: what the host registered, who has joined, how it was started, and the API's answers about it.
 
-Everything here is held in memory under the server's lock (server.Master); a restart of the master forgets every game
-(the hosts register again). The registration is checked field by field: a game name is the only free text anyone can
+Everything here is held in memory under the server's lock (server.Master); keep.py writes the games that go on without
+the server and reads them at its next start: a field added here is written by itself, or belongs in keep's lists. The registration is checked field by field: a game name is the only free text anyone can
 publish, so it is short, printable and escaped wherever it is shown; nothing personal is asked for or kept beyond the
 public IP each request comes from (it decides who may send to a relay and who sees a host's LAN addresses)."""
 from dataclasses import dataclass, field
@@ -16,6 +16,7 @@ NAME_MAX = 40                     # characters of a game name (the LAN announcem
 RELEASE = re.compile(r'[0-9a-z][0-9a-z._-]{0,63}')   # release.json's '<12 hex>-<12 hex>', and test builds
 X4_BUILD = re.compile(r'x4-[0-9]{1,9}')   # the launcher's game.build_name: 'x4-<X4 build number>'
 SHA256 = re.compile(r'[0-9a-f]{64}')
+JSON_LEVELS_MAX = 20              # objects and lists in one another in the data a launcher sends as it is (manifest, card)
 SECRET = re.compile(r'[0-9a-f]{32}')
 GAME_ID = re.compile(r'[0-9a-f]{16}')
 WANTS = ('auto', 'direct', 'relay')
@@ -322,12 +323,25 @@ def parse_reached(value):
 MANIFEST_MAX_BYTES = 16 * 1024   # a lobby-first manifest as JSON (dlcs, mods, start, mode, rules)
 
 
+def flat(value, levels=JSON_LEVELS_MAX):
+    """Whether objects and lists in `value` stand in one another at most `levels` deep. JSON of a few KiB can be thousands
+    deep, and everything that walks it (an answer, keep.py's file) would end in a RecursionError."""
+    layer = [value]
+    for _ in range(levels + 1):
+        layer = [one for held in layer if isinstance(held, (dict, list))
+                 for one in (held.values() if isinstance(held, dict) else held)]
+        if not layer:
+            return True
+    return False
+
+
 def parse_manifest(value):
     """A lobby-first manifest ({dlcs, mods, base_start, mode, story, players_max, open_slots, card_rules, ...}),
     checked as bounded JSON data (<= 16 KiB), or None."""
     if value is None:
         return None
     require(isinstance(value, dict), 'manifest: an object or null')
+    require(flat(value), f'manifest: at most {JSON_LEVELS_MAX} levels of objects and lists')
     size = len(json.dumps(value, separators=(',', ':')).encode('utf-8'))
     require(size <= MANIFEST_MAX_BYTES, f'manifest: {size} bytes, at most {MANIFEST_MAX_BYTES}')
     return value
@@ -541,6 +555,8 @@ def card_of(value):
         return None
     if not isinstance(value, dict):
         raise BadRequest('card: an object or null')
+    if not flat(value):
+        raise BadRequest(f'card: at most {JSON_LEVELS_MAX} levels of objects and lists')
     size = len(json.dumps(value, separators=(',', ':')).encode('utf-8'))
     if size > CARD_MAX_BYTES:
         raise BadRequest(f'card: {size} bytes, at most {CARD_MAX_BYTES}')

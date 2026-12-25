@@ -105,6 +105,43 @@ pub fn release(k: u32) -> bool {
     left || fail(c"release_leave")
 }
 
+/// Slot k walks in another room than its seat's: its ship can go from the record without moving anybody.
+fn walks_apart(s: *const PslotSlot) -> bool {
+    c_api::record_seated(s) != 0
+        && c_api::record_walking(s) != 0
+        && c_api::record_controller(s).is_null()
+        && !c_api::record_ship(s).is_null()
+        && !c_api::record_walk_room(s).is_null()
+}
+
+/// Walking slot k lets go of its parked ship and stays where it stands (C's pslot_let_go): the record becomes that of
+/// a walker without a ship (`seat::seat_room`), its walk, its place and its store untouched. Its caller has asked that
+/// the room is not in that ship. False and nothing changed for a slot that does not walk in another room than its
+/// seat's, or with a scope or a presentation open.
+pub fn let_go(k: u32) -> bool {
+    if !others().contains(&k) || c_api::scope_slot() != 0 || c_api::presentation_open() != 0 {
+        return false;
+    }
+    let s = c_api::slot_record(k).cast_const();
+    if !walks_apart(s) {
+        return false;
+    }
+    pilot_post::drop_held(k, s);
+    for i in 0..seat::VECTOR_MAX {
+        c_api::record_vector(s, i).store_plain(Address::NULL);
+    }
+    c_api::record_post_set(s, 0);
+    c_api::record_ship_set(s, Address::NULL);
+    c_api::record_room_set(s, Address::NULL);
+    c_api::record_runtime_set(s, 0);
+    c_api::record_roomless_set(s, 0);
+    c_api::record_docked_set(s, 0, 0);
+    c_api::record_at_post_set(s, 0);
+    c_api::record_aboard_clear(s);
+    construct::hold_nothing(s);
+    true
+}
+
 /// Slot k's ship is already being killed (C's pslot_retire): the controller stays with it under C_k's
 /// vtable copy until X4 deletes it (kept as retired: readers get the last answers); the seat ends.
 pub fn retire(k: u32) {
@@ -436,6 +473,7 @@ fn arm_clear(mask: u32) {
     c_api::leave_ids_set(0, 0);
     c_api::unseat_kept_clear();
     c_api::absent_lost_clear();
+    c_api::start_throttles_clear();
     c_api::room_attention_reset();
     c_api::player_attention_reset();
 }

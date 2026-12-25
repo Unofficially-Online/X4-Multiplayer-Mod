@@ -1,7 +1,7 @@
 /* Hit native, part: the cast wrapper, inside X4's UpdateFlight.
  * The original cast runs exactly once. A keyed projectile's hit on a slot ship is then blanked, and the
  * owner casts again from its player's view to find its claims. X4MP_HIT_THROUGH: behind a blanked hit the ray looks on
- * (through.h). */
+ * (through.h). A shot that touched a player's ship meets nothing else (kept.h). */
 
 static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *system, unsigned char *result,
                             const float *origin, const float *ray, const hitn_cast_tail *tail) {
@@ -25,10 +25,15 @@ static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *
             *(volatile float *)(result + 0x20) = -1.0f;
             *(unsigned char *volatile *)(result + 0x28) = NULL;
             ++hitn_suppressed_in;
+            hitn_kept_touch(e, bullet, target_slot, tick);
             hitn_through_blanked(original, system, result, origin, ray, tail);
             if (hitn_log_on()) {
                 hitn_log_behind(e, result, tick);
             }
+        } else if (hitn_kept_alone(e)) {
+            *(volatile float *)(result + 0x20) = -1.0f;
+            *(unsigned char *volatile *)(result + 0x28) = NULL;
+            ++hitn_kept_left_out;
         } else {
             hitn_through_verify(original, system, result, origin, ray, tail);
             hitn_native_out += shooter_slot && hitn_ship_of(component);

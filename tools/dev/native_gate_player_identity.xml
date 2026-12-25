@@ -132,7 +132,7 @@
       </do_if>
       <!-- The singleton player entity sits in the occupied ship on every client: it moves to a
            pool faction only when the plan says so, and its control entities never change owner. -->
-      <do_elseif value="$ship == player.occupiedship and $f != faction.player and $a.$occupiedpool != 1">
+      <do_elseif value="$ship == player.occupiedship and $f != faction.player and $a.$occupiedpool != 1 and $ship.owner != $f and $ship.trueowner != $f">
        <set_value name="$result" exact="'refused_occupied_ship'"/>
       </do_elseif>
       <do_elseif value="$ship.owner == $f or $ship.trueowner == $f">

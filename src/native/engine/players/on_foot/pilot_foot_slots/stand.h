@@ -264,12 +264,14 @@ static int pfslot_get_up(unsigned k, double now, uint32_t value) {
     if (!pfslot_stand(k, now, 1, &placed)) {
         return 0;
     }
+    const int from_post = from_dock && s->at_post;
     if (from_dock) {
         s->docked = 0;
-        InterlockedIncrement64(s->at_post ? &pfslot_post_getups : &pfslot_dock_getups);
+        InterlockedIncrement64(from_post ? &pfslot_post_getups : &pfslot_dock_getups);
         s->at_post = 0;
         s->aboard = NULL;
-    } else {
+    }
+    if (!from_post) { /* in a dock, too: X4's own stand-up tells it wherever the ship is */
         pvehk_control(k, 0); /* MD: its player left the ship's controls */
     }
     InterlockedIncrement64(placed ? &f->placed : &f->unplaced);

@@ -19,6 +19,8 @@ pub const STEP_SEAT: usize = 1;
 pub const FOOT_AT_POST: u32 = 4;
 /// Slot 1 walking (pilot_foot's PFOOT_WALKING).
 pub const FOOT_WALKING: u32 = 2;
+/// Slot 1 in the pilot's seat of a docked ship (pilot_foot's PFOOT_DOCKED).
+pub const FOOT_DOCKED: u32 = 3;
 /// A stock ring entry's bytes at most (pilot_stock's PSTK_BYTES_MAX).
 pub const STOCK_BYTES_MAX: usize = 229;
 /// A pilot record's bytes (pilot_inputs' PILOT_RECORD_BYTES).
@@ -27,8 +29,6 @@ pub const RECORD_BYTES: usize = 28;
 pub const IDS_MAX: usize = 32;
 /// A created identity's mark bit (world_created's CREATED_BIT).
 pub const CREATED_MARK: u64 = 0x8000_0000_0000_0000;
-/// Runtime IDs in set mode (runtime_ids' RID_SET).
-pub const RUNTIME_IDS_SET: i32 = 2;
 /// The controller words carried per slot (PJOIN_PCTL_WORDS, types.h's table of offsets).
 pub const PCTL_WORDS: usize = 114;
 /// The bytes of each controller snapshot around the resume (PJOIN_SNAP; words.h, not C-visible in a Rust build).
@@ -101,7 +101,7 @@ pub struct SlotReceived {
     pub n: u32,
     /// 1 when the slot's line was parsed whole.
     pub listed: u32,
-    /// Each step's [first, end) runtime ID slots.
+    /// Which of `ids` each step took: the first, and the one behind the last.
     pub range: [[u32; 2]; STEPS],
     /// The runtime IDs in allocation order.
     pub ids: [u64; IDS_MAX],

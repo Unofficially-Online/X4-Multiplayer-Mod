@@ -25,15 +25,15 @@ static pjoin_slot_rx pjoin_rx[PILOT_SLOTS + 1];
 static unsigned pjoin_rx_mask, pjoin_rx_slots; /* slots with a player to rebuild; the session's slot mask */
 static int pjoin_resumed;
 static const char *pjoin_resume_why = "-";
-/* pilot_players (pjoin_state's text): 1 parsed into pjoin_rx; 0 refused (pjoin_resume_why). The IDs listed
- * must be the construct and seat ranges' slots, in allocation order. */
+/* pilot_players (pjoin_state's text): 1 parsed into pjoin_rx; 0 refused (pjoin_resume_why). The construct's and
+ * the seat's ranges must be the whole list of IDs, one behind the other. */
 static int pjoin_parse_players(const char *text) {
     unsigned mask = 0;
     int used = 0;
     memset(pjoin_rx, 0, sizeof(pjoin_rx));
     pjoin_rx_mask = 0;
     pjoin_rx_slots = 0;
-    if (!text || sscanf(text, "v1/m%x%n", &mask, &used) != 1 || (mask & 1u) || mask >= (1u << PILOT_SLOTS)) {
+    if (!text || sscanf(text, "v2/m%x%n", &mask, &used) != 1 || (mask & 1u) || mask >= (1u << PILOT_SLOTS)) {
         pjoin_resume_why = "players_head";
         return 0;
     }
@@ -81,18 +81,9 @@ static int pjoin_parse_players(const char *text) {
                 text++;
             }
         }
-        /* Every slot of the construct and seat ranges, in order (the slot part of each ID). */
-        unsigned want = 0;
-        for (unsigned step = 0; step < 2; step++) {
-            for (uint32_t slot = r->range[step][0]; slot < r->range[step][1]; slot++) {
-                if (want >= r->n || (uint32_t)(r->ids[want] & 0x1ffffffu) != slot) {
-                    pjoin_resume_why = "players_order";
-                    return 0;
-                }
-                want++;
-            }
-        }
-        if (want != r->n || !r->n) {
+        const uint32_t(*range)[2] = r->range;
+        if (range[PJOIN_CONSTRUCT][0] || range[PJOIN_SEAT][0] != range[PJOIN_CONSTRUCT][1] ||
+            range[PJOIN_SEAT][1] != r->n || range[PJOIN_SEAT][0] > r->n || !r->n) {
             pjoin_resume_why = "players_count";
             return 0;
         }
@@ -128,6 +119,16 @@ __attribute__((unused)) static int pjoin_created_keys(unsigned k, unsigned n) {
     ReleaseSRWLockExclusive(&created_lock);
     return ok;
 }
+/* The steps' own IDs as the session has them, those not replayed here as well: every client writes the next join's
+ * package, and the packages must be the same. The body's connect is redone here and notes its own. */
+static void pjoin_took_adopt(unsigned k) {
+    const pjoin_slot_rx *r = &pjoin_rx[k];
+    for (unsigned step = PJOIN_CONSTRUCT; step <= PJOIN_SEAT; step++) {
+        const uint32_t first = r->range[step][0], n = r->range[step][1] - first;
+        pjoin_took[k][step][0] = n;
+        memcpy(pjoin_took[k][step] + 1, r->ids + first, n * sizeof(*r->ids));
+    }
+}
 /* R1: slot k's player and seat as the session built them at take-2 and take-1, with the session's runtime IDs
  * (one replay around both) and created identities. */
 static int pjoin_rebuild_slot(unsigned k) {
@@ -151,7 +152,9 @@ static int pjoin_rebuild_slot(unsigned k) {
         return 0;
     }
     if (!join_ids_replay(r->ids, n)) {
-        pjoin_resume_why = "rebuild_ids_arm";
+        snprintf(pjoin_why_text, sizeof(pjoin_why_text), "rebuild_ids_arm:slot%u:n%u:id%llx:why%llu", k, n,
+                 (unsigned long long)pjoin_replay_got(0), (unsigned long long)pjoin_replay_got(1));
+        pjoin_resume_why = pjoin_why_text;
         return 0;
     }
     pslot_adopt = adopt;
@@ -186,5 +189,6 @@ static int pjoin_rebuild_slot(unsigned k) {
         pjoin_resume_why = "rebuild_created";
         return 0;
     }
+    pjoin_took_adopt(k);
     return 1;
 }

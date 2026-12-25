@@ -117,12 +117,21 @@ static int uimis_run(unsigned slot, const unsigned char *data, unsigned n, char 
     } else if (k == UIMIS_BRIEFING_STOP) {
         a1 = data[1u + UIMIS_REF];
     }
+    /* A click on a mission ends the clicking player's own course; a call of slot 1's runs on the mission every client
+     * has as slot 1's active one, never on this client's course. */
+    if (k == UIMIS_ACTIVE) {
+        mpp_course_end(slot);
+    }
+    const unsigned lent = slot == 1 && k == UIMIS_ABORT ? mpp_a1_enter(0) : 0;
     /* Slot k's call in slot k's scope: MD's player is slot k's in what it reaches. */
     if (slot != 1 && !mpp_call_enter(slot)) {
         snprintf(what, capacity, "mpp_scope");
         return -1;
     }
     result = uimis_fn[k](id, a1, a2);
+    if (lent) {
+        mpp_a1_leave();
+    }
     if (slot != 1 && !mpp_call_leave(slot)) {
         snprintf(what, capacity, "mpp_leave");
         return -1;

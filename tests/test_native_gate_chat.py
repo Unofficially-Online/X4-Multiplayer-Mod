@@ -101,14 +101,14 @@ class WireTests(unittest.TestCase):
     def test_messages_and_parts_alike_in_lua_and_python(self):
         lua, K = core()
         for kind, name, text in (('say', 'Vex', 'Hello there, ready?'), ('me', 'Lior', 'waves'), ('name', 'Kael', ''),
-                                 ('respawn', 'Mira', ''), ('say', 'ä' * 24, '🚀' * 100), ('say', 'Bob', 'x' * 200)):
+                                 ('respawn', 'Mira', ''), ('home', 'Mira', ''), ('say', 'ä' * 24, '🚀' * 100), ('say', 'Bob', 'x' * 200)):
             with self.subTest(kind=kind, text=text[:10]):
                 message = K.encode_message(kind, name, text)
                 self.assertEqual(message, ref.encode_message(kind, name, text))
                 parts = items(K.parts(9, message))
                 self.assertEqual(parts, ref.parts(9, message))
                 self.assertTrue(all(len(p) // 2 <= ref.PART_HEAD + ref.PART_DATA for p in parts))
-                self.assertEqual(ref.join_parts(parts), {'kind': kind, 'name': ref.clean_name(name), 'text': '' if kind in ('name', 'respawn') else ref.clean(text)})
+                self.assertEqual(ref.join_parts(parts), {'kind': kind, 'name': ref.clean_name(name), 'text': '' if kind in ref.BODYLESS else ref.clean(text)})
                 for p in parts:
                     self.assertEqual(dict(K.decode_part(p)), ref.decode_part(p))
 
@@ -122,9 +122,9 @@ class WireTests(unittest.TestCase):
                 with self.assertRaises(ref.Refused) as error:
                     ref.decode_part(part)
                 self.assertEqual(str(error.exception), why)
-        for message, why in (('09', 'message_length'), ('0503' + '414243', 'message_kind'), ('0105' + '41', 'message_length'),
+        for message, why in (('09', 'message_length'), ('0603' + '414243', 'message_kind'), ('0105' + '41', 'message_length'),
                              ('0100' + '41', 'message_name'), ('0103' + '414243', 'message_empty'), ('0303' + '414243' + '42', 'message_text'),
-                             ('0403' + '414243' + '42', 'message_text')):
+                             ('0403' + '414243' + '42', 'message_text'), ('0503' + '414243' + '42', 'message_text')):
             with self.subTest(message=message):
                 self.assertEqual(K.decode_message(message), (None, why))
                 with self.assertRaises(ref.Refused) as error:
@@ -555,6 +555,10 @@ logs, keystate, clock = {}, {}, 0
         self.g = lua.globals()
         self.M = self.g.X4LAN_CHAT
         self.t = testcase
+        self.rest(0)   # a frame comes and goes at once, but where a test asks for X4's rest
+
+    def rest(self, pictures):
+        self.g.X4LAN_VIEW_REST.REST = pictures
 
     def run(self, code):
         return self.lua.execute(code)
@@ -736,6 +740,151 @@ class HudTests(unittest.TestCase):
         y.run("X4LAN_CHAT.submit('/unstuck')")
         y.update()
         self.assertIn('Controls reset is unavailable.', ' '.join(y.plain()))
+
+    def test_unstuck_twice_puts_a_player_back_into_their_ship(self):
+        """25 Dec, a player shut in a station's booth: /unstuck typed again within 30 seconds goes to every client as wire
+        kind 'home', and each asks the gate for the player's own ship at the same step. No chat line and nothing for a
+        joiner; the player who asked is told what came of it."""
+        x = FakeX4(self, slot=2)
+        x.run("""
+          gate.pilot_unstuck=function() return 'slot=2 walks='..walks..' choices=0 count=0 requested=1' end
+          gate.pilot_foot_menus=function() end
+          walks=1;asks={};answer={1,'-'}
+          gate.pilot_seat_home=function(k) asks[#asks+1]=k return answer[1],answer[2] end
+          Menus={}
+        """)
+        again = 'Still stuck? Type /unstuck once more and you are put into your ship.'
+        kinds = "(function() local o={} for _,p in ipairs(section.pending) do o[#o+1]=p.kind end return table.concat(o,',') end)()"
+
+        def unstuck():
+            before = len(self.said(x))
+            x.run("X4LAN_CHAT.submit('/unstuck')")
+            x.update()
+            return self.said(x)[before:]
+        self.assertEqual(unstuck(), ['Controls reset.', again])
+        self.assertEqual(x.lua.eval(kinds), '')            # once: nothing leaves this client
+        x.run('clock=clock+31')
+        self.assertEqual(unstuck(), ['Controls reset.', again])
+        self.assertEqual(x.lua.eval(kinds), '')            # too late: it was the first again
+        x.run('clock=clock+5')
+        self.assertEqual(unstuck(), ['Controls reset.'])
+        self.assertEqual(x.lua.eval(kinds), 'home')
+        self.assertEqual(unstuck(), ['Controls reset.', again])   # the next one is a first one
+        self.assertEqual(x.lua.eval(kinds), 'home')
+        self.assertEqual(x.lua.eval('#asks'), 0)           # the step does it, not the key
+        # Every client at the step, its own player's or another's; only the player who asked reads of it.
+        lines, history = len(self.said(x)), x.lua.eval('#section.history')
+        x.lines_from(2, 'home', 'Mira', '', tick=500)
+        x.lines_from(1, 'home', 'Ana', '', tick=501)
+        self.assertEqual(x.lua.eval("table.concat(asks,',')"), '2,1')
+        self.assertEqual(self.said(x)[lines:], ['You were put back into your ship.'])
+        self.assertEqual(x.lua.eval('#section.history'), history)
+        self.assertTrue(any('CHAT_HOME tick=500 slot=2 ok=true taken=1 why=-' in line for line in x.logs()))
+        self.assertTrue(any('CHAT_HOME tick=501 slot=1 ok=true taken=1 why=-' in line for line in x.logs()))
+        for n, (why, words) in enumerate({'seated': [], 'no_ship': ['You have no ship of your own to be put into.'],
+                                          'taken': ['Another player is flying your ship.'],
+                                          'suit': ['You are in your spacesuit: /respawn gives you a ship.'],
+                                          'unseated': ['You could not be put into your ship.']}.items()):
+            x.run(f"answer={{0,'{why}'}}")
+            lines = len(self.said(x))
+            x.lines_from(2, 'home', 'Mira', '', tick=900 + 300 * n, message_id=10 + n)
+            self.assertEqual(self.said(x)[lines:], words, why)
+        # Not on foot: no word of the second one; the ask goes out all the same, the step knows better.
+        x.run("walks=0;section.pending={};clock=clock+60")
+        self.assertEqual(unstuck(), ['Controls reset.'])
+        self.assertEqual(unstuck(), ['Controls reset.'])
+        self.assertEqual(x.lua.eval(kinds), 'home')
+        # Player 1 comes aboard by X4's own way: the chair is theirs to take.
+        y = FakeX4(self, slot=1)
+        y.run("gate.pilot_seat_home=function() return 1,'-' end")
+        y.lines_from(1, 'home', 'Ana', '', tick=500)
+        self.assertEqual(self.said(y)[-1], "You were put aboard your ship: take the pilot's chair.")
+
+    @staticmethod
+    def said(x):
+        """Every line of the chat as text, also while its box is hidden."""
+        texts = x.lua.eval('''(function() local o={} for _,l in ipairs(X4LAN_CHAT.lines) do
+          local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
+        return items(texts)
+
+    def test_unstuck_ends_an_own_scene_and_a_menu_that_can_not_close(self):
+        """25 Dec, a player who could open no menu: /unstuck presses the key that ends a full-screen scene (X4's own, sent
+        as Escape's) only while one is on this screen and it is this player's or nobody's; a menu whose own close stops with
+        an error is emptied; the row MENU_STATE says before it what stood there."""
+        x = FakeX4(self, slot=2)
+        x.run("""
+          keys={};cleared={};full=false;owner=0
+          gate.pilot_foot_menus=function() end
+          gate.pilot_unstuck=function() return 'slot=2 walks=0 choices=0 count=0 requested=1' end
+          gate.pilot_stock_local=function(kind,id,value) keys[#keys+1]=kind..':'..id..':'..value return 1 end
+          gate.md_fullscreen_owner=function() return owner end
+          gate.conversation_owner_status=function() return 'tick=9 cancel=1/2/3/4/5:queue_full ends=0' end
+          X4LAN_CHAT.ffi={C={IsFullscreenCutsceneActive=function() return full end,IsConversationActive=function() return true end,
+           IsStartmenu=function() return false end,IsHUDActive=function() return true end}}
+          Menus={{name='MapMenu',shown=true,frames={}},{name='DockedMenu',shown=true,frames={1}}}
+          Helper=Helper or {}
+          Helper.closeMenu=function(m) if m.name=='MapMenu' then error('broken') end m.shown=false end
+          Helper.clearMenu=function(m) cleared[#cleared+1]=m.name end
+        """)
+
+        def unstuck():
+            x.run("X4LAN_CHAT.submit('/unstuck')")
+            x.update()
+            return self.said(x)[-1].rstrip()
+        self.assertTrue(unstuck().endswith('Controls reset. (closed MapMenu, DockedMenu)'))
+        self.assertEqual(x.lua.eval("table.concat(cleared,',')"), 'MapMenu')
+        self.assertFalse(x.lua.eval('Menus[1].shown'))
+        self.assertTrue(any('MENU_STATE at=unstuck open=MapMenu:empty,DockedMenu docked=false top=false talks=true full=false '
+                            'scene=0 cancel=1/2/3/4/5:queue_full' in line for line in x.logs()))
+        self.assertEqual(x.lua.eval('#keys'), 0)            # no scene: no key
+        x.run('full=true;owner=1')
+        self.assertTrue(unstuck().endswith('Controls reset.'))
+        self.assertEqual(x.lua.eval('#keys'), 0)            # the other player's scene is theirs
+        x.run('owner=2')
+        self.assertTrue(unstuck().endswith('Controls reset. (ended the scene)'))
+        x.run('owner=0')
+        self.assertTrue(unstuck().endswith('Controls reset. (ended the scene)'))
+        self.assertEqual(x.lua.eval("table.concat(keys,',')"), 'action:165:0,action:165:0')
+
+    def test_a_report_can_be_sent_from_the_chat(self):
+        """25 Dec: /report asks for the page's own report with the words typed, says its code once when the launcher has it
+        (never the code of an earlier one), and nothing of it goes to the other players."""
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        state = './extensions/x4_lan_lab/lobby/state.lua'
+        x.run("X4LAN_CHAT.submit('/report no page here')")
+        self.assertIn('A report cannot be sent from the chat here.', ' '.join(self.said(x)))
+        x.run("""
+          asked={}
+          X4LAN_REPORT_UI={send=function(note) asked[#asked+1]=note return true end}
+          X4LAN_MP_UI={report_words=function(r) if r.state=='sent' then return 'Report '..r.code..' sent.','x' end
+           if r.state=='failed' then return 'No report was made.','no disk' end end}
+        """)
+
+        def tell(text):
+            x.g.files[state] = 'return {stamp=1, players={{slot=1},{slot=2}}, report=%s}' % text
+            x.run('X4LAN_CHAT.poll_lobby()')
+            return [line.strip() for line in self.said(x) if 'eport' in line]
+        old = tell("{state='sent', code='R-OLD1'}")
+        self.assertFalse(any('R-OLD1' in line for line in old))        # nobody asked here
+        x.run("X4LAN_CHAT.submit('/report The map does not open')")
+        self.assertEqual(x.lua.eval('asked[1]'), 'The map does not open')
+        self.assertTrue(any('MENU_STATE at=report open=' in line for line in x.logs()))
+        self.assertFalse(any('R-OLD1' in line for line in tell("{state='sent', code='R-OLD1'}")))   # the earlier one's
+        tell("{state='sending'}")
+        self.assertIn('Report R-1000 sent. Tell the developers this code.', ' '.join(tell("{state='sent', code='R-1000'}")))
+        count = len(self.said(x))
+        tell("{state='sent', code='R-1000'}")
+        self.assertEqual(len(self.said(x)), count)                          # once
+        x.run("X4LAN_CHAT.submit('/report')")
+        self.assertEqual(x.lua.eval('asked[2]'), '')
+        tell("{state='sending'}")
+        x.run("X4LAN_CHAT.submit('/report a second one')")                  # the launcher takes one at a time
+        self.assertEqual(x.lua.eval('#asked'), 2)
+        self.assertIn('Another report is still being sent', ' '.join(self.said(x)))
+        self.assertIn('No report was made. no disk', ' '.join(tell("{state='failed', why='no disk'}")))
+        self.assertEqual(x.lua.eval('#section.pending'), 0)
+        x.run("X4LAN_CHAT.submit('/help')")
+        self.assertIn('/report <what happened>', ' '.join(self.said(x)))
 
     def test_respawn_and_suicide_commands_lockstep_and_guards(self):
         """/respawn (alias /suicide) requires being in a spacesuit, sends wire kind 'respawn' so every client
@@ -940,21 +1089,19 @@ class HudTests(unittest.TestCase):
         self.assertEqual((x.M.shown, x.M.way, self.own_rows(x)), ('hud', 'own', ['Vex: Hello there']))
         self.assertEqual(items(x.g.cleared), [3])
 
-    def test_on_foot_an_empty_frame_holds_the_panel_open_for_the_lines_only(self):
+    def test_on_foot_the_lines_are_a_frame_and_no_frame_asks_for_the_small_set(self):
         x = self.own(bar=False)
         x.update()
         self.assertEqual((x.g.x4_slide(), len(items(x.g.View.menus))), ('inactive', 0))
         x.lines_from(1, 'say', 'Vex', 'Hello there')
         x.update(3)
-        self.assertEqual((x.M.way, x.g.x4_slide(), self.own_rows(x)), ('own', 'miniwidgets', ['Vex: Hello there']))
+        self.assertEqual((x.M.way, x.g.x4_slide(), x.plain()), ('frame', 'widgets', ['Vex: Hello there']))
         p = x.frame().props
-        self.assertEqual((p.playerControls, p.useMiniWidgetSystem, p.keepHUDVisible, p.enableDefaultInteractions), (True, True, True, False))
-        rows = [r for t in items(x.frame().tables) for r in items(t.rows)]
-        self.assertEqual((len(rows), rows[0][1].text), (1, ''))   # the small pool has 2 rows
-        frames, before = len(items(x.g.frames)), (x.g.writes, x.g.slide_calls)
+        self.assertEqual((p.playerControls, p.useMiniWidgetSystem, p.keepHUDVisible, p.enableDefaultInteractions), (True, False, True, False))
+        frames = len(items(x.g.frames))
         x.at(4.0)
         x.update(200)
-        self.assertEqual((len(items(x.g.frames)), (x.g.writes, x.g.slide_calls)), (frames, before))   # nothing while the line stands
+        self.assertEqual(len(items(x.g.frames)), frames)   # nothing while the line stands
         x.at(10.1)
         x.update()
         self.assertEqual((x.M.shown, x.g.x4_slide(), len(items(x.g.View.menus))), (None, 'inactive', 0))
@@ -966,21 +1113,63 @@ class HudTests(unittest.TestCase):
         x.update(3)
         x.run("View.unregisterMenu('Helper2')")   # up: X4's top bar closes
         x.update(3)
-        self.assertEqual((x.M.way, self.own_rows(x), len(items(x.g.View.menus))), ('own', ['Vex: Hello there'], 1))
-        x.run("top_bar(true)")                    # back in the seat: our empty frame goes, or X4's full pool came on
+        self.assertEqual((x.M.way, x.plain(), len(items(x.g.View.menus))), ('frame', ['Vex: Hello there'], 1))
+        x.run("top_bar(true)")                    # back in the seat
         x.update(3)
         self.assertEqual((x.M.way, self.own_rows(x), x.g.x4_slide()), ('own', ['Vex: Hello there'], 'miniwidgets'))
         self.assertEqual([m.name for m in items(x.g.View.menus)], ['TopLevelMenu'])
         self.assertEqual(x.g.late_slides, 0)
 
-    def test_on_foot_a_view_that_does_not_take_the_empty_frame_is_asked_now_and_then(self):
-        x = self.own(bar=False)
-        x.run("local take=View.registerMenu asked=0 function View.registerMenu(...) asked=asked+1 end")
+    def test_a_frame_comes_and_goes_only_while_x4s_menus_are_at_rest(self):
+        """25 Dec, 0.29.1 and 0.29.2: a frame of ours that came or went in the picture in which X4 changed between its two
+        sets of menu parts cost X4's map its tables for good (X4LAN_VIEW_REST)."""
+        x = self.own()
+        x.rest(4)
+        names = lambda: [m.name for m in items(x.g.View.menus)]
         x.lines_from(1, 'say', 'Vex', 'Hello there')
-        x.update(x.M.CARRY_FRAMES * 2)
-        self.assertEqual((x.M.way, x.g.asked), ('own', 2))
-        x.update(x.M.OWN_MISSES)
-        self.assertEqual(sum('CHAT_OWN_LINES off' in line for line in x.logs()), 1)   # the frame's turn, with its own limit
+        x.update(6)
+        self.assertEqual((x.M.way, names()), ('own', ['TopLevelMenu']))
+        x.run("View.unregisterMenu('Helper2') map=function() View.registerMenu('Helper4', 'Helper', nil, function() end, {[4] = true}, 'MapMenu', {}) end map()")
+        for _ in range(3):   # X4 draws its map again and again
+            x.update(3)
+            x.run('map()')
+        self.assertEqual(names(), ['MapMenu'])
+        x.update(4)
+        self.assertEqual((names(), x.M.way), (['MapMenu'], None))
+        x.update()
+        self.assertEqual((names(), x.M.way), (['MapMenu', 'X4LAN_ChatMenu'], 'frame'))
+        x.lines_from(1, 'say', 'Vex', 'More', tick=20, message_id=2)   # one more line: the frame that is up is drawn again at once
+        x.run('map()')
+        x.update()
+        self.assertEqual(x.plain(), ['Vex: Hello there', 'Vex: More'])
+        x.run("View.unregisterMenu('Helper4') top_bar(true)")   # the map closes: ours stays behind, and goes at rest
+        self.assertFalse(any(m.properties.useMiniWidgetSystem for m in items(x.g.View.menus) if m.name != 'TopLevelMenu'))
+        x.update(4)
+        self.assertEqual(names(), ['X4LAN_ChatMenu', 'TopLevelMenu'])
+        x.update()
+        self.assertEqual((names(), x.M.way), (['TopLevelMenu'], 'own'))
+        self.assertRegex(x.M.menu_state(), r' views=\d+ waits=[1-9]')
+
+    def test_one_frame_of_ours_at_a_time_and_x4s_need_of_the_place_first(self):
+        x = self.own()
+        x.rest(4)
+        rest = x.g.X4LAN_VIEW_REST
+        for _ in range(6):
+            rest.picture('chat'), rest.picture('tags')
+        self.assertTrue(rest.free('chat') and rest.free('tags'))
+        x.run("View.registerMenu('Helper0', 'x', nil, function() end, {[0] = true}, 'X4LanNametags', {})")
+        self.assertFalse(rest.free('chat') or rest.free('tags'))   # one came: the next waits
+        for _ in range(5):
+            rest.picture('chat')
+        self.assertTrue(rest.free('chat'))
+        x.run("View.registerMenu('Helper0', 'x', nil, function() end, {[0] = true}, 'X4LanNametags', {})")
+        self.assertTrue(rest.free('chat'))                         # drawn again: no change
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(6)
+        self.assertEqual(x.M.way, 'frame')
+        x.run("for k = 4, 6 do View.registerMenu('Helper' .. k, 'Helper', nil, function() end, {[k] = true}, 'MapMenu', {}) end")
+        self.assertEqual([m.name for m in items(x.g.View.menus)], ['TopLevelMenu', 'X4LanNametags', 'MapMenu', 'MapMenu', 'MapMenu'])
+        self.assertTrue(any('CHAT_YIELD' in line for line in x.logs()))
 
     def test_a_panel_that_is_not_as_expected_gets_the_frame(self):
         x = self.own()
@@ -1428,6 +1617,16 @@ class HudTests(unittest.TestCase):
         x.update()
         self.assertIsNone(x.M.shown)
 
+    def test_a_save_the_disk_did_not_take_is_one_line_until_it_is_over(self):
+        x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        state = './extensions/x4_lan_lab/lobby/state.lua'
+        words = 'Autosave failed: the disk is full.'
+        for stamp, notice in enumerate((words, words, words, None, words), 1):
+            x.g.clock = 100 * stamp
+            x.g.files[state] = f"return {{stamp={stamp}, players={{{{slot=1}}}}{', save_notice=' + chr(34) + notice + chr(34) if notice else ''}}}"
+            x.run('X4LAN_CHAT.poll_lobby()')
+        self.assertEqual(sum('CHAT_URGENT kind=save shown=1' in line for line in x.logs()), 2)   # three looks, over, again
+
     def test_system_lines_joined_left_dropped_and_the_end(self):
         x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
         state = './extensions/x4_lan_lab/lobby/state.lua'
@@ -1597,6 +1796,54 @@ class HudTests(unittest.TestCase):
         x.run('X4LAN_CHAT.answered=nil')
         self.press(x)
         self.assertTrue(any('CHAT_ANSWER id=7 owner=- ok=false why=' in line for line in x.logs()))
+
+    def test_a_report_says_its_code_without_the_pages_words(self):
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        x.run("X4LAN_REPORT_UI={send=function() return true end} X4LAN_CHAT.submit('/report')")
+        for text in ("{state='sending'}", "{state='sent', code='R-1000'}"):
+            x.g.files['./extensions/x4_lan_lab/lobby/state.lua'] = 'return {stamp=1, players={{slot=1},{slot=2}}, report=%s}' % text
+            x.run('X4LAN_CHAT.poll_lobby()')
+        self.assertIn('Report R-1000 sent. Tell the developers this code.', ' '.join(self.said(x)))
+
+    def test_the_kind_of_window_in_front_is_one_row_a_change(self):
+        x = FakeX4(self)
+        x.run('front={1,0} gate.ui_foreground=function() return front[1],front[2] end X4LAN_CHAT.FRONT_ROWS=4')
+        for kind in (0, 0, 4, 4, 0, 3, 1, 2):
+            x.run(f'front={{0,{kind}}}')
+            for _ in range(5):
+                x.update()
+        rows = [line.split('FRONT_WINDOW ')[1].split(' ', 1)[1] for line in x.logs() if 'FRONT_WINDOW ' in line]
+        self.assertEqual(rows, ['kind=own changes=1', 'kind=other changes=2', 'kind=own changes=3', 'kind=none changes=4'])
+
+    def test_a_text_mode_without_a_field_is_switched_off(self):
+        """X4's text mode drops nearly every key: with no menu open no field can have it."""
+        x = FakeX4(self)
+        x.run('''now_s=100 text=1 Menus={{name='MapMenu',shown=true}}
+          X4LAN_CHAT.clock=function() return now_s end X4LAN_CHAT.hint=false
+          gate.ui_foreground=function() return 1,0,text end
+          gate.pilot_inputs_status=function() return 'PILOT_INPUTS front_other=0/0 key=12@2418/0/113 cone=1' end''')
+
+        def rows(word):
+            return [line for line in x.logs() if word in line]
+
+        def seconds(n):
+            for _ in range(n):
+                x.run('now_s=now_s+1')
+                for _ in range(5):
+                    x.update()
+        seconds(5)                                   # the map's search field: left alone
+        self.assertEqual((len(rows('TEXT_MODE step=')), rows('TEXT_MODE_OFF')), (1, []))
+        self.assertIn(' key=12@2418/0/113 text=1@', x.lua.eval('X4LAN_CHAT.menu_state()'))
+        x.run('Menus[1].shown=false X4LAN_CHAT.input=true')      # the chat's own box
+        seconds(5)
+        self.assertEqual(rows('TEXT_MODE_OFF'), [])
+        x.run('X4LAN_CHAT.input=nil')
+        seconds(4)
+        self.assertEqual(len(rows('TEXT_MODE_OFF')), 1)
+        self.assertIn('why=no_menu', rows('TEXT_MODE_OFF')[0])
+        x.run('text=0')
+        seconds(5)
+        self.assertEqual((len(rows('TEXT_MODE step=')), len(rows('TEXT_MODE_OFF'))), (2, 1))
 
     def test_a_notice_while_the_window_is_not_the_active_one(self):
         x = FakeX4(self)
@@ -1959,6 +2206,48 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(result['chat_lines'], 2)
         self.assertEqual([line.split('  ', 1)[1] for line in lines],
                          ['tick 300  Lior (player 2): Hello there', '[client 1, dropped] Lior dropped out of the game.'])
+
+    def test_a_full_disk_does_not_end_the_session(self):
+        """24 Dec: the collector's error went through monitor_play's loop and the launcher closed. An autosave, a chat row and an
+        error row while the disk takes nothing: the loop goes on, the player is told once, then it ends as every session."""
+        import errno
+        import hashlib
+        from unittest import mock
+        from lockstep.launcher import profile, saves, session
+
+        class Proc:
+            pid, returncode = 11, None
+
+            def poll(self):
+                return self.returncode
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir, docs = Path(tmp) / 'run', Path(tmp) / 'docs'
+            own = docs / str(profile.PROFILES[0])
+            (own / 'save/mpsave').mkdir(parents=True)
+            run_dir.mkdir()
+            log, proc, body, said, seen = own / 'x4ls-c1.log', Proc(), b'a world', [], []
+            log.write_text('')
+            (own / 'save/mpsave/s18000.xml.gz').write_bytes(body)
+            rows = (f'[X4LAN] NATIVE_GATE PERIODIC_SAVE saved tick=18000 file=mpsave/s18000.xml.gz bytes={len(body)} '
+                    f'sha256={hashlib.sha256(body).hexdigest()} ms=2800 at=18001\n'
+                    '[X4LAN] NATIVE_GATE CHAT tick=300 slot=2 kind=say name=Lior text=Hello%20there\n'
+                    '[X4LAN] NATIVE_GATE ERROR SOMETHING tick=301\n')
+            script = [lambda: log.write_text(rows), lambda: None, lambda: None, lambda: seen.append(proc.returncode),
+                      lambda: setattr(proc, 'returncode', 0)]
+
+            def sleep(_):
+                self.assertTrue(script, 'monitor_play ran past the end')
+                script.pop(0)()
+
+            def full(*_a, **_k):
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            with mock.patch.object(session.time, 'sleep', sleep), mock.patch.object(profile, 'documents', lambda: docs), \
+                    mock.patch.object(saves, 'write_record', full), mock.patch.object(chatlog, 'Path', lambda _: Path(tmp) / 'gone'):
+                o = session.Options(clients=1, overlay=Path(tmp), tick_hz=30, play=True)
+                o.save_notice = said.append
+                result = session.monitor_play(o, run_dir, None, [(1, profile.PROFILES[0], proc)], lambda *_: None)
+        self.assertEqual((result['outcome'], seen, len(said)), ('played', [None], 1))
+        self.assertIn('the disk is full', said[0])
 
     def test_the_probe_arms_the_chat_after_the_join_block(self):
         self.assertLess(PROBE.index("input_section('join','join',join_client)"), PROBE.index("input_section('chat','chat',X4LAN_CHAT.start{"))

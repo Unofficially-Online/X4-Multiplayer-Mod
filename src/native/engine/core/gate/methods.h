@@ -3,7 +3,7 @@
 /* The gate's Lua methods (gate.*), in the order of the Rust probe's NAMES. core/gate.c's luaopen includes
  * this file first without METHOD (the count), then with METHOD(name) defined (the list). */
 #ifndef METHOD
-#define GATE_METHOD_COUNT 1154
+#define GATE_METHOD_COUNT 1160
 #else
     METHOD(sha256);
     METHOD(x4_build);
@@ -152,6 +152,7 @@
     METHOD(contact_orient_status);
     METHOD(tempzone_order);
     METHOD(tempzone_live);
+    METHOD(tempzone_near);
     METHOD(tempzone_record);
     METHOD(tempzone_order_status);
     METHOD(tempzone_order_row);
@@ -781,8 +782,11 @@
     METHOD(pilot_unstuck);
     METHOD(pilot_slot_post);
     METHOD(pilot_slot_start_post);
+    METHOD(pilot_slot_throttle);
+    METHOD(pilot_slot_start_throttle);
     METHOD(pilot_slot_start_foot);
     METHOD(pilot_slot_start_suit);
+    METHOD(pilot_seat_home);
     METHOD(pilot_slot_aboard);
     METHOD(pilot_foot_floor);
     METHOD(person_look);
@@ -928,6 +932,7 @@
     METHOD(ui_trade_money);
     METHOD(ui_trade_account);
     METHOD(ui_trade_company);
+    METHOD(ui_trade_given);
     METHOD(ui_trade_frame);
     METHOD(ui_trade_status);
     METHOD(ui_inventory);
@@ -1078,6 +1083,7 @@
     METHOD(join_shape_at);
     METHOD(join_hold_boot_events);
     METHOD(join_precise);
+    METHOD(save_ready);
     METHOD(join_ids);
     METHOD(join_view_skip);
     METHOD(join_viewf_write);

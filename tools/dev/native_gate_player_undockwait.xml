@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A docked ship about to take off waits for its player on foot, for every player as for player 1.
+
+     X4's undock script (aiscripts/move.undock) asks for player 1 twice. (1) On foot in the station: the ship the player
+     came in stays while the setting "my ship waits for me" is on, and the player's other ships there while "my ships
+     wait for me" is on and the ship the player came in is not there; until the player has left the station, switches
+     the setting off, gives a new order or tells the ship to go on. (2) On board, not at the controls: it says so and
+     waits half a minute, to give the player the time to get out. A ship whose player 2..N had walked into the station
+     or stood in it took off at once.
+
+     Both questions are asked for the players 2..N, too, by what md/setup.xml's patch (native_gate_player_groups.xml)
+     keeps per player's number: the ship the player came in ($X4LAN_Taxis), whose ships the player flies
+     ($X4LAN_Owners: the player faction, or an own company), and the two settings ($X4LAN_TaxiWaits, $X4LAN_ShipsWaits).
+     The waits are X4's own two: no action that takes time is added or taken away, so a save made in the middle of a
+     take-off goes on at its place. A player who leaves (or a setting switched off) sends the galaxy the signal
+     x4lan_player_moved; the script then asks both questions again from its label "start", so a ship two players came in
+     stays for the second one. This script writes no global value.
+
+     X4's spoken line is heard by player 1 alone: for another player's wait it is left out (the queue it asks for is
+     shorter than any). No player 2..N: X4's script as it is. Our own lines only; the stock script is patched in memory
+     by X4's own diff loading, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_if[3]/@value">$x4lan_who or $x4lan_aboard.count or (not player.occupiedship and $thisship.dock and not $thisship.isunit and not $thisship.islasertower and not $thisship.dock.isventureronly)</replace>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[1]/@value">$x4lan_who or (not player.occupiedship and @$releasesignal.{1} and ($thisship != player.container) and not $skipwait and $thisship.isplayerowned and not $thisship.iscapitalship and not $thisship.commander)</replace>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[1]/set_value/@exact">if $x4lan_who then $x4lan_who.container else player.entity.container</replace>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[1]/do_if/@value">$x4lan_who or (not @$x4lan_gone.indexof.{player.entity} and ($playertoplvlcontainer == $thisship.container) and ( (player.shouldplayertaxiwaitforplayer and $thisship == @player.entity.$PlayerTaxi) or (player.shouldplayershipswaitforplayer and (not @player.entity.$PlayerTaxi.isoperational or not @player.entity.$PlayerTaxi.hascontext.{$playertoplvlcontainer}) and @player.entity.$PlayerTaxi != $playertoplvlcontainer) ))</replace>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[1]/do_if/run_script/param[2]/@value">if $x4lan_who then -1000h else 10s</replace>
+ <add sel="/aiscript/attention/actions/do_if[3]/do_if[1]/do_if/wait/interrupt/conditions/check_any">
+  <check_all>
+   <event_object_signalled object="player.galaxy" param="'x4lan_player_moved'"/>
+   <check_value value="@$x4lan_who and event.param2 == $x4lan_who"/>
+   <check_value value="not @$x4lan_who.hascontext.{$playertoplvlcontainer} or not (if $thisship == global.$X4LAN_Taxis.{$x4lan_slot} then global.$X4LAN_TaxiWaits.{$x4lan_slot} else global.$X4LAN_ShipsWaits.{$x4lan_slot})"/>
+  </check_all>
+  <check_all>
+   <event_object_undocked_from container="$playertoplvlcontainer"/>
+   <check_value value="@$x4lan_who.hascontext.{event.param}"/>
+  </check_all>
+ </add>
+ <add sel="/aiscript/attention/actions/do_if[3]/do_if[1]/do_if/wait/interrupt/actions" pos="prepend">
+  <do_if value="global.$X4LAN_Taxis? and event.name != 'event_object_order_ready' and (event.name != 'event_object_signalled' or event.object != $thisship)">
+   <do_if value="event.name == 'event_object_undocked_from'">
+    <do_if value="not $x4lan_gone?">
+     <set_value name="$x4lan_gone" exact="[]"/>
+    </do_if>
+    <do_if value="@$x4lan_who.hascontext.{event.param}">
+     <append_to_list name="$x4lan_gone" exact="$x4lan_who"/>
+    </do_if>
+    <do_if value="player.entity.hascontext.{event.param}">
+     <append_to_list name="$x4lan_gone" exact="player.entity"/>
+    </do_if>
+   </do_if>
+   <resume label="start"/>
+  </do_if>
+ </add>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[2]/@value">not $skipwait and (($thisship == player.ship and not player.occupiedship) or $x4lan_aboard.count)</replace>
+ <replace sel="/aiscript/attention/actions/do_if[3]/do_if[2]/run_script/param[2]/@value">if $thisship == player.ship then 10s else -1000h</replace>
+ <add sel="/aiscript/attention/actions/do_if[3]/do_if[2]/wait/interrupt/conditions/check_any">
+  <check_all>
+   <event_object_signalled object="player.galaxy" param="'x4lan_player_moved'"/>
+   <check_value value="@$x4lan_aboard.indexof.{event.param2} and event.param2.ship != $thisship"/>
+   <check_value value="not $skipwait"/>
+  </check_all>
+ </add>
+ <add sel="/aiscript/attention/actions/do_if[3]/do_if[2]/wait/interrupt/actions" pos="prepend">
+  <do_if value="event.name == 'event_object_signalled' and event.object == player.galaxy">
+   <resume label="start"/>
+  </do_if>
+ </add>
+ <!-- Last: what is put in front of X4's block moves its number on by one. -->
+ <add sel="/aiscript/attention/actions/do_if[3]" pos="before">
+  <set_value name="$x4lan_who" exact="null"/>
+  <set_value name="$x4lan_aboard" exact="[]"/>
+  <do_if value="global.$X4LAN_Taxis? and global.$X4LAN_Players? and not $skipwait and $thisship.dock and not $thisship.isunit and not $thisship.islasertower and not $thisship.dock.isventureronly">
+   <do_all exact="global.$X4LAN_Players.count" counter="$x4lan_i">
+    <set_value name="$x4lan_e" exact="global.$X4LAN_Players.{$x4lan_i}"/>
+    <set_value name="$x4lan_k" exact="if global.$X4LAN_PlayerSlots? then (global.$X4LAN_PlayerSlots.{$x4lan_i})i else $x4lan_i"/>
+    <do_if value="$x4lan_k gt 1 and @$x4lan_e.exists and not @$x4lan_e.controlled.isclass.ship and not @$x4lan_gone.indexof.{$x4lan_e}">
+     <do_if value="$x4lan_e.ship == $thisship">
+      <append_to_list name="$x4lan_aboard" exact="$x4lan_e"/>
+     </do_if>
+     <do_elseif value="not $x4lan_who and @$releasesignal.{1} and not $thisship.iscapitalship and not $thisship.commander and global.$X4LAN_Owners.{$x4lan_k} == $thisship.trueowner.id">
+      <set_value name="$x4lan_top" exact="$x4lan_e.container"/>
+      <do_while value="@$x4lan_top.container">
+       <set_value name="$x4lan_top" exact="$x4lan_top.container"/>
+      </do_while>
+      <set_value name="$x4lan_taxi" exact="global.$X4LAN_Taxis.{$x4lan_k}"/>
+      <do_if value="$x4lan_top == $thisship.container and ((global.$X4LAN_TaxiWaits.{$x4lan_k} and $thisship == $x4lan_taxi) or (global.$X4LAN_ShipsWaits.{$x4lan_k} and (not @$x4lan_taxi.isoperational or not @$x4lan_taxi.hascontext.{$x4lan_top}) and $x4lan_taxi != $x4lan_top))">
+       <set_value name="$x4lan_who" exact="$x4lan_e"/>
+       <set_value name="$x4lan_slot" exact="$x4lan_k"/>
+      </do_if>
+     </do_elseif>
+    </do_if>
+   </do_all>
+   <do_if value="$x4lan_who or $x4lan_aboard.count">
+    <debug_text text="'[X4LAN] PILOT_WAITS_DOCKED slot=%s aboard=%s ship=%s time=%s'.[if $x4lan_who then $x4lan_slot else 0, $x4lan_aboard.count, $thisship.idcode, player.age]"/>
+   </do_if>
+   <remove_value name="$x4lan_i"/>
+   <remove_value name="$x4lan_e"/>
+   <remove_value name="$x4lan_k"/>
+   <remove_value name="$x4lan_top"/>
+   <remove_value name="$x4lan_taxi"/>
+  </do_if>
+ </add>
+</diff>

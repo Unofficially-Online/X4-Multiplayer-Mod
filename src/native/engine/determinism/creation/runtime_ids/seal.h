@@ -83,6 +83,9 @@ static int rid_seal(void) {
     } else {
         ok = rid_fail("map");
     }
+    if (ok) {
+        rid_spares_free();
+    }
     rid_sealed = 1;
     return ok;
 }

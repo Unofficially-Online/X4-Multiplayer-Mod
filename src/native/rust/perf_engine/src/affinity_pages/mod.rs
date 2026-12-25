@@ -118,6 +118,30 @@ fn fallback_process_mask(logical_count: u32) -> u64 {
     }
 }
 
+/// The most threads whose pins are remembered; one more keeps its pin after the session, as all did before.
+const PINNED_THREADS: usize = 64;
+/// The threads pinned in this session (0: a free place): some are X4's own and live on in the start menu.
+static PINNED: [AtomicU32; PINNED_THREADS] = [const { AtomicU32::new(0) }; PINNED_THREADS];
+/// How many of them had all processors again at the stop (`aff_back`).
+static PINNED_BACK: AtomicU64 = AtomicU64::new(0);
+
+/// Remember in `table` that thread `id` was pinned, once.
+fn pinned_note(table: &[AtomicU32], id: u32) {
+    for place in table {
+        match place.compare_exchange(0, id, Release, Relaxed) {
+            Ok(_) => return,
+            Err(other) if other == id => return,
+            Err(_) => {}
+        }
+    }
+}
+
+/// Each thread in `table` goes to `give` once; how many it could serve.
+fn pins_back(table: &[AtomicU32], mut give: impl FnMut(u32) -> bool) -> u64 {
+    let ids = table.iter().map(|place| place.swap(0, Release)).filter(|&id| id != 0);
+    ids.map(|id| u64::from(give(id))).sum()
+}
+
 /// Apply an affinity mask to one lane when `current_mode >= 1`, incrementing `counter` on success.
 fn pin_lane_with(current_mode: u32, mask: u64, counter: &AtomicU64, apply: impl FnOnce(u64) -> bool) -> bool {
     if current_mode == 0 || mask == 0 {
@@ -126,6 +150,7 @@ fn pin_lane_with(current_mode: u32, mask: u64, counter: &AtomicU64, apply: impl 
     if apply(mask) {
         counter.fetch_add(1, Relaxed);
         APPLIED.store(true, Release);
+        pinned_note(&PINNED, x4::os::thread_id());
         true
     } else {
         false
@@ -259,9 +284,14 @@ pub(crate) fn pinned_bg_count() -> u64 {
     PINNED_BG.load(Relaxed)
 }
 
-/// Clear active isolation state at gate stop; returns true when clean.
+/// At the gate's stop every pinned thread may use all of the process's processors again: X4's own job threads load the
+/// next world, and before this they stayed on the simulation's few. A thread that has ended is skipped.
 pub fn restore() -> bool {
     APPLIED.store(false, Release);
+    if let Some((all, _)) = x4::os::process_affinity_mask(x4::os::current_process()) {
+        PINNED_BACK
+            .fetch_add(pins_back(&PINNED, |id| x4::thread::set_thread_affinity(id, all as u64)), Relaxed);
+    }
     true
 }
 
@@ -282,6 +312,7 @@ pub fn fields(row: &mut Row<'_>) {
     row.u64("aff_wrk", PINNED_WORKERS.load(Relaxed));
     row.u64("aff_pre", PINNED_PRES.load(Relaxed));
     row.u64("aff_bg", PINNED_BG.load(Relaxed));
+    row.u64("aff_back", PINNED_BACK.load(Relaxed));
     row.hex_u64("aff_sm", MOVE_MASK.load(Relaxed) | SIM_MASK.load(Relaxed));
     row.hex_u64("aff_pm", PRES_MASK.load(Relaxed));
 }

@@ -136,6 +136,7 @@ class Options:
     # (Quit X4, or Back to the Multiplayer page: result 'to_page'), not at once (x4ls lobby --player-closes, the release's)
     ended_waits: bool = False
     refused_ends: bool = False   # but not a round whose runtime IDs were refused: X4 starts again for it (netlobby.start_over)
+    load_guard: object = None    # a resync's round: X4 that does not load ends the round here, X4 starts again (loadguard.Guard)
     # Two or more PCs (x4ls play --remote-slots): these slots run on other PCs (x4ls join); the relay binds `bind` on
     # `port` and takes reports from `allow_from` only; the arm time leaves the joiners `join_wait` seconds more.
     remote_slots: tuple = ()
@@ -222,6 +223,7 @@ class JoinOptions:
     tile_skip: int = 0           # the window's cell on the tiling grid (other sessions' windows hold the cells before it)
     running: object = None       # the slot is played by an X4 that already runs (join_running): no X4 starts
     client_hook: object = None   # as Options.client_hook (every line of this client's X4 log)
+    rejoin: object = None        # as Options.rejoin (the host's Resync takes a player who joined late along)
 
 
 class NotInPlace(SystemExit):
@@ -1863,7 +1865,7 @@ def join(o: JoinOptions, log=print):
                    height=o.height, timeout=o.timeout, play=True, close_when_over=o.close_when_over,
                    ended_waits=o.player_closes,
                    display=o.display, focus=o.focus, never_focus=o.never_focus and not o.focus, tile_skip=o.tile_skip,
-                   client_hook=o.client_hook, own_window=o.own_settings is not None,
+                   client_hook=o.client_hook, own_window=o.own_settings is not None, rejoin=o.rejoin,
                    # its saves' sidecars record this PC's player, so that a Continue of one here plays it (savedgames.own_slot;
                    # hl9c, 7 Dec: a joiner's host-left save, recorded without it, was continued as player 1, its own parked)
                    saved_game={'name': '', 'slot': o.slot})
@@ -1985,7 +1987,8 @@ def join_running(o: JoinOptions, log=print):
     perflog.set_local_dir(Path(o.runs).parent)
     play = Options(clients=o.clients, overlay=o.overlay, snapshot=o.snapshot, tick_hz=o.tick_hz, width=o.width,
                    height=o.height, timeout=o.timeout, play=True, close_when_over=o.close_when_over,
-                   ended_waits=o.player_closes, client_hook=o.client_hook, own_window=o.own_settings is not None)
+                   ended_waits=o.player_closes, client_hook=o.client_hook, own_window=o.own_settings is not None,
+                   rejoin=o.rejoin)
     log(f'client {o.slot}: the running X4 pid {running.proc.pid} (profile {running.profile_id}) plays it, relay '
         f'{host}:{port}; ' + ('it waits in its start menu for the join files' if o.early is not None else 'loading join save in place'))
     running.started()
@@ -2478,6 +2481,28 @@ def monitor_poll_interval(rejoin_watch):
     return MONITOR_POLL_S
 
 
+class Rows:
+    """errors.log and desyncs.log of a played session. A full disk, or a drive that is gone, costs rows, never the game."""
+    def __init__(self, path):
+        self.file = path.open('a', encoding='utf-8')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        try:
+            self.file.close()
+        except OSError:
+            pass
+
+    def write(self, text):
+        try:
+            self.file.write(text)
+            self.file.flush()
+        except OSError:   # what could not be written stays in the file's buffer: the next row tries it again
+            pass
+
+
 def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None):
     """x4ls play: nothing a client logs ends the session. Every row a test session fails on goes to errors.log (the
     console shows the first of each kind per client), the relay's DESYNC/RESYNC/CLOCK_SPLIT/STALL/DROP notices go to
@@ -2509,6 +2534,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
     save_folders = {k: profile.profile_dir(profile_id) / 'save' for k, profile_id, _ in clients}
     keeper = periodic.Collector(run_dir / 'saves', o.keep_saves, tick_hz or 30, log, context=periodic.overlay_context(o.overlay),
                                 saved_game=getattr(o, 'saved_game', None))
+    keeper.notice = getattr(o, 'save_notice', None)   # a save the disk did not take: one line in this player's chat
     chat = chatlog.ChatLog(run_dir)   # RUN/chat.log: the players' chat as the clients applied it
     # The host left a netplay game (the relay's HOST_LEFT): this PC's relay serves the others while they save, so the
     # host's launcher waits for it after its own X4 closed (o.host_left_s, and 15 s more), until the relay is done.
@@ -2632,8 +2658,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
 
     alive = alive_for(o, clients, stopped, ended, exited)   # busy is not gone: this PC's X4 lives (the relay waits for it)
     hang_mode, hang_taken = hangstacks.option(), set()   # X4LS_HANG_STACKS: a BUSY client's stacks (hang_evidence)
-    with (run_dir / 'errors.log').open('a', encoding='utf-8') as errors, \
-            (run_dir / 'desyncs.log').open('a', encoding='utf-8') as desyncs:
+    with Rows(run_dir / 'errors.log') as errors, Rows(run_dir / 'desyncs.log') as desyncs:
         try:
             while True:
                 time.sleep(monitor_poll_interval(o.rejoin))
@@ -2665,7 +2690,6 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     notice = PLAY_NOTICE.match(line)
                     if notice:
                         desyncs.write(f'{stamp} {line}\n')
-                        desyncs.flush()
                         count(notice.group(1).lower())
                         log(f'relay: {line}')
                         busy = BUSY_NOTICE.search(line) if notice.group(1) == 'BUSY' else None
@@ -2690,6 +2714,8 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     tiled = tile([proc.pid for _, _, proc in clients], o.width, o.height, 2, o.display, o.tile_skip) == len(clients)
                 for k, _, proc in clients:
                     for line in tails[k].lines():
+                        if o.load_guard is not None:
+                            o.load_guard.line(line)
                         if 'Loading saved game' in line:
                             now_m = time.monotonic()
                             if load_perf['read_t0'] is None and load_first_re.search(line):
@@ -2717,7 +2743,6 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                                 log(f'client {k}: the line watcher failed: {type(error).__name__}: {error}')
                         if FAIL.search(line):
                             errors.write(f'{stamp} client{k} {line}\n')
-                            errors.flush()
                             count('error')
                             kind = KIND.search(line)
                             kind = (kind.group(1) or kind.group(2)) if kind else 'row'
@@ -2754,14 +2779,19 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         exit_why[k] = exitwhy.reason(proc.returncode, exitwhy.note_text(crash_notes[k]))
                         # (tools match this errors.log row whole: the reason goes to the launcher's log)
                         errors.write(f'{stamp} client{k} X4 exited with {proc.returncode}\n')
-                        errors.flush()
                         log(f'client {k}: X4 exited ({proc.returncode})' + ('' if over else '; the others play on'))
                         log(f'client {k}: why: {exit_why[k]}')
                         waited_for = o.refused_ends and stopped.get(k) == 'refused'   # closed by its player: nobody comes back
                         if alive is not None and (waited_for or (k not in stopped and k not in ended)) and alive.gone(k):
                             # no stop row, no session end: its gate sent no NGLEAVE; the relay drops it at once
                             log(f'client {k}: told the relay its X4 is gone (no stop row): the others hear it at once')
-                if keeper.pending or keeper.milestone_pending or keeper.zipping() or (counts.get('desync') and keeper.frozen_before is None and keeper.kept):
+                if o.load_guard is not None and not stopped and not ended and not exited:
+                    why = o.load_guard.poll()
+                    if why:   # (netlobby.start_over; the relay is not told: the others wait at the load)
+                        done = result('X4 did not load')
+                        done['load_again'] = why
+                        return done
+                if keeper.pending or keeper.milestone_pending or keeper.zipping() or keeper.trouble or (counts.get('desync') and keeper.frozen_before is None and keeper.kept):
                     keeper.poll(first_desync())
                 after_stop = getattr(o.rejoin, 'after_stop', None) if o.rejoin is not None else None
                 if after_stop is not None and after_stop.due(after_stop.session_over(ended, stopped)):
@@ -2783,8 +2813,10 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         if getattr(o, 'inplace', False):   # the continued game in these X4s (session.run, inplace.py)
                             done['inplace'] = True
                         return done
-                # a client paused on its ended page stays open for its player's choice (o.ended_waits)
-                waiting = [k for k, _, _ in clients if k in ended and k not in exited] if o.ended_waits and o.close_when_over else []
+                # a client paused on its ended page stays open for its player's choice (o.ended_waits), and while its launcher
+                # looks for the game its host continued (rejoin.Watch.look_again)
+                page_stays = o.ended_waits or getattr(o.rejoin, 'lost_at', None) is not None
+                waiting = [k for k, _, _ in clients if k in ended and k not in exited] if page_stays and o.close_when_over else []
                 # o.refused_ends: every X4 here refused its runtime IDs; no page is waited for, X4 starts again
                 goes_on = o.refused_ends and all(IDS_REFUSED in refused_why.get(k, '') for k, _, _ in clients)
                 if goes_on:
@@ -2805,6 +2837,8 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     elif not o.close_when_over and not goes_on:
                         log('the session is over: close the X4 windows (or Ctrl+C) to collect the logs')
                 if over and (o.close_when_over or goes_on) and not waiting and not restarting and not (after_stop is not None and after_stop.held()):
+                    if serving_the_others():   # (without o.ended_waits the host's ended X4 took the relay with it, 25 Dec)
+                        continue
                     return result('session over')
                 if o.timeout and time.time() - started > o.timeout:
                     return result(f'timeout {o.timeout} s')

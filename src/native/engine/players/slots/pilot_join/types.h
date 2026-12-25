@@ -5,7 +5,7 @@
 #define PJOIN_IDS_MAX 32u
 typedef struct {
     unsigned n, listed;
-    uint32_t range[PJOIN_STEPS][2];
+    uint32_t range[PJOIN_STEPS][2]; /* which of ids each step took: the first, and the one behind the last */
     uint64_t ids[PJOIN_IDS_MAX], created[PJOIN_IDS_MAX];
     uint32_t tick[PJOIN_IDS_MAX];
 } pjoin_slot_rx;

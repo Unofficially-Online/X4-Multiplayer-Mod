@@ -38,6 +38,7 @@
 #include "session/join/join_world/capture/objects_2.h"
 #include "session/join/join_world/capture/zone_tables.h"
 #ifndef X4MP_RUST_JOIN_WORLD
+#include "session/join/join_world/capture/listener_groups.h"
 #include "session/join/join_world/capture/listeners_1.h"
 #endif
 #include "session/join/join_world/capture/listeners_2.h"
@@ -48,6 +49,7 @@
 #include "session/join/join_world/capture/deferred_events.h"
 #ifndef X4MP_RUST_JOIN_WORLD
 #include "session/join/join_world/capture/containers_2.h"
+#include "session/join/join_world/capture/dock_doors.h"
 #include "session/join/join_world/capture/ship_state.h"
 #include "session/join/join_world/capture/views_grav.h"
 #include "session/join/join_world/capture/flight_models.h"
@@ -77,4 +79,5 @@
 #endif
 #include "session/join/join_world/admit/anit.h"
 #include "session/join/join_world/admit/views.h"
+#include "session/join/join_world/motion_back.h" /* both builds: the views' motion after T+1 and T+2 */
 #include "session/join/join_world/admit/world.h"

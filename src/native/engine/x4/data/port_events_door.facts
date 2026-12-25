@@ -9,6 +9,11 @@ function cargo_amounts  0x3fa290  status=proposed  -- (container, list of wares 
 function fill_cargo  0x3fb890  status=proposed  -- (container, ware, amount, 1: only ask, 1: only whether it takes the ware, 1: its planned cargo): into its holds, without a row in the log; what went in
 function take_cargo  0x3fc3c0  status=proposed  -- (container, ware, amount, 1: only ask, 1: its planned cargo): out of its holds, without a row in the log; what came out
 
+# The table of the wares a container needs (+0x940) and who fills it on the way (presentation/ui/replay/ui_lazy).
+site storage_for_time_needs_call  0x42428f  kind=call  target=0x420aa0  status=proposed  -- in 0x424240: the needs for another horizon; it takes both tables off the container before the call and puts them and the byte +0x931 back behind it
+site set_buy_limit_needs_call  0x420399  kind=call  target=0x420aa0  status=proposed  -- in 0x420360: a buy limit is cut to what the table holds
+site set_sell_limit_needs_call  0x420729  kind=call  target=0x420aa0  status=proposed  -- in 0x4206f0: the same for a sell limit
+
 class ware_amounts
 field room  0x20  status=proposed  -- how many wares it has room for; 2: they lie in the list itself, otherwise its first word is their address
 field count  0x28  status=proposed  -- how many it holds

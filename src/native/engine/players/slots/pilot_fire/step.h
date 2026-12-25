@@ -29,6 +29,47 @@ static unsigned char pfire_triggers(const pilot_slot *s, unsigned slot, uint64_t
     return scl_mode_on(slot) ? triggers | PFIRE_SCANNING : triggers;
 }
 
+/* ---- Two slots, one ship ---- */
+
+/* The ship slot `slot` flew last and has left, with another player at its controls now: its guns are that player's.
+ * Asked of players 2..N alone: X4's one player is refused such a ship, unless it was given to them. And a ship given to
+ * another player is not the slot's any more whoever sits in it, an AI captain too. */
+static int pfire_flown_by_other(unsigned slot) {
+    const unsigned char *ship = pilot_slots[slot - 1].object;
+    if (uitrade_ship_given(slot, ship)) {
+        return 1;
+    }
+    for (unsigned k = 2; k <= pilot_slot_count && !pslot_at_helm(slot, ship); k++) {
+        if (k != slot && pslot_at_helm(k, ship)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Before anybody leases: every slot whose last ship another player flies now lets its guns and launchers go. Two
+ * leases of one gun: the later slot's trigger is written over the earlier one's, and the first lease found gives
+ * the aim. 0: the session stops. */
+static int pfire_yield(uint64_t tick) {
+    for (unsigned i = 0; tick >= pilot_start && i < pilot_slot_count; i++) {
+        pfire_slot *f = &pfire_slots[i];
+        if ((!f->leased && !pfire_missiles[i].count) || !pfire_flown_by_other(i + 1)) {
+            continue;
+        }
+        if (pfire_missiles[i].count && pfire_both()) {
+            pfire_launchers_tick(&pilot_slots[i], i + 1, 0);
+        } else if (pfire_missiles[i].count) {
+            pfire_missiles_tick(&pilot_slots[i], i + 1, tick, 1);
+        }
+        if (!pfire_end(&pilot_slots[i], f, i + 1)) {
+            return 0;
+        }
+        f->leased = 0;
+        f->count = 0;
+        ++pfire_yielded;
+    }
+    return 1;
+}
+
 /* ---- The step (path_release, MoveWorker) ---- */
 
 /* path_release, MoveWorker, after the pilot frame for this tick is published. */
@@ -41,6 +82,9 @@ static int pfire_before_release(void) {
         pfire_stage = "frame";
         return 0;
     }
+    if (!pfire_yield(tick)) {
+        return 0;
+    }
     for (unsigned i = 0; i < pilot_slot_count; i++) {
         pilot_slot *s = &pilot_slots[i];
         pfire_slot *f = &pfire_slots[i];
@@ -49,6 +93,9 @@ static int pfire_before_release(void) {
                 pfire_launchers_tick(s, i + 1, 0); /* its launchers stop once */
             }
             continue; /* absent: its guns stay its AI's */
+        }
+        if (pfire_flown_by_other(i + 1)) {
+            continue; /* on foot, its last ship another player's now */
         }
         if (pfire_stock_mask >> i & 1u) {
             continue; /* test: a stock reference, X4's own controllers */

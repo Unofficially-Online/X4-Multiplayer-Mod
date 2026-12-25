@@ -65,8 +65,9 @@ static void *join_world_map;
 static int join_capture_ids(join_tables *t);
 static int (*join_world_ids)(join_tables *) = join_capture_ids;
 /* in Rust: session/join/join_world/object_find.rs */
-/* An object by runtime ID through X4's registry; NULL when it is absent or holds another ID. */
-static unsigned char *join_object(uint64_t runtime) {
+/* An object by runtime ID through X4's registry; NULL when it is absent or holds another ID. `mode`: the marks its
+ * entry must bear, 4 a component's (its constructor's), 0 any (a story script's cue has none but "used"). */
+static unsigned char *join_object_of(uint64_t runtime, unsigned mode) {
     void *map = join_world_map;
     join_find_fn find = join_world_find;
     if (!find) {
@@ -79,9 +80,12 @@ static unsigned char *join_object(uint64_t runtime) {
     if (!map || !runtime) {
         return NULL;
     }
-    unsigned char *object = find(map, runtime, 4);
+    unsigned char *object = find(map, runtime, mode);
     uint64_t id = 0;
     return object && join_read(object + 8, &id, 8) && id == runtime ? object : NULL;
+}
+static unsigned char *join_object(uint64_t runtime) {
+    return join_object_of(runtime, 4);
 }
 
 /* ---- HEALTH, POSE, SHIELD ---- */

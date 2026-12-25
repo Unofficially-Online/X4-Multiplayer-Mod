@@ -88,7 +88,7 @@ static int lua_hit_claims_admit(lua_State *L) {
 }
 static int lua_hit_claims_resolve(lua_State *L) {
     double tick = p_lua_tonumber(L, 1);
-    char out[4096];
+    char out[HITN_RECEIPT_BYTES];
     int n = 0;
     if (accept_ui() && stats.active && boot_phase == 3 && isfinite(tick) && floor(tick) == tick &&
         tick == (double)stats.issued) {

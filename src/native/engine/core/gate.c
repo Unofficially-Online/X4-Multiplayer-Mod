@@ -547,6 +547,7 @@ join_pcf_restore(void); /* session/join/join.h: the keep-stamps hold's Propagate
 #endif
 static void join_crowd_restore(void); /* session/join/join/crowd_hold.h: X4's lookup of a room's helper */
 static void join_fmt_restore(void); /* session/join/join_precise.h: the full-precision join save */
+static void join_fmt_stand(void);
 static void join_parse_restore(void);
 static void join_sref_restore(void); /* session/join/join_sref.h: the <ref> writers' and readers' calls */
 static void join_ids_restore(void); /* session/join/join_ids.h */
@@ -1050,6 +1051,7 @@ static int lua_observer_status(lua_State *L) {
 #include "players/slots/pilot_teleport/pilot_teleport_lua.h"
 #include "players/on_foot/lua/pilot_foot_transport_lua.h"
 #include "players/slots/lua/pilot_start_lua.h"
+#include "players/slots/lua/pilot_seat_home_lua.h" /* gate.pilot_seat_home: the second /unstuck */
 #include "players/input/lua/pilot_early_lua.h"
 #include "players/input/lua/pilot_fresh_lua.h"
 #include "players/input/lua/input_times_lua.h"
@@ -1218,6 +1220,7 @@ static int lua_players_drop(lua_State *L) {
 
 #endif
 
+#include "core/gate/give_back.h" /* what X4 keeps for this copy, handed back with its buffers (both builds) */
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (session_reuse) */
 /* At the menu, release the buffers of a finished copy only after the image is clean and all workers
  * have stopped. Keep the DLL loaded. A repeated call reports the first release without touching the
@@ -1238,14 +1241,15 @@ static int gate_release_refused(char *out, size_t capacity, const char *why, int
     return snprintf(out, capacity, "release=refused why=%s", why);
 }
 static int gate_release_report(char *out, size_t capacity, int repeated) {
-    char kept[600];
+    char kept[600], given[120];
     LONG64 held = 0;
     memc_sites_text(kept, sizeof(kept), 8, &held);
+    give_back_text(given, sizeof(given));
     return snprintf(
             out, capacity,
-            "release=%s freed_mb=%.1f buffers=%u threads=0 virtual_mb=%.1f sites_mb=%.1f lost=%u kept=%s",
+            "release=%s freed_mb=%.1f buffers=%u threads=0 virtual_mb=%.1f sites_mb=%.1f lost=%u given=%s kept=%s",
             repeated ? "done" : "1", (double)released_session.bytes / 1048576.0, released_session.buffers,
-            (double)memc_virtual_live / 1048576.0, (double)held / 1048576.0, memc_session.lost,
+            (double)memc_virtual_live / 1048576.0, (double)held / 1048576.0, memc_session.lost, given,
             kept[0] ? kept : "-");
 }
 static int gate_release(int used_now, int active_now, int menu, int image_clean, char *out, size_t capacity) {
@@ -1273,6 +1277,7 @@ static int gate_release(int used_now, int active_now, int menu, int image_clean,
         return gate_release_refused(out, capacity, why, alive);
     }
     if (!why) {
+        give_back_all(); /* reads shape_order's table: before the buffers */
         released_session.bytes = memc_session_free(&released_session.buffers);
         released_session.done = 1;
     }

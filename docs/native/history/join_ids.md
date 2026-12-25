@@ -92,3 +92,17 @@ evening.
 
 The X4 hotfix build moved the code. The sites, entries and pins go through the build table, and the three
 `AssignNewID` call checks compare rel32 targets.
+
+## The rebuilt players' IDs behind the first freed slots (25 Dec 2026)
+
+A game's second join, at step 13,489, was refused by the joiner (`rebuild_ids_arm`): the earlier joiner's player could
+not be given its IDs. The replay asked that a slot be below the shared list's head, which was true as long as the list
+only counted up. With recycling freed slots come back to the FRONT of the list, first about 3,800 steps into a game: from
+then on the head is any slot. In that package the head was a used-again slot below the player's, whose IDs were in use by
+nobody, not in the list and not waiting. A third player's join and a Resync's joiner are the same case.
+
+With recycling the replay now asks the session's own list, which the joiner has taken over by then (`rrc_join_import`):
+the slot is within the package's blocks, unused here, and neither in that list nor among the freed ones that wait. It
+gets the ID's generation, for the load has not placed it. Without recycling everything is as before. A refusal names the
+first ID and why (`rebuild_ids_arm:slot2:n3:id1f920a:why1`; the numbers are in join_ids/c_kept_place.h).
+NOT PLAYED when written.

@@ -20,7 +20,7 @@ static int lua_anim_load(lua_State *L) {
     return 1;
 }
 static int lua_anim_load_status(lua_State *L) {
-    char out[1024];
+    char out[1280];
     out[0] = 0;
     int n = srow_done("anim_load_status", out, sizeof(out),
                       accept_ui() ? animld_status(out, sizeof(out)) : 0);

@@ -6,6 +6,7 @@
 #endif
 
 #include "session/join/join_body.h"
+#include "session/join/join_body/place.h"
 
 #ifndef X4MP_RUST_JOIN_WORLD
 /* ---- BUPD: the build objects' last build update ---- */
@@ -32,14 +33,24 @@ static int join_bupd_class(uintptr_t vtable) {
 #endif
 }
 
-/* ---- LDC: the drifting objects' linear deceleration controllers ---- */
+/* ---- LDC: the movement controllers that fly by a formula (drifting, towed, steady, accelerating) ---- */
 
 /* A drifting object's controller computes its pose and velocities in closed form from the time asked, and the
  * scene sets the body from them every step. The save rounds them,
  * so a joiner's wreck drifted on another path. The saver writes each controller's fields; the joiner's
  * admission writes them into its loaded controller, before BODY. Pinned by GetVelocity's bytes: on a mismatch
- * nothing is written. Counted in the JOIN status row (ldc=, ldc_cap=). */
+ * nothing is written. Counted in the JOIN status row (ldc=, ldc_cap=).
+ * A towed ship's controller (TowingMovementController) is one of these with a tug: the same fields at the same
+ * places. While its tug is at attention 7 X4 flies the load on from them (pose, clock, velocity, spin); with an
+ * older clock the joiner's load would begin anew behind the tug (determinism/flight/solver_init/tow_state.h).
+ * A ship nobody steers can also fly on at a steady speed (LinearVelocityController) or with a steady acceleration
+ * (LinearAccelerationController): start pose, start time, velocity and spin, the second also an acceleration. The save
+ * leaves out each part of a velocity below 0.0001 and rounds the rest, so such a ship flew apart at the joiner until it
+ * was steered again. Their fields end where X4's virtual base begins: nothing behind them is read or written. Pinned by
+ * their pose getters (join/pins.h). The record names the kind; another kind at the joiner is left alone. */
 #define JOIN_LDC_VTABLE 0x2c3f5f0u
+#define JOIN_TOW_VTABLE 0x2b96cc8u
+#define JOIN_ACCEL_VTABLE 0x2c3eb28u
 #define JOIN_LDC_LAYOUT 0xe288e0u
 #define JOIN_LDC_LAYOUT_SIZE 0x11eu
 /* the C twin's only */
@@ -47,26 +58,48 @@ static int join_bupd_class(uintptr_t vtable) {
 /* in Rust: x4 facts (port_tail_join.facts), read by c_api.rs drift_fields */
 static const struct {
     unsigned at, len;
-} join_ldc_fields[5] = {{0x20u, 0x40u}, {0x60u, 8u}, {0x80u, 0x20u}, {0xa0u, 8u}, {0xa8u, 1u}};
+} join_ldc_fields[5] = {{0x20u, 0x40u}, {0x60u, 8u}, {0x80u, 0x20u}, {0xa0u, 8u}, {0xa8u, 1u}},
+  /* steady: the first seven; accelerating: all nine. Three floats of each vector: the fourth is never set */
+        join_ldc_lanes[9] = {{0x20u, 12u}, {0x30u, 12u}, {0x40u, 12u}, {0x50u, 12u}, {0x60u, 8u},
+                             {0x80u, 12u}, {0x90u, 12u}, {0xa0u, 12u}, {0xb0u, 12u}};
 /* in Rust: session/join/join_world/state.rs */
 static uint64_t join_ldc_written, join_ldc_equal, join_ldc_missing, join_ldc_shape;
-static unsigned char *join_ldc_controller(unsigned char *object) {
+static unsigned char *join_ldc_controller(unsigned char *object, unsigned char *kind) {
     unsigned char *c = NULL;
     uintptr_t vt = 0;
-    return object && join_read(object + JOIN_CONTROLLER, &c, 8) && c && join_read(c, &vt, 8) &&
-                           vt == (uintptr_t)X4P(JOIN_LDC_VTABLE)
-                   ? c
-                   : NULL;
+    if (!object || !join_read(object + JOIN_CONTROLLER, &c, 8) || !c || !join_read(c, &vt, 8)) {
+        return NULL;
+    }
+    if (vt == (uintptr_t)X4P(JOIN_LDC_VTABLE) || vt == (uintptr_t)X4P(JOIN_TOW_VTABLE)) {
+        *kind = JOIN_LDC_SLOWING;
+    } else if (vt == (uintptr_t)X4P(JOIN_BULLET_LINEAR)) {
+        *kind = JOIN_LDC_STEADY;
+    } else if (vt == (uintptr_t)X4P(JOIN_ACCEL_VTABLE)) {
+        *kind = JOIN_LDC_ACCEL;
+    } else {
+        return NULL;
+    }
+    return c;
 }
-static int join_ldc_read(const unsigned char *c, unsigned char out[JOIN_LDC_STATE]) {
-    unsigned o = 0;
-    for (unsigned k = 0; k < 5u; k++) {
-        if (!join_read(c + join_ldc_fields[k].at, out + o, join_ldc_fields[k].len)) {
+/* The kind's k-th field, 0 behind its last. */
+static unsigned join_ldc_field(unsigned char kind, unsigned k, unsigned *at) {
+    const unsigned n = kind == JOIN_LDC_SLOWING ? 5u : kind == JOIN_LDC_STEADY ? 7u : 9u;
+    if (k >= n) {
+        return 0;
+    }
+    *at = kind == JOIN_LDC_SLOWING ? join_ldc_fields[k].at : join_ldc_lanes[k].at;
+    return kind == JOIN_LDC_SLOWING ? join_ldc_fields[k].len : join_ldc_lanes[k].len;
+}
+/* The kind's fields from the front of the state; the rest stays as it is (zero). */
+static int join_ldc_read(const unsigned char *c, unsigned char kind, unsigned char out[JOIN_LDC_STATE]) {
+    unsigned o = 0, at = 0, len;
+    for (unsigned k = 0; (len = join_ldc_field(kind, k, &at)) != 0; k++) {
+        if (!join_read(c + at, out + o, len)) {
             return 0;
         }
-        o += join_ldc_fields[k].len;
+        o += len;
     }
-    return o == JOIN_LDC_STATE;
+    return 1;
 }
 static int join_ldc_cmp(const void *a, const void *b) {
     const uint64_t x = ((const join_ldc_rec *)a)->portable, y = ((const join_ldc_rec *)b)->portable;
@@ -75,10 +108,10 @@ static int join_ldc_cmp(const void *a, const void *b) {
 static void join_capture_ldc(join_tables *t) {
     uint32_t cap = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
-        unsigned char *c = t->ids[i].portable ? join_ldc_controller(join_object(t->ids[i].runtime)) : NULL;
         join_ldc_rec r;
         memset(&r, 0, sizeof(r));
-        if (!c || !join_ldc_read(c, r.state)) {
+        unsigned char *c = t->ids[i].portable ? join_ldc_controller(join_object(t->ids[i].runtime), &r.kind) : NULL;
+        if (!c || !join_ldc_read(c, r.kind, r.state)) {
             continue;
         }
 #ifdef JW_PLANT_LDCFIELD
@@ -322,17 +355,17 @@ static void join_admit_ldc(const join_tables *s, const join_tables *mine) {
         return;
     }
     for (uint32_t i = 0; i < s->nldc; i++) {
-        unsigned char *c = join_ldc_controller(join_object(join_runtime_of(mine, s->ldc[i].portable)));
-        if (!c) {
+        unsigned char kind = 0;
+        unsigned char *c = join_ldc_controller(join_object(join_runtime_of(mine, s->ldc[i].portable)), &kind);
+        if (!c || kind != s->ldc[i].kind) {
             ++join_ldc_missing;
             continue;
         }
         int changed = 0;
-        unsigned o = 0;
-        for (unsigned k = 0; k < 5u; k++) {
-            changed |= join_poke((uintptr_t)(c + join_ldc_fields[k].at), s->ldc[i].state + o,
-                                 join_ldc_fields[k].len);
-            o += join_ldc_fields[k].len;
+        unsigned o = 0, at = 0, len;
+        for (unsigned k = 0; (len = join_ldc_field(kind, k, &at)) != 0; k++) {
+            changed |= join_poke((uintptr_t)(c + at), s->ldc[i].state + o, len);
+            o += len;
         }
         if (changed) {
             ++join_ldc_written;

@@ -85,6 +85,13 @@
       <do_if value="player.entity.hascontext.{$ship}">
        <set_value name="$aboard" exact="true"/>
       </do_if>
+      <!-- a player's own ship (native_gate_transfer_core.lua own_ships), the given one or one of its wing -->
+      <set_value name="$flown" exact="false"/>
+      <do_all exact="32" counter="$k">
+       <do_if value="@$a.{'$own' + $k} and $all.indexof.{$a.{'$own' + $k}} gt 0">
+        <set_value name="$flown" exact="true"/>
+       </do_if>
+      </do_all>
       <do_if value="$ship.trueowner != $giver">
        <set_value name="$result" exact="'refused_not_owner'"/>
       </do_if>
@@ -96,6 +103,9 @@
       </do_elseif>
       <do_elseif value="$aboard">
        <set_value name="$result" exact="'refused_player_aboard'"/>
+      </do_elseif>
+      <do_elseif value="$flown">
+       <set_value name="$result" exact="'refused_own_ship'"/>
       </do_elseif>
       <do_else>
        <!-- X4's own owner change, the ship first: off its commander (a fleet of the giver it is in), its wing kept under
@@ -165,17 +175,22 @@
        <!-- each chosen person: the first one aboard of that name and role not chosen yet and not already moving -->
        <do_all exact="$n" counter="$i">
         <set_value name="$want_name" exact="@$a.{'$name' + $i}"/>
+        <!-- the role as a flag apart: an enum value is no truth value to rely on (tr2a2: every one-person request was
+             refused with both ships docked); a person property this build may lack reads as null (@), not as a stop -->
         <set_value name="$want_role" exact="null"/>
+        <set_value name="$role_ok" exact="false"/>
         <do_if value="@$a.{'$role' + $i} == 'service'">
          <set_value name="$want_role" exact="entityrole.service"/>
+         <set_value name="$role_ok" exact="true"/>
         </do_if>
         <do_elseif value="@$a.{'$role' + $i} == 'marine'">
          <set_value name="$want_role" exact="entityrole.marine"/>
+         <set_value name="$role_ok" exact="true"/>
         </do_elseif>
         <set_value name="$found" exact="null"/>
-        <do_if value="$want_role and $want_name">
+        <do_if value="$role_ok and typeof $want_name == datatype.string and $want_name != ''">
          <do_for_each name="$p" in="$src.people.list">
-          <do_if value="not $found and $src.people.{$p}.role == $want_role and $src.people.{$p}.name == $want_name and not $chosen.indexof.{$p} and not $src.people.{$p}.istransferscheduled">
+          <do_if value="not $found and $src.people.{$p}.role == $want_role and $src.people.{$p}.name == $want_name and not $chosen.indexof.{$p} and not @$src.people.{$p}.istransferscheduled">
            <set_value name="$found" exact="$p"/>
           </do_if>
          </do_for_each>
@@ -186,6 +201,31 @@
        </do_all>
        <do_if value="$chosen.count != $n">
         <set_value name="$result" exact="'refused_person'"/>
+        <!-- the reason in the row: aboard with the first wanted role / with the first wanted name (numbers only) -->
+        <set_value name="$by_role" exact="0"/>
+        <set_value name="$by_name" exact="0"/>
+        <set_value name="$by_both" exact="0"/>
+        <set_value name="$sched" exact="0"/>
+        <set_value name="$len1" exact="0"/>
+        <do_for_each name="$p" in="$src.people.list">
+         <do_if value="$src.people.{$p}.role == $want_role">
+          <set_value name="$by_role" operation="add"/>
+          <do_if value="$len1 == 0">
+           <set_value name="$len1" exact="@$src.people.{$p}.name.length"/>
+          </do_if>
+         </do_if>
+         <do_if value="$src.people.{$p}.name == @$a.$name1">
+          <set_value name="$by_name" operation="add"/>
+          <do_if value="$src.people.{$p}.role == $want_role">
+           <set_value name="$by_both" operation="add"/>
+          </do_if>
+         </do_if>
+         <do_if value="@$src.people.{$p}.istransferscheduled">
+          <set_value name="$sched" operation="add"/>
+         </do_if>
+        </do_for_each>
+        <!-- role_len1: the name length MD reads for the first person aboard in the wanted role (Lua's: name1_len) -->
+        <set_value name="$detail" exact="'n=%s chosen=%s aboard=%s role1=%s by_role=%s name1_len=%s by_name=%s by_both=%s sched=%s role_len1=%s role_ok=%s'.[$n, $chosen.count, $src.people.list.count, @$a.$role1, $by_role, @$a.$name1.length, $by_name, $by_both, $sched, $len1, $role_ok]"/>
        </do_if>
        <do_elseif value="$dst.people.free lt $n">
         <set_value name="$result" exact="'refused_room'"/>
@@ -240,6 +280,12 @@
          </do_if>
         </do_for_each>
        </do_if>
+       <!-- nor does a player's own ship go with it (as for a ship's wing above) -->
+       <do_all exact="32" counter="$k">
+        <do_if value="@$a.{'$own' + $k} == $sub">
+         <set_value name="$held" exact="true"/>
+        </do_if>
+       </do_all>
        <do_if value="$held">
         <append_to_list name="$carriers" exact="$sub"/>
        </do_if>

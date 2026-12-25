@@ -121,17 +121,19 @@ static unsigned hown_blur_write(unsigned char *p, volatile void *cell, const voi
  * it moves, and the module's room entry runs that handler for every slot on every client, so another
  * player's teleport moved this client's camera to that player. Each site's mov dl,1 and call become a call
  * of this stub: the reset runs only for this client's own player (the judge's cell; NULL: every player).
- * Counters: skipped, kept; then slot 114's (ext) and the live stream's. */
+ * Counters: skipped, kept; then slot 114's (ext), the live stream's and the cinematic key's (activate). */
 static const unsigned char hown_tele_head[3] = {0xb2, 0x01, 0xe8}; /* the call's rel32 is checked apart */
-static const uint32_t hown_tele_sites[HOWN_TELE_SITES] = {HOWN_TELE_SITE, HOWN_STAND_SITE, HOWN_EXT_SITE,
-                                                          HOWN_WATCH_SITE, HOWN_STREAM_SITE};
+static const uint32_t hown_tele_sites[HOWN_TELE_SITES] = {HOWN_TELE_SITE,   HOWN_STAND_SITE,
+                                                          HOWN_EXT_SITE,    HOWN_WATCH_SITE,
+                                                          HOWN_STREAM_SITE, HOWN_ACTIVATE_SITE};
 static volatile struct {
-    LONG64 skipped, kept, ext_skipped, ext_kept, stream_skipped, stream_kept;
+    LONG64 skipped, kept, ext_skipped, ext_kept, stream_skipped, stream_kept, activate_skipped, activate_kept;
 } __attribute__((aligned(16))) hown_tele;
 /* Slot 114's camera loads, as pinned: mov r14,[r14+0x3d0] and mov rsi,[rsi+0x3d0]. */
 static const unsigned char hown_ext_load[2][HOWN_TELE_SITE_SIZE] = {
         {0x4d, 0x8b, 0xb6, 0xd0, 0x03, 0x00, 0x00}, {0x48, 0x8b, 0xb6, 0xd0, 0x03, 0x00, 0x00}};
-/* The live stream's: mov rcx,[rax+0x3b8] (the UI controller's cell); the zoom's mov [rcx+0x6db8],1.0 */
+/* The live stream's and the key's: mov rcx,[rax+0x3b8] (the UI controller's cell); the zoom's
+ * mov [rcx+0x6db8],1.0 */
 static const unsigned char hown_stream_load[HOWN_TELE_SITE_SIZE] = {0x48, 0x8b, 0x88, 0xb8, 0x03, 0x00, 0x00};
 static const unsigned char hown_stream_zoom[10] = {0xc7, 0x81, 0xb8, 0x6d, 0x00,
                                                    0x00, 0x00, 0x00, 0x80, 0x3f};
@@ -140,12 +142,13 @@ static inline unsigned hown_tele_stub(unsigned i) {
     if (i < HOWN_TELE_CALLS) {
         return HOWN_TELE_STUB;
     }
-    if (i + 1u == HOWN_TELE_SITES) {
-        return HOWN_STREAM_STUB;
+    if (i < HOWN_TELE_CALLS + HOWN_EXT_LOADS) {
+        return HOWN_EXT_STUB + (i - HOWN_TELE_CALLS) * HOWN_EXT_STUB_STEP;
     }
-    return HOWN_EXT_STUB + (i - HOWN_TELE_CALLS) * HOWN_EXT_STUB_STEP;
+    return hown_tele_sites[i] == HOWN_STREAM_SITE ? HOWN_STREAM_STUB : HOWN_ACTIVATE_STUB;
 }
-/* The live stream's stub: this client's own streamer (rdx), or an empty cell, gets X4's load (kept); a
+/* The live stream's stub and the cinematic key's (counts: its own pair of hown_tele, skipped then kept):
+ * this client's own streamer (rdx), or an empty cell, gets X4's load (kept); a
  * foreign one gets its zoom set to 1 (X4's own store) and returns past the zoom's call: no UI controller
  * call and no camera zoom reset on this client. Only rcx, r11 and the flags, as X4's path. */
 static unsigned hown_stream_write(unsigned char *p, volatile void *owner, volatile void *counts) {
@@ -269,7 +272,16 @@ static int hown_tele_pins(const unsigned char *m) {
            !memcmp(X4B(m, HOWN_WATCH_SITE), hown_ext_load[1], HOWN_TELE_SITE_SIZE) &&
            hash_ok(X4B(m, HOWN_STREAM), HOWN_STREAM_SIZE, HOWN_STREAM_SHA) &&
            !memcmp(X4B(m, HOWN_STREAM_SITE), hown_stream_load, HOWN_TELE_SITE_SIZE) &&
+           hash_ok(X4B(m, HOWN_ACTIVATE), HOWN_ACTIVATE_SIZE, HOWN_ACTIVATE_SHA) &&
+           !memcmp(X4B(m, HOWN_ACTIVATE_SITE), hown_stream_load, HOWN_TELE_SITE_SIZE) &&
            !memcmp(X4B(m, HOWN_STREAM_ZOOM_SET), hown_stream_zoom, sizeof(hown_stream_zoom));
+}
+/* The call that ends at `past` is the zoom's, the stub's skip away from its site. */
+static int hown_zoom_call_ok(const unsigned char *m, uint32_t site, uint32_t call, uint32_t past) {
+    int32_t rel;
+    memcpy(&rel, X4B(m, call) + 1, 4);
+    return X4B(m, call)[0] == HOWN_CALL && call + 5u == past &&
+           past - (site + 5u) == HOWN_STREAM_RESUME_SKIP && X4REL(past, rel) == HOWN_STREAM_ZOOM;
 }
 static int hown_tele_target(const unsigned char *m) {
     static const uint32_t calls[HOWN_TELE_CALLS] = {HOWN_TELE_CALL, HOWN_STAND_CALL};
@@ -279,10 +291,8 @@ static int hown_tele_target(const unsigned char *m) {
         memcpy(&rel, X4B(m, calls[i]) + 1, 4);
         ok = ok && calls[i] == hown_tele_sites[i] + 2u && X4REL(calls[i] + 5u, rel) == HOWN_JUDGE_RESET;
     }
-    int32_t zoom;
-    memcpy(&zoom, X4B(m, HOWN_STREAM_CALL) + 1, 4);
-    return ok && HOWN_STREAM_CALL + 5u == HOWN_STREAM_PAST &&
-           X4REL(HOWN_STREAM_PAST, zoom) == HOWN_STREAM_ZOOM; /* the stream's zoom call */
+    return ok && hown_zoom_call_ok(m, HOWN_STREAM_SITE, HOWN_STREAM_CALL, HOWN_STREAM_PAST) &&
+           hown_zoom_call_ok(m, HOWN_ACTIVATE_SITE, HOWN_ACTIVATE_CALL, HOWN_ACTIVATE_PAST);
 }
 /* Site i's original seven bytes as the image holds them (the call's rel32 is the image's). */
 static void hown_tele_original(unsigned i, unsigned char out[HOWN_TELE_SITE_SIZE]) {

@@ -310,6 +310,26 @@ typedef struct {
     uint64_t portable;
     int full;
 } join_anis_capture_ctx;
+/* A listener waiting in a unit, as a record: its class, whom it is for (+0x18) and its flag. */
+static join_anil_rec join_anil_read(uintptr_t at, uint64_t portable, uint32_t part, uintptr_t place) {
+    uintptr_t listener = 0, vt = 0;
+    uint64_t target = 0;
+    unsigned klass = 0;
+    join_anil_rec l;
+    memset(&l, 0, sizeof(l));
+    l.portable = portable;
+    l.part = part;
+    l.place = (uint16_t)place;
+    if (join_read((void *)at, &listener, 8) && listener && join_read((void *)listener, &vt, 8) &&
+        vt >= (uintptr_t)image && X4R(vt) < JOIN_FLIGHT_IMAGE) {
+        l.cls = (uint32_t)(X4R(vt));
+        if (join_read((unsigned char *)listener + 0x18, &target, 8) && target) {
+            l.target = join_key(target, &klass);
+        }
+        (void)join_read((unsigned char *)listener + join_anit_flag_at(l.cls), &l.flag, 1);
+    }
+    return l;
+}
 static void join_anis_capture_one(void *ctx, uint32_t part, unsigned char *seq) {
     join_anis_capture_ctx *c = (join_anis_capture_ctx *)ctx;
     join_anis_rec r;
@@ -333,22 +353,7 @@ static void join_anis_capture_one(void *ctx, uint32_t part, unsigned char *seq) 
         return;
     }
     for (uintptr_t p = pv[0]; p < pv[1] && (p - pv[0]) / 8u < JOIN_ANIS_LISTENERS; p += 8) {
-        uintptr_t listener = 0, vt = 0;
-        uint64_t target = 0;
-        unsigned klass = 0;
-        join_anil_rec l;
-        memset(&l, 0, sizeof(l));
-        l.portable = c->portable;
-        l.part = part;
-        l.place = (uint16_t)((p - pv[0]) / 8u);
-        if (join_read((void *)p, &listener, 8) && listener && join_read((void *)listener, &vt, 8) &&
-            vt >= (uintptr_t)image && X4R(vt) < JOIN_FLIGHT_IMAGE) {
-            l.cls = (uint32_t)(X4R(vt));
-            if (join_read((unsigned char *)listener + 0x18, &target, 8) && target) {
-                l.target = join_key(target, &klass);
-            }
-            (void)join_read((unsigned char *)listener + 0x20, &l.flag, 1);
-        }
+        const join_anil_rec l = join_anil_read(p, c->portable, part, (p - pv[0]) / 8u);
         if (!JOIN_PUSH(c->t->anil, c->t->nanil, *c->lcap, l)) {
             c->full = 1;
             return;
@@ -372,6 +377,24 @@ static int join_anil_cmp(const void *a, const void *b) {
     }
     return x->place < y->place ? -1 : x->place > y->place;
 }
+/* The first record of a unit's listeners in ANIL; nanil: none is at or behind it. */
+static uint32_t join_anil_first(const join_tables *s, uint64_t portable, uint32_t part) {
+    join_anil_rec key;
+    uint32_t lo = 0, hi = s->nanil;
+    memset(&key, 0, sizeof(key));
+    key.portable = portable;
+    key.part = part;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2u;
+        if (join_anil_cmp(&s->anil[mid], &key) < 0) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+static void join_doors_capture(join_tables *t, uint32_t *cap); /* capture/dock_doors.h */
 static void join_capture_anis(join_tables *t) {
     uint32_t cap = 0, lcap = 0;
     join_anis_capture_ctx c = {t, &cap, &lcap, 0, 0};
@@ -381,6 +404,9 @@ static void join_capture_anis(join_tables *t) {
         }
         c.portable = t->ids[i].portable;
         (void)join_anis_walk(join_object(t->ids[i].runtime), join_anis_capture_one, &c);
+    }
+    if (!c.full) {
+        join_doors_capture(t, &lcap);
     }
     if (t->nanis > 1) {
         qsort(t->anis, t->nanis, sizeof(*t->anis), join_anis_cmp);
@@ -398,8 +424,9 @@ static void join_capture_anis(join_tables *t) {
  * as docked and made no listener. Where a unit's state, next state or queue differs, the admission gives it
  * the session's: the state through X4's own two calls as the unit's import makes them, the queue's stages by
  * key through X4's append (at most JOIN_ANIS_KEYS), the next state, flag bit 2 and the times. Where the
- * session's unit has listeners waiting and the joiner's none, it makes them as X4 does (ANIL). Counted in the
- * JOIN status row (anis_state=, anis_why=, anil=, anil_cap=). */
+ * session's unit has listeners waiting and the joiner's others, it makes them as X4 does (ANIL); the joiner's
+ * own go first, if all are of the classes made here. Counted in the JOIN status row (anis_state=, anis_why=,
+ * anil=, anil_cap=). */
 #define JOIN_ANIS_STATE_SET 0x116a1f0u
 #define JOIN_ANIS_LISTENERS_OFF 0x999ef0u
 #define JOIN_ANIS_QUEUE_PUSH 0xcb8c0u
@@ -408,11 +435,27 @@ static void join_capture_anis(join_tables *t) {
 #define JOIN_ANIL_COCKPIT_CTOR 0x116e130u
 #define JOIN_ANIL_FENCE_VT 0x2c7a628u
 #define JOIN_ANIL_FENCE_CTOR 0x116e5e0u
+#define JOIN_ANIL_ACTIVATION_CTOR 0x116e510u /* (listener, ship, opens) */
 #define JOIN_ANIL_SIZE 0x28u
+/* The constructor of a class made here with (listener, target, flag); a dock door's takes its container too
+ * (capture/dock_doors.h). */
+static uint32_t join_anil_ctor(uint32_t cls) {
+    return cls == JOIN_ANIL_FENCE_VT          ? JOIN_ANIL_FENCE_CTOR
+           : cls == JOIN_ANIT_ACTIVATION_VT ? JOIN_ANIL_ACTIVATION_CTOR
+                                            : JOIN_ANIL_COCKPIT_CTOR;
+}
+/* capture/dock_doors.h */
+static unsigned char *join_doors_container(const join_tables *s, const join_tables *mine, uint64_t door);
+static unsigned char *join_doors_make_native(unsigned char *door, unsigned char *container, unsigned flag);
+static void join_doors_unheard(uint64_t portable, uint32_t cls);
+static unsigned char *(*join_doors_make)(unsigned char *, unsigned char *, unsigned) =
+        join_doors_make_native; /* tests replace it */
 /* in Rust: session/join/join_world/state.rs */
 static int join_anis_state_on;
 static uint64_t join_anis_restated, join_anis_requeued, join_anis_unplaced, join_anis_drift, join_anis_ids,
         join_anis_why[5], join_anil_made, join_anil_equal, join_anil_unknown, join_anil_conflict;
+static uint64_t join_doors_dropped; /* the joiner's own waiting listeners taken away (row JOIN_DOORS) */
+static uint32_t join_doors_unheard_n; /* capture/dock_doors.h */
 /* in Rust: native_calls.rs */
 static void join_anis_set_native(unsigned char *owner, unsigned char *unit, unsigned char *state) {
 #ifdef JW_PLANT_R10_STATE
@@ -441,7 +484,7 @@ static int join_anil_make_native(unsigned char *unit, uint32_t cls, unsigned cha
 #ifdef JW_PLANT_R10_CLASS
     cls = JOIN_ANIL_COCKPIT_VT;
 #endif
-    const uint32_t ctor = cls == JOIN_ANIL_COCKPIT_VT ? JOIN_ANIL_COCKPIT_CTOR : JOIN_ANIL_FENCE_CTOR;
+    const uint32_t ctor = join_anil_ctor(cls);
     void *listener = join_fobj_alloc_native(JOIN_ANIL_SIZE);
     if (!listener) {
         return 0;
@@ -450,6 +493,16 @@ static int join_anil_make_native(unsigned char *unit, uint32_t cls, unsigned cha
     ((unsigned char (*)(void *, void *))(void *)(X4P(JOIN_ANIL_PUSH)))(unit, listener);
     return 1;
 }
+/* A listener made elsewhere (a dock door's) into the unit's waiting list. */
+static void join_anil_push_native(unsigned char *unit, unsigned char *listener) {
+    ((unsigned char (*)(void *, void *))(void *)(X4P(JOIN_ANIL_PUSH)))(unit, listener);
+}
+static void (*join_anil_push)(unsigned char *, unsigned char *) = join_anil_push_native; /* tests replace it */
+static void join_anil_free_native(unsigned char *listener) {
+    void **vt = *(void ***)listener;
+    ((void (*)(void *, int))vt[0])(listener, 1);
+}
+static void (*join_anil_free)(unsigned char *) = join_anil_free_native; /* tests replace it */
 typedef int (*join_anil_make_fn)(unsigned char *, uint32_t, unsigned char *, unsigned);
 #endif
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/state.rs */
@@ -563,49 +616,91 @@ typedef struct {
     size_t at;
     uint64_t matched;
 } join_anis_admit_ctx;
-/* The session's waiting listeners on a unit that has none. */
+/* The joiner's own waiting listeners off a unit, if all are of the classes made here; 0: they stay. */
+static int join_anil_drop(unsigned char *unit) {
+    uintptr_t v[2];
+    unsigned char *own[JOIN_ANIS_LISTENERS];
+    unsigned n = 0;
+    if (!join_read(unit + 0x40, v, 16) || v[1] < v[0] || (v[1] - v[0]) / 8u > JOIN_ANIS_LISTENERS) {
+        return 0;
+    }
+    for (uintptr_t p = v[0]; p < v[1]; p += 8, n++) {
+        uintptr_t vt = 0;
+        if (!join_read((void *)p, &own[n], 8) || !own[n] || !join_read(own[n], &vt, 8) || vt < (uintptr_t)image ||
+            X4R(vt) >= JOIN_FLIGHT_IMAGE || !join_anit_class((uint32_t)X4R(vt))) {
+            return 0;
+        }
+    }
+    (void)join_poke((uintptr_t)(unit + 0x48), &v[0], 8);
+    for (unsigned k = 0; k < n; k++) {
+        join_anil_free(own[k]);
+        ++join_doors_dropped;
+    }
+    return 1;
+}
+/* The unit's own waiting listeners, as many as the session's, are of the same classes for the same objects. A package
+ * without their records says nothing against them. */
+static int join_anil_same(const join_anis_admit_ctx *c, uint32_t part, const unsigned char *unit, unsigned n) {
+    const uint32_t first = join_anil_first(c->s, c->portable, part);
+    uintptr_t v[2];
+    if (!join_read(unit + 0x40, v, 16) || (uint64_t)first + n > c->s->nanil ||
+        c->s->anil[first + n - 1u].portable != c->portable || c->s->anil[first + n - 1u].part != part) {
+        return 1;
+    }
+    for (unsigned k = 0; k < n; k++) {
+        const join_anil_rec own = join_anil_read(v[0] + k * 8u, c->portable, part, k);
+        if (memcmp(&own, &c->s->anil[first + k], sizeof(own))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+/* The session's waiting listeners on a unit that has none, or other ones. */
 static void join_anil_admit(const join_anis_admit_ctx *c, uint32_t part, unsigned char *unit,
                             unsigned own_pending, const join_anis_rec *r) {
     if (!r->pending && !own_pending) {
         return;
     }
-    if (own_pending == r->pending) {
+    if (own_pending == r->pending && (!join_anis_state_on || join_anil_same(c, part, unit, own_pending))) {
         join_anil_equal += own_pending;
         return;
     }
-    if (own_pending || !join_anis_state_on) {
-        ++join_anil_conflict;
-        return;
-    }
-    join_anil_rec key;
-    memset(&key, 0, sizeof(key));
-    key.portable = c->portable;
-    key.part = part;
-    uint32_t lo = 0, hi = c->s->nanil;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2u;
-        if (join_anil_cmp(&c->s->anil[mid], &key) < 0) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
-        }
-    }
+    const int refused = !join_anis_state_on || (own_pending && !join_anil_drop(unit));
+    join_anil_conflict += refused;
+    uint32_t lo = join_anil_first(c->s, c->portable, part);
     for (; lo < c->s->nanil && c->s->anil[lo].portable == c->portable && c->s->anil[lo].part == part; lo++) {
         const join_anil_rec *l = &c->s->anil[lo];
+        if (refused) {
+            join_doors_unheard(l->target, l->cls);
+            continue;
+        }
         unsigned char *target = l->target ? join_object(join_runtime_of(c->mine, l->target)) : NULL;
-        if ((l->cls != JOIN_ANIL_COCKPIT_VT && l->cls != JOIN_ANIL_FENCE_VT) || !target) {
+        const int door = l->cls == JOIN_ANIT_DOOR_VT;
+        unsigned char *const container = door && target ? join_doors_container(c->s, c->mine, l->target) : NULL;
+        if (!join_anit_class(l->cls) || !target || (door && !container)) {
             ++join_anil_unknown;
+            join_doors_unheard(l->target, l->cls);
             continue;
         }
         const unsigned long long before = RID_JOIN_ALLOCS;
         join_ids_admit_load = 1;
-        const int made = join_anil_make(unit, l->cls, target, l->flag);
+        int made;
+        if (door) {
+            unsigned char *const listener = join_doors_make(target, container, l->flag);
+            made = listener != NULL;
+            if (made) {
+                join_anil_push(unit, listener);
+            }
+        } else {
+            made = join_anil_make(unit, l->cls, target, l->flag);
+        }
         join_ids_admit_load = 0;
         join_anis_ids += RID_JOIN_ALLOCS - before;
         if (made) {
             ++join_anil_made;
         } else {
             ++join_anil_unknown;
+            join_doors_unheard(l->target, l->cls);
         }
     }
 }
@@ -682,6 +777,7 @@ static void join_admit_anis(const join_tables *s, const join_tables *mine) {
     memset(join_anis_why, 0, sizeof(join_anis_why));
     join_anis_restated = join_anis_requeued = join_anis_unplaced = join_anis_drift = join_anis_ids =
             join_anil_made = join_anil_equal = join_anil_unknown = join_anil_conflict = 0;
+    join_doors_dropped = join_doors_unheard_n = 0;
     join_anis_refused[0] = '-';
     join_anis_refused[1] = 0;
     for (uint32_t i = 0; i < mine->nids; i++) {

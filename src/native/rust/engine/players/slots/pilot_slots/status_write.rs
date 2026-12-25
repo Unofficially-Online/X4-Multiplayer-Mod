@@ -55,11 +55,13 @@ fn life(row: &mut Row<'_>) {
     row.append_text(":").append_i64(c_api::vector_restored());
     row.append_text(" bare=").append_i64(c_api::pilot_bare());
     row.append_text(" start_posts=").append_i64(c_api::start_posts());
+    row.append_text(" start_throttles=").append_i64(c_api::start_throttles());
     row.append_text(" made=").append_i64(c_api::slots_made());
     row.append_text(" seat_settle=").append_int(c_api::seat_settle());
     for count in [c_api::settled(), c_api::settle_restamped(), c_api::settle_left()] {
         row.append_text("/").append_i64(count);
     }
+    row.append_text(" late_lost=").append_i64(c_api::late_lost());
 }
 
 /// Each slot's last resolve ("-" resolved, else where it stopped), then what a bare hull lacked.

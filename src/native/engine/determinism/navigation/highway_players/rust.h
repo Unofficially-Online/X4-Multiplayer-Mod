@@ -47,6 +47,12 @@ volatile int64_t *x4hwp_state_hwp_stale(void);
 #define hwp_stale (*x4hwp_state_hwp_stale())
 volatile int64_t *x4hwp_state_hwp_shared(void);
 #define hwp_shared (*x4hwp_state_hwp_shared())
+volatile int64_t *x4hwp_state_hwp_takes(void);
+#define hwp_takes (*x4hwp_state_hwp_takes())
+volatile int64_t *x4hwp_state_hwp_freed(void);
+#define hwp_freed (*x4hwp_state_hwp_freed())
+volatile int64_t *x4hwp_state_hwp_left(void);
+#define hwp_left (*x4hwp_state_hwp_left())
 hwp_fns *x4hwp_state_hwp_fn(void);
 #define hwp_fn (*x4hwp_state_hwp_fn())
 uint8_t *(*(*x4hwp_state_hwp_slot_ship(void)))(unsigned);
@@ -129,6 +135,14 @@ static inline int hwp_record_add(uint8_t *highway, uint8_t *ship) {
 uint8_t *x4hwp_hwp_record_of(const uint8_t *highway);
 static inline uint8_t *hwp_record_of(const uint8_t *highway) {
     return x4hwp_hwp_record_of(highway);
+}
+int x4hwp_hwp_take_begin(unsigned k, uint8_t *ship);
+static inline int hwp_take_begin(unsigned k, uint8_t *ship) {
+    return x4hwp_hwp_take_begin(k, ship);
+}
+void x4hwp_hwp_take_end(void);
+static inline void hwp_take_end(void) {
+    x4hwp_hwp_take_end();
 }
 int x4hwp_hwp_status(char *out, size_t capacity);
 static inline int hwp_status(char *out, size_t capacity) {

@@ -788,6 +788,22 @@ static void test_md_fullscreen_keys(void) {
         }
         pstk_scope_slot = 0;
     }
+    /* A live stream's shot (cinematic): a stop runs the same with and without a noted streamer (a client that joined
+     * during the stream has none), on every client and for every slot's key; the other scenes are masked as before. */
+    test_mfs_scene[1][MFS_CINEMATIC] = 1;
+    for (unsigned at = 0; at < 9; at++) {
+        const unsigned client = at / 3 + 1, k = at % 3 + 1;
+        stats.slot = client;
+        pstk_scope_slot = k == 1 ? 0u : k;
+        for (unsigned by = 0; by <= 2; by += 2) {
+            const LONG64 masked = mfs_key_masked;
+            mfs_find(test_mfs_scene[1])->owner = by;
+            pstk_replay_walk(test_mfs_input + 0x63e0, PSTK_ACTION, k == 3 ? MFS_KEY_MAP : MFS_KEY_STOP, 0);
+            assert(test_mfs_key_abortable[0] == (k == 1) && test_mfs_key_abortable[1] == 1 &&
+                   test_mfs_key_abortable[2] == 1 && mfs_key_masked == masked + (k != 1));
+        }
+    }
+    test_mfs_scene[1][MFS_CINEMATIC] = 0;
     /* A scene that left the list is not masked; one whose stop already came (not abortable) is left as it is. */
     stats.slot = 2;
     pstk_scope_slot = 2;

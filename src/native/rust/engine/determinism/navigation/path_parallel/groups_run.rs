@@ -27,7 +27,7 @@ use super::types::{
 };
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
-use super::{leavers, posts_keep, writes_probe};
+use super::{leavers, posts_keep, thrown, writes_probe};
 use crate::perf::{pipe_far, v3_register};
 
 /// Spins before a waiting worker gives its time slice away (default mode).
@@ -281,11 +281,13 @@ fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap
         c_api::dock_enter(i, Address::new(agent));
     }
     let probed = writes_probe::before(agent);
+    let place = thrown::before(agent, cheap);
     crate::perf::pipe_path::inputs_probe::before_update(i, agent);
     posts_keep::enter(i);
     (ctx.update)(agent as *mut c_void, list.as_c().cast(), ctx.dt, ctx.time, cheap);
     posts_keep::leave();
     writes_probe::after(agent, probed);
+    thrown::after(agent, cheap, ctx.time, place.as_ref());
     if ctx.dock_on {
         c_api::dock_leave(i, Address::new(agent));
     }

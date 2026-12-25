@@ -717,6 +717,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("bw_handed_back", HANDED_BACK.load(Relaxed));
     row.u64("bw_handed_passes", HANDED_PASSES.load(Relaxed));
     row.u64("bw_pose_locked", walk::POSE_LOCKED.load(Relaxed));
+    row.u64("bw_aligned", walk::ALIGNED.load(Relaxed));
     // The shared guard's numbers (every user's asks; pg_* tells the users apart).
     let (hooked, asks, wait_ns) = pose_guard::numbers();
     row.u64("bw_pose_hooked", u64::from(hooked));

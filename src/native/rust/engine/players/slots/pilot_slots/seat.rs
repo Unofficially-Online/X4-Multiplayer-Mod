@@ -4,6 +4,7 @@
 //! late seat's option) stays C (seat_state.h: other modules and the tests read it by name).
 use core::ffi::c_void;
 
+use x4::data::cam_cull::COMP_STATE_OFFSET;
 use x4::data::{
     component, container, control_position_names, control_post, controller, input, input_manager, player,
     player_controller, ship, std_string,
@@ -288,7 +289,21 @@ pub fn seat_room(k: u32, room: Address) -> bool {
 
 /// Slot k seated in `ship` (C's pslot_seat_ship): X4's take of the controls in slot k's scope, C_k checked,
 /// its own vtable; without a take (the untaken seat) the seat as the docked seat leaves it. False on failure.
+///
+/// Slot k's in the eyes of a highway from its first moment (highway_players): a ship in a highway's traffic
+/// leaves it first.
 pub fn seat_ship(k: u32, ship: Address) -> bool {
+    let seated = if c_api::highway_take_begin(k, ship) == 0 {
+        fail(c"seat_highway")
+    } else {
+        seat_ship_taken(k, ship)
+    };
+    c_api::highway_take_end();
+    seated
+}
+
+/// The seat itself.
+fn seat_ship_taken(k: u32, ship: Address) -> bool {
     let s = c_api::slot_record(k).cast_const();
     let untaken = c_api::seat_untaken() != 0;
     c_api::seat_untaken_set(0);
@@ -493,8 +508,16 @@ pub fn seat_live(k: u32) -> bool {
     ok
 }
 
+/// X4 keeps a destroyed ship registered as a wreck (about 30 minutes, with its ID and its place) and makes no
+/// controller for it: its state is not 0, or it is dying. A ship that cannot be read counts as one.
+fn wrecked(ship: Address) -> bool {
+    ship.offset(COMP_STATE_OFFSET as usize).read::<u32>() != Some(0)
+        || ship.offset(component::LIFECYCLE).read::<u8>() != Some(0)
+}
+
 /// An absent slot (hot join) enrolled at E after `take`: its player at E-2, its seat at E-1, as take-2 and
-/// take-1 do for the others (C's pslot_enroll_late); false when either fails or its ship is lost (161).
+/// take-1 do for the others (C's pslot_enroll_late). Its ship may be gone or a wreck by then: the slot comes in as
+/// one whose ship was just lost (the death pass at E). False when a step fails, or without the respawn (161).
 pub fn enroll_late(tick: u64, take: u64) -> bool {
     for k in 2..=PLAYER_SLOTS {
         let e = c_api::enroll_tick(k - 1);
@@ -505,9 +528,12 @@ pub fn enroll_late(tick: u64, take: u64) -> bool {
             return false;
         }
         if tick.wrapping_add(1) == e && c_api::slot_seated(k) == 0 {
-            if c_api::resolve_resolved(k - 1) == 0 || c_api::resolve_object(k - 1).is_null() {
+            let ship = c_api::resolve_object(k - 1);
+            if c_api::resolve_resolved(k - 1) == 0 || ship.is_null() || wrecked(ship) {
                 if c_api::respawn_armed() != 0 {
                     c_api::absent_lost_mark(k);
+                    c_api::start_post_clear(k); // the lost ship's post is none of the new one's
+                    c_api::late_lost_add();
                     continue;
                 }
                 return fail(c"absent_ship_lost");

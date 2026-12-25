@@ -57,6 +57,21 @@ fn a_word_goes_with_its_ship() {
     assert_eq!(carry([0, 1], Some(mine), mine), 7);
 }
 
+/// After a late join no pass of the round is the register's, on whichever PC; the gate's stop ends the round.
+#[test]
+fn after_a_late_join_the_register_stays_out() {
+    SWITCHED.store(ON, Relaxed); // as set; nobody else's test asks
+    assert_eq!(value(), ON);
+    DONE.set(Some(1));
+    joined(7_200);
+    assert_eq!((value(), DONE.get(), mode()), (0, None, ON));
+    joined(9_600); // a second one
+    assert_eq!((value(), JOINED.load(Relaxed)), (0, 9_600));
+    assert!(restore());
+    assert_eq!(value(), ON);
+    SWITCHED.store(UNREAD, Relaxed);
+}
+
 /// The end of the walk leaves out sleepers only, wakes the one whose turn it is after all, and writes every turn down.
 #[test]
 fn only_cheap_sleepers_are_left_out() {

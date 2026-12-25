@@ -36,6 +36,10 @@ pub struct State {
     pub hitches: AtomicI64,
     /// The tests' focus: 1 focused, -1 not, 0 the real window (pstk_focus_forced).
     pub focus_forced: Cell<c_int>,
+    /// Keys that counted although Windows does not name our window.
+    pub front_other: AtomicI64,
+    /// Ranges (sticks) that did.
+    pub front_ranges: AtomicI64,
     /// The last local keys, a ring (pstk_local_keys).
     pub local_keys: Cell<[LocalKey; LOCAL_KEYS]>,
     /// Local keys noted (pstk_local_key_count).
@@ -182,6 +186,8 @@ pub static STATE: State = State {
     hold_ms: Cell::new(0),
     hitches: AtomicI64::new(0),
     focus_forced: Cell::new(0),
+    front_other: AtomicI64::new(0),
+    front_ranges: AtomicI64::new(0),
     local_keys: Cell::new([LocalKey { tick: 0, id: 0, kind: 0, scripted: 0, pad: [0; 4] }; LOCAL_KEYS]),
     local_key_count: Cell::new(0),
     local_ranges: AtomicI64::new(0),

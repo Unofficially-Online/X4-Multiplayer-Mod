@@ -1,11 +1,11 @@
 /* Install and restore the controller calls. The page holds jumps only. */
-/* The stub (deterministic bytes): mov rcx,rsi; jmp [fpcx_answer] (rsp as at the call:
- * fpcx_answer returns to X4). */
+/* The stub (deterministic bytes): mov rcx,rsi; jmp [fpcx_entry] (rsp as at the call:
+ * fpcx_entry returns to X4). */
 static unsigned fpcx_stub_write(unsigned char *p) {
     static const unsigned char head[3] = {0x48, 0x8b, 0xce};
     memset(p, 0xcc, 0x20);
     memcpy(p, head, 3);
-    return 3 + pview_abs_jump(p + 3, (void *)fpcx_answer);
+    return 3 + pview_abs_jump(p + 3, (void *)fpcx_entry);
 }
 static int fpcx_site_ok(unsigned char *base, unsigned i) {
     int32_t rel = 0;

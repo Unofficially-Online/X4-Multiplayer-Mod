@@ -223,16 +223,20 @@ end
 -- save. A split is a run of differing steps (the relay compares every client's digest of every step); each one is judged
 -- on its own (the relay's field 'first:last' of the newest split; an older relay: the compared step when the count rose):
 --   healed    equal again: no differing step for HEAL_STEPS compared steps after its last one. A quiet note, in sync.
+--             A ship's place joins the digest at one step in SHIP_ROUND only (the ships take turns), so ships that stay
+--             apart are equal for 63 steps between two differing ones: a heal needs more than one whole round (25 Dec, a
+--             player's game: healed after 60, told 'in sync' twice while two ships were apart).
 --   apart     a real desync, told as before (the host's Resync, the desync save): still differing CHECK_STEPS after its
---             first step; not healed CHECK_MAX_STEPS after it (digests equal at single steps only, 9 Dec, are no heal); a
+--             first step, or differing again that long after it before it healed; not healed CHECK_MAX_STEPS after it (digests equal at single steps only, 9 Dec, are no heal); a
 --             split at a census step (first % the census stride: the world census joins the digest at that one step
 --             only, so a census difference is ONE differing step: real at once); or FLAP_SPLITS healed splits within
 --             FLAP_STEPS (a game that keeps parting). Apart stays apart until a resync.
---   checking  until one of those: nothing told yet (a second or two).
+--   checking  until one of those: nothing told yet (two to four seconds).
 -- X4LAN_SPLIT_JUDGE is the one rule of every reader (this view, the probe's notices and desync save); the launcher's
 -- rejoin.py and netplay.py read the same verdict (this file's SYNCVIEW_SPLIT rows, the relay's DESYNC / RESYNC rows).
 M.CHECK_STEPS = 60
-M.HEAL_STEPS = 60
+M.SHIP_ROUND = 64
+M.HEAL_STEPS = M.SHIP_ROUND + 1
 M.CHECK_MAX_STEPS = 600
 M.FLAP_SPLITS = 3
 M.FLAP_STEPS = 1800
@@ -249,6 +253,12 @@ function X4LAN_SPLIT_JUDGE(st, sync, stride)
   local split = type(sync.split) == 'table' and sync.split or nil
   if n > (st.count or 0) then
     local fresh = (st.count or 0) == 0
+    if st.open and split and split.start - st.open.last >= M.HEAL_STEPS then
+      -- nobody looked for a while (a load, a long frame): the split before this one healed in between
+      st.healed = st.healed or {}
+      st.healed[#st.healed + 1] = st.open.start
+      st.base, st.open = st.count, nil
+    end
     if not st.open then
       local start = split and split.start or (fresh and tonumber(sync.first)) or c
       st.open = {start = start, exact = split ~= nil or (fresh and tonumber(sync.first) ~= nil)}
@@ -264,7 +274,7 @@ function X4LAN_SPLIT_JUDGE(st, sync, stride)
   local why
   if o.exact and stride > 0 and o.start % stride == 0 then
     why = 'census'
-  elseif sync.diverged and c - o.start >= M.CHECK_STEPS then
+  elseif (sync.diverged and c or o.last) - o.start >= M.CHECK_STEPS then
     why = 'stays'
   elseif not sync.diverged and c - o.last >= M.HEAL_STEPS then
     st.healed = st.healed or {}
@@ -447,6 +457,18 @@ local function game_time()
   return nil
 end
 
+-- The PCs' check values of the view's newest compared step as <slot:hex,...>, nil without any; and whether they differ.
+function M.digests_text(sync)
+  local digests, one, apart = {}, nil, false
+  for slot, hex in pairs(sync.digests or {}) do
+    digests[#digests + 1] = tostring(slot) .. ':' .. tostring(hex)
+    apart = apart or (one ~= nil and one ~= hex)
+    one = one or hex
+  end
+  table.sort(digests)
+  return #digests > 0 and table.concat(digests, ',') or nil, apart
+end
+
 -- The relay's first differing step, once per value: the row SYNCVIEW_OUT first=<step> compared=<step> mismatches=<n>
 -- diverged=<true|false> digests=<slot:hex,...>. The launcher reads it in this client's log (session.monitor_play's
 -- client_hook, netplay.Flow.client_line) and makes the automatic desync report on every player's PC within seconds of
@@ -456,15 +478,9 @@ function M.note_out(sync)
     return
   end
   M.out_first = sync.first
-  local digests = {}
-  for slot, hex in pairs(sync.digests or {}) do
-    digests[#digests + 1] = tostring(slot) .. ':' .. tostring(hex)
-  end
-  table.sort(digests)
-  M.last_digests = #digests > 0 and table.concat(digests, ',') or nil
+  local digests = M.digests_text(sync)
   log(string.format('SYNCVIEW_OUT first=%d compared=%s mismatches=%d diverged=%s digests=%s', sync.first,
-    tostring(sync.compared or '-'), tonumber(sync.mismatches) or 0, tostring(sync.diverged == true),
-    M.last_digests or '-'))
+    tostring(sync.compared or '-'), tonumber(sync.mismatches) or 0, tostring(sync.diverged == true), digests or '-'))
   if type(X4LAN_STATUS_ROWS) == 'function' then   -- the module statuses a hosted game's log left out until now (the probe)
     pcall(X4LAN_STATUS_ROWS, 'desync')
   end
@@ -513,6 +529,12 @@ function M.read()
   end
   view.sync = M.parse(text)
   M.note_out(view.sync)
+  -- The newest values that differ, for the 'apart' row: the host's launcher reads from them which PC to bring back. (Until
+  -- 25 Dec they were the first split's, for the whole game: after a split that healed, the next one named nobody or another PC.)
+  if view.sync then
+    local digests, apart = M.digests_text(view.sync)
+    M.last_digests = apart and digests or M.last_digests
+  end
   M.split_state = M.split_state or {}
   local before = M.split_state.kind
   local healed = M.split_state.healed_split
@@ -1227,25 +1249,20 @@ function M.live_context()
     if comp_prop(ship_lua, 'isdocked') == true then
       info.docked = true
     end
-    if comp_prop(ship_lua, 'isattacked') == true or comp_prop(ship_lua, 'incombat') == true then
-      info.in_combat = true
-    end
-    if comp_prop(ship_lua, 'isfiring') == true then
-      info.weapons_firing = true
-    end
+    -- GetComponentData knows no word for being attacked, firing, speed or a highway: X4 writes an error row for each
+    -- word it does not know (24 Dec: five at every poll), so only words X4's own menus use are asked here.
     local spct = tonumber(comp_prop(ship_lua, 'shieldpercent'))
     local smax = tonumber(comp_prop(ship_lua, 'shieldmax'))
     if spct ~= nil then
       info.shield_pct = spct
       info.has_shield = smax == nil or smax > 0
     end
-    local spd = tonumber(comp_prop(ship_lua, 'speed'))
-    if spd ~= nil then
-      info.speed = spd
-    end
-    if comp_prop(ship_lua, 'ishighway') == true then
-      info.in_highway = true
-    elseif ship_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C then
+    if ship_raw and M.ffi and type(M.ffi) == 'table' and M.ffi.C then
+      -- X4's own HUD declares GetComponentDetails; without it the read fails and the speed stays unknown
+      local oks, spd = pcall(function() return tonumber(M.ffi.C.GetComponentDetails(ship_raw, '').speed) end)
+      if oks and spd ~= nil then
+        info.speed = spd
+      end
       local ok, hw = pcall(function() return M.ffi.C.GetContextByClass(ship_raw, 'highway', false) end)
       if ok and is_nonzero_id(hw) then
         info.in_highway = true
@@ -1451,6 +1468,10 @@ end
 -- X4's view holds at most View.maxFrames (5) frames: the box takes one only while there is room, and a menu that needs
 -- them all (a 4-frame menu beside the top bar) is not refused because of it: its registration hides the box first (it
 -- comes back once there is room), as the chat does (native_gate_chat.lua watch_view).
+-- X4's own menus are at rest: a frame of ours may come or go (native_gate_chat.lua X4LAN_VIEW_REST).
+local function may()
+  return type(X4LAN_VIEW_REST) ~= 'table' or X4LAN_VIEW_REST.free('sync')
+end
 local function room()
   if type(View) ~= 'table' or not View.currentFrames or not View.maxFrames then
     return true
@@ -1477,7 +1498,7 @@ function M.watch_view()
       end
       if n + View.currentFrames - replaced > View.maxFrames then
         log('SYNCVIEW_YIELD view=' .. tostring(id) .. ' frames=' .. n)
-        M.hide()
+        M.hide(true)
       end
     end
     return stock(id, kind, callback, clear, descriptors, name, properties)
@@ -1566,7 +1587,7 @@ local function build_net_icon(m)
   end
   local tall = math.max(40, math.floor((Helper.viewHeight or 1080) - y))
   local frame = Helper.createFrameHandle(m, {layer = M.LAYER, x = x, y = y, width = width, height = tall, standardButtons = {},
-    startAnimation = false, blurBackground = false, playerControls = true, useMiniWidgetSystem = true, keepHUDVisible = true,
+    startAnimation = false, blurBackground = false, playerControls = true, useMiniWidgetSystem = false, keepHUDVisible = true,
     keepCrosshairVisible = true, enableDefaultInteractions = false, closeOnUnhandledClick = false, viewHelperType = M.VIEW_TYPE})
   frame:setBackground('solid', {color = color('optionsmenu_cell_background') or nil})
   local pad = math.floor(scaled(6))
@@ -1634,7 +1655,7 @@ local function build()
   -- its table (below), as the chat does.
   local tall = math.max(100, math.floor((Helper.viewHeight or 1080) - y))
   local frame = Helper.createFrameHandle(m, {layer = M.LAYER, x = x, y = y, width = width, height = tall, standardButtons = {},
-    startAnimation = false, blurBackground = false, playerControls = true, useMiniWidgetSystem = true, keepHUDVisible = true,
+    startAnimation = false, blurBackground = false, playerControls = true, useMiniWidgetSystem = false, keepHUDVisible = true,
     keepCrosshairVisible = true, enableDefaultInteractions = false, closeOnUnhandledClick = false, viewHelperType = M.VIEW_TYPE})
   frame:setBackground('solid', {color = color('optionsmenu_cell_background') or nil})
   -- The font size as the chat gives it: unscaled (X4's text cell scales it with the UI); measured scaled. A row is cut
@@ -1678,6 +1699,9 @@ function M.display()
   if layer_owner() == 'other' or not room() then   -- another menu's frame on our layer, or a full view
     return false
   end
+  if layer_owner() == 'none' and not may() then
+    return false
+  end
   if (M.failures or 0) >= 3 and (M.frames or 0) < (M.retry_at or 0) then
     return false
   end
@@ -1704,11 +1728,16 @@ function M.display()
   return true
 end
 
-function M.hide()
+-- False: not in this picture (may), the next one asks again. at_once: X4 needs the place.
+function M.hide(at_once)
+  if not at_once and M.shown and layer_owner() == 'ours' and not may() then
+    return false
+  end
   if M.shown and M.menu and layer_owner() == 'ours' and type(Helper) == 'table' then
     pcall(Helper.clearFrame, M.menu, M.LAYER)
   end
   M.shown, M.frame, M.shown_mode, M.net_icon_kind = nil, nil, nil, nil
+  return true
 end
 
 function M.toggle(by)
@@ -1807,7 +1836,7 @@ local function stall_draw(elapsed, kind, serial, x, y, age, step)
   local mark = press and serial or 0
   local s = M.stall
   if not s or s.target ~= target or s.wait ~= wait or s.mark ~= mark then
-    M.hide()
+    if not M.hide() then return true end
     s = {target = target, wait = wait, mark = mark, x = press and x or -1, y = y}
     M.stall, M.rows = s, {}
     if wait then
@@ -1839,6 +1868,8 @@ function M.update()
   end
   M.frames = (M.frames or 0) + 1
   M.wait_ms = 0
+  -- A frame comes or goes only while X4's own menus are at rest, see native_gate_chat.lua.
+  if type(X4LAN_VIEW_REST) == 'table' then X4LAN_VIEW_REST.picture('sync') end
   if M.gate and M.gate.stall_view then
     local elapsed, kind, serial, sx, sy, age, sstep = M.gate.stall_view()
     M.wait_ms = tonumber(elapsed) or 0
@@ -1870,9 +1901,7 @@ function M.fit_rows()
   local rows = math.max(M.MIN_ROWS, M.rows and #M.rows or 0)
   if rows ~= M.ROWS then
     M.ROWS = rows
-    if M.shown and M.shown_mode ~= 'net_icon' then
-      M.hide()
-    end
+    M.refit = M.shown and M.shown_mode ~= 'net_icon' and not M.hide() or nil
   end
 end
 
@@ -1911,8 +1940,9 @@ function M.draw()
   if M.shown and (owner == 'none' or owner == 'other') then
     M.shown, M.frame, M.shown_mode, M.net_icon_kind = nil, nil, nil, nil   -- cleared by X4 or taken by a context menu
   end
-  if M.shown and (M.shown_mode ~= want_mode or (want_mode == 'net_icon' and M.net_icon_kind ~= icon_kind)) then
-    M.hide()
+  if M.shown and (M.refit or M.shown_mode ~= want_mode or (want_mode == 'net_icon' and M.net_icon_kind ~= icon_kind)) then
+    M.refit = not M.hide() or nil
+    if M.refit then return end
   end
   if refreshed and M.shown and M.frame then
     -- X4 reads a function cell when its frame is updated, not by itself: update whenever lines or icon label changed.

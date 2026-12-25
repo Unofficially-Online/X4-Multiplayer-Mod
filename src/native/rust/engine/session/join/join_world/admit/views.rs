@@ -7,6 +7,7 @@ use x4::{Address, CText, Row, image};
 use super::super::agent_state::CONTROLLER;
 use super::super::c_api::{self as c, Scratch, Tables};
 use super::super::health_read::NAV_VTABLE;
+use super::super::poses_restore::ref_give;
 use super::super::radar_capture::{VIEW_SLOTS, grav_vector, view_index};
 use super::super::records::{
     BULLET_BEAM, BULLET_BYTES, BULLET_MOTION, BULLET_NO_MOTION, BulletRecord, VIEWF_INFLIGHT, ViewkRecord,
@@ -155,6 +156,27 @@ fn children(s: Tables, mine: Tables, start: u32, count: u32, n: usize) -> Option
     Some(equal)
 }
 
+/// A view's pointer to a child is a counted reference: every child cut out of the view gives one back. Else one from
+/// the save, which RCNT does not carry, would never be deleted here (C37).
+fn give_back(s: Tables, mine: Tables, start: u32, count: u32, n: usize) {
+    for j in 0..n {
+        let child = c::view_child_at_c(j);
+        let stays = (0..count).any(|i| {
+            let key = s.view_child(start as usize + i as usize);
+            c::object(c::runtime_of(mine, key)).value() as u64 == child
+        });
+        if stays || child == 0 {
+            continue;
+        }
+        let counter = if ref_give(Address::new(child as usize)) == Some(true) {
+            &c::viewk_given
+        } else {
+            &c::viewk_last
+        };
+        counter.set(counter.get().wrapping_add(1));
+    }
+}
+
 /// Only after every child resolves, restore the pointers, vector end and flags in that order.
 fn apply_view(s: Tables, mine: Tables, r: ViewkRecord, start: u32, cur: u32) {
     let object = c::object(c::runtime_of(mine, r.portable));
@@ -187,6 +209,7 @@ fn apply_view(s: Tables, mine: Tables, r: ViewkRecord, start: u32, cur: u32) {
         let end = begin.wrapping_add(r.count as usize * word);
         c::poke(block.offset(VIEW_CHILDREN + word), &end.to_ne_bytes());
         c::count_viewk_children_c();
+        give_back(s, mine, start, r.count, n);
     }
     if flags != r.vflags {
         c::poke(block.offset(VIEW_FLAGS), &r.vflags.to_ne_bytes());
@@ -196,6 +219,8 @@ fn apply_view(s: Tables, mine: Tables, r: ViewkRecord, start: u32, cur: u32) {
 
 /// Restore unpublished views, consuming their child records even when the parent is missing or unmapped.
 pub fn admit_viewk(s: Tables, mine: Tables) {
+    c::viewk_given.set(0);
+    c::viewk_last.set(0);
     let cur = view_index();
     let mut next = 0u32;
     for &r in s.viewk() {

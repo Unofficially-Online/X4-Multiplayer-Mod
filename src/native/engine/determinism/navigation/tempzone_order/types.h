@@ -60,6 +60,8 @@
 #define TZ_RECORD_CAP 4096u /* zones in flight: mine1 made 55 cells in one pass */
 #define TZ_RECORD_LIMIT (TZ_RECORD_CAP * 3u / 4u)
 #define TZ_UNSYNCED_FRAMES 10u
+#define TZ_NEAR_LIMIT 1e9f /* m from the sector's middle: a day and more of flight for a person */
+#define TZ_NEAR_HEIGHT 6e4f /* m over the middle: clear of the stations there */
 enum {
     TZ_OFF,
     TZ_ORDER,

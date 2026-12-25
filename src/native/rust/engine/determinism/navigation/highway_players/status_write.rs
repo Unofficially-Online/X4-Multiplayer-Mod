@@ -3,8 +3,9 @@ use core::sync::atomic::Ordering;
 
 use x4::Row;
 
-use super::c_api::{check_why, why};
+use super::c_api::{PLAYER_SLOTS, check_why, seated_ship, why};
 use super::records_find::is_live;
+use super::ships_read::hangs_in_scene;
 use super::state::STATE;
 use super::types::RECORDS;
 
@@ -22,6 +23,7 @@ pub fn write_status(row: &mut Row<'_>) -> i32 {
         }
         (live, entries)
     });
+    let in_scene = (2..=PLAYER_SLOTS).filter(|&k| hangs_in_scene(seated_ship(k))).count();
     row.int("installed", STATE.installed.raw());
     row.key("calls");
     row.append_i64(STATE.calls[0].load(Ordering::SeqCst));
@@ -36,6 +38,10 @@ pub fn write_status(row: &mut Row<'_>) -> i32 {
     row.i64("released", STATE.released.load(Ordering::SeqCst));
     row.i64("stale", STATE.stale.load(Ordering::SeqCst));
     row.i64("shared", STATE.shared.load(Ordering::SeqCst));
+    row.i64("takes", STATE.takes.load(Ordering::SeqCst));
+    row.i64("freed", STATE.freed.load(Ordering::SeqCst));
+    row.i64("left", STATE.left.load(Ordering::SeqCst));
+    row.uint("in_scene", in_scene as u32);
     row.uint("live", live);
     row.key("entries");
     row.append_uint(entries);

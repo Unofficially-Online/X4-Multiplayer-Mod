@@ -20,8 +20,11 @@
 X4LAN_CHAT_CORE={}
 local K=X4LAN_CHAT_CORE
 K.VERSION=1
-K.WIRE={say=1,me=2,name=3,respawn=4}
-K.WIRE_NAMES={'say','me','name','respawn'}
+-- 'respawn' and 'home' are asks (the slot's own ship again): no text. 'home' is no line either: the player who asked is
+-- told what came of it.
+K.WIRE={say=1,me=2,name=3,respawn=4,home=5}
+K.WIRE_NAMES={'say','me','name','respawn','home'}
+K.BODYLESS={name=true,respawn=true,home=true}
 K.TEXT_CHARS,K.TEXT_BYTES=200,400
 K.NAME_CHARS,K.NAME_BYTES=24,64
 K.PART_HEAD,K.PART_DATA,K.PARTS_MAX=4,48,12
@@ -106,11 +109,11 @@ function K.default_name(slot) return 'Player '..tostring(slot) end
 -- A log row's field: bytes outside A-Z a-z 0-9 . _ ~ - as %XX (no space, so no row of the probe's can be imitated).
 function K.pct(s) return (tostring(s):gsub('[^%w%._~%-]',function(c) return string.format('%%%02X',c:byte()) end)) end
 
--- One message's bytes (hex), or nil and why. kind: 'say', 'me', 'name' or 'respawn'.
+-- One message's bytes (hex), or nil and why. kind: one of K.WIRE.
 function K.encode_message(kind,name,text)
  local wire=K.WIRE[kind]
  if not wire then return nil,'kind' end
- local bodyless=kind=='name' or kind=='respawn'
+ local bodyless=K.BODYLESS[kind]
  name=K.clean_name(name)
  text=bodyless and '' or K.clean(text)
  if name=='' then return nil,'name' end
@@ -124,7 +127,7 @@ function K.decode_message(hex)
  local kind=K.WIRE_NAMES[wire]
  if not kind then return nil,'message_kind' end
  if 2+n>#hex/2 then return nil,'message_length' end
- local bodyless=kind=='name' or kind=='respawn'
+ local bodyless=K.BODYLESS[kind]
  local name=K.clean_name(fromhex(hex:sub(5,4+2*n)))
  local text=K.clean(fromhex(hex:sub(5+2*n)))
  if name=='' then return nil,'message_name' end
@@ -329,19 +332,22 @@ function K.section(o)
   local tail=' ('..n..')'
   return K.clean(name,K.NAME_CHARS-#tail,K.NAME_BYTES-#tail,true)..tail
  end
- local function push(e)
-  S.history[#S.history+1]=e
-  while #S.history>K.HISTORY do table.remove(S.history,1) end
-  S.lines=S.lines+1
+ local function tell(e)
   if o.on_entry then
    local ok,why=pcall(o.on_entry,e)
    if not ok then log('CHAT_ERROR on_entry '..tostring(why)) end
   end
  end
+ local function push(e)
+  S.history[#S.history+1]=e
+  while #S.history>K.HISTORY do table.remove(S.history,1) end
+  S.lines=S.lines+1
+  tell(e)
+ end
  -- This client's line (or name change) for the wire. Returns true (and 'cut' when the text was shortened) or false and why:
  -- 'empty', 'name', 'busy' (K.PENDING_MAX lines wait), 'rate' (K.SEND_MAX in K.SEND_WINDOW_S).
  function S.say(kind,text,name)
-  local bodyless=kind=='name' or kind=='respawn'
+  local bodyless=K.BODYLESS[kind]
   name=K.clean_name(name or S.name_of(S.slot))
   if name=='' then return false,'name' end
   if not bodyless and K.clean(text)=='' then return false,'empty' end
@@ -408,6 +414,7 @@ function K.section(o)
    e.text=e.old                       -- a name change's text is the name before (so the history keeps it)
   end
   S.names[k]=m.name
+  if m.kind=='home' then return tell(e) end   -- no line, nothing for a joiner: its row is CHAT_HOME
   log(string.format('CHAT tick=%d slot=%d kind=%s name=%s text=%s%s',tick,k,m.kind,K.pct(m.name),K.pct(e.text),
    e.old and ' old='..K.pct(e.old) or ''))
   push(e)

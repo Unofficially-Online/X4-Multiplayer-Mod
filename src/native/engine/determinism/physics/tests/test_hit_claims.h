@@ -123,7 +123,7 @@ static hit_claim test_hit_claim(unsigned kind, uint64_t observe, uint64_t projec
 static void test_hit_mux(void) {
     _Static_assert(sizeof(input_sections) == 14 * (sizeof(void *) + sizeof(unsigned)), "input sections");
     unsigned char pilot[PILOT_RECORD_BYTES], orders[12] = {0x50, 1, 1, 0, 0, 0, 9, 0, 1, 1, 6, 0},
-                                             hits[1 + HIT_CLAIM_BYTES], blob[INPUT_MUX_MAX + 8],
+                                             hits[HIT_LOT_BYTES(1, 1)], blob[INPUT_MUX_MAX + 8],
                                              again[INPUT_MUX_MAX];
     pilot_record r;
     memset(&r, 0, sizeof(r));
@@ -454,10 +454,22 @@ static void test_hit_mux(void) {
     in.hits_len = sizeof(hits);
     assert(!input_mux_encode(&in, blob, sizeof(blob)));
 }
+/* The two lists of hits say the same (memcmp would read what lies between their fields). */
+static int test_hit_same(const hit_claim *a, const hit_claim *b, unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        if (a[i].kind != b[i].kind || a[i].flags != b[i].flags || a[i].observe16 != b[i].observe16 ||
+            a[i].projectile != b[i].projectile || a[i].target != b[i].target ||
+            memcmp(a[i].point, b[i].point, sizeof(a[i].point))) {
+            return 0;
+        }
+    }
+    return 1;
+}
 static void test_hit_codec(void) {
     hit_claim c = test_hit_claim(HIT_OUTGOING, 0xbeef, 0x0123456789abcdefULL, 0x176ad5), d,
               many[HIT_CLAIMS_MAX + 1];
-    unsigned char b[HIT_CLAIM_BYTES], x[HIT_CLAIM_BYTES], payload[1 + (HIT_CLAIMS_MAX + 1) * HIT_CLAIM_BYTES];
+    unsigned char b[HIT_CLAIM_BYTES], x[HIT_CLAIM_BYTES],
+            payload[HIT_LOT_BYTES(HIT_CLAIMS_MAX, HIT_CLAIMS_MAX) + 1], y[sizeof(payload)];
     c.point[0] = -8;
     c.point[1] = 32767;
     hit_claim_encode(&c, b);
@@ -492,15 +504,82 @@ static void test_hit_codec(void) {
     hit_claim back[HIT_CLAIMS_MAX];
     assert(!hit_payload_encode(many, 0, payload, sizeof(payload)) &&
            !hit_payload_encode(many, HIT_CLAIMS_MAX + 1, payload, sizeof(payload)));
+    /* A burst on one ship: the ship once, and a full lot fills the blob behind its two headers. */
     size_t n = hit_payload_encode(many, HIT_CLAIMS_MAX, payload, sizeof(payload));
-    assert(n == 1 + HIT_CLAIMS_MAX * HIT_CLAIM_BYTES &&
+    assert(n == HIT_LOT_BYTES(1, HIT_CLAIMS_MAX) && n == INPUT_MUX_MAX - 4 &&
            hit_payload_decode(payload, (unsigned)n, back, &count) && count == HIT_CLAIMS_MAX &&
-           back[7].projectile == 0x107);
-    assert(!hit_payload_decode(payload, (unsigned)n - 1, back, &count));
-    hit_claim_encode(&many[0], payload + 1 + HIT_CLAIM_BYTES);
+           test_hit_same(back, many, HIT_CLAIMS_MAX));
+    assert(!hit_payload_encode(many, HIT_CLAIMS_MAX, payload, n - 1));
+    assert(!hit_payload_decode(payload, (unsigned)n - 1, back, &count) &&
+           !hit_payload_decode(payload, (unsigned)n + 1, back, &count));
+    memcpy(payload + HIT_LOT_BYTES(1, 1) + 2, payload + HIT_LOT_BYTES(1, 0) + 2, 8);
     assert(!hit_payload_decode(payload, (unsigned)n, back, &count)); /* duplicate projectile */
     payload[0] = 0;
-    assert(!hit_payload_decode(payload, 1, back, &count));
+    assert(!hit_payload_decode(payload, 1, back, &count) && !hit_payload_decode(payload, (unsigned)n, back, &count));
+    /* How many go: 12 behind a firing player's own record, one in the smallest room, none below it. */
+    assert(hit_payload_fit(many, HIT_CLAIMS_MAX + 1, 1000) == HIT_CLAIMS_MAX && !hit_payload_fit(many, 0, 1000) &&
+           hit_payload_fit(many, HIT_CLAIMS_MAX, INPUT_MUX_MAX - 2 - (2 + PILOT_RECORD_BYTES) - 2) == 12 &&
+           hit_payload_fit(many, 3, 1000) == 3 && hit_payload_fit(many, 3, HIT_LOT_BYTES(1, 1)) == 1 &&
+           !hit_payload_fit(many, 3, HIT_LOT_BYTES(1, 1) - 1));
+    /* Several targets, both kinds, seen at several ticks over the wrap of 16 bits, not in their order. */
+    hit_claim mixed[4] = {test_hit_claim(HIT_INCOMING, 1, 0x201, 0xa1), test_hit_claim(HIT_OUTGOING, 0xffff, 0x202, 0xb2),
+                          test_hit_claim(HIT_INCOMING, 3, 0x203, 0xa1), test_hit_claim(HIT_INCOMING, 1, 0x204, 0xc3)};
+    n = hit_payload_encode(mixed, 4, payload, sizeof(payload));
+    assert(n == HIT_LOT_BYTES(3, 4) && payload[0] == 4 && payload[1] == 0x23 && payload[2] == 0xff && payload[3] == 0xff &&
+           hit_payload_decode(payload, (unsigned)n, back, &count) && count == 4 && test_hit_same(back, mixed, 4));
+    assert(hit_payload_fit(mixed, 4, HIT_LOT_BYTES(2, 2)) == 2 && hit_payload_fit(mixed, 4, HIT_LOT_BYTES(2, 3)) == 3 &&
+           hit_payload_fit(mixed, 4, HIT_LOT_BYTES(3, 4) - 1) == 3);
+    /* One encoding a lot: another start, another order of the targets, one that no hit names, one twice, none, a bit too many. */
+    const size_t rows = HIT_LOT_BYTES(3, 0);
+    memcpy(y, payload, n);
+    y[2] = 0xfe;
+    for (unsigned i = 0; i < 4; i++) {
+        ++y[rows + i * HIT_LOT_CLAIM];
+    }
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memcpy(y, payload, n);
+    y[rows] ^= 1u << 5;
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memcpy(y, payload, n);
+    y[rows + 3 * HIT_LOT_CLAIM] = (unsigned char)(2 | 1u << 5);
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memcpy(y, payload, n);
+    memcpy(y + HIT_LOT_HEAD + HIT_LOT_TARGET, y + HIT_LOT_HEAD, HIT_LOT_TARGET);
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memset(y + HIT_LOT_HEAD + HIT_LOT_TARGET, 0, HIT_LOT_TARGET);
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memcpy(y, payload, n);
+    y[rows + 1] |= 4;
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memcpy(y, payload, n);
+    y[1] = 0x20;
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count) && !hit_payload_decode(y, 3, back, &count));
+    memcpy(y, payload, n);
+    memset(y + rows + 2, 0, 8);
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    memcpy(y, payload, n);
+    y[rows + 10] = 0;
+    y[rows + 11] = 0x80;
+    assert(!hit_payload_decode(y, (unsigned)n, back, &count));
+    /* Too far apart for one lot: the next one takes it. */
+    mixed[1].observe16 = (uint16_t)(1 + HIT_LOT_SPREAD);
+    assert(hit_payload_fit(mixed, 2, 1000) == 2);
+    ++mixed[1].observe16;
+    assert(hit_payload_fit(mixed, 2, 1000) == 1 && !hit_payload_encode(mixed, 2, payload, sizeof(payload)));
+    /* The first form, as recorded games have it. */
+    unsigned char old[1 + (HIT_CLAIMS_OLD_MAX + 1) * HIT_CLAIM_BYTES];
+    for (unsigned i = 0; i <= HIT_CLAIMS_OLD_MAX; i++) {
+        hit_claim_encode(&many[i], old + 1 + i * HIT_CLAIM_BYTES);
+    }
+    old[0] = HIT_CLAIMS_OLD_MAX;
+    assert(hit_payload_decode(old, 1 + HIT_CLAIMS_OLD_MAX * HIT_CLAIM_BYTES, back, &count) && count == HIT_CLAIMS_OLD_MAX &&
+           test_hit_same(back, many, HIT_CLAIMS_OLD_MAX));
+    assert(!hit_payload_decode(old, HIT_CLAIMS_OLD_MAX * HIT_CLAIM_BYTES, back, &count));
+    old[0] = HIT_CLAIMS_OLD_MAX + 1;
+    assert(!hit_payload_decode(old, sizeof(old), back, &count));
+    old[0] = 2;
+    hit_claim_encode(&many[0], old + 1 + HIT_CLAIM_BYTES);
+    assert(!hit_payload_decode(old, 1 + 2 * HIT_CLAIM_BYTES, back, &count)); /* duplicate projectile */
 }
 static void test_hit_stage_and_resolve(void) {
     test_hit_world_state w;
@@ -511,13 +590,13 @@ static void test_hit_stage_and_resolve(void) {
     hit_reset();
     hit_claim c[6] = {
             test_hit_claim(HIT_INCOMING, 99, 0x11, 0xa1), test_hit_claim(HIT_OUTGOING, 99, 0x22, 0xc3),
-            test_hit_claim(HIT_OUTGOING, 95, 0x23, 0xc3), test_hit_claim(HIT_INCOMING, 91, 0x24, 0xa1),
-            test_hit_claim(HIT_INCOMING, 90, 0x25, 0xa1), test_hit_claim(HIT_INCOMING, 100, 0x26, 0xa1)};
+            test_hit_claim(HIT_OUTGOING, 95, 0x23, 0xc3), test_hit_claim(HIT_INCOMING, 99 - HIT_WINDOW, 0x24, 0xa1),
+            test_hit_claim(HIT_INCOMING, 98 - HIT_WINDOW, 0x25, 0xa1), test_hit_claim(HIT_INCOMING, 100, 0x26, 0xa1)};
     assert(hit_stage(1, c, 6, 100, 3, 0) == 3 && hit_counts[HIT_REFUSED_LATE] == 1 &&
-           hit_counts[HIT_REFUSED_FAR] == 2); /* 90 too old, 100 not yet reported */
+           hit_counts[HIT_REFUSED_FAR] == 2); /* one tick too old, 100 not yet reported */
     assert(hit_stage_tick[100 % HIT_RING] == 100 && hit_stage_count[100 % HIT_RING] == 2 &&
            hit_stage_ring[100 % HIT_RING][0].claim.projectile == 0x11 &&
-           hit_stage_ring[100 % HIT_RING][1].observe == 91);
+           hit_stage_ring[100 % HIT_RING][1].observe == 99 - HIT_WINDOW);
     assert(hit_stage_tick[102 % HIT_RING] == 102 && hit_stage_ring[102 % HIT_RING][0].observe == 99 &&
            hit_stage_ring[102 % HIT_RING][0].apply == 102);
     hit_reset();
@@ -604,6 +683,20 @@ static void test_hit_stage_and_resolve(void) {
            out[0].result == HIT_REFUSED_APPLY);
     assert(!hit_was_consumed(0x33));
     w.refuse_apply = 0;
+    /* A hit that waited to be sent: its shot flew on meanwhile, for as many ticks more it may be away. */
+    for (unsigned waited = 0; waited <= HIT_WINDOW; waited += HIT_WINDOW / 2) {
+        for (int beyond = 0; beyond < 2; beyond++) {
+            hit_reset();
+            test_hit_world(&w, &api);
+            hit_claim late = test_hit_claim(HIT_INCOMING, 101 - waited, 0x11, 0xa1);
+            w.projectiles[0].position[0] = -((30000 + 5000) * (int64_t)(5 + waited) + (beyond ? HIT_TOLERANCE_MM + 1 : 0));
+            assert(hit_stage(1, &late, 1, 102, 3, 0) == 1 &&
+                   hit_resolve(&api, 102, 2, 3, 0, HIT_POLICY_VICTIM, out, 16, &receipt) == 1 &&
+                   out[0].result == (beyond ? HIT_REFUSED_DISTANCE : HIT_ACCEPTED));
+        }
+    }
+    hit_reset();
+    test_hit_world(&w, &api);
     /* Player versus player (0x33: slot 1 shoots slot 2's ship): both claim for tick 103. */
     hit_claim shooter = test_hit_claim(HIT_OUTGOING, 100, 0x33, 0xb2),
               victim = test_hit_claim(HIT_INCOMING, 102, 0x33, 0xb2);

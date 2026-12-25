@@ -20,6 +20,12 @@ fn pass(row: &mut Row<'_>) {
     pair(row, ",early:", c::early);
     pair(row, ",place:", c::placed);
     row.append_text("/").append_u64(c::place_skipped.get() as u64);
+    row.append_text(",turned:").append_i64(c::turned_righted.get());
+    row.append_text("/").append_i64(c::turned_kept.get());
+    row.append_text("/").append_i64(c::turned_left.get());
+    row.append_text("/").append_i64(c::turned_full.get());
+    row.append_text("/").append_i64(c::turned_metres.get() as i64);
+    row.append_text("@").append_i64(c::turned_step.get());
     pair(row, ",filter:", c::filtered);
     row.append_text("/").append_u64(c::filter_skipped.get() as u64);
     row.append_text(",draw_skip:").append_u64(c::draw_skipped.get() as u64);

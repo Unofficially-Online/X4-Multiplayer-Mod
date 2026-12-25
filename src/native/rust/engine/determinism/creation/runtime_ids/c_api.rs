@@ -97,6 +97,7 @@ x4::c_api! {
         rid_again_blocks: u32 = STATE.again_blocks;
         rid_again_evict: c_int = STATE.again_evict;
         rid_again_evicted: u32 = STATE.again_evicted;
+        rid_spare_back: u32 = STATE.spare_back;
         rid_again_foreign: c_int = STATE.again_foreign;
         rid_floor_heads: u64 = STATE.floor_heads;
         rid_mode: c_int = STATE.mode;
@@ -140,6 +141,7 @@ x4::c_api! {
         rid_remove_native: Option<extern "C" fn(Opaque, u64) -> u64> = STATE.remove_native;
         rid_assign_native: Option<extern "C" fn(Opaque) -> u64> = STATE.assign_native;
         rid_allocate_native: Option<extern "C" fn(usize) -> Opaque> = STATE.allocate_native;
+        rid_free_native: Option<extern "C" fn(Opaque)> = STATE.free_native;
         rid_local_on: Volatile<c_long> = STATE.local_on;
         rid_probe_frame: Volatile<c_long> = STATE.probe_frame;
         rid_scope_thread: Volatile<c_ulong> = STATE.scope_thread;
@@ -155,6 +157,7 @@ x4::c_api! {
         rid_caller_late_replaced: u64 = STATE.caller_late_replaced;
         rid_ui_elements_on: c_int = STATE.ui_elements_on;
         rid_ui_element_allocs: Volatile<i64> = STATE.ui_element_allocs;
+        rid_load_ui_calls: Volatile<i64> = STATE.load_ui_calls;
         rid_ui_element_misses: Volatile<i64> = STATE.ui_element_misses;
         rid_setatt_object: Option<extern "C" fn() -> Opaque> = STATE.setatt_object;
         rid_body_pending_n: Volatile<c_long> = STATE.body_pending_n;
@@ -182,6 +185,8 @@ x4::c_api! {
         fn rid_slot_generation(map: Address, slot: u32) -> u32 = map_read::slot_generation(map, slot);
         fn rid_counts(map: Address) -> Counts = map_read::counts(map);
         fn rid_next(map: Address) -> u64 = map_read::next(map);
+        fn rid_spare_take() -> Opaque = Opaque::of_value(map_again::spare_take().value());
+        fn rid_spares_free() = map_again::spares_free();
         fn rid_give_low(map: Address) -> c_int = flag(map_again::give_low(map));
         fn rid_apply(map: Address, base: u32) -> c_int = flag(head_apply::apply(map, base));
         fn rid_local_in(map: Address, list: *const LocalList, shared: *mut Fields) =

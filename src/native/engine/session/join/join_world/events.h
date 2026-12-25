@@ -319,6 +319,11 @@ static int join_evqt_cmp(const void *a, const void *b) {
 #define JOIN_ANIT_LISTENER_FLAG 0x20u
 #define JOIN_ANIT_FENCE_VT 0x2c7a628u /* U::Animation::DockingBayFenceStateListener */
 #define JOIN_ANIT_COCKPIT_VT 0x2c78290u /* U::Animation::CockpitStateListener */
+/* The other two animation listeners whose end changes the world (capture/dock_doors.h): a dock door's (the door
+ * +0x18, its container +0x20, opens +0x28) and a ship's cockpit activation (the ship +0x18, opens +0x20). */
+#define JOIN_ANIT_DOOR_VT 0x2c7ca08u       /* U::Animation::DockDoorStateListener */
+#define JOIN_ANIT_ACTIVATION_VT 0x2c7b820u /* U::Animation::CockpitActivationStateListener */
+#define JOIN_ANIT_DOOR_FLAG 0x28u
 /* native_gate_join_fence_ticks (default off): a type-19 source can have one fence listener but several
  * pending ticks. The capture marks (index bit 8) only a first tick whose event key matches the sole fence
  * listener; the old pairing stays for every other tick. The admission (admit/anit.h) then restores that first
@@ -336,9 +341,14 @@ static int join_lstn_table(unsigned char *o, uintptr_t v[2]); /* LSTN, in the se
 static int join_lstn_entry(uintptr_t p, uint32_t *type, uintptr_t lv[2]);
 /* in Rust: session/join/join_world/events_capture.rs */
 static int join_anit_class(uint32_t rva) {
-    return rva == JOIN_ANIT_FENCE_VT || rva == JOIN_ANIT_COCKPIT_VT;
+    return rva == JOIN_ANIT_FENCE_VT || rva == JOIN_ANIT_COCKPIT_VT || rva == JOIN_ANIT_DOOR_VT ||
+           rva == JOIN_ANIT_ACTIVATION_VT;
 }
-/* A source's fence and cockpit listeners of type 19 in order (at most cap); their count. */
+/* Where a listener of the class keeps its flag. */
+static uint32_t join_anit_flag_at(uint32_t cls) {
+    return cls == JOIN_ANIT_DOOR_VT ? JOIN_ANIT_DOOR_FLAG : JOIN_ANIT_LISTENER_FLAG;
+}
+/* A source's listeners of type 19 of these classes in order (at most cap); their count. */
 static uint32_t join_anit_listeners(unsigned char *source, unsigned char **out, uint32_t cap) {
     uintptr_t v[2], lv[2] = {0, 0};
     uint32_t n = 0;
@@ -373,6 +383,10 @@ static uint32_t join_pord_svt[4], join_pord_svtn[4];
 #ifndef JOIN_OWN_PLATFORM
 static int join_anit_first_fence(unsigned char *event, unsigned char *listener, uint32_t cls, uint32_t ticks,
                                  uint32_t heard); /* admit/anit.h */
+static uint32_t join_anit_heard(unsigned char *event, unsigned char **heard, uint32_t n, uint32_t tick,
+                                uint32_t *named); /* admit/anit.h */
+static uint32_t join_anit_stranger(unsigned char *source, unsigned char *event); /* admit/anit.h */
+static void (*join_evqt_diff_write)(const char *, int); /* admit/anit.h: the crash note */
 static void join_anit_inspect(unsigned char *source, join_anit_list *list); /* admit/anit.h */
 static int join_anit_storage_payload(const join_tables *s, const join_evqt_rec *tick, uint64_t key,
                                      uint32_t ordinal, const join_anit_list *ls, join_evqt_rec *out);
@@ -404,6 +418,9 @@ static void join_capture_evqt(join_tables *t) {
         }
         const uint64_t key = runtime ? join_key(runtime, &klass) : 0;
         uint32_t ticks = 0, nheard = 0;
+#ifndef JOIN_OWN_PLATFORM
+        uint32_t taken = 0;
+#endif
         unsigned char *heard[8];
         int heard_read = 0;
         for (uint32_t k = 0; k < n && k < 4096u && e; k++, e = join_evq_next(e)) {
@@ -463,18 +480,23 @@ static void join_capture_evqt(join_tables *t) {
                     nheard = join_anit_listeners(src, heard, 8u);
                     heard_read = 1;
                 }
-                if (ticks < nheard) {
+#ifndef JOIN_OWN_PLATFORM
+                const uint32_t at = join_anit_heard(ev, heard, nheard, ticks, &taken);
+#else
+                const uint32_t at = ticks;
+#endif
+                if (at < nheard) {
                     uintptr_t lvt = 0;
                     unsigned char flag = 0;
                     join_evqt_rec p = r;
-                    if (join_read(heard[ticks], &lvt, 8) &&
-                        join_read(heard[ticks] + JOIN_ANIT_LISTENER_FLAG, &flag, 1)) {
+                    if (join_read(heard[at], &lvt, 8) &&
+                        join_read(heard[at] + join_anit_flag_at((uint32_t)X4R(lvt)), &flag, 1)) {
                         p.cls = (uint32_t)X4R(lvt);
                         p.type = JOIN_ANIT_TYPE;
                         p.index = flag;
                         p.flags |= JOIN_EVQT_PAYLOAD;
 #ifndef JOIN_OWN_PLATFORM
-                        if (join_anit_first_fence(ev, heard[ticks], p.cls, ticks, nheard)) {
+                        if (join_anit_first_fence(ev, heard[at], p.cls, ticks, nheard)) {
                             p.index |= JOIN_ANIT_MATCHED_FENCE;
                         }
 #endif
@@ -484,6 +506,20 @@ static void join_capture_evqt(join_tables *t) {
                         }
                     }
                 }
+#ifndef JOIN_OWN_PLATFORM
+                else {
+                    /* a listener of a class this does not make: its name alone, for JOIN_ANIT_OTHER */
+                    join_evqt_rec p = r;
+                    p.cls = join_anit_stranger(src, ev);
+                    p.type = JOIN_ANIT_TYPE;
+                    p.index = 0;
+                    p.flags |= JOIN_EVQT_PAYLOAD;
+                    if (p.cls && (t->nevqt >= JOIN_EVQT_MAX || !JOIN_PUSH(t->evqt, t->nevqt, cap, p))) {
+                        ++join_cap.evq_fault;
+                        return;
+                    }
+                }
+#endif
                 ++ticks;
             }
         }

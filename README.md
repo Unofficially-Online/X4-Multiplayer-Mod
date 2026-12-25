@@ -28,9 +28,10 @@ software with a noncommercial restriction, not an OSI open-source project.
   starts ([hot join](reports/LOCKSTEP-HOTJOIN-20261101.txt)), and 25 s after a join
   inside the pilot window, which still needs the opt-in `native_gate_join_in_window`
   ([in window](reports/LOCKSTEP-JOIN-IN-WINDOW-20261104.txt)). Not yet tested across PCs.
-- **Pinned builds:** X4 9.00 Windows (Steam build 23660954) and its hotfix of 2 Dec 2026
-  (Steam build 27093066, X4 build 634655). The gate verifies the exact `X4.exe` of either
-  (size, PE timestamp, SHA-256, per-site hashes) and refuses anything else; the sources name
+- **X4 version:** X4 Online needs the current X4 version from Steam (X4 9.00, build 634655,
+  Steam build 27093066); older versions are no longer supported. The gate verifies the exact
+  `X4.exe` (size, PE timestamp, SHA-256, per-site hashes) and refuses builds it does not know;
+  the build before (611726) is still in its table but is no longer tested. The sources name
   9.00 addresses and a generated per-build table maps them ([builds](docs/X4-BUILDS.md)). Two
   builds do not play together. It patches only process memory at runtime, never files on disk
   ([engine instrumentation](docs/ENGINE-INSTRUMENTATION.txt)).

@@ -70,6 +70,18 @@ static int hwp_pins(void) {
     hwp_fn.ship = (hwp_out_fn)(void *)(X4P(HWP_PLAYER_SHIP));
     hwp_fn.id = (hwp_id_fn)(void *)(X4P(HWP_PLAYER_ID));
     hwp_fn.highway_vt = X4P(HWP_HIGHWAY_VT);
+    hwp_fn.leave_scene = (hwp_leave_fn)(void *)(X4P(HWP_LEAVE_SCENE));
+    return 1;
+}
+/* X4's own call for its player's ship: out of the scene's traffic (its controller there, its booster), back into the
+ * highway. 0 faulted. */
+static int hwp_free_ship(unsigned char *scene, unsigned char *ship) {
+    __try {
+        hwp_fn.leave_scene(scene, ship);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+        return 0;
+    }
     return 1;
 }
 static unsigned char *hwp_alloc_page(void) {

@@ -208,6 +208,7 @@ static int pfslot_at_controls(unsigned j, unsigned char *ship) {
 }
 /* included later: ui_trade/factions.h, faction_present.h, ui_build/state.h */
 static void *uitrade_slot_faction(unsigned slot);
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship);
 static void *volatile *uitrade_player_faction(void);
 static int fpres_named(const unsigned char *faction, const char *id);
 static int fpres_pool_faction(const unsigned char *faction);
@@ -263,7 +264,8 @@ static int pfslot_may_sit(unsigned k, unsigned char *ship) {
     return !pfslot_sit_term(k, ship);
 }
 /* The seat's change, in the pass outside every scope: the walk ends, the seat is released and the slot is
- * seated in that ship as a respawn seats it. 1 done or nothing due, 0 failed. */
+ * seated in that ship as a respawn seats it: the ship it stands in, or its own from wherever it stands
+ * (players/slots/pilot_start.h pstart_seat_ask). 1 done or nothing due, 0 failed. */
 static int pvehk_seat_as(unsigned k, uint64_t runtime, const char *event,
                          int standing); /* players/slots/pilot_death.h */
 static int pfslot_reseat(unsigned k) {
@@ -277,7 +279,7 @@ static int pfslot_reseat(unsigned k) {
     f->reseat = NULL;
     if (!pdeath_armed || !s->seated || !f->walking || pilot_slots[k - 1].dead ||
         !read_local(ship + 8, &id, 8) || id != f->reseat_id || !pfslot_may_sit(k, ship) ||
-        pfslot_ship_here(k) != ship) {
+        (ship != s->ship && pfslot_ship_here(k) != ship)) {
         InterlockedIncrement64(&pfslot_foreign);
         return 1;
     }

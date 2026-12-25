@@ -468,3 +468,51 @@ static void mpp_a1_leave(void) {
         }
     }
 }
+
+/* ---- A course is one client's own: what the scripts hear of it ---- */
+
+/* A course takes the active place on its player's client only; the simulation's active mission stays (above). So
+ * the two messages X4 raises with every change of that place, 'gained' and 'lost', must not reach the scripts
+ * of the missions there: they would run on one client. */
+static volatile LONG64 mpp_course_unheard; /* messages withheld */
+static volatile LONG64 mpp_course_ended;   /* courses ended by their player's click on a mission */
+
+/* md_timed_run, before a listener of a raised cue event is checked: 1 when it must not hear it. The listener
+ * holds the event it is about to check. The Guidance script's own cues hear everything. */
+static int mpp_course_silent(const unsigned char *listener) {
+    uint32_t event = 0;
+    if (!mpp_armed || !listener || !x4_md_cue_read_event_at(listener, &event, 4) ||
+        (event != X4_MD_EVENT_MISSION_ACTIVATED && event != X4_MD_EVENT_MISSION_DEACTIVATED)) {
+        return 0;
+    }
+    if (!mpp_frame_is_guidance() && !(mpp_a1_open && mpp_a1_guidance)) {
+        return 0;
+    }
+    if (mpp_cue_of_module(listener, "Guidance")) {
+        return 0;
+    }
+    InterlockedIncrement64(&mpp_course_unheard);
+    return 1;
+}
+/* uimis_run, before slot's replayed SetActiveMission, on every client: on the slot's own client a course ends
+ * first, by X4's own script (it hears that it lost the place, as when X4 itself gives the place away). Then the
+ * manager holds slot 1's simulation value on every client, and the call raises the same messages everywhere. */
+static void mpp_course_end(unsigned slot) {
+    unsigned char *m;
+    uint64_t now = 0;
+    if (!mpp_armed || !slot || slot > PILOT_SLOTS || slot != mpp_local_slot() || !mpp_course[slot] ||
+        !(m = uimis_manager(UIMIS_MISSION_MANAGER))) {
+        return;
+    }
+    const uint64_t course = mpp_display(m, slot);
+    if (course != mpp_active[slot] && mpp_is_course(course)) {
+        InterlockedIncrement64(&mpp_course_ended);
+        mpp_course_raise(uimis_cue(course));
+    }
+    mpp_course[slot] = 0;
+    if (slot == 1 && mpp_a1_known && sample_read(m + MPP_MGR_ACTIVE, &now, 8) && now != mpp_active[1]) {
+        mpp_active_put(m, mpp_active[1]);
+        mpp_a1_left = mpp_active[1];
+        (void)sample_read(m + MPP_MGR_ACTIVE, &mpp_a1_left, 8);
+    }
+}

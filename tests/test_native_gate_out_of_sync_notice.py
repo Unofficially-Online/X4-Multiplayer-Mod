@@ -112,7 +112,7 @@ class OutOfSyncNotice(unittest.TestCase):
 
     def test_a_split_is_checked_quietly_and_one_that_heals_is_told_in_sync(self):
         """10 Dec, the owner's hand test: the digests differed for 12 steps and were equal again; the notice had already
-        said "will not come back together". While a split is checked nothing is shown; one equal again for 60 compared
+        said "will not come back together". While a split is checked nothing is shown; one equal again for 65 compared
         steps is told once, quietly, as in sync; the page says so; no Resync is flagged."""
         m = self.g.mp_menu
         self.lua.execute("X4LAN_SYNCVIEW = {out_first = 130953}")
@@ -178,7 +178,7 @@ class OutOfSyncNotice(unittest.TestCase):
                             mp_menu.watch = {{}}
                             mp_menu.resync = {{}}
                             cfg.native_gate_desync_save_apart = {mode}""")
-                        for step, count, start, last, diverged in ((130, 1, 121, 121, 0), (181, 1, 121, 121, 0),
+                        for step, count, start, last, diverged in ((130, 1, 121, 121, 0), (186, 1, 121, 121, 0),
                                                                   (360, 61, 301, 360, 1), (361, 62, 301, 361, 1),
                                                                   (420, 121, 301, 420, 1)):
                             other = 'bb' if diverged else 'aa'
@@ -189,7 +189,7 @@ class OutOfSyncNotice(unittest.TestCase):
 
     def test_a_split_that_stays_apart_is_told_after_the_check(self):
         """The owner's second case (10 Dec, step 3528): every step apart from the split on: told when 60 steps of it are
-        compared. Digests equal at single steps only (9 Dec) are no heal: told 600 steps after the split at the latest."""
+        compared. Digests equal at single steps only (9 Dec) are no heal: told once it differs again 60 steps after its start."""
         self.lua.execute("X4LAN_SYNCVIEW = {out_first = 3528}")
         self.view('3534|7|3528|1|1:aa,2:bb||-|-|||3528:3534||')
         self.assertFalse(self.watch(10, 3535))
@@ -200,12 +200,12 @@ class OutOfSyncNotice(unittest.TestCase):
         self.assertIn('OUT OF SYNC since step 3528', self.chat()[-1])
         self.setUp()
         self.lua.execute("X4LAN_SYNCVIEW = {out_first = 120}")
-        self.view('200|30|120|0|1:aa,2:aa||-|-|||120:199||')
-        self.assertFalse(self.watch(11, 300))                      # equal at this step, a mismatch 1 step ago
-        self.view('700|31|120|0|1:aa,2:aa||-|-|||120:690||')
-        self.assertFalse(self.watch(12, 701))
-        self.view('720|32|120|0|1:aa,2:aa||-|-|||120:715||')
-        self.assertTrue(self.watch(13, 721))                       # 600 steps on, still flickering: out of sync
+        self.view('176|30|120|0|1:aa,2:aa||-|-|||120:175||')
+        self.assertFalse(self.watch(11, 177))                      # equal at this step, a mismatch 1 step ago
+        self.view('190|31|120|0|1:aa,2:aa||-|-|||120:179||')
+        self.assertFalse(self.watch(12, 191))
+        self.view('200|32|120|0|1:aa,2:aa||-|-|||120:199||')
+        self.assertTrue(self.watch(13, 201))                       # 60 steps on, still flickering: out of sync
         self.assertIn('OUT OF SYNC since step 120', self.chat()[-1])
 
     def test_slots_1_2_3_and_8_each_told_at_once_the_host_how_to_resync(self):
@@ -241,6 +241,31 @@ class OutOfSyncNotice(unittest.TestCase):
         self.assertEqual(list(self.g.saves.values()), ['120@1830'])
         self.assertIn('[X4LAN] LOBBY REQUEST RESYNC', list(self.g.requests.values()))
         self.assertTrue(any(r.startswith('RESYNC_PRESSED slot=1 ') for r in self.g.logs.values()))
+
+    def test_a_save_of_now_asked_by_the_launcher_is_made_once_by_the_host_alone(self):
+        """24 Dec: a quick resync given up minutes after the press; the launcher's state names a new ask (rejoin.save_again)."""
+        self.lua.execute("""saves = {}
+          ticklog.desync_save = function(step, tick, why) saves[#saves + 1] = step .. '@' .. tick .. '/' .. tostring(why) return true end""")
+        ask = self.g.mp_menu.save_again
+        def state(text):
+            self.g.mp_menu.resync.state = self.lua.eval(text)
+        for text in ('nil', "{phase='saving'}", "{phase='restarting',save_again=7}"):
+            state(text)
+            ask(1, 1830)
+        state("{phase='saving',running=true,save_again=7}")
+        self.slot(2)
+        ask(2, 1830)
+        self.assertEqual(len(self.g.saves), 0)
+        self.slot(1)
+        for tick in (1830, 1831, 1900):
+            ask(1, tick)
+        self.assertEqual(list(self.g.saves.values()), ['1830@1830/resync'])
+        self.assertIn('RESYNC_PRESSED slot=1 insync=true at=1830 again=7', list(self.g.logs.values()))
+        self.assertFalse(any('LOBBY REQUEST RESYNC' in str(r) for r in self.g.requests.values()))
+        state("{phase='saving',running=true,save_again=9}")                 # a later one
+        self.lua.execute("ticklog.desync_save = function() return false, 'off' end")
+        ask(1, 2400)
+        self.assertIn('RESYNC_SAVE_AGAIN_FAILED slot=1 at=2400 again=9', list(self.g.logs.values()))
 
     def test_the_hosts_press_in_sync_resyncs_once_and_a_called_off_one_says_the_game_goes_on(self):
         """10 Dec, the owner (stuck by a view bug in a game in sync): "/resync should work even if the game is in sync". In

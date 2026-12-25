@@ -62,6 +62,13 @@ pub fn reset() {
     c::draw_skipped.set(0);
     c::filter_skipped.set(0);
     c::place_skipped.set(0);
+    c::take_kept();
+    c::turned_kept.set(0);
+    c::turned_righted.set(0);
+    c::turned_left.set(0);
+    c::turned_step.set(0);
+    c::turned_full.set(0);
+    c::turned_metres.set(0.0);
     c::calls.set(0);
     c::zones.set(0);
     for k in 0..2 {

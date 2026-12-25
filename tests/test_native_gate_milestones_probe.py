@@ -131,7 +131,7 @@ class MilestoneProbeTests(unittest.TestCase):
         self.to(542)
         lines = list(self.lua.globals().logs.values())
         after = [i for i, x in enumerate(lines) if 'SAVE_SLOT_AFTER name=terran_cadet-M1-slot2 tick=541 slot=2 '
-                 'inventory=weapon_gen_spacesuit_repairlaser_01_mk1:1 at=542' in x]
+                 'inventory=weapon_gen_spacesuit_repairlaser_01_mk1:1 throttle=- at=542' in x]
         saved = [i for i, x in enumerate(lines) if 'MILESTONE_SAVE saved name=terran_cadet-M1-slot2 tick=541' in x]
         self.assertEqual(len(after), 1, self.rows('SAVE_SLOT_AFTER'))
         self.assertLess(after[0], saved[0])   # before the save's row: the collector has it when it writes the sidecar
@@ -453,6 +453,58 @@ class MilestoneProbeTests(unittest.TestCase):
         self.to(T + 1)
         self.assertTrue(self.rows(f'PLAYER_SAVE saved name=desync-t{T} tick={T}'), self.rows('PLAYER_SAVE'))
 
+    def dead(self, on, respawn=300):
+        self.lua.execute(f"X4LAN_CONFIG.native_gate_pilot_respawn={respawn};package.loadlib('gate')().pilot_death_status="
+                         f"function() return 'death=live death_why=- dead={on} delay=300 suit=5' end")
+
+    def test_the_resyncs_save_waits_until_a_dead_player_1_has_a_new_ship(self):
+        """25 Dec: killed in the spacesuit player 1 has no ship for 15 s; a save made then was refused by the launcher ('has no
+        ship there') and the press was lost. Another player's death (bit 1 of the mask) holds nothing."""
+        self.player_session()
+        self.to(100)
+        self.dead('3')
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(900)
+        self.assertFalse(self.rows('PLAYER_SAVE armed name=desync'), self.rows('PLAYER_SAVE'))
+        put_off = self.rows('PLAYER_SAVE postponed name=desync')
+        self.assertEqual(len(put_off), 1, put_off)   # said once
+        self.assertEqual(rejoin.SAVE_PUT_OFF.search(put_off[0]).group(1), 'player1_dead')
+        self.assertIn('new ship', rejoin.save_put_off('player1_dead')[1])
+        self.dead('2')
+        self.to(945)
+        self.assertEqual(len(self.rows('PLAYER_SAVE armed name=desync')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_no_save_waits_for_a_dead_player_1_who_gets_no_new_ship(self):
+        self.player_session()
+        self.to(100)
+        self.dead('1', respawn='nil')
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(900)
+        self.assertEqual(len(self.rows('PLAYER_SAVE armed name=desync')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_a_save_comes_when_no_new_ship_does(self):
+        """Were player 1's new ship never to come, no resync would hold any more: after 90 looks the save is made as it is."""
+        self.player_session()
+        self.to(100)
+        self.dead('1')
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(2100)   # the first look at 336, one in 20 steps, so the 90th at 2,116
+        self.assertFalse(self.rows('PLAYER_SAVE armed name=desync'), self.rows('PLAYER_SAVE'))
+        self.to(2180)
+        self.assertEqual(len(self.rows('WARN PLAYER_SAVE name=desync')), 1, self.rows('PLAYER_SAVE'))
+        self.assertEqual(len(self.rows('PLAYER_SAVE armed name=desync')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_a_periodic_save_is_left_out_while_player_1_is_dead(self):
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300")
+        self.start()
+        self.dead('1')
+        self.to(285)
+        self.assertEqual(list(self.lua.globals().calls.values()), [])
+        self.assertEqual(len(self.rows('PERIODIC_SAVE waits tick=300 for=player1_dead at=270')), 1)
+        self.dead('0')
+        self.to(286)
+        self.assertEqual(list(self.lua.globals().calls.values()), ['300,fake/45841/save,0'])
+
     def test_periodic_saves_wait_while_player_1_is_in_its_spacesuit(self):
         """A periodic save of player 1 in its suit could not be continued (nor taken as a resync's earlier save)."""
         self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300")
@@ -622,6 +674,21 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertTrue(self.rows('PLAYER_SAVE saved name=desync-t361'))
         self.assertFalse([n for n in self.lua.globals().notices.values() if 'saved the game' in n])
 
+    def test_a_save_after_the_sessions_end_is_guarded_before_x4_writes_it(self):
+        """The session has ended: X4 writes the save by itself, past the session's own way. gate.save_ready comes first (a
+        number that is none would end X4); a gate without it, or one where it fails, still saves."""
+        self.player_session()
+        self.lua.execute("""order={};X4LAN_ENDED_SAVE=function() return 'over' end
+          package.loadlib('gate')().save_ready=function() order[#order+1]='ready' return 69 end""")
+        self.to(100)
+        for ready, guarded in (('', 69), ("package.loadlib('gate')().save_ready=nil", 0)):
+            self.lua.execute(ready)
+            self.lua.execute("SaveGame('save_003','mine')")
+            self.assertTrue(self.rows('LOCAL_SAVE written name=mine-t100')[-1].endswith(f' ok=true at=100 guarded={guarded}'),
+                            self.rows('LOCAL_SAVE'))
+        g = self.lua.globals()
+        self.assertEqual((g.native_saves, list(g.order.values())), (2, ['ready']))
+
     def test_without_saves_a_person_is_told(self):
         self.player_session('false')
         self.to(100)
@@ -781,6 +848,62 @@ class MilestoneProbeTests(unittest.TestCase):
                          "X4LAN_CONFIG.native_gate_pilot_window={40,4000}")
         self.start()
         self.assertTrue(self.rows('ERROR CONTINUE_POST refused slot=2 post=gunnercontrol at=1'))
+
+    def test_a_walkers_own_room_and_place_go_into_the_row_behind_the_save(self):
+        # The save holds the room of a walker's figure only, which can be another than its player's (25 Dec)
+        for place, said in (("return 1.5,-0.25,2,0,1,583382", 'stands=583382:1.5,-0.25,2,0,1'), ('return nil', 'stands=none')):
+            with self.subTest(said=said):
+                self.setUp()
+                self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={{'terran_cadet',1,2}}};"
+                                 "stand_in.pilot_foot_walking=function() return 0 end;"
+                                 "stand_in.pilot_foot_place=function(k,where) assert(k==2 and where==0) " + place + " end")
+                self.start()
+                self.lua.execute("events['X4LAN_Milestones.Reached1'](nil,10)")
+                self.to(520)   # armed; it stands up before the save's step (a milestone waits for a walker, other saves do not)
+                self.lua.execute('stand_in.pilot_foot_walking=function(k) return k==2 and 1 or 0 end')
+                self.to(541)
+                self.lua.execute(f"save_text='done|541{DONE}'")
+                self.to(542)
+                rows = self.rows('SAVE_SLOT_AFTER')
+                self.assertTrue([x for x in rows if ' slot=2 ' in x and x.endswith(' at=542 ' + said)], rows)
+
+    def test_a_player_the_launcher_left_out_of_a_strangers_ship_has_a_row(self):
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600',slots={[2]={put_back='stranger'},[3]={}}};"
+                         "X4LAN_CONFIG.native_gate_pilot_window={40,4000}")
+        self.start()
+        self.to(40)
+        self.assertEqual(len(self.rows('PLAYER_PUT ')), 1, self.rows('PLAYER_PUT'))
+        self.assertTrue(self.rows('PLAYER_PUT slot=2 way=own_seat why=stranger at=1'))
+
+    def test_a_slots_throttle_goes_into_the_save_and_back_to_its_first_seat(self):
+        # X4 writes only its own player's throttle: behind a Resync player 2's ship stood still, player 1's flew on (25 Dec)
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={{'terran_cadet',1,2}}};"
+                         "stand_in.pilot_slot_throttle=function(k) if k==2 then return 0.30000001192092896 end end")
+        self.start()
+        self.lua.execute("events['X4LAN_Milestones.Reached1'](nil,10)")
+        self.to(541)
+        self.lua.execute(f"save_text='done|541{DONE}'")
+        self.to(542)
+        self.assertTrue(self.rows(' throttle=0.300000012 at=542'), self.rows('SAVE_SLOT_AFTER'))   # nine digits: the same float again
+        self.setUp()
+        self.lua.execute("starts={};stand_in.pilot_slot_start_throttle=function(k,v) starts[#starts+1]=k..':'..v;return 1 end;"
+                         "X4LAN_CONFIG.native_gate_continue={name='c1-t3600',slots={[2]={throttle=0.25},[3]={}}};"
+                         "X4LAN_CONFIG.native_gate_pilot_window={40,4000}")
+        self.start()
+        self.assertEqual(list(self.lua.globals().starts.values()), ['2:0.25'])
+        self.assertTrue(self.rows('CONTINUE_THROTTLE slot=2 open=0.25 given=1 at=1'))
+        self.to(40)
+        self.assertEqual(len(self.lua.globals().starts), 1)   # once
+        self.setUp()   # a library without it: said, and the ship waits for its player's hand
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600',slots={[2]={throttle=1}}};"
+                         "X4LAN_CONFIG.native_gate_pilot_window={40,4000}")
+        self.start()
+        self.assertTrue(self.rows('CONTINUE_THROTTLE slot=2 open=1 given=0 at=1'))
+        for refused in ('1.5', "'1'"):
+            self.setUp()
+            self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600',slots={[2]={throttle=" + refused + "}}}")
+            with self.assertRaisesRegex(LuaError, 'native_gate_continue: the throttle of slot 2'):
+                self.lua.execute(SOURCE)
 
     def test_a_saves_slot_rows_name_a_post_aboard_another_ship(self):
         self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300;"

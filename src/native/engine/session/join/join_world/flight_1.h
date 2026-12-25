@@ -100,6 +100,10 @@ static int join_flight_vector(const unsigned char *at, unsigned element, uintptr
 static const struct {
     unsigned at, len;
 } join_flight_padding[] = {{0xac, 4}, {0x133, 1}};
+/* The fourth number of the place and of each row of the rotation the leg begins with: a zero, with a sign that is each
+ * process's own. The sum of a sector was another one for it alone (MEASURED, s84-pairs and m85-late: 82c78, 1350a, 83bdf). So
+ * it is carried without that sign; any other number there goes as it is. */
+static const unsigned join_flight_fourths[] = {0x2c, 0x3c, 0x4c, 0x5c};
 static int join_flight_state_read(const unsigned char *model, unsigned char state[JOIN_FLIGHT_STATE]) {
     unsigned at = 0;
     for (unsigned i = 0; i < sizeof(join_flight_ranges) / sizeof(*join_flight_ranges); i++) {
@@ -113,6 +117,13 @@ static int join_flight_state_read(const unsigned char *model, unsigned char stat
                 if (b >= lo && b < hi) {
                     state[at + b - lo] = 0;
                 }
+            }
+        }
+        for (unsigned p = 0; p < sizeof(join_flight_fourths) / sizeof(*join_flight_fourths); p++) {
+            const unsigned lo = join_flight_ranges[i].at, own = join_flight_fourths[p];
+            static const unsigned char minus_zero[4] = {0, 0, 0, 0x80};
+            if (own >= lo && own + 4u <= lo + join_flight_ranges[i].len && !memcmp(state + at + own - lo, minus_zero, 4)) {
+                memset(state + at + own - lo, 0, 4);
             }
         }
         at += join_flight_ranges[i].len;
@@ -140,15 +151,23 @@ static const uint16_t join_agent_flag_at[JOIN_AGENT_FLAG_COUNT] = {0x4d0, 0x4d1,
 #define JOIN_AGENT_WAYPOINT 0x90u
 #define JOIN_AGENT_GROUP 0xf18u /* the group the Agent leads: its member vector {begin, end} at +0x48 */
 #define JOIN_AGENT_FORMATION 0xf20u /* the formation the Agent follows */
-#define JOIN_AGENT_FIELDS (JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 4u)
+#define JOIN_AGENT_WAITED 0xf6cu /* its updates since +0xf7a is set */
+/* in Rust: x4 facts (port_tail_join.facts), read by c_api.rs agent_made_at */
+/* Accelerations and side speeds in the Agent's fourth copy of its flight limits. X4 fills that copy once, from the
+ * hold's load when it makes the Agent, and never again; each time a ship's avoiding is switched on it works out from
+ * it how far the ship looks for obstacles. An Agent made at another moment has others: the joiner writes them. */
+static const uint16_t join_agent_made_at[JOIN_AGENT_MADE] = {0x4e0, 0x4e4, 0x4e8, 0x4ec, 0x510, 0x514};
+#define JOIN_AGENT_FIELDS (JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 5u + JOIN_AGENT_MADE)
 #endif
+#define JOIN_AGENT_MADE_FIELD (JOIN_AGENT_FIELDS - JOIN_AGENT_MADE)
 _Static_assert(JOIN_AGENT_FIELDS == sizeof(join_rx.agent_field) / sizeof(*join_rx.agent_field),
                "JOIN_STATUS agent_fields");
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/c_api.rs (AGENT_FIELD_NAMES) */
 static const char *const join_agent_field_names[JOIN_AGENT_FIELDS] = {
         "a340", "a344", "a348", "a34c", "a358", "a35c", "a360",      "a364",    "a36c",    "a38c",     "a390",
         "a4c8", "a4d8", "a504", "a518", "a51c", "a520", "af34",      "b4d0",    "b4d1",    "b4d2",     "b4d3",
-        "bf33", "bf5e", "bf5f", "bf77", "bf79", "bf7a", "waypoints", "pending", "members", "formation"};
+        "bf33", "bf5e", "bf5f", "bf77", "bf79", "bf7a", "waypoints", "pending", "members", "formation",
+        "af6c", "a4e0", "a4e4", "a4e8", "a4ec", "a510", "a514"};
 #endif /* X4MP_RUST_JOIN_WORLD */
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/flight_read.rs */
 /* A vector {begin, end} of element-sized entries: *n its length (at most 0xffff). 0 malformed. */
@@ -176,6 +195,17 @@ static int join_agent_read(const unsigned char *agent, join_agent_rec *r) {
             return 0;
         }
     }
+    if (!join_read(agent + JOIN_AGENT_WAITED, &r->waited, 4)) {
+        return 0;
+    }
+    for (unsigned i = 0; i < JOIN_AGENT_MADE; i++) {
+        if (!join_read(agent + join_agent_made_at[i], &r->made[i], 4)) {
+            return 0;
+        }
+    }
+    if (!r->flag[JOIN_AGENT_FLAG_COUNT - 1u]) {
+        r->waited = 0; /* the rest of a wait that is over: X4 begins at 0 when it sets the flag +0xf7a */
+    }
     if (!join_vector_length(agent + JOIN_AGENT_WAYPOINTS, JOIN_AGENT_WAYPOINT, &n)) {
         return 0;
     }
@@ -199,14 +229,13 @@ static int join_agent_read(const unsigned char *agent, join_agent_rec *r) {
 }
 #endif /* X4MP_RUST_JOIN_WORLD */
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/shapes_flight.rs */
-/* AGENT: exactly one record per FLIGHT record, in its order; reserved and unused flag bytes 0, formation 0
- * or 1. */
+/* AGENT: exactly one record per FLIGHT record, in its order; unused flag bytes 0, formation 0 or 1. */
 static int join_agent_shape(const join_flight_rec *f, uint32_t nf, const join_agent_rec *a, uint32_t na) {
     if (na != nf) {
         return 0;
     }
     for (uint32_t i = 0; i < na; i++) {
-        if (a[i].portable != f[i].portable || a[i].reserved || a[i].formation > 1u ||
+        if (a[i].portable != f[i].portable || a[i].formation > 1u ||
             a[i].flag[JOIN_AGENT_FLAG_COUNT] || a[i].flag[JOIN_AGENT_FLAG_COUNT + 1]) {
             return 0;
         }

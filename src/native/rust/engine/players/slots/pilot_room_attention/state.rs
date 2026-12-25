@@ -20,6 +20,8 @@ pub struct State {
     pub raised: AtomicI64,
     /// Overrides for a room belonging to player one.
     pub raised_first: AtomicI64,
+    /// Overrides for a landing pad.
+    pub raised_bays: AtomicI64,
     /// Rooms the pass had X4 recompute.
     pub recomputed: AtomicI64,
     /// The seated player switch.
@@ -61,6 +63,7 @@ pub static STATE: State = State {
     asked: AtomicI64::new(0),
     raised: AtomicI64::new(0),
     raised_first: AtomicI64::new(0),
+    raised_bays: AtomicI64::new(0),
     recomputed: AtomicI64::new(0),
     player_on: Cell::new(0),
     checks: AtomicI64::new(0),
@@ -85,6 +88,7 @@ pub fn reset() {
     STATE.raised.store(0, x4::Ordering::SeqCst);
     STATE.recomputed.store(0, x4::Ordering::SeqCst);
     STATE.raised_first.store(0, x4::Ordering::SeqCst);
+    STATE.raised_bays.store(0, x4::Ordering::SeqCst);
 }
 
 /// Arming starts a fresh pass history without changing the switch or installed test overrides.

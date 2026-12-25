@@ -66,8 +66,10 @@ pub fn identities_same() -> bool {
         && c_api::path_det_id_created() == c_api::world_identity_generation()
 }
 
-/// path_release before the release: last step's signal is gone.
+/// path_release before the release: last step's signal is gone. First the traffic's targets that were written before the
+/// step's orders turned their craft's numbers.
 pub fn before_release() {
+    c_api::traffic_settle();
     crate::perf::pipe_far::lists::before_release();
     STATE.step.listed.set(false);
     STATE.step.open.set(false);

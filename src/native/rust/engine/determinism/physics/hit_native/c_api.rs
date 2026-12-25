@@ -339,6 +339,7 @@ x4::c_api! {
         fn slot_runtime(i: c_uint) -> u64 = "pilot_slots[i].runtime";
         fn slot_object(i: c_uint) -> Address = "pilot_slots[i].object";
         fn resolved(i: c_uint) -> c_int = "pilot_slots[i].resolved";
+        fn ship_given(slot: c_uint, ship: Address) -> c_int = "uitrade_ship_given(slot, ship)";
         fn present(slot: c_uint, tick: u64) -> c_int = "pilot_slot_present(slot, tick)";
         fn created_runtime(id: u64) -> u64 = "created_runtime_of(id)";
         fn reverse(id: u64) -> u64 = "pilot_reverse(id)";
@@ -476,6 +477,7 @@ x4::c_api! {
         HITN_ORDINALS = ORDINALS;
         HITN_EVICT_TICKS = EVICT_TICKS;
         HITN_QUEUE = QUEUE;
+        HITN_RECEIPT_BYTES = RECEIPT_BYTES;
         HITN_DEPTH = DEPTH;
         HITN_RADIUS_MM = RADIUS_MM;
         HITN_RANGE = RANGE;

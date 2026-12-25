@@ -3,15 +3,18 @@
  * join_sref.h and join_ids.h) and install/restore. Included by session/join/join_precise.h at this spot, and
  * at the end of join_precise/rust.h. */
 
-typedef double (*join_parse_fn)(const char *);
-static double join_parse_native(const char *s) {
-    return ((join_parse_fn)(void *)(X4P(JOIN_PARSE_ENTRY)))(s);
+/* The fifth place is the caller's default: X4's parser returns it for every text that is not a plain number (a word,
+ * inf, nan), and a caller may compare with it to ask whether the text was a number. X4 looks at none of 2 to 4. */
+typedef double (*join_parse_fn)(const char *, uint64_t, uint64_t, uint64_t, double);
+static double join_parse_native(const char *s, uint64_t a2, uint64_t a3, uint64_t a4, double otherwise) {
+    return ((join_parse_fn)(void *)(X4P(JOIN_PARSE_ENTRY)))(s, a2, a3, a4, otherwise);
 }
-static double (*join_parse_next)(const char *) = join_parse_native; /* tests replace it */
+static join_parse_fn join_parse_next = join_parse_native; /* tests replace it */
 /* 16 or more digits: strtod's candidate and its neighbours, the one whose 17 digits are the string's. */
-static __attribute__((noinline)) double join_parse_hook(const char *s) {
+static __attribute__((noinline)) double join_parse_hook(const char *s, uint64_t a2, uint64_t a3, uint64_t a4,
+                                                        double otherwise) {
     InterlockedIncrement64(&join_parse_calls);
-    const double native = join_parse_next(s);
+    const double native = join_parse_next(s, a2, a3, a4, otherwise);
     char digits[32];
     unsigned n = 0;
     int e = 0;
@@ -121,7 +124,13 @@ static int join_fmt_install(void) {
     }
     return join_fmt_sites_on != 0;
 }
+/* Calls of X4's formatter that do not come to our hook: a number that is none still ends X4 at them. */
+static unsigned join_fmt_open(int installed) {
+    const unsigned all = (unsigned)(JOIN_FMT_SITES + JOIN_FMTF_SITES);
+    return installed ? all - join_fmt_sites_on - join_fmtf_sites_on : all;
+}
 static void join_fmt_restore(void) {
+    join_fmt_stands = 0;
     join_precise_give(join_fmt_sites, (unsigned)JOIN_FMT_SITES, join_fmt_original, join_fmt_patched,
                       join_fmt_taken);
     join_precise_give(join_fmtf_sites, (unsigned)JOIN_FMTF_SITES, join_fmtf_original, join_fmtf_patched,
@@ -145,6 +154,10 @@ static void join_parse_restore(void) {
 #else
 static int join_fmt_install(void) {
     return 0;
+}
+static unsigned join_fmt_open(int installed) {
+    (void)installed;
+    return 0;
 }   /* the Linux gate: its own entries (not yet) */
 static void join_fmt_restore(void) {
 }
@@ -154,3 +167,24 @@ static int join_parse_install(void) {
 static void join_parse_restore(void) {
 }
 #endif
+/* The status row's word on the hook: with `open` of X4's calls not coming to it. */
+static void join_fmt_tell(unsigned open) {
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    x4nones_guard((uint32_t)(JOIN_FMT_SITES + JOIN_FMTF_SITES) - open, open);
+#else
+    (void)open;
+#endif
+}
+/* The session's own hook, in from its start to its end: X4's scripts make texts of a craft's distance too (our
+ * launcher asks for their lines), and an infinite one ends X4 there as it does in a save. Both of the gate's starts
+ * call it (core/gate/thunk_start.h, which the library is built with, and the Rust one). */
+static void join_fmt_stand(void) {
+    join_fmt_stands = join_fmt_install();
+    join_fmt_tell(join_fmt_open(join_fmt_stands));
+}
+/* After a save of ours: X4's own calls again, but where the session's hook stands. */
+static void join_fmt_leave(void) {
+    if (!join_fmt_stands) {
+        join_fmt_restore();
+    }
+}

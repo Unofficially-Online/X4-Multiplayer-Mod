@@ -287,7 +287,7 @@ static void rc_fs_relist(void) {
 }
 /* RegionManager::Run's pass of X4's store, then one of each further latched view point's (region thread,
  * MoveWorker parked). */
-static void rc_fs_pass(void *store) {
+static void rc_fs_pass_stores(void *store) {
     InterlockedIncrement64(&rc_stub_calls[RC_FS_RUN_CALL]);
     rc_fs_store_fn native = rc_fs_pass_test ? rc_fs_pass_test
                                             : (rc_fs_store_fn)(void *)(X4P(rc_calls[RC_FS_RUN_CALL].target));
@@ -329,6 +329,13 @@ static void rc_fs_pass(void *store) {
     if (reader) {
         rc_fs_read(0);
         InterlockedIncrement64(&rc_fs_reader_passes);
+    }
+}
+static void rc_fs_pass(void *store) {
+    rc_fs_pass_stores(store);
+    void (*const ran)(void) = rc_fs_ran;
+    if (ran) {
+        ran(); /* a late join's: the joiner's cells are filled now */
     }
 }
 /* At the stop (passes idle): every extra store unloaded, its entries out of the active list. */

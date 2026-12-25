@@ -27,13 +27,14 @@ static int laud_alert_enabled(void) {
     return laud_alert_on && laud_on && stats.active && stats.slot >= 2 && stats.slot <= PILOT_SLOTS;
 }
 
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
 static void laud_attack_alert(unsigned char *ship, double now) {
     const unsigned k = stats.slot;
     if (k < 2 || k > PILOT_SLOTS || !ship) {
         return;
     }
     pslot_slot *const s = &pslots[k];
-    if (!s->seated || !s->player || s->ship != ship) {
+    if (!s->seated || !s->player || s->ship != ship || uitrade_ship_given(k, ship)) {
         return;
     }
     if (laud_already_piloted(ship, s->player)) {

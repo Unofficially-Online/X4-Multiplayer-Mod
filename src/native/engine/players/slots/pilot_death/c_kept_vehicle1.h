@@ -68,11 +68,13 @@ static int pveh_adopt(uint64_t tick, unsigned char *controller) {
     }
     return 1;
 }
-/* Another player's slot (2..N) holds ship as its controlled or seated ship. */
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
+/* Another player's slot (2..N) holds ship as its controlled or seated ship; not one they gave away. */
 static int pveh_other_slot_ship(const unsigned char *ship) {
     for (unsigned j = 2; j <= pilot_slot_count && j <= PILOT_SLOTS; j++) {
-        if ((pilot_slots[j - 1].resolved && pilot_slots[j - 1].object == ship) ||
-            (pslots[j].seated && pslots[j].ship == ship)) {
+        if (((pilot_slots[j - 1].resolved && pilot_slots[j - 1].object == ship) ||
+             (pslots[j].seated && pslots[j].ship == ship)) &&
+            !uitrade_ship_given(j, ship)) {
             return 1;
         }
     }

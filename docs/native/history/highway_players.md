@@ -77,3 +77,30 @@ model, beside X4's own player or another slot's recorded one (counted `shared=`)
 does, its HUD reads its own controller, and it leaves at the end by itself. The scene (tube, boosters, traffic, camera
 calls) still follows the highway's first player; when that one leaves, the next slot ship in it. Left as it was: a
 ship that is already traffic when it leaves (slot 130: X4's answer).
+
+## 2026-12-25: a save on a highway, then Continue (GitHub 49)
+Two reports of 0.29.1, two Windows PCs each, in step all the time: a game saved while player 2 rides a highway, then
+continued. Player 2's HUD showed -670 m/s, the ship could not leave the highway, stopped at its end and stayed; only
+the autopilot freed it. From the logs of both pairs: the ship stands still at its saved place for 35 steps, gets its
+player in step 35 (pslot_seat_ship) and then flies by that player's own hand along the tube. The rules were asked about
+the highway in every step, and `players=0 shared=0`: none of X4's "is this ship the player's" was answered yes before
+the ride after the autopilot's (`recorded=1`).
+
+READING (X4 9.00). X4's player's controller looks for the way out itself (0xd85700: past the end, through the highway's
+exit gate, or into the zone at the ship's place) and only while the ship's parent is a zone, a highway being one. The
+highway's scene is none, so a ship that hangs in it is never let out by hand; the pathing agent's own step has a second
+way out, the autopilot's. The scene is made when the highway's attention rises to a present player's (slot 701), here
+inside slot 2's take of the controls: the slot counted as seated only behind it, so the site's answer was "not the
+player's", and slot 701 handed the ship to the traffic with its player at the controls. The parent itself is in no
+log: that part is inferred.
+
+Now a ship whose controls a slot takes counts as that slot's from the first moment (`hwp_take_begin` / `hwp_take_end`
+around the seat), and one that hangs in the scene when the take begins (another player's highway, a late joiner's
+parked ship, an own ship that rode as traffic) leaves it first by the call X4 makes when its one player boards such a
+ship (0x5f04a0: the traffic controller off, the booster gone, back under the highway, which asks slot 129's question).
+Player 1 needs none of it: X4 answers for its own player from the load on. Status: `takes=` takes on a highway,
+`freed=` ships taken out for them, `left=` still in the scene behind a take, `in_scene=` players' ships in it now; the
+last two must be 0.
+
+Not covered: a player 2..N on foot in a ship whose pilot flies the highway as traffic rides on as its passenger (X4
+takes such a ship out of the traffic for player 1); what a highway's scene holds is in no late join's package.

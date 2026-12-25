@@ -152,16 +152,12 @@ pub fn flight(f: &[FlightRecord], sp: &[SplineRecord]) -> bool {
     j as usize == sp.len()
 }
 
-/// join_agent_shape: exactly one record per FLIGHT record, in its order; reserved and unused flag bytes 0,
-/// formation 0 or 1.
+/// join_agent_shape: exactly one record per FLIGHT record, in its order; unused flag bytes 0, formation 0 or 1.
 pub fn agent(f: &[FlightRecord], a: &[AgentRecord]) -> bool {
     a.len() == f.len()
-        && a.iter().zip(f).all(|(x, r)| {
-            x.portable == r.portable
-                && x.reserved == 0
-                && x.formation <= 1
-                && zero(&x.flag[AGENT_FLAG_COUNT..])
-        })
+        && a.iter()
+            .zip(f)
+            .all(|(x, r)| x.portable == r.portable && x.formation <= 1 && zero(&x.flag[AGENT_FLAG_COUNT..]))
 }
 
 /// join_route_count: a ROUTE head's count of list 0 or 1 (its data's first two u16s).

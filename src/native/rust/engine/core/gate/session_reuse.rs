@@ -123,6 +123,7 @@ pub fn gate_release(used: i32, active: i32, menu: i32, clean: i32, out: *mut c_c
         if workers != 0 {
             return refused(out, cap, c"threads:unknown", workers);
         }
+        c::give_back_all_c(); // reads shape_order's table: before the buffers
         let mut buffers: c_uint = 0;
         let bytes = c::session_free_c(&mut buffers);
         state::RELEASED_SESSION.set(ReleasedSession { done: 1, bytes, buffers, ..ReleasedSession::ZERO });
@@ -147,7 +148,9 @@ fn refused(out: *mut c_char, cap: usize, why: &'static CStr, alive: i32) -> i32 
 /// (C's text; numbers through the C unit's snprintf).
 fn report(out: *mut c_char, cap: usize, repeated: bool) -> i32 {
     let mut kept = [0u8; 600];
+    let mut given = [0u8; 120];
     let mut held: i64 = 0;
+    c::give_back_text_c(given.as_mut_ptr().cast(), given.len());
     c::sites_text_c(kept.as_mut_ptr().cast(), kept.len(), 8, &mut held);
     let session = state::RELEASED_SESSION.get();
     let mut row = Row::begin_c(out, cap);
@@ -157,6 +160,7 @@ fn report(out: *mut c_char, cap: usize, repeated: bool) -> i32 {
     row.append_text(" threads=0 virtual_mb=").format_f64(c"%.1f", c::virtual_live_c() as f64 / 1048576.0);
     row.append_text(" sites_mb=").format_f64(c"%.1f", held as f64 / 1048576.0);
     row.append_text(" lost=").format_u32(c"%u", c::session_lost_c());
+    row.append_text(" given=").append_chars(&given);
     row.append_text(" kept=");
     if kept[0] != 0 {
         row.append_chars(&kept);

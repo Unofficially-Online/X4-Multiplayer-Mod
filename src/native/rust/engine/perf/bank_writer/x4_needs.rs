@@ -98,6 +98,16 @@ pub(super) const CONTROLLER_SLOT34: usize = 34;
 /// vtable copies keep this one: it names a player's controller.
 pub(super) const PLAYER_CONTROLLER_SLOT34: u32 = 0xd98e50;
 
+/// Positional: macro (+0x60), whose defaults (+0x18) name the part a component turns by its ship's flight (tag
+/// 'enginealign': +0x268, null for a model without one).
+pub(super) const MACRO: usize = 0x60;
+/// Macro: its class's defaults.
+pub(super) const MACRO_DEFAULTS: usize = 0x18;
+/// Positional defaults: the part of the tag 'enginealign'.
+pub(super) const DEFAULTS_ALIGNED_PART: usize = 0x268;
+/// Positional: animations (+0x208); X4 turns no part of a component without them.
+pub(super) const ANIMATIONS: usize = 0x208;
+
 /// BuildCache's two PropagateCacheFlags call sites must hold X4's direct call for mode 1 (else a join or the store
 /// routes them): children, attachments.
 pub(super) const PCF_SITES: [u32; 2] = [0x3d4d0a, 0x3d4ea6];

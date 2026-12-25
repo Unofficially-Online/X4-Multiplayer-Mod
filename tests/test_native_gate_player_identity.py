@@ -56,6 +56,7 @@ COMBAT_AI_PATCHES = ('aiscripts/move.seekenemies.xml', 'aiscripts/lib.target.sel
 L = identity.lua_literal
 
 S1, S2, S3, S4 = identity.DEFAULT_SHIPS[:4]
+SHIPLESS = '7f4c415445000001'   # gamestarts.SHIPLESS_SHIP
 SECTOR = '0000000000000729'
 WORLD = {'player': [S1], 'argon': [S2, S3, S4, '0000000000176a13'], 'xenon': ['0000000000176c59']}
 CREATE = {'macro': 'ship_arg_s_fighter_01_a_macro', 'seed': 4803, 'sector': 'player', 'x': 0, 'y': 100000, 'z': -600, 'yaw': 90}
@@ -228,12 +229,13 @@ class PlanTests(unittest.TestCase):
         P = lua_validate(lua, K, identity.build_plan(2, 'coop'))[0]
         steps = K.steps(P, 'd')
         rows = ['1|applied|pool=16 occupied=true', '2|unchanged|owner=player', '3|applied|owner=player', '4|applied|player=player']
-        text = K.results(steps, lua.table_from(rows))
+        text, refused = K.results(steps, lua.table_from(rows))
+        self.assertEqual(len(refused), 0)
         self.assertEqual(text, 'PIDENT_MD_1|' + ';'.join(rows))
         self.assertEqual(K.results(steps, lua.table_from(rows[:3]))[1], 'result_count:3/4')
         self.assertEqual(K.results(steps, lua.table_from([rows[1], rows[0]] + rows[2:]))[1], 'result_order:1')
-        self.assertEqual(K.results(steps, lua.table_from(rows[:2] + ['3|refused_occupied_ship|-'] + rows[3:]))[1],
-                         'refused:3:refused_occupied_ship')
+        text, refused = K.results(steps, lua.table_from(rows[:2] + ['3|refused_occupied_ship|-'] + rows[3:]))
+        self.assertEqual((list(refused.values()), '3|refused_occupied_ship|-' in text), (['3:refused_occupied_ship'], True))   # hashed
 
 
 class Client:
@@ -474,15 +476,48 @@ class GlueTests(unittest.TestCase):
                 late.lua.globals().restores(here.lua.eval('saves()'))
                 self.assertEqual(late.frame(33), here.frame(33))
 
+    def test_a_player_1_without_a_ship_is_set_up_without_one(self):
+        """25 Dec (gv-0293r2f-flyb-p1): player 1 walked and the ship they flew last was another's: the launcher named slot 1 by
+        the placeholder of a start without a ship, and the setup ended the game on every PC because no ship has that name."""
+        plan = identity.build_plan(2, 'factions', ships=[SHIPLESS, S2], occupied_ship=SHIPLESS)
+        clients = [Client(k, plan, clients=2) for k in (1, 2)]
+        states = run(clients, 31)
+        self.assertTrue(all(len(s) == 1 for s in states))
+        final = states[-1].pop()
+        self.assertTrue(final.endswith(f':1/{SHIPLESS}/none/player,2/{S2}/x4lan_player2/x4lan_player2'), final)
+        for client in clients:
+            ship = [e for e in client.lua.globals().events.values() if e.step == 'ship']
+            self.assertEqual([(e.slotname, e.faction) for e in ship], [('2', 'x4lan_player2')])
+            self.assertIn('PLAYER_IDENTITY SHIPLESS slot=1 tick=20', client.log())
+            self.assertIsNone(client.adapter.ship(1))
+        # Only player 1, only that name, and not a new player's ship that this session makes (native_gate_late_slots).
+        core = clients[0].lua.eval('X4LAN_PLAYER_IDENTITY_CORE')
+        with_late = clients[0].lua.eval("{[1]='%s'}" % SHIPLESS)
+        P = clients[0].adapter.plan
+        self.assertFalse(core.shipless(P, with_late))
+        self.assertIsNone(P.slots[1].none)
+        self.assertTrue(core.shipless(P, None))
+        other = identity.build_plan(2, 'factions', ships=[S1, SHIPLESS[:-1] + '2'], occupied_ship=S1)
+        client = Client(1, other, clients=2)
+        with self.assertRaises(LuaError) as caught:
+            run([client], 20)
+        self.assertIn('unmapped slot ship ' + SHIPLESS[:-1] + '2', str(caught.exception))
+
     def test_missing_late_refused_or_unmapped_results_fail_closed(self):
         plan = identity.build_plan(2, 'factions')
-        cases = {'missing': dict(md_tick={1: 99}), 'refused': dict(refuse=3), 'late': dict(md_tick={1: 30})}
+        cases = {'missing': dict(md_tick={1: 99}), 'late': dict(md_tick={1: 30})}
         for name, kw in cases.items():
             with self.subTest(case=name):
                 client = Client(1, plan, clients=2)
                 with self.assertRaises(LuaError) as caught:
                     run([client], 31, **kw)
                 self.assertIn('player identity', str(caught.exception))
+        # A step X4 did not take is said and hashed; it ends nobody's game (25 Dec).
+        client, plain = Client(1, plan, clients=2), Client(2, plan, clients=2)
+        said = run([client], 31, refuse=3)[-1].pop()
+        self.assertIn('PLAYER_IDENTITY FAULT step=ship slot=1 answer=3:refused_ship_missing tick=20 ordinal=3', client.log())
+        self.assertNotEqual(said, run([plain], 31)[-1].pop())
+        self.assertNotIn('FAULT', plain.log())
         client = Client(1, plan, clients=2)
         client.lua.execute(f'saved_of["{client.runtime[S2]}"]=nil')
         with self.assertRaises(LuaError) as caught:
@@ -696,9 +731,9 @@ class MdScriptTests(unittest.TestCase):
         self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
                                                        'aiscripts/lib.target.selection.xml', 'aiscripts/masstraffic.generic.xml',
                                                        'aiscripts/masstraffic.police.xml', 'aiscripts/masstraffic.watchdog.xml',
-                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.wait.xml',
+                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml',
                                                        'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'md/conversations.xml', 'md/cover.xml', 'md/encounters.xml', 'md/genericmissions.xml', 'md/guidance.xml',
-                                                       'md/lib_generic.xml', 'md/notifications.xml', 'md/npc_instantiation.xml', 'md/playerreputation.xml', 'md/rml_barterwares.xml', 'md/setup.xml', 'md/signal_leaks.xml', 'md/tutorial_global.xml', 'md/upkeep_management.xml'])
+                                                       'md/lib_generic.xml', 'md/notifications.xml', 'md/npc_instantiation.xml', 'md/npc_state_machines.xml', 'md/playerreputation.xml', 'md/rml_barterwares.xml', 'md/setup.xml', 'md/signal_leaks.xml', 'md/tutorial_global.xml', 'md/upkeep_management.xml'])
         cues = {'md/playerreputation.xml': "/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='Base']/conditions",
                 'md/notifications.xml': "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerDiscountCommission']/conditions"}
         # The third: the new-game hint's timeout on (four attribute values, one per show_help of the two hint cues), nothing else.
@@ -727,9 +762,14 @@ class MdScriptTests(unittest.TestCase):
                           # hyperion-2: each player's own mentor time beside the shared one (story_hyperion's quiet rule)
                           ('add', "/mdscript/cues/cue[@name='Start']/cues/cue[@name='LastSpeak_Manager']/cues/cue[@name='AddStoryMentor']"
                                   "/cues/cue[@name='LastSpeak_Update']/actions", None)])
-        self.assertEqual([(e.tag, e.get('name')) for e in groups[0]], [('library', 'X4LAN_PlayerGroups'), ('cue', 'X4LAN_PlayerGroupsPlayers')])
+        self.assertEqual([(e.tag, e.get('name')) for e in groups[0]], [('library', 'X4LAN_PlayerGroups'), ('library', 'X4LAN_PlayerLists'), ('library', 'X4LAN_PlayerSlot'), ('library', 'X4LAN_PlayerCameIn'),
+                                                                               ('cue', 'X4LAN_SeatLeft'), ('cue', 'X4LAN_SeatTaken'), ('cue', 'X4LAN_PlayerGroupsWaits'),
+                                                                               ('cue', 'X4LAN_PlayerGroupsSlots'), ('cue', 'X4LAN_PlayerGroupsPlayers')])
         for e in groups[3:6]:
-            self.assertEqual([(a.tag, a.get('ref')) for a in e], [('include_actions', 'X4LAN_PlayerGroups')])
+            self.assertEqual((e[0].tag, e[0].get('ref')), ('include_actions', 'X4LAN_PlayerGroups'))
+        # what a docked ship asks for, kept by the player's number (test_native_gate_player_waiting.py)
+        self.assertEqual([[(a.tag, a.get('ref')) for a in e if a.tag is not ET.Comment][1:] for e in groups[3:6]],
+                         [[('include_actions', 'X4LAN_PlayerSlot'), ('do_if', None)], [], []])
         # md.Setup's two kill achievements read this client's own camera (issue 120: an instance on the clients in X4's
         # external view only): once the players are named neither stock cue fires and the stat is not counted on any
         # client; the zoomed one's platform achievement comes from an instance every client makes for every kill
@@ -749,7 +789,7 @@ class MdScriptTests(unittest.TestCase):
         self.assertEqual(groups[0][0].find('actions')[0].get('value'), 'global.$X4LAN_Players?')
         # the naming sets the groups again when what a player has differs from what they were set from
         self.assertIn('global.$X4LAN_PlayersState', ET.tostring(groups[0][0], encoding='unicode'))
-        self.assertIn('global.$X4LAN_PlayersState.{$N}.{$F} != $Now.{$N}.{$F}', ET.tostring(groups[0][1], encoding='unicode'))
+        self.assertIn('global.$X4LAN_PlayersState.{$N}.{$F} != $Now.{$N}.{$F}', ET.tostring(groups[0][-1], encoding='unicode'))
         self.assertIn('if global.$X4LAN_Players? then', groups[1].text)
         self.assertEqual(groups[2][0].get('value'), 'global.$X4LAN_Players?')
         # ...and what every player controls, on every player's entity, for the wharf's refit start (the fifth)
@@ -857,11 +897,13 @@ class MdScriptTests(unittest.TestCase):
                         'aiscripts/order.fight.protect.ship.xml', 'md/cover.xml', 'md/genericmissions.xml', 'md/npc_instantiation.xml', 'md/signal_leaks.xml',
                         'md/encounters.xml', 'md/lib_generic.xml', 'md/conversations.xml', 'md/rml_barterwares.xml',
                         'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'aiscripts/order.wait.xml', 'aiscripts/lib.request.orders.xml',
-                        'md/upkeep_management.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml') or name in COMBAT_AI_PATCHES:
+                        'md/upkeep_management.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
+                        'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'md/npc_state_machines.xml') or name in COMBAT_AI_PATCHES:
                 # the combat AI's: test_native_gate_player_combat_ai.py; md/cover.xml's: test_native_gate_cover_slots.py (npc_instantiation: _npc_spaces;
                 # encounters: _encounter_players; lib_generic: _approach_players; conversations: _player_askway;
                 # rml_barterwares: test_native_gate_barter_throttle.py; story_hyperion: test_native_gate_hyperion_quiet.py;
                 # order.wait: test_a_slot_ship_stays_docked_as_player_ones; lib.request.orders: test_native_gate_player_defaultorder.py;
+                # orders.base, move.undock, npc_state_machines: test_native_gate_player_waiting.py;
                 # upkeep_management, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_orders.py)
                 continue
             diff = ET.fromstring((DEV / source).read_text(encoding='utf-8'))

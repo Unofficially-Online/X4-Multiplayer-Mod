@@ -111,8 +111,10 @@ static unsigned join_nav_admit(const join_nav_rec *r, const join_navt_rec *tail,
         join_poke((uintptr_t)controller + JOIN_NAV_PARAMS_ON, &r->params_on, 1)) {
         fixed |= 1u << JOIN_NAVF_PARAMS;
     }
-    /* An off probe's due is not carried: the joiner keeps its own, which nothing reads while it is off. */
-    if ((r->probe_on && join_poke(n.links.commands + JOIN_NAV_PROBE_DUE, &r->probe_due, 8)) |
+    /* An off probe's due is not carried, nor one never asked yet: the joiner keeps its own, which nothing
+     * reads. */
+    if ((r->probe_on && r->probe_due &&
+         join_poke(n.links.commands + JOIN_NAV_PROBE_DUE, &r->probe_due, 8)) |
         join_poke(n.links.commands + JOIN_NAV_PROBE_ON, &r->probe_on, 1)) {
         fixed |= 1u << JOIN_NAVF_PROBE;
     }

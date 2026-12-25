@@ -272,6 +272,8 @@ static int rc_status(char *out, size_t capacity) {
         status_append_u64(&row, rc_effect_policy_near);
         status_append_text(&row, "/");
         status_append_u64(&row, rc_effect_policy_first);
+        status_append_text(&row, "/");
+        status_append_u64(&row, rc_effect_policy_gone);
         status_key(&row, "sound_early");
         status_append_text(&row, early);
         status_append_text(&row, "/");

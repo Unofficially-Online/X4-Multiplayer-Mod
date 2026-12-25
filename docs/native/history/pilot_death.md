@@ -37,8 +37,17 @@ record of the slot is applied, each is still consumed and its hash stays in the 
 off once as the stock callback would have turned it off, the guns are given up. A controller change whose cause is not
 the slot's own ship dying still stops with 155. The dead mask is part of the declared state.
 
-A hot-joining slot is absent until it is seated: its ship is nobody's until then, and a loss of it before the seat
-stops there (161, absent_ship_lost).
+A hot-joining slot is absent until it is seated: its ship is nobody's until then. A ship lost before the seat makes the
+slot come in as one whose ship was just destroyed: dead at its first step, no suit, the new ship asked for in that step
+(`pslot_absent_lost_mask`); without the respawn it stops (161, absent_ship_lost).
+
+25 Dec: a quiet world, player 2 loading; raiders destroyed player 1's ship and then the parked one of player 2. 1,700 steps
+later the late seat stopped the session on the host (161, take_controller). X4 keeps a destroyed ship registered as a wreck for
+about 30 minutes, with its ID, its place and its hull's owner, so the slot still resolved and only a ship that was gone
+counted as lost. The late seat now asks the ship too: its state (`+0x68`, 0 = operational, what X4's IsComponentWrecked and
+IsComponentOperational read) and its life (`+0xd3`). Both are simulation state, the same on the session and on the joiner.
+Status `late_lost=N` (slots) and the PILOT_DEATH row `die:K,respawn:K,create:K` in the step of the handover.
+Not covered: a parked ship somebody boarded and took (its player sits in it, whoever owns it).
 
 ## The death suit and the respawn
 

@@ -1,7 +1,7 @@
 //! The owner queues proposals in observation order. Claims leave the queue only on successful encoding.
 use x4::Address;
 
-use super::super::hit_claims::{CLAIM_BYTES, CLAIMS_MAX, Claim, INCOMING, WINDOW_TICKS};
+use super::super::hit_claims::{CLAIMS_MAX, Claim, INCOMING, WINDOW_TICKS, payload_fit};
 use super::c_api;
 use super::types::QUEUE;
 
@@ -58,14 +58,14 @@ pub fn proposal(tick: u64, out: c_api::Output) -> bool {
         return true;
     }
     let count = compact(tick);
-    let fit = out.capacity.saturating_sub(1) / CLAIM_BYTES;
-    let n = count.min(CLAIMS_MAX).min(fit);
+    let most = count.min(CLAIMS_MAX);
+    let mut claims = [Claim::default(); CLAIMS_MAX];
+    for (i, claim) in claims[..most].iter_mut().enumerate() {
+        *claim = c_api::candidate(i as u32).claim.get();
+    }
+    let n = payload_fit(&claims[..most], out.capacity);
     if n == 0 {
         return true;
-    }
-    let mut claims = [Claim::default(); CLAIMS_MAX];
-    for (i, claim) in claims[..n].iter_mut().enumerate() {
-        *claim = c_api::candidate(i as u32).claim.get();
     }
     let length = out.encode(&claims[..n]);
     out.length(length);

@@ -3,8 +3,8 @@
 > [!NOTE]
 > **Milestone 3 (experimental native Linux ELF64 build)** — `libx4lan_gate_64.so` (Rust `x4` + `engine` + `perf_engine` +
 > `gate` + Linux C glue), `libx4mp_portable_math.so` `LD_PRELOAD` deterministic math wrapper, ELF64 `611726` & `634655`
-> build-table dispatch, and rootless installer/packager. For full playable Windows↔Linux cross-play today on Steam X4 9.00
-> (`611726` and `634655`), use the **Linux (Steam Proton)** package (`X4-Online-<version>-linux-proton.tar.gz` / `.run`,
+> build-table dispatch, and rootless installer/packager. For full playable Windows↔Linux cross-play today on the current
+> X4 version from Steam (`634655`; older versions are no longer supported), use the **Linux (Steam Proton)** package (`X4-Online-<version>-linux-proton.tar.gz` / `.run`,
 > see `docs/LINUX-PROTON.md`).
 
 ## Package Layout (`X4-Online-<version>-linux-native.{tar.gz,run}`)
@@ -45,7 +45,7 @@ SteamGameId=392160
 
 ## Supported Native Linux X4 Builds
 
-- **X4 Foundations 9.00 (`611726`, Steam build `23660954`)**:
+- **X4 Foundations 9.00 (`611726`, Steam build `23660954`), no longer supported (since X4 Online 0.29.3)**:
   - ELF64 x86-64 `ET_EXEC`, `60,459,280` bytes
   - GNU Build ID: `77cf7ac0ff32d88ffd3db7eb6ea2e025aecb711d`
 - **X4 Foundations 9.00 hotfix (`634655`, Steam build `27093066`)**:

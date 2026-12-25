@@ -45,6 +45,8 @@ pub struct Counts {
     pub follow_taken: Cell<u64>,
     /// Guns let go as they left the active group.
     pub follow_left: Cell<u64>,
+    /// Leases let go because another player sits at the controls of the slot's last ship.
+    pub yielded: Cell<u64>,
     /// Missile launchers given a target.
     pub missile_starts: Cell<u64>,
     /// Missile launchers stopped.
@@ -150,6 +152,7 @@ pub static STATE: State = State {
         relets: Cell::new(0),
         follow_taken: Cell::new(0),
         follow_left: Cell::new(0),
+        yielded: Cell::new(0),
         missile_starts: Cell::new(0),
         missile_stops: Cell::new(0),
         missile_empty: Cell::new(0),

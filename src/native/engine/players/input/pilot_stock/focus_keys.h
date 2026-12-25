@@ -2,20 +2,32 @@
 
 /* ---- The focus rule ---- */
 
-/* Two windows on one PC: keyboard and mouse only reach the window with the focus, a pad may reach both.
- * A control that engages is recorded only with the focus (a release always, so nothing stays held);
- * scripted input does not come through here. Tests: 1 focused, -1 not, 0 the real window. */
+#include "core/front_window.h"
+
+/* Two X4 on one PC: a pad reaches both, the cursor is one. A control that engages is recorded only when it is
+ * this X4's (a release always, so nothing stays held); scripted input does not come through here. What X4 hands
+ * over counts as in X4 alone, unless another X4 is in front (pstk_takes). The cursor is not handed over, it is
+ * read behind another window too, so it asks for the focus itself (pstk_focused).
+ * Tests: 1 focused, -1 not, 0 the real window. */
 static int pstk_focus_forced;
+/* What counted although Windows does not name our window: keys, ranges (sticks). */
+static volatile LONG64 pstk_front_other, pstk_front_ranges;
 static int pstk_focused(void) {
     if (pstk_focus_forced) {
         return pstk_focus_forced > 0;
     }
-    DWORD owner = 0;
-    HWND window = GetForegroundWindow();
-    if (window) {
-        GetWindowThreadProcessId(window, &owner);
+    return front_window() == FRONT_OURS;
+}
+/* A control of this kind that engages, just handed over by X4, counts. */
+static int pstk_takes(unsigned kind) {
+    if (pstk_focus_forced) {
+        return pstk_focus_forced > 0;
     }
-    return owner == GetCurrentProcessId();
+    const enum front_owner owner = front_window();
+    if (owner != FRONT_OURS && owner != FRONT_OTHER_X4) {
+        InterlockedIncrement64(kind == PSTK_RANGE ? &pstk_front_ranges : &pstk_front_other);
+    }
+    return owner != FRONT_OTHER_X4;
 }
 /* X4's primary and secondary fire states and ranges. */
 static int pstk_is_fire(unsigned kind, int id) {

@@ -1,9 +1,7 @@
-//! The session's side of pilot_players: each slot's player as the IDs its construct and seat steps allocated.
-use x4::data;
-
+//! The session's side of pilot_players: each slot's player as the IDs its construct and seat steps took.
 use super::c_api;
 use super::text_write;
-use super::types::{RUNTIME_IDS_SET, SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS};
+use super::types::{SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS};
 
 /// C's `n > 0 && (size_t)n < capacity`: the text so far fits.
 pub fn fits(n: i32, out: &[u8]) -> bool {
@@ -28,16 +26,11 @@ pub fn created_tick(runtime: u64) -> u32 {
     tick
 }
 
-/// "v1/m<slot mask>|k:c0-c1,s0-s1,b0-b1;<runtime>:<created>:<tick>,...|..." for every slot of the mask, hex; a slot
+/// "v2/m<slot mask>|k:c0-c1,s0-s1,b0-b1;<runtime>:<created>:<tick>,...|..." for every slot of the mask, hex; a slot
 /// without a player says so (k:none). The length, 0 when it does not fit (pjoin_state).
 pub fn state(out: &mut [u8]) -> i32 {
-    let map = if c_api::runtime_ids_mode() == RUNTIME_IDS_SET {
-        c_api::runtime_ids_map()
-    } else {
-        x4::Address::NULL
-    };
     let mut n = text_write(out, 0, |row| {
-        row.append_text("v1/m").append_hex(c_api::slot_mask());
+        row.append_text("v2/m").append_hex(c_api::slot_mask());
     });
     let mut k = 2u32;
     while fits(n, out) && k as usize <= SLOTS {
@@ -56,27 +49,24 @@ pub fn state(out: &mut [u8]) -> i32 {
             row.append_text("|").append_uint(k).append_text(":");
         });
         let mut step = 0u32;
+        let mut first = 0u32;
         while fits(n, out) && (step as usize) < STEPS {
+            let end = first + c_api::took(k, step, 0) as u32;
             n = text_write(out, n, |row| {
                 row.append_text(if step != 0 { "," } else { "" });
-                row.append_hex(c_api::join_range(k, step, 0))
-                    .append_text("-")
-                    .append_hex(c_api::join_range(k, step, 1));
+                row.append_hex(first).append_text("-").append_hex(end);
             });
+            first = end;
             step += 1;
         }
         let mut sep = b';';
         let listed = [STEP_CONSTRUCT as u32, STEP_SEAT as u32];
         let mut i = 0;
-        while !map.is_null() && fits(n, out) && i < 2 {
-            let a = c_api::join_range(k, listed[i], 0);
-            let b = c_api::join_range(k, listed[i], 1);
-            let mut slot = a;
-            while fits(n, out) && a != 0 && slot < b && slot.wrapping_sub(a) < 64 {
-                let generation =
-                    c_api::runtime_slot_generation(map, slot) & data::universe_id_map::GENERATION_MASK;
-                let runtime = (u64::from(generation) << data::universe_id::proposed::GENERATION_SHIFT)
-                    | u64::from(slot);
+        while fits(n, out) && i < 2 {
+            let count = c_api::took(k, listed[i], 0) as u32;
+            let mut at = 1;
+            while fits(n, out) && at <= count {
+                let runtime = c_api::took(k, listed[i], at);
                 let created = c_api::created_lookup(runtime);
                 let tick = if created != 0 { created_tick(runtime) } else { 0 };
                 n = text_write(out, n, |row| {
@@ -84,7 +74,7 @@ pub fn state(out: &mut [u8]) -> i32 {
                     row.append_text(":").append_hex(tick);
                 });
                 sep = b',';
-                slot += 1;
+                at += 1;
             }
             i += 1;
         }

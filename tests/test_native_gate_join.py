@@ -307,12 +307,12 @@ def golden_v5():
 
 
 def golden_v6():
-    """Version 6's records (j1-20's shapes, session/join/tests/test_join.h join_golden): the ship's Agent (18 values 1.0 .. 18.0, the
-    formation speed mode +0x4d2 and the re-target flag +0xf33 set, one waypoint, a group of three it leads), the turret's
+    """Version 6's records (j1-20's shapes, session/join/tests/test_join.h join_golden): the ship's Agent (18 values 1.0 .. 18.0, the limits
+    of its making 19.0 .. 24.0, the formation speed mode +0x4d2 and the re-target flag +0xf33 set, one waypoint, a group of three it leads), the turret's
     (following a formation)."""
     flags = bytes([0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0])
-    return {join.SEC_AGENT: [(0x2001, *(f32(1.0+i) for i in range(18)), flags, 1, 0, 3, 0, 0),
-                             (0x2004, *(0 for _ in range(18)), bytes(12), 0, 0, 0, 1, 0)]}
+    return {join.SEC_AGENT: [(0x2001, *(f32(1.0+i) for i in range(18)), flags, 1, 0, 3, 0, 0, *(f32(19.0+i) for i in range(6))),
+                             (0x2004, *(0 for _ in range(18)), bytes(12), 0, 0, 0, 1, 0, *(0 for _ in range(6)))]}
 
 
 def golden_v7():
@@ -432,7 +432,7 @@ def golden_v13():
             join.SEC_BODY: [(0x2001, 0, 3, *[0x3f800000+i for i in range(8)], *[0x40000000+i for i in range(23)], 1,
                              *[0x1000+i for i in range(8)], *[0x2000+i for i in range(8)])],
             join.SEC_BUPD: [(0x2001, 0x401c54fdf3b645a2), (0x2003, 0x403c2ed916872ba4)],
-            join.SEC_LDC: [(0x2001, bytes(range(113)))],
+            join.SEC_LDC: [(0x2001, bytes(range(113)), 0)],
             join.SEC_NAVT: [(0x2001, *[0x3f800000+i for i in range(30)])],
             join.SEC_NMESH: [(0xa5ec412f2588ab8d,), (16,), (0x1234,), (0x5678,)],
             join.SEC_NOCT: [(3, 1, 0, 0x67a818fdb1644740, 0, 0, 0, 0, 0), (1, 0x2001, 12, 1, 2, 1, 1, 0, 0),
@@ -486,14 +486,15 @@ def golden_v13():
             join.SEC_HWCF: [(0x2001, 0, 2, 0x3f2f68c8), (0x2001, 1, 2, 0x3f800000), (0x2005, 0, 0, 0)]}
 
 
-GOLDEN_SHA = '106900b9b1f80248fca6514f40b51f0726bc62c99a92ff8e153e91f352bc6a88'   # 5 Dec: TURT, SMOV and BAYF (sections 100..102, empty)
-GOLDEN_SHA_V12 = '67459b50e3057be54939b69aae43c7fc8ba426523b78274f70eb2702beaff7ef'   # a version 12 package (before JOBE)
-GOLDEN_SHA_V11 = 'f0874152607c013ff72febfbf675b20f64b391fb5a9d431795bd302fc0964e7f'   # a version 11 package (before SPLM..GRAVP)
-GOLDEN_SHA_V10 = '1a324e00b49dbc814f757c26ad28741675b7d8e0b9df120c63d52594724e27bd'   # a version 10 package (before GRAV, GRAVC, GRAVS)
-GOLDEN_SHA_V9 = 'dc43e62589f878b9f7dcbd36907ec4bbdbea4b715287dcde799cd239248e2983'   # a version 9 package (before SOLVER, BULLET)
-GOLDEN_SHA_V8 = '57d2e0fd08fd8171111e0156d00c6a80a7603148d8e552fa56c598e58a7f58e8'   # a version 8 package (before STEER, STEERPT)
-GOLDEN_SHA_V7 = '49158c8e6a32c476927667f1ed6820361ee5231862b2d5df058138abb491f76b'   # a version 7 package (before PARAM, DOCK)
-GOLDEN_SHA_V6 = 'abea9110181f0f3412b47c021bb77dae4207ef7d5e56686d927cdf6a95d995e5'   # a version 6 package (before ROUTE)
+GOLDEN_SHA = '8cd42c1fd2604bc46a651df06572763b096f667f98013a873a923586e7b1646c'   # 25 Dec: AGENT with its limits when X4 made it
+GOLDEN_SHA_BEFORE_MADE = '106900b9b1f80248fca6514f40b51f0726bc62c99a92ff8e153e91f352bc6a88'   # the same package of a build before them
+GOLDEN_SHA_V12 = 'ff118507d25190f6e265310e2c9be2263748e3aeac392d754f7a21ede8319565'   # a version 12 package (before JOBE)
+GOLDEN_SHA_V11 = '02114ac0e827d194c946f6e3402c8b062cd7bd310e198c7c6a556c616cea581f'   # a version 11 package (before SPLM..GRAVP)
+GOLDEN_SHA_V10 = '36f8ac4f8b113dc325c44717d1780446cfae658e47a16a2b93e0e4134a9689f9'   # a version 10 package (before GRAV, GRAVC, GRAVS)
+GOLDEN_SHA_V9 = '0904a610c965cb1cc926c4cd7f4452659c5548664992e85fc33927e59096f0fa'   # a version 9 package (before SOLVER, BULLET)
+GOLDEN_SHA_V8 = 'a362a4b5f5d93075e183726826665541957655d97a9d35ce52444b36fe478697'   # a version 8 package (before STEER, STEERPT)
+GOLDEN_SHA_V7 = 'aaf1d9adfe3920e0af878ff326a28e06db99542274fe856e221d194c5ca0f0f7'   # a version 7 package (before PARAM, DOCK)
+GOLDEN_SHA_V6 = '0e2c6886a6cbc9b458c1e586e931f1d04bf0a43f8f5fb7b9ad8ec293670cee99'   # a version 6 package (before ROUTE)
 GOLDEN_SHA_V5 = '7f1c09b678e4e021c3e76459d2a859cd9f8c46719ec8c6764ef4f45bb38ffc97'   # a version 5 package (before AGENT)
 GOLDEN_SHA_V4 = '0e53a9faa55a29f183753bfe1a6653ae8063428f53da4d4ecf61c72d0646c216'   # a version 4 package (before FLIGHT, SPLINE)
 GOLDEN_SHA_V3 = '8b34a0256082303b4c4472a727a247a1d25bfbad72857914c890029cbc7c6285'   # a version 3 package (before PATH, REGION)
@@ -633,6 +634,14 @@ class Package(unittest.TestCase):
         for records in ([bayf[1], bayf[0]], [bayf[0], bayf[0]], [(0, 0, 0)], [(0x2001, 256, 0)], [(0x2001, 0, 1)]):
             with self.subTest(bayf=records), self.assertRaisesRegex(join.JoinError, 'bayf_shape'):
                 join.read_package(join.write_package(gate, {**base, join.SEC_BAYF: records}))
+        # BODY (25 Dec): an object's bodies 0 and 1, and the field of a dock that finds ships beside it (2); there is no fourth.
+        body = [(0x2001, which, 3, *range(8), *range(23), 1, *range(8), *range(8)) for which in range(4)]
+        for records in (body[:3], [body[2]], [body[0], body[2]]):
+            with self.subTest(body=[r[1] for r in records]):
+                self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_BODY: records}))['sections']['body'], records)
+        for records in ([body[3]], [body[2], body[0]], [body[2], body[2]]):
+            with self.subTest(body=[r[1] for r in records]), self.assertRaisesRegex(join.JoinError, 'body_shape'):
+                join.read_package(join.write_package(gate, {**base, join.SEC_BODY: records}))
         smov = [(0x2001, bytes(range(64))), (0x2004, bytes(64))]
         self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_SMOV: smov}))['sections']['smov'], smov)
         for records in ([smov[1], smov[0]], [smov[0], smov[0]], [(0, bytes(64))]):
@@ -641,9 +650,29 @@ class Package(unittest.TestCase):
         # ATTK's fifth kind (24 Dec): who shot at a player lately, a row for each player that has the shooter in its list.
         rows = [(0x2001, 0x2002, bits(66.6), 0, 0, 0, 4), (0x2001, 0x2003, bits(65.9), 0, 0, 0, 4)]
         self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_ATTK: rows}))['sections']['attk'], rows)
-        for bad in ([rows[1], rows[0]], [rows[0], rows[0]], [(0x2001, 0)+rows[0][2:]], [(0x2001, 0x2002, 0)+rows[0][3:]], [rows[0][:5]+(1, 4)], [rows[0][:6]+(5,)]):
-            with self.subTest(attk=bad), self.assertRaisesRegex(join.JoinError, 'attk_shape'):
+        for bad in ([rows[1], rows[0]], [rows[0], rows[0]], [(0x2001, 0)+rows[0][2:]], [(0x2001, 0x2002, 0)+rows[0][3:]], [rows[0][:5]+(1, 4)], [rows[0][:6]+(5,)],
+                    [(0x2001, 0, 0, 0, 0, 0, 5)], [(0x2001, 0, 64, 0, 0, 0, 5)], [(0x2001, 0, 0, 1, 4, 0, 5)], [(0x2001, 0, 0, 0, 0, 0, 6)],
+                    [(0x2001, 0, 1, 2, 0, 0, 6)], [(0x2001, 0x2002, 1, 1, 0, 0, 6)], [(0x2001, 0x2002, 1, 1, 0, 1, 7)],
+                    [(0x2001, 0, 1, 1, 0, 4, 7)], [(0x2001, 0, 0, 0, 1, 0, 7)], [(0x2001, 0, 0, 0, 3 << 32, 2, 7)], [(0x2001, 0, 0, 1, 0, 0, 9)]):
+            with self.subTest(attk=bad), self.assertRaisesRegex(join.JoinError, '^attk_shape$') as refused:   # the word that travels
                 join.read_package(join.write_package(gate, {**base, join.SEC_ATTK: bad}))
+            self.assertRegex(refused.exception.detail, r'^row \d of \d \(.+\) (has no object|is of a kind nobody knows|stands there twice|'
+                                                       r'is not in order|holds what its kind can not): ')   # and which row, for the log
+        self.assertEqual(join.attk_fault([rows[0], rows[0]]), 'row 1 of 2 (who shot at a player) stands there twice: 2001 2002 4050a66666666666 0 0 0 4'
+                                                              '; the row before: 2001 2002 4050a66666666666 0 0 0 4')
+        # Its sixth (24 Dec): a gun's last and next barrel, that it has said it aims (1) and that its joints turn back (2, 25 Dec: a
+        # package with one was refused here, so nobody got in); a dead person's row (NPCA flag 4) and a cue in a
+        # listener list (LSTN kind 4). The gate writes them, so the launcher must take them: it refused the dead person's package.
+        for kind, name, rows, reason, bad in ((join.SEC_ATTK, 'attk', [(0x2001, 0, 63, 1, 1, 0, 5), (0x2002, 0, 0, 0, 2, 0, 5), (0x2003, 0, 1, 2, 3, 0, 5), (0x2003, 0, 2, 1, 0, 0, 6),
+                                                                (0x2004, 0, 1, 0, 0, 0, 6), (0x2005, 0, bits(66.6), bits(-1.0), 3 << 32 | 1, 3, 7),
+                                                                (0x2006, 0, 0, 0, 3 << 32, 0, 7), (0x2007, 0, 0, 0, 0, 1, 7)], None, None),
+                                              (join.SEC_NPCA, 'npca', [(0x2001, 4, 0, bytes(48))], 'npca_shape', [(0x2001, 5, 0, bytes(48))]),
+                                              (join.SEC_LSTN, 'lstn', [(0x2001, 0xc0, 0, 306, 0, 4, 0), (0x2001, 0xc1, 7, 0xffffffff, 0, 4, 0)], 'lstn_shape', [(0x2001, 0xc0, 0, 306, 0, 5, 0)])):
+            with self.subTest(taken=name):
+                self.assertEqual(join.read_package(join.write_package(gate, {**base, kind: rows}))['sections'][name], rows)
+            if bad:
+                with self.subTest(refused=name), self.assertRaisesRegex(join.JoinError, reason):
+                    join.read_package(join.write_package(gate, {**base, kind: bad}))
         self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_TURT: turt}))['sections']['turt'], turt)
         for records in ([(0x2003, 12.5), (0x2001, 7.0)], [(0x2001, 7.0), (0x2001, 8.0)], [(0, 1.0)]):
             with self.subTest(turt=records), self.assertRaisesRegex(join.JoinError, 'turt_shape'):
@@ -663,6 +692,16 @@ class Package(unittest.TestCase):
         cut[12:16] = struct.pack('<I', 13)
         with self.assertRaisesRegex(join.JoinError, 'package_layout'):
             join.read_package(bytes(cut)+hashlib.sha256(bytes(cut)).digest())
+
+    def test_shape_limits_are_the_gates(self):
+        """What the gate may write into these rows the launcher takes: the limits stand in two languages."""
+        parts = ROOT/'src/native/engine/session/join/join'
+        reads, records = ((parts/name).read_text(encoding='utf-8') for name in ('package_read.h', 'records.h'))
+        self.assertEqual([str(join.NPCA_FLAGS_MAX)], re.findall(r'r->flags > (\d+)u \|\| \(i && t->npca', reads))
+        self.assertEqual([str(join.LSTN_KIND_MAX)], re.findall(r'&t->lstn\[i\];\s+if \(!a->source \|\| a->kind > (\d+)u', reads))
+        self.assertEqual(join.ATTK_KIND_MAX, max(int(n) for n in re.findall(r'#define JOIN_ATTK_[A-Z]+ (\d+)u', records)))
+        self.assertEqual([str(join.GUN_DOES_MAX)], re.findall(r'r->times\[1\] < JOIN_GUN_BARRELS && r->times\[2\] <= (\d+)u', reads))
+        self.assertEqual([str(join.GUN_BARRELS)], re.findall(r'#define JOIN_GUN_BARRELS (\d+)u', records))
 
     def test_version_4_path_and_region(self):
         # Version 4 (report 1.8): PATH and REGION after the six world lines, each record round trips and enters the portable
@@ -813,8 +852,8 @@ class Package(unittest.TestCase):
         cases = (([turret, ship], 'agent_shape'),                                     # out of FLIGHT's order
                  ([ship], 'agent_shape'),                                             # one missing
                  ([ship, turret, (0x2005,)+turret[1:]], 'agent_shape'),               # one no FLIGHT record names
-                 ([ship[:24]+(1,), turret], 'agent_shape'),                           # reserved
-                 ([ship, turret[:23]+(2, 0)], 'agent_shape'),                         # formation past 1
+                 ([ship[:24]+(11,)+ship[25:], turret], None),                                   # its updates since it waits for a transition
+                 ([ship, turret[:23]+(2,)+turret[24:]], 'agent_shape'),                         # formation past 1
                  ([ship[:19]+(bytes(11)+b'\1',)+ship[20:], turret], 'agent_shape'),   # an unused flag byte
                  ([ship, turret], None))
         for agents, reason in cases:
@@ -1298,6 +1337,17 @@ class Package(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(join.JoinError, reason):
                 join.read_package(resealed(mutate))
 
+    def test_a_host_without_the_limits_of_an_agents_making_is_read(self):
+        """A server of this build reads the package of a host of 0.29.2 and older: its AGENT records are 104 bytes long, and its
+        digest is over those."""
+        agents = golden_v6()[join.SEC_AGENT]
+        older = {join.SEC_AGENT: [r[:25] for r in agents]}
+        with mock.patch.dict(join.RECORDS, {join.SEC_AGENT: join.AGENT_OLDER}), \
+                mock.patch.dict(globals(), {'golden_v6': lambda: older}):
+            data = golden()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), GOLDEN_SHA_BEFORE_MADE)
+        self.assertEqual(join.read_package(data)['sections']['agent'], older[join.SEC_AGENT])
+
     def test_hwcf_shape(self):
         # HWCF: by highway, each once; count records of index 0.., a highway with none as one record of count 0
         self.assertTrue(join.hwcf_shape([(0x2001, 0, 2, 0x3f2f68c8), (0x2001, 1, 2, 0x3f800000), (0x2005, 0, 0, 0)]))
@@ -1642,6 +1692,16 @@ class Relay(unittest.TestCase):
         net.relay.drop(2, net.relay.released, net.now, 0.0)
         self.assertFalse(net.relay.sync_text(2).endswith(b':2:-:baf5:c0000215'))
         self.assertIsNone(net.relay.failed)
+        # 24 Dec: told while nobody plays the slot, the word waited there and ended the session of whoever joined it next
+        self.assertEqual(net.relay.resync_slot_word(2, '2:-:baf5:c0000215', net.now), [])
+        self.assertFalse(net.relay.sync_text(2).endswith(b':2:-:baf5:c0000215'))
+        self.assertTrue(any(n.startswith('NATIVE_GATE RESYNC_SLOT_EMPTY slot=2 ') for n in net.relay.notices))
+        net = Network(clients=3, absent=(3,), ticks=600)                    # free since the start
+        for _ in range(5):
+            net.round()
+        self.assertEqual(net.relay.resync_slot_word(3, '2:-:baf5:c0000215', net.now), [])
+        self.assertFalse(getattr(net.relay, 'resync_slots_told', None))
+        self.assertEqual(len(net.relay.resync_slot_word(2, '2:-:baf5:c0000215', net.now)), 1)
 
     def test_the_stall_drop_waits_for_a_joiner_in_its_handover(self):
         # hj14 (9 Nov): the handover paused everyone for the joiner (an expected 71 s on one PC) and the stall drop (15 s)
@@ -1867,6 +1927,41 @@ class Relay(unittest.TestCase):
         self.assertIsNone(j.pace)
         self.assertEqual(j.decision, 'not_gaining')
         self.assertFalse(any(' pace steps_per_s=' in n for n in net.notices))
+
+    def _slow_session(self, joiner_hz, live_hz, gap=300, **options):
+        """A session of tick rate HZ whose PCs make live_hz steps a second, the joiner joiner_hz. Played until the catch-up
+        ends or 20,000 rounds."""
+        net = Network(ticks=8000, catchup_limit=20.0, max_pause=180.0, handover_gap=5, **options)
+        j = self._loaded_late(net, gap)
+        rounds = 0
+        while j.state == 'catching_up' and rounds < 20000:
+            due = lambda hz: (rounds+1)*hz//HZ-rounds*hz//HZ
+            net.round(joiner_steps=due(joiner_hz), live_steps=due(live_hz))
+            rounds += 1
+        return net, j
+
+    def test_a_session_below_its_tick_rate_is_judged_by_the_steps_it_makes(self):
+        # 25 Dec, a quiet game: a high tick rate, some 26 steps a second made, the joiner at 20. Half of the tick rate was no
+        # pace for it, so the session went on ahead to H and stood still for 65 s. Half of what it makes is one.
+        net, j = self._slow_session(joiner_hz=13, live_hz=22)
+        self.assertEqual(j.state, 'handover', (j.failure, net.notices[-3:]))
+        self.assertEqual(j.decision, 'gap')
+        self.assertTrue(any(' pace steps_per_s=' in n for n in net.notices), net.notices[-3:])
+        self.assertIn('expected_pause_s=0.0', net.notices[-1])
+
+    def test_a_joiner_faster_than_the_steps_made_gains_without_a_pace(self):
+        # Slower than the tick rate, twice as fast as the session is: nobody waits and nobody is slowed down.
+        net, j = self._slow_session(joiner_hz=28, live_hz=20)
+        self.assertEqual((j.state, j.decision), ('handover', 'gap'), (j.failure, net.notices[-3:]))
+        self.assertFalse(any(' pace steps_per_s=' in n for n in net.notices))
+
+    def test_a_session_that_stands_is_not_taken_for_a_slow_one(self):
+        net = Network(ticks=4000, catchup_limit=20.0, max_pause=180.0, handover_gap=5)
+        j = self._loaded_late(net, 300)
+        j.session_progress = [(net.now-join.RATE_WINDOW_S, net.relay.released), (net.now, net.relay.released)]
+        self.assertEqual(j.session_rate(), join.SESSION_RATE_MIN)
+        j.session_progress = j.session_progress[1:]
+        self.assertEqual(j.session_rate(), HZ)              # not measured long enough: its tick rate
 
     def test_a_joiner_too_slow_to_arrive_within_the_converge_limit_waits_for_the_catchup_limit(self):
         # 1.1 x: a 1000-tick gap takes about 330 s; with a converge limit of 30 s the catch-up limit hands it over.

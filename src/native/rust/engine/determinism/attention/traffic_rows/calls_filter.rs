@@ -2,6 +2,7 @@
 use x4::Address;
 
 use super::c_api as c;
+use super::targets_settle;
 use super::views_apply::{ours, skip};
 use super::x4_needs;
 
@@ -16,6 +17,9 @@ pub fn place(call: u32, ship: Address, position: Address, pose: Address, parent:
     c::note_place(u32::from(own));
     if c::rows() != 0 && !ship.is_null() && !position.is_null() {
         c::position_row(ship, position, i32::from(own));
+    }
+    if own {
+        targets_settle::keep(ship, position, pose);
     }
     c::place(call, ship, position, pose, parent);
 }

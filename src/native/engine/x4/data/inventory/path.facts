@@ -26,6 +26,7 @@ field formation  0xf20  status=proposed  -- the formation it follows
 field travel_post_time  0xf38  status=proposed  -- last travel mode post
 field travel_decision_time  0xf40  status=proposed  -- last travel mode decision
 const route_bytes  0xf5c  status=proposed  -- bytes from the first waypoint: +0xf5c, +0xf5d, +0xf74..+0xf76, +0xf7b
+field transition_updates  0xf6c  status=proposed  -- the Agent's updates since it waits for a transition (flag +0xf7a, which begins it at 0): above 10 the update 0xe8f250 gives up, posts TargetInvalidEvent and clears the path
 field route_word  0xf70  status=proposed  -- word the follower defaults
 field entity_is_player  0xf79  status=proposed  -- Agent +0xf79: flown by a player (byte)
 field solver  0xf80  status=proposed  -- the Agent's motion solver
@@ -225,6 +226,7 @@ function lookup  0x1092300  pin=0x18a  status=proposed  -- (cache, &out, object,
 function request  0x1092870  pin=0xae  status=proposed  -- (cache, id, flag): puts the ID into a request set and releases the semaphore (pinned)
 function build  0x1093000  pin=0x5ca  status=audited  -- (cache, id, flag): builds and publishes one octree under the build lock; 0 while the object is in the invalidated sets (pinned)
 function find_by_root  0x1093e60  pin=0xc5  status=proposed  -- the root-keyed octree already made (maps +0xa0/+0x120); a build that finds one builds nothing (pinned)
+function take_out  0x1092920  pin=0x16a  status=proposed  -- (cache, map, key): takes one octree out of a published map, under the maps' lock; one still in use waits in the list at +0x220 (the invalidation calls it for the maps by object, nothing for those by root)
 field build_lock  0x30  status=proposed  -- CRITICAL_SECTION the builds run under (the join's inline builds take it too)
 field semaphore  0x58  status=proposed  -- released by a request (comment)
 field maps_lock  0x78  status=verified  -- the published maps' lock (comment)

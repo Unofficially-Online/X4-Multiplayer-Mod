@@ -122,6 +122,69 @@ class ResyncNetTest(unittest.TestCase):
         end(second)   # this round ends without a resync: released now
         self.assertTrue(nat.mappings[0].released)
 
+    def rounds_an_hour_apart(self, nat, seconds):
+        """Two rounds of one session, the second `seconds` after the first one's probe: (the second job, its reach)."""
+        first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)
+        first.ports_and_probe(object(), *PORTS)
+        now = first.net_keep.probed + seconds
+        first.net_keep.clock = lambda: now
+        end(first)
+        second = job(nat, rejoin=REJOIN, result=RESYNC_RESULT, info=RESYNC_INFO)
+        return second, second.ports_and_probe(object(), *PORTS)[1]
+
+    def test_a_probe_the_server_will_not_believe_any_more_is_asked_again(self):
+        """25 Dec: a Resync 89 minutes into a session took a direct game to the server's relay: the server believes a passed
+        probe for an hour, the launcher kept the first round's for as long as the session lived."""
+        nat = CountingNat()
+        second, reach = self.rounds_an_hour_apart(nat, netkeep.PROBE_FRESH_S + 1)
+        self.assertEqual((len(nat.mappings), nat.probes), (1, 2))   # the mapping stays, the server reaches this PC anew
+        self.assertTrue(reach['tcp'] and reach['udp'])
+        rows = self.rows(second)
+        self.assertTrue(rows[0].endswith(' ms reused') and rows[1].startswith('resync net: probe ')
+                        and rows[1].endswith(' ms redone'), rows)
+        self.assertFalse(second.net_keep.probe_old())
+        end(second)   # a third round soon after it takes the new answer
+        third = job(nat, rejoin=REJOIN)
+        third.ports_and_probe(object(), *PORTS)
+        self.assertEqual(nat.probes, 2)
+
+    def test_a_probe_the_server_still_believes_is_kept(self):
+        nat = CountingNat()
+        self.rounds_an_hour_apart(nat, netkeep.PROBE_FRESH_S - 1)
+        self.assertEqual(nat.probes, 1)
+
+    def test_the_fresh_time_leaves_the_lobby_ten_minutes_of_the_servers_hour(self):
+        from lockstep.master import limits
+        self.assertLessEqual(netkeep.PROBE_FRESH_S + 600, limits.MasterLimits().probe_valid_s)
+
+    def test_an_old_probe_that_fails_now_gives_the_relay(self):
+        nat = CountingNat()
+        first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)
+        first.ports_and_probe(object(), *PORTS)
+        now = first.net_keep.probed + netkeep.PROBE_FRESH_S + 1
+        first.net_keep.clock = lambda: now
+        end(first)
+        second = job(nat, rejoin=REJOIN)
+        with mock.patch.object(nat, 'reachable', return_value={'tcp': False, 'udp': False, 'ip': None}):
+            reach = second.ports_and_probe(object(), *PORTS)[1]
+        self.assertFalse(reach['tcp'] or reach['udp'])
+
+    def test_a_probe_whose_request_fails_keeps_the_old_answer_and_asks_again(self):
+        nat = CountingNat()
+        first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)
+        first.ports_and_probe(object(), *PORTS)
+        now = first.net_keep.probed + netkeep.PROBE_FRESH_S + 1
+        first.net_keep.clock = lambda: now
+        end(first)
+        second = job(nat, rejoin=REJOIN, result=RESYNC_RESULT, info=RESYNC_INFO)
+        with mock.patch.object(nat, 'reachable', side_effect=ValueError('busy')):
+            reach = second.ports_and_probe(object(), *PORTS)[1]
+        self.assertTrue(reach['tcp'] and reach['udp'])
+        self.assertTrue(second.net_keep.probe_old())
+        end(second)
+        job(nat, rejoin=REJOIN).ports_and_probe(object(), *PORTS)
+        self.assertEqual(nat.probes, 2)
+
     def test_a_mapping_that_does_not_renew_is_redone(self):
         nat = CountingNat()
         first = job(nat, result=RESYNC_RESULT, info=RESYNC_INFO)

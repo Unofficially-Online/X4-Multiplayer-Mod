@@ -1,6 +1,6 @@
 -- Transfers between players, engine glue (config native_gate_transfer, on by default; acts in own companies only).
--- The giver's menus (the map's right click on an own ship: "Give to <player>"; the Multiplayer session page: "Send
--- credits") raise one AddUITriggeredEvent; the events family carries it to every client's apply tick, where
+-- The giver's menus (the map's right click on an own ship or station: "Give to <player>"; the Multiplayer session page:
+-- "Send credits") raise one AddUITriggeredEvent; the events family carries it to every client's apply tick, where
 -- native_gate_ui_replay_core.lua calls X4LAN_TRANSFER.stamp (the giver's slot and both companies, from the session plan)
 -- and MD (native_gate_transfer.xml) checks again and applies. MD's result comes back here on every client: the counters
 -- and the status row on all, the notice on the giver's and the receiver's client only. Pure part:
@@ -12,7 +12,9 @@ local me=type(cfg.slot)=='string' and tonumber(cfg.slot:match('^p(%d+)$')) or 1
 local function log(text) DebugError('[X4LAN] '..text) end
 local function plan() return cfg.native_gate_player_identity_plan end
 -- present(k): slot k plays now (the probe sets it from the gate's slot ships: the same on every client).
-local M={S=K.state(),pending={},hooked=false,present=nil}
+-- slot_ship(k): slot k's own ship (the one it started in or flew last) as MD takes it and, in its spacesuit, the ship it
+-- left; nil without one (the probe too). walks(k): slot k is on foot (the probe too).
+local M={S=K.state(),pending={},hooked=false,present=nil,slot_ship=nil,walks=nil,viewed=nil}
 X4LAN_TRANSFER=M
 
 local function name_of(k)
@@ -41,12 +43,16 @@ function M.receivers()
 end
 
 -- At the apply (native_gate_ui_replay_core.lua, every client, the same tick): the stamped request or nil, why.
--- Crew and stations (v2 / v3) only with native_gate_transfer_more (off until proven live).
+-- Stations with native_gate_transfer_stations (on), crew only with native_gate_transfer_more (off until proven live).
+M.stations=cfg.native_gate_transfer_stations==true
 M.more=cfg.native_gate_transfer_more==true
+M.last=cfg.native_gate_transfer_last==true   -- the ship a player flew last too (off: K.own_ships says why)
 function M.stamp(slot,r,present)
  local out,why
- if type(r)=='table' and (r.kind=='crew' or r.kind=='station') and not M.more then why='off'
+ if type(r)=='table' and (r.kind=='crew' and not M.more or r.kind=='station' and not M.stations) then why='off'
+ elseif type(r)=='table' and r.kind=='ship' and M.suited and M.suited(slot) then why='suit'
  else out,why=K.stamp(slot,r,plan(),present) end
+ if out and M.slot_ship then K.own_ships(out,M.slot_ship,M.last,M.walks) end
  if not out then
   K.count(M.S,'refused_'..why)
   log('TRANSFER_REFUSED from='..tostring(slot)..' to='..tostring(type(r)=='table' and r.to)..' why='..why)
@@ -84,7 +90,19 @@ local function lua_id(c)
  return c
 end
 function M.give_station(station,to) return send(K.station_request(lua_id(station),to)) end
-function M.give_crew(ship,target,to,people) return send(K.crew_request(lua_id(ship),lua_id(target),to,people)) end
+-- Crew: one request per person. Two names and both ships do not fit one event of the events family (the native gate
+-- refuses the call as too long: tr2a-pre, 18 Dec); MD checks each one at its apply (range, room, person, owners).
+function M.give_crew(ship,target,to,people)
+ local s,t=lua_id(ship),lua_id(target)
+ local whole,why=K.crew_request(s,t,to,people)
+ if not whole then return send(nil,why) end
+ local ok,err=true,nil
+ for _,p in ipairs(people) do
+  local one,e=send(K.crew_request(s,t,to,{p}))
+  if not one then ok,err=false,e end
+ end
+ return ok,err
+end
 -- A press of a give button: the first arms and says so, the second within K.CONFIRM_S sends.
 function M.press(key,question,go)
  if K.confirm(M.pending,key,now()) then return go() end
@@ -92,13 +110,19 @@ function M.press(key,question,go)
  return false,'armed'
 end
 
+-- Slot k's company as GetComponentData names an owner now. The menus run with this client's view of the companies
+-- (K.company_seen); viewed(), set by the probe, says whether it is open (always for the menus themselves).
+function M.seen(k)
+ if M.viewed and not M.viewed() then return K.company(plan(),k) end
+ return K.company_seen(plan(),me,k)
+end
 -- The map's right click on a ship of this player's company: "Give to <player>" for each player of another company.
 local function own_ship(component)
  if not component or component==0 or not M.own_companies() then return false end
  local ok,yes=pcall(function()
   local id=ConvertStringTo64Bit((tostring(component):gsub('ULL$','')))
   if not IsComponentClass(id,'ship') or IsComponentClass(id,'spacesuit') then return false end
-  return GetComponentData(id,'owner')==K.company(plan(),me)
+  return GetComponentData(id,'owner')==M.seen(me)
  end)
  return ok and yes
 end
@@ -112,7 +136,7 @@ local function their_ship(component)
   return GetComponentData(id,'owner')
  end)
  if not ok or not owner then return nil end
- for _,p in ipairs(M.receivers()) do if K.company(plan(),p.slot)==owner then return p end end
+ for _,p in ipairs(M.receivers()) do if M.seen(p.slot)==owner then return p end end
  return nil
 end
 M.their_ship=their_ship
@@ -122,7 +146,7 @@ local function own_station(component)
  if not component or component==0 or not M.own_companies() then return false end
  local ok,yes=pcall(function()
   local id=id64(component)
-  return IsComponentClass(id,'station') and GetComponentData(id,'owner')==K.company(plan(),me)
+  return IsComponentClass(id,'station') and GetComponentData(id,'owner')==M.seen(me)
  end)
  return ok and yes
 end
@@ -188,7 +212,8 @@ function M.hook()
      local label=tostring(GetComponentData(ConvertStringTo64Bit((tostring(component):gsub('ULL$',''))),'name') or 'ship')
      for _,p in ipairs(M.receivers()) do
       pcall(menu.insertInteractionContent,'main',{type='actionbutton',text='Give to '..p.name,
-       mouseOverText='Give this ship (with its crew, cargo and wing) to '..p.name..'. A gift cannot be undone.',
+       mouseOverText='Give this ship (with its crew, cargo and wing) to '..p.name..'.'..
+        (M.last and '' or ' Not the ship you flew last: sit down in another one first.')..' A gift cannot be undone.',
        script=function()
         M.press('ship:'..tostring(component)..':'..p.slot,'Give '..label..' to '..p.name..'?',function() return M.give_ship(component,p.slot) end)
         if type(menu.onCloseElement)=='function' then pcall(menu.onCloseElement,'close') end
@@ -196,12 +221,13 @@ function M.hook()
      end
     end
     -- a station of this player's company (v3): "Give to <player>" (pressed twice)
-    if M.more and own_station(component) and menu.actions and menu.actions.main then
+    if M.stations and own_station(component) and menu.actions and menu.actions.main then
      local label=tostring(GetComponentData(id64(component),'name') or 'station')
      for _,p in ipairs(M.receivers()) do
       pcall(menu.insertInteractionContent,'main',{type='actionbutton',text='Give to '..p.name,
        mouseOverText='Give this station (with its manager, workforce, wares and the ships under its command) to '..p.name..
-        '. Its account and build money come back to you first. Not your headquarters. A gift cannot be undone.',
+        '. Its account and build money come back to you first. It works on as it stands; to change or add modules '..p.name..
+        ' needs the blueprints. Not your headquarters. A gift cannot be undone.',
        script=function()
         M.press('station:'..tostring(component)..':'..p.slot,'Give '..label..' to '..p.name..'?',function() return M.give_station(component,p.slot) end)
         if type(menu.onCloseElement)=='function' then pcall(menu.onCloseElement,'close') end

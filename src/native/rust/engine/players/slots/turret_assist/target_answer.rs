@@ -33,7 +33,10 @@ fn slot_of(turret: Address) -> u32 {
     let mut depth = 1;
     while !p.is_null() && depth <= DEPTH {
         let seated = (2..=SLOTS_U32).find(|&k| {
-            !c_api::slot_player(k).is_null() && c_api::slot_seated(k) != 0 && c_api::slot_ship(k) == p
+            !c_api::slot_player(k).is_null()
+                && c_api::slot_seated(k) != 0
+                && c_api::slot_ship(k) == p
+                && c_api::ship_given(k, p) == 0
         });
         if let Some(k) = seated {
             return k;

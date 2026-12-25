@@ -84,6 +84,8 @@ pub const ATTENTION_DUE: usize = x4::data::object::ATTENTION_DUE;
 pub const ATTN_OWN: usize = x4::data::component::IN_UNIVERSE.offset;
 /// The level in the first published view.
 pub const ATTN_VIEW: usize = x4::data::component::VIEW_ATTENTION;
+/// The parent in the first published view.
+pub const ATTN_VIEW_PARENT: usize = x4::data::component::VIEW_CACHE;
 /// Distance between corresponding words in the two view banks.
 pub const ATTN_VIEW_STRIDE: usize = x4::data::component::VIEW_CACHE_STRIDE;
 // admit/ (cx-join2)
@@ -189,12 +191,32 @@ pub const WARP_XFORM: usize = 0x20;
 pub const LSTN_TABLE: usize = 0x28;
 /// The bytes of a listener table entry (event type, listener vector begin and end).
 pub const LSTN_ENTRY: usize = 0x28;
+/// A cue's list of the cues waiting for its events.
+pub const LSTN_WAIT_AT: usize = x4::data::cue::WAITING_CUES;
+/// The bytes of an entry of that list (the cue, the event ID).
+pub const LSTN_WAIT_PAIR: usize = 0x10;
 /// A script context's list of the sources it is registered on.
 pub const SRCS_BOOK: usize = 0x10;
 /// The bytes of a source list entry (the source, then its event type bits).
 pub const SRCS_ENTRY: usize = 0x50;
 /// The event types a source list entry's bits cover.
 pub const SRCS_TYPES: u32 = 0x232;
+/// A script context's stack context.
+pub const SRCS_STACK: usize = 0x138;
+/// A script context's script.
+pub const SRCS_SCRIPT: usize = 0xd8;
+/// A script context's first value in its stack context's values.
+pub const SRCS_BASE: usize = 0x140;
+/// A script's number of values its interrupt handlers keep.
+pub const SRCS_HANDLERS: usize = 0x250;
+/// A stack context's vector of values.
+pub const SRCS_VALUES: usize = 0xa0;
+/// A stack context's running script context.
+pub const SRCS_TOP: usize = 0xc8;
+/// The bytes of a value (its type, then the value at +8).
+pub const SRCS_VALUE: usize = 0x10;
+/// A value's type: a component by its runtime ID.
+pub const SRCS_COMPONENT: u32 = 10;
 
 // capture/ (cx-join2)
 /// The container's account handle.
@@ -480,6 +502,18 @@ pub const FLIGHT_BEZIER_VT: u32 = x4::data::bezier_spline::global::VTABLE.rva;
 pub const BUPD_CLASS: u32 = x4::data::build_parent::proposed::CLASS_BUILD_PARENT;
 /// Linear deceleration controller vtable.
 pub const LDC_VTABLE: u32 = x4::data::linear_deceleration_controller::global::VTABLE.rva;
+/// Towing controller vtable: a drift controller with a tug, its state in the same fields.
+pub const TOW_VTABLE: u32 = x4::data::towing_movement_controller::global::VTABLE.rva;
+/// Linear acceleration controller vtable: a steady one with an acceleration.
+pub const ACCEL_VTABLE: u32 = x4::data::linear_acceleration_controller::global::VTABLE.rva;
+/// Start pose of the controllers that fly by a formula: rotation and position, four vectors.
+pub const DRIFT_POSE: usize = 0x20;
+/// The formula's start time.
+pub const DRIFT_START: usize = x4::data::linear_velocity_controller::START_TIME;
+/// Its velocity, the spin one vector on.
+pub const DRIFT_VELOCITY: usize = x4::data::linear_velocity_controller::VELOCITY;
+/// Its acceleration, the spin's one vector on.
+pub const DRIFT_ACCELERATION: usize = x4::data::linear_acceleration_controller::ACCELERATION;
 /// Address of the pinned drift controller velocity calculation.
 pub const LDC_LAYOUT: u32 = x4::data::linear_deceleration_controller::proposed::pin::GET_VELOCITY.rva;
 /// Length of that calculation.

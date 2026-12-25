@@ -83,6 +83,7 @@ static int pjoin_m5_refuse(const char *why) {
     return 0;
 }
 #include "players/slots/pilot_join_modules/c_shared.h"
+#include "players/slots/pilot_join_modules/walk.h"
 #include "players/slots/pilot_join_modules/hands.h" /* b1 */
 #include "players/slots/pilot_join_modules/targets.h" /* tg */
 #include "players/slots/pilot_join_modules/settings.h" /* st */
@@ -537,7 +538,8 @@ static int pjoin_m5_check(void) {
     if (m->missiles) {
         return pjoin_m5_refuse("missiles_at_T");
     }
-    if ((m->foot_state != PFOOT_SEATED && m->foot_state != PFOOT_POST && m->foot_state != PFOOT_WALKING) ||
+    if ((m->foot_state != PFOOT_SEATED && m->foot_state != PFOOT_POST && m->foot_state != PFOOT_WALKING &&
+         m->foot_state != PFOOT_DOCKED) ||
         m->walking) {
         return pjoin_m5_refuse("foot_at_T");
     }

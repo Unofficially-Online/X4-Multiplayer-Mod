@@ -1,7 +1,8 @@
 //! Reuse the ID table after a return to the menu. The caller holds the registry lock. The stop gives the menu every
 //! free slot below the common base; the next session's start rebuilds the first bank from the base up.
-use x4::data::{id_registry::proposed as layout, universe_id_map_bucket};
-use x4::{Address, CText};
+use x4::c::Opaque;
+use x4::data::{id_registry::proposed as layout, memory, universe_id_map_bucket};
+use x4::{Address, CText, image};
 
 use super::map_read::{self, next_of, prev_of};
 use super::state::STATE;
@@ -64,9 +65,37 @@ fn live_count(flags: u32) -> u32 {
     ((flags >> universe_id_map_bucket::proposed::FLAGS_FIRST_BIT) & 0x111).count_ones()
 }
 
+/// A bank the last session left, for a list of this one; null: none (C's rid_spare_take).
+pub fn spare_take() -> Address {
+    for spare in &STATE.spare {
+        let bank = spare.get();
+        if !bank.is_null() {
+            spare.set(Address::NULL);
+            STATE.spare_back.set(STATE.spare_back.get() + 1);
+            return bank;
+        }
+    }
+    Address::NULL
+}
+
+/// At the seal the banks nobody took go back to X4's heap: the map has not named them since the arm, before the load
+/// (C's rid_spares_free).
+pub fn spares_free() {
+    loop {
+        let bank = spare_take();
+        if bank.is_null() {
+            return;
+        }
+        let free = STATE.free_native.get().unwrap_or_else(|| {
+            image::address(memory::proposed::rva::FREE).as_c_fn::<extern "C" fn(Opaque)>().expect("free")
+        });
+        free(Opaque::of_value(bank.value()));
+    }
+}
+
 /// The next session's start: the slots from the base up unused and in order again; below it nothing is written, the
 /// menu lives there. Refused when the menu's list ran past the base and a slot up there is used: it may be the menu's.
-/// Every later bank is checked before anything is written, then detached; its memory stays allocated. C's rid_again.
+/// Every later bank is checked before anything is written, then detached and kept as a spare. C's rid_again.
 pub fn rebuild(map: Address, base: u32) -> bool {
     let menu = map_read::field(map, layout::HEAD);
     let past = menu == 0 || menu > base;
@@ -124,6 +153,10 @@ pub fn rebuild(map: Address, base: u32) -> bool {
         STATE.stage.set(CText::of(c"again_evicted"));
     }
     for b in 1..BLOCK_COUNT {
+        let spare = &STATE.spare[b as usize];
+        if spare.get().is_null() {
+            spare.set(bank(b).load_plain());
+        }
         bank(b).store_plain(Address::new(0));
     }
     for slot in base..=BLOCK_LAST {

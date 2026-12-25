@@ -113,6 +113,9 @@ pub fn seal() -> bool {
     } else {
         ok = fail(c"map");
     }
+    if ok {
+        super::map_again::spares_free();
+    }
     STATE.sealed.set(1);
     ok
 }

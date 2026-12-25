@@ -2,11 +2,12 @@
 //! rc_effect_own_ship, rc_effect_sector, rc_effect_nearest): with the policy on, an effect owned by a player's
 //! seated ship (players 2..) is placed at its own position; else the latched view point of the owner's Sector
 //! nearest to the effect answers (ties to the lower index, so every client picks the same one); else stand-in k's
-//! camera offset at the effect's time, seen from its owner, through X4's GetOffset; else X4's answer. The choice
-//! decides where effects are created: simulation-critical floats, in C's order and types. On the thread that
+//! camera offset at the effect's time, seen from its owner, through X4's GetOffset; else X4's answer, which reads
+//! stand-in 0. When the player's object that camera hangs on has gone in this very step, nobody sees the effect. The
+//! choice decides where effects are created: simulation-critical floats, in C's order and types. On the thread that
 //! creates effects.
 use x4::c::Opaque;
-use x4::data::component;
+use x4::data::{camera, component};
 use x4::{Address, Ordering};
 
 use super::c_api::{
@@ -15,7 +16,7 @@ use super::c_api::{
 };
 use super::object_standin_resolve::object_k;
 use super::pick_rows_log::{Extra, note};
-use super::slots_locate::{k_manager_camera, manager2_camera};
+use super::slots_locate::{k_manager_camera, manager_camera, manager2_camera};
 use super::state::STATE;
 use super::transform_get::transform_in;
 use super::types::{EFFECT_CAMERA_CALL, STANDINS, object};
@@ -25,6 +26,8 @@ use super::world_watch::standin;
 const SHIP_DEPTH: u32 = 12;
 /// Parents walked from the owner to its Sector.
 const SECTOR_DEPTH: u32 = 17;
+/// Where nobody is: X4 makes no effect that is farther from the camera than its range.
+const UNSEEN: [f32; 4] = [1e18, 1e18, 1e18, 0.0];
 /// The effect's position in X4's creating frame: rbp - 0x80 (16 bytes; C's frame - 0x80).
 const EFFECT_POSITION_BELOW_FRAME: usize = 0x80;
 /// The effect's time in X4's creating frame: rbp + 0x3f0 (C's RC_EFFECT_TIME).
@@ -135,6 +138,17 @@ fn nearest(out: Address, frame: Address, owner: Address) -> bool {
     true
 }
 
+/// The player's object that the stand-in `camera` hangs on has gone since the players were latched for this step:
+/// X4 must not be asked for its place.
+fn anchor_gone(camera: Address) -> bool {
+    let anchor = Address::new(camera.offset(camera::ANCHOR).load_plain::<usize>());
+    !anchor.is_null()
+        && (0..view_count()).take(STANDINS).any(|i| {
+            view_point_object(i) == anchor
+                && anchor.offset(component::RUNTIME_ID.offset).read::<u64>() != Some(view_id(i))
+        })
+}
+
 /// EffectObject creation's camera position (stub 56; frame = X4's rbp, owner = r12): see the file's head.
 pub fn effect_camera(unused: Opaque, out: Address, frame: Address, owner: Address) -> Address {
     stub_count(EFFECT_CAMERA_CALL);
@@ -154,6 +168,12 @@ pub fn effect_camera(unused: Opaque, out: Address, frame: Address, owner: Addres
             k if k > 1 => standin(k_manager_camera(k as u32)),
             _ => Address::NULL,
         };
+        let asked = if camera.is_null() { standin(manager_camera()) } else { camera };
+        if !asked.is_null() && anchor_gone(asked) {
+            out.store_plain(UNSEEN); // as if everybody were too far to see it, on every PC
+            STATE.effect_policy_gone.fetch_add(1, Ordering::SeqCst);
+            return out;
+        }
         if !camera.is_null() {
             let mut posrot = OffsetPosRot([0; 0x40]);
             posrot.0[0x10..].copy_from_slice(&effect_posrot_rows().load_plain::<[u8; 0x30]>());

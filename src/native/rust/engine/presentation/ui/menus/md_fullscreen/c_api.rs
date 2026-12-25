@@ -161,7 +161,7 @@ pub fn rng_hold() -> (Address, u64) {
     (rng, word)
 }
 
-/// The window has the focus as pilot_stock's rule asks (C: pstk_focused()).
+/// A key X4 has just handed over counts, by pilot_stock's rule (C: pstk_takes(PSTK_ACTION)).
 pub fn focused() -> bool {
     focused_c() != 0
 }
@@ -320,7 +320,7 @@ x4::c_api! {
         fn image_c() -> Address = "image";
         fn md_media_armed_c() -> c_int = "mdv_armed";
         fn rng_hold_c(word: *mut u64) -> Address = "(unsigned char *)pres_rng_hold(word)";
-        fn focused_c() -> c_int = "pstk_focused()";
+        fn focused_c() -> c_int = "pstk_takes(PSTK_ACTION)";
         fn local_note(kind: c_uint, id: c_int, scripted: c_int) = "pstk_local_note(kind, id, scripted)";
         fn present_slot_c() -> c_uint = "pres_slot";
         fn present_slot_dead_c() -> c_int = "(int)pilot_slots[pres_slot - 1].dead";

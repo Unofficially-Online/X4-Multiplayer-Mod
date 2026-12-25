@@ -446,6 +446,91 @@ class SettingsFile(unittest.TestCase):
             kept = report.load_settings(folder)
             self.assertEqual((kept['auto'], kept['report_name'], kept['save']), (False, False, False))
 
+    def test_a_click_while_somebody_has_the_file_open_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = report.load_settings(folder)
+            report.save_settings(folder, settings)
+            real, tries = os.replace, []
+
+            def busy(source, target):
+                tries.append(target)
+                if len(tries) < 4:
+                    raise PermissionError(5, 'in use')
+                real(source, target)
+            settings['report_name'] = False
+            with mock.patch.object(report.os, 'replace', busy), mock.patch.object(report.time, 'sleep'):
+                report.save_settings(folder, settings)
+            self.assertFalse(report.load_settings(folder)['report_name'])
+
+    @staticmethod
+    def shut(times):
+        """The settings file refuses to open `times` times, as while a scanner has it."""
+        real, left = Path.read_text, [times]
+
+        def read(path, *args, **kwargs):
+            if path.name == report.SETTINGS and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, 'in use')
+            return real(path, *args, **kwargs)
+        return mock.patch.object(Path, 'read_text', read)
+
+    def test_a_file_shut_for_a_moment_is_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report.save_settings(folder, dict(report.load_settings(folder), auto=False, save=False))
+            with self.shut(3), mock.patch.object(report.time, 'sleep'):
+                settings = report.load_settings(folder)
+            self.assertNotIn('unread', settings)
+            self.assertEqual((settings['auto'], settings['save'], settings['host']), (False, False, True))
+
+    def test_a_file_that_stays_shut_turns_nothing_on(self):
+        """It said "everything on", as if there were no file, and the next click wrote that over the player's "off"."""
+        with tempfile.TemporaryDirectory() as folder:
+            report.save_settings(folder, dict(report.load_settings(folder), report_name=False, save=False))
+            path = Path(folder) / report.SETTINGS
+            before = path.read_bytes()
+            with self.shut(1000), mock.patch.object(report.time, 'sleep'):
+                settings = report.load_settings(folder)
+                self.assertEqual([settings[name] for name in ('auto', 'host', 'report_name', 'save')], [False] * 4)
+                report.choose(settings, 'host', True)
+                report.choose(settings, 'host', False)   # the file says on: the player's last word stays
+                report.save_settings(folder, settings)
+                self.assertFalse(report.read_again(folder, settings))
+            self.assertEqual(path.read_bytes(), before)   # nothing written while it was not read
+            self.assertTrue(report.read_again(folder, settings))
+            report.save_settings(folder, settings)
+            for kept in (settings, report.load_settings(folder)):
+                self.assertNotIn('unread', kept)
+                self.assertEqual([kept[name] for name in ('auto', 'host', 'report_name', 'save')],
+                                 [True, False, False, False])
+
+    def test_a_damaged_file_turns_nothing_on(self):
+        """Empty after a power cut, cut short, or no settings at all: every switch is off until the player sets it. No
+        file at all is a first start."""
+        names = ('auto', 'host', 'report_name', 'save')
+        for text in ('', '\0' * 90, '{"version": 2, "send": fal', '[]', '\ud800'.encode('utf-8', 'surrogatepass')):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / report.SETTINGS
+                path.write_bytes(text if isinstance(text, bytes) else text.encode())
+                settings = report.load_settings(folder)
+                self.assertEqual([settings[name] for name in names], [False] * 4)
+                report.choose(settings, 'auto', True)
+                report.save_settings(folder, settings)
+                kept = report.load_settings(folder)
+                self.assertEqual([kept[name] for name in names], [True, False, False, False])
+                self.assertNotIn('damaged', kept)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual([report.load_settings(folder)[name] for name in names], [True] * 4)
+
+    def test_a_test_rig_stays_off_when_the_file_opens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report.save_settings(folder, report.load_settings(folder))
+            with self.shut(1000), mock.patch.object(report.time, 'sleep'):
+                settings = report.load_settings(folder)
+            self.assertTrue(report.read_again(folder, settings, rig_auto=False))
+            self.assertFalse(settings['auto'])
+            report.save_settings(folder, settings)
+            self.assertTrue(report.load_settings(folder)['auto'])   # the file keeps the player's value
+
 
 class DesyncReports(FlowCase):
     """The automatic desync report (docs/NETPLAY.md "Problem reports"): every player's launcher sends one at once, in

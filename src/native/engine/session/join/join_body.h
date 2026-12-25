@@ -2,12 +2,12 @@
  * A body the joiner's load made sits where the object was at the load, not where the session moved it.
  * The saver records each body's pose, motion and step transforms; the joiner writes those that differ.
  * Turn on: always with a hot join (package version 13). native_gate_join_body_make is a join default.
- * Limits: a body the joiner lacks keeps X4's own state. Broad phase bounds stay the joiner's.
+ * Limits: a body the joiner lacks keeps X4's own state.
  * History: docs/native/history/join_body.md */
 
 #ifndef X4MP_RUST_JOIN_BODY /* the C module; Rust: src/native/rust/engine */
 /* How it works.
- * Each U::Destructible with an XPhys record gives one BODY record per record (0, 1), sorted by portable ID.
+ * Each U::Destructible with an XPhys record gives one BODY record per record (0, 1, 2), sorted by portable ID.
  * The body is found by the same chain as determinism/physics/body.h body_state, its ID and user data checked.
  * The admission finds each body the same way on the joiner and writes pose, motion and transforms where they
  * differ. A body the joiner has not made yet gets its object named for the ID allocator instead. */
@@ -18,6 +18,7 @@
  *   join_body_sort(t)                       session/join/join_world.h, after the walk
  *   join_admit_body(s, mine)                session/join/join_world.h join_admit_world, last: the joiner's
  *                                           admission, main thread, no physics step running
+ *   join_body_place(s, mine)                join_body/place.h, before the shapes are refreshed: the places alone
  *   join_body_make_on                       session/join/join_lua.h gate.join_body_make(on) */
 
 /* Switches and status (join defaults: tools/dev/native_gate_join_overlays.py JOIN_DEFAULT_ON).
@@ -45,7 +46,7 @@ static int join_body_locate(unsigned char *object, unsigned which, unsigned char
     void *owner, *userdata;
     uint32_t id, actual;
     uint64_t count;
-    if (which > 1 || !join_read(object + JOIN_BODY_RECORD + which * 8u, &r, 8) || !r) {
+    if (which >= JOIN_BODY_RECORDS || !join_read(object + JOIN_BODY_RECORD + which * 8u, &r, 8) || !r) {
         return 0;
     }
     if (!join_read(r, &owner, 8) || owner != object || !join_read(r + 0x10, &xbody, 8) || !xbody ||
@@ -93,7 +94,7 @@ static int join_body_cmp(const void *a, const void *b) {
 }
 /* Capture, inside the world loop: an object with a hull (U::Destructible). */
 static int join_capture_body(join_tables *t, unsigned char *object, uint64_t portable, uint32_t *cap) {
-    for (unsigned which = 0; which < 2; which++) {
+    for (unsigned which = 0; which < JOIN_BODY_RECORDS; which++) {
         join_body_rec r;
         if (!join_body_read(object, which, portable, &r)) {
             continue;
@@ -142,7 +143,9 @@ static void join_admit_body(const join_tables *s, const join_tables *mine) {
         unsigned char *record, *body, *motion;
         if (!object || !join_body_locate(object, r->which, &record, &body, &motion)) {
             ++join_body_missing;
-            join_body_make(object);
+            if (r->which < JOIN_BODY_MADE) {
+                join_body_make(object);
+            }
             join_world_row(&rows, "body side=session id=%016llx which=%u why=missing",
                            (unsigned long long)r->portable, r->which);
             continue;

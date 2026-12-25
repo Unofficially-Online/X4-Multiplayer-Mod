@@ -87,3 +87,4 @@ enum { /* the steps: construct (take-2), seat and body connect (take-1) */
     PJOIN_CONNECT,
     PJOIN_STEPS
 };
+#define PJOIN_TOOK_MAX 32u /* runtime IDs of one step at most */

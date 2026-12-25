@@ -6,8 +6,10 @@ RUN/saves/c<K>-t<TICK>.xml.gz, checks it against the SHA-256 the gate announced,
 keeps only what a later look needs:
   - while the session is in sync: the newest KEEP ticks (default 3: 45 minutes at a save every 15 minutes);
   - once the relay has named a first desync tick D: the newest KEEP ticks before D stay for good (the worlds a rerun starts
-    from), of the ticks from D on only the first one (both clients' worlds right after the split, for
-    tools/dev/checkpoint_diff.py), later ones are deleted as they arrive.
+    from), so does the first one from D on (both clients' worlds right after the split, for tools/dev/checkpoint_diff.py),
+    and of the later ones the newest KEEP, as in sync. The relay names D for the whole session, also when the worlds were
+    the same again some steps later: until 25 Dec every later autosave was deleted as it arrived, and an hour of play
+    after a difference of one step had one autosave, the oldest.
 A save is about the size of the session save (25 MB at the start of a two-player session, more as the world grows).
 
 Every save of a session (native_gate_milestones; tools/dev/native_gate_milestones.py) has SAVE_SLOT rows before it (each
@@ -30,10 +32,12 @@ xml_sha256 (what the clients' hashes are). A run's end waits for the gzips still
 save (save/mpjoin) is X4's compressed save, not one of these.
 """
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import errno
 import gzip
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -54,6 +58,8 @@ FAILED = re.compile(r'NATIVE_GATE ERROR PERIODIC_SAVE_FAILED tick=(\d+) state=(\
 NAME = re.compile(r'c(\d+)-t(\d+)\.xml(?:\.gz)?$')
 SAVE_XML_NAME = re.compile(rb'(<save\b[^>]*?\bname=")([^"]*)(")')
 RETAG_SYNC_BYTES = 2 * 1024 * 1024
+FULL_BYTES = 256 * 1024 * 1024   # less free than this where X4 could not write its save: the disk is full
+RETRY_S = 15   # a save or record the disk did not take is tried again this often
 WINDOWS_RESERVED = frozenset({'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))})
 DEFAULT_KEEP = 3
 MILESTONE_SAVED = re.compile(r'NATIVE_GATE MILESTONE_SAVE saved name=([a-z][a-z0-9_]{0,31}-M\d{1,3}-slot[1-8]) tick=(\d+) file=(\S+) '
@@ -71,8 +77,10 @@ LOCAL_FRESH_S = 30
 LOCAL_WAIT_S = 60    # a run's end waits at most this long for the saves announced before it (Collector.finish)
 SAVE_SLOT = re.compile(r'NATIVE_GATE SAVE_SLOT name=(\S+) tick=(\d+) slot=([1-8]) player=(\S+) ship=(\S+) walking=([01]) '
                        r'inventory=(\S+) research=(\S+)(?: active=(\S+))?(?: chat=(\S+))?(?: post=([a-z][a-z0-9_]{0,39}|-))?(?: aboard=([a-z][a-z0-9_]{0,39}:\d+|-))?')
-# slot k's inventory read again right after the save was made (the SAVE_SLOT rows are read up to 30 steps before it)
-SAVE_SLOT_AFTER = re.compile(r'NATIVE_GATE SAVE_SLOT_AFTER name=(\S+) tick=(\d+) slot=([1-8]) inventory=(\S+) at=(\d+)')
+# slot k's inventory read again right after the save was made (the SAVE_SLOT rows are read up to 30 steps before it), and
+# how far its throttle was open then (X4's save has its own player's only); stands: where a slot from 2 on stood on foot
+SAVE_SLOT_AFTER = re.compile(r'NATIVE_GATE SAVE_SLOT_AFTER name=(\S+) tick=(\d+) slot=([1-8]) inventory=(\S+)(?: throttle=(-?[\d.e+-]{1,20}|-))? at=(\d+)'
+                             r'(?: stands=(\S{1,200}))?')
 ACTIVE = re.compile(r'([1-9]\d{0,4}):([A-Za-z0-9_]{1,40}|-)')   # slot k's active mission: its place in the list and its type
 MILESTONE_REACHED = re.compile(r'NATIVE_GATE MILESTONE reached name=(\S+) age=(\S+) due=(\d+) save=(\S+)')
 MILESTONE_NAME = re.compile(r'([a-z][a-z0-9_]{0,31})-M(\d{1,3})-slot([1-8])')
@@ -84,6 +92,23 @@ SIDECAR_FORMAT = 'X4LAN_MILESTONE_SAVE_1'
 def hex_id(text):
     """A decimal runtime ID of a row as the save writes it (16 hex digits); None for '-'."""
     return f'{int(text):016x}' if text and text.isdigit() and int(text) > 0 else None
+
+
+STANDS = ('x', 'y', 'z', 'fx', 'fz')   # a walker's place in its room and its forward axis (milestone.foot_places)
+
+
+def standing(text):
+    """A SAVE_SLOT_AFTER row's 'ROOM:x,y,z,fx,fz' as {room, x, y, z, fx, fz} (the room as the save writes its ID); None: on no
+    foot, or not readable."""
+    room, _, place = (text or '').partition(':')
+    try:
+        numbers = [float(n) for n in place.split(',')]
+    except ValueError:
+        return None
+    if not hex_id(room) or len(numbers) != len(STANDS) or not all(math.isfinite(n) and abs(n) <= 100000 for n in numbers):
+        return None
+    out = dict(zip(STANDS, numbers))
+    return {'room': hex_id(room), **out, **{axis: max(-1.0, min(1.0, out[axis])) for axis in ('fx', 'fz')}}
 
 
 def wares(text, amounts=True):
@@ -297,6 +322,9 @@ def _move_replace(source, target):
     except OSError as error:
         if error.errno != errno.EXDEV:
             raise
+        size = source.stat().st_size
+        if shutil.disk_usage(target.parent).free < size + (64 << 20):   # not filled to the brim for a copy that cannot end
+            raise OSError(errno.ENOSPC, 'not enough room for the save', str(target)) from error
         part = target.with_name(target.name + '.part')
         try:
             shutil.copy2(source, part)
@@ -779,7 +807,7 @@ def keep_ticks(ticks, keep, first_desync=None):
         return set(ticks[-keep:])
     before = [t for t in ticks if t < first_desync]
     after = [t for t in ticks if t >= first_desync]
-    return set(before[-keep:]) | set(after[:1])
+    return set(before[-keep:]) | set(after[:1]) | set(after[-keep:])
 
 
 class Collector:
@@ -795,11 +823,83 @@ class Collector:
         self.players = {}                                  # a person's saves: name -> what its sidecar says
         self.slot_rows, self.reached = {}, {}              # (client, name, tick) -> {slot: row}; name -> reached row
         self.zipper = Gzipper()                            # raw saves (.xml) gzipped off the steps
+        self.owed, self.owed_at = {}, 0.0                  # records the disk did not take: path -> data; the next try
+        self.trouble = self.game_trouble = False           # the disk does not take something of ours / of X4's: said once
+        self.notice = None                                 # the player's chat (session.Options.save_notice): a text, None when it is over
 
     def zipping(self):
         """Saves still being gzipped or renamed inside, and those done whose sidecar does not say so yet: until it does, the
         sidecar names the file's old hash and Continue refuses the save."""
         return self.zipper.busy() + self.zipper.unread()
+
+    def not_written(self, what, error):
+        """The disk is full, or the folder of the saves is gone: the game goes on, whatever happens to its saves (24 Dec, by
+        reading: the error went through the session's loop and closed X4). Said once in the log and to the player; what was
+        not written is tried again until it is."""
+        if self.trouble:
+            return
+        self.trouble = True
+        why = 'the disk is full' if error.errno == errno.ENOSPC else 'the saves folder cannot be written'
+        self.log(f'{what} not written: {why} ({error}); the game goes on, tried again every {RETRY_S} s')
+        self.tell(f'{what} failed: {why}. The game goes on; it is written as soon as there is room.' if error.errno == errno.ENOSPC else
+                  f'{what} failed: {why}. The game goes on; it is written as soon as that is possible.')
+
+    def game_not_written(self, folder):
+        """X4 could not write its autosave: said to the player once, until one is written again."""
+        if self.game_trouble:
+            return
+        self.game_trouble = True
+        try:
+            full = shutil.disk_usage(folder).free < FULL_BYTES
+        except OSError:
+            full = False
+        self.tell('Autosave failed: the disk is full. The game goes on.' if full else
+                  'Autosave failed: X4 could not write the file. The game goes on.')
+
+    def tell(self, text):
+        if self.notice is not None:
+            try:
+                self.notice(text)
+            except Exception as error:   # noqa: BLE001 - the words are never worth the game
+                self.log(f'the player was not told about the save: {type(error).__name__}: {error}')
+
+    def put_record(self, path, data, what='Autosave'):
+        """A save's sidecar on the disk, or owed: write_owed writes it later."""
+        try:
+            write_record(path, data)
+            self.owed.pop(path, None)
+        except OSError as error:
+            self.owed[path], self.owed_at = data, time.monotonic() + RETRY_S
+            self.not_written(what, error)
+
+    def write_owed(self, now=False):
+        if self.owed and (now or time.monotonic() >= self.owed_at):
+            for path, data in list(self.owed.items()):
+                self.put_record(path, data)
+        if self.trouble and not self.owed and not any(item.get('again') for item in self.pending + self.milestone_pending):
+            self.trouble = False
+            self.log('the saves that were not written are written now')
+            self.tell(None)
+
+    def index(self, row):
+        """A line of saves.jsonl, a list for people: never worth an error."""
+        try:
+            with (self.folder / 'saves.jsonl').open('a', encoding='utf-8') as index:
+                index.write(json.dumps(row, sort_keys=True) + '\n')
+        except OSError:
+            pass
+
+    def try_again(self, item, source, error, what):
+        """True when a save that could not be moved stays waiting. One X4 still holds: 30 quick looks. A full disk or a
+        folder that is gone: as long as the file is there, every RETRY_S."""
+        item['tries'] += 1
+        moved = item.get('moved')   # already in the run folder: gone for good only when that folder is there without it
+        if not source.exists() and (moved is None or (moved.parent.is_dir() and not moved.exists())):
+            return False
+        if not isinstance(error, PermissionError) or item['tries'] >= 30:
+            item['again'] = time.monotonic() + RETRY_S
+            self.not_written(what, error)
+        return True
 
     def file_stem(self, base_name):
         prefix = safe_filename_prefix(self.game.get('name'))
@@ -826,8 +926,15 @@ class Collector:
             return True
         match = SAVE_SLOT_AFTER.search(line)
         if match:   # the read nearest the save wins: an item spent or gained between the row and the save is as saved
-            name, tick, slot, inventory, at = match.groups()
+            name, tick, slot, inventory, throttle, at, stands = match.groups()
             row = (self.slot_rows.get((client, name, int(tick))) or {}).get(int(slot))
+            if row is not None and throttle not in (None, '-'):
+                try:
+                    row['throttle'] = max(-1.0, min(1.0, float(throttle)))
+                except ValueError:
+                    pass   # no number: as an older row
+            if row is not None and (place := standing(stands)):
+                row['stands'] = place
             if row is not None and inventory not in ('-', 'error'):
                 after = wares(inventory)
                 if row.get('inventory_failed') or after != row.get('inventory'):
@@ -867,6 +974,9 @@ class Collector:
         its sidecar, the other files are deleted (one world, saved by each client)."""
         waiting = []
         for item in self.milestone_pending:
+            if item.get('again', 0) > time.monotonic():
+                waiting.append(item)
+                continue
             folder = self.folder / (PLAYER if item['kind'] == 'player' else MILESTONES)
             records = self.players if item['kind'] == 'player' else self.milestones
             source = item['source']
@@ -924,17 +1034,18 @@ class Collector:
                 if keep:
                     _move_replace(source, target)
                     if record.get('file') and record['file'] != target.name:   # the file it takes the place of
-                        (folder / record['file']).unlink(missing_ok=True)
+                        with contextlib.suppress(OSError):   # it is only in the way: the new one is here and gets its record
+                            (folder / record['file']).unlink(missing_ok=True)
                     record['client'], record['file'], record['stem'], record['description'] = item['client'], target.name, stem, desc
                 else:
                     source.unlink()
             except OSError as error:
-                item['tries'] += 1
-                if item['tries'] < 30:
+                if self.try_again(item, source, error, 'Save'):
                     waiting.append(item)
                 else:
                     self.log(f"client {item['client']}: milestone save {item['name']} not collected ({error})")
                 continue
+            item.pop('again', None)
             if keep:
                 record.pop('file_sha256', None)
                 record.pop('file_bytes', None)
@@ -990,7 +1101,7 @@ class Collector:
             data.update(story=story, milestone=int(n), slot=int(slot), title=milestone_title(name), reached=self.reached.get(name))
         folder = self.folder / (PLAYER if kind == 'player' else MILESTONES)
         stem = record.get('stem') or name
-        write_record(folder / f'{stem}.json', data)
+        self.put_record(folder / f'{stem}.json', data, 'Save')
 
     def line(self, client, line, save_folder):
         """A client's log line: queues a save it announces; True when the line was a periodic or milestone save row."""
@@ -1003,6 +1114,10 @@ class Collector:
                 self.log(f'client {client}: periodic save row names {name!r}: ignored')
                 return True
             self.made.setdefault(tick, set()).add(client)
+            if self.game_trouble:
+                self.game_trouble = False
+                if not self.trouble:
+                    self.tell(None)
             self.uneven_check(tick)
             self.pending.append({'client': client, 'tick': tick, 'source': Path(save_folder) / name, 'bytes': size,
                                  'sha256': digest, 'ms': ms, 'tries': 0})
@@ -1013,6 +1128,8 @@ class Collector:
             self.refused.setdefault(int(match.group(1)), set()).add(client)
             self.log(f'client {client}: no periodic save of tick {match.group(1)} ({match.group(2)}, {match.group(3)})')
             self.uneven_check(int(match.group(1)))
+            if match.group(3) in ('save_file', 'mpsave_folder'):   # X4 itself could not write it
+                self.game_not_written(Path(save_folder))
             return True
         return False
 
@@ -1024,64 +1141,98 @@ class Collector:
                      f'a desync after this tick may come from the save itself')
 
     def poll(self, first_desync=None):
+        """One look at the announced saves (look). It runs in the session's loop: no error of a disk may leave it."""
+        try:
+            self.look(first_desync)
+        except OSError as error:
+            self.not_written('Autosave', error)
+
+    def look(self, first_desync=None):
         """Moves the announced saves into the run folder (a file X4 still holds is tried again) and prunes."""
         if self.milestone_pending:
             self.milestone_poll()
-        waiting = []
-        for item in self.pending:
-            source = item['source']
-            if not source.exists() and source.name.endswith('.xml.gz') and source.with_suffix('').exists():
-                source = source.with_suffix('')   # a profile that writes its saves uncompressed
-            base_name = f"c{item['client']}-t{item['tick']}"
-            stem = self.file_stem(base_name)
-            target = self.folder / f"{stem}{'.xml.gz' if source.name.endswith('.gz') else '.xml'}"
-            desc = self.description_for('periodic')
-            try:
-                self.folder.mkdir(parents=True, exist_ok=True)
-                _move_replace(source, target)
-            except OSError as error:
-                item['tries'] += 1
-                if item['tries'] < 30 and source.exists():
-                    waiting.append(item)
-                else:
-                    self.log(f"client {item['client']}: periodic save of tick {item['tick']} not collected ({error})")
+        for item in list(self.pending):
+            if item.get('again', 0) > time.monotonic():
                 continue
-            ok = sha256(target) == item['sha256'] and target.stat().st_size == item['bytes']
-            file_sha, file_bytes = item['sha256'], target.stat().st_size
-            retagged = False
-            retag_async = False
-            if ok and target.name.endswith('.xml.gz') and _needs_xml_name_patch(target, desc):
-                if file_bytes <= RETAG_SYNC_BYTES:
-                    patched = patch_save_xml_name(target, desc, level=1)
-                    if patched is not None:
-                        file_sha, file_bytes, retagged = patched[1], patched[2], True
-                else:
-                    retag_async = True
-            record = {'tick': item['tick'], 'client': item['client'], 'file': target.name, 'bytes': file_bytes,
-                      'sha256': file_sha, 'verified': ok, 'save_ms': item['ms'], 'minute': round(item['tick'] / self.tick_hz / 60, 1),
-                      'collected': time.strftime('%Y-%m-%d %H:%M:%S')}
-            with (self.folder / 'saves.jsonl').open('a', encoding='utf-8') as index:
-                index.write(json.dumps(record, sort_keys=True) + '\n')
-            self.kept.setdefault(item['tick'], {})[item['client']] = target
-            # its sidecar (x4ls continue --save): the rows the probe wrote before it, the session it belongs to
-            data = self.sidecar('periodic', base_name, f"periodic-t{item['tick']}", item['client'], item['tick'],
-                                target.name, file_sha, file_bytes, ok,
-                                clients={str(item['client']): {'sha256': item['sha256'], 'bytes': item['bytes'], 'verified': ok, 'tick': item['tick']}},
-                                description=desc)
-            if retagged:
-                data.update(xml_sha256=item['sha256'], xml_bytes=item['bytes'])
-            write_record(_sidecar_path(target), data)
-            self.log(f"save of tick {item['tick']} (minute {record['minute']:g}), client {item['client']}: {target.name}, "
-                     f"{record['bytes'] / 1e6:.1f} MB, written in {item['ms'] / 1000:.1f} s" + ('' if ok else ', SHA-256 DIFFERS from the gate\'s'))
-            perflog.record('save', 'periodic_save', float(item['ms']), bytes=file_bytes, tick=item['tick'],
-                           verified=bool(ok), retries=int(item.get('tries', 0)))
-            if target.name.endswith('.xml'):
-                self.zipper.add(target, ('periodic', item['tick'], item['client']), description=desc)
-            elif retag_async:
-                self.zipper.add(target, ('retag_periodic', item['tick'], item['client']), description=desc)
-        self.pending = waiting
+            try:
+                self.take(item)
+            except OSError as error:   # its file is moved already: the rest at a later look, the other saves now
+                item['again'] = time.monotonic() + RETRY_S
+                self.not_written('Autosave', error)
+        stay = keep_ticks({item['tick'] for item in self.pending}, self.keep, first_desync)
+        for item in list(self.pending):   # a drive gone for hours: no more autosaves wait in X4's folder than would be kept
+            if item['tick'] not in stay:
+                try:
+                    item['source'].unlink(missing_ok=True)
+                    if 'moved' in item:   # in the run folder already, without a record: nobody would ever delete it
+                        item['moved'].unlink(missing_ok=True)
+                except OSError:
+                    continue
+                self.forget(item)
+                self.log(f"client {item['client']}: the autosave of tick {item['tick']} was never collected and makes room for newer ones")
         self.zip_poll()
         self.prune(first_desync)
+        self.write_owed()
+
+    def forget(self, item):
+        self.pending = [one for one in self.pending if one is not item]
+
+    def take(self, item):
+        """One announced autosave into the run folder with its record. It leaves self.pending the moment its record is there
+        (24 Dec, by v3-apart: an error at the next one took it again, its file renamed inside by then, and its record then
+        said 'not verified', which Continue refuses)."""
+        source = item['source']
+        if not source.exists() and source.name.endswith('.xml.gz') and source.with_suffix('').exists():
+            source = source.with_suffix('')   # a profile that writes its saves uncompressed
+        base_name = f"c{item['client']}-t{item['tick']}"
+        stem = self.file_stem(base_name)
+        # moved at an earlier look that a disk error ended before its record: it is there, under that name
+        target = item.get('moved') or self.folder / f"{stem}{'.xml.gz' if source.name.endswith('.gz') else '.xml'}"
+        desc = self.description_for('periodic')
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            if 'moved' not in item:
+                _move_replace(source, target)
+                item['moved'] = target
+            target.stat()   # a drive that went away after the move: wait for it, do not forget the save
+        except OSError as error:
+            if not self.try_again(item, source, error, 'Autosave'):
+                self.forget(item)
+                self.log(f"client {item['client']}: periodic save of tick {item['tick']} not collected ({error})")
+            return
+        ok = sha256(target) == item['sha256'] and target.stat().st_size == item['bytes']
+        file_sha, file_bytes = item['sha256'], target.stat().st_size
+        retagged = False
+        retag_async = False
+        if ok and target.name.endswith('.xml.gz') and _needs_xml_name_patch(target, desc):
+            if file_bytes <= RETAG_SYNC_BYTES:
+                patched = patch_save_xml_name(target, desc, level=1)
+                if patched is not None:
+                    file_sha, file_bytes, retagged = patched[1], patched[2], True
+            else:
+                retag_async = True
+        record = {'tick': item['tick'], 'client': item['client'], 'file': target.name, 'bytes': file_bytes,
+                  'sha256': file_sha, 'verified': ok, 'save_ms': item['ms'], 'minute': round(item['tick'] / self.tick_hz / 60, 1),
+                  'collected': time.strftime('%Y-%m-%d %H:%M:%S')}
+        self.index(record)
+        self.kept.setdefault(item['tick'], {})[item['client']] = target
+        # its sidecar (x4ls continue --save): the rows the probe wrote before it, the session it belongs to
+        data = self.sidecar('periodic', base_name, f"periodic-t{item['tick']}", item['client'], item['tick'],
+                            target.name, file_sha, file_bytes, ok,
+                            clients={str(item['client']): {'sha256': item['sha256'], 'bytes': item['bytes'], 'verified': ok, 'tick': item['tick']}},
+                            description=desc)
+        if retagged:
+            data.update(xml_sha256=item['sha256'], xml_bytes=item['bytes'])
+        self.put_record(_sidecar_path(target), data)
+        self.forget(item)   # its record is written or owed: whatever goes wrong from here on, it is never taken again
+        self.log(f"save of tick {item['tick']} (minute {record['minute']:g}), client {item['client']}: {target.name}, "
+                 f"{record['bytes'] / 1e6:.1f} MB, written in {item['ms'] / 1000:.1f} s" + ('' if ok else ', SHA-256 DIFFERS from the gate\'s'))
+        perflog.record('save', 'periodic_save', float(item['ms']), bytes=file_bytes, tick=item['tick'],
+                       verified=bool(ok), retries=int(item.get('tries', 0)))
+        if target.name.endswith('.xml'):
+            self.zipper.add(target, ('periodic', item['tick'], item['client']), description=desc)
+        elif retag_async:
+            self.zipper.add(target, ('retag_periodic', item['tick'], item['client']), description=desc)
 
     def zip_poll(self):
         """The raw saves gzipped since the last look: each kept save now names its .gz (the sidecar with the .gz's hash and
@@ -1097,10 +1248,10 @@ class Collector:
                     continue
                 sidecar = _sidecar_path(gz)
                 try:
-                    data = json.loads(sidecar.read_text(encoding='utf-8'))
+                    data = self.owed.get(sidecar) or json.loads(sidecar.read_text(encoding='utf-8'))
                     data.update(file=gz.name, xml_sha256=data.get('xml_sha256') or data.get('sha256'),
                                 xml_bytes=data.get('xml_bytes') or data.get('bytes'), sha256=sha, bytes=size)
-                    write_record(sidecar, data)
+                    self.put_record(sidecar, data)
                 except (OSError, ValueError) as failure:
                     self.log(f'{sidecar.name}: not updated for {gz.name} ({failure})')
                 continue
@@ -1115,15 +1266,14 @@ class Collector:
                 self.kept[tick][client] = gz
                 sidecar = _sidecar_path(gz)
                 try:
-                    data = json.loads(sidecar.read_text(encoding='utf-8'))
+                    data = self.owed.get(sidecar) or json.loads(sidecar.read_text(encoding='utf-8'))
                     data.update(file=gz.name, xml_sha256=data.get('xml_sha256') or data.get('sha256'),
                                 xml_bytes=data.get('xml_bytes') or data.get('bytes'), sha256=sha, bytes=size)
-                    write_record(sidecar, data)
+                    self.put_record(sidecar, data)
                 except (OSError, ValueError) as failure:
                     self.log(f'{sidecar.name}: not updated for {gz.name} ({failure})')
-                with (self.folder / 'saves.jsonl').open('a', encoding='utf-8') as index:
-                    index.write(json.dumps({'tick': tick, 'client': client, 'file': gz.name, 'gzip_of': xml.name, 'sha256': sha,
-                                            'bytes': size, 'collected': time.strftime('%Y-%m-%d %H:%M:%S')}, sort_keys=True) + '\n')
+                self.index({'tick': tick, 'client': client, 'file': gz.name, 'gzip_of': xml.name, 'sha256': sha, 'bytes': size,
+                            'collected': time.strftime('%Y-%m-%d %H:%M:%S')})
                 self.log(f'save of tick {tick}, client {client}: gzipped to {gz.name}, {size / 1e6:.1f} MB')
                 continue
             kind, name, client = tag
@@ -1141,11 +1291,19 @@ class Collector:
         and a person's, host-left or desync save whose file is not there yet (a player who closes X4 right after the ended
         page); then the gzips still running finished (at most timeout seconds; a save not gzipped by then stays a valid
         .xml with its sidecar) and noted."""
+        for item in self.pending + self.milestone_pending:   # the disk may have room by now: a last try of each
+            item.pop('again', None)
+        if self.pending:
+            self.poll(self.frozen_before)
+        self.write_owed(now=True)
         deadline, said = time.time() + local_wait, False
         while self.milestone_pending:
-            self.milestone_poll()
-            if not self.milestone_pending or time.time() >= deadline:
-                break
+            try:
+                self.milestone_poll()
+            except OSError as error:
+                self.not_written('Save', error)
+            if not self.milestone_pending or time.time() >= deadline or all(item.get('again') for item in self.milestone_pending):
+                break   # all there, too late, or only saves the disk did not take in this last try
             if not said:
                 said = True
                 self.log(f'waiting for {len(self.milestone_pending)} save(s) to be written before the run ends')
@@ -1155,11 +1313,16 @@ class Collector:
             if not self.zipper.wait(timeout):
                 self.log(f'{self.zipper.busy()} save(s) not gzipped in {timeout} s: they stay .xml')
         self.zip_poll()
+        for item in self.pending:
+            self.log(f"client {item['client']}: the autosave of tick {item['tick']} stays in X4's own folder: {item['source']}")
+        for path in self.owed:
+            self.log(f'{path.name} could not be written: this save is not in the list of saved games')
 
     def prune(self, first_desync=None):
         stay = keep_ticks(self.kept, self.keep, first_desync)
         for tick in sorted(set(self.kept) - stay):
             for path in self.kept.pop(tick).values():
+                self.owed.pop(_sidecar_path(path), None)
                 for one in (path, _sidecar_path(path),
                             path.with_name(path.name + '.gz') if path.name.endswith('.xml') else path):
                     try:

@@ -30,6 +30,11 @@ pub const fn stream_load_site() -> u32 {
     0x9fb8f3
 }
 
+/// The cinematic camera key's UI call (0x9fb6e0), the live stream's twin: the same load, its player in rdx.
+pub const fn activate_load_site() -> u32 {
+    0x9fb737
+}
+
 /// First instruction of the speed-blur block.
 pub const fn speed_blur_site() -> u32 {
     0x71148a

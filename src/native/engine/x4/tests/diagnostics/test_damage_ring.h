@@ -1,9 +1,9 @@
 /* Exercise a mapped image with synthetic game objects and stand-ins for both callbacks.
  * Check argument and register preservation, wraparound, bounded output and restoration. */
-extern void test_dring_call(void *victim, void *source, uint64_t kind, double time, void *hull_hit,
+extern void test_dring_call(void *victim, void *source, float factor, double time, void *hull_hit,
                             void *shield_hit, uint64_t r15, const double *xmm67, void *target);
 extern char test_dring_after[];
-/* rcx, rdx, r8, xmm3 = the first four; then hull_hit, shield_hit (the call's 5th/6th), r15, &{xmm6,
+/* rcx, rdx, xmm2, xmm3 = the first four; then hull_hit, shield_hit (the call's 5th/6th), r15, &{xmm6,
  * xmm7}, the target */
 __asm__(".text\n.p2align 4\n.globl test_dring_call\ntest_dring_call:\n"
         " pushq %r15\n subq $0x60,%rsp\n movdqu %xmm6,0x30(%rsp)\n movdqu %xmm7,0x40(%rsp)\n"
@@ -14,15 +14,16 @@ __asm__(".text\n.p2align 4\n.globl test_dring_call\ntest_dring_call:\n"
         " movdqu 0x30(%rsp),%xmm6\n movdqu 0x40(%rsp),%xmm7\n addq $0x60,%rsp\n popq %r15\n ret\n");
 static unsigned test_dring_calls;
 static void *test_dring_seen[6];
+static float test_dring_factor;
 static double test_dring_time;
 /* X4's ApplyDamage stood in: the hull loses `time` (the test's amount), a shielded victim's shield
  * one point and its changed time becomes `time`; both flags set. */
-static void test_dring_native(void *victim, void *source, uint64_t kind, double time, void *hull_hit,
+static void test_dring_native(void *victim, void *source, float factor, double time, void *hull_hit,
                               void *shield_hit) {
     ++test_dring_calls;
     test_dring_seen[0] = victim;
     test_dring_seen[1] = source;
-    test_dring_seen[2] = (void *)(uintptr_t)kind;
+    test_dring_factor = factor;
     test_dring_seen[4] = hull_hit;
     test_dring_seen[5] = shield_hit;
     test_dring_time = time;
@@ -191,11 +192,11 @@ static unsigned test_dring_area(unsigned char *victim, unsigned char *sensor, un
     }
     const unsigned char *kept = dring_return[area];
     dring_return[area] = (const unsigned char *)test_dring_after;
-    test_dring_call(victim, source, 0xffffffff00000003ull, 6.5, &hit[0], &hit[1], (uint64_t)(uintptr_t)sensor,
+    test_dring_call(victim, source, 0.375f, 6.5, &hit[0], &hit[1], (uint64_t)(uintptr_t)sensor,
                     xmm, dring_page);
     dring_return[area] = kept;
     assert(test_dring_calls == 1 && test_dring_seen[0] == victim && test_dring_seen[1] == source &&
-           test_dring_seen[2] == (void *)(uintptr_t)0xffffffff00000003ull && test_dring_seen[4] == &hit[0] &&
+           test_dring_factor == 0.375f && test_dring_seen[4] == &hit[0] &&
            test_dring_seen[5] == &hit[1] && test_dring_time == 6.5 && hit[0] && hit[1]); /* unchanged, once */
     assert(dring_claimed == 1 && dring_area_claimed == 1 && dring_kept_kind[DRING_AREA] == 1);
     {
@@ -204,7 +205,7 @@ static unsigned test_dring_area(unsigned char *victim, unsigned char *sensor, un
         memcpy(&h0, &e->hull[0], 8);
         memcpy(&h1, &e->hull[1], 8);
         assert(e->seq == 1 && e->tick == 1935 && e->victim == 0x5e121 && e->kind == DRING_AREA &&
-               e->site == 0x87cd20u && h0 == 1900 && h1 == 1893.5 && e->shielded == 3 && e->kind_arg == 3);
+               e->site == 0x87cd20u && h0 == 1900 && h1 == 1893.5 && e->shielded == 3 && e->factor == 0x3ec00000u);
         const dring_area *a = &dring_areas[0];
         double x6, x7, now;
         memcpy(&x6, &a->x6, 8);

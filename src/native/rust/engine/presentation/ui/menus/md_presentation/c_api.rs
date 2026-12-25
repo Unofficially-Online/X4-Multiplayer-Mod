@@ -1,5 +1,5 @@
 //! What the C unit sees of MD presentation while C code still reads it (tools/dev/rust_shell.py): the state under
-//! its C names, the 13 wrappers X4's vtables point at (aimed by the kept slot swap), the kept C parts (the
+//! its C names, the 16 wrappers X4's vtables point at (aimed by the kept slot swap), the kept C parts (the
 //! wrappers' table and the swap; the menu state's site, pin and write), and the neighbours: mission_owners (the
 //! cue's owner), conversation_owner, pilot_death's conversation helpers, pilot_stock_view (the scope).
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -141,14 +141,14 @@ pub fn site_byte(i: u32) -> u32 {
 x4::c_api! {
     module "presentation/ui/menus/md_presentation" prefix x4mdp;
     state {
-        mdp_original: [Option<extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>; 13] = STATE.original;
-        mdp_installed: [c_int; 13] = STATE.installed;
+        mdp_original: [Option<extern "C" fn(*mut c_void, *mut c_void, *mut c_void)>; 16] = STATE.original;
+        mdp_installed: [c_int; 16] = STATE.installed;
         mdp_armed: c_int = STATE.armed;
         mdp_why: CText = STATE.why;
         mdp_menu_on: c_int = STATE.menu_on;
         mdp_help_on: c_int = STATE.help_on;
         mdp_runs: Volatile<i64> = STATE.runs;
-        mdp_skips: [Volatile<i64>; 13] = STATE.skips;
+        mdp_skips: [Volatile<i64>; 16] = STATE.skips;
         mdp_menu_kept: Volatile<i64> = STATE.menu_kept;
         mdp_menu_cancelled: Volatile<i64> = STATE.menu_cancelled;
         mdp_menu_talk_held: Volatile<i64> = STATE.menu_talk_held;
@@ -182,6 +182,9 @@ x4::c_api! {
         #[hook] fn mdp_wrap_10(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(10, node, execution, frame);
         #[hook] fn mdp_wrap_11(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(11, node, execution, frame);
         #[hook] fn mdp_wrap_12(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(12, node, execution, frame);
+        #[hook] fn mdp_wrap_13(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(13, node, execution, frame);
+        #[hook] fn mdp_wrap_14(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(14, node, execution, frame);
+        #[hook] fn mdp_wrap_15(node: *mut c_void, execution: *mut c_void, frame: *mut c_void) = run(15, node, execution, frame);
     }
     lua {
         lua_md_presentation = lua_export::md_presentation;

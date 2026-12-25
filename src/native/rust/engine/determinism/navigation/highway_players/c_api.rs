@@ -1,9 +1,10 @@
 //! What the C unit sees of Highway players while C code still reads it (tools/dev/rust_shell.py): the fifteen rules
 //! the kept C part's trampolines call (c_kept.h), X4's functions with raw pointers, and the C neighbours.
 use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::sync::atomic::Ordering;
 
-use x4::c::{Volatile, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, flag};
 use x4::{Address, CText, Row};
 
 use super::lua_export;
@@ -12,6 +13,7 @@ use super::records_set::set_record;
 use super::rules_resolve::{resolve_id, resolve_out};
 use super::state::STATE;
 use super::status_write::write_status;
+use super::take_set;
 use super::types::{DEPTH, RECORDS, Record, STOP_REASON, context, kind};
 
 /// Player slots 1..N (pilot_slots' PILOT_SLOTS; compared with C at start).
@@ -21,6 +23,8 @@ pub const PLAYER_SLOTS: u32 = 8;
 pub type OutFn = extern "C" fn(*mut c_void, *mut *mut c_void) -> *mut *mut c_void;
 /// X4's runtime-ID answer (rcx): the ID (C's hwp_id_fn).
 pub type IdFn = extern "C" fn(*mut c_void) -> u64;
+/// X4's call for its player's ship: out of a scene's traffic (rcx the scene, rdx the ship; C's hwp_leave_fn).
+pub type LeaveFn = extern "C" fn(*mut c_void, *mut c_void);
 /// A test's stand-in for the seated slot ship (C's hwp_slot_ship).
 pub type SlotShipFn = Option<extern "C" fn(c_uint) -> *mut u8>;
 
@@ -37,6 +41,8 @@ pub struct Functions {
     pub id: Option<IdFn>,
     /// U::Highway's vtable.
     pub highway_vt: *const u8,
+    /// A ship out of a scene's traffic (called by the kept C, hwp_free_ship).
+    pub leave_scene: Option<LeaveFn>,
 }
 
 impl Functions {
@@ -48,7 +54,7 @@ impl Functions {
 
 /// None filled yet (C's zeroed static).
 pub const NO_FUNCTIONS: Functions =
-    Functions { camera: None, ship: None, id: None, highway_vt: core::ptr::null() };
+    Functions { camera: None, ship: None, id: None, highway_vt: core::ptr::null(), leave_scene: None };
 
 /// X4's camera or ship answer (by the site's kind) on the call's own registers: X4's result.
 pub fn out_native(site_kind: u32, unused: Address, out: Address) -> Address {
@@ -63,8 +69,16 @@ pub fn id_native(rcx: Address) -> u64 {
     STATE.functions.get().id.expect("highway_players: X4's ID answer")(rcx.as_c().cast())
 }
 
-/// The ship seated in player slot `k` (the test's stand-in when set), NULL none.
+/// X4's own call: the ship out of the scene's traffic, back into the highway; false when it faulted (kept C).
+pub fn free_ship(scene: Address, ship: Address) -> bool {
+    free_ship_c(scene, ship) != 0
+}
+
+/// The ship seated in player slot `k` (the test's stand-in when set), or the one it is taking now; NULL none.
 pub fn seated_ship(k: u32) -> Address {
+    if k != 0 && STATE.taking.load(Ordering::SeqCst) == k {
+        return STATE.taking_ship.get();
+    }
     match STATE.slot_ship.get() {
         Some(stand_in) => Address::new(stand_in(k) as usize),
         None => seated_ship_c(k),
@@ -143,6 +157,9 @@ x4::c_api! {
         hwp_last_local_tick: Volatile<i64> = STATE.last_local_tick;
         hwp_stale: Volatile<i64> = STATE.stale;
         hwp_shared: Volatile<i64> = STATE.shared;
+        hwp_takes: Volatile<i64> = STATE.takes;
+        hwp_freed: Volatile<i64> = STATE.freed;
+        hwp_left: Volatile<i64> = STATE.left;
         hwp_fn: Functions = STATE.functions;
         hwp_slot_ship: Option<extern "C" fn(c_uint) -> *mut u8> = STATE.slot_ship;
     }
@@ -181,6 +198,8 @@ x4::c_api! {
         fn hwp_record_add(highway: *mut u8, ship: *mut u8) -> c_int =
             flag(set_record(Address::new(highway as usize), Address::new(ship as usize)));
         fn hwp_record_of(highway: *const u8) -> *mut u8 = find_record(Address::new(highway as usize)).as_c();
+        fn hwp_take_begin(k: c_uint, ship: *mut u8) -> c_int = flag(take_set::begin(k, Address::new(ship as usize)));
+        fn hwp_take_end() = take_set::end();
         fn hwp_status(out: *mut c_char, capacity: usize) -> c_int = write_status(&mut Row::begin_c(out, capacity));
     }
     lua {
@@ -197,6 +216,7 @@ x4::c_api! {
         fn check_why_c() -> *const c_char = "hwp_check_why";
         fn accept_ui_c() -> c_int = "accept_ui()";
         fn arm_c() -> c_int = "hwp_arm()";
+        fn free_ship_c(scene: Address, ship: Address) -> c_int = "hwp_free_ship(scene, ship)";
     }
     constants {
         HWP_STOP_REASON = STOP_REASON;
@@ -214,7 +234,7 @@ x4::c_api! {
     }
     layouts {
         type hwp_record = Record { highway: highway, ship: ship, id: id };
-        type hwp_fns = Functions { camera: camera, ship: ship, id: id, highway_vt: highway_vt };
+        type hwp_fns = Functions { camera: camera, ship: ship, id: id, highway_vt: highway_vt, leave_scene: leave_scene };
     }
     c_includes {
         "determinism/navigation/highway_players/c_kept.h";

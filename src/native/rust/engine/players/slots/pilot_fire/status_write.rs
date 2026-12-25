@@ -36,7 +36,7 @@ fn head(row: &mut Row) {
     row.append_text(" both=").append_int(i32::from(both()));
     row.append_text(" missiles=").append_u64(c.missile_starts.get()).append_text("/");
     row.append_u64(c.missile_stops.get()).append_text("/").append_u64(c.missile_empty.get()).append_text("/");
-    row.append_u64(c.missile_no_target.get());
+    row.append_u64(c.missile_no_target.get()).append_text(" yielded=").append_u64(c.yielded.get());
     let last = &STATE.last;
     row.append_text(" last_replaced=t")
         .append_u64(last.tick.get())

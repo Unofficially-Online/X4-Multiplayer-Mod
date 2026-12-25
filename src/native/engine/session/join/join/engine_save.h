@@ -8,7 +8,7 @@
 
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
 extern void x4netm_look(void); /* rust determinism/attention/network_mend: a traffic network's address, one too low */
-extern void x4nones_told(uint64_t numbers, uint32_t call); /* rust determinism/attention/none_saved: whose they were */
+extern void x4nones_told(uint64_t numbers, uint32_t call); /* rust determinism/attention/none_saved: whose */
 extern void x4lost_lift(void); /* rust players/slots/ship_lost: our floor under the players' hulls stays out of a save */
 #endif
 
@@ -111,6 +111,24 @@ static void save_level_end(unsigned char *site) {
 static int join_save_level;
 static unsigned join_level_saves, join_level_missing;
 #endif /* X4MP_RUST_JOIN */
+/* What a world needs before X4 writes it: our floors off the hulls, the traffic networks' addresses right. */
+static void join_save_look(void) {
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    x4lost_lift();
+    x4netm_look();
+#endif
+}
+/* The same for a save X4 makes by itself once the session ended (SaveGame: X4 writes it some frames later). The
+ * hook at the formatter stays from then on; it writes a number that is none as 0 and every other one as X4 does.
+ * Before the next session in this X4 loads its own copy of the library, gate.unhook puts X4's code back
+ * (session/image_restore.h). Returns the calls guarded. */
+static unsigned join_save_ready(void) {
+    if (!image || !thunk) {
+        return 0;
+    }
+    join_save_look();
+    return join_fmt_install() ? (unsigned)(JOIN_FMT_SITES + JOIN_FMTF_SITES) - join_fmt_open(1) : 0;
+}
 /* X4's save with the MoveWorker's clock, view and RNG word copied onto this thread; 1 saved. */
 static int join_save_with_tls(const char *file, const char *name, uintptr_t worker_tls) {
     unsigned char *mine = join_tls_block(), *worker = (unsigned char *)worker_tls, saved_time[8],
@@ -124,13 +142,11 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
         memcpy(mine + 0x314, worker + 0x314, 4);
         memcpy(mine + 0x318, worker + 0x318, 8);
     }
-#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
-    x4lost_lift();
-    x4netm_look();
-#endif
+    join_save_look();
     unsigned char ok = 0;
     /* the hook stands at every save of ours: it also keeps a number that is none out of X4's formatter */
     const int hooked = join_save_call == join_save_native && join_fmt_install();
+    const unsigned open = join_save_call == join_save_native ? join_fmt_open(hooked) : 0;
     const LONG64 nones = join_fmt_none;
     if (hooked && join_precise_on) {
         join_fmt_thread = GetCurrentThreadId();
@@ -161,13 +177,14 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
         }
         if (hooked) {
             join_fmt_thread = 0;
-            join_fmt_restore();
+            join_fmt_leave();
         }
         if (sref) {
             join_sref_save_end(ok != 0);
         }
         pstk_hold_ms = GetTickCount64(); /* a save holds the step on purpose: no stall mark */
     }
+    join_fmt_tell(open);
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
     if (join_fmt_none != nones) {
         x4nones_told((uint64_t)(join_fmt_none - nones), (uint32_t)join_fmt_none_call);

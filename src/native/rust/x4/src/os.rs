@@ -452,14 +452,15 @@ unsafe extern "system" {
     fn GetAsyncKeyState(key: i32) -> i16;
     fn GetForegroundWindow() -> *mut c_void;
     fn GetWindowThreadProcessId(window: *mut c_void, process: *mut u32) -> u32;
+    fn GetClassNameW(window: *mut c_void, name: *mut u16, room: i32) -> i32;
     fn GetCurrentProcessId() -> u32;
     fn MapVirtualKeyW(code: u32, map: u32) -> u32;
     fn VkKeyScanW(ch: u16) -> i16;
 }
 #[cfg(not(windows))]
 use crate::platform::win32::{
-    GetAsyncKeyState, GetCurrentProcessId, GetForegroundWindow, GetModuleHandleA, GetProcAddress,
-    GetWindowThreadProcessId, LoadLibraryW, MapVirtualKeyW, VkKeyScanW,
+    GetAsyncKeyState, GetClassNameW, GetCurrentProcessId, GetForegroundWindow, GetModuleHandleA,
+    GetProcAddress, GetWindowThreadProcessId, LoadLibraryW, MapVirtualKeyW, VkKeyScanW,
 };
 
 /// The CPU's time-stamp counter (rdtsc).
@@ -476,17 +477,52 @@ pub fn async_key_state(key: i32) -> i16 {
     unsafe { GetAsyncKeyState(key) }
 }
 
-/// This process owns the foreground window (C's GetForegroundWindow + GetWindowThreadProcessId ==
-/// GetCurrentProcessId; false without a foreground window).
-pub fn foreground_window_is_ours() -> bool {
-    // SAFETY: plain Windows calls; the process id is an out-parameter on the stack.
-    unsafe {
-        let window = GetForegroundWindow();
-        let mut process = 0u32;
-        !window.is_null()
-            && GetWindowThreadProcessId(window, &mut process) != 0
-            && process == GetCurrentProcessId()
+/// Whose window is in front (C: core/front_window.h; the numbers are gate.ui_foreground()'s second answer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Front {
+    /// This process's.
+    Ours,
+    /// Another X4's on this PC.
+    OtherX4,
+    /// Our launcher's.
+    Launcher,
+    /// No window is.
+    Nobody,
+    /// Another program's.
+    Other,
+}
+
+/// Whose a window of this class is: X4's are "X4", our launcher's loading window "X4Online..." (launcher/progresswin.py;
+/// every other window of ours counts as another program's).
+fn front_class(name: &[u16]) -> Front {
+    let is_at = |text: &[u8]| text.iter().zip(name).all(|(a, b)| u16::from(*a) == *b);
+    if name.len() >= 8 && is_at(b"X4Online") {
+        Front::Launcher
+    } else if name.len() == 2 && is_at(b"X4") {
+        Front::OtherX4
+    } else {
+        Front::Other
     }
+}
+
+/// Whose window is in front.
+pub fn front_window() -> Front {
+    let mut process = 0u32;
+    let mut name = [0u16; 16];
+    // SAFETY: plain Windows calls; the process id and the name are out-parameters on the stack, the name with its room.
+    let length = unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return Front::Nobody;
+        }
+        GetWindowThreadProcessId(window, &mut process);
+        if process == GetCurrentProcessId() {
+            return Front::Ours;
+        }
+        GetClassNameW(window, name.as_mut_ptr(), name.len() as i32)
+    };
+    front_class(&name[..(length.max(0) as usize).min(name.len())])
 }
 
 /// MapVirtualKeyW(code, map).
@@ -1434,5 +1470,24 @@ mod teb_tests {
         unsafe { SetLastError(0x0000_0057) };
         assert_eq!(last_error(), 0x0000_0057);
         set_last_error(saved);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use std::vec::Vec;
+
+    use super::{Front, front_class};
+
+    #[test]
+    fn whose_a_window_of_a_class_is() {
+        let of = |name: &str| front_class(&name.encode_utf16().collect::<Vec<u16>>());
+        assert_eq!(of("X4"), Front::OtherX4);
+        assert_eq!(of("X4OnlineProgres"), Front::Launcher);
+        for name in ["X4On", "X", "#32769", ""] {
+            assert_eq!(of(name), Front::Other);
+        }
     }
 }

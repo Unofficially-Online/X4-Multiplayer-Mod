@@ -271,9 +271,6 @@ static int join_admit_world(void) {
     if (s->version >= 13) {
         join_admit_omgs(s, &mine); /* the steering ships' OmegaSwitched controllers (opt-in) */
     }
-    if (s->version >= 13) {
-        join_admit_rcnt(s, &mine); /* the created ships' and bays' reference counts (opt-in, experiment) */
-    }
     if (s->version >= 12) {
         join_admit_splm(s, &mine); /* the spline models' routes */
     }
@@ -398,6 +395,7 @@ static int join_admit_world(void) {
     }
     if (s->version >= 13) {
         join_gravp_settled_parents(); /* the restore's cached parents, after GRAVD, VIEWK and VIEWF */
+        join_motion_keep(s, &mine);   /* motion_back.h: the published motion to put back with them */
     }
     if (s->version >= 13) {
         /* and the ships' cached parents to hold through the load's publications */
@@ -476,6 +474,9 @@ static int join_admit_world(void) {
         join_admit_dkey(s, &mine); /* the door map entries a load put in and the session does not hold */
     }
     if (s->version >= 13) {
+        join_admit_doors(s, &mine); /* what each dock door and each ship's cockpit is doing */
+    }
+    if (s->version >= 13) {
         /* the session's deferred posts at T: drone flights that landed in its last pass */
         join_admit_defr(s, &mine);
     }
@@ -513,6 +514,7 @@ static int join_admit_world(void) {
         join_admit_keep_stamps(s, &mine); /* the stamps the first step's republication must not write */
     }
     if (s->version >= 13) {
+        join_body_place(s, &mine); /* first: a refresh makes a body's box where the body stands */
         /* every compound from the poses of T (experiment), before BODY's motion properties */
         join_shape_hold_admit(s);
     }
@@ -545,6 +547,11 @@ static int join_admit_world(void) {
             memcpy(object + JOIN_BUPD_FIELD, &s->bupd[i].last, 8);
             ++join_bupd_written;
         }
+    }
+    if (s->version >= 13) {
+        /* the created objects' reference counts, behind every part that takes or gives a reference: GRAVD's
+         * parents and VIEWK's children, too, would take a count below the session's that is lowered before */
+        join_admit_rcnt(s, &mine);
     }
     if (s->version >= 13) {
         join_dq_start(s->gate.tick, &mine); /* native_gate_join_dock_queues (dock_trace.h) */

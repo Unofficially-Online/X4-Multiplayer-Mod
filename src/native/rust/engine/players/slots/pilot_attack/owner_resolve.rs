@@ -18,7 +18,16 @@ pub fn owner_answer(object: Address) -> Address {
     let slots = c_api::slot_count().min(PLAYER_SLOTS as u32);
     for slot in 2..=slots {
         let ship = c_api::slot_object(slot - 1);
-        if !ship.is_null() && c_api::true_owner(ship) == owner {
+        if ship.is_null() {
+            continue;
+        }
+        // a ship they gave to another player names that one's company, not theirs
+        let company = if c_api::ship_given(slot, ship) != 0 {
+            c_api::slot_faction(slot)
+        } else {
+            c_api::true_owner(ship)
+        };
+        if company == owner {
             c_api::set_owner_slot(slot);
             STATE.counts.company[slot as usize].fetch_add(1, Ordering::SeqCst);
             return now;

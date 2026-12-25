@@ -19,6 +19,8 @@ pub const RECEIVED: usize = 1024;
 pub const WATCHED: u32 = 4;
 /// Events retained in the watch.
 pub const EVENTS: i32 = 48;
+/// Targets kept in one step.
+pub const KEPT: i32 = 512;
 /// Factor used to distribute network addresses and to mix lane words.
 pub const HASH_FACTOR: u32 = 2_654_435_761;
 
@@ -68,3 +70,20 @@ pub struct Event {
     pub ready: u8,
 }
 x4::plain_struct!(Event { tick, thread, stage, on, marked, ready });
+
+/// A target kept until the step's orders are done.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Kept {
+    /// The craft's runtime ID.
+    pub craft: u64,
+    /// The runtime ID of the zone its target is counted in.
+    pub zone: u64,
+    /// The state bank X4 wrote it into.
+    pub bank: u32,
+    /// Nothing.
+    pub pad: u32,
+    /// The place and the one after it, as X4 wrote them.
+    pub target: [f32; 32],
+}
+x4::plain_struct!(Kept { craft, zone, bank, pad, target });

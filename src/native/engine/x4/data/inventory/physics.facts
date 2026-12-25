@@ -367,7 +367,8 @@ site build_lanes_wp_emplace2_site  0x8b3bce  kind=call  target=0x966d90  status=
 site build_lanes_wp_emplace3_site  0x8b3c9a  kind=call  target=0x966d90  status=proposed  -- call 98: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map lookup), group policy
 site make_real_call_move_site  0x8beac6  kind=call  target=0x8bfb40  status=proposed  -- e8 call of MakeRealShip (0x8bfb40 / 634655 0x8bfc60) inside Zone::Move mass-traffic pass 0x8be450 (spawn_rng)
 site make_real_call_direct_site  0x8bf416  kind=call  target=0x8bfb40  status=proposed  -- e8 call of MakeRealShip (0x8bfb40 / 634655 0x8bfc60) inside direct promotion helper 0x8bf300 (spawn_rng)
-global ship_cache  0x2f5f190  status=verified  -- reuse cache tree, macro to ship (comment only)
+global ship_cache  0x2f5f190  status=verified  -- reuse cache tree, macro to ship
+function ship_cache_clear  0x91d4f0  pin=0xf4  status=audited  -- the cache empty, a reference less for each ship (a universe ends)
 global lock  0x3949b28  status=audited  -- the lock of the mass traffic
 
 class mass_traffic_behavior

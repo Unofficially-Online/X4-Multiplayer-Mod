@@ -4,8 +4,8 @@
 //! (c_kept_*.h).
 use core::ffi::c_void;
 
-use x4::c::{Volatile, c_char, c_int, c_uint, flag};
 use crate::win_ffi::c_long;
+use x4::c::{Volatile, c_char, c_int, c_uint, flag};
 use x4::data::component;
 use x4::{Address, CText, Row};
 
@@ -36,6 +36,11 @@ pub fn is_class(component: Address, klass: u32) -> bool {
 /// Releases the reference in `*reference` (the kept C part's tz_release_ref: X4's or the tests').
 pub fn release_ref(reference: &mut i64) {
     release_c(reference);
+}
+
+/// Notes a zone in its sector for a created identity; false when nothing is recorded (C's created_note_zone).
+pub fn note_zone(zone: Address) -> bool {
+    note_zone_c(zone.as_c()) != 0
 }
 
 /// A runtime ID's world key and its class (C's world_identity_key; 0: none).
@@ -115,6 +120,11 @@ pub fn zone_at() -> ZoneFn {
 /// Arms 'live' (the kept C part's tz_live_arm: 1 armed, or the gate's active flag on a rerun).
 pub fn live_arm() -> i32 {
     live_arm_c()
+}
+
+/// Arms 'near' (the kept C part's tz_near_arm: 1 armed, or the gate's active flag on a rerun).
+pub fn near_arm() -> i32 {
+    near_arm_c()
 }
 
 /// A C pointer as an address.
@@ -198,6 +208,8 @@ x4::c_api! {
         tz_live_covered: u64 = STATE.live.covered;
         tz_live_kinds: u64 = STATE.live.kinds;
         tz_live_early: u64 = STATE.live.early;
+        tz_near: c_int = STATE.near.on;
+        tz_near_asks: Volatile<i64> = STATE.near.asks;
         tz_records: [Record; 4096] = STATE.record.entries;
         tz_record_lock: Volatile<c_long> = STATE.record.lock;
         tz_record: c_int = STATE.record.on;
@@ -209,6 +221,8 @@ x4::c_api! {
         tz_rec_unsynced: Volatile<i64> = STATE.record.unsynced;
         tz_rec_sweeps: Volatile<i64> = STATE.record.sweeps;
         tz_rec_timeout: Volatile<i64> = STATE.record.timeout;
+        tz_rec_named: Volatile<i64> = STATE.record.named;
+        tz_rec_nameless: Volatile<i64> = STATE.record.nameless;
         tz_timeout_tick: u64 = STATE.record.timeout_tick;
         tz_unsynced_stack: [u32; 10] = STATE.record.unsynced_stack;
         tz_unsynced_depth: c_uint = STATE.record.unsynced_depth;
@@ -283,15 +297,18 @@ x4::c_api! {
         lua_tempzone_order = lua_export::tempzone_order;
         lua_tempzone_record = lua_export::tempzone_record;
         lua_tempzone_live = lua_export::tempzone_live;
+        lua_tempzone_near = lua_export::tempzone_near;
         lua_tempzone_order_status = lua_export::tempzone_order_status;
         lua_tempzone_order_row = lua_export::tempzone_order_row;
     }
     imports {
         fn arm_c(mode: c_int) -> c_int = "tz_arm(mode, path_options)";
         fn live_arm_c() -> c_int = "tz_live_arm()";
+        fn near_arm_c() -> c_int = "tz_near_arm()";
         fn issued_c() -> u64 = "stats.issued";
         fn is_class_c(component: *mut u8, klass: c_uint) -> c_int = "tz_is_class(component, klass)";
         fn release_c(reference: *mut i64) = "tz_release_ref(reference)";
+        fn note_zone_c(zone: *mut u8) -> c_int = "created_note_zone(zone)";
         fn key_c(runtime: u64, klass: *mut c_uint) -> u64 = "world_identity_key(runtime, klass)";
         fn thread_name_c(thread: c_uint) -> *const c_char = "path_thread_name(thread)";
         fn waits_c(waits: *mut i64, max_us: *mut i64) = "tz_record_platform_waits(waits, max_us)";

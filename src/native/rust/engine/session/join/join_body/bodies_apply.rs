@@ -11,7 +11,7 @@ use super::bodies_find::find_body;
 use super::bodies_read::read_body;
 use super::c_api::{Tables, object_of, rid_body_add, rid_body_clear, row_missing, row_motion, row_written};
 use super::state::STATE;
-use super::types::BodyRecord;
+use super::types::{BODIES_MADE, BodyRecord};
 
 /// A body the joiner has not made yet: its object named for the ID allocator when the switch is on (counted).
 pub fn apply_make(object: Address) {
@@ -31,7 +31,9 @@ pub fn apply_bodies(session: Tables, mine: Tables) {
         let found = if object.is_null() { None } else { find_body(object, r.which) };
         let Some(found) = found else {
             STATE.missing.bump();
-            apply_make(object);
+            if r.which < BODIES_MADE {
+                apply_make(object);
+            }
             row_missing(&mut rows, r.portable, r.which);
             continue;
         };

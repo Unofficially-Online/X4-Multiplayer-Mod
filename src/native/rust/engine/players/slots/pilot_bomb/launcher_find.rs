@@ -30,7 +30,11 @@ pub fn slot_of(launcher: Address) -> u32 {
     }
     for k in 1..=PLAYER_SLOTS as u32 {
         let object = c_api::slot_object(k - 1);
-        if !object.is_null() && c_api::slot_dead(k - 1) == 0 && c_api::fire_under(launcher, object) != 0 {
+        if !object.is_null()
+            && c_api::slot_dead(k - 1) == 0
+            && c_api::fire_under(launcher, object) != 0
+            && c_api::ship_given(k, object) == 0
+        {
             return k;
         }
     }

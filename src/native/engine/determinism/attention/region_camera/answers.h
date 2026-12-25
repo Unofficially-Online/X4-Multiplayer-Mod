@@ -112,7 +112,7 @@ static void **rc_controllable_b(void *unused, void **out) {
     return rc_controllable(5, unused, out);
 }
 static volatile LONG64 rc_effect_policy_own, rc_effect_policy_standin, rc_effect_policy_near,
-        rc_effect_policy_first;
+        rc_effect_policy_first, rc_effect_policy_gone;
 static void *(*rc_effect_native)(void *, void *, double, void *); /* tests: in place of 0x9fcb90 */
 static void (*rc_get_offset_native)(void *, void *, double, void *); /* tests: in place of 0x97a300 */
 static int rc_effect_own_ship(unsigned char *owner) {
@@ -200,6 +200,20 @@ static int rc_effect_nearest(void *out, const unsigned char *frame, unsigned cha
     }
     return 1;
 }
+/* The player's object that the stand-in `camera` hangs on has gone since the players were latched for this
+ * step: X4 must not be asked for its place. */
+static int rc_effect_anchor_gone(const unsigned char *camera) {
+    unsigned char *anchor = NULL;
+    read_local(camera + 0x770, &anchor, 8);
+    for (unsigned i = 0; anchor && i < view_count && i < VIEW_MAX; i++) {
+        uint64_t pid = 0;
+        if (x4_component_pointer(view_points[i]) == (void *)anchor &&
+            (!read_local(anchor + 8, &pid, 8) || pid != view_ids[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
 static void *rc_effect_camera(void *unused, void *out, unsigned char *frame, unsigned char *owner) {
     InterlockedIncrement64(&rc_stub_calls[RC_EFFECT_CAMERA_CALL]);
     double time = 0; /* X4 asks for the effect's time, and seen from its owner */
@@ -219,6 +233,13 @@ static void *rc_effect_camera(void *unused, void *out, unsigned char *frame, uns
         void *camera = k == 1  ? rc_standin(rc_manager2_camera())
                        : k > 1 ? rc_standin(rc_k_manager_camera((unsigned)k))
                                : NULL;
+        const void *asked = camera ? camera : rc_standin(rc_manager_camera()); /* X4 itself reads stand-in 0 */
+        if (asked && rc_effect_anchor_gone(asked)) { /* as if everybody were too far, on every PC */
+            static const float unseen[4] = {1e18f, 1e18f, 1e18f, 0};
+            memcpy(out, unseen, 16);
+            InterlockedIncrement64(&rc_effect_policy_gone);
+            return out;
+        }
         if (camera) {
             __attribute__((aligned(16))) unsigned char posrot[0x40];
             memset(posrot, 0, 0x10);
@@ -271,6 +292,23 @@ static void *rc_scene_active8(void) {
     void *camera = rc_standin(rc_manager2_camera());
     return camera ? camera : ((void *(*)(void))(void *)(X4P(rc_calls[8].target)))();
 }
+/* Call 8's entry. X4's function writes rax alone, and X4 counts on it: it holds the player's own camera in rcx across the
+ * call and compares the answer with it. */
+static void *const rc_active8_keep[1] __attribute__((used)) = {(void *)rc_scene_active8};
+__asm__(".text\n.p2align 4\n.def rc_active8_entry; .scl 3; .type 32; .endef\n"
+        ".seh_proc rc_active8_entry\nrc_active8_entry:\n"
+        " subq $0xb8,%rsp\n .seh_stackalloc 0xb8\n .seh_endprologue\n"
+        " movaps %xmm0,0x20(%rsp)\n movaps %xmm1,0x30(%rsp)\n movaps %xmm2,0x40(%rsp)\n"
+        " movaps %xmm3,0x50(%rsp)\n movaps %xmm4,0x60(%rsp)\n movaps %xmm5,0x70(%rsp)\n"
+        " movq %rcx,0x80(%rsp)\n movq %rdx,0x88(%rsp)\n movq %r8,0x90(%rsp)\n"
+        " movq %r9,0x98(%rsp)\n movq %r10,0xa0(%rsp)\n movq %r11,0xa8(%rsp)\n"
+        " call *rc_active8_keep(%rip)\n"
+        " movaps 0x20(%rsp),%xmm0\n movaps 0x30(%rsp),%xmm1\n movaps 0x40(%rsp),%xmm2\n"
+        " movaps 0x50(%rsp),%xmm3\n movaps 0x60(%rsp),%xmm4\n movaps 0x70(%rsp),%xmm5\n"
+        " movq 0x80(%rsp),%rcx\n movq 0x88(%rsp),%rdx\n movq 0x90(%rsp),%r8\n"
+        " movq 0x98(%rsp),%r9\n movq 0xa0(%rsp),%r10\n movq 0xa8(%rsp),%r11\n"
+        " addq $0xb8,%rsp\n ret\n.seh_endproc\n");
+extern char rc_active8_entry[];
 static void **rc_scene_sector9(void *unused, void **out) {
     return rc_scene_ancestor(9, unused, out, &rc_vp2_sector);
 }

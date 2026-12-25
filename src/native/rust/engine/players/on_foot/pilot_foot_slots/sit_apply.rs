@@ -46,7 +46,13 @@ fn sit_elsewhere(k: u32, position: i32) -> Option<bool> {
         }
     }
     if here.is_null() {
-        return None;
+        // The ship they flew last, given to another player since: its chair is its new owner's to give.
+        if c_api::ship_given(k, c_api::slot_ship(k)) == 0 {
+            return None;
+        }
+        bump(&walk.ignored);
+        bump(&STATE.foreign);
+        return Some(true);
     }
     let id = if c_api::death_armed() != 0 && may_sit(k, here) {
         here.offset(component::RUNTIME_ID.offset).read::<u64>()

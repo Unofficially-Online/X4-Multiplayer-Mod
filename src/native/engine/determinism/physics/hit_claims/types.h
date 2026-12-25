@@ -50,15 +50,26 @@ typedef struct {
 
 /* ---- Hit claims ---- */
 
+/* A hits section is a lot: how many hits, how many ships and parts they name and the tick of the oldest (HEAD), then each
+ * of these once, then the hits, which say which of them they mean and how many ticks after the oldest they were seen. */
+#define HIT_LOT_VERSION 2u
+#define HIT_LOT_HEAD 4u
+#define HIT_LOT_TARGET 8u
+#define HIT_LOT_CLAIM 16u
+#define HIT_LOT_SPREAD 31u /* ticks between the oldest and the newest hit of a lot, above HIT_WINDOW */
+#define HIT_LOT_BYTES(targets, claims) \
+    (HIT_LOT_HEAD + (size_t)(targets) * HIT_LOT_TARGET + (size_t)(claims) * HIT_LOT_CLAIM)
+#define HIT_CLAIMS_MAX 14u /* a whole blob on one ship */
+/* The first form, read only (recorded games have it): a count, then each hit with everything it says. */
 #define HIT_CLAIM_BYTES 26u
 #define HIT_CLAIM_VERSION 1u
-#define HIT_CLAIMS_MAX 8u
+#define HIT_CLAIMS_OLD_MAX 8u
 #define HIT_INCOMING 1u
 #define HIT_OUTGOING 2u
-#define HIT_WINDOW 8u
+#define HIT_WINDOW 24u
 #define HIT_RING 64u
 #define HIT_SLOTS 8u
-#define HIT_STAGED_MAX 64u
+#define HIT_STAGED_MAX 112u /* HIT_SLOTS * HIT_CLAIMS_MAX: what comes in at one tick */
 #define HIT_CONSUMED_CAP 4096u
 #define HIT_POINT_UNIT_MM 125
 #define HIT_TOLERANCE_MM 10000 /* 10 m: prediction error plus shape extent */

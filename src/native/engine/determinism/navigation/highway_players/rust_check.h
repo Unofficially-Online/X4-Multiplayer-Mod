@@ -33,6 +33,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_stale), volatile int6
 _Static_assert(_Generic(&(hwp_stale), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hwp_stale: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_shared), volatile int64_t), "c_api.rs state hwp_shared: not the C type");
 _Static_assert(_Generic(&(hwp_shared), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hwp_shared: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hwp_takes), volatile int64_t), "c_api.rs state hwp_takes: not the C type");
+_Static_assert(_Generic(&(hwp_takes), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hwp_takes: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hwp_freed), volatile int64_t), "c_api.rs state hwp_freed: not the C type");
+_Static_assert(_Generic(&(hwp_freed), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hwp_freed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hwp_left), volatile int64_t), "c_api.rs state hwp_left: not the C type");
+_Static_assert(_Generic(&(hwp_left), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hwp_left: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_fn), hwp_fns), "c_api.rs state hwp_fn: not the C type");
 _Static_assert(_Generic(&(hwp_fn), volatile hwp_fns *: 1, default: 0) == 0, "c_api.rs state hwp_fn: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_slot_ship), uint8_t *(*)(unsigned)), "c_api.rs state hwp_slot_ship: not the C type");
@@ -56,6 +62,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_rule_13), uint64_t (v
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_rule_14), uint64_t (void *a, uint64_t id)), "c_api.rs function hwp_rule_14: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_record_add), int (uint8_t *highway, uint8_t *ship)), "c_api.rs function hwp_record_add: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_record_of), uint8_t *(const uint8_t *highway)), "c_api.rs function hwp_record_of: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hwp_take_begin), int (unsigned k, uint8_t *ship)), "c_api.rs function hwp_take_begin: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hwp_take_end), void (void)), "c_api.rs function hwp_take_end: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hwp_status), int (char *out, size_t capacity)), "c_api.rs function hwp_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_highway_players), int(lua_State *)), "c_api.rs lua lua_highway_players: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_highway_players_status), int(lua_State *)), "c_api.rs lua lua_highway_players_status: not a Lua method");

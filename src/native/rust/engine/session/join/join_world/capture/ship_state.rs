@@ -1,6 +1,8 @@
 //! Shield recharge groups, ship words and the reference counts left by a load.
 //! A docked child's group can first appear several ticks after admission.
 
+use core::cmp::Ordering;
+
 use x4::Address;
 use x4::data::shield_group::proposed as group;
 use x4::image;
@@ -361,14 +363,15 @@ fn session_waiting(s: Tables, portable: u64) -> u32 {
     events[first..].iter().take_while(|r| r.portable == portable).filter(|r| r.flags == 0).count() as u32
 }
 
-/// Lower an excess of at most four references, counted without those of the waiting events on either side: a load
-/// posts some of its own, and they go behind this, when due or by EVQT.
+/// Compare the counts, without the references of the waiting events on either side: a load posts some of its own.
+/// Nothing is written: a count belongs to one PC, and one lowered under a holder of this PC's own deletes the
+/// object when that holder lets go (C33).
 pub fn admit_rcnt(s: Tables, mine: Tables) {
     for counter in [
         &c_api::rcnt_missing,
         &c_api::rcnt_kept,
         &c_api::rcnt_equal,
-        &c_api::rcnt_lowered,
+        &c_api::rcnt_higher,
         &c_api::rcnt_held_refs,
         &c_api::rcnt_held_objects,
         &c_api::rcnt_event_refs,
@@ -394,7 +397,7 @@ pub fn admit_rcnt(s: Tables, mine: Tables) {
         let waiting = waiting_events(o).unwrap_or(u32::MAX);
         let theirs = session_waiting(s, r.portable);
         let (Some(own), Some(want)) = (own.checked_sub(waiting), r.count.checked_sub(theirs)) else {
-            add(&c_api::rcnt_kept); // the events alone hold more, or the queue is not known: nothing is touched
+            add(&c_api::rcnt_kept); // the events alone hold more, or the queue is not known
             continue;
         };
         if waiting > theirs {
@@ -405,14 +408,11 @@ pub fn admit_rcnt(s: Tables, mine: Tables) {
         if want == 0 {
             add(&c_api::rcnt_event_alone);
         }
-        match own.checked_sub(want) {
-            Some(0) => add(&c_api::rcnt_equal),
-            // never down to the events' alone: EVQT removes before it posts, and the count would pass 0
-            Some(excess @ 1..=4) if want != 0 => {
-                c_api::lower_refs(o.offset(REF_COUNT), excess);
-                add(&c_api::rcnt_lowered);
-            }
-            _ => add(&c_api::rcnt_kept),
-        }
+        // never written: what is more here is a holder of this PC's own, or a reference no part gave back
+        add(match own.cmp(&want) {
+            Ordering::Equal => &c_api::rcnt_equal,
+            Ordering::Greater => &c_api::rcnt_higher,
+            Ordering::Less => &c_api::rcnt_kept,
+        });
     }
 }

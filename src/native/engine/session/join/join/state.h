@@ -93,7 +93,7 @@ static struct {
             flight_shape, flight_alloc, flight_word;
     /* version 6 (session/join/join_world.h join_admit_agent): per field, the records whose field differed
      * (JOIN_AGENT_FIELDS order) */
-    uint64_t agent_applied, agent_fixed, agent_missing, agent_shape, agent_state, agent_field[32];
+    uint64_t agent_applied, agent_fixed, agent_missing, agent_shape, agent_state, agent_field[39];
     /* version 7 (session/join/join_world.h join_admit_route): */
     uint64_t route_applied, route_rebuilt, route_fixed, route_missing, route_other, route_unmapped,
             route_shape;

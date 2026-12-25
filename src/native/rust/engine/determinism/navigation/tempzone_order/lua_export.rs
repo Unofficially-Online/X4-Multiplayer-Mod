@@ -1,9 +1,9 @@
-//! gate.tempzone_order, gate.tempzone_record, gate.tempzone_live, gate.tempzone_order_status and
-//! gate.tempzone_order_row (the session's arming and the probes call them on the UI thread).
+//! gate.tempzone_order, gate.tempzone_record, gate.tempzone_live, gate.tempzone_near,
+//! gate.tempzone_order_status and gate.tempzone_order_row (the session's arming and the probes call them on the UI thread).
 use x4::gate;
 use x4::lua::Lua;
 
-use super::c_api::{arm, live_arm, record_arm};
+use super::c_api::{arm, live_arm, near_arm, record_arm};
 use super::rows_write::row;
 use super::status_write::status_write;
 use super::types::{MODE_OBSERVE, MODE_OFF, MODE_ORDER};
@@ -30,6 +30,13 @@ pub fn tempzone_record(lua: &mut Lua) -> i32 {
 /// gate.tempzone_live(): native_gate_tempzone_live, right after gate.tempzone_order('order').
 pub fn tempzone_live(lua: &mut Lua) -> i32 {
     let armed = live_arm();
+    lua.push_number(f64::from(armed));
+    1
+}
+
+/// gate.tempzone_near(): native_gate_tempzone_near, right after gate.tempzone_order('order').
+pub fn tempzone_near(lua: &mut Lua) -> i32 {
+    let armed = near_arm();
     lua.push_number(f64::from(armed));
     1
 }

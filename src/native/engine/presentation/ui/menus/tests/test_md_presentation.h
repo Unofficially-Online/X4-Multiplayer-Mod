@@ -24,6 +24,9 @@ TEST_MDP_STOCK(9)
 TEST_MDP_STOCK(10)
 TEST_MDP_STOCK(11)
 TEST_MDP_STOCK(12)
+TEST_MDP_STOCK(13)
+TEST_MDP_STOCK(14)
+TEST_MDP_STOCK(15)
 static unsigned char test_mdp_cancel(void *manager, unsigned char force) {
     assert(!force);
     tmdp.cancelled = manager;
@@ -34,7 +37,8 @@ static void test_md_presentation(void) {
     static const mdp_fn stock[MDP_ACTIONS] = {
             test_mdp_stock_0,  test_mdp_stock_1,  test_mdp_stock_2, test_mdp_stock_3, test_mdp_stock_4,
             test_mdp_stock_5,  test_mdp_stock_6,  test_mdp_stock_7, test_mdp_stock_8, test_mdp_stock_9,
-            test_mdp_stock_10, test_mdp_stock_11, test_mdp_stock_12};
+            test_mdp_stock_10, test_mdp_stock_11, test_mdp_stock_12, test_mdp_stock_13, test_mdp_stock_14,
+            test_mdp_stock_15};
     const uint64_t issued_was = stats.issued;
     const DWORD ui_was = ui_thread;
     const uint32_t active_was = stats.active, slot_was = stats.slot;
@@ -155,9 +159,23 @@ static void test_md_presentation(void) {
     stats.slot = 1;
     {
         char status[512];
-        assert(mdp_status(status, sizeof(status)) > 0 && strstr(status, "armed=1 installed=13/13 ") &&
+        assert(mdp_status(status, sizeof(status)) > 0 && strstr(status, "armed=1 installed=16/16 ") &&
                strstr(status, "skipped=5 menu=0:0:0 ") && strstr(status, " notify=1"));
     }
+    /* A live stream of slot 2 (md/cinematiccamera.xml in its owned frame): its banner, the banner's end
+     * and the scene change's muffled sound run on client 2 alone; client 1 keeps its own screen and sound. */
+    for (unsigned i = 13; i < MDP_ACTIONS; i++) {
+        static const char *const names[] = {"show_overlay_text", "remove_overlay_text", "muffle_sound"};
+        assert(!strcmp(mdp_actions[i].name, names[i - 13]));
+        stats.slot = 1;
+        mdp_wrappers[i](NULL, NULL, NULL);
+        assert(tmdp.ran[i] == 1 && mdp_skips[i] == 1);
+        stats.slot = 2;
+        mdp_wrappers[i](NULL, NULL, NULL);
+        assert(tmdp.ran[i] == 2 && mdp_skips[i] == 1);
+        mdp_skips[i] = 0; /* the counts below are the earlier rows' */
+    }
+    stats.slot = 1;
     /* open_menu and a running conversation (the menu rule; the zero image has no pins, so it is switched on by hand): the
      * cancel X4's open_menu makes is decided alike on every client from the conversation's owner and the cue's slot. */
     {

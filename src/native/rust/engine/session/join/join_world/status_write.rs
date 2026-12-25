@@ -6,7 +6,7 @@ use x4::Row;
 use x4::c::cstr;
 
 use super::c_api;
-use super::records::{AGENT_FLAG_COUNT, AGENT_VALUES, AgentRecord};
+use super::records::{AGENT_FLAG_COUNT, AGENT_MADE, AGENT_VALUES, AgentRecord};
 
 /// The capture's timed parts C keeps (C's JCW_MAX, capture/walk.h).
 pub const JCW_MAX: usize = 96;
@@ -15,7 +15,9 @@ const JCW_SHOWN: usize = 8;
 /// The NAV fields counted per field (C's JOIN_NAVF_COUNT, admit/nav.h).
 pub const NAVF_COUNT: u32 = 10;
 /// The AGENT fields counted per field (C's JOIN_AGENT_FIELDS, flight_1.h).
-pub const AGENT_FIELDS: u32 = (AGENT_VALUES + AGENT_FLAG_COUNT + 4) as u32;
+pub const AGENT_FIELDS: u32 = (AGENT_MADE_FIELD + AGENT_MADE) as u32;
+/// The first of the limits of its making.
+pub const AGENT_MADE_FIELD: usize = AGENT_VALUES + AGENT_FLAG_COUNT + 5;
 /// The level fixes attn_high keeps (C's JOIN_ATTN_HIGH_IDS, admit/attention.h).
 pub const ATTN_IDS: u32 = 8;
 /// The room attn_high keeps free before another entry (C's `at + 40 < cap`).
@@ -173,7 +175,8 @@ pub fn attn_high(out: &mut [u8]) {
     }
 }
 
-/// join_agent_field: field `f` of an AGENT record as a number (values, then flag bytes, then the four counts).
+/// join_agent_field: field `f` of an AGENT record as a number (values, flag bytes, the five counts, the limits of
+/// its making).
 pub fn agent_field(r: &AgentRecord, f: u32) -> u32 {
     let f = f as usize;
     if f < AGENT_VALUES {
@@ -182,6 +185,9 @@ pub fn agent_field(r: &AgentRecord, f: u32) -> u32 {
     if f < AGENT_VALUES + AGENT_FLAG_COUNT {
         return u32::from(r.flag[f - AGENT_VALUES]);
     }
-    let counts = [r.waypoints, r.pending, r.members, r.formation];
-    u32::from(counts[f - AGENT_VALUES - AGENT_FLAG_COUNT])
+    if f >= AGENT_MADE_FIELD {
+        return r.made[f - AGENT_MADE_FIELD];
+    }
+    let counts = [r.waypoints, r.pending, r.members, r.formation].map(u32::from);
+    counts.get(f - AGENT_VALUES - AGENT_FLAG_COUNT).copied().unwrap_or(r.waited)
 }

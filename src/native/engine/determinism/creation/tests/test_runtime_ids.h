@@ -1476,7 +1476,14 @@ static uint64_t test_rid_first_session(test_rid_process *a, test_rid_process *b,
     test_rid_load(a, old, 0, 1200000, keep_a, 512);
     return fresh;
 }
+static void *test_rid_freed_bank;
+static void test_rid_freed(void *bank) {
+    test_rid_freed_bank = bank;
+}
 static void test_rid_finish_reuse(test_rid_process *a, test_rid_process *b, unsigned char *saved_map) {
+    while (rid_spare_take()) { /* a test map's own bank */
+    }
+    rid_spare_back = 0;
     InterlockedExchange(&rid_active, 0);
     rid_remove_native = NULL;
     rid_again_on = 0;
@@ -1660,6 +1667,8 @@ static void test_runtime_ids_again_evict(void) {
         const rid_counts_t y = rid_counts(a.map);
         assert(!memcmp(&x, &y, sizeof(x)));
     }
+    void *second_bank = NULL;
+    memcpy(&second_bank, a.map + RID_F_BLOCKS + 8u, 8);
     rid_again_evict = 1;
     assert(rid_apply(a.map, 0x10000) && rid_again_used == 4 && rid_again_evicted == 4 &&
            *(uint32_t *)(a.map + RID_F_LIVE) == live - 4u && !strcmp(rid_stage, "set"));
@@ -1669,8 +1678,13 @@ static void test_runtime_ids_again_evict(void) {
     {
         char s[1024];
         assert(rid_status(s, sizeof(s)) && strstr(s, "again=1/low:") &&
-               strstr(s, "/used:4/kept:1/evicted:4"));
+               strstr(s, "/used:4/kept:1/evicted:4/back:0"));
     }
+    /* The detached second bank goes back to X4's heap once. */
+    rid_free_native = test_rid_freed;
+    rid_spares_free();
+    assert(test_rid_freed_bank == second_bank && rid_spare_back == 1 && !rid_spare_take());
+    rid_free_native = NULL;
     a.blocks = 1;
     InterlockedExchange(&rid_active, 1);
     rid_below_base = 0;

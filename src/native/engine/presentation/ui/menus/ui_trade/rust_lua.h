@@ -33,6 +33,10 @@ int x4uitrade_lua_ui_trade_company(lua_State *L);
 static int lua_ui_trade_company(lua_State *L) {
     return x4uitrade_lua_ui_trade_company(L);
 }
+int x4uitrade_lua_ui_trade_given(lua_State *L);
+static int lua_ui_trade_given(lua_State *L) {
+    return x4uitrade_lua_ui_trade_given(L);
+}
 int x4uitrade_lua_ui_trade_frame(lua_State *L);
 static int lua_ui_trade_frame(lua_State *L) {
     return x4uitrade_lua_ui_trade_frame(L);

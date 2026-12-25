@@ -130,6 +130,26 @@ fn low_heapish(q: u64) -> bool {
     q.to_le_bytes().iter().any(|&b| b > 1)
 }
 
+/// The first list of the first axis of each switched controller in a solver, and how many axes that has: X4 builds the same
+/// motion of three axes at +0x6a00, +0xb800 and +0x12cd0, and four of one axis at +0x3e0, +0x42e8, +0x105e0 and +0x17ad0.
+const LISTS_AT: [(usize, usize); 7] =
+    [(0x81c8, 3), (0xcfc8, 3), (0x14498, 3), (0xe28, 1), (0x4d30, 1), (0x11028, 1), (0x18518, 1)];
+
+/// The solver block's only addresses of other memory: the lists {begin, end, capacity} of its controllers (`LISTS_AT`), two an
+/// axis (C's join_solver_list_word).
+fn list_word(at: usize) -> bool {
+    let mut axes =
+        LISTS_AT.into_iter().flat_map(|(first, axes)| (0..axes).map(move |axis| first + axis * 0x4f0));
+    axes.any(|list| at.wrapping_sub(list) < 24 || at.wrapping_sub(list + 0x1b0) < 24)
+}
+
+/// Two small numbers (each below 64 Ki: a pair of turn counters) or packed flags (every byte 0 or 1) that read as
+/// an address above 4 GiB: (0, 1) is 0x100000000, and memory may lie there. Such a word outside the lists is the
+/// ship's state and rides as it is; marked, the joiner kept its own counters (C's join_solver_number).
+fn number(q: u64) -> bool {
+    (q & 0xffff_0000 == 0 && q >> 48 == 0) || q & 0xfefe_fefe_fefe_fefe == 0
+}
+
 /// A solver block into `r` (C's join_solver_fill): own / image pointers relative and listed, own addresses
 /// SOLVER_HEAP (Wine: below 4 GiB too); SOLVER_OVERFLOW, bytes raw past the list. False: unreadable.
 pub fn solver_fill(r: &mut SolverRecord, solver: Address) -> bool {
@@ -159,6 +179,10 @@ pub fn solver_fill(r: &mut SolverRecord, solver: Address) -> bool {
             continue;
         }
         let q = qword(&r.data, at) as u64;
+        if heapish(q) && number(q) && !list_word(at) {
+            at += 8;
+            continue;
+        }
         if (heapish(q) && c_api::mapped(q)) || (low && low_heapish(q) && c_api::mapped_low(q)) {
             r.data[at..at + 8].copy_from_slice(&SOLVER_HEAP.to_le_bytes());
             c_api::count_solver_mapped();

@@ -64,9 +64,14 @@ pub const FIRST_SEEN: usize = 1024;
 // ---- Notices ----
 
 /// The notice scripts (MPP_NOTICE_SCRIPTS).
-pub const NOTICE_SCRIPTS: usize = 3;
+pub const NOTICE_SCRIPTS: usize = 4;
 /// Their names (mpp_notice_names).
-pub const NOTICE_NAMES: [&[u8]; NOTICE_SCRIPTS] = [b"Notifications", b"NPC_UseCases", b"Modes"];
+pub const NOTICE_NAMES: [&[u8]; NOTICE_SCRIPTS] =
+    [b"Notifications", b"NPC_UseCases", b"Modes", b"CinematicCamera"];
+/// notice_script's answer for md CinematicCamera, the live stream (MPP_NOTICE_CAMERA).
+pub const NOTICE_CAMERA: u32 = 4;
+/// The cue that starts a stream (MPP_CAMERA_START).
+pub const CAMERA_START: &[u8] = b"CinematicCamera.CinematicCameraManager";
 /// The negative cache of scripts found not a notice script (mpp_notice_not's 64).
 pub const NOTICE_SEEN: usize = 64;
 /// MPP_NOTICE rows kept between two reads (MPP_NOTICE_ROWS).

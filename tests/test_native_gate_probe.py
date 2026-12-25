@@ -1753,13 +1753,20 @@ class SnapshotProbeTests(unittest.TestCase):
             self.assertTrue(any('tempzone order refused' in line for line in self.lua.globals().logs.values()),config)
 
     def test_tempzone_live_arms_after_tempzone_order_and_refuses_without_order_or_binding(self):
+        # The Windows gate's binding takes no argument; the Linux gate has none.
+        self.tempzone_part_arms_after_tempzone_order('live')
+
+    def test_tempzone_near_arms_after_tempzone_order_and_refuses_without_order_or_binding(self):
+        self.tempzone_part_arms_after_tempzone_order('near')
+
+    def tempzone_part_arms_after_tempzone_order(self, part):
         config = '''
           X4LAN_CONFIG.native_gate_world_identities=true
           X4LAN_CONFIG.native_gate_serial_pathing=true
           X4LAN_CONFIG.native_gate_path_determinism=3
           X4LAN_CONFIG.native_gate_travel_snapshot=true
           X4LAN_CONFIG.native_gate_tempzone_order=%s
-          X4LAN_CONFIG.native_gate_tempzone_live=true
+          X4LAN_CONFIG.native_gate_tempzone_PART=true
           local gate=package.loadlib('gate')()
           calls={}
           gate.path_determinism=function() return 1 end
@@ -1770,16 +1777,15 @@ class SnapshotProbeTests(unittest.TestCase):
           gate.tempzone_order_status=function() return 'mode=order installed=1 live=1' end
           gate.tempzone_order_row=function() return nil end
           %s
-        '''
-        # The Windows gate's binding takes no argument; the Linux gate has none.
-        binding = "gate.tempzone_live=function(...) assert(select('#',...)==0);calls[#calls+1]='live';return %s end"
+        '''.replace('PART', part)
+        binding = "gate.tempzone_PART=function(...) assert(select('#',...)==0);calls[#calls+1]='PART';return %s end".replace('PART', part)
         self.setUp()
         self.lua.execute(config % ("'order'", binding % '1'))
         self.lua.execute(SOURCE)
         self.lua.execute('update();update();update()')
-        self.assertEqual(list(self.lua.globals().calls.values()), ['order:order', 'live'])
+        self.assertEqual(list(self.lua.globals().calls.values()), ['order:order', part])
         self.assertEqual(self.lua.globals().loads, 1)
-        self.assertTrue(any('TEMPZONE_LIVE_ARMED' in line for line in self.lua.globals().logs.values()))
+        self.assertTrue(any('TEMPZONE_%s_ARMED' % part.upper() in line for line in self.lua.globals().logs.values()))
         for mode, gate_binding in (("'observe'", binding % '1'), ("'order'", ''), ("'order'", binding % '0')):
             with self.subTest(mode=mode, binding=gate_binding):
                 self.setUp()
@@ -1787,7 +1793,7 @@ class SnapshotProbeTests(unittest.TestCase):
                 self.lua.execute(SOURCE)
                 self.lua.execute('update();update();update()')
                 self.assertEqual(self.lua.globals().loads, 0)
-                self.assertTrue(any('tempzone live refused' in line for line in self.lua.globals().logs.values()))
+                self.assertTrue(any('tempzone %s refused' % part in line for line in self.lua.globals().logs.values()))
 
     def test_path_transforms_arm_before_loading_and_log_status_and_rows_every_admitted_tick(self):
         for mode in ('sim','observe'):

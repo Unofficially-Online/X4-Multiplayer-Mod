@@ -53,6 +53,7 @@ function get_camera_vector  0x3e3d80  pin=0  status=proposed  -- HighwayBooster'
 function cached_distance_sq_to_camera  0x3e40a0  pin=0  status=proposed  -- GetCachedDistanceSqToCamera (original target of call 21)
 function kill  0x3e51b0  pin=0  status=audited  -- U::Component::Kill (vfunc681, +0x1548)
 function kill_recursive  0x3e5240  pin=0  status=verified  -- U::Component::KillRecursive: unless the component's spare_on_kill (slot 641) answers true it marks the component dying and kills it and its descendants
+function release_hold  0x3e5680  pin=0x4b  status=audited  -- a hold (+0xd4) less; the last one of an object without a parent that is alive ends it: dying, Kill with 13
 function ui_association_set_target  0x3e73f0  pin=0  status=proposed  -- target set (association, offset, flag); pinned, 355 bytes
 function ui_association_clear_target  0x3e7560  pin=0  status=proposed  -- target clear (association); pinned, 288 bytes
 function start_sounds  0x3e7ee0  pin=0  status=proposed  -- the start's call into the sound code (comment only)
@@ -148,6 +149,7 @@ slot action_container  615  status=verified  -- vtable +0x1338: the component's 
 slot can_contain  616  status=verified  -- predicate (watch)
 slot spare_on_kill  641  status=verified  -- vtable +0x1408 (slot 641): spare this component from KillRecursive (1 = return at once)
 slot own_transform  648  status=verified  -- a link's own transform (slot at +0x1440)
+slot own_box  661  status=verified  -- its own box: half sizes, centre at +0x10, radius at +0x20
 slot get_bounds  662  status=verified  -- slot 662: the component's bounds getter
 slot bounds  664  status=verified  -- vfunc at +0x14c0: a component's bounds (the gather; the watch's stub calls it)
 slot move  674  status=verified  -- UIF_HOLOMAP_SLOT: slot 674, a component's Move (the holomap's is checked to be 0xe18f30)

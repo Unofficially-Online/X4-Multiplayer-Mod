@@ -150,6 +150,7 @@ field sub_cues  0x190  status=audited  -- sub-cues by slot {begin, end, capacity
 field created_instances  0x1a8  status=verified  -- the root instances it created, in saved order
 field activation  0x1f8  status=audited  -- the activation time (double)
 field block  0x200  status=audited  -- block (u32)
+field waiting_cues  0x280  status=verified  -- the cues waiting for its events, {cue, event ID} pairs {begin, end, capacity}; walked by raise_cue_event
 const check_conditions_size  0x2c8  status=proposed  -- pinned bytes of cue_check_conditions
 const resume_after_load_size  0x2cc  status=proposed  -- pinned bytes of cue_resume_after_load
 const create_instance_size  0x389  status=proposed  -- pinned bytes of cue_create_instance

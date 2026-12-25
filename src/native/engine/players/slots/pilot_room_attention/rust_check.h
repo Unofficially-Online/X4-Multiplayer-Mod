@@ -11,6 +11,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(prat_raised), volatile in
 _Static_assert(_Generic(&(prat_raised), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state prat_raised: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(prat_raised_first), volatile int64_t), "c_api.rs state prat_raised_first: not the C type");
 _Static_assert(_Generic(&(prat_raised_first), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state prat_raised_first: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(prat_raised_bays), volatile int64_t), "c_api.rs state prat_raised_bays: not the C type");
+_Static_assert(_Generic(&(prat_raised_bays), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state prat_raised_bays: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(prat_recomputed), volatile int64_t), "c_api.rs state prat_recomputed: not the C type");
 _Static_assert(_Generic(&(prat_recomputed), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state prat_recomputed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ppat_on), int), "c_api.rs state ppat_on: not the C type");

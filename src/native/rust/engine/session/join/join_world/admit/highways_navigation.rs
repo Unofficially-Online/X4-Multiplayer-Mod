@@ -242,7 +242,8 @@ impl Changes {
         }
     }
 
-    /// Apply the cursor against the joiner's selectors and leave the due time of an off probe alone.
+    /// Apply the cursor against the joiner's selectors and leave the due time of a probe alone that is off or was never
+    /// asked yet (`nav_capture`).
     fn controller(&mut self, r: &NavRecord, links: &NavLinks) {
         let controller = Address::new(links.controller);
         let commands = Address::new(links.commands);
@@ -255,7 +256,7 @@ impl Changes {
         self.write(REFRESH, controller.offset(NAV_REFRESH), &r.refresh.to_le_bytes());
         self.write(PARAMS, controller.offset(NAV_PARAMS_DUE), &r.params_due.to_le_bytes());
         self.write(PARAMS, controller.offset(NAV_PARAMS_ON), &[r.params_on]);
-        if r.probe_on != 0 {
+        if r.probe_on != 0 && r.probe_due != 0 {
             self.write(PROBE, commands.offset(NAV_PROBE_DUE), &r.probe_due.to_le_bytes());
         }
         self.write(PROBE, commands.offset(NAV_PROBE_ON), &[r.probe_on]);

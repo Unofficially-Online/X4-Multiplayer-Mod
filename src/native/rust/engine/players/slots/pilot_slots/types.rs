@@ -2,9 +2,11 @@
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS; the Rust name differs, FAQ S30).
 pub const PLAYER_SLOTS: u32 = 8;
-/// The steps that build P_k whose runtime ID ranges a joiner replays: construct (take-2), seat and body
+/// The steps that build P_k whose runtime IDs a joiner replays: construct (take-2), seat and body
 /// connect (take-1) (C's PJOIN_STEPS).
 pub const STEPS: u32 = 3;
+/// Runtime IDs of one step at most (C's PJOIN_TOOK_MAX).
+pub const TOOK_MAX: usize = 32;
 /// The construction's step: P_k from X4's factory at take-2 (C's PJOIN_CONSTRUCT).
 pub const STEP_CONSTRUCT: u32 = 0;
 /// The seat's step: slot k seated at take-1 (C's PJOIN_SEAT).

@@ -61,3 +61,14 @@ typedef struct {
     uint64_t zone, mask;
     uint32_t count;
 } tp_active_rec;
+
+/* ---- A target kept until the step's orders are done (settle.h) ---- */
+
+#define TP_AGENT_ZONE 0xef8u /* the pathing agent: the runtime ID of the zone it counts in */
+#define TP_BANK_TARGET 0xd0u /* a state bank: the two targets 0x6e59b0 writes, 64 bytes each */
+#define TP_KEPT 512u
+typedef struct {
+    uint64_t craft, zone; /* runtime IDs: the craft, and the zone its target is counted in */
+    uint32_t bank, pad; /* the bank it was written into; nothing */
+    float target[32];
+} tp_kept_t;

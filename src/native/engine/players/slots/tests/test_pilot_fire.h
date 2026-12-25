@@ -342,6 +342,22 @@ static void test_pfire_both_triggers(void *zone) {
     pstk_fire_tick[1] = 0;
     pstk_fire_on[1] = pstk_fire2_on[1] = 0;
 }
+/* The owner of every ship in the test of a given one: player 1's company. */
+static unsigned char test_pfire_company[0x30];
+static void *test_pfire_owner(void *object) {
+    return object ? test_pfire_company : NULL;
+}
+static unsigned char *test_pfire_given_anchor; /* a tree of one faction, player 2's company */
+static unsigned char *test_pfire_anchor(void) {
+    return test_pfire_given_anchor;
+}
+static void test_pfire_faction(unsigned char *faction, const char *id) {
+    const uint64_t hash = fpres_hash(id), size = strlen(id), capacity = 15;
+    memcpy(faction + FPRES_F_HASH, &hash, 8);
+    memcpy(faction + FPRES_F_ID, id, size);
+    memcpy(faction + FPRES_F_ID + 0x10, &size, 8);
+    memcpy(faction + FPRES_F_ID + 0x18, &capacity, 8);
+}
 static void test_pilot_fire(void) {
     DWORD protection;
     assert(VirtualProtect(X4P(PFIRE_START), 16, PAGE_EXECUTE_READWRITE, &protection) &&
@@ -843,6 +859,165 @@ static void test_pilot_fire(void) {
         assert(pfire_status(status, sizeof(status)) && strstr(status, " follow=15/9 "));
         uirep_families = saved_families;
         pfire_follow_taken = pfire_follow_left = pfire_guns_lost = pfire_lease_waits = 0;
+        test_pfire_object_count = 0;
+        memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));
+        test_pfire_controller_count = 0;
+    }
+    /* A ship another player flew last: the one on foot keeps its guns until somebody sits down at the controls, then
+     * they are that player's alone, whichever of the two numbers is higher; the launchers too. The one on foot in a ship
+     * nobody flies, or whose new pilot sits at another post, keeps them. */
+    {
+        static const unsigned pairs[4][2] = {{3, 2}, {2, 3}, {1, 2}, {2, 8}}; /* on foot, at the controls */
+        const unsigned saved_families = uirep_families;
+        const int saved_both = pfire_both_on;
+        static pslot_slot saved_seats[PILOT_SLOTS + 1];
+        memcpy(saved_seats, pslots, sizeof(pslots));
+        pfire_yielded = 0;
+        for (unsigned t = 0; t < 4; t++) {
+            static unsigned char ship[0x800], other[0x800], gun[0x400], launcher[0x400], group[0x18];
+            static uint64_t id[1] = {0x5002};
+            const unsigned walker = pairs[t][0], pilot = pairs[t][1];
+            pfire_slot *const left = &pfire_slots[walker - 1], *const flies = &pfire_slots[pilot - 1];
+            unsigned char *a = (unsigned char *)id, *e = (unsigned char *)(id + 1), *g = group,
+                          *ge = group + 0x18, *c = NULL;
+            test_pfire_object_count = 0;
+            test_pfire_controller_count = 0;
+            memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));
+            test_pfire_object(ship, 0x5001, 0x7777, zone);
+            test_pfire_object(gun, 0x5002, PFIRE_WEAPON_VTABLE, ship);
+            test_pfire_object(launcher, 0x5003, PFIRE_LAUNCHER_VTABLE, ship);
+            test_pfire_object(other, 0x5004, 0x7777, zone);
+            memcpy(group, &a, 8);
+            memcpy(group + 8, &e, 8);
+            memcpy(ship + PFIRE_GROUPS, &g, 8);
+            memcpy(ship + PFIRE_GROUPS + 8, &ge, 8);
+            pfire_mode = PFIRE_RECORD;
+            pfire_both_on = 0;
+            uirep_families = UIREP_FAMILY_WEAPONS;
+            memset(pfire_slots, 0, sizeof(pfire_slots));
+            memset(pfire_missiles, 0, sizeof(pfire_missiles));
+            memset(pilot_slots, 0, sizeof(pilot_slots));
+            memset(pslots, 0, sizeof(pslots));
+            pilot_slot_count = 8;
+            pilot_start = 100;
+            pilot_stop = 200;
+            /* the walker left the ship, the pilot flies another one: the guns are held, at rest */
+            pilot_slots[walker - 1] = (pilot_slot){.saved = 0x71, .object = ship, .resolved = 1};
+            pilot_slots[pilot - 1] =
+                    (pilot_slot){.saved = 0x72, .object = other, .resolved = 1, .driving = 1};
+            pilot_slots[pilot - 1].record.buttons = 1;
+            pslots[walker].seated = pslots[walker].walking = 1;
+            pslots[walker].ship = ship;
+            pslots[pilot].seated = 1;
+            pslots[pilot].ship = other;
+            stats.issued = pilot_frame_tick = 100;
+            assert(pfire_before_release() && left->leased && left->count == 1 && !flies->leased &&
+                   pfire_yielded == 3 * t);
+            memcpy(&c, gun + PFIRE_CONTROLLER, 8);
+            assert(c && !c[PFIRE_FLAG]);
+            /* the pilot in the ship, but at another post: as before */
+            pilot_slots[pilot - 1].object = ship;
+            pslots[pilot].ship = ship;
+            pslots[pilot].at_post = 5;
+            stats.issued = pilot_frame_tick = 101;
+            assert(pfire_before_release() && left->leased && flies->leased && pfire_yielded == 3 * t);
+            /* at the controls: the guns are theirs in the same step, and shoot in every step from there on */
+            pslots[pilot].at_post = 0;
+            for (uint64_t step = 102; step < 106; step++) {
+                stats.issued = pilot_frame_tick = step;
+                assert(pfire_before_release() && !left->leased && !left->count && flies->leased &&
+                       flies->count == 1 && c[PFIRE_FLAG] == 1 && flies->guns[0].flag == 1 &&
+                       pfire_yielded == 3 * t + 1);
+            }
+            /* a trigger the walker still had set, and a launcher it still had at work, go with the lease */
+            *left = *flies;
+            pfire_missiles[walker - 1].count = 1;
+            pfire_missiles[walker - 1].shooting = 1;
+            pfire_missiles[walker - 1].launchers[0] = (pfire_gun){.object = launcher, .runtime = 0x5003};
+            const unsigned stops = test_pfire_stops;
+            stats.issued = pilot_frame_tick = 106;
+            assert(pfire_before_release() && !left->leased && !pfire_missiles[walker - 1].count &&
+                   test_pfire_stops == stops + 1 && c[PFIRE_FLAG] == 1 && pfire_yielded == 3 * t + 2);
+            pfire_both_on = 1;
+            uirep_families = UIREP_FAMILY_WEAPONS | UIREP_FAMILY_MISSILES;
+            pfire_missiles[walker - 1].count = 1;
+            pfire_missiles[walker - 1].launchers[0] = (pfire_gun){.object = launcher, .runtime = 0x5003};
+            stats.issued = pilot_frame_tick = 107;
+            assert(pfire_before_release() && !pfire_missiles[walker - 1].count &&
+                   test_pfire_stops == stops + 2 && c[PFIRE_FLAG] == 1 && pfire_yielded == 3 * t + 3);
+            pfire_both_on = 0;
+            uirep_families = UIREP_FAMILY_WEAPONS;
+            /* the pilot gets up as well: nobody flies it, both hold it at rest again, as before */
+            pslots[pilot].walking = 1;
+            pilot_slots[pilot - 1].driving = 0;
+            stats.issued = pilot_frame_tick = 108;
+            assert(pfire_before_release() && left->leased && flies->leased && !c[PFIRE_FLAG] &&
+                   pfire_yielded == 3 * t + 3);
+        }
+        static char status[4096];
+        assert(pfire_status(status, sizeof(status)) && strstr(status, " yielded=12 last_replaced="));
+        /* A ship player 2 gave to player 1, who flies it. While it counts as player 2's their trigger, at rest, is
+         * written over player 1's; given, its guns are player 1's alone, and they stay so when nobody flies it. */
+        {
+            static unsigned char ship[0x800], gun[0x400], group[0x18], anchor[0x30], node[0x60];
+            static uint64_t id[1] = {0x5012};
+            pfire_slot *const left = &pfire_slots[1], *const flies = &pfire_slots[0];
+            unsigned char *a = (unsigned char *)id, *e = (unsigned char *)(id + 1), *g = group,
+                          *ge = group + 0x18, *c = NULL, *n = node;
+            void *(*const owner_was)(void *) = uitrade_owner_fn;
+            unsigned char *(*const anchor_was)(void) = fpres_anchor_test;
+            test_pfire_object_count = 0;
+            test_pfire_controller_count = 0;
+            memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));
+            test_pfire_object(ship, 0x5011, 0x7777, zone);
+            test_pfire_object(gun, 0x5012, PFIRE_WEAPON_VTABLE, ship);
+            memcpy(group, &a, 8);
+            memcpy(group + 8, &e, 8);
+            memcpy(ship + PFIRE_GROUPS, &g, 8);
+            memcpy(ship + PFIRE_GROUPS + 8, &ge, 8);
+            test_pfire_faction(test_pfire_company, "player");
+            test_pfire_faction(node + FPRES_N_FACTION, "x4lan_player2");
+            memcpy(node + FPRES_N_KEY, node + FPRES_N_FACTION + FPRES_F_HASH, 8);
+            memcpy(anchor + FPRES_N_LEFT, &n, 8);
+            test_pfire_given_anchor = anchor;
+            memset(pfire_slots, 0, sizeof(pfire_slots));
+            memset(pfire_missiles, 0, sizeof(pfire_missiles));
+            memset(pilot_slots, 0, sizeof(pilot_slots));
+            memset(pslots, 0, sizeof(pslots));
+            pilot_slots[0] = (pilot_slot){.saved = 0x71, .object = ship, .resolved = 1, .driving = 1};
+            pilot_slots[0].record.buttons = 1;
+            pilot_slots[1] = (pilot_slot){.saved = 0x72, .object = ship, .resolved = 1};
+            pslots[2].seated = pslots[2].walking = 1;
+            pslots[2].ship = ship;
+            pfire_yielded = 0;
+            stats.issued = pilot_frame_tick = 110;
+            assert(pfire_before_release() && left->leased && flies->leased && !pfire_yielded);
+            memcpy(&c, gun + PFIRE_CONTROLLER, 8);
+            assert(c && !c[PFIRE_FLAG]);
+            uitrade_owner_fn = test_pfire_owner;
+            fpres_anchor_test = test_pfire_anchor;
+            assert(uitrade_company_keep(2, "x4lan_player2") == 1 && uitrade_ship_given(2, ship) == 1);
+            for (uint64_t step = 111; step < 114; step++) {
+                stats.issued = pilot_frame_tick = step;
+                assert(pfire_before_release() && !left->leased && !left->count && flies->leased &&
+                       flies->count == 1 && c[PFIRE_FLAG] == 1 && pfire_yielded == 1);
+            }
+            pilot_slots[0].driving = 0;
+            pilot_slots[0].record.buttons = 0;
+            stats.issued = pilot_frame_tick = 114;
+            assert(pfire_before_release() && !left->leased && !c[PFIRE_FLAG] && pfire_yielded == 1);
+            assert(uitrade_company_keep(2, "") == 1 && !uitrade_ship_given(2, ship));
+            uitrade_owner_fn = owner_was;
+            fpres_anchor_test = anchor_was;
+        }
+        memcpy(pslots, saved_seats, sizeof(pslots));
+        memset(pfire_slots, 0, sizeof(pfire_slots));
+        memset(pfire_missiles, 0, sizeof(pfire_missiles));
+        memset(pilot_slots, 0, sizeof(pilot_slots));
+        uirep_families = saved_families;
+        pfire_both_on = saved_both;
+        pfire_yielded = 0;
+        pfire_missile_stops = pfire_follow_taken = pfire_follow_left = pfire_guns_lost = pfire_lease_waits = 0;
         test_pfire_object_count = 0;
         memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));
         test_pfire_controller_count = 0;

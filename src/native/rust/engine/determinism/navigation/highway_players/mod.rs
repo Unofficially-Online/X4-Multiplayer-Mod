@@ -11,6 +11,7 @@ mod rules_resolve;
 mod ships_read;
 mod state;
 mod status_write;
+mod take_set;
 mod types;
 
 pub use state::STATE;

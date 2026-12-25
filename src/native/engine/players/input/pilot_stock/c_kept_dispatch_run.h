@@ -32,7 +32,7 @@ static void pstk_local_run_without(unsigned kind, unsigned char *map, int id, ui
  * (which writes X4's global walking bank even with FIRST_PERSON off); the walking part rides the replay. */
 static void pstk_dispatch_split(unsigned char *map, int id, uint32_t value) {
     if (!pfoot_split_now()) { /* no FIRST_PERSON context active: presentation only, never dirty PFOOT_BANK */
-        if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
+        if (pstk_engages(PSTK_RANGE, value) && !pstk_takes(PSTK_RANGE)) {
             InterlockedIncrement64(&pstk_local_unfocused);
             return;
         }
@@ -44,7 +44,7 @@ static void pstk_dispatch_split(unsigned char *map, int id, uint32_t value) {
         pstk_local_run_without(PSTK_RANGE, map, id, value, pfoot_handler_ptrs[1]);
         return;
     }
-    if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
+    if (pstk_engages(PSTK_RANGE, value) && !pstk_takes(PSTK_RANGE)) {
         InterlockedIncrement64(&pstk_local_unfocused); /* the camera's part: focus rule */
     } else {
         pstk_local_run_without(PSTK_RANGE, map, id, value, pfoot_handler_ptrs[1]);
@@ -58,7 +58,7 @@ static void pstk_dispatch_split(unsigned char *map, int id, uint32_t value) {
             InterlockedIncrement64(&pstk_dropped);
             return;
         }
-        if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
+        if (pstk_engages(PSTK_RANGE, value) && !pstk_takes(PSTK_RANGE)) {
             InterlockedIncrement64(&pstk_unfocused);
             return;
         }
@@ -126,7 +126,7 @@ static void pstk_axis_dispatch(int id, uint32_t value) {
         InterlockedIncrement64(&pstk_dropped);
         return;
     }
-    if (pstk_engages(PSTK_RANGE, value) && !pstk_focused()) {
+    if (pstk_engages(PSTK_RANGE, value) && !pstk_takes(PSTK_RANGE)) {
         InterlockedIncrement64(&pstk_unfocused);
         return;
     }
@@ -162,7 +162,7 @@ static void pstk_dispatch_record(unsigned kind, int id, uint32_t value) {
             value = pstk_throttle_record(value);
         }
     }
-    if (pstk_capturing && pstk_engages(kind, value) && !pstk_focused()) {
+    if (pstk_capturing && pstk_engages(kind, value) && !pstk_takes(kind)) {
         InterlockedIncrement64(&pstk_unfocused);
         return;
     }
@@ -197,10 +197,31 @@ static int pstk_wgroup_only(unsigned char *map, unsigned kind, int id) {
     }
     return 1;
 }
+/* The last key or button X4 handed over, taken or not, never which letter: a report tells 'nothing was pressed' from
+ * 'the key got lost' by it. In text mode X4 drops nearly every key before this (X4's window procedure). */
+static volatile LONG64 pstk_keys_handed;
+static uint64_t pstk_key_tick;
+static unsigned pstk_key_kind;
+static int pstk_key_id;
+static void pstk_key_note(unsigned kind, int id, uint32_t value) {
+    if (kind != PSTK_RANGE && pstk_engages(kind, value) && pnat_is_live()) {
+        pstk_key_tick = stats.issued;
+        pstk_key_kind = kind;
+        pstk_key_id = id;
+        InterlockedIncrement64(&pstk_keys_handed);
+    }
+}
+/* X4's text mode (ActivateDirectInput): a text field has the keyboard. */
+static int pstk_text_mode(void) {
+    unsigned char *input = NULL, is_on = 0;
+    return pnat_base && read_local(X4B(pnat_base, PNAT_INPUT), (void *)&input, 8) && input &&
+           read_local(input + 0x9065, &is_on, 1) && is_on;
+}
 /* A dispatch on this client: presentation ids run (a presenting client acts as its own slot's player), replay
  * ids are recorded (the capturing client) or dropped, refused ids are logged. map: the dispatcher's
  * argument. */
 static void pstk_dispatch(unsigned kind, unsigned char *map, int id, uint32_t value) {
+    pstk_key_note(kind, id, value);
     if (pstk_key_closed(kind, id) && pnat_is_live()) { /* a key this session closes */
         pnat_refuse(kind, id, 1);
         return;
@@ -220,7 +241,7 @@ static void pstk_dispatch(unsigned kind, unsigned char *map, int id, uint32_t va
     unsigned verdict =
             pnat_is_live() ? pstk_verdict_slot(kind, id, pstk_capturing ? pstk_capture_slot : 1) : PSTK_LOCAL;
     if (verdict == PSTK_LOCAL) {
-        if (pstk_engages(kind, value) && !pstk_focused()) { /* the focus rule; a release runs */
+        if (pstk_engages(kind, value) && !pstk_takes(kind)) { /* the focus rule; a release runs */
             InterlockedIncrement64(&pstk_local_unfocused);
             return;
         }

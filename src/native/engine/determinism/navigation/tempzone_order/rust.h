@@ -108,6 +108,10 @@ uint64_t *x4tzo_state_tz_live_kinds(void);
 #define tz_live_kinds (*x4tzo_state_tz_live_kinds())
 uint64_t *x4tzo_state_tz_live_early(void);
 #define tz_live_early (*x4tzo_state_tz_live_early())
+int *x4tzo_state_tz_near(void);
+#define tz_near (*x4tzo_state_tz_near())
+volatile int64_t *x4tzo_state_tz_near_asks(void);
+#define tz_near_asks (*x4tzo_state_tz_near_asks())
 tz_record_t (*x4tzo_state_tz_records(void))[4096];
 #define tz_records (*x4tzo_state_tz_records())
 volatile long *x4tzo_state_tz_record_lock(void);
@@ -130,6 +134,10 @@ volatile int64_t *x4tzo_state_tz_rec_sweeps(void);
 #define tz_rec_sweeps (*x4tzo_state_tz_rec_sweeps())
 volatile int64_t *x4tzo_state_tz_rec_timeout(void);
 #define tz_rec_timeout (*x4tzo_state_tz_rec_timeout())
+volatile int64_t *x4tzo_state_tz_rec_named(void);
+#define tz_rec_named (*x4tzo_state_tz_rec_named())
+volatile int64_t *x4tzo_state_tz_rec_nameless(void);
+#define tz_rec_nameless (*x4tzo_state_tz_rec_nameless())
 uint64_t *x4tzo_state_tz_timeout_tick(void);
 #define tz_timeout_tick (*x4tzo_state_tz_timeout_tick())
 uint32_t (*x4tzo_state_tz_unsynced_stack(void))[10];

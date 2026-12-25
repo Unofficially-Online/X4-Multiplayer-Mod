@@ -26,7 +26,9 @@ typedef int32_t (*prat_compute_fn)(void *room);
  * X4's; 0 a site holds anything else. */
 static int view_as_original(const unsigned char *base, unsigned rva, unsigned size, unsigned char *copy);
 typedef void (*prat_set_fn)(void *component, int level);
-/* U::Room, U::Cockpit, U::ControlRoom: every room class whose slot 703 is 0x76e520 and whose notifier is the
- * room's (U::DockingBay shares the compute, not the notifier, and holds no player). */
-static const uint32_t prat_vtables[] = {0x2b26a78u, 0x2aa0628u, 0x2a8adf8u};
+/* U::Room, U::Cockpit, U::ControlRoom, U::DockingBay: every room class whose slot 703 is 0x76e520. A
+ * landing pad is a room too: the transporter puts a player into the booth at its edge, and below inroom
+ * that booth has no floor (docs/native/history/pilot_room_attention.md, 25 Dec). */
+static const uint32_t prat_vtables[] = {0x2b26a78u, 0x2aa0628u, 0x2a8adf8u, 0x2ad9ca0u};
 #define PRAT_VTABLES (sizeof(prat_vtables) / sizeof(*prat_vtables))
+#define PRAT_BAY 3u /* the landing pad's place in the list */

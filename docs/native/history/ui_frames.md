@@ -81,3 +81,22 @@ menu; passes: extra-frame UI passes) and, per status window, the rates per secon
 
 Pins (at the first frame; a mismatch leaves the module off, why=pins): 0x8cd710, the holomap's Move 0xe18f30 and its
 vtable slot 674, the refill 0x9799f0.
+
+## 25 Dec: X4's map without its lists, the three rules for our own frames
+
+Players of 0.29.2: after the second to fourth opening of the map no menu was whole, and it stayed so until X4 was closed
+('Already displaying 21 tables', 8 of the 8 logs in which the map was opened four times or more; none in 0.26.5 to 0.29.0.3).
+X4 keeps two sets of ready-made menu parts, 21 tables for menus and 2 for its top bar alone, and gives a closed frame's
+tables back to the set in use at that moment. The name tags (new in 0.29.1) had a frame that asked for the small set.
+While the map was up it changed nothing; the map closed, the tags stayed behind as the only menu, X4 changed to the small set
+in that very picture, and the map's frames, whose closing is handled one after the other behind it, gave their tables to the
+small set for good. X4 has a guard against that, but it counts its frames from layer 1 on, and the tags stand on layer 0.
+Two PCs of one game with the same keys: tags on, tables lost; tags off, none.
+
+The cure in the scripts (`native_gate_chat.lua`, X4LAN_VIEW_REST; chat, tags and sync view ask it): none of our frames
+asks for the small set; one comes or goes only after 4 pictures in which X4 opened, closed or drew again nothing; one of
+ours at a time. A test with X4's own functions for frames and tables and random menus (48 games of 2,000 pictures, six orders of
+events): 0.29.2 loses tables in all 48, each rule alone still in some to all, the three together in none. The chat's empty
+frame that held the small set open on foot went with it: on foot the lines are a frame again. Beside a menu that takes
+clicks the tags are drawn anew twice a second at most (until 0.29.2 up to 30 times): X4 leaves out keys and clicks while a new frame waits.
+Sign: row MENU_STATE at=minute, `views=` (changes of X4's view) and `waits=` (how often one of ours waited).

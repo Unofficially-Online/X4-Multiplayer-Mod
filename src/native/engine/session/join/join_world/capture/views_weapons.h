@@ -322,6 +322,50 @@ static int join_gun_read(unsigned char *weapon, join_attk_rec *r, unsigned char 
     return 0;
 }
 
+#include "session/join/join_world/capture/missiles.h"
+#include "session/join/join_world/capture/gun_load.h"
+/* What a gun goes on from, and no save holds: the barrel of its last shot and that of the next one (0x7c6ed0 moves
+ * them on after each shot), that it has said it aims (0x81c580 says so once, to the gun and to its ship), and whether its
+ * joints are back in place. After a load a gun with several barrels fires from the first, and a gun that aims says so
+ * again. A gun that has just lost its target turns its joints back a little in every step until they are (0x81c7a0,
+ * 0x756a80); a load has them in place, so the joiner's gun stood still where the session's was at T (IKV) and aimed from
+ * there the next time (C63: one shot more at the host 69 steps behind T). */
+#define JOIN_GUN_BARREL 0x2e8u /* two numbers, 8 bytes each: the last shot's, the next one's */
+#define JOIN_GUN_AIMING 0x354u /* a byte */
+#define JOIN_GUN_ANIMATIONS 0x208u /* its animations, whose skeleton (+0x48) says at +8 that the joints are in place */
+#define JOIN_GUN_AIMS 1u           /* times[2] of its row: it has said that it aims */
+#define JOIN_GUN_TURNS 2u          /* the same: its joints are not back in place */
+/* in Rust: session/join/join_world/state.rs */
+/* Status: barrel=guns written:without a gun here:with a barrel number that is none (the saver). */
+static uint64_t join_barrel_written, join_barrel_missing, join_barrel_refused;
+/* in Rust: session/join/join_world/views_weapons.rs */
+/* Where a gun keeps that its joints are back in place (a byte); NULL: it has none that turn. */
+static unsigned char *join_gun_in_place(unsigned char *weapon) {
+    unsigned char *animations = NULL, *skeleton = NULL;
+    if (!join_read(weapon + JOIN_GUN_ANIMATIONS, &animations, 8) || !animations ||
+        !join_read(animations + 0x48, &skeleton, 8) || !skeleton) {
+        return NULL;
+    }
+    return skeleton + 8;
+}
+/* A gun's barrels, whether it aims and whether its joints turn back, as an ATTK row of their kind, the portable ID left
+ * to the caller; 0 when it is no gun. */
+static int join_barrel_read(unsigned char *weapon, join_attk_rec *r) {
+    unsigned char aims = 0, there = 1;
+    memset(r, 0, sizeof(*r));
+    if (!join_shoot_rva(weapon, join_shoot_weapon_vt, 5u) || !join_read(weapon + JOIN_GUN_AIMING, &aims, 1) ||
+        !join_read(weapon + JOIN_GUN_BARREL, r->times, 16)) {
+        return 0;
+    }
+    unsigned char *const in_place = join_gun_in_place(weapon);
+    if (in_place && !join_read(in_place, &there, 1)) {
+        there = 1;
+    }
+    r->times[2] = (aims ? JOIN_GUN_AIMS : 0u) | (there ? 0u : JOIN_GUN_TURNS);
+    r->pad = JOIN_ATTK_BARREL;
+    return 1;
+}
+
 /* Who shot at a player lately. A gun that has the player's ship in its line of fire raises the ship's evasion, but
  * one shooter only once in a while: the player's object keeps a list, from the shooter's runtime ID to the game time
  * until which it does not count again. No save has the list, so a joiner counted shooters again that the session had
@@ -644,7 +688,7 @@ static int join_capture_noticed(join_tables *t, uint32_t *cap, uint64_t player, 
 }
 static void join_capture_attk(join_tables *t) {
     uint32_t cap = 0;
-    join_gun_unkeyed = join_noticed_unkeyed = 0;
+    join_gun_unkeyed = join_noticed_unkeyed = join_barrel_refused = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
         if (!t->ids[i].portable) {
             continue;
@@ -675,6 +719,27 @@ static void join_capture_attk(join_tables *t) {
             }
         }
         if (!join_capture_noticed(t, &cap, t->ids[i].portable, object)) {
+            return;
+        }
+        if (join_missiles_wanted(object, &r)) {
+            r.portable = t->ids[i].portable;
+            if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+                return;
+            }
+        }
+        if (join_gun_load_wanted(object, &r)) {
+            r.portable = t->ids[i].portable;
+            if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+                return;
+            }
+        }
+        if (!join_barrel_read(object, &r) || !(r.times[0] | r.times[1] | r.times[2])) {
+            continue; /* as a load leaves it */
+        }
+        r.portable = t->ids[i].portable;
+        if (r.times[0] >= JOIN_GUN_BARRELS || r.times[1] >= JOIN_GUN_BARRELS) {
+            ++join_barrel_refused;
+        } else if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
             return;
         }
     }

@@ -419,6 +419,14 @@ def _of_another(components, ship):
     return {'owner': owner, 'last': saved(last), 'room': saved(room.get('id')), 'place': room.get('class'), 'place_macro': room.get('macro')}
 
 
+def _not_ours(ship):
+    """{} for a ship of the players' (or one without an owner in the save); else {'given': its owner}: X4's player stands
+    outside the ship it flew last and that one is somebody else's by now (given to another player, sold). A continue does
+    not make it player 1's again (launcher milestone.slot1_own_ship)."""
+    owner = ship.get('owner')
+    return {} if not owner or owner == 'player' or ship.get('class') == 'spacesuit' else {'given': owner}
+
+
 class _NotLines(Exception):
     """A save whose head is not as X4 writes it (snapshot_header then reads it with ElementTree)."""
 
@@ -530,7 +538,8 @@ def header_of(first, components, ship, chain_of):
         raise LookupError('the last controlled ship is no ship of the save')
     sector = next((s for s in reversed(chain[:-1]) if s.get('class') == 'sector'), {})
     return {**info, 'player': {'ship': f'{int(wanted["id"][3:-1], 16):016x}', 'macro': chain[-1].get('macro'), 'sector': sector.get('macro'),
-                               'aboard': False, 'room': wanted['room'], 'place': wanted['place'], 'place_macro': wanted['place_macro']}}
+                               'aboard': False, 'room': wanted['room'], 'place': wanted['place'], 'place_macro': wanted['place_macro'],
+                               **_not_ours(chain[-1])}}
 
 
 def _last_controlled_lines(path, wanted):
@@ -552,7 +561,7 @@ def _last_controlled_lines(path, wanted):
                     sector = next((s for s in (save_lines.attributes(r) for r in reversed(stack)) if s.get('class') == 'sector'), None)
                     return {'ship': f'{int(wanted["id"][3:-1], 16):016x}', 'macro': element.get('macro'),
                             'sector': sector.get('macro') if sector is not None else None, 'aboard': False,
-                            'room': wanted['room'], 'place': wanted.get('place') or 'room', 'place_macro': wanted.get('place_macro')}
+                            'room': wanted['room'], 'place': wanted.get('place') or 'room', 'place_macro': wanted.get('place_macro'), **_not_ours(element)}
             if not m.group(0).rstrip().endswith(b'/>'):
                 stack.append(raw)
     raise ValueError(f"snapshot player is on foot and its last controlled ship {wanted['id']} is not in the save")
@@ -686,7 +695,7 @@ def _last_controlled(path, wanted):
                     sector = next((s for s in reversed(stack) if s.tag == 'component' and s.get('class') == 'sector'), None)
                     return {'ship': f'{int(wanted["id"][3:-1], 16):016x}', 'macro': element.get('macro'),
                             'sector': sector.get('macro') if sector is not None else None, 'aboard': False,
-                            'room': wanted['room'], 'place': wanted.get('place') or 'room', 'place_macro': wanted.get('place_macro')}
+                            'room': wanted['room'], 'place': wanted.get('place') or 'room', 'place_macro': wanted.get('place_macro'), **_not_ours(element)}
                 continue
             stack.pop()
             if stack:

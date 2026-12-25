@@ -114,6 +114,8 @@ typedef struct {
 
 /* ui_replay.h: P_1 or slot k's P_k */
 static const unsigned char *uirep_slot_player(unsigned slot);
+static int pslot_at_helm(unsigned k, const unsigned char *ship); /* pilot_slots/c_shared.h */
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
 static uint64_t paim_receipt_take(void); /* players/input/pilot_aim.h: the aims since the last receipt */
 static int patk_arm(void);
 static int patk_status(char *, size_t); /* players/slots/pilot_attack.h: slot k's shots are its player's */

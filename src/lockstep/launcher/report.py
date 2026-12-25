@@ -1090,6 +1090,27 @@ AUTO_KINDS = ('ended', 'desync', 'stop', 'crash', 'error')
 SETTINGS_LOCK = threading.Lock()   # the page's clicks and the senders' threads save the same file
 
 
+READ_TRIES, READ_GAP_S = 20, 0.05       # somebody (a virus scanner, a backup) has the settings file shut for a moment
+OFF = {'auto': False, 'notice_release': '', 'last': None, 'host': False, 'report_name': False, 'save': False}
+
+
+def _read_settings(folder, tries):
+    """(what the file holds, 'read' | 'none': there is no file | 'damaged': no settings in it | 'shut': there, but it
+    does not open)."""
+    for left in reversed(range(tries)):
+        try:
+            data = json.loads((Path(folder) / SETTINGS).read_text(encoding='utf-8'))
+            return (data, 'read') if isinstance(data, dict) else ({}, 'damaged')
+        except (FileNotFoundError, NotADirectoryError):
+            return {}, 'none'
+        except ValueError:   # empty after a power cut, cut short, no text
+            return {}, 'damaged'
+        except OSError:
+            if left:
+                time.sleep(READ_GAP_S)
+    return {}, 'shut'
+
+
 def load_settings(folder):
     """{'auto': the player's "Send logs automatically" (on unless they turned it off), 'notice_release': the release
     whose notice the player has seen, 'last': the last auto report {code, kind, game, at}, 'host': "Send problem data
@@ -1097,36 +1118,77 @@ def load_settings(folder):
     Since 0.27.0 automatic sending is on by default again (the owner's word, 15 Dec: the mod is pre-alpha), for every
     player at the update: a file below SETTINGS_VERSION (0.26.5.x wrote 'send': false whenever it saved, the old
     default as well as a click; releases before 0.26.5.1 wrote 'auto': true) is read as on and written back at once at
-    the new version. From then on the file's 'send' is the player's own switch and is kept across updates."""
-    data, found = {}, False
-    if folder is not None:
-        try:
-            data = json.loads((Path(folder) / SETTINGS).read_text(encoding='utf-8'))
-            found = True
-        except (OSError, ValueError):
-            data = {}
-    if not isinstance(data, dict):
-        data = {}
-    version = data.get('version')
-    current = isinstance(version, int) and not isinstance(version, bool) and version >= SETTINGS_VERSION
-    settings = {'auto': data.get('send') is True if current else True,
-                'notice_release': str(data.get('notice_release') or ''),
-                'last': data.get('last') if isinstance(data.get('last'), dict) else None,
-                'host': data.get('host') is not False,              # "Send problem data to the host" (hostreports.py): on unless turned off
-                'report_name': data.get('report_name') is not False,  # "Include username in reports": on unless turned off
-                'save': data.get('save') is not False}              # "Send save & inputs for replay tests": on unless turned off
-    if found and not current:
+    the new version. From then on the file's 'send' is the player's own switch and is kept across updates.
+    Only where there is no file are the defaults in force. A file that is there may hold an "off" of the player's: every
+    switch is off until the player sets it when the file is 'damaged', and while it does not open: 'unread' then holds the
+    switches the player clicks meanwhile (choose), and nothing is written until read_again has read it."""
+    data, state = _read_settings(folder, READ_TRIES) if folder is not None else ({}, 'none')
+    if state == 'shut':
+        return dict(OFF, unread=set())
+    if state == 'damaged':
+        return dict(OFF, damaged=True)
+    settings, current = _settings_of(data)
+    if state == 'read' and not current:
         save_settings(folder, settings)   # the update: on, once, at the new version
     return settings
+
+
+def _settings_of(data):
+    version = data.get('version')
+    current = isinstance(version, int) and not isinstance(version, bool) and version >= SETTINGS_VERSION
+    return {'auto': data.get('send') is True if current else True,
+            'notice_release': str(data.get('notice_release') or ''),
+            'last': data.get('last') if isinstance(data.get('last'), dict) else None,
+            'host': data.get('host') is not False,              # "Send problem data to the host" (hostreports.py): on unless turned off
+            'report_name': data.get('report_name') is not False,  # "Include username in reports": on unless turned off
+            'save': data.get('save') is not False}, current     # "Send save & inputs for replay tests": on unless turned off
+
+
+def choose(settings, name, on):
+    """The player's click on one of the page's switches ('auto', 'host', 'report_name', 'save')."""
+    with SETTINGS_LOCK:
+        settings[name] = bool(on)
+        if 'unread' in settings:
+            settings['unread'].add(name)
+
+
+def read_again(folder, settings, rig_auto=None):
+    """One more try at a file that would not open (load_settings): True when it did now. The file's values go into
+    `settings`, the player's clicks since the start stay, and save_settings writes again. A file that is damaged, or has
+    gone meanwhile, leaves everything as it stands: off, but for what the player clicked. `rig_auto`: a test rig's word on
+    automatic reports (rig_auto_reports), in force with the file's values and not after them."""
+    with SETTINGS_LOCK:
+        if 'unread' not in settings:
+            return False
+        data, state = _read_settings(folder, 1)
+        if state == 'shut':
+            return False
+        clicked = settings['unread'] | {name for name in ('last', 'notice_release') if settings[name]}
+        values = _settings_of(data)[0] if state == 'read' else {}
+        values = {name: value for name, value in values.items() if name not in clicked}
+        if 'auto' in values:
+            rig_auto_reports(values, rig_auto)
+        settings.update(values)
+        del settings['unread']
+        return True
+
+
+def rig_auto_reports(settings, wanted):
+    """A test rig's word on automatic reports (`wanted`; None: no word), in memory only: the file keeps the player's."""
+    if wanted is not None and wanted != settings['auto']:
+        settings['saved_auto'], settings['auto'] = settings['auto'], wanted
 
 
 def save_settings(folder, settings):
     """The settings as load_settings gives them, written as {'version', 'send', 'notice_release', 'last', 'host',
     'report_name', 'save'} (no 'auto' key). 'saved_auto' (a test rig's launcher, X4MP_AUTO_REPORTS=0: its 'auto' is off
-    in memory only) is the player's value to write instead, so a rig never turns a profile's sending off."""
+    in memory only) is the player's value to write instead, so a rig never turns a profile's sending off. Nothing is
+    written while the file is 'unread' (load_settings): read_again's caller saves once it was read."""
     if folder is None:
         return
     with SETTINGS_LOCK:   # the values are read inside it: the last save holds every click made before it
+        if 'unread' in settings:
+            return
         send = settings['saved_auto'] if 'saved_auto' in settings else settings.get('auto')
         data = {'version': SETTINGS_VERSION, 'send': send is True,
                 'notice_release': str(settings.get('notice_release') or ''),
@@ -1139,7 +1201,14 @@ def save_settings(folder, settings):
             path = Path(folder) / SETTINGS
             part = path.with_name(path.name + '.part')
             part.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
-            os.replace(part, path)
+            for left in reversed(range(20)):
+                try:
+                    os.replace(part, path)
+                    break
+                except PermissionError:   # Windows: somebody has the file open at this moment
+                    if not left:
+                        raise
+                    time.sleep(0.05)
         except OSError:
             pass
 

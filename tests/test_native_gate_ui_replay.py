@@ -850,6 +850,28 @@ class SessionTests(unittest.TestCase):
         ''')
         self.assertEqual(values(g.stock_calls), ['missile:1', 'missile:0'])
 
+    def test_the_place_of_a_menu_entry_for_a_real_pointer(self):
+        """mouse_at: the middle of the row of the open interact menu that holds the entry, rows above it scrolled away or not."""
+        lua, _ = client()
+        rows = lua.execute('''
+          local function press() end
+          local function other() end
+          local function row(h,script,p) return {properties=p or {},getHeight=function() return h end,[1]={handlers={onClick=script}}} end
+          local menu={name='InteractMenu',actions={main={{type='actionbutton',text='Give to Two',script=press},{type='guide',text='Guidance',script=other}}},
+            frame={properties={x=100,y=50},content={{type='table',id=7,properties={x=0,y=0,width=200},
+              rows={row(30,nil,{fixed=true}),row(20,other),row(20,press)}}}}}
+          local top=1
+          local tools={menu=function(name) return name=='InteractMenu' and menu or nil end,
+            env={GetTopRow=function() return top end,Helper={viewWidth=1000,viewHeight=500,borderSize=2,standardContainerOffset=0}}}
+          local at=X4LAN_UI_REPLAY_CORE.mouse_at
+          local out={at(tools,'left','actionbutton','Give to'),at(tools,'left','actionbutton','Sell'),at(tools,'right',0.5,0.25)}
+          menu=nil
+          out[4]=at(tools,'left','actionbutton','Give to')
+          return table.concat(out,'|')
+        ''')
+        # the row's middle: x 100+200/2 = 200; y 50 + 30+2 + 20+2 + 20/2 = 114
+        self.assertEqual(rows, 'mouse=left x=0.2000 y=0.2280 row=3|mouse=none no_entry|mouse=right x=0.5000 y=0.2500 n=1|mouse=none no_menu')
+
     def test_the_target_ops_run_in_the_presentation_scope_as_a_click_does(self):
         """U6b: client 2's SetSofttarget(slot 1's ship) ran in the probe's canonical frame, where that ship is the player's
         own and X4 refuses it (untargetableconditions is_playercontrolled); the target ops now run in the scope."""
@@ -905,7 +927,7 @@ class SessionTests(unittest.TestCase):
                                                                   # the cover's reading and clicks of this client's own docked menu
                                                                   'cover_ui': True, 'cover_button': True, 'stance_set': True,
                                                                   # the mission sweep's look at this client's own player
-                                                                  'own_look': True, 'transfer_look': True, 'mis_mine': True, 'mode_look': True, 'hud_look': True, 'seta_look': True, 'seta_set': True, 'ap_named': True,
+                                                                  'own_look': True, 'transfer_look': True, 'mouse_at': True, 'mis_mine': True, 'mode_look': True, 'hud_look': True, 'seta_look': True, 'seta_set': True, 'ap_named': True,
                                                                   # this client's own flight input (the apsteer test)
                                                                   'steer_look': True, 'steer_set': True,
                                                                   # the own player's body in its sector (tele-4) and this client's zone and view points (view-9)

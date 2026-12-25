@@ -1297,6 +1297,164 @@ static void test_nm_takes(uint64_t id, unsigned live, uint32_t parts) {
     noct_mode = NOCT_OBSERVE;
     assert(test_ns_count(&test_nm_out) == parts && test_nm_out.b[0x20] == live);
 }
+/* X4's maps by model as a join finds them: one node, or a second one to its right. */
+static __attribute__((aligned(16))) unsigned char test_nl_cache[0x400];
+static struct {
+    void *parent, *left, *right;
+    uint64_t flags, key;
+    void *octree;
+} test_nl_node[2];
+static unsigned char test_nl_octree[2][16];
+static unsigned test_nl_taken, test_nl_own[2]; /* models' octrees; objects' own, by flag */
+static uint64_t test_nl_last;
+static void test_nl_map(unsigned n) {
+    unsigned char *map = test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BY_ROOT;
+    const uint64_t count = n;
+    void *first = n ? (void *)&test_nl_node[0] : (void *)map, *root = n ? (void *)&test_nl_node[0] : NULL;
+    memset(test_nl_node, 0, sizeof(test_nl_node));
+    memcpy(map + X4_OFF_X4_TREE_NODE_LEFT, &root, 8);
+    memcpy(map + X4_OFF_X4_POOLED_TREE_FIRST, &first, 8);
+    memcpy(map + X4_OFF_X4_POOLED_TREE_COUNT, &count, 8);
+    test_nl_node[0].parent = map;
+    test_nl_node[0].key = (uint64_t)(uintptr_t)test_nm_first;
+    test_nl_node[0].octree = test_nl_octree[0];
+    if (n > 1) {
+        test_nl_node[0].right = &test_nl_node[1];
+        test_nl_node[1].parent = &test_nl_node[0];
+        test_nl_node[1].key = (uint64_t)(uintptr_t)test_nm_variant[0]; /* no object's first macro */
+        test_nl_node[1].octree = test_nl_octree[1];
+    }
+}
+static void test_nl_take(void *cache, void *map, uint64_t key) {
+    assert(cache == test_nl_cache);
+    if (map == test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BY_ROOT) {
+        ++test_nl_taken;
+    } else {
+        const int flag = map == test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BY_OBJECT_FLAG1;
+        assert(flag || map == test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BY_OBJECT);
+        ++test_nl_own[flag];
+    }
+    test_nl_last = key;
+}
+static void test_nl_record_of(uint64_t key, unsigned state) {
+    EnterCriticalSection(&noct_lock);
+    noct_record *r = noct_insert(key);
+    r->state = (uint8_t)state;
+    if (noct_is_live(r)) {
+        ++noct_live;
+    }
+    LeaveCriticalSection(&noct_lock);
+}
+static void test_nl_record(uint64_t id, unsigned state) {
+    test_nl_record_of(id * 2, state);
+}
+static void test_nl_erase(uint64_t key) {
+    EnterCriticalSection(&noct_lock);
+    noct_erase(noct_find(key));
+    LeaveCriticalSection(&noct_lock);
+}
+/* A joiner: the session has a record of 0x712, its own load has asked for 0x713 and a station's 0x714 as well. */
+static void test_nav_octree_extras(void) {
+    const uint64_t named[1] = {0x712 * 2}, own = 0x713 * 2, station = 0x714 * 2 + 1;
+    uint64_t c[NOCT_LEAVE_COUNTS], first = 1;
+    const unsigned taken = test_nl_taken;
+    test_nl_map(1);
+    EnterCriticalSection(&noct_lock);
+    noct_join_nwaits = 0;
+    LeaveCriticalSection(&noct_lock);
+    test_nl_record(0x712, NOCT_R_VISIBLE);
+    test_nl_record_of(own, NOCT_R_REQUESTED);
+    test_nl_record_of(station, NOCT_R_VISIBLE);
+    const uint64_t live = noct_live;
+    assert(!noct_join_extras(named, 1, &first) && !first && !noct_join_sweep); /* not agreed */
+    noct_mode = NOCT_AGREED;
+    assert(noct_join_extras(named, 1, &first) == 2 && (first == own || first == station) && noct_join_sweep);
+    EnterCriticalSection(&noct_lock);
+    assert(noct_find(own)->state == NOCT_R_VISIBLE && noct_live == live - 1 && noct_join_hold &&
+           noct_join_nwaits == 1 && noct_join_waits[0] == own); /* the open one is waited for, too */
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_OBSERVE;
+    noct_join_hold = noct_join_sweep = 0; /* no X4 here to ask */
+    noct_join_nwaits = 0;
+    /* Both ask at the first join. 0x713 has the lower key, but the session's octree is from 0x712. */
+    stats.issued = 61;
+    noct_request_with(test_ns_request, NULL, 0x713, 0);
+    noct_request_with(test_ns_request, NULL, 0x712, 0);
+    assert(noct_join_with(NULL, NULL, 61, 1000));
+    test_nm_takes(0x713, 99, 7);
+    noct_mode = NOCT_AGREED;
+    EnterCriticalSection(&noct_lock);
+    noct_hide(test_nl_octree[0], NOCT_NEVER, own);
+    LeaveCriticalSection(&noct_lock);
+    assert(noct_join_extras_out(test_nl_take, test_nl_cache, c) && test_nl_own[0] == 1 && test_nl_own[1] == 1 &&
+           test_nl_taken == taken && c[0] == 1 && !c[1] && !c[2] && c[4] == 1 && !noct_join_nextra);
+    EnterCriticalSection(&noct_lock);
+    assert(!noct_find(own) && !noct_find(station) && !noct_snap_find(own) && noct_find(0x712 * 2) &&
+           noct_snap_find(0x712 * 2) && noct_hidden_find(test_nl_octree[0]) < 0);
+    LeaveCriticalSection(&noct_lock);
+    /* What the session has stays at the joiner, though its lowest record is another one. */
+    test_nl_record_of(own, NOCT_R_VISIBLE);
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 1, c) && test_nl_taken == taken && c[2] == 1 &&
+           !c[3]);
+    test_nl_erase(own);
+    /* A model whose only record went and whose octree never came is forgotten as well. */
+    test_nl_erase(0x712 * 2);
+    test_nl_map(0);
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && test_nl_taken == taken && !c[0] && !c[1] &&
+           c[5] == 1);
+    noct_mode = NOCT_OBSERVE;
+}
+/* What a join leaves of the models' octrees. The one there is from 0x712, whose portable key is 0x300. */
+static void test_nav_octree_leave(void) {
+    uint64_t c[NOCT_LEAVE_COUNTS];
+    const uint64_t model = (uint64_t)(uintptr_t)test_nm_first;
+    InitializeCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK));
+    void *none = test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_BY_ROOT_FLAG1;
+    memcpy((unsigned char *)none + X4_OFF_X4_POOLED_TREE_FIRST, &none, 8);
+    test_nm_objects[1].ns.alive = 2;
+    test_nl_map(1);
+    test_nl_record(0x712, NOCT_R_VISIBLE);
+    assert(!noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && !test_nl_taken); /* not agreed */
+    noct_mode = NOCT_AGREED;
+    /* A joiner takes 0x712's parts too: it stays. */
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && !test_nl_taken && c[0] == 1 && !c[1] &&
+           !c[2] && !c[3] && c[4] == 1);
+    /* A second model's octree without a record: taken out, and nothing stays hidden under its address. */
+    test_nl_map(2);
+    EnterCriticalSection(&noct_lock);
+    noct_hide(test_nl_octree[1], NOCT_NEVER, 0x799 * 2);
+    LeaveCriticalSection(&noct_lock);
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && test_nl_taken == 1 &&
+           test_nl_last == (uint64_t)(uintptr_t)test_nm_variant[0] && c[0] == 2 && c[1] == 1 && !c[2] && !c[3]);
+    EnterCriticalSection(&noct_lock);
+    assert(noct_hidden_find(test_nl_octree[1]) < 0 && noct_find(0x712 * 2) && noct_snap_find(0x712 * 2));
+    LeaveCriticalSection(&noct_lock);
+    /* 0x713 has a record as well, and the lower key, 0x100: a joiner would take its parts. With its request open the
+     * octree stays; shown, octree, parts and both records go. */
+    test_nl_map(1);
+    test_nl_record(0x713, NOCT_R_REQUESTED);
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && test_nl_taken == 1 && !c[1] && !c[2] &&
+           c[6] == 1);
+    EnterCriticalSection(&noct_lock);
+    noct_find(0x713 * 2)->state = NOCT_R_VISIBLE;
+    --noct_live;
+    LeaveCriticalSection(&noct_lock);
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && test_nl_taken == 2 && test_nl_last == model &&
+           !c[1] && c[2] == 1 && c[3] == 2 && c[4] == 2);
+    EnterCriticalSection(&noct_lock);
+    assert(!noct_find(0x712 * 2) && !noct_find(0x713 * 2) && !noct_snap_find(0x712 * 2) &&
+           !noct_snap_find(0x713 * 2) && noct_snap_find(0x711 * 2));
+    LeaveCriticalSection(&noct_lock);
+    /* An invalidation took the only record: the octree is lost. */
+    assert(noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && test_nl_taken == 3 && c[1] == 1 && !c[4]);
+    /* A broken node: nothing is taken out. */
+    test_nl_map(1);
+    test_nl_node[0].parent = NULL;
+    assert(!noct_join_models_with(test_nl_take, test_nl_cache, 0, c) && test_nl_taken == 3);
+    noct_mode = NOCT_OBSERVE;
+    test_nav_octree_extras();
+    DeleteCriticalSection((CRITICAL_SECTION *)(test_nl_cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK));
+}
 static void test_nav_octree_model(void) {
     world_identity_entry *prior_identities = world_identities;
     LONG64 prior_count = world_identity_count;
@@ -1350,6 +1508,8 @@ static void test_nav_octree_model(void) {
     test_nm_station = 0;
     /* One model, five octrees from its parts, three of them asked for by another object, none from an object's own. */
     assert(noct_status(status, sizeof(status)) && strstr(status, " models=1/5/3/0 trees="));
+    test_nav_octree_leave();
+    assert(noct_status(status, sizeof(status)) && !strstr(status, " models=")); /* none is known any more */
     test_ns_free(&test_nm_out);
     memset(&test_nm_out, 0, sizeof(test_nm_out));
     /* A moving part is taken at rest. */

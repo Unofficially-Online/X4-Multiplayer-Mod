@@ -2,8 +2,8 @@
 //! the runtime IDs' C names (X4's ID map: counts, link words, used bits, generations; the load list's counts; the
 //! replay's list). The hooks, the per-thread state, placing, the replay's allocations, the cues, arm and restore
 //! stay C (join_ids/c_*.h).
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::{Address, CText, Row};
 
 use super::state::{REPLAY_MAX, STATE};
@@ -29,6 +29,21 @@ pub fn slot_used(map: Address, slot: u32) -> bool {
 /// A slot's generation (C's rid_slot_generation).
 pub fn slot_generation(map: Address, slot: u32) -> u32 {
     slot_generation_raw(map, slot)
+}
+
+/// Sets a slot's generation (C's rid_slot_set_generation).
+pub fn slot_set_generation(map: Address, slot: u32, generation: u32) {
+    slot_set_generation_raw(map, slot, generation);
+}
+
+/// The blocks a join with recycling took over (C's join_ids_recycle_blocks); 0 without recycling.
+pub fn recycle_blocks() -> u32 {
+    recycle_blocks_raw()
+}
+
+/// Which of the named slots is free on the session as well, if one is (C's join_ids_spare).
+pub fn spare_of(map: Address, ids: &[u64]) -> Option<usize> {
+    usize::try_from(spare_raw(map, ids.as_ptr(), ids.len() as c_uint)).ok()?.checked_sub(1)
 }
 
 /// The load list's allocations so far (C's join_ids_list.allocs).
@@ -119,6 +134,10 @@ x4::c_api! {
         fn slot_word_raw(map: Address, slot: u32) -> Address = "(unsigned char *)rid_slot(map, slot)";
         fn slot_used_raw(map: Address, slot: u32) -> c_int = "rid_slot_used(map, slot)";
         fn slot_generation_raw(map: Address, slot: u32) -> u32 = "rid_slot_generation(map, slot)";
+        fn slot_set_generation_raw(map: Address, slot: u32, generation: u32) =
+            "rid_slot_set_generation(map, slot, generation)";
+        fn recycle_blocks_raw() -> u32 = "join_ids_recycle_blocks";
+        fn spare_raw(map: Address, ids: *const u64, n: c_uint) -> c_int = "join_ids_spare(map, ids, n)";
         fn load_list_allocs_raw() -> u64 = "join_ids_list.allocs";
         fn load_list_free_raw() -> u32 = "join_ids_list.free";
         fn map_raw() -> Address = "rid_map()";

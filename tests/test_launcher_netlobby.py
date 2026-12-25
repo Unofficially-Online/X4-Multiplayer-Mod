@@ -2,6 +2,7 @@
 and the state file, sessions installed by starting the lane's X4 again, the relay on this PC, the session's config
 written before the page hears 'session') and the x4ls host / join / games command lines. X4, the relay and new-session
 are fakes here."""
+import dataclasses
 import time
 import io
 import json
@@ -36,7 +37,7 @@ class FakeGame:
     """LobbyGame's surface for the backend and the pump: a target folder, a log, a generation, starts recorded."""
 
     def __init__(self, folder):
-        self.folder = Path(folder)
+        self.folder = self.run_dir = Path(folder)
         self.generation = 0
         self.target = None
         self.log_path = None
@@ -622,7 +623,8 @@ class SessionStart(unittest.TestCase):
         flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(self.folder.path / 'work'),
                             net=fakes.network(None), log=lambda text: None)
         start = netplay.SessionStart(slot=2, clients=2, relay_host='203.0.113.50', port=47205, token='ef' * 16,
-                                     arm_at=1700000000, overlay=self.overlay, snapshot=self.snapshot, mode='relay', late=True)
+                                     arm_at=1700000000, overlay=self.overlay, snapshot=self.snapshot, mode='relay', late=True,
+                                     over=lambda: 'asked')
         joins = []
 
         def hot_join(options, log):
@@ -636,6 +638,7 @@ class SessionStart(unittest.TestCase):
         alone, beside = joins
         self.assertEqual((alone.relay, alone.token, alone.slot, alone.offer_wait), ('203.0.113.50:47205', 'ef' * 16, 2, 780))
         self.assertEqual(alone.overlay, self.overlay.resolve())
+        self.assertEqual(alone.over(), 'asked')   # its wait for the relay asks whether the game is still there
         self.assertEqual((alone.same_pc, alone.state), (False, self.options.state))
         self.assertTrue(beside.same_pc)
         self.assertNotEqual(beside.state, self.options.state)   # its own state file beside the other X4's session
@@ -654,6 +657,52 @@ class SessionStart(unittest.TestCase):
         self.assertEqual(result['outcome'], 'failed')
         self.assertIn('slot_not_absent', result['ended'])
 
+    def test_the_hosts_resync_takes_a_player_who_joined_late_along(self):
+        # 25 Dec: a late join had no Watch: its player stood on the ended page while the host waited for them
+        game = FakeGame(self.folder.path / 'game')
+        kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))
+        flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(self.folder.path / 'work'),
+                            net=fakes.network(None), log=lambda text: None)
+        flow.session_info['rejoin'] = {'role': 'join', 'mode': 'relay', 'slot': 3, 'code': 'ABCDEFGH', 'game_id': 'g1',
+                                       'address': '', 'tcp_port': 0, 'tell': lambda word: True}
+        start = netplay.SessionStart(slot=3, clients=3, relay_host='203.0.113.50', port=47205, token='ef' * 16,
+                                     arm_at=1700000000, overlay=self.overlay, snapshot=self.snapshot, mode='relay', late=True,
+                                     over=lambda: False)
+        word = rejoin.where_word('ABCDEFGH', 0, [])[2:]
+        heard, resync = [], [True]
+
+        def monitor(play, run_dir, relay, clients, log, **more):
+            for line in ('[X4LAN] NATIVE_GATE BREAKUP_RNG tick=2123 installed=0', '[X4LAN] NATIVE_GATE BREAKUP_RNG tick=2124 installed=0',
+                         *([f'[X4LAN] NATIVE_GATE RESYNC_END_SEEN slot=3 where={word} at=4400'] if resync[0] else [])):
+                play.client_hook(3, line)
+            play.rejoin.poll()
+            return {'outcome': 'played', 'rejoin': play.rejoin.result()} if play.rejoin.over() else {'outcome': 'played'}
+
+        def hot_join(options, log):   # as session.join and join_running make the monitor's options
+            self.assertIs(options.rejoin.gone, start.over)
+            self.assertIs(options.rejoin.late, True)
+            return monitor(netlobby.session.Options(clients=3, overlay=self.overlay, rejoin=options.rejoin,
+                                                    client_hook=options.client_hook), None, None, [], log)
+        flow.client_line = lambda k, line: heard.append(line)
+        for resync[0] in (True, False):
+            heard.clear()
+            with mock.patch('lockstep.launcher.hotjoin.hot_join', hot_join), \
+                    mock.patch.object(netlobby.session, 'x4_running', lambda: False):
+                result = netlobby.late_join(self.options, flow, game, start, lambda text: None)
+            self.assertEqual(len(heard), 3 if resync[0] else 2)
+            again = rejoin.next_round(result, result.get('rejoin_info'))
+            self.assertEqual(again, 'JOINCODE|ABCDEFGH' if resync[0] else None)
+            self.assertNotIn('tell', result.get('rejoin_info') or {})
+        # the Resync before the files are here: the next round waits for the continued game, if the server says it ended
+        for over, code in ((True, 'ABCDEFGH'), (False, 'ABCDEFGH'), (True, '')):
+            flow.session_info['rejoin']['code'] = code
+            with mock.patch('lockstep.launcher.hotjoin.hot_join', side_effect=SystemExit('the game ended while this PC was joining it')), \
+                    mock.patch.object(netlobby.session, 'x4_running', lambda: False):
+                result = netlobby.late_join(self.options, flow, game, dataclasses.replace(start, over=lambda: over),
+                                            lambda text: None)
+            again = rejoin.next_round(result, result.get('rejoin_info'))
+            self.assertEqual((again, result.get('error')), ('JOINCODE|ABCDEFGH', None) if over and code else (None, True))
+
     def test_a_refused_join_is_said_in_the_progress_window(self):
         # 24 Dec: the join's files failed the server's check; X4 closed and so did the window, without a word
         from lockstep.launcher import joinfiles, progress
@@ -668,7 +717,10 @@ class SessionStart(unittest.TestCase):
                  'The copy of the running game that was made for you did not pass its check (attk_shape). Join again; if it '
                  'says the same, the host can press Resync to bring you in.'),
                 (SystemExit('the relay refused the join: slot_not_absent'),
-                 'the drop-in join failed: the relay refused the join: slot_not_absent')):
+                 'the drop-in join failed: the relay refused the join: slot_not_absent'),
+                (SystemExit('the game ended while this PC was joining it'),
+                 'The game ended while you were joining it. If the host starts it again, wait until its lobby is open, then '
+                 'join again.')):
             with mock.patch('lockstep.launcher.hotjoin.hot_join', side_effect=error), \
                     mock.patch.object(netlobby.session, 'x4_running', lambda: False):
                 result = netlobby.late_join(self.options, flow, game, start, lambda text: None)

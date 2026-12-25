@@ -15,7 +15,7 @@
 
 /* ---- State: the Rust fields under the C names ---- */
 
-void (*(*x4ffig_state_ffig_native(void)))(void *, void *, uint8_t, uint32_t, uint32_t, void *);
+void (*(*x4ffig_state_ffig_native(void)))(void *, void *, uint8_t, float, uint32_t, void *);
 #define ffig_native (*x4ffig_state_ffig_native())
 void (*(*x4ffig_state_ffig_body_native(void)))(void *, void *, uint8_t, float, uint64_t, uint64_t, uint64_t, uint64_t);
 #define ffig_body_native (*x4ffig_state_ffig_body_native())
@@ -50,7 +50,7 @@ unsigned char *(*(*x4ffig_state_ffig_lookup(void)))(uint64_t);
 
 /* ---- Functions ---- */
 
-void x4ffig_ffig_draw(void *object, void *view, uint8_t a, uint32_t b, uint32_t c, void *d);
+void x4ffig_ffig_draw(void *object, void *view, uint8_t a, float b, uint32_t c, void *d);
 #define ffig_draw x4ffig_ffig_draw
 void x4ffig_ffig_body(void *body, void *view, uint8_t a, float b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
 #define ffig_body x4ffig_ffig_body

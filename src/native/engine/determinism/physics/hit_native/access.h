@@ -40,12 +40,14 @@ static int hitn_vtable_is(const unsigned char *object, unsigned rva) {
     return object && read_local(object, &vtable, 8) &&
            pslot_canonical_vtable(vtable) == (uintptr_t)(X4P(rva));
 }
-/* Slot (1..N) of the resolved pilot slot ship that contains component, else 0. An absent slot's ship
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
+/* Slot (1..N) of the resolved pilot slot ship that contains component, else 0. A ship its player gave away is not theirs. An absent slot's ship
  * (hot join) is nobody's before its handover: its hits stay native, as any ship's, and it claims none. */
 static unsigned hitn_slot_of(unsigned char *component) {
     for (unsigned depth = 0; component && depth < HITN_DEPTH; depth++) {
         for (unsigned i = 0; i < pilot_slot_count; i++) {
-            if (pilot_slots[i].resolved && pilot_slots[i].object == component) {
+            if (pilot_slots[i].resolved && pilot_slots[i].object == component &&
+                !uitrade_ship_given(i + 1, component)) {
                 return pilot_slot_present(i + 1, stats.issued) ? i + 1 : 0;
             }
         }

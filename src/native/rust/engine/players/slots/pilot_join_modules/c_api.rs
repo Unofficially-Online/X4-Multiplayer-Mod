@@ -7,7 +7,7 @@ use x4::{Address, CText};
 
 use super::state::STATE;
 use super::types::{
-    AT_POST, CONSUMED_CAP, FireSlot, GUNS, Gun, HELD_BYTES, HIT_BYTES, HIT_RING_SIZE, Lease, POST_MAX,
+    AT_POST, CONSUMED_CAP, DOCKED, FireSlot, GUNS, Gun, HELD_BYTES, HIT_BYTES, HIT_RING_SIZE, Lease, POST_MAX,
     SEATED, SECTION_MAX, SLOTS, STAGED_MAX, START_SUIT, UI_RING_SIZE, UiEntry, VERSION, WALKING,
 };
 use super::{answer, modules_apply, modules_check, modules_decode, modules_encode};
@@ -298,6 +298,7 @@ x4::c_api! {
         PFOOT_SEATED = SEATED;
         PFOOT_POST = AT_POST;
         PFOOT_WALKING = WALKING;
+        PFOOT_DOCKED = DOCKED;
         PSTART_SUIT = START_SUIT;
         PFIRE_GUNS = GUNS;
         PFIRE_CONTROLLER = x4::data::weapon::SHOOT_CONTROLLER;

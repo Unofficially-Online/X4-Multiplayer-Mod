@@ -10,7 +10,11 @@
  * context whose sources differ by exactly one: it registers the context on the session's source for every
  * type of its own source's entry, as the engine's registrations do, and drops it from its own, before LSTN
  * orders the vectors. A context that shares its key, or differs otherwise too, is left. Counted in the JOIN
- * status row (srcs=, srcs_cap=). */
+ * status row (srcs=, srcs_cap=).
+ * The registration alone is not enough: with it X4 keeps the source's runtime ID as a value of the script's
+ * stack, and a condition whose event comes from another object than its value is not true. So a moved
+ * context's values that name its own source name the session's now (srcs_values=values:contexts without one).
+ * A list of sources (value type 0x57) is left. */
 #define JOIN_SRCS_BOOK 0x10u
 #define JOIN_SRCS_ENTRY 0x50u
 #define JOIN_SRCS_TYPES 0x232u
@@ -23,6 +27,18 @@
 /* a source's vtable slot: it takes no listener; the next slot, with the type, when it is the listener
  * itself */
 #define JOIN_SRCS_REFUSE 0x11b0u
+/* An AIScriptContext's stack context, its script and its first value in the stack; the values its script's
+ * interrupt handlers keep (the blocking action's follow them). The stack context's values (a vector of
+ * {type, , value}) and its running script context. Type 10 is a component by its runtime ID. The same in 9.00
+ * and in 634655 (0x1062d10 | 0x1062e30, equal byte for byte). */
+#define JOIN_SRCS_STACK 0x138u
+#define JOIN_SRCS_SCRIPT 0xd8u
+#define JOIN_SRCS_BASE 0x140u
+#define JOIN_SRCS_HANDLERS 0x250u
+#define JOIN_SRCS_VALUES 0xa0u
+#define JOIN_SRCS_TOP 0xc8u
+#define JOIN_SRCS_VALUE 0x10u
+#define JOIN_SRCS_COMPONENT 10u
 enum {
     JOIN_SRCS_UNMAPPED = 1u
 };
@@ -34,7 +50,7 @@ typedef struct {
 /* in Rust: session/join/join_world/state.rs */
 static int join_srcs_on;
 static uint64_t join_srcs_contexts, join_srcs_added, join_srcs_removed, join_srcs_equal, join_srcs_missing,
-        join_srcs_dup, join_srcs_unmapped;
+        join_srcs_dup, join_srcs_unmapped, join_srcs_values, join_srcs_valueless;
 static uint32_t join_srcs_capn;
 #endif /* X4MP_RUST_JOIN_WORLD */
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: native_calls.rs */
@@ -258,9 +274,61 @@ static int join_srcs_find(unsigned char *const *v, int n, const unsigned char *x
     }
     return -1;
 }
+/* The values a moved listener's conditions compare an event's source with: those that name `from` name `to`.
+ * An AIScriptContext (kind 1) listens for its blocking action, whose values follow its handlers' and end the
+ * stack, and only the running one blocks; a stack context (kind 2) listens for the handlers of all its
+ * scripts. The number changed. */
+static unsigned join_srcs_revalue(unsigned kind, unsigned char *l, unsigned char *from, unsigned char *to) {
+    unsigned char *stack = l, *top = NULL, *script = NULL;
+    uintptr_t v[2] = {0, 0};
+    uint64_t base = 0, handlers = 0, old = 0, now = 0;
+    unsigned changed = 0;
+    if ((kind == 1u && (!join_read(l + JOIN_SRCS_STACK, &stack, 8) || !stack)) || (kind != 1u && kind != 2u) ||
+        !join_read(stack + JOIN_SRCS_TOP, &top, 8) || !top || (kind == 1u && top != l) ||
+        !join_read(top + JOIN_SRCS_SCRIPT, &script, 8) || !script ||
+        !join_read(script + JOIN_SRCS_HANDLERS, &handlers, 8) || !join_read(top + JOIN_SRCS_BASE, &base, 8) ||
+        !join_read(stack + JOIN_SRCS_VALUES, v, 16) || v[1] < v[0] || (v[1] - v[0]) % JOIN_SRCS_VALUE ||
+        !join_read(from + 8, &old, 8) || !join_read(to + 8, &now, 8) || !old || !now) {
+        return 0;
+    }
+    const uint64_t n = (v[1] - v[0]) / JOIN_SRCS_VALUE;
+    if (n > 65536u || base > n || handlers > n - base) {
+        return 0;
+    }
+    const uint64_t first = kind == 1u ? base + handlers : 0u, end = kind == 1u ? n : base + handlers;
+    for (uint64_t i = first; i < end; i++) {
+        const uintptr_t at = v[0] + (uintptr_t)i * JOIN_SRCS_VALUE;
+        uint32_t type = 0;
+        uint64_t value = 0;
+        if (join_read((void *)at, &type, 4) && type == JOIN_SRCS_COMPONENT && join_read((void *)(at + 8u), &value, 8) &&
+            value == old) {
+            changed += join_poke(at + 8u, &now, 8) != 0;
+        }
+    }
+    return changed;
+}
+/* Each moved script by name, the first 64 of a join: a script that acts on one PC alone behind it can be looked for
+ * here. values=0: only half moved (a list of sources, or a stack that is not as known). C only. */
+#define JOIN_SRCS_NOTES 64u
+static uint32_t join_srcs_notes;
+static void join_srcs_note(const join_srcs_rec *g, unsigned char *from, unsigned char *to, unsigned values) {
+    char row[240];
+    if (join_srcs_notes >= JOIN_SRCS_NOTES) {
+        return;
+    }
+    ++join_srcs_notes;
+    const int n = snprintf(row, sizeof(row),
+                           "JOIN_SRCS kind=%u owner=%016llx script=%016llx from=%016llx to=%016llx values=%u\r\n", g->kind,
+                           (unsigned long long)g->owner, (unsigned long long)g->script,
+                           (unsigned long long)join_srcs_portable(from), (unsigned long long)join_srcs_portable(to), values);
+    if (n > 0 && n < (int)sizeof(row)) {
+        crash_note_write(row, n);
+    }
+}
 static void join_admit_srcs(const join_tables *s, const join_tables *mine) {
+    join_srcs_notes = 0;
     join_srcs_contexts = join_srcs_added = join_srcs_removed = join_srcs_equal = join_srcs_missing =
-            join_srcs_dup = join_srcs_unmapped = 0;
+            join_srcs_dup = join_srcs_unmapped = join_srcs_values = join_srcs_valueless = 0;
     if (!join_srcs_on || !s->nsrcs) {
         return;
     }
@@ -350,6 +418,10 @@ static void join_admit_srcs(const join_tables *s, const join_tables *mine) {
         }
         join_srcs_drop(from, f->ctx);
         ++join_srcs_removed;
+        const unsigned values = join_srcs_revalue(g->kind, f->ctx, from, to);
+        join_srcs_values += values;
+        join_srcs_valueless += !values;
+        join_srcs_note(g, from, to, values);
         i = j;
     }
     free(c);

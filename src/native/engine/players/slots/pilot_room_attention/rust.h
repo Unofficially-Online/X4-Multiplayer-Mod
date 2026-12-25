@@ -25,6 +25,8 @@ volatile int64_t *x4prat_state_prat_raised(void);
 #define prat_raised (*x4prat_state_prat_raised())
 volatile int64_t *x4prat_state_prat_raised_first(void);
 #define prat_raised_first (*x4prat_state_prat_raised_first())
+volatile int64_t *x4prat_state_prat_raised_bays(void);
+#define prat_raised_bays (*x4prat_state_prat_raised_bays())
 volatile int64_t *x4prat_state_prat_recomputed(void);
 #define prat_recomputed (*x4prat_state_prat_recomputed())
 int *x4prat_state_ppat_on(void);

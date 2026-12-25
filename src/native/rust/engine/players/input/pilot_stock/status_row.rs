@@ -125,7 +125,19 @@ pub fn status(out: &mut [u8]) -> c_int {
         .append_text("/")
         .append_i64(i64::from(own[1]))
         .append_text("/")
-        .append_i64(i64::from(own[2]));
+        .append_i64(i64::from(own[2]))
+        .append_text(" front_other=")
+        .append_i64(STATE.front_other.load(Ordering::Relaxed))
+        .append_text("/")
+        .append_i64(STATE.front_ranges.load(Ordering::Relaxed))
+        .append_text(" key=")
+        .append_i64(c_api::keys_handed())
+        .append_text("@")
+        .append_u64(c_api::key_tick())
+        .append_text("/")
+        .append_uint(c_api::key_kind())
+        .append_text("/")
+        .append_int(c_api::key_id());
     if !row.fits() {
         return 0;
     }

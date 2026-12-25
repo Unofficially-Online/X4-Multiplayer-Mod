@@ -59,12 +59,13 @@ static int lua_runtime_ids_ui_elements(lua_State *L) {
 /* ---- Status and rows ---- */
 
 static int lua_runtime_ids_ui_elements_status(lua_State *L) {
-    char out[96];
+    char out[128];
     out[0] = 0;
     status_row row = status_begin(out, sizeof(out));
     status_int(&row, "on", rid_ui_elements_on);
     status_i64(&row, "allocs", InterlockedCompareExchange64(&rid_ui_element_allocs, 0, 0));
     status_i64(&row, "misses", InterlockedCompareExchange64(&rid_ui_element_misses, 0, 0));
+    status_i64(&row, "load_calls", InterlockedCompareExchange64(&rid_load_ui_calls, 0, 0));
     const int n = srow_done("runtime_ids_ui_elements_status", out, sizeof(out), status_length(&row));
     if (n > 0 && (size_t)n < sizeof(out)) {
         p_lua_pushlstring(L, out, (size_t)n);

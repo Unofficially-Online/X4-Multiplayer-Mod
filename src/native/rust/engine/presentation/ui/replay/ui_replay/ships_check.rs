@@ -6,12 +6,13 @@ use super::c_api;
 use super::state::STATE;
 use super::types::PILOT_SLOTS;
 
-/// The slot (1..N) whose ship the component of `runtime` is, 0 none (uirep_ship_slot).
+/// The slot (1..N) whose ship the component of `runtime` is, 0 none (uirep_ship_slot). A ship its player gave to another
+/// is not theirs any more, though they flew no other one since.
 pub fn ship_slot(runtime: u64) -> u32 {
     let object = if runtime != 0 { c_api::component_of(runtime) } else { Address::NULL };
     let mut i = 0;
     while !object.is_null() && i < c_api::slot_count() && (i as usize) < PILOT_SLOTS {
-        if c_api::slot_object(i) == object {
+        if c_api::slot_object(i) == object && c_api::ship_given(i + 1, object) == 0 {
             return i + 1;
         }
         i += 1;
@@ -44,6 +45,11 @@ fn post_ship(k: u32) -> Option<Address> {
     }
     let aboard = c_api::slot_aboard(k);
     Some(if !aboard.is_null() { aboard } else { c_api::slot_ship(k) })
+}
+
+/// Slot k's player sits at a post in this ship now; slot 1 unknown: as if (uirep_sits_in).
+pub fn sits_in(k: u32, object: Address) -> bool {
+    post_ship(k).is_none_or(|ship| ship == object)
 }
 
 /// A player of any slot but `except` (0: of any slot) holds a post on this ship (uirep_ship_held). Slot 1

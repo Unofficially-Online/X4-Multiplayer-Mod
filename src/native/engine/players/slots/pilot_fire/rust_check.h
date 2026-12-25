@@ -67,6 +67,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_follow_taken), uint
 _Static_assert(_Generic(&(pfire_follow_taken), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_follow_taken: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_follow_left), uint64_t), "c_api.rs state pfire_follow_left: not the C type");
 _Static_assert(_Generic(&(pfire_follow_left), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_follow_left: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfire_yielded), uint64_t), "c_api.rs state pfire_yielded: not the C type");
+_Static_assert(_Generic(&(pfire_yielded), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_yielded: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_last_tick), uint64_t), "c_api.rs state pfire_last_tick: not the C type");
 _Static_assert(_Generic(&(pfire_last_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_last_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_last_slot), unsigned), "c_api.rs state pfire_last_slot: not the C type");

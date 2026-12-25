@@ -11,7 +11,8 @@
  * start's story, root instances made in an owner's frames, a named script. Every MD frame of an owned cue
  * enters its slot's scope: X4's player is that slot's player and g_PlayerFaction its faction. Notices,
  * place events and AI frames of a player's own entities get the same owner by rules of their own. Each
- * slot keeps its own active mission; a client's plotted course is its presentation only. Hooks on X4's
+ * slot keeps its own active mission; a client's plotted course is its presentation only. The live stream's
+ * script shows for the player who started it. Hooks on X4's
  * root-instance constructor and on three MD scheduler calls make the frames X4 runs outside the frame rule
  * pass through it. */
 
@@ -35,7 +36,8 @@
  *   native_gate_missions_per_player             on: the table, the frames, the calls, the active missions
  *   native_gate_missions_per_player_offers      on: generic offers around every player (mpp_generate)
  *   native_gate_missions_per_player_ai_frames   on: AI frames of a player's own entities (mpp_ai_on)
- *   native_gate_notices_per_player              on: the notice scripts' frames (mpp_notices_on)
+ *   native_gate_notices_per_player              on: the notice scripts' frames, the live stream's too
+ *                                               (mpp_notices_on)
  *   native_gate_shared_groups                   on: every unowned script, by the event's object
  *                                               (mpp_groups_on); set off for mixed Windows/Linux games
  *   native_gate_story, native_gate_plot_first, native_gate_plot_owned   session-supplied names

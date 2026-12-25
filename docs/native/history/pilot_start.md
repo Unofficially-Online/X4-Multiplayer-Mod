@@ -27,3 +27,31 @@ joiner takes what is still pending from its join package (pilot_join_modules, m5
 A player standing in a station from a save was not in the universe for X4: MD's distanceto failed at every step and
 GetNPCBlackboard said it did not exist. A seat that is taken gets the "in the universe" mark (Component `+0xd1`) with
 its body; this seat had none. The start now marks the player as placed before the room handler's events.
+
+## 25 Dec: a load put a player into a stranger's ship
+
+A player's report: behind a Continue player 2 stood in a ship steered by the game, was carried off in it, put out where it
+docked and stuck there. Read in their logs: the save's place was the room of that ship, and nothing asked whose it was; the
+start only asked whether the room exists.
+
+- The ship that holds the room (the first one above it, not the station it is docked at) must be a player's: X4's player
+  faction or a player's company. A station's room is taken whoever owns it. Not the ship's movement: a player who walks in
+  its own carrier with a captain at the helm comes back there.
+- The place must lie in the room's own box (X4's half sizes and centre; a room without a radius says nothing and is taken) or
+  at most 25 m outside it: rooms of a dock lie in each other, and a walker counts for a while as in the one beside.
+- Else the slot is in its own ship's pilot seat, as before when the room was gone. That seat was made for somebody who
+  stands up at once and left the ship's NPC pilot in the chair, who flew it away with the player in it. The NPC is told to
+  leave now, as at any seat at the controls. Events "roomgone", "shipgone", "stranger" or "outside", then "nostart"; "stood"
+  when the player is where it was. The probe writes PLAYER_PUT for each and one chat line for a player put into its ship.
+- The launcher leaves such a place out before anybody loads (put_back in the continue block); this is the same question
+  once more, in the step, for what the launcher does not see.
+
+The same seat by the player's own word (the second /unstuck): pstart_seat_ask, from any room of any ship or station. It
+goes the way of a click on the seat of another ship (pfslot_reseat), not X4's sit-down in the seat's ship, because that one
+only moves the player back under its cockpit and expects it aboard; the respawn's seat works across sectors.
+
+Typed: gate.pilot_seat_home(slot) (players/slots/lua/pilot_seat_home_lua.h). The first /unstuck puts right what is this
+client's own (keys, menus, a scene) and says so to a player on foot; again within 30 seconds, the chat carries the wire kind
+'home', and every client makes the call at that step, whatever its own screen shows. Player 1 has no slot seat: X4's own
+"Go to Ship", told to go in any case, puts them aboard, and the chair is a click away. Row CHAT_HOME with why; no chat line
+for the others. Not covered: a player without a ship of their own stays where they are and is told so.

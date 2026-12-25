@@ -33,6 +33,14 @@ int x4pslot_lua_pilot_slot_start_post(lua_State *L);
 static int lua_pilot_slot_start_post(lua_State *L) {
     return x4pslot_lua_pilot_slot_start_post(L);
 }
+int x4pslot_lua_pilot_slot_throttle(lua_State *L);
+static int lua_pilot_slot_throttle(lua_State *L) {
+    return x4pslot_lua_pilot_slot_throttle(L);
+}
+int x4pslot_lua_pilot_slot_start_throttle(lua_State *L);
+static int lua_pilot_slot_start_throttle(lua_State *L) {
+    return x4pslot_lua_pilot_slot_start_throttle(L);
+}
 int x4pslot_lua_pilot_slot_aboard(lua_State *L);
 static int lua_pilot_slot_aboard(lua_State *L) {
     return x4pslot_lua_pilot_slot_aboard(L);

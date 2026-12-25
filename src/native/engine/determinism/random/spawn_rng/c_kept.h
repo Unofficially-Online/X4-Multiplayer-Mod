@@ -115,7 +115,7 @@ static __attribute__((noinline)) uintptr_t spawn_rng_mt_make_real(uintptr_t netw
                                                                   uintptr_t member) {
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     uintptr_t site = SPAWN_RNG_MT_TARGET;
-    if (image && ret >= (uintptr_t)image && ret - (uintptr_t)image < 0x10000000u) {
+    if (image && ret >= (uintptr_t)image && X4R(ret) < 0x10000000u) {
         site = (uintptr_t)X4RB(image, (const unsigned char *)ret);
     }
     return spawn_rng_mt_execute((spawn_rng_mt_fn)(void *)X4P(SPAWN_RNG_MT_TARGET), site, network, out_ship,

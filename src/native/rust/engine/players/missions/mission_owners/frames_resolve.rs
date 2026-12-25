@@ -7,7 +7,7 @@ use super::ai_frames_resolve::show_leave;
 use super::c_api;
 use super::faction_apply::{faction_enter, faction_leave};
 use super::notice_rows_write;
-use super::notices_resolve::{notice_enter, notice_leave, notice_slot};
+use super::notices_resolve::{camera_shown, notice_enter, notice_leave, notice_slot};
 use super::owners_find::{is_cue_at, slot_of};
 use super::place_latch::once_check;
 use super::place_resolve::place_denied;
@@ -175,6 +175,9 @@ fn enter_owner(cue_at: Address) -> u32 {
             let mut shown = c_api::signal_take(cue_at);
             if shown == 0 && STATE.shown_count.get() != 0 {
                 shown = shown_of(cue_at);
+            }
+            if shown == 0 {
+                shown = camera_shown(cue_at);
             }
             if shown != 0 && (STATE.shown_depth.get() == 0 || STATE.shown_slot.get() == shown) {
                 let depth = STATE.shown_depth.get();

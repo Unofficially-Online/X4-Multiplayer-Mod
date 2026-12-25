@@ -108,8 +108,22 @@ static void test_pslot_c_other(void) {
     assert(0);
 }
 /* Take control as Controllable::vfunc1074: inside slot 2's scope, a PlayerController on top, the bank reset. */
+/* A highway the take's ship rides (highway_players.h): X4 asks it in the middle of the take, when the scene is made. */
+static unsigned char *test_pslot_highway;
+static void *test_pslot_highway_answer;
+static void **test_pslot_no_ship(void *unused, void **out) {
+    (void)unused;
+    *out = NULL;
+    return out;
+}
+static void test_pslot_leave_scene(void *scene, void *ship) {
+    memcpy((unsigned char *)ship + 0x70, (unsigned char *)scene + 0x70, 8);
+}
 static void test_pslot_take(void *ship) {
     unsigned char *p2 = test_pslot_p2, *parent = NULL;
+    if (test_pslot_highway) {
+        hwp_out_rule(12, NULL, &test_pslot_highway_answer, ship, test_pslot_highway);
+    }
     void *begin = NULL, *end = NULL, *first = NULL;
     assert(ship == test_pslot_ship2 && test_pslot_singleton() == p2 && pstk_scope_slot == 2);
     memcpy(&parent, p2 + 0x70, 8);
@@ -1543,7 +1557,22 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
     assert(pslot_arm_using(7) && pslot_mask == 6);
     assert(pslot_construct_all(take) && test_pslot3_made == 1 && pslots[2].player == test_pslot3_p[0] &&
            !pslots[3].player && pslot_p1 == p1);
+    /* The throttles of the save: slot 2's as far open as it was, not taken from the ship's speed at the next
+     * update (the bound byte 0); slot 3 is not here, its note goes unused. */
+    pslot_start_throttle[2] = pslot_start_throttle[3] = 0.25f;
+    pslot_start_throttled[2] = pslot_start_throttled[3] = 1;
+    const LONG64 opened = pslot_start_throttles;
     assert(pslot_seat_all(take) && pslots[2].seated && !pslots[3].seated && test_pslot_singleton() == p1);
+    {
+        float open = 0;
+        unsigned char bound = 1;
+        for (unsigned i = 0; i < 4; i++) {
+            assert(pslot_bank_u8(2, X4_RVA_PLAYER_INPUT_THROTTLE_SETPOINT + i, (unsigned char *)&open + i));
+        }
+        assert(pslot_bank_u8(2, X4_RVA_PLAYER_CONTROLLER_BANK_BOUND, &bound));
+        assert(open == 0.25f && !bound && pslot_start_throttles == opened + 1);
+        assert(!pslot_start_throttled[2] && !pslot_start_throttled[3]);
+    }
     /* 9: slots 1 and 2 have their records, slot 3 none (its row is the relay's stand-in): neutral, not a stop. */
     assert(test_absent_stage(1, 6) && test_absent_stage(2, 6) && !test_absent_stage(3, 6));
     LONG64 skips = pilot_absent_skips;
@@ -1573,6 +1602,29 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
     assert(pslot_enroll_late(9, take) && !pslots[3].player && test_pslot3_made == 1);
     assert(pslot_enroll_late(10, take) && pslots[3].player == test_pslot3_p[1] && test_pslot3_made == 2 &&
            !pslots[3].seated);
+    /* Its ship was destroyed while its player still loaded: X4 keeps it as a wreck, resolved as before (stop 161
+     * take_controller of 25 Dec). With the respawn it is no seat but a loss for the death pass; without, a stop. */
+    for (unsigned v = 0; v < 3; v++) {
+        unsigned char *const hull = test_pslot3_ship[1];
+        const uint32_t wreck = v == 1 ? 0 : 1, whole = 0;
+        const LONG64 lost = pslot_late_lost;
+        const int armed_was = pslot_respawn_armed;
+        memcpy(hull + 0x68, &wreck, 4);
+        hull[0xd3] = v == 1;
+        pslot_respawn_armed = v < 2;
+        strcpy(pslot_start_post[3], "turret");
+        assert(pslot_enroll_late(11, take) == (v < 2) && !pslots[3].seated && !pslots[3].controller &&
+               pslot_absent_lost_mask == (v < 2 ? 4u : 0u) && pslot_late_lost == lost + (v < 2));
+        assert(v < 2 ? !pslot_failed && !pslot_start_post[3][0]
+                     : pslot_failed && !strcmp(pslot_why, "absent_ship_lost"));
+        pslot_start_post[3][0] = 0;
+        pslot_failed = 0;
+        pslot_why = "-";
+        pslot_absent_lost_mask = 0;
+        pslot_respawn_armed = armed_was;
+        memcpy(hull + 0x68, &whole, 4);
+        hull[0xd3] = 0;
+    }
     assert(pslot_enroll_late(11, take) && pslots[3].seated && pslots[3].controller == test_pslot3_c[1] &&
            test_pslot_singleton() == p1);
     /* X4's call for slot 3's controller inside slot 2's scope (a highway's traffic hand-over, stop 161 of 27 Nov): it runs in
@@ -4985,7 +5037,34 @@ static void test_pilot_slots(void) {
             void *a = test_pslot_agent2;
             memcpy(seated_ship + 0x200, &a, 8);
             memset(s->retired, 0, sizeof(s->retired));
-            assert(pslot_seat_ship(2, seated_ship) && s->seated);
+            /* It rides a highway as traffic: out of the scene before the take, slot 2's in the take. */
+            {
+                static unsigned char highway[0x700], scene[0x100], highway_vt[8];
+                const void *vt = highway_vt, *in_highway = highway, *in_scene = scene;
+                unsigned char *was = NULL, *now = NULL;
+                const hwp_fns kept = hwp_fn;
+                const int installed = hwp_installed;
+                memcpy(highway, &vt, 8);
+                memcpy(highway + X4_OFF_HIGHWAY_SCENE, &in_scene, 8);
+                memcpy(scene + 0x70, &in_highway, 8);
+                memcpy(&was, seated_ship + 0x70, 8);
+                memcpy(seated_ship + 0x70, &in_scene, 8);
+                hwp_fn.ship = test_pslot_no_ship;
+                hwp_fn.highway_vt = highway_vt;
+                hwp_fn.leave_scene = test_pslot_leave_scene;
+                hwp_installed = 1;
+                hwp_freed = hwp_left = 0;
+                test_pslot_highway = highway;
+                assert(!s->seated && pslot_seat_ship(2, seated_ship) && s->seated);
+                memcpy(&now, seated_ship + 0x70, 8);
+                assert(test_pslot_highway_answer == seated_ship && now == highway && hwp_freed == 1 && !hwp_left);
+                test_pslot_highway = NULL;
+                hwp_installed = installed;
+                hwp_fn = kept;
+                hwp_takes = hwp_freed = 0;
+                memset(hwp_records, 0, sizeof(hwp_records));
+                memcpy(seated_ship + 0x70, &was, 8);
+            }
             d->in_suit = 1;
         }
         /* 57: the new ship: out of the suit in its scope, the suit killed as X4 kills a player's old one, seated in the new. */
@@ -5127,8 +5206,16 @@ static void test_pilot_slots(void) {
                pslots[2].player == test_pslot3_p[0] && pslots[3].player == test_pslot3_p[1] &&
                pslot_p1 == p1 && test_pslot_singleton() == p1);
         uint64_t canonical3 = pslot_hash();
+        /* slot 3 is parked (the relay stands in for its player from the first step): its throttle stays shut */
+        const LONG64 opened3 = pslot_start_throttles;
+        pslot_start_throttle[3] = 1.0f;
+        pslot_start_throttled[3] = 1;
+        pilot_dropped = 4;
+        pilot_drop_from[2] = 0;
         assert(pslot_seat_all(pilot_start - PILOT_SUPPRESS_LEAD) && pslots[2].seated && pslots[3].seated &&
                pslot_hash() == canonical3 && test_pslot_singleton() == p1);
+        assert(!pslot_start_throttled[3] && pslot_start_throttles == opened3);
+        pilot_dropped = 0;
         assert(pslots[2].store[test_pslot_store_offset(0x2f4b750)] == 0x60 &&
                pslots[3].store[test_pslot_store_offset(0x2f4b750)] == 0x61 && region[0x2f4b750] == 0x11);
         assert(pslots[2].vt.slots != pslots[3].vt.slots && pslot_of(test_pslot3_c[0]) == 2 &&

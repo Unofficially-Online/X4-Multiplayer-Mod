@@ -27,6 +27,9 @@ VLAN_HOLD_S = 8                # the start waits at most this long for joiners' 
 VLAN_OFFER_MAX = 4             # at most this many virtual-LAN addresses go to the master (netifs.VIRTUAL_OFFER_MAX)
 START_ANSWER_WAIT_S = 60       # after START, the master's start reaches the lobby answer within this
 LOOP_S = 0.2
+PORT_WAIT_S = 20          # the lobby's port still taken (on Linux also by any call of another program): asked again this long, ...
+RESYNC_PORT_WAIT_S = 60   # ... and behind a resync, where the ended round's job may still be closing its own lobby
+PORT_EVERY_S = 0.5
 UPLOAD_AGAIN_S = 60       # an upload that broke off is sent again for this long: the server holds a dead line for 30 s
 UPLOAD_PAUSE_S = 3        # (limits.socket_timeout_s) and answers 'busy' to the same file until then
 SESSION_LOOP_S = 0.5     # during the session: late check-ins, the players for the in-session page
@@ -859,6 +862,15 @@ class HostJob(netplay.Job):
         self.flow.log(f'netplay: drop-in slot(s) {", ".join(map(str, opened))} join on this PC\'s relay; their join files '
                       f'come from this PC (TCP {lobby_host.port})')
 
+    def away_at_start(self, start, game):
+        """The slots without a player at the start: open, parked or gone, and in nobody's row of the lobby."""
+        watch = game.get('watch')
+        rows = netplay.player_rows(watch.latest() if watch is not None else None, game.get('players') or ())
+        there = {row.get('slot') for row in rows if isinstance(row, dict)}
+        free = {int(k) for part in ('open_slots', 'stand_in', 'gone_at_start') for k in getattr(start, part, ()) or ()}
+        free |= {int(k) for k in game.get('open') or ()}
+        return sorted(free - there - {self.own_slot()})
+
     def rejoin_info(self, start, game):
         """What a restart after a desync needs of this game (rejoin.py; netlobby.play_session makes its Watch of it): who
         tells the relay (this PC's own relay: netlobby, through its control file; the master's relay: the master, when it
@@ -878,6 +890,8 @@ class HostJob(netplay.Job):
                 'open': sorted(int(k) for k in game.get('open') or ()),
                 # the slots this round plays without (their ships parked): the next round does not wait for them
                 'parked': sorted(int(k) for k in getattr(start, 'stand_in', ()) or ()),
+                # the slots nobody plays when the game starts: free ones and parked ships (rejoin.Watch.away)
+                'away': HostJob.away_at_start(self, start, game),
                 # the join resync (rejoin.JOIN_SWITCH): its players come back into this running game; a master game only
                 # when the master gives a join game's slots again while it runs (sync-4; an older one: the full resync)
                 'join_ok': master is None or bool(game.get('slots_back')),
@@ -929,6 +943,7 @@ class HostJob(netplay.Job):
         saved = (getattr(self, 'saved', None) or {}).get('names') or rejoin.get('names') or {}   # the desync save's names
         names = {int(k): v for k, v in saved.items() if str(k).isdigit()}
         opened = {int(k) for k in rejoin.get('open') or ()}   # drop-in slots nobody had: nobody to wait for
+        opened -= {int(k) for k in rejoin.get('came') or ()}   # but who came in while it ran, or still loaded
         parked = self.parked_before()   # slots the ended round played without: nobody to wait for either
         missing = [names.get(k) or f'Player {k}' for k in range(1, players_max + 1)
                    if k not in present and k != self.own_slot() and k not in parked
@@ -1314,12 +1329,9 @@ class HostJob(netplay.Job):
         total = files.players if files is not None else int(players)
         open_slots = drop_in(files) if files is not None else tuple(sorted(opened or ()))
         rejoin_slots = rejoin_of(files) if files is not None else (netkit.rejoin_slots_of(total, open_slots) if joinable else ())
-        try:
-            lobby_host = netlan.GameHost(port, total, self.config.release, self.config.kit.kit_id, allow,
-                                         self.flow.log, public=public, host_slot=self.own_slot())
-        except OSError as error:
-            raise netplay.JobFailed(f'Cannot host: TCP port {port} is taken ({error}).',
-                                    'Close the other program or the other launcher that uses it.') from None
+        lobby_host = self.take_port(lambda: netlan.GameHost(
+            port, total, self.config.release, self.config.kit.kit_id, allow, self.flow.log, public=public,
+            host_slot=self.own_slot()), port)
         lobby_host.slot_keys = {int(k): v for k, v in self.slot_keys().items()}
         lobby_host.open_slots = frozenset(open_slots)   # a LAN game's drop-in slots: given after the common load's
         lobby_host.rejoin_slots = frozenset(rejoin_slots)   # a join game: any slot joinable while it runs
@@ -1333,6 +1345,29 @@ class HostJob(netplay.Job):
         else:
             self.on_end(lobby_host.close)
         return lobby_host
+
+    def take_port(self, listen, port):
+        """The lobby (`listen`()) on its port, which is one program's alone (netlan.one_listener). Behind a resync the
+        ended round's job may still be on its way out with its lobby open: it hands it to the records at its end
+        (hostreports), where it is closed here; until then it is waited for, not sat beside."""
+        from . import hostreports
+        wait = RESYNC_PORT_WAIT_S if self.resync_round() else PORT_WAIT_S
+        until, said = time.monotonic() + wait, False
+        while True:
+            try:
+                return listen()
+            except OSError as error:
+                if time.monotonic() >= until:
+                    raise netplay.JobFailed(f'Cannot host: TCP port {port} is taken ({error}).',
+                                            'Close the other program or the other launcher that uses it.') from None
+                if not said:
+                    said = True
+                    self.flow.log(f'netplay: TCP port {port} is still taken ({error}): asked again for at most {wait} s')
+                    if not self.resync_round():
+                        self.show('preparing', f'Waiting for TCP port {port}: another program uses it at the moment...')
+            self.sleep(PORT_EVERY_S)
+            if hostreports.stop_lingers():
+                self.flow.log('netplay: the last game\'s lobby closed now: its port is this game\'s lobby')
 
     # with the master
     def host_master(self, master, files, lobby_host, name, public, players=0, opened=None, manifest=None):
@@ -1706,9 +1741,16 @@ class HostJob(netplay.Job):
             if ok:
                 dt = time.monotonic() - began
                 self.net_row('port mapping', dt, 'reused' if kept.mapping is not None else 'skipped')
-                self.net_row('probe', 0, 'reused')
                 perflog.record('host', 'port_mapping', dt * 1000.0, reused=True, mapped=kept.mapping is not None)
-                perflog.record('host', 'net_probe', 0.0, reused=True,
+                fresh, dt = None, 0.0
+                if kept.probe_old():   # a session of an hour: the server's record of the probe runs out, asked again
+                    began = time.monotonic()
+                    fresh = self.reachable(master, port, tcp_port)
+                    dt = time.monotonic() - began
+                if fresh:   # {}: the request failed (a lost line, a busy server): the kept answer stands
+                    kept.reach, kept.probed = dict(fresh), kept.clock()
+                self.net_row('probe', dt, 'redone' if fresh else 'reused')
+                perflog.record('host', 'net_probe', dt * 1000.0, reused=not fresh,
                                direct=bool((kept.reach or {}).get('tcp') and (kept.reach or {}).get('udp')))
                 self.adopt_net(kept, reused=True)
                 return kept.mapping, dict(kept.reach)

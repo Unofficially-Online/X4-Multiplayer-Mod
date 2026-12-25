@@ -15,6 +15,7 @@ Who may send: --allow-from the players' public IPs as the master saw them, and -
 the join files) lives in the game's data folder and goes with the game."""
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -188,6 +189,13 @@ def recipe_settings(data, players_max, open_slots, adaptive=False):
                          rejoin_slots=tuple(rejoined))
 
 
+def lane_bytes():
+    """Whether the relays started here take a record of the bulk lane as bytes (native_gate_bulk_lane.py, NGBLRW). The
+    health answer and each game's start say so: only then does a game over this server share its sectors out between the PCs
+    (the launcher's netplay.sectors_as_the_relay_can)."""
+    return session.bulk_lane_switch(os.environ)
+
+
 def relay_command(settings, port, token, run_dir, bind, addresses, allow_file, stall_drop_s=session.PLAY_STALL_DROP_S,
                   join_catchup=120):
     """The relay's command line: session.relay_command as serve calls it (every slot a remote one, play mode, a stall
@@ -266,6 +274,7 @@ class MasterDropIn(serve.DropIn):
         super().__init__(None, run_dir, token, bind, port, open_slots, addresses, log)
         self.poll_lock = threading.Lock()   # the sweep and a player's leave both read the relay's rows (one reader)
         self.dropped_slots = set()          # slots dropped by the relay (NATIVE_GATE DROP): drained by Master.sync_relay_drops
+        self.given_up = []                  # ticks whose files do not come: what came of them is dropped by Master.sweep
 
     def poll(self):
         """Follow the relay's join and drop rows; True when a saver has a join to send or a slot was vacated."""
@@ -303,7 +312,15 @@ class MasterDropIn(serve.DropIn):
                 with self.lock:
                     self.asked[tick] = (slot, saver, package_sha)
                 asked = True
-        return asked
+        late = self.give_up()
+        with self.lock:
+            self.given_up += late
+        return asked or bool(late)
+
+    def take_given_up(self):
+        with self.lock:
+            out, self.given_up = self.given_up, []
+            return out
 
     def take_drops(self):
         """Drain slots the relay reported dropped (NATIVE_GATE DROP), sorted."""

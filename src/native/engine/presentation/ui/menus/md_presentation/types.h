@@ -1,10 +1,10 @@
-/* MD presentation, part: the 13 actions' table, its rows the rules name, the conversation menu's node type
+/* MD presentation, part: the 16 actions' table, its rows the rules name, the conversation menu's node type
  * (the module, its kept C parts and its tests share them). */
 
 typedef void (*mdp_fn)(void *, void *, void *);
 #define MDP_SIGNALS 16u
 #define MDP_SIGNAL_TICKS 2u
-#define MDP_ACTIONS 13u
+#define MDP_ACTIONS 16u
 #define MDP_SLOT 0x18u /* vtable slot 3: the action's execute */
 static const struct {
     const char *name;
@@ -21,7 +21,15 @@ static const struct {
                               {"fade_screen", 0x2c0a458u, 0xc32f10u},
                               {"music", 0x2c0abe8u, 0xc1db30u},
                               {"play_sound", 0x2c0abc0u, 0xc1d8e0u},
-                              {"set_ambient_sound_state", 0x2c0ac60u, 0xc1e530u}};
+                              {"set_ambient_sound_state", 0x2c0ac60u, 0xc1e530u},
+                              /* The live stream's (md/cinematiccamera.xml): its banner of sector, channel and
+                               * target, the banner's end, and the scene change's muffled sound. */
+                              {"show_overlay_text", X4_RVA_SHOW_OVERLAY_TEXT_ACTION_VTABLE,
+                               X4_RVA_SHOW_OVERLAY_TEXT_ACTION_EXECUTE},
+                              {"remove_overlay_text", X4_RVA_REMOVE_OVERLAY_TEXT_ACTION_VTABLE,
+                               X4_RVA_REMOVE_OVERLAY_TEXT_ACTION_EXECUTE},
+                              {"muffle_sound", X4_RVA_MUFFLE_SOUND_ACTION_VTABLE,
+                               X4_RVA_MUFFLE_SOUND_ACTION_EXECUTE}};
 /* Rows of the table the rules below name. */
 #define MDP_SHOW_NOTIFICATION 5u
 #define MDP_OPEN_MENU 6u

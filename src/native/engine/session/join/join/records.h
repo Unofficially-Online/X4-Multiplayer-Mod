@@ -361,17 +361,20 @@ _Static_assert(sizeof(join_flight_rec) == 232 && sizeof(join_spline_rec) == 176,
 
 /* ---- Version 6: AGENT ---- */
 
-/* One record per FLIGHT record: the Agent inputs that the linear step and the Agent update read. */
+/* One record per FLIGHT record: the Agent inputs that the linear step and the Agent update read. `waited`: its updates
+ * since it waits for a transition (the last flag), above 10 of which X4 gives up and tells the ship. */
 #define JOIN_AGENT_VALUES 18u
 #define JOIN_AGENT_FLAGS 12u
+#define JOIN_AGENT_MADE 6u
 typedef struct {
     uint64_t portable;
     uint32_t value[JOIN_AGENT_VALUES];
     unsigned char flag[JOIN_AGENT_FLAGS];
     uint16_t waypoints, pending, members, formation;
-    uint32_t reserved;
+    uint32_t waited;
+    uint32_t made[JOIN_AGENT_MADE]; /* its limits when X4 made it: how far it looks for obstacles */
 } join_agent_rec;
-_Static_assert(sizeof(join_agent_rec) == 104, "join v6 record layout (native_gate_join.py)");
+_Static_assert(sizeof(join_agent_rec) == 128, "join v6 record layout (native_gate_join.py)");
 
 /* ---- Version 7: ROUTE ---- */
 
@@ -693,12 +696,25 @@ typedef struct {
  * controller too, one row for each such gun: with JOIN_ATTK_TARGET attacker is the target it chose last (0
  * none), with JOIN_ATTK_AIM times[0..1] are the four floats of its aim point; all else 0. And it leaves out who
  * shot at a player lately: with JOIN_ATTK_NOTICED portable is a shooter, attacker the player that has it in its
- * list and times[0] until when (a game time, double), all else 0. Sorted by portable ID, then pad (of the last
- * kind there may be one row for each player: then attacker); not in the portable digest. */
+ * list and times[0] until when (a game time, double), all else 0. And with JOIN_ATTK_BARREL what a gun goes on
+ * from: times[0] the barrel of its last shot, times[1] its next barrel, times[2] 1 once it has said that it
+ * aims, and 2 while its joints turn back to their places; not all 0, all else 0. And with JOIN_ATTK_MISSILES a ship
+ * or station that missiles fly at: times[0] how many, times[1] 1 when X4 holds them for enough; not both 0, all else
+ * 0. And with JOIN_ATTK_LOAD what a
+ * gun's next shot waits for: method JOIN_GUN_LOAD_CTL with a controller, times[0] since when it aims, times[1]
+ * since when it charges, times[2] how far its aim is (float) and, in the high half, the shots left in its
+ * magazine; attacker 0, without a controller only the latter. Sorted by portable ID, then
+ * pad (of JOIN_ATTK_NOTICED there may be one row for each player: then attacker); not in the portable digest. */
 #define JOIN_ATTK_EVASION 1u
 #define JOIN_ATTK_TARGET 2u
 #define JOIN_ATTK_AIM 3u
 #define JOIN_ATTK_NOTICED 4u
+#define JOIN_ATTK_BARREL 5u
+#define JOIN_ATTK_MISSILES 6u
+#define JOIN_ATTK_LOAD 7u
+#define JOIN_GUN_LOAD_CTL 1u
+#define JOIN_GUN_LOAD_CHARGED 2u
+#define JOIN_GUN_BARRELS 64u /* a barrel's number is below this */
 typedef struct {
     uint64_t portable, attacker, times[3];
     uint32_t method, pad;
@@ -748,12 +764,16 @@ typedef struct {
 typedef struct {
     uint64_t portable, last;
 } join_bupd_rec;
-/* LDC: a drifting object's linear deceleration controller, zero padding. */
+/* LDC: a drifting object's movement controller. kind: which of X4's (JOIN_LDC_SLOWING ..), and with it which
+ * fields the state holds, from its front; the rest and the padding are zero. */
 #define JOIN_LDC_STATE 0x71u
 typedef struct {
     uint64_t portable;
-    unsigned char state[JOIN_LDC_STATE], pad[7];
+    unsigned char state[JOIN_LDC_STATE], kind, pad[6];
 } join_ldc_rec;
+#define JOIN_LDC_SLOWING 0u /* linear deceleration, and a towed ship */
+#define JOIN_LDC_STEADY 1u  /* linear velocity */
+#define JOIN_LDC_ACCEL 2u   /* linear acceleration */
 /* NAVT: the five vectors of each pathing state bank beyond NAV's six, by role as NAV. */
 #define JOIN_NAVT_VECTORS 5u
 typedef struct {
@@ -858,7 +878,8 @@ typedef struct {
     uint64_t portable;
     double next;
 } join_trdn_rec;
-/* NPCA: an active NPC's activation: its flags, the animation's index and the activation's stamps. */
+/* NPCA: an active NPC's activation: its flags, the animation's index and the activation's stamps. A dead NPC
+ * that a script still holds has its key and the flag 4 alone. */
 #define JOIN_NPCA_BYTES 48u
 typedef struct {
     uint64_t portable;

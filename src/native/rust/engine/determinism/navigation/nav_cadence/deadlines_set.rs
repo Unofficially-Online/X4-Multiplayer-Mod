@@ -35,6 +35,14 @@ pub fn first_call(table: &mut [u64], count: &mut u32, key: u64) -> i32 {
     -1
 }
 
+/// `key` is in `table`: its first call is over.
+pub fn had_call(table: &[u64], key: u64) -> bool {
+    let mask = (PROBE_TABLE - 1) as u32;
+    let from = (key.wrapping_mul(TABLE_HASH) >> TABLE_HASH_SHIFT) as u32;
+    let slots = (0..PROBE_TABLE as u32).map(|n| table[(from.wrapping_add(n) & mask) as usize]);
+    slots.take_while(|&slot| slot != 0).any(|slot| slot == key)
+}
+
 /// first_call on one kind's own table and count.
 fn first_call_in(d: &Deadlines, key: u64) -> i32 {
     let mut count = d.count.get();

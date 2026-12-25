@@ -78,6 +78,9 @@ static int64_t tz_record_take(uint64_t sector, const uint32_t position[3], void 
     if (found) {
         unsigned char *z = (unsigned char *)tz_records[i].zone;
         if (tz_destroyed(z) || (synced && tz_live_sector(z) == sector_object)) {
+            if (!tz_destroyed(z)) {
+                InterlockedIncrement64(&tz_rec_nameless);
+            }
             tz_record_remove_at(i, &gone);
             InterlockedIncrement64(&tz_rec_dropped);
         } else {
@@ -118,9 +121,33 @@ static int tz_record_add(uint64_t sector, const uint32_t position[3], int64_t zo
     }
     return ok;
 }
+/* The zones of one sweep that joined their sector, given their created identities by sector and place: the region
+ * thread made them, so their creation was noted off the MoveWorker and named nobody (world_created.h). Without a name
+ * a join package can not say which zone a ship stands in. */
+static int tz_record_order(const void *a, const void *b) {
+    const tz_record_t *x = a, *y = b;
+    if (x->sector != y->sector) {
+        return x->sector < y->sector ? -1 : 1;
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        if (x->position[i] != y->position[i]) {
+            return x->position[i] < y->position[i] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+static void tz_record_name(tz_record_t *joined, unsigned n) {
+    qsort(joined, n, sizeof(*joined), tz_record_order);
+    for (unsigned i = 0; i < n; i++) {
+        InterlockedIncrement64(created_note_zone((void *)joined[i].zone) ? &tz_rec_named : &tz_rec_nameless);
+    }
+}
 /* MoveWorker before every pathing pass (a fixed point of the step), and at the stop with all=1: the zones in
- * their sector (the live index answers for them) or destroyed leave the record with its reference. */
+ * their sector (the live index answers for them, and it holds them) or destroyed leave the record with its
+ * reference. */
 static void tz_record_sweep(int all) {
+    static tz_record_t joined[TZ_RECORD_CAP];
+    unsigned njoined = 0;
     int64_t gone[64];
     if (!tz_rec_held) {
         return;
@@ -132,6 +159,9 @@ static void tz_record_sweep(int all) {
         for (unsigned i = 0; i < TZ_RECORD_CAP && n < 64u;) {
             unsigned char *z = (unsigned char *)tz_records[i].zone;
             if (z && (all || tz_destroyed(z) || tz_live_sector(z))) {
+                if (!all && !tz_destroyed(z) && njoined < TZ_RECORD_CAP) {
+                    joined[njoined++] = tz_records[i];
+                }
                 tz_record_remove_at(i,
                                     &gone[n++]); /* the next entry may have moved into i: look at i again */
                 if (!all) {
@@ -146,9 +176,10 @@ static void tz_record_sweep(int all) {
             tz_release_ref(&gone[i]);
         }
         if (n < 64u) {
-            return;
+            break;
         }
     }
+    tz_record_name(joined, njoined);
 }
 static void tz_record_clear(void) {
     tz_record_sweep(1);
@@ -157,6 +188,7 @@ static void tz_record_reset(void) {
     tz_record = 0;
     tz_rec_held = tz_rec_max = 0;
     tz_rec_live = tz_rec_kinds = tz_rec_dropped = tz_rec_unsynced = tz_rec_sweeps = tz_rec_timeout = 0;
+    tz_rec_named = tz_rec_nameless = 0;
     tz_unsynced_depth = 0;
     tz_unsynced_tick = 0;
     tz_timeout_tick = 0;

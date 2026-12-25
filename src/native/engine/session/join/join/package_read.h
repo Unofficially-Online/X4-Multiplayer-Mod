@@ -796,7 +796,18 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
                     : r->pad == JOIN_ATTK_AIM    ? !(r->times[2] | r->attacker | r->method)
                     : r->pad == JOIN_ATTK_NOTICED
                             ? r->attacker && r->times[0] && !(r->times[1] | r->times[2] | r->method)
-                                                 : !r->pad && (r->times[0] | r->times[1] | r->times[2]);
+                    : r->pad == JOIN_ATTK_BARREL
+                            ? (r->times[0] | r->times[1] | r->times[2]) && r->times[0] < JOIN_GUN_BARRELS &&
+                                      r->times[1] < JOIN_GUN_BARRELS && r->times[2] <= 3u &&
+                                      !(r->attacker | r->method)
+                    : r->pad == JOIN_ATTK_MISSILES
+                            ? r->times[1] <= 1u && (r->times[0] | r->times[1]) &&
+                                      !(r->times[2] | r->attacker | r->method)
+                    : r->pad == JOIN_ATTK_LOAD
+                            ? !r->attacker && r->method <= (JOIN_GUN_LOAD_CTL | JOIN_GUN_LOAD_CHARGED) &&
+                                      (r->method & JOIN_GUN_LOAD_CTL ||
+                                       !(r->times[0] | r->times[1] | (uint32_t)r->times[2] | r->method))
+                            : !r->pad && (r->times[0] | r->times[1] | r->times[2]);
             if (!r->portable || !rising || !holds) {
                 *why = "attk_shape";
                 return 0;
@@ -850,7 +861,7 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     if (version >= 13) {
         for (uint32_t i = 0; i < t->nbody; i++) {
             const join_body_rec *r = &t->body[i], *p = i ? &t->body[i - 1] : NULL;
-            if (!r->portable || r->which > 1u || r->pad > 1u ||
+            if (!r->portable || r->which > 2u || r->pad > 1u ||
                 (p && (p->portable > r->portable || (p->portable == r->portable && p->which >= r->which)))) {
                 *why = "body_shape";
                 return 0;
@@ -868,7 +879,7 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     if (version >= 13) {
         for (uint32_t i = 0; i < t->nldc; i++) {
             const join_ldc_rec *r = &t->ldc[i];
-            if (!r->portable || (i && t->ldc[i - 1].portable >= r->portable)) {
+            if (!r->portable || (i && t->ldc[i - 1].portable >= r->portable) || r->kind > JOIN_LDC_ACCEL) {
                 *why = "ldc_shape";
                 return 0;
             }
@@ -1019,7 +1030,8 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     if (version >= 13) {
         for (uint32_t i = 0; i < t->nnpca; i++) {
             const join_npca_rec *r = &t->npca[i];
-            if (!r->portable || !r->flags || r->flags > 3u || (i && t->npca[i - 1].portable >= r->portable)) {
+            /* 1 active, 2 an animation state; 4 alone: dead (capture/objects_1.h) */
+            if (!r->portable || !r->flags || r->flags > 4u || (i && t->npca[i - 1].portable >= r->portable)) {
                 *why = "npca_shape";
                 return 0;
             }
@@ -1134,7 +1146,7 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
         for (uint32_t i = 0; i < t->nlstn;
              i++) { /* LSTN: sorted by (source, type, index), known kinds and flags */
             const join_lstn_rec *a = &t->lstn[i];
-            if (!a->source || a->kind > 3u || (a->flags & ~1u) ||
+            if (!a->source || a->kind > 4u || (a->flags & ~1u) ||
                 (i && join_lstn_cmp(&t->lstn[i - 1], a) >= 0)) {
                 *why = "lstn_shape";
                 return 0;

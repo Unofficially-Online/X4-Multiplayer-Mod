@@ -303,7 +303,6 @@ fn schedules(s: Tables, mine: Tables) {
     s.admit_since(13, mine, f::join_admit_conn);
     s.admit_since(13, mine, f::join_admit_warp);
     s.admit_since(13, mine, f::join_admit_omgs);
-    s.admit_since(13, mine, f::join_admit_rcnt);
     s.admit_since(12, mine, c::world_splm_c);
     s.admit_since(13, mine, c::world_evqt_c);
     if c::world_has_anit_c() != 0 {
@@ -439,6 +438,7 @@ fn restore_views(s: Tables, mine: Tables) {
     if s.version() >= 13 {
         f::join_gravp_settled_parents();
     }
+    s.admit_since(13, mine, c::world_motion_keep_c); // the published motion to put back with those poses
     s.admit_since(13, mine, f::join_gravd_keep_build);
     watch(s, mine, b'j');
 }
@@ -490,7 +490,7 @@ fn build_updates(s: Tables, mine: Tables) {
     }
 }
 
-/// Restore the sections that depend on created objects, ending with drift, bodies and build times.
+/// Restore the sections that depend on created objects, ending with drift, bodies, build times and reference counts.
 fn after_creation(s: Tables, mine: Tables) {
     s.admit_since(13, mine, c::world_noct_c);
     s.admit_since(13, mine, f::join_admit_agtt);
@@ -515,6 +515,7 @@ fn after_creation(s: Tables, mine: Tables) {
     s.admit_since(13, mine, f::join_admit_pbnk);
     s.admit_since(13, mine, f::join_admit_pend);
     s.admit_since(13, mine, f::join_admit_keep_stamps);
+    s.admit_since(13, mine, c::world_body_place_c); // first: a refresh makes a body's box where the body stands
     if s.version() >= 13 {
         s.admit_session(c::world_shape_hold_c);
     }
@@ -523,6 +524,9 @@ fn after_creation(s: Tables, mine: Tables) {
     if s.version() >= 13 {
         build_updates(s, mine);
     }
+    // behind every part that takes or gives a reference: GRAVD's parents and VIEWK's children, too, would take a
+    // count below the session's that is lowered before
+    s.admit_since(13, mine, f::join_admit_rcnt);
 }
 
 /// Each counter is read only when its predecessors are clear.

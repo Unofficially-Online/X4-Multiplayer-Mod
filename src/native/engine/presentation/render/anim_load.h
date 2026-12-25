@@ -2,6 +2,7 @@
  * X4 loads these files on a loader thread, so when a part leaves its rest pose depends on each PC's timing.
  * 'sync' loads a missing file through X4's own synchronous load at the set's making, its first read and an
  * instance's init, on the simulation's thread; 'observe' only writes rows.
+ * Of several threads that read one unloaded set, one loads it and the others wait (animld_reading; loads=, waited=).
  * Turn on: native_gate_anim_load = 'sync' (session default since 10 Dec) | 'observe' (Windows gate; stop 250).
  * Why the default: a continued save split at step 3 in 3 of 4 replays (a docked ship's bay platform one step ahead
  * on one PC); with 'sync' 5 of 5 were clean. Limits: the loads cost frame hitches (that save: 211 loads in the
@@ -96,7 +97,15 @@ static unsigned char *animld_page;
 static unsigned char animld_patched[5];
 /* Failures, rows and calls off the frame thread: any thread, interlocked. */
 static volatile LONG64 animld_failures, animld_rows, animld_foreign;
-/* Counters of the status row: the frame thread only. */
+/* One load by a first reader at a time, and only that is done under it. X4 walks the view cache on one thread, so
+ * its loaded byte (set +0x130) has no lock; the bank writer (perf/bank_writer) gives a zone's objects to several, and
+ * the objects of one model share one set: two threads that rebuild its paths at once run over X4's heap.
+ * The holder asks for no other lock of the gate and waits for no job thread; X4's load never comes back here. */
+static SRWLOCK animld_reading;
+/* Loads by a first reader, on any thread, and readers that found the set loaded once it was their turn: under
+ * animld_reading. */
+static uint64_t animld_loads, animld_waited;
+/* Counters of the status row: the frame thread, or under animld_reading. */
 static uint64_t animld_makes, animld_make_absent, animld_make_resident, animld_reads, animld_read_absent,
         animld_read_inits, animld_sync_loads, animld_sync_unloaded, animld_load_us, animld_load_max_us,
         animld_invalid, animld_native, animld_scopes[8], animld_seen_full, animld_inits, animld_init_unloaded,
@@ -372,8 +381,8 @@ static void *animld_make(void *manager, uint64_t key, uint64_t a3, void *set) {
                                               : (animld_asset_fn)(void *)(X4P(ANIMLD_ASSET)),
                             manager, key, a3, (unsigned char *)set);
 }
-/* The reader's load, entered for a timeline whose set is not loaded. rows: 0 when the instance init asks. */
-static int animld_read_core(animld_reader_fn original, unsigned char *timeline, int rows) {
+/* The reader's load for one thread, under animld_reading. rows: 0 when the instance init asks. */
+static int animld_read_alone(animld_reader_fn original, unsigned char *timeline, int rows) {
     unsigned char *set = NULL;
     uint64_t key = 0, owner = 0;
     uint8_t was = 0, now = 0;
@@ -405,6 +414,27 @@ static int animld_read_core(animld_reader_fn original, unsigned char *timeline, 
             animld_note(!was && now ? 'l' : 'e', set, owner, before, now, loaded);
         }
     }
+    return result;
+}
+/* Another reader has loaded the timeline's set since the caller looked at its loaded byte. */
+static int animld_is_loaded(const unsigned char *timeline) {
+    const unsigned char *set = NULL;
+    uint8_t loaded = 0;
+    return timeline && created_read(timeline + 0x48, &set, 8) && set && created_read(set + 0x130, &loaded, 1) &&
+           loaded;
+}
+/* The reader's load, entered for a timeline whose set was not loaded. All six callers of X4's look at the loaded
+ * byte first and none uses the result: who had to wait and finds the set loaded is done. */
+static int animld_read_core(animld_reader_fn original, unsigned char *timeline, int rows) {
+    int result = 0;
+    AcquireSRWLockExclusive(&animld_reading);
+    if (animld_is_loaded(timeline)) {
+        ++animld_waited;
+    } else {
+        ++animld_loads;
+        result = animld_read_alone(original, timeline, rows);
+    }
+    ReleaseSRWLockExclusive(&animld_reading);
     return result;
 }
 static int animld_read_with(animld_reader_fn original, unsigned char *timeline) {
@@ -760,7 +790,7 @@ static int animld_arm(int mode) {
             animld_read_inits = animld_sync_loads = 0;
     animld_sync_unloaded = animld_load_us = animld_load_max_us = animld_invalid = animld_native =
             animld_seen_full = 0;
-    animld_inits = animld_init_unloaded = animld_init_loads = 0;
+    animld_inits = animld_init_unloaded = animld_init_loads = animld_loads = animld_waited = 0;
     memset(animld_scopes, 0, sizeof(animld_scopes));
     memset(animld_seen, 0, sizeof(animld_seen));
     animld_mode = mode;
@@ -796,6 +826,8 @@ static int animld_status(char *out, size_t capacity) {
     status_u64(&row, "invalid", animld_invalid);
     status_u64(&row, "native", animld_native);
     status_i64(&row, "foreign", animld_foreign);
+    status_u64(&row, "loads", animld_loads);
+    status_u64(&row, "waited", animld_waited);
     status_key(&row, "scopes");
     status_append_u64(&row, animld_scopes[0]);
     status_append_text(&row, "/");

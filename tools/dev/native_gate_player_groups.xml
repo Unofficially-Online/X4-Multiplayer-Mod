@@ -90,10 +90,134 @@
     </do_if>
    </actions>
   </library>
+  <!-- The pilot who waits for its player (native_gate_player_waiting.xml), per player what md.Setup's
+       PlayerControlledChanged keeps for player 1: the last ship flown (no space suit), when the seat was left (null: it
+       is taken) and the player's own setting, by the player's number. X4's cue listens for a control entity of the
+       ship, and players 2..N are none; the gate gives them X4's own events "the player starts" and "stops control", in
+       that player's scope. What follows is X4's cue in that player's name: taking the seat again ends the wait; taking
+       another ship's sends the pilot of the last one back to its post and lets that ship go on. Player 1: X4's own. -->
+  <library name="X4LAN_PlayerLists" purpose="include_actions">
+   <actions>
+    <do_if value="not global.$X4LAN_LastShips?">
+     <set_value name="global.$X4LAN_LastShips" exact="[null, null, null, null, null, null, null, null]"/>
+     <set_value name="global.$X4LAN_LeftTimes" exact="[null, null, null, null, null, null, null, null]"/>
+     <set_value name="global.$X4LAN_TaxiWaits" exact="[true, true, true, true, true, true, true, true]"/>
+     <set_value name="global.$X4LAN_ShipsWaits" exact="[true, true, true, true, true, true, true, true]"/>
+     <set_value name="global.$X4LAN_Taxis" exact="[null, null, null, null, null, null, null, null]"/>
+     <set_value name="global.$X4LAN_Owners" exact="[null, null, null, null, null, null, null, null]"/>
+     <!-- Once a game, at the first naming of two players or more: the waiting pilot stands. -->
+     <debug_text text="'[X4LAN] PILOT_WAITS_READY time=%s'.[player.age]"/>
+    </do_if>
+   </actions>
+  </library>
+  <library name="X4LAN_PlayerSlot" purpose="include_actions">
+   <actions>
+    <set_value name="$X4LAN_K" exact="0"/>
+    <do_if value="global.$X4LAN_Players?">
+     <set_value name="$X4LAN_K" exact="global.$X4LAN_Players.indexof.{player.entity}"/>
+     <do_if value="$X4LAN_K and global.$X4LAN_PlayerSlots?">
+      <set_value name="$X4LAN_K" exact="(global.$X4LAN_PlayerSlots.{$X4LAN_K})i"/>
+     </do_if>
+    </do_if>
+    <do_if value="$X4LAN_K gt 1">
+     <include_actions ref="X4LAN_PlayerLists"/>
+    </do_if>
+   </actions>
+  </library>
+  <!-- $X4LAN_Ship: a ship the player was in. The player faction's or a listed company's: the ship the player came in. -->
+  <library name="X4LAN_PlayerCameIn" purpose="include_actions">
+   <actions>
+    <do_if value="@$X4LAN_Ship.isclass.ship and not $X4LAN_Ship.isclass.spacesuit and ($X4LAN_Ship.isplayerowned or (@global.$X4LAN_Companies.{'$' + $X4LAN_Ship.trueowner.id} == true))">
+     <set_value name="global.$X4LAN_Taxis.{$X4LAN_K}" exact="$X4LAN_Ship"/>
+     <set_value name="global.$X4LAN_Owners.{$X4LAN_K}" exact="$X4LAN_Ship.trueowner.id"/>
+    </do_if>
+   </actions>
+  </library>
+  <cue name="X4LAN_SeatLeft" instantiate="true" namespace="this">
+   <conditions><event_player_stopped_control/></conditions>
+   <actions>
+    <include_actions ref="X4LAN_PlayerSlot"/>
+    <do_if value="$X4LAN_K gt 1">
+     <do_if value="@event.param.isclass.ship and not event.param.isclass.spacesuit">
+      <set_value name="global.$X4LAN_LastShips.{$X4LAN_K}" exact="event.param"/>
+     </do_if>
+     <set_value name="global.$X4LAN_LeftTimes.{$X4LAN_K}" exact="player.age"/>
+     <set_value name="$X4LAN_Ship" exact="event.param"/>
+     <include_actions ref="X4LAN_PlayerCameIn"/>
+    </do_if>
+   </actions>
+  </cue>
+  <cue name="X4LAN_SeatTaken" instantiate="true" namespace="this">
+   <conditions><event_player_started_control/></conditions>
+   <actions>
+    <include_actions ref="X4LAN_PlayerSlot"/>
+    <do_if value="$X4LAN_K gt 1 and @event.param.isclass.ship and not event.param.isclass.spacesuit">
+     <set_value name="$Last" exact="global.$X4LAN_LastShips.{$X4LAN_K}"/>
+     <do_if value="$Last != event.param">
+      <do_if value="@$Last.isoperational">
+       <do_if value="$Last.assignedpilot and not $Last.pilot and not @player.entity.$X4LAN_Pilots.{$Last}">
+        <signal_objects object="$Last.assignedpilot" param="'npc__return_to_post'"/>
+       </do_if>
+       <signal_objects object="$Last" param="'playerownedship_proceed'"/>
+      </do_if>
+      <set_value name="global.$X4LAN_LastShips.{$X4LAN_K}" exact="event.param"/>
+     </do_if>
+     <do_elseif value="@event.param.order.$releasesignal == ['playerownedship_proceed'] and (event.param.order.id == 'DockAndWait' or event.param.order.id == 'WaitForSignal')">
+      <cancel_order order="event.param.order"/>
+     </do_elseif>
+     <set_value name="global.$X4LAN_LeftTimes.{$X4LAN_K}" exact="null"/>
+     <set_value name="$X4LAN_Ship" exact="event.param"/>
+     <include_actions ref="X4LAN_PlayerCameIn"/>
+    </do_if>
+   </actions>
+  </cue>
+  <!-- The players' settings "my ship waits for me" (1) and "my ships wait for me" (2), added up, by the player's number:
+       named only when one of them is off. X4 reads them for player 1 alone (player.shouldplayertaxiwaitforplayer), and
+       in the scope of a player 2..N the word reads that player's own object, which holds X4's defaults: the settings a
+       menu of theirs switches are the gate's (docs/native/history/player_settings.md). -->
+  <cue name="X4LAN_PlayerGroupsWaits" instantiate="true" namespace="this">
+   <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'Waits'"/></conditions>
+   <actions><set_value name="global.$X4LAN_WaitsNew" exact="event.param3.clone"/></actions>
+  </cue>
+  <!-- The numbers of the players the next naming brings, when they are not 1, 2, 3 and so on: one of them left, or one
+       has not come yet. -->
+  <cue name="X4LAN_PlayerGroupsSlots" instantiate="true" namespace="this">
+   <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'Slots'"/></conditions>
+   <actions><set_value name="global.$X4LAN_PlayerSlotsNew" exact="event.param3.clone"/></actions>
+  </cue>
   <cue name="X4LAN_PlayerGroupsPlayers" instantiate="true" namespace="this">
    <conditions><event_ui_triggered screen="'X4LAN_PlayerGroups'" control="'Players'"/></conditions>
    <actions>
+    <do_if value="global.$X4LAN_PlayerSlotsNew?">
+     <set_value name="global.$X4LAN_PlayerSlots" exact="global.$X4LAN_PlayerSlotsNew"/>
+     <remove_value name="global.$X4LAN_PlayerSlotsNew"/>
+    </do_if>
+    <do_elseif value="global.$X4LAN_PlayerSlots?">
+     <remove_value name="global.$X4LAN_PlayerSlots"/>
+    </do_elseif>
     <set_value name="$New" exact="event.param3"/>
+    <!-- A setting switched: "my ship waits for me" off lets a flying ship go on, as X4's order "wait for signal" does for
+         player 1; a docked one asks again (native_gate_player_undockwait.xml). -->
+    <do_if value="$New.count gt 1">
+     <include_actions ref="X4LAN_PlayerLists"/>
+     <do_all exact="$New.count" counter="$N">
+      <set_value name="$K" exact="if global.$X4LAN_PlayerSlots? then (global.$X4LAN_PlayerSlots.{$N})i else $N"/>
+      <set_value name="$W" exact="if global.$X4LAN_WaitsNew? then (global.$X4LAN_WaitsNew.{$K})i else 3"/>
+      <do_if value="$K gt 1 and (global.$X4LAN_TaxiWaits.{$K} != ($W == 1 or $W == 3) or global.$X4LAN_ShipsWaits.{$K} != ($W ge 2))">
+       <set_value name="global.$X4LAN_TaxiWaits.{$K}" exact="$W == 1 or $W == 3"/>
+       <set_value name="global.$X4LAN_ShipsWaits.{$K}" exact="$W ge 2"/>
+       <debug_text text="'[X4LAN] PILOT_WAITS_SETTING slot=%s ship=%s ships=%s time=%s'.[$K, global.$X4LAN_TaxiWaits.{$K}, global.$X4LAN_ShipsWaits.{$K}, player.age]"/>
+       <set_value name="$Last" exact="global.$X4LAN_LastShips.{$K}"/>
+       <do_if value="not global.$X4LAN_TaxiWaits.{$K} and @$Last.order.id == 'WaitForSignal' and @$Last.order.$releasesignal == ['playerownedship_proceed']">
+        <signal_objects object="$Last" param="'playerownedship_proceed'"/>
+       </do_if>
+       <signal_objects object="player.galaxy" param="'x4lan_player_moved'" param2="$New.{$N}"/>
+      </do_if>
+     </do_all>
+    </do_if>
+    <do_if value="global.$X4LAN_WaitsNew?">
+     <remove_value name="global.$X4LAN_WaitsNew"/>
+    </do_if>
     <set_value name="$Now" exact="[]"/>
     <do_all exact="$New.count" counter="$N">
      <do_if value="$New.{$N}.exists">
@@ -130,6 +254,15 @@
  </add>
  <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='GameStart']/cues/cue[@name='PlayerObjectChanged']/actions">
   <include_actions ref="X4LAN_PlayerGroups"/>
+  <!-- $PlayerTaxi above is on the player's entity, which no save carries for the players 2..N: kept by number, too. -->
+  <include_actions ref="X4LAN_PlayerSlot"/>
+  <do_if value="$X4LAN_K gt 1">
+   <do_if value="player.container.isplayerowned">
+    <set_value name="$X4LAN_Ship" exact="player.container"/>
+    <include_actions ref="X4LAN_PlayerCameIn"/>
+   </do_if>
+   <signal_objects object="player.galaxy" param="'x4lan_player_moved'" param2="player.entity"/>
+  </do_if>
  </add>
  <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='GameStart']/cues/cue[@name='PlayerShipsGroupUpdate']/actions">
   <include_actions ref="X4LAN_PlayerGroups"/>

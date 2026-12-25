@@ -18,9 +18,10 @@ use super::super::radar_units::{
 use super::super::records::*;
 use super::super::shapes_census::GRAV_PASSIVE_VT;
 use super::super::views_weapons::{
-    self as views, ATTK_AIM, ATTK_EVASION, ATTK_NOTICED, ATTK_TARGET, ATTK_TIMES, EVADE_AT, EVADE_VALUE,
-    LIVEF_FLAGS, NAVC_CACHE, NOTICED_CLEANED, NOTICED_KEY, NOTICED_ROOT, NOTICED_UNTIL, SHOOT_AIM,
-    SHOOT_CFLAGS, SHOOT_LASTSHOT, SHOOT_TOL, SHOOT_WFLAGS, SPEC_MAX, SpecEntry,
+    self as views, ATTK_AIM, ATTK_BARREL, ATTK_EVASION, ATTK_NOTICED, ATTK_TARGET, ATTK_TIMES, EVADE_AT,
+    EVADE_VALUE, GUN_AIMING, GUN_AIMS, GUN_BARREL, GUN_TURNS, LIVEF_FLAGS, NAVC_CACHE, NOTICED_CLEANED,
+    NOTICED_KEY, NOTICED_ROOT, NOTICED_UNTIL, SHOOT_AIM, SHOOT_CFLAGS, SHOOT_LASTSHOT, SHOOT_TOL,
+    SHOOT_WFLAGS, SPEC_MAX, SpecEntry,
 };
 use super::super::x4_needs::*;
 use super::{add, runtime_of, world_row};
@@ -780,6 +781,27 @@ fn shooter(r: &AttkRecord, mine: Tables) {
     add(&api::noticed_written);
 }
 
+/// A gun here goes on from these barrels, says that it aims only if it has not yet, and turns its joints back if the
+/// session's does (C's join_barrel_put).
+fn put_barrels(weapon: Address, [last, next, does]: [u64; 3]) {
+    api::poke(weapon.offset(GUN_BARREL), &last.to_le_bytes());
+    api::poke(weapon.offset(GUN_BARREL + size_of::<u64>()), &next.to_le_bytes());
+    api::poke(weapon.offset(GUN_AIMING), &[u8::from(does & GUN_AIMS != 0)]);
+    if let Some(at) = views::gun_in_place(weapon) {
+        api::poke(at, &[u8::from(does & GUN_TURNS == 0)]);
+    }
+}
+
+/// The joiner's guns start over: a row is there only for a gun that has fired, aims or turns back (C's join_barrel_forget).
+fn forget_barrels(mine: Tables) {
+    for i in 0..mine.id_count() {
+        let weapon = api::object(mine.id(i).0);
+        if views::barrel_read(weapon, &mut AttkRecord::default()) {
+            put_barrels(weapon, [0; 3]);
+        }
+    }
+}
+
 /// A single record can have both a corrected time and a time beyond the rounding tolerance.
 fn attacks(s: Tables, mine: Tables) {
     for r in s.radar_attacks() {
@@ -794,6 +816,15 @@ fn attacks(s: Tables, mine: Tables) {
         }
         if r.pad == ATTK_TARGET || r.pad == ATTK_AIM {
             gun_choice(object, r, mine);
+            continue;
+        }
+        if r.pad == ATTK_BARREL {
+            if views::barrel_read(object, &mut AttkRecord::default()) {
+                put_barrels(object, r.times);
+                add(&api::barrel_written);
+            } else {
+                add(&api::barrel_missing);
+            }
             continue;
         }
         let mut own = AttkRecord::default();
@@ -966,11 +997,14 @@ pub fn admit(s: Tables, mine: Tables) -> i32 {
         &api::gun_aim_missing,
         &api::noticed_written,
         &api::noticed_missing,
+        &api::barrel_written,
+        &api::barrel_missing,
     ] {
         count.set(0);
     }
     if s.version() >= 13 {
         forget_shooters(mine);
+        forget_barrels(mine);
         shots(s, mine);
         s.admit_radar_jobs();
         navigation(s, mine);

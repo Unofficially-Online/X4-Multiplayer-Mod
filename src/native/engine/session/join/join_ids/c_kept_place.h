@@ -74,6 +74,42 @@ static uint64_t join_ids_assign_pinned(void *object) {
 }
 /* ---- Replay for objects rebuilt after the admission ---- */
 
+/* Why a named ID can not be replayed (join_ids_replay_got[1], the ID in [0]). */
+enum {
+    JOIN_IDS_NO_SLOT = 1, /* no such slot of the shared list */
+    JOIN_IDS_IN_USE,
+    JOIN_IDS_AGE,   /* free, of another generation */
+    JOIN_IDS_TWICE, /* named twice */
+    JOIN_IDS_FREE   /* free on the session as well: no object of it can have this ID */
+};
+static int join_ids_named(const uint64_t *ids, unsigned n, uint32_t slot) {
+    for (unsigned i = 0; i < n; i++) {
+        if (((uint32_t)ids[i] & 0x1ffffffu) == slot) {
+            return (int)i + 1;
+        }
+    }
+    return 0;
+}
+/* With recycling the free slots are the session's, taken over at the admission (rrc_join_import): its list, in no
+ * order, and the freed ones that still wait. 0: none of the n named slots is in either; else which one is, from 1 on.
+ * Under the map's critical section. */
+__attribute__((unused)) static int join_ids_spare(unsigned char *map, const uint64_t *ids, unsigned n) {
+    int found = 0;
+    for (uint32_t i = 0; i < rrc->pool_n && !found; i++) {
+        found = join_ids_named(ids, n, rrc->pool[i].slot);
+    }
+    uint32_t left = *(volatile uint32_t *)(map + RID_F_FREE);
+    for (uint32_t at = *(volatile uint32_t *)(map + RID_F_HEAD); at && !found; left--) {
+        const volatile uint64_t *link = rid_slot(map, at);
+        if (!left || !link) {
+            return 1; /* no whole list: nothing is known to be the session's */
+        }
+        found = join_ids_named(ids, n, at);
+        at = (uint32_t)(*link >> 32);
+    }
+    return found;
+}
+
 /* Objects the join save leaves out (the slots' virtual players) are rebuilt after the admission with the
  * session's IDs. The calling thread's next n shared allocations take those slots in order, from a private
  * list. */

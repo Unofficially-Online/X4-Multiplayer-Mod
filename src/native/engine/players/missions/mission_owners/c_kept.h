@@ -16,4 +16,18 @@ static void mpp_guidance_hud_refresh(void) {
     }
 }
 
+/* X4 tells the course's cue that its mission lost the active place: the Guidance script then ends the course. */
+static void (*mpp_course_raise_test)(const unsigned char *cue);
+static void mpp_course_raise(const unsigned char *cue) {
+    static const uint64_t none[2]; /* a script value of no kind: the event's parameter */
+    if (mpp_course_raise_test) {
+        mpp_course_raise_test(cue);
+        return;
+    }
+    if (cue && pnat_base) {
+        ((void (*)(const unsigned char *, uint32_t, const void *))X4P(X4_RVA_CUE_RAISE_CUE_EVENT))(
+                cue, X4_MD_EVENT_MISSION_DEACTIVATED, none);
+    }
+}
+
 #include "x4/mission_owners/commands.h"

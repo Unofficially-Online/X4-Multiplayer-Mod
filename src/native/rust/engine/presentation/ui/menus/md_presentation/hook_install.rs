@@ -1,4 +1,4 @@
-//! Arming: the 13 actions' vtable slots to our wrappers (every vtable must hold build 9.00's stock execute, else
+//! Arming: the 16 actions' vtable slots to our wrappers (every vtable must hold build 9.00's stock execute, else
 //! nothing is armed), and the menu state's site.
 use core::sync::atomic::Ordering;
 

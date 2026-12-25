@@ -370,6 +370,9 @@ def parse(log):
             v = re.search(r' stream=(\d+)/(\d+)', line)
             if v:      # scenario livestream: the live stream's judged UI controller and zoom (skipped/kept)
                 out['stream'] = tuple(int(n) for n in v.groups())
+            c = re.search(r' activate=(\d+)/(\d+)', line)
+            if c:      # scenario livestream --open key: the cinematic key's, judged and counted apart (skipped/kept)
+                out['activate'] = tuple(int(n) for n in c.groups())
             w = re.search(r' own_view=(\d+)', line)
             if w:      # scenario shiftd: slot 2..N's own cockpit-view presses after its own kept reset
                 out['own_view'] = int(w.group(1))
@@ -15750,7 +15753,8 @@ class Give:
     count as its menus read them) and by MD's answer on every client (TRANSFER_RESULT)."""
     name = 'give'
     minutes = 9
-    marks = ('company_money', 'company_got', 'given', 'got', 'look_ordered', 'back', 'company_end')   # pictures of both windows
+    marks = ('company_money', 'company_got', 'given', 'got', 'property_look', 'p1_order', 'look_ordered', 'back',
+             'company_end')   # pictures of both windows
     SHIP = '00000000000a5722'       # an Argon police fighter of the sector, slot 1's company's by the fleet fixture
     WHARF = '000000000001b5af'
     CREDITS = 1000                 # within the start's balance (tr1 of 18 Dec: player 1 held 10,000 Cr)
@@ -15812,6 +15816,15 @@ class Give:
             ('got_wait', 'wait', 60),
             ('company_got', 'op', 'transfer_look'),
             ('owners_got', 'op', 'owner_ships', 'x4lan_player%d' % to),
+            # the receiver's own map: the property list with the given ship on it (a picture of both windows)
+            ('map', 'op', 'menu_open', 'MapMenu'),
+            ('map_up', 'poll', '^shown=true', 5, 300, 'menu_look', 'MapMenu'),
+            ('map_ship', 'op', 'map_look', ship, 3000),
+            ('property', 'until', '^lat=', 'lat', 'tab', 'propertyowned'),
+            ('property_rest', 'wait', 90),
+            ('property_look', 'op', 'menu_look', 'MapMenu'),
+            ('property_hold', 'wait', 150),                                # the picture is taken after the answer (tr1c)
+            ('map_close', 'op', 'menu_close', 'MapMenu'),
             ('clear', 'op', 'clear', ship),
             ('p2_order', 'op', 'dock', ship, Give.WHARF),                # its company's ship now: applied
             ('p2_order_wait', 'wait', 150),
@@ -15865,7 +15878,11 @@ class Give:
         check('ships_receiver', None not in s2 and s2[1] == s2[0] + 1 and s2[2] == s2[0], "player %d's property count: %s" % (to, s2))
         ordered = look(c2, 'look_ordered')
         check('p2_commands', 'DockAndWait' in ordered, "player %d's order on the given ship: %s" % (to, ordered[:160]))
-        check.note('p1_order', "player 1's order after the gift: %s; the ship then: %s" % (shown(c1, 'p1_order'), ordered[:160]))
+        refused = str(shown(c1, 'p1_order')).strip()
+        check('p1_refused', refused in ('0', 'false', 'nil'),
+              "player 1's order on the ship it gave (X4's CreateOrder in player 1's own window): %s; the ship then: %s"
+              % (refused, ordered[:160]))
+        check.note('property_list', "player %d's own map, the property list: %s" % (to, shown(c2, 'property_look')[:300]))
         check('given', bool(held(c1, 'given', owner)), "player 1 sees the ship as player %d's: %s" % (to, shown(c1, 'given')))
         check('got', bool(held(c2, 'got', r'owner=player\b')), 'player %d sees the ship as its own: %s' % (to, shown(c2, 'got')))
         check('back', bool(held(c2, 'back', owner)), 'player %d sees it back with player 1: %s' % (to, shown(c2, 'back')))
@@ -15881,17 +15898,18 @@ class Give:
 class GiveCrew:
     """Own companies (--mode factions), crew between players (transfers v2): player 1 gives player 2 one of two fleet
     capital ships (B), then asks to give crew of its other one (A) to B while they are apart (refused: range); both dock
-    at the same station (each player orders its own ship) and player 1 gives two of A's service crew / marines to B
-    (X4's crew transfer page's Confirm: the stamped request). Judged by MD's answer on every client (TRANSFER_RESULT) and
-    by both players' own reads of both ships' people (the moved seeds aboard B, gone from A; the counts)."""
+    at the same station (each player orders its own ship) and player 1 gives one of A's service crew / marines to B,
+    then three at once (X4's crew transfer page's Confirm: the stamped requests). Judged by MD's answer on every client
+    (TRANSFER_RESULT) and by both players' own reads of both ships' people (the moved people aboard B in their roles,
+    gone from A, their skills as before; the counts)."""
     name = 'give_crew'
-    minutes = 12
-    marks = ('far', 'docked_a', 'docked_b', 'crew', 'crew_b')   # pictures of both windows
+    minutes = 15
+    marks = ('far', 'docked_a', 'docked_b', 'not_mine', 'crew', 'crew_b', 'crew3')   # pictures of both windows
     A, B = Storage.HOSTS[1], Storage.HOSTS[2]
     WHARF = Give.WHARF
-    COUNT = 2
+    COUNT = (1, 3)   # one person, then three at once
     sets = ("native_gate_ui_replay_fleet={'%s','%s'}" % (Storage.HOSTS[1], Storage.HOSTS[2]), 'native_gate_transfer_more=true')
-    LIMIT = 18000
+    LIMIT = 21000
     own_fleet = False
 
     @staticmethod
@@ -15906,30 +15924,47 @@ class GiveCrew:
                 ('look_a0', 'op', 'ship_look', A),
                 ('give_b', 'op', 'give_ship', B, 2),
                 ('given', 'poll', 'owner=x4lan_player2', 10, 900, 'ship_look', B),
-                ('far', 'op', 'give_crew', A, B, 2, GiveCrew.COUNT),          # apart: refused at the apply (range)
+                ('far', 'op', 'give_crew', A, B, 2, GiveCrew.COUNT[0]),       # apart: refused at the apply (range)
                 ('far_wait', 'wait', 120),
                 ('clear', 'op', 'clear', A),
                 ('dock_a', 'op', 'dock', A, GiveCrew.WHARF),
                 ('docked_a', 'poll', 'docked=true', 20, 9000, 'ship_look', A),
-                ('docked_b', 'poll', 'docked=true', 20, 9000, 'ship_look', B),
+                ('docked_b', 'poll', 'docked=true', 20, 15000, 'ship_look', B),   # B docks ~13,000 ticks in (tr2a, 634655)
                 ('look_a1', 'op', 'ship_look', A),
                 ('look_b1', 'op', 'ship_look', B),
-                ('crew', 'op', 'give_crew', A, B, 2, GiveCrew.COUNT),
-                ('crew_wait', 'wait', 150),
+                ('not_mine', 'op', 'give_crew', B, A, 2, 1),                  # from player 2's ship: refused (not_owner)
+                ('not_mine_wait', 'wait', 90),
+                ('crew', 'op', 'give_crew', A, B, 2, GiveCrew.COUNT[0]),      # one person
+                ('crew_wait', 'wait', 300),
                 ('look_a2', 'op', 'ship_look', A),
                 ('look_b2', 'op', 'ship_look', B),
+                ('crew3', 'op', 'give_crew', A, B, 2, GiveCrew.COUNT[1]),     # then three at once
+                ('crew3_wait', 'wait', 300),
+                ('look_a3', 'op', 'ship_look', A),
+                ('look_b3', 'op', 'ship_look', B),
+                ('back_wait', 'wait', 450),                                   # player 2 gives one person back
+                ('look_a4', 'op', 'ship_look', A),
+                ('look_b4', 'op', 'ship_look', B),
             ]
         return [
             ('got', 'poll', 'owner=player', 10, 1500, 'ship_look', B),        # its own now (its faction view)
             ('clear', 'op', 'clear', B),
             ('dock_b', 'op', 'dock', B, GiveCrew.WHARF),                      # its company's ship now
-            ('docked_b', 'poll', 'docked=true', 20, 9000, 'ship_look', B),
+            ('docked_b', 'poll', 'docked=true', 20, 15000, 'ship_look', B),  # B is slow: docked ~12,400 ticks in (tr2a-pre)
             ('docked_a', 'poll', 'docked=true', 20, 9000, 'ship_look', A),
             ('look_b1', 'op', 'ship_look', B),
-            ('crew_b_wait', 'wait', 600),                                     # player 1 gives once both are docked
+            ('crew_b_wait', 'wait', 250),                                     # player 1's one person (sent ~90 after docking)
             ('crew_b', 'op', 'ship_look', B),
             ('look_a2', 'op', 'ship_look', A),
             ('look_b2', 'op', 'ship_look', B),
+            ('crew3_b_wait', 'wait', 400),                                    # player 1's three (sent ~390 after docking)
+            ('look_a3', 'op', 'ship_look', A),
+            ('look_b3', 'op', 'ship_look', B),
+            ('back_b_wait', 'wait', 150),                                     # after player 1's own reads
+            ('crew_back', 'op', 'give_crew', B, A, 1, 1),                     # the other direction: player 2 to player 1
+            ('crew_back_wait', 'wait', 300),
+            ('look_a4', 'op', 'ship_look', A),
+            ('look_b4', 'op', 'ship_look', B),
         ]
 
     @staticmethod
@@ -15942,11 +15977,16 @@ class GiveCrew:
 
     @staticmethod
     def people(text):
-        """ship_look's people=N/CAP,role:seed,...: (N, {seeds})."""
+        """ship_look's people=N/CAP,role:seed,...: (N, {role:seed})."""
         value = rig.field(text, 'people') or ''
         parts = value.split(',')
         head = parts[0].split('/')[0]
-        return (int(head) if head.isdigit() else None), {p.split(':', 1)[1] for p in parts[1:] if ':' in p}
+        return (int(head) if head.isdigit() else None), {p for p in parts[1:] if ':' in p}
+
+    @staticmethod
+    def skills(text):
+        """ship_look's skills=seed/skill,...: {seed: skill} ('?' where the build gives none)."""
+        return dict(p.split('/', 1) for p in (rig.field(text, 'skills') or '').split(',') if '/' in p)
 
     @staticmethod
     def report(check, clients, a):
@@ -15959,20 +15999,35 @@ class GiveCrew:
         got = rows.get(1, [])
         check('applied_ship', ('ship', 1, 2, 'applied', 0) in got, 'ship B given to player 2: %s' % got)
         check('range', ('crew', 1, 2, 'refused_range', 0) in got, 'crew between ships apart refused (range): %s' % got)
-        check('applied_crew', ('crew', 1, 2, 'applied', 0) in got, 'crew given at the station: %s' % got)
-        sent = look(clients[1], 'crew')
-        moved = {p.split(':', 1)[1] for p in (rig.field(sent, 'people') or '').split(',') if ':' in p}
-        check('sent', sent.startswith('sent') and len(moved) == GiveCrew.COUNT, "player 1's Confirm: %s" % sent[:200])
-        for k in (1, 2):
-            c = clients[k]
-            a1, _ = GiveCrew.people(look(c, 'look_a1'))
-            b1, _ = GiveCrew.people(look(c, 'look_b1'))
-            a2, sa = GiveCrew.people(look(c, 'look_a2'))
-            b2, sb = GiveCrew.people(look(c, 'look_b2'))
-            check('counts_%d' % k, None not in (a1, b1, a2, b2) and a2 == a1 - GiveCrew.COUNT and b2 == b1 + GiveCrew.COUNT,
-                  "player %d's own reads: A %s -> %s, B %s -> %s" % (k, a1, a2, b1, b2))
-            check('seeds_%d' % k, bool(moved) and moved <= sb and not (moved & sa),
-                  "player %d: the moved people aboard B, gone from A: %s" % (k, sorted(moved)))
+        wanted = sum(GiveCrew.COUNT)   # one request per person
+        check('applied_crew', got.count(('crew', 1, 2, 'applied', 0)) == wanted,
+              'crew given at the station, one applied row per person (%d): %s' % (wanted, got))
+        check('not_owner', ('crew', 1, 2, 'refused_not_owner', 0) in got, "crew from a ship player 1 no longer owns refused: %s" % got)
+        check('applied_back', got.count(('crew', 2, 1, 'applied', 0)) == 1, "player 2's person given to player 1: %s" % got)
+        # the giver, its ship's and the receiving ship's reads before / after, how many
+        steps = ((1, 'crew', 'look_a1', 'look_b1', 'look_a2', 'look_b2', GiveCrew.COUNT[0]),
+                 (1, 'crew3', 'look_a2', 'look_b2', 'look_a3', 'look_b3', GiveCrew.COUNT[1]),
+                 (2, 'crew_back', 'look_b3', 'look_a3', 'look_b4', 'look_a4', 1))
+        for giver, op, la0, lb0, la1, lb1, count in steps:
+            before = GiveCrew.skills(look(clients[giver], la0))
+            sent = look(clients[giver], op)
+            moved = {p for p in (rig.field(sent, 'people') or '').split(',') if ':' in p}
+            check('sent_' + op, sent.startswith('sent') and len(moved) == count, "player %d's Confirm (%d): %s" % (giver, count, sent[:200]))
+            for k in (1, 2):
+                c = clients[k]
+                a0, _ = GiveCrew.people(look(c, la0))
+                b0, _ = GiveCrew.people(look(c, lb0))
+                a1, sa = GiveCrew.people(look(c, la1))
+                b1, sb = GiveCrew.people(look(c, lb1))
+                check('counts_%s_%d' % (op, k), None not in (a0, b0, a1, b1) and a1 == a0 - count and b1 == b0 + count,
+                      "player %d's own reads (%d): the giver's ship %s -> %s, the receiver's %s -> %s" % (k, count, a0, a1, b0, b1))
+                # role:seed: the same person in the same role aboard B, gone from A
+                check('seeds_%s_%d' % (op, k), bool(moved) and moved <= sb and not (moved & sa),
+                      "player %d: the moved people on the receiver's ship in their roles, gone from the giver's: %s" % (k, sorted(moved)))
+                after = GiveCrew.skills(look(c, lb1))
+                seeds = [p.split(':', 1)[1] for p in moved]
+                check('skills_%s_%d' % (op, k), bool(seeds) and all(s in before and after.get(s) == before[s] for s in seeds),
+                      "player %d: their skills as on the giver's ship before: %s" % (k, [(s, before.get(s), after.get(s)) for s in seeds]))
 
 
 class GiveStation:
@@ -15986,7 +16041,7 @@ class GiveStation:
     marks = ('company_made', 'given', 'company_given', 'company_got')   # pictures of both windows
     LIMIT = 12000
     MONEY = 2000000                 # the fixture's station account
-    sets = ('native_gate_transfer_more=true',)
+    sets = ()
     own_fleet = False
 
     @staticmethod
@@ -15998,10 +16053,12 @@ class GiveStation:
         if k == 1:
             return [
                 ('company_start', 'op', 'transfer_look'),
-                ('made', 'op', 'station_ready', 1, 8000),
+                ('made', 'op', 'station_ready', 1, 8000, 'sub'),             # its freighter under its command
+                ('made_hq', 'op', 'station_ready', 1, -8000, 'hq'),         # player 1's headquarters (no money)
                 ('made_wait', 'wait', 240),
                 ('look_made', 'op', 'station_look'),
                 ('company_made', 'op', 'transfer_look'),
+                ('cargo_made', 'op', 'stations_cargo'),
                 ('hq', 'op', 'give_station', 2, 'hq'),                       # refused at the apply (headquarters)
                 ('hq_wait', 'wait', 120),
                 ('give', 'op', 'give_station', 2, 'first'),
@@ -16009,12 +16066,28 @@ class GiveStation:
                 ('given_wait', 'wait', 120),
                 ('company_given', 'op', 'transfer_look'),
                 ('look_end', 'op', 'station_look'),
+                ('back_wait', 'wait', 1200),                                 # player 2 gives it back
+                ('look_back', 'op', 'station_look'),
             ]
         return [
             ('company_start', 'op', 'transfer_look'),
             ('got', 'wait', 900),                                             # player 1 gives about 450 ticks in
             ('company_got', 'op', 'transfer_look'),
+            ('cargo_got', 'op', 'stations_cargo'),                            # the station's wares came with it
+            # the receiver's own command on the station: Player Information, Account Management, Accept Estimate + Confirm
+            ('open', 'op', 'menu_open', 'PlayerInfoMenu', 'empire'),
+            ('open_wait', 'wait', 30),
+            ('to_accounts', 'op', 'menu_call', 'PlayerInfoMenu', 'buttonTogglePlayerInfo', 'accounts'),
+            ('accounts_wait', 'wait', 30),
+            ('station_before', 'op', 'own_station'),
+            ('command', 'op', 'account_estimate'),
+            ('command_wait', 'wait', 60),
+            ('station_after', 'op', 'own_station'),
+            ('close', 'op', 'menu_close', 'PlayerInfoMenu'),
             ('look_end', 'op', 'station_look'),
+            ('give_back', 'op', 'give_station', 1, 'first'),                  # the other direction: its only station
+            ('give_back_wait', 'wait', 400),
+            ('look_back', 'op', 'station_look'),
         ]
 
     @staticmethod
@@ -16039,24 +16112,46 @@ class GiveStation:
         check('alike', len({tuple(r) for r in rows.values()}) == 1, 'MD answered the same on every client: %s' % rows)
         got = rows.get(1, [])
         check('applied_station', ('station', 1, 2, 'applied', 0) in got, 'MD gave the station: %s' % got)
-        hq = look(clients[1], 'hq')
-        if hq.startswith('sent'):
-            check('headquarters', ('station', 1, 2, 'refused_headquarters', 0) in got, 'the headquarters refused: %s' % got)
-        else:
-            check.note('headquarters', "player 1's company has no headquarters to try: %s" % hq[:80])
+        hq = look(clients[1], 'hq')     # the fixture made player 1's headquarters (made_hq): its gift must be refused
+        check('headquarters', hq.startswith('sent') and ('station', 1, 2, 'refused_headquarters', 0) in got,
+              'the headquarters refused (the request %s): %s' % (hq[:80], got))
         c1, c2 = clients[1], clients[2]
         s1 = [num(look(c1, n), 'stations') for n in ('company_made', 'company_given')]
         s2 = [num(look(c2, n), 'stations') for n in ('company_start', 'company_got')]
         check('stations_giver', None not in s1 and s1[1] == s1[0] - 1, "player 1's own stations: %s" % s1)
         check('stations_receiver', None not in s2 and s2[1] == s2[0] + 1, "player 2's own stations: %s" % s2)
-        m1 = [num(look(c1, n), 'money') for n in ('company_made', 'company_given')]
-        check('money_back', None not in m1 and m1[1] - m1[0] > GiveStation.MONEY / 4,
-              "player 1's money (the station's account back): %s" % m1)
+        # X4's manager already hands most of a station's surplus to the owner before the gift (tr2b-pre, 18 Dec: 1,942,085
+        # of 2,000,000 within 240 ticks); the gift returns the rest: then the whole fixture account is player 1's.
+        m1 = [num(look(c1, n), 'money') for n in ('company_start', 'company_made', 'company_given')]
+        check('money_back', None not in m1 and m1[2] >= m1[1] and abs(m1[2] - m1[0] - GiveStation.MONEY) < GiveStation.MONEY / 50,
+              "player 1's money at start / station made / given (the station's account back): %s" % m1)
+        m2 = [num(look(c2, n), 'money') for n in ('company_start', 'company_got')]
+        check('money_receiver', None not in m2 and abs(m2[1] - m2[0]) < 1.5, "player 2's money (a station comes without money): %s" % m2)
         code = rig.field(look(c1, 'give'), 'code') or '?'
         # each client's own company reads as 'player' (no owner= on its rows): player 1 sees x4lan_player2, player 2 its own
         rows = {k: re.findall(r'\b%s/[^ ]*' % re.escape(code), look(clients[k], 'look_end')) for k in (1, 2)}
         check('owner_1', any('owner=x4lan_player2' in r for r in rows[1]), "player 1 reads the station %s as player 2's: %s" % (code, rows[1]))
         check('owner_2', bool(rows[2]) and not any('owner=' in r for r in rows[2]), "player 2 reads the station %s as its own: %s" % (code, rows[2]))
+        # what goes with it, in the receiver's own read: the manager, the build storage (budget=), the ships under its
+        # command (subs=: the fixture's freighter trades for it)
+        made = re.findall(r'\b%s/[^ ]*' % re.escape(code), look(c1, 'look_made'))
+        check('manager_2', any('/manager=true' in r for r in rows[2]), "player 2's station has its manager: %s" % rows[2])
+        check('storage_2', any('/budget=' in r for r in rows[2]), "player 2's station has its build storage: %s" % rows[2])
+        subs = [num(r.replace('/', ' '), 'subs') for r in made[:1] + rows[2][:1]]
+        check('subordinates', len(subs) == 2 and None not in subs and subs[0] >= 1 and subs[1] == subs[0],
+              "the ships under the station's command before (player 1) / after (player 2): %s" % subs)
+        cargo = {k: re.findall(r'\b%s/[^ ]*' % re.escape(code), look(clients[k], n)) for k, n in ((1, 'cargo_made'), (2, 'cargo_got'))}
+        check('wares_follow', bool(cargo[2]), "the station's storage in player 2's list after the gift (player 1's before): %s" % cargo)
+        back = {k: re.findall(r'\b%s/[^ ]*' % re.escape(code), look(clients[k], 'look_back')) for k in (1, 2)}
+        check('applied_back', rig.field(look(c2, 'give_back'), 'code') == code and ('station', 2, 1, 'applied', 0) in got,
+              'player 2 gave it back (%s): %s' % (look(c2, 'give_back')[:80], got))
+        check('back', bool(back[1]) and bool(back[2]) and not any('owner=' in r for r in back[1]) and all('owner=' in r for r in back[2])
+              and all('/manager=true' in r for r in back[1]) and num(back[1][0].replace('/', ' '), 'subs') == subs[0],
+              "the station is player 1's again on both, with its manager and ships: %s" % back)
+        command = look(c2, 'command')
+        check('command_receiver', command.startswith('confirmed station=%s ' % code),
+              "player 2's Account Management on the given station (Accept Estimate + Confirm): %s" % command[:120])
+        check.note('station_after', "player 2's own_station after its command: %s" % look(c2, 'station_after')[:200])
 
 
 class Budget:
@@ -19438,6 +19533,8 @@ class LiveStream:
     minutes = 8
     marks = ('pre', 'mid', 'post', 'end')
     LIMIT = 9000
+    CINEMATIC_KEY = 0x161    # INPUT_ACTION_CINEMATIC_CAMERA (X4's own key: CinematicActivate, 'activate_cinematic_camera')
+    APART = ('cluster_01_sector001_macro', 12000, 2000, 12000)    # player 2's ship in another cluster (--apart)
     sets = Hack.sets
     during = ShiftD.during
     watch = ShiftD.watch
@@ -19446,13 +19543,19 @@ class LiveStream:
     def options(s):
         s.add_argument('--presser', type=int, choices=(1, 2), default=2, help='the player who opens the live stream')
         s.add_argument('--hold', type=int, default=600, help='ticks of the live stream before the cockpit view key')
+        s.add_argument('--open', choices=('map', 'key'), default='map',
+                       help="how the stream opens: 'map' = SetPlayerCameraCinematicView of the own ship (the map's and the "
+                            "interact menu's 'Live Stream'); 'key' = X4's cinematic camera key (its own choice of object)")
+        s.add_argument('--apart', action='store_true', help="player 2's ship in another cluster first (players apart)")
         s.set_defaults(way='stream', resit='off', ext='off', early_f1='off')   # shiftd's during() reads these
 
     @staticmethod
     def chain(k, a):
         if k == a.presser:
+            opener = (('stream', 'op', 'input_local', 'action', LiveStream.CINEMATIC_KEY, 0)
+                      if getattr(a, 'open', 'map') == 'key' else ('stream', 'op', 'live_stream', k))
             return [('own_a', 'op', 'ship_look', k), ('settle', 'wait', 300), ('pre', 'op', 'foot_where'),
-                    ('stream', 'op', 'live_stream', k), ('stream_w', 'wait', a.hold), ('mid', 'op', 'foot_where'),
+                    opener, ('stream_w', 'wait', a.hold), ('mid', 'op', 'foot_where'),
                     ('back', 'op', 'input_local', 'action', ShiftD.COCKPIT_VIEW, 0), ('back_w', 'wait', 300),
                     ('post', 'op', 'foot_where'), ('late', 'wait', 300), ('end', 'op', 'foot_where')]
         steps = [('own_a', 'op', 'ship_look', k)]
@@ -19462,19 +19565,35 @@ class LiveStream:
 
     @staticmethod
     def plan(a):
-        return [[(60 + 30 * (k - 1), 'chain', LiveStream.LIMIT, LiveStream.chain(k, a))] for k in PLAYERS]
+        warps = [(100, 'sector_warp', 2) + LiveStream.APART] if getattr(a, 'apart', False) else []
+        start = 360 if warps else 60      # with --apart: the chains after the warp (the 'pre' reading in the new place)
+        return [warps + [(start + 30 * (k - 1), 'chain', LiveStream.LIMIT, LiveStream.chain(k, a))] for k in PLAYERS]
 
     @staticmethod
     def report(check, clients, a):
         p, o = a.presser, 3 - a.presser
-        sent = last_answer(clients[p], 'stream', 'live_stream=sent')
-        check('stream', bool(sent), 'player %d opened the live stream of its own ship: %s' % (
-            p, sent['text'][:120] if sent else shown(clients[p], 'stream')))
+        key = getattr(a, 'open', 'map') == 'key'
+        sent = last_answer(clients[p], 'stream') if key else last_answer(clients[p], 'stream', 'live_stream=sent')
+        check('stream', bool(sent), 'player %d opened the live stream (%s): %s' % (
+            p, 'its cinematic camera key' if key else 'of its own ship', sent['text'][:120] if sent else shown(clients[p], 'stream')))
         for k in PLAYERS:
             end = last_answer(clients[k], 'end', 'player=')
             check('end', bool(end), 'player %d at the end: %s' % (k, end['text'][:160] if end else shown(clients[k], 'end')))
-        got = {k: clients[k].get('stream') for k in PLAYERS}
-        shown_got = '; '.join('client %d stream=%s' % (k, '/'.join(map(str, got[k])) if got[k] else 'no row') for k in PLAYERS)
+        if getattr(a, 'apart', False):
+            for k in PLAYERS:
+                look = last_answer(clients[k], 'own_a')
+                check.note('apart', "player %d's ship after the warp: %s" % (k, look['text'][:160] if look else shown(clients[k], 'own_a')))
+        field = 'activate' if key else 'stream'      # HEAD_OWN: the key's call and the menus' are counted apart
+        got = {k: clients[k].get(field) for k in PLAYERS}
+        shown_got = '; '.join('client %d %s=%s' % (k, field, '/'.join(map(str, got[k])) if got[k] else 'no row') for k in PLAYERS)
+        # The stream's MD (md/cinematiccamera.xml) runs on every client: its banner (show_overlay_text, OWNER_PRESENTATION
+        # by= row 13), the banner's end (14) and the muffled sound (15) only on the streamer's (the owner rule).
+        last = {k: (clients[k].get('presentation') or [(0, [])])[-1] for k in PLAYERS}
+        rows = {k: last[k][1][13:16] for k in PLAYERS}
+        shown_rows = '; '.join('client %d tick %d by[13..15]=%s' % (k, last[k][0], '/'.join(map(str, rows[k])) or 'none')
+                               for k in PLAYERS)
+        check('banner', len(rows[o]) == 3 and rows[o][0] >= 1 and len(rows[p]) == 3 and rows[p][0] == 0,
+              "client %d left player %d's stream banner unshown, client %d showed its own (%s)" % (o, p, p, shown_rows))
         check('judged', bool(got[o]) and got[o][0] >= 1 and bool(got[p]) and got[p][1] >= 1,
               "client %d skipped player %d's live stream (its UI and zoom), client %d kept its own (skipped/kept: %s)"
               % (o, p, p, shown_got))

@@ -207,3 +207,26 @@ the joiner's second copy still had the level of the load. Both calls now ask the
 the task runs while the ships' thread is parked and the step waits for it, so nothing changes the level under it. The
 status row's `near:asked/apart` counts the questions and those the copy would have answered otherwise: that second number
 may differ between two PCs, for it is about the copies.
+
+## A craft's target, turned twice (25 Dec)
+
+Players' games lost X4 through a small craft of a station's traffic that was thrown out of its sector, twice as far at each
+change of its zone, until its place was no number a save can write. In one of our own saves that craft stands with the 17
+zones it had been given: every one of the 18 rungs behind the first lies at 'true place + old zone - new zone', within 3
+to 69 m at distances up to 3.2e7 m (MEASURED). That is a target turned from the old zone into the new one although it was in
+the new one's numbers already.
+
+READING of X4. 0x6e59b0 writes the target counted in the zone the craft hangs in. In a change of zone the craft hangs in the
+new one from the event on; the agent (+0xef8) follows by an order (SetContextOrder) at the step's end, which turns both
+banks, the target too. X4 places from the picture, behind that end. Since 'view' (October) we place inside Zone::Move,
+between the two, in every sector with a player.
+
+CURE (settle.h, targets_settle.rs): a target written for a craft whose agent counts in another zone is kept, and written
+again behind the orders and before the pathing pass, into the same bank. Not a turn of our own: a warp to a given place
+orders the change without turning, and there X4's numbers are right as they were written. The row `traffic_pass=` has
+`turned:righted/kept/left/full/metres@step`: targets put right, targets kept, those whose craft was gone or never told,
+those the list had no room for (0 wanted), the longest way one was wrong by, and the last step one was. The first two and
+the last are the same on every PC.
+
+Changes of zone nearer than 50 km gave no row and no crash, but the craft was wrong for a step all the same; they count
+too. PROOF: unit test `test_rc_traffic_settle`. No game has shown it yet.

@@ -16,10 +16,12 @@ use super::dispatch;
 
 /// Standard four-integer-register x64 calling convention (`rcx`, `rdx`, `r8`, `r9`).
 pub(super) type Raw4 = extern "C" fn(usize, usize, usize, usize) -> usize;
-/// Five-integer-argument x64 calling convention (used by `0x55b2d0` and `0x7461c0`).
+/// Five-integer-argument x64 calling convention (used by `0x55b2d0`).
 pub(super) type Raw5 = extern "C" fn(usize, usize, usize, usize, usize) -> usize;
-/// Six-integer-argument x64 calling convention (used by `0x3d8cd0`).
-pub(super) type Raw6 = extern "C" fn(usize, usize, usize, usize, usize, usize) -> usize;
+/// `Positional::GetLocalTransform` (`0x7461c0`): its third argument is the time, in `xmm2`, which it hands on.
+pub(super) type RawTimed = extern "C" fn(usize, usize, f64, usize, usize) -> usize;
+/// Seven-integer-argument x64 calling convention (used by `0x3d8cd0`; the seventh is a yes/no at `[rsp + 0x38]`).
+pub(super) type Raw7 = extern "C" fn(usize, usize, usize, usize, usize, usize, usize) -> usize;
 /// `FirstPersonController::GetPose` x64 calling convention (`time: f64` in `xmm2`).
 pub(super) type PoseFn = extern "C" fn(usize, usize, f64, u8);
 /// Near page holding each site's wrapper jump and leaf trampoline (`20 * 64 = 1280 <= 4096` bytes).
@@ -49,7 +51,7 @@ pub(super) struct Spec {
     pub(super) rva: u32,
     /// Stolen prologue length in bytes (`5` or `6`; zero RIP-relative or branch operands).
     pub(super) len: usize,
-    /// Calling convention arity (`4` for `Raw4`, `5` for `Raw5`, `6` for `Raw6`).
+    /// Calling convention arity (`4` for `Raw4`, `5` for `Raw5` and `RawTimed`, `7` for `Raw7`).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) arity: u8,
     /// Bitmask of `cs1` field sets covered (`SET1 | SET2 | SET3`).
@@ -283,7 +285,7 @@ pub(super) const SPECS: [Spec; SITES] = [
     Spec {
         rva: 0x3d8cd0,
         len: 5,
-        arity: 6,
+        arity: 7,
         set_mask: SET1,
         cs1_hits: 16_577,
         digest_900: c"442a19659fe9096de3a84e01a789d0005ab6710232eaa0a6a807ab732a813780",
@@ -488,14 +490,24 @@ pub(super) fn original5(i: usize) -> Raw5 {
         .expect("pres_hooks trampoline5")
 }
 
-/// Return X4's original 6-argument routine through site `i`'s trampoline.
-pub(super) fn original6(i: usize) -> Raw6 {
+/// Return X4's original timed routine (`0x7461c0`) through site `i`'s trampoline.
+pub(super) fn original_timed(i: usize) -> RawTimed {
     let hooks = HOOKS.get().expect("pres_hooks page");
     hooks
         .page
         .address_at(i as u32 * STRIDE + BACK)
-        .and_then(|a| a.as_c_fn::<Raw6>())
-        .expect("pres_hooks trampoline6")
+        .and_then(|a| a.as_c_fn::<RawTimed>())
+        .expect("pres_hooks trampoline_timed")
+}
+
+/// Return X4's original 7-argument routine through site `i`'s trampoline.
+pub(super) fn original7(i: usize) -> Raw7 {
+    let hooks = HOOKS.get().expect("pres_hooks page");
+    hooks
+        .page
+        .address_at(i as u32 * STRIDE + BACK)
+        .and_then(|a| a.as_c_fn::<Raw7>())
+        .expect("pres_hooks trampoline7")
 }
 
 /// Return X4's original `FirstPersonController::GetPose` (`0xd81ec0`) through its trampoline.

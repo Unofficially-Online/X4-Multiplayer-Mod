@@ -191,6 +191,8 @@ pub struct State {
     pub effect_policy_near: AtomicI64,
     /// Effects placed by the first view point (C's rc_effect_policy_first).
     pub effect_policy_first: AtomicI64,
+    /// Effects not made: the player's object their stand-in camera hangs on had gone (C's rc_effect_policy_gone).
+    pub effect_policy_gone: AtomicI64,
     /// Tests only: the effect camera in place of X4's (C's rc_effect_native).
     pub effect_native: Cell<Option<EffectFn>>,
     /// Tests only: GetOffset in place of X4's (C's rc_get_offset_native).
@@ -476,6 +478,7 @@ pub static STATE: State = State {
     effect_policy_standin: AtomicI64::new(0),
     effect_policy_near: AtomicI64::new(0),
     effect_policy_first: AtomicI64::new(0),
+    effect_policy_gone: AtomicI64::new(0),
     effect_native: Cell::new(None),
     get_offset_native: Cell::new(None),
     vp_sector: Cell::new([Opaque::NULL; STANDINS]),

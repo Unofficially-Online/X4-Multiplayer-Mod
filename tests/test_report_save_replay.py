@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -139,6 +140,34 @@ class SaveSettingAndFlowTests(unittest.TestCase):
         self.assertEqual(flow2.state.view()[3]['report_save'], {'on': True})
         self.assertTrue(flow2.save_reports_on())
         self.assertTrue(report.load_settings(self.local)['save'])
+
+    def test_a_settings_file_that_opens_late_is_taken_over(self):
+        report.save_settings(self.local, dict(report.load_settings(self.local), save=False))
+        real, shut = Path.read_text, threading.Event()
+        shut.set()
+
+        def read(path, *args, **kwargs):
+            if path.name == report.SETTINGS and shut.is_set():
+                raise PermissionError(13, 'in use')
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, 'read_text', read), mock.patch.object(report, 'READ_GAP_S', 0), \
+                mock.patch.object(netplay.Flow, 'SETTINGS_POLL_S', 0.02):
+            flow = self._make_flow(env_auto='1')
+            shown = flow.state.view()[3]
+            self.assertEqual((shown['report_auto']['on'], shown['report_host']['on']), (False, False))
+            self.assertFalse(flow.save_reports_on())   # nothing is sent while the player's word is not known
+            flow.request('REPORTNAME|0')
+            shut.clear()
+            end = time.monotonic() + 10
+            while 'unread' in flow.report_settings and time.monotonic() < end:
+                time.sleep(0.02)
+            time.sleep(0.1)
+        shown = flow.state.view()[3]
+        self.assertEqual([shown[name]['on'] for name in ('report_auto', 'report_host', 'report_save', 'report_name')],
+                         [True, True, False, False])
+        kept = report.load_settings(self.local)
+        self.assertEqual([kept[name] for name in ('auto', 'host', 'save', 'report_name')], [True, True, False, False])
 
     def test_env_auto_reports_zero_disables_save_transfer(self):
         flow = self._make_flow(env_auto='0')

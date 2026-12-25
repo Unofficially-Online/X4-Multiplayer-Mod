@@ -208,6 +208,10 @@ int x4pstk_pstk_focused(void);
 static inline int pstk_focused(void) {
     return x4pstk_pstk_focused();
 }
+int x4pstk_pstk_takes(unsigned kind);
+static inline int pstk_takes(unsigned kind) {
+    return x4pstk_pstk_takes(kind);
+}
 int x4pstk_pstk_is_fire(unsigned kind, int id);
 static inline int pstk_is_fire(unsigned kind, int id) {
     return x4pstk_pstk_is_fire(kind, id);

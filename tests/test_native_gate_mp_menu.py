@@ -623,7 +623,7 @@ HOST_LEFT = r"""
 gate.poll = function() return {active=active, issued=1830, dropped=mask} end
 function getElapsedTime() return now, 0 end   -- X4's returns two values (hl5, 7 Dec: tonumber(a, 0) failed)
 ticklog.host_left_save = function(tick) asked[#asked+1]=tick; return true end
-ticklog.local_save = function(tick) written[#written+1]='rows'..tick; return function() written[#written+1]='saved'; return 'connection-lost-t'..tick end end
+ticklog.local_save = function(tick, label) written[#written+1]='rows'..tick; return function() written[#written+1]='saved'; return (label or 'connection-lost')..'-t'..tick end end
 """
 
 
@@ -678,7 +678,33 @@ class HostLeft(unittest.TestCase):
         self.assertEqual(len(g.asked), 0)          # player 2 asks
         g.ticklog.session_ended('stop', 1)         # the relay's time was over before this client's save
         self.assertEqual(state.ended.title, 'The host left the game.')
-        self.assertEqual(state.ended.text, 'Your game could not be saved before it ended.')
+        self.assertEqual(state.ended.text, 'This game was saved on this PC (host-left-t1830): it is under Continue a game '
+                                           'on the Multiplayer page.')
+
+    def test_a_relay_that_goes_with_the_host_leaves_each_guest_its_own_save(self):
+        """25 Dec (p65-apart1): the host left, the save for everyone was due 2 s later, and the relay on the host's PC ended
+        before it: the guest's gate stopped with a socket error and nothing was saved. Now it saves its own world, as
+        behind a broken connection; not when the save for everyone is there, and not when that watch is off."""
+        for reason in (7, 8, 1):
+            lua, g, state, watch = self.run_block()
+            watch()
+            g.mask = 1
+            watch()
+            g.ticklog.session_ended('stop', reason)
+            self.assertEqual(list(g.written.values()), ['rows1830', 'saved'], reason)
+            self.assertTrue(any(t.startswith(f'HOST_LEFT_LOCAL_SAVE slot=p2 reason={reason} saved=host-left-t1830 ')
+                                for t in self.logs(g)), self.logs(g))
+            self.assertEqual((state.ended.cause, state.ended.title), ('host_left', 'The host left the game.'))
+            g.ticklog.session_ended('stop', reason)
+            self.assertEqual(len(g.written), 2)                      # once
+        lua, g, state, watch = self.run_block()
+        watch()
+        g.mask = 1
+        watch()
+        lua.execute("ticklog.host_left_saved = {name='host-left-t1900', tick=1900}")
+        g.ticklog.session_ended('stop', 8)
+        self.assertEqual(len(g.written), 0)
+        self.assertIn('Your game was saved as host-left-t1900', state.ended.text)
 
     def test_without_a_save_it_ends_after_its_wait_and_a_stand_in_slot_1_is_no_host_leaving(self):
         lua, g, state, watch = self.run_block()
@@ -691,6 +717,7 @@ class HostLeft(unittest.TestCase):
         g.now = 100 + 100
         watch()
         self.assertEqual((g.stops, state.ended.cause), (1, 'host_left'))
+        self.assertEqual(list(g.written.values()), ['rows1830', 'saved'])   # nobody's save came: its own
         # slot 1 a stand-in from the start (a test's --solo): never seen playing, so never 'left'
         lua, g, state, watch = self.run_block('; mask = 1')
         for _ in range(5):

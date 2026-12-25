@@ -3207,6 +3207,13 @@ do
   local ok,yes=pcall(function() return ffi.C.IsComponentClass(ffi.new('UniverseID',ship),'spacesuit') end)
   return ok and yes==true
  end
+ -- Player 1 dead, its new ship not there yet (native_gate_pilot_respawn steps, 15 s): X4's player sits in nothing, and the
+ -- launcher refuses to go on from a save of that ('has no ship there'). The gate's own mask, the same on every PC. Without a
+ -- respawn it would be for ever: then no save waits.
+ function ticklog.p1_dead()
+  if not gate.pilot_death_status or (tonumber(cfg.native_gate_pilot_respawn) or 0)<=0 then return false end
+  return tonumber(tostring(gate.pilot_death_status() or ''):match(' dead=(%x+)') or '0',16)%2==1
+ end
  -- The ship player 1 left for its suit is known to be gone (a wreck is no home either). X4's own record of what its player
  -- flew last (the player object's, in every save as lastcontrolled), so a joiner's too. The record may be the suit itself:
  -- that, or none, is NOT KNOWN, never 'gone'. Returns gone, the record, the suit (the save's row tells both).
@@ -3437,10 +3444,11 @@ do
    return
   end
   -- Player 1 out in its spacesuit (ticklog.p1_in_suit): no save, as for player 1 on foot above (a save of it cannot be continued).
-  if ticklog.p1_in_suit() then
+  local dead=ticklog.p1_dead()
+  if dead or ticklog.p1_in_suit() then
    if skipped~=T then
-    skipped=T;ticklog.write('PERIODIC_SAVE waits tick='..T..' for=player1_in_suit at='..tick)
-    if not suit_told then suit_told=true;ticklog.notice('the autosave waits until player 1 is back in a ship from the spacesuit') end
+    skipped=T;ticklog.write('PERIODIC_SAVE waits tick='..T..' for=player1_'..(dead and 'dead' or 'in_suit')..' at='..tick)
+    if not dead and not suit_told then suit_told=true;ticklog.notice('the autosave waits until player 1 is back in a ship from the spacesuit') end
    end
    return
   end
@@ -5429,7 +5437,17 @@ local function death_air(slot,tick)
   AddUITriggeredEvent('X4LAN_PilotRespawn','SuitAir',{slotname=tostring(slot),object=ConvertStringToLuaID(death.suit_id[slot]),tick=tick})
  end
 end
+-- Where a player on foot came back at a load, or was put by its own word (players/slots/pilot_start.h): a row on every
+-- client, and one chat line (once the chat is there) for a player who is in its own ship's seat instead of where it stood.
+function ticklog.put_row(slot,way,why,tick)
+ ticklog.write('PLAYER_PUT slot='..slot..' way='..way..' why='..why..' at='..tick)
+ if way=='own_seat' and why~='asked' and tostring(cfg.slot)=='p'..slot then death.put_say=true end
+end
 local function death_frame(tick)
+ if death.put_say and X4LAN_CHAT and X4LAN_CHAT.started and X4LAN_CHAT.notice then
+  death.put_say=nil
+  pcall(X4LAN_CHAT.notice,'You were put back into your ship.')
+ end
  if tick%DEATH_AIR_EVERY==0 then
   local any_suit=false
   if gate.pilot_death_in_suit then
@@ -5458,6 +5476,11 @@ local function death_frame(tick)
     if kind=='suited' or kind=='stay' then   -- stay: a dead slot 2..N lives on in its death suit
      death_air(slot,tick) death.air[slot]=tick+DEATH_AIR_AGAIN
     else death.air[slot]=nil death.suit_id[slot]=nil end
+   elseif kind=='roomgone' or kind=='stranger' or kind=='outside' or kind=='shipgone' then death.put_why=kind
+   elseif kind=='stood' then ticklog.put_row(slot,'stood','-',tick)   -- on foot where the save has it (players/slots/pilot_start.h)
+   elseif kind=='nostart' then ticklog.put_row(slot,'own_seat',death.put_why or '-',tick) death.put_why=nil
+   elseif kind=='seathome' then ticklog.put_row(slot,'own_seat','asked',tick)
+   elseif kind=='noseat' then ticklog.put_row(slot,'none','asked',tick)
    elseif kind=='die' then
     death.air[slot]=nil
     if slot>=2 then death.suit_id[slot]=nil end
@@ -5696,11 +5719,13 @@ function pilot_view.arm_ui_replay(slot,window)
   assert(ok==1,'player settings refused: '..tostring(hooks))
   log('PLAYER_SETTINGS_ARMED slot='..slot..' hooks='..tostring(hooks)..' spawn='..(pss_spawn and (pss_spawn[1]..'/'..pss_spawn[2]) or '-'))
  end
+ -- Whose ship is whose, by the ship each player flew last; one they gave to another player is not theirs any more, though
+ -- they flew no other since (the gate's one rule, presentation/ui/menus/ui_trade/factions.h uitrade_ship_given).
  local function slot_ships()
   local out={}
   for s=1,#cfg.native_gate_pilot_slots do
    local runtime=gate.pilot_ship(s)
-   if runtime then out[string.format('%.0f',runtime)]=s end
+   if runtime and not (gate.ui_trade_given and gate.ui_trade_given(s)==1) then out[string.format('%.0f',runtime)]=s end
   end
   return out
  end
@@ -6135,13 +6160,19 @@ function pilot_view.arm_ui_replay(slot,window)
   for _,line in ipairs({'uint32_t GetNumPeopleAfterOrders(UniverseID controllableid, int32_t numorders);',
     'uint32_t GetPeopleAfterOrders(NPCInfo* result, uint32_t resultlen, UniverseID controllableid, int32_t numorders);',
     'uint32_t GetPeopleCapacity(UniverseID controllableid, const char* macroname, bool includepilot);'}) do pcall(ffi.cdef,line) end
+  local skills={}
   local fine,people=pcall(function()
    local n=tonumber(ffi.C.GetNumPeopleAfterOrders(id,0))
    local list={tostring(n)..'/'..tostring(tonumber(ffi.C.GetPeopleCapacity(id,'',false)))}
    if n>0 then
     local buf=ffi.new('NPCInfo[?]',n)
     n=tonumber(ffi.C.GetPeopleAfterOrders(buf,n,id,0))
-    for i=0,n-1 do list[#list+1]=ffi.string(buf[i].roleid)..':'..(tostring(buf[i].seed):gsub('ULL$','')) end
+    for i=0,n-1 do
+     local seed=(tostring(buf[i].seed):gsub('ULL$',''))
+     list[#list+1]=ffi.string(buf[i].roleid)..':'..seed
+     local has,skill=pcall(function() return tonumber(buf[i].combinedskill) end)   -- the person's skill (crew gifts)
+     skills[#skills+1]=seed..'/'..(has and tostring(skill) or '?')
+    end
    end
    return table.concat(list,',')
   end)
@@ -6171,6 +6202,7 @@ function pilot_view.arm_ui_replay(slot,window)
   pcall(ffi.cdef,'UniverseID GetContextByClass(UniverseID componentid, const char* classname, bool includeself);')
   local placed,bay=pcall(function() return (tostring(ffi.C.GetContextByClass(id,'dockingbay',false)):gsub('ULL$','')) end)
   parts[#parts+1]='bay='..(placed and bay or 'err')
+  parts[#parts+1]='skills='..table.concat(skills,',')   -- last: seed/skill of each person in people= (crew gifts)
   return table.concat(parts,' ')
  end
  -- The player faction's deployables as the map's property list finds them (core.script deploy_look, read only): how
@@ -6396,6 +6428,8 @@ function pilot_view.arm_ui_replay(slot,window)
      parts[#parts+1]='budget='..string.format('%.0f',tonumber(money) or -1)
      parts[#parts+1]='stored='..(#wares>0 and table.concat(wares,',') or '-')
     end
+    local subs=GetSubordinates(station)
+    parts[#parts+1]='subs='..tostring(type(subs)=='table' and #subs or 0)   -- the ships under its command
     if owner~='player' then parts[#parts+1]='owner='..owner end
     return table.concat(parts,'/')
    end)
@@ -6872,10 +6906,21 @@ function pilot_view.arm_ui_replay(slot,window)
  local trade_fund=cfg.native_gate_ui_trade_fund
  assert(trade_fund==nil or (math.floor(mask/core.FAMILY.trade)%2==1 and type(trade_fund)=='number' and trade_fund%1==0 and trade_fund>=1 and trade_fund<=1e9),
    'ui replay refused: native_gate_ui_trade_fund needs the trade family and whole credits 1..1000000000')
- -- Transfers between players (native_gate_transfer.lua): a receiver plays when the gate has its slot's ship (every client alike).
- if type(X4LAN_TRANSFER)=='table' then X4LAN_TRANSFER.present=function(k) return gate.pilot_ship(k)~=nil end end
+ -- Transfers between players (native_gate_transfer.lua): a receiver plays when the gate has its slot's ship or it walks (a
+ -- player without any ship can be given one); every client alike.
+ if type(X4LAN_TRANSFER)=='table' then
+  X4LAN_TRANSFER.walks=function(k) return gate.pilot_foot_walking~=nil and gate.pilot_foot_walking(k)==1 end
+  X4LAN_TRANSFER.present=function(k) return gate.pilot_ship(k)~=nil or X4LAN_TRANSFER.walks(k) end
+  X4LAN_TRANSFER.viewed=function() return gate.faction_present_open~=nil and gate.faction_present_open()==1 end
+  X4LAN_TRANSFER.slot_ship=function(k)
+   local ship,left=(gate.pilot_ship(k)),k>=2 and gate.pilot_death_home and gate.pilot_death_home(k) or nil
+   return ship and ConvertStringToLuaID(string.format('%.0f',ship)) or nil,left and ConvertStringToLuaID(string.format('%.0f',left)) or nil
+  end
+  X4LAN_TRANSFER.suited=function(k) local ship=X4LAN_TRANSFER.slot_ship(k);return ship~=nil and IsComponentClass(ship,'spacesuit') end
+ end
  local S=core.session{gate=gate,C=ffi.C,env=_G,mask=mask,log=ticklog.write,slot_ships=slot_ships,script=core.script(plan,window[1],tools),trade_fund=trade_fund,
   coop=not (type(cfg.native_gate_player_identity_plan)=='table' and cfg.native_gate_player_identity_plan.mode~=nil and cfg.native_gate_player_identity_plan.mode~='coop'),
+  company_of=core.company_of(cfg.native_gate_player_identity_plan),
   bulk_orders=cfg.native_gate_ui_bulk_orders and true or nil,
   fleet=cfg.native_gate_ui_replay_fleet,fleet_tick=window[1]-4,saved_lua=tools.saved_lua,queue_of=queue_of,
   compslot=cfg.native_gate_ui_compslot and cfg.native_gate_pilot_foot,
@@ -7456,6 +7501,9 @@ do
    -- handed to the gate at the first tick, M.continue_frame)
    assert(slot.post==nil or (type(slot.post)=='string' and slot.post:match('^[a-z][a-z0-9_]*$')~=nil and #slot.post<=40),
     'native_gate_continue: the post of slot '..k)
+   -- how far its throttle was open (its SAVE_SLOT_AFTER row throttle=)
+   assert(slot.throttle==nil or (type(slot.throttle)=='number' and slot.throttle>=-1 and slot.throttle<=1),
+    'native_gate_continue: the throttle of slot '..k)
    -- saved on foot (its room and place there) or out in its spacesuit (its hull is the suit; the ship it left, '' none):
    -- it starts there (players/slots/pilot_start.h; handed to the gate at the first tick, M.continue_frame)
    local function saved_id(v) return type(v)=='string' and #v==16 and v:match('^%x+$')~=nil end
@@ -7676,10 +7724,23 @@ do
  -- The rows are read up to 30 steps before the save's step T (the arming needs them first); the gate's save runs at the
  -- boundary after step T. Once the save is reported (the first frame after it) each slot 2..N's inventory is read again:
  -- the launcher takes this later read when it differs, so an item spent or gained between the rows and the save is as the
- -- save has it (an outside reading, 16 Dec: the row said one thing, the world another).
+ -- save has it (an outside reading, 16 Dec: the row said one thing, the world another). And how far its throttle is open:
+ -- X4 writes only its own player's into the save.
+ function M.throttle_text(k)
+  local open=gate.pilot_slot_throttle and gate.pilot_slot_throttle(k)
+  return type(open)=='number' and string.format('%.9g',open) or '-'
+ end
+ -- The room a walking slot 2..N stands in and its place there, from its own player: the save holds only its figure's
+ -- (native_gate_ui_replay.xml Avatar), which lags the player and can stand in another room.
+ function M.place_text(k)
+  if not (gate.pilot_foot_place and gate.pilot_foot_walking and gate.pilot_foot_walking(k)==1) then return '-' end
+  local x,y,z,fx,fz,room=gate.pilot_foot_place(k,0)
+  return room and string.format('%.0f:%.7g,%.7g,%.7g,%.7g,%.7g',room,x,y,z,fx,fz) or 'none'
+ end
  function M.slot_after(name,T,tick)
   for k=2,M.slots_n() do
-   ticklog.write('SAVE_SLOT_AFTER name='..name..' tick='..T..' slot='..k..' inventory='..M.inventory_text(k)..' at='..tick)
+   ticklog.write('SAVE_SLOT_AFTER name='..name..' tick='..T..' slot='..k..' inventory='..M.inventory_text(k)..
+    ' throttle='..M.throttle_text(k)..' at='..tick..' stands='..M.place_text(k))
   end
  end
  ticklog.save_after=function(T,name,tick) if M.spec then M.slot_after(name,T,tick) end end
@@ -7850,15 +7911,17 @@ do
   M.slot_rows(name,tick,tick)
   return function()
    local possible=type(IsSavingPossible)~='function' or IsSavingPossible(false)
-   local ok,why=false,'not_possible'
+   local ok,why,ready=false,'not_possible',nil
    if possible then
     M.slot_after(name,tick,tick)   -- the inventories at the save itself (the rows above were read when the gate stopped)
+    -- X4 writes this save by itself some frames later: first what the session's own saves do (a number that is none ends X4)
+    if gate.save_ready then ready=select(2,pcall(gate.save_ready)) end
     UI_LUA_RELAYING=true
     ok,why=pcall(SaveGame,K.LOCAL_FILE,'X4 Online: '..(what or 'the connection was lost'))
     UI_LUA_RELAYING=false
    end
    ticklog.write('LOCAL_SAVE written name='..name..' tick='..tick..' file='..K.LOCAL_FILE..'.xml.gz slot='..M.own..' save='..K.LOCAL_FILE..
-    ' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why))..' at='..tick)
+    ' ok='..tostring(ok)..(ok and '' or ' why='..tostring(why))..' at='..tick..' guarded='..tostring(ready or 0))
    return ok and name or nil
   end
  end
@@ -8121,6 +8184,25 @@ do
    -- step, and the next look finds player 1 in a ship. After SUIT_NET looks whatever the record says: a ship that stands may
    -- be out of reach, and the record may not name it. The old ship stays the players'. Simulation state alone decides (the
    -- suit, the record, q.suits, which a joiner gets with the queue, the drop's step).
+   -- Dead: its new ship comes by itself; looked at again as below, no try is used up. Were it never to come, no save would:
+   -- after SUIT_NET looks (counted with the suit's, which a joiner gets with the queue) it is made as it is.
+   if ticklog.p1_dead() and (q.suits or 0)<K.SUIT_NET then
+    q.suits=(q.suits or 0)+1
+    local T,name=q.T,M.name_of(q);q.T=tick+K.PREPARE+K.AGAIN_DESYNC;M.order()
+    if q.suits==K.SUIT_NET then
+     ticklog.write('WARN '..(q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' name='..name..
+      ' why=player1_dead waits='..q.suits..' no new ship came: saved all the same at='..tick)
+    end
+    if not q.dead_said then
+     q.dead_said=true   -- (the row and this client's line only)
+     ticklog.write((q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' postponed name='..name..' tick='..T..
+      ' why=player1_dead retry='..q.T..' at='..tick)
+     if q.kind=='player' and (q.file=='desync' or q.slot==M.own) then
+      ticklog.notice('The save waits until player 1 has a new ship, a few seconds.')
+     end
+    end
+    return
+   end
    if ticklog.p1_in_suit() then
     local left=q.kind=='player' and M.gone(1,tick)
     local desync=q.kind=='player' and (q.file=='desync' or left)
@@ -8497,6 +8579,10 @@ do
      ticklog.write('CONTINUE_POST slot='..k..' post='..slot.post..' given='..(ok and 1 or 0)..' at='..tick)
      if not ok then ticklog.loud('CONTINUE_POST','refused slot='..k..' post='..slot.post..' at='..tick,false) end
     end
+    if slot.throttle and not join_joiner then   -- as far open as at the save, from its seat at the take on
+     local ok=gate.pilot_slot_start_throttle and gate.pilot_slot_start_throttle(k,slot.throttle)==1
+     ticklog.write('CONTINUE_THROTTLE slot='..k..' open='..string.format('%.9g',slot.throttle)..' given='..(ok and 1 or 0)..' at='..tick)
+    end
     if not join_joiner and (slot.foot or slot.suit) then   -- where it was saved: on foot in a room, or in its suit
      local f,ok=slot.foot,nil
      if f then ok=gate.pilot_slot_start_foot and gate.pilot_slot_start_foot(k,f.room,f.x,f.y,f.z,f.fx,f.fz,f.post or '')==1
@@ -8505,6 +8591,8 @@ do
      ticklog.write('CONTINUE_PLACE slot='..k..' '..what..' given='..(ok and 1 or 0)..' at='..tick)
      if not ok then ticklog.loud('CONTINUE_PLACE','refused slot='..k..' '..what..' at='..tick,false) end
     end
+    -- was on foot at the save where nobody is put back (a stranger's ship): the launcher left the place out
+    if not join_joiner and slot.put_back and ticklog.put_row then ticklog.put_row(k,'own_seat',tostring(slot.put_back),tick) end
    end
   end
   if not M.dumped and tick>=2 then
@@ -8655,6 +8743,175 @@ function ticklog.settings_held(tick)
   ticklog.notice('Multiplayer keeps "'..tostring(name)..'" the same for every player: not changed.')
  end
 end
+-- Diagnostic (native_gate_join_walkers): the people who walk after a hot join's save, on every client for 240 steps, one row a person:
+-- the agent (place, state, goal state, position), the walk's controller (its room, the flags from +0x88, the goal's object) and what X4
+-- ends a walk by: the times of the turn, the walk's begin and the last move, and the turn under way. Read only.
+function pilot_view.walker_arm()
+ local W=pilot_view.walkers
+ if not W then
+  W={seen={}};pilot_view.walkers=W
+  -- X4 lets a script call only its own exports, so its address comes from one of them, and it counts only when the file's header is
+  -- the build's. 634655 and 9.00 (x4/build_table.h): the header's stamp, GetPlayerID, the walk's lookup, a room's helper, a person's
+  -- vtable, the vtable of a player's walking controller, the manager of people's animations
+  local at=ffi.cast('uintptr_t',ffi.cast('void*',ffi.C.GetPlayerID))
+  for _,x in ipairs({{0x6b0ef151,0x1a44b0,0x5a3e70,0x75b420,0x2b38a08,0x2c40378,0x31bf8e0},
+   {0x6a1eaded,0x1a4480,0x5a3d50,0x75b300,0x2b38a48,0x2c3eec0,0x31bf8d0}}) do
+   local base=at-x[2]
+   if not W.base and base%0x10000==0 and ffi.cast('const uint16_t*',base)[0]==0x5a4d
+    and ffi.cast('const uint32_t*',base+ffi.cast('const uint32_t*',base+0x3c)[0]+8)[0]==x[1] then
+    W.base,W.walk=base,ffi.cast('uintptr_t(*)(uintptr_t)',base+x[3])
+    W.helper=ffi.cast('uintptr_t(*)(uintptr_t)',base+x[4])   -- takes the cache's lock itself; none while the join holds the crowds
+    W.npc,W.find=base+x[5],ffi.cast('uintptr_t(*)(uintptr_t,uint64_t,int)',base+0xced70)
+    W.feet,W.motions=base+x[6],base+x[7]
+   end
+  end
+  ticklog.write('WALKER_ROWS walk='..tostring(W.walk~=nil))
+ end
+ return W
+end
+-- How far a person's animation is: the sequence and its part, the motion, the seconds played and left, by X4's own two questions
+-- (the manager's slots 28 and 27, asked in each of its steps, 0x380dd0, under the same test: a motion that plays).
+function pilot_view.walker_motion(W,person)
+ local function q(at) return ffi.cast('const uintptr_t*',at)[0] end
+ local function i4(at) return ffi.cast('const int32_t*',at)[0] end
+ local function u1(at) return ffi.cast('const uint8_t*',at)[0] end
+ local body=q(person+0x5a0)
+ local now=body~=0 and q(body+0xc0) or 0
+ if now==0 then return 'motion=none' end
+ -- the figure's name: the map at +0xe0, its first entry from 1 on, when that is 1 (0x380dd0)
+ local at,found=q(now+0xe8),0
+ for _=1,64 do
+  if at==0 then break end
+  if i4(at+0x20)<1 then at=q(at+0x10) else found=at;at=q(at+8) end
+ end
+ local text=string.format('sequence=%d to=%d part=%d flags=%d%d%d%d',tonumber(q(now+0x1f0)),tonumber(q(now+0x1f8)),tonumber(q(now+0x200)),u1(now+0x210),
+  u1(now+0x211),u1(now+0x214),u1(now+0x215))
+ if found==0 or i4(found+0x20)>=2 or u1(body+8)==0 then return text..' motion=still' end
+ local who,motion=ffi.cast('const uint64_t*',found+0x68)[0],ffi.cast('const uint64_t*',now+0x190)[0]
+ if u1(found+0x6c)==0xff or u1(now+0x194)==0xff then return text..' motion=unnamed' end
+ local calls=q(W.motions)
+ local function ask(slot) return ffi.cast('double(*)(uintptr_t,uint64_t,uint64_t)',q(calls+slot))(W.motions,who,motion) end
+ return text..string.format(' motion=%s played=%.6f left=%.6f',tostring(motion):gsub('ULL',''),ask(0xe0),ask(0xd8))
+end
+function pilot_view.walker_text(W,person)
+ local function q(at) return ffi.cast('const uintptr_t*',at)[0] end
+ local function i4(at) return ffi.cast('const int32_t*',at)[0] end
+ local function u1(at) return ffi.cast('const uint8_t*',at)[0] end
+ local c=W.walk(person)
+ local function d8(at) return ffi.cast('const double*',at)[0] end
+ local anim=q(person+0x5a0)
+ local text=string.format('attention=%d index=%d on=%d anim=%d turned=%.4f began=%.4f moved=%.4f turn=%d done=%d/%d idle=%.4f controller=',i4(person+0x1ec),
+  i4(person+0x420),u1(person+0x370),anim~=0 and tonumber(q(anim+0x1f0)) or -1,d8(person+0x5b0),d8(person+0x5b8),d8(person+0x5c0),i4(person+0x5d0),
+  u1(person+0x5d4),u1(person+0x5d5),d8(person+0x5d8))
+ if c==0 then return text..(q(person+0x200)==0 and 'none' or string.format('other:%x',tonumber(q(q(person+0x200))-W.base))),false end
+ return text..string.format('walk near=%d there=%d asked=%d b=%d c=%d d=%d room=%d goal_object=%x',u1(c+0x88),u1(c+0x89),u1(c+0x8a),u1(c+0x8b),
+  u1(c+0x8c),u1(c+0x8d),q(c+0x80)~=0 and 1 or 0,tonumber(q(c+0xf0))),true
+end
+-- X4's own player on foot: where it stands, what its walking body says of the ground, and the object and the part under its feet.
+-- A joiner's player 1 stood 17.6 cm beside the host's in the first step behind a save made in a ship's room (0292s2, 25 Dec).
+function pilot_view.walker_self(W,when)
+ local function q(at) return ffi.cast('const uintptr_t*',at)[0] end
+ local function i4(at) return ffi.cast('const int32_t*',at)[0] end
+ local function u1(at) return ffi.cast('const uint8_t*',at)[0] end
+ local function f3(at) local p=ffi.cast('const float*',at);return string.format('%.6f/%.6f/%.6f',p[0],p[1],p[2]) end
+ local map=q(W.base+0x6cf1500)
+ local id=ffi.C.GetPlayerID()
+ local player=map~=0 and W.find(map,ffi.cast('uint64_t',id),4) or 0
+ local c=player~=0 and q(player+0x200) or 0
+ if c==0 or q(c)~=W.feet then ticklog.write('WALKER_SELF when='..when..string.format(' id=%x feet=0',tonumber(id)));return end
+ local body=q(c+0x270)
+ local shape=body~=0 and q(body) or 0
+ local solid=shape~=0 and q(shape+8) or 0
+ ticklog.write('WALKER_SELF when='..when..string.format(' id=%x feet=1 seat=%d at=%s frame=%s eye=%.6f crouch=%d',tonumber(id),
+  u1(c+0x2e0),f3(c+0x20),f3(c+0x100),ffi.cast('const float*',c+0x290)[0],u1(c+0xf0))
+  ..string.format(' grounded=%d speed=%s asked=%s posture=%x floor=%d body=%d state=%d on=%x part=%d t=%.4f',u1(c+0x220),f3(c+0x90),f3(c+0x280),
+   i4(c+0x3a0),q(c+0x380)~=0 and 1 or 0,body~=0 and 1 or 0,solid~=0 and i4(solid+0x54) or -1,body~=0 and tonumber(q(body+0x20)) or 0,
+   body~=0 and q(body+0x28)~=0 and 1 or 0,ffi.cast('const double*',c+0x88)[0]))
+end
+-- Every person who has a walk, in a crowd or not: X4's register of objects gone through once (3 places in 32 bytes: object, 16 bits of
+-- the ID, four flags). when: 'restore' = a joiner before its first step.
+function pilot_view.walker_sweep(when)
+ local W=pilot_view.walker_arm()
+ if not W.walk then return end
+ local map=ffi.cast('const uintptr_t*',W.base+0x6cf1500)[0]
+ if map==0 then return end
+ if when=='restore' then pilot_view.walker_self(W,when) end
+ local people,walks,solid=0,0,0
+ for block=0,31 do
+  local at=ffi.cast('const uintptr_t*',map+0x58)[block]
+  if at~=0 then
+   for i=0,349525 do
+    local row=at+i*32
+    local flags=ffi.cast('const uint32_t*',row+0x1c)[0]
+    for j=0,2 do
+     local f=math.floor(flags/2^(16+j*4))%16
+     if f%2==1 and math.floor(f/4)%2==1 and i*3+j<0x100000 then
+      local object=ffi.cast('const uintptr_t*',row)[j]
+      if object~=0 and ffi.cast('const uintptr_t*',object)[0]==W.npc then
+       people=people+1
+       -- X4 gives a person a solid body only while a player walks near (docs/native/history/pilot_foot_people.md)
+       if ffi.cast('const uintptr_t*',object+0x5f0)[0]~=0 then
+        solid=solid+1
+        if solid<=80 then ticklog.write('PERSON_MOTION when='..when..string.format(' id=%x ',ffi.cast('const uint16_t*',row+0x18)[j]*2^25+block*0x100000+i*3+j+1)
+         ..(pilot_view.walker_motion(W,object))) end
+       end
+       if W.walk(object)~=0 then
+        local id=ffi.cast('const uint16_t*',row+0x18)[j]*2^25+block*0x100000+i*3+j+1
+        walks=walks+1;W.seen[string.format('%x',id)]=ffi.cast('uint64_t',id)
+        if walks<=40 then ticklog.write('WALKER_ALL when='..when..string.format(' id=%x ',id)..(pilot_view.walker_text(W,object))) end
+       end
+      end
+     end
+    end
+   end
+  end
+ end
+ ticklog.write('WALKER_ALL when='..when..' people='..people..' walks='..walks..' solid='..solid)
+end
+function pilot_view.walker_agent(W,person)
+ local function q(at) return ffi.cast('const uintptr_t*',at)[0] end
+ local function i4(at) return ffi.cast('const int32_t*',at)[0] end
+ local function u1(at) return ffi.cast('const uint8_t*',at)[0] end
+ local c,k=W.walk(person),i4(person+0x420)
+ local room=c~=0 and q(c+0x80) or 0
+ local helper=room~=0 and k>=0 and W.helper(room) or 0
+ local crowd=helper~=0 and q(helper+0x10) or 0
+ local a=crowd~=0 and k<i4(crowd) and q(crowd+8) or 0
+ if a==0 then return 'no_agent' end
+ a=a+k*0x270
+ local p,way=ffi.cast('const float*',a+0x1a0),ffi.cast('const float*',a+0x258)
+ -- its way: polygons in the corridor, partial, the goal's polygon, the queue's handle and that question's state and age, the wait
+ local handle,ask=i4(a+0x264),'none'
+ for e=0,7 do local at=crowd+0x20+e*0x48
+  if handle~=0 and i4(at)==handle then ask=string.format('%x/%d',tonumber(ffi.cast('const uint32_t*',at+0x34)[0]),i4(at+0x38)) end
+ end
+ return string.format('in=%x place=%d active=%d state=%d goal=%d at=%.4f/%.4f/%.4f way=%d partial=%d poly=%x to=%.3f/%.3f/%.3f handle=%d ask=%s again=%d wait=%.3f next=%d',
+  tonumber(q(room+8)),k,u1(a),u1(a+1),u1(a+0x250),p[0],p[1],p[2],i4(a+0x28),u1(a+2),tonumber(ffi.cast('const uint32_t*',a+0x254)[0]),
+  way[0],way[1],way[2],handle,ask,u1(a+0x268),ffi.cast('const float*',a+0x26c)[0],i4(crowd+0x260))
+end
+function pilot_view.walker_rows(tick,first)
+ local W=pilot_view.walker_arm()
+ if not W.walk then return end
+ local after=tick-first
+ -- when the crowds are back (T+12) and when the host's people walked again in qj6 (T+38), others may have begun a walk
+ if after<3 or after==13 or after==40 then pilot_view.walker_sweep(tostring(tick)) end
+ if after>240 or after>45 and tick%10~=0 then return end
+ pilot_view.walker_self(W,tostring(tick))
+ local map=ffi.cast('const uintptr_t*',W.base+0x6cf1500)[0]
+ local ids={};for id in pairs(W.seen) do ids[#ids+1]=id end
+ table.sort(ids)
+ for _,id in ipairs(ids) do
+  local person=W.find(map,W.seen[id],4)
+  ticklog.write('WALKER tick='..tick..' id='..id..' '..(person==0 and 'gone' or pilot_view.walker_agent(W,person)..' '..(pilot_view.walker_text(W,person))
+   ..' '..pilot_view.walker_motion(W,person)))
+ end
+end
+-- A row that fails says so once and never stops a game.
+function pilot_view.walker_try(run,...)
+ if pilot_view.walker_failed then return end
+ local ok,why=pcall(run,...)
+ if not ok then pilot_view.walker_failed=true;ticklog.write('WALKER_ROWS failed: '..tostring(why)) end
+end
 local function pilot_frame(s,tick)
  if cfg.native_gate_pilot_block_orders then block_orders() end
  do
@@ -8738,6 +8995,13 @@ local function pilot_frame(s,tick)
  -- Diagnostic native_gate_pilot_dump_tick: every slot's ship, controller, agent and solver bytes at that tick, read only, so
  -- that the session's and a joiner's can be compared offline (reports/LOCKSTEP-JOIN-IN-WINDOW-20261104.txt section 15).
  if ticklog.split then ticklog.split('p_tele') end
+ -- The walkers' rows from the join's step on (native_gate_join_walkers), on the clients that play and on the joiner alike.
+ if cfg.native_gate_join_walkers then
+  local first=join_joiner and (pilot_view.walkers_from or tick)
+  pilot_view.walkers_from=first or nil
+  for T in pairs(not first and join_client and join_client.save_ticks or {}) do if tick>=T and tick<=T+241 then first=T+1 end end
+  if first and tick<=first+240 then pilot_view.walker_try(pilot_view.walker_rows,tick,first) end
+ end
  local dump_at=cfg.native_gate_pilot_dump_tick
  if dump_at and gate.pilot_dump and (dump_at==tick or (type(dump_at)=='table' and (dump_at[1]==tick or dump_at[2]==tick))) then
   -- which 5 and 6: a joiner's slot controllers just before and after the resume wrote their carried values (once, at T+1).
@@ -11250,6 +11514,15 @@ stages.arm_sim=function()
    assert(cfg.native_gate_tempzone_live==true and order and gate.tempzone_live and gate.tempzone_live()==1,
     'tempzone live refused')
    log('TEMPZONE_LIVE_ARMED')
+  end
+  -- A ship thrown out of its sector (determinism/navigation/tempzone_order.h; players' games: a small traffic craft at
+  -- 5e25 m, saved with it, and in the end X4 gone in a save): beyond 1e9 m, or at no place at all, it asks for the zone
+  -- over the sector's middle, and X4 puts it there. Needs 'order'.
+  if cfg.native_gate_tempzone_near then
+   local order=cfg.native_gate_tempzone_order==true or cfg.native_gate_tempzone_order=='order'
+   assert(cfg.native_gate_tempzone_near==true and order and gate.tempzone_near and gate.tempzone_near()==1,
+    'tempzone near refused')
+   log('TEMPZONE_NEAR_ARMED')
   end
   ticklog.arm_tempzone_record()   -- the region pass's cell zones from the simulation (below frame's helpers)
   -- The gate exit sum (linux/gate_warp_exit.h): the gate poster adds the exit's z from four extents; MSVC and GCC
@@ -13932,6 +14205,7 @@ stages.step_tick=function(s)
  if join_joiner and not join_restored then
   local base=gate.join_base()
   assert(base and tick==base+1,'join: first tick '..tick..' after the tick base '..tostring(base))
+  if cfg.native_gate_join_walkers then pilot_view.walker_try(pilot_view.walker_sweep,'restore') end   -- diagnostic, read only
   X4LAN_JOIN_CORE.restore_text(gate.join_lua_state())
   join_restored=true
   log('JOIN_ADMITTED base='..base..' '..tostring(gate.join_status())..(gate.join_passes_status and tostring(gate.join_passes_status()) or '')..(gate.join_pctl_status and tostring(gate.join_pctl_status()) or ''))
@@ -15147,6 +15421,7 @@ local function mp_menu_end_words(cause,reason,detail)
   local saved=type(ticklog)=='table' and ticklog.host_left_saved or nil
   return 'The host left the game.',(saved and saved.name) and
    ('Your game was saved as '..saved.name..': Continue a game on the Multiplayer page has it.')
+   or (w and w.saved) and ('This game was saved on this PC ('..w.saved..'): it is under Continue a game on the Multiplayer page.')
    or 'Your game could not be saved before it ended.'
  end
  if cause=='lost' then
@@ -15299,17 +15574,20 @@ local function mp_menu_end(cause,reason,resumed,detail)
  -- joiner's gate stopped at once with reason 8, a socket error, and its game was not saved): this client saves its own
  -- world as the relay's silence does (ticklog.local_save; its gate stopped already). The ended page names the save.
  -- Not before the first step: that world is the host's save again, and the file (one name) may hold an earlier game's.
- if not resumed and cause=='stop' and MP_END_CONNECTION[tonumber(reason) or 0] and cfg.native_gate_host_left~=false and type(ticklog)=='table'
+ -- The same behind a host who left when the save asked for everyone did not come (25 Dec p65-apart1: the host's launcher and
+ -- its relay ended 5 s after the host, the save was due 2 s later, and the guest had none).
+ local left=cause=='host_left' and type(ticklog)=='table' and not (ticklog.host_left_saved and ticklog.host_left_saved.name)
+ if not resumed and (left or cause=='stop' and MP_END_CONNECTION[tonumber(reason) or 0]) and cfg.native_gate_host_left~=false and type(ticklog)=='table'
    and ticklog.local_save and tonumber(mp_menu_state().issued)~=0 then
   local w=mp_menu.watch
   if not w then w={};mp_menu.watch=w end
   if w.saved==nil then
    local tick=tonumber(mp_menu_state().issued) or 0
-   local ok,write=pcall(ticklog.local_save,tick)
+   local ok,write=pcall(ticklog.local_save,tick,left and 'host-left' or nil,left and 'the host left the game' or nil)
    local saved_ok,name=false,nil
    if ok and type(write)=='function' then saved_ok,name=pcall(write) end
    w.saved=saved_ok and name or false
-   log('CONNECTION_ERROR_SAVE slot='..tostring(cfg.slot)..' reason='..tostring(reason)..' saved='..tostring(w.saved or '-')..' tick='..tick)
+   log((left and 'HOST_LEFT_LOCAL_SAVE' or 'CONNECTION_ERROR_SAVE')..' slot='..tostring(cfg.slot)..' reason='..tostring(reason)..' saved='..tostring(w.saved or '-')..' tick='..tick)
   end
  end
  -- The runtime IDs' limit (mp_menu.ids_watch): every client stopped at the same step with the same world. Without the host's
@@ -15479,6 +15757,26 @@ mp_menu.RESYNC_ASK_S=15    -- the page's in-sync Resync asks once; the confirm p
 function mp_menu.resync_notice(text,color,show_s)   -- (table fields: the chunk's locals are near LuaJIT's 200)
  mp_menu_notice(text)
  if X4LAN_CHAT and X4LAN_CHAT.started then pcall(X4LAN_CHAT.notice,text,color or 'text_warning','resync',show_s) end
+end
+-- The launcher gave a quick resync up long after the host's press (rejoin.save_again: the page state's save_again, a number
+-- new at every ask): the host played on meanwhile, so a save of now is asked as the press asked its own, once a number. Its
+-- RESYNC_PRESSED row names the save to the launcher; nothing is requested from it (the resync is under way there).
+function mp_menu.save_again(slot,tick)
+ local r=mp_menu.resync
+ local s=type(r.state)=='table' and r.state or {}
+ local n=tonumber(s.save_again)
+ if not n or s.phase~='saving' or r.again==n or slot~=mp_host_slot() then return end
+ r.again=n
+ local kind,st=mp_menu.split_now()
+ local first=kind=='apart' and type(st.apart)=='table' and tonumber(st.apart.start) or nil
+ local ok,asked=false,false
+ if type(ticklog)=='table' and ticklog.desync_save then ok,asked=pcall(ticklog.desync_save,first or tick,tick,not first and 'resync' or nil) end
+ local write=type(ticklog)=='table' and ticklog.write or log
+ if ok and asked==true then
+  write('RESYNC_PRESSED slot='..tostring(slot)..' insync='..tostring(not first)..' at='..tostring(tick)..' again='..tostring(n))
+ else
+  write('RESYNC_SAVE_AGAIN_FAILED slot='..tostring(slot)..' at='..tostring(tick)..' again='..tostring(n))
+ end
 end
 function mp_menu.resync_watch(slot,tick)
  local ok,text=pcall(function() return gate.sync_view and tostring(gate.sync_view() or '') or '' end)
@@ -15817,6 +16115,15 @@ end
 -- save asked now, at the press: the restart continues where the players are, not the split's save; then RESYNC to its
 -- launcher, which waits for a desync save newer than the ones it had) and Cancel (RESYNC|cancel). Host only. A resync
 -- module of its own (an overlay's) keeps its table.
+-- The chat's /report (native_gate_chat.lua M.report): the page's own Send report without a menu, its note the words typed.
+X4LAN_REPORT_UI={send=function(note)
+ local before=mp_menu.report.note
+ mp_menu.report.note=tostring(note or '')
+ local text=mp_menu_report_text('manual')
+ mp_menu.report.note=before
+ mp_menu_send_report(text)
+ return true
+end}
 if X4LAN_RESYNC_UI==nil then
  X4LAN_RESYNC_UI={
   state=function()
@@ -16160,6 +16467,7 @@ local function mp_menu_session_watch()
   end
   if w.desync_asked and ticklog.desync_save then pcall(ticklog.desync_save,w.desync_asked,tick) end
  end
+ mp_menu.save_again(slot,tick)   -- the launcher wants a save of now (a quick resync given up)
  mp_menu.split_gate()   -- the split verdict for the UI replay's references
  mp_menu.oos_watch(now,tick)   -- out of sync and not restarted: every player is told, once
  mp_menu.ids_watch(now,tick)   -- a long session: every player is told well before the runtime IDs run out
@@ -16573,8 +16881,8 @@ local function mp_menu_draw_native(ftable)
  -- Send credits to another player (own companies: native_gate_transfer.lua); coop: the section says the wallet is shared.
  local tr=X4LAN_TRANSFER
  if type(tr)=='table' then
-  -- more: crew and station gifts switched on (native_gate_transfer_more, off until proven live)
-  info.transfer={own=tr.own_companies,receivers=tr.receivers,more=tr.more,
+  -- stations: native_gate_transfer_stations (crew: native_gate_transfer_more, the ship flown last: native_gate_transfer_last; off)
+  info.transfer={own=tr.own_companies,receivers=tr.receivers,stations=tr.stations,
    amount=function(k) return mp_menu.transfer_amount and mp_menu.transfer_amount[k] or '' end,
    set_amount=function(k,text) mp_menu.transfer_amount=mp_menu.transfer_amount or {};mp_menu.transfer_amount[k]=tostring(text or '') end,
    send=function(k)

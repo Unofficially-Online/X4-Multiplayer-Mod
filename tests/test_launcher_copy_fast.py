@@ -14,6 +14,16 @@ from test_launcher_copy_runs import FOOT, REST, odd_lines
 from test_launcher_milestone import save_text
 from lockstep.launcher import milestone, onecopy  # noqa: E402 (tests.test_launcher_milestone puts src on the path)
 
+# The movement of player 2's ship on a highway, in X4's own form (a save of 25 Dec, IDs changed): its place is the way done,
+# 0 to 1, and only the movement has it; the ship's <offset> behind it says no z at all.
+RIDES = ('<movement throttle="0.5" player="1" class="player">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7466"/>\n</offset>\n'
+         '<velocity>\n<linear z="0.0511928"/>\n</velocity>\n<acceleration/>\n<position>\n'
+         '<read space="[0x4]" avoidbigobjects="1" avoidsmallobjects="1">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7441"/>\n'
+         '</offset>\n<velocity>\n<linear z="0.0511928"/>\n</velocity>\n<acceleration/>\n</read>\n'
+         '<write space="[0x4]" avoidbigobjects="1" avoidsmallobjects="1">\n<offset>\n<position x="-0.06267" y="8.62" z="0.7466"/>\n'
+         '</offset>\n<velocity>\n<linear z="0.0511928"/>\n</velocity>\n<acceleration/>\n</write>\n</position>\n'
+         '<targetpoints>\n<targetpoint refobject="[0x5]" behavior="playerautopilot2">\n<offset>\n</offset>\n</targetpoint>\n'
+         '</targetpoints>\n<flightcontrolmodel type="spline"/>\n<transition/>\n</movement>\n')
 IDENTITY = ('<script id="12" name="X4LAN_PlayerIdentity">\n<cue id="1" name="A" state="waiting">\n<vars>\n'
             '<value name="$x" type="integer" value="1"/>\n</vars>\n</cue>\n</script>\n')
 SHAPES = [dict(players=2), dict(players=2, flying=True), dict(players=2, slot2_suit=True), dict(players=2, slot2_suit=True, left=None),
@@ -59,6 +69,38 @@ class CopyFastTests(unittest.TestCase):
             for rest in (REST, [], None):
                 with self.subTest(shape=shape, rest=rest):
                     self.same(text, rest=rest)
+
+    def riding(self):
+        text = save_text(2)
+        ship = text.index('id="[0x3ce11]"')
+        begin = text.index('<movement', ship)
+        return text[:begin] + RIDES + text[text.index('</movement>\n', begin) + len('</movement>\n'):]
+
+    def test_a_ship_of_another_player_keeps_place_and_speed(self):
+        agent = RIDES[RIDES.index('<position>\n'):RIDES.index('</position>\n') + len('</position>\n')]
+        moves = '<movement class="navigation">\n' + agent + '<flightcontrolmodel type="linear"/>\n<transition/>\n</movement>\n<offset>'
+        copied = self.same(self.riding(), rest=None)[0].decode()
+        self.assertIn(moves, copied)
+        self.assertEqual(copied.count('class="player">'), 1)   # X4's own player's ship alone has a player's movement
+        self.assertNotIn('playerautopilot2', copied)
+
+    def test_a_ship_at_rest_keeps_its_place_alone(self):
+        copied = self.same(self.riding())[0].decode()
+        ship = copied[copied.index('id="[0x3ce11]"'):]
+        ship = ship[:ship.index('</movement>')]
+        self.assertEqual((ship.count('z="0.7466"'), ship.count('z="0.7441"'), ship.count('<velocity/>'), ship.count('0.0511928')), (1, 1, 2, 0))
+
+    def test_the_switch_leaves_the_movement_out_as_before(self):
+        with mock.patch.dict(os.environ, {milestone.FLIES_SWITCH: '0'}):
+            copied = self.same(self.riding(), rest=None)[0].decode()
+        self.assertNotIn('0.7466', copied)
+
+    def test_a_movement_of_another_form_is_left_out(self):
+        lines = [line.encode() + b'\r\n' for line in RIDES.splitlines()]
+        self.assertEqual({line[-2:] for line in milestone.flies_on(lines)}, {b'\r\n'})
+        self.assertEqual(milestone.flies_on(lines[:8] + lines[-1:]), ())            # no <position> of the agent
+        self.assertEqual(milestone.flies_on(lines[:8] + lines[9:]), ())             # an end without its beginning
+        self.assertEqual(milestone.flies_on(lines[:1] + lines[-1:]), ())
 
     def test_every_line_can_be_edited_alike(self):
         refs = milestone.tools_refs()
@@ -145,6 +187,7 @@ class CopyFastTests(unittest.TestCase):
 
     def test_the_stage_row_says_whether_it_was_taken(self):
         self.assertIn('X4MP_COPY_NATIVE on)', milestone.stage_row(1, 2, True, True, {'fast': 'on'}))
+        self.assertIn('; X4MP_COPY_FLIES on: 2 ship(s) keep their place)', milestone.stage_row(1, 2, True, True, {'on': 2}))
 
 
 if __name__ == '__main__':

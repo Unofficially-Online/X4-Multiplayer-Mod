@@ -65,7 +65,7 @@ static unsigned pbomb_slot_of(unsigned char *launcher) {
     }
     for (unsigned k = 1; launcher && k <= PILOT_SLOTS; k++) {
         const pilot_slot *s = &pilot_slots[k - 1];
-        if (s->object && !s->dead && pfire_under(launcher, s->object)) {
+        if (s->object && !s->dead && pfire_under(launcher, s->object) && !uitrade_ship_given(k, s->object)) {
             return k;
         }
     }

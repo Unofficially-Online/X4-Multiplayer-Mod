@@ -260,6 +260,16 @@ without any Init: that flag is held off as well.
   undoing the admission where the session's view was stale (a fighter in a carrier's storage whose one view still
   held the pad: 69 radar posts in 180 ticks; it showed in one join of two, by T's parity). For low live-attention
   ships the session's cached parents are put back after T+1 and T+2 unless the ship really changed its parent.
+- 24 Dec, two different poses kept for good: after a late join into a busy save the radar's has-scanned event woke the
+  fight scripts of 51 ships on the joiner alone, in two games 23 and 598 steps after T. X4 publishes an object at a low
+  live attention no more. Where its attention fell in the middle of a move, the session keeps two DIFFERENT poses, one in
+  each view: 51 objects at that T, with a published attention of 5 to 9 and a live one of 2. The rules above called every
+  object with two poses "in flight" and left it to the joiner, whose load published one view anew: a ship stood 3.9 km
+  off in every second step, 45 units gained or lost contacts with it. Measured with native_gate_gravidar_posts: of 1,313
+  objects both radars read at the same steps, 6 stood elsewhere on the joiner, 4 of them of this kind; the session's pose
+  of T still stood unchanged 1,771 steps later. So below a live attention of 3 both views come back, equal or not; the
+  parents-apart rule of 18 Nov was a part of that and is gone. A publication in progress (the one-shot specification)
+  still comes first. Not cured: one ship at a live attention of 5, once, 47 m off, without a changed contact.
 - Tried and dropped: taking only some bits of the session's view flag words (native_gate_join_viewf_bits=8), and
   the pending view flags (PEND) with the specification drop: each parted the runtime IDs two ticks after the join.
 
@@ -349,6 +359,11 @@ T is the join's step; the session's save is written at T and the joiner loads it
 - The joiner writes a NAV record relative to its own pathing selectors. It never touches the selectors themselves.
 - An obstacle probe that is off keeps a due time per process: it is set at the boot with a spread per client and not
   read until the probe is re-armed. The joiner keeps its own; only a probe that is on takes the session's due.
+- 25 Dec 2026, MEASURED in a big save with three players: that is not enough. The third player's join was refused
+  (`saver_disagree`), though the two worlds were the same. 58 ships had their probe on; the 32 that had had no guidance
+  call yet, all far from every player, still had the due their own load drew, another one on each PC. Such a due is
+  not carried either: the first call sets it anew (`native_gate_nav_probe_init`), on the joiner as on the others, for
+  KEYS tells it which ships had theirs. A second player's join could not show it: one saver compares nothing.
 - ATTN writes the attention level `+0x1ec` directly. Calling `SetAttention 0x3d5660` would post a
   ChangedAttentionEvent that the session handled long before T. The levels the first joins had to fix were 2, 3 and 5,
   below 7, where the per-level work of vfunc 688/689 (bodies, per-frame work) is off on both sides.
@@ -600,6 +615,14 @@ steps T+1 with the session. Oldest first within each section.
   own entries are made past (X4 takes them out itself) and the session's go in as X4 puts them. Behind the list, at
   +0x7400, stands when X4 last cleaned it: -1.0 in a new player, and with that a player on foot loses the whole list at
   its next Move, so it becomes 0.0 when a shooter goes in. Status: noticed=.
+- ATTK's sixth kind (24 Dec), what a gun goes on from. A gun with several barrels fires from them in turn: weapon
+  +0x2e8 is the barrel of its last shot, +0x2f0 the next one, and 0x7c6ed0 moves both on after each shot. X4's save
+  (0x812fe0) has neither, so after a load every gun starts at its first barrel. MEASURED in lj-fight3a (a join while
+  player 1 fought three ships): in the joiner's first step player 1's gun fired from a point 0.5 m beside the host's
+  with its joints equal, and every aim of that gun after it was a hair off. The row also has weapon +0x354, 1 once the
+  gun has said that it aims: 0x81c580 posts "started aiming" to the gun and to its ship when it is 0, so a joiner's guns
+  said it again. No class of X4's reacts to it (slots 482 and 483 are empty everywhere); it is state a load loses, no
+  more. The joiner's own guns start over first; a row is there only for a gun that has fired or aims. Status: barrel=.
 - The shoot controller's flag byte (+0x84) is a bit set, not a bool: one ship's guns held 0x47. It is written back
   as read.
 - shoot_far (9 Nov, on in play sessions with joinable slots): the weapon load delivers an AmmoChangedEvent at once.
@@ -685,7 +708,8 @@ lists the first few refusals with the reason.
   portable ID whose top bit says the session created it and whose vtable lies in the image. The admission lowers a
   joiner's count to the session's where it is 1..4 higher (an interlocked add, never to zero: the session's count is
   at least 1); a lower count is kept, since added references only delay a deletion. An experiment: a load holder
-  that released its reference after this would free the object early.
+  that released its reference after this would free the object early. (24 Dec: one did; no count is written any more,
+  see "RCNT writes no count any more".)
 - ECOS (5 Nov): a load sets a container's next economy run (+0xa38) from its saved last one (+0xa40) plus a base and
   a spread less a keyed draw (Container::Import; determinism/random/economy_load.h), where the session's came from
   its own economy update's draw. The package carried neither, so a container whose economy ran during the session
@@ -827,6 +851,18 @@ index.
   the session does not have, and a zone removed under one of them would leave that pointer behind. A joiner with the
   first form, which wrote the session's count whatever its own, stopped 470 ticks after its join in a script's walk
   over a list that held an object already gone: not shown to come from this, and not to be risked.
+
+**The region cells' holds (25 Dec).** A late join into a running battle kept step for 3,500 steps, then the motion part
+of the check differed on every 64th step, with every ship equal: the joiner had one empty temporary zone more. The
+session's zone had been held by one cell of X4's region store (a store keeps the zone of each of its cells and takes one
+hold in this table for it). The package brought that count over, the joiner's first region run filled its own cells and
+took the holds again, and when the players had flown on each cell let go once: the session's zone went to 0 and died, the
+joiner's stayed at 1. Counted in that package: 60 or so such holds, nearly all in the players' sector, and 58 cells filled
+by the joiner. Now the capture leaves the cells' holds out, a zone that only cells hold is recorded with minus their
+number, and the joiner lends such a zone one hold until its first region run has ended. The record's form is the same.
+Status `zref_cells=` (left out, the joiner's own cells', lent, given back, zones
+the joiner's cells hold more or less often than the session's: must be 0). Tests only, not played. While the join's world
+part is Rust this is not there yet.
 
 ## NPC connections: CONN (7 Nov)
 
@@ -1077,25 +1113,28 @@ at once on the joiner and a few steps later on the session, and a fighter found 
 (U::TargetInvalidEvent; the digest's ID part parted soon after). The count compared with the session's is therefore
 the own one less those references (join_rcnt_kept_refs in session/join/join.h).
 
-## RCNT and the waiting events (24 Dec)
+## RCNT writes no count any more; the waiting events (24 Dec)
 
-Every event that waits in a source's queue holds one reference on that source (PostEvent takes it, the event's
-destructor gives it back), and a load posts events of its own: MEASURED on the save of the red game, one X4 alone, two
-or three RelationRangeChangedEvents to every turret, missile turret and shield generator of a station part. The admission
-(RCNT) lowered a count that was 1 to 4 higher than the session's, the events' references inside. 22 pieces of a station
-part under construction had 5 on the joiner (their parent, the two views, two such events) and 1 on the session, were
-lowered to 1, and X4 deleted them when the events went in the first step: gone at T+1, in two joins of two during that
-build step. EVQT does not take this class away and JOIN_EVQT_DIFF does not show it. An event of EVQT's own classes does
-the same harm, it goes behind RCNT.
+A reference count belongs to one PC. RCNT lowered a count 1 to 4 higher than the session's to it, and that deleted
+objects (C33). MEASURED in a red late join (T = 3,740, red at T+1): 22 pieces of a station part under construction (8
+missile turrets, 8 turrets, 6 shield generators) were deleted on the joiner alone in step 3,741, without a kill, by
+the joiner's UI: its message pump destroyed a message whose list of actions holds one counted reference on each piece.
+READING, from the counts: 4 on the joiner (their parent, the two views, the message), 1 on the session; RCNT lowered
+them to 1, VIEWK then cut them out of the two views and gave nothing back, the two real holders were left with a count
+of 1, and the message's release took it to 0. Late joins at T = 3,204, 3,584 and 4,468 were red in the same way.
 
-The counts are now compared without the references of the waiting events, on the joiner its queue and every kept boot
-event (by the events' own handles: a stand-in the holds left in the queue has none), on the session the package's EVQT
-records of the object, which hold every class (flags 0: a PAYLOAD record belongs to another source's event). The order
-of the two parts no longer matters, and it holds for a count of any size. Nothing is lowered when the events alone
-hold more than the count, when the queue does not read or is longer than EVQT walks, or when the session's count is
-its events' alone (EVQT removes before it posts, and the count would pass 0). Status: rcnt_events=objects:refs:alone,
-the objects with more waiting events than on the session, how many more (the old rule would have lowered them by as
-many too far), and the objects held by events alone on the session.
+What RCNT was made for (5 Nov: two more references on a docked ship the session created) are most likely the same two
+view pointers. VIEWK now gives back one reference for each child it cuts, so the reason is gone; RCNT compares, counts
+(rcnt=on:higher:equal:not comparable:missing) and writes nothing. It runs behind every other part.
+
+An event that waits in a source's queue holds one reference on that source (PostEvent takes it, the event's destructor
+gives it back), and the two PCs do not wait for the same events. So the counts are compared without them: on the
+joiner its queue and every kept boot event (by the events' own handles: a stand-in the holds left in the queue has
+none), on the session the package's EVQT records of the object, which hold every class (flags 0: a PAYLOAD record
+belongs to another source's event). An object is not comparable when the events alone hold more than the count, when
+the queue does not read or is longer than EVQT walks. Status: rcnt_events=objects:refs:alone, the objects with more
+waiting events than on the session, how many more, and the objects held by events alone on the session. An earlier text
+here named these events as C33's cause; the game showed another.
 
 ## The spline flight models: SPLM (version 12, 3 Nov)
 
@@ -1306,3 +1345,84 @@ and the join's world ship as C, so C calls the Rust function; a build without Ru
 PERF_ENGINE row on a joiner: `join_attn_looked` (objects whose attention the admission changed), `join_listeners`
 (listeners in their lists afterwards), `join_dead` (destroyed ones: 0). Without `join_attn_looked` the row says
 nothing. Not on Linux.
+
+A person that a mission script has ended stays in the script's list of people until the script lets go of it, and X4
+saves that list: at the joiner's load the person came back alive. In a late join of 24 Dec (host on autopilot, 13 s
+after it had left a station with signal leaks) the two full object lists were the same in 527,406 objects, and the
+joiner had six more, all of them such people of the HQ story's script; the worlds parted in the first step after the
+save. The package section NPCA now names them too (flag 4 alone) and the admission gives them the session's lifecycle,
+dead, and nothing else: they leave when the script lets go of them, as at the host. In the JOIN status row they count
+under npca= as written.
+
+## 2026-12-24: towed ships under way (LDC)
+A towed ship whose tug is at attention 7 flies on from its controller's own state: pose +0x20, clock +0x60, velocity and
+spin +0x80. READING: the join carried none of it; what X4's save keeps of it, and how exactly, was not read. A clock that
+is older than the last step starts the load anew behind the tug, with the tug's heading and spin, while the host's goes
+on (its spin is never damped). The step check reads such loads since the towing cure, so the join would part at its
+first step. TowingMovementController is a LinearDecelerationController with a tug, the same
+fields at the same places: LDC now takes both kinds. The record's form is unchanged. Not played yet.
+
+## 2026-12-24: story cues in the session's order (LSTN)
+MEASURED in a late join into a busy save (T 7,200, red at 9,612): from 47 steps after the join on, both clients gave the
+same new object numbers in another order, seven times in 2,000 steps, each time in a step in which six instances of one
+story cue heard the same event. X4 calls an event's listeners in the order they registered; a load registers the cues
+anew in its own order. The capture recorded lists of AI scripts only, and of a cue it knew no name.
+
+A cue has a name since its runtime ID goes over (CUEI): kind 4, owner = the ID. Lists with at least two scripts or cues
+go over. A cue also keeps a list of the cues that wait for its own events (MD::Cue +0x280, pairs {cue, event ID}, walked
+in order by 0x111e370, equal bytes on 9.00 and 634655 but for call distances): the same records, the source by its
+runtime ID, type 0xffffffff, script = the event ID. A cue can stand in a list twice; both places are one and the same
+listener, so such a list is set too, while a list with a script's key twice stays as it is. The status field `lstn=` has
+two numbers more: the cue lists written, and the vectors too long to read (over 1,024 listeners; must stay 0).
+Not played yet.
+
+## 2026-12-24: ships nobody steers (LDC, second kind)
+A late join into a busy save was equal in every object at T+1 and for 95 steps, then the movement sum differed. In that
+game two of 13,177 ships flew on a LinearVelocityController at T: place = start place + (time - start time) x velocity.
+READING: X4's save leaves out each part of a velocity below 0.0001 and writes the rest rounded; one of the two had
+(-300, 0, 0.0000325), so the joiner flew it with (-300, 0, 0). POSE carries the start place alone, and nobody saw the
+rest: neither the comparison at T+1 nor the movement sum of a step reads this kind. It shows when the ship is steered
+again and starts from where it is. LDC now carries it (and a LinearAccelerationController): three floats of each vector
+and the start time, with the kind in the record's first spare byte. Behind the steady kind's spin (+0xa0) lies X4's
+virtual base with a vtable at +0xa8, so the slowing kind's fields must never be written there; a joiner whose object has
+another kind is left alone and counted as missing. Not played yet. Not carried: a TargetSpeedController (only a missile
+being fired has one).
+
+ATTN writes a level that differs into the object itself. The two copies of it that X4's threads read (see
+traffic_rows.md) kept the level of the load, on the joiner alone, until something else wrote the object anew (C50, 24 Dec).
+ATTN now sets the level of both copies of every object it names; a parent that is another one in a copy is only counted.
+JOIN's row says how many: `attn_view=levels:parents`.
+
+## The speeds beside the settled poses (25 Dec 2026)
+
+VIEWM (since 0.29.1) gives both views of every object the session's published speed and turning. A question of 25 Dec
+was whether that holds after the load's own publications. READ: it did not. A load leaves a one-shot publication on every
+object it makes (kind 7, flags `0x19`: the cached parent, the pose and the motion). X4 runs it in T+1 for one view and in
+T+2 for the other. The restore after those steps put the poses back (about 15,000 views in the joins looked at) and left
+the motion, so an object out of sight showed its speed of today on the joiner and the pair of its last publication in the
+session, until somebody came near. X4 reads that speed for avoidance, the paths, missiles and a hit's push; the parts of
+a ship carry the ship's speed at their place, so they are concerned too.
+
+`join_motion_back` (join_world/motion_back.h) puts it back right after the poses: an object of the poses' set as long as
+its pose goes back, any other while the session publishes nothing of it (out of sight at T and now, no request of a parent
+for speeds due, the same parents as at the admission). A sector near a player asks for places in every step and for speeds
+only with X4MP_SECTOR_SPEEDS=2, so the request's flags count, and one that ran in T+1 is not due again in T+2. The crash note JOIN_MOTION_BACK gives the counts, the greatest
+difference and the time. Not played yet: how much of a late parting it explains is not known.
+
+## 2026-12-25: script groups among the listeners (LSTN)
+
+MEASURED in a late join into a battle: the whole world stayed equal for 1,097 steps, then the host started one AI
+script more than the joiner. From 279 steps behind the join on, now and then the same new objects had been made in
+another order. 25 of the 101,318 listener lists differed in their members, and 73,148 of the 73,236 listeners without a
+key were script groups (`Scripts::ScriptGroupRef`).
+
+READING: a group listens on its members (it registers there when the first script listens on the group for that event
+type) and hands the event on to its own listeners from a multimap at +0x50, equal types in the order they registered.
+A load numbers groups anew, so a group had no key, and its own list was not in the package at all. Both sides now name a
+group by its members and its listeners; a name two groups share names neither (`lstn_groups=` second number). The
+package carries a group among an object's listeners as kind 0 without a flag, and a group's own list with the name as
+its source and `JOIN_LSTN_GROUPED` in its type; no check of the package changes for it. What one side alone has in a
+list goes to the crash notes by name (`JOIN_LSTN side=`), at most 64 an admission.
+
+NOT PROVEN: that this order is what parted that game. The next join shows it: `lstn_groups=` written above 0, and the
+`JOIN_LSTN` notes name whatever is still unlike.

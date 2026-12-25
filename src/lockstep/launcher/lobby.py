@@ -620,7 +620,8 @@ class Host:
         # The game's X4 build (game.build_name): the host's own; a server without an X4 of its own takes its first player's.
         self.x4 = game.local_build()
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name != 'nt':   # Windows would let a second program listen on this port too (netlan.one_listener)
+            self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.server.bind((address, port))
         self.server.listen(8)
         self.server.setblocking(False)

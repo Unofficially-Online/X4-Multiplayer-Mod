@@ -27,7 +27,7 @@ const fn body(body: &Function, route: u32, ui_move: u8) -> SiteRow {
 }
 
 /// AssignNewID, the call most rows return from.
-const ASSIGN: &Function = &id_base::proposed::function::ASSIGN_NEW_ID;
+pub(super) const ASSIGN: &Function = &id_base::proposed::function::ASSIGN_NEW_ID;
 /// The Positional constructor's first form.
 const POSITIONAL: &Function = &positional::proposed::function::CONSTRUCT;
 /// The Positional constructor's second form.

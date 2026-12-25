@@ -54,7 +54,7 @@ ASK_TIMEOUT_S = 1.5
 IN_GAME_TICK = 45    # as progress.IN_GAME_TICK: every player's inputs arrived, the game runs
 LOAD_FIRST = re.compile(r"Loading saved game '[^']*', first pass")
 LOAD_SECOND = re.compile(r"Loading saved game '[^']*', second pass")
-GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d+)')
+GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d{1,18})\b')   # 20 digits: a gate that ends before its first step (no step)
 RELAY_TICK = re.compile(r'NATIVE_GATE tick=(\d+) ')
 RELAY_STALL = re.compile(r'NATIVE_GATE STALL slot=(\d+) tick=(\d+)')
 RELAY_STALL_END = re.compile(r'NATIVE_GATE STALL_END slot=(\d+) tick=(\d+)')   # the relay has that slot's step now

@@ -426,6 +426,7 @@ x4::c_api! {
         fn slot_player_c(k: c_uint) -> Address = "pslots[k].player";
         fn slot_seated_c(k: c_uint) -> c_int = "pslots[k].seated";
         fn slot_ship_c(k: c_uint) -> Address = "pslots[k].ship";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn set_pin_failed_rva_c(rva: c_uint) = "(void)(pin_failed_rva = rva)";
         fn music_pinned_c() -> c_int = "hash_ok(X4P(LAUD_MUSIC), LAUD_MUSIC_SIZE, LAUD_MUSIC_SHA) && !memcmp(X4P(LAUD_MUSIC), laud_music_head, 5) && !(LAUD_MUSIC & 15u)";
         fn call_pinned_c(ret: c_uint, target: c_uint) -> c_int = "laud_call_pin(ret, target)";

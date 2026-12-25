@@ -101,6 +101,7 @@ fn slot_turn(k: u32, tick: u64, take: u64, controller: Address) -> Turn {
             _ => return Turn::Next, // X4 took it home
         }
     }
+    given_turn(k, slot);
     if !alive_turn(k, tick, slot, controller) {
         return Turn::Refused;
     }
@@ -145,6 +146,25 @@ fn aboard_due(k: u32, tick: u64, controller: Address) -> bool {
         && controller.is_null()
         && until != 0
         && tick <= until
+}
+
+/// A walking slot whose parked ship is another player's company's now (they gave it away) lets go of it in the first
+/// pass behind the gift: from then on it is a walker without a ship, where it stands. What becomes of the ship is its
+/// new owner's: its end takes nobody off a station into a spacesuit (`dying::lose`), and its guns are not leased to the
+/// giver any more. Player 1 walks on at a loss as X4's own player does (`dying::lose`). Row: the event given:k.
+fn given_turn(k: u32, slot: *mut PilotSlot) {
+    if k < 2
+        || c_api::entry_dead(k) != 0
+        || c_api::slot_lost(k) != 0
+        || c_api::slot_out(k) != 0
+        || c_api::walking(k) == 0
+    {
+        return;
+    }
+    if c_api::given_ship(k, c_api::seat_ship(k)) == 0 || !dying::walks_on(k, slot) {
+        return;
+    }
+    event(CText::of(c"given"), k);
 }
 
 /// A living slot's ship (or a shipless passenger's room) that is dying: death or loss. False: refused.

@@ -41,3 +41,9 @@ The owner: "people can't open the chat with / or \". The chat's two keys were th
 key with Shift or AltGr, which the chat refused (AltGr holds Ctrl+Alt). X4's UI Lua cannot call user32, so the gate
 now answers gate.ui_char_key(code point) with VkKeyScanW on X4's UI thread (the window's layout): the virtual key and
 the modifiers it needs. The chat polls that key and opens only with exactly those modifiers.
+
+## 25 Dec: which window is in front
+
+gate.ui_foreground() has a second answer: the kind of window in front (core/front_window.h: 0 this X4's, 1 another
+X4's, 2 our launcher's, 3 none, 4 another program's). The chat writes one row FRONT_WINDOW at each change, so a report
+says when a player was in another window. Never its title or program.

@@ -203,6 +203,10 @@ mod tests {
         STATE.again_foreign.set(0);
         STATE.again_used.set(0);
         STATE.again_blocks.set(0);
+        for spare in &STATE.spare {
+            spare.set(Address::NULL); // a test map's own memory
+        }
+        STATE.spare_back.set(0);
         STATE.floor_heads.set(0);
         STATE.low_given.set(0);
         STATE.low_room.set(0);
@@ -331,6 +335,10 @@ mod tests {
         assert!(apply(map, base));
         assert_eq!(stage_str(), "set");
         assert_eq!(STATE.again_blocks.get(), 2);
+        let (first, second) = (super::super::map_again::spare_take(), super::super::map_again::spare_take());
+        assert!(!first.is_null() && !second.is_null() && first != second);
+        assert!(super::super::map_again::spare_take().is_null());
+        assert_eq!(STATE.spare_back.get(), 2);
         assert!(map.offset(id_registry::proposed::BANKS + LOCAL_VIEW_BLOCK as usize * 8).load_plain::<Address>().is_null());
         assert!(map.offset(id_registry::proposed::BANKS + LOCAL_UI_BLOCK as usize * 8).load_plain::<Address>().is_null());
 

@@ -19,6 +19,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_attn_high), uint64_t
 _Static_assert(_Generic(&(join_attn_high), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_attn_high: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_attn_high_n), unsigned), "c_api.rs state join_attn_high_n: not the C type");
 _Static_assert(_Generic(&(join_attn_high_n), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state join_attn_high_n: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_attn_view_levels), uint64_t), "c_api.rs state join_attn_view_levels: not the C type");
+_Static_assert(_Generic(&(join_attn_view_levels), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_attn_view_levels: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_attn_view_parents), uint64_t), "c_api.rs state join_attn_view_parents: not the C type");
+_Static_assert(_Generic(&(join_attn_view_parents), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_attn_view_parents: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_attn_set_on), int), "c_api.rs state join_attn_set_on: not the C type");
 _Static_assert(_Generic(&(join_attn_set_on), volatile int *: 1, default: 0) == 0, "c_api.rs state join_attn_set_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_attn_post_on), volatile long), "c_api.rs state join_attn_post_on: not the C type");
@@ -115,6 +119,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_aim_missing), ui
 _Static_assert(_Generic(&(join_gun_aim_missing), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_gun_aim_missing: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_unkeyed), uint64_t), "c_api.rs state join_gun_unkeyed: not the C type");
 _Static_assert(_Generic(&(join_gun_unkeyed), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_gun_unkeyed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_barrel_written), uint64_t), "c_api.rs state join_barrel_written: not the C type");
+_Static_assert(_Generic(&(join_barrel_written), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_barrel_written: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_barrel_missing), uint64_t), "c_api.rs state join_barrel_missing: not the C type");
+_Static_assert(_Generic(&(join_barrel_missing), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_barrel_missing: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_barrel_refused), uint64_t), "c_api.rs state join_barrel_refused: not the C type");
+_Static_assert(_Generic(&(join_barrel_refused), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_barrel_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_bul_apart), uint64_t), "c_api.rs state join_bul_apart: not the C type");
 _Static_assert(_Generic(&(join_bul_apart), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_bul_apart: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_bul_clock), uint64_t), "c_api.rs state join_bul_clock: not the C type");
@@ -457,6 +467,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_lstn_partial), uint6
 _Static_assert(_Generic(&(join_lstn_partial), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_lstn_partial: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_lstn_written), uint64_t), "c_api.rs state join_lstn_written: not the C type");
 _Static_assert(_Generic(&(join_lstn_written), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_lstn_written: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_lstn_cues), uint64_t), "c_api.rs state join_lstn_cues: not the C type");
+_Static_assert(_Generic(&(join_lstn_cues), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_lstn_cues: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_lstn_over), uint64_t), "c_api.rs state join_lstn_over: not the C type");
+_Static_assert(_Generic(&(join_lstn_over), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_lstn_over: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_on), int), "c_api.rs state join_srcs_on: not the C type");
 _Static_assert(_Generic(&(join_srcs_on), volatile int *: 1, default: 0) == 0, "c_api.rs state join_srcs_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_added), uint64_t), "c_api.rs state join_srcs_added: not the C type");
@@ -473,6 +487,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_removed), uint6
 _Static_assert(_Generic(&(join_srcs_removed), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_srcs_removed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_unmapped), uint64_t), "c_api.rs state join_srcs_unmapped: not the C type");
 _Static_assert(_Generic(&(join_srcs_unmapped), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_srcs_unmapped: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_values), uint64_t), "c_api.rs state join_srcs_values: not the C type");
+_Static_assert(_Generic(&(join_srcs_values), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_srcs_values: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_valueless), uint64_t), "c_api.rs state join_srcs_valueless: not the C type");
+_Static_assert(_Generic(&(join_srcs_valueless), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_srcs_valueless: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_capn), uint32_t), "c_api.rs state join_srcs_capn: not the C type");
 _Static_assert(_Generic(&(join_srcs_capn), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state join_srcs_capn: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_on), int), "c_api.rs state join_rcnt_on: not the C type");
@@ -481,8 +499,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_equal), uint64_
 _Static_assert(_Generic(&(join_rcnt_equal), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_rcnt_equal: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_kept), uint64_t), "c_api.rs state join_rcnt_kept: not the C type");
 _Static_assert(_Generic(&(join_rcnt_kept), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_rcnt_kept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_lowered), uint64_t), "c_api.rs state join_rcnt_lowered: not the C type");
-_Static_assert(_Generic(&(join_rcnt_lowered), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_rcnt_lowered: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_higher), uint64_t), "c_api.rs state join_rcnt_higher: not the C type");
+_Static_assert(_Generic(&(join_rcnt_higher), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_rcnt_higher: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_missing), uint64_t), "c_api.rs state join_rcnt_missing: not the C type");
 _Static_assert(_Generic(&(join_rcnt_missing), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_rcnt_missing: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_ecos_on), int), "c_api.rs state join_ecos_on: not the C type");
@@ -773,6 +791,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_viewf_bits), uint32_
 _Static_assert(_Generic(&(join_viewf_bits), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state join_viewf_bits: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_parent_last), uint64_t), "c_api.rs state join_parent_last: not the C type");
 _Static_assert(_Generic(&(join_parent_last), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_parent_last: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_viewk_given), uint64_t), "c_api.rs state join_viewk_given: not the C type");
+_Static_assert(_Generic(&(join_viewk_given), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_viewk_given: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_viewk_last), uint64_t), "c_api.rs state join_viewk_last: not the C type");
+_Static_assert(_Generic(&(join_viewk_last), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state join_viewk_last: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravd_keepcap), uint32_t), "c_api.rs state join_gravd_keepcap: not the C type");
 _Static_assert(_Generic(&(join_gravd_keepcap), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state join_gravd_keepcap: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravd_nkeep), uint32_t), "c_api.rs state join_gravd_nkeep: not the C type");
@@ -1235,7 +1257,6 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravp_set_heads), vo
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravp_views_equal), int (const join_tables *s, uint32_t i)), "c_api.rs function join_gravp_views_equal: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravp_live_attention), uint32_t (const join_tables *s, uint64_t portable)), "c_api.rs function join_gravp_live_attention: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_spec_in_progress), int (const join_tables *s, uint64_t portable)), "c_api.rs function join_spec_in_progress: not the C prototype");
-_Static_assert(__builtin_types_compatible_p(__typeof__(join_gravd_parents_apart), int (const join_tables *s, uint64_t portable)), "c_api.rs function join_gravd_parents_apart: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravp_class), int (const join_tables *s, uint64_t portable, int equal, int *stale)), "c_api.rs function join_gravp_class: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_gravp_settled_build), void (const join_tables *s, const join_tables *mine)), "c_api.rs function join_gravp_settled_build: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_view_parent_set), int (uint8_t *slot, uint8_t *want)), "c_api.rs function join_view_parent_set: not the C prototype");
@@ -1485,6 +1506,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(join_steer_zero), int (co
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_admit_undk), void (const join_tables *s, const join_tables *mine)), "c_api.rs function join_admit_undk: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_hash), uint32_t (size_t p, uint32_t cap)), "c_api.rs function join_srcs_hash: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_set_add), int (join_srcs_set *s, size_t p)), "c_api.rs function join_srcs_set_add: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(join_srcs_revalue), unsigned (unsigned kind, unsigned char *l, unsigned char *from, unsigned char *to)), "c_api.rs function join_srcs_revalue: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_t1x_add), void (uint64_t runtime, uint64_t portable)), "c_api.rs function join_t1x_add: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_t1x_row), const char *(unsigned i)), "c_api.rs function join_t1x_row: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(join_t1_reset), void (void)), "c_api.rs function join_t1_reset: not the C prototype");

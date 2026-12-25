@@ -146,6 +146,28 @@ static void join_admit_noticed(const join_attk_rec *r, const join_tables *mine) 
     }
     ++join_noticed_written;
 }
+/* A gun here goes on from these barrels, says that it aims only if it has not yet, and turns its joints back if the
+ * session's does. */
+static void join_barrel_put(unsigned char *weapon, const uint64_t *times) {
+    const unsigned char aims = (times[2] & JOIN_GUN_AIMS) != 0, there = !(times[2] & JOIN_GUN_TURNS);
+    unsigned char *const in_place = join_gun_in_place(weapon);
+    (void)join_poke((uintptr_t)(weapon + JOIN_GUN_BARREL), times, 16);
+    (void)join_poke((uintptr_t)(weapon + JOIN_GUN_AIMING), &aims, 1);
+    if (in_place) {
+        (void)join_poke((uintptr_t)in_place, &there, 1);
+    }
+}
+/* The joiner's guns start over: a row is there only for a gun that has fired, aims or turns back. */
+static void join_barrel_forget(const join_tables *mine) {
+    static const uint64_t none[3] = {0, 0, 0};
+    for (uint32_t i = 0; i < mine->nids; i++) {
+        unsigned char *weapon = join_object(mine->ids[i].runtime);
+        join_attk_rec own;
+        if (join_barrel_read(weapon, &own)) {
+            join_barrel_put(weapon, none);
+        }
+    }
+}
 /* GRAV and the later sections of the radar's pass into the joiner, in the order the comments inside name. */
 static int join_admit_grav(const join_tables *s, const join_tables *mine) {
     unsigned rows = 0;
@@ -556,9 +578,12 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
     }
     join_shoot_far_written = 0;
     join_gun_target = join_gun_target_missing = join_gun_aim = join_gun_aim_missing = 0;
-    join_noticed_written = join_noticed_missing = 0;
+    join_noticed_written = join_noticed_missing = join_barrel_written = join_barrel_missing = 0;
+    join_gun_load_written = join_gun_load_equal = join_gun_load_missing = 0;
     if (s->version >= 13) {
         join_noticed_forget(mine);
+        join_barrel_forget(mine);
+        join_missiles_count(mine);
     }
     /* version 13: the weapons' shot state and their controllers' */
     for (uint32_t i = 0; s->version >= 13 && i < s->nshoot; i++) {
@@ -750,6 +775,23 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
         }
         if (r->pad == JOIN_ATTK_TARGET || r->pad == JOIN_ATTK_AIM) {
             join_admit_gun(r, object, mine);
+            continue;
+        }
+        if (r->pad == JOIN_ATTK_MISSILES) {
+            join_admit_missiles(r, object);
+            continue;
+        }
+        if (r->pad == JOIN_ATTK_LOAD) {
+            join_admit_gun_load(r, object);
+            continue;
+        }
+        if (r->pad == JOIN_ATTK_BARREL) {
+            if (join_barrel_read(object, &own)) {
+                join_barrel_put(object, r->times);
+                ++join_barrel_written;
+            } else {
+                ++join_barrel_missing;
+            }
             continue;
         }
         if (!join_attk_read(object, &own)) {

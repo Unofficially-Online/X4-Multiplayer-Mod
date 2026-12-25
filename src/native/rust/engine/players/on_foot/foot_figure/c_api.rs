@@ -12,8 +12,8 @@ use super::types::{PAGE_BYTES, PICK_SITES, PICK_STUB, STORE_BYTES};
 use super::{body_filter, figure_arm, figure_find, lua_export, picks_install, picks_restore, pins_verify};
 use super::{status_write, stub_write};
 
-/// X4's NPC draw: (self, view, a, b, c, d) (ffig_draw_fn).
-pub type DrawFn = extern "C" fn(*mut void, *mut void, u8, u32, u32, *mut void);
+/// X4's NPC draw: (self, view, a, b in xmm3, c, d) (ffig_draw_fn).
+pub type DrawFn = extern "C" fn(*mut void, *mut void, u8, f32, u32, *mut void);
 /// X4's body queueing: (body, view, a, b in xmm3, c, d, e, f) (ffig_body_fn).
 pub type BodyFn = extern "C" fn(*mut void, *mut void, u8, f32, u64, u64, u64, u64);
 /// A C test's compare-and-swap of X4's code: (rva, expected, value, n) -> 1 swapped (ffig_cas).
@@ -77,7 +77,7 @@ pub fn status_into(out: &mut [u8; lua_export::STATUS_BYTES]) -> usize {
 }
 
 /// The hooked draw slot: X4's draw (or a test's) with the thread marked for the own figure.
-fn draw_hook(object: *mut void, view: *mut void, a: u8, b: u32, c: u32, d: *mut void) {
+fn draw_hook(object: *mut void, view: *mut void, a: u8, b: f32, c: u32, d: *mut void) {
     body_filter::draw(Address::new(object as usize), || {
         STATE.native.get().expect("ffig_native")(object, view, a, b, c, d);
     });
@@ -105,7 +105,7 @@ fn store_form_at(at: c_uint, store: *const u8) -> bool {
 x4::c_api! {
     module "players/on_foot/foot_figure" prefix x4ffig;
     state {
-        ffig_native: Option<extern "C" fn(*mut void, *mut void, u8, u32, u32, *mut void)> = STATE.native;
+        ffig_native: Option<extern "C" fn(*mut void, *mut void, u8, f32, u32, *mut void)> = STATE.native;
         ffig_body_native: Option<extern "C" fn(*mut void, *mut void, u8, f32, u64, u64, u64, u64)> = STATE.body_native;
         ffig_own_id: Volatile<i64> = STATE.own_id;
         ffig_skips: Volatile<i64> = STATE.skips;
@@ -123,7 +123,7 @@ x4::c_api! {
         ffig_lookup: Option<extern "C" fn(u64) -> Address> = STATE.lookup;
     }
     functions {
-        #[hook] fn ffig_draw(object: *mut void, view: *mut void, a: u8, b: u32, c: u32, d: *mut void) =
+        #[hook] fn ffig_draw(object: *mut void, view: *mut void, a: u8, b: f32, c: u32, d: *mut void) =
             draw_hook(object, view, a, b, c, d);
         #[hook] fn ffig_body(body: *mut void, view: *mut void, a: u8, b: f32, c: u64, d: u64, e: u64, f: u64) =
             body_hook(body, view, a, b, c, d, e, f);

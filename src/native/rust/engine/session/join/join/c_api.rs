@@ -4343,10 +4343,12 @@ x4::c_api! {
         JOIN_KEYS_ATTENTION_ACTOR = KEYS_ATTENTION_ACTOR;
         JOIN_FLIGHT_STATE = FLIGHT_STATE;
         JOIN_AGENT_VALUES = AGENT_VALUES;
+        JOIN_AGENT_MADE = AGENT_MADE;
         JOIN_AGENT_FLAGS = AGENT_FLAGS;
         JOIN_DOCK_VECTORS = DOCK_VECTORS;
         JOIN_LIVEF_BITS = LIVEF_BITS;
         JOIN_LDC_STATE = LDC_STATE;
+        JOIN_LDC_ACCEL = LDC_ACCEL;
         JOIN_NAVT_VECTORS = NAVT_VECTORS;
         JOIN_AGTT_FIELDS = AGTT_FIELDS;
         JOIN_AGCB_BYTES = AGCB_BYTES;
@@ -4398,7 +4400,7 @@ x4::c_api! {
                                           animation: animation, option: option, reserved: reserved, xyz: xyz };
         type join_agent_rec = AgentRecord { portable: portable, value: value, flag: flag, waypoints: waypoints,
                                             pending: pending, members: members, formation: formation,
-                                            reserved: reserved };
+                                            waited: waited, made: made };
         type join_viewf_rec = ViewfRecord { portable: portable, flags: flags, attention: attention };
         type join_viewp_rec = ViewpRecord { portable: portable, pose: pose };
         type join_shoot_rec = ShootRecord { portable: portable, lastshot: lastshot, ctl: ctl, aim: aim, ctl_vt: ctl_vt,
@@ -4413,7 +4415,7 @@ x4::c_api! {
         type join_body_rec = BodyRecord { portable: portable, which: which, flags: flags, pose: pose, motion: motion,
                                           pad: pad, pre: pre, delta: delta };
         type join_bupd_rec = BupdRecord { portable: portable, last: last };
-        type join_ldc_rec = LdcRecord { portable: portable, state: state, pad: pad };
+        type join_ldc_rec = LdcRecord { portable: portable, state: state, kind: kind, pad: pad };
         type join_navt_rec = NavtRecord { portable: portable, xyz: xyz };
         type join_nmesh_rec = NmeshRecord { v: v };
         type join_agtt_rec = AgttRecord { portable: portable, v: v };

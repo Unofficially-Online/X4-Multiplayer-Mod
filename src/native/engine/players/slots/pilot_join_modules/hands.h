@@ -3,7 +3,8 @@
  * have that bank in a store of ours, which travels (store<k>); player 1's lies in the globals, and a load starts it at
  * zero. So a joiner flew player 1's ship with the stick let go until each axis moved again.
  * With it go the numbers of that ship's PlayerController that no other entry carries, by one rule and not by a list:
- * every word but an address, outside the parts named in pjoin_b1_left.
+ * every word but an address, outside the parts named in pjoin_b1_left. On foot: its FIRST_PERSON context (pfoot_on, which
+ * is in the check of every step) and the numbers of its walking controller (walk.h).
  * The log's row JOIN_HANDS (both sides) counts what went over and what differed on the joiner before it.
  * History: docs/native/history/pilot_join.md, 24 Dec */
 
@@ -33,13 +34,14 @@ __attribute__((unused)) static const pjoin_b1_part pjoin_b1_left[] = {
 #define PJOIN_B1_ASSIST_BYTES 8u /* its activity (scan, travel, SETA) at +0x6ab4 is the save's */
 typedef struct {
     uint64_t tick, ship; /* T; the runtime ID of the ship its controller steers, 0 without a controller */
-    uint32_t bank_bytes, walks, assisted, reserved;
+    uint32_t bank_bytes, walks, assisted, foot_on, feet, reserved; /* feet: `foot` is filled */
     unsigned char bank[VPL_BLOCK_MAX], assist[PJOIN_B1_ASSIST_BYTES];
-    unsigned char walk[(PFOOT_BANK_SIZE + 7u) & ~7u];
+    unsigned char walk[(PFOOT_BANK_SIZE + 7u) & ~7u], foot[(PJOIN_WALK_BYTES + 7u) & ~7u];
     uint64_t words[PJOIN_B1_WORDS];
 } pjoin_b1;
 typedef struct {
     unsigned bank, words, own, assist, walk; /* bytes, words, words left alone, bytes, bytes */
+    int feet;                                /* bytes; -1: no walking controller, -2: X4's context was not taken */
 } pjoin_b1_count;
 static pjoin_b1 pjoin_b1_tx, pjoin_b1_rx;
 static int pjoin_b1_seen;
@@ -105,10 +107,10 @@ static void pjoin_b1_row(const char *side, const pjoin_b1 *b, const pjoin_b1_cou
     char row[320];
     const int n = snprintf(row, sizeof(row),
                            "[X4LAN] NATIVE_GATE JOIN_HANDS tick=%llu side=%s ship=%llx bank=%u walks=%u words=%u "
-                           "own=%u differed=%u:%u:%u:%u\r\n",
+                           "own=%u differed=%u:%u:%u:%u foot_on=%u feet=%u:%d\r\n",
                            (unsigned long long)b->tick, side, (unsigned long long)b->ship, b->bank_bytes, b->walks,
                            b->ship ? (unsigned)PJOIN_B1_WORDS - c->own : 0u, c->own, c->bank, c->words, c->assist,
-                           c->walk);
+                           c->walk, b->foot_on, b->feet, c->feet);
     if (n > 0 && n < (int)sizeof(row)) {
         crash_note_write(row, n);
     }
@@ -129,6 +131,8 @@ static void pjoin_b1_pack(uint64_t t) {
     b->bank_bytes = pjoin_b1_bank(b->bank, 0, &count.bank);
     b->walks = pfoot_armed && pfoot_state == PFOOT_WALKING &&
                read_local(X4B(pnat_base, PFOOT_BANK), b->walk, PFOOT_BANK_SIZE);
+    b->foot_on = b->walks && pfoot_on;
+    b->feet = b->walks && pjoin_walk_pack(b->foot);
     player = pjoin_b1_player();
     b->assisted = player && read_local(player + PJOIN_B1_ASSIST, b->assist, PJOIN_B1_ASSIST_BYTES);
     const unsigned char *c = pjoin_b1_controller(&b->ship);
@@ -162,6 +166,14 @@ static void pjoin_b1_apply(void) {
     }
     if (b->bank_bytes) {
         b->bank_bytes = pjoin_b1_bank(b->bank, 1, &count.bank);
+    }
+    if (b->walks && !pfoot_installed) {
+        /* The first pass of this step would take X4's context over and begin the bank anew by pfoot_on: before it. */
+        pfoot_on = b->foot_on != 0;
+        count.feet = pfoot_install() ? 0 : -2;
+    }
+    if (b->feet && !count.feet) {
+        count.feet = pjoin_walk_apply(b->foot);
     }
     for (unsigned i = 0; b->walks && i < PFOOT_BANK_SIZE; i++) {
         unsigned char *at = X4B(pnat_base, PFOOT_BANK) + i;

@@ -1,5 +1,5 @@
 //! The replay: objects the join save leaves out (the slots' virtual players) are rebuilt after the admission with
-//! the session's IDs. Under X4's map lock the n named slots, free below the shared head, are relinked as the
+//! the session's IDs. Under X4's map lock the n named slots, free here and of the session's, are relinked as the
 //! replay's private list; the calling thread's next n shared allocations take them in order (the kept C
 //! join_ids_assign_replay counts them into the state); the end says whether exactly those n were taken.
 use x4::data::{id_registry, universe_id};
@@ -7,9 +7,13 @@ use x4::sync::X4Lock;
 use x4::{Address, Ordering};
 
 use super::c_api::{
-    map_of_ids, mode_is_set, replay_list_clear, replay_list_set, slot_generation, slot_used, slot_word,
+    map_of_ids, mode_is_set, recycle_blocks, replay_list_clear, replay_list_set, slot_generation,
+    slot_set_generation, slot_used, slot_word, spare_of,
 };
 use super::state::{REPLAY_MAX, STATE};
+
+/// The last slot of the map's first block, and how many a block has (C's RID_BLOCK_LAST).
+const LAST_OF_BLOCK: u32 = id_registry::proposed::UNIVERSE_ID_BLOCK_SLOTS;
 
 /// A runtime ID's slot (C's `(uint32_t)id & 0x1ffffff`).
 fn slot_of(id: u64) -> u32 {
@@ -26,15 +30,37 @@ fn generation_of(id: u64) -> u32 {
     (id >> universe_id::proposed::GENERATION_SHIFT) as u32
 }
 
+/// Why a named ID can not be replayed (C's numbers).
+#[derive(Clone, Copy)]
+enum Unfit {
+    /// No such slot of the shared list.
+    NoSlot = 1,
+    /// In use here.
+    InUse,
+    /// Free, of another generation.
+    Age,
+    /// Named twice.
+    Twice,
+    /// Free on the session as well: no object of it can have this ID.
+    Free,
+}
+
+/// The first ID that can not be taken and why (0 0: none), for the refusal's text (C's join_ids_replay_got[0], [1]).
+fn told(unfit: Option<(u64, Unfit)>) {
+    let (id, why) = unfit.map_or((0, 0), |(id, why)| (id, why as u64));
+    STATE.replay_got.set_at(0, id);
+    STATE.replay_got.set_at(1, why);
+}
+
 /// C's join_ids_replay: sets up the replay of `ids` for this thread; false when refused (None: a NULL list or more
-/// than REPLAY_MAX IDs; a replay on, no IDs, runtime IDs not in set mode, no map, a slot not free below the head).
+/// than REPLAY_MAX IDs; a replay on, no IDs, runtime IDs not in set mode, no map, an ID that can not be taken).
 pub fn replay_start(ids: Option<&[u64]>) -> bool {
+    if STATE.replay_on.load(Ordering::SeqCst) != 0 {
+        return false;
+    }
+    told(None);
     let Some(ids) = ids else { return false };
-    if STATE.replay_on.load(Ordering::SeqCst) != 0
-        || ids.is_empty()
-        || ids.len() > REPLAY_MAX
-        || !mode_is_set()
-    {
+    if ids.is_empty() || ids.len() > REPLAY_MAX || !mode_is_set() {
         return false;
     }
     let map = map_of_ids();
@@ -42,7 +68,9 @@ pub fn replay_start(ids: Option<&[u64]>) -> bool {
         return false;
     }
     X4Lock::at(map.offset(id_registry::proposed::LOCK)).plain(|| {
-        let ok = slots_free_for(map, ids);
+        let unfit = unfit(map, ids);
+        told(unfit);
+        let ok = unfit.is_none();
         if ok {
             list_take(map, ids);
             STATE.replays.fetch_add(1, Ordering::SeqCst);
@@ -53,37 +81,45 @@ pub fn replay_start(ids: Option<&[u64]>) -> bool {
     })
 }
 
-/// Whether every named slot is free below the shared head with the ID's generation, each named once (C's checks
-/// in C's order; the head 0 refuses all).
-fn slots_free_for(map: Address, ids: &[u64]) -> bool {
+/// The first of `ids` that can not be taken, and why. Without recycling every ID below the shared head was handed out
+/// once, by the session. With it the head can be any slot, and a slot the load did not place has no age here yet; the
+/// free ones are the session's, taken over at the admission.
+fn unfit(map: Address, ids: &[u64]) -> Option<(u64, Unfit)> {
     let head = map.offset(id_registry::proposed::HEAD).load_plain::<u32>();
-    let mut ok = head != 0;
-    for (i, &id) in ids.iter().enumerate() {
-        if !ok {
-            break;
+    let blocks = recycle_blocks();
+    let end = match (head, blocks) {
+        (0, _) => 0,
+        (_, 0) => head,
+        _ => blocks * LAST_OF_BLOCK + 1,
+    };
+    let of_one = |i: usize| {
+        let (id, slot) = (ids[i], slot_of(ids[i]));
+        if slot == 0 || has_high_bits(id) || slot >= end || slot_word(map, slot).is_null() {
+            Some(Unfit::NoSlot)
+        } else if slot_used(map, slot) {
+            Some(Unfit::InUse)
+        } else if blocks == 0 && slot_generation(map, slot) != generation_of(id) {
+            Some(Unfit::Age)
+        } else {
+            ids[..i].iter().any(|&earlier| slot_of(earlier) == slot).then_some(Unfit::Twice)
         }
-        let slot = slot_of(id);
-        ok = slot != 0
-            && !has_high_bits(id)
-            && slot < head
-            && !slot_word(map, slot).is_null()
-            && !slot_used(map, slot)
-            && slot_generation(map, slot) == generation_of(id);
-        for &earlier in &ids[..i] {
-            if !ok {
-                break;
-            }
-            ok = slot_of(earlier) != slot;
-        }
-    }
-    ok
+    };
+    let own = (0..ids.len()).find_map(|i| of_one(i).map(|why| (ids[i], why)));
+    own.or_else(|| {
+        let found = if blocks == 0 { None } else { spare_of(map, ids) };
+        found.map(|i| (ids[i], Unfit::Free))
+    })
 }
 
 /// The named slots relinked in order as the replay's list (prev | next << 32 words), the IDs kept, the counters
 /// reset, this thread recorded, and the replay on (C's order).
 fn list_take(map: Address, ids: &[u64]) {
     let n = ids.len();
+    let recycles = recycle_blocks() != 0;
     for (i, &id) in ids.iter().enumerate() {
+        if recycles {
+            slot_set_generation(map, slot_of(id), generation_of(id));
+        }
         let prev = if i > 0 { slot_of(ids[i - 1]) } else { 0 };
         let next = if i + 1 < n { slot_of(ids[i + 1]) } else { 0 };
         slot_word(map, slot_of(id)).store_plain::<u64>(u64::from(prev) | (u64::from(next) << 32));

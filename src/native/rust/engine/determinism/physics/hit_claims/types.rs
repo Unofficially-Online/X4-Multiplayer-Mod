@@ -156,24 +156,37 @@ pub struct SectionBytes<'a> {
 
 // ---- Hit claims ----
 
-/// One claim on the wire, bytes.
+/// The version of a hits section, a lot: how many hits, how many ships and parts they name and the tick of the oldest,
+/// then each of these once, then the hits, which say which of them they mean and how many ticks after the oldest.
+pub const LOT_VERSION: u8 = 2;
+/// Bytes before a lot's targets.
+pub const LOT_HEAD: usize = 4;
+/// Bytes of one target of a lot.
+pub const LOT_TARGET: usize = 8;
+/// Bytes of one hit of a lot.
+pub const LOT_CLAIM: usize = 16;
+/// Ticks between the oldest and the newest hit of a lot, above `WINDOW_TICKS`.
+pub const LOT_SPREAD: i32 = 31;
+/// Most claims in one hits section: a whole blob on one ship.
+pub const CLAIMS_MAX: usize = 14;
+/// One claim of the first form, bytes; that form is only read (recorded games have it).
 pub const CLAIM_BYTES: usize = 26;
-/// The claim version.
+/// The version of the first form.
 pub const CLAIM_VERSION: u32 = 1;
-/// Most claims in one hits section.
-pub const CLAIMS_MAX: usize = 8;
+/// Most claims in a section of the first form.
+pub const CLAIMS_OLD_MAX: usize = 8;
 /// A claim by the victim's owner.
 pub const INCOMING: u32 = 1;
 /// A claim by the shooter's owner.
 pub const OUTGOING: u32 = 2;
-/// How many ticks before the sealed tick a claim may have been observed.
-pub const WINDOW_TICKS: u64 = 8;
+/// How many ticks before the sealed tick a claim may have been observed: a burst of 150 hits goes out in them.
+pub const WINDOW_TICKS: u64 = 24;
 /// Ticks the staging ring covers.
 pub const RING: usize = 64;
 /// Most slots.
 pub const SLOTS: u32 = 8;
-/// Most claims staged for one tick.
-pub const STAGED_MAX: usize = 64;
+/// Most claims staged for one tick: what comes in at one, `SLOTS` times `CLAIMS_MAX`.
+pub const STAGED_MAX: usize = 112;
 /// Most consumed projectile keys kept.
 pub const CONSUMED_CAP: usize = 4096;
 /// One unit of a claimed point, millimetres (1/8 m).

@@ -1669,8 +1669,11 @@
      <!-- the given ship's faction owns it all: the player faction in coop, the slot's own in factions mode -->
      <set_value name="$Owner" exact="$Ship.owner"/>
      <create_position name="$At" object="$Ship" space="$Ship.sector"/>
-     <create_station name="$Station" macro="macro.station_gen_factory_base_01_macro" owner="$Owner" sector="$Ship.sector"
-                     state="componentstate.operational" constructionplan="'scenario2_spp'">
+     <!-- $hq (give_station): the player headquarters' own station and plan (X4's isheadquarters follows them), no money -->
+     <set_value name="$HqFixture" exact="@event.param3.$hq == 1"/>
+     <create_station name="$Station" macro="if $HqFixture then macro.station_pla_headquarters_base_01_macro else macro.station_gen_factory_base_01_macro"
+                     owner="$Owner" sector="$Ship.sector" state="componentstate.operational"
+                     constructionplan="if $HqFixture then 'x4ep1_playerheadquarters' else 'scenario2_spp'">
       <position x="$At.x + (event.param3.$east)m" y="0" z="$At.z"/>
      </create_station>
      <set_build_plot object="$Station" x="6km" y="4km" z="6km" paid="false"/>
@@ -1687,11 +1690,16 @@
           player faction here, as X4 gives it: a company's station gets one as in a game, from the session
           (native_gate_player_identity.xml CompanyAccounts; bug-budget, 19 Dec: until then this fixture gave it one
           and hid that a company's station had none) -->
-     <do_if value="$Owner == faction.player">
-      <set_object_account object="$Station"/>
-      <reward_player money="2000000Cr"/>
+     <do_if value="$HqFixture">
+      <debug_text text="'[X4LAN] UI_REPLAY_HQ_FIXTURE station=%s isheadquarters=%s'.[@$Station.idcode, @$Station.isheadquarters]"/>
      </do_if>
-     <transfer_money from="$Owner" to="$Station" amount="2000000Cr"/>
+     <do_else>
+      <do_if value="$Owner == faction.player">
+       <set_object_account object="$Station"/>
+       <reward_player money="2000000Cr"/>
+      </do_if>
+      <transfer_money from="$Owner" to="$Station" amount="2000000Cr"/>
+     </do_else>
      <create_ship name="$Hire" macro="macro.ship_arg_xl_builder_01_a_macro" sector="$Ship.sector">
       <owner exact="faction.argon" overridenpc="true"/>
       <pilot><select faction="faction.argon" tags="tag.aipilot"/></pilot>
@@ -1703,6 +1711,10 @@
       <pilot><select faction="faction.argon" tags="tag.aipilot"/></pilot>
       <safepos object="$Station" min="3km" max="4km"/>
      </create_ship>
+     <!-- $sub (give_station): the freighter trades for the station (its subordinate), so a gift's subordinates are seen -->
+     <do_if value="@event.param3.$sub == 1 and @$Trader.exists">
+      <set_object_commander object="$Trader" commander="$Station" assignment="assignment.trade"/>
+     </do_if>
      <debug_text text="'[X4LAN] UI_REPLAY_STATION_READY station=%s modules=%s manager=%s money=%s hire=%s trader=%s owner=%s time=%s'.[@$Station.idcode, @$Station.modules.count, @$Station.tradenpc, @$Station.money, @$Hire.idcode, @$Trader.idcode, $Owner.id, player.age]"/>
     </do_if>
    </actions>

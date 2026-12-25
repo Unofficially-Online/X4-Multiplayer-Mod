@@ -810,6 +810,7 @@ x4::c_api! {
         fn uirep_other_slot_ship(runtime: u64, slot: c_uint) -> c_int =
             flag(ships_check::other_slot_ship(runtime, slot));
         fn uirep_slot_ship_for(runtime: u64, slot: c_uint) -> c_int = flag(ships_check::slot_ship_for(runtime, slot));
+        fn uirep_sits_in(k: c_uint, object: *const u8) -> c_int = flag(ships_check::sits_in(k, Address::new(object as usize)));
         fn uirep_ship_held_other(runtime: u64, slot: c_uint) -> c_int =
             flag(ships_check::held_by_other(runtime, slot));
         fn uirep_queue_call(hook: c_uint, a: *mut u64) -> u64 = queue_call_c(hook, a);
@@ -978,6 +979,7 @@ x4::c_api! {
         fn capture_slot() -> c_uint = "pstk_capture_slot";
         fn slot_count() -> c_uint = "pilot_slot_count";
         fn slot_object(i: c_uint) -> Address = "(unsigned char *)pilot_slots[i].object";
+        fn ship_given(slot: c_uint, ship: Address) -> c_int = "uitrade_ship_given(slot, ship)";
         fn p1_known_c() -> c_int = "(pslot_p1 && pnat_base) ? 1 : 0";
         fn p1_seated_c() -> c_int = "pfslot_canon_seated()";
         fn p1_place_ship() -> Address = "(unsigned char *)pfslot_ship_of(pfslot_p1_place())";

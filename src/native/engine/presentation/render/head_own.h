@@ -3,8 +3,9 @@
  * every client, so another player's turns, boost and travel drive moved this player's view and map.
  * Here X4 makes a head only for this client's own player and drops only the head of the controller that ends;
  * each gate tick a head made for another player is swept off. Only this client's player can reset the
- * external camera or write speed blur when the corresponding site passes its checks. Display only: what a head
- * draws from the thread's dice is taken back (24 Dec).
+ * external camera, write speed blur, or run this client's UI and zoom for a live stream or the cinematic
+ * camera key, when the corresponding site passes its checks. Display only: what a head draws from the
+ * thread's dice is taken back (24 Dec).
  * Turn on: native_gate_head_own (on in every session; 'observe' only counts). Stop 263 when a hook is lost.
  * History: docs/native/history/head_own.md */
 
@@ -321,15 +322,17 @@ static int hown_tele_unpatch(unsigned i) {
                      HOWN_TELE_SITE_SIZE);
 }
 /* The teleport's resets: every site or none; a refusal leaves X4's resets in place (tele_why names it:
- * site, stand, ext, watch, stream: the site that refused). */
+ * site, stand, ext, watch, stream, activate: the site that refused). */
 static int hown_tele_arm(void) {
-    static const char *const refused[HOWN_TELE_SITES] = {"site", "stand", "ext", "watch", "stream"};
+    static const char *const refused[HOWN_TELE_SITES] = {"site",  "stand",  "ext",
+                                                         "watch", "stream", "activate"};
     if (hown_tele_site.installed) {
         return 1;
     }
     const char *why = hown_tele_refusal();
     hown_tele.skipped = hown_tele.kept = hown_tele.ext_skipped = hown_tele.ext_kept = 0;
     hown_tele.stream_skipped = hown_tele.stream_kept = 0;
+    hown_tele.activate_skipped = hown_tele.activate_kept = 0;
     for (unsigned i = 0; !why && i < HOWN_TELE_SITES; i++) {
         if (!pview_cas(hown_tele_sites[i], hown_tele_site.saved[i], hown_tele_site.patched[i],
                        HOWN_TELE_SITE_SIZE)) {
@@ -428,11 +431,12 @@ static int hown_arm(int mode) {
     (void)hown_blur_write(hown_page + HOWN_BLUR_STUB, &hown_blur, X4B(pnat_base, HOWN_BLUR_PAST));
     (void)hown_tele_write(hown_page + HOWN_TELE_STUB, &hown_judge, &hown_tele,
                           X4B(pnat_base, HOWN_JUDGE_RESET));
-    for (unsigned k = 0; k + HOWN_TELE_CALLS + 1u < HOWN_TELE_SITES; k++) {
+    for (unsigned k = 0; k < HOWN_EXT_LOADS; k++) {
         (void)hown_ext_write(hown_page + hown_tele_stub(k + HOWN_TELE_CALLS), k, &hown_judge,
                              &hown_tele.ext_skipped);
     }
     (void)hown_stream_write(hown_page + HOWN_STREAM_STUB, &hown_judge, &hown_tele.stream_skipped);
+    (void)hown_stream_write(hown_page + HOWN_ACTIVATE_STUB, &hown_judge, &hown_tele.activate_skipped);
     if (!VirtualProtect(hown_page, PVIEW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
         hown_why = "protect";
         return 0;
@@ -587,6 +591,9 @@ static int hown_status(char *out, size_t capacity) {
     status_i64(&row, "stream", hown_tele.stream_skipped);
     status_append_text(&row, "/");
     status_append_i64(&row, hown_tele.stream_kept);
+    status_i64(&row, "activate", hown_tele.activate_skipped);
+    status_append_text(&row, "/");
+    status_append_i64(&row, hown_tele.activate_kept);
     float blur_now = 0;
     if (hown_blur_read(&blur_now)) {
         status_fixed(&row, "blur_now", (double)blur_now, 3);

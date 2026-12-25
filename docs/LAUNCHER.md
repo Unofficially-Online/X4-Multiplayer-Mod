@@ -8,7 +8,7 @@ disposable profile.
 
 | Command | What it does |
 |---|---|
-| `doctor [--overlay DIR]` | Finds X4 through Steam's library folders, verifies that `X4.exe` is a build the gate accepts (9.00 or its 2 Dec hotfix, [X4-BUILDS.md](X4-BUILDS.md)), and checks that directly started clients can reach Steam |
+| `doctor [--overlay DIR]` | Finds X4 through Steam's library folders, verifies that `X4.exe` is a build the gate accepts (supported: the current X4 version from Steam, build 634655; [X4-BUILDS.md](X4-BUILDS.md)), and checks that directly started clients can reach Steam |
 | `snapshot --out FILE [--gamestart custom_creative]` | One client starts a new game, spawns the 12-ship gate fixture and saves it; FILE is the starting snapshot. X4 may refuse the save for a while (a story start's first lines): the capture waits up to 180 s of game time and says X4's reason (`capture: SAVE_WAIT ... reason=...`; live 4 Dec at the Terran cadet start: `cutscene`, the wingmate's call, 8.5 s); a capture X4 refused that long is made again with a fresh X4, up to 3 captures (`session.capture_snapshot`, also for `new-session` and `resume`; 4 Dec). Test only: `X4LS_TEST_CAPTURE_SAVE_WAIT=S` ends the wait after S game seconds |
 | `session --clients N --overlay DIR [--snapshot FILE] [--ticks T] [--observe] [--lookahead 1] [--fast] [--steam-fix]` | Starts the relay and N clients, tiles their windows, waits for the relay to finish, collects logs into `.local/runs/<time>/` and cleans up |
 | `play --overlay DIR --snapshot FILE [--stall-drop 15] [--timeout 0]` | A session for people (docs/PLAYTEST.md): desyncs are silent (relay `--observe --keep-going`), error rows go to `errors.log` instead of ending the session, a client that stops or exits is dropped after `--stall-drop` seconds and the others play on; lookahead, tick rate and length come from the overlay (`tools/build_play_overlay.py`) |
@@ -767,7 +767,8 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
   for a 30 MB save, two clients on one PC, 16 Nov); all clients save at the same step, so nobody waits for
   long. `x4ls play` moves its clients' saves to `RUN/saves`, checks each against the SHA-256 the gate announced,
   lists them in `RUN/saves/saves.jsonl` and keeps the newest `--keep-saves` ticks (3); once the relay names a
-  first desync tick, the saves before it stay for good and of the later ones only the first. A client keeps
+  first desync tick, the newest ones before it and the first one after it stay for good, and of the later ones the
+  newest `--keep-saves`, as before the desync. A client keeps
   `--save-keep` (3) files in its own profile (a remote PC's are not collected). X4 refuses a save while a call or
   cutscene of the simulation runs (`is_saving_possible`, seen 30 s into a cadet start on both clients alike): the
   save is tried again 300 ticks later, five times. A save has effects on the world that made it; a save only some

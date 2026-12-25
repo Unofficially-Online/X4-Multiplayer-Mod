@@ -1,3 +1,8 @@
+/* The region cells' holds on zones (ZREF, below): left out of the package, the joiner's own at the admission, lent to
+ * zones only cells hold, given back, and of these the zones the joiner's cells do not hold as often as the session's did (must be 0). Status
+ * zref_cells=; 0 while this part is Rust. */
+static uint32_t join_zref_left, join_zref_own, join_zref_loans;
+static volatile LONG join_zref_back, join_zref_apart;
 #ifndef X4MP_RUST_JOIN_WORLD
 /* Join world part: RESV and ZREF: the zones' space reservations and the zone reference table. Included by
  * session/join/join_world.h only. */
@@ -209,7 +214,15 @@ static void join_admit_resv(const join_tables *s, const join_tables *mine) {
  * default) the admission makes an entry the joiner lacks with X4's own call, then gives each entry the
  * session's time, and the session's count when that is the higher one. A count is never lowered: it stands
  * for holders that keep a plain pointer to the zone. An entry no record names stays the joiner's own. Counted
- * in the JOIN status row (zref=). */
+ * in the JOIN status row (zref=).
+ * The cells of the region stores hold zones too, one count a cell, and a load leaves the stores empty: the joiner's
+ * first region run fills them and takes those counts itself. So the capture leaves the cells' counts out, else the
+ * joiner's zone keeps them for good and stays when the session's goes, minutes later. A zone that nothing but
+ * cells holds is recorded with minus their number: the joiner lends it one count, and its first run gives that back
+ * behind its cells' own (X4's own call, on the region thread, with the clock of the run, as the session's cells let
+ * go). A zone with other holders needs no loan: one that lets go before that run stamps the time, which keeps the
+ * zone for a second. Status zref_cells=: the counts left out, the joiner's own cells' at the admission, the loans,
+ * the loans given back, the loans whose zone the joiner's cells hold more or less often than the record says. */
 #define JOIN_ZREF_HEAD 0x2f5e400u
 #define JOIN_ZREF_LOCK 0x3949be8u
 #define JOIN_ZREF_ENTER 0x1bc1408u /* import cells of EnterCriticalSection and LeaveCriticalSection */
@@ -221,6 +234,11 @@ static void join_admit_resv(const join_tables *s, const join_tables *mine) {
 #define JOIN_ZREF_COUNT 0x28u
 #define JOIN_ZREF_TIME 0x30u
 #define JOIN_ZREF_MAX 1000000u
+#define JOIN_ZREF_GIVE 0x843930u /* a hold given back: one off the zone's count, the time now; the zone's ID at +8 */
+#define JOIN_ZREF_MACRO 0x60u /* a zone's macro, its class data at +0x18, there X4's word 'temporary' (0x85e170) */
+#define JOIN_ZREF_DATA 0x18u
+#define JOIN_ZREF_TEMPORARY 0x521u
+#define JOIN_ZREF_LOANS 4096u
 /* the C twin's only */
 static int join_u64_cmp(const void *a, const void *b); /* below */
 /* in Rust: session/join/join_world/state.rs */
@@ -257,6 +275,78 @@ typedef void (*join_zref_add_fn)(unsigned char *);
 static join_zref_add_fn join_zref_add = join_zref_add_native;
 #endif /* X4MP_RUST_JOIN_WORLD */
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/zone_tables.rs */
+/* The region cells' holds: the zones' runtime IDs, one a hold, sorted. */
+typedef struct {
+    uint64_t *ids;
+    uint32_t n, cap;
+} join_zref_cells;
+static struct {
+    uint64_t runtime;
+    int32_t cells, pad;
+} join_zref_loan[JOIN_ZREF_LOANS];
+static uint32_t join_zref_lent; /* not given back yet */
+#ifndef X4MP_RUST_REGION_CAMERA
+static void (*join_zref_kept)(void (*)(unsigned char *, void *), void *) = rc_fs_kept_zones; /* tests replace it */
+#endif
+static void join_zref_give_native(uint64_t runtime) {
+    uint64_t zone[2] = {0, runtime}; /* the call reads the zone's ID alone */
+    ((void (*)(void *))(void *)(X4P(JOIN_ZREF_GIVE)))(zone);
+}
+static void (*join_zref_give)(uint64_t) = join_zref_give_native; /* tests replace it */
+static void join_zref_cells_visit(unsigned char *zone, void *p) {
+    join_zref_cells *c = (join_zref_cells *)p;
+    uintptr_t macro = 0, data = 0;
+    uint64_t runtime = 0;
+    unsigned char temporary = 0;
+    if (!join_read(zone + 8, &runtime, 8) || !runtime || !join_read(zone + JOIN_ZREF_MACRO, &macro, 8) || !macro ||
+        !join_read((void *)(macro + JOIN_ZREF_DATA), &data, 8) || !data ||
+        !join_read((void *)(data + JOIN_ZREF_TEMPORARY), &temporary, 1) || !temporary) {
+        return; /* X4 takes no hold on such a zone */
+    }
+    (void)JOIN_PUSH(c->ids, c->n, c->cap, runtime);
+}
+static join_zref_cells join_zref_cells_now(void) {
+    join_zref_cells c = {NULL, 0, 0};
+#ifndef X4MP_RUST_REGION_CAMERA
+    join_zref_kept(join_zref_cells_visit, &c);
+#endif
+    if (c.n > 1) {
+        qsort(c.ids, c.n, 8, join_u64_cmp);
+    }
+    return c;
+}
+static int32_t join_zref_cells_of(const join_zref_cells *c, uint64_t runtime) {
+    uint32_t lo = 0, hi = c->n;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2u;
+        if (c->ids[mid] < runtime) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    int32_t n = 0;
+    while (lo + (uint32_t)n < c->n && c->ids[lo + (uint32_t)n] == runtime) {
+        ++n;
+    }
+    return n;
+}
+/* The end of the joiner's first region run (region thread): its cells hold their zones now. */
+static void join_zref_ran(void) {
+#ifndef X4MP_RUST_REGION_CAMERA
+    rc_fs_ran = NULL;
+#endif
+    join_zref_cells cells = join_zref_cells_now();
+    for (uint32_t i = 0; i < join_zref_lent; i++) {
+        if (join_zref_cells_of(&cells, join_zref_loan[i].runtime) != join_zref_loan[i].cells) {
+            InterlockedIncrement(&join_zref_apart);
+        }
+        join_zref_give(join_zref_loan[i].runtime);
+        InterlockedIncrement(&join_zref_back);
+    }
+    join_zref_lent = 0;
+    free(cells.ids);
+}
 /* Each entry in order; visit returns 0 to stop. The entry count, or -1 on a broken walk. The lock is the
  * caller's. */
 static long join_zref_walk(int (*visit)(unsigned char *, void *), void *ctx) {
@@ -312,6 +402,7 @@ typedef struct {
     join_tables *t;
     uint32_t *cap;
     int failed;
+    const join_zref_cells *cells;
 } join_zref_capture_ctx;
 static int join_zref_capture_visit(unsigned char *node, void *p) {
     join_zref_capture_ctx *c = (join_zref_capture_ctx *)p;
@@ -326,6 +417,9 @@ static int join_zref_capture_visit(unsigned char *node, void *p) {
     if (!r.zone) {
         return 1; /* no session key: not a zone every client names the same way */
     }
+    const int32_t cells = join_zref_cells_of(c->cells, runtime);
+    join_zref_left += (uint32_t)cells;
+    r.count = r.count > cells ? r.count - cells : -cells; /* held by cells alone (or by none: 0) */
     if (!JOIN_PUSH(c->t->zref, c->t->nzref, *c->cap, r)) {
         c->failed = 1;
         return 0;
@@ -338,10 +432,13 @@ static int join_zref_cmp(const void *a, const void *b) {
 }
 static void join_capture_zref(join_tables *t) {
     uint32_t cap = 0;
-    join_zref_capture_ctx c = {t, &cap, 0};
+    join_zref_cells cells = join_zref_cells_now();
+    join_zref_capture_ctx c = {t, &cap, 0, &cells};
+    join_zref_left = 0;
     join_zref_lock(1);
     (void)join_zref_walk(join_zref_capture_visit, &c);
     join_zref_lock(0);
+    free(cells.ids);
     if (t->nzref > 1) {
         qsort(t->zref, t->nzref, sizeof(*t->zref), join_zref_cmp);
     }
@@ -375,6 +472,11 @@ static int join_zref_clear_visit(unsigned char *node, void *p) {
 static void join_admit_zref(const join_tables *s, const join_tables *mine) {
     join_zref_written = join_zref_equal = join_zref_made = join_zref_missing = join_zref_extra =
             join_zref_higher = 0;
+    join_zref_own = join_zref_loans = join_zref_lent = 0;
+    join_zref_back = join_zref_apart = 0;
+#ifndef X4MP_RUST_REGION_CAMERA
+    rc_fs_ran = NULL;
+#endif
     if (!join_zref_on || !s->nzref) {
         return; /* a package without the table: the joiner keeps its own */
     }
@@ -383,6 +485,8 @@ static void join_admit_zref(const join_tables *s, const join_tables *mine) {
     if (!kept) {
         return;
     }
+    join_zref_cells cells = join_zref_cells_now(); /* none, as far as seen: a load empties the stores */
+    join_zref_own = cells.n;
     join_zref_lock(1); /* a critical section: X4's own add below enters it again on this thread */
     for (uint32_t i = 0; i < s->nzref; i++) {
         const join_zref_rec *r = &s->zref[i];
@@ -393,7 +497,8 @@ static void join_admit_zref(const join_tables *s, const join_tables *mine) {
             continue;
         }
         unsigned char *node = join_zref_find(runtime);
-        int32_t count = r->count, own = 0;
+        const int32_t held = join_zref_cells_of(&cells, runtime);
+        int32_t count = r->count > 0 ? r->count : 0, own = 0;
         if (!node) {
             join_zref_add(zone);
             node = join_zref_find(runtime);
@@ -402,9 +507,16 @@ static void join_admit_zref(const join_tables *s, const join_tables *mine) {
                 continue;
             }
             ++join_zref_made; /* its count is our own call's, not a holder's: the session's replaces it */
-        } else if (join_read(node + JOIN_ZREF_COUNT, &own, 4) && own > count) {
-            count = own;
+        } else if (join_read(node + JOIN_ZREF_COUNT, &own, 4) && own - held > count) {
+            count = own - held;
             ++join_zref_higher;
+        }
+        count += held;
+        if (r->count < 0 && !count && join_zref_lent < JOIN_ZREF_LOANS) {
+            ++join_zref_loans;
+            join_zref_loan[join_zref_lent].cells = -r->count;
+            join_zref_loan[join_zref_lent++].runtime = runtime; /* only cells hold it, and none is filled here yet */
+            count = 1;
         }
         int changed = join_poke((uintptr_t)(node + JOIN_ZREF_COUNT), &count, 4);
         changed |= join_poke((uintptr_t)(node + JOIN_ZREF_TIME), &r->time, 8);
@@ -423,6 +535,12 @@ static void join_admit_zref(const join_tables *s, const join_tables *mine) {
         (void)join_zref_walk(join_zref_clear_visit, &c);
     }
     join_zref_lock(0);
+    free(cells.ids);
     free(kept);
+#ifndef X4MP_RUST_REGION_CAMERA
+    if (join_zref_lent) {
+        rc_fs_ran = join_zref_ran;
+    }
+#endif
 }
 #endif /* X4MP_RUST_JOIN_WORLD */

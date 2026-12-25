@@ -29,6 +29,7 @@
 #include "determinism/physics/bullet/types.h"
 #include "determinism/physics/bullet/c_shared.h"
 #include "determinism/physics/bullet/start_note.h"
+#include "determinism/physics/bullet/look.h"
 /* ---- The identity table ---- */
 
 static uint64_t bullet_mix(uint64_t x) {
@@ -144,6 +145,7 @@ static void bullet_move(void *self) {
         InterlockedIncrement64(&bullet_held);
         return;
     }
+    bullet_look(self);
     if (fight_guns.bullet && fight_guns.bullet(self)) {
         return; /* flown after the walk (core/gate/fight_guns.h) */
     }

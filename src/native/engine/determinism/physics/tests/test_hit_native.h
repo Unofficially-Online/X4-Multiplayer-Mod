@@ -91,12 +91,26 @@ static void test_hitn_onhit(void *bullet, void *target, const float *info, const
         RaiseException(0xe0525233, 0, 0, NULL);
     }
 }
+static void *test_hitn_spent; /* the shot whose ends were taken back last, and the ends given by kept.h */
+static unsigned test_hitn_spents;
+static double test_hitn_spent_time;
 static void test_hitn_cancel(void *bullet, unsigned code) {
+    if (bullet != test_hitn_hit_bullet) { /* kept.h: its new end follows */
+        assert(code == 0xeb);
+        test_hitn_spent = bullet;
+        return;
+    }
     assert(bullet == test_hitn_hit_bullet);
     ++test_hitn_cancels;
     test_hitn_cancel_code = code;
 }
 static void test_hitn_kill(void *bullet, unsigned reason, void *killer, double time) {
+    if (reason == HITN_KEPT_REASON) {
+        assert(bullet == test_hitn_spent && !killer);
+        ++test_hitn_spents;
+        test_hitn_spent_time = time;
+        return;
+    }
     assert(bullet == test_hitn_hit_bullet);
     ++test_hitn_kills;
     test_hitn_kill_reason = reason;
@@ -403,6 +417,62 @@ static void test_hitn_through(void *zone, void *weapon, unsigned char *own, unsi
     test_hitn_bodies[0] = (test_hitn_body){own, {0, 0, 0}, 0};
     --test_hitn_body_count;
 }
+/* X4MP_HIT_KEPT: a bullet meets the own ship, which then flies out of its way, and an NPC ship stands behind it.
+ * On: one new end, once, and the NPC's hit is left out. Off, with X4MP_HIT_THROUGH=2, the own ship's bullet on the own
+ * ship, and a bullet of the load: X4's end stays and the NPC is hit. */
+_Static_assert(HITN_KEPT_LAG == ADAPT_KMAX_MAX, "a kept shot lives through the longest way a session takes");
+static void test_hitn_kept(void *zone, void *weapon, void *weapon_own, unsigned char *own, unsigned char *npc,
+                           unsigned char *stub) {
+    static test_hitn_bullet bullets[5];
+    static unsigned char result[0x40] __attribute__((aligned(16)));
+    const float at[3] = {0, 0, 20};
+    float origin[4] = {0, 0, 20, 1}, ray[4] = {0, 0, -25, 0};
+    const uint64_t was = hitn_kept, out = hitn_kept_left_out;
+    const unsigned spent = test_hitn_spents;
+    const int saved_on = hitn_kept_on;
+    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){npc, {0, 0, -5}, 0.75f};
+    for (unsigned i = 0; i < 5; i++) { /* on, off, through, the own ship's bullet, before the first step */
+        const int kept = i == 0;
+        hitn_kept_on = i != 1;
+        SetEnvironmentVariableA("X4MP_HIT_THROUGH", i == 2 ? "2" : NULL);
+        assert(hitn_through_restore() && hitn_through_install());
+        stats.issued = i == 4 ? 0 : 50 + i;
+        test_hitn_bullet_make(&bullets[i], 0xb200 + i, zone, i == 3 ? weapon_own : weapon, at, -1200.0f,
+                              hitn_now_override);
+        const uint64_t before = hitn_kept;
+        for (unsigned cast = 0; cast < 3; cast++) {
+            /* it touches the ship, touches it once more, and then only the NPC ship is in its way */
+            test_hitn_bodies[0].position[0] = cast == 2 ? 9000.0f : 0.0f;
+            test_hitn_bodies[test_hitn_body_count - 1].position[0] = cast == 2 ? 0.0f : 9000.0f;
+            memset(result, 0, sizeof(result));
+            *(float *)(result + 0x20) = -1.0f;
+            test_hitn_caller(X4P(0x1000), bullets[i].object, zone, stub)((void *)0x5157, result, origin, ray);
+            const int hit = cast == 2 && i != 0;
+            assert(*(float *)(result + 0x20) == (hit ? 0.75f : -1.0f) &&
+                   *(void **)(result + 0x28) == (hit ? npc : NULL));
+            assert(hitn_kept == before + (kept ? 1u : 0u));
+        }
+        if (kept) {
+            assert(test_hitn_spent == bullets[i].object &&
+                   test_hitn_spent_time == hitn_now_override + HITN_KEPT_TICKS * gate_step_dt());
+        }
+    }
+    assert(hitn_kept == was + 1 && test_hitn_spents == spent + 1 && hitn_kept_left_out == out + 1);
+    char status[2048];
+    hitn_kept_on = 1;
+    assert(hitn_status(status, sizeof(status)) && strstr(status, " kept=") && strstr(status, " kept_left_out="));
+    SetEnvironmentVariableA("X4MP_HIT_KEPT", "0");
+    hitn_kept_read();
+    assert(!hitn_kept_on);
+    SetEnvironmentVariableA("X4MP_HIT_KEPT", NULL);
+    hitn_kept_read();
+    assert(hitn_kept_on);
+    hitn_kept_on = saved_on;
+    assert(!hitn_through_mode && !hitn_through_installed);
+    hitn_through_looked = hitn_through_behind = hitn_through_left_out = 0;
+    test_hitn_bodies[0] = (test_hitn_body){own, {0, 0, 0}, 0};
+    --test_hitn_body_count;
+}
 static void test_hit_native(void) {
     /* Fake engine entry points (absolute jumps on executable fake-image bytes). */
     const struct {
@@ -638,7 +708,7 @@ static void test_hit_native(void) {
     /* Proposal, then admission on the next tick: incoming applies at 11, outgoing at 13. */
     unsigned char payload[INPUT_MUX_MAX];
     size_t length = 0;
-    assert(hitn_proposal(10, payload, sizeof(payload), &length) && length == 1 + 2 * HIT_CLAIM_BYTES &&
+    assert(hitn_proposal(10, payload, sizeof(payload), &length) && length == HIT_LOT_BYTES(2, 2) &&
            payload[0] == 2 && !hitn_queue_count);
     assert(hitn_proposal(10, payload + 100, sizeof(payload) - 100, &length) && !length); /* drained */
     /* A budget for one claim proposes the oldest; the other waits; an old claim expires. */
@@ -646,29 +716,31 @@ static void test_hit_native(void) {
     hitn_candidate_add(HIT_INCOMING, b1.object, 0x9001, 0x5001, q, 10);
     hitn_candidate_add(HIT_INCOMING, b2.object, 0x9002, 0x5001, q, 10);
     hitn_candidate_add(HIT_INCOMING, b2.object, 0x9002, 0x5001, q, 10); /* the same projectile once */
-    unsigned char small[1 + HIT_CLAIM_BYTES];
+    unsigned char small[HIT_LOT_BYTES(1, 1)];
     assert(hitn_queue_count == 2);
-    assert(hitn_proposal(10, small, HIT_CLAIM_BYTES, &length) && !length &&
+    assert(hitn_proposal(10, small, sizeof(small) - 1, &length) && !length &&
            hitn_queue_count == 2); /* no room */
     assert(hitn_proposal(10, small, sizeof(small), &length) && length == sizeof(small) && small[0] == 1 &&
            hitn_queue_count == 1);
-    hit_claim first;
-    assert(hit_claim_decode(small + 1, &first) && first.projectile == 0x9001);
-    assert(hitn_proposal(19, small, sizeof(small), &length) && !length && !hitn_queue_count &&
-           hitn_queue_expired == 1); /* 10+8 < 19 */
+    hit_claim first[HIT_CLAIMS_MAX];
+    unsigned firsts = 0;
+    assert(hit_payload_decode(small, sizeof(small), first, &firsts) && firsts == 1 && first[0].projectile == 0x9001);
+    assert(hitn_proposal(11 + HIT_WINDOW, small, sizeof(small), &length) && !length && !hitn_queue_count &&
+           hitn_queue_expired == 1); /* seen at 10, one tick too long ago */
     assert(hitn_claims_in == 3);
-    /* A burst of 60 hits in one tick: nothing is dropped, and all 60 leave within the window, the oldest first. The
-     * payload here is all theirs; in a game the player's own record comes first and leaves room for 6 or 7 a tick. */
-    for (unsigned i = 0; i < 60; i++) {
+    /* A burst of 150 hits in one tick, 6 a tick as beside a long order: nothing is dropped, and all leave
+     * within the window, the oldest first. */
+    for (unsigned i = 0; i < 150; i++) {
         hitn_candidate_add(HIT_INCOMING, b1.object, 0xa001 + i, 0x5001, q, 20);
     }
-    assert(hitn_queue_count == 60 && hitn_queue_max == 60 && !hitn_candidates_dropped);
+    assert(hitn_queue_count == 150 && hitn_queue_max == 150 && !hitn_candidates_dropped);
     for (unsigned t = 20, sent = 0; t <= 20 + HIT_WINDOW; t++) {
-        unsigned char burst[1 + HIT_CLAIMS_MAX * HIT_CLAIM_BYTES];
-        const unsigned due = 60 - sent < HIT_CLAIMS_MAX ? 60 - sent : HIT_CLAIMS_MAX;
-        assert(hitn_proposal(t, burst, sizeof(burst), &length) && length == (due ? 1 + due * HIT_CLAIM_BYTES : 0));
+        unsigned char burst[HIT_LOT_BYTES(1, 6)];
+        const unsigned due = 150 - sent < 6 ? 150 - sent : 6;
+        assert(hitn_proposal(t, burst, sizeof(burst), &length) && length == (due ? HIT_LOT_BYTES(1, due) : 0));
         if (due) {
-            assert(burst[0] == due && hit_claim_decode(burst + 1, &first) && first.projectile == 0xa001 + sent);
+            assert(hit_payload_decode(burst, (unsigned)length, first, &firsts) && firsts == due &&
+                   first[0].projectile == 0xa001 + sent);
         }
         sent += due;
     }
@@ -682,7 +754,7 @@ static void test_hit_native(void) {
     hitn_candidates_dropped = 0;
     hitn_claims_in = 1; /* the two queued by hand */
     hitn_proposal(10, payload, sizeof(payload), &length);
-    length = 1 + 2 * HIT_CLAIM_BYTES;
+    length = HIT_LOT_BYTES(2, 2);
     hit_claim decoded[HIT_CLAIMS_MAX];
     unsigned count = 0;
     assert(hit_payload_decode(payload, (unsigned)length, decoded, &count) && count == 2 &&
@@ -734,7 +806,7 @@ static void test_hit_native(void) {
     stale.observe16 = 14;
     stale.projectile = hit_projectile_key(10, 0x7001, 0, 1);
     test_hitn_leave(0xb002); /* b2 */
-    unsigned char single[1 + HIT_CLAIM_BYTES];
+    unsigned char single[HIT_LOT_BYTES(1, 1)];
     assert(hit_payload_encode(&stale, 1, single, sizeof(single)));
     stats.issued = 15;
     assert(hitn_admit(1, single, sizeof(single), 15) && hitn_resolve(15, receipt, sizeof(receipt)) &&
@@ -837,6 +909,7 @@ static void test_hit_native(void) {
     hitn_failures = 0;
     assert(hitn_check());
     test_hitn_through(zone, weapon_npc, own.object, npc.object, stub_target);
+    test_hitn_kept(zone, weapon_npc, weapon_own, own.object, npc.object, stub_target);
     /* A changed call block or handler stops the gate; restore puts the bytes back. */
     char status[2048];
     assert(hitn_status(status, sizeof(status)) && strstr(status, "armed=1 installed=1") &&
@@ -866,6 +939,8 @@ static void test_hit_native(void) {
             hitn_admit_refused = hitn_resolved = hitn_applied = 0;
     hitn_frames = hitn_receipt = hitn_last_tick = hitn_queue_expired = 0;
     hitn_queue_count = 0;
+    hitn_kept_on = 0;
+    hitn_kept = hitn_kept_left_out = 0;
     hitn_find_override = NULL;
     hitn_now_override = 0;
     hitn_word_override = NULL;

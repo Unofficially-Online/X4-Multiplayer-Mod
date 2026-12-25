@@ -316,6 +316,9 @@ x4::c_api! {
         fn slot_dead(slot: c_uint) -> c_int = "pilot_slots[slot - 1].dead != 0";
         fn call_enter(slot: c_uint) -> c_int = "mpp_call_enter(slot)";
         fn call_leave(slot: c_uint) -> c_int = "mpp_call_leave(slot)";
+        fn course_end(slot: c_uint) = "mpp_course_end(slot)";
+        fn one_enter() -> c_uint = "mpp_a1_enter(0)";
+        fn one_leave() = "mpp_a1_leave()";
         fn conversation_owners() -> c_int = "cvo_armed";
         fn owner_may(slot: c_uint) -> c_int = "cvo_may(slot)";
         fn talk_is_free() -> c_int = "cvo_free()";

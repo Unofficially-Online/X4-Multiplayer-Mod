@@ -31,10 +31,11 @@ static prat_compute_fn prat_compute_override; /* tests: in place of X4's compute
 static prat_set_fn prat_set_override; /* tests: in place of X4's SetAttention */
 static volatile LONG64 prat_asked, prat_recomputed;
 static struct {
-    volatile LONG64 all, first;
+    volatile LONG64 all, first, bays;
 } prat_raises;
 #define prat_raised prat_raises.all
 #define prat_raised_first prat_raises.first
+#define prat_raised_bays prat_raises.bays
 
 /* ---- Entries and a player's room ---- */
 
@@ -86,6 +87,10 @@ static unsigned prat_holder(const unsigned char *room) {
     }
     return 0;
 }
+static int prat_is_bay(const unsigned char *room) {
+    uintptr_t vtable = 0;
+    return read_local(room, &vtable, 8) && vtable == (uintptr_t)(X4B(pnat_base, prat_vtables[PRAT_BAY]));
+}
 static int32_t prat_room_attention(void *room) {
     prat_compute_fn original = prat_compute_override;
     if (!original) {
@@ -99,6 +104,9 @@ static int32_t prat_room_attention(void *room) {
             InterlockedIncrement64(&prat_raised);
             if (holder == 1) {
                 InterlockedIncrement64(&prat_raised_first);
+            }
+            if (prat_is_bay((const unsigned char *)room)) {
+                InterlockedIncrement64(&prat_raised_bays);
             }
             return PRAT_INROOM;
         }
@@ -167,6 +175,7 @@ static void prat_reset(void) {
     prat_raised = 0;
     prat_recomputed = 0;
     prat_raised_first = 0;
+    prat_raised_bays = 0;
 }
 
 /* ---- Status ---- */
@@ -186,9 +195,10 @@ static int prat_status(char *out, size_t capacity, int n) {
     } else {
         snprintf(why, sizeof(why), "%s", prat_why);
     }
-    const int more = snprintf(out + n, capacity - (size_t)n, " rat=%d:%lld/%lld/%lld rat_why=%s rat1=%d:%lld",
-                              prat_installed, (long long)prat_asked, (long long)prat_raised,
-                              (long long)prat_recomputed, why, prat_first, (long long)prat_raised_first);
+    const int more = snprintf(out + n, capacity - (size_t)n,
+                              " rat=%d:%lld/%lld/%lld rat_why=%s rat1=%d:%lld ratbay=%lld", prat_installed,
+                              (long long)prat_asked, (long long)prat_raised, (long long)prat_recomputed, why,
+                              prat_first, (long long)prat_raised_first, (long long)prat_raised_bays);
     if (more < 0 || (size_t)(n + more) >= capacity) {
         return 0;
     }

@@ -189,6 +189,7 @@ x4::c_api! {
         fn faction_cell() -> Address = "(unsigned char *)(patk_cell_test ? patk_cell_test() : uitrade_player_faction())";
         fn true_player() -> Address = "(unsigned char *)(patk_true_cell_test ? *patk_true_cell_test() : fpres_true_player())";
         fn slot_faction_c(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
     }
     constants {
         PATK_STOP_REASON = STOP_REASON;

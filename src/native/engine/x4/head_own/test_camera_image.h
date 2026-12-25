@@ -56,6 +56,32 @@ static void test_hown_camera_image(unsigned char *m) {
         hown_blur_why = "-";
     }
 }
+/* The cinematic camera key in the pinned image: the live stream's twin. */
+static void test_hown_activate_image(unsigned char *m) {
+    /* Its player from Universe+0x230 into rdx (add rbx,0x230; mov rdx,[rbx]; test rdx,rdx), rdx untouched up
+     * to the site; the two regions differ only in the register rdx is reloaded from and the call's rel32; the
+     * stream's skip lands on the same instructions past the zoom's call. */
+    assert(!memcmp(X4B(m, 0x9fb714u), "\x48\x81\xc3\x30\x02\x00\x00", 7) &&
+           !memcmp(X4B(m, 0x9fb724u), "\x48\x8b\x13\x48\x85\xd2", 6) &&
+           !memcmp(X4B(m, 0x9fb730u), "\x48\x8b\x05", 3) &&
+           !memcmp(X4B(m, HOWN_ACTIVATE_SITE), "\x48\x8b\x88\xb8\x03\x00\x00", HOWN_TELE_SITE_SIZE) &&
+           !memcmp(X4B(m, HOWN_ACTIVATE_PAST), X4B(m, HOWN_STREAM_PAST), 13));
+    assert(HOWN_ACTIVATE_SIZE == HOWN_STREAM_SIZE &&
+           !memcmp(X4B(m, HOWN_ACTIVATE), X4B(m, HOWN_STREAM), 0x17) && X4B(m, HOWN_ACTIVATE)[0x17] == 0x13 &&
+           X4B(m, HOWN_STREAM)[0x17] == 0x16 &&
+           !memcmp(X4B(m, HOWN_ACTIVATE) + 0x18, X4B(m, HOWN_STREAM) + 0x18, 4));
+    {
+        unsigned char was = X4B(m, HOWN_ACTIVATE_SITE)[2];
+        X4B(m, HOWN_ACTIVATE_SITE)[2] = 0x89;
+        assert(!hown_tele_pins(m));
+        X4B(m, HOWN_ACTIVATE_SITE)[2] = was;
+        was = X4B(m, HOWN_ACTIVATE_CALL)[1];
+        X4B(m, HOWN_ACTIVATE_CALL)[1] ^= 1;
+        assert(!hown_tele_target(m));
+        X4B(m, HOWN_ACTIVATE_CALL)[1] = was;
+        assert(hown_tele_pins(m) && hown_tele_target(m));
+    }
+}
 /* The teleport's two judged sites in the pinned image. */
 static void test_hown_tele_image(unsigned char *m) {
     /* Both pins (the same digests on the hotfix), both calls of the reset, the player in r13 at both
@@ -96,4 +122,5 @@ static void test_hown_tele_image(unsigned char *m) {
         assert(!hown_tele_pins(m));
         X4B(m, HOWN_STREAM_ZOOM_SET)[2] = was;
     }
+    test_hown_activate_image(m);
 }

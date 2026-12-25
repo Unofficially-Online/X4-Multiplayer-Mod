@@ -1377,6 +1377,7 @@ x4::c_api! {
         fn pilot_resolved(s: *const PilotSlot) -> c_int = "s->resolved";
         fn pilot_found(s: *const PilotSlot) -> Address = "s->found";
         fn pilot_object(s: *const PilotSlot) -> Address = "s->object";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn release_body(k: c_uint) -> c_int = "pfbody_release_slot(k)";
         fn body_why() -> CText = "pfbody_why";
         fn release_seat(k: c_uint) -> c_int = "pslot_release(k)";
@@ -1511,6 +1512,8 @@ x4::c_api! {
                     pilot_slots[k - 1].seen = 0)";
         fn air_seat(k: c_uint) -> c_int = "pslot_seat(k)";
         fn air_seat_room(k: c_uint, room: Address) -> c_int = "pslot_seat_room(k, room)";
+        fn given_ship(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
+        fn given_let_go(k: c_uint) -> c_int = "pslot_let_go(k)";
         fn air_seat_why() -> CText = "pslot_why";
         fn air_place(k: c_uint) = "pfbody_place_seat(k)";
         fn air_capturing() -> c_int = "pstk_capturing";

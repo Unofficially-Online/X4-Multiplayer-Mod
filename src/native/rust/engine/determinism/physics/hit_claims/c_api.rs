@@ -233,12 +233,18 @@ x4::c_api! {
             flag(ok)
         };
         fn hit_payload_encode(claims: *const Claim, count: u32, out: *mut u8, capacity: usize) -> usize = {
-            let Some(size) = claims_encode::payload_size(count as usize) else { return 0 };
-            if capacity < size {
+            if count == 0 || count as usize > types::CLAIMS_MAX || capacity == 0 {
                 return 0;
             }
             assert!(!out.is_null() && !claims.is_null(), "hit_payload_encode buffers");
-            claims_encode::payload_encode(slice(claims, count as usize), slice_mut(out, size))
+            claims_encode::payload_encode(slice(claims, count as usize), slice_mut(out, capacity))
+        };
+        fn hit_payload_fit(claims: *const Claim, count: u32, capacity: usize) -> u32 = {
+            if count == 0 {
+                return 0;
+            }
+            assert!(!claims.is_null(), "hit_payload_fit claims");
+            claims_encode::payload_fit(slice(claims, (count as usize).min(types::CLAIMS_MAX)), capacity) as u32
         };
         fn hit_payload_decode(section: *const u8, length: u32, claims: *mut Claim, count: *mut u32) -> c_int = {
             if length == 0 {
@@ -246,7 +252,7 @@ x4::c_api! {
             }
             assert!(!section.is_null(), "hit_payload_decode section");
             let entries = usize::from(get(section));
-            if claims_encode::payload_size(entries) != Some(length as usize) {
+            if !(1..=types::CLAIMS_MAX).contains(&entries) {
                 return 0;
             }
             assert!(!claims.is_null(), "hit_payload_decode claims");
@@ -345,6 +351,12 @@ x4::c_api! {
         HIT_CLAIM_BYTES = types::CLAIM_BYTES;
         HIT_CLAIM_VERSION = types::CLAIM_VERSION;
         HIT_CLAIMS_MAX = types::CLAIMS_MAX;
+        HIT_CLAIMS_OLD_MAX = types::CLAIMS_OLD_MAX;
+        HIT_LOT_VERSION = types::LOT_VERSION;
+        HIT_LOT_HEAD = types::LOT_HEAD;
+        HIT_LOT_TARGET = types::LOT_TARGET;
+        HIT_LOT_CLAIM = types::LOT_CLAIM;
+        HIT_LOT_SPREAD = types::LOT_SPREAD;
         HIT_INCOMING = types::INCOMING;
         HIT_OUTGOING = types::OUTGOING;
         HIT_WINDOW = types::WINDOW_TICKS;

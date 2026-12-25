@@ -3,8 +3,10 @@
 /// Bytes of the motion properties' head a record carries (C's JOIN_BODY_MOTION_BYTES); the process-local indices
 /// after them are not carried.
 pub const MOTION_BYTES: usize = 92;
-/// Bodies an object holds: its two physics records (`which` 0 and 1).
-pub const BODIES_PER_OBJECT: u32 = 2;
+/// Bodies an object holds: its physics records (`which` 0, 1 and 2; 2 is the field of a dock that finds ships beside it).
+pub const BODIES_PER_OBJECT: u32 = 3;
+/// The first two: X4 makes them together, and their numbers have a route of their own.
+pub const BODIES_MADE: u32 = 2;
 
 /// One destructible's physics body as the saver read it (C's join_body_rec, a package record).
 #[repr(C)]
@@ -12,7 +14,7 @@ pub const BODIES_PER_OBJECT: u32 = 2;
 pub struct BodyRecord {
     /// The object's portable ID.
     pub portable: u64,
-    /// The record: 0 or 1.
+    /// The record: 0, 1 or 2.
     pub which: u32,
     /// The record's four flag bytes from its dynamic byte on.
     pub flags: u32,

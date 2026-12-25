@@ -613,7 +613,7 @@ static int lx_join_engine_save(uint64_t tick, const char *folder, const char *na
             memcpy(mine + GATE_TLS_LINUX_RNG, saved_rng, 8);
         }
         *why_out = LX_JOIN_WHY_NOT_POSSIBLE;
-        snprintf(detail, dcap, "is_saving_possible");
+        snprintf(detail, dcap, "is_saving_possible_%u", (unsigned)poss);
         return 0;
     }
 

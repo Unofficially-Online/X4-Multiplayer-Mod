@@ -572,6 +572,7 @@ x4::c_api! {
         fn ship_of(component: Address) -> Address = "pfslot_ship_of(component)";
         fn slot_runtime(k: c_uint) -> u64 = "pslots[k].runtime";
         fn slot_ship(k: c_uint) -> Address = "pslots[k].ship";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn slot_seated(k: c_uint) -> c_int = "(int)pslots[k].seated";
         fn player_one() -> Address = "pslot_p1";
         fn input_slot_count() -> c_uint = "pilot_slot_count";

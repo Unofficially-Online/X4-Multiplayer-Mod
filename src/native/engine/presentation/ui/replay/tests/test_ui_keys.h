@@ -24,6 +24,12 @@ static void test_ui_keys(void) {
     assert(ui_key_state(0xbf) == 0 &&
            test_ui_key_asked == 0); /* another window has the focus: not even asked */
     assert(ui_key_state(0) == -1 && ui_key_state(255) == -1);
+#ifndef X4MP_RUST_UI_KEYS /* the Rust half's own test: x4/src/os.rs */
+    /* Whose a window of a class is. */
+    assert(front_class(L"X4", 2) == FRONT_OTHER_X4 && front_class(L"X4OnlineProgress", 15) == FRONT_LAUNCHER);
+    assert(front_class(L"X4On", 4) == FRONT_OTHER && front_class(L"X", 1) == FRONT_OTHER &&
+           front_class(L"#32769", 6) == FRONT_OTHER && front_class(L"", 0) == FRONT_OTHER);
+#endif
     /* X4's cursor mode set again once the window is back in front (not at the first poll, not while it stays) */
     {
         const LONG64 was = ui_focus_refreshes;

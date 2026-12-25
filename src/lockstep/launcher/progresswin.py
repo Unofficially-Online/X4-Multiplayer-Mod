@@ -525,6 +525,8 @@ def paint_large(c, snap, anim, shown_fraction, width=WIDTH):
         if snap.get('note'):
             y += 6
             y += c.text(PAD, y, inner, snap['note'], 15, WARN, bold=True)
+        if snap.get('ask'):   # one way on for the player (progress.LOAD_HANGS)
+            y = paint_buttons(c, snap, y + 14, inner)
     y += 16
     loads = snap.get('loads') if not failure else None
     steps = list(snap.get('steps') or ())
@@ -587,8 +589,12 @@ CHOOSE_LABEL = 'Choose the X4 folder...'
 
 def failure_buttons(snap):
     """The buttons under a failure (a way on, always): "Choose the X4 folder..." when X4 was not found, "Try again"
-    (the installed X4 Online icon, as a click on it) for X4 Online's own start, and "Close". [(label, action)]."""
+    (the installed X4 Online icon, as a click on it) for X4 Online's own start, and "Close". [(label, action)]. A wait
+    that goes on may have one of its own ('ask': progress.LOAD_HANGS)."""
     failure = snap.get('failure') or {}
+    ask = snap.get('ask')
+    if snap.get('state') == 'active' and isinstance(ask, dict) and ask.get('act') == 'x4_again':
+        return [(str(ask.get('label') or 'Start X4 again'), 'x4_again')]
     if snap.get('state') != 'failed' or not failure:
         return []
     out = []
@@ -1070,6 +1076,14 @@ def keep_for(snap):
         return 900.0
 
 
+def write_answer(file, snap):
+    """The player pressed a wait's own button: <file>.asked names the wait (progress.Feed.load_asked reads it)."""
+    target = Path(str(file) + '.asked')
+    tmp = target.with_name(target.name + '.new')
+    tmp.write_text(str((snap or {}).get('wait') or ''), encoding='utf-8')
+    os.replace(tmp, target)
+
+
 def write_choice(file, folder):
     """The folder the player chose, for X4 Online's next start (launcher game.take_choice checks it and keeps it):
     <the window's folder>/game-choice.json. Only a folder name is written, nothing is started from it."""
@@ -1369,6 +1383,8 @@ class App:
             self.failed_at = None
         if not snap.get('show'):
             return False, False, False
+        if snap.get('ask'):   # it has a button: large, also over an X4 (which stands still then)
+            return True, False, False
         if x4 is not None and snap.get('hide_when_x4'):
             return False, False, False
         return True, x4 is not None, False
@@ -1679,6 +1695,12 @@ class App:
             self.exit_code = 0
             mark_closed(self.file, snap)
             return True
+        if action == 'x4_again':   # the window stays: the launcher says there what happens
+            try:
+                write_answer(self.file, snap)
+            except OSError:
+                pass
+            return False
         if action == 'again':
             if press({'button': {'open': snap.get('again')}}, start=start):
                 self.exit_code = 0

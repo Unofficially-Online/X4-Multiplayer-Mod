@@ -162,6 +162,10 @@ pub fn status(row: &mut Row<'_>) {
         row.i64("deeds1", v(&STATE.counts.notice_deeds1));
     }
     if row.fits() {
+        row.uint("camera", STATE.camera_by.get());
+        row.append_text("/").append_i64(v(&STATE.counts.camera_frames));
+    }
+    if row.fits() {
         row.i64("courses", v(&STATE.counts.active_courses));
     }
     if row.fits() {

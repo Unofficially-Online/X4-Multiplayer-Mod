@@ -193,6 +193,12 @@ pub struct ShpwRecord {
 
 /// Packed controller fields in one LDC record.
 pub const LDC_STATE: usize = 113;
+/// Linear deceleration, and a towed ship.
+pub const LDC_SLOWING: u8 = 0;
+/// Linear velocity.
+pub const LDC_STEADY: u8 = 1;
+/// Linear acceleration.
+pub const LDC_ACCEL: u8 = 2;
 
 /// A BUPD record: a build object's last build update time.
 #[repr(C)]
@@ -204,14 +210,16 @@ pub struct BupdRecord {
     pub last: u64,
 }
 
-/// An LDC record: a drifting object's linear deceleration controller.
+/// An LDC record: the movement controller of an object that flies by a formula.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct LdcRecord {
     /// The object's portable key.
     pub portable: u64,
-    /// The controller's bytes.
+    /// The controller's fields of its kind, from the front; the rest 0.
     pub state: [u8; LDC_STATE],
+    /// Which of X4's controllers (LDC_SLOWING ..).
+    pub kind: u8,
     /// 0 (C's pad).
-    pub pad: [u8; 7],
+    pub pad: [u8; 6],
 }

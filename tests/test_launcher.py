@@ -404,6 +404,45 @@ class Play(unittest.TestCase):
                 self.assertEqual(any('the host left: this PC\'s relay serves the other players' in s for s in said), expect_waits)
                 self.assertIn('NATIVE_GATE HOST_LEFT tick=500', (run_dir / 'desyncs.log').read_text())
 
+    def test_a_hosts_ended_x4_that_nobody_waits_for_does_not_take_the_relay_with_it(self):
+        """25 Dec (p65-apart1, --close-when-over alone, as the test rigs start it): the host's session ended in an X4 that
+        still ran, the launcher called that 'session over' at once, and its relay went before the guest had saved."""
+        class Proc:
+            def __init__(self, pid):
+                self.pid, self.returncode = pid, None
+
+            def poll(self):
+                return None
+
+        for host_left_s, rounds in ((120.0, 4), (0.0, 1)):
+            with self.subTest(host_left_s=host_left_s), tempfile.TemporaryDirectory() as tmp:
+                run_dir, docs = Path(tmp) / 'run', Path(tmp) / 'docs'
+                run_dir.mkdir()
+                pid = profile.PROFILES[0]
+                (docs / str(pid)).mkdir(parents=True)
+                client_log, relay_log = docs / str(pid) / 'x4ls-c1.log', run_dir / 'relay.log'
+                client_log.write_text('')
+                relay_log.write_text('NATIVE_GATE tick=0 failure=none done=False\n')
+                steps = {'n': 0}
+
+                def sleep(_):
+                    steps['n'] += 1
+                    if steps['n'] == 1:
+                        relay_log.write_text(relay_log.read_text() + 'NATIVE_GATE HOST_LEFT tick=500 remaining=2 ends_in_s=120 at=x\n')
+                        client_log.write_text('[=ERROR=] 1.0 [X4LAN] NATIVE_GATE SESSION_ENDED slot=p1 cause=error reason=0 tick=499 text=x\n')
+                    elif steps['n'] == 4:   # the others saved and left
+                        relay_log.write_text(relay_log.read_text() + 'NATIVE_GATE tick=620 failure=adaptive_all_dropped_tick_620 done=False\n')
+                    self.assertLess(steps['n'], 8, 'monitor_play ran past the end')
+                keep = session.time.sleep, profile.documents, session.tile
+                session.time.sleep, profile.documents, session.tile = sleep, (lambda: docs), (lambda *a: 2)
+                try:
+                    o = session.Options(clients=1, overlay=Path(tmp), tick_hz=30, play=True, host_left_s=host_left_s,
+                                        close_when_over=True)
+                    result = session.monitor_play(o, run_dir, Proc(99), [(1, pid, Proc(11))], lambda _: None)
+                finally:
+                    session.time.sleep, profile.documents, session.tile = keep
+                self.assertEqual((result['ended'], steps['n']), ('session over', rounds))
+
     def test_errors_and_exits_are_logged_and_the_session_runs_until_every_window_closed(self):
         class Proc:
             def __init__(self, pid):
@@ -485,6 +524,45 @@ class SessionEndTests(unittest.TestCase):
 
         def poll(self):
             return None if self.alive else self.returncode
+
+    def test_a_joiner_that_looks_for_the_continued_game_is_not_closed_meanwhile(self):
+        """25 Dec: the relay goes while the only X4 here still loads the running game. The page stays open while the launcher
+        looks (without ended_waits, too), and the session ends for the next round once the host's game is there."""
+        from lockstep.launcher import rejoin
+        for answers, ended, again in (([False, True], 'restart after a desync', True), ([], 'session over', False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                run_dir, docs = Path(tmp) / 'run', Path(tmp) / 'docs'
+                run_dir.mkdir()
+                me = profile.PROFILES[0]
+                (docs / str(me)).mkdir(parents=True)
+                clients = [(2, me, self.Proc(11))]
+                path = docs / str(me) / 'x4ls-c2.log'
+                path.write_text('')
+                (run_dir / 'relay.log').write_text('')
+                now, said = [1000.0], []
+                watch = rejoin.Watch('join', run_dir, 0, said.append, clock=lambda now=now: now[0],
+                                     look=lambda answers=answers: bool(answers and answers.pop(0)))
+                rows = ['[X4LAN] NATIVE_GATE BREAKUP_RNG tick=2123 installed=0\n',
+                        '[X4LAN] NATIVE_GATE STOP slot=p2 completed=2123 reason=8\n'
+                        '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p2 cause=stop reason=8 tick=2123 text=The connection was lost.\n']
+
+                def sleep(_, rows=rows, now=now, watch=watch, path=path):
+                    if rows:
+                        path.write_text(path.read_text() + rows.pop(0))
+                    now[0] += 1
+                    self.assertLess(now[0], 1000 + rejoin.LOOK_S + 60, 'the session never ends')
+                    if watch.looking is not None:
+                        watch.looking.join(5)
+                keep = session.time.sleep, profile.documents, session.tile
+                session.time.sleep, profile.documents, session.tile = sleep, (lambda docs=docs: docs), (lambda *a: 2)
+                try:
+                    o = session.Options(clients=2, overlay=Path(tmp), tick_hz=30, play=True, close_when_over=True)
+                    o.rejoin, o.client_hook = watch, watch.client_line
+                    result = session.monitor_play(o, run_dir, None, clients, said.append)
+                finally:
+                    session.time.sleep, profile.documents, session.tile = keep
+                self.assertEqual((result['ended'], 'rejoin' in result), (ended, again), said)
+                self.assertGreaterEqual(now[0] - 1000, rejoin.LOOK_EVERY_S if again else rejoin.LOOK_S)
 
     def run_monitor(self, ended_waits):
         with tempfile.TemporaryDirectory() as tmp:

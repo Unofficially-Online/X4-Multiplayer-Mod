@@ -129,3 +129,46 @@ with goes out as one full part in every step, in runs of up to 25 steps, and is 
 stick and a part of 160 bytes no hit fits, beside one of 128 bytes one, and none while the player fires. A hit waits
 eight steps. Now the fittings leave a step to the hits while some wait, three in a row at most (`ship_fittings`, `tell`).
 No client was out of step; the ship took less damage than X4 gives it. Not played yet.
+
+## 24 Dec: 96 of 2,405 hits in one burst
+
+Two players far apart in a busy save: within the first 1,200 steps 94 to 101 hits on player 1's ship waited at once, and 36,
+36 and 96 of them did nothing (`expired=`), in three games of five with that save; with 51 waiting none was lost. Only 54
+to 63 of one burst went out in the eight steps a hit could wait. In one of the games another 26 were sent late and then
+refused (`distance=`): the rule let a shot be as far from the hit as it flies in the delay, and did not count the steps
+the hit had waited. The clients agreed in all of them.
+
+A hit may now wait 24 steps, which is about 150 of one burst, and its shot may be away by what it flies in the steps the hit
+waited, too. Every client judges by this rule, so clients with the old one must not join. Not played yet.
+Not changed: a shot that has left the game when its hit is judged (`projectile=`, 383 of 3,572 hits in a battle) does
+nothing. The simulation lets a shot fly on through the player's ship until the hit is sent and back, and what it meets then
+ends it.
+
+## 25 Dec: more hits in a message
+
+MEASURED in a busy save without sector sharing: 162 of 2,811 hits on player 1's ship ran out of time in one burst (102 waited
+at once, orders took a part of every message); 0 in three battles. COMPUTED on the hits of that game, with 115 to 140 bytes
+left for them in each message: 70 to 315 lost as it was, 0 to 86 when a hit may wait 24 steps, 0 to 74 with the lots of
+hit_claims.md alone, 0 with both. Not played yet.
+
+## 25 Dec: a shot that touched a player's ship is that hit's alone (kept.h)
+
+A hit on a player's ship counts 5 to 9 steps after its shot touched it (the owner's claim comes round), and only while the shot
+still flies. MEASURED in games without a dropped or expired claim: 11 of 100 hits lost (a battle, a busy save; two players),
+22 and 23 of 100 in two battles joined late, all with the result 'projectile'. Two games with a row per shot (X4MP_HIT_LOG=2) say why:
+- busy save: with 13 of 14 guns every lost shot was older than every shot that counted (lost 28 to 47 steps old, the middle of the
+  others 20): its range was flown and X4 ended it while its hit was on the way;
+- station battle: most guns the same; a few lost shots of 5 to 15 steps, whose guns' other shots counted at up to 29: they met what
+  stood behind the ship (READING);
+- 432 of 451 lost shots (battle) and 72 of 102 (busy save) had touched the ship in the simulation's own ray first.
+Now such a shot gets an end of its own 51 steps after its first touch, by the two calls X4's own setup uses, and meets nothing
+else until then. Every client sees the same touch, so nothing more is told. COMPUTED on those two games: 451 lost hits become 19,
+102 become 30. What stays lost: a touch only the owner sees, at the end of the range. What it costs: fights are harder for the
+players by the hits that were lost, and a shot whose owner saw it miss no longer flies on to something behind the ship.
+X4MP_HIT_KEPT (1), rows kept= and kept_left_out= in HIT_CLAIMS_STATUS; the launcher gives the host's value to all. In C only, as the library
+takes this module. A join forgets the shots' names (join/hits.h) and with them who touched, on every client alike; the new end is X4's
+own event and stays. C test test_hitn_kept. NOT PLAYED.
+51 steps are a claim's longest wait (24), the longest way a session takes (24) and the steps around them. The first form had 32,
+which a full burst on a slow line would have outlived (a second reader's finding). One number for all lines, as the way of now may
+be another in a later step. The steps are as long as the session's speed makes them (gate_step_dt). With X4MP_HIT_THROUGH=2 the
+rule does nothing: there the shot still meets what is behind the ship, and a later end would let it meet more than X4's.

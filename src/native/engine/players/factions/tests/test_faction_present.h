@@ -119,11 +119,20 @@ static unsigned char *tfp_list(unsigned char *list, void *faction, int inline_da
     memcpy(list + 0x18, &size, 8);
     return list;
 }
+static unsigned char *tfp_node(unsigned i);
 static unsigned char *tfp_anchor(void) {
     return tfp_arena + FPRES_ANCHOR;
 }
 static void *volatile *tfp_cell_of(void) {
     return &tfp_cell;
+}
+/* Slot 2's ship once it was given to player 1: found, and its owner is player 1's company. */
+static void *tfp_given_ship(void *map, uint64_t id, unsigned flags) {
+    (void)flags;
+    return map == tfp_arena && id == 77 ? tfp_arena : NULL;
+}
+static void *tfp_given_owner(void *object) {
+    return object == tfp_arena ? tfp_node(0) + FPRES_N_FACTION : NULL;
 }
 static void *tfp_faction_of(unsigned slot) {
     return slot < 4 ? tfp_slot_faction[slot] : NULL;
@@ -396,6 +405,39 @@ static void test_faction_present(void) {
                !uitrade_company_keep(4, "player") && !uitrade_slot_faction(2));
         assert(uitrade_company_keep(2, "x4lan_player2") == 1 && uitrade_slot_faction(2) == tfp_faction(1));
         assert(!uitrade_company_keep(2, "x4lan_player7") && uitrade_slot_faction(2) == tfp_faction(1));
+        /* It is settled then: the ship they gave to player 1 does not make player 1's company theirs (25 Dec). */
+        void *(*const owner_was)(void *) = uitrade_owner_fn;
+        const uirep_fns fn_was = uirep_fn;
+        unsigned char *const base_was = pnat_base;
+        unsigned char *const region = VirtualAlloc(NULL, TEST_PNAT_REGION, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        void *const map = tfp_arena;
+        assert(region);
+        memcpy(region + UIREP_MAP, &map, sizeof(map));
+        pnat_base = region;
+        uirep_fn.find = tfp_given_ship;
+        uitrade_owner_fn = tfp_given_owner;
+        pilot_slots[1].runtime = 77;
+        assert(uitrade_slot_faction(2) == tfp_faction(1));
+        /* Nor is that ship theirs any more for what knows a player by their ship, though they flew no other since; it is
+         * while they sit in it, and in a game of one company (nothing settled) every ship stays as it was. */
+        unsigned char *const object_was = pilot_slots[1].object;
+        pilot_slots[1].object = tfp_arena;
+        uirep_post_ship_test = test_uirep_post_ship;
+        memset(test_uirep_post, 0, sizeof(test_uirep_post));
+        assert(uitrade_ship_given(2, tfp_arena) == 1 && !uirep_other_slot_ship(77, 1));
+        assert(!uitrade_ship_given(1, tfp_arena) && !uitrade_ship_given(0, tfp_arena) && !uitrade_ship_given(2, NULL));
+        test_uirep_post[2] = tfp_arena;
+        assert(!uitrade_ship_given(2, tfp_arena) && uirep_other_slot_ship(77, 1) && !uirep_other_slot_ship(77, 2));
+        test_uirep_post[2] = NULL;
+        assert(uitrade_company_keep(2, "") == 1 && uitrade_slot_faction(2) == tfp_faction(0)); /* a new world */
+        assert(uitrade_company_keep(2, "") == 1);
+        assert(!uitrade_ship_given(2, tfp_arena) && uirep_other_slot_ship(77, 1));
+        uirep_post_ship_test = NULL;
+        pilot_slots[1].object = object_was;
+        uitrade_owner_fn = owner_was;
+        uirep_fn = fn_was;
+        pnat_base = base_was;
+        VirtualFree(region, 0, MEM_RELEASE);
         pilot_slots[1].runtime = runtime_was;
         pilot_slot_count = count_was;
     }

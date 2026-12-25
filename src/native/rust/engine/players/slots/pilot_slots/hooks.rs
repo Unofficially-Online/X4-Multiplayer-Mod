@@ -316,6 +316,21 @@ fn in_mask(k: u32) -> bool {
     (c_api::mask() >> (k - 1)) & 1 != 0
 }
 
+/// The throttles of the save, to the slots whose player is here: nobody is at the controls of a parked slot
+/// (C's pslot_throttles).
+fn throttles(take: u64) {
+    for k in 2..=PLAYER_SLOTS {
+        if c_api::start_throttled(k) != 0
+            && c_api::slot_enrolled(k, take) != 0
+            && c_api::slot_dropped(k, take) == 0
+            && scope_store::throttle_open(k, c_api::start_throttle(k))
+        {
+            c_api::start_throttles_add();
+        }
+        c_api::start_throttle_clear(k);
+    }
+}
+
 /// The take's seats: every present slot of the mask seated, an absent slot's first store made now as the
 /// present ones', then the hooks installed (stage "seated"); false (the slots failed) on any failure.
 pub fn seat_all(take: u64) -> bool {
@@ -324,6 +339,7 @@ pub fn seat_all(take: u64) -> bool {
             return false;
         }
     }
+    throttles(take);
     for k in 2..=PLAYER_SLOTS {
         if c_api::first_stores() == 0 {
             break;

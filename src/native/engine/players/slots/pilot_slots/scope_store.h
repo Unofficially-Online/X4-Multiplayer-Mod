@@ -84,24 +84,57 @@ static uint32_t pslot_bank_fnv(const pslot_slot *s) {
     }
     return 0;
 }
-/* One byte of slot k's stored bank by its RVA, 0 when slot k has no seat or the layout does not hold it. */
-static int pslot_bank_u8(unsigned slot, unsigned rva, unsigned char *out) {
+/* Where a slot's store keeps `bytes` of the image by their RVA, NULL when no region of the layout holds
+ * them. */
+static unsigned char *pslot_stored(pslot_slot *s, unsigned rva, unsigned bytes) {
     unsigned n = 0;
-    if (slot < 2 || slot > PILOT_SLOTS || !pslots[slot].seated) {
-        return 0;
-    }
     for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
         const vpl_region *r = &vpl_regions[i];
         if (r->base != VPL_BASE_IMAGE || !(PSLOT_CLASSES >> r->cls & 1u)) {
             continue;
         }
-        if (r->offset <= rva && rva < r->offset + r->size && n + r->size <= pslots[slot].length) {
-            *out = pslots[slot].store[n + (rva - r->offset)];
-            return 1;
+        if (r->offset <= rva && rva + bytes <= r->offset + r->size && n + r->size <= s->length) {
+            return s->store + n + (rva - r->offset);
         }
         n += r->size;
     }
-    return 0;
+    return NULL;
+}
+/* One byte of slot k's stored bank by its RVA, 0 when slot k has no seat or the layout does not hold it. */
+static int pslot_bank_u8(unsigned slot, unsigned rva, unsigned char *out) {
+    const unsigned char *at = slot >= 2 && slot <= PILOT_SLOTS && pslots[slot].seated
+                                      ? pslot_stored(&pslots[slot], rva, 1)
+                                      : NULL;
+    if (!at) {
+        return 0;
+    }
+    *out = *at;
+    return 1;
+}
+/* How far slot k's throttle is open (its setpoint), 0 when no controller of its flies a ship. */
+static int pslot_throttle(unsigned slot, float *out) {
+    const unsigned char *at = NULL;
+    if (slot >= 2 && slot <= PILOT_SLOTS && pslots[slot].seated && pslots[slot].controller) {
+        at = pslot_stored(&pslots[slot], X4_RVA_PLAYER_INPUT_THROTTLE_SETPOINT, 4);
+    }
+    if (!at) {
+        return 0;
+    }
+    memcpy(out, at, 4);
+    return 1;
+}
+/* Slot k's throttle opened as far as it was at the save, as X4's constructor does for its own player at a
+ * load (0xd83de0): the setpoint, and the bound byte 0, else the next update takes the setpoint from the
+ * ship's speed. */
+static int pslot_throttle_open(unsigned slot, float setpoint) {
+    unsigned char *at = pslot_stored(&pslots[slot], X4_RVA_PLAYER_INPUT_THROTTLE_SETPOINT, 4),
+                  *bound = pslot_stored(&pslots[slot], X4_RVA_PLAYER_CONTROLLER_BANK_BOUND, 1);
+    if (!pslots[slot].controller || !at || !bound) {
+        return 0;
+    }
+    memcpy(at, &setpoint, 4);
+    *bound = 0;
+    return 1;
 }
 static unsigned char *pslot_own_player(unsigned slot) {
     return slot >= 2 && slot <= PILOT_SLOTS ? pslots[slot].player : NULL;

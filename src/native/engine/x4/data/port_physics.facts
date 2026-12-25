@@ -34,6 +34,8 @@ class jolt_body_interface
 pin notify_shape_changed_whole  0x14061e0  len=0x274  in=notify_shape_changed  status=proposed  -- NotifyShapeChanged, whole: the apply calls it with the update flags the gate's hook may raise
 
 class physics_scene
+function end  0xba1d0  pin=0  status=proposed  -- X4's end of a scene: out of the cache's list, its physics system freed, its reference on the anchor zone let go; the caller frees the scene's bytes
+field holder_count  0x38  status=proposed  -- u64: entries of the scene's list of shape holders (+0x30)
 pin step_prepass_whole  0xbdc80  len=0x8ce  in=step_prepass  status=proposed  -- Scene::Step's pre-pass, whole: it applies the ready file requests; the gate repeats it while requests wait
 
 class collision_file_cache
@@ -44,6 +46,8 @@ pin lookup_hit_file  0xb1e22  len=0x4  status=proposed  -- the shape lookup's hi
 pin builder_file_reference  0xc0e17  len=0xa  status=proposed  -- the shape builder's interlocked increment of the reference count (+8) of the file it got
 field lock  0x0  status=proposed  -- the cache's CRITICAL_SECTION: the lookups and the collector enter it around the maps
 field shape_files  0x30  status=proposed  -- the map of cached shape files by asset key (the shape lookup searches it)
+field scenes_lock  0xb0  status=proposed  -- the CRITICAL_SECTION around the list of scenes
+field scenes  0xd8  status=proposed  -- vector of every living scene: begin, end, room
 field mesh_files  0x70  status=proposed  -- the map of cached mesh files by asset key (the mesh lookup searches it)
 
 class collision_description

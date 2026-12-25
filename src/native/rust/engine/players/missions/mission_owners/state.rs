@@ -80,6 +80,8 @@ pub struct Counters {
     pub notice_param: AtomicI64,
     /// Unscoped collections shown on the first player's ticker.
     pub notice_deeds1: AtomicI64,
+    /// Nobody's frames of the live stream's script shown for the streamer.
+    pub camera_frames: AtomicI64,
     /// Forwarded place frames.
     pub place_frames: AtomicI64,
     /// Static cues claimed "once" by a place event.
@@ -158,6 +160,10 @@ pub struct Counters {
     pub a1_outside: AtomicI64,
     /// Changes made inside them.
     pub a1_moved: AtomicI64,
+    /// Messages of the active place withheld from the missions' scripts while a course changed it.
+    pub course_unheard: AtomicI64,
+    /// Courses ended by their player's click on a mission.
+    pub course_ended: AtomicI64,
     /// The scheduler's calls of each kind through the hooks.
     pub sched_calls: [AtomicI64; SCHED_SITES],
     /// Foreign mission completion/failure/aborted HUD banners suppressed (`mpp_remove_notify_held`).
@@ -227,6 +233,8 @@ pub struct State {
     pub notice_scripts: Cell<[usize; NOTICE_SCRIPTS]>,
     /// Scripts found not a notice script (mpp_notice_not).
     pub notice_not: Cell<[usize; NOTICE_SEEN]>,
+    /// Who started the live stream last, 0 nobody yet (mpp_camera_by).
+    pub camera_by: Cell<u32>,
     /// The MPP_NOTICE ring (mpp_notice_rows).
     pub notice_rows: Cell<[NoticeRow; NOTICE_ROWS]>,
     /// Rows written (mpp_notice_rows_written).
@@ -408,6 +416,7 @@ pub static STATE: State = State {
     notice_depth: Cell::new(0),
     notice_scripts: Cell::new([0; NOTICE_SCRIPTS]),
     notice_not: Cell::new([0; NOTICE_SEEN]),
+    camera_by: Cell::new(0),
     notice_rows: Cell::new([NoticeRow::ZERO; NOTICE_ROWS]),
     notice_rows_written: Cell::new(0),
     notice_rows_read: Cell::new(0),
@@ -514,6 +523,7 @@ pub static STATE: State = State {
         notice_scoped: ZERO,
         notice_param: ZERO,
         notice_deeds1: ZERO,
+        camera_frames: ZERO,
         place_frames: ZERO,
         place_claims: ZERO,
         place_released: ZERO,
@@ -553,6 +563,8 @@ pub static STATE: State = State {
         a1_swaps: ZERO,
         a1_outside: ZERO,
         a1_moved: ZERO,
+        course_unheard: ZERO,
+        course_ended: ZERO,
         sched_calls: [ZERO; SCHED_SITES],
         remove_notify_held: ZERO,
     },

@@ -194,6 +194,7 @@ end
 -- Every applied line and tick event (the section's on_entry: inside the step's apply, so only tables here).
 -- restored=true when replaying chat history on a hot-joiner (never re-trigger restart/respawn actions).
 function M.on_entry(e,restored)
+ if e.kind=='home' then return M.seat_home(e) end
  if not restored then
   if e.kind=='me' and type(e.text)=='string' and e.text:sub(1,#M.RESTART_ME)==M.RESTART_ME then M.restart_line(e) end
   if e.kind=='respawn' and M.gate and type(M.gate.pilot_death_respawn)=='function' and type(e.tick)=='number' then
@@ -446,30 +447,137 @@ end
 -- conversation family's own path). The gate reruns its walking refresh once with the count rebuilt from this client's
 -- own slot (gate.pilot_unstuck). Nothing hashed and nothing replayed beyond what the closes and the cancel already
 -- are. One chat line back.
+-- Typed again within UNSTUCK_AGAIN_S (a player on foot in a booth, a hull or a stranger's ship whom no key helps): into the
+-- own ship besides. That is the simulation's: the chat carries the ask (kind 'home'), every client does it at one step.
+local UNSTUCK_AGAIN_S=30
 function M.unstuck(rest)
  if rest~='' then M.notice('Type /unstuck on its own.');return false,'arguments' end
  if not (M.gate and M.gate.pilot_unstuck) then M.notice('Controls reset is unavailable.');return false,'unavailable' end
  M.unstuck_due=true
+ local at=M.unstuck_at
+ if at and (tonumber(M.now()) or 0)-at<=UNSTUCK_AGAIN_S and M.started and not M.ended and M.gate.pilot_seat_home then
+  local ok,why=M.section.say('home',nil,M.name)
+  if ok then M.unstuck_at=nil;M.unstuck_home=true
+  elseif why=='rate' or why=='busy' then M.notice('Slow down: at most '..K.SEND_MAX..' lines in '..K.SEND_WINDOW_S..' seconds.') end
+ end
  return true,'unstuck'
 end
+-- What came of it, for the player who asked (players/slots/lua/pilot_seat_home_lua.h). One who sat all along hears nothing.
+local HOME_WORDS={
+ suit='You are in your spacesuit: /respawn gives you a ship.',
+ dead='You have no ship at the moment.',
+ no_ship='You have no ship of your own to be put into.',
+ taken='Another player is flying your ship.'}
+function M.seat_home(e)
+ local ok,taken,why=pcall(function() return M.gate.pilot_seat_home(e.slot) end)
+ log('CHAT_HOME tick='..tostring(e.tick)..' slot='..tostring(e.slot)..' ok='..tostring(ok)..' taken='..tostring(taken)..' why='..tostring(why))
+ if e.slot~=M.slot or why=='seated' then return end
+ if ok and taken==1 then M.notice(e.slot==1 and "You were put aboard your ship: take the pilot's chair." or 'You were put back into your ship.')
+ else M.notice(ok and HOME_WORDS[why] or 'You could not be put into your ship.') end
+end
 local UNSTUCK_KEEP={TopLevelMenu=true}
+local STOP_SCENE=0xa5   -- X4's key for ending a full-screen scene (Escape while one runs)
+-- What stands between this player and a menu, in one row (25 Dec, a player who could open none until the game was
+-- started again): the menus X4 holds as open, its docked and top level menu, a conversation, and whose full-screen scene
+-- runs. Read only.
+function M.menu_state()
+ local open={}
+ for _,m in ipairs(type(Menus)=='table' and Menus or {}) do
+  if type(m)=='table' and m.shown then
+   open[#open+1]=tostring(m.name)..(m.minimized and ':small' or '')..(type(m.frames)=='table' and next(m.frames)==nil and ':empty' or '')
+  end
+ end
+ local H=type(Helper)=='table' and Helper or {}
+ local f=ffi_lib()
+ local okt,talks=pcall(function() return f.C.IsConversationActive() end)   -- (X4's own menus have declared it)
+ local okf,full=pcall(function() return f.C.IsFullscreenCutsceneActive() end)
+ local g=M.gate or {}
+ local oks,scene=pcall(function() return g.md_fullscreen_owner() end)
+ local okc,cancel=pcall(function() return g.conversation_owner_status():match('cancel=[^ ]+') end)
+ local okk,key=pcall(function() return g.pilot_inputs_status():match(' key=([^ ]+)') end)
+ return 'open='..(#open>0 and table.concat(open,',') or '-')..' docked='..tostring(H.dockedMenu~=nil)..' top='..tostring(H.topLevelMenu~=nil)..
+  ' talks='..tostring(okt and talks)..' full='..tostring(okf and full)..' scene='..tostring(oks and scene or '-')..' '..tostring(okc and cancel or 'cancel=-')
+  ..' step='..tostring(M.section and M.section.applied)..' key='..tostring(okk and key or '-')
+  ..' text='..(M.text_on and 1 or 0)..'@'..tostring(M.text_since or '-')..' front='..tostring(M.FRONT_KINDS[M.front_kind] or '-')
+  ..' views='..X4LAN_VIEW_REST.changes..' waits='..X4LAN_VIEW_REST.waits
+end
 function M.unstuck_run()
  local closed={}
  local H=type(Helper)=='table' and Helper or nil
+ log('MENU_STATE at=unstuck '..M.menu_state())
  for _,m in ipairs(type(Menus)=='table' and Menus or {}) do
   if type(m)=='table' and m.shown and not UNSTUCK_KEEP[m.name] and H and type(H.closeMenu)=='function' then
-   if pcall(H.closeMenu,m,'close') then closed[#closed+1]=tostring(m.name) end
+   if pcall(H.closeMenu,m,'close') then closed[#closed+1]=tostring(m.name)
+   elseif type(H.clearMenu)=='function' then   -- its own close stops with an error: X4's table of it is emptied, so the next opens
+    pcall(H.clearMenu,m)
+    m.shown=nil
+    closed[#closed+1]=tostring(m.name)
+   end
   end
  end
+ -- a full-screen scene on this screen ends as by Escape (the key rides the stock record: every PC at one step); another
+ -- player's scene is not on this screen, and the key then does nothing (players' own keys: md_fullscreen)
+ local okf,full=pcall(function() return ffi_lib().C.IsFullscreenCutsceneActive() end)
+ local oks,scene=pcall(function() return tonumber(M.gate.md_fullscreen_owner()) or 0 end)
+ local scened=false
+ if okf and full==true and (not oks or scene==0 or scene==M.slot) and type(M.gate.pilot_stock_local)=='function' then
+  local okk,done=pcall(M.gate.pilot_stock_local,'action',STOP_SCENE,0)
+  scened=okk and done==1
+ end
+ if M.text_on then M.text_mode_off('unstuck') end
  local info=M.gate.pilot_unstuck()
  local ended=false
  if type(info)=='string' and info:match('choices=1') and type(CancelConversation)=='function' then ended=pcall(CancelConversation) end
- log('UNSTUCK frame='..M.frames..' closed='..(#closed>0 and table.concat(closed,',') or '-')..' conversation='..tostring(ended)..' '..tostring(info))
+ log('UNSTUCK frame='..M.frames..' closed='..(#closed>0 and table.concat(closed,',') or '-')..' conversation='..tostring(ended)..' '..tostring(info)..' scene='..tostring(scened))
  local parts={}
  if #closed>0 then parts[#parts+1]='closed '..table.concat(closed,', ') end
+ if scened then parts[#parts+1]='ended the scene' end
  if ended then parts[#parts+1]='ended the conversation' end
  M.notice('Controls reset.'..(#parts>0 and (' ('..table.concat(parts,'; ')..')') or ''))
+ local asked=M.unstuck_home
+ M.unstuck_home=nil
+ if not asked and M.started and not M.ended and M.gate.pilot_seat_home then
+  M.unstuck_at=tonumber(M.now()) or 0
+  if type(info)=='string' and info:match('walks=1') then
+   M.notice('Still stuck? Type /unstuck once more and you are put into your ship.')
+  end
+ end
  return closed,ended,info
+end
+-- /report [what happened]: the page's Send report without a menu (25 Dec: a player whose menus did not open could send
+-- none from inside the game). The request, the words and the code are the page's (X4LAN_REPORT_UI, the probe); the row
+-- MENU_STATE goes first, so the report says what held the menus. The answer comes as one line (M.report_answer).
+function M.report(rest)
+ local ui=X4LAN_REPORT_UI
+ if type(ui)~='table' or type(ui.send)~='function' then M.notice('A report cannot be sent from the chat here.');return false,'unavailable' end
+ log('MENU_STATE at=report '..M.menu_state())
+ if M.report_state=='sending' then
+  M.notice('Another report is still being sent: type /report again when it has gone out.');return false,'busy'
+ end
+ local ok,done=pcall(ui.send,rest or '')
+ if not ok or not done then M.notice('The report could not be asked for.');return false,'report' end
+ M.report_asked={code=M.report_code}
+ M.notice('A problem report is being made and sent...')
+ return true,'report'
+end
+-- The launcher's word on a report asked for here: once, when it is sent, kept, saved or failed.
+function M.report_answer(state)
+ local r=type(state.report)=='table' and state.report or nil
+ local asked=M.report_asked
+ M.report_state=r and r.state
+ if r and r.state~='sending' then M.report_code=r.code end
+ if not asked or not r then return end
+ if r.state=='sending' then asked.seen=true;return end
+ if not asked.seen and r.code==asked.code then return end   -- the word on an earlier report still
+ local ui=X4LAN_MP_UI
+ local title,text
+ if type(ui)=='table' and type(ui.report_words)=='function' then title,text=ui.report_words(r) end
+ if not title then   -- without the page's words
+  title=r.state=='sent' and 'Report '..tostring(r.code)..' sent.' or r.state=='failed' and 'No report was made.' or 'The report is kept on this PC.'
+  text=r.why or ''
+ end
+ M.report_asked=nil
+ M.notice(title..(r.state=='sent' and ' Tell the developers this code.' or ' '..tostring(text)))
 end
 -- Every frame: this client's own menu count to the gate (the chat box counts as one), its K1_FP_STALE rows to the log,
 -- and a due /unstuck once the box is closed.
@@ -543,6 +651,7 @@ function M.submit(text)
  if command=='nametags' or command=='nametag' then return M.nametags(rest) end
  if command=='resync' then return M.resync(rest) end
  if command=='unstuck' then return M.unstuck(rest) end
+ if command=='report' then return M.report(rest) end
  if command=='respawn' or command=='suicide' then return M.respawn(rest) end
  if command=='restart' then return M.restart(rest) end
  if command=='talk' or command=='transporter' then
@@ -554,7 +663,7 @@ function M.submit(text)
  -- a test session's test missions (tools/dev/native_gate_test_missions.lua; absent in a player's session)
  if (command=='testmission' or command=='tm') and X4LAN_TEST_MISSIONS and X4LAN_TEST_MISSIONS.chat then return X4LAN_TEST_MISSIONS.chat(rest,M) end
  if command=='help' or command=='?' or command=='' then
-  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /chatkey <key>, /nametags [on|off|map], /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys stop moving you, /resync (host: save & restart), /restart (-1, -2: earlier save).')
+  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /chatkey <key>, /nametags [on|off|map], /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys or menus stop (twice: your ship), /report <what happened>, /resync (host: save & restart), /restart (-1, -2: earlier save).')
   return true,'help'
  end
  M.notice('Unknown command /'..command..'. Try /help.')
@@ -674,14 +783,57 @@ local function layer_owner()
  end
  return 'none'
 end
+-- X4 keeps two sets of ready-made menu parts, the full one (21 tables) and a small one for its top bar alone, and gives a
+-- closed frame's tables back to the set in use at that moment. A frame of ours that asked for the small set and stayed
+-- behind while X4's map closed changed the set in that very picture: the map's tables went into the small one for as long
+-- as X4 ran, and after four maps no menu was whole ('Already displaying 21 tables', 0.29.1 and 0.29.2). Three rules for
+-- every frame of ours (this box, the name tags, the sync view), all three needed:
+--   * none asks for the small set;
+--   * one comes or goes only after REST pictures in which X4 opened, closed or drew again no menu of its own. One that is
+--     up may be drawn again at any time, and X4's need of the place goes first (at_once);
+--   * one of ours at a time: the next waits REST pictures again.
+X4LAN_VIEW_REST=X4LAN_VIEW_REST or {REST=4,changes=0,waits=0,seen={},ours={[M.MENU_NAME]=true,X4LanNametags=true,X4LanSyncView=true}}
+-- Every road by which a menu comes, goes or is drawn again counts; ours drawn again does not.
+function X4LAN_VIEW_REST.watch()
+ local all=X4LAN_VIEW_REST
+ if type(View)~='table' or type(View.menus)~='table' or all.watched==View then return end
+ all.watched=View
+ for _,road in ipairs({'registerMenu','unregisterMenu','clearMenus','minimizeMenu','restoreMenu'}) do
+  local stock=View[road]
+  if type(stock)=='function' then
+   View[road]=function(id,...)
+    local again=false
+    if road=='registerMenu' then
+     for _,v in ipairs(View.menus) do again=again or v.id==id and all.ours[v.name] and v.name==select(5,...) end
+    end
+    if not again then all.changes=all.changes+1 end
+    return stock(id,...)
+   end
+  end
+ end
+end
+-- Each of the three says once a picture that it is at work; free: now one of its frames may come or go.
+function X4LAN_VIEW_REST.picture(who)
+ local all=X4LAN_VIEW_REST
+ all.watch()
+ local s=all.seen[who]
+ if s and s.changes==all.changes then s.at=s.at+1 else all.seen[who]={changes=all.changes,at=0} end
+end
+function X4LAN_VIEW_REST.free(who)
+ local all=X4LAN_VIEW_REST
+ local s=all.seen[who]
+ if all.REST==0 or not s or not all.watched or s.changes==all.changes and s.at>=all.REST then return true end
+ all.waits=all.waits+1   -- one of ours waits (row MENU_STATE)
+ return false
+end
 local function room()
  if type(View)~='table' or not View.currentFrames or not View.maxFrames then return true end
  return layer_owner()=='ours' or View.currentFrames+1<=View.maxFrames
 end
-local function chat_frame(m,open,small,l)
+local function chat_frame(m,open,l)
  if m.frames and m.frames[M.LAYER] then Helper.clearDataForRefresh(m,M.LAYER) end
  return Helper.createFrameHandle(m,{layer=M.LAYER,x=l.x,y=0,width=l.width,height=l.bottom,standardButtons={},
-  startAnimation=false,blurBackground=false,playerControls=not open,useMiniWidgetSystem=small,keepHUDVisible=true,
+  startAnimation=false,blurBackground=false,playerControls=not open,useMiniWidgetSystem=false,keepHUDVisible=true,
   keepCrosshairVisible=not open,enableDefaultInteractions=open,closeOnUnhandledClick=false,viewHelperType=M.VIEW_TYPE})
 end
 -- The frame as high as its tables (X4 knows a table's height before it is shown), its bottom where the box sits.
@@ -702,7 +854,7 @@ local function build(mode,row_count,l)
  local count=open and M.LINES_OPEN or math.max(1,math.min(M.LINES,row_count or M.LINES))
  l=l or M.layout()
  local width,pad_x,pad_y=l.width,l.pad_x,l.pad_y
- local frame=chat_frame(m,open,false,l)   -- never the small pool: it has 2 rows, a third line stood below them unseen on foot
+ local frame=chat_frame(m,open,l)
  frame:setBackground('solid',{color=open and (Color and Color.chat_background or nil) or color('chat_background',M.HUD_BG_ALPHA)})
  local inner=width-2*pad_x
  local lines=frame:addTable(1,{tabOrder=0,x=pad_x,y=pad_y,width=inner,highlightMode='off',reserveScrollBar=false,borderEnabled=false})
@@ -736,6 +888,7 @@ local function build(mode,row_count,l)
 end
 function M.display(mode,row_count,l)
  if layer_owner()=='other' or not room() then return false end   -- another menu's frame on our layer, or a full view
+ if layer_owner()=='none' and not X4LAN_VIEW_REST.free('chat') then return false end
  if (M.failures or 0)>=3 and (M.frames or 0)<(M.retry_at or 0) then return false end
  local ok,count=pcall(build,mode,row_count,l)
  if ok and layer_owner()=='none' then ok,count=false,'the view helper did not take the frame' end   -- Helper refused it (its row)
@@ -763,10 +916,13 @@ function M.said_shown(mode,count)
    (g and string.format(' x=%d y=%d w=%d h=%d',g.x,g.y,g.width,g.height) or ''))
  end
 end
-function M.hide()
+-- False: not now (X4LAN_VIEW_REST), nothing is changed, the next picture asks again. at_once: X4 needs the place.
+function M.hide(at_once)
+ if not at_once and layer_owner()=='ours' and not X4LAN_VIEW_REST.free('chat') then return false end
  if M.way=='own' then M.own.hide() end
  if M.shown and M.menu and layer_owner()=='ours' then pcall(Helper.clearFrame,M.menu,M.LAYER) end
  M.gone()
+ return true
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -777,13 +933,12 @@ end
 -- anything else. X4 walks the whole pool that is on, in every step. A chat frame beside the top bar is a second menu, so
 -- it turned the full pool on, whatever it held. Here the lines are cells cloned from the small pool's own cell, placed
 -- where the frame's rows are, over one more cell that is the box's background, and written only when something changes.
--- While the full pool is on anyway (a menu, a help box, the edit box) the lines are the frame, as before. On foot no menu
--- is in the view, and X4 does not draw the panel at all then: an empty frame of ours in the small pool holds it open while
--- lines are up, as X4's help hints do. Any error or a panel that is not as expected: the frame again for the rest of the
--- session (row CHAT_OWN_LINES off).
+-- While the full pool is on anyway (a menu, a help box, the edit box) the lines are the frame, as before, and on foot too:
+-- no menu is in the view then, and X4 does not draw the panel at all (until 0.29.2 an empty frame of ours in the small pool
+-- held it open, which cost X4's menus their tables: X4LAN_VIEW_REST). Any error or a panel that is not as expected: the
+-- frame again for the rest of the session (row CHAT_OWN_LINES off).
 M.own={cells={},wrote={},misses=0}
 M.OWN_MISSES=120            -- frames the small pool may stay off while the view says it is on (a view that opens or closes)
-M.CARRY_FRAMES=30           -- between two tries of the empty frame on foot
 M.NATIVE_WIDTH=880          -- X4's native width of a presentation: a text's box width is given in it
 local function own_off(why)
  M.own.off=true
@@ -904,34 +1059,17 @@ local function own_write(pool_off)
  end
  own.again=nil
 end
--- The empty frame that holds the panel open on foot: one row of one cell without a text.
-local function carry(l)
- local own=M.own
- if layer_owner()~='none' or M.frames<(own.carry_at or 0) or not room() then return end
- own.carry_at=M.frames+M.CARRY_FRAMES
- local frame=chat_frame(menu(),false,true,l)
- local rows=frame:addTable(1,{tabOrder=0,x=l.pad_x,y=l.pad_y,width=l.width-2*l.pad_x,highlightMode='off',
-  reserveScrollBar=false,borderEnabled=false})
- rows:addRow(false,{})[1]:createText('',{font=M.FONT,fontsize=M.FONTSIZE,minRowHeight=M.ROW_HEIGHT})
- put_up(frame,l.pad_y+rows:getVisibleHeight(),l)
-end
-local function carry_no_more()
- M.own.carry_at=nil
- if M.menu and layer_owner()=='ours' then Helper.clearFrame(M.menu,M.LAYER) end
-end
 -- 'own' while the lines can stand without a frame, else 'frame'.
 function M.own.way()
  local own=M.own
  if own.no or own.off then return 'frame' end
- local p=pool()
- if p=='full' or type(Helper)~='table' or not own_scene() then return 'frame' end
- return 'own',p
+ if pool()~='small' or type(Helper)~='table' or not own_scene() then return 'frame' end
+ return 'own'
 end
 -- One frame with lines up: true, or false when the frame has to take over.
-function M.own.draw(p,rows,l)
+function M.own.draw(rows,l)
  local own=M.own
  local ok,err=pcall(function()
-  if p=='none' then carry(l) else carry_no_more() end
   local on=own_on()
   own.misses=on and 0 or own.misses+1
   if on and not own.was_on then own.again=true end
@@ -947,7 +1085,7 @@ function M.own.hide()
  if not own.root then return end
  local shown=M.shown
  M.shown=nil
- local ok,err=pcall(function() local off=not own_on();own_back(false,off);own_write(off);carry_no_more() end)
+ local ok,err=pcall(function() local off=not own_on();own_back(false,off);own_write(off) end)
  own.was_on,own.misses=nil,0
  M.shown=shown
  if not ok then own_off(err) end
@@ -1272,7 +1410,7 @@ local function watch_view()
    for _,v in ipairs(View.menus or {}) do if v.id==id then replaced=v.numframes or 0 end end
    if n+View.currentFrames-replaced>View.maxFrames then
     log('CHAT_YIELD view='..tostring(id)..' frames='..n)
-    M.hide()
+    M.hide(true)
    end
   end
   return stock(id,kind,callback,clear,descriptors,name,properties)
@@ -1479,7 +1617,12 @@ function M.poll_lobby()
  for k in pairs(now) do M.left[k]=nil end
  M.lobby_slots=now
  M.report_news(state)
+ M.report_answer(state)
  M.resync_news(state)
+ -- a save this PC's disk did not take (saves.py: state.save_notice): one line; told again only after it was over
+ local words=type(state.save_notice)=='string' and state.save_notice~='' and state.save_notice or nil
+ if words and not M.save_told then M.urgent('save',words) end
+ M.save_told=words~=nil
 end
 -- The restart after a desync (docs/NETPLAY.md "Restart after a desync"): the launcher's resync news in the chat once per
 -- kind (state.resync.news: 'back' in the continued game, after the restart).
@@ -1813,11 +1956,54 @@ end
 
 -- This window not the active one (7 Dec hand test: a load that ended with another window in front; X4 reads no keys and
 -- sets up no mouse capture for it): a notice on this client after 5 s away, at most every 2 minutes (gate.ui_foreground).
+-- A change of the kind of window in front is one row for the reports (never its title or program): FRONT_WINDOW.
 M.AWAY_S,M.AWAY_REPEAT_S=5,120
+M.FRONT_KINDS={[0]='own','x4','launcher','none','other'}
+M.FRONT_ROWS=400     -- at most this many rows a game
+-- X4's text mode: a text field has the keyboard, and X4 drops nearly every other key. A change is one row TEXT_MODE. With no
+-- menu open and the chat's box closed no field can be active: a mode still on then for 2 s is switched off (X4 does that
+-- itself when a view closes; a load with a field active is a way it does not), each time a little later.
+M.TEXT_STUCK_S=2
+local MODE_OFF='void DeactivateDirectInput(void);'
+function M.text_mode_off(why)
+ local f=ffi_lib()
+ if not f then return false end
+ pcall(f.cdef,MODE_OFF)
+ local ok=pcall(function() f.C.DeactivateDirectInput() end)
+ M.text_offs=(M.text_offs or 0)+1
+ log('TEXT_MODE_OFF step='..tostring(M.section and M.section.applied)..' why='..why..' ok='..tostring(ok)..' count='..M.text_offs)
+ return ok
+end
+function M.note_text(on)
+ if type(on)~='number' then return end
+ on=on~=0
+ if on~=(M.text_on==true) then
+  M.text_on=on;M.text_since=M.section and M.section.applied;M.text_changes=(M.text_changes or 0)+1
+  if M.text_changes<=M.FRONT_ROWS then
+   log('TEXT_MODE step='..tostring(M.text_since)..' on='..(on and 1 or 0)..' chat='..tostring(M.input~=nil and M.input~=false)
+    ..' field='..tostring(M.typing_elsewhere==true)..' changes='..M.text_changes)
+  end
+ end
+ if not on or M.input or a_menu_open() then M.text_alone=nil;return end
+ M.text_alone=M.text_alone or M.now()
+ if M.now()-M.text_alone>=M.TEXT_STUCK_S*math.max(1,M.text_offs or 0) then M.text_alone=nil;M.text_mode_off('no_menu') end
+end
+function M.note_front(kind)
+ if type(kind)~='number' or kind==M.front_kind then return end
+ M.front_kind=kind;M.front_changes=(M.front_changes or 0)+1
+ if M.front_changes<=M.FRONT_ROWS then
+  log('FRONT_WINDOW step='..tostring(M.section and M.section.applied)..' kind='..(M.FRONT_KINDS[kind] or tostring(kind))
+   ..' changes='..M.front_changes)
+ end
+end
 function M.poll_foreground()
- if M.frames%30~=0 or not M.gate or type(M.gate.ui_foreground)~='function' then return end
- local ok,v=pcall(M.gate.ui_foreground)
+ if M.frames%5~=0 or not M.gate or type(M.gate.ui_foreground)~='function' then return end
+ local ok,v,kind,text=pcall(M.gate.ui_foreground)
  if not ok then return end
+ M.note_front(kind)
+ M.note_text(text)
+ if M.frames%1800==0 then log('MENU_STATE at=minute '..M.menu_state()) end
+ if M.frames%30~=0 then return end
  local t=M.now()
  if v==1 then M.away_since=nil;return end
  M.away_since=M.away_since or t
@@ -1849,6 +2035,7 @@ end
 function M.update()
  if not M.started then return end
  M.frames=M.frames+1
+ X4LAN_VIEW_REST.picture('chat')
  if not in_game() then
   if M.input then M.close_input('startmenu') end
   if M.shown then M.hide() end
@@ -1881,8 +2068,8 @@ function M.update()
   M.changed=false
   return
  end
- local way,small='frame',nil
- if want=='hud' then way,small=M.own.way() end
+ local way='frame'
+ if want=='hud' then way=M.own.way() end
  local l=M.layout()
  local rows,visible=view_rows(t,want=='input' and M.LINES_OPEN or M.LINES,want~='input',l)
  M.rows=rows
@@ -1891,16 +2078,16 @@ function M.update()
  for i,r in ipairs(M.rows) do sig[i]=r and (tostring(r.pieces)..'@'..r.alpha) or '-' end
  sig=table.concat(sig,'|')
  if way=='own' then
-  if M.shown and M.way~='own' then M.hide() end
+  if M.shown and M.way~='own' and not M.hide() then return end
   local first=not M.shown
   if first then M.shown,M.way='hud','own' end
-  if not M.own.draw(small,want_rows,l) then M.hide()   -- the frame takes over at the next update
+  if not M.own.draw(want_rows,l) then M.hide()   -- the frame takes over at the next update
   elseif first then M.said_shown('hud',want_rows) end
   M.sig=sig
   M.changed=false
   return
  end
- if M.way=='own' then M.hide() end
+ if M.way=='own' and not M.hide() then return end
  local need_rebuild=want~=M.shown
  if not need_rebuild and want=='hud' then
   if want_rows~=M.shown_rows or l.width~=M.shown_width or math.abs(l.bottom-(M.shown_bottom or l.bottom))>=4 then

@@ -138,11 +138,8 @@ fn leave_first(tick: u64) -> bool {
 /// Save the cause ship before any release can fail, then record death and a possible suit request.
 pub fn die(k: u32, tick: u64) -> bool {
     let slot = c_api::pilot(k);
-    let in_suit_now = if k == 1 {
-        c_api::in_suit() != 0
-    } else {
-        c_api::slot_out(k) == 2 || c_api::slot_in_suit(k) != 0
-    };
+    let in_suit_now =
+        if k == 1 { c_api::in_suit() != 0 } else { c_api::slot_out(k) == 2 || c_api::slot_in_suit(k) != 0 };
     let skip_stay = should_skip_stay(in_suit_now, c_api::slot_no_stay(k) != 0);
     c_api::cause_ship_set(k, c_api::slot_runtime(k));
     if k == 1 {
@@ -199,8 +196,25 @@ pub fn off_seat(k: u32, controller: *const u8) -> bool {
     c_api::seated(k) != 0 && c_api::walking(k) != 0
 }
 
-/// A lost asset leaves the first player walking. Other players need a new seat but no death count; with the
-/// stay bit they go into a suit at the place of the loss, as a death's.
+/// A walking slot lets go of its parked ship and stays where it stands: a walker without a ship. False and
+/// nothing changed when it stands in that ship.
+pub fn walks_on(k: u32, slot: *mut PilotSlot) -> bool {
+    let ship = c_api::seat_ship(k);
+    if c_api::walking(k) == 0
+        || ship.is_null()
+        || c_api::air_under(c_api::place_at(k), ship) != 0
+        || c_api::given_let_go(k) == 0
+    {
+        return false;
+    }
+    end_fire(slot, k); // the triggers it held on that ship's guns
+    c_api::air_clear_slot(k);
+    c_api::air_frame_off(k);
+    true
+}
+
+/// A lost asset leaves a player who stands somewhere else walking. A player from 2 on who stands in it needs a
+/// new seat but no death count; with the stay bit they go into a suit at the place of the loss, as a death's.
 pub fn lose(k: u32, tick: u64) -> bool {
     let slot = c_api::pilot(k);
     c_api::cause_ship_set(k, c_api::slot_runtime(k));
@@ -209,6 +223,12 @@ pub fn lose(k: u32, tick: u64) -> bool {
     event(CText::of(c"lost"), k);
     if k == 1 {
         c_api::native_ship_set(Address::NULL);
+        return true;
+    }
+    // It stands somewhere else: it walks on as X4's player does, unless its place goes in the same step.
+    if walks_on(k, slot) && c_api::slot_ship_dying(k) == 0 {
+        c_api::slot_lost_clear(k);
+        event(CText::of(c"walkson"), k);
         return true;
     }
     c_api::foot_lose(k);

@@ -57,6 +57,7 @@
 #define HOWN_EXT_STUB 0x140u /* the slot-114 sites' stubs, one each, HOWN_EXT_STUB_STEP apart */
 #define HOWN_EXT_STUB_STEP 0x40u
 #define HOWN_EXT_STUB_SIZE 62u
+#define HOWN_EXT_LOADS 2u /* slot 114's sites, after the HOWN_TELE_CALLS resets */
 /* The live stream's UI call (0x9fb870, replayed on every client for the streamer: the scope's player, read
  * from Universe+0x230, in rdx) runs this client's UI controller and, for a zoom not 1, resets this client's
  * camera zoom (0x71b0b0). The controller's load is judged: a foreign streamer sets its zoom to 1 as X4 does,
@@ -72,5 +73,16 @@
 #define HOWN_STREAM_RESUME_SKIP (HOWN_STREAM_PAST - (HOWN_STREAM_SITE + 5u)) /* from the site's return */
 #define HOWN_STREAM_STUB 0x1c0u
 #define HOWN_STREAM_STUB_SIZE 77u
-#define HOWN_TELE_SITES 5u /* the handler's, the stand-up's, slot 114's two camera loads, the live stream's */
+/* The cinematic camera key's UI call (0x9fb6e0, replayed on every client for the player who pressed it) is
+ * the live stream's twin from the controller's load to the zoom's call: the same load, the player in rdx,
+ * the same zoom, the same distance to the code past it. A second copy of its stub judges it. */
+#define HOWN_ACTIVATE 0x9fb737u /* mov rcx,[rax+0x3b8] up to the zoom's call: same in both builds */
+#define HOWN_ACTIVATE_SIZE 0x20u
+#define HOWN_ACTIVATE_SHA "5acf83fcee3468a162f1148a36827e2e0eaa96d07ec26dd3245a928d8613c817"
+#define HOWN_ACTIVATE_SITE 0x9fb737u /* rdx = the key's player (mov rdx,[rbx] at 0x9fb724) */
+#define HOWN_ACTIVATE_CALL 0x9fb752u /* call 0x71b0b0 (mov rcx,rdx before it) */
+#define HOWN_ACTIVATE_PAST 0x9fb757u /* past the zoom's call: the scripts' signal */
+#define HOWN_ACTIVATE_STUB 0x210u /* HOWN_STREAM_STUB_SIZE bytes */
+/* The handler's, the stand-up's, slot 114's two camera loads, the live stream's, the cinematic key's. */
+#define HOWN_TELE_SITES 6u
 #define HOWN_TELE_OFF 4 /* gate.head_own's mode + 4: every site stays X4's (native_gate_head_own_teleport) */

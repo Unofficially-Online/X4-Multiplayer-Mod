@@ -51,6 +51,9 @@ static void md_timed_run(uintptr_t back, script_rng_event_fn original, uint64_t 
         return;
     }
     InterlockedIncrement64(&md_timed_calls[i]);
+    if (md_timed_source[i] == SR_RAISE && md_timed_silent(cue)) {
+        return; /* one client's own course: the missions' scripts do not hear of it */
+    }
     script_rng_event_run(md_timed_source[i], original, rng, cue, NULL, NULL, NULL);
 }
 /* noinline: the return address is the native caller's (the thunk jumps). */

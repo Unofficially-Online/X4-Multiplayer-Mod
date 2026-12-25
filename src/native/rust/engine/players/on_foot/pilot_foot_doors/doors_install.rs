@@ -34,6 +34,7 @@ fn pinned(head: &[u8; HEAD_BYTES]) -> bool {
 pub fn install(on: bool) {
     if !on {
         c_api::install_locks(0);
+        c_api::install_nobody(0);
     }
     let head = c_api::entry_head();
     if on && c_api::installed() == 0 {
@@ -66,6 +67,7 @@ pub fn install(on: bool) {
         }
         c_api::set_installed(1);
         c_api::install_locks(1);
+        c_api::install_nobody(1);
     } else if !on
         && c_api::installed() != 0
         && patch::swap_block(c_api::pnat_base(), ENTRY, &STATE.patched.get(), &head)

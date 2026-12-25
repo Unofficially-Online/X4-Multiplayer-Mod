@@ -215,6 +215,42 @@ static void test_tempzone_order_linux(void) {
     ttz_result_find = (int64_t)&ttz_existing;
     ttz_request(TZ_SWITCH_FIND, sector_b, nearby, 0);
     assert(tz_finds == 2 && tz_misses == 1 && tz_noted == 1);
+    /* 'near' (native_gate_tempzone_near), off and on: a ship thrown out of its sector, or at a place that is no
+     * number, asks over the middle at every request site; any other place, and other code's, stays as it is. */
+    {
+        const float far_at[5][4] = {{2e9f, 0, 0, 0}, {0, -3e25f, 0, 0}, {0, 0, INFINITY, 0}, {NAN, 0, 0, 0}, {0, NAN, 1, 0}};
+        const float in_at[2][4] = {{TZ_NEAR_LIMIT, 0, -TZ_NEAR_LIMIT, 0}, {4e5f, -7, 0, 0}};
+        const float over[4] = {0, TZ_NEAR_HEIGHT, 0, 0};
+        const uint32_t sites[2] = {TZ_PATH_FIND, TZ_SWITCH_FIND};
+        const LONG64 finds = tz_finds;
+        ttz_request(TZ_PATH_FIND, sector_a, far_at[0], 0);
+        assert(!memcmp(ttz_position_seen, far_at[0], 16) && !tz_near_asks);
+        assert(!tz_near_arm()); /* not on the UI thread, not after the first frame, not without 'order' */
+        const uint32_t saved_ui_thread = ui_thread;
+        ui_thread = self;
+        assert(!tz_near_arm());
+        stats.issued = 0;
+        tz_mode = TZ_OBSERVE;
+        assert(!tz_near_arm());
+        tz_mode = TZ_ORDER;
+        assert(tz_near_arm() == 1 && tz_near_arm() == 1 && tz_near);
+        ui_thread = saved_ui_thread;
+        stats.issued = 1989;
+        for (unsigned i = 0; i < 10; i++) {
+            ttz_request(sites[i % 2], sector_a, far_at[i / 2], 0);
+            assert(!memcmp(ttz_position_seen, over, 16) && tz_near_asks == (LONG64)i + 1);
+        }
+        for (unsigned i = 0; i < 4; i++) {
+            ttz_request(sites[i % 2], sector_a, in_at[i / 2], 0);
+            assert(!memcmp(ttz_position_seen, in_at[i / 2], 16) && tz_near_asks == 10);
+        }
+        ttz_request((uint32_t)other_site, sector_a, far_at[0], 0);
+        assert(!memcmp(ttz_position_seen, far_at[0], 16) && tz_near_asks == 10 && tz_noted == 1);
+        tz_near = 0;
+        tz_near_asks = 0;
+        tz_finds = finds;
+        ttz_zone(&ttz_existing, 0x77001, 1);
+    }
     /* The region caller: its create=1 counted as other, its lookups not; a made zone also logged. */
     ttz_result_find = 0;
     ttz_request((uint32_t)other_site, sector_b, nearby, 1);

@@ -4,6 +4,7 @@
 _Static_assert(__builtin_types_compatible_p(__typeof__(tq_reset), void (void)), "c_api.rs function tq_reset: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_reset), void (void)), "c_api.rs function tp_reset: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tq_objects), unsigned (unsigned char *network, unsigned char **out, unsigned cap)), "c_api.rs function tq_objects: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tp_settle), void (void)), "c_api.rs function tp_settle: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_camera), void *(void)), "c_api.rs function tp_camera: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_thread_word), uint64_t (void)), "c_api.rs function tp_thread_word: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_build_dump), void (unsigned char *traffic)), "c_api.rs function tp_build_dump: not the C prototype");

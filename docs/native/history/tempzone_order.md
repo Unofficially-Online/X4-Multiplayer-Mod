@@ -157,3 +157,17 @@ MoveWorker kicks the region pass at its frame's end and parks right after. The r
 before its request (mass_traffic's mt_region_synced_now). A park not seen within 20 ms, or a world teardown, counts
 rec_timeout= and is logged as a kind=timeout row; the probe writes an ERROR row for every one. rec_waits= and
 rec_wait_max_us= show the waits.
+
+## 2026-12-25: the region's zones get their names
+X4's region thread makes the cell zones of an asteroid field near a player. A creation off the MoveWorker gets no created
+identity (world_created.h), so these zones had none, on any PC. Every client had the same zones, so nothing parted while
+nobody joined. A join package names what a ship stands in by that identity: in two late joins of a new game 3 ships stood
+in such zones (15 zones made in one step, 945), their movement was told without its space (`nav why=unmapped flags=9`),
+their routes not at all (`route why=unmapped`), and two of the three ships were unequal in the first step behind the save.
+
+The record already lets a zone go when the MoveWorker's sweep finds it in its sector, before every pathing pass: a fixed
+point of the step. There the zone is noted once more, as a creation of the MoveWorker, and gets its identity with that
+step's others, below its sector. A sweep's zones are noted by sector and place, so the region's order does not matter.
+rec_named= counts them. rec_nameless= counts zones that joined their sector without a name (no identities recorded, or a
+region request took the zone out of the record first): should stay 0 in a session.
+NOT PLAYED when written.

@@ -899,6 +899,8 @@ volatile int64_t *x4rc_state_rc_effect_policy_near(void);
 #define rc_effect_policy_near (*x4rc_state_rc_effect_policy_near())
 volatile int64_t *x4rc_state_rc_effect_policy_first(void);
 #define rc_effect_policy_first (*x4rc_state_rc_effect_policy_first())
+volatile int64_t *x4rc_state_rc_effect_policy_gone(void);
+#define rc_effect_policy_gone (*x4rc_state_rc_effect_policy_gone())
 void *(*(*x4rc_state_rc_effect_native(void)))(void *, void *, double, void *);
 #define rc_effect_native (*x4rc_state_rc_effect_native())
 void (*(*x4rc_state_rc_get_offset_native(void)))(void *, void *, double, void *);

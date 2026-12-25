@@ -72,6 +72,8 @@ static int mpp_arm(void) {
     mpp_tree_slot = mpp_tree_roots = mpp_tree_top = 0;
     mpp_place1_frames = mpp_tree_watched = mpp_tree_claims = mpp_tree_full = 0;
     mpp_notice_scoped = mpp_notice_param = mpp_notice_deeds1 = 0;
+    mpp_camera_by = 0;
+    mpp_camera_frames = 0;
     memset(mpp_place_scripts_denied, 0, sizeof(mpp_place_scripts_denied));
     memset(mpp_place_scripts_allowed, 0, sizeof(mpp_place_scripts_allowed));
     mpp_armed = 1;

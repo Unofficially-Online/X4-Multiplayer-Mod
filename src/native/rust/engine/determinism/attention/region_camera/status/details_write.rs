@@ -21,6 +21,7 @@ pub fn effects(row: &mut Row<'_>) {
     row.append_text("/").append_u64(STATE.effect_policy_standin.load(Relaxed) as u64);
     row.append_text("/").append_u64(STATE.effect_policy_near.load(Relaxed) as u64);
     row.append_text("/").append_u64(STATE.effect_policy_first.load(Relaxed) as u64);
+    row.append_text("/").append_u64(STATE.effect_policy_gone.load(Relaxed) as u64);
     row.chars("sound_early", &early).append_text("/").append_u64(PARTS.early_waits.get());
     row.key("effect_distance");
     let fixed = held || c_api::installed_groups() & (1 << group::EFFECTS) != 0;

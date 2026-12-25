@@ -535,11 +535,27 @@ local function layer_owner()
   return 'none'
 end
 
+-- X4's own menus are at rest: a frame of ours may come or go (native_gate_chat.lua X4LAN_VIEW_REST).
+local function may()
+  return type(X4LAN_VIEW_REST) ~= 'table' or X4LAN_VIEW_REST.free('tags')
+end
 local function room()
   if type(View) ~= 'table' or not View.currentFrames or not View.maxFrames then
     return true
   end
   return layer_owner() == 'ours' or View.currentFrames + 1 <= View.maxFrames
+end
+
+-- X4 leaves out every key and click of its menus while a new frame waits to be drawn: beside a menu that can be clicked (the
+-- docked menu, a talk, the map) the tags are drawn anew this often a second at most, not with every movement.
+M.BESIDE_HZ = 2
+local function beside_menu()
+  for _, v in ipairs(type(View) == 'table' and View.menus or {}) do
+    if v.name ~= 'TopLevelMenu' and not (type(X4LAN_VIEW_REST) == 'table' and X4LAN_VIEW_REST.ours[v.name]) then
+      return true
+    end
+  end
+  return false
 end
 
 -- Yield Layer 0 gracefully if another menu needs all View.maxFrames (same discipline as syncview/chat).
@@ -557,7 +573,7 @@ function M.watch_view()
         if v.id == id then replaced = v.numframes or 0 end
       end
       if n + View.currentFrames - replaced > View.maxFrames then
-        M.hide()
+        M.hide(true)
       end
     end
     return stock(id, kind, callback, clear, descriptors, name, properties)
@@ -596,7 +612,7 @@ local function build(tags, bounds)
     startAnimation = false,
     blurBackground = false,
     playerControls = true,
-    useMiniWidgetSystem = true,
+    useMiniWidgetSystem = false,
     keepHUDVisible = true,
     keepCrosshairVisible = true,
     enableDefaultInteractions = false,
@@ -635,7 +651,11 @@ local function build(tags, bounds)
   return true
 end
 
-function M.hide()
+-- False: not in this picture (may), the next one asks again. at_once: X4 needs the place.
+function M.hide(at_once)
+  if not at_once and M.shown and layer_owner() == 'ours' and not may() then
+    return false
+  end
   if M.shown and M.menu and layer_owner() == 'ours' and type(Helper) == 'table' and type(Helper.clearFrame) == 'function' then
     pcall(Helper.clearFrame, M.menu, M.LAYER)
   end
@@ -645,6 +665,9 @@ end
 function M.display(tags, bounds, sig)
   M.watch_view()
   if layer_owner() == 'other' or not room() then
+    return false
+  end
+  if layer_owner() == 'none' and not may() then
     return false
   end
   if (M.failures or 0) >= 3 and (M.frames or 0) < (M.retry_at or 0) then
@@ -722,6 +745,8 @@ function M.update()
     return
   end
   M.wrap_map_menu()
+  -- A frame comes or goes only while X4's own menus are at rest, see native_gate_chat.lua.
+  if type(X4LAN_VIEW_REST) == 'table' then X4LAN_VIEW_REST.picture('tags') end
 
   local t = M.now()
   local min_dt = 1 / (tonumber(M.refresh_hz) or 30)
@@ -784,7 +809,12 @@ function M.update()
   if M.shown and sig == M.sig then
     return
   end
-  M.display(tags, bounds, sig)
+  if M.shown and M.drawn_at and t >= M.drawn_at and t - M.drawn_at < 1 / M.BESIDE_HZ and beside_menu() then
+    return
+  end
+  if M.display(tags, bounds, sig) then
+    M.drawn_at = t
+  end
 end
 
 -- o: {cfg, gate, slot, clients, foot_figures}

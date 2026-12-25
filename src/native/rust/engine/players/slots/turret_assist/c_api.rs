@@ -107,6 +107,7 @@ x4::c_api! {
         fn slot_player(k: c_uint) -> Address = "(unsigned char *)pslots[k].player";
         fn slot_seated(k: c_uint) -> c_int = "pslots[k].seated != 0";
         fn slot_ship(k: c_uint) -> Address = "(unsigned char *)pslots[k].ship";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn view_cas(rva: c_uint, expected: *const u8, value: *const u8, n: c_uint) -> c_int =
             "view_cas_bytes(rva, expected, value, n)";
     }

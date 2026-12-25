@@ -97,6 +97,8 @@ pub fn status_write(row: &mut Row<'_>) -> bool {
     row.u64("live_covered", live.covered.get());
     row.u64("live_kinds", live.kinds.get());
     row.u64("live_early", live.early.get());
+    row.int("near", STATE.near.on.get());
+    row.i64("near_asks", now(&STATE.near.asks));
     if !row.fits() {
         return false;
     }
@@ -118,5 +120,7 @@ pub fn status_write(row: &mut Row<'_>) -> bool {
     row.u64("timeout_at", record.timeout_tick.get());
     row.i64("rec_waits", waits);
     row.i64("rec_wait_max_us", wait_max_us);
+    row.i64("rec_named", now(&record.named));
+    row.i64("rec_nameless", now(&record.nameless));
     row.fits()
 }

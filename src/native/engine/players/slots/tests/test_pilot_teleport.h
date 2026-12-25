@@ -680,6 +680,21 @@ static int test_ptele_death_pass(uint64_t tick) {
 
 /* Slot 2 has a valid saved room. An open presentation refuses its scope, so the whole death pass must
  * return the start failure before it can run the rest of the slot's turn. */
+/* Whose ship holds the saved room, and that room's box: half sizes, centre, radius. */
+static int test_pstart_players;
+static float test_pstart_box[12];
+static int test_pstart_ship(const unsigned char *ship) {
+    assert(ship == test_ptele_carrier);
+    return test_pstart_players;
+}
+static const float *test_pstart_bounds(const unsigned char *room) {
+    (void)room;
+    return test_pstart_box;
+}
+static int test_pstart_company(unsigned char *ship, unsigned char *own) {
+    assert(ship == own);
+    return test_pstart_players;
+}
 static void test_ptele_start_refusal(void) {
     const pstart_slot pending = pstart[2];
     const LONG64 refused = pslots[2].refused;
@@ -729,6 +744,127 @@ static void test_ptele_taken_turn(void) {
     pdeath_slots[1] = death;
     pvehk_homes = homes;
     pvehk_taken_in = taken;
+    pdeath_stage = stage;
+    pdeath_why = why;
+    pdeath_failed = failed;
+}
+
+static void *test_ptele_given_owner(void *object) {
+    return tfp_faction(object == test_ptele_home[0] ? 0 : 1);
+}
+/* The ship slot 2 flew last is player 1's company's now (they gave it away) and is shot to pieces at once, while they
+ * stand on the bridge: they let go of it where they stand, no loss, no death, no spacesuit; a step later nothing more.
+ * Inside that ship they keep it. */
+static void test_ptele_given_turn(unsigned char *P2, unsigned char *bridge) {
+    static const unsigned order[TFP_NODES] = {5, 3, 7, 0, 1, 2, 4, 6, 8};
+    pslot_slot *x = &pslots[2];
+    const pslot_slot seat = *x;
+    const pilot_slot pilot = pilot_slots[1];
+    const pdeath_slot death = pdeath_slots[1];
+    const uint64_t tick = pilot_start + PSTART_LAG;
+    const char *const stage = pdeath_stage, *const why = pdeath_why;
+    const int failed = pdeath_failed;
+    const __typeof__(fpres_anchor_test) anchor = fpres_anchor_test;
+    const __typeof__(uitrade_owner_fn) owner = uitrade_owner_fn;
+    const __typeof__(uirep_post_ship_test) post = uirep_post_ship_test;
+    unsigned char *const home = test_ptele_home[0];
+    const double whole = 1000.0, none = 0.0;
+    void *vector[3];
+    memcpy(vector, P2 + 0x308, sizeof(vector));
+    tfp_build(order);
+    fpres_anchor_test = tfp_anchor;
+    uitrade_owner_fn = test_ptele_given_owner;
+    uirep_post_ship_test = test_uirep_post_ship;
+    memset(test_uirep_post, 0, sizeof(test_uirep_post));
+    assert(uitrade_company_keep(2, "x4lan_player2") == 1 && uitrade_ship_given(2, home));
+    pdeath_failed = 0;
+    pilot_slots[1].seen = 1;
+    pilot_slots[1].dead = 0;
+    pilot_slots[1].found = home;
+    /* They stand in it: kept (its new owner's gift is refused then, a ship taken by boarding is not). */
+    memcpy(home + PDEATH_HULL, &whole, sizeof(whole));
+    *(void **)(P2 + 0x70) = x->walk_room = test_ptele_home_room[0];
+    assert(test_ptele_death_pass(tick) && x->ship == home && pilot_slots[1].runtime == 0x7001u &&
+           !pdeath_take_events());
+    /* On the bridge, and its hull is gone in the same step. */
+    *(void **)(P2 + 0x70) = x->walk_room = bridge;
+    memcpy(home + PDEATH_HULL, &none, sizeof(none));
+    assert(test_ptele_death_pass(tick + 1) && !pdeath_failed);
+    const char *events = pdeath_take_events();
+    assert(events && !strcmp(events, "given:2"));
+    assert(!pdeath_slots[1].lost && !pdeath_slots[1].suit_tick && !pilot_slots[1].dead && !(pdeath_dead & 2u));
+    assert(x->seated && x->walking && pfslots[2].walking && !x->ship && !x->room && !x->runtime &&
+           !x->controller && x->walk_room == bridge && pslot_at(x) == bridge && *(void **)(P2 + 0x70) == bridge);
+    assert(!pilot_slots[1].runtime && !pilot_slots[1].object && !pilot_slots[1].resolved && !pilot_slots[1].seen);
+    assert(*(void **)(P2 + 0x308) == (void *)&x->vector[0] && *(void **)(P2 + 0x310) == (void *)&x->vector[0] &&
+           !x->vector[seat.post] && pslot_enter(2) && pslot_leave(2) && !pslot_leave_last);
+    assert(!pslot_ship_dying(x) && test_ptele_death_pass(tick + 2) && !pdeath_take_events() && x->walking);
+    assert(!pslot_let_go(2) && !pslot_let_go(1)); /* nothing to let go of */
+    assert(uitrade_company_keep(2, "") == 1);
+    uirep_post_ship_test = post;
+    uitrade_owner_fn = owner;
+    fpres_anchor_test = anchor;
+    pslots[2] = seat;
+    pilot_slots[1] = pilot;
+    pdeath_slots[1] = death;
+    memcpy(P2 + 0x308, vector, sizeof(vector));
+    pdeath_stage = stage;
+    pdeath_why = why;
+    pdeath_failed = failed;
+}
+/* The empty ship slot 2 flew last is shot to pieces while they stand on the bridge of another one: an asset is lost, they
+ * walk on without a ship, as X4's player does: no death, no spacesuit at the wreck. The bridge goes in the same step:
+ * stranded, as before. */
+static void test_ptele_lost_turn(unsigned char *P2, unsigned char *bridge) {
+    pslot_slot *x = &pslots[2];
+    const pslot_slot seat = *x;
+    const pfslot_slot foot = pfslots[2];
+    const pilot_slot pilot = pilot_slots[1];
+    const pdeath_slot death = pdeath_slots[1];
+    const uint64_t tick = pilot_start + PSTART_LAG;
+    const char *const stage = pdeath_stage, *const why = pdeath_why;
+    const int failed = pdeath_failed;
+    const __typeof__(pdeath_dead) dead = pdeath_dead;
+    unsigned char *const home = test_ptele_home[0];
+    unsigned char flag = P2[PFOOT_PLAYER_FLAG];
+    const double none = 0.0;
+    void *vector[3], *parent = *(void **)(P2 + 0x70);
+    memcpy(vector, P2 + 0x308, sizeof(vector));
+    assert(!uitrade_ship_given(2, home));
+    for (unsigned going = 0; going < 2; going++) {
+        pdeath_failed = 0;
+        pilot_slots[1].seen = 1;
+        pilot_slots[1].dead = 0;
+        pilot_slots[1].found = home;
+        *(void **)(P2 + 0x70) = x->walk_room = bridge;
+        memcpy(home + PDEATH_HULL, &none, sizeof(none));
+        bridge[PFBODY_LIFECYCLE] = (unsigned char)going;
+        assert(test_ptele_death_pass(tick + going) && !pdeath_failed);
+        const char *events = pdeath_take_events();
+        assert(events && !strncmp(events, going ? "lost:2" : "lost:2,walkson:2", going ? 6 : 16));
+        assert(going == !strstr(events, "walkson"));
+        assert(pdeath_slots[1].losses == death.losses + 1 && pdeath_slots[1].deaths == death.deaths);
+        assert(pdeath_cause_ships[1] == 0x7001u && !x->ship && !pilot_slots[1].runtime);
+        if (!going) {
+            assert(!pdeath_slots[1].lost && !pdeath_slots[1].suit_tick && !pilot_slots[1].dead &&
+                   !(pdeath_dead & 2u));
+            assert(x->seated && x->walking && pfslots[2].walking && pslot_at(x) == bridge && !x->controller &&
+                   *(void **)(P2 + 0x70) == bridge && pslot_enter(2) && pslot_leave(2) && !pslot_leave_last);
+            assert(test_ptele_death_pass(tick + 1) && !pdeath_take_events() && x->walking);
+        } else {
+            assert(pdeath_slots[1].lost && pilot_slots[1].dead && (pdeath_dead & 2u) && !x->seated &&
+                   !x->walking && !pfslots[2].walking);
+        }
+        bridge[PFBODY_LIFECYCLE] = 0;
+        pslots[2] = seat;
+        pfslots[2] = foot;
+        pilot_slots[1] = pilot;
+        pdeath_slots[1] = death;
+        pdeath_dead = dead;
+        *(void **)(P2 + 0x70) = parent;
+        memcpy(P2 + 0x308, vector, sizeof(vector));
+        P2[PFOOT_PLAYER_FLAG] = flag;
+    }
     pdeath_stage = stage;
     pdeath_why = why;
     pdeath_failed = failed;
@@ -1364,6 +1500,8 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             char row[4096];
             assert(pdeath_status(row, sizeof(row)) && strstr(row, " enter="));
         }
+        test_ptele_given_turn(P2, bridge);
+        test_ptele_lost_turn(P2, bridge);
         /* Suited teleport with NO home ship onto another player's walkable ship (slot 1's M/L/XL ship):
          * kills the suit identically, lands on foot shipless (x->ship == NULL) in the destination bridge so
          * slot 2 cannot steal slot 1's pilot chair and slot 1 is not locked out of its own chair. */
@@ -1708,14 +1846,27 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             (void)pdeath_take_events();
             const int vector_was = pslot_vector_on;
             pslot_vector_on = 1;
-            for (unsigned pass = 0; pass < 2; pass++) { /* the room gone, then there */
+            pstart_test.ship = test_pstart_ship;
+            pstart_test.box = test_pstart_bounds;
+            /* the room gone; aboard a stranger's ship; the place outside it; there */
+            for (unsigned way = 0; way < 4; way++) {
+                static const char *const whys[] = {"roomgone:2,nostart:2", "stranger:2,nostart:2",
+                                                   "outside:2,nostart:2", "stood:2,board:2"};
+                const int pass = way == 3;
+                test_pstart_players = way != 1;
+                for (unsigned i = 0; i < 12; i++) {
+                    test_pstart_box[i] = way == 2 ? 1.0f : i < 4 ? 30.0f : 0.5f;
+                }
+                if (way == 2) { /* its middle 40 m off: 1 m and the margin do not reach the place */
+                    test_pstart_box[6] = 40.0f;
+                }
                 assert(pslot_release(2) && !x->seated);
                 pfslots[2].walking = 0;
                 pilot_slots[1].resolved = 1;
                 pilot_slots[1].object = test_ptele_home[0];
                 pilot_slots[1].runtime = 0x7001u;
                 pilot_slots[1].renewed = 1;
-                pstart[2] = pass ? foot : gone;
+                pstart[2] = way ? foot : gone;
                 assert(pslot_seat(2) && x->seated && x->docked && !x->controller && !x->walking &&
                        !phelm_board && !pfbody_seat_ok(2) && x->vector[x->post] == test_ptele_home[0]);
                 /* Regression: saved-on-foot untaken seat keeps s->vector[s->post] == s->ship until
@@ -1750,6 +1901,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                 P2[PFBODY_PLACED] = placed_was;
                 test_ptele_home[0][PFBODY_PLACED] = ship_was;
                 const char *e = pdeath_take_events();
+                assert(e && strstr(e, whys[way]));
                 if (!pass) {
                     assert(e && strstr(e, "nostart:2") && !x->walking && x->docked &&
                            !test_ptele_room_count && x->ship == test_ptele_home[0] &&
@@ -1764,6 +1916,37 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             }
             pslot_vector_on = vector_was;
             assert(pstart_pass(2, pilot_start + PSTART_LAG + 1) && x->walking); /* nothing more */
+            /* The second /unstuck: the pilot's seat of its own ship, asked for in the step and taken in the foot
+             * slots' pass; not for who sits, is dead or out in the suit, nor a ship of somebody else. */
+            {
+                const pfslot_slot f2 = pfslots[2];
+                pdeath_slot *const d2 = &pdeath_slots[1];
+                const int out_was = d2->out;
+                pfslot_owner_test = test_pstart_company;
+                pfslots[2].reseat = NULL;
+                test_pstart_players = 0;
+                assert(!strcmp(pstart_home(2), "no_ship") && !pfslots[2].reseat);
+                test_pstart_players = 1;
+                x->walking = 0;
+                assert(!strcmp(pstart_home(2), "seated"));
+                x->walking = 1;
+                pilot_slots[1].dead = 1;
+                assert(!strcmp(pstart_home(2), "dead"));
+                pilot_slots[1].dead = 0;
+                d2->out = 2;
+                assert(!strcmp(pstart_home(2), "suit") && !pfslots[2].reseat);
+                d2->out = out_was;
+                assert(!strcmp(pstart_home(PILOT_SLOTS + 1), "slot"));
+                (void)pdeath_take_events();
+                assert(!pstart_home(2) && pfslots[2].reseat == x->ship && pfslots[2].reseat_id == 0x7001u);
+                const char *const e = pdeath_take_events();
+                assert(e && strstr(e, "seathome:2"));
+                pfslot_owner_test = NULL;
+                pfslots[2] = f2;
+            }
+            /* A room whose size X4 does not say: taken as it is. */
+            memset(test_pstart_box, 0, sizeof(test_pstart_box));
+            assert(!pstart_room_term(bridge, foot.place));
             /* At a post aboard: on foot there, then at that post of the ship around it in the same step (its own ship stays its
              * ship); a post this X4 does not have, the pilot's, or a ship of another faction: it stands there. */
             {
@@ -1849,6 +2032,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             assert(pstart_pass(2, pilot_start + PSTART_LAG) && !pstart[2].kind);
             pilot_slots[1].dead = 0;
             pstart_reverse_test = NULL;
+            memset(&pstart_test, 0, sizeof(pstart_test));
             test_ptele_ids[4] = 0;
             test_ptele_objects[4] = NULL;
         }

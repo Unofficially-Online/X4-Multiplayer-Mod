@@ -123,6 +123,9 @@ JOIN_ROW = re.compile(r'NATIVE_GATE JOIN slot=(\d+) (\w+)')
 TAKEN = ('requested', 'queued', 'saved', 'catching_up', 'handover', 'joined')
 
 
+FILES_QUIET_S = 180   # nothing of a join's files came for so long: they never will (a saver looks 90 s for its X4's, then packs them)
+
+
 class DropIn:
     """One drop-in game's joins on the server: who may send to the relay, which open slots are taken, and the join files
     (a saver's launcher hands them over, joinfiles.FileService serves them to the joiner on the relay's port, TCP)."""
@@ -133,6 +136,7 @@ class DropIn:
         self.allow_file.write_text('')
         (self.run_dir / 'join').mkdir(exist_ok=True)   # there from a start that broke off (master/relays.py)
         self.taken, self.asked, self.lock = {}, {}, threading.Lock()   # slot -> state; tick -> (slot, saver, package sha)
+        self.waits = {}   # tick -> since when its files are waited for (give_up)
         self.relay_log = RelayLog(self.run_dir / 'relay.log')
         from .hotjoin import ReadyJoins
         self.ready = ReadyJoins()   # the relay's ready row names the joiner's package (not every saver's SAVED row)
@@ -172,11 +176,40 @@ class DropIn:
                 player = self.admissions.players.get(saver)
                 if not player:
                     self.log(f'serve: join slot {slot}: saver {saver} has no launcher connected; its files cannot be fetched')
+                    self.tell(tick, 'saver_gone')
                     continue
                 try:
                     lobby.send(player[0].sock, {'send_join': {'tick': tick, 'slot': slot}})
                 except OSError as error:
                     self.log(f'serve: join slot {slot}: saver {saver} could not be asked ({error})')
+                    self.tell(tick, 'saver_gone')
+        self.give_up()
+
+    def tell(self, tick, why):
+        """The files of the join saved at `tick` will not come: its joiner hears why instead of waiting 13 minutes for them."""
+        with self.lock:
+            slot = self.asked.pop(tick, (0,))[0]
+        self.service.refuse_join(tick, why)
+        self.log(f'join slot {slot}: the files of j{tick} do not come, the joiner is told ({why})')
+
+    def give_up(self):
+        """The saver left, its X4 wrote no files or the server has no room for them: joins whose files are waited for while
+        nothing comes (an upload grows in the join folder) end after FILES_QUIET_S; their ticks."""
+        now = time.time()
+        with self.lock:
+            self.waits = {tick: self.waits.get(tick, now) for tick in self.asked}
+            late = [tick for tick, since in self.waits.items() if now - since > FILES_QUIET_S]
+        if not late:
+            return []
+        for path in (self.run_dir / 'join').iterdir():
+            try:
+                if now - path.stat().st_mtime <= FILES_QUIET_S:
+                    return []
+            except OSError:   # gone meanwhile
+                pass
+        for tick in late:
+            self.tell(tick, 'no_files')
+        return late
 
     def stored(self, path):
         """A join file arrived (an upload thread): once a tick's package and save are both here, verify and serve them.

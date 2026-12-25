@@ -104,7 +104,7 @@ static void test_al_reset(int mode) {
             animld_read_inits = animld_sync_loads = 0;
     animld_sync_unloaded = animld_load_us = animld_load_max_us = animld_invalid = animld_native =
             animld_seen_full = 0;
-    animld_inits = animld_init_unloaded = animld_init_loads = 0;
+    animld_inits = animld_init_unloaded = animld_init_loads = animld_loads = animld_waited = 0;
     memset(animld_scopes, 0, sizeof(animld_scopes));
     memset(animld_seen, 0, sizeof(animld_seen));
     test_al_queue_calls = test_al_reads = test_al_asks = 0;
@@ -126,6 +126,68 @@ static DWORD WINAPI test_al_foreign_read(LPVOID unused) {
     (void)unused;
     animld_read_with(test_al_reader, test_al_timeline);
     return 0;
+}
+/* The bank writer's threads: they have all seen one unloaded set and go in; X4's load holds each until another is in
+ * with it, test_al_hold ms at most. */
+static volatile LONG test_al_in, test_al_most, test_al_went, test_al_ready;
+static int test_al_hold;
+static HANDLE test_al_go;
+static int test_al_slow_reader(void *timeline) {
+    unsigned char *set = NULL;
+    memcpy(&set, (unsigned char *)timeline + 0x48, 8);
+    InterlockedIncrement(&test_al_in);
+    InterlockedIncrement(&test_al_went);
+    for (int ms = 0; ms < test_al_hold && test_al_in < 2 && test_al_most < 2; ms += 10) {
+        Sleep(10);
+    }
+    if (test_al_in > test_al_most) {
+        test_al_most = test_al_in;
+    }
+    set[0x130] = 1;
+    InterlockedDecrement(&test_al_in);
+    return 1;
+}
+static DWORD WINAPI test_al_walker(LPVOID bare) {
+    InterlockedIncrement(&test_al_ready);
+    WaitForSingleObject(test_al_go, 5000);
+    if (bare) {
+        test_al_slow_reader(test_al_timeline);
+    } else {
+        animld_read_with(test_al_slow_reader, test_al_timeline);
+    }
+    return 0;
+}
+/* Four walkers at one unloaded set. bare: X4's load as it is, without the gate. */
+static void test_al_walkers(int bare) {
+    HANDLE t[4];
+    test_al_make_set("turret_anim");
+    test_al_in = test_al_most = test_al_went = test_al_ready = 0;
+    test_al_hold = bare ? 5000 : 50;
+    test_al_go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    assert(test_al_go);
+    for (int i = 0; i < 4; i++) {
+        t[i] = CreateThread(NULL, 0, test_al_walker, bare ? test_al_go : NULL, 0, NULL);
+        assert(t[i]);
+    }
+    while (test_al_ready < 4) {
+        Sleep(1);
+    }
+    SetEvent(test_al_go);
+    assert(WaitForMultipleObjects(4, t, TRUE, 10000) == WAIT_OBJECT_0);
+    for (int i = 0; i < 4; i++) {
+        CloseHandle(t[i]);
+    }
+    CloseHandle(test_al_go);
+}
+static void test_al_one_at_a_time(void) {
+    char text[1024];
+    test_al_reset(ANIMLD_SYNC);
+    test_al_walkers(1);
+    assert(test_al_most > 1 && test_al_went == 4); /* the fault: several rebuild one set at once */
+    test_al_walkers(0);
+    assert(test_al_most == 1 && test_al_went == 1 && animld_loads == 1 && animld_waited == 3 &&
+           test_al_set[0x130] == 1);
+    assert(animld_status(text, sizeof(text)) > 0 && strstr(text, " loads=1 waited=3 "));
 }
 static void test_anim_load(void) {
     uint64_t saved_issued = stats.issued;
@@ -358,6 +420,7 @@ static void test_anim_load(void) {
     assert(!animld_arm(ANIMLD_OFF) && !strcmp(animld_why, "late"));
     animld_why = "-";
 
+    test_al_one_at_a_time();
     animld_loader_test = NULL;
     animld_scope_test = NULL;
     animld_capture_test = NULL;
@@ -375,7 +438,7 @@ static void test_anim_load(void) {
     stats.active = saved_active;
     boot_mode = saved_boot;
     boot_phase = saved_phase;
-    printf("animation load: observe leaves the file to the loader, sync loads it first on the simulation's thread; rows, fail-closed PASS\n");
+    printf("animation load: observe leaves the file to the loader, sync loads it first on the simulation's thread; one first reader at a time; rows, fail-closed PASS\n");
 }
 static void test_anim_load_image(const char *path) {
     FILE *file = fopen(path, "rb");

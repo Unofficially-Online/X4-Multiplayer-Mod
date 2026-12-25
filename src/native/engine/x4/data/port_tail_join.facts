@@ -22,6 +22,13 @@ table flight_inputs  type=uint32_t  fields=offset:u32  status=proposed  -- the A
     0x51c
     0x520
     0xf34
+table flight_made_limits  type=uint32_t  fields=offset:u32  status=proposed  -- accelerations and side speeds in the Agent's fourth copy of its flight limits: filled once, when X4 makes the Agent (0xeac530), from the hold's load of that moment; read when a ship's avoiding is switched on (0xe91ee0: how far it looks for obstacles)
+    0x4e0
+    0x4e4
+    0x4e8
+    0x4ec
+    0x510
+    0x514
 table flight_flag_bytes  type=uint32_t  fields=offset:u32  status=proposed  -- the Agent's flag bytes the linear step and its update read; the save writes none
     0x4d0
     0x4d1

@@ -1,7 +1,7 @@
 //! Shape hold around T. Bullets are cast in the Move passes before the scene step refreshes any compound, so the
-//! casts of T+1 see each body as the scene step of T left it. With native_gate_join_shape_hold the session pushes
-//! every holder's due 1.5 ticks past T after T, and the joiner's admission refreshes every body of the three
-//! physics scenes at T's game time (on this thread's clock), then pushes its due the same way. Crash note
+//! casts of T+1 see each body as the scene step of T left it. With native_gate_join_shape_hold the session after T
+//! and the joiner at its admission refresh every part of every body of the three physics scenes at T's game time (on
+//! this thread's clock), then push every holder's due 1.5 ticks past T. Crash note
 //! JOIN_SHAPE_HOLD; status shape_hold=on:calls:forced:held.
 use x4::data::{
     component, physics_body, physics_record, physics_scene, physics_system, shape_holder, thread_block,
@@ -32,7 +32,7 @@ const HOLD_ROW: usize = 280;
 struct HoldCounts {
     /// Bodies in the scenes' slots.
     bodies: u64,
-    /// Bodies the joiner refreshed.
+    /// Bodies refreshed.
     forced: u64,
     /// Holders whose due was pushed.
     held: u64,
@@ -42,8 +42,8 @@ struct HoldCounts {
     seen: u64,
 }
 
-/// C's join_shape_hold: every body of the three scenes held until 1.5 ticks past `now`; with `force` (the joiner)
-/// each refreshed first, with this thread's game time at `now`. Counted, and one crash-note row.
+/// C's join_shape_hold: every body of the three scenes held until 1.5 ticks past `now`; with `force` (all
+/// clients since 25 Dec) each refreshed first, with this thread's game time at `now`. Counted, and one crash-note row.
 pub fn hold(completed: u64, now: f64, force: i32) {
     let due = now + DUE_TICKS * tick_dt();
     let mut counts = HoldCounts::default();
@@ -135,7 +135,7 @@ fn body_parts(body: Address) -> Option<(Address, Address, Address)> {
     Some((record, owner, holder))
 }
 
-/// The joiner's forced refresh of one body, and whether the region camera saw its object for the first time.
+/// The forced refresh of one body, and whether the region camera saw its object for the first time.
 fn body_refresh(record: Address, owner: Address, counts: &mut HoldCounts) {
     shape_update(record, 1);
     counts.forced += 1;

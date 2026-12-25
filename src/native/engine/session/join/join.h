@@ -76,6 +76,9 @@
  *   contacts.h         what the solver remembers of bodies that touch, forgotten at T
  *   sensors.h          the hits of areas that hurt, waiting at T, dropped by every client
  *   moved.h            how every body moved in step T+1, for the log
+ *   effects.h          the times until which an effect does not come again, over at T for every client
+ *   cues.h             the mission scripts' work that X4's save would do, done at T by every client
+ *   spare_ships.h      the small traffic ships X4 keeps for use again, ended before T by every client
  *   (session/join/deflate.h is included here)
  *   writer.h           the package build, write and hash on a worker thread, the raw save's gzip and delete
  *   walkers.h          the people who walk at T

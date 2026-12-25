@@ -437,6 +437,72 @@ class BugfixRegressionTests(unittest.TestCase):
                                          {'role': 'host', 'slot': 1, 'parked': []}, log=lambda *a: None)
             self.assertEqual(info_self['parked'], [2])
 
+    # one row for each step of a join, as the relay on the host's PC writes it, and as the host's own X4 says it in a game on
+    # the server's relay
+    RELAY_WAY = [f'NATIVE_GATE JOIN slot=2 {step}' for step in ('queued save_tick=4224 placed=4100 savers=1', 'saved slot=1 tick=4224',
+                                                                'ready saver=1', 'catching_up first_report=4224')]
+    OWN_WAY = ['NATIVE_GATE JOIN_SAVE_AT tick=4100 k=2 save_tick=4224 mask=1 nonce=ab mine=1']
+
+    def test_a_player_still_loading_into_the_game_is_waited_for_after_the_resync(self):
+        # 25 Dec, two test games: the host pressed Resync while player 2 caught up, or right after its join did not match;
+        # the next round took the slot for a free one and the host played on alone
+        from lockstep.launcher import rejoin
+
+        def ended(own, rows, wait=0, players=2, opened=(2,), parked=(2,)):
+            now, lines = [1000.0], []
+            with tempfile.TemporaryDirectory() as tmp:
+                watch = rejoin.Watch('host', Path(tmp), 0, log=lines.append, clock=lambda: now[0], away=(2,), join_slots=(2,),
+                                     join_on=True, tell_slot=lambda *a: True, own_relay=own)
+                for row in rows:
+                    watch.relay_line(row) if own else watch.client_line(1, '[X4LAN] ' + row)
+                now[0] += wait
+                watch.request(True)
+                here = watch.to_send_back()   # nobody to be sent back: the full resync, at once
+                watch.poll()
+                for row in ('NATIVE_GATE JOIN slot=2 failed reason=joiner_lost state=catching_up', 'NATIVE_GATE DROP slot=2 tick=7670'):
+                    watch.relay_line(row)     # the ended round's relay closes
+                result = {'rejoin': dict(watch.result(), save_id='c1-t7670')}
+            info = rejoin.next_info(result, {'role': 'host', 'slot': 1, 'players': players, 'open': list(opened), 'came': [9],
+                                             'parked': list(parked)}, log=lines.append)
+            return here, info.get('came'), info['parked'], rejoin.next_round(result, info), lines
+        alone = 'CONTINUE|0|c1-t7670||slot=1'
+        mismatch = 'NATIVE_GATE JOIN slot=2 failed reason=mismatch:digest_tick_2840 state=catching_up'
+        own_mismatch = 'NATIVE_GATE JOIN_ABORT tick=2841 k=2 reason=mismatch'
+        for own, rows in ((True, self.RELAY_WAY[:1]), (True, self.RELAY_WAY), (False, self.OWN_WAY),
+                          (True, self.RELAY_WAY + [mismatch]), (False, self.OWN_WAY + [own_mismatch]),
+                          (True, ['NATIVE_GATE DROP slot=2 tick=90'] + self.RELAY_WAY)):
+            with self.subTest(own=own, rows=rows):
+                here, came, parked, again, lines = ended(own, rows)
+                self.assertEqual((here, came, parked), ((), [2], []))
+                self.assertEqual(again, alone + '|players=2')   # its slot is one of those that load at the start
+                self.assertTrue(any('player 2 came in late, does not play yet and comes along (2): the full resync' in line for line in lines), lines)
+        for own, rows, wait in ((True, [], 0), (True, self.RELAY_WAY + ['NATIVE_GATE JOIN slot=2 failed reason=joiner_timeout state=saved'], 0),
+                                (True, self.RELAY_WAY + ['NATIVE_GATE DROP slot=2 tick=5000'], 0),
+                                (False, self.OWN_WAY + ['NATIVE_GATE JOIN_ABORT tick=5000 k=2 reason=dropped'], 0),
+                                (True, self.RELAY_WAY + [mismatch], rejoin.LOOK_APART_S + 1)):   # their launcher looks no longer
+            with self.subTest(gone=rows, wait=wait):
+                here, came, parked, again, lines = ended(own, rows, wait)
+                self.assertEqual((here, came, parked, again), ((), None, [2], alone + '|players=2|open=2'))
+        # another slot is open: a game with one waits for its other players for good, so the slot stays open and the player
+        # comes in again while it runs
+        self.assertEqual(ended(True, self.RELAY_WAY, players=3, opened=(2, 3), parked=())[1:4],
+                         ([2], [], alone + '|players=3|open=2,3'))
+        # one who had come in and plays: sent back into the kept game, and no parked slot of the next round
+        here, came, parked, _, _ = ended(True, self.RELAY_WAY + ['NATIVE_GATE JOIN slot=2 joined tick=9000 catch_up_s=60.0'])
+        self.assertEqual((here, came, parked), ((2,), [2], []))
+
+    def test_the_page_waits_for_who_came_in_while_the_game_ran(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import nethost
+        for came, text in (([2], 'waiting for Player 2'), ([], 'everyone is back')):
+            shown = []
+            job = object.__new__(nethost.HostJob)
+            config = SimpleNamespace(rejoin={'open': [2], 'parked': [], 'came': came})
+            job.own_slot = lambda: 1
+            job.flow = SimpleNamespace(config=config, state=SimpleNamespace(stick=lambda **kw: shown.append(kw['resync']['text'])))
+            job.rejoin_waiting({1}, 2)
+            self.assertIn(text, shown[0])
+
     def test_in_session_does_not_park_on_direct_or_resync_teardown(self):
         import threading
         from types import SimpleNamespace

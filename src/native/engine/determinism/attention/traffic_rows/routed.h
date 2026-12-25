@@ -104,6 +104,9 @@ static void tp_place_at(void *ship, void *pos, void *posrot, void *parent, unsig
     if (rc_pick_rows_ticks && ship && pos) {
         rc_pick_note_pos(0x10fu, ship, RC_OBJ_R12, ours, (const float *)pos);
     }
+    if (ours) {
+        tp_keep((unsigned char *)ship, pos, posrot);
+    }
     (tp_place_native ? tp_place_native : (tp_place_fn)tp_target(call))(ship, pos, posrot, parent);
 }
 static void tp_place_a(void *ship, void *pos, void *posrot, void *parent) {

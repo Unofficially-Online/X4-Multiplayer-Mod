@@ -14,9 +14,13 @@
  * The lookup also answers X4's check of a dock's places for people, which begins by dropping the old ones; so every
  * client has every dock checked again then.
  * What a crowd keeps beside its agents starts alike too: the time of its last step and its path queue.
+ * Nobody walks on over a join: with the people back, every client ends each of their walks by X4's own call, in the
+ * order of the runtime IDs, and X4 tells the script that the walk is over in the next step. A walk's end hangs on what no
+ * save has: whether its way was asked for (+0x8a of the walk) and how far the person's animation is. The stand of the
+ * hold alone makes a walk of more than five seconds look stuck to X4, and it ended on one client alone.
  * So the save no longer waits for walkers: path_questions.h counts none after this.
  * Crash note JOIN_CROWD: out=1 after T, out=0 when the people are back, with the docks checked, the people's number
- * and their order. */
+ * and their order, and the walks ended. */
 #define JOIN_CROWD_STEPS 12u
 #define JOIN_CROWD_ROOMS 8192u
 #define JOIN_CROWD_PEOPLE 4096u
@@ -31,6 +35,8 @@
 #define JOIN_CROWD_FLOOR 0x90u        /* the walk controller: the floor and its part (both of its last step) */
 #define JOIN_CROWD_GOAL_ROOM 0x140u
 #define JOIN_CROWD_READY 0xe30u       /* a room's vtable: what it does when its helper is built */
+#define JOIN_CROWD_ASKED 0x8au        /* the walk controller: its way was asked for; X4 tells of no other walk's end */
+#define JOIN_CROWD_WALK_END 0x1d40u   /* a person's vtable: the walk ends (the person, tell, in the walk's last pose) */
 
 /* X4's calls; a test has its own. */
 typedef struct {
@@ -39,6 +45,7 @@ typedef struct {
     void (*add)(unsigned char *person);
     int (*fill)(unsigned char *room); /* every person of the room added, in the room's order; 1: a dock */
     int (*hide)(int on);               /* the lookup answers none; 1 done */
+    int (*end)(unsigned char *person); /* the person's walk ended and told; 0: they do not walk */
 } join_crowd_calls;
 
 static unsigned char *join_crowd_x4_find(uint64_t id) {
@@ -100,8 +107,23 @@ static int join_crowd_x4_hide(int on) {
     site.aimed = 1;
     return x4_patch_owned(&site) || (x4_patch_state(&site) == X4_PATCH_X4 && x4_patch_install(&site));
 }
+/* As X4's walk ends itself on a floor that is gone (0x5732d0): told, and in the pose of the walk's end. By the person's
+ * own table as there: a room's people are not all of U::NPC, and the call of a U::NPC writes where a U::Player has
+ * other things. */
+static int join_crowd_walk_end(unsigned char *person, unsigned char *walk) {
+    unsigned char *vt = NULL, *end = NULL;
+    if (!walk || !join_read(person, &vt, 8) || !vt || !join_read(vt + JOIN_CROWD_WALK_END, &end, 8) || !end) {
+        return 0;
+    }
+    walk[JOIN_CROWD_ASKED] = 1;
+    ((void (*)(void *, char, char))(void *)end)(person, 1, 1);
+    return 1;
+}
+static int join_crowd_x4_end(unsigned char *person) {
+    return join_crowd_walk_end(person, ((unsigned char *(*)(void *))(X4P(0x5a3d50)))(person));
+}
 static const join_crowd_calls join_crowd_x4 = {join_crowd_x4_find, join_crowd_x4_take, join_crowd_x4_add,
-                                               join_crowd_x4_fill, join_crowd_x4_hide};
+                                               join_crowd_x4_fill, join_crowd_x4_hide, join_crowd_x4_end};
 static const join_crowd_calls *join_crowd = &join_crowd_x4;
 static uint64_t join_crowd_until; /* the step after which the people go back; 0: not out */
 static struct {
@@ -284,7 +306,7 @@ static void join_crowd_back(uint64_t tick, double now) {
     }
     join_crowd_restore();
     const unsigned rooms = join_crowd_list();
-    unsigned people = 0, stale = 0, full = 0, docks = 0;
+    unsigned people = 0, stale = 0, full = 0, docks = 0, ended = 0;
     uint64_t order = 0xcbf29ce484222325ull;
     for (unsigned i = 0; i < rooms; i++) {
         join_crowd_fresh(join_crowd_rooms[i].helper, now);
@@ -303,6 +325,7 @@ static void join_crowd_back(uint64_t tick, double now) {
             unsigned char *person = join_crowd->find(join_crowd_ids[k]);
             if (person) {
                 join_crowd->add(person);
+                ended += join_crowd->end(person) != 0;
             }
             order = (order ^ join_crowd_rooms[i].id) * 0x100000001b3ull;
             order = (order ^ join_crowd_ids[k]) * 0x100000001b3ull;
@@ -310,12 +333,12 @@ static void join_crowd_back(uint64_t tick, double now) {
         people += n;
         full += n && (int32_t)n >= join_crowd_agents(join_crowd_rooms[i].helper, &crowd, &agents);
     }
-    char row[180];
+    char row[200];
     const int n = snprintf(row, sizeof(row),
                            "[X4LAN] NATIVE_GATE JOIN_CROWD tick=%llu out=0 rooms=%u docks=%u people=%u stale=%u "
-                           "full=%u order=%016llx\r\n",
+                           "full=%u order=%016llx ended=%u\r\n",
                            (unsigned long long)tick, rooms, docks, people, stale, full,
-                           (unsigned long long)order);
+                           (unsigned long long)order, ended);
     if (n > 0) {
         crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
     }

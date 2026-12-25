@@ -32,7 +32,7 @@ on every client.
 
 The hooks are the three vtable entries of slot 703 (data, written by compare-and-swap), pinned with the compute's
 bytes and the entries. They go in at the seat with the slots' hooks and come out with them. U::DockingBay shares the
-compute but not the notifier and holds no player, so it is not hooked.
+compute but not the notifier and holds no player, so it is not hooked (wrong, and mended on 25 Dec: see the end).
 
 The pass (frame thread, no scope open): a seated player's room below inroom is recomputed once by X4's own
 SetAttention (0x3d5660(room, 1), pinned). Only a room X4 itself recomputes (+0xd1 set) is asked. So the player and
@@ -43,3 +43,19 @@ its computer start inroom at the seat and wherever it walks.
 native_gate_view_points rewrites the compute's g_Universe load (0x76e572) and SetAttention's call of slot 703
 (0x3d567d, to view_attention, which runs the object's slot 703 once per view point and keeps the highest). The hook
 here is that slot, so view points ask it too. The pins read those two sites as X4's (view_as_original).
+
+## The booth of a landing pad had no floor (25 Dec)
+
+A player who came to a small landing pad by transporter stood for about a second in the booth at its edge and then
+fell through its floor, 51 m down to the dock below: 15 of 15 arrivals of player 2 in the logs of three test
+machines. In a player's log they came to rest inside the booth under its floor: the panel out of reach, the door
+above them, no way back to their ship.
+
+A landing pad (U::DockingBay) is a room as well and has the same slot 703, but it was left out of the hook above. X4
+makes the pad under its own player inroom; for our players it stayed at the level their ship or the station gives it
+(7 in those logs), and at that level the booth has no body to stand on. The cure of 14 Dec for this fall (view points,
+evaluate.h `view_arrival_level`) stands in the C half only, and the library is built from the Rust half.
+
+Now the pad's entry is hooked like the other three, for every player and every way in (transporter, map, on foot).
+Its notifier (0x534690) calls the room's first and adds the pad's own effects and lift, as for X4's player. The row
+names how often it answered: `ratbay=`.

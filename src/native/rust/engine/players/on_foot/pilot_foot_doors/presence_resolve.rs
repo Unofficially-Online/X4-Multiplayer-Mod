@@ -79,9 +79,10 @@ fn slots_at(component: Opaque, trigger_at: Opaque) -> bool {
     present
 }
 
-/// X4's four calls land here: X4's answer, else whether a walking slot stands there (pfdoor_present).
+/// X4's four calls land here: X4's answer, else whether a walking slot stands there (pfdoor_present). No entity:
+/// the ask of `c_kept_nobody.h`, where X4 found nobody.
 pub fn present(unused: Opaque, entity: Opaque, component: Opaque, trigger_at: Opaque) -> u64 {
-    let answer = c_api::native(unused, entity, component, trigger_at);
+    let answer = if entity.value() == 0 { 0 } else { c_api::native(unused, entity, component, trigger_at) };
     // a booth a second player's press locked stays closed until its carry (pilot_foot_transport)
     if c_api::installed() != 0 && c_api::door_held(component, trigger_at) != 0 {
         c_api::count_door_hit();

@@ -14,12 +14,13 @@
  * read exactly, every shorter one by X4's own parser. Each call is taken by swapping its rel32. */
 
 /* Entry points.
- *   join_fmt_install(), join_fmt_restore()       session/join/join.h, around every save of ours
+ *   join_fmt_stand(), join_fmt_restore()         core/gate: the session's start and its end
+ *   join_fmt_install(), join_fmt_leave()         session/join/join.h, around every save of ours
  *   join_parse_install(), join_parse_restore()   session/join/join.h, from the joiner's load to its admission
  *   join_fmt_hook(out, value, precision)         called by X4 through thunk slot JOIN_FMT_THUNK: a number
  *                                                to text
- *   join_parse_hook(text)                        called by X4 through thunk slot JOIN_PARSE_THUNK: text to a
- *                                                number
+ *   join_parse_hook(text, ..., otherwise)        called by X4 through thunk slot JOIN_PARSE_THUNK: text to a
+ *                                                number, `otherwise` for a text that is none
  *   join_precise_take(...), join_precise_give(...)   session/join/join_sref.h too: redirect a list of calls
  *   join_precise_on                              session/join/join_lua.h gate.join_precise(on) */
 

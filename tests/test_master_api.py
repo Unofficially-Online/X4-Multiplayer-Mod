@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import math
+import os
 import socket
 import tempfile
 import threading
@@ -28,6 +29,9 @@ class HealthAndListTests(MasterCase):
         self.assertEqual(payload['file_caps'], {'session-save.xml.gz': 512 << 20, 'session.json': 1 << 20,
                                                 'play-recipe.json': 1 << 20})
         self.assertEqual(payload['game_bytes_max'], 4 << 30)
+        self.assertEqual(payload['lane_bytes'], 1)   # its relays carry a game's shared sectors (relays.lane_bytes)
+        with unittest.mock.patch.dict(os.environ, {'X4LS_BULK_LANE': '0'}):
+            self.assertNotIn('lane_bytes', self.call('GET', '/api/v1/health').json)
         self.assertEqual(answer.headers['Content-Type'], 'application/json; charset=utf-8')
         self.assertEqual(answer.headers['Cache-Control'], 'no-store')
 
@@ -484,7 +488,8 @@ class ReadyStartTests(MasterCase):
         payload = self.lobby(game, third['ticket'], ip=OTHER_IP).json
         self.assertEqual(payload['state'], 'started')
         self.assertEqual(payload['start']['mode'], 'relay')
-        self.assertEqual(set(payload['start']['relay']), {'host', 'port', 'token', 'region'})   # region: master/sites.py
+        self.assertEqual(set(payload['start']['relay']), {'host', 'port', 'token', 'region', 'lane_bytes'})   # master/sites.py
+        self.assertIs(payload['start']['relay']['lane_bytes'], True)
         self.assertRegex(payload['start']['relay']['token'], r'^[0-9a-f]{32}$')
         self.assertGreaterEqual(payload['start']['load_at'], time.time() + 25)   # 30 s after the last ready player
         self.assertNotIn('ip', str(payload['players']))

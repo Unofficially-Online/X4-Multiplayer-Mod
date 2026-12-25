@@ -115,10 +115,15 @@ static void join_viewf_hist_note(void) {
  * the joiner's, their children. */
 static uintptr_t join_viewk_want[JOIN_VIEWK_CHILDREN]; /* the admission's scratch (main thread) */
 /* in Rust: admit/views.rs */
-/* VIEWK into the joiner, after GRAVD and before VIEWF. */
+/* in Rust: session/join/join_world/state.rs */
+static uint64_t join_viewk_given, join_viewk_last;
+/* VIEWK into the joiner, after GRAVD and before VIEWF. A view's pointer to a child is a counted reference, so
+ * a child cut out of a view gives one back (given; last: its last one or none read, left). Else a child from
+ * the save, which RCNT does not carry, would never be deleted here (C37; JOIN status row viewk_refs=). */
 static void join_admit_viewk(const join_tables *s, const join_tables *mine) {
     const uint32_t cur = join_view_index();
     uint32_t j = 0;
+    join_viewk_given = join_viewk_last = 0;
     for (uint32_t i = 0; i < s->nviewk; i++) {
         const join_viewk_rec *r = &s->viewk[i];
         const join_viewkc_rec *c = s->viewkc + j;
@@ -184,6 +189,21 @@ static void join_admit_viewk(const join_tables *s, const join_tables *mine) {
 #endif
             (void)join_poke((uintptr_t)(block + JOIN_VIEW_CHILDREN + 8u), &end, 8);
             ++join_rx.viewk_children;
+#ifndef JW_PLANT_VIEWKREFS
+            for (uint64_t y = 0; y < n; y++) {
+                uint32_t x = 0;
+                while (x < r->count && join_viewk_want[x] != (uintptr_t)join_grav_ids[y]) {
+                    ++x;
+                }
+                if (x == r->count && join_grav_ids[y]) {
+                    if (join_ref_give((unsigned char *)(uintptr_t)join_grav_ids[y]) == 1) {
+                        ++join_viewk_given;
+                    } else {
+                        ++join_viewk_last;
+                    }
+                }
+            }
+#endif
         }
         if (vf != r->vflags) {
             (void)join_poke((uintptr_t)(block + JOIN_VIEW_FLAGS), &r->vflags, 4);

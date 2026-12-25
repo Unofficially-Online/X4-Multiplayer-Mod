@@ -243,8 +243,8 @@ pub fn flight_buffers(segments: usize, pairs: usize) -> (&'static mut [u8], &'st
 }
 
 /// The AGENT field names (C's join_agent_field_names): the values, the flags, then the waypoints, the pending
-/// state, the group's members and the formation.
-pub const AGENT_FIELD_NAMES: [&CStr; 32] = [
+/// state, the group's members, the formation, the updates since the last flag was set and the limits of its making.
+pub const AGENT_FIELD_NAMES: [&CStr; 39] = [
     c"a340",
     c"a344",
     c"a348",
@@ -277,6 +277,13 @@ pub const AGENT_FIELD_NAMES: [&CStr; 32] = [
     c"pending",
     c"members",
     c"formation",
+    c"af6c",
+    c"a4e0",
+    c"a4e4",
+    c"a4e8",
+    c"a4ec",
+    c"a510",
+    c"a514",
 ];
 
 /// The PARAM slot roles (C's join_param_roles).
@@ -617,15 +624,15 @@ pub fn object(runtime: u64) -> Address {
     object_find::find(runtime).unwrap_or(Address::NULL)
 }
 
-/// A test's stand-in registry: Some(its answer for `runtime`, None for a NULL map or ID) when a test installed
-/// one; None in the game, where X4's own registry answers.
-pub fn stand_in_lookup(runtime: u64) -> Option<Option<Address>> {
+/// A test's stand-in registry: Some(its answer for `runtime` and `mode`, None for a NULL map or ID) when a test
+/// installed one; None in the game, where X4's own registry answers.
+pub fn stand_in_lookup(runtime: u64, mode: u32) -> Option<Option<Address>> {
     let find = world_find_c()?;
     let map = world_map_c();
     if map.is_null() || runtime == 0 {
         return Some(None);
     }
-    let found = Address::new(find(map, runtime, x4::registry::FIND_MODE_COMPONENT) as usize);
+    let found = Address::new(find(map, runtime, mode) as usize);
     Some((!found.is_null()).then_some(found))
 }
 
@@ -1867,6 +1874,11 @@ impl Tables {
         sort_lstn_c(self.0);
     }
 
+    /// The runtime IDs of t's CUEI records.
+    pub fn cue_runtimes(self) -> impl Iterator<Item = u64> {
+        (0..cuei_count_c(self.0)).map(move |i| cuei_runtime_c(self.0, i))
+    }
+
     /// t's LSTN records.
     pub fn lstn(self) -> &'static [LstnRecord] {
         table(lstn_c(self.0), lstn_count_c(self.0))
@@ -2985,8 +2997,6 @@ pub struct LstnScratch {
     pub at: &'static mut [c_int],
     /// The common listeners' slots.
     pub slots: &'static mut [u32],
-    /// The listeners the slots take.
-    pub want: &'static mut [Address],
 }
 
 /// LSTN's scratch arrays for the admission.
@@ -2996,7 +3006,6 @@ pub fn lstn_scratch() -> LstnScratch {
         keys: slice_mut(lstn_keys_c(), n),
         at: slice_mut(lstn_at_c(), n),
         slots: slice_mut(lstn_slots_c(), n),
-        want: slice_mut(lstn_want_c(), n),
     }
 }
 
@@ -3009,6 +3018,21 @@ pub fn lstn_records() -> &'static mut [LstnRecord] {
 pub fn lstn_listeners(at: usize, n: usize) -> Option<&'static [Address]> {
     let read = lstn_read_c(at, n as u32);
     (!read.is_null()).then(|| table(read.cast_const(), n as u32))
+}
+
+/// `n` waiting cues at `at` read through the join's reader into LSTN's C scratch: the cues, and the pairs as
+/// words (cue, event ID in the low half); None on a failure.
+pub fn lstn_waiting(at: usize, n: usize) -> Option<(&'static [Address], &'static [u64])> {
+    let read = lstn_wait_read_c(at, n as u32);
+    if read.is_null() {
+        return None;
+    }
+    let pairs = table(read.cast_const(), 2 * n as u32);
+    let cues = slice_mut(lstn_wait_cues_c(), n);
+    for (cue, pair) in cues.iter_mut().zip(pairs.chunks_exact(2)) {
+        *cue = Address::new(pair[0] as usize);
+    }
+    Some((cues, pairs))
 }
 
 /// The join's engine as LSTN sees it (C's join_lstn_engine, session/join), in a C static copy made per call.
@@ -3671,6 +3695,11 @@ pub fn agent_value_at(i: usize) -> usize {
     x4::data::agent::proposed::FLIGHT_INPUTS[i] as usize
 }
 
+/// C's join_agent_made_at[i]: a limit of its making's offset in the Agent.
+pub fn agent_made_at(i: usize) -> usize {
+    x4::data::agent::proposed::FLIGHT_MADE_LIMITS[i] as usize
+}
+
 /// C's join_agent_flag_at[i]: an AGENT flag byte's offset in the Agent.
 pub fn agent_flag_at(i: usize) -> usize {
     x4::data::agent::proposed::FLIGHT_FLAG_BYTES[i] as usize
@@ -3918,12 +3947,6 @@ pub fn kept_refs(o: Address, now: f64) -> u32 {
     kept_refs_c(o, now)
 }
 
-/// C's InterlockedExchangeAdd on the aligned reference count, once for the whole correction.
-pub fn lower_refs(at: Address, amount: u32) {
-    let count = refer(at.as_c().cast::<x4::AtomicU32>()).expect("RCNT count");
-    count.fetch_sub(amount, x4::Ordering::SeqCst);
-}
-
 /// Use the capture's own counters and output buffer throughout the event walk.
 pub fn capture_census(now: f64) {
     let out = Census {
@@ -3972,7 +3995,7 @@ pub fn spline_skips() -> impl Iterator<Item = (usize, usize)> {
         .map(|&(at, len)| (at as usize, len as usize))
 }
 
-/// The five controller fields, packed in C table order.
+/// The five fields of a controller that slows down, packed in C table order.
 pub fn drift_fields() -> impl Iterator<Item = (usize, usize)> {
     x4::data::linear_deceleration_controller::proposed::MOTION
         .iter()
@@ -4130,6 +4153,8 @@ x4::c_api! {
         join_anit_sources: u64 = state::JOIN_ANIT_SOURCES;
         join_attn_high: u64 = state::JOIN_ATTN_HIGH;
         join_attn_high_n: c_uint = state::JOIN_ATTN_HIGH_N;
+        join_attn_view_levels: u64 = state::JOIN_ATTN_VIEW_LEVELS;
+        join_attn_view_parents: u64 = state::JOIN_ATTN_VIEW_PARENTS;
         join_attn_set_on: c_int = state::JOIN_ATTN_SET_ON;
         join_attn_post_on: Volatile<c_long> = state::JOIN_ATTN_POST_ON;
         join_attn_set_posted: Volatile<i64> = state::JOIN_ATTN_SET_POSTED;
@@ -4178,6 +4203,9 @@ x4::c_api! {
         join_gun_aim: u64 = state::JOIN_GUN_AIM;
         join_gun_aim_missing: u64 = state::JOIN_GUN_AIM_MISSING;
         join_gun_unkeyed: u64 = state::JOIN_GUN_UNKEYED;
+        join_barrel_written: u64 = state::JOIN_BARREL_WRITTEN;
+        join_barrel_missing: u64 = state::JOIN_BARREL_MISSING;
+        join_barrel_refused: u64 = state::JOIN_BARREL_REFUSED;
         join_bul_apart: u64 = state::JOIN_BUL_APART;
         join_bul_clock: u64 = state::JOIN_BUL_CLOCK;
         join_bul_clock_missing: u64 = state::JOIN_BUL_CLOCK_MISSING;
@@ -4349,6 +4377,8 @@ x4::c_api! {
         join_lstn_missing: u64 = state::JOIN_LSTN_MISSING;
         join_lstn_partial: u64 = state::JOIN_LSTN_PARTIAL;
         join_lstn_written: u64 = state::JOIN_LSTN_WRITTEN;
+        join_lstn_cues: u64 = state::JOIN_LSTN_CUES;
+        join_lstn_over: u64 = state::JOIN_LSTN_OVER;
         join_srcs_on: c_int = state::JOIN_SRCS_ON;
         join_srcs_added: u64 = state::JOIN_SRCS_ADDED;
         join_srcs_contexts: u64 = state::JOIN_SRCS_CONTEXTS;
@@ -4357,11 +4387,13 @@ x4::c_api! {
         join_srcs_missing: u64 = state::JOIN_SRCS_MISSING;
         join_srcs_removed: u64 = state::JOIN_SRCS_REMOVED;
         join_srcs_unmapped: u64 = state::JOIN_SRCS_UNMAPPED;
+        join_srcs_values: u64 = state::JOIN_SRCS_VALUES;
+        join_srcs_valueless: u64 = state::JOIN_SRCS_VALUELESS;
         join_srcs_capn: u32 = state::JOIN_SRCS_CAPN;
         join_rcnt_on: c_int = state::JOIN_RCNT_ON;
         join_rcnt_equal: u64 = state::JOIN_RCNT_EQUAL;
         join_rcnt_kept: u64 = state::JOIN_RCNT_KEPT;
-        join_rcnt_lowered: u64 = state::JOIN_RCNT_LOWERED;
+        join_rcnt_higher: u64 = state::JOIN_RCNT_HIGHER;
         join_rcnt_missing: u64 = state::JOIN_RCNT_MISSING;
         join_ecos_on: c_int = state::JOIN_ECOS_ON;
         join_ecos_equal: u64 = state::JOIN_ECOS_EQUAL;
@@ -4507,6 +4539,8 @@ x4::c_api! {
         join_viewf_write: c_int = state::JOIN_VIEWF_WRITE;
         join_viewf_bits: u32 = state::JOIN_VIEWF_BITS;
         join_parent_last: u64 = state::JOIN_PARENT_LAST;
+        join_viewk_given: u64 = state::JOIN_VIEWK_GIVEN;
+        join_viewk_last: u64 = state::JOIN_VIEWK_LAST;
         join_gravd_keepcap: u32 = state::JOIN_GRAVD_KEEPCAP;
         join_gravd_nkeep: u32 = state::JOIN_GRAVD_NKEEP;
         join_gravd_keep_dropped: u64 = state::JOIN_GRAVD_KEEP_DROPPED;
@@ -5025,8 +5059,6 @@ x4::c_api! {
             poses_restore::live_attention(Tables(s.cast_mut()), portable);
         fn join_spec_in_progress(s: *const JoinTables, portable: u64) -> c_int =
             flag(poses_restore::spec_in_progress(Tables(s.cast_mut()), portable));
-        fn join_gravd_parents_apart(s: *const JoinTables, portable: u64) -> c_int =
-            flag(poses_restore::gravd_parents_apart(Tables(s.cast_mut()), portable));
         fn join_gravp_class(s: *const JoinTables, portable: u64, equal: c_int, stale: &mut c_int) -> c_int =
             class_out(Tables(s.cast_mut()), portable, equal, stale);
         fn join_gravp_settled_build(s: *const JoinTables, mine: *const JoinTables) =
@@ -5393,6 +5425,8 @@ x4::c_api! {
             ss::admit_undk(Tables(s.cast_mut()), Tables(mine.cast_mut()));
         fn join_srcs_hash(p: usize, cap: u32) -> u32 = listener_sources::listener_hash(p, cap);
         fn join_srcs_set_add(s: &mut SrcsSet, p: usize) -> c_int = listener_sources::set_add(s, p).map_or(-1, flag);
+        fn join_srcs_revalue(kind: c_uint, l: Address, from: Address, to: Address) -> c_uint =
+            listener_sources::revalue(kind, l, from, to);
         fn join_t1x_add(runtime: u64, portable: u64) = agent_state::t1x_add(runtime, portable);
         fn join_t1x_row(i: c_uint) -> CText = agent_state::t1x_row(i);
         fn join_t1_reset() = agent_state::reset_probe();
@@ -5466,6 +5500,8 @@ x4::c_api! {
         fn world_assign_c(at: Address, s: *mut JoinTables) -> c_int =
             "join_jobe_assign(at, s->jobe[0].cursor, s->jobe[0].len) != NULL";
         fn world_noct_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_noct(s, mine)";
+        fn world_motion_keep_c(s: *const JoinTables, mine: *const JoinTables) = "join_motion_keep(s, mine)";
+        fn world_body_place_c(s: *const JoinTables, mine: *const JoinTables) = "join_body_place(s, mine)";
         fn world_shape_hold_c(s: *const JoinTables) = "join_shape_hold_admit(s)";
         fn world_body_c(s: *const JoinTables, mine: *const JoinTables) = "join_admit_body(s, mine)";
         fn world_bupd_count_c(t: *mut JoinTables) -> u32 = "t->nbupd";
@@ -6289,14 +6325,18 @@ x4::c_api! {
         fn lstn_count_c(t: *mut JoinTables) -> u32 = "t->nlstn";
         fn sort_lstn_c(t: *mut JoinTables) = "qsort(t->lstn, t->nlstn, sizeof(*t->lstn), join_lstn_cmp)";
         fn lstn_c(t: *mut JoinTables) -> *mut LstnRecord = "t->lstn";
+        fn cuei_count_c(t: *mut JoinTables) -> u32 = "t->ncuei";
+        fn cuei_runtime_c(t: *mut JoinTables, i: u32) -> u64 = "t->cuei[i].runtime";
         fn lstn_engine_c() -> *const JoinEngine = "({ static join_engine e; e = join_lstn_engine(); &e; })";
         fn lstn_read_c(at: usize, n: u32) -> *mut Address =
             "({ static unsigned char *b[JOIN_LSTN_MAX]; join_read((void *)at, b, (size_t)n * 8u) ? b : NULL; })";
+        fn lstn_wait_read_c(at: usize, n: u32) -> *mut u64 =
+            "({ static uint64_t p[2u * JOIN_LSTN_MAX]; join_read((void *)at, p, (size_t)n * 16u) ? p : NULL; })";
+        fn lstn_wait_cues_c() -> *mut Address = "({ static unsigned char *c[JOIN_LSTN_MAX]; c; })";
         fn lstn_records_c() -> *mut LstnRecord = "({ static join_lstn_rec r[JOIN_LSTN_MAX]; r; })";
         fn lstn_keys_c() -> *mut LstnRecord = "({ static join_lstn_rec k[JOIN_LSTN_MAX]; k; })";
         fn lstn_at_c() -> *mut c_int = "({ static int a[JOIN_LSTN_MAX]; a; })";
         fn lstn_slots_c() -> *mut u32 = "({ static uint32_t s[JOIN_LSTN_MAX]; s; })";
-        fn lstn_want_c() -> *mut Address = "({ static unsigned char *w[JOIN_LSTN_MAX]; w; })";
         fn push_srcs_c(t: *mut JoinTables, r: &SrcsRecord) -> c_int = "JOIN_PUSH(t->srcs, t->nsrcs, join_srcs_capn, *r)";
         fn srcs_count_c(t: *mut JoinTables) -> u32 = "t->nsrcs";
         fn srcs_c(t: *mut JoinTables) -> *mut SrcsRecord = "t->srcs";
@@ -6762,12 +6802,17 @@ x4::c_api! {
         gun_aim: u64 = "join_gun_aim";
         gun_aim_missing: u64 = "join_gun_aim_missing";
         gun_unkeyed: u64 = "join_gun_unkeyed";
+        barrel_written: u64 = "join_barrel_written";
+        barrel_missing: u64 = "join_barrel_missing";
+        barrel_refused: u64 = "join_barrel_refused";
         attn_set_on: c_int = "join_attn_set_on";
         attn_states_on: c_int = "join_attn_states_on";
         attn_leave_on: c_int = "join_attn_leave_on";
         attn_arrive_on: c_int = "join_attn_arrive_on";
         attn_high_n: c_uint = "join_attn_high_n";
         attn_high: u64 = "join_attn_high";
+        attn_view_levels: u64 = "join_attn_view_levels";
+        attn_view_parents: u64 = "join_attn_view_parents";
         attn_set_calls: u64 = "join_attn_set_calls";
         attn_set_dropped: u64 = "join_attn_set_dropped";
         attn_set_kept: u64 = "join_attn_set_kept";
@@ -6817,6 +6862,8 @@ x4::c_api! {
         gravp_settled_on: c_int = "join_gravp_settled_on";
         view_skip: c_uint = "join_view_skip";
         parent_last: u64 = "join_parent_last";
+        viewk_given: u64 = "join_viewk_given";
+        viewk_last: u64 = "join_viewk_last";
         gravd_kept: u64 = "join_gravd_kept";
         gravd_keep_dropped: u64 = "join_gravd_keep_dropped";
         gravb_written: u64 = "join_gravb_written";
@@ -6930,6 +6977,8 @@ x4::c_api! {
         lstn_missing: u64 = "join_lstn_missing";
         lstn_partial: u64 = "join_lstn_partial";
         lstn_dup: u64 = "join_lstn_dup";
+        lstn_cues: u64 = "join_lstn_cues";
+        lstn_over: u64 = "join_lstn_over";
         srcs_on: c_int = "join_srcs_on";
         srcs_kinds: c_uint = "join_srcs_kinds";
         srcs_capn: u32 = "join_srcs_capn";
@@ -6940,6 +6989,8 @@ x4::c_api! {
         srcs_missing: u64 = "join_srcs_missing";
         srcs_dup: u64 = "join_srcs_dup";
         srcs_unmapped: u64 = "join_srcs_unmapped";
+        srcs_values: u64 = "join_srcs_values";
+        srcs_valueless: u64 = "join_srcs_valueless";
         // capture/ (cx-join2)
         acct_on: c_int = "join_acct_on";
         acct_written: u64 = "join_acct_written";
@@ -7036,7 +7087,7 @@ x4::c_api! {
         viewm_equal: u64 = "join_viewm_equal";
         viewm_zeroed: u64 = "join_viewm_zeroed";
         viewm_missing: u64 = "join_viewm_missing";
-        rcnt_lowered: u64 = "join_rcnt_lowered";
+        rcnt_higher: u64 = "join_rcnt_higher";
         rcnt_equal: u64 = "join_rcnt_equal";
         rcnt_kept: u64 = "join_rcnt_kept";
         rcnt_missing: u64 = "join_rcnt_missing";
@@ -7203,6 +7254,7 @@ x4::c_api! {
         #[c_define = "0x2c4f610u"] JOIN_FLIGHT_LINEAR = FLIGHT_LINEAR;
         #[c_define = "0x6fa9000u"] JOIN_FLIGHT_IMAGE = x4::image::IMAGE_SPAN;
         JOIN_AGENT_VALUES = AGENT_VALUES;
+        JOIN_AGENT_MADE = AGENT_MADE;
         JOIN_AGENT_FLAGS = AGENT_FLAGS;
         #[c_define = "10u"] JOIN_AGENT_FLAG_COUNT = AGENT_FLAG_COUNT;
         JOIN_ROUTE_REFS = ROUTE_REFS;
@@ -7273,7 +7325,7 @@ x4::c_api! {
         JOIN_HWCF_MAX = HWCF_MAX;
         #[c_define = "96u"] JCW_MAX = status_write::JCW_MAX;
         #[c_define = "10"] JOIN_NAVF_COUNT = status_write::NAVF_COUNT;
-        #[c_define = "(JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 4u)"]
+        #[c_define = "(JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 5u + JOIN_AGENT_MADE)"]
         JOIN_AGENT_FIELDS = status_write::AGENT_FIELDS;
         #[c_define = "8u"] JOIN_ATTN_HIGH_IDS = status_write::ATTN_IDS;
         JOIN_HEALTH_SHIELD = HEALTH_SHIELD;
@@ -7300,6 +7352,8 @@ x4::c_api! {
         #[c_define = "0xe25cd0u"] JOIN_POSE_GETTER_TSPEED = health_read::POSE_GETTER_TSPEED;
         #[c_define = "0x2c6a270u"] JOIN_LSTN_AI_VT = listener_key::LSTN_AI_VT;
         #[c_define = "0x2c690b8u"] JOIN_LSTN_STACK_VT = listener_key::LSTN_STACK_VT;
+        #[c_define = "0x2c75170u"] JOIN_LSTN_CUE_VT = listener_key::LSTN_CUE_VT;
+        #[c_define = "4u"] JOIN_LSTN_CUE = listener_key::LSTN_CUE;
         #[c_define = "0x3e0u"] JOIN_NAV_PROBE_DUE = nav_capture::NAV_PROBE_DUE;
         #[c_define = "0x3e8u"] JOIN_NAV_PROBE_ON = nav_capture::NAV_PROBE_ON;
         #[c_define = "0x60u"] JOIN_NAVT_FROM = nav_capture::NAVT_FROM;
@@ -7331,6 +7385,7 @@ x4::c_api! {
         #[c_define = "0x90u"] JOIN_AGENT_WAYPOINT = flight_read::AGENT_WAYPOINT;
         #[c_define = "0xf18u"] JOIN_AGENT_GROUP = flight_read::AGENT_GROUP;
         #[c_define = "0xf20u"] JOIN_AGENT_FORMATION = flight_read::AGENT_FORMATION;
+        #[c_define = "0xf6cu"] JOIN_AGENT_WAITED = flight_read::AGENT_WAITED;
         #[c_define = "0x2c4f578u"] JOIN_ROUTE_POINT_VT = route_capture::ROUTE_POINT_VT;
         #[c_define = "0x2ae9380u"] JOIN_ROUTE_NAV_VT = route_capture::ROUTE_NAV_VT;
         #[c_define = "0x68u"] JOIN_ROUTE_SUBPOINT = route_capture::ROUTE_SUBPOINT;
@@ -7487,6 +7542,8 @@ x4::c_api! {
         JOIN_ATTK_TARGET = views_weapons::ATTK_TARGET;
         JOIN_ATTK_AIM = views_weapons::ATTK_AIM;
         JOIN_ATTK_NOTICED = views_weapons::ATTK_NOTICED;
+        JOIN_ATTK_BARREL = views_weapons::ATTK_BARREL;
+        JOIN_GUN_BARRELS = views_weapons::GUN_BARRELS;
         #[c_define = "0x2b329a8u"] JOIN_PLAYER_VT = views_weapons::PLAYER_VT;
         #[c_define = "0x73c0u"] JOIN_NOTICED = views_weapons::NOTICED;
         #[c_define = "0x20u"] JOIN_NOTICED_KEY = views_weapons::NOTICED_KEY;
@@ -7494,6 +7551,8 @@ x4::c_api! {
         #[c_define = "4096u"] JOIN_NOTICED_MAX = views_weapons::NOTICED_MAX;
         #[c_define = "0xc0u"] JOIN_GUN_CHOSEN = views_weapons::GUN_CHOSEN;
         #[c_define = "0xa0u"] JOIN_GUN_AIM = views_weapons::GUN_AIM;
+        #[c_define = "0x2e8u"] JOIN_GUN_BARREL = views_weapons::GUN_BARREL;
+        #[c_define = "0x354u"] JOIN_GUN_AIMING = views_weapons::GUN_AIMING;
         #[c_define = "0x1e4u"] JOIN_LIVEF_FLAGS = views_weapons::LIVEF_FLAGS;
         #[c_define = "0xd8u"] JOIN_SPEC_LIST = views_weapons::SPEC_LIST;
         #[c_define = "32u"] JOIN_SPEC_MAX = views_weapons::SPEC_MAX;
@@ -7580,9 +7639,20 @@ x4::c_api! {
         #[c_define = "0x28u"] JOIN_LSTN_ENTRY = x4_needs::LSTN_ENTRY;
         #[c_define = "1024u"] JOIN_LSTN_MAX = listener_order::LSTN_MAX;
         #[c_define = "1"] JOIN_LSTN_UNMAPPED = listener_order::LSTN_UNMAPPED;
+        #[c_define = "0xffffffffu"] JOIN_LSTN_WAITING = listener_order::LSTN_WAITING;
+        #[c_define = "0x280u"] JOIN_LSTN_WAIT_AT = x4_needs::LSTN_WAIT_AT;
+        #[c_define = "0x10u"] JOIN_LSTN_WAIT_PAIR = x4_needs::LSTN_WAIT_PAIR;
         #[c_define = "0x10u"] JOIN_SRCS_BOOK = x4_needs::SRCS_BOOK;
         #[c_define = "0x50u"] JOIN_SRCS_ENTRY = x4_needs::SRCS_ENTRY;
         #[c_define = "0x232u"] JOIN_SRCS_TYPES = x4_needs::SRCS_TYPES;
+        #[c_define = "0x138u"] JOIN_SRCS_STACK = x4_needs::SRCS_STACK;
+        #[c_define = "0xd8u"] JOIN_SRCS_SCRIPT = x4_needs::SRCS_SCRIPT;
+        #[c_define = "0x140u"] JOIN_SRCS_BASE = x4_needs::SRCS_BASE;
+        #[c_define = "0x250u"] JOIN_SRCS_HANDLERS = x4_needs::SRCS_HANDLERS;
+        #[c_define = "0xa0u"] JOIN_SRCS_VALUES = x4_needs::SRCS_VALUES;
+        #[c_define = "0xc8u"] JOIN_SRCS_TOP = x4_needs::SRCS_TOP;
+        #[c_define = "0x10u"] JOIN_SRCS_VALUE = x4_needs::SRCS_VALUE;
+        #[c_define = "10u"] JOIN_SRCS_COMPONENT = x4_needs::SRCS_COMPONENT;
         #[c_define = "256u"] JOIN_SRCS_MAX = listener_sources::SRCS_MAX;
         #[c_define = "1"] JOIN_SRCS_UNMAPPED = listener_sources::SRCS_UNMAPPED;
         // capture/ (cx-join2)
@@ -7666,9 +7736,14 @@ x4::c_api! {
         #[c_define = "0x2a84ef8u"] JOIN_FLIGHT_BEZIER_VT = x4_needs::FLIGHT_BEZIER_VT;
         #[c_define = "0x6fu"] JOIN_BUPD_CLASS = x4_needs::BUPD_CLASS;
         #[c_define = "0x2c3f5f0u"] JOIN_LDC_VTABLE = x4_needs::LDC_VTABLE;
+        #[c_define = "0x2b96cc8u"] JOIN_TOW_VTABLE = x4_needs::TOW_VTABLE;
+        #[c_define = "0x2c3eb28u"] JOIN_ACCEL_VTABLE = x4_needs::ACCEL_VTABLE;
         JOIN_FLIGHT_WORD = flight_models::FLIGHT_WORD;
         #[c_define = "1u"] JOIN_FLIGHT_NOMODEL = flight_models::FLIGHT_NOMODEL;
         JOIN_LDC_STATE = LDC_STATE;
+        JOIN_LDC_SLOWING = LDC_SLOWING;
+        JOIN_LDC_STEADY = LDC_STEADY;
+        JOIN_LDC_ACCEL = LDC_ACCEL;
         #[c_define = "0xe288e0u"] JOIN_LDC_LAYOUT = x4_needs::LDC_LAYOUT;
         #[c_define = "0x11eu"] JOIN_LDC_LAYOUT_SIZE = x4_needs::LDC_LAYOUT_SIZE;
         // part 39
@@ -7712,7 +7787,7 @@ x4::c_api! {
         type join_spline_rec = SplineRecord { portable: portable, part: part, index: index, data: data };
         type join_agent_rec = AgentRecord { portable: portable, value: value, flag: flag, waypoints: waypoints,
                                             pending: pending, members: members, formation: formation,
-                                            reserved: reserved };
+                                            waited: waited, made: made };
         type join_route_rec = RouteRecord { portable: portable, kind: kind, list: list, index: index, flags: flags,
                                             reserved: reserved, ref: refs, data: data };
         type join_param_rec = ParamRecord { portable: portable, flags: flags, reserved: reserved, slot: slot };
@@ -7856,7 +7931,7 @@ x4::c_api! {
         #[c_typedef] type join_shgr_wait_rec = ShgrWait {
             container: container, child: child, key: key, pad: pad, value: value, changed: changed };
         type join_bupd_rec = BupdRecord { portable: portable, last: last };
-        type join_ldc_rec = LdcRecord { portable: portable, state: state, pad: pad };
+        type join_ldc_rec = LdcRecord { portable: portable, state: state, kind: kind, pad: pad };
         #[c_typedef] type join_t1_item = T1Item { runtime: runtime, target: target };
         #[c_typedef] type join_attn_high_id = AttnHighId { portable: portable, from: from, to: to };
         #[c_typedef] type join_viewf_hist_rec = ViewfHist { rel: rel, have: have, want: want, n: n };

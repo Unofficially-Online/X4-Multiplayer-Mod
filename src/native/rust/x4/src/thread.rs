@@ -83,6 +83,7 @@ unsafe extern "system" {
     fn SwitchToThread() -> i32;
     fn SetThreadIdealProcessor(thread: *mut c_void, number: u32) -> u32;
     fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize;
+    fn GetProcessIdOfThread(thread: *mut c_void) -> u32;
 }
 #[cfg(not(windows))]
 use crate::platform::win32::{
@@ -587,6 +588,33 @@ pub fn set_current_thread_affinity(mask: u64) -> bool {
     #[cfg(not(any(windows, unix)))]
     {
         let _ = mask;
+        false
+    }
+}
+
+/// Let thread `id` of this process run on `mask` (`SetThreadAffinityMask` by its ID); false when it has ended, also
+/// when Windows gave its ID to another program's thread since.
+pub fn set_thread_affinity(id: u32, mask: u64) -> bool {
+    #[cfg(windows)]
+    {
+        let Ok(native_mask) = usize::try_from(mask) else {
+            return false;
+        };
+        let Some(handle) = open(id, OPEN_SET_INFORMATION | OPEN_QUERY) else {
+            return false;
+        };
+        // SAFETY: a live handle just opened with the rights both calls ask for; Windows refuses a bad mask.
+        let done = native_mask != 0
+            && unsafe {
+                GetProcessIdOfThread(handle.raw()) == crate::os::process_id()
+                    && SetThreadAffinityMask(handle.raw(), native_mask) != 0
+            };
+        let _ = handle.close();
+        done
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (id, mask);
         false
     }
 }

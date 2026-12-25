@@ -4,10 +4,10 @@ use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
 use x4::{Address, Row, image, mem};
 
-use super::types::{self, Event, Note, Record};
+use super::types::{self, Event, Kept, Note, Record};
 use super::{
     calls_filter, lanes_log, networks_read, notes_decode, notes_encode, notes_set, queues_log,
-    restarts_apply, status_write, transforms_compute, views_apply, watch_log, x4_needs,
+    restarts_apply, status_write, targets_settle, transforms_compute, views_apply, watch_log, x4_needs,
 };
 
 /// Zone movement's simulation call.
@@ -139,6 +139,16 @@ fn relative_at(a: Opaque, out: *mut f32, b: Opaque, flag: u8, call: u32) -> Opaq
     native(a, out, b, flag)
 }
 
+/// One of this step's kept targets.
+pub fn kept(index: i32) -> &'static Kept {
+    refer(kept_at(index)).expect("kept target")
+}
+
+/// Fill the place this thread was given.
+pub fn put_kept(index: i32, value: Kept) {
+    put(kept_at(index), value);
+}
+
 /// Look up the placement target only after recording the row.
 pub fn place(call: u32, ship: Address, position: Address, pose: Address, parent: Address) {
     type Place = extern "C" fn(Address, Address, Address, Address);
@@ -242,6 +252,7 @@ x4::c_api! {
         fn tq_reset() = queues_log::reset();
         fn tp_reset() = views_apply::reset();
         fn tq_objects(network: Address, out: *mut Address, cap: c_uint) -> c_uint = objects(network, out, cap);
+        fn tp_settle() = targets_settle::settle();
         fn tp_camera() -> Opaque = Opaque::of_value(x4_needs::camera().value());
         fn tp_thread_word() -> u64 = lanes_log::thread_word();
         fn tp_build_dump(traffic: Address) = lanes_log::dump(traffic);
@@ -369,6 +380,12 @@ x4::c_api! {
         fn add_held(count: i64) = "InterlockedExchangeAdd64(&tp_render_state.held, count)";
         fn count_render_full() = "InterlockedIncrement64(&tp_render_state.full)";
         fn count_place_skipped() = "InterlockedIncrement64(&tp_place_skipped)";
+        fn count_kept() -> c_long = "InterlockedIncrement(&tp_kept_count)";
+        fn take_kept() -> c_long = "InterlockedExchange(&tp_kept_count, 0)";
+        fn kept_at(index: c_long) -> *mut Kept = "&tp_kept[index]";
+        fn count_kept_full() = "InterlockedIncrement64(&tp_turned_full)";
+        fn component_by_id(id: u64) -> Address =
+            "tp_component_native ? tp_component_native(id) : (unsigned char *)x4_registry_find(id).raw";
         fn count_filter_skipped() = "InterlockedIncrement64(&tp_filter_skipped)";
         fn count_draw_skipped() = "InterlockedIncrement64(&tp_draw_skipped)";
         fn count_relative() = "InterlockedIncrement64(&tp_relative)";
@@ -411,6 +428,12 @@ x4::c_api! {
         zones: Volatile<i64> = "tp_zones";
         calls: Volatile<i64> = "tp_calls";
         place_skipped: Volatile<i64> = "tp_place_skipped";
+        turned_kept: i64 = "tp_turned_kept";
+        turned_righted: i64 = "tp_turned_righted";
+        turned_left: i64 = "tp_turned_left";
+        turned_step: i64 = "tp_turned_step";
+        turned_full: Volatile<i64> = "tp_turned_full";
+        turned_metres: f64 = "tp_turned_metres";
         filter_skipped: Volatile<i64> = "tp_filter_skipped";
         draw_skipped: Volatile<i64> = "tp_draw_skipped";
         relative: Volatile<i64> = "tp_relative";
@@ -456,10 +479,12 @@ x4::c_api! {
         TP_WATCH_EVENTS = types::EVENTS;
         TP_ACTIVE_SLOTS = types::NOTES;
         TP_ACTIVE_RX = types::RECEIVED;
+        TP_KEPT = types::KEPT;
     }
     layouts {
         type tp_active_note = Note { network: network, zone: zone, mask: mask, count: count, used: used };
         type tp_active_rec = Record { zone: zone, mask: mask, count: count };
+        type tp_kept_t = Kept { craft: craft, zone: zone, bank: bank, pad: pad, target: target };
         type tp_watch_event = Event {
             tick: tick, thread: thread, stage: stage, on: on, marked: marked, ready: ready
         };

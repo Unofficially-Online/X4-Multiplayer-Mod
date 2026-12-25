@@ -203,6 +203,7 @@ pub fn start_gate(
         c_api::pgone_install_c(); // X4 verified: the player-gone guard (with the note)
     }
     c_api::installed.set(1);
+    c_api::join_fmt_stand_c(); // no text X4 makes of an infinite number ends it
     let multi = boot && c_api::wire_clients() > 1;
     if multi && (c_api::minimize_arm_c() == 0 || c_api::sl_setup_arm_c() == 0) {
         stops_finish::finish(20);

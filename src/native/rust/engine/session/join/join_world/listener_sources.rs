@@ -18,7 +18,10 @@ use x4::crt::CBlock;
 use super::c_api::{self, JoinEngine, SrcsScratch, Tables};
 use super::listener_key::listener_key;
 use super::records::{SrcsRecord, SrcsSet};
-use super::x4_needs::{LSTN_ENTRY, LSTN_TABLE, SRCS_BOOK, SRCS_ENTRY, SRCS_TYPES};
+use super::x4_needs::{
+    LSTN_ENTRY, LSTN_TABLE, SRCS_BASE, SRCS_BOOK, SRCS_COMPONENT, SRCS_ENTRY, SRCS_HANDLERS, SRCS_SCRIPT, SRCS_STACK,
+    SRCS_TOP, SRCS_TYPES, SRCS_VALUE, SRCS_VALUES,
+};
 
 /// The most keyed sources of one listener read (C's JOIN_SRCS_MAX; the join's bound).
 pub const SRCS_MAX: u32 = 256;
@@ -28,6 +31,8 @@ pub const SRCS_UNMAPPED: u32 = 1;
 const ENTRIES: usize = 4096;
 /// The most listeners of one listener vector read (the join's bound).
 const VECTOR_LISTENERS: usize = 65_536;
+/// The most values a script stack may hold (a sane bound; a larger one is broken).
+const VALUES: usize = 65_536;
 /// The most records a join list grows to (C's JOIN_MAX_RECORDS: join_grow refuses a room past it).
 const MAX_RECORDS: usize = 4_000_000;
 /// The first room of a join list (join_grow's first room).
@@ -266,6 +271,42 @@ pub fn capture_srcs(t: Tables) {
     list.free();
 }
 
+/// The values a moved listener's conditions compare an event's source with: those that name `from` name `to`.
+/// An AIScriptContext (kind 1) listens for its blocking action, whose values follow its handlers' and end the
+/// stack, and only the running one blocks; a stack context (kind 2) listens for the handlers of all its
+/// scripts. The number changed (C's join_srcs_revalue).
+pub fn revalue(kind: u32, l: Address, from: Address, to: Address) -> u32 {
+    let changed = || -> Option<u32> {
+        let at = |p: Address| c_api::reader().read::<usize>(p).filter(|p| *p != 0).map(Address::new);
+        let number = |p: Address| c_api::reader().read::<u64>(p);
+        let stack = match kind {
+            1 => at(l.offset(SRCS_STACK))?,
+            2 => l,
+            _ => return None,
+        };
+        let top = at(stack.offset(SRCS_TOP))?;
+        if kind == 1 && top != l {
+            return None;
+        }
+        let handlers = number(at(top.offset(SRCS_SCRIPT))?.offset(SRCS_HANDLERS))?;
+        let base = number(top.offset(SRCS_BASE))?;
+        let v = bounds(stack.offset(SRCS_VALUES), SRCS_VALUE, VALUES)?;
+        let (old, now) = (number(from.offset(8)).filter(|x| *x != 0)?, number(to.offset(8)).filter(|x| *x != 0)?);
+        let n = ((v[1] - v[0]) / SRCS_VALUE) as u64;
+        let own = base.checked_add(handlers).filter(|x| *x <= n)?;
+        let (first, end) = if kind == 1 { (own, n) } else { (0, own) };
+        let mut changed = 0u32;
+        for i in first..end {
+            let value = Address::new(v[0] + i as usize * SRCS_VALUE);
+            if c_api::reader().read::<u32>(value) == Some(SRCS_COMPONENT) && number(value.offset(8)) == Some(old) {
+                changed += u32::from(c_api::poke(value.offset(8), &now.to_le_bytes()) != 0);
+            }
+        }
+        Some(changed)
+    };
+    changed().unwrap_or(0)
+}
+
 /// The session's records of one context against the joiner's listener `ctx` (C's join_admit_srcs loop body).
 fn admit_context(g: &[SrcsRecord], mine: Tables, ctx: Address) {
     let SrcsScratch { want, have, have_at, .. } = c_api::srcs_scratch();
@@ -322,6 +363,11 @@ fn admit_context(g: &[SrcsRecord], mine: Tables, ctx: Address) {
     }
     c_api::srcs_drop(from, ctx);
     add(&c_api::srcs_removed);
+    let values = revalue(g[0].kind, ctx, from, to);
+    c_api::srcs_values.set(c_api::srcs_values.get().wrapping_add(u64::from(values)));
+    if values == 0 {
+        add(&c_api::srcs_valueless);
+    }
 }
 
 /// The SRCS admission: each session context found among the joiner's keyed listeners, moved where its sources
@@ -329,7 +375,8 @@ fn admit_context(g: &[SrcsRecord], mine: Tables, ctx: Address) {
 pub fn admit_srcs(s: Tables, mine: Tables) {
     let counters = [&c_api::srcs_contexts, &c_api::srcs_added, &c_api::srcs_removed, &c_api::srcs_equal];
     let rest = [&c_api::srcs_missing, &c_api::srcs_dup, &c_api::srcs_unmapped];
-    for counter in counters.into_iter().chain(rest) {
+    let values = [&c_api::srcs_values, &c_api::srcs_valueless];
+    for counter in counters.into_iter().chain(rest).chain(values) {
         counter.set(0);
     }
     let records = s.srcs();

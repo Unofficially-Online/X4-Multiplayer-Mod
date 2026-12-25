@@ -15,7 +15,7 @@ use crate::win_ffi::c_long;
 use x4::{Address, CText, Ordering};
 
 use super::event_record::{merge_look, record_event};
-use super::focus_check::{engages, focused, is_fire};
+use super::focus_check::{engages, focused, is_fire, takes};
 use super::held_release::{hold, release_due, release_record};
 use super::keys_note::{local_keys_text, local_note};
 use super::pick_replay::{fire2_held, pick_replay};
@@ -656,6 +656,7 @@ x4::c_api! {
         fn pstk_record_event(kind: c_uint, id: c_uint, value: u32) -> c_int =
             flag(record_event(kind, id, value));
         fn pstk_focused() -> c_int = flag(focused());
+        fn pstk_takes(kind: c_uint) -> c_int = flag(takes(kind));
         fn pstk_is_fire(kind: c_uint, id: c_int) -> c_int = flag(is_fire(kind, id));
         fn pstk_engages(kind: c_uint, value: u32) -> c_int = flag(engages(kind, value));
         fn pstk_local_note(kind: c_uint, id: c_int, scripted: c_int) = local_note(kind, id, scripted != 0);
@@ -725,6 +726,11 @@ x4::c_api! {
         fn fail_overflow() = "pstk_async_fail(\"stock_overflow\")";
         fn menu_hold_on() -> c_int = "pstk_menu_hold_on";
         fn menu_holds() -> i64 = "pstk_menu_holds";
+        // The keys X4 handed over, and the last one's tick, kind and id (c_kept_dispatch_run.h).
+        fn keys_handed() -> i64 = "pstk_keys_handed";
+        fn key_tick() -> u64 = "pstk_key_tick";
+        fn key_kind() -> c_uint = "pstk_key_kind";
+        fn key_id() -> c_int = "pstk_key_id";
         fn menu_hold_ends() -> i64 = "pstk_menu_hold_ends";
         fn axis_recorded() -> i64 = "pstk_axis_recorded";
         fn axis_zeroed() -> i64 = "pstk_axis_zeroed";

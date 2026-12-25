@@ -8,7 +8,7 @@ use super::account_write::account_ensure;
 use super::c_api;
 use super::events_apply::run;
 use super::events_decode::{length, subject};
-use super::factions_read::{balance, company_keep, slot_faction};
+use super::factions_read::{balance, company_keep, ship_given, slot_faction};
 use super::pins_verify::pins;
 use super::scope_write::{scope_enter, scope_leave};
 use super::stage_set::wanted;
@@ -152,7 +152,7 @@ pub fn ui_trade_account(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.ui_trade_company(slot, id): a joiner's slot keeps the company the session's PCs kept for it: 1, or 0 when refused.
+/// gate.ui_trade_company(slot, id): the slot's company is this one from now on; id '': none settled. 1, or 0 when refused.
 pub fn ui_trade_company(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
     let ready = c_api::accept_ui() != 0 && wanted();
@@ -161,6 +161,18 @@ pub fn ui_trade_company(lua: &mut Lua) -> i32 {
         _ => false,
     };
     lua.push_flag(kept);
+    1
+}
+
+/// gate.ui_trade_given(slot): 1 when the ship the slot flew last is another player's company's now (ship_given), else 0.
+pub fn ui_trade_given(lua: &mut Lua) -> i32 {
+    let slot = lua.number(1);
+    let ready = c_api::accept_ui() != 0 && wanted();
+    let given = slot_of(slot).is_some_and(|slot| {
+        let runtime = if ready && slot <= c_api::slot_count() { c_api::slot_runtime(slot) } else { 0 };
+        runtime != 0 && ship_given(slot, c_api::component_of(runtime))
+    });
+    lua.push_flag(given);
     1
 }
 

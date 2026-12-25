@@ -234,12 +234,15 @@ pub fn get_up(k: u32, now: f64, value: u32) -> bool {
     if !stand(k, now, true, &mut placed) {
         return false;
     }
+    let from_post = from_dock && c_api::slot_at_post(k) != 0;
     if from_dock {
         c_api::set_slot_docked(k, 0);
-        bump(if c_api::slot_at_post(k) != 0 { &STATE.post_getups } else { &STATE.dock_getups });
+        bump(if from_post { &STATE.post_getups } else { &STATE.dock_getups });
         c_api::set_slot_at_post(k, 0);
         c_api::set_slot_aboard(k, Address::NULL);
-    } else {
+    }
+    if !from_post {
+        // In a dock, too: X4's own stand-up tells it wherever the ship is.
         c_api::vehicle_control(k, 0); // MD: its player left the ship's controls
     }
     bump(if placed != Placed::Nowhere { &walk.placed } else { &walk.unplaced });

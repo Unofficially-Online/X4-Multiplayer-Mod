@@ -12,6 +12,7 @@ mod c_api;
 mod calls_apply;
 mod claims_set;
 mod commands;
+mod course_apply;
 mod faction_apply;
 mod frames_resolve;
 mod hooks_install;

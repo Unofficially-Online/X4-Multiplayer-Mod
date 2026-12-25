@@ -65,7 +65,8 @@ static void hitn_candidate_add(unsigned kind, unsigned char *bullet, uint64_t ke
 }
 static uint64_t hitn_slot_saved(unsigned slot) {
     return slot >= 1 && slot <= pilot_slot_count && pilot_slots[slot - 1].resolved &&
-                           pilot_slot_present(slot, stats.issued)
+                           pilot_slot_present(slot, stats.issued) &&
+                           !uitrade_ship_given(slot, pilot_slots[slot - 1].object)
                    ? pilot_slots[slot - 1].saved
                    : 0;
 }

@@ -11,9 +11,11 @@
 #define JOIN_BAYS_VT 0x2ad9ca0u
 /* The listener keys of LSTN and SRCS: an event source keeps a vector of {type, vector of listeners} entries
  * sorted by type, which DeliverEvent walks in order; a listener is kind.owner.script (1 AIScriptContext,
- * 2 AICallStackContext, 3 a component, 0 vtable RVA). */
+ * 2 AICallStackContext, 3 a component, 4 a story script's cue by its runtime ID, 0 vtable RVA). */
 #define JOIN_LSTN_AI_VT 0x2c6a270u /* AI::AIScriptContext */
 #define JOIN_LSTN_STACK_VT 0x2c690b8u /* AI::AICallStackContext */
+#define JOIN_LSTN_CUE_VT 0x2c75170u /* MD::Cue */
+#define JOIN_LSTN_CUE 4u
 /* the C twin's only */
 static join_engine join_lstn_engine(void); /* session/join/join.h: join_engine_get */
 /* in Rust: session/join/join_world/listener_key.rs */
@@ -43,6 +45,12 @@ static unsigned join_lstn_key(const join_engine *e, unsigned char *l, uint64_t *
             *script = k.script;
         }
         return kind;
+    }
+    if (vt == (uintptr_t)X4P(JOIN_LSTN_CUE_VT)) { /* the joiner's cues have the session's IDs (CUEI) */
+        if (!join_read(l + 8, owner, 8)) {
+            *owner = 0;
+        }
+        return JOIN_LSTN_CUE;
     }
     if (join_read(l + 8, &runtime, 8) && runtime && join_object(runtime) == l) {
         unsigned klass;

@@ -122,6 +122,16 @@ pub fn slot_resolved(s: Address) -> bool {
     is(slot_resolved_c(s))
 }
 
+/// Slot `k` (2..N, 1-based) sits at the controls of `ship` now.
+pub fn at_helm(k: c_uint, ship: Address) -> bool {
+    is(at_helm_c(k, ship))
+}
+
+/// The ship slot `slot` (1-based) flew last is another player's company's now, and they sit at no post in it.
+pub fn ship_given(slot: c_uint, ship: Address) -> bool {
+    is(ship_given_c(slot, ship))
+}
+
 /// The slot is the local player's.
 pub fn slot_player(s: Address) -> bool {
     is(slot_player_c(s))
@@ -248,6 +258,7 @@ x4::c_api! {
         pfire_relets: u64 = STATE.counts.relets;
         pfire_follow_taken: u64 = STATE.counts.follow_taken;
         pfire_follow_left: u64 = STATE.counts.follow_left;
+        pfire_yielded: u64 = STATE.counts.yielded;
         pfire_last_tick: u64 = STATE.last.tick;
         pfire_last_slot: c_uint = STATE.last.slot;
         pfire_last_gun: c_uint = STATE.last.gun;
@@ -305,6 +316,8 @@ x4::c_api! {
         fn slot_driving_c(s: Address) -> c_int = "((const pilot_slot *)s)->driving != 0";
         fn slot_fire_button_c(s: Address) -> c_int = "(((const pilot_slot *)s)->record.buttons & 1) != 0";
         fn slot_travel_c(s: Address) -> c_int = "(((const pilot_slot *)s)->record.mode & PILOT_MODE_TRAVEL) != 0";
+        fn at_helm_c(k: c_uint, ship: Address) -> c_int = "pslot_at_helm(k, ship)";
+        fn ship_given_c(slot: c_uint, ship: Address) -> c_int = "uitrade_ship_given(slot, ship)";
         fn slot_saved(i: c_uint) -> u64 = "pilot_slots[i].saved";
         fn slot_silent_c(slot: c_uint, tick: u64) -> c_int = "pilot_slot_silent(slot, tick, pilot_delay)";
         fn slot_enrolled_c(slot: c_uint, tick: u64) -> c_int = "pilot_slot_enrolled(slot, tick)";

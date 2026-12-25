@@ -31,6 +31,12 @@ ARMED = ROW + 'PLAYER_SAVE armed name=desync-t12001 tick=12001 at=11976'
 SAVED = ROW + 'PLAYER_SAVE saved name=desync-t12001 tick=12001 file=save_desync.xml.gz bytes=50380880 sha256=94 ms=2134'
 
 
+# a slow game (25 Dec, 2.7 steps a second): its save is agreed at once and due 96 steps on
+AGREED = ROW + ('PLAYER_SAVE reached name=desync slot=1 file=desync age=61.766666412353516 due=1888 save=1948 at=1852')
+ARMED_SLOW = ROW + 'PLAYER_SAVE armed name=desync-t1948 tick=1948 at=1946'
+SAVED_SLOW = ROW + 'PLAYER_SAVE saved name=desync-t1948 tick=1948 file=save_desync.xml.gz bytes=50380880 sha256=94 ms=2134'
+
+
 class PressSaveTests(unittest.TestCase):
     def setUp(self):
         env = mock.patch.dict(os.environ)
@@ -194,6 +200,78 @@ class PressSaveTests(unittest.TestCase):
         self.assertEqual(self.words[-1][:1], '2', self.lines)
         self.assertEqual(w.saved['tick'], 12001)
 
+    def slow_press(self, manual=True):
+        w = self.watch()
+        for line in (PRESS_2, ASKED_2) if manual else (ASKED_2,):
+            w.client_line(1, line)
+        if manual:
+            w.request(True)
+        else:
+            w.desync = 1300
+        w.poll()
+        w.client_line(1, AGREED)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        return w
+
+    def test_a_slow_game_has_the_time_its_steps_take(self):
+        """A game at 2.7 steps a second: its save was due 35 s after the press, and the press was let go after 30."""
+        w = self.slow_press()
+        self.wait(w, 36)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        self.assertEqual(self.shown[-1]['text'], rejoin.TEXT['save_slow'])
+        self.assertEqual(sum('runs slowly' in line for line in self.lines), 1)   # said once
+        w.client_line(1, ARMED_SLOW)
+        self.wait(w, rejoin.SAVE_WORD_S - 4)                                # the writing has its own time
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        w.client_line(1, SAVED_SLOW)
+        desync_save(self.run, tick=1948)
+        w.poll()
+        self.assertEqual((self.words[-1][:1], w.saved['tick']), ('2', 1948), self.lines)
+
+    def test_a_split_in_a_slow_game_takes_no_older_save_while_its_own_is_on_the_way(self):
+        """Without a press an older save was taken after SAVE_FALLBACK_S: at one step a second before the save was due."""
+        desync_save(self.run, tick=189)
+        w = self.watch()
+        w.before = 189
+        w.phase, w.desync, w.since = 'saving', 1300, self.clock()
+        w.client_line(1, ASKED_2)
+        w.client_line(1, AGREED)
+        with mock.patch.object(rejoin, 'fallback_save') as older:
+            for step in range(1862, 1942, 10):                              # a row every ten steps
+                self.wait(w, 12)
+                w.client_line(1, ROW + f'CENSUS tick={step} rows=2')
+            older.assert_not_called()
+
+    def test_a_game_that_stands_still_on_the_way_to_its_save_lets_the_press_go(self):
+        """No row names a newer step for a minute: then the wait of any press."""
+        w = self.slow_press()
+        self.wait(w, 20)
+        w.client_line(1, ROW + 'CENSUS tick=1853 rows=2')
+        self.wait(w, rejoin.STEP_GAP_S)
+        self.assertEqual(w.phase, 'saving', self.lines)
+        self.wait(w, rejoin.SAVE_WORD_S + 4)
+        self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
+
+    def test_as_long_as_steps_come_the_save_is_waited_for(self):
+        w = self.slow_press()
+        for step in range(1862, 1948, 10):                                  # one step in four seconds
+            self.wait(w, 40)
+            w.client_line(1, ROW + f'CENSUS tick={step} rows=2')
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        w.client_line(1, ROW + 'CENSUS tick=1948 rows=2')                   # there: now it has the time of any save
+        self.wait(w, rejoin.SAVE_WORD_S + 4)
+        self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
+
+    def test_a_game_at_full_speed_is_told_nothing_of_it(self):
+        w = self.slow_press()
+        self.wait(w, 4)
+        for line in (ARMED_SLOW, SAVED_SLOW):
+            w.client_line(1, line)
+        desync_save(self.run, tick=1948)
+        w.poll()
+        self.assertEqual(self.words[-1][:1], '2', self.lines)
+        self.assertFalse([s for s in self.shown if s.get('text') == rejoin.TEXT['save_slow']])
+
     def test_the_earlier_save_offered_in_the_spacesuit_does_not_hide_that_the_resync_goes_on_by_itself(self):
         """The report's host took the offered save after a minute in the suit and lost the play since: the offer says what
         to do instead (it said 'wait, it is tried again every second')."""
@@ -333,6 +411,38 @@ class PressSaveTests(unittest.TestCase):
         self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
         self.assertIn('X4 refused to save the game: X4 says saving is not possible here, its reason 7',
                       self.shown[-1]['text'])
+
+    def test_a_long_call_at_a_low_speed_is_waited_out(self):
+        """25 Dec, a test game at 12 steps a second: a call of 2,200 steps refused the save 112 times; the launcher gave the
+        press up after 180 s, 73 s before the save came, and nobody restarted. While X4 goes on trying, the press holds."""
+        w = self.watch()
+        for line in (PRESS_1, ASKED_1):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        tick = 549
+        for n in range(200):                                                # 400 s of refusals, one every 20 steps
+            w.client_line(1, ROW + ('WARN PLAYER_SAVE_RETRY' if n else 'ERROR PLAYER_SAVE_FAILED') +
+                          f' name=desync-t{tick} tick={tick} state=failed why=is_saving_possible_9 retry={tick + 20} tries={n + 1} at={tick}')
+            tick += 20
+            self.wait(w, 2)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        self.assertEqual(sum('X4 refused the resync' in line for line in self.lines), 1)   # said once
+        w.client_line(1, ROW + f'PLAYER_SAVE saved name=desync-t{tick} tick={tick} file=save_desync.xml.gz bytes=5 sha256=94 ms=2134')
+        desync_save(self.run, tick=tick)
+        w.poll()
+        self.assertEqual((self.words[-1][:1], w.saved['tick']), ('2', tick), self.lines)
+
+    def test_an_x4_that_says_nothing_more_after_a_refusal_is_given_up(self):
+        w = self.watch()
+        for line in (PRESS_1, ASKED_1, ROW + 'ERROR PLAYER_SAVE_FAILED name=desync-t549 tick=549 state=failed '
+                                             'why=is_saving_possible_9 retry=569 tries=1 at=549'):
+            w.client_line(1, line)
+        w.request(True)
+        self.wait(w, rejoin.SAVE_WAIT_S - 4)
+        self.assertEqual(w.phase, 'saving', self.lines)
+        self.wait(w, 20)
+        self.assertEqual((w.phase, self.words), ('failed', ['1', '0']), self.lines)
 
     def test_a_call_names_the_call(self):
         self.assertEqual(rejoin.save_refusal('is_saving_possible_9')[0], 'a call or cutscene is playing')

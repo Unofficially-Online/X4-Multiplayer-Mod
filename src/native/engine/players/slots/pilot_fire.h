@@ -12,7 +12,8 @@
  * controller, the one the AI's <shoot> installs (no target, gimbals at rest). Every step, before the
  * component walk, the trigger is written from the record. A controller the simulation changed on every PC
  * is taken back; one that may differ on this PC alone (the local player's ship, a player controller class)
- * fails closed. The window's end and every stop clear the triggers that are still ours. */
+ * fails closed. The window's end and every stop clear the triggers that are still ours. A slot on foot keeps the
+ * guns of the ship it flew last, until another player sits down at that ship's controls. */
 
 /* Entry points (Lua methods in determinism/physics/hit_native/hit_native_lua.h; other callers named).
  *   pfire_arm(mode)                   gate.pilot_fire: UI thread, before the first tick; pilot_attack.h too
@@ -85,7 +86,7 @@ static unsigned pfire_stock_mask;
 static uint64_t pfire_frames, pfire_tick, pfire_triggered, pfire_lease_waits, pfire_installs,
         pfire_replaced_at_lease, pfire_cleared, pfire_receipt_tick, pfire_receipt, pfire_replaced_by_sim,
         pfire_retaken, pfire_retake_waits, pfire_trigger_restored, pfire_guns_lost, pfire_let_go,
-        pfire_relets, pfire_follow_taken, pfire_follow_left;
+        pfire_relets, pfire_follow_taken, pfire_follow_left, pfire_yielded;
 /* The last replacement seen: tick, slot (1-based), gun index, class, local. */
 static uint64_t pfire_last_tick;
 static unsigned pfire_last_slot, pfire_last_gun;

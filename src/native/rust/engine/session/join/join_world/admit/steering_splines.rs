@@ -10,6 +10,7 @@ use super::super::events_capture::{
     EVQ_COUNT, EVQ_LEFT, EVQT_KILLCHECK, TURRET_OFF_EVENT, TURRET_OFF_TURRET, evq_next, evqt_is_rebuilt,
     evqt_source_is_object,
 };
+use super::super::capture::flight_models::FLIGHT_NOMODEL;
 use super::super::flight_read::AGENT_WAYPOINT;
 use super::super::health_read::read_in_place;
 use super::super::poses_restore::KEEP_LIVE_PARENT;
@@ -17,9 +18,8 @@ use super::super::records::*;
 use super::super::shapes_flight::STEER_VTABLE;
 use super::super::solver_capture::{PCSV_AT, SOLVER_ACTIVE, SOLVER_HEAP, pcsv_controller};
 use super::super::steer_capture::{
-    AUTOPILOT, AUTOPILOT_TARGET, STEER_BEHAVIOURS, STEER_IDS_AT0, STEER_IDS_AT1, STEER_JOB, STEER_LOCAL,
-    STEER_LOCAL_LEN, STEER_PATH, UNDK_DOCK, UNDK_VTABLE, note_class, steer_packed_at, steer_write,
-    undk_write,
+    AUTOPILOT, AUTOPILOT_TARGET, STEER_BEHAVIOURS, STEER_IDS_AT0, STEER_IDS_AT1, STEER_JOB, STEER_PATH,
+    UNDK_DOCK, UNDK_VTABLE, note_class, steer_write, undk_write,
 };
 use super::super::steers_carry::{place, steer_class_of, steer_ranges};
 use super::super::x4_needs::{
@@ -110,14 +110,9 @@ fn behaviour(model: Address, r: &SteerRecord, b: usize, target: u64, own: &mut u
     Some(steer_write(object, ranges, &state) != 0)
 }
 
-/// Restore the model ranges around the local random draws, then its two IDs and behaviours.
+/// Restore the model ranges, then its two IDs and behaviours.
 fn steer_state(model: Address, r: &SteerRecord, ids: Option<[u64; 2]>, mut other: u32, rows: &mut u32) {
-    let mut carried = r.model;
-    let offset = steer_packed_at(STEER_LOCAL);
-    if let Ok(i) = usize::try_from(offset) {
-        c_api::reader().read_into(model.offset(STEER_LOCAL as usize), &mut carried[i..i + STEER_LOCAL_LEN]);
-    }
-    let mut changed = steer_write(model, steer_ranges(), &carried) != 0;
+    let mut changed = steer_write(model, steer_ranges(), &r.model) != 0;
     let source = "steer side=session id=";
     if let Some(ids) = ids {
         changed |= poke(model.offset(STEER_IDS_AT0), &ids[0].to_le_bytes()) != 0;
@@ -319,9 +314,12 @@ pub fn admit_solver(s: Tables, mine: Tables) -> c_int {
             }
         };
         let mut vt = 0usize;
-        let kind = pointer(agent.offset(AGENT_MODEL))
-            .is_some_and(|model| read_in_place(c_api::reader(), model, &mut vt));
-        if !kind || vt != image::address(r.kind).value() {
+        // no flight model on either side (a docked ship) is the same kind
+        let read = c_api::reader()
+            .read::<usize>(agent.offset(AGENT_MODEL))
+            .is_some_and(|model| model == 0 || read_in_place(c_api::reader(), Address::new(model), &mut vt));
+        let session = if r.kind == FLIGHT_NOMODEL { 0 } else { image::address(r.kind).value() };
+        if !read || vt != session {
             c_api::solver_kind_c();
             sample(&mut rows, local, r.portable, |row| {
                 row.append_text(" why=kind kind=")

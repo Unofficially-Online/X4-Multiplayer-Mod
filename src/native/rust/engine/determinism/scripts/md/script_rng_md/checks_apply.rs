@@ -5,7 +5,7 @@ use x4::{Address, Ordering};
 use super::c_api;
 use super::sites_find::site_find;
 use super::state::STATE;
-use super::types::{EventFn, SITES, SOURCES};
+use super::types::{EventFn, SITES, SOURCE_RAISE, SOURCES};
 
 /// Run X4's check `original` of `cue` for the call returning to `back`, scoped on the thread's RNG word `rng`; an
 /// unknown return address runs it unscoped and counts a failure (C's md_timed_run).
@@ -18,5 +18,8 @@ pub fn check_apply(back: usize, original: EventFn, rng: Address, cue: Opaque) {
         return;
     }
     STATE.calls[i].fetch_add(1, Ordering::SeqCst);
+    if SOURCES[i] == SOURCE_RAISE && c_api::silent(cue) {
+        return; // one client's own course: the missions' scripts do not hear of it
+    }
     c_api::event_run(SOURCES[i], original, rng, cue);
 }

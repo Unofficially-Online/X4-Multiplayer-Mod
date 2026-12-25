@@ -63,6 +63,15 @@ local function keys(t,allowed,reason)
  if type(t)~='table' then refuse(reason) end
  for key in pairs(t) do if not allowed[key] then refuse('key_unknown') end end
 end
+-- Player 1 may walk and own no ship they flew: it was sold, lost or given away, or their start has none. The plan names
+-- slot 1 by a placeholder that no save holds then (gamestarts.SHIPLESS_SHIP); a new player's ship (native_gate_late_slots)
+-- has the same one, but is made and mapped before the setup. Marks that row 'none'; -> true when player 1 has no ship.
+K.SHIPLESS='7f4c415445000001'
+function K.shipless(P,late)
+ local row=P.slots[1]
+ row.none=row.ship==K.SHIPLESS and not (type(late)=='table' and late[1]==row.ship) or nil
+ return row.none==true
+end
 -- Slot k's own pool faction; 'player' is the vanilla player faction.
 function K.pool(slot) return 'x4lan_player'..slot end
 
@@ -306,9 +315,11 @@ function K.steps(P,digest)
   end
  end
  for _,row in ipairs(P.slots) do
-  local s=add({step='ship',slot=row.index,faction=row.faction,source=row.ship and 'saved' or 'create',ship=row.ship,create=row.create,
-   occupiedpool=P.occupied=='pool' and 1 or 0})
-  head(s,string.format('ship=%s source=%s faction=%s',ship_label(row),s.source,row.faction))
+  if not row.none then   -- a player 1 without a ship (K.shipless) has none to set up
+   local s=add({step='ship',slot=row.index,faction=row.faction,source=row.ship and 'saved' or 'create',ship=row.ship,create=row.create,
+    occupiedpool=P.occupied=='pool' and 1 or 0})
+   head(s,string.format('ship=%s source=%s faction=%s',ship_label(row),s.source,row.faction))
+  end
  end
  for i,r in ipairs(P.starts) do
   local s=add({step='start',slot=0,start=r})
@@ -356,15 +367,15 @@ function K.steps(P,digest)
  return out
 end
 -- MD result rows ('<ordinal>|<result>|<readback>') in ordinal order, checked against the steps.
--- Returns the canonical result text or nil,reason (fail closed in the glue).
+-- Returns the canonical result text and the refused rows ('<ordinal>:<result>'), or nil,reason (fail closed in the glue).
 function K.results(steps,rows)
  if #rows~=#steps then return nil,'result_count:'..#rows..'/'..#steps end
- local parts={}
+ local parts,refused={},{}
  for i,raw in ipairs(rows) do
   local ordinal,result,readback=tostring(raw):match('^(%d+)|([a-z_]+)|(.*)$')
   if not ordinal or tonumber(ordinal)~=i then return nil,'result_order:'..i end
-  if result~='applied' and result~='unchanged' then return nil,'refused:'..i..':'..result end
+  if result~='applied' and result~='unchanged' then refused[#refused+1]=i..':'..result end
   parts[#parts+1]=ordinal..'|'..result..'|'..readback
  end
- return 'PIDENT_MD_1|'..table.concat(parts,';')
+ return 'PIDENT_MD_1|'..table.concat(parts,';'),refused
 end

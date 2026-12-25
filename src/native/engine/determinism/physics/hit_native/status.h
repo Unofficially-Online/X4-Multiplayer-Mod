@@ -41,6 +41,10 @@ static int hitn_status(char *out, size_t capacity) {
     status_i64(&row, "failures", hitn_failures);
     status_u64(&row, "apply_stock", hitn_apply_stock);
     status_uint(&row, "queued_max", hitn_queue_max);
+    if (hitn_kept_on) { /* kept.h: shots that touched a player's ship; their hits on something else, left out */
+        status_u64(&row, "kept", hitn_kept);
+        status_u64(&row, "kept_left_out", hitn_kept_left_out);
+    }
     if (hitn_log_on()) { /* hit_log.h: every keyed ray so far */
         status_u64(&row, "rays", hitn_log_rays);
         status_hex64(&row, "rays_digest", hitn_log_rays_digest);

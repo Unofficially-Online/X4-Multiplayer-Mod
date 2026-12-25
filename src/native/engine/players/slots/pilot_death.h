@@ -9,7 +9,8 @@
 /* How it works.
  * The pass runs first in every admitted step. A slot whose ship is dying is dead on every PC in the same
  * tick: its records are consumed and ignored, its seat ends, MD builds slot 2..N a spacesuit and, after the
- * delay, a new ship. A ship lost while its slot is off the seat is an asset's loss, not a death. X4's code
+ * delay, a new ship. A ship lost while its slot is off the seat is an asset's loss, not a death:
+ * who stands somewhere else walks on without a ship. X4's code
  * that serves only its own player is answered through stubs on the slots' near page: the game over, the
  * suited entry, the fade, the seat's menu, MD's events and notices, the ship computer, the autopilot bar. */
 

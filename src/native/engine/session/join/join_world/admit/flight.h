@@ -205,12 +205,16 @@ static uint32_t join_agent_field(const join_agent_rec *r, unsigned f) {
     if (f < JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT) {
         return r->flag[f - JOIN_AGENT_VALUES];
     }
-    const uint32_t counts[4] = {r->waypoints, r->pending, r->members, r->formation};
+    if (f >= JOIN_AGENT_MADE_FIELD) {
+        return r->made[f - JOIN_AGENT_MADE_FIELD];
+    }
+    const uint32_t counts[5] = {r->waypoints, r->pending, r->members, r->formation, r->waited};
     return counts[f - JOIN_AGENT_VALUES - JOIN_AGENT_FLAG_COUNT];
 }
 /* in Rust: session/join/join_world/admit/flight_routes.rs */
 /* AGENT into the joiner's Agents (boot phase 3: no pass runs): every field compared and counted per field.
- * The values are written (agent fixed); from version 7 the flags too, the two vector lengths left to ROUTE.
+ * The values are written (agent fixed); from version 7 the flags too, and the updates since the last of them was set;
+ * the two vector lengths are left to ROUTE. The limits of the Agent's making are written like the values.
  * The rest is only counted (agent state): +0xf34, the group's members, the formation. Rows name the differing
  * fields. */
 static int join_admit_agent(const join_tables *s, const join_tables *mine) {
@@ -239,14 +243,17 @@ static int join_admit_agent(const join_tables *s, const join_tables *mine) {
         size_t used = 0;
         int fixed = 0, state = 0, first = -1;
         names[0] = 0;
-        const uint32_t counts[4][2] = {{r->waypoints, own.waypoints},
+        const uint32_t counts[5][2] = {{r->waypoints, own.waypoints},
                                        {r->pending, own.pending},
                                        {r->members, own.members},
-                                       {r->formation, own.formation}};
+                                       {r->formation, own.formation},
+                                       {r->waited, own.waited}};
         for (unsigned f = 0; f < JOIN_AGENT_FIELDS; f++) {
             int differs = f < JOIN_AGENT_VALUES ? r->value[f] != own.value[f]
                           : f < JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT
                                   ? r->flag[f - JOIN_AGENT_VALUES] != own.flag[f - JOIN_AGENT_VALUES]
+                          : f >= JOIN_AGENT_MADE_FIELD
+                                  ? r->made[f - JOIN_AGENT_MADE_FIELD] != own.made[f - JOIN_AGENT_MADE_FIELD]
                                   : counts[f - JOIN_AGENT_VALUES - JOIN_AGENT_FLAG_COUNT][0] !=
                                             counts[f - JOIN_AGENT_VALUES - JOIN_AGENT_FLAG_COUNT][1];
             if (!differs) {
@@ -271,10 +278,22 @@ static int join_admit_agent(const join_tables *s, const join_tables *mine) {
                 join_poke((uintptr_t)agent + join_agent_flag_at[f - JOIN_AGENT_VALUES],
                           &r->flag[f - JOIN_AGENT_VALUES], 1);
                 fixed = 1;
+            } else if (f >= JOIN_AGENT_MADE_FIELD) {
+                join_poke((uintptr_t)agent + join_agent_made_at[f - JOIN_AGENT_MADE_FIELD],
+                          &r->made[f - JOIN_AGENT_MADE_FIELD], 4);
+                fixed = 1;
+            } else if (v7 && f == JOIN_AGENT_MADE_FIELD - 1u) {
+                join_poke((uintptr_t)agent + JOIN_AGENT_WAITED, &r->waited, 4);
+                fixed = 1;
             } else if (!(v7 && f >= JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT &&
                          f < JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 2)) {
                 state = 1;
             }
+        }
+        /* Where this PC's ship waited for nothing, `own` has 0 for what is left of its last wait: 0 told is no difference
+         * then. */
+        if (v7 && r->flag[JOIN_AGENT_FLAG_COUNT - 1u]) {
+            join_poke((uintptr_t)agent + JOIN_AGENT_WAITED, &r->waited, 4);
         }
         if (fixed) {
             ++join_rx.agent_fixed;

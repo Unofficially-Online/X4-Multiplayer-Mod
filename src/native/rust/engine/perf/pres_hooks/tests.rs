@@ -7,7 +7,7 @@ use super::dispatch::{
     BindingTable, MAX_BINDING_THREADS, PresBinding, eval_docking_guidance_with_autopilot,
     eval_mid_parent_or, eval_mid_player_if_controlled, eval_mid_player_or, eval_mid_standing_cmp, eval_out_ptr,
     eval_predicate, eval_show_own, owned_by_company, record_verify, redirect_player_rcx, reset,
-    resolve_controlled_ship, verify_checked, verify_diffs,
+    resolve_controlled_ship, through_timed, through7, verify_checked, verify_diffs,
 };
 use super::mid::{MID_ALL_MASK, MID_SITES, MID_SPECS, build_stub};
 use super::parse_mode;
@@ -73,7 +73,7 @@ fn specs_are_aligned_valid_and_unique() {
     for (i, spec) in SPECS.iter().enumerate() {
         assert_eq!(spec.rva & 15, 0, "spec {i} ({}) must be 16-byte aligned", spec.name);
         assert!(spec.len >= 5 && spec.len <= 8, "spec {i} stolen len out of range");
-        assert!(matches!(spec.arity, 4..=6), "spec {i} invalid arity");
+        assert!(matches!(spec.arity, 4 | 5 | 7), "spec {i} invalid arity");
         assert!(is_sha256_hex(spec.digest_900), "spec {i} invalid 900 digest");
         assert!(is_sha256_hex(spec.digest_634), "spec {i} invalid 634 digest");
         assert!(wrapper(i).is_some(), "spec {i} missing wrapper");
@@ -364,4 +364,23 @@ fn verify_counters_track_matches_and_diffs() {
     reset();
     assert_eq!(verify_checked(), 0);
     assert_eq!(verify_diffs(), 0);
+}
+
+/// A stand-in for `0x3d8cd0`: every argument leaves its own decimal digit.
+extern "C" fn seven_digits(a: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize) -> usize {
+    [a, b, c, d, e, f, g].iter().fold(0, |sum, one| sum * 10 + one)
+}
+
+/// A stand-in for `0x7461c0`: true when the time came in `xmm2` with the four others in their places.
+extern "C" fn timed_whole(a: usize, b: usize, time: f64, d: usize, e: usize) -> usize {
+    usize::from((a, b, d, e) == (1, 2, 4, 5) && time.to_bits() == 4_641.89_f64.to_bits())
+}
+
+/// The seventh argument of `0x3d8cd0` and the time of `0x7461c0` reach X4 as its caller gave them.
+#[test]
+fn x4_gets_the_seventh_argument_and_the_time() {
+    assert_eq!(through7(seven_digits, IDX_ANCESTOR_TRANSFORM_CHECK, [1, 2, 3, 4, 5, 6, 7]), 1_234_567);
+    assert_eq!(through7(seven_digits, IDX_ANCESTOR_TRANSFORM_CHECK, [1, 2, 3, 4, 5, 6, 0]), 1_234_560);
+    assert_eq!(through_timed(timed_whole, IDX_GET_LOCAL_TRANSFORM, 1, 2, 4_641.89, 4, 5), 1);
+    assert_eq!(SPECS[IDX_ANCESTOR_TRANSFORM_CHECK].arity, 7);
 }

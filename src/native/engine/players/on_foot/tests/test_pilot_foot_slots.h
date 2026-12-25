@@ -282,6 +282,16 @@ static unsigned char test_pfslot_no_other_post(void *ship) {
     return 0;
 }
 
+/* MD's event "the player stops control", as the gate posts it for slot 2. */
+static unsigned test_pfslot_offs;
+static uint64_t test_pfslot_off_ship;
+static void test_pfslot_post(void *player, unsigned vtable, uint64_t first, uint64_t second) {
+    (void)second;
+    if (player == pslots[2].player && vtable == PVEHK_EVENT_CONTROL_OFF) {
+        ++test_pfslot_offs;
+        test_pfslot_off_ship = first;
+    }
+}
 static void test_pfslot_giveback(pslot_slot *s) {
     unsigned char *stock = pnat_base + PSLOT_VTABLE, *c = test_pslot_c2;
     memset(test_pslot_c2, 0, sizeof(test_pslot_c2));
@@ -1177,9 +1187,15 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         tick = 23;
         stats.issued = tick;
         pstk_slot_frames[1].tick = tick;
-        pstk_slot_frames[1].r.events[0].value = 0; /* up from the docked seat */
+        pstk_slot_frames[1].r.events[0].value = 0; /* up from the docked seat: MD hears of it as in flight */
+        uint64_t docked_ship = 0;
+        memcpy(&docked_ship, s->ship + 8, 8);
+        test_pfslot_offs = 0;
+        pvehk_event_test = test_pfslot_post;
         assert(pslot_replay(tick) && f->walking && s->walking && !s->docked && !s->controller &&
                f->stood == stood + 1 && pfslot_dock_getups == 1 && s->vector[s->post] == NULL);
+        pvehk_event_test = NULL;
+        assert(docked_ship && test_pfslot_offs == 1 && test_pfslot_off_ship == docked_ship);
         assert(test_pslot_count('R') == releases);
         tick = 24;
         stats.issued = tick;
@@ -1329,8 +1345,12 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             const LONG64 post_getups = pfslot_post_getups, dock_getups = pfslot_dock_getups;
             s->at_post =
                     4321; /* at a secondary post (as docked: no controller): its Get Up stands it the same way, the post ends */
+            test_pfslot_offs = 0;
+            pvehk_event_test = test_pfslot_post;
             assert(pslot_replay(tick) && f->walking && s->walking && !s->docked && !s->at_post &&
                    pfslot_post_getups == post_getups + 1 && pfslot_dock_getups == dock_getups);
+            pvehk_event_test = NULL;
+            assert(!test_pfslot_offs); /* a post is not the ship's controls */
         }
         test_pfslot_docked = 0;
         assert(test_pchair_count == 4 &&
@@ -1538,7 +1558,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             }
             {
                 char st[512];
-                assert(pjoin_state(st, sizeof(st)) > 0 && !strncmp(st, "v1/m", 4) &&
+                assert(pjoin_state(st, sizeof(st)) > 0 && !strncmp(st, "v2/m", 4) &&
                        strstr(st, "|2:0-0,0-0,0-0"));
             }
             pjoin_parks = 0;

@@ -12,7 +12,7 @@ import time
 
 HOLD_STEPS = 600          # about 20 s at 30 Hz
 CHECK_MAX_STEPS = 600     # rejoin.CHECK_MAX_S: about 600 steps
-GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d+)')
+GATE_TICK = re.compile(r'NATIVE_GATE [A-Z_]+ .*?\btick=(\d{1,18})\b')   # 20 digits: a gate that ends before its first step (no step)
 READER_EVERY_S = 1.0
 
 TEXT = {

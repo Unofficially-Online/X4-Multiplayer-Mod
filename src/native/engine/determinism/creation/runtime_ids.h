@@ -75,6 +75,7 @@ static rid_remove_fn rid_remove_native; /* tests only: replaces the thunk's orig
 static created_assign_fn rid_assign_native; /* tests only: the same for AssignNewID */
 #endif
 static void *(*rid_allocate_native)(size_t); /* tests only: replaces SMem::Allocate */
+static void (*rid_free_native)(void *);        /* tests only: replaces X4's free */
 #include "determinism/creation/runtime_ids/c_shared.h"
 static volatile LONG rid_local_on, rid_probe_frame;
 static volatile DWORD rid_scope_thread; /* the thread in a client-only view call, 0 none */

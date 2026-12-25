@@ -28,7 +28,16 @@ static void *rid_allocate(size_t size) {
     return rid_allocate_native ? rid_allocate_native(size)
                                : ((allocate_fn)(void *)(X4P(RID_ALLOCATE)))(size, 0, 0, 0, 0x10);
 }
+static void rid_free(void *p) {
+    (rid_free_native ? rid_free_native : (void (*)(void *))(void *)(X4P(X4_RVA_MEMORY_FREE)))(p);
+}
 #endif
+/* The banks nobody took, back to X4's heap (rid_seal). */
+static void rid_spares_free(void) {
+    for (void *bank; (bank = rid_spare_take()) != NULL;) {
+        rid_free(bank);
+    }
+}
 /* Block in the map's table, every slot free, the list in slot order: what EnsureFreeSlots builds. Under the
  * critical section. */
 static void rid_local_link(unsigned char *map, rid_local_t *list, unsigned block, void *base) {
@@ -50,7 +59,9 @@ static int rid_local_build(unsigned char *map) {
         rid_stage = "local_blocks";
         return 0;
     }
-    void *ui = rid_allocate(RID_BLOCK_BYTES), *view = rid_allocate(RID_BLOCK_BYTES);
+    void *ui = rid_spare_take(), *view = rid_spare_take();
+    ui = ui ? ui : rid_allocate(RID_BLOCK_BYTES);
+    view = view ? view : rid_allocate(RID_BLOCK_BYTES);
     if (!ui || !view) {
         rid_stage = "local_allocate";
         return 0;

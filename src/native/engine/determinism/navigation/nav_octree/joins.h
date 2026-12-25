@@ -361,6 +361,10 @@ static int noct_join_with(unsigned char *cache, noct_build_fn build, uint64_t ti
         noct_join_hold = 0;
         noct_join_wait(cache, tick);
     }
+    if (noct_join_sweep) {
+        noct_join_sweep = 0;
+        noct_join_extras_out((noct_take_fn)(void *)(X4P(NOCT_TAKE_OUT)), cache, noct_join_swept);
+    }
     if (noct_mode < NOCT_SYNC) {
         if (InterlockedCompareExchange64(&noct_failures, 0, 0)) {
             return 0;

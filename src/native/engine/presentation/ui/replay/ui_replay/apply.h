@@ -67,19 +67,36 @@ static __inline uint32_t x4perf_satt_mode(void) {
 }
 #endif
 static int adapt_replay; /* core/net/adaptive.h */
+/* X4 has ended this object: its life byte is 2 from the step of its end on, the same on every client. It leaves the ID
+ * table only when its last handle is given up, and a client's own menus hold handles: found by its ID, it says nothing
+ * about the other PCs. A wreck is not ended: its byte stays 0 and it can be clicked. */
+static volatile LONG64 uirep_ended_refs; /* references found ended (ended= in the row): each PC's own number */
+static int uirep_ended(const unsigned char *component) {
+    unsigned char life = 0;
+    if (!read_local(component + 0xd3, &life, 1) || life != 2) {
+        return 0;
+    }
+    InterlockedIncrement64(&uirep_ended_refs);
+    return 1;
+}
 static volatile LONG64 uirep_elsewhere; /* references found under another runtime ID than the sender's */
 static uint64_t uirep_elsewhere_test; /* tests: sector loading is on and the search answers this ID */
 /* The object with this identity under its ID on this PC; NULL when there is none. */
 static unsigned char *uirep_by_check(uint32_t check, uint64_t *runtime) {
     const uint64_t found = uirep_elsewhere_test ? uirep_elsewhere_test : check ? x4replay_runtime_by_check(check) : 0;
     unsigned char *component = found && uirep_check_of(found) == check ? uirep_component(found) : NULL;
+    if (component && uirep_ended(component)) {
+        return NULL;
+    }
     if (component) {
         *runtime = found;
         InterlockedIncrement64(&uirep_elsewhere);
     }
     return component;
 }
-/* 1 = resolved, 0 = gone (the same on every client), -1 = the identities differ: stop.
+/* 1 = resolved, 0 = gone (the same on every client), -1 = the identities differ: stop. An object X4 has ended is gone,
+ * whether this PC still has it in the ID table or not, and before its identity is asked, which it may have lost: every
+ * click, call and script event comes through here.
  * With sector loading on a runtime ID alone names nothing: it can be a stranger's on another PC. So a reference sent
  * without an identity is gone on every PC, the sender's too, and an identity that is not here is gone, whoever has the
  * ID (at the sender an object that has just died). */
@@ -87,6 +104,9 @@ static int uirep_resolve(const unsigned char *data, uint64_t *runtime, unsigned 
     uint32_t check = 0;
     *runtime = uirep_get_ref(data, &check);
     *component = *runtime ? uirep_component(*runtime) : NULL;
+    if (*component && uirep_ended(*component)) {
+        *component = NULL;
+    }
     const int apart = uirep_elsewhere_test || x4perf_satt_mode() == 2u; /* sector loading on */
     if (apart && !check) {
         *component = NULL;

@@ -44,7 +44,7 @@ static int dring_entry_text(const dring_entry *e, uint64_t seq, char *out, size_
                     (unsigned long long)seq, (unsigned long long)e->tick,
                     dring_kind_names[e->kind < DRING_KINDS ? e->kind : 0], e->site, e->thread,
                     dring_key(key, e->victim), (unsigned long long)e->victim, e->source_vt,
-                    (unsigned long long)e->kind_arg, (unsigned long long)e->time,
+                    (unsigned long long)e->factor, (unsigned long long)e->time,
                     (unsigned long long)e->hull[0], (unsigned long long)e->hull[1],
                     (unsigned long long)e->shield[0], (unsigned long long)e->shield[1],
                     (unsigned long long)e->changed[0], (unsigned long long)e->changed[1], e->shielded);

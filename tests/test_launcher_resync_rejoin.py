@@ -205,6 +205,102 @@ class JoinerThroughTheEndedLobby(flows.FlowCase):
         self.assertEqual(waits, [netjoin.RESYNC_EVERY_S] * 2)
         self.assertLess(netjoin.RESYNC_EVERY_S, netjoin.HOST_OPEN_EVERY_S)
 
+    def test_two_hosts_never_share_a_port(self):
+        """25 Dec, 0292j-2-05: two hosts on one PC had their lobbies on one port, Windows gave the calls of a player
+        behind a Resync to the other game's. A second lobby is refused now, and its host is told which port."""
+        files = self.session_files(2)
+        first = Lobby(self.port, self.RELEASE, 'k' * 12, self.root / 'one', OLD_ID, OLD_CODE, self.host_logs.append)
+        self.lobbies.append(first)
+        with self.assertRaises(OSError):
+            netlan.GameHost(self.port, 2, self.RELEASE, 'k' * 12, netlan.AllowList(self.root / 'two' / 'allow.txt'))
+        flow = self.flow('host1', fakes.network(fakes.FakeMaster()), host_files=files)
+        job = nethost.HostJob(flow, netplay.parse_request('HOST|0|2|G'))
+        with mock.patch.object(nethost, 'PORT_WAIT_S', 0), self.assertRaises(netplay.JobFailed) as got:
+            job.open_lobby(files, False)
+        self.assertIn(f'TCP port {self.port} is taken', got.exception.lines[0])
+        with mock.patch.object(job, 'show') as page, mock.patch.object(job, 'sleep', lambda seconds: first.close()):
+            new = job.open_lobby(files, False)   # given free while it waits, and the page says what it waits for
+        self.addCleanup(new.close)
+        self.assertIn(f'Waiting for TCP port {self.port}', page.call_args.args[1])
+        new.close()
+        flow.logs[:] = []
+        new = job.open_lobby(files, False)   # free at once
+        self.addCleanup(new.close)
+        self.assertFalse([line for line in flow.logs if 'still taken' in line], flow.logs)
+
+    def test_a_resync_waits_for_the_ended_rounds_lobby(self):
+        """The ended round's job is still on its way out, its lobby open and not yet with the records: the next round's
+        host waits for it instead of listening beside it."""
+        files = self.session_files(3)
+        round1 = self.flow('host1', fakes.network(fakes.FakeMaster()), host_files=files)
+        round1.start_host_reports(self.root / 'host1' / 'local')
+        old = nethost.HostJob(round1, netplay.parse_request('HOST|0|3|G')).open_lobby(files, False)
+        old.game_id, old.code = OLD_ID, OLD_CODE
+        round1.session_started.set()
+        round2 = self.flow('host2', fakes.network(fakes.FakeMaster()), host_files=files)
+        round2.config.rejoin = {'role': 'host', 'mode': 'direct', 'slot': 1, 'game_id': OLD_ID}
+        ends = threading.Timer(0.7, round1.host_lobby_over, (old,))
+        ends.start()
+        self.addCleanup(ends.join)
+        new = nethost.HostJob(round2, netplay.parse_request('HOST|0|3|G')).open_lobby(files, False)
+        self.addCleanup(new.close)
+        said = [line for line in round2.logs if 'still taken' in line or 'closed now' in line]
+        self.assertEqual(len(said), 2, round2.logs)
+        with socket.create_connection(('127.0.0.1', self.port), timeout=5) as sock:
+            new.game_id, new.code = NEW_ID, NEW_CODE
+            netlan.lobby.send(sock, {'join': 1, 'release': self.RELEASE})
+            end = time.monotonic() + 5
+            while time.monotonic() < end and not any('its code' in line for line in round2.logs):
+                new.poll()
+                time.sleep(0.02)
+            self.assertEqual(netlan.lobby.Lines(sock).poll()[0]['code'], NEW_CODE)   # the new round's lobby has the port
+
+    def server(self, *codes):
+        """A server that knows these games' codes only."""
+        def code(text):
+            if text in codes:
+                return {'game_id': NEW_ID}
+            raise fakes.MasterError('unknown', 'no game has this code', 404)
+        return types.SimpleNamespace(code=code)
+
+    def test_another_games_code_is_not_waited_for(self):
+        """The other game's host gave its own code, which this player's server does not know: said once, and after
+        HOST_CODE_WAIT_S the host's address is asked again. The player waited in silence for good before."""
+        kit = 'k' * 12
+        other = Lobby(self.port, self.RELEASE, kit, self.root / 'other', 'aa' * 8, 'QQQQ-3FNA', self.host_logs.append)
+        self.lobbies.append(other)
+        job, request = self.joiner('b', 2)
+        server = self.server(NEW_CODE)
+
+        def join_master(code=None, game_id=None, listed=None, hint=()):
+            job.codes.append(code)
+            job.found = job.look_up(server, code, game_id, listed)
+
+        def sleep(_seconds):
+            if 'not open yet' in job.flow.logs[-1] and other in self.lobbies:   # the other game ends: this player's host has its port
+                self.lobbies.remove(other)
+                other.close()
+                self.lobbies.append(Lobby(self.port, self.RELEASE, kit, self.root / 'new', NEW_ID, NEW_CODE, self.host_logs.append))
+        job.join_master, job.sleep = join_master, sleep
+        with mock.patch.object(netjoin, 'HOST_CODE_WAIT_S', 0):
+            job.join_lan(netplay.join_target(request.text, fakes.normalize_code))
+        self.assertEqual((job.codes, job.found), (['QQQQ-3FNA', NEW_CODE], {'game_id': NEW_ID}))
+        self.assertEqual(sum('not at the server yet (no game has this code)' in line for line in job.flow.logs), 1, job.flow.logs)
+
+    def test_the_players_own_code_is_waited_for_as_before(self):
+        """A code this player was given (its game is still being made): no matter how long, but the log says why."""
+        job, _request = self.joiner('b', 2)
+        asks = []
+
+        def sleep(_seconds):
+            asks.append(1)
+            if len(asks) == 5:
+                raise netplay.Cancelled()
+        job.sleep = sleep
+        with mock.patch.object(netjoin, 'HOST_CODE_WAIT_S', 0), self.assertRaises(netplay.Cancelled):
+            job.look_up(self.server(), NEW_CODE, None, None)
+        self.assertEqual(sum('not at the server yet' in line for line in job.flow.logs), 1, job.flow.logs)
+
     def test_a_joiner_that_is_not_rejoining_is_told_the_game_is_over(self):
         job, request = self.joiner('b', 2)
         job.flow.config.rejoin = None
@@ -370,7 +466,8 @@ class RelayPathJoinerFindsTheContinuedGame(unittest.TestCase):
                     raise answer
                 return answer
         job = netjoin.JoinJob.__new__(netjoin.JoinJob)
-        job.flow = types.SimpleNamespace(config=types.SimpleNamespace(rejoin=dict(info)),
+        logs = []
+        job.flow = types.SimpleNamespace(config=types.SimpleNamespace(rejoin=dict(info)), log=logs.append,
                                          net={'masterclient': types.SimpleNamespace(MasterError=fakes.MasterError)})
         job.show, slept = (lambda *args, **kwargs: None), []
         job.sleep = slept.append
@@ -378,6 +475,8 @@ class RelayPathJoinerFindsTheContinuedGame(unittest.TestCase):
             found = job.look_up(Master(), OLD_CODE, None, None)
         self.assertEqual(found['game_id'], NEW_ID)
         self.assertEqual(len(slept), 2)                     # not found, then the old game: asked again twice
+        self.assertEqual([line.split('(')[1] for line in logs],   # each answer once in the log
+                         ['no game has this code): asking again', 'the code still names the game before the resync): asking again'])
 
 
 class ResyncRestartAndPreUploadOverlapTests(unittest.TestCase):

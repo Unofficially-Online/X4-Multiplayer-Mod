@@ -14,9 +14,10 @@ use super::super::health_read::NAV_VTABLE;
 use super::super::nav_capture::NAVT_FROM;
 use super::super::records::*;
 use super::super::shapes_flight::{FLIGHT_BEZIER_AT, FLIGHT_LINEAR, STEER_VTABLE};
+use super::super::solver_capture::BULLET_LINEAR;
 use super::super::x4_needs::*;
 use super::super::{flight_read, route_capture, solver_capture, steer_capture};
-use super::records::{BupdRecord, LDC_STATE, LdcRecord};
+use super::records::{BupdRecord, LDC_ACCEL, LDC_SLOWING, LDC_STATE, LDC_STEADY, LdcRecord};
 use super::{Tables, add, c_api, object_at, resolve, source};
 
 /// A pilot slot with an Agent but no flight control model.
@@ -475,36 +476,67 @@ pub fn drift_order(a: &LdcRecord, b: &LdcRecord) -> i32 {
     a.portable.cmp(&b.portable) as i32
 }
 
-/// A live linear deceleration controller of the expected class.
-fn drift_controller(o: Address) -> Option<Address> {
+/// A controller that flies its object by a formula, and its kind. A towed ship's is one that slows down, with a tug.
+fn drift_controller(o: Address) -> Option<(Address, u8)> {
     if o.is_null() {
         return None;
     }
     let c = object_at(o.offset(CONTROLLER))?;
-    (c_api::reader().read::<Address>(c)? == image::address(LDC_VTABLE)).then_some(c)
+    let vtable = c_api::reader().read::<Address>(c)?;
+    let kinds = [
+        (LDC_VTABLE, LDC_SLOWING),
+        (TOW_VTABLE, LDC_SLOWING),
+        (BULLET_LINEAR, LDC_STEADY),
+        (ACCEL_VTABLE, LDC_ACCEL),
+    ];
+    kinds.iter().find(|(class, _)| vtable == image::address(*class)).map(|&(_, kind)| (c, kind))
 }
 
-/// Pack fields in table order and reject the record on the first failed read.
-fn drift_state(c: Address) -> Option<[u8; LDC_STATE]> {
+/// The fields of a steady and of an accelerating controller: three floats of each vector, the fourth is never set.
+/// Behind a steady one's spin X4's virtual base begins, so the kinds' fields must not be mixed.
+const DRIFT_LANES: [(usize, usize); 9] = [
+    (DRIFT_POSE, 12),
+    (DRIFT_POSE + 0x10, 12),
+    (DRIFT_POSE + 0x20, 12),
+    (DRIFT_POSE + 0x30, 12),
+    (DRIFT_START, 8),
+    (DRIFT_VELOCITY, 12),
+    (DRIFT_VELOCITY + 0x10, 12),
+    (DRIFT_ACCELERATION, 12),
+    (DRIFT_ACCELERATION + 0x10, 12),
+];
+
+/// The kind's fields, in the order the record holds them.
+fn fields_of(kind: u8) -> impl Iterator<Item = (usize, usize)> {
+    let lanes = match kind {
+        LDC_SLOWING => 0,
+        LDC_STEADY => 7,
+        _ => DRIFT_LANES.len(),
+    };
+    c_api::drift_fields().filter(move |_| kind == LDC_SLOWING).chain(DRIFT_LANES[..lanes].iter().copied())
+}
+
+/// Pack the kind's fields and reject the record on the first failed read.
+fn drift_state(c: Address, kind: u8) -> Option<[u8; LDC_STATE]> {
     let mut state = [0; LDC_STATE];
     let mut used = 0;
-    for (at, len) in c_api::drift_fields() {
+    for (at, len) in fields_of(kind) {
         if !c_api::reader().read_into(c.offset(at), &mut state[used..used + len]) {
             return None;
         }
         used += len;
     }
-    (used == LDC_STATE).then_some(state)
+    Some(state)
 }
 
 /// Save each complete controller state, sorting only once the walk succeeds.
 pub fn capture_ldc(t: Tables) {
     let mut cap = 0;
     for i in 0..t.id_count() {
-        let Some(c) = drift_controller(source(t, i)) else { continue };
-        let Some(state) = drift_state(c) else { continue };
+        let Some((c, kind)) = drift_controller(source(t, i)) else { continue };
+        let Some(state) = drift_state(c, kind) else { continue };
         let (_, portable) = t.id(i);
-        if !t.push_ldc(&mut cap, &LdcRecord { portable, state, pad: [0; 7] }) {
+        if !t.push_ldc(&mut cap, &LdcRecord { portable, state, kind, pad: [0; 6] }) {
             return;
         }
     }
@@ -521,12 +553,13 @@ pub fn admit_ldc(s: Tables, mine: Tables) {
         return;
     }
     for r in s.ldc() {
-        let Some(c) = drift_controller(resolve(mine, r.portable)) else {
+        let Some((c, _)) = drift_controller(resolve(mine, r.portable)).filter(|&(_, kind)| kind == r.kind)
+        else {
             add(&c_api::ldc_missing);
             continue;
         };
         let (mut used, mut changed) = (0, 0);
-        for (at, len) in c_api::drift_fields() {
+        for (at, len) in fields_of(r.kind) {
             changed |= c_api::poke(c.offset(at), &r.state[used..used + len]);
             used += len;
         }

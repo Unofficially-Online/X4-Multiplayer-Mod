@@ -138,6 +138,7 @@ x4::c_api! {
     }
     imports {
         fn stats_active() -> c_int = "stats.active";
+        fn traffic_settle() = "tp_settle()";
         fn stats_issued() -> u64 = "stats.issued";
         fn ui_thread() -> u32 = "ui_thread";
         fn accept_ui() -> c_int = "accept_ui()";

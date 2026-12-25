@@ -153,4 +153,5 @@ def record(chain):
     """session_start.components' record of one component from its chain."""
     own, above = chain[-1], chain[:-1]
     place = {kind: next((c.get('macro') for c in reversed(above) if c.get('class') == kind), None) for kind in ('zone', 'sector')}
-    return {'class': own.get('class'), 'macro': own.get('macro'), 'owner': own.get('owner'), **place}
+    return {'class': own.get('class'), 'macro': own.get('macro'), 'owner': own.get('owner'), **place,
+            **({'wreck': True} if own.get('state') == 'wreck' else {}), **save_lines.holder(above)}

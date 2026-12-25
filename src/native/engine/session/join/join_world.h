@@ -22,6 +22,7 @@
  *   join_t1x_row(i)                  session/join/join_lua.h, gate.join_t1_row: steering rows
  *   join_gravd_keep_apply()          after steps T+1 and T+2: the session's cached parents back
  *   join_gravp_restore()             after steps T+1 and T+2: the settled published poses back
+ *   join_motion_back(s, step, at, t) right after it: the published speed and turning of every object back
  *   join_shoot_late_probe(at)        after T+1 and T+2: weapons whose controller came late
  *   join_jobe_hold()                 during the joiner's load imports: X4's job engine kept idle
  *   join_code_hold(begin)            players/slots/pilot_join.h, around the in-window resume
@@ -129,6 +130,7 @@
  *   admit/splm.h                SPLM (version 12) and EVQT
  *   admit/anit.h                ANIT and the JOIN_EVQT_DIFF rows
  *   admit/views.h               VIEWF's keep set, VIEWK, KEEP STAMPS, the BULLET rows
+ *   motion_back.h               the views' published motion put back after T+1 and T+2 (both builds)
  *   admit/world.h               join_admit_world: every section in a fixed order, strict refusals */
 #else
 #include "session/join/join_world/rust.h"

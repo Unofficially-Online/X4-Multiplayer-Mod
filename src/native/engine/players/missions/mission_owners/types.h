@@ -30,7 +30,9 @@ typedef struct {
 #define MPP_EVENT_OBJECT_KIND 0x20u
 #define MPP_EVENT_OBJECT 0x28u /* ...and its value: a component's ID */
 #define MPP_VALUE_COMPONENT 10u
-#define MPP_NOTICE_SCRIPTS 3u
+#define MPP_NOTICE_SCRIPTS 4u
+#define MPP_NOTICE_CAMERA 4u /* mpp_notice_script's answer for md CinematicCamera, the live stream */
+#define MPP_CAMERA_START "CinematicCamera.CinematicCameraManager" /* the cue that starts a stream */
 #define MPP_EVENT_PARAM_KIND 0x30u /* ...the record's next typed value: event.param's kind */
 #define MPP_EVENT_PARAM 0x38u /* ...and its value */
 /* MPP_NOTICE rows, one per notice frame, for gate.mpp_notice_rows(): a ring of the frame thread; the oldest

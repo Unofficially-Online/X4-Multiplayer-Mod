@@ -194,6 +194,16 @@ static int lua_join_precise(lua_State *L) {
     p_lua_pushnumber(L, 1);
     return 1;
 }
+/* gate.save_ready(): the session has ended and X4 is about to save this world by itself: what our own saves do first.
+ * Returns X4's calls guarded against a number that is none (session/join/join/engine_save.h); 0 while the stop is still
+ * putting X4's code back on another thread, which may take the hook away again. */
+static int lua_save_ready(lua_State *L) {
+    const unsigned guarded = join_save_ready();
+    const int restoring =
+            portable_wire_finish_started && !InterlockedCompareExchange(&portable_wire_restore_complete, 0, 0);
+    p_lua_pushnumber(L, restoring ? 0 : guarded);
+    return 1;
+}
 /* gate.join_ids(on): a joiner's saved objects take the session's runtime IDs in its load
  * (session/join/join_ids.h). */
 static int lua_join_ids(lua_State *L) {
@@ -548,6 +558,7 @@ static int lua_join_avdc_at(lua_State *L) {
     const int ok = isfinite(n) && floor(n) == n && n >= 1.0 && n <= 1e9;
     if (ok) {
         join_avdc_at = (uint64_t)n;
+        join_cues_worker = (uintptr_t)join_tls_block(); /* join/cues.h: this is the MoveWorker, as in join_arm */
     }
     p_lua_pushnumber(L, ok ? n : -1.0);
     return 1;
@@ -736,8 +747,7 @@ static int lua_join_omgs(lua_State *L) {
     p_lua_pushnumber(L, 1);
     return 1;
 }
-/* gate.join_rcnt(on): a joiner lowers the created ships' and bays' reference counts to the session's (RCNT;
- * experiment). */
+/* gate.join_rcnt(on): a joiner compares the created objects' reference counts with the session's (RCNT). */
 static int lua_join_rcnt(lua_State *L) {
     join_rcnt_on = p_lua_tonumber(L, 1) != 0.0;
     p_lua_pushnumber(L, 1);

@@ -29,6 +29,8 @@ int *x4rid_state_rid_again_evict(void);
 #define rid_again_evict (*x4rid_state_rid_again_evict())
 uint32_t *x4rid_state_rid_again_evicted(void);
 #define rid_again_evicted (*x4rid_state_rid_again_evicted())
+uint32_t *x4rid_state_rid_spare_back(void);
+#define rid_spare_back (*x4rid_state_rid_spare_back())
 int *x4rid_state_rid_again_foreign(void);
 #define rid_again_foreign (*x4rid_state_rid_again_foreign())
 uint64_t *x4rid_state_rid_floor_heads(void);
@@ -115,6 +117,8 @@ uint64_t (*(*x4rid_state_rid_assign_native(void)))(void *);
 #define rid_assign_native (*x4rid_state_rid_assign_native())
 void *(*(*x4rid_state_rid_allocate_native(void)))(size_t);
 #define rid_allocate_native (*x4rid_state_rid_allocate_native())
+void (*(*x4rid_state_rid_free_native(void)))(void *);
+#define rid_free_native (*x4rid_state_rid_free_native())
 volatile long *x4rid_state_rid_local_on(void);
 #define rid_local_on (*x4rid_state_rid_local_on())
 volatile long *x4rid_state_rid_probe_frame(void);
@@ -145,6 +149,8 @@ int *x4rid_state_rid_ui_elements_on(void);
 #define rid_ui_elements_on (*x4rid_state_rid_ui_elements_on())
 volatile int64_t *x4rid_state_rid_ui_element_allocs(void);
 #define rid_ui_element_allocs (*x4rid_state_rid_ui_element_allocs())
+volatile int64_t *x4rid_state_rid_load_ui_calls(void);
+#define rid_load_ui_calls (*x4rid_state_rid_load_ui_calls())
 volatile int64_t *x4rid_state_rid_ui_element_misses(void);
 #define rid_ui_element_misses (*x4rid_state_rid_ui_element_misses())
 void *(*(*x4rid_state_rid_setatt_object(void)))(void);
@@ -197,6 +203,14 @@ static inline rid_counts_t rid_counts(unsigned char *map) {
 uint64_t x4rid_rid_next(unsigned char *map);
 static inline uint64_t rid_next(unsigned char *map) {
     return x4rid_rid_next(map);
+}
+void *x4rid_rid_spare_take(void);
+static inline void *rid_spare_take(void) {
+    return x4rid_rid_spare_take();
+}
+void x4rid_rid_spares_free(void);
+static inline void rid_spares_free(void) {
+    x4rid_rid_spares_free();
 }
 int x4rid_rid_give_low(unsigned char *map);
 static inline int rid_give_low(unsigned char *map) {

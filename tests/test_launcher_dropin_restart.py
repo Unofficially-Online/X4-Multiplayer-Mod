@@ -68,6 +68,18 @@ def host_info(open_slots=(3,), players=3, relay=None, rejoin_ok=True):
 
 
 class RejoinInfoTests(unittest.TestCase):
+    def test_the_slots_nobody_plays_at_the_start(self):
+        # 24 Dec: the host's Resync leaves them out (rejoin.Watch.away)
+        self.assertEqual(host_info()[0]['away'], [3])
+        self.assertEqual(host_info(open_slots=())[0]['away'], [])
+        job = types.SimpleNamespace(own_slot=lambda: 1)
+        rows = {'players': [{'slot': 1, 'host': True}, {'slot': 3}]}
+        for start, game, away in (({'open_slots': (3, 4)}, rows, [4]),      # 3 sat down in the lobby
+                                  ({'stand_in': (2,)}, rows, [2]), ({'gone_at_start': (2, 3)}, rows, [2]),
+                                  ({}, {'open': [1, 4]}, [4]),              # never the host's own
+                                  ({'open_slots': (3,)}, {'watch': types.SimpleNamespace(latest=lambda: rows)}, [])):
+            self.assertEqual(nethost.HostJob.away_at_start(job, types.SimpleNamespace(**start), game), away, (start, game))
+
     def test_a_game_with_drop_in_slots_is_restarted_through_the_master_and_keeps_its_shape(self):
         info, told = host_info()
         self.assertNotIn('off', info)                       # was 'dropin': every Resync refused

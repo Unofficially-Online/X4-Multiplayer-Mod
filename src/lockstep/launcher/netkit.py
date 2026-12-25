@@ -950,12 +950,18 @@ def new_session_command(kit, players, mode, base_start, out, steam_fix=False, op
     return command
 
 
-def test_free_gib(environ=None):
-    """TEST_FREE_ENV=<GB> (a test): the free memory beside_fits judges by, nothing to give back; None without it."""
+def test_free_gib(environ=None, commit=False):
+    """TEST_FREE_ENV=<GB>[,<GB of commit left>] (a test): the free memory beside_fits judges by, nothing to give back; None
+    without it. commit: the second figure (a resync's load in place asks for it: netlobby.inplace_memory_figures).
+    @FILE: the figures stand in that file, read anew each time (a test that holds the players to a small PC writes it)."""
     text = (os.environ if environ is None else environ).get(TEST_FREE_ENV, '').strip()
     try:
+        if text.startswith('@'):
+            with open(text[1:], encoding='ascii') as f:
+                text = f.read(100)
+        text = text.partition(',')[2 if commit else 0].strip()
         return float(text) if text else None
-    except ValueError:
+    except (OSError, ValueError):
         return None
 
 
@@ -1029,8 +1035,8 @@ def memory_status():
 
 
 def process_memory(pid):
-    """A process's {'private' (PrivateUsage: its commit), 'ws' (working set)} in bytes (K32GetProcessMemoryInfo), or
-    None (off Windows, gone, not allowed)."""
+    """A process's {'private' (PrivateUsage: its commit), 'ws' (working set), 'peak' (the most commit it ever had)} in
+    bytes (K32GetProcessMemoryInfo), or None (off Windows, gone, not allowed)."""
     if sys.platform != 'win32' or not pid:
         return None
     import ctypes
@@ -1052,7 +1058,7 @@ def process_memory(pid):
             counters.cb = ctypes.sizeof(Counters)
             if not kernel.K32GetProcessMemoryInfo(wintypes.HANDLE(handle), ctypes.byref(counters), counters.cb):
                 return None
-            return {'private': int(counters.private), 'ws': int(counters.ws)}
+            return {'private': int(counters.private), 'ws': int(counters.ws), 'peak': int(counters.peak_pagefile)}
         finally:
             kernel.CloseHandle(wintypes.HANDLE(handle))
     except (OSError, AttributeError, ValueError):

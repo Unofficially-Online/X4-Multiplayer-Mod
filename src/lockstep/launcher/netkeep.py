@@ -13,6 +13,8 @@ import threading
 import time
 
 PARK_S = 300.0   # a resync's rounds are 1..3 minutes apart (a restart of X4 included); after this the mapping goes
+PROBE_FRESH_S = 3000.0   # the server believes a passed probe for an hour (master/limits.py probe_valid_s): older than this,
+#                          the next round probes again, with ten minutes left for the players to come back to its lobby
 
 _LOCK = threading.Lock()
 _KEPT = {}   # (udp_port, tcp_port) -> Kept
@@ -33,6 +35,8 @@ class Kept:
         self.pings = pings
         self.firewall = firewall
         self.at = clock()
+        self.probed = self.at   # when the server's probe answered: park() moves `at`, never this
+        self.clock = clock
         self.timer = None
         self.dropped = False
 
@@ -45,6 +49,11 @@ class Kept:
             return bool(self.mapping.renew())
         except OSError:
             return False
+
+    def probe_old(self):
+        """The server reached this PC, but so long ago that it would not believe it any more at the next start (it would
+        send a direct game over its own relay). A PC it did not reach stays as it is: nothing to lose."""
+        return bool(self.reach.get('tcp') and self.reach.get('udp')) and self.clock() - self.probed > PROBE_FRESH_S
 
     def drop(self):
         """The renewal stopped and the mapping released (as at a game's end before resync-net)."""

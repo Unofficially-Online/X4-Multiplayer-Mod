@@ -145,6 +145,32 @@ static int lua_pilot_slot_start_post(lua_State *L) {
     p_lua_pushnumber(L, ok);
     return 1;
 }
+/* gate.pilot_slot_throttle(slot): how far slot 2..N's throttle is open, nil when it flies no ship (a save's
+ * SAVE_SLOT_AFTER row throttle=). Simulation state. */
+static int lua_pilot_slot_throttle(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1);
+    float open = 0.0f;
+    if (accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 2 && slot <= PILOT_SLOTS &&
+        pslot_throttle((unsigned)slot, &open) && isfinite(open)) {
+        p_lua_pushnumber(L, open);
+        return 1;
+    }
+    p_lua_pushnil(L);
+    return 1;
+}
+/* gate.pilot_slot_start_throttle(slot, open): a continued session's slot 2..N had its throttle open so far
+ * (pslot_start_throttle); before its first seat; 1 kept. */
+static int lua_pilot_slot_start_throttle(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1), open = p_lua_tonumber(L, 2);
+    const int ok = accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 2 && slot <= PILOT_SLOTS &&
+                   isfinite(open) && open >= -1.0 && open <= 1.0 && !pslots[(unsigned)slot].seated;
+    if (ok) {
+        pslot_start_throttle[(unsigned)slot] = (float)open;
+        pslot_start_throttled[(unsigned)slot] = 1;
+    }
+    p_lua_pushnumber(L, ok);
+    return 1;
+}
 /* gate.pilot_slot_aboard(slot): for a slot 2..N at a secondary post aboard another ship, the post's name and
  * the runtime ID of the room it is in, else nil (the save's SAVE_SLOT row aboard=). Simulation state. */
 static int lua_pilot_slot_aboard(lua_State *L) {

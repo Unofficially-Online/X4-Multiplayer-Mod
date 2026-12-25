@@ -711,6 +711,12 @@ crate::handle!(
     UndockBehaviour
 );
 crate::handle!(
+    MassTrafficLane
+);
+crate::handle!(
+    MassTrafficWay
+);
+crate::handle!(
     WareFactionVector
 );
 crate::handle!(
@@ -1871,6 +1877,9 @@ crate::handle!(
     Mouse
 );
 crate::handle!(
+    MuffleSoundAction
+);
+crate::handle!(
     Music
 );
 crate::handle!(
@@ -1985,6 +1994,9 @@ crate::handle!(
     RemoveHelpOverlayAction
 );
 crate::handle!(
+    RemoveOverlayTextAction
+);
+crate::handle!(
     RepairMassTrafficBehavior
 );
 crate::handle!(
@@ -2079,6 +2091,9 @@ crate::handle!(
 );
 crate::handle!(
     ShowNotificationAction
+);
+crate::handle!(
+    ShowOverlayTextAction
 );
 crate::handle!(
     ShuffleListAction
@@ -2523,9 +2538,6 @@ crate::handle!(
 );
 crate::handle!(
     MassTrafficBehavior
-);
-crate::handle!(
-    MassTrafficLane
 );
 crate::handle!(
     MassTrafficMember
@@ -3197,6 +3209,120 @@ crate::handle!(
     ZoneTrafficContainer
 );
 
+pub mod cam_cull {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Component operational state (0 = operational, 1 = wreck, 2 = construction)
+    pub const COMP_STATE_OFFSET: u32 = 0x68;
+    /// Component::ATTACHMENTS container pointer
+    pub const COMP_ATTACHMENTS_OFFSET: u32 = 0xa0;
+    /// Component::CHILDREN container pointer
+    pub const COMP_CHILDREN_OFFSET: u32 = 0xa8;
+    /// Component::IsClassOrSubClass vtable byte offset (container iterators)
+    pub const VSLOT_IS_CLASS: u32 = 0x11e0;
+    /// Component::IsClassReal vtable byte offset (Destructible / Ship checks)
+    pub const VSLOT_IS_CLASS_REAL: u32 = 0x11e8;
+    /// Component::vfunc693 (QueueVisible) vtable byte offset
+    pub const VSLOT_QUEUE_VISIBLE: u32 = 0x15a8;
+    /// Component::vfunc694 (QueueDistant) vtable byte offset
+    pub const VSLOT_QUEUE_DISTANT: u32 = 0x15b0;
+    /// Component::vfunc695 (QueueCulled) vtable byte offset
+    pub const VSLOT_QUEUE_CULLED: u32 = 0x15b8;
+    /// Object::CanHaveOctree vtable byte offset (Zone Loop 7)
+    pub const VSLOT_CAN_HAVE_OCTREE: u32 = 0x1bf0;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// Station::vfunc694 distant render walk (0x73 modules)
+        pub const STATION_VFUNC694: Function =
+            Function::new(0x7ff7f0, 0x114, c"f139030ab978303095b6c79b5dcd6c9068f77e0e18817befad3a642a67ffb9db", c"cam_cull.station_vfunc694");
+        /// Zone::vfunc694 distant render walk (7 child class scans)
+        pub const ZONE_VFUNC694: Function =
+            Function::new(0x842420, 0x576, c"c86c3bcb00aaaf1de012c2699c5b44d1a757d186237c553b3068c6718682548d", c"cam_cull.zone_vfunc694");
+        /// Ship::vfunc695 culled render walk (0x6b weapons, extra=0)
+        pub const SHIP_VFUNC695: Function =
+            Function::new(0x7d4ab0, 0x28a, c"848978b6e612e840ae146c81cf55b0af7a941aa018f96c2e4f0b1cb65cdf27b5", c"cam_cull.ship_vfunc695");
+        /// Defensible::vfunc695 culled render walk (0x6b weapons, forwards extra)
+        pub const DEFENSIBLE_VFUNC695: Function =
+            Function::new(0x4d50f0, 0x147, c"88b96851cd524d4bbd9b0df16883852022e27d093eca12571831794bd4a4af31", c"cam_cull.defensible_vfunc695");
+        /// Positional::vfunc695 tail-called by Ship/Defensible/WalkableModule
+        pub const POSITIONAL_VFUNC695: Function =
+            Function::new(0x751dc0, 0x75, c"535b147ce730cfce4e11f5694347623480cbe1c2aeb8c67e4004e7c271177e8c", c"cam_cull.positional_vfunc695");
+        /// WalkableModule::vfunc695 culled render walk (0x28 docking bays)
+        pub const WALKABLE_VFUNC695: Function =
+            Function::new(0x80e440, 0x147, c"5d36af9974acd0abb1f0198590d857fb8f26815c4a8046b634be993f2aa33ba1", c"cam_cull.walkable_vfunc695");
+        /// Weapon::vfunc695 iterator init for 0x0b beam bullets
+        pub const WEAPON_ITER_0B: Function =
+            Function::new(0x8688b0, 0x1c1, c"cdfc7f3b7d4ca053447fcbccd86063d4b8ccf8faff648597c797f383519aea2f", c"cam_cull.weapon_iter_0b");
+        /// Component::Cleanup (frees +0xa0 ATTACHMENTS; ABA guard)
+        pub const COMPONENT_CLEANUP: Function =
+            Function::new(0x3d25b0, 0x724, c"5b6503c5ef273437b084a205a4d862b6bc8c0d50285f22e216029f0e4ea74390", c"cam_cull.component_cleanup");
+        /// (station, out): the first child of the walk
+        pub const STATION_ITER_START: Function =
+            Function::new(0x4d3750, 0x1e, c"ff88451dd9a572c99870052036f11d8e94f2f63c50b6b6f8e90a94d7a24a2616", c"cam_cull.station_iter_start");
+        /// the next one
+        pub const STATION_ITER_NEXT: Function =
+            Function::new(0x126570, 0x111, c"7d90bc4eae249bdb644a82dc0a5eb8e2a2368ed3026a61063fc4d8f85cbaaba7", c"cam_cull.station_iter_next");
+        /// (out, children + 8, _, &1): the first child of the walk
+        pub const WEAPON_ITER_START: Function =
+            Function::new(0x5b2450, 0x1c1, c"db3f72bd902e04586542892f40cd6b87d50c4d4aafa11ee29492d16d8b4677da", c"cam_cull.weapon_iter_start");
+        /// the next one
+        pub const WEAPON_ITER_NEXT: Function =
+            Function::new(0x126410, 0x111, c"60be61bd30d4256624467d9a376e5f00f148992390212224392d9a2bc8f13edc", c"cam_cull.weapon_iter_next");
+        /// (out, children + 8, _, &1): the first child of the walk
+        pub const DOCK_ITER_START: Function =
+            Function::new(0x7bfbb0, 0x1c1, c"4c682833af0ec931104e493ce3bd4efdd1bd28e381596c2f16070e446ee83ad9", c"cam_cull.dock_iter_start");
+        /// the next one
+        pub const DOCK_ITER_NEXT: Function =
+            Function::new(0x324ec0, 0x111, c"a888a876caebe1a665c1fc9933c4f2e054e9ea7633ba79eb55492f52f60cc60e", c"cam_cull.dock_iter_next");
+        /// (out, children + 8, _, &1): the first child of loop 0
+        pub const ZONE_ITER0_START: Function =
+            Function::new(0x865750, 0x1c1, c"f8e28631835ca46a8cb212461b321704ed935f40ed771ea1f13a437ea49a43a7", c"cam_cull.zone_iter0_start");
+        /// the next one
+        pub const ZONE_ITER0_NEXT: Function =
+            Function::new(0x7a3c80, 0x111, c"7d8b2dcb8b21d9e2b7e9902d823ad75e4c5a6b5b6cf489a9f3562481d18f1cda", c"cam_cull.zone_iter0_next");
+        /// (out, children + 8, _, &1): the first child of loop 1
+        pub const ZONE_ITER1_START: Function =
+            Function::new(0x865920, 0x1c1, c"59ad1547a67fe5ede330273738e4de5200da7c6d8668c74f6be9334842a7424b", c"cam_cull.zone_iter1_start");
+        /// the next one
+        pub const ZONE_ITER1_NEXT: Function =
+            Function::new(0x7a3da0, 0x111, c"686ce344241e5f30c648eea78ca2d57d92b6ee77eebe9a55419e8bb7397304ed", c"cam_cull.zone_iter1_next");
+        /// (out, children + 8, _, &1): the first child of loop 2
+        pub const ZONE_ITER2_START: Function =
+            Function::new(0x865f80, 0x1c1, c"35cd5cb12d0cfa224a507cda8298ad024796f032f22a04297e2322f2d6fd2ed7", c"cam_cull.zone_iter2_start");
+        /// the next one
+        pub const ZONE_ITER2_NEXT: Function =
+            Function::new(0x85a860, 0x111, c"7614093697d88d8c5719744eb69cd968a3b889c10744969be249de8ee32867d9", c"cam_cull.zone_iter2_next");
+        /// (out, children + 8, _, &1): the first child of loop 3
+        pub const ZONE_ITER3_START: Function =
+            Function::new(0x866240, 0x1c1, c"961aa5e05cfbd46d291abc2cf84a2c36c5a9ca0b210e367a20d13c9ed876d13c", c"cam_cull.zone_iter3_start");
+        /// the next one
+        pub const ZONE_ITER3_NEXT: Function =
+            Function::new(0x85a980, 0x111, c"577a9bb3d8f347f294b93191d6f68c30892a3d57444e4d0e219e09f8bbe51dee", c"cam_cull.zone_iter3_next");
+        /// (out, children + 8, _, &1): the first child of loop 4
+        pub const ZONE_ITER4_START: Function =
+            Function::new(0x866980, 0x1c1, c"1b6aea69203d9c77dbc2775828234014787b16e854b2dd795d6acafaebcbd704", c"cam_cull.zone_iter4_start");
+        /// the next one
+        pub const ZONE_ITER4_NEXT: Function =
+            Function::new(0x85ae00, 0x111, c"3bbd3b5afe9c6804748a11d43f508801e88d65a626b5ca196c794e31f121a218", c"cam_cull.zone_iter4_next");
+        /// (out, children + 8, _, &1): the first child of loop 5
+        pub const ZONE_ITER5_START: Function =
+            Function::new(0x866410, 0x1c1, c"917be2885ec37d50f4c2f6fdf45220e9f1ca19bd414726773df96c40e5b48baf", c"cam_cull.zone_iter5_start");
+        /// the next one
+        pub const ZONE_ITER5_NEXT: Function =
+            Function::new(0x85aaa0, 0x111, c"22e0a76284e99472a8d2c55d969c89fdc1cea31e081e5377f2433c5104c873f6", c"cam_cull.zone_iter5_next");
+        /// (zone, out): the first child of loop 6
+        pub const ZONE_ITER6_START: Function =
+            Function::new(0x838e70, 0x1f, c"1b8e7fb797a12d2b1a64ff28dd0db0e618d485fec00e47945c0622b92b1fd612", c"cam_cull.zone_iter6_start");
+        /// the next one
+        pub const ZONE_ITER6_NEXT: Function =
+            Function::new(0x7a3ec0, 0x111, c"db1fe99d3f47ae6c305d912c2a2a0a9cf190d55bbc8a3fe35f24a0d052d89840", c"cam_cull.zone_iter6_next");
+        /// (out, attachments + 8, 0): the first effect of a part
+        pub const EFFECT_ITER_START: Function =
+            Function::new(0x7c0590, 0x1d1, c"14d02a0d01a50e1e0ce6fa533c9944559f4d293b3959de4be358bf6cd47f810d", c"cam_cull.effect_iter_start");
+    }
+}
+
 /// U::Component: every object in the universe tree (ships, zones, sectors, people, rooms)
 pub mod component {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
@@ -3286,6 +3412,8 @@ pub mod component {
         pub const SPARE_ON_KILL: Slot = Slot(641);
         /// checked: a link's own transform (slot at +0x1440)
         pub const OWN_TRANSFORM: Slot = Slot(648);
+        /// checked: its own box: half sizes, centre at +0x10, radius at +0x20
+        pub const OWN_BOX: Slot = Slot(661);
         /// checked: slot 662: the component's bounds getter
         pub const GET_BOUNDS: Slot = Slot(662);
         /// checked: vfunc at +0x14c0: a component's bounds (the gather; the watch's stub calls it)
@@ -3354,6 +3482,9 @@ pub mod component {
         /// checked: U::Component::KillRecursive: unless the component's spare_on_kill (slot 641) answers true it marks the component dying and kills it and its descendants
         pub const KILL_RECURSIVE: Function =
             Function::new(0x3e5240, 0x0, c"", c"component.kill_recursive");
+        /// audited: a hold (+0xd4) less; the last one of an object without a parent that is alive ends it: dying, Kill with 13
+        pub const RELEASE_HOLD: Function =
+            Function::new(0x3e5680, 0x4b, c"d1c44b3cdb0b0b7d967ad953737258f1d36b985105a4ce175ba2f201fb6bfe44", c"component.release_hold");
         /// audited: X4's walk over a component's published children with accept and descend filters
         pub const COLLECT_DESCENDANTS: Function =
             Function::new(0x85dbe0, 0x0, c"", c"component.collect_descendants");
@@ -11681,6 +11812,33 @@ pub mod container {
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: in 0x424240: the needs for another horizon; it takes both tables off the container before the call and puts them and the byte +0x931 back behind it
+            pub const STORAGE_FOR_TIME_NEEDS_CALL: Site = Site::new(
+                0x42428f,
+                &[],
+                None,
+                0x420aa0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: in 0x420360: a buy limit is cut to what the table holds
+            pub const SET_BUY_LIMIT_NEEDS_CALL: Site = Site::new(
+                0x420399,
+                &[],
+                None,
+                0x420aa0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: in 0x4206f0: the same for a sell limit
+            pub const SET_SELL_LIMIT_NEEDS_CALL: Site = Site::new(
+                0x420729,
+                &[],
+                None,
+                0x420aa0,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: call rel32 to 0x430cc0 inside Container::Import -> call our near stub (4 bytes rel32 by CAS)
             pub const IMPORT_SCHEDULE_ECONOMY_CALL_3F0D95: Site = Site::new(
                 0x3f0d95,
@@ -16139,6 +16297,8 @@ pub mod physics_scene {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: u64: entries of the scene's list of shape holders (+0x30)
+        pub const HOLDER_COUNT: usize = 0x38;
         /// unverified: the scene's PhysicsSystem
         pub const SYSTEM: usize = 0x20;
         /// unverified: the scene's anchor zone; bodies and casts are relative to it
@@ -16155,6 +16315,9 @@ pub mod physics_scene {
         pub const BODY_CAPACITY: u32 = 0x10000;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: X4's end of a scene: out of the cache's list, its physics system freed, its reference on the anchor zone let go; the caller frees the scene's bytes
+            pub const END: Function =
+                Function::new(0xba1d0, 0x0, c"", c"physics_scene.end");
             /// unverified: Scene::Step pre-pass: applies the requests of ready collision files
             pub const STEP_PREPASS: Function =
                 Function::new(0xbdc80, 0x0, c"", c"physics_scene.step_prepass");
@@ -16208,6 +16371,10 @@ pub mod collision_file_cache {
         pub const LOCK: usize = 0x0;
         /// unverified: the map of cached shape files by asset key (the shape lookup searches it)
         pub const SHAPE_FILES: usize = 0x30;
+        /// unverified: the CRITICAL_SECTION around the list of scenes
+        pub const SCENES_LOCK: usize = 0xb0;
+        /// unverified: vector of every living scene: begin, end, room
+        pub const SCENES: usize = 0xd8;
         /// unverified: the map of cached mesh files by asset key (the mesh lookup searches it)
         pub const MESH_FILES: usize = 0x70;
         pub mod function {
@@ -18957,6 +19124,8 @@ pub mod cue {
     pub const ACTIVATION: usize = 0x1f8;
     /// audited: block (u32)
     pub const BLOCK: usize = 0x200;
+    /// checked: the cues waiting for its events, {cue, event ID} pairs {begin, end, capacity}; walked by raise_cue_event
+    pub const WAITING_CUES: usize = 0x280;
     pub mod function {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// audited: MD::Cue_CreateInstance(this, static cue, parent instance)
@@ -20503,6 +20672,15 @@ pub mod agent {
             0x520,
             0xf34,
         ];
+        /// unverified: accelerations and side speeds in the Agent's fourth copy of its flight limits: filled once, when X4 makes the Agent (0xeac530), from the hold's load of that moment; read when a ship's avoiding is switched on (0xe91ee0: how far it looks for obstacles)
+        pub const FLIGHT_MADE_LIMITS: [u32; 6] = [
+            0x4e0,
+            0x4e4,
+            0x4e8,
+            0x4ec,
+            0x510,
+            0x514,
+        ];
         /// unverified: the Agent's flag bytes the linear step and its update read; the save writes none
         pub const FLIGHT_FLAG_BYTES: [u32; 10] = [
             0x4d0,
@@ -20578,6 +20756,8 @@ pub mod agent {
         pub const TRAVEL_DECISION_TIME: usize = 0xf40;
         /// unverified: bytes from the first waypoint: +0xf5c, +0xf5d, +0xf74..+0xf76, +0xf7b
         pub const ROUTE_BYTES: u32 = 0xf5c;
+        /// unverified: the Agent's updates since it waits for a transition (flag +0xf7a, which begins it at 0): above 10 the update 0xe8f250 gives up, posts TargetInvalidEvent and clears the path
+        pub const TRANSITION_UPDATES: usize = 0xf6c;
         /// unverified: word the follower defaults
         pub const ROUTE_WORD: usize = 0xf70;
         /// unverified: Agent +0xf79: flown by a player (byte)
@@ -22250,6 +22430,38 @@ pub mod undock_behaviour {
     }
 }
 
+pub mod mass_traffic_lane {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: bytes X4 allocates for a lane (0x8adf40); lanes laid together lie this far apart
+        pub const SIZE: u32 = 0x90;
+        /// unverified: the lane's second speed, 0.0001 at least (0x89bc60 divides the lane's length by it and the one before it)
+        pub const SPEED: usize = 0x80;
+        /// unverified: the lane's start (4 floats)
+        pub const START: usize = 0x10;
+        /// unverified: the lane's end (3 floats used)
+        pub const END: usize = 0x20;
+        /// unverified: a dword of the lane (float bits 15, 20, 40, 100 seen)
+        pub const VALUE_110: usize = 0x110;
+    }
+}
+
+pub mod mass_traffic_way {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the way's place in its object's list of ways (0x8baf00 and 0x8bde10 hand it the list's length, 0x8bfb40 finds the way by it); X4's own key of a waiting member (0x8bd190) is this and ten times its start time
+        pub const PLACE: usize = 0x110;
+    }
+}
+
 pub mod ware_faction_vector {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -22562,6 +22774,181 @@ impl MineDefaults {
     #[inline]
     pub fn friend_or_foe(self) -> Option<u8> {
         self.get(mine_defaults::FRIEND_OR_FOE)
+    }
+}
+
+pub mod ui_render_fast {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// offset in AssetManager of append-only type-4 AssetSlot* array
+    pub const ASSET_TYPE4_ARRAY: u32 = 0x104220;
+    /// offset in AssetManager of type-4 slot count (published via xchg)
+    pub const ASSET_TYPE4_COUNT: u32 = 0x104350;
+    /// byte stride of one AssetSlot entry
+    pub const ASSET_SLOT_STRIDE: u32 = 0x58;
+    /// offset in AssetSlot of probed FNV-1 u64 hash
+    pub const ASSET_SLOT_HASH: u32 = 0x10;
+    /// offset in AssetSlot of MSVC std::string normalized asset name
+    pub const ASSET_SLOT_NAME: u32 = 0x28;
+    /// hard upper bound of pre-allocated type-4 slots (98304)
+    pub const ASSET_TYPE4_LIMIT: u32 = 0x18000;
+    /// byte offset of translation Z (mat[3][2] = (node+0xc8)+0x38) in RenderObject
+    pub const NODE_Z_OFFSET: u32 = 0x100;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// AssetManager linear scan for type-4 (mesh/UI) handle by name; no sum: 634655 keeps its text at another place of the thread block, and texture_find patches it inside
+        pub const ASSET_LOOKUP_TYPE4: Function =
+            Function::new(0xfef2f0, 0x0, c"", c"ui_render_fast.asset_lookup_type4");
+        /// AnarkRenderEngine::vfunc29 sorting render lists via qsort
+        pub const ANARK_SORT_RENDER_LIST: Function =
+            Function::new(0x13af670, 0x14, c"c047e4a7d90fb0155bc2393a6c54b6e2b0aa2be537c4daf0bc36a6d1bfa86e61", c"ui_render_fast.anark_sort_render_list");
+        /// AnarkRenderEngine z-order comparator passed to qsort
+        pub const ANARK_Z_COMPARE: Function =
+            Function::new(0x13af6e0, 0x8d, c"2447367ba609533145caa13e7253f4d0191ba3004d38cf91f0d63a191645d0a6", c"ui_render_fast.anark_z_compare");
+        /// UCRT qsort called by AnarkRenderEngine::vfunc29
+        pub const CRT_QSORT: Function =
+            Function::new(0x1a111a0, 0x5b, c"488cca6508f5852a1393a87fa473cd5a45371af0494c058fc51f3bb487ddbf64", c"ui_render_fast.crt_qsort");
+        /// MSVC __RTDynamicCast called by Anark UI render nodes
+        pub const RT_DYNAMIC_CAST: Function =
+            Function::new(0x19efb18, 0x166, c"47a9ea6a662c7ddef08729be1feeae251f6ee7b374c012da577d011f246ee382", c"ui_render_fast.rt_dynamic_cast");
+    }
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// TextRenderObject::vfunc0 call to 0xfef2f0
+        pub const LOOKUP_TEXT_DTOR: Site = Site::new(
+            0xb34b69,
+            &[],
+            None,
+            0xfef2f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// TextRenderObject::vfunc3 call to 0xfef2f0
+        pub const LOOKUP_TEXT_RENDER: Site = Site::new(
+            0xb35163,
+            &[],
+            None,
+            0xfef2f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// 0xf51360 call to 0xfef2f0
+        pub const LOOKUP_MESH_A: Site = Site::new(
+            0xf514b5,
+            &[],
+            None,
+            0xfef2f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// 0x1032df0 first call to 0xfef2f0
+        pub const LOOKUP_MESH_B1: Site = Site::new(
+            0x1033147,
+            &[],
+            None,
+            0xfef2f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// 0x1032df0 second call to 0xfef2f0
+        pub const LOOKUP_MESH_B2: Site = Site::new(
+            0x1033256,
+            &[],
+            None,
+            0xfef2f0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// call qsort inside AnarkRenderEngine::vfunc29
+        pub const SORT_QSORT_CALL: Site = Site::new(
+            0x13af6bb,
+            &[],
+            None,
+            0x1a111a0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->RenderObject cast (vfunc7)
+        pub const CAST_RO_VFUNC7: Site = Site::new(
+            0xb31df9,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->RenderObject cast (vfunc5)
+        pub const CAST_RO_VFUNC5: Site = Site::new(
+            0xb31d2b,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->RenderObject cast (vfunc14)
+        pub const CAST_RO_VFUNC14: Site = Site::new(
+            0xb328cc,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->RenderObject cast (vfunc4)
+        pub const CAST_RO_VFUNC4: Site = Site::new(
+            0xb314d4,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->RenderObject cast (vfunc6)
+        pub const CAST_RO_VFUNC6: Site = Site::new(
+            0xb31db1,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->MaterialNode cast (0xb33ec0)
+        pub const CAST_MATERIAL_NODE: Site = Site::new(
+            0xb3403d,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+        /// ReleasePresentationNode->TextureNode cast (0xb341b0)
+        pub const CAST_TEXTURE_NODE: Site = Site::new(
+            0xb3425f,
+            &[],
+            None,
+            0x19efb18,
+            SiteKind::Call,
+            0x00,
+        );
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// pointer to global AssetManager singleton (type-4 array +0x104220, count +0x104350)
+        pub const ASSET_MANAGER_PTR: Global = Global { rva: 0x391bd78 };
+        /// 8-byte sentinel returned on asset lookup miss (0x000000ff00000000)
+        pub const ASSET_HANDLE_INVALID: Global = Global { rva: 0x31beb00 };
+        /// UI::XAnark::RenderObject vtable
+        pub const VTABLE_RENDER_OBJECT: Global = Global { rva: 0x2bc0c18 };
+        /// UI::XAnark::TextRenderObject vtable (inherits RenderObject)
+        pub const VTABLE_TEXT_RENDER_OBJECT: Global = Global { rva: 0x2bc0bb0 };
+        /// UI::XAnark::MaterialNode vtable
+        pub const VTABLE_MATERIAL_NODE: Global = Global { rva: 0x2bc0bd8 };
+        /// UI::XAnark::TextureNode vtable
+        pub const VTABLE_TEXTURE_NODE: Global = Global { rva: 0x2bc0b90 };
+        /// UI::XAnark::ReleasePresentationNode base vtable
+        pub const VTABLE_RELEASE_PRESENTATION_NODE: Global = Global { rva: 0x2bc0c40 };
     }
 }
 
@@ -24052,6 +24439,13 @@ pub mod linear_acceleration_controller {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
+    /// checked: acceleration (float3), then the turn's at +0xb0
+    pub const ACCELERATION: usize = 0xa0;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::LinearAccelerationController (a LinearVelocityController with an acceleration)
+        pub const VTABLE: Global = Global { rva: 0x2c3eb28 };
+    }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
@@ -24796,6 +25190,11 @@ pub mod towing_movement_controller {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::TowingMovementController (a towed ship's controller; a LinearDecelerationController with a tug)
+        pub const VTABLE: Global = Global { rva: 0x2b96cc8 };
+    }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
@@ -39925,6 +40324,23 @@ pub mod mouse {
     pub const Y: usize = 0x24c;
 }
 
+pub mod muffle_sound_action {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: Scripts::MuffleSoundAction::Execute
+        pub const EXECUTE: Function =
+            Function::new(0xc33430, 0x0, c"", c"muffle_sound_action.execute");
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of Scripts::MuffleSoundAction
+        pub const VTABLE: Global = Global { rva: 0x2c0a520 };
+    }
+}
+
 pub mod music {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -40671,6 +41087,23 @@ pub mod remove_help_overlay_action {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// checked: vtable of Scripts::RemoveHelpOverlayAction
         pub const VTABLE: Global = Global { rva: 0x2c0f7d8 };
+    }
+}
+
+pub mod remove_overlay_text_action {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: Scripts::RemoveOverlayTextAction::Execute
+        pub const EXECUTE: Function =
+            Function::new(0xb7ded0, 0x0, c"", c"remove_overlay_text_action.execute");
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of Scripts::RemoveOverlayTextAction
+        pub const VTABLE: Global = Global { rva: 0x2c0f788 };
     }
 }
 
@@ -41459,6 +41892,23 @@ pub mod show_notification_action {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// checked: vtable of Scripts::ShowNotificationAction
         pub const VTABLE: Global = Global { rva: 0x2c0e0c0 };
+    }
+}
+
+pub mod show_overlay_text_action {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: Scripts::ShowOverlayTextAction::Execute
+        pub const EXECUTE: Function =
+            Function::new(0xb7d010, 0x0, c"", c"show_overlay_text_action.execute");
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of Scripts::ShowOverlayTextAction
+        pub const VTABLE: Global = Global { rva: 0x2c0f800 };
     }
 }
 
@@ -44343,6 +44793,9 @@ pub mod nav_octree_cache {
             /// unverified: the root-keyed octree already made (maps +0xa0/+0x120); a build that finds one builds nothing (pinned)
             pub const FIND_BY_ROOT: Function =
                 Function::new(0x1093e60, 0xc5, c"c97122725335701cc81e8cd337dedb74579196df88c03a3b7ea75f01a05c9cca", c"nav_octree_cache.find_by_root");
+            /// unverified: (cache, map, key): takes one octree out of a published map, under the maps' lock; one still in use waits in the list at +0x220 (the invalidation calls it for the maps by object, nothing for those by root)
+            pub const TAKE_OUT: Function =
+                Function::new(0x1092920, 0x16a, c"f694f39d4001ea858da992b2b5022001e2be842ce3f90113d7520c22af3d6e4f", c"nav_octree_cache.take_out");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -45503,6 +45956,12 @@ pub mod mass_traffic {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: the cache empty, a reference less for each ship (a universe ends)
+        pub const SHIP_CACHE_CLEAR: Function =
+            Function::new(0x91d4f0, 0xf4, c"d914c4e485bae806fd6988d890fe3c91841b259e9bad13849d529bf1f2a1498a", c"mass_traffic.ship_cache_clear");
+    }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// checked: mov r64,[rip+d32] load of the cutscene manager 0x3d19900 (group traffic_views)
@@ -45544,7 +46003,7 @@ pub mod mass_traffic {
     }
     pub mod global {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: reuse cache tree, macro to ship (comment only)
+        /// checked: reuse cache tree, macro to ship
         pub const SHIP_CACHE: Global = Global { rva: 0x2f5f190 };
         /// audited: the lock of the mass traffic
         pub const LOCK: Global = Global { rva: 0x3949b28 };
@@ -46224,22 +46683,6 @@ pub mod mass_traffic_behavior {
                 0x00,
             );
         }
-    }
-}
-
-pub mod mass_traffic_lane {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: the lane's start (4 floats)
-        pub const START: usize = 0x10;
-        /// unverified: the lane's end (3 floats used)
-        pub const END: usize = 0x20;
-        /// unverified: a dword of the lane (float bits 15, 20, 40, 100 seen)
-        pub const VALUE_110: usize = 0x110;
     }
 }
 

@@ -39,6 +39,10 @@ size_t x4hitc_hit_payload_encode(const hit_claim *claims, uint32_t count, uint8_
 static inline size_t hit_payload_encode(const hit_claim *claims, uint32_t count, uint8_t *out, size_t capacity) {
     return x4hitc_hit_payload_encode(claims, count, out, capacity);
 }
+uint32_t x4hitc_hit_payload_fit(const hit_claim *claims, uint32_t count, size_t capacity);
+static inline uint32_t hit_payload_fit(const hit_claim *claims, uint32_t count, size_t capacity) {
+    return x4hitc_hit_payload_fit(claims, count, capacity);
+}
 int x4hitc_hit_payload_decode(const uint8_t *section, uint32_t length, hit_claim *claims, uint32_t *count);
 static inline int hit_payload_decode(const uint8_t *section, uint32_t length, hit_claim *claims, uint32_t *count) {
     return x4hitc_hit_payload_decode(section, length, claims, count);

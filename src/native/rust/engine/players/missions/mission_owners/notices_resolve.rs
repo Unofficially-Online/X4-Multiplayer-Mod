@@ -8,20 +8,21 @@ use super::c_api::{self, FRAME_SOURCE_CUE, NAME_BYTES, sample_u32, sample_u64};
 use super::owners_find::{self, script_of};
 use super::place_resolve;
 use super::state::{STATE, count};
-use super::types::{NOTICE_NAMES, NOTICE_SCRIPTS, NOTICE_SEEN, SLOTS_U32};
+use super::types::{CAMERA_START, NOTICE_CAMERA, NOTICE_NAMES, NOTICE_SCRIPTS, NOTICE_SEEN, SLOTS_U32};
 
-/// This cue is of one of the notice scripts (the script object is remembered either way) (mpp_notice_script).
-pub fn notice_script(cue_at: Address) -> bool {
+/// Which notice script this cue is of, counted from 1 in NOTICE_NAMES' order, 0 none (the script object is
+/// remembered either way) (mpp_notice_script).
+pub fn notice_script(cue_at: Address) -> u32 {
     let script = match script_of(cue_at) {
         Some(script) if script != 0 => script as usize,
-        _ => return false,
+        _ => return 0,
     };
-    if (0..NOTICE_SCRIPTS).any(|i| STATE.notice_scripts.at(i) == script) {
-        return true;
+    if let Some(i) = (0..NOTICE_SCRIPTS).find(|&i| STATE.notice_scripts.at(i) == script) {
+        return i as u32 + 1;
     }
     let seen = (script >> 4) % NOTICE_SEEN;
     if STATE.notice_not.at(seen) == script {
-        return false;
+        return 0;
     }
     let mut name = [0u8; NAME_BYTES];
     let n = owners_find::script_name(script as u64, &mut name);
@@ -29,11 +30,11 @@ pub fn notice_script(cue_at: Address) -> bool {
         let read = &name[..n as usize];
         if let Some(i) = NOTICE_NAMES.iter().position(|&known| read == known) {
             STATE.notice_scripts.set_at(i, script);
-            return true;
+            return i as u32 + 1;
         }
     }
     STATE.notice_not.set_at(seen, script);
-    false
+    0
 }
 
 /// A component's ID, 0 when unreadable (mpp_id_at).
@@ -118,6 +119,58 @@ pub(crate) fn event_place(cue_at: Address) -> Option<u64> {
     component_value(Address::new(first as usize), 0, VALUE_HELD)
 }
 
+/// The slot whose live stream this event frame starts or steers, 0 none (mpp_camera_slot).
+fn camera_slot(object: Option<u64>) -> u32 {
+    // X4 tells the script what a player asks of its camera by signals on that player's own entity; a conversation's
+    // outcome starts a stream too. Every other event names what the camera watches, maybe a player's ship: that
+    // player did nothing, the frame is nobody's and shows for the streamer (camera_shown). The answer opens scopes,
+    // so it never reads who streams: a client that joined during a stream does not know.
+    let scope = c_api::scope_slot();
+    let scoped = (2..=SLOTS_U32).contains(&scope);
+    let start = c_api::frame_name().bytes() == Some(CAMERA_START);
+    let mut k = object.map_or(0, |id| camera_signal(id, scope, scoped));
+    if k == 0 && start {
+        // a conversation: slot k's runs in its scope
+        if scoped {
+            k = scope;
+        } else if scope == 0 && c_api::event_slot() == 1 {
+            k = 1;
+        }
+    }
+    if k != 0 && start {
+        STATE.camera_by.set(k);
+    }
+    k
+}
+
+/// The slot whose own entity has this component ID, 0 none; player 1's stands for slot k in the forward of slot
+/// k's event.
+fn camera_signal(id: u64, scope: u32, scoped: bool) -> u32 {
+    let p1 = c_api::slot_p1();
+    if !p1.is_null() && id_at(p1) == id {
+        return if scoped && c_api::forward_slot() == scope { scope } else { 1 };
+    }
+    (2..=SLOTS_U32)
+        .find(|&k| {
+            let player = c_api::slot_player(k);
+            !player.is_null() && id_at(player) == id
+        })
+        .unwrap_or(0)
+}
+
+/// The slot a nobody's frame of the live stream's script shows for, 0 none: whoever started the stream
+/// (mpp_camera_shown).
+pub fn camera_shown(cue_at: Address) -> u32 {
+    // the next shots, fades and banners come by timers and by what the camera watches, not by the streamer
+    let by = STATE.camera_by.get();
+    let script = STATE.notice_scripts.at(NOTICE_CAMERA as usize - 1);
+    if by == 0 || script == 0 || cue_at.is_null() || script_of(cue_at) != Some(script as u64) {
+        return 0;
+    }
+    count(&STATE.counts.camera_frames);
+    by
+}
+
 /// The slot whose notice this frame is, 0 none: by the event's object, else its parameter, else an open scope of
 /// slots 2..N (the scope says whose deed an event about nobody is) (mpp_notice_slot).
 pub fn notice_slot(cue_at: Address) -> u32 {
@@ -135,11 +188,15 @@ pub fn notice_slot(cue_at: Address) -> u32 {
     if object.is_none() && param.is_none() && !deed1 && !scoped {
         return 0;
     }
-    if STATE.notices_on.get() == 0 || !notice_script(cue_at) {
+    let script = if STATE.notices_on.get() != 0 { notice_script(cue_at) } else { 0 };
+    if script == 0 {
         return match object {
             Some(id) if STATE.groups_on.get() != 0 => group_slot(cue_at, id),
             _ => 0,
         };
+    }
+    if script == NOTICE_CAMERA {
+        return camera_slot(object);
     }
     let mut k = object.map_or(0, slot_by_id);
     let forward = c_api::forward_slot();

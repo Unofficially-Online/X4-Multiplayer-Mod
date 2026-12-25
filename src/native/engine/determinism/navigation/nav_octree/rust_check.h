@@ -241,6 +241,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_nmarked), unsig
 _Static_assert(_Generic(&(noct_join_nmarked), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state noct_join_nmarked: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_marked_hides), uint64_t), "c_api.rs state noct_join_marked_hides: not the C type");
 _Static_assert(_Generic(&(noct_join_marked_hides), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state noct_join_marked_hides: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_extra), uint64_t[NOCT_JOIN_WAITS]), "c_api.rs state noct_join_extra: not the C type");
+_Static_assert(_Generic(&(noct_join_extra), volatile uint64_t (*)[NOCT_JOIN_WAITS]: 1, default: 0) == 0, "c_api.rs state noct_join_extra: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_nextra), unsigned), "c_api.rs state noct_join_nextra: not the C type");
+_Static_assert(_Generic(&(noct_join_nextra), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state noct_join_nextra: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_sweep), int), "c_api.rs state noct_join_sweep: not the C type");
+_Static_assert(_Generic(&(noct_join_sweep), volatile int *: 1, default: 0) == 0, "c_api.rs state noct_join_sweep: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_swept), uint64_t[NOCT_LEAVE_COUNTS]), "c_api.rs state noct_join_swept: not the C type");
+_Static_assert(_Generic(&(noct_join_swept), volatile uint64_t (*)[NOCT_LEAVE_COUNTS]: 1, default: 0) == 0, "c_api.rs state noct_join_swept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_replay_until), uint64_t), "c_api.rs state noct_join_replay_until: not the C type");
 _Static_assert(_Generic(&(noct_join_replay_until), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state noct_join_replay_until: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_replay_inline), uint64_t), "c_api.rs state noct_replay_inline: not the C type");
@@ -272,6 +280,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_export_shown), 
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_shown_with), int (unsigned char *cache, const noct_join_hide *keys, uint32_t n, void *const *local)), "c_api.rs function noct_join_shown_with: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_adopt_shown), int (const noct_join_hide *keys, uint32_t n, void *const *local)), "c_api.rs function noct_join_adopt_shown: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_adopt), int (const uint64_t *head, const noct_join_entry *entries, uint32_t ne, const noct_join_hide *keys, uint32_t nh, void *const *local, void *const *held, uint64_t *counts)), "c_api.rs function noct_join_adopt: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_models_with), int (void (*take)(void *, void *, uint64_t), unsigned char *cache, int joiner, uint64_t *counts)), "c_api.rs function noct_join_models_with: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_models), int (uint64_t *counts)), "c_api.rs function noct_join_models: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_extras), unsigned (const uint64_t *named, uint32_t n, uint64_t *first)), "c_api.rs function noct_join_extras: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_extras_out), int (void (*take)(void *, void *, uint64_t), unsigned char *cache, uint64_t *counts)), "c_api.rs function noct_join_extras_out: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_join_wait), void (unsigned char *cache, uint64_t tick)), "c_api.rs function noct_join_wait: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_pop_with), uint64_t (uint64_t (*original)(void *, uint8_t *), void *cache, uint8_t *flag)), "c_api.rs function noct_pop_with: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(noct_pop), uint64_t (void *cache, uint8_t *flag)), "c_api.rs function noct_pop: not the C prototype");

@@ -97,6 +97,13 @@ pub fn invalidate(id: u64) {
     }
 }
 
+/// Forget one form of an object: its next request takes the parts anew.
+pub fn drop_key(key: u64) {
+    if let Some(index) = index_of(key) {
+        erase(index);
+    }
+}
+
 /// Free every allocation before clearing the table and discarding queued keys.
 pub fn clear() {
     for index in 0..NOCT_SNAPS {

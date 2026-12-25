@@ -669,6 +669,131 @@ macro_rules! rbx_entry {
     };
 }
 
+/// An entry for an X4 call whose caller goes on using registers that a call may change, because X4's own function leaves
+/// them alone (region_camera's rc_active8_entry: rcx). `x4::keeping_entry!(entry, body)` makes the function `entry`
+/// (exported under that name) that calls `body`, an `extern "C" fn` of register arguments alone, and gives every register
+/// a call may change back as it was, except the answer in rax: no float answer. It has its own frame with an unwind entry.
+/// ```ignore
+/// x4::keeping_entry!(rc_active8_entry, active_camera);
+/// // aimed by: Code::of::<unsafe extern "C" fn()>(rc_active8_entry)
+/// ```
+#[macro_export]
+macro_rules! keeping_entry {
+    ($entry:ident, $body:path) => {
+        #[cfg(windows)]
+        ::core::arch::global_asm!(
+            ".text",
+            concat!(".globl ", stringify!($entry)),
+            ".p2align 4",
+            concat!(".seh_proc ", stringify!($entry)),
+            concat!(stringify!($entry), ":"),
+            "sub rsp, 0xb8",
+            ".seh_stackalloc 0xb8",
+            ".seh_endprologue",
+            "movaps xmmword ptr [rsp + 0x20], xmm0",
+            "movaps xmmword ptr [rsp + 0x30], xmm1",
+            "movaps xmmword ptr [rsp + 0x40], xmm2",
+            "movaps xmmword ptr [rsp + 0x50], xmm3",
+            "movaps xmmword ptr [rsp + 0x60], xmm4",
+            "movaps xmmword ptr [rsp + 0x70], xmm5",
+            "mov qword ptr [rsp + 0x80], rcx",
+            "mov qword ptr [rsp + 0x88], rdx",
+            "mov qword ptr [rsp + 0x90], r8",
+            "mov qword ptr [rsp + 0x98], r9",
+            "mov qword ptr [rsp + 0xa0], r10",
+            "mov qword ptr [rsp + 0xa8], r11",
+            "call {body}",
+            "movaps xmm0, xmmword ptr [rsp + 0x20]",
+            "movaps xmm1, xmmword ptr [rsp + 0x30]",
+            "movaps xmm2, xmmword ptr [rsp + 0x40]",
+            "movaps xmm3, xmmword ptr [rsp + 0x50]",
+            "movaps xmm4, xmmword ptr [rsp + 0x60]",
+            "movaps xmm5, xmmword ptr [rsp + 0x70]",
+            "mov rcx, qword ptr [rsp + 0x80]",
+            "mov rdx, qword ptr [rsp + 0x88]",
+            "mov r8, qword ptr [rsp + 0x90]",
+            "mov r9, qword ptr [rsp + 0x98]",
+            "mov r10, qword ptr [rsp + 0xa0]",
+            "mov r11, qword ptr [rsp + 0xa8]",
+            "add rsp, 0xb8",
+            "ret",
+            ".seh_endproc",
+            body = sym $body,
+        );
+        #[cfg(not(windows))]
+        ::core::arch::global_asm!(
+            ".text",
+            concat!(".globl ", stringify!($entry)),
+            concat!(".type ", stringify!($entry), ", @function"),
+            ".p2align 4",
+            concat!(stringify!($entry), ":"),
+            ".cfi_startproc",
+            "sub rsp, 0x148",
+            ".cfi_def_cfa_offset 336",
+            "movaps xmmword ptr [rsp + 0x00], xmm0",
+            "movaps xmmword ptr [rsp + 0x10], xmm1",
+            "movaps xmmword ptr [rsp + 0x20], xmm2",
+            "movaps xmmword ptr [rsp + 0x30], xmm3",
+            "movaps xmmword ptr [rsp + 0x40], xmm4",
+            "movaps xmmword ptr [rsp + 0x50], xmm5",
+            "movaps xmmword ptr [rsp + 0x60], xmm6",
+            "movaps xmmword ptr [rsp + 0x70], xmm7",
+            "movaps xmmword ptr [rsp + 0x80], xmm8",
+            "movaps xmmword ptr [rsp + 0x90], xmm9",
+            "movaps xmmword ptr [rsp + 0xa0], xmm10",
+            "movaps xmmword ptr [rsp + 0xb0], xmm11",
+            "movaps xmmword ptr [rsp + 0xc0], xmm12",
+            "movaps xmmword ptr [rsp + 0xd0], xmm13",
+            "movaps xmmword ptr [rsp + 0xe0], xmm14",
+            "movaps xmmword ptr [rsp + 0xf0], xmm15",
+            "mov qword ptr [rsp + 0x100], rdi",
+            "mov qword ptr [rsp + 0x108], rsi",
+            "mov qword ptr [rsp + 0x110], rdx",
+            "mov qword ptr [rsp + 0x118], rcx",
+            "mov qword ptr [rsp + 0x120], r8",
+            "mov qword ptr [rsp + 0x128], r9",
+            "mov qword ptr [rsp + 0x130], r10",
+            "mov qword ptr [rsp + 0x138], r11",
+            "call {body}@PLT",
+            "movaps xmm0, xmmword ptr [rsp + 0x00]",
+            "movaps xmm1, xmmword ptr [rsp + 0x10]",
+            "movaps xmm2, xmmword ptr [rsp + 0x20]",
+            "movaps xmm3, xmmword ptr [rsp + 0x30]",
+            "movaps xmm4, xmmword ptr [rsp + 0x40]",
+            "movaps xmm5, xmmword ptr [rsp + 0x50]",
+            "movaps xmm6, xmmword ptr [rsp + 0x60]",
+            "movaps xmm7, xmmword ptr [rsp + 0x70]",
+            "movaps xmm8, xmmword ptr [rsp + 0x80]",
+            "movaps xmm9, xmmword ptr [rsp + 0x90]",
+            "movaps xmm10, xmmword ptr [rsp + 0xa0]",
+            "movaps xmm11, xmmword ptr [rsp + 0xb0]",
+            "movaps xmm12, xmmword ptr [rsp + 0xc0]",
+            "movaps xmm13, xmmword ptr [rsp + 0xd0]",
+            "movaps xmm14, xmmword ptr [rsp + 0xe0]",
+            "movaps xmm15, xmmword ptr [rsp + 0xf0]",
+            "mov rdi, qword ptr [rsp + 0x100]",
+            "mov rsi, qword ptr [rsp + 0x108]",
+            "mov rdx, qword ptr [rsp + 0x110]",
+            "mov rcx, qword ptr [rsp + 0x118]",
+            "mov r8, qword ptr [rsp + 0x120]",
+            "mov r9, qword ptr [rsp + 0x128]",
+            "mov r10, qword ptr [rsp + 0x130]",
+            "mov r11, qword ptr [rsp + 0x138]",
+            "add rsp, 0x148",
+            ".cfi_def_cfa_offset 8",
+            "ret",
+            ".cfi_endproc",
+            concat!(".size ", stringify!($entry), ", .-", stringify!($entry)),
+            body = sym $body,
+        );
+        unsafe extern "C" {
+            #[doc = concat!("The entry of `", stringify!($body), "` that keeps the registers (x4::keeping_entry!).")]
+            #[allow(dead_code)]
+            pub fn $entry();
+        }
+    };
+}
+
 /// An entry that notes registers of X4's call in a module's state words, then jumps to another entry
 /// (warp_rng's wr_construct: the poster's ship in rdi and its gate in r12 go to wr_regs, then the
 /// return-address entry). `x4::register_note!(entry, STATE, State, field, [rdi => 0, r12 => 1], next)`

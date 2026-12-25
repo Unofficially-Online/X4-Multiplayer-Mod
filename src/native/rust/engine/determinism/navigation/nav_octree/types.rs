@@ -338,6 +338,8 @@ pub const CHUNK_BYTES: usize = 4096;
 
 /// Number of the joiner's native requests retained for the first join.
 pub const NOCT_JOIN_WAITS: usize = 1024;
+/// What the walk over the models' octrees at a join counts (models_leave).
+pub const NOCT_LEAVE_COUNTS: usize = 7;
 
 /// Saver's unshown assignment, keyed by the joiner's own runtime ID during adoption.
 #[repr(C)]

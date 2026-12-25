@@ -32,6 +32,8 @@ pub const FLIGHT_UNCARRIED: u32 = 4;
 
 /// The input words of an AGENT record (C's JOIN_AGENT_VALUES).
 pub const AGENT_VALUES: usize = 18;
+/// The limits of its making in an AGENT record (C's JOIN_AGENT_MADE).
+pub const AGENT_MADE: usize = 6;
 /// The flag bytes of an AGENT record (C's JOIN_AGENT_FLAGS).
 pub const AGENT_FLAGS: usize = 12;
 /// The flag bytes an AGENT record uses; the rest are 0 (C's JOIN_AGENT_FLAG_COUNT, flight_1.h).
@@ -574,8 +576,10 @@ pub struct AgentRecord {
     pub members: u16,
     /// 1 with a formation.
     pub formation: u16,
-    /// 0 (C's reserved).
-    pub reserved: u32,
+    /// The Agent's updates since it waits for a transition (the last flag): above 10 X4 gives up.
+    pub waited: u32,
+    /// Its limits when X4 made it (how far it looks for obstacles).
+    pub made: [u32; AGENT_MADE],
 }
 
 impl AgentRecord {
@@ -588,7 +592,8 @@ impl AgentRecord {
         pending: 0,
         members: 0,
         formation: 0,
-        reserved: 0,
+        waited: 0,
+        made: [0; AGENT_MADE],
     };
 }
 
@@ -1119,7 +1124,8 @@ pub struct ShootRecord {
 }
 
 /// An ATTK record: a destructible's attack times at full precision, a ship's evasion (ATTK_EVASION), or what a gun's
-/// controller chose (ATTK_TARGET, ATTK_AIM), or a shooter in a player's list (ATTK_NOTICED).
+/// controller chose (ATTK_TARGET, ATTK_AIM), a shooter in a player's list (ATTK_NOTICED), or a gun's barrels
+/// (ATTK_BARREL).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct AttkRecord {
@@ -1128,12 +1134,13 @@ pub struct AttkRecord {
     /// Its attacker's portable key (0 none); the target a gun chose; the player whose list holds the shooter.
     pub attacker: u64,
     /// attacktime, shipattacktime, intentionalattacktime (the bits of doubles); an evasion's time and value; a gun's
-    /// aim point; until when a shooter does not count again.
+    /// aim point; until when a shooter does not count again; the barrel of a gun's last shot, its next barrel, 1 once it
+    /// has said that it aims and 2 while its joints turn back.
     pub times: [u64; 3],
     /// Its attack method.
     pub method: u32,
     /// The kind: 0 attack times, ATTK_EVASION a ship's evasion, ATTK_TARGET and ATTK_AIM a gun's choice,
-    /// ATTK_NOTICED a shooter in a player's list.
+    /// ATTK_NOTICED a shooter in a player's list, ATTK_BARREL a gun's barrels.
     pub pad: u32,
 }
 
@@ -1545,11 +1552,11 @@ pub struct LstnRecord {
     pub owner: u64,
     /// The listener's script hash (0 without one).
     pub script: u64,
-    /// The event type of the vector (C's type).
+    /// The event type of the vector (C's type); LSTN_WAITING for a cue's list of waiting cues.
     pub event: u32,
     /// The listener's slot in the vector.
     pub index: u32,
-    /// 1 an AIScriptContext, 2 an AICallStackContext, 3 a component, 0 anything else.
+    /// 1 an AIScriptContext, 2 an AICallStackContext, 3 a component, 4 a cue, 0 anything else.
     pub kind: u32,
     /// LSTN_UNMAPPED without kind or owner.
     pub flags: u32,

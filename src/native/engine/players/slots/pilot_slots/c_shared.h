@@ -12,6 +12,12 @@ static unsigned char *pslot_at(const pslot_slot *s) {
 
 /* [k] for slot k = 2..N (frame thread; counters Interlocked; vt read by X4 on any thread). */
 static pslot_slot pslots[PILOT_SLOTS + 1];
+/* Slot k (2..N) sits at the controls of `ship`: not on foot, not at another post. World state, the same on every
+ * client at a step. */
+static int pslot_at_helm(unsigned k, const unsigned char *ship) {
+    return ship && k >= 2 && k <= PILOT_SLOTS && pslots[k].seated && !pslots[k].walking && !pslots[k].at_post &&
+           pslots[k].ship == ship;
+}
 /* The slots' life (frame thread; arming on the UI thread before tick 1). */
 static int pslot_armed, pslot_hook_installed, pslot_pins_checked;
 static unsigned pslot_mask; /* slots 2..N (bit s-1), as pstk_slot_mask */
@@ -43,8 +49,8 @@ __attribute__((used)) static void *pslot_getter_orig[PSLOT_VT_SLOTS];
 __attribute__((used)) static void *pslot_player_resume[3];
 static const unsigned pslot_routed[3] = {6, 7, 10}; /* the slots with a route */
 
-/* ---- Join ranges: the runtime ID head before and after each step that builds P_k (join_ranges.h) ---- */
-static uint32_t pjoin_range[PILOT_SLOTS + 1][PJOIN_STEPS][2];
+/* ---- The runtime IDs each step that builds P_k took: how many, then each in its order (join_ranges.h) ---- */
+static uint64_t pjoin_took[PILOT_SLOTS + 1][PJOIN_STEPS][1 + PJOIN_TOOK_MAX];
 /* A joiner's loaded ship has the PlayerController X4's loader made: the seat adopts it (pilot_join). */
 static int pslot_adopt;
 static unsigned pjoin_adopted; /* bit k-1: slot k's seat adopted the loaded controller */

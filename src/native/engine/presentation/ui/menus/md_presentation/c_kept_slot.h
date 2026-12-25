@@ -3,9 +3,10 @@
  * CORE-REQUESTS.md, lane ui-b, md_presentation). The C module includes it at its old spot, the Rust module's
  * shell at its end. */
 
-static const mdp_fn mdp_wrappers[MDP_ACTIONS] = {mdp_wrap_0,  mdp_wrap_1,  mdp_wrap_2, mdp_wrap_3, mdp_wrap_4,
-                                                 mdp_wrap_5,  mdp_wrap_6,  mdp_wrap_7, mdp_wrap_8, mdp_wrap_9,
-                                                 mdp_wrap_10, mdp_wrap_11, mdp_wrap_12};
+static const mdp_fn mdp_wrappers[MDP_ACTIONS] = {mdp_wrap_0,  mdp_wrap_1,  mdp_wrap_2,  mdp_wrap_3,
+                                                 mdp_wrap_4,  mdp_wrap_5,  mdp_wrap_6,  mdp_wrap_7,
+                                                 mdp_wrap_8,  mdp_wrap_9,  mdp_wrap_10, mdp_wrap_11,
+                                                 mdp_wrap_12, mdp_wrap_13, mdp_wrap_14, mdp_wrap_15};
 
 /* ---- Install, help switch, restore ---- */
 

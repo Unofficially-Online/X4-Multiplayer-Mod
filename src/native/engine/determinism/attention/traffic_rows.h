@@ -20,6 +20,7 @@
  *   tq_early_stub_bytes, tp_hook_stub_bytes      region_camera.h's stub builder, at install
  *   tp_build_dump, tp_thread_word                region_camera.h's activation (rows)
  *   tq_reset(), tp_reset()       region_camera.h's arm
+ *   tp_settle()                  path_stamp.h's place before every release of the pathing pass: kept targets
  *   tp_mode                      set by lua_region_camera (region_camera/region_camera_lua.h)
  *   tp_rebuild_tick              set by session/join/join.h at the join's boundary after T+1
  *   tp_active_state, tp_active_restore            session/join/join_lua.h: the saver's notes, the joiner's
@@ -37,6 +38,7 @@
  *   restart.h        a join's traffic restart and the ready check
  *   render_queues.h  the render pass's queues
  *   switch_rows.h    what a switch-on built (rows, diagnostic)
+ *   settle.h         a craft's new target, put right behind the step's orders
  *   routed.h         the render pass's calls, routed
  *   status.h         the traffic_pass= status value */
 
@@ -57,6 +59,9 @@ static void tp_reset(void) {
     tp_render_state.kept = tp_render_state.met = 0;
     tp_zones = tp_calls = tp_place_skipped = tp_filter_skipped = tp_draw_skipped = tp_relative = tp_grown = 0;
     tp_near = tp_near_apart = 0;
+    tp_kept_count = 0;
+    tp_turned_kept = tp_turned_righted = tp_turned_left = tp_turned_step = tp_turned_full = 0;
+    tp_turned_metres = 0;
     for (unsigned k = 0; k < 2; k++) {
         tp_late[k] = tp_early[k] = tp_place[k] = tp_filter[k] = 0;
     }
@@ -67,6 +72,7 @@ static void tp_reset(void) {
 #include "determinism/attention/traffic_rows/restart.h"
 #include "determinism/attention/traffic_rows/render_queues.h"
 #include "determinism/attention/traffic_rows/switch_rows.h"
+#include "determinism/attention/traffic_rows/settle.h"
 #include "determinism/attention/traffic_rows/routed.h"
 #include "determinism/attention/traffic_rows/status.h"
 #ifdef X4MP_RUST_SHELL_CHECK

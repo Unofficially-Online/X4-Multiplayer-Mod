@@ -31,22 +31,33 @@ pub fn find_highway(object: Address) -> Option<Address> {
     None
 }
 
+/// The ship's parent; None for a NULL, a parentless or an unreadable ship.
+fn read_parent(ship: Address) -> Option<Address> {
+    if ship.is_null() {
+        return None;
+    }
+    ship.offset(component::PARENT.offset).read::<Address>().filter(|parent| !parent.is_null())
+}
+
+/// The highway's scene when the ship hangs in it, as its traffic does; None: it does not.
+pub fn find_scene(ship: Address, highway_object: Address) -> Option<Address> {
+    if highway_object.is_null() {
+        return None;
+    }
+    let parent = read_parent(ship)?;
+    highway_object.offset(highway::SCENE).read::<Address>().filter(|&scene| scene == parent)
+}
+
 /// The ship is in the highway: its parent is the highway or the highway's scene.
 pub fn is_in_highway(ship: Address, highway_object: Address) -> bool {
-    if ship.is_null() || highway_object.is_null() {
-        return false;
-    }
-    let Some(parent) = ship.offset(component::PARENT.offset).read::<Address>() else {
-        return false;
-    };
-    if parent.is_null() {
-        return false;
-    }
-    parent == highway_object
-        || highway_object
-            .offset(highway::SCENE)
-            .read::<Address>()
-            .is_some_and(|scene| !scene.is_null() && parent == scene)
+    !highway_object.is_null()
+        && read_parent(ship)
+            .is_some_and(|parent| parent == highway_object || find_scene(ship, highway_object).is_some())
+}
+
+/// The ship hangs in its highway's scene (no answer while the rules are off).
+pub fn hangs_in_scene(ship: Address) -> bool {
+    STATE.installed.is_set() && find_highway(ship).is_some_and(|at| find_scene(ship, at).is_some())
 }
 
 /// The player slot 2..N the ship is seated in, 0 none.

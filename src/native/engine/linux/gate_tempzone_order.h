@@ -346,6 +346,7 @@ static int tz_arm(int mode, unsigned options) {
     tz_passes = tz_blocks = tz_opens = tz_cleared = tz_granted = tz_stored = tz_found = tz_waits =
             tz_overflow = tz_requests = tz_max = tz_drew = tz_unmapped = tz_gone = 0;
     tz_blocked = tz_open = 0;
+    tz_near = 0; /* tz_near_arm follows when the session asks for it */
     tz_mode = mode;
     InterlockedExchange(&tz_active, 1);
     for (unsigned i = 0; i < LXTZ_SITES; i++) {
@@ -434,6 +435,11 @@ static int lua_tempzone_order(lua_State *L) {
             : mode && length == 7 && !memcmp(mode, "observe", 7) ? TZ_OBSERVE
                                                                  : TZ_OFF;
     p_lua_pushnumber(L, m != TZ_OFF && tz_arm(m, path_options));
+    return 1;
+}
+/* gate.tempzone_near(): native_gate_tempzone_near, right after gate.tempzone_order('order'). */
+static int lua_tempzone_near(lua_State *L) {
+    p_lua_pushnumber(L, tz_near_arm());
     return 1;
 }
 static int lua_tempzone_order_status(lua_State *L) {

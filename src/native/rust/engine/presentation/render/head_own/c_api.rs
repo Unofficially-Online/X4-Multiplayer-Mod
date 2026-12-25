@@ -222,6 +222,10 @@ x4::c_api! {
         fn stream_kept() -> i64 = "hown_tele.stream_kept";
         fn stream_bytes(out: *mut u8) -> c_uint =
             "hown_stream_write(out, &hown_judge, &hown_tele.stream_skipped)";
+        fn activate_skipped() -> i64 = "hown_tele.activate_skipped";
+        fn activate_kept() -> i64 = "hown_tele.activate_kept";
+        fn activate_bytes(out: *mut u8) -> c_uint =
+            "hown_stream_write(out, &hown_judge, &hown_tele.activate_skipped)";
         fn tele_skipped() -> i64 = "hown_tele.skipped";
         fn tele_kept() -> i64 = "hown_tele.kept";
         fn own_view_press(id: c_uint) -> c_int = "pstk_local_press(PSTK_ACTION, id, 0)";
@@ -293,12 +297,15 @@ x4::c_api! {
         HOWN_EXT_SITE = teleport_view::EXT_SITE;
         HOWN_WATCH_SITE = teleport_view::WATCH_SITE;
         HOWN_TELE_CALLS = teleport_view::CALLS;
+        HOWN_EXT_LOADS = teleport_view::EXT_LOADS;
         HOWN_EXT_STUB = teleport_view::EXT_STUB;
         HOWN_EXT_STUB_STEP = teleport_view::EXT_STUB_STEP;
         HOWN_EXT_STUB_SIZE = teleport_view::EXT_STUB_BYTES;
         HOWN_STREAM_SITE = teleport_view::STREAM_SITE;
         HOWN_STREAM_STUB = teleport_view::STREAM_STUB;
         HOWN_STREAM_STUB_SIZE = teleport_view::STREAM_STUB_BYTES;
+        HOWN_ACTIVATE_SITE = teleport_view::ACTIVATE_SITE;
+        HOWN_ACTIVATE_STUB = teleport_view::ACTIVATE_STUB;
         HOWN_TELE_SITES = teleport_view::SITES;
         HOWN_TELE_OFF = TELE_OFF;
         HOWN_TELE_SITE_SIZE = teleport_view::SITE_BYTES;

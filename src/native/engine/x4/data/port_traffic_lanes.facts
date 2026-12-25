@@ -1,0 +1,8 @@
+# The lanes of a station's traffic and the way a small ship takes over them (determinism/attention/traffic_rows).
+
+class mass_traffic_lane
+const size  0x90  status=proposed  -- bytes X4 allocates for a lane (0x8adf40); lanes laid together lie this far apart
+field speed  0x80  status=proposed  -- the lane's second speed, 0.0001 at least (0x89bc60 divides the lane's length by it and the one before it)
+
+class mass_traffic_way
+field place  0x110  status=proposed  -- the way's place in its object's list of ways (0x8baf00 and 0x8bde10 hand it the list's length, 0x8bfb40 finds the way by it); X4's own key of a waiting member (0x8bd190) is this and ten times its start time

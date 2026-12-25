@@ -19,7 +19,8 @@ X-Forwarded-For, taken only from connections of the proxy itself (127.0.0.1 or :
 decision uses (rate limits, caps, the probe target, LAN candidates, the relay's allow list). The echo and the relays
 are UDP and never pass the proxy, so their address is --public-host.
 
-The registry is in memory: a restart forgets every game, and the data folder's games/ is emptied at the start."""
+The registry is in memory. The games that go on without the server (keep.py) are written as it stops and read at the
+start; the files of all others in the data folder's games/ are deleted then."""
 from dataclasses import dataclass, field
 import hmac
 import http.server
@@ -36,7 +37,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from . import codes, files, games, page, relays, reports, sites, turn as turn_mod, udp
+from . import codes, files, games, keep, page, relays, reports, sites, turn as turn_mod, udp
 from .limits import MasterLimits, RateLimiter, per_minute
 from ..launcher import session
 
@@ -141,7 +142,8 @@ def check_options(options):
 
 
 class Master:
-    """The server's state and its API. start() binds and starts the threads; close() ends every game and stops."""
+    """The server's state and its API. start() reads the games of the last stop (keep.py), binds and starts the threads;
+    close() writes the games that go on without the server, ends the others and stops."""
     def __init__(self, options, log=print):
         check_options(options)
         self.options = options
@@ -170,6 +172,10 @@ class Master:
         self.save_rates = RateLimiter(limits.save_parts_per_hour / 3600.0, limits.save_parts_burst,
                                       limits.global_save_parts_per_hour / 3600.0,
                                       max(limits.save_parts_burst, limits.global_save_parts_per_hour / 10))
+        self.kept = None           # whether the file of the live games holds any (keep.py); None: not known yet
+        self.keeping = threading.Lock()   # one write of it at a time (the sweeps' and the stop's)
+        self.kept_members = set()  # keep.members of the last write
+        self.not_kept = set()      # the games it had to leave out
         self.reports = None        # reports.ReportStore, made at start (data/reports survives restarts)
         self.turn_broker = (options.turn_broker if options.turn_broker is not None
                             else turn_mod.TurnBroker(env_file=options.turn_env, log=self.log))
@@ -195,8 +201,13 @@ class Master:
         return self.echo.port
 
     def start(self):
-        shutil.rmtree(self.games_dir, ignore_errors=True)   # games do not survive a restart, nor do their files
         self.games_dir.mkdir(parents=True, exist_ok=True)
+        self.take_back()
+        for folder in self.games_dir.iterdir():   # the files of every game that is not back
+            game = self.games.get(folder.name)
+            if game is None or game.state == 'ended':
+                self.trash.append(folder)
+        self.empty_trash()
         self.reports = reports.ReportStore(Path(self.options.data) / 'reports', self.limits.reports_bytes_max,
                                            log=self.log)
         self.echo = udp.EchoServer(self.options.bind, self.options.echo_port, self.limits, self.log).start()
@@ -221,10 +232,13 @@ class Master:
     def close(self):
         self.stopping.set()
         with self.lock:
-            live = [game for game in self.games.values() if game.state != 'ended']
+            ending = [game for game in self.games.values() if game.state != 'ended' and not keep.goes_on(game)]
+            for game in ending:
+                game.restarting = True   # its relay ends here and now: its code waits for its Resync
             for game in self.games.values():
                 game.changed.notify_all()
-        for game in live:
+        self.keep_games()   # first of all: whatever hangs below, these are written
+        for game in ending:
             self.finish(game, 'the master stops')
         if self.http:
             self.http.shutdown()
@@ -234,7 +248,71 @@ class Master:
         for thread in self.threads:
             thread.join(5)
         self.empty_trash()
-        self.log('master: stopped')
+        kept = self.keep_games()   # again: the last requests are answered, the ended ones have their codes
+        with self.lock:
+            going_on = sum(1 for game in self.games.values() if keep.goes_on(game) and game.game_id not in self.not_kept)
+        self.log('master: stopped' + (f'; {going_on} games go on and are kept for the next start' if going_on and kept else '')
+                 + (f'; {going_on} games go on and COULD NOT BE KEPT' if going_on and not kept else '')
+                 + (f'; {len(ending)} games ended with their relays here, their codes wait' if ending else ''))
+
+    # ---- the games over a restart (keep.py) ----
+    def keep_games(self):
+        """The games that go on without the server into their file. False when it could not be written (it is logged once,
+        the server goes on); it never raises. A game that cannot be written is left out and logged once."""
+        with self.keeping:
+            now = time.monotonic()
+            rows = []
+            left_out = set()
+            with self.lock:
+                self.kept_members = keep.members(self.games.values())
+                for game in self.games.values():
+                    if keep.written(game):
+                        try:
+                            rows.append(keep.record(game, now))
+                        except Exception as error:   # noqa: BLE001 - one odd game never keeps the others out of the file
+                            left_out.add(game.game_id)
+                            if game.game_id not in self.not_kept:
+                                self.log(f'master: game {game.game_id} cannot be written ({error.__class__.__name__}): a restart forgets it')
+                self.not_kept = left_out
+                probes = keep.probe_rows(self.probes, now) if rows else []
+            if not rows and self.kept is False:
+                return True
+            try:
+                keep.write(self.options.data, rows, time.time(), probes)
+            except Exception as error:   # noqa: BLE001 - neither the sweeps nor the stop end with it
+                if self.kept != 'failed':
+                    self.log(f'master: the live games could not be written ({error.__class__.__name__}): a restart forgets them')
+                self.kept = 'failed'
+                return False
+            self.kept = bool(rows)
+            return True
+
+    def take_back(self):
+        """The games of the last stop, before the first request is answered. Nothing in here ends the server."""
+        found = keep.read(self.options.data, time.time(), self.limits.keep_games_s)
+        if found is None:
+            return
+        rows, probes, age = found
+        now = time.monotonic()
+        left_out = 0
+        with self.lock:
+            self.probes = keep.probes_back(probes, now, age)
+            for row in rows:
+                try:
+                    game = keep.restore(row, now, lambda: threading.Condition(self.lock), self.games_dir)
+                    if game.game_id in self.games or game.code in self.codes or game.code in self.reserved:
+                        raise ValueError('twice')
+                except Exception:   # noqa: BLE001 - a game that cannot be read is one game less, never no server
+                    left_out += 1
+                    continue
+                self.games[game.game_id] = game
+                (self.reserved if game.state == 'ended' else self.codes)[game.code] = game.game_id
+                self.budget.reserve(game.bytes_stored)
+            live = len(self.codes)
+        if rows:
+            self.log(f'master: {live} games go on from before the restart ({age:.0f} s ago)'
+                     + (f', {len(self.reserved)} codes wait for their Resync' if self.reserved else '')
+                     + (f', {left_out} could not be read back' if left_out else ''))
 
     # ---- who asks ----
     def client_ip(self, handler):
@@ -309,6 +387,7 @@ class Master:
                 'uptime_s': int(time.monotonic() - self.started_at), 'echo_port': self.echo_port,
                 'file_caps': files.session_caps(), 'game_bytes_max': self.limits.game_bytes_max,
                 'lobby_first': 1,
+                **({'lane_bytes': 1} if relays.lane_bytes() else {}),
                 **({'turn': True} if self.turn_broker.enabled else {}),
                 'relay_sites': [{'region': region, 'host': host, 'echo_port': self.echo_port}
                                 for region, host, _ in self.relay_sites()]}
@@ -990,6 +1069,8 @@ class Master:
                     raise ApiError(503, 'no_public_host', 'the server does not know its IPv4 address (--public-host)')
                 relay = self.start_relay(game, token, region)
                 relay_info = {'host': relay_host, 'port': relay.port, 'token': token, 'region': region}
+                if relays.lane_bytes():
+                    relay_info['lane_bytes'] = True
                 if relay.settings.adaptive:
                     relay_info['adaptive'] = True   # the players' configs take the adaptive window (netplay.start_adaptive)
                 elif relay.settings.measured:
@@ -1005,7 +1086,8 @@ class Master:
             raise
         with self.lock:
             game.starting = False
-            if self.games.get(game.game_id) is not game or game.state != 'lobby':
+            stopping = self.stopping.is_set()   # what starts now would be in no file: the lobby is, Start works again there
+            if self.games.get(game.game_id) is not game or game.state != 'lobby' or stopping:
                 alive = False
             else:
                 alive = True
@@ -1024,6 +1106,8 @@ class Master:
         if not alive:
             if relay:
                 self.stop_relay(game.game_id, relay)
+            if stopping:
+                raise ApiError(503, 'stopping', 'the server restarts just now; press Start again in a minute')
             raise ApiError(404, 'not_found', 'the game ended while it was starting')
         self.log(f'master: game {game.game_id} started: {mode}'
                  + (f' ({game.path})' if game.path else '')
@@ -1466,7 +1550,13 @@ class Master:
     # ---- housekeeping ----
     def housekeeping(self):
         pruned_at = None
+        kept_at = time.monotonic()
         while not self.stopping.wait(1.0):
+            with self.lock:
+                moved = keep.members(self.games.values()) != self.kept_members   # somebody came or went, a game began or ended
+            if moved or time.monotonic() - kept_at >= self.limits.keep_every_s:
+                kept_at = time.monotonic()
+                self.keep_games()   # for a stop nobody announced
             if self.reports is not None and (pruned_at is None or time.monotonic() - pruned_at > 3600):
                 pruned_at = time.monotonic()
                 try:
@@ -1513,6 +1603,8 @@ class Master:
             if relay is None:
                 continue
             changed = relay.poll()
+            for tick in relay.dropin.take_given_up() if relay.dropin else ():
+                self.forget_join(game, tick)
             reason = relay.over(time.time())
             with self.lock:
                 if changed:

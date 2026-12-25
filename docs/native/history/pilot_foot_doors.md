@@ -70,3 +70,20 @@ Fix: `pfdoor_present` (`pilot_foot_doors.h` / `presence_resolve.rs`) checks `[co
 `GetPartInstance` 0x7559b0) and returns `answer & ~0xff` while animations are NULL or empty (`begin == end`). The
 trigger stays at `state = 4` on the arrival tick and opens cleanly on the next tick once `view_points` populates the
 ship's part animations.
+
+## 25 Dec 2026: a door nobody else stands at is asked about, too
+
+A player who was put out of a docked ship into a transporter booth could not leave it. Their rows (MEASURED): the
+booth's trigger was asked about in 149 of about 4,100 steps, in turns of some nine steps, and each time they stood
+inside its cylinder. In a game in which the same booth opens at once the trigger is asked about in every step.
+
+X4's pass hands its presence test only the entities in the lists of the room's navigation context, the ship or the
+module (0x73a320 .. 0x73a8bb). A slot's walking player is in none of them, so the wrapper of the test was reached
+only through somebody else: an NPC, or the players' stand-in figure while it was in that list. With nobody in the list
+the door stayed shut, and one that had opened was closed again by any player's record of it (state 2, nobody: 0x23).
+
+Every way of the pass that found nobody comes to 0x73a8ea. `c_kept_nobody.h` jumps from there to a stub that runs the
+wrapper once more without an entity. A yes goes on at X4's own yes (0x73a51e), a no at 0x73a8f1 behind the moved
+instruction. A locked trigger goes from 0x73a2f7 to 0x73a8f1 and is not asked about, as before.
+
+INFERENCE until a game shows it: that this alone frees a player in such a booth. `door_nobody=1/asks/held` tells.

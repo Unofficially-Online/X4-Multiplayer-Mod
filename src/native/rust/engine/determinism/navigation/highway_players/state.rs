@@ -1,7 +1,7 @@
 //! What Highway players keeps. The arming (kept C, UI thread) sets `armed` and `installed`; the uninstall clears
 //! `installed` first. The records under `lock` (any thread that runs a rule); the counters interlocked.
 use x4::sync::SrwLock;
-use x4::{AtomicI32, AtomicI64, Cell, Flag};
+use x4::{Address, AtomicI32, AtomicI64, AtomicU32, Cell, Flag};
 
 use super::c_api::{Functions, NO_FUNCTIONS, SlotShipFn};
 use super::types::{KINDS, RECORDS, Record};
@@ -48,6 +48,16 @@ pub struct State {
     pub stale: AtomicI64,
     /// Adds beside X4's player or another slot's recorded one (or the table full).
     pub shared: AtomicI64,
+    /// Takes of a ship's controls on a highway.
+    pub takes: AtomicI64,
+    /// Ships taken out of the scene's traffic for a take.
+    pub freed: AtomicI64,
+    /// Ships still in the scene behind a take.
+    pub left: AtomicI64,
+    /// The slot whose take of `taking_ship` is under way (UI thread), 0 none.
+    pub taking: AtomicU32,
+    /// That ship.
+    pub taking_ship: Cell<Address>,
     /// X4's functions and the highway vtable (filled by the kept C pins), or a test's.
     pub functions: Cell<Functions>,
     /// A test's stand-in for the seated slot ship (None: pilot_slots' table).
@@ -75,6 +85,11 @@ pub static STATE: State = State {
     last_local_ids: [const { Cell::new(0) }; 3],
     stale: AtomicI64::new(0),
     shared: AtomicI64::new(0),
+    takes: AtomicI64::new(0),
+    freed: AtomicI64::new(0),
+    left: AtomicI64::new(0),
+    taking: AtomicU32::new(0),
+    taking_ship: Cell::new(Address::NULL),
     functions: Cell::new(NO_FUNCTIONS),
     slot_ship: Cell::new(None),
 };

@@ -38,6 +38,11 @@ static int pfslot_sit_down_at(unsigned k, int position, int told) {
             f->reseat_id = id;
             return 1; /* the seat changes in the pass (pfslot_reseat) */
         }
+        if (uitrade_ship_given(k, s->ship)) { /* the ship they flew last, given to another player since */
+            InterlockedIncrement64(&f->ignored);
+            InterlockedIncrement64(&pfslot_foreign);
+            return 1;
+        }
     }
     if (!s->ship) {
         InterlockedIncrement64(&f->ignored);

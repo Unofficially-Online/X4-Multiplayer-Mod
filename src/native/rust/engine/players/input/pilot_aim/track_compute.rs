@@ -62,7 +62,7 @@ fn drawn_ahead(slot: u32, own: bool) -> f64 {
 fn slot_of_ship(object: Address) -> u32 {
     let mut s = 0;
     while s < c_api::slot_count() && (s as usize) < SLOTS {
-        if !object.is_null() && c_api::slot_object(s) == object {
+        if !object.is_null() && c_api::slot_object(s) == object && c_api::ship_given(s + 1, object) == 0 {
             return s + 1;
         }
         s += 1;

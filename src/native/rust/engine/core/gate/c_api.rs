@@ -268,6 +268,8 @@ x4::c_api! {
         fn reuse_clean_c() -> c_int = "imr.done && !imr.after.ranges";
         fn reuse_stop_watch_c() = "swatch_stop()";
         fn reuse_workers_c() -> c_int = "memc_threads_alive()";
+        fn give_back_all_c() = "give_back_all()";
+        fn give_back_text_c(out: *mut c_char, cap: usize) -> c_int = "give_back_text(out, cap)";
         fn session_free_c(buffers: *mut c_uint) -> i64 = "memc_session_free(buffers)";
         fn sites_text_c(out: *mut c_char, cap: usize, most: c_uint, held: *mut i64) -> c_int =
             "memc_sites_text(out, cap, most, held)";
@@ -730,6 +732,7 @@ x4::c_api! {
         fn join_pcf_restore_c() = "join_pcf_restore()";
         fn join_crowd_restore_c() = "join_crowd_restore()";
         fn join_fmt_restore_c() = "join_fmt_restore()";
+        fn join_fmt_stand_c() = "join_fmt_stand()";
         fn join_parse_restore_c() = "join_parse_restore()";
         fn join_sref_restore_c() = "join_sref_restore()";
         fn join_ids_restore_c() = "join_ids_restore()";

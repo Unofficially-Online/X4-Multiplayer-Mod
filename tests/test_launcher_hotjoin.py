@@ -483,6 +483,40 @@ class RequestTests(unittest.TestCase):
         self.assertEqual({f[1] for f in seen}, {state['nonce']})   # one nonce: a poll, not a second request
         self.assertEqual(lines, ['join: queued (save tick 600)', 'join: saved (save tick 600)'])
 
+    def test_a_join_that_is_over_is_asked_for_anew(self):
+        # 24 Dec, a game in a battle: the late join parted at its first step; 'Join' once more was answered with that old
+        # refusal ('resuming the join of nonce ...', 'failed mismatch:digest_tick_1827'), and no new save was made
+        old = '0d537d044f1f9b4a'
+        saved = ('saved', 900, 1, 4096, 'b' * 64, '-')
+        for over in (('failed', 600, 1, 4096, 'a' * 64, 'mismatch:digest_tick_1827'), ('joined', 600, 1, 4096, 'a' * 64, '700')):
+            relay, seen = self.fake_relay([over, ('queued', 900, 0, 0, '-', '-'), saved])
+            lines = []
+            try:
+                state = hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=10, log=lines.append,
+                                        interval=0.05, nonce=old)
+            finally:
+                relay.close()
+            self.assertEqual((state['state'], state['tick']), ('saved', 900), over)
+            asked = [f[1] for f in seen]
+            self.assertEqual((asked[0], asked.count(old), len(set(asked)), state['nonce']), (old, 1, 2, asked[-1]), over)
+            self.assertIn(f'that join is over ({over[0]} {over[5]})', lines[0])
+        # the new one refused as well: said, not asked for a third time; one that still runs is resumed
+        relay, seen = self.fake_relay([('failed', 0, 0, 0, '-', 'joiner_lost:silent'), ('failed', 0, 0, 0, '-', 'busy')])
+        try:
+            with self.assertRaisesRegex(SystemExit, 'refused the join: busy'):
+                hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=10, log=lambda *_: None,
+                                interval=0.05, nonce=old)
+        finally:
+            relay.close()
+        self.assertEqual(len(seen), 2)
+        relay, seen = self.fake_relay([('queued', 900, 0, 0, '-', '-'), saved])
+        try:
+            state = hotjoin.request('127.0.0.1', relay.getsockname()[1], TOKEN, 3, wait_s=10, log=lambda *_: None,
+                                    interval=0.05, nonce=old)
+        finally:
+            relay.close()
+        self.assertEqual((state['nonce'], {f[1] for f in seen}), (old, {old}))
+
     def test_refused(self):
         relay, _ = self.fake_relay([('failed', 0, 0, 0, '-', 'slot_not_absent')])
         try:
@@ -496,6 +530,44 @@ class RequestTests(unittest.TestCase):
             quiet.bind(('127.0.0.1', 0))
             with self.assertRaisesRegex(SystemExit, 'no saved join after'):
                 hotjoin.request('127.0.0.1', quiet.getsockname()[1], TOKEN, 3, wait_s=0.3, log=lambda *_: None, interval=0.05)
+
+    def test_a_game_that_has_ended_is_not_waited_for(self):
+        """25 Dec, live: 'Join' into a game that was just ending: its relay was gone, the joiner asked it for ten minutes."""
+        def ask(port, over, wait_s=10):
+            hotjoin.request('127.0.0.1', port, TOKEN, 3, wait_s=wait_s, log=lambda *_: None, interval=0.05, over=over)
+        with mock.patch.object(hotjoin, 'RELAY_QUIET_S', 0.2), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as quiet:
+            quiet.bind(('127.0.0.1', 0))
+            port, began = quiet.getsockname()[1], time.monotonic()
+            with self.assertRaisesRegex(SystemExit, 'the game ended while this PC was joining it'):
+                ask(port, lambda: True)
+            self.assertLess(time.monotonic() - began, 5)
+            with self.assertRaisesRegex(SystemExit, 'no saved join after'):   # the game is there: a bad line, waited for
+                ask(port, lambda: False, wait_s=0.6)
+            # a relay that answers is believed, whatever the master server says (a host's own relay outlives its line there)
+            relay, seen = self.fake_relay([('queued', 600, 0, 0, '-', '-')] * 12 + [('saved', 600, 1, 4096, 'b' * 64, '-')])
+            asked = []
+            try:
+                ask(relay.getsockname()[1], lambda: asked.append(1) or True)
+            finally:
+                relay.close()
+            self.assertEqual((asked, len(seen)), ([], 13))
+
+    def test_nobody_listening_is_not_asked_without_a_pause(self):
+        class Refused:   # Windows: the next receive says at once that the port is closed
+            sent = 0
+
+            def settimeout(self, _seconds):
+                pass
+
+            def sendto(self, _data, _address):
+                self.sent += 1
+
+            def recvfrom(self, _size):
+                raise ConnectionResetError()
+        sock = Refused()
+        with self.assertRaisesRegex(SystemExit, 'no saved join after'):
+            hotjoin.request('127.0.0.1', 9, TOKEN, 3, wait_s=0.5, log=lambda *_: None, interval=0.1, sock=sock)
+        self.assertLessEqual(sock.sent, 6)
 
 
 class ResumeTests(unittest.TestCase):
@@ -776,7 +848,7 @@ class StartChoiceTests(unittest.TestCase):
 
     def test_a_taken_slot_moves_on_to_the_next_one_with_the_same_start(self):
         asked = []
-        def fake_request(host, port, token, slot, wait, log, nonce=None):
+        def fake_request(host, port, token, slot, wait, log, nonce=None, over=None):
             asked.append(slot)
             if slot == 2:
                 raise SystemExit('the relay refused the join: slot_not_absent')
@@ -790,7 +862,7 @@ class StartChoiceTests(unittest.TestCase):
                 hotjoin.hot_join(o, log=lambda *a: None)
             self.assertEqual(asked, [2, 5])
             asked.clear()
-            def all_taken(host, port, token, slot, wait, log, nonce=None):
+            def all_taken(host, port, token, slot, wait, log, nonce=None, over=None):
                 asked.append(slot)
                 raise SystemExit('the relay refused the join: slot_not_absent')
             with mock.patch.object(hotjoin, 'request', all_taken), self.assertRaises(SystemExit) as caught:

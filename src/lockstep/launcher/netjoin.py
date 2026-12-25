@@ -33,6 +33,7 @@ HOST_OPEN_WAIT_S = 300
 # A join box text that names a PC this PC cannot look up (report V, 18 Dec: a host PC's name typed in to rejoin)
 NAME_NOT_FOUND = ('No PC of that name answers on this network. To join or rejoin a game, copy the join code from the '
                   'host\'s page (the host presses Copy), then press Join.')
+HOST_CODE_WAIT_S = 10         # behind a resync, a code the host's address gave and the server does not know: then asked there again
 HOST_OPEN_EVERY_S = 5
 GONE_ASKS = 12                # a game that ended under a joiner after a resync: whether its code leads to another one, asked so often
 CHECK_IN_WAIT_S = 60          # direct mode: the host's lobby takes the check-in; asked again for this long
@@ -436,7 +437,9 @@ class JoinJob(netplay.Job):
         errors = netplay.master_error_types(self.net)
         self.show('joining', f'Looking up {code}...' if code else 'Looking up the game...')
         began = time.monotonic()
+        said, unknown = None, None   # the last answer the log has; since when the server does not know the code
         while True:
+            why = 'the code still names the game before the resync'
             try:
                 if code:
                     info = master.code(code)
@@ -445,12 +448,24 @@ class JoinJob(netplay.Job):
             except errors as error:
                 if self.rejoining() is None or not code:
                     raise netplay.JobFailed('The master server does not know this game:', netplay.error_why(error)) from None
-                info = None
+                info, why = None, netplay.error_why(error)
+                if getattr(error, 'status', 0) != 404:
+                    unknown = None
+                elif unknown is None:
+                    unknown = time.monotonic()
+                elif code == getattr(self, 'host_code', None) and time.monotonic() - unknown >= HOST_CODE_WAIT_S:
+                    # a host that gives a code has its game at the server: this one is another game's (two hosts on one
+                    # PC, 25 Dec), or that game is over: the host's address is asked again (join_lan)
+                    raise netplay.JobFailed('The server does not know the game the host\'s address named.',
+                                            'Its lobby is asked again.') from None
             waiting = self.rejoining()
             old = waiting[0] if waiting else ''
             if waiting and code and (info is None or (old and str((info or {}).get('game_id')) == old)):
                 # the round after a restart: the host is still preparing the continued game (or the old one is not gone)
                 every = self.poll_every(began, HOST_OPEN_EVERY_S)
+                if why != said:   # each other answer once: a joiner that waited here for good wrote nothing (25 Dec)
+                    said = why
+                    self.flow.log(f'netplay: the continued game is not at the server yet ({why[:120]}): asking again')
                 self.show('joining', *resyncline.with_line(
                     resyncline.HOST_MAKING, 'Restarting after the desync: waiting for the host to open the continued game...',
                     f'Asking again every {every} s, for at most {int(waiting[1] - time.monotonic())} s more.',
@@ -1379,6 +1394,10 @@ class JoinJob(netplay.Job):
         if game.get('reacher') is not None:
             game['reacher'].stop()
         start = netplay.checked_start(start)
+        refused = netplay.late_over_old_server(start, bool(game.get('late')))
+        if refused:   # before anybody is asked for a save: the others' game does not notice
+            self.flow.log('netplay: a drop-in join over a server that does not read this version\'s join package: not tried')
+            raise netplay.JobFailed(*refused)
         game['network'] = dict(game['network'], mode=start['mode'])
         if start.get('path'):   # 'vlan': over the host's virtual-LAN address (The connection path)
             game['network']['path'] = start['path']
@@ -1400,7 +1419,8 @@ class JoinJob(netplay.Job):
                                     adaptive=netplay.start_adaptive(start, files.overlay),
                                     window=start.get('window'), host_slot=game.get('host_slot', 1), files_port=files_port,
                                     arm_shift=shift, path=start.get('path') or '',
-                                    join_start=self.chosen_start(), join_fresh=self.fresh_join())
+                                    join_start=self.chosen_start(), join_fresh=self.fresh_join(),
+                                    over=game['watch'].over if game.get('late') and game.get('watch') is not None else None)
 
     @staticmethod
     def lobby_port(start, game):
@@ -1723,6 +1743,7 @@ class JoinJob(netplay.Job):
         if code:
             sock.close()
             self.flow.log(f'netplay: {address} hosts a game of the master server: joining it by its code')
+            self.host_code = code   # look_up: not waited for as long as a code this player was given
             self.join_master(code=code, hint=((address, tcp_port),))
             return
         why = str(answer.get('why') or 'no reason given')

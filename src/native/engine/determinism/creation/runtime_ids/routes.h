@@ -16,6 +16,7 @@ static void rid_scope(int open) {
  * routes it to the ui list. Status ui_elements=on:allocations:unwind_failures. */
 static int rid_ui_elements_on;
 static volatile LONG64 rid_ui_element_allocs, rid_ui_element_misses;
+static volatile LONG64 rid_load_ui_calls; /* numbers the UI's own listeners took in the load */
 #include "determinism/creation/runtime_ids/c_kept.h"
 static void *rid_setatt_object_native(void) {
     return rid_frame_register(RID_SETATT_HANDLER_RET, 0);
@@ -211,6 +212,22 @@ static int rid_load_view(const uint32_t *frames, unsigned count) {
     return 0;
 }
 
+/* What the UI's own code registers by a direct AssignNewID call (Lua::NotifyOn*, the cockpit's animation listeners, the
+ * start menu) is the UI's in the load too: how often it does so before the seal is a matter of that PC alone. One
+ * player's UI set two of its parts up a second time inside the load: five shared numbers more, and the continued game
+ * parted at its first step. */
+static int rid_load_ui_call(const uint32_t *frames, unsigned count) {
+    for (unsigned s = 0; count && s < RID_SITES; s++) {
+        const rid_site_t *site = &rid_sites[s];
+        if (site->target == 0xcc220u && site->lo == frames[0] && site->hi == frames[0] &&
+            site->route == RID_ROUTE_UI) {
+            InterlockedIncrement64(&rid_load_ui_calls);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Only a Junction in the player's map or course search is local. Highways and AI use shared IDs. */
 static int rid_load_own_route(const uint32_t *frames, unsigned count) {
     if (count < 2 || frames[0] != RID_JUNCTION_RVA) {
@@ -239,7 +256,8 @@ static unsigned rid_route_of(const uint32_t *frames, unsigned count) {
         if (rid_load_view(frames, count)) {
             return RID_ROUTE_VIEW;
         }
-        if (rid_load_own_route(frames, count) || rid_load_ui_element(frames, count)) {
+        if (rid_load_ui_call(frames, count) || rid_load_own_route(frames, count) ||
+            rid_load_ui_element(frames, count)) {
             return RID_ROUTE_UI;
         }
         /* What an object's attention change makes takes that object's list, as in play: a view object's parts

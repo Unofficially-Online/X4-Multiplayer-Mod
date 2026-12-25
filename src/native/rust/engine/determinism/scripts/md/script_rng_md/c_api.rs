@@ -21,6 +21,11 @@ pub fn event_run(source: u32, original: EventFn, rng: Address, cue: Opaque) {
     event_run_c(source, Some(original), rng, cue);
 }
 
+/// Whether another module's rule keeps the raised event from this listener (C's md_timed_silent, c_kept_blocks.h).
+pub fn silent(cue: Opaque) -> bool {
+    silent_c(cue) != 0
+}
+
 /// The kept C part's prepare of call `i`'s original and patched blocks (C's md_timed_prepare).
 pub fn prepare(i: usize) -> bool {
     prepare_c(i as c_uint) != 0
@@ -122,6 +127,7 @@ x4::c_api! {
     imports {
         fn event_run_c(source: c_uint, original: Option<extern "C" fn(Opaque, Opaque, Opaque, Opaque) -> usize>, rng: Address, cue: Opaque) =
             "(void)script_rng_event_run(source, original, (uint64_t *)rng, cue, NULL, NULL, NULL)";
+        fn silent_c(cue: Opaque) -> c_int = "md_timed_silent((const unsigned char *)cue)";
         fn prepare_c(i: c_uint) -> c_int = "md_timed_prepare(i)";
         fn swap_in_c(i: c_uint) -> c_int = "md_timed_swap(i, md_timed_original[i], md_timed_patched[i])";
         fn swap_out_c(i: c_uint) -> c_int = "md_timed_swap(i, md_timed_patched[i], md_timed_original[i])";

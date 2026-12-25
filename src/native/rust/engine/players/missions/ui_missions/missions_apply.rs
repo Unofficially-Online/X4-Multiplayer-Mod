@@ -11,7 +11,7 @@ use super::references_resolve::{Resolved, resolve_reference};
 use super::sends_push;
 use super::state::{STATE, bump};
 use super::types::{
-    ACTIVE, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, HAVE, NO, REF,
+    ABORT, ACTIVE, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, HAVE, NO, REF,
     TEXTURE_BYTES, is_question,
 };
 use crate::players::factions::players_property;
@@ -193,12 +193,21 @@ pub fn apply_mission(slot: u32, data: &[u8], what: &mut [u8]) -> i32 {
     } else if k == BRIEFING_STOP {
         a1 = u64::from(data[1 + REF]);
     }
+    // A click on a mission ends the clicking player's own course; a call of slot 1's runs on the mission every client
+    // has as slot 1's active one, never on this client's course.
+    if k == ACTIVE {
+        c_api::course_end(slot);
+    }
+    let lent = slot == 1 && k == ABORT && c_api::one_enter() != 0;
     // Slot k's call in slot k's scope: MD's player is slot k's in what it reaches.
     if slot != 1 && c_api::call_enter(slot) == 0 {
         write_what(what, "mpp_scope");
         return -1;
     }
     let result = function(id, a1, a2);
+    if lent {
+        c_api::one_leave();
+    }
     if slot != 1 && c_api::call_leave(slot) == 0 {
         write_what(what, "mpp_leave");
         return -1;

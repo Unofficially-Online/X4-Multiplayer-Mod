@@ -19,7 +19,7 @@ pub fn local_slot() -> u32 {
 }
 
 /// The MD frame of now is the Guidance script's (mpp_frame_is_guidance).
-fn frame_is_guidance() -> bool {
+pub(super) fn frame_is_guidance() -> bool {
     c_api::frame_present() != 0
         && c_api::frame_kind() == FRAME_KIND_MD
         && c_api::frame_name().bytes().is_some_and(|name| name.starts_with(GUIDANCE_PREFIX))

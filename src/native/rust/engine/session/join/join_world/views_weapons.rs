@@ -12,6 +12,7 @@ use x4::c::*;
 use x4::image;
 
 use super::agent_state::CONTROLLER;
+use super::animation_capture::{IKV_CONTAINER, IKV_SKELETON};
 use super::c_api::{self, Tables};
 use super::events_capture::{class_of, evq_next};
 use super::health_read::{NAV_VTABLE, read_in_place};
@@ -60,6 +61,21 @@ pub const ATTK_TARGET: u32 = 2;
 pub const ATTK_AIM: u32 = 3;
 /// The kind that holds a shooter in a player's list, the player as the attacker (C's JOIN_ATTK_NOTICED).
 pub const ATTK_NOTICED: u32 = 4;
+/// The kind that holds what a gun goes on from: its last barrel, its next one, and 1 once it has said that it aims
+/// (C's JOIN_ATTK_BARREL) ...
+pub const ATTK_BARREL: u32 = 5;
+/// ... a barrel's number is below this (C's JOIN_GUN_BARRELS) ...
+pub const GUN_BARRELS: u64 = 64;
+/// ... a weapon's two barrel numbers, the last shot's and the next one's (C's JOIN_GUN_BARREL) ...
+pub const GUN_BARREL: usize = 0x2e8;
+/// ... and its byte that it has said it aims (C's JOIN_GUN_AIMING).
+pub const GUN_AIMING: usize = 0x354;
+/// A gun's skeleton: whether every joint is back in its place (a byte).
+const GUN_IN_PLACE: usize = 0x08;
+/// The third word of a gun's row: it has said that it aims (C's JOIN_GUN_AIMS) ...
+pub const GUN_AIMS: u64 = 1;
+/// ... and its joints are not back in place (C's JOIN_GUN_TURNS).
+pub const GUN_TURNS: u64 = 2;
 /// U::Player (C's JOIN_PLAYER_VT) ...
 pub const PLAYER_VT: u32 = x4::data::player::global::VTABLE.rva;
 /// ... its list of who shot at its ship lately, an XLib map (C's JOIN_NOTICED) ...
@@ -458,7 +474,8 @@ pub fn gun_read(weapon: Address, r: &mut AttkRecord) -> Option<GunChoice> {
         SHOOT_MULTIPLE => {
             let slot = ctl.offset(GUN_CHOSEN);
             let chosen = reader.read::<Address>(slot)?;
-            let runtime = if chosen.is_null() { None } else { reader.read::<u64>(chosen.offset(COMPONENT_ID)) };
+            let runtime =
+                if chosen.is_null() { None } else { reader.read::<u64>(chosen.offset(COMPONENT_ID)) };
             r.attacker = runtime.filter(|&id| id != 0).map_or(0, c_api::portable_key);
             r.pad = ATTK_TARGET;
             Some(GunChoice { slot, unkeyed: !chosen.is_null() && r.attacker == 0 })
@@ -472,6 +489,32 @@ pub fn gun_read(weapon: Address, r: &mut AttkRecord) -> Option<GunChoice> {
         }
         _ => None,
     }
+}
+
+/// Where a gun keeps that its joints are back in place (C's join_gun_in_place); None: it has none that turn. A gun that has
+/// lost its target turns them back a little in every step until they are (0x81c7a0, 0x756a80).
+pub fn gun_in_place(weapon: Address) -> Option<Address> {
+    let held = |at: Address| c_api::reader().read::<usize>(at).filter(|&p| p != 0).map(Address::new);
+    held(held(weapon.offset(IKV_CONTAINER))?.offset(IKV_SKELETON))
+        .map(|skeleton| skeleton.offset(GUN_IN_PLACE))
+}
+
+/// What a gun goes on from and no save holds, into `r` as an ATTK row of its kind (zeroed first, the gun's key left to
+/// the caller); false when it is no gun (C's join_barrel_read). X4 moves the barrels on after each shot (0x7c6ed0).
+pub fn barrel_read(weapon: Address, r: &mut AttkRecord) -> bool {
+    let reader = c_api::reader();
+    *r = AttkRecord::default();
+    if shoot_rva(weapon, &c_api::shoot_weapon_vt()) == 0 {
+        return false;
+    }
+    let aims = reader.read::<u8>(weapon.offset(GUN_AIMING));
+    let barrels = reader.read::<[u64; 2]>(weapon.offset(GUN_BARREL));
+    let (Some(aims), Some([last, next])) = (aims, barrels) else { return false };
+    let there = gun_in_place(weapon).and_then(|at| reader.read::<u8>(at)).unwrap_or(1);
+    let turns = if there == 0 { GUN_TURNS } else { 0 };
+    r.times = [last, next, if aims != 0 { GUN_AIMS } else { 0 } | turns];
+    r.pad = ATTK_BARREL;
+    true
 }
 
 /// The list of a player's object, None when it is no player (C's join_noticed_map).
@@ -702,12 +745,13 @@ fn capture_noticed(t: Tables, cap: &mut u32, player: u64, object: Address) -> bo
 }
 
 /// ATTK: every keyed destructible with an attack time the save cannot write exactly, and what the save has nothing
-/// of: the evasion of every keyed ship somebody has aimed at, every keyed gun's choice and who shot at a player
-/// lately; sorted by C's qsort (C's join_capture_attk).
+/// of: the evasion of every keyed ship somebody has aimed at, every keyed gun's choice, who shot at a player lately
+/// and what a gun goes on from; sorted by C's qsort (C's join_capture_attk).
 pub fn capture_attk(t: Tables) {
     let mut cap = 0u32;
     c_api::gun_unkeyed.set(0);
     c_api::noticed_unkeyed.set(0);
+    c_api::barrel_refused.set(0);
     for i in 0..t.id_count() {
         let (runtime, portable) = t.id(i);
         if portable == 0 {
@@ -738,6 +782,15 @@ pub fn capture_attk(t: Tables) {
             None => {}
         }
         if !capture_noticed(t, &mut cap, portable, object) {
+            return;
+        }
+        if !barrel_read(object, &mut r) || r.times == [0; 3] {
+            continue; // as a load leaves it
+        }
+        r.portable = portable;
+        if r.times[0] >= GUN_BARRELS || r.times[1] >= GUN_BARRELS {
+            c_api::barrel_refused.set(c_api::barrel_refused.get() + 1);
+        } else if !t.push_attk(&mut cap, &r) {
             return;
         }
     }

@@ -34,7 +34,8 @@ PILOT = '01' + '00' + '0102' + 'ff7f' * 7 + '0000' + '00' * 8          # 28 byte
 ORDERS = orders_ref.encode({'slot': 2, 'tick': 9, 'seq': 1, 'commands': [{'op': 'hold', 'subject': '000000000000a002'}]})
 CLAIM = {'kind': 2, 'observe16': 0xbeef, 'projectile': '0123456789abcdef', 'target': '0000000000176ad5', 'point': [-8, 32767, 8]}
 CLAIM_HEX = ('12' '00' 'efbe' 'efcdab8967452301' 'd56a170000000000' 'f8ff' 'ff7f' '0800')
-HITS = '01' + CLAIM_HEX
+HITS = '01' '21' 'efbe' 'd56a170000000000' '0002' 'efcdab8967452301' 'f8ff' 'ff7f' '0800'   # a lot: one claim, one target
+OLD_HITS = '01' + CLAIM_HEX                                            # its first form, which recorded games have
 OCTREE = '05000000' + '0d' + '00' * 15                                 # nav octree report: W=5, index 6, 8 and 9 built
 NAVMESH = '21030000'                                                   # nav mesh report: the build taken at 801 is done here
 # Stock piloting record v5 (players/input/pilot_stock.h): flags active, capture 0x0102, no cursor, aim or view, one state event BOOST=1.
@@ -165,7 +166,9 @@ INVALID = [
 class CodecTests(unittest.TestCase):
     def test_valid_blobs_decode_and_reencode_identically_in_lua_and_python(self):
         lua, K = lua_core()
-        self.assertEqual(CLAIM_HEX, ref.encode_hits([CLAIM])[2:])
+        self.assertEqual(HITS, ref.encode_hits([CLAIM]))
+        self.assertEqual(ref.decode_hits(OLD_HITS), [CLAIM])
+        self.assertEqual(ref.decode(container((0x48, OLD_HITS))), {'hits': OLD_HITS})
         for name, (text, sections) in VALID.items():
             with self.subTest(blob=name):
                 self.assertEqual(ref.decode(text), sections)
@@ -205,7 +208,8 @@ class CodecTests(unittest.TestCase):
 
     def test_hit_claims_round_trip_and_refuse_identically(self):
         lua, K = lua_core()
-        claims = [CLAIM, dict(CLAIM, kind=1, projectile='00000000000000ff', point=[0, -32767, 1], observe16=0)]
+        claims = [CLAIM, dict(CLAIM, kind=1, projectile='00000000000000ff', point=[0, -32767, 1], observe16=0xbeed),
+                  dict(CLAIM, projectile='00000000000000fe', target='00000000000000a1', observe16=0xbef1)]
         text = ref.encode_hits(claims)
         self.assertEqual(ref.decode_hits(text), claims)
         lua_claims = lua.eval(json_to_lua(claims))
@@ -214,28 +218,55 @@ class CodecTests(unittest.TestCase):
         self.assertEqual([(c.kind, c.observe16, c.projectile, c.target, list(c.point.values())) for c in decoded.values()],
                          [(c['kind'], c['observe16'], c['projectile'], c['target'], c['point']) for c in claims])
         bad_payloads = [('00', 'length'), ('09' + CLAIM_HEX * 9, 'length'), ('01' + CLAIM_HEX[:-2], 'length'),
-                        ('01' + '13' + CLAIM_HEX[2:], 'claim'), ('01' + '22' + CLAIM_HEX[2:], 'claim'), ('01' + '1201' + CLAIM_HEX[4:], 'claim'),
+                        ('01' + '13' + CLAIM_HEX[2:], 'claim'), ('01' + '32' + CLAIM_HEX[2:], 'claim'), ('01' + '1201' + CLAIM_HEX[4:], 'claim'),
                         ('01' + CLAIM_HEX[:40] + '0080' + CLAIM_HEX[44:], 'point'), ('01' + CLAIM_HEX[:8] + '00' * 8 + CLAIM_HEX[24:], 'identity'),
                         ('02' + CLAIM_HEX + CLAIM_HEX, 'duplicate')]
+        # A lot has one encoding. text: 3 claims, 2 targets, the oldest at 0xbeed.
+        head, targets, rows = text[:8], [text[8:24], text[24:40]], [text[40 + 32 * i:72 + 32 * i] for i in range(3)]
+        self.assertEqual((head, len(text)), ('0322edbe', 2 * (4 + 2 * 8 + 3 * 16)))
+        lot = lambda h=head, t=targets, r=rows: h + ''.join(t) + ''.join(r)
+        self.assertEqual(lot(), text)
+        bad_payloads += [('0f' + text[2:], 'length'), (text[:-2], 'length'), (text + '00', 'length'), (lot('0320edbe'), 'length'),
+                         (lot('0122edbe', targets, rows[:1]), 'length'), ('0122ed', 'length'),
+                         (lot(t=[targets[0]] * 2), 'claim'), (lot(t=['00' * 8, targets[1]]), 'identity'),
+                         (lot(r=[rows[2], rows[1], rows[0]]), 'claim'), (lot(r=[rows[0], rows[1], '0402' + rows[2][4:]]), 'claim'),
+                         (lot(r=['0206' + rows[0][4:]] + rows[1:]), 'claim'), (lot(r=[rows[0], '0100' + rows[1][4:], rows[2]]), 'claim'),
+                         (lot(r=[rows[0][:4] + '00' * 8 + rows[0][20:]] + rows[1:]), 'identity'),
+                         (lot(r=[rows[0], rows[1][:4] + rows[0][4:20] + rows[1][20:], rows[2]]), 'duplicate'),
+                         (lot(r=[rows[0][:20] + '0080' + rows[0][24:]] + rows[1:]), 'point')]
         for text, reason in bad_payloads:
             with self.subTest(reason=reason, payload=text[:12]):
                 with self.assertRaises(ref.Refused) as caught:
                     ref.decode_hits(text)
                 self.assertEqual(str(caught.exception), reason)
                 self.assertEqual(lua_result(K.hits_decode(text))[1], reason)
-        for claims, reason in (([], 'count'), ([CLAIM] * 9, 'count'), ([dict(CLAIM, kind=3)], 'claim'),
+        for claims, reason in (([], 'count'), ([CLAIM] * 15, 'count'), ([dict(CLAIM, kind=3)], 'claim'),
                                ([dict(CLAIM, projectile='0' * 16)], 'identity'), ([CLAIM, CLAIM], 'duplicate'),
-                               ([dict(CLAIM, point=[0, 0, -32768])], 'point')):
+                               ([dict(CLAIM, point=[0, 0, -32768])], 'point'),
+                               ([CLAIM, dict(CLAIM, projectile='00000000000000ff', observe16=0xbeef + 32)], 'room'),
+                               ([dict(CLAIM, projectile=f'{i + 1:016x}', target=f'{i + 1:016x}') for i in range(14)], 'room')):
             with self.subTest(reason=reason):
                 with self.assertRaises(ref.Refused) as caught:
                     ref.encode_hits(claims)
                 self.assertEqual(str(caught.exception), reason)
                 self.assertEqual(lua_result(K.hits_encode(lua.eval(json_to_lua(claims))))[1], reason)
 
+    def test_as_many_claims_go_in_as_the_room_and_their_age_allow(self):
+        lua, K = lua_core()
+        burst = [dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(20)]
+        for claims, room, expected in ((burst, 236, 14), (burst, 206, 12), (burst, 28, 1), (burst, 27, 0), (burst[:3], 236, 3),
+                                       ([], 236, 0), ([CLAIM, dict(burst[0], observe16=0xbeef - 31)], 236, 2),
+                                       ([CLAIM, dict(burst[0], observe16=0xbeef - 32)], 236, 1),
+                                       ([dict(c, target=c['projectile']) for c in burst], 236, 9)):
+            with self.subTest(room=room, claims=len(claims)):
+                self.assertEqual(K.hits_fit(lua.eval(json_to_lua(claims)), room), expected)
+                if expected:
+                    self.assertLessEqual(len(ref.encode_hits(claims[:expected])) // 2, room)
+
     def test_observe_tick_reconstruction_matches_hit_stage(self):
         lua, K = lua_core()
-        for observe16, r, expected in ((99, 100, 99), (91, 100, 91), (90, 100, None), (100, 100, None), (65535, 65537, 65535),
-                                       (65534, 65540, 65534), (65530, 65540, None), (2, 65540, 65538), (0, 1, None), (0, 2, 0)):
+        for observe16, r, expected in ((99, 100, 99), (75, 100, 75), (74, 100, None), (100, 100, None), (65535, 65537, 65535),
+                                       (65534, 65540, 65534), (65514, 65540, None), (2, 65540, 65538), (0, 1, None), (0, 2, 0)):
             with self.subTest(observe16=observe16, r=r):
                 if expected is None:
                     self.assertRaises(ref.Refused, ref.hit_observe, observe16, r)
@@ -329,7 +360,7 @@ class MuxTests(unittest.TestCase):
         g = self.lua.globals()
         self.assertEqual(list(g.seen.values()), [
             f'pilot@7:{PILOT},{PILOT},,,/5/2', f'hits@7:{HITS},,,,/5/2', f'orders@7:{ORDERS},,,{ORDERS},/5/2'])
-        self.assertEqual(g.receipt, f'INPUTS_1|7|1:pilot+hits+orders,2:pilot,3:-,4:orders,5:refused_channel|pilot:2/56|-|hits:1/27|-|'
+        self.assertEqual(g.receipt, f'INPUTS_1|7|1:pilot+hits+orders,2:pilot,3:-,4:orders,5:refused_channel|pilot:2/56|-|hits:1/28|-|'
                                     f'orders:2/{len(ORDERS)}|PORDERS_1|7')
         self.assertIn('INPUT_MUX_REFUSED tick=7 slot=5 reason=channel', self.logs())
 
@@ -342,38 +373,38 @@ class MuxTests(unittest.TestCase):
             self.lua.execute("M.apply(3,{'',''},2,1)")  # ticks must increase
 
     def test_proposal_packs_by_priority_within_the_budget_and_refuses_overflow(self):
-        hits8 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(8)])
-        hits3 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(3)])
+        full = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(14)])   # 236 bytes
+        hits4 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(4)])
         big_orders = '50' + 'ab' * 119
         self.lua.execute(f'''
-          M.register('hits','hits',section('hits',{{[1]='{hits8}',[2]='{hits3}',[4]='{hits8}'}}))
+          M.register('hits','hits',section('hits',{{[1]='{full}',[2]='{hits4}',[4]='{full}'}}))
           M.register('orders','orders',section('orders',{{[1]='{big_orders}',[2]='{big_orders}',[3]='{ORDERS}'}}))
           M.register('pilot','pilot',section('pilot',{{[1]='{PILOT}',[2]='{PILOT}',[3]='{PILOT}'}}))
           p1=M.proposal(1);p1b=M.proposal(1);p2=M.proposal(2);p3=M.proposal(3);p4=M.proposal(4)
         ''')
         g = self.lua.globals()
-        # Tick 1: pilot 30 + orders 122 leave 84 bytes for hits: eight claims (211) are refused, not truncated.
+        # Tick 1: pilot 30 + orders 122 leave 84 bytes for hits: 14 claims (238) are refused, not truncated.
         self.assertEqual(g.p1, container((0x01, PILOT), (0x50, big_orders)))
         self.assertEqual(g.p1b, g.p1)  # idempotent per tick: no second call to the sections
         self.assertEqual(list(g.refused.values()), ['hits@1:overflow'])
-        self.assertIn('INPUT_MUX_OVERFLOW tick=1 section=hits bytes=209 budget=84', self.logs())
-        self.assertEqual(g.p2, container((0x01, PILOT), (0x48, hits3), (0x50, big_orders)))
+        self.assertIn('INPUT_MUX_OVERFLOW tick=1 section=hits bytes=236 budget=84', self.logs())
+        self.assertEqual(g.p2, container((0x01, PILOT), (0x48, hits4), (0x50, big_orders)))
         self.assertEqual(g.p3, container((0x01, PILOT), (0x50, ORDERS)))
-        self.assertEqual(g.p4, container((0x48, hits8)))
+        self.assertEqual(g.p4, container((0x48, full)))
         seen = list(g.seen.values())
         self.assertEqual(seen[:3], ['pilot?1:472', 'orders?1:412', 'hits?1:168'])  # budgets in hex characters
         self.assertEqual(seen.count('pilot?1:472'), 1)
-        for tick, proposals in ((1, {'pilot': PILOT, 'orders': big_orders, 'hits': hits8}), (2, {'pilot': PILOT, 'orders': big_orders, 'hits': hits3}),
-                                (4, {'hits': hits8})):
+        for tick, proposals in ((1, {'pilot': PILOT, 'orders': big_orders, 'hits': full}), (2, {'pilot': PILOT, 'orders': big_orders, 'hits': hits4}),
+                                (4, {'hits': full})):
             text, dropped = ref.pack(proposals)
             self.assertEqual(text, g['p%d' % tick])
             self.assertEqual(dropped, ['hits'] if tick == 1 else [])
         self.lua.execute("M.set_priority({'hits','pilot','orders'})")
-        self.lua.execute(f"M.sections.hits.adapter=section('hits',{{[5]='{hits8}'}});M.sections.pilot.adapter=section('pilot',{{[5]='{PILOT}'}})")
+        self.lua.execute(f"M.sections.hits.adapter=section('hits',{{[5]='{full}'}});M.sections.pilot.adapter=section('pilot',{{[5]='{PILOT}'}})")
         self.lua.execute(f"M.sections.orders.adapter=section('orders',{{[5]='{big_orders}'}});p5=M.proposal(5)")
-        # Hits first: eight claims leave 25 bytes, so the pilot record (28) and the orders are refused.
-        self.assertEqual(g.p5, container((0x48, hits8)))
-        self.assertEqual(ref.pack({'pilot': PILOT, 'orders': big_orders, 'hits': hits8}, ('hits', 'pilot', 'orders')), (g.p5, ['pilot', 'orders']))
+        # Hits first: 14 claims leave nothing, so the pilot record and the orders are refused.
+        self.assertEqual(g.p5, container((0x48, full)))
+        self.assertEqual(ref.pack({'pilot': PILOT, 'orders': big_orders, 'hits': full}, ('hits', 'pilot', 'orders')), (g.p5, ['pilot', 'orders']))
 
     def test_a_filling_section_holds_its_plain_size_and_grows_into_the_room_left_last(self):
         """The UI replay's two passes: its plain size where it stands, then the room no section after it took.
@@ -402,7 +433,7 @@ class MuxTests(unittest.TestCase):
         self.assertEqual(g.p2, container((0x53, stock), (0x55, ui(191))))
         self.assertEqual(g.p3, container((0x55, ui(236))))
         self.assertEqual(g.p4, '')   # nothing held: no take
-        self.assertEqual(list(g.budgets.values())[:4], ['reserve@1:472', 'take@1:362', 'reserve@2:382', 'take@2:382'])
+        self.assertEqual(list(g.budgets.values())[:4], ['reserve@1:472', 'take@1:380', 'reserve@2:382', 'take@2:382'])
         self.assertIn('reserve@4:472', list(g.budgets.values()))
         self.assertNotIn('take@4:472', list(g.budgets.values()))
         # an adapter without a reserve this tick (nil) proposes at its place, as before
@@ -412,20 +443,20 @@ class MuxTests(unittest.TestCase):
 
     def test_the_octree_report_is_offered_last_and_waits_for_room(self):
         big_orders = '50' + 'ab' * 119
-        hits3 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(3)])
+        hits4 = ref.encode_hits([dict(CLAIM, projectile=f'{i + 1:016x}') for i in range(4)])
         self.lua.execute(f'''
           M.register('octree','octree',section('octree',{{[1]='{OCTREE}',[2]='{OCTREE}',[3]='{OCTREE}'}}))
           M.register('orders','orders',section('orders',{{[1]='{ORDERS}',[2]='{big_orders}'}}))
           M.register('pilot','pilot',section('pilot',{{[1]='{PILOT}',[2]='{PILOT}'}}))
-          M.register('hits','hits',section('hits',{{[2]='{hits3}'}}))
+          M.register('hits','hits',section('hits',{{[2]='{hits4}'}}))
           p1=M.proposal(1);p2=M.proposal(2);p3=M.proposal(3)
           receipt=M.apply(4,{{p1,p2,p3}},3,1)
         ''')
         g = self.lua.globals()
         # Wire order is kind order (hits 0x48 < octree 0x4f < orders 0x50); the report is offered after the others.
         self.assertEqual(g.p1, container((0x01, PILOT), (0x4f, OCTREE), (0x50, ORDERS)))
-        self.assertEqual(g.p2, container((0x01, PILOT), (0x48, hits3), (0x50, big_orders)))  # full: the report waits a tick
-        self.assertIn('INPUT_MUX_OVERFLOW tick=2 section=octree bytes=20 budget=3', self.logs())
+        self.assertEqual(g.p2, container((0x01, PILOT), (0x48, hits4), (0x50, big_orders)))  # full: the report waits a tick
+        self.assertIn('INPUT_MUX_OVERFLOW tick=2 section=octree bytes=20 budget=6', self.logs())
         self.assertIn('octree@2:overflow', list(g.refused.values()))
         self.assertEqual(g.p3, container((0x4f, OCTREE)))
         seen = list(g.seen.values())
@@ -434,7 +465,7 @@ class MuxTests(unittest.TestCase):
         self.assertIn(f'octree@4:{OCTREE},,{OCTREE}/3/1', seen)
         self.assertIn('|octree:2/40|', g.receipt)
         for tick, proposals in ((1, {'pilot': PILOT, 'orders': ORDERS, 'octree': OCTREE}),
-                                (2, {'pilot': PILOT, 'orders': big_orders, 'hits': hits3, 'octree': OCTREE}), (3, {'octree': OCTREE})):
+                                (2, {'pilot': PILOT, 'orders': big_orders, 'hits': hits4, 'octree': OCTREE}), (3, {'octree': OCTREE})):
             text, dropped = ref.pack(proposals)
             self.assertEqual(text, g['p%d' % tick])
             self.assertEqual(dropped, ['octree'] if tick == 2 else [])
@@ -493,11 +524,12 @@ class HitCarrierTests(unittest.TestCase):
         self.assertEqual(g.q10, 1)
         claims = ref.decode_hits(g.p11)
         self.assertEqual([(c['kind'], c['observe16'], c['projectile']) for c in claims], [(1, 10, '00000000000000a2'), (2, 3, '00000000000000a3')])
-        lua.execute(f"r=A.apply(13,{{'', '{g.p11}', '{'01' + CLAIM_HEX[:40] + '0080' + CLAIM_HEX[44:]}'}})")
-        self.assertEqual(g.r, 'HITS_1|13|2/1/in/10/00000000000000a2/0000000000176ad5/-8,16,0/carried;'
+        # at step 34 the first has waited 24 steps, the most a claim may (HIT_WINDOW), the second 31
+        lua.execute(f"r=A.apply(34,{{'', '{g.p11}', '{'01' + CLAIM_HEX[:40] + '0080' + CLAIM_HEX[44:]}'}})")
+        self.assertEqual(g.r, 'HITS_1|34|2/1/in/10/00000000000000a2/0000000000176ad5/-8,16,0/carried;'
                               '2/2/out/-/00000000000000a3/0000000000176c95/1,2,3/refused_far;3:refused_point')
-        self.assertIn('HIT_CLAIM tick=13 2/1/in/10/00000000000000a2/0000000000176ad5/-8,16,0/carried', list(g.logs.values()))
-        for bad in ("{[2]={[10]={{kind=2,back=9,projectile='00000000000000a1',target='0000000000176c95',point={0,0,8}}}}}",
+        self.assertIn('HIT_CLAIM tick=34 2/1/in/10/00000000000000a2/0000000000176ad5/-8,16,0/carried', list(g.logs.values()))
+        for bad in ("{[2]={[10]={{kind=2,back=25,projectile='00000000000000a1',target='0000000000176c95',point={0,0,8}}}}}",
                     "{[2]={[10]={{kind=3,projectile='00000000000000a1',target='0000000000176c95',point={0,0,8}}}}}",
                     "{[9]={[10]={}}}"):
             with self.subTest(script=bad), self.assertRaises(LuaError):
@@ -710,7 +742,7 @@ class ProbeThreeClientTests(unittest.TestCase):
         hashes = [[h for h in c.values('hashes') if h.startswith('CLOCK_ONLY_1')] for c in clients]
         self.assertEqual(len(hashes[0]), 7)
         self.assertTrue(all(h == hashes[0] for h in hashes))
-        self.assertIn('INPUTS_1|3|1:pilot,2:pilot+hits+orders,3:pilot|pilot:3/84|-|hits:1/27|HITS_1|3|2/1/out/2/00000000000000b1/'
+        self.assertIn('INPUTS_1|3|1:pilot,2:pilot+hits+orders,3:pilot|pilot:3/84|-|hits:1/28|HITS_1|3|2/1/out/2/00000000000000b1/'
                       '000000000000a003/0,0,8/carried|orders:1/', hashes[0][2])
         staged = [c.values('staged') for c in clients]
         self.assertTrue(all(s == staged[0] for s in staged))

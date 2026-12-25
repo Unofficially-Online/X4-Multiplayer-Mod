@@ -269,6 +269,9 @@ D.ON={
  -- good; the third time of this class): a region cell's zone is the simulation's live zone at the cell centre, else the
  -- zone the region made there that is not in its sector yet, else a new one; never X4's lookup on the published view.
  {'native_gate_tempzone_record',true,'native_gate_tempzone_order=order native_gate_region_pass=sync','region cell zones decided from the simulation and a record the same on every client, not from the drawn view'},
+ -- 25 Dec (players' games of 0.27.2 to 0.29.0.3, 18 of 321; the same in our busy game): a small traffic craft thrown
+ -- twice as far with every change of its zone, 5e25 m in the end, saved with the game; X4 ended in a save past that.
+ {'native_gate_tempzone_near',true,'native_gate_tempzone_order=order','a ship thrown out of its sector comes back over the middle: beyond 1e9 m its zone request asks there, the same on every client'},
  {'native_gate_region_pass_start',true,'native_gate_region_pass=sync','the region pass of a tick is started by the gate at its join and nowhere else: every client runs the same passes (live games had extra passes on one client)'},
  -- 'sim' (4 Dec, live: Getsu Fune's asteroids drawn for player 2 with player 1 in Mars, in sync): the region pass answers
  -- for each region store's own view point; 'view' answered for view point 1 only (3 Dec report: belts empty for players 2..N).
@@ -447,6 +450,7 @@ D.ON={
  {'native_gate_help_per_player',true,'native_gate_missions_per_player','X4 help hints of a cue nobody owns (near a wharf, a build storage: about player 1) on player 1s client only, not on every client'},
  {'native_gate_research_per_faction',true,'native_gate_missions_per_player','research and blueprints belong to a faction: shared in coop, each player faction its own in factions mode (a production module tells and credits its owner)'},
  {'native_gate_transfer',true,'native_gate_missions_per_player','own companies: a player gives another player credits (Multiplayer session page) or a ship of its company (the map: Give to); checked again and applied at one step on every client (native_gate_transfer.lua); nothing in coop'},
+ {'native_gate_transfer_stations',true,'native_gate_transfer','own companies: a player gives another player a station of its company (the map: Give to), with its manager, workforce, wares and the ships under its command; never a headquarters, a mission station or one being built'},
  {'native_gate_research_known',true,'native_gate_research_per_faction','a research unhidden by a script of slot k (a Timelines reward such as the Odachi) shows in the research menu of the company of slot k: the researchables list goes with the library (proven live 15 Dec)'},
  {'native_gate_userdata_view',true,'','the profile userdata is one table of the session: it starts empty on every client (each client keeps its own keys for its menus), MD writes it alike everywhere, a menu write stays on its client, a joiner gets the session table (Windows gate)'},
  {'native_gate_timelines',true,'native_gate_missions_per_player native_gate_ui_replay~events','every player gets the main-game Timelines rewards its own profile earned (its launcher reads its own userdata): its own abandoned ships, their paint mods, research and blueprints, the Khaak cache; the sectors open when any player has them (our own MD, notifications on the owner client only)'},
@@ -744,6 +748,7 @@ D.DIAGNOSTIC={
  {'native_gate_body_clock_rows','body clock rows (what the animation system answers a station person each tick)'},
  {'native_gate_transport_connection','transporter test ops: the connection names asked for'},
  {'native_gate_created_load_stacks','load-created object stacks'},
+ {'native_gate_join_walkers','hot join: rows of everybody who walks behind a late join (diagnostic, read only)'},
  {'native_gate_join_watch','hot join watched object rows'},
  {'native_gate_join_watch_span','hot join watched object rows after T+1 .. T+n'},
  {'native_gate_join_refwatch','hot join watched field writes'},
@@ -973,7 +978,8 @@ D.DIAGNOSTIC={
 D.EXCLUDED={
  {'native_gate_frame_word','the step word keyed by (step, 7) when the UI move leaves, the camera refill held, + per-boundary digests (FRAME_WORD rows): off until proven live (18 Dec: the live splits of 0.27.2 suspected from per-PC draws of the UI on the simulation word); observe = the digests only; Windows only'},
  {'native_gate_move_samples','weapon Move scans only the occupied fixture slots (cut 5a): the Rust weapon module only; the release builds determinism/physics/weapon as C (modules.txt), whose gate.weapon has no move_samples command: off until that module is Rust'},
- {'native_gate_transfer_more','transfers v2 and v3 (crew to another players ship, stations): off until proven live; native_gate_transfer gives credits and ships'},
+ {'native_gate_transfer_more','crew to another players ship: off until proven live (its MD does not find the chosen person); native_gate_transfer gives credits and ships, native_gate_transfer_stations stations'},
+ {'native_gate_transfer_last','the gift of the ship a player started in or flew last: refused with its reason until its guns and its loss no longer hang on the giver; every other ship can be given'},
  {'native_gate_teleport_arrival_scene','eager scene creation at teleport for comparisons, off by default'},
  {'native_gate_friendly_passenger_teleport','own-companies passenger teleport onto another non-hostile player ship (walkable M/L/XL) without +27 Allied standing (off by default; refuses S-size ships and keeps pilot-seat control locked)'},
  {'native_gate_step_driver','UI Move step driver experiment (shadow or drive), off by default'},

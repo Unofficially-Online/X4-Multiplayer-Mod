@@ -13,12 +13,13 @@ K.MAX_SLOTS=16
 K.CONFIRM_S=15              -- the giver's second press within this many seconds confirms
 K.KINDS={money=true,ship=true,crew=true,station=true}
 K.MAX_PEOPLE=40             -- crew members in one request
+K.NAME_MAX=32               -- a person's name in a crew request: one person with both ships fits one event (160 bytes)
 -- The crew roles a gift may move: service crew and marines (never the captain / pilot: X4 assigns those by its own
 -- personnel posts, and a ship without its captain stops; the receiver's captain stays).
 K.CREW_ROLES={service=true,marine=true}
 -- Refusal reasons, in the status row's order (Lua at the apply, then MD's).
 K.REASONS={'coop','off','request','self','receiver','same_company','credits','account','balance','ship','not_owner','not_operational',
- 'mission','player_aboard','target','range','room','person','station','headquarters','building','readback'}
+ 'mission','player_aboard','suit','own_ship','target','range','room','person','station','headquarters','building','readback'}
 
 local function integer(v,lo,hi) return type(v)=='number' and v==math.floor(v) and v>=lo and v<=hi end
 K.integer=integer
@@ -49,7 +50,7 @@ function K.crew_request(ship,target,to,people)
  if type(people)~='table' or #people<1 or #people>K.MAX_PEOPLE then return nil,'person' end
  local r={kind='crew',to=to,ship=ship,target=target,n=#people}
  for i,p in ipairs(people) do
-  if type(p)~='table' or type(p.name)~='string' or p.name=='' or #p.name>80 or not K.CREW_ROLES[p.role] then return nil,'person' end
+  if type(p)~='table' or type(p.name)~='string' or p.name=='' or #p.name>K.NAME_MAX or not K.CREW_ROLES[p.role] then return nil,'person' end
   r['name'..i],r['role'..i]=p.name,p.role
  end
  return r
@@ -60,7 +61,7 @@ function K.crew_people(r)
  local out={}
  for i=1,r.n do
   local name,role=r['name'..i],r['role'..i]
-  if type(name)~='string' or name=='' or #name>80 or not K.CREW_ROLES[role] then return nil end
+  if type(name)~='string' or name=='' or #name>K.NAME_MAX or not K.CREW_ROLES[role] then return nil end
   out[i]={name=name,role=role}
  end
  return out
@@ -81,6 +82,15 @@ function K.company(plan,k)
  local f=type(row)=='table' and row.faction
  if f=='player' or (type(f)=='string' and f:match('^x4lan_player%d+$')) then return f end
  return 'x4lan_player'..k
+end
+
+-- The faction ID under which slot `me`'s own windows know slot k's company: a player's own company is 'player' there, and
+-- the company that is X4's player faction has the own one's ID (players/factions/faction_present.h: the two change places
+-- while this client's menus run). nil in coop.
+function K.company_seen(plan,me,k)
+ local mine,its=K.company(plan,me),K.company(plan,k)
+ if its==mine then return mine and 'player' end
+ return its=='player' and mine or its
 end
 
 -- At the apply, the same on every client: slot `slot` sent `r`. present(k): slot k plays now. Returns the table MD gets,
@@ -115,6 +125,22 @@ function K.stamp(slot,r,plan,present)
  return out
 end
 
+-- The players' own ships, for MD as own1, own2, ...: none of them is given away. ship_of(k): the ship slot k started in or
+-- flew last and, when that is its suit, the ship it left (the way home, never given).
+-- last (native_gate_transfer_last): the ship flown last by a player who walks can be given. Company, orders, seats, Resync
+-- and Continue are ready for it (ui_trade ship_given, K.companies, launcher milestone.py), and the giver lets go of it at once
+-- (pilot_death given_turn), so its guns and its end are its new owner's. walks(k): slot k is on foot. A player who sits
+-- keeps theirs: at a post of another ship they are not on foot, and the end of the ship they left there ends them too.
+K.OWN_SHIPS=2*K.MAX_SLOTS   -- the MD's loop
+function K.own_ships(out,ship_of,last,walks)
+ local n=0
+ for k=1,K.MAX_SLOTS do
+  local ship,left=ship_of(k)
+  if ship and not (last and walks and walks(k)) then n=n+1;out['own'..n]=ship end
+  if left then n=n+1;out['own'..n]=left end
+ end
+end
+
 -- MD's answer: 'kind|result|from|to|credits|label' (result 'applied' or 'refused_<why>').
 function K.parse_result(raw)
  local kind,result,from,to,credits,label=tostring(raw):match('^(%a+)|([%w_]+)|(%d+)|(%d+)|(%d+)|(.*)$')
@@ -144,11 +170,13 @@ function K.credits_text(c)
  local s=string.format('%d',c);local out=s:reverse():gsub('(%d%d%d)','%1,'):reverse()
  return (out:gsub('^,',''))..' Cr'
 end
-K.WHY={coop='in a shared company everything is shared already',off='crew and station gifts are not switched on in this game',request='the request was malformed',self='you cannot give to yourself',
+K.WHY={coop='in a shared company everything is shared already',off='this kind of gift is not switched on in this game',request='the request was malformed',self='you cannot give to yourself',
  receiver='that player is not in the game',same_company='that player is in your company',credits='the amount must be 1 to 1,000,000,000,000 Cr',
  account='a company has no account',balance='your company does not have that much',ship='the ship is gone',not_owner='it is not your company\'s',
  not_operational='the ship is not ready (being built or destroyed)',mission='it belongs to a mission',
- player_aboard='a player is aboard (or docked aboard) it',target='the receiving ship is not that player\'s',
+ player_aboard='a player is aboard (or docked aboard) it: leave it first',
+ suit='you are out in your spacesuit: go aboard first',
+ own_ship='it is the ship you flew last, or one of its wing is a player\'s: sit down in another ship first, then give it',target='the receiving ship is not that player\'s',
  range='the two ships must be docked at the same station (or one docked aboard the other)',
  room='the receiving ship has no room for them',person='a chosen crew member is not aboard (only service crew and marines)',
  station='the station is gone',headquarters='it is your headquarters (it carries your research and story; it cannot be given)',

@@ -20,17 +20,14 @@ static int hitn_proposal(uint64_t tick, unsigned char *out, size_t capacity, siz
         hitn_queue[kept++] = hitn_queue[i];
     }
     hitn_queue_count = kept;
-    size_t fit = capacity > 1 ? (capacity - 1) / HIT_CLAIM_BYTES : 0;
-    unsigned n = hitn_queue_count < HIT_CLAIMS_MAX ? hitn_queue_count : HIT_CLAIMS_MAX;
-    if (n > fit) {
-        n = (unsigned)fit;
+    const unsigned most = hitn_queue_count < HIT_CLAIMS_MAX ? hitn_queue_count : HIT_CLAIMS_MAX;
+    hit_claim claims[HIT_CLAIMS_MAX];
+    for (unsigned i = 0; i < most; i++) {
+        claims[i] = hitn_queue[i].claim;
     }
+    const unsigned n = hit_payload_fit(claims, most, capacity);
     if (!n) {
         return 1;
-    }
-    hit_claim claims[HIT_CLAIMS_MAX];
-    for (unsigned i = 0; i < n; i++) {
-        claims[i] = hitn_queue[i].claim;
     }
     *length = hit_payload_encode(claims, n, out, capacity);
     if (!*length) {
@@ -187,6 +184,7 @@ static int hitn_world_apply(void *context, const hit_staged *s, const int64_t wo
 
 /* ---- Resolution ---- */
 
+_Static_assert(48 + 47 * HIT_STAGED_MAX < HITN_RECEIPT_BYTES, "a tick's hits fit their text");
 /* Every client, slot 6: apply the claims due at tick; out gets the HITS_1 receipt. */
 static int hitn_resolve(uint64_t tick, char *out, size_t capacity) {
     if (!hitn_armed) {

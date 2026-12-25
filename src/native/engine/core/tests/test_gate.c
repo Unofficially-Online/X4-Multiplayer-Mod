@@ -1370,6 +1370,7 @@ static void test_actor_registry_roles(void) {
 #include "determinism/scripts/tests/test_order_canon.h"
 #include "determinism/scripts/tests/test_pick_order.h"
 #include "determinism/creation/tests/test_macro_arena.h"
+#include "core/tests/test_give_back.h"
 #include "determinism/random/tests/test_economy_load.h"
 #include "determinism/navigation/tests/test_nav_local_hold.h"
 #include "determinism/random/tests/test_load_steer.h"
@@ -2122,6 +2123,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_motion_digest();
     test_physics_trace();
     test_shape_order();
+    test_give_back();
     test_nav_octree();
     test_nav_octree_deadline();
     test_nav_octree_agreed();

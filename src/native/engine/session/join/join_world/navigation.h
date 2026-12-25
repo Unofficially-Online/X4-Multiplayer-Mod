@@ -19,6 +19,17 @@ static int join_navt_cmp(const void *a, const void *b) {
     uint64_t x = ((const join_navt_rec *)a)->portable, y = ((const join_navt_rec *)b)->portable;
     return x < y ? -1 : x > y;
 }
+/* The due of the probe of the ship `portable` is the session's, no longer the one its load drew: the ship had
+ * its first guidance call, or nobody sets it anew. */
+/* in Rust: session/join/join_world/nav_capture.rs */
+static int join_nav_probe_set(uint64_t portable) {
+    for (unsigned i = 0; nav_probe_armed && i < NAV_PROBE_TABLE; i++) {
+        if (nav_probe_table[i] == portable) {
+            return 1;
+        }
+    }
+    return !nav_probe_armed;
+}
 /* A navigation controller as NAV holds it: the census's fields by role, references as portable IDs; with
  * tail, its NAVT record too. 0 with join_fault naming the object. */
 static int join_nav_capture(unsigned char *object, unsigned char *controller, uint64_t runtime,
@@ -49,8 +60,10 @@ static int join_nav_capture(unsigned char *object, unsigned char *controller, ui
         !join_read((void *)(n.links.commands + JOIN_NAV_PROBE_ON), &r->probe_on, 1)) {
         return join_note("nav,id=%llx,why=probe", (unsigned long long)portable);
     }
-    /* A probe that is off keeps a due of its own process, read only when it is re-armed: not carried. */
-    if (!r->probe_on) {
+    /* A probe that is off keeps a due of its own process, read only when it is re-armed: not carried. Nor is
+     * the due of a ship that was never guided yet: X4 drew it while it loaded, and the first call sets it anew
+     * (nav_cadence). */
+    if (!r->probe_on || !join_nav_probe_set(portable)) {
         r->probe_due = 0;
     }
     for (unsigned role = 0; role < 2; role++) {

@@ -11,11 +11,16 @@
  * Each site's call goes to a trampoline on this module's page near the image, which passes the call's context
  * (and the highway) to its rule. The camera and ship kinds answer through an out pointer, the ID kind returns
  * a runtime ID. A highway records its first player 2..N ship at the add slot and forgets it at the remove
- * slot; the record holds while that ship lives and is still in the highway. */
+ * slot; the record holds while that ship lives and is still in the highway.
+ * A ship whose controls a player takes counts as that player's from the take's first moment (hwp_take_begin):
+ * the take itself can make the highway's scene, whose first question would else make the ship traffic. One that
+ * is traffic already (it hangs in the scene, where the player's controls find no way out) is taken out first, by
+ * X4's own call for its one player. */
 
 /* Entry points (callers in core/gate.c unless named).
  *   hwp_arm()                       gate.highway_players: UI thread, before the snapshot load
  *   hwp_rule_0 .. hwp_rule_14       called by X4 through the trampolines at the fifteen sites, any thread
+ *   hwp_take_begin(k, ship), hwp_take_end()   players/slots/pilot_slots: around slot k's take of a ship, UI thread
  *   hwp_check()                     every gate tick: the sites still ours, else stop 237
  *   hwp_uninstall()                 at the stop
  *   hwp_original_view(rva, ...)     determinism/attention/region_camera.h: its pins see X4's bytes
@@ -25,7 +30,9 @@
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_highway_players   on; needs native_gate_view_points
  * Stop reason 237 (HWP_STOP_REASON): a site changed under us.
- * Status HIGHWAY_PLAYERS: calls by kind, answers, the records (live and used entries), why. */
+ * Status HIGHWAY_PLAYERS: calls by kind, answers, the records (live and used entries), why; takes= takes on a
+ * highway, freed= ships taken out of its traffic for them, left= ships still in it behind the take and in_scene=
+ * players' ships in it now (both 0, else their players cannot leave the highway by hand). */
 
 #include "determinism/navigation/highway_players/types.h"
 
@@ -37,6 +44,9 @@ static hwp_record hwp_records[HWP_RECORDS];
 static SRWLOCK hwp_lock = SRWLOCK_INIT;
 static volatile LONG64 hwp_calls[3], hwp_follow, hwp_players, hwp_ids, hwp_recorded_count, hwp_released,
         hwp_full, hwp_no_highway, hwp_stale, hwp_shared;
+static volatile LONG64 hwp_takes, hwp_freed, hwp_left;
+static unsigned char *volatile hwp_taking_ship; /* slot hwp_taking's take of it is under way (UI thread) */
+static volatile LONG hwp_taking;                /* its slot, 0 none */
 static volatile LONG64 hwp_camera_local, hwp_last_local_tick = -1;
 static volatile LONG hwp_local_mask, hwp_last_local_site = -1;
 static volatile uint64_t hwp_last_local_ids[3];
@@ -46,6 +56,9 @@ static unsigned char *(*hwp_slot_ship)(unsigned k); /* tests; NULL: the seated s
 /* ---- Players and highways ---- */
 
 static unsigned char *hwp_seated_ship(unsigned k) {
+    if (k && hwp_taking == (LONG)k) {
+        return hwp_taking_ship;
+    }
     if (hwp_slot_ship) {
         return hwp_slot_ship(k);
     }
@@ -75,13 +88,21 @@ static unsigned char *hwp_highway_of(unsigned char *p) {
     }
     return NULL;
 }
+/* The highway's scene when the ship hangs in it, as its traffic does; NULL: it does not. */
+static unsigned char *hwp_scene_of(const unsigned char *ship, unsigned char *highway) {
+    unsigned char *parent = NULL, *scene = NULL;
+    if (!ship || !highway || !read_local(ship + 0x70, &parent, 8) || !parent) {
+        return NULL;
+    }
+    return read_local(highway + HWP_SCENE, &scene, 8) && parent == scene ? scene : NULL;
+}
 /* A ship in the highway: its parent is the highway or the highway's scene. */
 static int hwp_in(const unsigned char *ship, unsigned char *highway) {
-    unsigned char *parent = NULL, *scene = NULL;
+    unsigned char *parent = NULL;
     if (!ship || !highway || !read_local(ship + 0x70, &parent, 8) || !parent) {
         return 0;
     }
-    return parent == highway || (read_local(highway + HWP_SCENE, &scene, 8) && scene && parent == scene);
+    return parent == highway || hwp_scene_of(ship, highway) != NULL;
 }
 static unsigned hwp_slot_of(const unsigned char *ship) {
     for (unsigned k = 2; ship && k <= PILOT_SLOTS; k++) {
@@ -306,11 +327,44 @@ static uint64_t hwp_rule_14(void *a, uint64_t id) {
 }
 #include "determinism/navigation/highway_players/c_kept.h"
 
+/* ---- A player takes a ship's controls ---- */
+
+/* Before slot k's take of the ship: it counts as slot k's from here on, and it leaves the highway's traffic. 0
+ * X4's call failed. */
+static int hwp_take_begin(unsigned k, unsigned char *ship) {
+    hwp_taking_ship = ship;
+    InterlockedExchange(&hwp_taking, (LONG)k);
+    unsigned char *highway = hwp_installed ? hwp_highway_of(ship) : NULL;
+    if (!hwp_in(ship, highway)) {
+        return 1;
+    }
+    InterlockedIncrement64(&hwp_takes);
+    unsigned char *scene = hwp_scene_of(ship, highway);
+    if (!scene) {
+        return 1;
+    }
+    InterlockedIncrement64(&hwp_freed);
+    return hwp_free_ship(scene, ship);
+}
+/* Behind the take, done or not. */
+static void hwp_take_end(void) {
+    unsigned char *ship = hwp_taking_ship;
+    if (hwp_installed && hwp_scene_of(ship, hwp_highway_of(ship))) {
+        InterlockedIncrement64(&hwp_left);
+    }
+    InterlockedExchange(&hwp_taking, 0);
+    hwp_taking_ship = NULL;
+}
+
 /* ---- Status ---- */
 
 /* live= the records that hold now, entries= the table's used entries (live or stale), of HWP_RECORDS. */
 static int hwp_status(char *out, size_t capacity) {
-    unsigned live = 0, entries = 0;
+    unsigned live = 0, entries = 0, in_scene = 0;
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        unsigned char *ship = hwp_seated_ship(k);
+        in_scene += hwp_installed && hwp_scene_of(ship, hwp_highway_of(ship)) != NULL;
+    }
     AcquireSRWLockShared(&hwp_lock);
     for (unsigned i = 0; i < HWP_RECORDS; i++) {
         if (hwp_records[i].ship) {
@@ -334,6 +388,10 @@ static int hwp_status(char *out, size_t capacity) {
     status_i64(&row, "released", hwp_released);
     status_i64(&row, "stale", hwp_stale);
     status_i64(&row, "shared", hwp_shared);
+    status_i64(&row, "takes", hwp_takes);
+    status_i64(&row, "freed", hwp_freed);
+    status_i64(&row, "left", hwp_left);
+    status_uint(&row, "in_scene", in_scene);
     status_uint(&row, "live", live);
     status_key(&row, "entries");
     status_append_uint(&row, entries);

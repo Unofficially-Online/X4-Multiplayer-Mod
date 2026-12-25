@@ -1094,6 +1094,46 @@ static void test_pdf_pass_window(void) {
     pstk_slot_mask = mask;
 }
 
+/* A player who still loaded when their ship was lost (pslot_enroll_late's mark): never seated, they come in as one whose
+ * ship was just destroyed, with no suit and the new ship asked for in the same step; nobody else's slot is touched. */
+static void test_pdf_lost_before_seat(void) {
+    const uint64_t tick = pilot_start - PILOT_SUPPRESS_LEAD + 3, enroll = pilot_enroll[1];
+    const unsigned mask = pstk_slot_mask, absent = pilot_absent, bodies = pfbody_mask;
+    const pilot_slot pilot = pilot_slots[1];
+    const pdeath_slot death = pdeath_slots[1];
+    const int seated = pslots[2].seated, delay = pdeath_delay;
+    const uint64_t cause = pdeath_cause_ships[1];
+    const char *stage = pdeath_stage;
+    assert(!pdeath_failed && !pdeath_dead && !pslot_absent_lost_mask);
+    (void)pdeath_take_events();
+    pfbody_mask = 0; /* never seated: no body in a room either; the block's own body comes back below */
+    pstk_slot_mask = 2;
+    pilot_absent = absent | 2u;
+    pilot_enroll[1] = tick;
+    pslots[2].seated = 0;
+    pilot_slots[1].dead = 0;
+    pdeath_delay = 20;
+    pslot_absent_lost_mask = 2;
+    /* before its step nothing; in it the death, once, and the new ship asked for at once */
+    assert(pdeath_pass(tick - 1, NULL) && test_pdf_events(NULL) && pslot_absent_lost_mask == 2);
+    assert(pdeath_pass(tick, NULL) && !pslot_absent_lost_mask && pdeath_dead == 2 && pilot_slots[1].dead &&
+           !pslots[2].seated && !pdeath_slots[1].suit_tick && pdeath_slots[1].create_tick == tick &&
+           pdeath_slots[1].seat_tick == tick + PDEATH_SEAT_LAG && pdeath_slots[1].state == PDEATH_CREATING);
+    assert(test_pdf_events("die:2,respawn:2,create:2"));
+    assert(pdeath_pass(tick + 1, NULL) && test_pdf_events(NULL) && pdeath_dead == 2);
+    pilot_slots[1] = pilot;
+    pdeath_slots[1] = death;
+    pdeath_cause_ships[1] = cause;
+    pdeath_dead = 0;
+    pdeath_delay = delay;
+    pslots[2].seated = seated;
+    pilot_enroll[1] = enroll;
+    pilot_absent = absent;
+    pstk_slot_mask = mask;
+    pdeath_stage = stage;
+    pfbody_mask = bodies;
+}
+
 static unsigned char test_pdf_evac_room[0x100];
 static int test_pdf_evac_calls;
 static void *test_pdf_evac_player;
@@ -1117,6 +1157,7 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
     pdeath_causes_noted = 3; /* an earlier session's notes: the arm clears them */
     test_pdf_begin(region, input, p1, p2, &v);
     test_pdf_pass_window();
+    test_pdf_lost_before_seat();
     assert(!pdeath_causes[1].count && !pdeath_cause_ships[1] && !pdeath_causes_noted);
     void *agent = test_pslot_agent2, *room = test_pslot_room;
     unsigned char *controller = test_pnat_controller;

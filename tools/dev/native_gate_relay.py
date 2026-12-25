@@ -1664,6 +1664,10 @@ class Barrier:
         play on and hear nothing. The word is forgotten when the slot is dropped (its rejoiner must not end again)."""
         if self.failed or self.done or not word.startswith('2') or not RESYNC_WORD.fullmatch(word) or slot not in self.slots:
             return []
+        if slot not in self.resync_slots() or slot in (getattr(self, 'dropped', {}) or {}):
+            # nobody plays it: kept, the word would end the session of whoever joins there next
+            self.notices.append(f'NATIVE_GATE RESYNC_SLOT_EMPTY slot={slot} tick={self.released} at={self.wall_at()}')
+            return []
         told = self.__dict__.setdefault('resync_slots_told', {})
         told[slot] = {'word': word, 'at': now, 'wall': self.wall_at()}
         self.notices.append(f'NATIVE_GATE RESYNC_REJOIN slot={slot} tick={self.released} word={word} at={told[slot]["wall"]}')
@@ -2201,6 +2205,19 @@ def never_dont_fragment(sock):
         return False
     try:
         setter(socket.IPPROTO_IP, getattr(socket, 'IP_MTU_DISCOVER', 10), getattr(socket, 'IP_PMTUDISC_DONT', 0))
+    except OSError:
+        return False
+    return True
+
+
+def room_for_a_long_step(sock):
+    """A player's datagrams of a long step come in one go (native_gate_bulk_lane.py), and Windows has room for 64 KB unless it
+    is asked for more. What is lost all the same is asked for again. True when set."""
+    setter = getattr(sock, 'setsockopt', None)   # the tests' stand-in sockets have none
+    if setter is None:
+        return False
+    try:
+        setter(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
     except OSError:
         return False
     return True
@@ -2935,6 +2952,7 @@ def main():
     poll = getattr(barrier, 'poll', None)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     never_dont_fragment(s)
+    room_for_a_long_step(s)
     s.bind((args.bind, args.port));s.settimeout(.1)
     sends = SendGuard(s, lambda dest: slot_of(dest))   # a refused send is counted and dropped, never the relay's end (13 Dec)
     receives, packet_errors = RecvGuard(), PacketErrors()
@@ -3166,7 +3184,7 @@ def main():
                 replies += barrier.rate_poll(time.perf_counter())
                 pace.step_s = 1/barrier.tick_hz
             if lane is not None:   # the bulk lane's datagrams never reach the barrier (records beside the inputs)
-                if data is not None and data[:4] == b'NGBL':
+                if data is not None and data[:4] in (b'NGBL', b'NGBR'):
                     try:
                         replies += lane.receive(data, address, barrier, time.perf_counter())
                     except Exception as error:   # noqa: BLE001 - as the barrier's: dropped and logged

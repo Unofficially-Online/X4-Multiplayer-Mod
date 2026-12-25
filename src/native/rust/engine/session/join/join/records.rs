@@ -13,6 +13,8 @@ pub const FLIGHT_STATE: usize = 204;
 
 /// The Agent input words of an AGENT record (C's JOIN_AGENT_VALUES).
 pub const AGENT_VALUES: usize = 18;
+/// The limits of its making in an AGENT record (C's JOIN_AGENT_MADE).
+pub const AGENT_MADE: usize = 6;
 
 /// The Agent flag bytes of an AGENT record (C's JOIN_AGENT_FLAGS).
 pub const AGENT_FLAGS: usize = 12;
@@ -25,6 +27,8 @@ pub const LIVEF_BITS: u32 = 0x20;
 
 /// The bytes of an LDC record's controller state (C's JOIN_LDC_STATE).
 pub const LDC_STATE: usize = 0x71;
+/// The last kind of controller an LDC record can hold (C's JOIN_LDC_ACCEL).
+pub const LDC_ACCEL: u8 = 2;
 
 /// The vectors per bank a NAVT record holds beyond NAV's (C's JOIN_NAVT_VECTORS).
 pub const NAVT_VECTORS: usize = 5;
@@ -43,6 +47,8 @@ pub const IKV_STATE: usize = 24;
 
 /// The joint groups an IKV record may name (C's JOIN_IKV_GROUPS).
 pub const IKV_GROUPS: u16 = 16;
+/// ATTK: a gun's barrel numbers are below this (C's JOIN_GUN_BARRELS).
+pub const GUN_BARRELS: u64 = 64;
 
 /// The joints per group an IKV record may name (C's JOIN_IKV_JOINTS).
 pub const IKV_JOINTS: u16 = 64;
@@ -280,8 +286,10 @@ pub struct AgentRecord {
     pub members: u16,
     /// The formation.
     pub formation: u16,
-    /// 0 (C's reserved).
-    pub reserved: u32,
+    /// The Agent's updates since it waits for a transition (the last flag): above 10 X4 gives up.
+    pub waited: u32,
+    /// Its limits when X4 made it (how far it looks for obstacles).
+    pub made: [u32; AGENT_MADE],
 }
 
 /// A VIEWF record: a component's view flags and attention the session had in flight.
@@ -387,12 +395,14 @@ pub struct AttkRecord {
     /// The attacker's portable key; kind 2: the target the gun chose last (0 none); kind 4: the player whose list it is.
     pub attacker: u64,
     /// The three times' bits (not all 0); kind 1: the evasion's time, its value, 0; kind 3: the aim point's four
-    /// floats, 0; kind 4: until when the shooter does not count again, 0, 0.
+    /// floats, 0; kind 4: until when the shooter does not count again, 0, 0; kind 5: the barrel of the gun's last shot,
+    /// its next barrel, 1 once it has said that it aims and 2 while its joints turn back.
     pub times: [u64; 3],
     /// The method.
     pub method: u32,
     /// The kind: 0 attack times, 1 (C's JOIN_ATTK_EVASION) a ship's evasion, 2 (JOIN_ATTK_TARGET) a gun's chosen
-    /// target, 3 (JOIN_ATTK_AIM) a gun's aim point, 4 (JOIN_ATTK_NOTICED) a shooter in a player's list.
+    /// target, 3 (JOIN_ATTK_AIM) a gun's aim point, 4 (JOIN_ATTK_NOTICED) a shooter in a player's list, 5
+    /// (JOIN_ATTK_BARREL) a gun's barrels.
     pub pad: u32,
 }
 
@@ -460,7 +470,7 @@ pub struct JobsRecord {
 pub struct BodyRecord {
     /// The destructible's portable key.
     pub portable: u64,
-    /// Which body (0 or 1).
+    /// Which body (0, 1 or 2).
     pub which: u32,
     /// The body's flags.
     pub flags: u32,
@@ -486,16 +496,18 @@ pub struct BupdRecord {
     pub last: u64,
 }
 
-/// An LDC record: a drifting object's linear deceleration controller.
+/// An LDC record: the movement controller of an object that flies by a formula.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct LdcRecord {
     /// The object's portable key.
     pub portable: u64,
-    /// The controller's bytes.
+    /// The controller's fields of its kind, from the front; the rest 0.
     pub state: [u8; LDC_STATE],
+    /// Which of X4's controllers (C's JOIN_LDC_SLOWING ..).
+    pub kind: u8,
     /// 0 (C's pad).
-    pub pad: [u8; 7],
+    pub pad: [u8; 6],
 }
 
 /// A NAVT record: the vectors of each pathing state bank beyond NAV's six.

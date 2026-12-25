@@ -196,6 +196,16 @@ static unsigned mpp_shown_of(const unsigned char *cue) {
     }
     return 0;
 }
+/* The slot a nobody's frame of the live stream's script shows for, 0 none: whoever started the stream. Its
+ * next shots, fades and banners come by timers and by what the camera watches, not by the streamer. */
+static unsigned mpp_camera_shown(const unsigned char *cue) {
+    const uintptr_t script = mpp_camera_by ? mpp_notice_scripts[MPP_NOTICE_CAMERA - 1u] : 0;
+    if (!script || mpp_cue_script(cue) != script) {
+        return 0;
+    }
+    InterlockedIncrement64(&mpp_camera_frames);
+    return mpp_camera_by;
+}
 static volatile LONG64 mpp_place1_frames, mpp_tree_watched, mpp_tree_claims, mpp_tree_full,
         mpp_first_tree_frames;
 /* A frame of the open tree begins: a static cue nobody owns that waits is watched; 1 watched. */

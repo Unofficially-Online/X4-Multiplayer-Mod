@@ -285,6 +285,7 @@ mod tests {
             r.u64("bw_handed_back", 0);
             r.u64("bw_handed_passes", 0);
             r.u64("bw_pose_locked", 0);
+            r.u64("bw_aligned", 1_234_567);
             r.u64("bw_pose_hooked", 1);
             r.u64("bw_pose_asks", 1234);
             r.u64("bw_pose_wait_ns", 45678);

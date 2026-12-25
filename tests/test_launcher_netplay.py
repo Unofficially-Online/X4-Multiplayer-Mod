@@ -152,6 +152,22 @@ class Beats(unittest.TestCase):
         self.assertTrue(fakes.wait_for(lambda: len(logs) >= 2, 5))
         beat.stop()
 
+    def test_a_watched_game_is_over_when_it_ended_or_is_not_known(self):
+        master = fakes.FakeMaster()
+        client = master.module().MasterClient('http://master.example.org:47100')
+        for end in (lambda game: game.update(state='ended'), lambda game: master.games.clear()):
+            game = master.api_create_game('x', False, 'rel-1', 2, 'a' * 64)
+            watch = netplay.LobbyWatch(client, game['game_id'], game['host_ticket'], (fakes.MasterError,), wait=0)
+            self.assertTrue(fakes.wait_for(watch.latest, 5))
+            self.assertFalse(watch.over())
+            master.reachable = False                              # a bad line to the master says nothing about the game
+            self.assertTrue(fakes.wait_for(lambda: watch.error, 5))
+            self.assertFalse(watch.over())
+            master.reachable = True
+            end(master.games[game['game_id']])
+            self.assertTrue(fakes.wait_for(watch.over, 15))
+            watch.stop()
+
 
 class FlowCase(unittest.TestCase):
     """A host and joiners as flows in this process, each with its own kit, backend and work folder."""

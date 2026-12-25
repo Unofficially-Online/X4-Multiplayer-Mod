@@ -117,6 +117,7 @@ static int created_load_arm(void) {
     if (!created_load && !(created_load = created_alloc(sizeof(*created_load) * CREATED_LOAD_NOTES))) {
         return 0;
     }
+    SESSION_BUFFER(created_load);
     InterlockedExchange(&created_load_armed, 1);
     InterlockedExchange(&created_load_recording, 1);
     return 1;

@@ -6,7 +6,7 @@ use x4::data::{component, destructible, ui_element};
 use x4::{Address, Ordering, gate};
 
 use super::c_api;
-use super::sites::{SITE_COUNT, SITES};
+use super::sites::{ASSIGN, SITE_COUNT, SITES};
 use super::state::STATE;
 use super::types::{
     AssignFn, BLOCK_SHIFT, BODY_PENDING, JOIN_BLOCK, LOCAL_UI_BLOCK, LOCAL_VIEW_BLOCK, LocalList,
@@ -120,6 +120,23 @@ const VIEW_CALL_RANGE: (u32, u32) = {
         i += 1;
     }
     (lo, hi)
+};
+
+/// The return addresses of the direct calls to AssignNewID whose number is the UI's own: the listeners the UI's scripts
+/// register (Lua::NotifyOn*), the cockpit's animation listeners, the start menu.
+const UI_CALLS: ([u32; SITE_COUNT], usize) = {
+    let mut out = [0u32; SITE_COUNT];
+    let mut n = 0;
+    let mut i = 0;
+    while i < SITE_COUNT {
+        let s = SITES[i];
+        if s.target == ASSIGN.rva && s.lo == s.hi && s.route as u32 == ROUTE_UI {
+            out[n] = s.lo;
+            n += 1;
+        }
+        i += 1;
+    }
+    (out, n)
 };
 
 /// Open or close a call this client makes alone for its own view, on this thread (C's rid_scope).
@@ -383,6 +400,20 @@ fn load_view(frames: &[u32]) -> bool {
     caller >= VIEW_CALL_RANGE.0 && caller <= VIEW_CALL_RANGE.1 && VIEW_CALL_RVAS.contains(&caller)
 }
 
+/// In the load, what the UI's own code registers by a direct call takes the UI's list, as in play. How often it does so
+/// before the seal is a matter of that PC alone: one player's UI set two of its parts up a second time inside the load,
+/// their X4 gave out five shared numbers more, and the continued game parted at its first step.
+fn load_ui_call(frames: &[u32]) -> bool {
+    let (calls, n) = &UI_CALLS;
+    let own = frames
+        .first()
+        .is_some_and(|caller| (SITE_MIN_LO..=SITE_MAX_HI).contains(caller) && calls[..*n].contains(caller));
+    if own {
+        STATE.load_ui_calls.fetch_add(1, Ordering::SeqCst);
+    }
+    own
+}
+
 /// In the load, an action container asked from a view body (a client's own message manager, its mission objective
 /// scanner) takes the view's list, as it does in play; asked by anything else it stays shared.
 fn action_view(frames: &[u32]) -> bool {
@@ -451,7 +482,7 @@ pub fn route_of(frames: &[u32]) -> u32 {
         if load_view(frames) {
             return ROUTE_VIEW;
         }
-        if own_route(frames) || load_element(frames) {
+        if load_ui_call(frames) || own_route(frames) || load_element(frames) {
             return ROUTE_UI;
         }
         return load_attention(frames);
@@ -569,6 +600,19 @@ mod tests {
     fn load_attention_needs_a_walk() {
         assert_eq!(load_attention(&[]), ROUTE_SHARED);
         assert_eq!(load_attention(&[super::super::x4_needs::ATTENTION_PART]), ROUTE_SHARED);
+    }
+
+    /// The two widgets' five listeners (the session that parted at its first step), the cockpit's and the start menu's
+    /// are the UI's in the load too. Their neighbours, the constructors' calls and the view's are not taken for one.
+    #[test]
+    fn load_ui_calls_are_the_uis() {
+        for caller in [0xb0ffb8, 0xb10168, 0xb0f3d8, 0xb104c8, 0xb1feab, 0x116e158, 0xac472d] {
+            assert!(load_ui_call(&[caller]), "{caller:#x}");
+            assert!(load_ui_call(&[caller, 0xb3bb00]), "{caller:#x} with its callers");
+            assert!(!load_ui_call(&[caller + 1]) && !load_ui_call(&[0xb3bb00, caller]), "{caller:#x}");
+        }
+        assert_eq!(UI_CALLS.1, 32);
+        assert!(![&[][..], &[0x80d42e], &[0xaddb73], &[0xaf0fc0], &[0xb3bb00]].iter().any(|f| load_ui_call(f)));
     }
 
     /// An interval, an unpinned return or a UI target stays on the shared list.

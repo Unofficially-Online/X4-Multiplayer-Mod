@@ -1,13 +1,13 @@
 //! Pure `core` unit tests for `perf/affinity_pages` (topologies, process-mask fail-closed, 2 MB large pages).
 
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use super::large_pages::{LARGE_PAGE_BYTES, LargePageBudget, RegionRequest, SMALL_PAGE_BYTES, align_up};
 use super::topology::{CoreInfo, CpuTopology, MAX_LOGICAL_CPUS, TopologyKind};
 use super::{
     init_from_host, left_alone, mode, mode_of, pin_bg_thread, pin_lane_with, pin_pres_thread, pin_sim_thread,
-    pin_sim_worker_thread, pinned_bg_count, pinned_pres_count, pinned_sim_count, pinned_worker_count,
-    restore, sim_worker_core_count,
+    pin_sim_worker_thread, pinned_bg_count, pinned_note, pinned_pres_count, pinned_sim_count,
+    pinned_worker_count, pins_back, restore, sim_worker_core_count,
 };
 
 /// Build a 16-core / 32-thread dual-CCD AMD Ryzen 7950X topology (8 physical cores per CCD, 2 SMT threads/core).
@@ -444,6 +444,36 @@ fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     assert!(pin_lane_with(1, 0x0f, &counter, |m| m == 0x0f));
     assert!(pin_lane_with(2, 0xf0, &counter, |m| m == 0xf0));
     assert_eq!(counter.load(Relaxed), 2);
+}
+
+/// A pinned thread is remembered once and served once at the stop; a full table forgets, a thread that ended is not
+/// counted.
+#[test]
+fn every_pinned_thread_gets_its_processors_back_once() {
+    let table = [const { AtomicU32::new(0) }; 3];
+    for id in [7, 9, 7, 11, 13] {
+        pinned_note(&table, id);
+    }
+    let mut served = [0u32; 4];
+    let mut n = 0;
+    let back = pins_back(&table, |id| {
+        served[n] = id;
+        n += 1;
+        id != 9
+    });
+    assert_eq!((back, n, served), (2, 3, [7, 9, 11, 0]));
+    assert_eq!(pins_back(&table, |_| true), 0);
+}
+
+/// The running thread itself: pinned to one processor, then all of them again by its ID.
+#[test]
+fn a_thread_is_served_by_its_id() {
+    let Some((all, _)) = x4::os::process_affinity_mask(x4::os::current_process()) else { return };
+    let one = 1u64 << all.trailing_zeros();
+    if cfg!(windows) && x4::thread::set_current_thread_affinity(one) {
+        assert!(x4::thread::set_thread_affinity(x4::os::thread_id(), all as u64));
+        assert!(!x4::thread::set_thread_affinity(x4::os::thread_id(), 0));
+    }
 }
 
 /// Win10/VBS uniform-EfficiencyClass hybrid fallback detects i7-13620H (6P+4E) & 13700K (8P+8E) strictly

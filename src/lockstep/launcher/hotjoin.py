@@ -330,9 +330,11 @@ class HotJoinOptions:
     running: object = None    # an X4 that already runs plays the slot (session.join_running; netlobby.InPlaceJoin): an
                               # early join only, and session.NotInPlace before anything changed when it cannot take it
     client_hook: object = None   # every line of the joiner's X4 log (session.Options.client_hook: the desync report)
+    rejoin: object = None        # the round after the host's Resync (session.Options.rejoin)
     files: str | None = None     # HOST:PORT of the join file service when it is not at the relay's port number (a LAN or
                                  # direct game's own relay: the host's TCP lobby, 11 Dec); None: the relay's HOST:PORT
     fresh: bool = False          # rejoiner opted to start fresh / pick a new start (Step 5)
+    over: object = None          # says whether the game has ended at the master server (request); None: nobody knows
 
 
 def files_address(o, host, port):
@@ -346,35 +348,55 @@ def files_address(o, host, port):
     return fhost, int(fport)
 
 
-def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None, start=None, fresh=False):
+RELAY_QUIET_S = 10   # no answer of the relay for so long: is the game still there? (request, `over`)
+
+
+def request(host, port, token, slot, wait_s=600, log=print, sock=None, interval=1.0, nonce=None, start=None, fresh=False,
+            over=None):
     """NGJOIN until the relay answers saved (or failed): the state's fields as a dict. Raises SystemExit. nonce: resume the
-    join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy).
-    start / fresh: optional per-joiner gamestart pick and start-fresh flag (Step 5)."""
+    join this PC asked for earlier (the relay keeps one join per slot and answers another nonce busy); one that is over
+    there (it failed, or its player was in and is out again) is not resumed: a new join is asked for, with a new save.
+    start / fresh: optional per-joiner gamestart pick and start-fresh flag (Step 5). over: says whether the game has ended at
+    the master server; asked while the relay is silent, whose silence alone may be a bad line."""
     join = join_tools()
     if start and not re.fullmatch(r'[a-z0-9_]{1,64}', str(start)):
         raise SystemExit(f'--start: invalid gamestart id {start!r}')
-    nonce = nonce or secrets.token_hex(8)
+    resumed, nonce = bool(nonce), nonce or secrets.token_hex(8)
     own = sock is None
     sock = sock or socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(interval)
     seen, req_t0 = None, time.monotonic()
-    deadline = req_t0 + wait_s
+    deadline, heard = req_t0 + wait_s, req_t0
     msg_args = [slot, nonce]
     if start or fresh:
         msg_args += [str(start) if start else '-', '1' if fresh else '0']
     try:
         while time.monotonic() < deadline:
+            if over is not None and time.monotonic() - heard > RELAY_QUIET_S and over():
+                # 25 Dec: 'Join' into a game that was just ending waited here for ten minutes, and said nothing
+                raise SystemExit('the game ended while this PC was joining it')
             sock.sendto(join.message('NGJOIN', token, *msg_args), (host, port))
             try:
                 data, _ = sock.recvfrom(2048)
-            except (socket.timeout, ConnectionResetError):
+            except socket.timeout:
+                continue
+            except ConnectionResetError:   # Windows says at once that nobody listens there: not asked without a pause
+                time.sleep(interval)
                 continue
             f = join.parse(data, token, 'NGJOINSTATE', 8)
             if not f or f[0] != str(slot) or f[1] != nonce:
                 continue
+            heard = time.monotonic()
             state = {'slot': slot, 'nonce': nonce, 'state': f[2], 'tick': int(f[3]) if f[3].isdigit() else 0,
                      'saver': int(f[4]) if f[4].isdigit() else 0, 'bytes': int(f[5]) if f[5].isdigit() else 0,
                      'package_sha': f[6], 'detail': f[7]}
+            if resumed and state['state'] in ('failed', 'joined'):
+                # 24 Dec: 'Join' once more after a late join that parted at its first step got that join's old refusal, for
+                # 15 minutes (previous_nonce); after one that had worked it waited for 'saved' until wait_s was over
+                log(f"join: that join is over ({state['state']} {state['detail']}): asking for a new one")
+                resumed, nonce, seen = False, secrets.token_hex(8), None
+                msg_args[1] = nonce
+                continue
             if state['state'] != seen:
                 seen = state['state']
                 log(f"join: {seen}" + (f" (save tick {state['tick']})" if state['tick'] else '') +
@@ -631,7 +653,7 @@ class EarlyJoin:
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         t1 = time.monotonic()
-        req_kw = {'nonce': nonce}
+        req_kw = {'nonce': nonce, 'over': o.over}
         if o.start or o.fresh:
             req_kw.update(start=o.start, fresh=o.fresh)
         state = request(host, port, o.token, slot, o.wait, log, **req_kw)
@@ -693,7 +715,8 @@ def early_join(o, slot, recipe, log=print):
                                             steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
                                             player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
                                             never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
-                                            client_hook=early.played(o.client_hook), own_settings=o.own_settings, profile_id=o.profile_id,
+                                            client_hook=early.played(o.client_hook), rejoin=o.rejoin,
+                                            own_settings=o.own_settings, profile_id=o.profile_id,
                                             config_extra=o.config_extra), log)
 
 
@@ -789,7 +812,7 @@ def hot_join(o, log=print):
         if nonce:
             log(f'join: resuming the join of nonce {nonce}')
         try:
-            req_kw = {'nonce': nonce}
+            req_kw = {'nonce': nonce, 'over': o.over}
             if (o.start and not preassigned_start) or o.fresh:
                 req_kw.update(start=o.start, fresh=o.fresh)
             state = request(host, port, o.token, slot, o.wait, log, **req_kw)
@@ -828,7 +851,7 @@ def hot_join(o, log=print):
                                                 player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
                                                 never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
                                                 running=o.running, seed=seed,
-                                                client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
+                                                client_hook=o.client_hook, rejoin=o.rejoin, own_settings=o.own_settings, profile_id=o.profile_id,
                                                 config_extra=o.config_extra), log)
     except session.NotInPlace:
         give_up(host, port, o.token, o.slot, state, state_file, log)

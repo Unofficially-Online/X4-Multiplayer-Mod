@@ -136,6 +136,7 @@ static int pstamp_identities_same(void) {
 }
 /* path_release before the release: last step's signal is gone. */
 static void pstamp_before_release(void) {
+    tp_settle(); /* determinism/attention/traffic_rows.h: behind the step's orders, before every pass */
     pstamp_listed = pstamp_open = pstamp_recorded = 0;
     if (pstamp_mode && ppar_lists_event) {
         ResetEvent(ppar_lists_event);

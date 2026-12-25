@@ -229,12 +229,24 @@ static int pslot_hook_intact(void) {
 
 #include "players/slots/pilot_slots/seat/seat_settle.h"
 
+/* The throttles of the save, to the slots whose player is here: nobody is at the controls of a parked
+ * slot. */
+static void pslot_throttles(uint64_t take) {
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        if (pslot_start_throttled[k] && pilot_slot_enrolled(k, take) && !pilot_slot_dropped(k, take) &&
+            pslot_throttle_open(k, pslot_start_throttle[k])) {
+            InterlockedIncrement64(&pslot_start_throttles);
+        }
+        pslot_start_throttled[k] = 0;
+    }
+}
 static int pslot_seat_all(uint64_t take) {
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         if ((pslot_mask >> (k - 1) & 1u) && pilot_slot_enrolled(k, take) && !pslot_seat_start(k)) {
             return 0;
         }
     }
+    pslot_throttles(take);
     /* an absent slot's first store now, as the present ones' */
     for (unsigned k = 2; pslot_first_stores && k <= PILOT_SLOTS; k++) {
         pslot_slot *s = &pslots[k];
@@ -606,6 +618,8 @@ static int pslot_arm_using(unsigned mask) {
     pslot_leave_parent_id = pslot_leave_at_id = 0;
     pslot_unseat_kept = 0;
     pslot_absent_lost_mask = 0;
+    pslot_late_lost = 0;
+    memset(pslot_start_throttled, 0, sizeof(pslot_start_throttled));
     prat_reset();
     ppat_reset();
     pslot_armed = 1;
@@ -673,8 +687,8 @@ static int pslot_status(char *out, size_t capacity) {
             out, capacity,
             " slots=%s slots_why=%s slots_mask=%x hook=%d updates=%lld/%lld routes=%lld/%lld/%lld canonical_gone=%lld"
             " seat_live=%d:%lld:%lld first_stores=%d:%lld:%lld post=%d:%lld:%lld:%lld:%lld:%lld"
-            " seat_vector=%d:%lld bare=%lld start_posts=%lld made=%lld"
-            " seat_settle=%d/%lld/%lld/%lld",
+            " seat_vector=%d:%lld bare=%lld start_posts=%lld start_throttles=%lld made=%lld"
+            " seat_settle=%d/%lld/%lld/%lld late_lost=%lld",
             pslot_stage, pslot_why, pslot_mask, pslot_hook_installed, (long long)pslot_updates,
             (long long)pslot_hook_calls, (long long)pslot_route_hits[0], (long long)pslot_route_hits[1],
             (long long)pslot_route_hits[2], (long long)pslot_canonical_gone, pslot_seat_live_pose,
@@ -683,8 +697,9 @@ static int pslot_status(char *out, size_t capacity) {
             (long long)pslot_post_swaps, (long long)pslot_post_same, (long long)pslot_post_taken,
             (long long)pslot_post_unreadable, (long long)pslot_post_lost, pslot_vector_on,
             (long long)pslot_vector_restored, (long long)pilot_bare, (long long)pslot_start_posts,
-            (long long)pilot_slots_made, pslot_seat_settle, (long long)pslot_settled,
-            (long long)pslot_settle_restamped, (long long)pslot_settle_left);
+            (long long)pslot_start_throttles, (long long)pilot_slots_made, pslot_seat_settle,
+            (long long)pslot_settled,
+            (long long)pslot_settle_restamped, (long long)pslot_settle_left, (long long)pslot_late_lost);
     /* each slot's last resolve ("-" resolved, else where it stopped), then what a bare hull lacked */
     for (unsigned i = 0; n > 0 && (size_t)n < capacity && i < pilot_slot_count && i < PILOT_SLOTS; i++) {
         n += snprintf(out + n, capacity - (size_t)n, "%s%u:%s%s%s", i ? "," : " resolve=", i + 1,

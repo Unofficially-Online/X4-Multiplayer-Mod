@@ -82,6 +82,11 @@ the record carries them as actions):
   handler once for the ID, whatever this client registered. A stop takes the first abortable scene that is the slot's
   own or nobody's: another slot's abortable scenes are masked (+0x4ed) for the call, so player 2's Escape never ends
   player 1's scene. The UI's cinematic_camera_deactivated is raised on the key's own client only (0x9fbed0 -> stub).
+- A live stream's shots (25 Dec) are never masked. Their owner is who started the stream (mission_owners'
+  `mpp_camera_by`), and a client that joined during the stream does not know it: with the mask by owner that client
+  would end the shot at a key that leaves it running on the others. The mark is X4's own byte +0x4eb, written by the
+  constructor alone (READING), and all 37 shots of md/cinematiccamera.xml set it. Whose window shows the stream still
+  goes by the owner; only presenting clients record the keys, so another player's Escape does not reach the stream.
 
 ## Cinematic camera keys on GameClient::OnInputAction (0x163, 0x169)
 

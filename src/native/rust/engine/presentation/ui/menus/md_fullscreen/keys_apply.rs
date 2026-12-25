@@ -26,7 +26,9 @@ pub fn apply(id: i32) {
     } else if !c_api::has_key_handler() {
         return;
     }
-    // A stop takes the first abortable scene: not another slot's.
+    // A stop takes the first abortable scene: not another slot's. A live stream's shot (X4's cinematic mode) is never
+    // masked: a client that joined during the stream does not know who started it, and what a stop ends is every
+    // client's alike.
     if i64::from(id) == i64::from(input_action::proposed::STOP_CUTSCENE)
         || i64::from(id) == i64::from(input_action::proposed::MAP)
     {
@@ -36,6 +38,10 @@ pub fn apply(id: i32) {
                 || e.owner.get() == 0
                 || e.owner.get() == slot
                 || !listed(the_manager, cutscene_manager::CUTSCENES, scene_cutscene, e.id.get())
+                || scene_cutscene
+                    .offset(cutscene::CINEMATIC)
+                    .read::<u8>()
+                    .is_none_or(|cinematic| cinematic != 0)
                 || scene_cutscene
                     .offset(cutscene::ABORTABLE)
                     .read::<u8>()

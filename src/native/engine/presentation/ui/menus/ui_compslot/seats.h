@@ -39,6 +39,7 @@ static int uics_under(const unsigned char *component, const unsigned char *ship)
 static int uics_pilot_position(int *pilot) {
     return read_local(X4B(pnat_base, PSLOT_PILOT_POSITION), pilot, sizeof(*pilot));
 }
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
 /* Slot k's click is on a seat of its own ship while it walks: its sit-down (header, seat). Or on a seat of
  * another ship of its faction it stands in: a secondary post's (players/on_foot/pilot_foot_slots.h
  * pfslot_may_post), or the pilot's seat of a ship it may sit in (pfslot_may_sit: a ship it just claimed,
@@ -52,7 +53,8 @@ static const char *uics_seat_term_at(unsigned k, uint32_t klass, const unsigned 
         return "not_walking";
     }
     if (uics_under(component, pslots[k].ship)) {
-        return NULL;
+        /* theirs without a question (a lost one too), but not once they gave it to another player */
+        return uitrade_ship_given(k, pslots[k].ship) ? "owner" : NULL;
     }
     int pilot = 0;
     unsigned char *here = pfslot_ship_here(k);
@@ -96,15 +98,16 @@ static void uics_seat_note(const char *term, unsigned k, const unsigned char *co
     snprintf(uiguard_detail, sizeof(uiguard_detail), "seat/%s/pos%d.%d/here%llx/at%llx", term,
              uics_seen_position, pilot, (unsigned long long)here, (unsigned long long)at);
 }
-/* The seat is on a ship a slot 2..N has as its own (its controlled ship or its seat's). */
+/* The seat is on a ship a slot 2..N has as its own (its controlled ship or its seat's), not one they gave away. */
 static int uics_other_slot_seat(const unsigned char *component) {
     unsigned char *ship = component ? pfslot_ship_of((unsigned char *)component) : NULL;
     if (!ship) {
         return 0;
     }
     for (unsigned j = 2; j <= PILOT_SLOTS && j <= pilot_slot_count; j++) {
-        if ((pilot_slots[j - 1].resolved && pilot_slots[j - 1].object == ship) ||
-            (pslots[j].seated && pslots[j].ship == ship)) {
+        if (((pilot_slots[j - 1].resolved && pilot_slots[j - 1].object == ship) ||
+             (pslots[j].seated && pslots[j].ship == ship)) &&
+            !uitrade_ship_given(j, ship)) {
             return 1;
         }
     }

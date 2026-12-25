@@ -134,6 +134,12 @@ static int pfwhy_status(char *out, size_t capacity) {
     if (!any) {
         status_append_char(&row, '-');
     }
+    if (pfnobody_installed) { /* c_kept_nobody.h: triggers X4 found nobody at / held for a walking slot */
+        status_append_text(&row, " door_nobody=1/");
+        status_append_i64(&row, pfnobody_asks);
+        status_append_char(&row, '/');
+        status_append_i64(&row, pfnobody_held);
+    }
     int n = status_end(&row);
     if (pfentry_on && n > 0 && (size_t)n < capacity) {
         n += pfentry_status(out + n, capacity - (size_t)n);

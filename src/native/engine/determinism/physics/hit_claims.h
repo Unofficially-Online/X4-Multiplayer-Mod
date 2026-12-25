@@ -16,7 +16,8 @@
 /* Entry points (the callers are hit_native.h and its Lua part).
  *   input_mux_decode(blob, n, &sections, &why)   Lua gate.input_split: one blob into its sections
  *   input_mux_encode(&sections, out, capacity)   Lua gate.input_mux: the one canonical blob
- *   hit_payload_encode, hit_payload_decode       the proposal and the admission of a hits section
+ *   hit_payload_fit, hit_payload_encode          the proposal of a hits section: how many go in, and their bytes
+ *   hit_payload_decode                           its admission
  *   hit_stage(slot, claims, n, r, delay, k)      the admission: each claim staged for its apply tick
  *   hit_resolve(world, t, ...)                   slot 6 of every tick, every client: check and apply
  *   hit_reset()                                  arming

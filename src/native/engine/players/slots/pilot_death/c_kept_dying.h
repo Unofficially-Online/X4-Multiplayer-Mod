@@ -166,6 +166,21 @@ static int pdeath_off_seat(unsigned k, const unsigned char *controller) {
     }
     return pslots[k].seated && pslots[k].walking;
 }
+/* Walking slot k lets go of its parked ship and stays where it stands: a walker without a ship. 0 and nothing changed when
+ * it stands in that ship (C twin of dying.rs walks_on). */
+static int uics_under(const unsigned char *component,
+                      const unsigned char *ship); /* presentation/ui/menus/ui_compslot.h */
+static void pvehk_no_ship(unsigned k);            /* c_kept_airlock.h */
+static int pdeath_walks_on(unsigned k) {
+    pslot_slot *x = &pslots[k];
+    if (!x->walking || !x->ship || uics_under(pslot_at(x), x->ship) || !pslot_let_go(k)) {
+        return 0;
+    }
+    pvehk_no_ship(k);
+    pstk_slot_frames[k - 1].flight = 0;
+    pstk_slot_frames[k - 1].flight_known = 1;
+    return 1;
+}
 /* Its ship went while the slot was off its seat: the loss of an asset, not a death. */
 static int pdeath_lose(unsigned k, uint64_t tick) {
     pilot_slot *s = &pilot_slots[k - 1];
@@ -183,6 +198,12 @@ static int pdeath_lose(unsigned k, uint64_t tick) {
         pnat_ship = NULL;
         return 1;
     } /* X4's player walks on; pilot_resolve finds no ship each pass */
+    /* Slot k stands somewhere else: it walks on as X4's player does, unless its place goes in the same step. */
+    if (pdeath_walks_on(k) && !pslot_ship_dying(&pslots[k])) {
+        d->lost = 0;
+        pdeath_event("walkson", k);
+        return 1;
+    }
     /* Slot k: the walk in the seat room's frame ends before that room goes; then the seat's pointers. */
     pfslot_lose(k);
     if (!pfbody_release_slot(k)) {

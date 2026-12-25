@@ -17,6 +17,7 @@ assert(not (cfg.native_gate_player_identity_block_orders and cfg.native_gate_pla
 local P,why=K.validate(cfg.native_gate_player_identity_plan)
 assert(P,'invalid player identity plan: '..tostring(why))
 local canonical=K.canonical(P)
+local shipless=K.shipless(P,cfg.native_gate_late_slots)
 local ffi=require('ffi');local C=ffi.C
 if not pcall(ffi.typeof,'UniverseID') then ffi.cdef('typedef uint64_t UniverseID;') end
 local function cdef(name,def) if not pcall(function() return C[name] end) then pcall(ffi.cdef,def) end end
@@ -54,7 +55,7 @@ end
 local function resolve_saved(tick)
  local wanted,found,count={},{},0
  for _,row in ipairs(P.slots) do
-  if row.ship then wanted[row.ship]='ship' end
+  if row.ship and not row.none then wanted[row.ship]='ship' end
   if row.create and row.create.sector~='player' then wanted[row.create.sector]='sector' end
  end
  for _,r in ipairs(P.starts) do
@@ -155,7 +156,7 @@ local function slot_rows()
    left[k]=loading and not plays_in(k)
    if not (left[k] and kept[k]) then kept[k]=owner end
    text=text..'/'..kept[k]
-  else text=text..'/'..(left[k] and kept[k] or 'dead') end
+  else text=text..'/'..(row.none and 'none' or left[k] and kept[k] or 'dead') end
   rows[#rows+1]=text..'/'..row.faction
  end
  return table.concat(rows,',')
@@ -268,14 +269,21 @@ X4LAN_NATIVE_PLAYER_IDENTITY={
    setup_done=true
    local saved={};for k,row in ipairs(P.slots) do saved[k]=k..'/'..(row.ship or 'create') end
    log(string.format('PLAYER_IDENTITY SETUP tick=%d steps=%d slots=%s',tick,#steps,table.concat(saved,',')))
+   if shipless then log('PLAYER_IDENTITY SHIPLESS slot=1 tick='..tick) end
    return 'PIDENT_1:'..digest..':setup:'..table.concat(saved,',')
   end
   assert(setup_done,'player identity setup tick '..P.tick..' was not admitted')
   if tick<P.tick+K.FOLD_LAG then return 'PIDENT_1:'..digest..':applying' end
   if not ready then
-   local text,reason=K.results(steps,inbox)
-   assert(text,'player identity MD results: '..tostring(reason))
-   for k,row in ipairs(P.slots) do assert(ships[k],'player identity: created slot ship '..k..' not reported') end
+   local text,refused=K.results(steps,inbox)
+   assert(text,'player identity MD results: '..tostring(refused))
+   -- A step X4 did not take (a relation, an owner) is a part of one player's setup: it is said, and the game goes on. The
+   -- answers are in the hashed state (md_text), so one that differs between the PCs is a difference like any other.
+   for _,row in ipairs(refused) do
+    local step=steps[tonumber(row:match('^%d+'))]
+    log('PLAYER_IDENTITY FAULT step='..step.step..' slot='..step.slot..' answer='..row..' '..step.head)
+   end
+   for k,row in ipairs(P.slots) do assert(ships[k] or row.none,'player identity: created slot ship '..k..' not reported') end
    md_text=X4LAN_SHA256.digest(text)
    -- Start placements apply after the MD frame: each start ship must now be in its planned sector.
    for i,r in ipairs(P.starts) do

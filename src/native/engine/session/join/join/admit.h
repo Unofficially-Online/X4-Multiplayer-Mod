@@ -188,6 +188,41 @@ static void join_capture_noct(join_tables *t) {
     t->noct = r;
     t->nnoct = n;
 }
+/* The joiner, after the adoption: records of its own load the session has not (extra=, the first one's name). What they
+ * asked for is taken out again behind the first join's wait (nav_octree/hot_join.h noct_join_extras): the session misses
+ * it. */
+static void join_noct_extra(uint64_t tick, const noct_join_entry *e, uint32_t ne, uint32_t nh,
+                            const noct_join_hide *shown, uint32_t ns) {
+    uint64_t *named = calloc((size_t)ne + ns + 1u, sizeof(*named)), first = 0;
+    uint32_t n = 0;
+    unsigned klass = 0;
+    if (!named) {
+        return;
+    }
+    for (uint32_t i = 0; i < ne; i++) {
+        if (e[i].live && e[i].id) {
+            named[n++] = e[i].id * 2u + (e[i].flag & 1u);
+        }
+    }
+    for (uint32_t i = 0; i < ns; i++) {
+        if (shown[i].id) {
+            named[n++] = shown[i].id * 2u + (shown[i].flag & 1u);
+        }
+    }
+    const unsigned records = noct_record_count, extra = noct_join_extras(named, n, &first);
+    free(named);
+    char row[240];
+    const uint64_t name = first ? join_key(first >> 1, &klass) : 0;
+    const int length =
+            snprintf(row, sizeof(row),
+                     "[X4LAN] NATIVE_GATE JOIN_MODELS tick=%llu joiner=1 shown=%u entries=%u hidden=%u "
+                     "records=%u extra=%u first=%016llx klass=%u flag=%u\r\n",
+                     (unsigned long long)tick, ns, ne, nh, records, extra, (unsigned long long)name, klass,
+                     (unsigned)(first & 1u));
+    if (length > 0) {
+        crash_note_write(row, length < (int)sizeof(row) ? length : (int)sizeof(row) - 1);
+    }
+}
 static void join_admit_noct(const join_tables *s, const join_tables *mine) {
     if (s->version < 13 || !s->nnoct) {
         return;
@@ -239,17 +274,20 @@ static void join_admit_noct(const join_tables *s, const join_tables *mine) {
     }
     const uint64_t head[4] = {s->noct[0].a, s->noct[0].b, s->noct[0].c, s->noct[0].d};
     join_noct_adopted = noct_join_adopt(head, e, ne, h, nh, oe, oh, join_noct_counts);
-    free(e);
-    free(h);
     free(oe);
     free(oh);
     if (!ns) {
+        join_noct_extra(s->gate.tick, e, ne, nh, NULL, 0);
+        free(e);
+        free(h);
         return;
     }
     noct_join_hide *sh = calloc(ns, sizeof(*sh));
     void **os = calloc(ns, sizeof(void *));
     uint32_t js = 0;
     if (!sh || !os) {
+        free(e);
+        free(h);
         free(sh);
         free(os);
         return;
@@ -270,6 +308,9 @@ static void join_admit_noct(const join_tables *s, const join_tables *mine) {
     if (!noct_join_adopt_shown(sh, js, os)) {
         join_noct_adopted = 0;
     }
+    join_noct_extra(s->gate.tick, e, ne, nh, sh, js);
+    free(e);
+    free(h);
     free(sh);
     free(os);
 }
@@ -467,6 +508,7 @@ static int join_admit(void) {
         *(double *)(X4P(GAME_RVA)) = want;
         *(double *)(X4P(REAL_RVA)) = want_real;
         join_rx.clock_fixed = 1;
+        tow_tick(); /* noted before the correction: solver_init/tow_state.h */
     }
     /* The joiner has no SAVE_AT: its baseline is now, every patch being this boot's own modules', and the
      * file pins check the build. A failed baseline refuses. */
@@ -526,7 +568,9 @@ static int join_admit(void) {
     }
     join_pilots_rows(join_rx.t.gate.tick); /* read only, for the log */
     join_avoidance_forget(join_rx.t.gate.tick); /* the players' ships, as the session after T */
+    join_effects_forget(join_rx.t.gate.tick);   /* the effects that may come, as the session after T */
     join_parts_order(join_rx.t.gate.tick);      /* the parts of every shape, as the session after T */
+    join_steer_in_rows(join_rx.t.gate.tick);    /* read only, for the log */
     {
         int64_t c = join_pord_walk(join_pord_on, join_pord_vt, join_pord_vtn);
         join_pord_count = c < 0 ? (uint64_t)-1 : (uint64_t)c;
@@ -538,6 +582,7 @@ static int join_admit(void) {
         mt_hold(&mt_traffic);
         ++mt_quiet_holds;
     }
+    x4v3r_joined(join_rx.t.gate.tick); /* as the session after T */
     join_rx.based = 1;
     join_rx.skip_dt = 1;
     join_t1_arm(join_rx.t.gate.tick);

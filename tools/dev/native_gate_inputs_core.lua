@@ -28,7 +28,9 @@ K.TAG,K.VERSION=0x4d,1
 K.MAX_BYTES=240                 -- INPUT_MUX_MAX; the wire carries 480 hex per slot and tick
 K.MAX_HEX=2*K.MAX_BYTES
 K.PILOT_BYTES,K.PILOT_VERSION=28,1
-K.HIT_BYTES,K.HIT_VERSION,K.HITS_MAX,K.HIT_WINDOW=26,1,8,8
+K.HITS_MAX,K.HIT_WINDOW=14,24
+K.HIT_LOT_VERSION,K.HIT_LOT_HEAD,K.HIT_LOT_TARGET,K.HIT_LOT_CLAIM,K.HIT_LOT_SPREAD=2,4,8,16,31
+K.HIT_BYTES,K.HIT_VERSION,K.HITS_OLD_MAX=26,1,8   -- the first form of a claim, read only
 K.INCOMING,K.OUTGOING=1,2
 K.KIND={pilot=0x01,chat=0x43,hits=0x48,ids=0x49,join=0x4a,navmesh=0x4e,octree=0x4f,orders=0x50,stock=0x53,ui=0x55,save=0x56,ffi=0x58,hybrid=0x59,mapview=0x5a}
 K.SECTIONS={'pilot','chat','hits','ids','join','navmesh','octree','orders','stock','ui','save','ffi','hybrid','mapview'}   -- wire order (ascending kind)
@@ -192,14 +194,32 @@ function K.size(sections)
  return 2+2*count+bytes
 end
 
--- Hit claim v1 payload (hit_payload_encode/decode): count u8 1..8, then 26-byte claims, little endian:
--- version<<4|kind, flags 0, observe16, projectile key u64, target portable ID u64, point 3 x int16
--- (1/8 m in the target frame, -32768 invalid). IDs are 16-hex big-endian strings in Lua.
+-- Hits payload (hit_payload_encode/decode), a lot, little endian: count u8 1..14, 2<<4|targets, the oldest claim's
+-- observe16, the targets' portable IDs u64 each once in the order in which the claims name them, then 16-byte claims: ticks
+-- after the oldest (5 bits), which target (4 bits), 1 bit for outgoing; projectile key u64; point 3 x int16 (1/8 m in the
+-- target frame, -32768 invalid). The first form, read only: count u8 1..8, then 26-byte claims: 1<<4|kind, flags 0,
+-- observe16, projectile key, target, point. IDs are 16-hex big-endian strings in Lua.
 local function le(hex16) local out={};for i=8,1,-1 do out[#out+1]=hex16:sub(2*i-1,2*i) end;return table.concat(out) end
 local function u16le(v) return string.format('%02x%02x',v%256,math.floor(v/256)) end
+-- The targets of the first claims that go into `room` bytes together, which one each claim names, the ticks from the first
+-- claim to the oldest (0 or less) and how many claims these are.
+local function hits_gather(claims,room)
+ local targets,known,which,oldest,newest,count={},{},{},0,0,0
+ for i=1,math.min(#claims,K.HITS_MAX) do
+  local c=claims[i]
+  local at=(c.observe16-claims[1].observe16)%65536;if at>=32768 then at=at-65536 end
+  local from,last=math.min(oldest,at),math.max(newest,at)
+  local named=#targets+(known[c.target] and 0 or 1)
+  if last-from>K.HIT_LOT_SPREAD or K.HIT_LOT_HEAD+named*K.HIT_LOT_TARGET+i*K.HIT_LOT_CLAIM>room then break end
+  if not known[c.target] then targets[named]=c.target;known[c.target]=named end
+  which[i],oldest,newest,count=known[c.target],from,last,i
+ end
+ return targets,which,oldest,count
+end
+function K.hits_fit(claims,room) return (select(4,hits_gather(claims,room))) end
 function K.hits_encode(claims)
  if type(claims)~='table' or #claims<1 or #claims>K.HITS_MAX then return nil,'count' end
- local parts,seen={string.format('%02x',#claims)},{}
+ local parts,seen,points={},{},{}
  for _,c in ipairs(claims) do
   if c.kind~=K.INCOMING and c.kind~=K.OUTGOING then return nil,'claim' end
   if not integer(c.observe16,0,65535) then return nil,'claim' end
@@ -213,15 +233,58 @@ function K.hits_encode(claims)
    if not integer(p[i],-32767,32767) then return nil,'point' end
    point[i]=u16le(p[i]<0 and p[i]+65536 or p[i])
   end
-  parts[#parts+1]=string.format('%02x00',K.HIT_VERSION*16+c.kind)..u16le(c.observe16)..le(c.projectile)..le(c.target)..table.concat(point)
+  points[#points+1]=table.concat(point)
+ end
+ local targets,which,oldest,count=hits_gather(claims,K.MAX_BYTES-4)
+ if count<#claims then return nil,'room' end
+ local first=(claims[1].observe16+oldest)%65536
+ parts[1]=string.format('%02x%02x',count,K.HIT_LOT_VERSION*16+#targets)..u16le(first)
+ for _,target in ipairs(targets) do parts[#parts+1]=le(target) end
+ for i,c in ipairs(claims) do
+  parts[#parts+1]=u16le((c.observe16-first)%65536+32*(which[i]-1)+(c.kind==K.OUTGOING and 512 or 0))..le(c.projectile)..points[i]
  end
  return table.concat(parts)
+end
+local function hits_lot_decode(hex,n,count)
+ local named=byte(hex,2)%16
+ if n<K.HIT_LOT_HEAD or count>K.HITS_MAX or named<1 or named>count or n~=K.HIT_LOT_HEAD+named*K.HIT_LOT_TARGET+count*K.HIT_LOT_CLAIM then return nil,'length' end
+ local function u16(j) return byte(hex,j)+256*byte(hex,j+1) end
+ local function id(j) return le(hex:sub(2*j-1,2*(j+7))) end
+ local first,targets,claims,has,seen,named_so_far,oldest=u16(3),{},{},{},{},0,K.HIT_LOT_SPREAD
+ for k=1,named do
+  local target=id(5+(k-1)*K.HIT_LOT_TARGET)
+  if target==K.ZERO then return nil,'identity' end
+  if has[target] then return nil,'claim' end
+  targets[k],has[target]=target,true
+ end
+ for i=1,count do
+  local at=1+K.HIT_LOT_HEAD+named*K.HIT_LOT_TARGET+(i-1)*K.HIT_LOT_CLAIM
+  local word=u16(at)
+  local after,which=word%32,math.floor(word/32)%16
+  if word>=1024 or which>named_so_far or which>=named then return nil,'claim' end
+  if which==named_so_far then named_so_far=named_so_far+1 end
+  oldest=math.min(oldest,after)
+  local c={kind=word>=512 and K.OUTGOING or K.INCOMING,observe16=(first+after)%65536,projectile=id(at+2),target=targets[which+1],point={}}
+  for k=1,3 do
+   local v=u16(at+10+2*(k-1))
+   if v==32768 then return nil,'point' end
+   c.point[k]=v>=32768 and v-65536 or v
+  end
+  if c.projectile==K.ZERO then return nil,'identity' end
+  if seen[c.projectile] then return nil,'duplicate' end
+  seen[c.projectile]=true
+  claims[i]=c
+ end
+ if named_so_far<named or oldest>0 then return nil,'claim' end
+ return claims
 end
 function K.hits_decode(hex)
  if not hex_ok(hex) then return nil,'encoding' end
  local n=#hex/2
  local count=n>=1 and byte(hex,1) or 0
- if n<1 or count==0 or count>K.HITS_MAX or n~=1+count*K.HIT_BYTES then return nil,'length' end
+ if n<2 or count==0 then return nil,'length' end
+ if math.floor(byte(hex,2)/16)==K.HIT_LOT_VERSION then return hits_lot_decode(hex,n,count) end
+ if count>K.HITS_OLD_MAX or n~=1+count*K.HIT_BYTES then return nil,'length' end
  local claims,seen={},{}
  for i=1,count do
   local at=2+(i-1)*K.HIT_BYTES
@@ -433,7 +496,7 @@ function K.hit_carrier(p)
   for _,c in ipairs((script[own] or {})[tick] or {}) do
    queue[#queue+1]={kind=c.kind,observe16=(tick-(c.back or 0))%65536,projectile=c.projectile,target=c.target,point=c.point}
   end
-  local fit=math.min(K.HITS_MAX,#queue,math.floor(((budget or K.MAX_HEX)/2-1)/K.HIT_BYTES))
+  local fit=K.hits_fit(queue,math.min(math.floor((budget or K.MAX_HEX)/2),K.MAX_BYTES-4))
   if fit<1 then return nil end
   local take={}
   for i=1,fit do take[i]=queue[i] end

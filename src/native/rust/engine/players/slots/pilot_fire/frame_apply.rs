@@ -17,6 +17,45 @@ fn fail(stage: &'static core::ffi::CStr) -> bool {
     false
 }
 
+/// The ship slot `slot` (1-based) flew last and has left, with another player at its controls now: its guns are that
+/// player's. Asked of players 2..N alone: X4's one player is refused such a ship, unless it was given to them. And a ship
+/// given to another player is not the slot's any more whoever sits in it, an AI captain too (pfire_flown_by_other).
+fn flown_by_other(slot: u32) -> bool {
+    let ship = c_api::slot_object(c_api::slot_at(slot - 1));
+    c_api::ship_given(slot, ship)
+        || !c_api::at_helm(slot, ship)
+            && (2..=c_api::slot_count()).any(|k| k != slot && c_api::at_helm(k, ship))
+}
+
+/// Before anybody leases: every slot whose last ship another player flies now lets its guns and launchers go. Two
+/// leases of one gun: the later slot's trigger is written over the earlier one's, and the first lease found gives the
+/// aim. False: the session stops (pfire_yield).
+fn yield_flown(tick: u64) -> bool {
+    if tick < c_api::pilot_start() {
+        return true;
+    }
+    for i in 0..c_api::slot_count() {
+        let (f, launchers) = (&STATE.slots[i as usize], STATE.missiles[i as usize].count.get());
+        let slot = i + 1;
+        if f.leased.get() == 0 && launchers == 0 || !flown_by_other(slot) {
+            continue;
+        }
+        let s = c_api::slot_at(i);
+        if launchers != 0 && both() {
+            missiles_apply::launchers_tick(s, slot, 0);
+        } else if launchers != 0 {
+            missiles_apply::tick(s, slot, tick, true);
+        }
+        if !end(s, f, slot) {
+            return false;
+        }
+        f.leased.set(0);
+        f.count.set(0);
+        STATE.counts.yielded.bump();
+    }
+    true
+}
+
 /// One slot's step (`i` 0-based); false: the session stops.
 fn slot_step(i: usize, tick: u64) -> bool {
     let s = c_api::slot_at(i as u32);
@@ -27,6 +66,9 @@ fn slot_step(i: usize, tick: u64) -> bool {
             missiles_apply::launchers_tick(s, slot, 0); // its launchers stop once
         }
         return true; // absent: its guns stay its AI's
+    }
+    if flown_by_other(slot) {
+        return true; // on foot, its last ship another player's now
     }
     if (STATE.stock_mask.get() >> i) & 1 != 0 {
         return true; // test: a stock reference, X4's own controllers
@@ -86,6 +128,9 @@ pub fn before_release() -> bool {
     let tick = c_api::issued();
     if c_api::pilot_frame_tick() != tick {
         return fail(c"frame");
+    }
+    if !yield_flown(tick) {
+        return false;
     }
     let mut i = 0;
     while i < c_api::slot_count() as usize {

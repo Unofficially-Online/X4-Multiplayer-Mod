@@ -44,6 +44,11 @@ static unsigned hit_stage(unsigned slot, const hit_claim *claims, unsigned count
     }
     return staged;
 }
+/* Ticks an incoming claim waited for room in its owner's input before it was sealed. */
+static unsigned hit_waited(const hit_staged *s, unsigned lookahead) {
+    const uint64_t behind = s->apply - s->observe, sent = 1 + (uint64_t)lookahead;
+    return s->claim.kind == HIT_INCOMING && behind > sent ? (unsigned)(behind - sent) : 0;
+}
 static int hit_was_consumed(uint64_t key) {
     for (unsigned i = 0; i < hit_consumed_count; i++) {
         if (hit_consumed[i] == key) {

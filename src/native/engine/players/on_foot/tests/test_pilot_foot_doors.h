@@ -152,6 +152,46 @@ static void test_pilot_foot_door_why(void) {
     pfwhy_reset();
     stats.issued = issued;
 }
+/* c_kept_nobody.h's stub, jumped to from a frame like the pass's: rdi the component, rbx its trigger, the
+ * moved instruction's word at [rbp+0x90]. A no comes back with that word, a yes goes on at the other place. */
+static int test_pfnobody_yes;
+static void *test_pfnobody_got[3];
+static uint64_t test_pfnobody_answer(void *unused, void *nobody, void *component, void *trigger) {
+    (void)unused;
+    test_pfnobody_got[0] = nobody;
+    test_pfnobody_got[1] = component;
+    test_pfnobody_got[2] = trigger;
+    return test_pfnobody_yes ? 1u : 0xab00u; /* the low byte alone is the answer */
+}
+static void test_pilot_foot_door_nobody(void) {
+    /* push rbx, rdi, rbp; sub rsp,0x20; mov rdi,rcx; mov rbx,rdx; lea rbp,[r8-0x90]; jmp [stub]; then at +0x22
+     * the way back (rax as the moved instruction left it) and at +0x2a the yes (1) */
+    static const unsigned char head[0x1a] = {0x53, 0x57, 0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89,
+                                             0xcf, 0x48, 0x89, 0xd3, 0x49, 0x8d, 0xa8, 0x70, 0xff,
+                                             0xff, 0xff, 0xff, 0x25, 0,    0,    0,    0};
+    static const unsigned char tail[] = {0x48, 0x83, 0xc4, 0x20, 0x5d, 0x5f, 0x5b, 0xc3, 0xb8, 1,   0,
+                                         0,    0,    0x48, 0x83, 0xc4, 0x20, 0x5d, 0x5f, 0x5b, 0xc3};
+    unsigned char *const page = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    unsigned char *const stub = page + 0x100;
+    const uint64_t word = 0x77;
+    unsigned char component[8], trigger[8];
+    assert(page);
+    memcpy(page, head, sizeof(head));
+    memcpy(page + 0x1a, &stub, 8);
+    memcpy(page + 0x22, tail, sizeof(tail));
+    pfnobody_stub(stub, (void *)test_pfnobody_answer, page + 0x22, page + 0x2a);
+    FlushInstructionCache(GetCurrentProcess(), page, 4096);
+    uint64_t (*const pass)(void *, void *, const uint64_t *) =
+            (uint64_t (*)(void *, void *, const uint64_t *))(void *)page;
+    test_pfnobody_got[0] = page;
+    test_pfnobody_yes = 0;
+    assert(pass(component, trigger, &word) == 0x77);
+    assert(!test_pfnobody_got[0] && test_pfnobody_got[1] == component && test_pfnobody_got[2] == trigger);
+    test_pfnobody_yes = 1;
+    assert(pass(component, trigger, &word) == 1);
+    VirtualFree(page, 0, MEM_RELEASE);
+    puts("pilot foot doors: a trigger X4 found nobody at is asked once more, for the walking slots PASS");
+}
 static void test_pilot_foot_doors(void) {
     const int was = pfdoor_installed;
     const pfdoor_present_fn native = pfdoor_native;
@@ -245,6 +285,24 @@ static void test_pilot_foot_doors(void) {
         /* NULL component fails open */
         pfdoor_installed = 1;
         assert(pfdoor_present(NULL, npc, NULL, box) == 0x1201u);
+    }
+    /* Nobody in X4's lists (c_kept_nobody.h): X4's test is not run, the walking slots are asked. */
+    {
+        const LONG64 asks = pfnobody_asks, held = pfnobody_held;
+        pfdoor_installed = 1;
+        stats.issued = 505;
+        test_pfdoor_walking = 1u << 2;
+        test_pfdoor_at = test_pfdoor_players[2];
+        test_pfdoor_calls = 0;
+        assert(pfnobody_ask(NULL, NULL, door, box) == 1 && test_pfdoor_calls == 1);
+        stats.issued = 506;
+        test_pfdoor_walking = 0;
+        test_pfdoor_calls = 0;
+        assert(!pfnobody_ask(NULL, NULL, door, box) && !test_pfdoor_calls);
+        assert(pfnobody_asks == asks + 2 && pfnobody_held == held + 1);
+        pfnobody_asks = asks;
+        pfnobody_held = held;
+        test_pilot_foot_door_nobody();
     }
     /* X4's cylinder: inside the half sizes, within the radius across (outside the box), the height
      * up and down */
@@ -547,6 +605,16 @@ static void test_pilot_foot_doors_native_image(const char *path) {
     static const unsigned calls[4] = {0x73a4feu, 0x73a5e0u, 0x73a7f3u, 0x73a89cu};
     for (unsigned i = 0; i < 4; i++) {
         test_pflock_call(mapped, calls[i], PFDOOR_PRESENT);
+    }
+    /* Where the pass comes when its lists held nobody, the instruction behind it (an open door closes) and
+     * X4's own yes (c_kept_nobody.h). */
+    {
+        static const unsigned char back[5] = {0x83, 0x7b, 0x10, 2, 0x75}, yes[4] = {0x41, 0xb5, 1, 0xe9};
+        assert(!memcmp(X4B(mapped, PFNOBODY_SITE), pfnobody_head, sizeof(pfnobody_head)));
+        assert(((PFNOBODY_SITE + 4u) & ~15u) == (PFNOBODY_SITE & ~15u));
+        assert(PFNOBODY_SITE + sizeof(pfnobody_head) == PFNOBODY_BACK);
+        assert(!memcmp(X4B(mapped, PFNOBODY_BACK), back, sizeof(back)));
+        assert(!memcmp(X4B(mapped, PFNOBODY_YES), yes, sizeof(yes)));
     }
     /* The update refreshes the memory before invoking the door pass. */
     {

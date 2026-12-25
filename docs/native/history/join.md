@@ -383,6 +383,15 @@ of T refreshes every body from the poses of T; after T every holder's due goes o
 refreshes every body at its admission with the thread time at T's. A real run joined with no digest mismatch where every
 run before parted at T+1. On 5 Dec a playing joiner learned to hold the shapes of a later join's T as well.
 
+On 25 Dec the session learned to force as well. In every late join of a battle looked at, the big ships' shapes had the
+same parts at T with some of them elsewhere (JOIN_PARTS), and a carrier's first parts stood alike on the host in games of
+different T and differently on every joiner. X4's own refresh passes over a part whose hull is one with its ship's
+(component slot 0x1310, unless the node it hangs on is animated) and over one that neither moves (slot 0x1420) nor has an
+animated node (0xc6560); such a part keeps the place it had when the body was made. The third argument of 0xc2c00 passes
+over none, and only the joiner gave it. Now every client does, after T, before the bodies are captured. No package
+changes. Seen in a hit of step T+1 of 50.659 in the session and 50.645 on the joiner; that this is the cause of it is not
+shown.
+
 ## The admission's other carries (9 Nov)
 
 - MD muted for the load's NPC created events (a join default): a load raises one for every loaded NPC and MD heard
@@ -636,8 +645,15 @@ an island of their own, and eight capital and large ships another.
   MEASURED: the eight crossings kept in attn_high are parts of two of the four ships. The effect of the wrong part (a
   shot that meets the shield's shape on one client, the hull on the others) is READ, not seen.
 
-Rows for the next one: JOIN_PAIR, JOIN_SHAPE, JOIN_PILOT, JOIN_AVOIDANCE, JOIN_PARTS (join/pairs.h, avoidance.h,
-parts.h); native_gate_physics_trace with _saved and _children shows every body, part and touch of a step.
+Rows for the next one: JOIN_STEER_IN (join/steer_in.h, 25 Dec: what every steered ship steers by at T, a hash per group;
+the first group that is not equal names what the join left out; the same again after T+1, where a behaviour X4 made
+anew in that step shows), JOIN_PAIR, JOIN_SHAPE, JOIN_PILOT, JOIN_AVOIDANCE,
+JOIN_PARTS (join/pairs.h, avoidance.h, parts.h; 25 Dec: JOIN_PARTS_SHAPE names the shapes whose parts stand elsewhere
+at T, JOIN_PARTS_POSE has the places and turns of a big ship's parts); native_gate_physics_trace with _saved and _children shows every body, part and touch of a step.
+
+25 Dec, two joins into a battle: in step for 35 and 236 steps, then one ship flew otherwise at the joiner, with every
+JOIN_STEER_IN group and every obstacle list equal at T and T+1. X4MP_JOIN_LOOK=n (join/look.h, off when not set, read
+only) writes those rows, the ships' waiting scripts and the obstacle octrees shown for n steps behind T, on every client.
 
 ## 24 Dec: a third player joins while two are apart (Dynamic Sector Loading on)
 
@@ -687,3 +703,68 @@ a normal round (`netlobby.second_used`) does not reach it, a joiner has no commo
 removes the file before a kept X4 gets the next join's config, and the launcher marks it `used` once the joined game plays: a
 loaded game's interface still takes it, at every reload of the interface; at the start menu a used one starts nothing, and the
 probe asks for the launcher's menu word there (`X4LAN_AGAIN_ARM_AT`), as after a normal round.
+
+## 2026-12-24: effects that come once in a while (join/effects.h)
+MEASURED in a late join into a fight (T 1,808): in the first step the joiner made 28 effect objects and the session 19;
+one shot hit a ship in that step. In a join in quiet space both made the same. (The five object numbers this join ended
+for had another cause: the next section.)
+READING: X4's effect manager holds an effect back whose definition has a `timeout`, by object, until a game time
+(SpawnEffect 0xd73e00, a map at manager +0x10); the manager is made anew at every load, no save has the times. In the
+game's data nine definitions have one, all flashes of shields, 2.9 s. The rows of a game that name the effects were
+still missing when this was written. The ship X4's own player is in has such a time too, for its effect of high speed
+(U::Object +0x3c0, Move 0x6ccf90): found by reading, a join with player 1 in travel mode.
+
+Every client ends these times after step T, the joiner in its admission; nothing goes into the package. Row JOIN_EFFECTS.
+Not covered: the time a region that does damage keeps for the flashes in the cockpit (+0x1120, 0xee1a50). Not played yet.
+
+## 2026-12-24: the scripts X4's save runs (join/cues.h)
+MEASURED: two late joins (T 1,808 and 1,970) ended at T+1 for the check alone. The joiner's next object number stood
+five higher than the host's; in nine others it was the same. In the second one the host's row of T+1 has five objects made
+on the gate's own thread, which made none in 10,248 other steps, and after T+1 both had the same number again; all script
+rows, bodies and the world's sum were equal. The gate's thread runs the join's boundary and in it the save.
+READING: GameClass::Save (0x9f0dd0) runs the mission scripts' scheduler (0x1121f80) before it writes and applies every
+state that waits (kind 3 of its heap, Cue_ApplyPendingState 0x111e0a0), in a loop (0x9f1441) until none is left. A cue that
+starts there takes numbers. The check of T+1 told the number read at the end of T, before the save; the package holds the
+one after it. With three players it is no false alarm: only one client saves, and the third starts the same cues in T+1,
+among that step's other objects.
+
+Every playing client now runs that loop at the boundary after T, before the queued Path orders and every busy test, and
+reads the number again; the save finds nothing left. Rows JOIN_CUES and, should X4's save still make objects,
+JOIN_CUES_SAVE. A periodic save has always run the loop on every client in the same step. The objects stand in the session's
+RUNTIME_IDS_ROW of T+1 and not in the joiner's, so count, seq and sum of that one row differ where cues > 0. As in every
+save, a state applied so runs outside the frame of the cue's owner (mission_owners): OPEN for missions of players 2 to 8.
+The native Linux gate has its own boundary (engine/linux/gate_join.h) and does not have this. Not played yet.
+
+## 2026-12-24: the traffic ships X4 keeps for use again (join/spare_ships.h)
+MEASURED in a late join at T 1,820, player 1 docked at a busy station since 36 steps: in T+1 the session had 33 small ships
+(132 objects) that the joiner had not, by every count of the admission (`left_out=116`, 33 missing in a dozen sections). All
+33 flew again in the station's zone five steps later, with their old identities. The same join with player 1 still on the
+way was equal in T+1.
+READING: a traffic ship that leaves goes into a tree for use again (docs/native/history/ui_holds.md): a hold, no parent.
+Without a parent it is in no save. The quiet window of 26 Nov puts every ship near a player there at T-6, and a ship that
+left at any time before may lie there too; the traffic of T+3 takes them out in the session and builds new ones at the
+joiner. The game's own end for such a ship is the one it uses for every object that lost its parent (0x3e5680, 0x3d7010):
+the last hold given back, a KillEvent 'removed' in the next step.
+
+Every playing client now ends the ships in the tree at the boundaries from T-6 to T-1, by runtime ID, and clears the tree
+once all are dead. Row JOIN_SPARE at T, left=0 held=0. Nothing goes into the package. The native Linux gate has its own
+boundary (engine/linux/gate_join.h) and does not have this. Not played yet.
+
+## 2026-12-25: nobody walks on over a join (join/crowd_hold.h)
+MEASURED in one late join of a new game (T 3,830, ten people in five rooms): the crowds were put back at T+12 with the same
+people in the same order on both PCs, all was equal to T+16, and in T+17 the session alone made the six objects of a walk
+that ends (the cue of NPCWalkFinishedEvent). At the joiner that person walked on.
+READING (X4 9.00). X4's step of a walking person (0x6c2bd0) ends the walk of somebody who began more than 5 s ago and has not
+moved for 0.1 s, unless an animation of a turn is on its way; the twelve steps of the hold are 0.4 s, so every older walk
+looks stuck behind it. The walk's own ways to an end (0x5732d0) tell the script only when a way was asked for (+0x8a), a byte
+the save leaves out. The person's animation, which the step asks for its place, is in no save either: the join carries which
+one it is, not how far. Which of these words was the unlike one in that game is NOT known.
+
+Now every walk ends with the hold, on every client in the same step and in one order: when a person is back in the crowd,
+`+0x8a` is set and X4's own call (the person's vtable, slot +0x1d40, as 0x5732d0 calls it: U::NPC and the other people have
+one each; tell, with the pose of the walk's end) posts the event that puts them at their
+place and tells the script. So none of those words outlives a join. What it costs: crew who walk near a player at a join are
+at the end of their way at once. Row JOIN_CROWD out=0 has `ended=`, the same on every PC; 0 = nobody walked, nothing shown.
+Not covered: a player on foot, a player's stand-in figure (its own cue sets it), walks in rooms without a crowd (they stand
+still on every client). C only; the native Linux gate has its own boundary and does not have this.
+C test with a played crowd. NOT PLAYED.

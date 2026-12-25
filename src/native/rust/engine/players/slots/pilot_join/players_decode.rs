@@ -1,10 +1,9 @@
 //! The joiner's side of pilot_players: the session's text parsed into each slot's received IDs.
 use x4::CText;
-use x4::data;
 
 use super::c_api;
 use super::state::{IDS_MAX_U32, STATE};
-use super::types::{SLOTS, STEPS, SlotReceived};
+use super::types::{SLOTS, STEP_CONSTRUCT, STEP_SEAT, STEPS, SlotReceived};
 
 /// `text` advanced by C's `text += used` (a `used` past the text's 0 is C reading beyond it: a panic here).
 fn advance(text: &[u8], used: i32) -> &[u8] {
@@ -19,7 +18,7 @@ fn refuse(why: &'static core::ffi::CStr) -> i32 {
 }
 
 /// pilot_players (pjoin_state's text) parsed into the received table: 1 parsed, 0 refused (pjoin_resume_why). The
-/// IDs listed must be the construct and seat ranges' slots, in allocation order (pjoin_parse_players).
+/// construct's and the seat's ranges must be the whole list of IDs, one behind the other (pjoin_parse_players).
 pub fn parse(text: Option<&[u8]>) -> i32 {
     let mut mask: u32 = 0;
     let mut used: i32 = 0;
@@ -94,20 +93,8 @@ fn slot_parse(
             *text = &text[1..];
         }
     }
-    // Every slot of the construct and seat ranges, in order (the slot part of each ID).
-    let mut want: u32 = 0;
-    for step in 0..2 {
-        let mut slot = r.range[step][0];
-        while slot < r.range[step][1] {
-            if want >= r.n || (r.ids[want as usize] & u64::from(data::universe_id::INDEX_MASK)) as u32 != slot
-            {
-                return Err(c"players_order");
-            }
-            want += 1;
-            slot += 1;
-        }
-    }
-    if want != r.n || r.n == 0 {
+    let ([first, construct], [seat, end]) = (r.range[STEP_CONSTRUCT], r.range[STEP_SEAT]);
+    if first != 0 || seat != construct || seat > end || end != r.n || r.n == 0 {
         return Err(c"players_count");
     }
     r.listed = 1;

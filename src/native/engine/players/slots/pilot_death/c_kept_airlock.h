@@ -127,9 +127,8 @@ static int pvehk_seat_as(unsigned k, uint64_t runtime, const char *event, int st
 static int pvehk_seat(unsigned k, uint64_t runtime, const char *event) {
     return pvehk_seat_as(k, runtime, event, 0);
 }
-/* Slot k, alive and off any seat, placed on foot in `room` without claiming pilot_slots[k - 1] or
- * assigning pslots[k].ship (keeps host ship ownership and pilot-seat locks intact). */
-static int pvehk_seat_room(unsigned k, unsigned char *room, const char *event) {
+/* pilot_slots[k - 1] names no ship: the slot is alive and on foot without one. */
+static void pvehk_no_ship(unsigned k) {
     pilot_slot *s = &pilot_slots[k - 1];
     if (pfire_armed) {
         (void)pfire_end(s, &pfire_slots[k - 1], k);
@@ -144,6 +143,11 @@ static int pvehk_seat_room(unsigned k, unsigned char *room, const char *event) {
     s->player = 0;
     s->dead = 0;
     s->seen = 0;
+}
+/* Slot k, alive and off any seat, placed on foot in `room` without claiming pilot_slots[k - 1] or
+ * assigning pslots[k].ship (keeps host ship ownership and pilot-seat locks intact). */
+static int pvehk_seat_room(unsigned k, unsigned char *room, const char *event) {
+    pvehk_no_ship(k);
     pstk_slot_frames[k - 1].flight = 0;
     pstk_slot_frames[k - 1].flight_known = 1;
     if (!pslot_seat_room(k, room)) {

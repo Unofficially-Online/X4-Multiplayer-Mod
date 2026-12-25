@@ -1,9 +1,10 @@
 //! A look at every zone's traffic network, just before X4 writes a save.
 //!
-//! A zone has a container for its traffic, and the container the address of its first network. In a player's game X4
-//! fell while it wrote a periodic save: that address was one too low, in a zone far from everybody. Nothing had asked
-//! for it until the save asked every zone. One too low is what a count leaves that is taken down once too often in
-//! memory that has got another owner. The likely maker is cured (the zone of players 2 to 8 was held uncounted).
+//! A zone has a container for its traffic, and the container the addresses of its networks: the first one's and a row
+//! of further ones. In a player's game X4 fell while it wrote a periodic save: the first address was one too low, in a
+//! zone far from everybody. Nothing had asked for it until the save asked every zone. One too low is what a count leaves
+//! that is taken down once too often in memory that has got another owner. The likely maker is cured (the zone of
+//! players 2 to 8 was held uncounted).
 //!
 //! The look puts right what is certain: an uneven address with the network's own function table one byte further on.
 //! Any other word that is no network stays as it is and is counted. The save is written either way: it makes events
@@ -22,7 +23,10 @@ static MENDED: AtomicU32 = AtomicU32::new(0);
 /// See `MENDED`.
 static MENDED_LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-/// What a container has for its first network.
+/// Further networks of one container looked at, at most: a count beyond it is no count.
+const FURTHER_MAX: u64 = 4096;
+
+/// What a container has at the place of a network's address.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Word {
     /// Nothing.
@@ -35,10 +39,24 @@ enum Word {
     Other,
 }
 
-/// Looks at the first network of `container` and puts its address right when it is one too low. `table`: the function
-/// table of a network.
-fn mend(container: Address, table: usize) -> Word {
-    let place = container.offset(zone_traffic_container::proposed::FIRST_OBJECT);
+/// The places where `container` keeps its networks' addresses, as X4's save goes through them (0x830bb0): the first
+/// one's, then the further ones', in the container itself up to a hundred, else in a row of their own.
+fn places(container: Address) -> impl Iterator<Item = Address> {
+    use zone_traffic_container::proposed::{
+        FIRST_OBJECT, OBJECTS, OBJECTS_CAPACITY, OBJECTS_COUNT, OBJECTS_INLINE_CAPACITY,
+    };
+    let word = |at: usize| container.offset(at).read::<u64>().unwrap_or(0);
+    let inside = word(OBJECTS_CAPACITY) == u64::from(OBJECTS_INLINE_CAPACITY);
+    let row = if inside { container.offset(OBJECTS) } else { Address::new(word(OBJECTS) as usize) };
+    let count =
+        Some(word(OBJECTS_COUNT)).filter(|&count| count <= FURTHER_MAX && !row.is_null()).unwrap_or(0);
+    let further = (0..count as usize).map(move |at| row.offset(at * size_of::<usize>()));
+    core::iter::once(container.offset(FIRST_OBJECT)).chain(further)
+}
+
+/// Looks at the network's address at `place` and puts it right when it is one too low. `table`: the function table of
+/// a network.
+fn mend(place: Address, table: usize) -> Word {
     let is_network = |at: usize| Address::new(at).read::<usize>() == Some(table);
     match place.read::<usize>() {
         None => Word::Other,
@@ -64,16 +82,17 @@ fn look() {
         zones += 1;
         let container = Address::of(object).offset(zone::proposed::TRAFFIC_CONTAINER).read::<Address>();
         let Some(container) = container.filter(|container| !container.is_null()) else { return };
-        match mend(container, table) {
-            Word::Empty => {}
-            Word::Whole => networks += 1,
-            Word::Other => others += 1,
-            Word::Mended => {
-                networks += 1;
-                MENDED.fetch_add(1, Relaxed);
-                let place = container.offset(zone_traffic_container::proposed::FIRST_OBJECT);
-                let was = [gate::tick(), object.runtime_id().unwrap_or(0), place.load_plain()];
-                MENDED_LAST.iter().zip(was).for_each(|(last, now)| last.store(now, Relaxed));
+        for place in places(container) {
+            match mend(place, table) {
+                Word::Empty => {}
+                Word::Whole => networks += 1,
+                Word::Other => others += 1,
+                Word::Mended => {
+                    networks += 1;
+                    MENDED.fetch_add(1, Relaxed);
+                    let was = [gate::tick(), object.runtime_id().unwrap_or(0), place.load_plain()];
+                    MENDED_LAST.iter().zip(was).for_each(|(last, now)| last.store(now, Relaxed));
+                }
             }
         }
     });
@@ -114,7 +133,6 @@ mod tests {
     #[test]
     fn one_too_low_is_put_right_and_nothing_else() {
         const TABLE: usize = 0x1234_5678;
-        let first = zone_traffic_container::proposed::FIRST_OBJECT / size_of::<usize>();
         let network = [TABLE, 0];
         let stranger = [TABLE + 8, 0];
         let [at, other] = [&network, &stranger].map(|object| object.as_ptr() as usize);
@@ -128,12 +146,39 @@ mod tests {
             (other - 1, Word::Other, other - 1),
             (1, Word::Other, 1),
         ] {
-            let mut container = [0usize; 16];
-            container[first] = word;
-            let place = Address::new(container.as_mut_ptr() as usize);
+            let mut held = [word];
+            let place = Address::new(held.as_mut_ptr() as usize);
             assert_eq!(mend(place, TABLE), says, "{word:x}");
-            let now: usize = place.offset(first * size_of::<usize>()).load_plain();
-            assert_eq!(now, after, "{word:x}");
+            assert_eq!(place.load_plain::<usize>(), after, "{word:x}");
+        }
+    }
+
+    /// The first place, then the further ones: in the container, in a row of their own, none for a count that is none.
+    #[test]
+    fn the_places_of_a_container() {
+        use zone_traffic_container::proposed::{
+            FIRST_OBJECT, OBJECTS, OBJECTS_CAPACITY, OBJECTS_COUNT, OBJECTS_INLINE_CAPACITY,
+        };
+        const WORD: usize = size_of::<u64>();
+        let row = [0u64; 3];
+        let own = row.as_ptr() as u64;
+        let inside = u64::from(OBJECTS_INLINE_CAPACITY);
+        for (capacity, at, count, further) in
+            [(inside, 0, 2, 2), (200, own, 3, 3), (200, 0, 3, 0), (inside, 0, u64::MAX, 0), (inside, 0, 0, 0)]
+        {
+            let mut words = [0u64; OBJECTS_COUNT / WORD + 1];
+            words[OBJECTS / WORD] = at;
+            words[OBJECTS_CAPACITY / WORD] = capacity;
+            words[OBJECTS_COUNT / WORD] = count;
+            let container = Address::new(words.as_ptr() as usize);
+            let begins =
+                if capacity == inside { container.offset(OBJECTS) } else { Address::new(at as usize) };
+            let mut seen = places(container);
+            assert_eq!(seen.next().map(Address::value), Some(container.offset(FIRST_OBJECT).value()));
+            for step in 0..further {
+                assert_eq!(seen.next().map(Address::value), Some(begins.offset(step * WORD).value()));
+            }
+            assert!(seen.next().is_none(), "{capacity} {count}");
         }
     }
 }

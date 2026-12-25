@@ -9,7 +9,7 @@ use x4::math::floor;
 use x4::registry;
 
 use super::types::{PLAYER_SLOTS, POST_NAME_MAX};
-use super::{c_api, lifecycle, seat};
+use super::{c_api, lifecycle, scope_store, seat};
 
 /// The registry's answer's buffer (`char out[PILOT_SLOTS * 40 + 8]`).
 const REGISTRY_BYTES: usize = PLAYER_SLOTS as usize * 40 + 8;
@@ -171,6 +171,35 @@ pub fn pilot_slot_start_post(lua: &mut Lua) -> i32 {
         if ok {
             c_api::start_post_set(k, name.as_ptr(), name.len());
         }
+    }
+    lua.push_flag(ok);
+    1
+}
+
+/// gate.pilot_slot_throttle(slot): how far slot 2..N's throttle is open, nil when it flies no ship (a save's
+/// SAVE_SLOT_AFTER row throttle=). Simulation state.
+pub fn pilot_slot_throttle(lua: &mut Lua) -> i32 {
+    let slot = slot_of(lua.number(1)).filter(|_| c_api::accept_ui() != 0);
+    match slot.and_then(scope_store::throttle).filter(|open| open.is_finite()) {
+        Some(open) => lua.push_number(f64::from(open)),
+        None => lua.push_nil(),
+    }
+    1
+}
+
+/// gate.pilot_slot_start_throttle(slot, open): a continued session's slot 2..N had its throttle open so far
+/// (pslot_start_throttle); before its first seat; 1 kept.
+pub fn pilot_slot_start_throttle(lua: &mut Lua) -> i32 {
+    let slot = slot_of(lua.number(1));
+    let open = lua.number(2);
+    let mut ok = false;
+    if c_api::accept_ui() != 0
+        && let Some(k) = slot
+        && (-1.0..=1.0).contains(&open)
+        && c_api::slot_seated(k) == 0
+    {
+        ok = true;
+        c_api::start_throttle_set(k, open as f32);
     }
     lua.push_flag(ok);
     1

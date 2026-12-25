@@ -92,7 +92,7 @@ WORLD = r'''
   function trade_session(slot,extra)
     extra=extra or {}
     return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=extra.mask or 1024,slot_ships=function() return SLOT_SHIPS end,
-      own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,
+      own_slot=slot,slots=2,fleet_tick=extra.fleet_tick,trade_fund=extra.fund,script=extra.script,company_of=extra.company_of,
       notify=function(text) NOTES[#NOTES+1]=text end})
   end
 '''
@@ -861,6 +861,66 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(values(g.natives), ['1:player', '2:x4lan_player2'])
         self.assertEqual(self.sale_and_trade(clients), [['20:1']] * 3)
         self.assertEqual(joiner.eval('S.companies.state()'), texts[0])   # and it can be the next joiner's source
+
+    PLAN = """natives={};gate.ui_trade_company=function(slot,id) natives[#natives+1]=slot..':'..id return 1 end
+      OF=X4LAN_UI_REPLAY_CORE.company_of({mode='factions',slots={{faction='player'},{faction='x4lan_player2'}}})"""
+
+    def test_a_ship_given_away_does_not_change_the_givers_company(self):
+        """25 Dec: player 2 gives player 1 the ship they flew last: by its owner player 2 had player 1's company from then on
+        (its windows, its money). The company is settled once the ship was the plan's; a joiner's slot too."""
+        clients = [client(), client(), client()]
+        for slot, (lua, g) in enumerate(clients[:2], 1):
+            lua.execute(self.PLAN)
+            # before the companies are set up every ship is X4's player's: nothing settled for slot 2 yet
+            lua.execute(f"OWNERS['200']='player';S=trade_session({slot},{{company_of=OF,slots=2}});S.frame(10);EARLY=S.companies.state()")
+            lua.execute("OWNERS['200']='x4lan_player2';S.frame(11);OWNERS['200']='player';S.frame(12);TEXT=S.companies.state()")
+            self.assertEqual((g.EARLY, g.TEXT), ('v1|1:player,2:player', 'v1|1:player,2:x4lan_player2'))
+            self.assertEqual(sorted(values(g.natives)), ['1:', '1:player', '2:', '2:x4lan_player2'])   # forgotten, then settled once
+            self.assertEqual(lua.eval('S.companies.slot_faction(2)'), 'x4lan_player2')
+        joiner, g = clients[2]
+        joiner.execute(self.PLAN)
+        joiner.execute(f"OWNERS['200']='player';S=trade_session(1,{{company_of=OF,slots=2}});S.companies.restore('{clients[0][1].TEXT}');S.frame(12)")
+        self.assertEqual(joiner.eval('S.companies.slot_faction(2)'), 'x4lan_player2')
+        self.assertIn('2:x4lan_player2', values(g.natives))
+        # player 2's own windows call their company 'player' and player 1's by their ID
+        clients[1][0].execute('gate.faction_present_open=function() return 1 end')
+        self.assertEqual([clients[1][0].eval(f'S.companies.slot_faction({k})') for k in (1, 2)], ['x4lan_player2', 'player'])
+
+    def test_player1_without_a_ship_has_its_company(self):
+        lua, g = client()
+        lua.execute(self.PLAN + ";SLOT_SHIPS={};S=trade_session(1,{company_of=OF,slots=2});S.frame(10)")
+        self.assertEqual((lua.eval('S.companies.slot_faction(1)'), lua.eval('S.companies.state()')), ('player', 'v1|1:player'))
+        self.assertEqual(values(g.natives), ['1:', '2:', '1:player'])
+
+    def test_a_company_the_gate_refuses_is_asked_for_again(self):
+        """One row says it (native=0), then nothing until the gate has it; one without the question leaves it to the scripts."""
+        for gate, rows, asked in (("ASKED=(ASKED or 0)+1;return ASKED>4 and 1 or 0", ['native=0', 'native=1'], 5), (None, ["native=none"], None)):
+            with self.subTest(gate=gate):
+                lua, g = client()
+                lua.execute(self.PLAN + ";SLOT_SHIPS={}")
+                lua.execute(f"gate.ui_trade_company=function(slot,id) if slot~=1 or id=='' then return 1 end {gate} end" if gate else "gate.ui_trade_company=nil")
+                lua.execute("S=trade_session(1,{company_of=OF,slots=2});for t=10,19 do S.frame(t) end")
+                logged = [x for x in values(g.logs) if x.startswith('SLOT_COMPANY ')]
+                self.assertEqual([x.split()[-1] for x in logged], rows, logged)
+                self.assertEqual(lua.eval('S.companies.settled_faction(1)'), 'player')
+                self.assertEqual(g.ASKED, asked)
+
+    def test_a_player_without_a_ship_still_trades_for_their_company(self):
+        """25 Dec: who gave their only ship away (it is no ship of theirs any more) has their company and its money all the
+        same. In one shared company nothing changes: no ship, no trade."""
+        for settled in (True, False):
+            with self.subTest(settled=settled):
+                lua, _ = client()
+                lua.execute(self.PLAN)
+                lua.execute("S=trade_session(1,{%sslots=2});S.frame(10);SLOT_SHIPS={['100']=1};S.frame(11)" % ('company_of=OF,' if settled else ''))
+                why = lua.eval("S.trade.authority(2,env.ConvertStringTo64Bit('300'),'SetMinBudget',{})")
+                self.assertEqual(why, None if settled else 'no_ship')
+                self.assertEqual(lua.eval("S.trade.authority(2,env.ConvertStringTo64Bit('100'),'SetMinBudget',{})"), 'slot_ship')
+
+    def test_only_own_companies_have_a_plan(self):
+        lua, _ = client()
+        for plan in ('nil', '{mode="coop",slots={{faction="player"}}}', '{mode="factions"}'):
+            self.assertIsNone(lua.eval(f'X4LAN_UI_REPLAY_CORE.company_of({plan})'))
 
     def test_the_kept_companies_text(self):
         lua, g = client()

@@ -16,6 +16,8 @@ pub const HELD_BYTES: usize = 2 * 512;
 pub const SEATED: u32 = 0;
 /// Slot one walking.
 pub const WALKING: u32 = 2;
+/// Slot 1 in the pilot's seat of a docked ship (pilot_foot's PFOOT_DOCKED).
+pub const DOCKED: u32 = 3;
 /// Slot one seated at another post.
 pub const AT_POST: u32 = 4;
 /// The last supported pending start.

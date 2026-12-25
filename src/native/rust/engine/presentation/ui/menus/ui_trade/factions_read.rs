@@ -1,6 +1,6 @@
-//! A slot's faction (the owner of its ship now, the same on every client) and a faction's balance, read as X4's
+//! A slot's faction (its company, else the owner of its ship now, the same on every client) and a faction's balance, read as X4's
 //! GetPlayerMoney reads the player's: the faction's data, its account handle, the account, its balance getter.
-use x4::{Address, AtomicU64, Ordering, data, image};
+use x4::{Address, AtomicU32, AtomicU64, Ordering, data, image};
 
 use super::c_api;
 use super::types::{Balance, PLAYER_SLOTS};
@@ -10,9 +10,11 @@ use super::types::{Balance, PLAYER_SLOTS};
 const NO_COMPANY: AtomicU64 = AtomicU64::new(0);
 /// Each slot's company as last read from its ship (slot k at k - 1; uitrade_slot_company).
 static SLOT_COMPANY: [AtomicU64; PLAYER_SLOTS as usize] = [NO_COMPANY; PLAYER_SLOTS as usize];
+/// The slots (bit k - 1) whose company is settled: no ship they fly, gave away or were given changes it any more.
+static SETTLED: AtomicU32 = AtomicU32::new(0);
 
-/// Slot `slot`'s faction: its ship's owner while that is a player's company, else the company the slot last had while
-/// X4 still holds it, else the owner (None without one) (uitrade_slot_faction).
+/// Slot `slot`'s faction: its settled company; else its ship's owner while that is a player's company, else the company
+/// the slot last had while X4 still holds it, else the owner (None without one) (uitrade_slot_faction).
 pub fn slot_faction(slot: u32) -> Option<Address> {
     if slot < 1 || slot > c_api::slot_count() || slot > PLAYER_SLOTS {
         return None;
@@ -23,6 +25,14 @@ pub fn slot_faction(slot: u32) -> Option<Address> {
     // A sold ship (the yard's faction owns it), a captured or a destroyed one never makes another faction the slot's
     // own: the owner's report of 19 Dec (every station of the yard's faction shown as his, his money that faction's).
     let kept = &SLOT_COMPANY[slot as usize - 1];
+    // Nor does a ship given to another player give its giver the other's company, with its windows and its money.
+    let settled = Address::new(kept.load(Ordering::SeqCst) as usize);
+    if SETTLED.load(Ordering::SeqCst) >> (slot - 1) & 1 != 0
+        && !settled.is_null()
+        && (owner == settled || c_api::faction_held(settled) != 0)
+    {
+        return Some(settled);
+    }
     if !owner.is_null() && c_api::company_named(owner) != 0 {
         kept.store(owner.value() as u64, Ordering::SeqCst);
         return Some(owner);
@@ -32,17 +42,48 @@ pub fn slot_faction(slot: u32) -> Option<Address> {
     Some(faction).filter(|f| !f.is_null())
 }
 
-/// A joiner's slot keeps the company the session's PCs kept (its ship was sold before the join): false for a slot out of
-/// range or a company X4 does not hold (uitrade_company_keep).
+/// Slot `slot`'s company is this one from now on, whatever ship it flies or gives away (the session's plan; a joiner's
+/// slot: as on the session's PCs). An empty ID: not settled, nothing kept (a new world). False for a slot out of range or
+/// a company X4 does not hold (uitrade_company_keep).
 pub fn company_keep(slot: u32, id: &[u8]) -> bool {
     if slot < 1 || slot > c_api::slot_count() || slot > PLAYER_SLOTS {
         return false;
     }
+    let bit = 1 << (slot - 1);
+    if id.is_empty() {
+        SETTLED.fetch_and(!bit, Ordering::SeqCst);
+        SLOT_COMPANY[slot as usize - 1].store(0, Ordering::SeqCst);
+        return true;
+    }
     let company = c_api::company_by_id(id);
     if !company.is_null() {
         SLOT_COMPANY[slot as usize - 1].store(company.value() as u64, Ordering::SeqCst);
+        SETTLED.fetch_or(bit, Ordering::SeqCst);
     }
     !company.is_null()
+}
+
+/// `ship`, the one slot `slot` flew last, is another player's company's now (they gave it away, or it was taken) and they
+/// sit at no post in it: a ship like any other of its new owner's, by this slot no player's ship any more. The one rule for
+/// everything that knows a player by their ship: orders, seats, shots, notices (uitrade_ship_given). World state, the same
+/// on every client at a tick. False in one shared company, and for a ship X4's own factions have (sold: X4 refuses by its
+/// owner).
+pub fn ship_given(slot: u32, ship: Address) -> bool {
+    if ship.is_null()
+        || !(1..=PLAYER_SLOTS).contains(&slot)
+        || SETTLED.load(Ordering::SeqCst) >> (slot - 1) & 1 == 0
+    {
+        return false;
+    }
+    let settled = Address::new(SLOT_COMPANY[slot as usize - 1].load(Ordering::SeqCst) as usize);
+    if settled.is_null() {
+        return false;
+    }
+    let owner = c_api::owner(ship);
+    !owner.is_null()
+        && owner != settled
+        && c_api::company_named(owner) != 0
+        && c_api::sits_in(slot, ship) == 0
 }
 
 /// `faction`'s balance in cents (uitrade_balance). X4's dummy account counts as none: its balance getter draws

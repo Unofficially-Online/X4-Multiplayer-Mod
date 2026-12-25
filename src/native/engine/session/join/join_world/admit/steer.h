@@ -162,15 +162,7 @@ static int join_admit_steer(const join_tables *s, const join_tables *mine) {
 #endif
             }
         }
-        unsigned char carried[JOIN_STEER_MODEL];
-        memcpy(carried, r->model, sizeof(carried));
-        { /* the joiner keeps its own draws */
-            const int p = join_steer_packed_at(JOIN_STEER_LOCAL);
-            if (p >= 0) {
-                join_read(model + JOIN_STEER_LOCAL, carried + p, JOIN_STEER_LOCAL_LEN);
-            }
-        }
-        int changed = join_steer_write(model, join_steer_ranges, JOIN_STEER_NRANGES, carried);
+        int changed = join_steer_write(model, join_steer_ranges, JOIN_STEER_NRANGES, r->model);
         if (id_ok) {
             changed |= join_poke((uintptr_t)model + JOIN_STEER_IDS_AT0, &ids[0], 8);
             changed |= join_poke((uintptr_t)model + JOIN_STEER_IDS_AT1, &ids[1], 8);
@@ -327,8 +319,10 @@ static int join_admit_solver(const join_tables *s, const join_tables *mine) {
             ++join_rx.solver_created;
 #endif
         }
-        if (!join_read(agent + JOIN_AGENT_MODEL, &model, 8) || !model || !join_read(model, &vtable, 8) ||
-            vtable != (uintptr_t)X4P(r->kind)) {
+        /* no flight model on either side (a docked ship) is the same kind */
+        if (!join_read(agent + JOIN_AGENT_MODEL, &model, 8) ||
+            (model && !join_read(model, &vtable, 8)) ||
+            vtable != (r->kind == JOIN_FLIGHT_NOMODEL ? 0u : (uintptr_t)X4P(r->kind))) {
             ++join_rx.solver_kind;
             join_world_row(&rows, "solver side=joiner id=%016llx why=kind kind=%x/%llx",
                            (unsigned long long)r->portable, r->kind,

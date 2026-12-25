@@ -71,6 +71,29 @@ static void test_mdt_timed(void) {
     assert(md_timed_site_of((uintptr_t)(X4P(0x111f990))) == MD_TIMED_SITES &&
            md_timed_source[0] == SR_TIMED && md_timed_source[1] == SR_WAIT && md_timed_source[2] == SR_RAISE);
 
+    /* A course's message in a Guidance frame: X4's check does not run for another script's cue. */
+    {
+        script_rng_frame *const was = script_rng_current;
+        static script_rng_frame guidance;
+        const int armed_was = mpp_armed;
+        const LONG64 calls_was = md_timed_calls[2];
+        const unsigned ran = test_mdt_original_calls;
+        uint64_t any = 1;
+        test_sr_word = &any;
+        memset(&guidance, 0, sizeof(guidance));
+        guidance.id.kind = SCRIPT_RNG_MD;
+        strcpy(guidance.id.name, "Guidance.EndGuidance");
+        script_rng_current = &guidance;
+        mpp_armed = 1;
+        test_mdt_record(&test_mdt_cue2, X4_MD_EVENT_MISSION_ACTIVATED, 0, 0);
+        md_timed_run((uintptr_t)(X4P(0x111e50a)), test_mdt_original, test_sr_word, test_mdt_cue2.cue);
+        assert(test_mdt_original_calls == ran && md_timed_calls[2] == calls_was + 1 && any == 1);
+        mpp_armed = armed_was;
+        script_rng_current = was;
+        test_mdt_record(&test_mdt_cue2, 0, 0, 0);
+        InterlockedExchange64(&md_timed_calls[2], calls_was);
+    }
+
     /* Timed check of a non-event cue (empty record): outermost, keyed by the
      * cue name, SR_TIMED and the per-tick ordinal; the word comes back. */
     uint64_t owner1 = test_sr_fnv("Other.Cue1"), owner2 = test_sr_fnv("Other.Cue2");

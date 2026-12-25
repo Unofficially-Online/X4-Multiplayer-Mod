@@ -1311,6 +1311,10 @@ pub(crate) unsafe extern "C" fn GetWindowThreadProcessId(_window: *mut c_void, p
     0
 }
 
+pub(crate) unsafe extern "C" fn GetClassNameW(_window: *mut c_void, _name: *mut u16, _room: i32) -> i32 {
+    0
+}
+
 pub(crate) unsafe extern "C" fn MapVirtualKeyW(_code: u32, _map: u32) -> u32 {
     0
 }

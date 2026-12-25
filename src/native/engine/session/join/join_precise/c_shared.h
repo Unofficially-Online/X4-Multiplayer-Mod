@@ -54,4 +54,5 @@ static unsigned char join_fmtf_taken[JOIN_FMTF_SITES];
 static unsigned join_fmtf_sites_on;
 static volatile LONG64 join_fmtf_raised;
 static volatile LONG64 join_fmt_none; /* numbers that were none, written as 0 */
+static int join_fmt_stands; /* the hook is the session's: a save leaves it in */
 static volatile LONG join_fmt_none_call; /* the last one's caller: its return address, from the image's start */

@@ -71,6 +71,9 @@
 #ifndef NOCT_JOIN_WAITS
 #define NOCT_JOIN_WAITS 1024ull
 #endif
+#ifndef NOCT_LEAVE_COUNTS
+#define NOCT_LEAVE_COUNTS 7ull
+#endif
 #ifndef NOCT_GET
 #define NOCT_GET X4_RVA_NAV_OCTREE_CACHE_LOOKUP
 #endif
@@ -576,6 +579,14 @@ unsigned *x4noct_state_noct_join_nmarked(void);
 #define noct_join_nmarked (*x4noct_state_noct_join_nmarked())
 uint64_t *x4noct_state_noct_join_marked_hides(void);
 #define noct_join_marked_hides (*x4noct_state_noct_join_marked_hides())
+uint64_t (*x4noct_state_noct_join_extra(void))[NOCT_JOIN_WAITS];
+#define noct_join_extra (*x4noct_state_noct_join_extra())
+unsigned *x4noct_state_noct_join_nextra(void);
+#define noct_join_nextra (*x4noct_state_noct_join_nextra())
+int *x4noct_state_noct_join_sweep(void);
+#define noct_join_sweep (*x4noct_state_noct_join_sweep())
+uint64_t (*x4noct_state_noct_join_swept(void))[NOCT_LEAVE_COUNTS];
+#define noct_join_swept (*x4noct_state_noct_join_swept())
 uint64_t *x4noct_state_noct_join_replay_until(void);
 #define noct_join_replay_until (*x4noct_state_noct_join_replay_until())
 uint64_t *x4noct_state_noct_replay_inline(void);
@@ -660,6 +671,22 @@ static inline int noct_join_adopt_shown(const noct_join_hide *keys, uint32_t n, 
 int x4noct_noct_join_adopt(const uint64_t *head, const noct_join_entry *entries, uint32_t ne, const noct_join_hide *keys, uint32_t nh, void *const *local, void *const *held, uint64_t *counts);
 static inline int noct_join_adopt(const uint64_t *head, const noct_join_entry *entries, uint32_t ne, const noct_join_hide *keys, uint32_t nh, void *const *local, void *const *held, uint64_t *counts) {
     return x4noct_noct_join_adopt(head, entries, ne, keys, nh, local, held, counts);
+}
+int x4noct_noct_join_models_with(void (*take)(void *, void *, uint64_t), unsigned char *cache, int joiner, uint64_t *counts);
+static inline int noct_join_models_with(void (*take)(void *, void *, uint64_t), unsigned char *cache, int joiner, uint64_t *counts) {
+    return x4noct_noct_join_models_with(take, cache, joiner, counts);
+}
+int x4noct_noct_join_models(uint64_t *counts);
+static inline int noct_join_models(uint64_t *counts) {
+    return x4noct_noct_join_models(counts);
+}
+unsigned x4noct_noct_join_extras(const uint64_t *named, uint32_t n, uint64_t *first);
+static inline unsigned noct_join_extras(const uint64_t *named, uint32_t n, uint64_t *first) {
+    return x4noct_noct_join_extras(named, n, first);
+}
+int x4noct_noct_join_extras_out(void (*take)(void *, void *, uint64_t), unsigned char *cache, uint64_t *counts);
+static inline int noct_join_extras_out(void (*take)(void *, void *, uint64_t), unsigned char *cache, uint64_t *counts) {
+    return x4noct_noct_join_extras_out(take, cache, counts);
 }
 void x4noct_noct_join_wait(unsigned char *cache, uint64_t tick);
 static inline void noct_join_wait(unsigned char *cache, uint64_t tick) {

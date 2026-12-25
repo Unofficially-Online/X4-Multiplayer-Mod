@@ -26,10 +26,19 @@ pub fn room_attention(room: Address) -> i32 {
             if holder == 1 {
                 STATE.raised_first.fetch_add(1, Ordering::SeqCst);
             }
+            if is_bay(room) {
+                STATE.raised_bays.fetch_add(1, Ordering::SeqCst);
+            }
             return INROOM;
         }
     }
     level
+}
+
+/// `room` is a landing pad (by its vtable).
+fn is_bay(room: Address) -> bool {
+    room.read::<usize>()
+        == Some(image::address_in(c_api::image_base(), c_api::vtable_rva(c_api::BAY)).value())
 }
 
 /// `component` is one of the hooked room classes (by its vtable).

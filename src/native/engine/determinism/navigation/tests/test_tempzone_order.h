@@ -80,6 +80,8 @@ static void test_tz_reset(void) {
     tz_other_same = 0;
     tz_pending_evicted = 0;
     tz_live_reset();
+    tz_near = 0;
+    tz_near_asks = 0;
     tz_zone_at_override = NULL;
 }
 static volatile LONG *test_tz_flag(void) {
@@ -663,6 +665,7 @@ static void test_tz_record(unsigned char *sector) {
            a[5] == 0xa0003);
     assert(tz_rec_dropped == 2 && tz_rec_held == 1 && tz_rec_max == 2 &&
            !tz_failures); /* the sweep dropped both once in the sector */
+    assert(!tz_rec_named && tz_rec_nameless == 2); /* no created identities here: both stay without one */
     {
         char status[1536];
         assert(tz_status(status, sizeof(status)) > 0);
@@ -702,6 +705,48 @@ static void test_tz_record(unsigned char *sector) {
     assert(test_tzr_ask(-9000, 0, 0) != skipped && tz_rec_kinds == 2 && tz_rec_dropped == 1 &&
            tz_other_same == 1 && tz_other_made == 4);
     tz_record_clear();
+    /* Zones that joined their sector are noted for their created identities by the MoveWorker's sweep, in the order
+     * of their places whatever order the region made them in; one that is destroyed, or not in its sector yet, is
+     * not. */
+    {
+        created_note_t *const saved_pending = created_pending;
+        const unsigned saved_count = created_pending_count;
+        const LONG saved_recording = created_recording;
+        static created_note_t notes[CREATED_PENDING];
+        uint64_t by_order[2][3];
+        for (unsigned turn = 0; turn < 2; turn++) {
+            static const float x[2][3] = {{90000, 0, 40000}, {0, 40000, 90000}};
+            test_tzr_client_reset(1);
+            created_pending = notes;
+            created_pending_count = 0;
+            created_recording = 1;
+            for (unsigned i = 0; i < 3; i++) {
+                assert(test_tzr_ask(x[turn][i], 0, 0));
+            }
+            assert(tz_before_release() && tz_unpark() && !created_pending_count && tz_rec_held == 3);
+            test_tzr_attach(0);
+            assert(test_tzr_ask(-90000, 0, 0) && test_tzr_ask(-40000, 0, 0));
+            *(uint32_t *)(test_tzr_pool[3].z.bytes + TZ_COMPONENT_FLAGS) |= TZ_DESTROYED;
+            assert(tz_before_release() && tz_unpark() && created_pending_count == 3 && tz_rec_held == 1);
+            assert(tz_rec_named == 3 && !tz_rec_nameless && tz_rec_dropped == 4);
+            for (unsigned i = 0; i < 3; i++) {
+                assert(notes[i].thread == CREATED_MOVEWORKER);
+                for (unsigned z = 0; z < 3; z++) { /* the place of the i-th note's zone */
+                    uint64_t runtime;
+                    memcpy(&runtime, test_tzr_pool[z].z.bytes + 8, 8);
+                    if (runtime == notes[i].runtime) {
+                        by_order[turn][i] = (uint64_t)x[turn][z];
+                    }
+                }
+            }
+        }
+        assert(by_order[0][0] == 0 && by_order[0][1] == 40000 && by_order[0][2] == 90000 &&
+               !memcmp(by_order[0], by_order[1], sizeof(by_order[0])));
+        created_pending = saved_pending;
+        created_pending_count = saved_count;
+        created_recording = saved_recording;
+        tz_record_clear();
+    }
     /* A destroyed zone leaves the record at the next request and the cell gets a new one. */
     test_tzr_client_reset(1);
     const uint64_t gone = test_tzr_ask(0, 0, 0);
@@ -908,6 +953,42 @@ static void test_tempzone_order(void) {
     test_tz_result_find = (int64_t)&test_tz_existing;
     test_tz_request(TZ_SWITCH_FIND, sector_b, nearby, 0);
     assert(tz_finds == 2 && tz_misses == 1 && tz_noted == 1);
+    /* 'near' (native_gate_tempzone_near), off and on: a ship thrown out of its sector, or at a place that is no
+     * number, asks over the middle at every request site; any other place, and other code's, stays as it is. */
+    {
+        const float far_at[5][4] = {{2e9f, 0, 0, 0}, {0, -3e25f, 0, 0}, {0, 0, INFINITY, 0}, {NAN, 0, 0, 0}, {0, NAN, 1, 0}};
+        const float in_at[2][4] = {{TZ_NEAR_LIMIT, 0, -TZ_NEAR_LIMIT, 0}, {4e5f, -7, 0, 0}};
+        const float over[4] = {0, TZ_NEAR_HEIGHT, 0, 0};
+        const uint32_t sites[2] = {TZ_PATH_FIND, TZ_SWITCH_FIND};
+        const LONG64 finds = tz_finds;
+        test_tz_request(TZ_PATH_FIND, sector_a, far_at[0], 0);
+        assert(!memcmp(test_tz_position_seen, far_at[0], 16) && !tz_near_asks);
+        assert(!tz_near_arm()); /* not on the UI thread, not after the first frame, not without 'order' */
+        const DWORD saved_ui_thread = ui_thread;
+        ui_thread = GetCurrentThreadId();
+        assert(!tz_near_arm());
+        stats.issued = 0;
+        tz_mode = TZ_OBSERVE;
+        assert(!tz_near_arm());
+        tz_mode = TZ_ORDER;
+        assert(tz_near_arm() == 1 && tz_near_arm() == 1 && tz_near);
+        ui_thread = saved_ui_thread;
+        stats.issued = 1989;
+        for (unsigned i = 0; i < 10; i++) {
+            test_tz_request(sites[i % 2], sector_a, far_at[i / 2], 0);
+            assert(!memcmp(test_tz_position_seen, over, 16) && tz_near_asks == (LONG64)i + 1);
+        }
+        for (unsigned i = 0; i < 4; i++) {
+            test_tz_request(sites[i % 2], sector_a, in_at[i / 2], 0);
+            assert(!memcmp(test_tz_position_seen, in_at[i / 2], 16) && tz_near_asks == 10);
+        }
+        test_tz_request(0xee7c7f, sector_a, far_at[0], 0);
+        assert(!memcmp(test_tz_position_seen, far_at[0], 16) && tz_near_asks == 10 && tz_noted == 1);
+        tz_near = 0;
+        tz_near_asks = 0;
+        tz_finds = finds;
+        test_tz_zone(&test_tz_existing, 0x77001, 1);
+    }
     test_tz_result_find = 0;
     test_tz_request(TZ_PATH_CREATE, sector_b, nearby, 1);
     assert(tz_creates == 1 && tz_unblocked == 1 && tz_noted == 1);
@@ -1253,8 +1334,8 @@ static void test_tempzone_order(void) {
                    "kind=create site=e890a6 thread=pass sector=s:0000000000000020 "
                    "pos=c0a00000,40e00000,3f800000 zone=0000000000088003 active=0 n=0 set=0000000000000000 draws=0"));
     assert(tz_after_join_with(tls));
-    /* Status and rows at the widest values; eviction. */
-    char status[1152];
+    /* Status and rows at the widest values, in the size gate.tempzone_order_status() gives them; eviction. */
+    char status[1536];
     int n = tz_status(status, sizeof(status));
     assert(n > 0 && strstr(status, "mode=observe installed=1 "));
     assert(strstr(status, " other_creates=1 other_made=0 other_in_pass=0 outside=2 "));

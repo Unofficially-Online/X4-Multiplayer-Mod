@@ -62,6 +62,14 @@ x4::hub! {
     pub static JOIN_ATTN_HIGH: Cell<u64> = Cell::new(0) => "join_attn_high";
 }
 x4::hub! {
+    /// ATTN: objects with a view bank whose level was not theirs, set right (the status row's attn_view=).
+    pub static JOIN_ATTN_VIEW_LEVELS: Cell<u64> = Cell::new(0) => "join_attn_view_levels";
+}
+x4::hub! {
+    /// ATTN: objects with a view bank whose parent is not theirs, counted only (the status row's attn_view=).
+    pub static JOIN_ATTN_VIEW_PARENTS: Cell<u64> = Cell::new(0) => "join_attn_view_parents";
+}
+x4::hub! {
     /// The ATTN high n (status and tests read it by name).
     pub static JOIN_ATTN_HIGH_N: Cell<c_uint> = Cell::new(0) => "join_attn_high_n";
 }
@@ -276,6 +284,18 @@ x4::hub! {
 x4::hub! {
     /// GUN: the chosen targets without a key, on the saver (a status field; tests read it by name).
     pub static JOIN_GUN_UNKEYED: Cell<u64> = Cell::new(0) => "join_gun_unkeyed";
+}
+x4::hub! {
+    /// GUN: the guns whose barrels were written (a status field; tests read it by name).
+    pub static JOIN_BARREL_WRITTEN: Cell<u64> = Cell::new(0) => "join_barrel_written";
+}
+x4::hub! {
+    /// GUN: the barrels without a gun here (a status field; tests read it by name).
+    pub static JOIN_BARREL_MISSING: Cell<u64> = Cell::new(0) => "join_barrel_missing";
+}
+x4::hub! {
+    /// GUN: the guns with a barrel number that is none, on the saver (a status field; tests read it by name).
+    pub static JOIN_BARREL_REFUSED: Cell<u64> = Cell::new(0) => "join_barrel_refused";
 }
 x4::hub! {
     /// BUL: the count `apart` (a status field; tests read it by name).
@@ -988,6 +1008,14 @@ x4::hub! {
     /// LSTN: the count `written` (a status field; tests read it by name).
     pub static JOIN_LSTN_WRITTEN: Cell<u64> = Cell::new(0) => "join_lstn_written";
 }
+x4::hub! {
+    /// LSTN: the count `cues`, the cue lists written (a status field; tests read it by name).
+    pub static JOIN_LSTN_CUES: Cell<u64> = Cell::new(0) => "join_lstn_cues";
+}
+x4::hub! {
+    /// LSTN: the count `over`, the vectors too long to read (a status field; tests read it by name).
+    pub static JOIN_LSTN_OVER: Cell<u64> = Cell::new(0) => "join_lstn_over";
+}
 
 // ---- capture/listeners_2.h ----
 
@@ -1024,6 +1052,14 @@ x4::hub! {
     pub static JOIN_SRCS_UNMAPPED: Cell<u64> = Cell::new(0) => "join_srcs_unmapped";
 }
 x4::hub! {
+    /// SRCS: the stored sources that a move changed too (a status field; tests read it by name).
+    pub static JOIN_SRCS_VALUES: Cell<u64> = Cell::new(0) => "join_srcs_values";
+}
+x4::hub! {
+    /// SRCS: the moved contexts without such a value (a status field; tests read it by name).
+    pub static JOIN_SRCS_VALUELESS: Cell<u64> = Cell::new(0) => "join_srcs_valueless";
+}
+x4::hub! {
     /// The SRCS capture's record count (its capacity for the admission).
     pub static JOIN_SRCS_CAPN: Cell<u32> = Cell::new(0) => "join_srcs_capn";
 }
@@ -1043,8 +1079,8 @@ x4::hub! {
     pub static JOIN_RCNT_KEPT: Cell<u64> = Cell::new(0) => "join_rcnt_kept";
 }
 x4::hub! {
-    /// RCNT: the count `lowered` (a status field; tests read it by name).
-    pub static JOIN_RCNT_LOWERED: Cell<u64> = Cell::new(0) => "join_rcnt_lowered";
+    /// RCNT: the count `higher` (a status field; tests read it by name).
+    pub static JOIN_RCNT_HIGHER: Cell<u64> = Cell::new(0) => "join_rcnt_higher";
 }
 x4::hub! {
     /// RCNT: the count `missing` (a status field; tests read it by name).
@@ -1682,6 +1718,14 @@ x4::hub! {
 x4::hub! {
     /// PARENT: the count `last` (a status field; tests read it by name).
     pub static JOIN_PARENT_LAST: Cell<u64> = Cell::new(0) => "join_parent_last";
+}
+x4::hub! {
+    /// VIEWK: references given back for children cut out of a view (a status field; tests read it by name).
+    pub static JOIN_VIEWK_GIVEN: Cell<u64> = Cell::new(0) => "join_viewk_given";
+}
+x4::hub! {
+    /// VIEWK: the ones left, a child's last reference or one that does not read.
+    pub static JOIN_VIEWK_LAST: Cell<u64> = Cell::new(0) => "join_viewk_last";
 }
 x4::hub! {
     /// GRAVD: the count `keepcap` (a status field; tests read it by name).

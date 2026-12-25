@@ -666,6 +666,7 @@ x4::c_api! {
         fn pilot_delay() -> c_uint = "pilot_delay";
         fn slot_count() -> c_uint = "pilot_slot_count";
         fn slot_object(i: c_uint) -> Address = "(unsigned char *)pilot_slots[i].object";
+        fn ship_given(slot: c_uint, ship: Address) -> c_int = "uitrade_ship_given(slot, ship)";
         fn slot_player(slot: c_uint) -> Address = "(unsigned char *)uirep_slot_player(slot)";
         fn seed(domain: u64, tick: u64, actor: u64, stream: u64, ordinal: u64, detail: u64) -> u64 =
             "lockstep_seed(domain, tick, actor, stream, ordinal, detail)";

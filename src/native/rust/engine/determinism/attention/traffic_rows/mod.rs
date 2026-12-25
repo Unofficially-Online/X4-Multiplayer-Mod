@@ -13,6 +13,7 @@ mod queues_log;
 mod restarts_apply;
 mod state;
 mod status_write;
+mod targets_settle;
 mod transforms_compute;
 mod types;
 mod views_apply;

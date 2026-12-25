@@ -6,9 +6,9 @@
 
 /* Per keyed source, the joiner's pending animation ticks against the session's, by time. Where they differ
  * and every session tick has its listener record and a part in the state that listener waits for, the
- * joiner's ticks go with their fence and cockpit listeners, and each session tick is made as X4 makes it: a
- * listener registered on the source and an event posted at the session's time. Otherwise the source stays as
- * it is (other).
+ * joiner's ticks go with their listeners of the classes made here (fence, cockpit, dock door, cockpit
+ * activation), and each session tick is made as X4 makes it: a listener registered on the source and an event
+ * posted at the session's time. Otherwise the source stays as it is (other; crash note JOIN_ANIT_OTHER).
  * Switch: native_gate_join_anit (a join default).
  * Status: anit=on:sources:equal:removed:dropped:made:other. */
 #define JOIN_ANIT_DEFAULT_NAME 0x31c0fb0u
@@ -27,9 +27,8 @@ static unsigned char *join_anit_make_native(uint32_t cls, unsigned char *target,
     if (!l) {
         return NULL;
     }
-    ((void *(*)(void *, void *, unsigned char))(
-            void *)(X4P(cls == JOIN_ANIT_FENCE_VT ? JOIN_ANIL_FENCE_CTOR : JOIN_ANIL_COCKPIT_CTOR)))(
-            l, target, (unsigned char)flag);
+    ((void *(*)(void *, void *, unsigned char))(void *)(X4P(join_anil_ctor(cls))))(l, target,
+                                                                                    (unsigned char)flag);
     return l;
 }
 static void join_anit_delete_native(unsigned char *l) {
@@ -88,12 +87,56 @@ static int join_anit_first_fence(unsigned char *event, unsigned char *listener, 
     return join_fence_ticks_on && !ticks && heard == 1 && cls == JOIN_ANIT_FENCE_VT && event && listener &&
            join_read(event + 0x18, &key, 8) && key && join_anit_key(listener) == key;
 }
-/* native_gate_join_storage_ticks: a storage animation and a fence can both wait on one bay, and the delivery
- * checks the state key, not the listener's place in the list. The inspection keeps the whole type-19 list,
- * unknown classes included, and reads the fields of the known listener layouts only. */
 static int join_anit_storage_class(uint32_t cls) {
     return cls == JOIN_ANIT_STORE_VT || cls == JOIN_ANIT_RETRIEVE_VT;
 }
+/* The capture: which of a source's `n` listeners a tick is for. X4 delivers a tick by its state key, so the first one not
+ * named yet whose state has that key; a tick without a key by its place, as before; n: none of them. */
+static uint32_t join_anit_heard(unsigned char *event, unsigned char **heard, uint32_t n, uint32_t tick,
+                                uint32_t *named) {
+    uint64_t key = 0;
+    uint32_t i = 0;
+    if (!join_read(event + 0x18, &key, 8) || !key) {
+        return tick < n ? tick : n;
+    }
+    while (i < n && ((*named >> i & 1u) || join_anit_key(heard[i]) != key)) {
+        ++i;
+    }
+    if (i < n) {
+        *named |= 1u << i;
+    }
+    return i;
+}
+/* The class of a source's animation listener (X4's own delivery in its slot) that waits for this tick and is of no class
+ * made here; 0: none. */
+static uint32_t join_anit_stranger(unsigned char *source, unsigned char *event) {
+    uintptr_t v[2], lv[2] = {0, 0};
+    uint64_t key = 0;
+    if (!join_read(event + 0x18, &key, 8) || !key || !join_lstn_table(source, v)) {
+        return 0;
+    }
+    for (uintptr_t p = v[0]; p < v[1]; p += 0x28u) {
+        uint32_t type = 0;
+        if (!join_lstn_entry(p, &type, lv) || type != JOIN_ANIT_TYPE) {
+            continue;
+        }
+        for (uintptr_t q = lv[0]; q < lv[1]; q += 8u) {
+            unsigned char *l = NULL;
+            uintptr_t vt = 0, deliver = 0;
+            if (join_read((void *)q, &l, 8) && l && join_read(l, &vt, 8) && vt >= (uintptr_t)image &&
+                X4R(vt) < JOIN_FLIGHT_IMAGE && !join_anit_class((uint32_t)X4R(vt)) &&
+                !join_anit_storage_class((uint32_t)X4R(vt)) && join_read((void *)(vt + 332u * 8u), &deliver, 8) &&
+                deliver == (uintptr_t)X4P(0x116ebc0u) && join_anit_key(l) == key) {
+                return (uint32_t)X4R(vt);
+            }
+        }
+        break;
+    }
+    return 0;
+}
+/* native_gate_join_storage_ticks: a storage animation and a fence can both wait on one bay, and the delivery
+ * checks the state key, not the listener's place in the list. The inspection keeps the whole type-19 list,
+ * unknown classes included, and reads the fields of the known listener layouts only. */
 /* Both storage classes select the same state, take any part name and release different bay fields: their
  * slots are checked against the image at base on each build. */
 static int join_anit_storage_layout(uint32_t cls, uintptr_t base) {
@@ -459,6 +502,52 @@ static unsigned char *join_anit_storage_make(const join_tables *s, const join_ta
     }
     return l;
 }
+/* A listener for a session's tick on `o`. A dock door's names its container too, by the door's state record. */
+static unsigned char *join_anit_make_for(const join_tables *s, const join_tables *mine,
+                                         const join_evqt_rec *p, unsigned char *o, unsigned flag) {
+    unsigned char *made;
+    if (p->cls != JOIN_ANIT_DOOR_VT && p->cls != JOIN_ANIT_ACTIVATION_VT) {
+        return join_anit_make(p->cls, o, flag);
+    }
+    unsigned char *const container =
+            p->cls == JOIN_ANIT_DOOR_VT ? join_doors_container(s, mine, p->portable) : NULL;
+    if (p->cls == JOIN_ANIT_DOOR_VT && !container) {
+        return NULL;
+    }
+    join_ids_admit_load = 1; /* its number from the load's own, as ANIL's */
+    made = container ? join_doors_make(o, container, flag) : join_anit_make(p->cls, o, flag);
+    join_ids_admit_load = 0;
+    return made;
+}
+/* A session's tick the joiner does not get: the source, the time, the listener's class (0: none known) and why (1 no such
+ * object, 2 no listener record, 3 no listener made or no part in its state, 4 not registered or no event). */
+#define JOIN_ANIT_OTHER_ROWS 16u
+static uint32_t join_anit_other_rows;
+static void join_anit_refuse(const join_tables *s, const join_evqt_rec *tick, unsigned why) {
+    char row[200];
+    uint32_t cls = 0;
+    double t;
+    ++join_anit_other;
+    if (!tick) {
+        return;
+    }
+    for (uint32_t i = 0; i < s->nevqt && !cls; i++) {
+        const join_evqt_rec *p = &s->evqt[i];
+        if (p->portable == tick->portable && p->time == tick->time && (p->flags & JOIN_EVQT_PAYLOAD)) {
+            cls = p->cls;
+        }
+    }
+    join_doors_unheard(tick->portable, cls);
+    if (join_anit_other_rows >= JOIN_ANIT_OTHER_ROWS) {
+        return;
+    }
+    ++join_anit_other_rows;
+    memcpy(&t, &tick->time, 8);
+    const int n = snprintf(row, sizeof(row),
+                           "[X4LAN] NATIVE_GATE JOIN_ANIT_OTHER id=%016llx time=%.6f listener=%x why=%u\r\n",
+                           (unsigned long long)tick->portable, t, cls, why);
+    join_evqt_diff_write(row, n);
+}
 /* The search for a part sequence whose unit is in the state with this key (the first one found). */
 typedef struct {
     uint64_t key;
@@ -485,6 +574,7 @@ static void join_anit_find_one(void *ctx, uint32_t part, unsigned char *seq) {
 static void join_admit_anit(const join_tables *s, const join_tables *mine) {
     join_anit_sources = join_anit_equal = join_anit_removed = join_anit_dropped = join_anit_made =
             join_anit_other = 0;
+    join_anit_other_rows = 0;
     if (!join_anit_on) {
         return;
     }
@@ -547,10 +637,6 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
         const uint64_t portable = diff[d];
         unsigned char *o = join_object(join_runtime_of(mine, portable));
         ++join_anit_sources;
-        if (!o) {
-            ++join_anit_other;
-            continue;
-        }
         uint32_t own = 0, first = 0, end;
         for (uint32_t k = 0; k < nj; k++) {
             own += jt[k].portable == portable;
@@ -562,6 +648,11 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
         while (end < ns && st[end].portable == portable) {
             ++end;
         }
+        const join_evqt_rec *const lost = first < end ? &st[first] : NULL;
+        if (!o) {
+            join_anit_refuse(s, lost, 1);
+            continue;
+        }
         unsigned char *ls[8];
         const uint32_t listeners =
                 join_fence_ticks_on && end - first > 1 ? join_anit_listeners(o, ls, 8u) : 0;
@@ -571,6 +662,7 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
         uint64_t keys[8], times[8];
         uint32_t nm = 0;
         int ok = 1;
+        unsigned why = 3;
         /* native_gate_join_storage_ticks: the last tick by a storage or retrieval listener on an empty bay */
         join_anit_list local = {0};
         const join_evqt_rec *storage = NULL;
@@ -587,10 +679,11 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
                 l = join_anit_storage_make(s, mine, storage, o);
             } else {
 #ifdef JW_PLANT_ANLIMIT
-                l = pr && nm < 7u ? join_anit_make(pr->cls, o, flag) : NULL;
+                l = pr && nm < 7u ? join_anit_make_for(s, mine, pr, o, flag) : NULL;
 #else
-                l = pr && nm < 8u ? join_anit_make(pr->cls, o, flag) : NULL;
+                l = pr && nm < 8u ? join_anit_make_for(s, mine, pr, o, flag) : NULL;
 #endif
+                why = pr ? 3 : 2;
             }
             if (!l) {
                 ok = 0;
@@ -627,7 +720,7 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
                 join_anit_delete(made[k]);
 #endif
             }
-            ++join_anit_other;
+            join_anit_refuse(s, lost, why);
             continue;
         }
         if (own) {
@@ -649,7 +742,7 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
         for (uint32_t k = 0; k < nm; k++) {
             if (!join_srcs_register(o, JOIN_ANIT_TYPE, made[k])) {
                 join_anit_delete(made[k]);
-                ++join_anit_other;
+                join_anit_refuse(s, lost, 4);
                 continue;
             }
             unsigned char *ev = (unsigned char *)join_fobj_alloc(JOIN_ANIT_SIZE);
@@ -657,7 +750,7 @@ static void join_admit_anit(const join_tables *s, const join_tables *mine) {
 #ifdef JW_PLANT_ANKEEP
                 join_anit_delete(made[k]);
 #endif
-                ++join_anit_other;
+                join_anit_refuse(s, lost, 4);
                 continue;
             } /* the listener stays registered, as one whose tick went */
             const uintptr_t vt = (uintptr_t)X4P(JOIN_ANIT_EVENT);

@@ -15,6 +15,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rid_again_evict), int), "
 _Static_assert(_Generic(&(rid_again_evict), volatile int *: 1, default: 0) == 0, "c_api.rs state rid_again_evict: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_again_evicted), uint32_t), "c_api.rs state rid_again_evicted: not the C type");
 _Static_assert(_Generic(&(rid_again_evicted), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state rid_again_evicted: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_spare_back), uint32_t), "c_api.rs state rid_spare_back: not the C type");
+_Static_assert(_Generic(&(rid_spare_back), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state rid_spare_back: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_again_foreign), int), "c_api.rs state rid_again_foreign: not the C type");
 _Static_assert(_Generic(&(rid_again_foreign), volatile int *: 1, default: 0) == 0, "c_api.rs state rid_again_foreign: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_floor_heads), uint64_t), "c_api.rs state rid_floor_heads: not the C type");
@@ -101,6 +103,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rid_assign_native), uint6
 _Static_assert(_Generic(&(rid_assign_native), uint64_t (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state rid_assign_native: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_allocate_native), void *(*)(size_t)), "c_api.rs state rid_allocate_native: not the C type");
 _Static_assert(_Generic(&(rid_allocate_native), void *(*volatile (*))(size_t): 1, default: 0) == 0, "c_api.rs state rid_allocate_native: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_free_native), void (*)(void *)), "c_api.rs state rid_free_native: not the C type");
+_Static_assert(_Generic(&(rid_free_native), void (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state rid_free_native: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_local_on), volatile long), "c_api.rs state rid_local_on: not the C type");
 _Static_assert(_Generic(&(rid_local_on), volatile long *: 1, default: 0) == 1, "c_api.rs state rid_local_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_probe_frame), volatile long), "c_api.rs state rid_probe_frame: not the C type");
@@ -131,6 +135,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rid_ui_elements_on), int)
 _Static_assert(_Generic(&(rid_ui_elements_on), volatile int *: 1, default: 0) == 0, "c_api.rs state rid_ui_elements_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_ui_element_allocs), volatile int64_t), "c_api.rs state rid_ui_element_allocs: not the C type");
 _Static_assert(_Generic(&(rid_ui_element_allocs), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_ui_element_allocs: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_load_ui_calls), volatile int64_t), "c_api.rs state rid_load_ui_calls: not the C type");
+_Static_assert(_Generic(&(rid_load_ui_calls), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_load_ui_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_ui_element_misses), volatile int64_t), "c_api.rs state rid_ui_element_misses: not the C type");
 _Static_assert(_Generic(&(rid_ui_element_misses), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rid_ui_element_misses: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_setatt_object), void *(*)(void)), "c_api.rs state rid_setatt_object: not the C type");
@@ -160,6 +166,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rid_slot_used), int (unsi
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_slot_generation), uint32_t (unsigned char *map, uint32_t slot)), "c_api.rs function rid_slot_generation: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_counts), rid_counts_t (unsigned char *map)), "c_api.rs function rid_counts: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_next), uint64_t (unsigned char *map)), "c_api.rs function rid_next: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_spare_take), void *(void)), "c_api.rs function rid_spare_take: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_spares_free), void (void)), "c_api.rs function rid_spares_free: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_give_low), int (unsigned char *map)), "c_api.rs function rid_give_low: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_apply), int (unsigned char *map, uint32_t base)), "c_api.rs function rid_apply: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_local_in), void (unsigned char *map, const rid_local_t *list, rid_fields_t *shared)), "c_api.rs function rid_local_in: not the C prototype");

@@ -26,7 +26,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual(defaults.MD_PATCHES['md/conversations.xml'], PATCH.name)
 
     def test_each_line_raises_the_askers_event_or_keeps_the_stock_one(self):
-        replaces = [r for r in self.diff.findall('replace') if 'NPCAssigned' not in r.get('sel')]
+        replaces = [r for r in self.diff.findall('replace') if 'NPCAssigned' not in r.get('sel') and 'playerownedship_proceed' not in (r.text or '')]
         self.assertEqual(len(replaces), 2)
         for r in replaces:
             raised = r.find('do_if/raise_lua_event')

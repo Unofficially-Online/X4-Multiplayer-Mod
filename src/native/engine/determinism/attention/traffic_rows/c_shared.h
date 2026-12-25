@@ -26,3 +26,11 @@ static tp_place_fn tp_place_native;
 static tp_filter_fn tp_filter_native;
 static tp_draw_fn tp_draw_native;
 static tp_near_fn tp_near_native;
+static unsigned char *(*tp_component_native)(uint64_t id);
+/* This step's kept targets (any thread of the traffic pass), and what became of all of them (the thread that
+ * releases the pathing pass; full: any). metres: the longest way one was wrong by; step: the last one's. */
+static tp_kept_t tp_kept[TP_KEPT];
+static volatile LONG tp_kept_count;
+static LONG64 tp_turned_kept, tp_turned_righted, tp_turned_left, tp_turned_step;
+static volatile LONG64 tp_turned_full;
+static double tp_turned_metres;

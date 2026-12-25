@@ -39,11 +39,13 @@ static unsigned uirep_q_pending_of(uint64_t ctl) {
     }
     return n;
 }
-/* The slot (1..N) whose ship the component is, 0 none. */
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
+/* The slot (1..N) whose ship the component is, 0 none. A ship its player gave to another is not theirs any more, though
+ * they flew no other one since. */
 static unsigned uirep_ship_slot(uint64_t runtime) {
     unsigned char *object = runtime ? uirep_component(runtime) : NULL;
     for (unsigned i = 0; object && i < pilot_slot_count && i < PILOT_SLOTS; i++) {
-        if (pilot_slots[i].object == object) {
+        if (pilot_slots[i].object == object && !uitrade_ship_given(i + 1u, object)) {
             return i + 1u;
         }
     }
@@ -73,6 +75,12 @@ static unsigned char *uirep_post_ship(unsigned k, int *unknown) {
         return NULL;
     }
     return pslots[k].aboard ? pslots[k].aboard : pslots[k].ship;
+}
+/* Slot k's player sits at a post in this ship now; slot 1 unknown: as if. */
+static int uirep_sits_in(unsigned k, const unsigned char *object) {
+    int unknown = 0;
+    const unsigned char *ship = uirep_post_ship(k, &unknown);
+    return unknown || ship == object;
 }
 /* A player holds a post on this ship (any slot). Slot 1 unknown: its own ship counts as held (the rule
  * before). */

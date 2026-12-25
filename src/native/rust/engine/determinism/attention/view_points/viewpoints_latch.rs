@@ -463,16 +463,35 @@ fn walk_container_find(slot: u32) -> Option<(Component, u64)> {
     Some((container, id))
 }
 
-/// Only a known destination outside the ship's zone needs a new point.
-fn different_zone<T: Eq>(destination: Option<T>, ship_zone: impl FnOnce() -> Option<T>) -> bool {
-    destination.is_some() && destination != ship_zone()
+/// Only a known destination needs a new point: outside the ship's zone, or in another ship. A station in the ship's zone
+/// needs none.
+fn needs_point<T: Eq>(
+    destination: Option<T>,
+    ship_zone: impl FnOnce() -> Option<T>,
+    is_other_ship: impl FnOnce() -> bool,
+) -> bool {
+    destination.is_some() && (destination != ship_zone() || is_other_ship())
+}
+
+/// `container` is a ship, and not one that carries the player's own.
+fn is_other_ship(container: Component, own: Option<Component>) -> bool {
+    let mut link = own;
+    for _ in 0..CLASS_SEARCH_DEPTH {
+        let Some(at) = link else { break };
+        if at == container {
+            return false;
+        }
+        link = at.parent();
+    }
+    container.is_class(x4::data::class_id::proposed::SHIP as i32) == Some(true)
 }
 
 /// A teleported walker needs attention and a physics scene around the new container.
 fn follow(slot: u32, ship: Option<Component>) -> Option<(Component, u64)> {
     let class = x4::data::class_id::proposed::CONTAINER as i32;
     let container = class_find(c_api::slot_parent(slot), class)?;
-    if Some(container) == ship || !different_zone(zone_find(Some(container)), || zone_find(ship)) {
+    let zone = zone_find(Some(container));
+    if Some(container) == ship || !needs_point(zone, || zone_find(ship), || is_other_ship(container, ship)) {
         return None;
     }
     let id = container.runtime_id().filter(|&id| id != 0)?;
@@ -705,7 +724,7 @@ pub fn frame_latch(tick: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LatchSet, different_zone, fold_sector_id, split_attention_filter, zone_cache_valid};
+    use super::{LatchSet, fold_sector_id, needs_point, split_attention_filter, zone_cache_valid};
 
     /// Build a 4-player synthetic `LatchSet` for split-attention filtering unit tests.
     fn four_player_set() -> LatchSet {
@@ -718,13 +737,15 @@ mod tests {
         set
     }
 
-    /// Short-circuit an unknown destination and keep the ship in a shared zone.
+    /// An unknown destination is none; in a shared zone the point stays on the ship, unless they are in another one.
     #[test]
-    fn only_follow_across_zones() {
-        assert!(!different_zone(None::<u32>, || panic!("unexpected ship read")));
-        assert!(!different_zone(Some(3), || Some(3)));
-        assert!(different_zone(Some(3), || Some(4)));
-        assert!(different_zone(Some(3), || None));
+    fn follow_across_zones_and_into_another_ship() {
+        let unread = || -> bool { panic!("unexpected read") };
+        assert!(!needs_point(None::<u32>, || panic!("unexpected ship read"), unread));
+        assert!(!needs_point(Some(3), || Some(3), || false));
+        assert!(needs_point(Some(3), || Some(3), || true));
+        assert!(needs_point(Some(3), || Some(4), unread));
+        assert!(needs_point(Some(3), || None, unread));
     }
 
     /// Mode 0 (default OFF) is a 100% no-op; Mode 1 (observe) counts splits without mutating viewpoints;

@@ -11,10 +11,12 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
-from lockstep.launcher import hotjoin, joinfiles, lobby, serve, steamplay  # noqa: E402
+from lockstep.launcher import hotjoin, joinfiles, lobby, progress, serve, steamplay  # noqa: E402
 
 try:
     from lupa.luajit21 import LuaRuntime
@@ -160,6 +162,33 @@ class Server(unittest.TestCase):
         with self.assertRaises(OSError):
             lobby.send_file(self.server, 'kit-1', stray, SALT, 1, name='../evil.xml.gz')
         sock.close()
+
+    def test_a_joiner_is_told_when_nothing_of_its_files_comes(self):
+        """The saver left, its X4 wrote none, or the server had no room: 13 minutes of waiting without a word. An upload that
+        grows is waited for, however long it takes."""
+        from lockstep.master import relays
+        run_dir = self.base / 'silent-run'
+        run_dir.mkdir()
+        joins = relays.MasterDropIn(run_dir, self.token, '127.0.0.1', free_port(), [2], ('127.0.0.1',), self.logs.append)
+        self.addCleanup(joins.close)
+        clock = [time.time()]
+        joins.asked.update({2144: (2, 1, 'a' * 64), 2200: (3, 1, 'b' * 64)})
+        part = run_dir / 'join' / '.upload-1.part'
+        for later, grows, late in ((0, False, []), (179, False, []), (100, True, []), (170, True, []), (179, False, []),
+                                   (2, False, [2144, 2200]), (400, False, [])):
+            clock[0] += later
+            if grows:
+                part.write_bytes(b'x')
+                os.utime(part, (clock[0], clock[0]))
+            with mock.patch.object(serve, 'time', SimpleNamespace(time=lambda: clock[0])):
+                self.assertEqual((joins.poll(), joins.take_given_up()), (bool(late), late), (later, grows))
+        self.assertEqual((joins.pending(), joins.waits), ({}, {}))
+        for tick in (2144, 2200):
+            with self.assertRaises(joinfiles.JoinRefused) as told:
+                joinfiles.fetch('127.0.0.1', joins.service.port, self.token, 2, f'j{tick}.x4join', self.base / f'j{tick}', offer_wait_s=20)
+            self.assertEqual(told.exception.why, 'no_files')
+        text = progress.plain_reason(f'the drop-in join failed: {told.exception}')
+        self.assertIn('did not come. Join again', text)
 
     def test_the_masters_joiner_is_told_when_the_savers_files_fail_the_check(self):
         """24 Dec, the lobby server: it had offered the compressed package, then refused the package by its rows; the joiner

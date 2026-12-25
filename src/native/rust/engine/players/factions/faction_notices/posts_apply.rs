@@ -6,13 +6,16 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{LAST_SLOT, Record};
 
-/// The slot (1..N) whose ship the object is: its pilot ship, or the ship its player sits in; 0 none
-/// (fnot_ship_slot).
+/// The slot (1..N) whose ship the object is: its pilot ship, or the ship its player sits in, not one they gave away
+/// (the notice is its new owner's); 0 none (fnot_ship_slot).
 fn ship_slot(object: Address) -> u32 {
     if object.is_null() {
         return 0;
     }
-    if c_api::pilot_slot_count() >= 1 && c_api::pilot_slot_object(0) == object {
+    if c_api::pilot_slot_count() >= 1
+        && c_api::pilot_slot_object(0) == object
+        && c_api::ship_given(1, object) == 0
+    {
         return 1;
     }
     for k in 2..=LAST_SLOT {
@@ -20,8 +23,9 @@ fn ship_slot(object: Address) -> u32 {
             continue;
         }
         let ship = c_api::slot_ship(k);
-        if (!ship.is_null() && ship == object)
-            || (k <= c_api::pilot_slot_count() && c_api::pilot_slot_object(k - 1) == object)
+        if ((!ship.is_null() && ship == object)
+            || (k <= c_api::pilot_slot_count() && c_api::pilot_slot_object(k - 1) == object))
+            && c_api::ship_given(k, object) == 0
         {
             return k;
         }

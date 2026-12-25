@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import extension, game, hoststarts, instance, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
+from . import extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -82,6 +82,11 @@ FREE_AT_MENU_WAIT_S = 5       # at the menu: how long the free memory may take t
 INPLACE_GROWTH_GIB = 1.7      # private bytes one more load in place may add to this X4
 INPLACE_COMMIT_SPARE_GIB = 1  # beyond that: the load's own peak (peak_ws runs ~0.35 GB over ws), the rest of the PC
 INPLACE_RAM_SHARE = 0.9       # this X4's private bytes after the next load at most this share of the PC's RAM
+# Those figures were measured from one game to the next. Since 18 Dec the check stands at the start menu, the game unloaded,
+# and from there a load takes the whole world again: 25 Dec, 1.9 to 2.9 GB in a new game, 3.1 GB with a busy save, more with
+# a bigger one. A PC with 2.8 GB of commit left passed and ran out in the load. So at the menu a resync asks Windows' commit
+# for what this X4 held with the round before it less what it holds now, the spare, and:
+INPLACE_STAYS_GIB = 1         # what one round more leaves behind in X4 for good (25 Dec: 0.8 to 1.0 GB a round)
 MEMORY_RESTART_TEXT = 'X4 restarts once on this PC to free memory.'
 # X4MP_HOST_SAME_X4 (host-norestart-1, 18 Dec): a new session's capture is made by the X4 that waits on the Multiplayer
 # page itself (no second X4, no close for memory): new-session hands it over (session.CAPTURE_HANDOFF_ENV), this X4 takes
@@ -2151,7 +2156,7 @@ def run_once(o, log=print, kept=None):
         elif start is not None:
             relay, relay_log = start_relay(o, start, run_dir, record, save_record, log)
             result = play_session(o, flow, lobby_game, start, relay, run_dir, log)
-            if note_ids_refused(lobby_game, result, log):
+            if note_ids_refused(lobby_game, result, log) or load_again(result):
                 result = start_over(o, flow, lobby_game, start, relay, run_dir, result, log)
     finally:
         flow.end_session(result)
@@ -2199,16 +2204,40 @@ def may_start_over(lobby_game, info):
     return isinstance(info, dict) and info.get('role') in ('host', 'join') and int(getattr(lobby_game, 'played', 0) or 0) >= 2
 
 
+def load_again(result):
+    """'never' / 'asked' when this round ended because its X4 did not load (loadguard.Guard, session.monitor_play)."""
+    return result.get('load_again') if isinstance(result, dict) else None
+
+
+def load_guard(o, flow, lobby_game, arm_at, log):
+    """The watch over this PC's load of a resync's round (loadguard.py), or None: another game's, and the round's second
+    X4 (started again once already: never twice)."""
+    info = flow.session_info.get('rejoin')
+    if not getattr(o, 'rejoin', None) or not isinstance(info, dict) or info.get('role') not in ('host', 'join') \
+            or getattr(lobby_game, 'over_round', None) == rejoin.ROUNDS[0]:
+        return None
+    return loadguard.Guard(arm_at, log, hangs=progress.load_hangs, asked=progress.load_asked)
+
+
 def start_over(o, flow, lobby_game, start, relay, run_dir, result, log):
     """A kept X4 that refused its runtime IDs at a resync starts again into the SAME round (24 Dec: its player was out for
     good). The others wait for it at the load, as for any slow PC: this launcher tells the relay that its player lives
     (session.Alive) until the new X4's own session does. The page hears 'loading' meanwhile (session_started): a new X4's
     page runs the session's config once, at its first 'session', and it is not written yet. The running game cannot be
     joined instead: every place of it was taken at its start (test game ib2). Returns the new session's result, or
-    `result` when there is none: X4 closed by its player, or it did not start (the relay is told: the others play on)."""
-    if not may_start_over(lobby_game, flow.session_info.get('rejoin')) or result.get('exited'):
+    `result` when there is none: X4 closed by its player, or it did not start (the relay is told: the others play on).
+    The same way for an X4 that did not load (load_again, 25 Dec), which then need not be a kept one."""
+    why = load_again(result)
+    if result.get('exited') or not (why or may_start_over(lobby_game, flow.session_info.get('rejoin'))):
         return result
-    log('resync in place: this X4 could not take the continued game: X4 starts again for it, the others wait at the load')
+    lobby_game.over_round = rejoin.ROUNDS[0]   # once a round (load_guard)
+    if why:
+        text = loadguard.NEVER_TEXT if why == 'never' else loadguard.ASKED_TEXT
+        log(f'{netkit.RESTART_MARK}: load guard: {text} The others wait at the load')
+        flow.state.stick(resync={'phase': 'restarting', 'text': text, 'running': True, 'news': text})
+        progress.load_again(text)
+    else:
+        log('resync in place: this X4 could not take the continued game: X4 starts again for it, the others wait at the load')
     rejoin.resync_step(log, 'x4_restart')
     flow.session_started.clear()   # until play_session has written the config (Flow.session_running)
     alive = session.Alive(start.relay_host, start.port, start.token, {o.lane: start.slot},
@@ -2670,6 +2699,8 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
     play = play_options(o, start)
     # its saves' sidecars name the game, and this PC's player in it (a joiner's Continue says it plays player 1)
     play.saved_game = {'name': str(flow.session_info.get('game_name') or ''), 'slot': int(start.slot)}
+    flow.state.stick(save_notice=None)
+    play.save_notice = lambda text: flow.state.stick(save_notice=text)   # an autosave the disk did not take: the chat says it
     # a desync seen by this client (its sync view's row) or by this PC's relay: the desync report at once
     play.client_hook = flow.client_line
     play.relay_hook = flow.relay_line
@@ -2679,6 +2710,7 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         flow.relay_control = run_dir / session.RELAY_CONTROL   # the host's kick reaches it there (nethost.kick)
     info = flow.session_info.get('rejoin')
     play.refused_ends = may_start_over(lobby_game, info)   # then a refused session ends at once, the relay is not told
+    play.load_guard = load_guard(o, flow, lobby_game, arm_at, log)   # and an X4 that does not load starts again too
     watch = rejoin_watch(flow, start, relay, run_dir, log, info)
     if watch is not None:   # the restart after a desync (rejoin.py): it hears every line too
         play.client_hook = both(flow.client_line, watch.client_line)
@@ -2713,10 +2745,15 @@ def play_session(o, flow, lobby_game, start, relay, run_dir, log):
         loadview.end()
     result.update(slot=start.slot, relay=f'{start.relay_host}:{start.port}', mode=start.mode,
                   log_start=log_start(lobby_game) if log_from is None else log_from)   # this round's rows (hand_over)
-    if isinstance(result.get('rejoin'), dict) and isinstance(info, dict):   # what the next round needs (run)
+    note_next_round(result, info)
+    return result
+
+
+def note_next_round(result, info):
+    """What the round after a resync needs of this one (run), and how many there were."""
+    if isinstance(result.get('rejoin'), dict) and isinstance(info, dict):
         result['rejoin_info'] = {k: v for k, v in info.items() if not callable(v)}
     result['restarts'] = rejoin.ROUNDS[0]
-    return result
 
 
 def inplace_prepare(lobby_game, start, again, log):
@@ -2732,7 +2769,10 @@ def inplace_prepare(lobby_game, start, again, log):
             at = int(netplay.local_arm(start) or time.time() + 20)   # by this PC's clock (armclock)
             part = folder / (ARM_AGAIN_FILE + '.part')
             part.write_text(f'{at} {AGAIN_FAR}\n', encoding='ascii')
-            part.replace(folder / ARM_AGAIN_FILE)
+            if os.environ.get(loadguard.TEST_HOLD_ENV) == '1':   # a test only: this X4 never hears its second
+                log('load guard: test: the load second is kept from X4')
+            else:
+                part.replace(folder / ARM_AGAIN_FILE)
             log(f'resync in place: X4 pid {lobby_game.proc.pid} plays its session {lobby_game.played} with gate DLL copy '
                 f'{lobby_game.played}, loading at {time.strftime("%H:%M:%S", time.localtime(at))}')
     except OSError as error:
@@ -2842,6 +2882,8 @@ def hand_over(o, flow, lobby_game, result, log):
             else:
                 lost_device_seen(lobby_game, log)
         after_menu = free_after_menu_on()
+        pid = getattr(getattr(lobby_game, 'proc', None), 'pid', None)
+        held = netkit.process_memory(pid) if is_rejoin else None   # X4 with the ended round's world still in it
         if why is None and lobby_game.target is not None:
             try:   # lazily provision / self-heal next gate DLL copies before preflight refusal
                 make_copies(lobby_game.target, log, played=int(getattr(lobby_game, 'played', 0) or 0))
@@ -2866,13 +2908,15 @@ def hand_over(o, flow, lobby_game, result, log):
         if why is None and is_rejoin:
             rejoin.resync_step(log, 'start_menu')
         if why is None and after_menu:
-            trim = getattr(lobby_game, 'trim', None)
+            # Not before a resync: its load needs those pages at once. Pushed out (0.28.6.7 to 0.29.2) they counted as free
+            # RAM, so the check could not say no, and a PC short of memory read them back from its page file in the load.
+            trim = getattr(lobby_game, 'trim', None) if is_to_page else None
             if callable(trim):
                 try:
                     trim()
                 except Exception:   # noqa: BLE001 - best-effort working-set trim before RAM check
                     pass
-            why = free_refusal_at_menu(log, pid=getattr(getattr(lobby_game, 'proc', None), 'pid', None))
+            why = free_refusal_at_menu(log, pid=pid, held=held)
         if why is None:
             HANDED[0] = lobby_game
             return True
@@ -2940,23 +2984,38 @@ def free_after_menu_on(environ=None):
     return (os.environ if environ is None else environ).get(FREE_AFTER_MENU_SWITCH, '1') != '0'
 
 
-def free_refusal_at_menu(log, wait_s=None, poll_s=0.5, clock=time.monotonic, sleep=time.sleep, pid=None):
+def inplace_load_bytes(held, now):
+    """What a load in place takes from the start menu on, INPLACE_STAYS_GIB included: this X4's private bytes with the
+    round that ended (held) less those it has now; both as netkit.process_memory gives them. An X4 that stood at its menu
+    already when it was asked says nothing in `held`: then the most it ever had. None: not known."""
+    if not held or not now or held.get('private') is None or now.get('private') is None:
+        return None
+    gib = 1 << 30
+    world = held['private'] - now['private']
+    if world < gib:
+        world = max(world, (held.get('peak') or 0) - now['private'])
+    return world + INPLACE_STAYS_GIB * gib if world > 0 else None
+
+
+def free_refusal_at_menu(log, wait_s=None, poll_s=0.5, clock=time.monotonic, sleep=time.sleep, pid=None, held=None):
     """At X4's start menu: None once this PC has the memory a load in place needs (inplace_free_refusal: free RAM and
     Windows' commit left, plus inplace_memory_refusal(pid) when pid is given, polled up to wait_s while Windows takes
     back the unloaded game's pages; the row says both figures), else that refusal, which names the figure that is
-    short. Unknown: None."""
+    short. Unknown: None. held: this X4's memory with the ended round (netkit.process_memory), for inplace_load_bytes."""
     wait_s = FREE_AT_MENU_WAIT_S if wait_s is None else wait_s
     end = clock() + wait_s
     while True:
         free, left = inplace_memory_figures()
-        why = inplace_free_refusal(free, left)
+        load = inplace_load_bytes(held, netkit.process_memory(pid)) if held and pid is not None else None
+        why = inplace_free_refusal(free, left, load)
         if why is None and pid is not None:
             why = inplace_memory_refusal(pid)
         if why is None:
             if free is not None:
                 gib = 1 << 30
                 log(f'resync in place: {free / gib:.1f} GB of memory free at the start menu'
-                    + (f', {left / gib:.1f} GB of commit left' if left is not None else ''))
+                    + (f', {left / gib:.1f} GB of commit left' if left is not None else '')
+                    + (f'; the load takes about {load / gib:.1f} GB' if load is not None else ''))
             return None
         if clock() >= end:
             return why
@@ -2965,21 +3024,25 @@ def free_refusal_at_menu(log, wait_s=None, poll_s=0.5, clock=time.monotonic, sle
 
 def inplace_memory_figures():
     """(free physical memory, Windows' commit left) in bytes now, each None when unknown; TEST_FREE_ENV (a test): its
-    free GB, commit unknown."""
-    pretend = netkit.test_free_gib()
+    free GB and, when it names it, its commit left."""
+    pretend, left = netkit.test_free_gib(), netkit.test_free_gib(commit=True)
     if pretend is not None:
-        return int(pretend * (1 << 30)), None
+        return int(pretend * (1 << 30)), None if left is None else int(left * (1 << 30))
     return netkit.available_memory(), (netkit.memory_status() or {}).get('commit_available')
 
 
-def inplace_free_refusal(free, left):
+def inplace_free_refusal(free, left, load=None):
     """Why this PC's memory is short for a load in place now, or None: free RAM below INPLACE_FREE_GIB, or Windows'
     commit left below what the load itself may promise (INPLACE_GROWTH_GIB + INPLACE_COMMIT_SPARE_GIB, the safety net's
     own figure; not netkit.BESIDE_COMMIT_GIB, the margin of a second capture X4: a host round of 19 Dec restarted its
-    X4 on 'less than 3 GB of memory free' with 15 GB of RAM free and a 2 GB page file). The refusal names the short
-    figure and says the other. Unknown figures: not short."""
+    X4 on 'less than 3 GB of memory free' with 15 GB of RAM free and a 2 GB page file). load: what this load takes
+    (inplace_load_bytes): the commit must hold it with INPLACE_COMMIT_SPARE_GIB, where that is more than its figure above.
+    Without commit X4 dies in the load. Short of free RAM it is only slow: Windows pushes out first what earlier rounds left
+    in X4 and nobody touches again, and that is all a new X4 would give back; so there the figure stays. The refusal names
+    the short figure and says the other. Unknown figures: not short."""
     gib = 1 << 30
-    need = (INPLACE_GROWTH_GIB + INPLACE_COMMIT_SPARE_GIB) * gib
+    need = max((INPLACE_GROWTH_GIB + INPLACE_COMMIT_SPARE_GIB) * gib,
+               0 if load is None else load + INPLACE_COMMIT_SPARE_GIB * gib)
 
     def other(text, value):
         return '' if value is None else f' ({value / gib:.1f} GB {text})'
@@ -3263,6 +3326,24 @@ def also_tell(first, second, log):
     return tell
 
 
+def continued_look(flow, info):
+    """rejoin.Watch's look(): whether the server names another game under this game's code. None without a code."""
+    code, old = info.get('code'), str(info.get('game_id') or '')
+    if info.get('role') != 'join' or not code or not old:
+        return None
+
+    def look():
+        master = flow.master()[0]
+        if master is None:
+            return False
+        try:
+            found = master.code(code)
+        except netplay.master_error_types(flow.net):
+            return False   # no game has the code now
+        return isinstance(found, dict) and str(found.get('game_id') or '') not in ('', old)
+    return look
+
+
 def rejoin_watch(flow, start, relay, run_dir, log, info):
     """The session's restart after a desync (rejoin.Watch): this PC hosts (its slot is the host's) or joins. The host
     tells its own relay through the control file (direct, LAN), the master's relay through the master (info's tell, when
@@ -3300,7 +3381,8 @@ def rejoin_watch(flow, start, relay, run_dir, log, info):
                         echo=role == 'host' and bool(info.get('echo')),
                         origin_walk=role == 'host' and rejoin.by_restart(getattr(start, 'snapshot', None)),
                         on_saved=getattr(getattr(flow, 'backend', None), 'prepare_ahead', None) if role == 'host' else None,
-                        join_slots=join_slots, tell_slot=tell_slot, player_names=info.get('names'))
+                        join_slots=join_slots, tell_slot=tell_slot, player_names=info.get('names'),
+                        away=info.get('away') or (), look=continued_look(flow, info) if role == 'join' else None)
 
 
 class InPlaceJoin:
@@ -3353,13 +3435,21 @@ def late_join(o, flow, lobby_game, start, log):
         lobby_game.join_again = True
         lobby_game.inplace_left = inplace_prepare(lobby_game, SimpleNamespace(arm_at=int(time.time())), True, log)
     log(f'lobby: player {start.slot} of {start.clients} joins the running game at the relay {start.relay_host}:{start.port}')
+    # The host's Resync ends the game for this player as for any other, and the host waits for them in the continued one
+    # (25 Dec: without this they stood on the ended page). `over`: a game that ends while X4 still loads it is known
+    # from the server at once, not from X4 minutes later.
+    info = flow.session_info.get('rejoin')
+    watch = rejoin_watch(flow, start, None, lobby_game.run_dir, log, info)
+    if watch is not None:
+        watch.gone, watch.late = getattr(start, 'over', None), True
+        flow.session_info['rejoin_watch'] = watch
 
     def options(in_place):
         same_pc = others_running(lobby_game) if in_place else session.x4_running()   # another player's X4 on this PC
         files_port = int(getattr(start, 'files_port', 0) or 0)   # a host's own relay: its join files from its lobby port
         return hotjoin.HotJoinOptions(relay=f'{start.relay_host}:{start.port}', token=start.token, slot=start.slot,
                                       start=getattr(start, 'join_start', '') or None,
-                                      fresh=bool(getattr(start, 'join_fresh', False)),
+                                      fresh=bool(getattr(start, 'join_fresh', False)), over=getattr(start, 'over', None),
                                       adaptive=bool(getattr(start, 'adaptive', False)), window=start.window,
                                       files=f'{start.relay_host}:{files_port}' if files_port else None,
                                       overlay=Path(start.overlay).resolve(), offer_wait=LATE_OFFER_WAIT_S, width=o.width,
@@ -3368,7 +3458,8 @@ def late_join(o, flow, lobby_game, start, log):
                                       steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
                                       player_closes=getattr(o, 'player_closes', False),
                                       same_pc=same_pc, running=running if in_place else None,
-                                      client_hook=flow.client_line, own_settings=lobby.own_settings(o),
+                                      client_hook=both(flow.client_line, watch.client_line) if watch else flow.client_line,
+                                      rejoin=watch, own_settings=lobby.own_settings(o),
                                       profile_id=lobby_game.profile_id,   # its settings' profile, not slot k's
                                       config_extra=inplace_lines(0))   # the in-place switches, as the host's session
     try:
@@ -3386,9 +3477,17 @@ def late_join(o, flow, lobby_game, start, log):
         log(f'lobby: the drop-in join failed: {error}')
         # error: the progress window says why (progress.Feed.end); without it the window closed with X4, without a word
         result = {'outcome': 'failed', 'ended': f'the drop-in join failed: {error}', 'error': True}
+        if watch is not None and callable(start.over) and start.over():
+            # the host's Resync, before this PC had its files: the next round waits for the game they continue, as every
+            # player's does (netjoin.look_up), and says so
+            follow = {'rejoin': watch.result()}
+            if rejoin.next_round(follow, info):
+                log('lobby: the game ended while this PC was joining it: it waits for the one its host continues')
+                result = {'outcome': 'failed', 'ended': result['ended'], **follow}
     if not isinstance(result, dict):
         result = {'outcome': 'failed', 'ended': str(result)}
     result.update(slot=start.slot, relay=f'{start.relay_host}:{start.port}', mode=start.mode, late=True)
+    note_next_round(result, info)
     return result
 
 

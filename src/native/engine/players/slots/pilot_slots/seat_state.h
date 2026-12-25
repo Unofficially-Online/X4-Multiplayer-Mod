@@ -19,6 +19,12 @@ static int pslot_seat_untaken;
 /* A continued session's slot saved at a secondary post (gate.pilot_slot_start_post): its first seat is at
  * that post, untaken, as its sit-down there leaves it. Used once. */
 static char pslot_start_post[PILOT_SLOTS + 1][PSLOT_POST_NAME_MAX + 1];
+/* How far the throttle of a continued session's slot 2..N was open at the save
+ * (gate.pilot_slot_start_throttle; X4 writes only its own player's): its seat at the take opens it as far
+ * again. Used once. */
+static float pslot_start_throttle[PILOT_SLOTS + 1];
+static unsigned char pslot_start_throttled[PILOT_SLOTS + 1];
+static volatile LONG64 pslot_start_throttles;
 /* A continued session's slot 2..N saved on foot or out in its suit (pilot_start): where it starts. id: the
  * saved ID of its room, or of the ship its suit left (0: none); place: x, y, z there, then the x and z of its
  * forward axis (from the config: no client computes them). Used once. */
@@ -52,6 +58,7 @@ static volatile LONG64 pslot_docked_seats;
 #define PSLOT_VIEW_SLOTS 0xe0u
 static int pslot_seat_live_pose;
 static volatile LONG64 pslot_seat_live_seats, pslot_seat_live_cleared;
+static volatile LONG64 pslot_late_lost; /* late seats whose ship was gone or a wreck: a new one instead */
 
 /* the ship's movement controller (a NavigationController while no player flies it) */
 #define PSLOT_NAV_CONTROLLER X4_OFF_POSITIONAL_MOVEMENT_CONTROLLER

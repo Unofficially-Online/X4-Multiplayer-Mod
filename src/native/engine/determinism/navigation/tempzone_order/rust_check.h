@@ -95,6 +95,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(tz_live_kinds), uint64_t)
 _Static_assert(_Generic(&(tz_live_kinds), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state tz_live_kinds: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_live_early), uint64_t), "c_api.rs state tz_live_early: not the C type");
 _Static_assert(_Generic(&(tz_live_early), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state tz_live_early: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tz_near), int), "c_api.rs state tz_near: not the C type");
+_Static_assert(_Generic(&(tz_near), volatile int *: 1, default: 0) == 0, "c_api.rs state tz_near: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tz_near_asks), volatile int64_t), "c_api.rs state tz_near_asks: not the C type");
+_Static_assert(_Generic(&(tz_near_asks), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_near_asks: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_records), tz_record_t[4096]), "c_api.rs state tz_records: not the C type");
 _Static_assert(_Generic(&(tz_records), volatile tz_record_t (*)[4096]: 1, default: 0) == 0, "c_api.rs state tz_records: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_record_lock), volatile long), "c_api.rs state tz_record_lock: not the C type");
@@ -117,6 +121,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_sweeps), volatile 
 _Static_assert(_Generic(&(tz_rec_sweeps), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_sweeps: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_timeout), volatile int64_t), "c_api.rs state tz_rec_timeout: not the C type");
 _Static_assert(_Generic(&(tz_rec_timeout), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_timeout: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_named), volatile int64_t), "c_api.rs state tz_rec_named: not the C type");
+_Static_assert(_Generic(&(tz_rec_named), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_named: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tz_rec_nameless), volatile int64_t), "c_api.rs state tz_rec_nameless: not the C type");
+_Static_assert(_Generic(&(tz_rec_nameless), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state tz_rec_nameless: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_timeout_tick), uint64_t), "c_api.rs state tz_timeout_tick: not the C type");
 _Static_assert(_Generic(&(tz_timeout_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state tz_timeout_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tz_unsynced_stack), uint32_t[10]), "c_api.rs state tz_unsynced_stack: not the C type");
@@ -166,5 +174,6 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(tz_record_arm), int (void
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_tempzone_order), int(lua_State *)), "c_api.rs lua lua_tempzone_order: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_tempzone_record), int(lua_State *)), "c_api.rs lua lua_tempzone_record: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_tempzone_live), int(lua_State *)), "c_api.rs lua lua_tempzone_live: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_tempzone_near), int(lua_State *)), "c_api.rs lua lua_tempzone_near: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_tempzone_order_status), int(lua_State *)), "c_api.rs lua lua_tempzone_order_status: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_tempzone_order_row), int(lua_State *)), "c_api.rs lua lua_tempzone_order_row: not a Lua method");

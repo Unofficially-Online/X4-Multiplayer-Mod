@@ -720,7 +720,7 @@ def hulls_md(spec, script=HULLS_SCRIPT, cue_name=HULLS_CUE, answer=None):
             _copies_md(made, key, slot, 'faction.player' if spec['mode'] != 'factions' else f"@$pools.$x4lan_player{int(key)}")
         if answer:
             ET.SubElement(made, 'raise_lua_event', {'name': f"'{script}.{answer}{int(key)}'", 'param': '$ship'})
-        if script == LATE_SCRIPT and int(key) == 1:
+        if script == LATE_SCRIPT and int(key) == 1 and not slot.get('walks'):   # walks: they stand where they stood, it is parked
             ET.SubElement(made, 'set_value', {'name': '$ship1', 'exact': '$ship'})
             ET.SubElement(made, 'teleport_player', {'object': '$ship', 'control': 'true', 'instant': 'true', 'force': 'true'})
             money = slot.get('money')
@@ -753,7 +753,7 @@ def hulls_md(spec, script=HULLS_SCRIPT, cue_name=HULLS_CUE, answer=None):
         ET.SubElement(actions, 'debug_text', {'text': "'[X4LAN] SESSION_COPIES_ALL made=%s failed=%s'.[$copies.count, $copyfailed]"})
     if not own:
         ET.SubElement(actions, 'raise_lua_event', {'name': f"'{script}.Ready'", 'param': "if $failed == '' then $ships.count else -1"})
-        if script == LATE_SCRIPT and '1' in spec['slots']:
+        if script == LATE_SCRIPT and '1' in spec['slots'] and not spec['slots']['1'].get('walks'):
             seat1 = ET.SubElement(root.find('cues'), 'cue', {'name': 'Seat1', 'instantiate': 'true'})
             ET.SubElement(ET.SubElement(seat1, 'conditions'), 'event_ui_triggered',
                           {'screen': f"'{script}'", 'control': "'Seat1'"})
@@ -1340,17 +1340,21 @@ def saved_list(path, script, cue, var):
 
 SAVED_ID = re.compile(r'\[0x[0-9a-f]{1,16}\]')
 PLACE_CLASS = re.compile(rb'(?<![\w:.-])class="(zone|sector)"')
+HOLDER_CLASS = re.compile(rb'(?<![\w:.-])class="(?:station|ship_\w+)"')   # holds rooms a player stands in
 MACRO = re.compile(rb'(?<![\w:.-])macro="([^"]*)"')
 SAVED_ATTR = re.compile(rb'(?<![\w:.-])id="\[0x([0-9a-f]{1,16})\]"')
 
 
 def components(path, ids):
-    """saved ID -> {class, macro, owner, zone, sector} of the given components (ancestor zone and sector macros).
+    """saved ID -> {class, macro, owner, zone, sector} of the given components (ancestor zone and sector macros), with
+    wreck: True for a destroyed one (X4 keeps it, with its ID and its owner, for about 30 minutes: state="wreck"), and
+    in: the ship or station that holds it, the nearest one (save_lines.holder).
     One pass over the save's component lines (save_lines: X4 writes one element per line; 11 Dec: the ElementTree pass
     of before took 11.8 s of a 54 MB save's continue); of the ancestors only the zones and sectors are kept, each with
     its depth in the component tree."""
     wanted, out = set(ids), {}
     depth, places = 0, []   # places: (depth, b'zone' | b'sector', macro bytes) of the open zones and sectors
+    holders = []   # (depth, line) of the open ships and stations
     for block in save_lines.blocks(path):
         if not out and depth == 0 and not places and not save_lines.shaped(block):
             return _components_tree(path, ids)   # a save not written as X4 writes one (a test's)
@@ -1360,6 +1364,8 @@ def components(path, ids):
                     depth -= 1
                     while places and places[-1][0] > depth:
                         places.pop()
+                    while holders and holders[-1][0] > depth:
+                        holders.pop()
                 continue
             raw = m.group(2)
             got = SAVED_ATTR.search(raw)
@@ -1372,7 +1378,9 @@ def components(path, ids):
                     zone = next((macro for _, c, macro in reversed(places) if c == b'zone'), None)
                     sector = next((macro for _, c, macro in reversed(places) if c == b'sector'), None)
                     out[saved] = {'class': a.get('class'), 'macro': a.get('macro'), 'owner': a.get('owner'),
-                                  'zone': save_lines.value(zone), 'sector': save_lines.value(sector)}
+                                  'zone': save_lines.value(zone), 'sector': save_lines.value(sector),
+                                  **({'wreck': True} if a.get('state') == 'wreck' else {}),
+                                  **save_lines.holder([save_lines.attributes(holders[-1][1])] if holders else [])}
             if m.group(0).rstrip().endswith(b'/>'):
                 continue
             depth += 1
@@ -1381,6 +1389,8 @@ def components(path, ids):
                 if kind is not None:
                     macro = MACRO.search(raw)
                     places.append((depth, kind.group(1), macro.group(1) if macro else None))
+            elif (b'class="ship_' in raw or b'class="station"' in raw) and HOLDER_CLASS.search(raw):
+                holders.append((depth, raw))
     return out
 
 
@@ -1399,7 +1409,8 @@ def _components_tree(path, ids):
         above = [n for n in nodes[:-1] if n.tag == 'component']
         zone = next((n.get('macro') for n in reversed(above) if n.get('class') == 'zone'), None)
         sector = next((n.get('macro') for n in reversed(above) if n.get('class') == 'sector'), None)
-        out[saved] = {'class': e.get('class'), 'macro': e.get('macro'), 'owner': e.get('owner'), 'zone': zone, 'sector': sector}
+        out[saved] = {'class': e.get('class'), 'macro': e.get('macro'), 'owner': e.get('owner'), 'zone': zone, 'sector': sector,
+                      **({'wreck': True} if e.get('state') == 'wreck' else {}), **save_lines.holder(above)}
     return out
 
 
@@ -1467,6 +1478,12 @@ def session_of(path):
         raise SessionError(f'{path}: invalid saved IDs')
     if set(s['hulls']) != set(s['slots']):
         raise SessionError(f'{path}: every per-player start needs its hull')
+    # A placeholder names a ship this session makes (late_slots_of). One that nobody makes stopped every PC at step 20 of a
+    # continued game (25 Dec): refused here, before anybody loads.
+    made = late_slot_numbers(s)
+    for k, saved in [(1, s['player_ship']), *((int(k), v) for k, v in s['hulls'].items())]:
+        if is_late_hull(saved) and k not in made:
+            raise SessionError(f'{path}: slot {k} has no ship in the save and this session makes none for it')
     return s
 
 

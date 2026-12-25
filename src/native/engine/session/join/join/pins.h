@@ -31,6 +31,15 @@ static const join_pin join_pin_table[] = {
         {JOIN_TREE_ERASE, 0x9b, "98acc37fb6f3a7e341940cee2fe4f639036d76d6cb7e2d5927cbe0d54b6fe558"},
         {0x1121f80, 0x18a,
          "1a73fd8bd775643c09f921a2b0e956b23ff8d934f524067466f34b93d3e2b8d1"}, /* MDScheduler_Update */
+        /* the walking controller: its end, its copy, the maker of its body, the setter of its floor; X4's free
+         * (pilot_join_modules/walk.h) */
+        {0xd7cc30, 0x179, "ec71c20ce29b58773fb8a25c5a9ee09050ac255bf17684a753d68580a332e099"},
+        {0xd66e30, 0x4ab, "d2f12504794a57a508e16224d4423786a4010a18a8c87df8abc283e199c4b5fb"},
+        {0xd7cf00, 0x3dd, "1b5268dbe620fda76831a10c4237d282c9e8c8106c41bf771bb3e33ffa7c3fbd"},
+        {PJOIN_WALK_FLOOR_SET, 0x31a, "bd6c2c4e3d02b24a2c26e3458e72831727259ff61a4ba17f06a5c669499e7c39"},
+        {PJOIN_WALK_FREE, 0xc1, "f1df3f5407f75569a0f9e4ec6caf6f15195fe01a7a32846480ad8ac02ad93ec4"},
+        {0x3e5680, 0x4b, "d1c44b3cdb0b0b7d967ad953737258f1d36b985105a4ce175ba2f201fb6bfe44"}, /* a hold less: spare_ships.h */
+        {0x91d4f0, 0xf4, "d914c4e485bae806fd6988d890fe3c91841b259e9bad13849d529bf1f2a1498a"}, /* spare_ships.h */
         {0x1122ae0, 0x100,
          "9acbac02ca1639f3d78a4fd37f0f8638017d139af34120972e1fd763dc58b192"}, /* MDScheduler_Schedule */
         {0x115a6f0, 0x150, "d109575979f9971f9eca2a5cb0d5484a06fc9b05c11e2e488f6acf3fe5aebc79"}, /* heap pop */
@@ -157,6 +166,12 @@ static const join_pin join_pin_table[] = {
          "2f107538017d7aff9be0d11b6d249ff22070cd63b60339ce1eb2ca5455f19d41"}, /* CockpitStateListener's constructor (ANIL) */
         {0x116e5e0, 0x5c,
          "69da7f3e0449a84b115dc6b8351f61f3e486e825df606b0a2b42d32b63612630"}, /* DockingBayFenceStateListener's constructor (ANIL) */
+        {0x116e9d0, 0x7b,
+         "f6f82d135515e70de190c25f9a2e957d9dd68b392710d453da6efb483ff69395"}, /* DockDoorStateListener's constructor (capture/dock_doors.h) */
+        {0x116e510, 0x5c,
+         "b759555aee4b0dee0646fa947e47d838c83ec923c73cf47a4260029438eda25a"}, /* CockpitActivationStateListener's constructor (the same) */
+        {0x116ea70, 0x9d,
+         "7222b4a560d5b52df90f4ab15a94bb721feae064429197ac8bbf6fcde23f5d58"}, /* DockDoorStateListener, its state begins: the door's state +0x60 is 1 or 3 */
         {0x843810, 0x111,
          "fc442530461bd8deb047f1136990ef3cc97376540fd48dee59562c6dfeee1ec0"}, /* a zone reference taken: the table's node (ZREF) */
         {0x843930, 0x9e,

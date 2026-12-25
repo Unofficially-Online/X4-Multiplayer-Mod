@@ -8,7 +8,8 @@ use super::super::poses_restore::live_attention;
 use super::super::records::AttnRecord;
 use super::super::status_write::ATTN_IDS;
 use super::super::x4_needs::{
-    ATTENTION, ATTENTION_DUE, ATTN_OWN, ATTN_VIEW, ATTN_VIEW_STRIDE, COMPONENT_ID, WATCH_PARENT,
+    ATTENTION, ATTENTION_DUE, ATTN_OWN, ATTN_VIEW, ATTN_VIEW_PARENT, ATTN_VIEW_STRIDE, COMPONENT_ID,
+    WATCH_PARENT,
 };
 use super::{ROWS, WORLD_ROWS};
 
@@ -154,6 +155,25 @@ pub fn reconcile(object: Address, was: u32, level: u32, flags: u32) -> c_int {
 pub fn publish(object: Address, level: u32) {
     for bank in 0..2 {
         object.offset(ATTN_VIEW + bank * ATTN_VIEW_STRIDE).store_plain(level);
+    }
+}
+
+/// Set both banks' levels right where a load left one unlike the object, and count a bank's parent that is not its own
+/// (a change of the parent may be waiting to be published).
+fn banks(object: Address, level: u32) {
+    let parent = c::reader().read::<usize>(object.offset(WATCH_PARENT));
+    let (mut level_apart, mut parent_apart) = (false, false);
+    for bank in 0..2 {
+        let at = bank * ATTN_VIEW_STRIDE;
+        level_apart |=
+            c::reader().read::<u32>(object.offset(ATTN_VIEW + at)).is_some_and(|copy| copy != level);
+        let above = c::reader().read::<usize>(object.offset(ATTN_VIEW_PARENT + at));
+        parent_apart |= parent.is_some() && above.is_some() && above != parent;
+    }
+    count(&c::attn_view_parents, u64::from(parent_apart));
+    if level_apart {
+        publish(object, level);
+        count(&c::attn_view_levels, 1);
     }
 }
 
@@ -351,9 +371,7 @@ fn apply(a: AttnRecord, session: Tables, mine: Tables, rows: &mut u32, samples: 
     {
         sample(states, "attn_state side=joiner id=", a, was, vt);
     }
-    if was != a.level {
-        publish(object, a.level);
-    }
+    banks(object, a.level);
     c::count_attn_applied_c();
 }
 
@@ -361,6 +379,8 @@ fn apply(a: AttnRecord, session: Tables, mine: Tables, rows: &mut u32, samples: 
 fn reset() {
     c::attn_high.set(0);
     c::attn_high_n.set(0);
+    c::attn_view_levels.set(0);
+    c::attn_view_parents.set(0);
     c::attn_set_loaded.set(0);
     c::attn_set_refused.set(0);
     c::attn_set_kept.set(0);

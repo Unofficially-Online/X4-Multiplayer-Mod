@@ -1,0 +1,164 @@
+"""The NPC pilot of a ship waits for every player who just got up from its seat, as X4 has it for player 1
+(tools/dev/native_gate_player_waiting.xml, native_gate_player_pilots.xml, md/setup.xml's part in
+native_gate_player_groups.xml; p82-land-foot, 25 Dec: the pilot took off with player 2 aboard), and a docked ship
+waits for every player on foot in the station or on board (native_gate_player_undockwait.xml).
+
+Static checks: the form of the patches, one list for all of them, and nothing written to a global value by the ship's
+script; with lxml and the read-only stock scripts (X4LAN_GAMEDATA) each selector hits its one node, in front of X4's own
+question, and the two orders made are X4's own with the same parameters. Nothing here runs X4: the live proof is a player
+2 who lands a ship whose pilot has an order, gets up, and finds it docked a minute later (rows PILOT_WAITS and
+PILOT_WAITS_DOCKED)."""
+import os
+import re
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEV = ROOT / 'tools/dev'
+sys.path.insert(0, str(DEV))
+import native_gate_defaults as defaults  # noqa: E402
+import native_gate_gamestarts as gamestarts  # noqa: E402
+
+try:
+    from lxml import etree
+except ImportError:
+    etree = None
+GAMEDATA = os.environ.get('X4LAN_GAMEDATA')
+WAITING = DEV / 'native_gate_player_waiting.xml'
+PILOTS = DEV / 'native_gate_player_pilots.xml'
+UNDOCK = DEV / 'native_gate_player_undockwait.xml'
+GROUPS = DEV / 'native_gate_player_groups.xml'
+ASKWAY = DEV / 'native_gate_player_askway.xml'
+PROCEED = "['playerownedship_proceed']"
+LISTS = {'global.$X4LAN_LastShips', 'global.$X4LAN_LeftTimes', 'global.$X4LAN_TaxiWaits', 'global.$X4LAN_ShipsWaits',
+         'global.$X4LAN_Taxis', 'global.$X4LAN_Owners'}
+BLOCKING = ('wait', 'run_script', 'move_undocking')
+
+
+def tree(path):
+    return ET.parse(path).getroot()
+
+
+def orders(root):
+    return [(o.get('id'), o.get('object'), o.get('immediate'), {p.get('name'): p.get('value') for p in o.findall('param')})
+            for o in root.iter('create_order')]
+
+
+class FormTests(unittest.TestCase):
+    def test_each_ships_once_for_its_stock_script(self):
+        self.assertEqual(defaults.MD_PATCHES['aiscripts/orders.base.xml'], WAITING.name)
+        self.assertEqual(defaults.MD_PATCHES['md/npc_state_machines.xml'], PILOTS.name)
+        self.assertEqual(defaults.MD_PATCHES['aiscripts/move.undock.xml'], UNDOCK.name)
+
+    def test_the_ships_script_reads_the_lists_and_writes_none(self):
+        """The order library runs for every ship: with sector sharing on one PC alone. What it wrote to a global value
+        would be that PC's own."""
+        read = set()
+        for patch in (WAITING, UNDOCK):
+            for e in tree(patch).iter():
+                if e.tag in ('set_value', 'remove_value', 'create_order', 'append_to_list'):
+                    self.assertFalse((e.get('name') or '').startswith(('global.', 'md.')), ET.tostring(e))
+                self.assertNotIn(e.tag, BLOCKING, 'a save made in the middle of a take-off counts these')
+            read |= set(re.findall(r'global\.\$X4LAN_\w+', patch.read_text(encoding='utf-8')))
+        self.assertEqual(read, LISTS | {'global.$X4LAN_Companies', 'global.$X4LAN_Players', 'global.$X4LAN_PlayerSlots'})
+        body = tree(WAITING)
+        self.assertEqual({o[0] for o in orders(body)}, {"'DockAndWait'", "'WaitForSignal'"})
+        for order in orders(body):
+            self.assertEqual(order[1:3], ('$object', 'true'))
+            self.assertEqual(order[3]['releasesignal'], PROCEED)
+
+    def test_the_lists_are_kept_in_every_players_name_but_player_ones(self):
+        cues = {e.get('name'): e for e in tree(GROUPS)[0]}
+        made = {e.get('name') for e in cues['X4LAN_PlayerLists'].iter('set_value')}
+        self.assertEqual(made, LISTS)
+        self.assertIn('PILOT_WAITS_READY', cues['X4LAN_PlayerLists'].find('actions/do_if/debug_text').get('text'))
+        # the settings: never X4's word for them, which reads a player 2..N's own object, where nobody writes
+        self.assertEqual([v for e in tree(GROUPS).iter() for v in e.attrib.values() if 'player.shouldplayer' in v], [])
+        named = cues['X4LAN_PlayerGroupsPlayers']
+        self.assertEqual({e.get('name') for e in named.iter('set_value') if 'Waits.{$K}' in e.get('name')},
+                         {'global.$X4LAN_TaxiWaits.{$K}', 'global.$X4LAN_ShipsWaits.{$K}'})
+        self.assertIn('global.$X4LAN_WaitsNew', [e.get('name') for e in named.iter('remove_value')])
+        for name, event in (('X4LAN_SeatLeft', 'event_player_stopped_control'), ('X4LAN_SeatTaken', 'event_player_started_control')):
+            cue = cues[name]
+            self.assertEqual((cue.get('instantiate'), cue.get('namespace')), ('true', 'this'))
+            self.assertEqual([e.tag for e in cue.find('conditions')], [event])
+            first, then = cue.find('actions')
+            self.assertEqual((first.tag, first.get('ref')), ('include_actions', 'X4LAN_PlayerSlot'))
+            self.assertTrue(then.get('value').startswith('$X4LAN_K gt 1'))
+        taken = cues['X4LAN_SeatTaken']
+        self.assertEqual([e.get('param') for e in taken.iter('signal_objects')], ["'npc__return_to_post'", "'playerownedship_proceed'"])
+        self.assertEqual([e.get('order') for e in taken.iter('cancel_order')], ['event.param.order'])
+        for e in cues['X4LAN_SeatLeft'].iter('set_value'):
+            if e.get('name').startswith('global.'):
+                self.assertTrue(e.get('name').endswith('.{$X4LAN_K}'), e.attrib)
+
+    def test_a_lists_length_is_the_most_players_there_are(self):
+        for e in tree(GROUPS)[0].iter('set_value'):
+            if e.get('name') in LISTS and e.get('exact').startswith('['):
+                self.assertEqual(e.get('exact').count(',') + 1, 8, e.attrib)
+
+    def test_a_pilot_at_its_post_leaves_the_last_ships_alone(self):
+        op, = tree(PILOTS)
+        self.assertEqual(op.tag, 'replace')
+        self.assertTrue(op.get('sel').endswith('/@value'))
+        self.assertEqual(op.text.count('global.$X4LAN_LastShips.indexof.{$NPC.controlled}'), 2)
+
+
+@unittest.skipUnless(etree is not None and GAMEDATA, 'needs lxml and X4LAN_GAMEDATA: the unpacked game data')
+class StockTests(unittest.TestCase):
+    def hits(self, stock, patch):
+        doc = etree.parse(str(Path(GAMEDATA) / 'base' / stock))
+        ops = [e for e in etree.parse(str(patch)).getroot() if isinstance(e.tag, str)]
+        found = [doc.xpath(op.get('sel')) for op in ops]
+        for op, nodes in zip(ops, found):
+            self.assertEqual(len(nodes), 1, op.get('sel'))
+        return doc, ops, [nodes[0] for nodes in found]
+
+    def test_every_selector_hits_one_node(self):
+        for stock, patch in (('aiscripts/orders.base.xml', WAITING), ('md/npc_state_machines.xml', PILOTS),
+                             ('aiscripts/move.undock.xml', UNDOCK), ('md/setup.xml', GROUPS), ('md/conversations.xml', ASKWAY)):
+            with self.subTest(stock=stock):
+                self.hits(stock, patch)
+
+    def test_the_word_to_go_on_is_offered_for_a_companys_ship(self):
+        doc, ops, nodes = self.hits('md/conversations.xml', ASKWAY)
+        value, = [(op.text, node) for op, node in zip(ops, nodes) if 'playerownedship_proceed' in (op.text or '')]
+        self.assertEqual(value[1], "$locobject.isplayerowned and @$locobject.order.$releasesignal.{1} == 'playerownedship_proceed'")
+        self.assertTrue(value[0].endswith(value[1].partition(' and ')[2]))
+
+    def test_the_undock_script_keeps_its_own_waits(self):
+        """Applied in X4's order (one operation behind the other): X4's own conditions stand in ours word for word, and the
+        actions that take time are X4's, in X4's order: a save made in the middle of a take-off goes on at its place."""
+        stock = ET.parse(Path(GAMEDATA) / 'base/aiscripts/move.undock.xml').getroot()
+        root = ET.parse(Path(GAMEDATA) / 'base/aiscripts/move.undock.xml').getroot()
+        gamestarts.apply_diff(root, tree(UNDOCK), UNDOCK.name)
+        blocking = [[(e.tag, e.get('name'), e.get('exact')) for e in r.iter() if e.tag.startswith('move_') or e.tag in BLOCKING]
+                    for r in (stock, root)]
+        self.assertGreater(len(blocking[0]), 4)
+        self.assertEqual(*blocking)
+        actions = [r.find('attention/actions') for r in (stock, root)]
+        tops = [a.findall('do_if') for a in actions]
+        self.assertEqual(len(tops[1]), len(tops[0]) + 1)
+        ours, block, was = tops[1][2], tops[1][3], tops[0][2]
+        self.assertTrue(ours.get('value').startswith('global.$X4LAN_Taxis? and '))
+        self.assertIn(was.get('value'), block.get('value'))
+        for new, old in ((block.find('do_if'), was.find('do_if')), (block.find('do_if/do_if'), was.find('do_if/do_if'))):
+            self.assertIn(old.get('value'), new.get('value'))
+            self.assertTrue(new.get('value').startswith('$x4lan_who or (not '))
+
+    def test_the_two_orders_are_the_stock_ones(self):
+        doc, ops, (stock, signal) = self.hits('aiscripts/orders.base.xml', WAITING)
+        self.assertEqual(ops[0].get('pos'), 'before')
+        self.assertEqual(stock.getnext().get('value'), '$undock?')      # what takes the ship off, behind both questions
+        own = {o[0]: o[3] for o in orders(ops[0])}
+        theirs = {o[0]: o[3] for o in orders(stock)}
+        self.assertEqual(own, theirs)
+        # the take-off's release signal: X4's condition, and a listed company's ship beside the player's
+        self.assertEqual(ops[1].text.replace("($object.isplayerowned or (@global.$X4LAN_Companies.{'$' + $object.owner.id} == true))",
+                                             '$object.isplayerowned'), str(signal))
+
+
+if __name__ == '__main__':
+    unittest.main()

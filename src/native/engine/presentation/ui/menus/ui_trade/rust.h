@@ -132,6 +132,10 @@ int x4uitrade_uitrade_company_keep(unsigned slot, const char *id);
 static inline int uitrade_company_keep(unsigned slot, const char *id) {
     return x4uitrade_uitrade_company_keep(slot, id);
 }
+int x4uitrade_uitrade_ship_given(unsigned slot, const uint8_t *ship);
+static inline int uitrade_ship_given(unsigned slot, const uint8_t *ship) {
+    return x4uitrade_uitrade_ship_given(slot, ship);
+}
 int x4uitrade_uitrade_account_ensure(unsigned slot);
 static inline int uitrade_account_ensure(unsigned slot) {
     return x4uitrade_uitrade_account_ensure(slot);

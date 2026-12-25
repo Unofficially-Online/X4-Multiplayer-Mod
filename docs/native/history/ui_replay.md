@@ -209,3 +209,17 @@ and its assignment removed, and its "Dock at" was refused. A ship whose orders n
 player's ship, or any ship a player holds a post on (a PlayerController flies it, or a player sits at one of its
 consoles). A player's own ship it holds no post on is the fleet ship X4 has it then: on foot on a station, standing in
 it docked, out in its spacesuit.
+
+## Clicks on an object X4 has just ended (25 Dec)
+
+X4's recursive kill sets a component's life byte (+0xd3) to 1, then 2, in the same step on every client. The component
+leaves the ID table only when its last handle is given up, and a client's own menus hold handles: for some steps one PC
+still finds it and the others do not. An object made in the session loses its identity meanwhile, one of the save keeps
+it. A target event asked for the place in the world (+0xd1); calls, queue calls and script events did not: with the
+identity lost that PC stopped the session (ui_ref_mismatch), with it kept the call ran on that PC alone.
+
+uirep_resolve now answers "gone" for a component whose life byte is 2, before its identity is asked, for every kind of
+event (the world check has read such an object as absent since 14 Nov, world_hash.md); ended= in the status row counts
+them on the PC that still had the object, so the PCs' numbers differ. A wreck was not ended: X4 turns
+a destroyed ship into one with the kill that leaves the life byte 0, so orders to salvage it run as before. People and
+goods, which have no place of their own, are why the calls do not ask +0xd1.

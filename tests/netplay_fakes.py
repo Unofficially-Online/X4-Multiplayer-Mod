@@ -292,7 +292,7 @@ class FakeMaster:
             relay = {'host': HOST_PUBLIC, 'port': game['vlan']['udp_port'], 'token': secrets.token_hex(16)}
             mode, path = 'direct', 'vlan'
         else:
-            relay = {'host': RELAY_HOST, 'port': 47200, 'token': secrets.token_hex(16)}
+            relay = {'host': RELAY_HOST, 'port': 47200, 'token': secrets.token_hex(16), 'lane_bytes': True}   # as master/server.py
             if game['adaptive']:
                 relay['adaptive'] = True   # the master's relay runs protocol 5 adaptive window (even with open slots)
             mode = 'relay'

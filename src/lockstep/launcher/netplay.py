@@ -809,6 +809,7 @@ class SessionStart:
     arm_shift: int = 0
     path: str = ''        # 'vlan' (direct over virtual LAN) or 'turn' (host local relay bridged through Cloudflare TURN)
     turn_bridge: object = None  # TurnHostBridge kept alive for the session when path == 'turn'
+    over: object = None   # a late start of a master game: says whether the game has ended meanwhile (LobbyWatch.over)
 
 
 def local_arm(start):
@@ -1413,6 +1414,10 @@ class LobbyWatch:
             error = self.error
         return error is not None and getattr(error, 'status', 0) == 404
 
+    def over(self):
+        """True when the game has ended at the master (its polls say so for a while) or is not known there any longer."""
+        return self.gone() or (self.latest() or {}).get('state') == 'ended'
+
     def removed(self):
         """True when the host removed this player (the master's 403 'removed')."""
         with self.lock:
@@ -1692,7 +1697,19 @@ def checked_start(start):
             # 'vlan' (16 Dec, a master since then): a direct game over the host's virtual-LAN address
             'path': ('vlan' if mode == 'direct' and start.get('path') == 'vlan'
                      else 'turn' if mode == 'relay' and start.get('path') == 'turn' else ''),
-            'window': window if type(window) is int and 1 <= window <= session.ADAPTIVE_KMAX else None}
+            'window': window if type(window) is int and 1 <= window <= session.ADAPTIVE_KMAX else None,
+            'lane_bytes': relay.get('lane_bytes') is True}
+
+
+# A server of before 0.29.3 checks a late joiner's package with that version's reader and refuses this one's.
+LATE_OLD_SERVER = ('This game runs over the lobby server, and the server cannot yet bring a player of this version into a running game.',
+                   'Ask the host to save and to continue the game: then you can start together with everyone.')
+
+
+def late_over_old_server(start, late):
+    """LATE_OLD_SERVER when a drop-in join would fail at the server that carries the game, else None. The server that reads
+    this version's package says lane_bytes with the start; a direct or a TURN game has the host's own relay, no server's."""
+    return LATE_OLD_SERVER if late and start['mode'] == 'relay' and not start['path'] and not start.get('lane_bytes') else None
 
 
 def start_adaptive(start, overlay):
@@ -2931,6 +2948,9 @@ class Flow:
         desync = answer.get('desync')
         if isinstance(desync, dict) and isinstance(desync.get('tick'), int):
             self.trouble_desync(desync['tick'])
+            watch = self.session_info.get('rejoin_watch')
+            if watch is not None:   # a join resync there: did the game split again after it
+                watch.server_desync(desync)
         if isinstance(answer.get('reports'), list):
             self.others_seen(answer['reports'])
 
@@ -3232,6 +3252,7 @@ class Flow:
     # turns "Send logs automatically" off (since 0.27.0, the owner's word: on for every player at the update, whatever
     # an older settings file held; an off chosen from 0.27.0 on is kept: report.load_settings)
     AUTO_SEND_POLL_S = 300         # the queue is looked at this often (and at once after a game)
+    SETTINGS_POLL_S = 5            # a settings file that would not open is tried this often (settle_report_settings)
     AUTO_ERROR_GAP_S = 600         # at most one automatic report of a failed host or join in this long
 
     def start_auto_reports(self):
@@ -3242,12 +3263,15 @@ class Flow:
         folder = self.report_folder()
         self.report_settings = report.load_settings(folder)
         self.installed = installed_launcher()
-        wanted = auto_reports_override()
-        if wanted is None and not self.installed:   # a test launcher: by hand only, unless X4MP_AUTO_REPORTS=1
-            wanted = False
-        if wanted is not None and wanted != self.report_settings['auto']:   # in memory only (a test rig)
-            self.report_settings['saved_auto'] = self.report_settings['auto']   # the file keeps the player's value
-            self.report_settings['auto'] = wanted
+        self.rig_auto = auto_reports_override()   # a test rig's word (X4MP_AUTO_REPORTS), or None
+        if self.rig_auto is None and not self.installed:   # a test launcher: by hand only, unless X4MP_AUTO_REPORTS=1
+            self.rig_auto = False
+        if 'unread' in self.report_settings:   # everything is off until settle_report_settings has read the file
+            self.log('netplay: the report settings file does not open: nothing is sent until it was read')
+        else:
+            if self.report_settings.get('damaged'):
+                self.log('netplay: the report settings file is damaged: every switch is off until the player sets it')
+            report.rig_auto_reports(self.report_settings, self.rig_auto)
         self.auto_error_at = 0.0
         self.auto_wake = threading.Event()
         self.auto_sending = False
@@ -3259,6 +3283,20 @@ class Flow:
         self.publish_report_save()
         if folder is not None:
             threading.Thread(target=self.auto_sender, name='netplay-auto-report', daemon=True).start()
+
+    def settle_report_settings(self):
+        """The settings file that would not open at the start (report.load_settings), tried again: its values, with the
+        player's clicks since then, are in force, on the page and in the file."""
+        from . import report
+        settings, folder = self.report_settings, self.report_folder()
+        if 'unread' not in settings or not report.read_again(folder, settings, self.rig_auto):
+            return
+        report.save_settings(folder, settings)
+        self.log('netplay: the report settings file was read')
+        self.publish_report_auto()
+        self.publish_report_name()
+        self.publish_report_save()
+        self.publish_report_host()
 
     def auto_refused(self):
         """The guard of a test launcher (installed_launcher False): True (and one line in the log) when its master is
@@ -3300,7 +3338,7 @@ class Flow:
     def set_save_reports(self, on):
         """SAVEREPORT|0/1: the page's "Send save & inputs for replay tests"."""
         from . import report
-        self.report_settings['save'] = bool(on)
+        report.choose(self.report_settings, 'save', on)
         report.save_settings(self.report_folder(), self.report_settings)
         self.log(f'netplay: save & input replay reports {"on" if on else "off"}')
         self.publish_report_save()
@@ -3310,7 +3348,7 @@ class Flow:
         """AUTOREPORT|0/1: the page's "Send logs automatically" (and the notice counts as seen)."""
         from . import report
         self.report_settings.pop('saved_auto', None)   # the player's own click (also in a test rig's launcher)
-        self.report_settings['auto'] = bool(on)
+        report.choose(self.report_settings, 'auto', on)
         self.report_settings['notice_release'] = str(self.config.release)
         report.save_settings(self.report_folder(), self.report_settings)
         self.log(f'netplay: automatic reports {"on" if on else "off"}')
@@ -3345,7 +3383,7 @@ class Flow:
     def set_report_name(self, on):
         """REPORTNAME|0/1: the page's "Include username in reports" (on by default, opt-out)."""
         from . import report
-        self.report_settings['report_name'] = bool(on)
+        report.choose(self.report_settings, 'report_name', on)
         report.save_settings(self.report_folder(), self.report_settings)
         self.log(f'netplay: username in reports {"on" if on else "off"}')
         self.publish_report_name()
@@ -3655,9 +3693,10 @@ class Flow:
         report_module = __import__(f'{__package__}.report', fromlist=['report'])
         report_module.low_priority()
         while True:
-            self.auto_wake.wait(self.AUTO_SEND_POLL_S)
+            self.auto_wake.wait(self.SETTINGS_POLL_S if 'unread' in self.report_settings else self.AUTO_SEND_POLL_S)
             self.auto_wake.clear()
             try:
+                self.settle_report_settings()
                 self.send_auto_queue()
             except Exception as error:   # noqa: BLE001 - the sender lives on
                 self.log(f'netplay: automatic reports: {type(error).__name__}: {error}')
@@ -3723,7 +3762,7 @@ class Flow:
     def set_host_reports(self, on):
         """HOSTREPORT|0/1: the page's "Send problem data to the host"."""
         from . import report
-        self.report_settings['host'] = bool(on)
+        report.choose(self.report_settings, 'host', on)
         report.save_settings(self.report_folder(), self.report_settings)
         self.log(f'netplay: problem data to the host {"on" if on else "off"}')
         self.publish_report_host()

@@ -205,6 +205,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_q_own_applied), uin
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_q_map), uint32_t (unsigned slot, uint64_t ctl, uint32_t index, uint32_t seen)), "c_api.rs function uirep_q_map: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_other_slot_ship), int (uint64_t runtime, unsigned slot)), "c_api.rs function uirep_other_slot_ship: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_slot_ship_for), int (uint64_t runtime, unsigned slot)), "c_api.rs function uirep_slot_ship_for: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uirep_sits_in), int (unsigned k, const uint8_t *object)), "c_api.rs function uirep_sits_in: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_ship_held_other), int (uint64_t runtime, unsigned slot)), "c_api.rs function uirep_ship_held_other: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_queue_call), uint64_t (unsigned hook, uint64_t *a)), "c_api.rs function uirep_queue_call: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uirep_queue_run), int (unsigned slot, const uint8_t *data, unsigned n, char *what, size_t capacity)), "c_api.rs function uirep_queue_run: not the C prototype");

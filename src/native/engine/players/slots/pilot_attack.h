@@ -33,6 +33,7 @@ static volatile LONG64 patk_company[PILOT_SLOTS + 1], patk_fleet_posts, patk_fac
         patk_relations[PILOT_SLOTS + 1], patk_claims[PILOT_SLOTS + 1];
 #include "players/slots/pilot_attack/c_shared.h"
 static const char *patk_stage = "off";
+static void *(*patk_slot_faction_test)(unsigned k); /* tests: slot k's own faction */
 static unsigned char *(*patk_singleton_test)(void); /* tests: the universe player */
 static void (*patk_told_test)(unsigned k, unsigned char *event,
                               double time); /* tests: in place of slot k's scope and forward */
@@ -196,7 +197,15 @@ static __attribute__((noinline)) void *patk_owner_answer(void *object) {
     }
     for (unsigned k = 2; k <= pilot_slot_count && k <= PILOT_SLOTS; k++) {
         unsigned char *ship = pilot_slots[k - 1].object;
-        if (ship && (patk_owner_test ? patk_owner_test(ship) : uitrade_owner(ship)) == owner) {
+        if (!ship) {
+            continue;
+        }
+        /* a ship they gave to another player names that one's company, not theirs */
+        void *const company =
+                uitrade_ship_given(k, ship)
+                        ? (patk_slot_faction_test ? patk_slot_faction_test(k) : uitrade_slot_faction(k))
+                        : (patk_owner_test ? patk_owner_test(ship) : uitrade_owner(ship));
+        if (company == owner) {
             patk_owner_slot = k;
             InterlockedIncrement64(&patk_company[k]);
             return now;
@@ -323,7 +332,6 @@ static __attribute__((noinline)) uint64_t patk_rel_set(void *faction, void *othe
  * universe's player, slot k's there: the claimed-ship notice) holds as for player 1. Coop: slot k's company
  * is the player faction, X4's own call. The same on every client (the MD frame and the slot's ship are the
  * simulation's). Status claims= per slot. */
-static void *(*patk_slot_faction_test)(unsigned k); /* tests: slot k's own faction */
 static __attribute__((noinline)) uint64_t patk_claim(void *ship, void *pilot, void *faction) {
     unsigned k = 0;
     for (unsigned j = 2; pilot && j <= PILOT_SLOTS && !k; j++) {

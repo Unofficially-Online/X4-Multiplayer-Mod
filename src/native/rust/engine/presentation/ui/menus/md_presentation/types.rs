@@ -1,7 +1,7 @@
 //! The actions' table's size and the rows the rules name.
 
 /// The wrapped actions (C: MDP_ACTIONS).
-pub const ACTIONS: usize = 13;
+pub const ACTIONS: usize = 16;
 /// show_notification's row (C: MDP_SHOW_NOTIFICATION).
 pub const SHOW_NOTIFICATION: usize = 5;
 /// open_menu's row (C: MDP_OPEN_MENU).

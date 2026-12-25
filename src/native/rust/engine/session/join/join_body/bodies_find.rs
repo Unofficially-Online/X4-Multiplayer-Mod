@@ -20,7 +20,7 @@ pub struct Body {
     pub motion: Address,
 }
 
-/// Body `which` (0 or 1) of `object`; None without the record, or when any link is missing or does not agree.
+/// Body `which` (0, 1 or 2) of `object`; None without the record, or when any link is missing or does not agree.
 pub fn find_body(object: Address, which: u32) -> Option<Body> {
     if which >= BODIES_PER_OBJECT {
         return None;

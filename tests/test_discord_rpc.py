@@ -365,12 +365,18 @@ class SteamRichPresenceLua(unittest.TestCase):
           mock_ship = 101
           mock_comp = {
             [101] = {sector = "Hatikvah's Choice I", macro = 'ship_arg_s_fighter_01_a_macro',
-                     shieldpercent = 72, shieldmax = 1000, speed = 220, isdocked = false}
+                     shieldpercent = 72, shieldmax = 1000, isdocked = false}
           }
           function GetPlayerOccupiedShipID() return mock_ship end
           function GetPlayerContainerID() return mock_ship end
           function GetPlayerActivity() return 'none' end
-          function GetComponentData(id, prop) return mock_comp[id] and mock_comp[id][prop] end
+          -- the words X4 knows; it writes an error row into the player's log for any other
+          x4_words = {sector=1, sectorid=1, name=1, macro=1, isdocked=1, shieldpercent=1, shieldmax=1}
+          asked_wrong = {}
+          function GetComponentData(id, prop)
+            if not x4_words[prop] then asked_wrong[#asked_wrong + 1] = prop end
+            return mock_comp[id] and mock_comp[id][prop]
+          end
         ''')
         self.g.clock = 0.0
         self.M.update()
@@ -396,6 +402,19 @@ class SteamRichPresenceLua(unittest.TestCase):
         self.M.update()
         logs2 = [str(self.g.logs[i]) for i in range(1, len(self.g.logs) + 1)]
         self.assertEqual(sum('PRESENCE_STATE' in s for s in logs2), before)
+
+        # The speed is X4's own HUD read; without it (the cases above) the ship counts as idle
+        self.lua.execute('''
+          Menus = {}
+          X4LAN_SYNCVIEW.ffi = {C = {GetComponentDetails = function(id, connection)
+            assert(id == 101 and connection == '')
+            return {speed = 220}
+          end}}
+        ''')
+        self.g.clock = 18.0
+        self.M.update()
+        self.assertEqual(self.calls()[-1].status, 'Cruising · Argon Prime (2/3)')
+        self.assertEqual(list(self.g.asked_wrong.values()), [])
 
     def test_opt_out_and_missing_gate_method_fail_silent(self):
         self.lua.execute('X4LAN_SYNCVIEW.cfg.native_gate_steam_presence = false')

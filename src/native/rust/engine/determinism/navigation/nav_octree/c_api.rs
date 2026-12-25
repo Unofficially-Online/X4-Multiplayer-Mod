@@ -19,15 +19,15 @@ use super::types::{
     AGREED, Assignment, BASE_SITES, BUILD, BUILT, CAPTURED, CHUNK_BYTES, CLIENTS, Context, DEADLINE,
     DEFAULT_DELAY, DUE_MAX, EMPTY, EXISTING, FOUND, FREE, GATE_CLIENTS_MAX, GET, GONE, HIDDEN, Hidden,
     INVALIDATE, INVALIDATED, Invalidation, JOIN_MS, JoinKey, KEY_NONE, LOOK_ROWS, Lookup, MAKE, MAX_DELAY,
-    MISS, NEVER, NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS, NOCT_LOOK_FRAME,
-    NOCT_LOOK_RING, NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, NOOP, OBSERVE, OFF, Order, PENDING,
+    MISS, NEVER, NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS,
+    NOCT_LEAVE_COUNTS, NOCT_LOOK_FRAME, NOCT_LOOK_RING, NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, NOOP, OBSERVE, OFF, Order, PENDING,
     PILOTS, PLACE, POP, POSE, Part, REPORT_BITS, REPORT_BYTES, REQUEST, REQUESTED, Record, Redirect, Report,
     SCRATCH_PARTS, SHOWN_ROWS, SITES, STOP_REASON, STUB_BYTES, SYNC, Shown, Snapshot, VISIBLE,
 };
 use super::x4_needs::{LOOK_RETURNS, PATCH_SITES, site};
 use super::{
     builds_drain, builds_track, content_hash, counters_reset, installation_run, join_adopt, join_export,
-    join_wait, joins_run, lookups_count, lua_export, order_compute, records_apply, report_encode,
+    join_extras, join_wait, joins_run, lookups_count, lua_export, models_leave, order_compute, records_apply, report_encode,
     reports_apply, requests_read, requests_track, results_track, rows_write, sites_update, snapshots_capture,
     snapshots_replay, snapshots_track, status_write, visibility_apply,
 };
@@ -165,6 +165,11 @@ pub fn with_chunk<T>(at: Address, size: usize, consume: impl FnOnce(&[u8]) -> T)
 fn content(octree: *const u8, cells: *mut u64) -> u64 {
     let output = Word::from_c(cells).expect("octree cell count");
     content_hash::digest(Address::new(octree as usize), |n| output.set(n))
+}
+
+/// What the walk over the models' octrees counts, in the caller's array.
+fn leave_counts(counts: *mut u64) -> Array<u64> {
+    Array::output(counts, NOCT_LEAVE_COUNTS)
 }
 
 /// Erase by the index of the record the lookup returned.
@@ -397,6 +402,19 @@ pub fn ask(request: Request, cache: Address, id: u64, flag: u32) {
     request(Opaque::of_value(cache.value()), id, flag);
 }
 
+/// X4's own function that takes one octree out of a map: (cache, map, key).
+pub type Take = extern "C" fn(Opaque, Opaque, u64);
+
+/// Resolve it for the models' octrees a join takes out.
+pub fn native_take() -> Take {
+    native::TAKE_OUT.as_c_fn()
+}
+
+/// Take the octree under `key` out of `map`, one of the cache's.
+pub fn take_out(take: Take, cache: Address, map: Address, key: u64) {
+    take(Opaque::of_value(cache.value()), Opaque::of_value(map.value()), key);
+}
+
 /// Take a reference from the output word of a lookup with ask cleared.
 pub fn lookup_cached(get: Get, cache: Address, object: Address, flag: u32) -> Address {
     let mut out = Opaque::NULL;
@@ -611,6 +629,10 @@ x4::c_api! {
         noct_join_marks: [u64; NOCT_JOIN_MARKS] = TABLES.join_marks;
         noct_join_nmarked: c_uint = SHARED.join.mark_count;
         noct_join_marked_hides: u64 = SHARED.join.marked_hides;
+        noct_join_extra: [u64; NOCT_JOIN_WAITS] = TABLES.join_extra;
+        noct_join_nextra: c_uint = SHARED.join.extra_count;
+        noct_join_sweep: c_int = SHARED.join.sweep;
+        noct_join_swept: [u64; NOCT_LEAVE_COUNTS] = TABLES.join_swept;
         noct_join_replay_until: u64 = SHARED.join.replay_until;
         noct_replay_inline: u64 = SHARED.join.replay_inline;
         noct_replay_unbuilt: u64 = SHARED.join.replay_unbuilt;
@@ -658,6 +680,15 @@ x4::c_api! {
                 hidden: Array::input(keys, nh), hidden_objects: objects(held, nh),
                 counts: Array::output(counts, 4),
             }.adopt());
+        fn noct_join_models_with(take: Option<extern "C" fn(Opaque, Opaque, u64)>, cache: Address,
+                                 joiner: c_int, counts: *mut u64) -> c_int =
+            truth(models_leave::leave(take.expect("take out octree"), cache, joiner != 0, leave_counts(counts)));
+        fn noct_join_models(counts: *mut u64) -> c_int = truth(models_leave::leave_here(leave_counts(counts)));
+        fn noct_join_extras(named: *const u64, n: u32, first: *mut u64) -> c_uint =
+            join_extras::note(Array::input(named, n), Word::from_c(first).expect("first extra"));
+        fn noct_join_extras_out(take: Option<extern "C" fn(Opaque, Opaque, u64)>, cache: Address,
+                                counts: *mut u64) -> c_int =
+            truth(join_extras::take_out(take.expect("take out octree"), cache, leave_counts(counts)));
         fn noct_join_wait(cache: Address, tick: u64) = join_wait::wait(cache, tick);
         fn noct_pop_with(original: Option<extern "C" fn(Opaque, *mut u8) -> u64>,
                          cache: Opaque, flag: *mut u8) -> u64 =
@@ -852,6 +883,8 @@ x4::c_api! {
         fn test_get() -> Address = "(unsigned char *)noct_join_get_test";
         fn set_hold(hold: c_int) = "noct_join_hold = hold";
         fn hold_ms() -> c_uint = "noct_join_hold_ms";
+        fn sweep() -> c_int = "noct_join_sweep";
+        fn set_sweep(sweep: c_int) = "noct_join_sweep = sweep";
         fn set_wait_left(left: u64) = "noct_join_wait_left = left";
         fn set_waited_ms(ms: u64) = "noct_join_waited_ms = ms";
         fn reset_native() = "noct_join_native_records = 0";
@@ -1028,6 +1061,9 @@ x4::c_api! {
         inline_duration: u64 = "noct_inline_us";
         waits: [u64; NOCT_JOIN_WAITS] = "noct_join_waits";
         wait_count: c_uint = "noct_join_nwaits";
+        extras: [u64; NOCT_JOIN_WAITS] = "noct_join_extra";
+        extra_count: c_uint = "noct_join_nextra";
+        swept: [u64; NOCT_LEAVE_COUNTS] = "noct_join_swept";
         #[thread_own] context: Context = "noct_ctx";
         #[thread_own] tls_snapshot_flag: c_int = "noct_tls_snapshot";
         #[thread_own] hash_buffer: [u8; NOCT_CHUNK_BYTES] = "noct_hash_buffer";
@@ -1085,6 +1121,7 @@ x4::c_api! {
         #[c_define] NOCT_APPEND = x4::data::ptr_transform_vector::function::EMPLACE_REALLOCATE.rva;
         #[c_define] NOCT_DUE_MAX = DUE_MAX;
         #[c_define] NOCT_JOIN_WAITS = NOCT_JOIN_WAITS;
+        #[c_define] NOCT_LEAVE_COUNTS = NOCT_LEAVE_COUNTS;
         #[c_define] NOCT_GET = x4::data::nav_octree_cache::proposed::function::LOOKUP.rva;
         #[c_define] NOCT_CACHE = x4::data::nav_octree_cache::global::INSTANCE.rva;
         #[c_define] NOCT_POP = x4::data::nav_octree_cache::proposed::function::POP.rva;

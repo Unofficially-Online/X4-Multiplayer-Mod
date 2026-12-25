@@ -376,9 +376,17 @@ static void join_admit_warp(const join_tables *s, const join_tables *mine) {
 /* DeliverEvent hands an event to a source's listeners of its type in registration order. The session built
  * the order over time; the joiner's load registers every script's listeners anew in its own order, so another
  * handler ran first. The capture records every listener vector of a keyed source with at least two script
- * listeners, each listener by kind, owner and script hash. With native_gate_join_lstn (a join default) the
- * joiner keys its own vector the same way and writes the listeners both sides key alike into the session's
- * relative order, in the slots they hold. Counted in the JOIN status row (lstn=). */
+ * listeners (AI scripts and story cues), each listener by kind, owner and script hash. With
+ * native_gate_join_lstn (a join default) the joiner keys its own vector the same way and writes the listeners
+ * both sides key alike into the session's relative order, in the slots they hold. Counted in the JOIN status
+ * row (lstn=).
+ * A cue keeps such a list too, of the cues that wait for its events ({cue, event ID} pairs, walked in order by
+ * MD::Cue_RaiseCueEvent 0x111e370): the same records, the source by its runtime ID, type JOIN_LSTN_WAITING, the
+ * event ID in `script`. The last two numbers of lstn=: the cue lists written, and the vectors too long to read
+ * (must stay 0). */
+#define JOIN_LSTN_WAITING 0xffffffffu /* no event type of X4's */
+#define JOIN_LSTN_WAIT_AT 0x280u /* MD::Cue: the list */
+#define JOIN_LSTN_WAIT_PAIR 0x10u
 #define JOIN_LSTN_TABLE 0x28u
 #define JOIN_LSTN_ENTRY 0x28u
 #define JOIN_LSTN_MAX 1024u
@@ -388,7 +396,7 @@ enum {
 /* in Rust: session/join/join_world/state.rs */
 static int join_lstn_on;
 static uint64_t join_lstn_groups, join_lstn_written, join_lstn_equal, join_lstn_missing, join_lstn_partial,
-        join_lstn_dup;
+        join_lstn_dup, join_lstn_cues, join_lstn_over;
 /* in Rust: session/join/join_world/listener_order.rs */
 static int join_lstn_cmp(const void *a, const void *b) {
     const join_lstn_rec *x = a, *y = b;
@@ -407,13 +415,54 @@ static int join_lstn_table(unsigned char *o, uintptr_t v[2]) {
            v[1] >= v[0] && !((v[1] - v[0]) % JOIN_LSTN_ENTRY) && (v[1] - v[0]) / JOIN_LSTN_ENTRY <= 1024u;
 }
 static int join_lstn_entry(uintptr_t p, uint32_t *type, uintptr_t lv[2]) {
-    return join_read((void *)p, type, 4) && join_read((void *)(p + 8), lv, 16) && lv[1] >= lv[0] &&
-           !((lv[1] - lv[0]) & 7u) && (lv[1] - lv[0]) / 8u <= JOIN_LSTN_MAX;
+    if (!join_read((void *)p, type, 4) || !join_read((void *)(p + 8), lv, 16) || lv[1] < lv[0] ||
+        ((lv[1] - lv[0]) & 7u)) {
+        return 0;
+    }
+    if ((lv[1] - lv[0]) / 8u > JOIN_LSTN_MAX) {
+        ++join_lstn_over;
+        return 0;
+    }
+    return 1;
 }
 static unsigned char *join_lstn_buf[JOIN_LSTN_MAX];
+static uint32_t join_lstn_events[JOIN_LSTN_MAX]; /* a cue list's event IDs, beside join_lstn_buf */
+static uintptr_t join_lstn_at[JOIN_LSTN_MAX]; /* the joiner's places, beside join_lstn_buf */
+/* The list of the cues waiting for the events of cue `runtime` into join_lstn_buf and join_lstn_events, its start
+ * into *at; the count, 0 for no such cue, a list of fewer than two or an unread one. */
+static uint32_t join_lstn_waiting(uint64_t runtime, uintptr_t *at) {
+    const unsigned char *cue = join_object_of(runtime, 0);
+    static struct {
+        unsigned char *cue;
+        uint32_t event, pad;
+    } pairs[JOIN_LSTN_MAX];
+    uintptr_t vt = 0, lv[2];
+    if (!cue || !join_read(cue, &vt, 8) || vt != (uintptr_t)X4P(JOIN_LSTN_CUE_VT) ||
+        !join_read(cue + JOIN_LSTN_WAIT_AT, lv, 16) || lv[1] < lv[0] ||
+        (lv[1] - lv[0]) % JOIN_LSTN_WAIT_PAIR) {
+        return 0;
+    }
+    const uintptr_t n = (lv[1] - lv[0]) / JOIN_LSTN_WAIT_PAIR;
+    if (n > JOIN_LSTN_MAX) {
+        ++join_lstn_over;
+        return 0;
+    }
+    if (n < 2u || !join_read((void *)lv[0], pairs, (size_t)n * JOIN_LSTN_WAIT_PAIR)) {
+        return 0;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        join_lstn_buf[k] = pairs[k].cue;
+        join_lstn_events[k] = pairs[k].event;
+    }
+    *at = lv[0];
+    return (uint32_t)n;
+}
 static void join_capture_lstn(join_tables *t) {
     const join_engine e = join_lstn_engine();
     uint32_t cap = 0;
+    static join_lstn_rec rs[JOIN_LSTN_MAX];
+    join_lstn_over = 0;
+    join_lstn_groups_find(&e);
     for (uint32_t i = 0; i < t->nids; i++) {
         unsigned char *o = t->ids[i].portable ? join_object(t->ids[i].runtime) : NULL;
         uintptr_t v[2];
@@ -421,7 +470,7 @@ static void join_capture_lstn(join_tables *t) {
             continue;
         }
         for (uintptr_t p = v[0]; p < v[1]; p += JOIN_LSTN_ENTRY) {
-            uint32_t type = 0, ai = 0;
+            uint32_t type = 0, scripts = 0;
             uintptr_t lv[2];
             if (!join_lstn_entry(p, &type, lv) || (lv[1] - lv[0]) / 8u < 2u) {
                 continue;
@@ -430,28 +479,70 @@ static void join_capture_lstn(join_tables *t) {
             if (!join_read((void *)lv[0], join_lstn_buf, (size_t)n * 8u)) {
                 continue;
             }
-            static join_lstn_rec rs[JOIN_LSTN_MAX];
             for (uint32_t k = 0; k < n; k++) {
                 join_lstn_rec *r = &rs[k];
                 memset(r, 0, sizeof(*r));
                 r->source = t->ids[i].portable;
                 r->type = type;
                 r->index = k;
-                r->kind = join_lstn_key(&e, join_lstn_buf[k], &r->owner, &r->script);
-                if (!r->kind || !r->owner) {
-                    r->flags = JOIN_LSTN_UNMAPPED;
-                }
-                if (r->kind && r->kind < 3u && r->owner) {
-                    ++ai;
+                join_lstn_record(r, &e, join_lstn_buf[k]);
+                if (!r->flags && r->kind != 3u) {
+                    ++scripts;
                 }
             }
-            if (ai < 2u) {
+            if (scripts < 2u) {
                 continue;
             }
             for (uint32_t k = 0; k < n; k++) {
                 if (!JOIN_PUSH(t->lstn, t->nlstn, cap, rs[k])) {
+                    join_lstn_groups_forget();
                     return;
                 }
+            }
+        }
+    }
+    for (uint32_t i = 0; i < join_lstn_nnames; i++) { /* the groups' own lists, a type at a time */
+        unsigned char *const header = join_lstn_names[i].group + JOIN_LSTN_GROUP_TREE, *node = NULL;
+        uint32_t type = 0, last = 0xffffffffu;
+        (void)join_read(header + 0x20, &node, 8);
+        for (; node && node != header; node = join_lstn_after(node)) {
+            if (!join_read(node + JOIN_LSTN_NODE_TYPE, &type, 4) || type == last || (type & JOIN_LSTN_GROUPED)) {
+                continue;
+            }
+            last = type;
+            const uint32_t n =
+                    join_lstn_group_list(join_lstn_names[i].name, type, join_lstn_buf, join_lstn_at, JOIN_LSTN_MAX);
+            for (uint32_t k = 0; n >= 2u && k < n; k++) {
+                join_lstn_rec *r = &rs[0];
+                memset(r, 0, sizeof(*r));
+                r->source = join_lstn_names[i].name;
+                r->type = JOIN_LSTN_GROUPED | type;
+                r->index = k;
+                join_lstn_record(r, &e, join_lstn_buf[k]);
+                if (!JOIN_PUSH(t->lstn, t->nlstn, cap, *r)) {
+                    join_lstn_groups_forget();
+                    return;
+                }
+            }
+        }
+    }
+    join_lstn_groups_forget();
+    for (uint32_t i = 0; i < t->ncuei; i++) {
+        uintptr_t at = 0;
+        const uint32_t n = join_lstn_waiting(t->cuei[i].runtime, &at);
+        for (uint32_t k = 0; k < n; k++) {
+            join_lstn_rec *r = &rs[0];
+            memset(r, 0, sizeof(*r));
+            r->source = t->cuei[i].runtime;
+            r->type = JOIN_LSTN_WAITING;
+            r->index = k;
+            r->kind = join_lstn_key(&e, join_lstn_buf[k], &r->owner, &r->script);
+            r->script = join_lstn_events[k];
+            if (!r->kind || !r->owner) {
+                r->flags = JOIN_LSTN_UNMAPPED;
+            }
+            if (!JOIN_PUSH(t->lstn, t->nlstn, cap, *r)) {
+                return;
             }
         }
     }
@@ -460,50 +551,68 @@ static void join_capture_lstn(join_tables *t) {
     }
 }
 static int join_lstn_same(const join_lstn_rec *a, unsigned kind, uint64_t owner, uint64_t script) {
-    return a->kind == kind && a->owner == owner && a->script == script;
+    return join_lstn_kind(a) == kind && a->owner == owner && a->script == script;
 }
-/* One (source, type) group of the session's records against the joiner's vector: -1 missing, else the slots
- * written. */
+/* One (source, type) group of the session's records against the joiner's vector (`o`: the source component; a
+ * cue's list finds its cue itself): -1 missing, else the slots written. */
 static int join_lstn_apply(const join_lstn_rec *g, uint32_t ng, unsigned char *o) {
     const join_engine e = join_lstn_engine();
+    const int waiting = g[0].type == JOIN_LSTN_WAITING, grouped = !waiting && (g[0].type & JOIN_LSTN_GROUPED);
     uintptr_t v[2], lv[2] = {0, 0};
-    int found = 0;
-    if (!o || !join_lstn_table(o, v)) {
-        return -1;
-    }
-    for (uintptr_t p = v[0]; p < v[1]; p += JOIN_LSTN_ENTRY) {
-        uint32_t type = 0;
-        if (join_lstn_entry(p, &type, lv) && type == g[0].type) {
-            found = 1;
-            break;
+    uint32_t n = 0;
+    if (waiting) {
+        n = join_lstn_waiting(g[0].source, &lv[0]);
+    } else if (grouped) {
+        n = join_lstn_group_list(g[0].source, g[0].type & ~JOIN_LSTN_GROUPED, join_lstn_buf, join_lstn_at,
+                                 JOIN_LSTN_MAX);
+    } else if (o && join_lstn_table(o, v)) {
+        for (uintptr_t p = v[0]; p < v[1]; p += JOIN_LSTN_ENTRY) {
+            uint32_t type = 0;
+            if (join_lstn_entry(p, &type, lv) && type == g[0].type) {
+                n = (uint32_t)((lv[1] - lv[0]) / 8u);
+                break;
+            }
+        }
+        if (n && !join_read((void *)lv[0], join_lstn_buf, (size_t)n * 8u)) {
+            n = 0;
         }
     }
-    if (!found) {
-        return -1;
-    }
-    const uint32_t n = (uint32_t)((lv[1] - lv[0]) / 8u);
-    if (!n || !join_read((void *)lv[0], join_lstn_buf, (size_t)n * 8u)) {
+    if (!n) {
         return -1;
     }
     static unsigned kinds[JOIN_LSTN_MAX];
     static uint64_t owners[JOIN_LSTN_MAX], scripts[JOIN_LSTN_MAX];
     static int at_session[JOIN_LSTN_MAX];
+    for (uint32_t k = 0; !grouped && k < n; k++) {
+        join_lstn_at[k] = lv[0] + (waiting ? JOIN_LSTN_WAIT_PAIR : 8u) * (uintptr_t)k;
+    }
     for (uint32_t k = 0; k < n; k++) {
-        kinds[k] = join_lstn_key(&e, join_lstn_buf[k], &owners[k], &scripts[k]);
+        kinds[k] = join_lstn_named(&e, join_lstn_buf[k], &owners[k], &scripts[k]);
+        if (waiting) {
+            scripts[k] = join_lstn_events[k];
+        }
         at_session[k] = -1;
         if (!kinds[k] || !owners[k]) {
             continue;
         }
         for (uint32_t q = 0; q < ng; q++) {
-            if (!g[q].flags && join_lstn_same(&g[q], kinds[k], owners[k], scripts[k])) {
+            if (g[q].flags || !join_lstn_same(&g[q], kinds[k], owners[k], scripts[k])) {
+                continue;
+            }
+            uint32_t k2 = join_lstn_many(kinds[k]) ? 0 : k;
+            while (k2 < k && at_session[k2] != (int)q) { /* a cue or group listed twice: each place once */
+                ++k2;
+            }
+            if (k2 == k) {
                 at_session[k] = (int)q;
                 break;
             }
         }
     }
     for (uint32_t a = 0; a < ng; a++) {
-        for (uint32_t b = a + 1u; b < ng; b++) { /* a key twice on either side: left as it is */
-            if (!g[a].flags && !g[b].flags && join_lstn_same(&g[a], g[b].kind, g[b].owner, g[b].script)) {
+        for (uint32_t b = a + 1u; b < ng; b++) { /* a script's key twice on either side: left as it is */
+            if (!g[a].flags && !g[b].flags && !join_lstn_many(join_lstn_kind(&g[a])) &&
+                join_lstn_same(&g[a], join_lstn_kind(&g[b]), g[b].owner, g[b].script)) {
                 ++join_lstn_dup;
                 return 0;
             }
@@ -532,13 +641,27 @@ static int join_lstn_apply(const join_lstn_rec *g, uint32_t ng, unsigned char *o
     }
     if (common != session_mapped || common != mapped) {
         ++join_lstn_partial;
+        for (uint32_t k = 0; k < n; k++) {
+            if (kinds[k] && owners[k] && at_session[k] < 0) {
+                join_lstn_note("joiner", g, kinds[k], owners[k], scripts[k]);
+            }
+        }
+        for (uint32_t q = 0; q < ng; q++) {
+            uint32_t k = 0;
+            while (k < n && at_session[k] != (int)q) {
+                ++k;
+            }
+            if (!g[q].flags && k == n) {
+                join_lstn_note("session", g, join_lstn_kind(&g[q]), g[q].owner, g[q].script);
+            }
+        }
     }
     if (common < 2u) {
         return 0;
     }
     /* the common listeners' slots, in the joiner's order, take them in the session's order */
     static unsigned char *want[JOIN_LSTN_MAX];
-    static uint32_t slots[JOIN_LSTN_MAX];
+    static uint32_t slots[JOIN_LSTN_MAX], events[JOIN_LSTN_MAX];
     uint32_t ns = 0;
     for (uint32_t k = 0; k < n; k++) {
         if (at_session[k] >= 0) {
@@ -549,6 +672,7 @@ static int join_lstn_apply(const join_lstn_rec *g, uint32_t ng, unsigned char *o
     for (uint32_t q = 0; q < ng && w < ns; q++) {
         for (uint32_t k = 0; k < n; k++) {
             if (at_session[k] == (int)q) {
+                events[w] = join_lstn_events[k];
                 want[w++] = join_lstn_buf[k];
                 break;
             }
@@ -556,20 +680,26 @@ static int join_lstn_apply(const join_lstn_rec *g, uint32_t ng, unsigned char *o
     }
     int written = 0;
     for (uint32_t s = 0; s < ns; s++) {
-        if (want[s] == join_lstn_buf[slots[s]]) {
-            continue;
+        const uintptr_t at = join_lstn_at[slots[s]];
+        int moved = want[s] != join_lstn_buf[slots[s]] && join_poke(at, &want[s], 8);
+        if (waiting && events[s] != join_lstn_events[slots[s]]) {
+            moved |= join_poke(at + 8u, &events[s], 4);
         }
-        if (join_poke(lv[0] + 8u * slots[s], &want[s], 8)) {
-            ++written;
-        }
+        written += moved;
     }
     return written;
 }
 static void join_admit_lstn(const join_tables *s, const join_tables *mine) {
     join_lstn_groups = join_lstn_written = join_lstn_equal = join_lstn_missing = join_lstn_partial =
-            join_lstn_dup = 0;
+            join_lstn_dup = join_lstn_cues = join_lstn_over = 0;
+    join_lstn_group_written = join_lstn_group_equal = join_lstn_group_missing = 0;
+    join_lstn_notes = 0;
     if (!join_lstn_on) {
         return;
+    }
+    {
+        const join_engine e = join_lstn_engine();
+        join_lstn_groups_find(&e);
     }
     for (uint32_t i = 0; i < s->nlstn;) {
         uint32_t j = i + 1u;
@@ -577,16 +707,24 @@ static void join_admit_lstn(const join_tables *s, const join_tables *mine) {
             ++j;
         }
         ++join_lstn_groups;
-        const int w =
-                join_lstn_apply(&s->lstn[i], j - i, join_object(join_runtime_of(mine, s->lstn[i].source)));
+        const int waiting = s->lstn[i].type == JOIN_LSTN_WAITING;
+        const int grouped = !waiting && (s->lstn[i].type & JOIN_LSTN_GROUPED);
+        const uint64_t component = waiting || grouped ? 0 : join_runtime_of(mine, s->lstn[i].source);
+        const int w = join_lstn_apply(&s->lstn[i], j - i, component ? join_object(component) : NULL);
         if (w < 0) {
             ++join_lstn_missing;
+            join_lstn_group_missing += (uint64_t)grouped;
         } else if (w) {
             ++join_lstn_written;
+            join_lstn_group_written += (uint64_t)grouped;
+            join_lstn_cues += (uint64_t)waiting;
         } else {
             ++join_lstn_equal;
+            join_lstn_group_equal += (uint64_t)grouped;
         }
         i = j;
     }
+    join_lstn_found = join_lstn_nnames;
+    join_lstn_groups_forget();
 }
 #endif

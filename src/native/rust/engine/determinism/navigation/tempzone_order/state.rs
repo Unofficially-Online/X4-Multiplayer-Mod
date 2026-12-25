@@ -23,6 +23,8 @@ pub struct State {
     pub pending: PendingTable,
     /// native_gate_tempzone_live's switch and counters.
     pub live: Live,
+    /// native_gate_tempzone_near's switch and counter.
+    pub near: Near,
     /// The region record.
     pub record: RecordTable,
     /// The tests' stand-ins and the latest return address.
@@ -153,6 +155,15 @@ pub struct Live {
     pub early: Cell<u64>,
 }
 
+/// native_gate_tempzone_near: set at its arm.
+#[repr(C)]
+pub struct Near {
+    /// 1: a ship thrown out of its sector asks for the zone over the middle.
+    pub on: Cell<i32>,
+    /// The requests from out there.
+    pub asks: AtomicI64,
+}
+
 /// The region record, under its spin lock (the rec_ counters interlocked); on: set at arm and stop.
 #[repr(C)]
 pub struct RecordTable {
@@ -178,6 +189,12 @@ pub struct RecordTable {
     pub sweeps: AtomicI64,
     /// Requests whose park was not seen in time.
     pub timeout: AtomicI64,
+    /// Zones that joined their sector and were given a created identity.
+    pub named: AtomicI64,
+    /// Zones that joined their sector without one.
+    pub nameless: AtomicI64,
+    /// The zones of one sweep that joined their sector (the MoveWorker's own).
+    pub joined: Cell<[Record; RECORD_CAP]>,
     /// The last such request's tick.
     pub timeout_tick: Cell<u64>,
     /// The first unsynced request's image return addresses.
@@ -266,6 +283,7 @@ pub static STATE: State = State {
         kinds: Cell::new(0),
         early: Cell::new(0),
     },
+    near: Near { on: Cell::new(0), asks: AtomicI64::new(0) },
     record: RecordTable {
         entries: Cell::new([Record::EMPTY; RECORD_CAP]),
         lock: AtomicI32::new(0),
@@ -278,6 +296,9 @@ pub static STATE: State = State {
         unsynced: AtomicI64::new(0),
         sweeps: AtomicI64::new(0),
         timeout: AtomicI64::new(0),
+        named: AtomicI64::new(0),
+        nameless: AtomicI64::new(0),
+        joined: Cell::new([Record::EMPTY; RECORD_CAP]),
         timeout_tick: Cell::new(0),
         unsynced_stack: Cell::new([0; UNSYNCED_FRAMES]),
         unsynced_depth: Cell::new(0),

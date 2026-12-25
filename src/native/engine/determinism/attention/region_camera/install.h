@@ -150,7 +150,7 @@ static void *rc_stub_target(unsigned i) {
                                      (void *)rc_controllable_b,
                                      (void *)rc_scene_sector6,
                                      (void *)rc_scene_zone7,
-                                     (void *)rc_scene_active8,
+                                     (void *)rc_active8_entry,
                                      (void *)rc_scene_sector9,
                                      (void *)rc_scene_sector10,
                                      (void *)rc_context_events,

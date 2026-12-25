@@ -44,7 +44,7 @@ static int mfs_key_local(unsigned char *map, int id, int scripted) {
     pnat_node *upper = NULL, *n = map ? pnat_first((pnat_node *)map, id, &upper) : NULL;
     const int is_client = mfs_key_is_client(id);
     int ours = 0, client_seen = 0;
-    if (!scripted && !pstk_focused()) {
+    if (!scripted && !pstk_takes(PSTK_ACTION)) {
         InterlockedIncrement64(&mfs_key_unfocused);
         return 1;
     } /* the focus rule: an action engages */
@@ -97,13 +97,16 @@ static void mfs_key_apply(int id) {
     if (!fn) {
         return;
     }
-    /* A stop takes the first abortable scene: not another slot's. */
+    /* A stop takes the first abortable scene: not another slot's. A live stream's shot (X4's cinematic mode) is never
+     * masked: a client that joined during the stream does not know who started it, and what a stop ends is every
+     * client's alike. */
     if (id == MFS_KEY_STOP || id == MFS_KEY_MAP) {
         for (unsigned i = 0; i < MFS_MAX; i++) {
             unsigned char *const c = mfs[i].cutscene;
-            unsigned char abortable = 0;
+            unsigned char abortable = 0, cinematic = 0;
             if (!mfs[i].used || !mfs[i].owner || mfs[i].owner == slot ||
                 !mfs_listed(manager, MFS_LIST, c, mfs[i].id) ||
+                !read_local(c + MFS_CINEMATIC, &cinematic, 1) || cinematic ||
                 !read_local(c + MFS_ABORTABLE, &abortable, 1) || !abortable) {
                 continue;
             }

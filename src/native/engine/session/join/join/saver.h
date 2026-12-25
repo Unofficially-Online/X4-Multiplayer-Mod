@@ -143,20 +143,48 @@ static unsigned join_launchers_shooting(void) {
 
 static void join_pord_drain(uint64_t completed); /* PORD drain: session/join/join/path_orders.h */
 static int join_collide_pending(uint64_t completed, char *why, size_t cap); /* CBUSY: path_orders.h */
+/* A player joined after step `step`: on every PC that plays and on the joiner (admit.h) the far ships are all visited
+ * from here to the round's end. */
 #ifdef X4_RUST_BRIDGE
-extern void x4v3r_join_forget(void); /* perf/v3_register */
-#else /* a C build has no register: nothing to forget */
-static void x4v3r_join_forget(void) {
+extern void x4v3r_joined(uint64_t step); /* perf/v3_register */
+#else /* a C build has no register */
+static void x4v3r_joined(uint64_t step) {
+    (void)step;
 }
 #endif
+/* A session client after T: the models' octrees the joiner can not make alike are taken out on every PC
+ * (determinism/navigation/nav_octree.h noct_join_models). */
+static void join_models_row(uint64_t completed, unsigned joiner, int done, const uint64_t c[NOCT_LEAVE_COUNTS]) {
+    char row[280];
+    const int n = snprintf(row, sizeof(row),
+                           "[X4LAN] NATIVE_GATE JOIN_MODELS tick=%llu joiner=%u done=%d octrees=%llu lost=%llu "
+                           "others=%llu forgotten=%llu records=%llu no_octree=%llu open=%llu\r\n",
+                           (unsigned long long)completed, joiner, done, (unsigned long long)c[0],
+                           (unsigned long long)c[1], (unsigned long long)c[2], (unsigned long long)c[3],
+                           (unsigned long long)c[4], (unsigned long long)c[5], (unsigned long long)c[6]);
+    if (n > 0) {
+        crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
+    }
+}
+static void join_models_forget(uint64_t completed) {
+    uint64_t c[NOCT_LEAVE_COUNTS];
+    const int done = noct_join_models(c);
+    join_models_row(completed, 0, done, c);
+}
 static void join_boundary(uint64_t completed) {
     join_writer_poll();
+    join_spare_run(completed); /* the steps before T: spare_ships.h */
     /* PORD drain: every session client applies the queued Path orders at the boundary after T, before the
      * save (below). */
     if (join_avdc_at && completed == join_avdc_at) {
+        join_cues_run(completed); /* first: a cue may queue an order */
+        pjoin_walk_over_at(completed); /* player 1 on foot (players/slots/pilot_join_modules/walk.h) */
         join_pord_drain(completed);
-        /* X4MP_V3_REGISTER: every ship awake after T, as on the joiner. T from SAVE_AT, under no switch. */
-        x4v3r_join_forget();
+        /* X4MP_V3_REGISTER: every ship visited after T, as on the joiner. T from SAVE_AT, under no switch. */
+        x4v3r_joined(completed);
+    }
+    if (join_rx.based && completed == join_rx.t.gate.tick) { /* the joiner's own first join has just been */
+        join_models_row(completed, 2, 1, noct_join_swept);
     }
     /* Every client of a later SAVE_AT participates, including an earlier joiner now playing. */
     join_avdc_boundary(completed);
@@ -183,28 +211,51 @@ static void join_boundary(uint64_t completed) {
                 crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
             }
         } else if (completed == join_shape_at) {
-            join_shape_hold(completed, stats.game, 0);
+            LARGE_INTEGER from, shapes, to, rate;
+            char row[160];
+            QueryPerformanceFrequency(&rate);
+            QueryPerformanceCounter(&from);
+            join_shape_hold(completed, stats.game, 1); /* every part, as the joiner's: shape_hold.h */
+            QueryPerformanceCounter(&shapes);
             join_contacts_forget(completed);
             join_sensors_forget(completed);
             join_hits_forget(completed);
             join_crowd_out(completed);
             join_pilots_rows(completed);
             join_avoidance_forget(completed);
+            join_models_forget(completed); /* before the package names the octrees */
+            join_effects_forget(completed);
             join_parts_order(completed);
+            join_steer_in_rows(completed);
+            QueryPerformanceCounter(&to);
+            /* how long this client stood still for it, of that the shapes: in microseconds */
+            const int n = snprintf(row, sizeof(row),
+                                   "[X4LAN] NATIVE_GATE JOIN_AT_T tick=%llu us=%lld shapes_us=%lld\r\n",
+                                   (unsigned long long)completed,
+                                   (long long)((to.QuadPart - from.QuadPart) * 1000000 / rate.QuadPart),
+                                   (long long)((shapes.QuadPart - from.QuadPart) * 1000000 / rate.QuadPart));
+            if (n > 0) {
+                crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
+            }
         }
     }
     if (join_shape_joiner && join_rx.based && completed == join_rx.t.gate.tick + 1) {
         join_contacts_show(completed);
         join_moved_rows(completed);
         join_pairs_rows(completed);
+        join_steer_in_rows(completed);
         join_shape_reset(completed);
+        join_look_begin(completed);
     } else if (join_shape_at && completed == join_shape_at + 1) {
         join_contacts_show(completed);
         join_moved_rows(completed);
         join_pairs_rows(completed);
+        join_steer_in_rows(completed);
         join_shape_reset(completed);
+        join_look_begin(completed);
         join_shape_at = 0;
     }
+    join_look_rows(completed); /* X4MP_JOIN_LOOK: the steps after T+1 as well (look.h) */
     join_t1_probe(completed, stats.game); /* both sides: the linear models after step T+1 */
     if (join_rx.based && join_rx.admitted) {
         join_shgr_late(completed); /* the joiner: SHGR's groups made since the admission */
@@ -219,6 +270,7 @@ static void join_boundary(uint64_t completed) {
             join_gravd_keep_apply(); /* the cached parents first: the poses' restore reads them */
         }
         join_gravp_restore();
+        join_motion_back(&join_rx.t, completed, join_gravp_step, stats.game); /* the speeds of those poses */
         join_gravp_step = 0;
     }
     if (join_rx.based && join_rx.t.version >= 13 &&
@@ -319,6 +371,13 @@ static void join_boundary(uint64_t completed) {
             return;
         }
     }
+    /* Player 1 on foot stands on a floor still, which the package can not say (pilot_join_modules/walk.h). */
+    if (pjoin_walk_stands()) {
+        join_question_asks = 0; /* the reasons below keep all their asks */
+        join_tables_free(&t);
+        join_fail_cap(JOIN_WHY_BUSY, "walker_floor");
+        return;
+    }
     /* CBUSY (native_gate_join_collide_busy, path_orders.h): a collision at T, asked again later */
     {
         char why[48];
@@ -372,8 +431,10 @@ static void join_boundary(uint64_t completed) {
     }
     join_cap.possible = (unsigned)((join_possible_fn)(X4P(JOIN_SAVE_POSSIBLE)))(X4P(JOIN_SAVE_GAME), 0);
     if (join_cap.possible != 1) {
+        char why[32]; /* X4's own reason as a number, as a saved game's row says it (periodic_save) */
+        snprintf(why, sizeof(why), "is_saving_possible_%u", join_cap.possible);
         join_tables_free(&t);
-        join_fail_cap(JOIN_WHY_NOT_POSSIBLE, "is_saving_possible");
+        join_fail_cap(JOIN_WHY_NOT_POSSIBLE, why);
         return;
     }
     WCHAR dir[MAX_PATH], path[MAX_PATH];
@@ -439,6 +500,7 @@ static void join_boundary(uint64_t completed) {
         join_fail_cap(JOIN_WHY_SAVE_FAILED, "engine_save");
         return;
     }
+    join_cues_saved(completed);
     /* The plain .xml, the usual case: its SHA-256 is the .xml.gz's, which the writer thread makes. Else X4's
      * .xml.gz. */
     WCHAR raw[MAX_PATH], gz[MAX_PATH];

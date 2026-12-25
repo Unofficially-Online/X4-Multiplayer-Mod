@@ -97,3 +97,17 @@ The cure is not here but in perf/space_guard/view_player.rs, at the two calls of
 SetAnchor straight while a full-screen scene runs: the manager 0x3d19900, +0xb0): the camera is hung as X4
 does it outside every scope, on X4's own player. Only with the universe's player set for that call do the keys' context
 and the listener at the thing looked at follow. The row names the asker (`sv_by`).
+
+## 19 Dec: the cinematic camera key, the live stream's twin
+
+The owner's report: "live stream view shows for both players instead of just one". 0.27.1 judged the live stream's UI
+call (0x9fb870, site 0x9fb8f3), not the cinematic camera key's (input action 0x161 -> 0x9fb6e0), which the UI replay runs
+on every client too: another player's key ran this client's UI controller and reset this client's camera zoom.
+
+- The sixth judged site is the key's controller load, 0x9fb737 (634655: 0x9fb857). Read from both images: from the load
+  to the zoom's call (0x71b0b0) the two functions are the same bytes but for the register rdx is reloaded from and the
+  call's rel32; the player is in rdx at both loads (Universe+0x230); the code past the zoom's call is the same distance
+  away (0x1b) and reads no register the skipped calls may change before it writes it.
+- So the stream's stub judges it: a second copy with its own counts, so a live game tells the two apart. HEAD_OWN row:
+  `activate=skipped/kept` next to `stream=`; a refused site is `tele_why=activate`. All six sites or none, the same
+  switch (`native_gate_head_own_teleport`, on).

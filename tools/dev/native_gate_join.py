@@ -94,7 +94,11 @@ REASON_CODES = {name: code for code, name in REASONS.items()}
 
 
 class JoinError(ValueError):
-    """A strict refusal; str(error) is the reason token."""
+    """A strict refusal; str(error) is the reason token. `detail`: what broke the rule, for this PC's log (hotjoin, serve)."""
+
+    def __init__(self, why, detail=''):
+        super().__init__(why)
+        self.detail = detail
 
 
 def encode_record(op, slot, tick, mask=0, nonce=0, size=0, package=b'', portable=b'', reason=0, start='', fresh=False):
@@ -279,8 +283,11 @@ FLIGHT_STATE, FLIGHT_SEGMENTS, FLIGHT_PAIRS, FLIGHT_PAIRS_PER, FLIGHT_BEZIER_AT 
 # The state bytes: the model's ranges in this order (target, leg, spline scale, spline length/min/max, spline flags).
 FLIGHT_RANGES = ((0x20, 0x40), (0x68, 0x78), (0xe8, 4), (0x120, 0xc), (0x130, 4))
 # Version 6 (session/join/join.h join_agent_rec): one per FLIGHT record, same portable IDs and order. The 18 words at AGENT_VALUE_AT,
-# the 10 bytes at AGENT_FLAG_AT (+ 2 zero), the waypoint, pending, group member and formation lengths, 0.
-AGENT = struct.Struct('<Q18I12sHHHHI')
+# the 10 bytes at AGENT_FLAG_AT (+ 2 zero), the waypoint, pending, group member and formation lengths, the updates since the Agent
+# waits for a transition (+0xf6c; the last flag), then the 6 words at AGENT_MADE_AT: its limits when X4 made it.
+AGENT = struct.Struct('<Q18I12sHHHHI6I')
+AGENT_OLDER = struct.Struct('<Q18I12sHHHHI')   # hosts before the 6 words; their digest is over these bytes
+AGENT_MADE_AT = (0x4e0, 0x4e4, 0x4e8, 0x4ec, 0x510, 0x514)
 AGENT_VALUE_AT = (0x340, 0x344, 0x348, 0x34c, 0x358, 0x35c, 0x360, 0x364, 0x36c, 0x38c, 0x390, 0x4c8, 0x4d8, 0x504, 0x518, 0x51c, 0x520,
                   0xf34)
 AGENT_FLAG_AT = (0x4d0, 0x4d1, 0x4d2, 0x4d3, 0xf33, 0xf5e, 0xf5f, 0xf77, 0xf79, 0xf7a)
@@ -314,8 +321,8 @@ DOCK_VT, UNDOCK_VT, DOCK_VECTORS = 0x2c3fdc0, 0x2c3e568, 14
 # kind ROUTE_POINT, list STEER_LIST, sorted by (portable, index).
 STEER = struct.Struct('<QII2Q2IHHI592s96s96s')
 STEER_VT, STEER_MODEL, STEER_STATE, STEER_LIST = 0x2c4e9c8, 592, 96, 2
-# model +0x33c..+0x343 (the constructor's two draws, each process's own: friendsaves p6d, 5 Dec) are carried as zeros since
-# session/join/join_world.h JOIN_STEER_LOCAL; the joiner keeps its own. Older savers' packages may differ there (saver_disagree).
+# model +0x33c..+0x343 (the wander's two angles, session/join/join_world/steering.h JOIN_STEER_LOCAL) were zeros in the record from
+# 5 to 25 Dec; they are carried again since every model starts them at 0 and moves them by keyed draws.
 STEER_UNMAPPED, STEER_UNCARRIED0, STEER_UNCARRIED1, STEER_POINTS, STEER_JOB = 3, 4, 8, 16, 32
 STEER_RANGES = ((0x20, 0x40, 1), (0x68, 8, 0), (0xa8, 12, 0), (0xb8, 0x60, 0), (0x120, 0xa0, 1), (0x1c0, 8, 0), (0x1d0, 0x20, 0),
                 (0x1f0, 0x80, 1), (0x270, 4, 0), (0x280, 0x80, 1), (0x330, 0x14, 0), (0x350, 0x10, 1), (0x378, 9, 0),
@@ -459,7 +466,7 @@ JOBS = struct.Struct('<QQIHH')  # JOBS: a job's ID hash (FNV-1a), its state's +0
 GONE = struct.Struct('<Q')      # GONE: every saved census row of the session at T and the created rows of gone objects (portable ID, sorted); a joiner adds the absent rows it lacks
 BODY = struct.Struct('<QII8I23II8I8I')   # BODY: portable, which, record flags, pose, motion (23 words), moving, pre, delta
 BUPD = struct.Struct('<QQ')     # BUPD: a class-0x6f object's last build update (+0xa58, the double's bits)
-LDC = struct.Struct('<Q113s7x')   # LDC: a LinearDecelerationController's fields (transform, start, velocities, duration, flag)
+LDC = struct.Struct('<Q113sB6x')   # LDC: the fields of a controller that flies by a formula, and which of X4's it is (0 slowing, 1 steady, 2 accelerating)
 NAVT = struct.Struct('<Q30I')     # NAVT: a navigation controller's bank vectors +0x60..+0xaf, x, y, z lanes, two banks by role
 NMESH = struct.Struct('<Q')       # NMESH: the nav mesh receipt, its build count, then the folded terms (sorted, each once)
 NOCT = struct.Struct('<QQQQIBBBB')   # NOCT: the octree index table: a, b, c, d, class, flag, kind (0 head, 1 entry, 2 hidden, 3 shown), agreed, shown
@@ -480,6 +487,7 @@ RESV = struct.Struct('<QQQ112sd')   # RESV: a zone's space reservation (owner, i
 CONN = struct.Struct('<QQQQ')       # CONN: an NPC's (or its partner's) connection (owner, ID) -> its partner (owner, ID), portable owners
 WARP = struct.Struct('<QQII64s')    # WARP: a pending WarpEvent's source (portable), due time bits, place, flags, destination transform
 LSTN = struct.Struct('<QQQIIII')    # LSTN: an event source's listener (source, owner, script hash, type, place, kind, flags)
+NPCA_FLAGS_MAX, LSTN_KIND_MAX, ATTK_KIND_MAX, GUN_BARRELS, GUN_DOES_MAX = 4, 4, 7, 64, 3   # as join/package_read.h and records.h have them (a test compares): a package the gate writes and this file refuses ends the join
 ANIS = struct.Struct('<QIHBBII14Q')  # ANIS: a part animation sequence (portable, part, stages, flags, waiting listeners, first stage, signature, start, +0x70, +0x78, +0x80, eight stage keys, state key, next state key)
 ANIL = struct.Struct('<QIHBBIIQ')   # ANIL: a listener waiting in a sequence's unit (portable, part, place, flag, 0, class RVA, 0, component portable)
 CUEI = struct.Struct('<QII')        # CUEI: an MD cue the save numbered (its live runtime ID, the save's ordinal, 0)
@@ -551,7 +559,7 @@ assert (IDS.size, CTX.size, WAKE.size, WAKEVEC.size, MDHEAP.size, HEALTH.size, P
 assert (SHIELD.size, NAV.size, ATTN.size, KEYS.size) == (40, 280, 24, 16)
 assert (PATH.size, REGION.size) == (32, 32)
 assert (FLIGHT.size, SPLINE.size) == (232, 176) and sum(n for _, n in FLIGHT_RANGES) == FLIGHT_STATE
-assert AGENT.size == 104 and ROUTE.size == 232
+assert AGENT.size == 128 and AGENT_OLDER.size == 104 and ROUTE.size == 232
 assert PARAM.size == 1168 and DOCK.size == 200
 assert STEER.size == 832
 
@@ -584,12 +592,12 @@ def flight_shape(flights, splines):
 
 def agent_shape(flights, agents):
     """session/join/join_world.h join_agent_shape: one AGENT record per FLIGHT record, in its order; formation 0 or 1, the unused
-    flag bytes and reserved 0. False otherwise."""
+    flag bytes 0. False otherwise."""
     if len(agents) != len(flights):
         return False
     for flight, agent in zip(flights, agents):
-        portable, flags, formation, reserved = agent[0], agent[19], agent[23], agent[24]
-        if portable != flight[0] or reserved or formation > 1 or any(flags[len(AGENT_FLAG_AT):]):
+        portable, flags, formation = agent[0], agent[19], agent[23]
+        if portable != flight[0] or formation > 1 or any(flags[len(AGENT_FLAG_AT):]):
             return False
     return True
 
@@ -1018,9 +1026,48 @@ def _records(kind, payload, count):
             raise JoinError(f'{SECTION_NAMES[kind]}_shape')
         return lines
     shape = RECORDS[kind]
+    if kind == SEC_AGENT and count and len(payload) == count*AGENT_OLDER.size:   # an older host's: 6 words fewer a record
+        shape = AGENT_OLDER
     if len(payload) != count*shape.size:
         raise JoinError(f'{SECTION_NAMES[kind]}_shape')
     return [shape.unpack_from(payload, i*shape.size) for i in range(count)]
+
+
+ATTK_KINDS = ('attack times', "a ship's evasion", "a gun's chosen target", "a gun's aim point", 'who shot at a player', "a gun's barrels",
+              'missiles on the way', "a gun's magazine and aim")
+
+
+def attk_fault(rows):
+    """The first ATTK row that breaks the rule, as text; None: none does. r[6] is its kind: 1 a ship's evasion (time, float);
+    2 the target a gun chose last (r[1]); 3 a gun's aim point (four floats); 4 a shooter, the player it shot at (r[1]) and until
+    when; 5 a gun's last and next barrel and what it does; 6 how many missiles fly at a ship and 1 when they are enough;
+    7 what a gun's next shot waits for: since when it aims and charges, how far it aims and its shots left, 1 with a controller
+    and 2 charged (r[5]); 0 attack times."""
+    def key(r):
+        return r[0], r[6], r[1] if r[6] == 4 else 0
+    for i, r in enumerate(rows):
+        kind = r[6]
+        if not r[0]:
+            why = 'has no object'
+        elif kind > ATTK_KIND_MAX:
+            why = 'is of a kind nobody knows'
+        elif i and key(rows[i - 1]) >= key(r):
+            why = 'stands there twice' if key(rows[i - 1]) == key(r) else 'is not in order'
+        elif (not r[2] or r[3] > 0xffffffff or r[4] or r[1] or r[5] if kind == 1 else
+              r[2] | r[3] | r[4] | r[5] if kind == 2 else
+              r[4] | r[1] | r[5] if kind == 3 else
+              not r[1] or not r[2] or r[3] | r[4] | r[5] if kind == 4 else
+              not (r[2] | r[3] | r[4]) or max(r[2], r[3]) >= GUN_BARRELS or r[4] > GUN_DOES_MAX or r[1] or r[5] if kind == 5 else
+              not (r[2] | r[3]) or r[3] > 1 or r[4] | r[1] | r[5] if kind == 6 else
+              r[1] or r[5] > 3 or not r[5] & 1 and r[2] | r[3] | r[4] & 0xffffffff | r[5] if kind == 7 else
+              not (r[2] | r[3] | r[4])):
+            why = 'holds what its kind can not'
+        else:
+            continue
+        name = ATTK_KINDS[kind] if kind <= ATTK_KIND_MAX else '?'
+        return (f'row {i} of {len(rows)} ({name}) {why}: {" ".join(f"{v:x}" for v in r)}'
+                + (f'; the row before: {" ".join(f"{v:x}" for v in rows[i - 1])}' if i else ''))
+    return None
 
 
 def read_package(data):
@@ -1127,11 +1174,9 @@ def read_package(data):
     if version >= 13 and any(not r[0] or (i and sections['shoot'][i-1][0] >= r[0]) or r[11] > 1 or (not r[8]) != (not r[11])
                              or max(r[9]) > 1 or max(r[10]) > 1 or any(r[12]) or (not r[11] and r[13]) for i, r in enumerate(sections['shoot'])):
         raise JoinError('shoot_shape')
-    if version >= 13 and any(not r[0] or (i and (sections['attk'][i-1][0], sections['attk'][i-1][6], sections['attk'][i-1][1] if r[6] == 4 else 0) >= (r[0], r[6], r[1] if r[6] == 4 else 0)) or r[6] > 4
-                             or (not r[2] or r[3] > 0xffffffff or r[4] or r[1] or r[5] if r[6] == 1 else r[2] | r[3] | r[4] | r[5] if r[6] == 2
-                                 else r[4] | r[1] | r[5] if r[6] == 3 else not r[1] or not r[2] or r[3] | r[4] | r[5] if r[6] == 4 else not (r[2] | r[3] | r[4]))
-                             for i, r in enumerate(sections['attk'])):   # r[6] 1: a ship's evasion (time, float); 2: the target a gun chose last (r[1]); 3: a gun's aim point (four floats); 4: a shooter, the player it shot at (r[1]) and until when; else attack times
-        raise JoinError('attk_shape')
+    fault = attk_fault(sections['attk']) if version >= 13 else None
+    if fault:
+        raise JoinError('attk_shape', fault)
     if version >= 13 and any(not r[0] or (i and sections['livef'][i-1][0] >= r[0]) or r[1] & r[2] or (r[1] | r[2]) & ~0x20 or not (r[1] | r[2])
                              for i, r in enumerate(sections['livef'])):
         raise JoinError('livef_shape')
@@ -1143,12 +1188,12 @@ def read_package(data):
         raise JoinError('jobs_shape')
     if version >= 13 and any(not r[0] or (i and sections['gone'][i-1][0] >= r[0]) for i, r in enumerate(sections['gone'])):
         raise JoinError('gone_shape')
-    if version >= 13 and any(not r[0] or r[1] > 1 or r[34] > 1 or (i and (sections['body'][i-1][0], sections['body'][i-1][1]) >= (r[0], r[1]))
+    if version >= 13 and any(not r[0] or r[1] > 2 or r[34] > 1 or (i and (sections['body'][i-1][0], sections['body'][i-1][1]) >= (r[0], r[1]))
                              for i, r in enumerate(sections['body'])):
         raise JoinError('body_shape')
     if version >= 13 and any(not r[0] or (i and sections['bupd'][i-1][0] >= r[0]) for i, r in enumerate(sections['bupd'])):
         raise JoinError('bupd_shape')
-    if version >= 13 and any(not r[0] or (i and sections['ldc'][i-1][0] >= r[0]) for i, r in enumerate(sections['ldc'])):
+    if version >= 13 and any(not r[0] or r[2] > 2 or (i and sections['ldc'][i-1][0] >= r[0]) for i, r in enumerate(sections['ldc'])):
         raise JoinError('ldc_shape')
     if version >= 13 and any(not r[0] or (i and sections['navt'][i-1][0] >= r[0]) for i, r in enumerate(sections['navt'])):
         raise JoinError('navt_shape')
@@ -1187,7 +1232,7 @@ def read_package(data):
         raise JoinError('shpw_shape')
     if version >= 13 and any(not r[0] or (i and sections['trdn'][i-1][0] >= r[0]) for i, r in enumerate(sections.get('trdn', []))):
         raise JoinError('trdn_shape')
-    if version >= 13 and any(not r[0] or not r[1] or r[1] > 3 or (i and sections['npca'][i-1][0] >= r[0])
+    if version >= 13 and any(not r[0] or not r[1] or r[1] > NPCA_FLAGS_MAX or (i and sections['npca'][i-1][0] >= r[0])
                              for i, r in enumerate(sections.get('npca', []))):
         raise JoinError('npca_shape')
     if version >= 13 and any(not r[0] or (i and sections['jobg'][i-1][0] >= r[0]) for i, r in enumerate(sections.get('jobg', []))):
@@ -1220,7 +1265,7 @@ def read_package(data):
                              for i, r in enumerate(ares)):
         raise JoinError('ares_shape')
     lstn = sections.get('lstn', [])   # LSTN: sorted by (source, type, place), known kinds and flags
-    if version >= 13 and any(not r[0] or r[5] > 3 or r[6] & ~1 or (i and (lstn[i-1][0], lstn[i-1][3], lstn[i-1][4]) >= (r[0], r[3], r[4]))
+    if version >= 13 and any(not r[0] or r[5] > LSTN_KIND_MAX or r[6] & ~1 or (i and (lstn[i-1][0], lstn[i-1][3], lstn[i-1][4]) >= (r[0], r[3], r[4]))
                              for i, r in enumerate(lstn)):
         raise JoinError('lstn_shape')
     undk = sections.get('undk', [])   # UNDK: by portable ID, each once, known flags, the ID qword 0 in the state
@@ -1347,6 +1392,8 @@ def portable_text(sections):
     if 'health' in sections:                   # version 2 (and later): the world side table, one line per section
         for name, shape in world:
             records = sections.get(name, [])
+            if name == 'agent' and records and len(records[0]) == len(AGENT_OLDER.unpack(bytes(AGENT_OLDER.size))):
+                shape = AGENT_OLDER
             digest = hashlib.sha256(b''.join(shape.pack(*r) for r in records)).hexdigest()
             lines.append(f'{name.upper()}|{len(records)}|{digest}')
     if 'solver' in sections:                   # version 10: which Agents hold a solver and under which model; not its bytes, not BULLET
@@ -1515,8 +1562,8 @@ def world_differences(left, right, samples=8):
         if name not in left and name not in right:
             continue
         key = (lambda r: (r[1] << 64) | r[0]) if name == 'keys' else (lambda r: r[0])   # KEYS by (table, key)
-        if name in ('body', 'omgs'):          # BODY, OMGS by (portable, which): two records an object
-            key = lambda r: (r[0] << 1) | r[1]
+        if name in ('body', 'omgs'):          # BODY, OMGS by (portable, which): up to three records an object
+            key = lambda r: (r[0] << 2) | r[1]
         if name == 'path':                     # PATH by (kind, vector, batch, position): a batch's position is its cursor (data)
             key = lambda r: (r[1] << 96) | (r[2] << 64) | (r[3] << 32) | (r[4] if r[1] >= PATH_MEMBER else 0)
         elif name == 'region':                 # REGION by (region, field)
@@ -1633,6 +1680,7 @@ JOINER_BUSY_S = 120.0       # one that keeps saying it is inside a long step (NG
 RATE_WINDOW_S = 10.0       # the joiner's rate: its reports of the last 10 s
 RATE_SETTLE_S = 10.0       # a rate is trusted after 10 s of catch-up (the first steps after a load are slow)
 CONVERGE_MARGIN = 0.05     # gaining: at least 5 % faster than the session
+SESSION_RATE_MIN = 20.0    # a session measured below this is held to be at this (the tick rate policy's lowest rate)
 CONVERGE_LIMIT_S = 600.0   # the longest catch-up a gaining joiner is given before the pause (--join-converge-limit)
 CATCHUP_PACE = 0.5         # a joiner that does not gain: the session is slowed to no less than this share of its tick rate
                            # until the joiner is near (--join-catchup-pace; 0: none, the whole gap is paused for at H)
@@ -1708,6 +1756,7 @@ class JoinCoordinator:
         self.saver = None          # the slot whose files the joiner loads
         self.joiner_tick, self.first_real, self.started, self.progress = None, None, None, []
         self.catchup_started = None   # the first report's time (progress keeps the reports of the last RATE_WINDOW_S)
+        self.session_progress = []    # the same of the session: (time, tick released) while no pace holds it (session_rate)
         self.decision = None          # why the handover was placed: gap (caught up), not_gaining or limit
         self.busy_retries = 0         # SAVE_ATs asked again after a saver's FAILED busy
         self.talk_retries = 0         # the same after a lone saver's not_possible, counted for the notice: its limit is a time
@@ -1949,6 +1998,23 @@ class JoinCoordinator:
         (t0, k0), (t1, k1) = self.progress[0], self.progress[-1]
         return (k1-k0)/(t1-t0)
 
+    def session_seen(self, now):
+        if self.pace is None:
+            seen = self.session_progress
+            seen.append((now, self.b.released))
+            while len(seen) > 2 and seen[1][0] <= now-RATE_WINDOW_S:
+                del seen[0]
+
+    def session_rate(self):
+        """The session's steps per second before any pace: its tick rate, or what its PCs really made of it over the last
+        RATE_WINDOW_S. The tick rate alone called a joiner too slow that was not (25 Dec: some 26 steps a second made, the
+        joiner at 20: refused a pace, and everyone stood still for 65 s)."""
+        hz, seen = self.b.tick_hz, self.session_progress
+        if len(seen) < 2 or seen[-1][0]-seen[0][0] < 0.9*RATE_WINDOW_S:
+            return hz
+        (t0, k0), (t1, k1) = seen[0], seen[-1]
+        return min(hz, max(SESSION_RATE_MIN, (k1-k0)/(t1-t0)))
+
     def release_due(self, tick, now):
         """Under a catch-up pace: may the session's tick be released now? (Always without one.)"""
         if self.pace is None or self.state != 'catching_up' or self.pace_anchor is None:
@@ -1966,18 +2032,18 @@ class JoinCoordinator:
     def catchup_pace_for(self, gap, rate, waited):
         """The session pace (steps a second) under which a joiner stepping rate closes gap: the fastest one that brings it
         within --join-handover-gap by --join-catchup-limit, never above rate less the gaining margin nor below
-        --join-catchup-pace of the tick rate; None when even that floor does not bring it within --join-converge-limit
-        (the pause at H then, as before)."""
-        hz = self.b.tick_hz
-        floor, top = self.catchup_pace*hz, min(hz, rate/(1+CONVERGE_MARGIN))
-        if not self.catchup_pace or top <= floor:
-            return None
+        --join-catchup-pace of the tick rate, or, when that is no pace for it, of the rate the session really makes; None
+        when even that floor does not bring it within --join-converge-limit (the pause at H then, as before)."""
         remaining = max(self.catchup_limit-waited, RATE_SETTLE_S)
-        pace = max(floor, min(top, rate-(gap-self.handover_gap)/remaining))
         limit = self.converge_limit or self.catchup_limit
-        if waited+(gap-self.handover_gap)/(rate-pace) > limit:
-            return None
-        return pace
+        for hz in (self.b.tick_hz, self.session_rate()) if self.catchup_pace else ():
+            floor, top = self.catchup_pace*hz, min(hz, rate/(1+CONVERGE_MARGIN))
+            if top <= floor:
+                continue
+            pace = max(floor, min(top, rate-(gap-self.handover_gap)/remaining))
+            if waited+(gap-self.handover_gap)/(rate-pace) <= limit:
+                return pace
+        return None
 
     def consider_handover(self, now):
         """Where the catch-up ends. A joiner within --join-handover-gap is handed over at once and nobody waits. A joiner
@@ -1992,7 +2058,8 @@ class JoinCoordinator:
             return
         gap = self.b.released-self.joiner_tick
         lead = self._lookahead()+1+self.handover_lead
-        rate, hz = self.rate(), (self.pace or self.b.tick_hz)
+        self.session_seen(now)
+        rate, hz = self.rate(), (self.pace or self.session_rate())
         # Since the catch-up began (not progress[0]: that list keeps only the recent reports, so a joiner no faster than the
         # session would never reach --join-catchup-limit and never be handed over; rj2, rj3).
         waited = now-(self.catchup_started if self.catchup_started is not None else now)

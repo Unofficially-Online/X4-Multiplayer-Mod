@@ -243,7 +243,7 @@ static int ffig_picks_uninstall(void) {
 /* ---- Drawing: the body left out ---- */
 
 /* X4's NPC draw entry: the thread is marked while this client's own figure is drawn. */
-static void ffig_draw(void *self, void *view, unsigned char a, uint32_t b, uint32_t c, void *d) {
+static void ffig_draw(void *self, void *view, unsigned char a, float b, uint32_t c, void *d) {
     const uint64_t own = (uint64_t)InterlockedCompareExchange64(&ffig_own_id, 0, 0);
     uint64_t id = 0;
     const int mine = own && self && read_local((unsigned char *)self + 8, &id, 8) && id == own;

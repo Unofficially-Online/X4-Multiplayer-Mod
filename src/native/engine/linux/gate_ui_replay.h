@@ -392,7 +392,14 @@ static void lx_uirep_put_ref(unsigned char out[LX_UIREP_REF], uint64_t runtime) 
     memcpy(out + 8, &check, 4);
 }
 
-/* 1 resolved, 0 gone (same on every client), -1 mismatch (stops session). */
+/* X4 has ended this object (life byte 2, the same step on every client). It stays in the ID table while anybody holds a
+ * handle, this client's menus too. A wreck is not ended (0). */
+static int lx_uirep_ended(const unsigned char *comp) {
+    unsigned char life = 0;
+    return gate_read_local(comp + LXW_OBJ_STATE, &life, 1) && life == 2;
+}
+
+/* 1 resolved, 0 gone (same on every client; an object X4 has ended counts as gone), -1 mismatch (stops session). */
 static int lx_uirep_resolve(const unsigned char ref[LX_UIREP_REF], uint64_t *runtime_out,
                             unsigned char **comp_out) {
     uint64_t runtime = 0;
@@ -403,7 +410,7 @@ static int lx_uirep_resolve(const unsigned char ref[LX_UIREP_REF], uint64_t *run
         return 0;
     }
     unsigned char *comp = lx_uirep_component(runtime);
-    if (!comp) {
+    if (!comp || lx_uirep_ended(comp)) {
         return 0;
     }
     uint32_t have = lx_uirep_ref_check(lx_uirep_portable_of(runtime));

@@ -1,19 +1,22 @@
 //! The join's saver of the order of a source's script listeners (session/join/join_world/capture/listeners_1.h,
 //! LSTN). DeliverEvent hands an event to a source's listeners of its type in registration order; the session
 //! built that order over time, the joiner's load registers every script's listeners anew in its own order. The
-//! capture records every listener vector of a keyed source with at least two keyed script listeners, each
-//! listener by kind, owner and script; the admission keys the joiner's vector the same way and writes the
-//! listeners both sides key alike into the session's relative order, in the slots they hold. Every X4 read goes
-//! through the join's reader. Kept C, reached by import: the switch and every counter (the JOIN status row and
+//! capture records every listener vector of a keyed source with at least two keyed script listeners (AI scripts
+//! and story cues), each listener by kind, owner and script; the admission keys the joiner's vector the same way
+//! and writes the listeners both sides key alike into the session's relative order, in the slots they hold. A
+//! cue's own list of the cues waiting for its events ({cue, event ID} pairs, walked in order by
+//! MD::Cue_RaiseCueEvent) goes over in the same records: the source by its runtime ID, type LSTN_WAITING, the
+//! event ID as script. Every X4 read goes through the join's reader. Kept C, reached by import: the switch and every counter (the JOIN status row and
 //! the tests read them by name), the scratch arrays (static as C's: worker stacks are small), the engine
 //! (join_lstn_engine, session/join), join_poke, join_object.
 use x4::Address;
 use x4::c::*;
 
 use super::c_api::{self, JoinEngine, LstnScratch, Tables};
-use super::listener_key::listener_key;
+use super::listener_key::{LSTN_CUE, LSTN_CUE_VT, listener_key};
+use super::object_find;
 use super::records::LstnRecord;
-use super::x4_needs::{LSTN_ENTRY, LSTN_TABLE};
+use super::x4_needs::{LSTN_ENTRY, LSTN_TABLE, LSTN_WAIT_AT, LSTN_WAIT_PAIR};
 
 /// The most entries of a listener table read (a bound of the join's, not X4's).
 const TABLE_ENTRIES: usize = 1024;
@@ -21,6 +24,9 @@ const TABLE_ENTRIES: usize = 1024;
 pub const LSTN_MAX: u32 = 1024;
 /// A record whose listener has no kind or no owner (C's JOIN_LSTN_UNMAPPED).
 pub const LSTN_UNMAPPED: u32 = 1;
+
+/// The type of a cue's list of waiting cues; no event type of X4's (C's JOIN_LSTN_WAITING).
+pub const LSTN_WAITING: u32 = u32::MAX;
 
 /// `counter` one higher.
 fn add(counter: &CVar<u64>) {
@@ -49,8 +55,29 @@ pub fn lstn_table(object: Address) -> Option<[usize; 2]> {
 pub fn lstn_entry(entry: usize) -> Option<(u32, [usize; 2])> {
     let kind = c_api::reader().read::<u32>(Address::new(entry))?;
     let lv = pair(Address::new(entry).offset(8))?;
-    let span = lv[1].checked_sub(lv[0])?;
-    ((span & 7) == 0 && span / 8 <= LSTN_MAX as usize).then_some((kind, lv))
+    let span = lv[1].checked_sub(lv[0]).filter(|s| s & 7 == 0)?;
+    if span / 8 > LSTN_MAX as usize {
+        add(&c_api::lstn_over);
+        return None;
+    }
+    Some((kind, lv))
+}
+
+/// The bounds of the list of the cues waiting for the events of cue `runtime`; None for no such cue, a broken list
+/// or fewer than two (C's join_lstn_waiting).
+fn waiting(runtime: u64) -> Option<[usize; 2]> {
+    let cue = object_find::find_any(runtime)?;
+    let vtable = c_api::reader().read::<usize>(cue);
+    if vtable != Some(x4::image::p(LSTN_CUE_VT) as usize) {
+        return None;
+    }
+    let lv = pair(cue.offset(LSTN_WAIT_AT))?;
+    let n = lv[1].checked_sub(lv[0]).filter(|s| s % LSTN_WAIT_PAIR == 0)? / LSTN_WAIT_PAIR;
+    if n > LSTN_MAX as usize {
+        add(&c_api::lstn_over);
+        return None;
+    }
+    (n >= 2).then_some(lv)
 }
 
 /// A listener's kind, owner and script under `engine`.
@@ -83,7 +110,7 @@ fn vector_records(
     for (index, (listener, r)) in found.iter().zip(records.iter_mut()).enumerate() {
         let (kind, owner, script) = key(engine, *listener);
         let flags = if kind == 0 || owner == 0 { LSTN_UNMAPPED } else { 0 };
-        if kind != 0 && kind < 3 && owner != 0 {
+        if kind != 0 && kind != 3 && owner != 0 {
             script_listeners += 1;
         }
         *r = LstnRecord { source, owner, script, event, index: index as u32, kind, flags };
@@ -92,11 +119,35 @@ fn vector_records(
     (script_listeners >= 2).then_some(records)
 }
 
-/// LSTN: every listener vector of t's keyed objects with at least two keyed script listeners, sorted by C's
-/// qsort; a full table ends the capture unsorted (C's join_capture_lstn).
+/// The lists of the cues waiting for the events of t's cues (CUEI's), pushed; false when the table is full.
+fn capture_waiting(t: Tables, engine: *const JoinEngine, cap: &mut u32) -> bool {
+    for source in t.cue_runtimes() {
+        let Some(lv) = waiting(source) else {
+            continue;
+        };
+        let Some((cues, pairs)) = c_api::lstn_waiting(lv[0], (lv[1] - lv[0]) / LSTN_WAIT_PAIR) else {
+            continue;
+        };
+        for (index, (cue, pair)) in cues.iter().zip(pairs.chunks_exact(2)).enumerate() {
+            let (kind, owner, _) = key(engine, *cue);
+            let flags = if kind == 0 || owner == 0 { LSTN_UNMAPPED } else { 0 };
+            let script = u64::from(pair[1] as u32);
+            let r =
+                LstnRecord { source, owner, script, event: LSTN_WAITING, index: index as u32, kind, flags };
+            if !t.push_lstn(cap, &r) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// LSTN: every listener vector of t's keyed objects with at least two keyed script listeners and every cue's
+/// list of waiting cues, sorted by C's qsort; a full table ends the capture unsorted (C's join_capture_lstn).
 pub fn capture_lstn(t: Tables) {
     let engine = c_api::lstn_engine();
     let mut cap = 0u32;
+    c_api::lstn_over.set(0);
     for i in 0..t.id_count() {
         let (runtime, portable) = t.id(i);
         let o = if portable != 0 { c_api::object(runtime) } else { Address::NULL };
@@ -117,6 +168,9 @@ pub fn capture_lstn(t: Tables) {
             }
         }
     }
+    if !capture_waiting(t, engine, &mut cap) {
+        return;
+    }
     if t.lstn_count() > 1 {
         t.sort_lstn();
     }
@@ -127,10 +181,12 @@ fn same(r: &LstnRecord, kind: c_uint, owner: u64, script: u64) -> bool {
     r.kind == kind && r.owner == owner && r.script == script
 }
 
-/// Some session key held twice in the group (C's first duplicate test).
+/// Some session key of a script held twice in the group (C's first duplicate test; a cue listed twice is one
+/// and the same listener).
 fn session_twice(g: &[LstnRecord]) -> bool {
     g.iter().enumerate().any(|(a, ra)| {
-        g[a + 1..].iter().any(|rb| ra.flags == 0 && rb.flags == 0 && same(ra, rb.kind, rb.owner, rb.script))
+        let twice = |rb: &LstnRecord| rb.flags == 0 && same(ra, rb.kind, rb.owner, rb.script);
+        ra.flags == 0 && ra.kind != LSTN_CUE && g[a + 1..].iter().any(twice)
     })
 }
 
@@ -141,26 +197,72 @@ fn joiner_vector(o: Address, event: u32) -> Option<[usize; 2]> {
     (v[0]..v[1]).step_by(LSTN_ENTRY).find_map(of_event)
 }
 
-/// One (source, type) group of the session's records against the joiner's vector in `o`: None when missing,
-/// else the slots written (C's join_lstn_apply).
+/// A group's listeners at the joiner: the vector's start, an entry's bytes, the listeners, and for a cue's list
+/// of waiting cues the pairs as words.
+struct Joiners {
+    /// The vector's start.
+    at: usize,
+    /// The bytes of one entry.
+    stride: usize,
+    /// The listeners, in the joiner's order.
+    found: &'static [Address],
+    /// The waiting cues' pairs (cue, event ID).
+    pairs: Option<&'static [u64]>,
+}
+
+/// The joiner's listeners of the group of `first`, in component `o` or in the cue `first` names; None when missing.
+fn joiners(o: Address, first: &LstnRecord) -> Option<Joiners> {
+    if first.event == LSTN_WAITING {
+        let lv = waiting(first.source)?;
+        let (found, pairs) = c_api::lstn_waiting(lv[0], (lv[1] - lv[0]) / LSTN_WAIT_PAIR)?;
+        return Some(Joiners { at: lv[0], stride: LSTN_WAIT_PAIR, found, pairs: Some(pairs) });
+    }
+    let lv = joiner_vector(o, first.event).filter(|lv| lv[1] > lv[0])?;
+    let found = c_api::lstn_listeners(lv[0], (lv[1] - lv[0]) / 8)?;
+    Some(Joiners { at: lv[0], stride: 8, found, pairs: None })
+}
+
+impl Joiners {
+    /// The event ID of waiting cue `k`; 0 for a listener vector.
+    fn event(&self, k: usize) -> u32 {
+        self.pairs.map_or(0, |p| p[2 * k + 1] as u32)
+    }
+
+    /// Listener `from` written into slot `to`; whether anything changed.
+    fn put(&self, from: usize, to: usize) -> bool {
+        let at = Address::new(self.at + self.stride * to);
+        let mut moved = self.found[from] != self.found[to]
+            && c_api::poke(at, &self.found[from].value().to_le_bytes()) != 0;
+        if self.event(from) != self.event(to) {
+            moved |= c_api::poke(at.offset(8), &self.event(from).to_le_bytes()) != 0;
+        }
+        moved
+    }
+}
+
+/// One (source, type) group of the session's records against the joiner's vector (`o`: the source component; a
+/// cue's list finds its cue itself): None when missing, else the slots written (C's join_lstn_apply).
 fn apply(g: &[LstnRecord], o: Address) -> Option<u32> {
     let engine = c_api::lstn_engine();
-    let lv = joiner_vector(o, g[0].event)?;
-    let n = (lv[1] - lv[0]) / 8;
-    if n == 0 {
-        return None;
-    }
-    let found = c_api::lstn_listeners(lv[0], n)?;
-    let LstnScratch { keys, at, slots, want } = c_api::lstn_scratch();
+    let list = joiners(o, &g[0])?;
+    let n = list.found.len();
+    let LstnScratch { keys, at, slots } = c_api::lstn_scratch();
     let (keys, at_session) = (&mut keys[..n], &mut at[..n]);
-    for ((listener, k), at) in found.iter().zip(keys.iter_mut()).zip(at_session.iter_mut()) {
-        let (kind, owner, script) = key(engine, *listener);
-        *k = LstnRecord { source: 0, owner, script, event: 0, index: 0, kind, flags: 0 };
-        *at = -1;
-        if kind != 0 && owner != 0 {
-            let hit = g.iter().position(|r| r.flags == 0 && same(r, kind, owner, script));
-            *at = hit.map_or(-1, |q| q as c_int);
+    for (i, k) in keys.iter_mut().enumerate() {
+        let (kind, owner, mut script) = key(engine, list.found[i]);
+        if list.pairs.is_some() {
+            script = u64::from(list.event(i));
         }
+        *k = LstnRecord { source: 0, owner, script, event: 0, index: 0, kind, flags: 0 };
+        let mut hit = None;
+        if kind != 0 && owner != 0 {
+            // A cue listed twice takes each place once.
+            let taken = |q: usize| kind == LSTN_CUE && at_session[..i].contains(&(q as c_int));
+            let free =
+                |(q, r): (usize, &LstnRecord)| r.flags == 0 && same(r, kind, owner, script) && !taken(q);
+            hit = g.iter().enumerate().position(free);
+        }
+        at_session[i] = hit.map_or(-1, |q| q as c_int);
     }
     if session_twice(g) {
         add(&c_api::lstn_dup);
@@ -169,25 +271,11 @@ fn apply(g: &[LstnRecord], o: Address) -> Option<u32> {
     let Some(ns) = common_slots(g, keys, at_session, slots) else {
         return Some(0);
     };
-    let mut w = 0usize;
-    for q in 0..g.len() {
-        if w >= ns {
-            break;
-        }
-        if let Some(k) = at_session.iter().position(|&a| a == q as c_int) {
-            want[w] = found[k];
-            w += 1;
-        }
-    }
+    let at = |q: usize| at_session.iter().position(|&a| a == q as c_int);
+    let in_session_order = (0..g.len()).filter_map(at);
     let mut written = 0u32;
-    for (&slot, &listener) in slots[..ns].iter().zip(want.iter()) {
-        let slot = slot as usize;
-        if listener == found[slot] {
-            continue;
-        }
-        if c_api::poke(Address::new(lv[0] + 8 * slot), &listener.value().to_le_bytes()) != 0 {
-            written += 1;
-        }
+    for (&slot, from) in slots[..ns].iter().zip(in_session_order) {
+        written += u32::from(list.put(from, slot as usize));
     }
     Some(written)
 }
@@ -235,7 +323,8 @@ fn common_slots(
 /// groups counted written, equal or missing (C's join_admit_lstn).
 pub fn admit_lstn(s: Tables, mine: Tables) {
     let counters = [&c_api::lstn_groups, &c_api::lstn_written, &c_api::lstn_equal, &c_api::lstn_missing];
-    for counter in counters.into_iter().chain([&c_api::lstn_partial, &c_api::lstn_dup]) {
+    let others = [&c_api::lstn_partial, &c_api::lstn_dup, &c_api::lstn_cues, &c_api::lstn_over];
+    for counter in counters.into_iter().chain(others) {
         counter.set(0);
     }
     if c_api::lstn_on.get() == 0 {
@@ -247,10 +336,17 @@ pub fn admit_lstn(s: Tables, mine: Tables) {
         let (source, event) = (records[i].source, records[i].event);
         let j = i + records[i..].iter().take_while(|r| r.source == source && r.event == event).count();
         add(&c_api::lstn_groups);
-        match apply(&records[i..j], c_api::object(c_api::runtime_of(mine, source))) {
+        let component = if event == LSTN_WAITING { 0 } else { c_api::runtime_of(mine, source) };
+        let o = if component == 0 { Address::NULL } else { c_api::object(component) };
+        match apply(&records[i..j], o) {
             None => add(&c_api::lstn_missing),
             Some(0) => add(&c_api::lstn_equal),
-            Some(_) => add(&c_api::lstn_written),
+            Some(_) => {
+                add(&c_api::lstn_written);
+                if event == LSTN_WAITING {
+                    add(&c_api::lstn_cues);
+                }
+            }
         }
         i = j;
     }

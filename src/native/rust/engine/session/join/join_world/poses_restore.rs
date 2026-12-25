@@ -175,19 +175,9 @@ pub fn spec_in_progress(s: Tables, portable: u64) -> bool {
     last > now - FRAME_WINDOW && last < now + FRAME_WINDOW
 }
 
-/// The session's two views of the ship hold different cached parents, both mapped (GRAVD sorted by ship, view).
-pub fn gravd_parents_apart(s: Tables, portable: u64) -> bool {
-    let gravd = s.gravd();
-    let lo = lower_bound(gravd.len() as u32, |mid| gravd[mid].portable < portable);
-    lo + 1 < gravd.len()
-        && gravd[lo].portable == portable
-        && gravd[lo + 1].portable == portable
-        && ((gravd[lo].flags | gravd[lo + 1].flags) & GRAVD_UNMAPPED) == 0
-        && gravd[lo].parent != gravd[lo + 1].parent
-}
-
 /// How the restore takes an object: 1 the whole window, 2 the first boundary only (extra), 0 not; and whether the
-/// live attention classed it (stale). equal: the session's two views hold one pose.
+/// live attention classed it (stale). equal: the session's two views hold one pose. X4 publishes an object at a low
+/// live attention no more: where its attention fell in the middle of a move the session keeps two different poses.
 pub fn class(s: Tables, portable: u64, equal: bool) -> (c_int, bool) {
     let settled = c_api::gravp_settled_on.get() != 0;
     if settled && spec_in_progress(s, portable) {
@@ -201,14 +191,11 @@ pub fn class(s: Tables, portable: u64, equal: bool) -> (c_int, bool) {
     if !settled {
         return (0, false);
     }
-    if !equal {
-        // a publication that stopped half way (one view a carrier's pad, the other its storage) is not in flight
-        let apart = live_attention(s, portable) < VIEWF_KEEP && gravd_parents_apart(s, portable);
-        return if apart { (1, true) } else { (0, false) };
-    }
     let live = live_attention(s, portable);
     if live < VIEWF_KEEP {
         (1, true)
+    } else if !equal {
+        (0, false) // in flight
     } else if attention_below(s, portable, SETTLED_KEEP) {
         (2, false)
     } else if live < SETTLED_KEEP {
@@ -302,6 +289,25 @@ pub fn settled_build(s: Tables, mine: Tables) {
     set_heads();
 }
 
+/// One reference given back as the engine does. `Some(false)`: it is the last one and stays; `None`: the count does
+/// not read.
+pub fn ref_give(object: Address) -> Option<bool> {
+    if object.is_null() {
+        return None;
+    }
+    let count = object.offset(REF_COUNT);
+    c_api::reader().read::<i32>(count)?;
+    loop {
+        let seen = count.load_plain::<i32>();
+        if seen <= 1 {
+            return Some(false);
+        }
+        if count.compare_exchange_i32(seen, seen - 1) == seen {
+            return Some(true);
+        }
+    }
+}
+
 /// A view's cached parent set to `want`, references taken and given as the engine does (an old parent's last one
 /// kept: join_parent_last); false when unread, equal or `want` unreadable.
 pub fn view_parent_set(slot: Address, want: Address) -> bool {
@@ -320,19 +326,8 @@ pub fn view_parent_set(slot: Address, want: Address) -> bool {
         want.offset(REF_COUNT).increment_i32();
     }
     slot.store_plain::<usize>(want.value());
-    let have = Address::new(have);
-    if !have.is_null() && reader.read::<i32>(have.offset(REF_COUNT)).is_some() {
-        let count = have.offset(REF_COUNT);
-        loop {
-            let seen = count.load_plain::<i32>();
-            if seen <= 1 {
-                add(&c_api::parent_last, 1);
-                break;
-            }
-            if count.compare_exchange_i32(seen, seen - 1) == seen {
-                break;
-            }
-        }
+    if ref_give(Address::new(have)) == Some(false) {
+        add(&c_api::parent_last, 1);
     }
     true
 }

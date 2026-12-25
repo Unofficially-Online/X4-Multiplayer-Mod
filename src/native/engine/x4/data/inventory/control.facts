@@ -468,6 +468,8 @@ function construct  0xd489a0  status=proposed  -- SHA-256 pin of its first 0x22f
 const construct_size  0x22f  status=proposed  -- pinned bytes of lin_control_a_construct
 
 class linear_acceleration_controller
+global vtable  0x2c3eb28  status=verified  -- vtable of U::LinearAccelerationController (a LinearVelocityController with an acceleration)
+field acceleration  0xa0  status=verified  -- acceleration (float3), then the turn's at +0xb0
 function pose  0xe247a0  pin=0x7f  status=proposed  -- SHA-256 pin of its first 0x7f bytes on 9.00
 const pose_size  0x7f  status=proposed  -- pinned bytes of linear_acceleration_controller_pose
 
@@ -871,6 +873,7 @@ function pose  0xe25cd0  pin=0xe3  status=proposed  -- SHA-256 pin of its first 
 const pose_size  0xe3  status=proposed  -- pinned bytes of target_speed_controller_pose
 
 class towing_movement_controller
+global vtable  0x2b96cc8  status=verified  -- vtable of U::TowingMovementController (a towed ship's controller; a LinearDecelerationController with a tug)
 site exact_reciprocal_window_8c1f2a_site  0x8c1f2a  status=proposed  -- rsqrtss->sqrtss + rcpss chain end in U::TowingMovementController::vfunc33 +0x47a
 site exact_reciprocal_window_8c1f73_site  0x8c1f73  status=proposed  -- rsqrtss->sqrtss + rcpss chain end in U::TowingMovementController::vfunc33 +0x4c3
 site exact_reciprocal_window_8c2051_site  0x8c2051  status=proposed  -- rsqrtss->sqrtss + copy in U::TowingMovementController::vfunc33 +0x5a1

@@ -262,7 +262,8 @@ static int join_attn_reconcile(unsigned char *object, uint32_t was, uint32_t lev
     return 2;
 }
 /* The level ATTN wrote, in both view caches' banks too: the direct write marks no view, so a bank kept the
- * load's level. Display state only: no simulation code reads a view cache. */
+ * load's level. The mass traffic's pass asked a bank whether a zone is awake (24 Dec 2026: a station's ships came one
+ * step late at the joiner). */
 static void join_attn_publish(unsigned char *object, uint32_t level) {
     for (unsigned bank = 0; bank < 2; bank++) {
 #ifdef JW_PLANT_ATVIEW
@@ -270,6 +271,31 @@ static void join_attn_publish(unsigned char *object, uint32_t level) {
 #else
         memcpy(object + JOIN_ATTN_VIEW + bank * JOIN_ATTN_VIEW_STRIDE, &level, 4);
 #endif
+    }
+}
+/* A load can leave a bank unlike the object itself with nothing marked to publish, and ATTN finds the object's own level
+ * right. Set the banks' levels right for every object of the package. A bank's parent that is not the object's own is
+ * counted only: a change of the parent may be waiting to be published. Status attn_view=levels:parents, objects each. */
+/* in Rust: session/join/join_world/state.rs */
+static uint64_t join_attn_view_levels, join_attn_view_parents;
+static void join_attn_banks(unsigned char *object, uint32_t level) {
+    uint64_t parent = 0;
+    int level_apart = 0, parent_apart = 0;
+    const int known = join_read(object + JOIN_PARENT, &parent, 8);
+    for (unsigned bank = 0; bank < 2; bank++) {
+        uint32_t copy = 0;
+        uint64_t above = 0;
+        if (join_read(object + JOIN_ATTN_VIEW + bank * JOIN_ATTN_VIEW_STRIDE, &copy, 4) && copy != level) {
+            level_apart = 1;
+        }
+        if (known && join_read(object + JOIN_VIEW_SLOTS + bank * JOIN_ATTN_VIEW_STRIDE, &above, 8) && above != parent) {
+            parent_apart = 1;
+        }
+    }
+    join_attn_view_parents += (unsigned)parent_apart;
+    if (level_apart) {
+        join_attn_publish(object, level);
+        ++join_attn_view_levels;
     }
 }
 /* PKAT restores objects created after admission. Repair an Object's due even if the level agrees. */
@@ -360,6 +386,7 @@ static int join_admit_attn(const join_tables *s, const join_tables *mine) {
     unsigned rows = 0, samples = 0;
     join_attn_high = 0;
     join_attn_high_n = 0;
+    join_attn_view_levels = join_attn_view_parents = 0;
     join_attn_set_calls = join_attn_set_dropped = join_attn_set_kept = join_attn_set_refused =
             join_attn_set_loaded = 0;
     join_attn_set_due[0] = join_attn_set_due[1] = 0;
@@ -426,9 +453,7 @@ static int join_admit_attn(const join_tables *s, const join_tables *mine) {
                      "attn_state side=joiner id=%016llx level=%u/%u vtable=%llx",
                      (unsigned long long)a->portable, level, a->level, (unsigned long long)(X4R(vtable)));
         }
-        if (level != a->level) {
-            join_attn_publish(object, a->level);
-        }
+        join_attn_banks(object, a->level);
 #ifdef JW_PLANT_ATAPPLY
         join_rx.attn_applied += 2;
 #else

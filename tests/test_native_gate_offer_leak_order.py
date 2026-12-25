@@ -74,6 +74,42 @@ class OfferNamingOrderTests(unittest.TestCase):
                                  ['ui:X4LAN_PlayerGroups/' + expected])
                 self.assertIsNone(g.S.room_arrival)
 
+    def test_the_players_numbers_come_first_when_one_is_missing(self):
+        """What the scripts keep per player goes by the player's number (native_gate_player_waiting.xml), the list of the
+        players has no place for one who left: then, and only then, the numbers come before the list."""
+        for missing, expected in ((None, ['Players']), (4, ['Players']), (2, ['Slots', 'Players']), (3, ['Slots', 'Players'])):
+            with self.subTest(missing=missing):
+                lua, g = session(4)
+                if missing:
+                    lua.execute('here=player; function player(k) if k==%d then return nil end return here(k) end' % missing)
+                    lua.execute('''S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7,
+                      slot_ships=function() return {} end,mpp=true,slots=4,galaxy=function() return 'galaxy' end,
+                      groups={first=90,every=150,player=player}})''')
+                lua.execute('calls={}; S.apply(90)')
+                self.assertEqual([c for c in base.values(g.calls) if c.startswith('ui:X4LAN_PlayerGroups/')],
+                                 ['ui:X4LAN_PlayerGroups/' + e for e in expected])
+
+    def test_a_players_waiting_settings_come_before_the_naming_when_one_is_off(self):
+        """X4's 'ships wait for me' per player, out of the gate's row of the settings (test_player_settings.h has its
+        form): ships / ship. A player without values of its own has player 1's."""
+        row = 'slot=1 wait=%s reserve=1 loadout=0.500 illegal=5 slot=2 %s slot=3 %s'
+        on, own = 'wait=1/1 reserve=1', 'x'
+        for one, two, three, expected in (('1/1', on, on, None), ('1/1', own, own, None), ('0/1', on, on, None),
+                                          ('1/1', 'wait=1/0 reserve=1', on, [3, 2, 3, 3]),
+                                          ('1/1', on, 'wait=0/1 reserve=1', [3, 3, 1, 3]),
+                                          ('0/0', own, on, [0, 0, 3, 0])):
+            with self.subTest(one=one, two=two, three=three):
+                lua, g = session(3)
+                lua.execute('''gate.player_settings_state=function() return '%s' end; sent=nil
+                  local add=env.AddUITriggeredEvent
+                  env.AddUITriggeredEvent=function(screen,control,what) if control=='Waits' then sent=what end
+                   return add(screen,control,what) end''' % (row % (one, two, three)))
+                lua.execute('calls={}; S.apply(90)')
+                events = [c for c in base.values(g.calls) if c.startswith('ui:X4LAN_PlayerGroups/')]
+                self.assertEqual(events, ['ui:X4LAN_PlayerGroups/' + e for e in (['Waits'] if expected else []) + ['Players']])
+                if expected:
+                    self.assertEqual(base.values(g.sent), (expected + [expected[3]] * 8)[:8])
+
     def test_arrival_without_player_groups_has_no_effect(self):
         lua, g = session(2, groups=False)
         lua.execute('calls={}; S.room_arrival=true; S.apply(135)')

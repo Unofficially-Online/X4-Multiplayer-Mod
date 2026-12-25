@@ -239,8 +239,7 @@ def ids_sets(sets):
 
 # The admission's opt-ins that earned their place (5 November), on savers and joiners unless a --set names them:
 #   native_gate_join_rcnt          the session's reference counts of its created objects (J1 j1-193/195: first mismatch 720 -> 819,
-#                                  no crash through 1799). EXPERIMENT: lowering a count by the surplus would free an object early if
-#                                  a load holder ever released its reference; none seen, and the refwatch can check.
+#                                  no crash through 1799). Since 24 Dec it only compares and reports: VIEWK gives its references back.
 #   native_gate_join_trdn          a container's next trade offer update (j1-199: 639 equal; w1z34: the window equal at 660)
 #   native_gate_join_passes_admit  the joiner's pass of T at its admission (session/join/join_passes.h; every in-window run since w1z6)
 #   native_gate_join_pctl          X4's own PlayerController's values at T (session/join/join_pctl.h; j1-196 neutral, the window's slot 1)

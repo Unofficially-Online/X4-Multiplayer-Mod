@@ -279,6 +279,46 @@ static void test_ui_compslot_goto(void) {
             assert(uics_goto_run(1, 0x77, 0, &why) && teleport_test.calls == before + 2 &&
                    uics_goto_suits == su + 1);
         }
+        /* the second /unstuck of player 1: aboard the ship they flew last by the same way, told to go in any
+         * case; who sits, is in the suit or dead, has no ship, or whose ship another player flies: why not */
+        {
+            static unsigned char home[0x40];
+            const pilot_slot was = pilot_slots[0];
+            const int lost_was = pdeath_slots[0].lost, seated_was = pslots[3].seated,
+                      walks_was = pslots[3].walking;
+            unsigned char *const ship_was = pslots[3].ship;
+            const uint64_t id = 0x7755;
+            const unsigned before = teleport_test.calls;
+            memcpy(home + 8, &id, 8);
+            pilot_slots[0].object = home;
+            pilot_slots[0].runtime = id;
+            pilot_slots[0].dead = 0;
+            pdeath_slots[0].lost = 0;
+            assert(!pstart_home(1) && teleport_test.calls == before + 1 && teleport_test.ship == id &&
+                   !teleport_test.scope && !teleport_test.flags[0] && teleport_test.flags[1] == 1 &&
+                   teleport_test.flags[2] == 1);
+            uics_test.seated_answer = 1;
+            assert(!strcmp(pstart_home(1), "seated"));
+            uics_test.seated_answer = 0;
+            pveh_in_suit = 1;
+            assert(!strcmp(pstart_home(1), "suit"));
+            pveh_in_suit = 0;
+            pilot_slots[0].dead = 1;
+            assert(!strcmp(pstart_home(1), "dead"));
+            pilot_slots[0].dead = 0;
+            pilot_slots[0].runtime = id + 1; /* the object is another ship's by now */
+            assert(!strcmp(pstart_home(1), "no_ship"));
+            pilot_slots[0].runtime = id;
+            pslots[3].seated = 1;
+            pslots[3].walking = 0;
+            pslots[3].ship = home;
+            assert(!strcmp(pstart_home(1), "taken") && teleport_test.calls == before + 1);
+            pslots[3].seated = seated_was;
+            pslots[3].walking = walks_was;
+            pslots[3].ship = ship_was;
+            pdeath_slots[0].lost = lost_was;
+            pilot_slots[0] = was;
+        }
         pdeath_armed = darmed;
         pveh_in_suit = in_suit;
         pfbody_armed = barmed;

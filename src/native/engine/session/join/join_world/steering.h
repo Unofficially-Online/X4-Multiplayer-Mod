@@ -260,13 +260,14 @@ static __attribute__((unused)) int join_steer_zero(const unsigned char *p, size_
     }
     return 1;
 }
-/* The model's two constructor draws are each process's own (keyed for fixture actors only): the record holds
- * zeros there and the joiner keeps its own, as each present client does. */
+/* The wander's two angles. They start at 0 on every PC (determinism/flight, 6 Dec) and move by the Agent's keyed draws,
+ * so the session has one pair: carried as every other word of the model. (Until 25 Dec the record held zeros, from the time
+ * when they were each process's own.) */
 #define JOIN_STEER_LOCAL 0x33cu
 #define JOIN_STEER_LOCAL_LEN 8u
 /* in Rust: session/join/join_world/steer_capture.rs */
 /* A model byte's place among the carried bytes; -1: not carried. */
-static int join_steer_packed_at(unsigned at) {
+static __attribute__((unused)) int join_steer_packed_at(unsigned at) { /* for the tests */
     return join_steer_place(join_steer_ranges, JOIN_STEER_NRANGES, at);
 }
 /* in Rust: session/join/join_world/shapes_flight.rs */
@@ -502,13 +503,6 @@ static int join_capture_steer(join_tables *t, const unsigned char *agent, const 
     if (!join_read(model + JOIN_FLIGHT_OWNER, &owner, 8) || owner != agent ||
         !join_steer_read(model, join_steer_ranges, JOIN_STEER_NRANGES, r.model)) {
         return join_note("steer,id=%llx,check=model", (unsigned long long)portable);
-    }
-    /* the constructor draws stay each process's own */
-    {
-        const int p = join_steer_packed_at(JOIN_STEER_LOCAL);
-        if (p >= 0) {
-            memset(r.model + p, 0, JOIN_STEER_LOCAL_LEN);
-        }
     }
     if (!join_read(model + JOIN_STEER_IDS_AT0, &id, 8)) {
         return join_note("steer,id=%llx,check=ids", (unsigned long long)portable);

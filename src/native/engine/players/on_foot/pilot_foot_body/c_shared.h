@@ -31,7 +31,12 @@ static struct {
     int lock_installed;
     volatile LONG64 lock_updates, lock_changed, lock_faults;
     volatile LONG64 asks, slot_asks, opened, other_room, too_far;
+    int nobody_installed; /* pilot_foot_doors/c_kept_nobody.h */
+    volatile LONG64 nobody_asks, nobody_held;
 } pfdoor_counts;
+#define pfnobody_installed pfdoor_counts.nobody_installed
+#define pfnobody_asks pfdoor_counts.nobody_asks
+#define pfnobody_held pfdoor_counts.nobody_held
 #define pfdoor_installed pfdoor_counts.installed
 #define pflock_installed pfdoor_counts.lock_installed
 #define pflock_updates pfdoor_counts.lock_updates

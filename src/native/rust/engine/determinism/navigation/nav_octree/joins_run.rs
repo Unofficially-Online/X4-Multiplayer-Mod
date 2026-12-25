@@ -3,8 +3,8 @@ use x4::{Address, os};
 
 use super::types::{DEADLINE, SYNC};
 use super::{
-    apart_track, builds_drain, c_api as c, inline_build, join_wait, lookups_count, requests_read,
-    results_publish, snapshots_capture,
+    apart_track, builds_drain, c_api as c, inline_build, join_extras, join_wait, lookups_count,
+    requests_read, results_publish, snapshots_capture,
 };
 
 /// The first deadline join drains everything requested before the first frame, without closing the gate.
@@ -84,6 +84,10 @@ pub fn join_with(cache: Address, build: Option<c::Build>, tick: u64, timeout: u3
     if c::hold() != 0 {
         c::set_hold(0);
         join_wait::wait(cache, tick);
+    }
+    if c::sweep() != 0 {
+        c::set_sweep(0);
+        join_extras::take_out_here(cache);
     }
     let observe = c::mode() < SYNC;
     if observe && c::read_failures() != 0 {

@@ -87,6 +87,19 @@ static unsigned noct_model_find(uint64_t model) {
     }
     return NOCT_MODELS;
 }
+/* The model's octree is gone: its next one is worked out from whoever asks first then. */
+static void noct_model_forget(uint64_t model) {
+    const unsigned i = noct_model_find(model);
+    if (i == NOCT_MODELS) {
+        return;
+    }
+    free(noct_models[i].parts);
+    --noct_model_count;
+    noct_models[i] = noct_models[noct_model_count];
+    noct_origins[i] = noct_origins[noct_model_count];
+    memset(&noct_models[noct_model_count], 0, sizeof(noct_models[0]));
+    memset(&noct_origins[noct_model_count], 0, sizeof(noct_origins[0]));
+}
 /* Copy the parts of the model's object. */
 static int noct_model_keep(unsigned i) {
     const noct_snap *from = noct_snap_find(noct_origins[i].key);
@@ -115,6 +128,15 @@ static void noct_models_open(uint64_t tick) {
         noct_settled = tick;
     }
 }
+/* A request of the joiner's own load the session has no record of. */
+static int noct_join_is_extra(uint64_t key) {
+    for (unsigned i = 0; i < noct_join_nextra; i++) {
+        if (noct_join_extra[i] == key) {
+            return 1;
+        }
+    }
+    return 0;
+}
 /* Every object of this join is captured: each model without parts takes those of its lowest object. */
 static void noct_models_settle(const uint64_t *keys, unsigned count, uint64_t tick) {
     const unsigned known = noct_model_count;
@@ -125,7 +147,7 @@ static void noct_models_settle(const uint64_t *keys, unsigned count, uint64_t ti
         }
         const uint64_t model = noct_roots[at] | (keys[at] & 1u);
         unsigned i = noct_model_find(model), klass = WORLD_KEY_NONE;
-        if (i < known) {
+        if (i < known || noct_join_is_extra(keys[at])) { /* the session's octree is not from a joiner's own request */
             continue;
         }
         const uint64_t portable = world_identity_key(keys[at] >> 1, &klass);

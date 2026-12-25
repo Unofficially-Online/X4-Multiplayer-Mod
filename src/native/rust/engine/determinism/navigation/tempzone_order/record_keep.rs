@@ -11,7 +11,7 @@ use core::ffi::{CStr, c_void};
 use x4::{Address, CText, Ordering};
 
 use super::c_api::{
-    issued, lockstep_mix, pass_thread, record_active, record_create, record_ready, record_stack,
+    issued, lockstep_mix, note_zone, pass_thread, record_active, record_create, record_ready, record_stack,
     record_synced, release_ref, site_of, zone_at,
 };
 use super::rows_write::observe_row;
@@ -114,6 +114,9 @@ fn take(sector: u64, position: &[u32; 3], sector_object: Address, synced: bool) 
         if let Some((i, true)) = slot(entries, sector, position) {
             let z = Address::new(entries[i].zone as usize);
             if destroyed(z) || (synced && live_sector(z) == sector_object) {
+                if !destroyed(z) {
+                    bump(&STATE.record.nameless);
+                }
                 gone = remove_at(entries, i);
                 bump(&STATE.record.dropped);
             } else {
@@ -165,13 +168,26 @@ pub fn add(sector: u64, position: &[u32; 3], zone: i64) -> bool {
     ok
 }
 
+/// The zones of one sweep that joined their sector, given their created identities by sector and place: the region
+/// thread made them, so their creation was noted off the MoveWorker and named nobody (world_created.h). Without a name
+/// a join package can not say which zone a ship stands in.
+fn name(joined: &mut [Record]) {
+    joined.sort_unstable_by_key(|r| (r.sector, r.position));
+    for r in joined {
+        let named = note_zone(Address::new(r.zone as usize));
+        bump(if named { &STATE.record.named } else { &STATE.record.nameless });
+    }
+}
+
 /// MoveWorker before every pathing pass, and at the stop with all: the zones in their sector (the live index
-/// answers for them) or destroyed leave the record with its reference (dropped= counts them unless all).
+/// answers for them, and it holds them) or destroyed leave the record with its reference (dropped= counts them
+/// unless all).
 pub fn sweep(all: bool) {
     if STATE.record.held.get() == 0 {
         return;
     }
     bump(&STATE.record.sweeps);
+    let mut joined = 0;
     loop {
         let mut gone = [0i64; SWEEP_ROUND];
         let mut n = 0;
@@ -181,6 +197,10 @@ pub fn sweep(all: bool) {
             while i < RECORD_CAP && n < SWEEP_ROUND {
                 let z = Address::new(entries[i].zone as usize);
                 if !z.is_null() && (all || destroyed(z) || !live_sector(z).is_null()) {
+                    if !all && !destroyed(z) && joined < RECORD_CAP {
+                        STATE.record.joined.set_at(joined, entries[i]);
+                        joined += 1;
+                    }
                     gone[n] = remove_at(entries, i); // the next entry may have moved into i: look at i again
                     n += 1;
                     if !all {
@@ -196,9 +216,10 @@ pub fn sweep(all: bool) {
             release_ref(zone);
         }
         if n < SWEEP_ROUND {
-            return;
+            break;
         }
     }
+    STATE.record.joined.with_mut(|all| name(&mut all[..joined]));
 }
 
 /// Every zone out with its reference (the stop, a new arm).
@@ -218,6 +239,8 @@ pub fn reset() {
     record.unsynced.store(0, Ordering::SeqCst);
     record.sweeps.store(0, Ordering::SeqCst);
     record.timeout.store(0, Ordering::SeqCst);
+    record.named.store(0, Ordering::SeqCst);
+    record.nameless.store(0, Ordering::SeqCst);
     record.unsynced_depth.set(0);
     record.unsynced_tick.set(0);
     record.timeout_tick.set(0);

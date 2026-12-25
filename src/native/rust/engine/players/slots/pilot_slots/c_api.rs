@@ -24,11 +24,11 @@ use x4::data::{
 };
 use x4::{Address, CText};
 
-use super::join_ranges::{head, mark};
+use super::join_ranges::mark;
 use super::status_write::status;
 use super::types::{
     CALLER_RING, CALLER_TABLE, HUD_LISTENERS, HUD_RECENT, PLAYER_SLOTS, POST_NAME_MAX, RETIRED,
-    STEP_CONSTRUCT, STEP_SEAT, STEPS, VT_SLOTS,
+    STEP_CONSTRUCT, STEP_SEAT, STEPS, TOOK_MAX, VT_SLOTS,
 };
 use super::{
     cockpit_active, construct, controller_end, hooks, hud_events, lifecycle, lua_export, pilot_post, scope,
@@ -120,7 +120,6 @@ fn cell_c(cell: Option<Address>) -> *mut Volatile<*mut u8> {
 x4::c_api! {
     module "players/slots/pilot_slots" prefix x4pslot;
     functions {
-        fn pjoin_head() -> u32 = head();
         fn pjoin_mark(k: c_uint, step: c_uint, after: c_int) = mark(k, step, is(after));
         fn pslot_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status);
         fn pslot_pins() -> c_int = flag(x4_needs::pins());
@@ -194,6 +193,7 @@ x4::c_api! {
         fn pslot_enroll_late(tick: u64, take: u64) -> c_int = flag(seat::enroll_late(tick, take));
         fn pslot_release(k: c_uint) -> c_int = flag(lifecycle::release(k));
         fn pslot_retire(k: c_uint) = lifecycle::retire(k);
+        fn pslot_let_go(k: c_uint) -> c_int = flag(lifecycle::let_go(k));
         fn pslot_drop_players() -> c_int = lifecycle::drop_players();
         fn pslot_release_all() -> c_int = flag(lifecycle::release_all());
         fn pslot_callers_drain() = lifecycle::callers_drain();
@@ -261,14 +261,17 @@ x4::c_api! {
         lua_pilot_seat_live_pose = lua_export::pilot_seat_live_pose;
         lua_pilot_slot_post = lua_export::pilot_slot_post;
         lua_pilot_slot_start_post = lua_export::pilot_slot_start_post;
+        lua_pilot_slot_throttle = lua_export::pilot_slot_throttle;
+        lua_pilot_slot_start_throttle = lua_export::pilot_slot_start_throttle;
         lua_pilot_slot_aboard = lua_export::pilot_slot_aboard;
         lua_pilot_stock_callers = lua_export::pilot_stock_callers;
     }
     imports {
-        // The join ranges.
+        // The runtime IDs the steps took.
         fn set_mode_map() -> Address = "rid_mode == RID_SET ? rid_map() : NULL";
-        fn range_set(k: c_uint, step: c_uint, end: c_uint, head: u32) =
-            "(void)(pjoin_range[k][step][end] = head)";
+        fn id_slot_link(map: Address, slot: u32) -> Address = "(unsigned char *)rid_slot(map, slot)";
+        fn id_slot_generation(map: Address, slot: u32) -> u32 = "rid_slot_generation(map, slot)";
+        fn took_set(k: c_uint, step: c_uint, at: c_uint, id: u64) = "(void)(pjoin_took[k][step][at] = id)";
         // The pins: the answer kept, the failing RVA, the branches and naked copies of vtable_copy.h.
         fn pins_checked() -> c_int = "pslot_pins_checked";
         fn pins_checked_set(answer: c_int) = "(void)(pslot_pins_checked = answer)";
@@ -342,11 +345,13 @@ x4::c_api! {
         fn canonical_player_set(p1: Address) = "(void)(pslot_p1 = p1)";
         fn slot_player_set(k: c_uint, player: Address) = "(void)(pslots[k].player = player)";
         fn slot_enrolled(k: c_uint, take: u64) -> c_int = "pilot_slot_enrolled(k, take)";
+        fn slot_dropped(k: c_uint, tick: u64) -> c_int = "pilot_slot_dropped(k, tick)";
         fn stage_set(stage: CText) = "(void)(pslot_stage = stage)";
         // The seat's pointers and its end: the record's vectors, room and walk room; the seat's hooks.
         fn record_saved_vector(s: *const PslotSlot) -> Address = "(unsigned char *)s->saved_vector";
         fn record_vector(s: *const PslotSlot, i: c_uint) -> Address = "(unsigned char *)&s->vector[i]";
         fn record_room(s: *const PslotSlot) -> Address = "s->room";
+        fn record_walk_room(s: *const PslotSlot) -> Address = "s->walk_room";
         fn record_walk_room_set(s: *const PslotSlot, room: Address) =
             "(void)(((pslot_slot *)s)->walk_room = room)";
         fn unplace_set() -> c_int = "pslot_unplace != NULL";
@@ -374,6 +379,7 @@ x4::c_api! {
         fn seat_live_pose_set(on: c_int) = "(void)(pslot_seat_live_pose = on)";
         fn seat_live_seats() -> i64 = "pslot_seat_live_seats";
         fn seat_live_cleared() -> i64 = "pslot_seat_live_cleared";
+        fn late_lost() -> i64 = "pslot_late_lost";
         fn first_stores() -> c_int = "pslot_first_stores";
         fn first_stores_set(on: c_int) = "(void)(pslot_first_stores = on)";
         fn first_absent() -> i64 = "pslot_first_absent";
@@ -391,6 +397,7 @@ x4::c_api! {
         fn post_lost() -> i64 = "pslot_post_lost";
         fn pilot_bare() -> i64 = "pilot_bare";
         fn start_posts() -> i64 = "pslot_start_posts";
+        fn start_throttles() -> i64 = "pslot_start_throttles";
         fn slots_made() -> i64 = "pilot_slots_made";
         // Pilot inputs' resolves.
         fn slot_count() -> c_uint = "pilot_slot_count";
@@ -665,6 +672,8 @@ x4::c_api! {
         fn own_slot() -> c_uint = "(unsigned)stats.slot";
         fn chair_seat(k: c_uint) = "pfslot_chair_seat(k)";
         fn helm_seat(k: c_uint) = "phelm_seat(k)";
+        fn highway_take_begin(k: c_uint, ship: Address) -> c_int = "hwp_take_begin(k, ship)";
+        fn highway_take_end() = "hwp_take_end()";
         fn helm_flush(k: c_uint) -> c_int = "phelm_flush(k)";
         fn helm_board_set(on: c_int) = "(void)(phelm_board = on)";
         fn start_post_saved(k: c_uint) -> c_int = "pslot_start_post[k][0] != 0";
@@ -681,6 +690,12 @@ x4::c_api! {
         fn untaken_seats_add() = "(void)InterlockedIncrement64(&pslot_untaken_seats)";
         fn docked_seats_add() = "(void)InterlockedIncrement64(&pslot_docked_seats)";
         fn start_posts_add() = "(void)InterlockedIncrement64(&pslot_start_posts)";
+        fn start_throttled(k: c_uint) -> c_int = "pslot_start_throttled[k]";
+        fn start_throttle(k: c_uint) -> f32 = "pslot_start_throttle[k]";
+        fn start_throttle_clear(k: c_uint) = "(void)(pslot_start_throttled[k] = 0)";
+        fn start_throttle_set(k: c_uint, open: f32) =
+            "(void)(pslot_start_throttle[k] = open, pslot_start_throttled[k] = 1)";
+        fn start_throttles_add() = "(void)InterlockedIncrement64(&pslot_start_throttles)";
         fn seat_live_cleared_add() = "(void)InterlockedIncrement64(&pslot_seat_live_cleared)";
         fn seat_live_seats_add() = "(void)InterlockedIncrement64(&pslot_seat_live_seats)";
         // The seats' end, the caller ring and table, the checks, the pass and the replay, arming (lifecycle).
@@ -921,11 +936,14 @@ x4::c_api! {
         fn first_absent_add() = "(void)++pslot_first_absent";
         fn respawn_armed() -> c_int = "pslot_respawn_armed";
         fn absent_lost_mark(k: c_uint) = "(void)(pslot_absent_lost_mask |= (1u << (k - 1)))";
-        fn absent_lost_clear() = "(void)(pslot_absent_lost_mask = 0)";
+        fn start_throttles_clear() = "(void)memset(pslot_start_throttled, 0, sizeof(pslot_start_throttled))";
+        fn absent_lost_clear() = "(void)(pslot_absent_lost_mask = 0, pslot_late_lost = 0)";
+        fn late_lost_add() = "(void)InterlockedIncrement64(&pslot_late_lost)";
     }
     constants {
         PILOT_SLOTS = PLAYER_SLOTS;
         PJOIN_STEPS = STEPS;
+        PJOIN_TOOK_MAX = TOOK_MAX;
         PJOIN_CONSTRUCT = STEP_CONSTRUCT;
         PJOIN_SEAT = STEP_SEAT;
         PSLOT_ROOM_CLASS = seat::ROOM_CLASS;

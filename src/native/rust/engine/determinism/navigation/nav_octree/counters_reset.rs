@@ -1,5 +1,5 @@
 //! Reset only the fields the UI thread owns at arming. Replay totals and the prior drain flag survive.
-use super::types::NEVER;
+use super::types::{NEVER, NOCT_LEAVE_COUNTS};
 use super::{c_api as c, snapshots_track};
 
 /// Discard hot-join marks, outstanding waits and the admission summary.
@@ -12,6 +12,11 @@ fn admission() {
     c::set_waited_ms(0);
     c::reset_native();
     c::set_hold(0);
+    c::extra_count.set(0);
+    c::set_sweep(0);
+    for i in 0..NOCT_LEAVE_COUNTS {
+        c::entry(&c::swept, i).set(0);
+    }
 }
 
 /// Reset the worker gate and the two timing summaries.

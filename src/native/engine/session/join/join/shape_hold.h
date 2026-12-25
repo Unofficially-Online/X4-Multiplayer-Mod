@@ -21,10 +21,15 @@ static uint32_t join_shape_resets;
  * compound, so the casts of T+1 see each body as the scene step of T left it. With the hold:
  *   session, after T-1   holders and aligned objects forgotten: the scene step of T refreshes every body
  *                        from the poses of T (join_shape_forget)
- *   session, after T     every holder's due goes 1.5 ticks past T: nothing refreshes at T+1
+ *   session, after T     every body of the scenes refreshed as on the joiner, below; then every holder's due goes 1.5
+ *                        ticks past T: nothing refreshes at T+1
  *   joiner, admission    every body of the scenes refreshed, with the thread's game time at T's
  *   both, after T+1      the reset below: every body refreshes in the scene step of T+2
- * A session client that learns T after the boundary of T-1 does the hold alone.
+ * X4's own refresh passes over a part whose hull is one with its ship's (0xc2e27 to 0xc2e74: many turrets) and over a
+ * part that does not move: they keep the place they had when the body was made. A forced one passes over none. So with
+ * the joiner's forced and the session's not, a turret stood in the joiner's shape as it aimed at T and in the session's
+ * as it was built, for the rest of the game: both force.
+ * A session client that learns T after the boundary of T-1 does what follows T alone.
  * Crash note JOIN_SHAPE_HOLD; status shape_hold=on:calls:forced:held. */
 static const uint32_t join_shape_scenes[3] = {0x38f0748u, 0x38f0740u, 0x38f0738u};
 static int join_shape_hold_on;

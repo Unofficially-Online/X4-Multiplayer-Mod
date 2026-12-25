@@ -291,7 +291,7 @@
 #define JOIN_NAVF_COUNT 10
 #endif
 #ifndef JOIN_AGENT_FIELDS
-#define JOIN_AGENT_FIELDS (JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 4u)
+#define JOIN_AGENT_FIELDS (JOIN_AGENT_VALUES + JOIN_AGENT_FLAG_COUNT + 5u + JOIN_AGENT_MADE)
 #endif
 #ifndef JOIN_ATTN_HIGH_IDS
 #define JOIN_ATTN_HIGH_IDS 8u
@@ -359,6 +359,12 @@
 #ifndef JOIN_LSTN_STACK_VT
 #define JOIN_LSTN_STACK_VT 0x2c690b8u
 #endif
+#ifndef JOIN_LSTN_CUE_VT
+#define JOIN_LSTN_CUE_VT 0x2c75170u
+#endif
+#ifndef JOIN_LSTN_CUE
+#define JOIN_LSTN_CUE 4u
+#endif
 #ifndef JOIN_NAV_PROBE_DUE
 #define JOIN_NAV_PROBE_DUE 0x3e0u
 #endif
@@ -397,6 +403,9 @@
 #endif
 #ifndef JOIN_AGENT_FORMATION
 #define JOIN_AGENT_FORMATION 0xf20u
+#endif
+#ifndef JOIN_AGENT_WAITED
+#define JOIN_AGENT_WAITED 0xf6cu
 #endif
 #ifndef JOIN_ROUTE_POINT_VT
 #define JOIN_ROUTE_POINT_VT 0x2c4f578u
@@ -797,6 +806,12 @@
 #ifndef JOIN_GUN_AIM
 #define JOIN_GUN_AIM 0xa0u
 #endif
+#ifndef JOIN_GUN_BARREL
+#define JOIN_GUN_BARREL 0x2e8u
+#endif
+#ifndef JOIN_GUN_AIMING
+#define JOIN_GUN_AIMING 0x354u
+#endif
 #ifndef JOIN_LIVEF_FLAGS
 #define JOIN_LIVEF_FLAGS 0x1e4u
 #endif
@@ -1028,6 +1043,15 @@
 #ifndef JOIN_LSTN_UNMAPPED
 #define JOIN_LSTN_UNMAPPED 1
 #endif
+#ifndef JOIN_LSTN_WAITING
+#define JOIN_LSTN_WAITING 0xffffffffu
+#endif
+#ifndef JOIN_LSTN_WAIT_AT
+#define JOIN_LSTN_WAIT_AT 0x280u
+#endif
+#ifndef JOIN_LSTN_WAIT_PAIR
+#define JOIN_LSTN_WAIT_PAIR 0x10u
+#endif
 #ifndef JOIN_SRCS_BOOK
 #define JOIN_SRCS_BOOK 0x10u
 #endif
@@ -1036,6 +1060,30 @@
 #endif
 #ifndef JOIN_SRCS_TYPES
 #define JOIN_SRCS_TYPES 0x232u
+#endif
+#ifndef JOIN_SRCS_STACK
+#define JOIN_SRCS_STACK 0x138u
+#endif
+#ifndef JOIN_SRCS_SCRIPT
+#define JOIN_SRCS_SCRIPT 0xd8u
+#endif
+#ifndef JOIN_SRCS_BASE
+#define JOIN_SRCS_BASE 0x140u
+#endif
+#ifndef JOIN_SRCS_HANDLERS
+#define JOIN_SRCS_HANDLERS 0x250u
+#endif
+#ifndef JOIN_SRCS_VALUES
+#define JOIN_SRCS_VALUES 0xa0u
+#endif
+#ifndef JOIN_SRCS_TOP
+#define JOIN_SRCS_TOP 0xc8u
+#endif
+#ifndef JOIN_SRCS_VALUE
+#define JOIN_SRCS_VALUE 0x10u
+#endif
+#ifndef JOIN_SRCS_COMPONENT
+#define JOIN_SRCS_COMPONENT 10u
 #endif
 #ifndef JOIN_SRCS_MAX
 #define JOIN_SRCS_MAX 256u
@@ -1258,6 +1306,12 @@
 #endif
 #ifndef JOIN_LDC_VTABLE
 #define JOIN_LDC_VTABLE 0x2c3f5f0u
+#endif
+#ifndef JOIN_TOW_VTABLE
+#define JOIN_TOW_VTABLE 0x2b96cc8u
+#endif
+#ifndef JOIN_ACCEL_VTABLE
+#define JOIN_ACCEL_VTABLE 0x2c3eb28u
 #endif
 #ifndef JOIN_FLIGHT_NOMODEL
 #define JOIN_FLIGHT_NOMODEL 1u
@@ -1542,6 +1596,8 @@ extern _Alignas(16) uint64_t join_anit_removed;
 extern _Alignas(16) uint64_t join_anit_sources;
 extern _Alignas(16) uint64_t join_attn_high;
 extern _Alignas(16) unsigned join_attn_high_n;
+extern _Alignas(16) uint64_t join_attn_view_levels;
+extern _Alignas(16) uint64_t join_attn_view_parents;
 extern _Alignas(16) int join_attn_set_on;
 extern _Alignas(16) volatile long join_attn_post_on;
 extern _Alignas(16) volatile int64_t join_attn_set_posted;
@@ -1590,6 +1646,9 @@ extern _Alignas(16) uint64_t join_gun_target_missing;
 extern _Alignas(16) uint64_t join_gun_aim;
 extern _Alignas(16) uint64_t join_gun_aim_missing;
 extern _Alignas(16) uint64_t join_gun_unkeyed;
+extern _Alignas(16) uint64_t join_barrel_written;
+extern _Alignas(16) uint64_t join_barrel_missing;
+extern _Alignas(16) uint64_t join_barrel_refused;
 extern _Alignas(16) uint64_t join_bul_apart;
 extern _Alignas(16) uint64_t join_bul_clock;
 extern _Alignas(16) uint64_t join_bul_clock_missing;
@@ -1761,6 +1820,8 @@ extern _Alignas(16) uint64_t join_lstn_groups;
 extern _Alignas(16) uint64_t join_lstn_missing;
 extern _Alignas(16) uint64_t join_lstn_partial;
 extern _Alignas(16) uint64_t join_lstn_written;
+extern _Alignas(16) uint64_t join_lstn_cues;
+extern _Alignas(16) uint64_t join_lstn_over;
 extern _Alignas(16) int join_srcs_on;
 extern _Alignas(16) uint64_t join_srcs_added;
 extern _Alignas(16) uint64_t join_srcs_contexts;
@@ -1769,11 +1830,13 @@ extern _Alignas(16) uint64_t join_srcs_equal;
 extern _Alignas(16) uint64_t join_srcs_missing;
 extern _Alignas(16) uint64_t join_srcs_removed;
 extern _Alignas(16) uint64_t join_srcs_unmapped;
+extern _Alignas(16) uint64_t join_srcs_values;
+extern _Alignas(16) uint64_t join_srcs_valueless;
 extern _Alignas(16) uint32_t join_srcs_capn;
 extern _Alignas(16) int join_rcnt_on;
 extern _Alignas(16) uint64_t join_rcnt_equal;
 extern _Alignas(16) uint64_t join_rcnt_kept;
-extern _Alignas(16) uint64_t join_rcnt_lowered;
+extern _Alignas(16) uint64_t join_rcnt_higher;
 extern _Alignas(16) uint64_t join_rcnt_missing;
 extern _Alignas(16) int join_ecos_on;
 extern _Alignas(16) uint64_t join_ecos_equal;
@@ -1919,6 +1982,8 @@ extern _Alignas(16) unsigned join_view_skip;
 extern _Alignas(16) int join_viewf_write;
 extern _Alignas(16) uint32_t join_viewf_bits;
 extern _Alignas(16) uint64_t join_parent_last;
+extern _Alignas(16) uint64_t join_viewk_given;
+extern _Alignas(16) uint64_t join_viewk_last;
 extern _Alignas(16) uint32_t join_gravd_keepcap;
 extern _Alignas(16) uint32_t join_gravd_nkeep;
 extern _Alignas(16) uint64_t join_gravd_keep_dropped;
@@ -2836,10 +2901,6 @@ static inline uint32_t join_gravp_live_attention(const join_tables *s, uint64_t 
 int x4jwd_join_spec_in_progress(const join_tables *s, uint64_t portable);
 static inline int join_spec_in_progress(const join_tables *s, uint64_t portable) {
     return x4jwd_join_spec_in_progress(s, portable);
-}
-int x4jwd_join_gravd_parents_apart(const join_tables *s, uint64_t portable);
-static inline int join_gravd_parents_apart(const join_tables *s, uint64_t portable) {
-    return x4jwd_join_gravd_parents_apart(s, portable);
 }
 int x4jwd_join_gravp_class(const join_tables *s, uint64_t portable, int equal, int *stale);
 static inline int join_gravp_class(const join_tables *s, uint64_t portable, int equal, int *stale) {
@@ -3806,6 +3867,10 @@ static inline uint32_t join_srcs_hash(size_t p, uint32_t cap) {
 int x4jwd_join_srcs_set_add(join_srcs_set *s, size_t p);
 static inline int join_srcs_set_add(join_srcs_set *s, size_t p) {
     return x4jwd_join_srcs_set_add(s, p);
+}
+unsigned x4jwd_join_srcs_revalue(unsigned kind, unsigned char *l, unsigned char *from, unsigned char *to);
+static inline unsigned join_srcs_revalue(unsigned kind, unsigned char *l, unsigned char *from, unsigned char *to) {
+    return x4jwd_join_srcs_revalue(kind, l, from, to);
 }
 void x4jwd_join_t1x_add(uint64_t runtime, uint64_t portable);
 static inline void join_t1x_add(uint64_t runtime, uint64_t portable) {

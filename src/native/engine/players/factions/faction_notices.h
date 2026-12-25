@@ -133,17 +133,19 @@ static unsigned char fnot_is_players(unsigned q, void *object) {
 
 /* ---- Posts ---- */
 
-/* The slot (1..N) whose ship the object is: its pilot ship, or the ship its player sits in; 0 none. */
+/* The slot (1..N) whose ship the object is: its pilot ship, or the ship its player sits in, not one they gave away (the
+ * notice is its new owner's); 0 none. */
 static unsigned fnot_ship_slot(const unsigned char *object) {
     if (!object) {
         return 0;
     }
-    if (pilot_slot_count >= 1 && pilot_slots[0].object == object) {
+    if (pilot_slot_count >= 1 && pilot_slots[0].object == object && !uitrade_ship_given(1, object)) {
         return 1;
     }
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         if (pslots[k].player && ((pslots[k].ship && pslots[k].ship == object) ||
-                                 (k <= pilot_slot_count && pilot_slots[k - 1].object == object))) {
+                                 (k <= pilot_slot_count && pilot_slots[k - 1].object == object)) &&
+            !uitrade_ship_given(k, object)) {
             return k;
         }
     }

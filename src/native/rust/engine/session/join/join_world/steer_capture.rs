@@ -31,7 +31,7 @@ pub const STEER_CONTACT: usize = 0x80;
 pub const STEER_PATH: usize = 0x360;
 /// The pending async path job, 0 none (C's JOIN_STEER_JOB_AT).
 pub const STEER_JOB_AT: usize = 0x388;
-/// The model's two constructor draws, each process's own: carried as 0 (C's JOIN_STEER_LOCAL).
+/// The wander's two angles, one pair in the whole session: carried (C's JOIN_STEER_LOCAL).
 pub const STEER_LOCAL: u32 = 0x33c;
 /// Their bytes (C's JOIN_STEER_LOCAL_LEN).
 pub const STEER_LOCAL_LEN: usize = 8;
@@ -293,10 +293,6 @@ pub fn capture_steer(
     let owner = reader.read::<usize>(model.offset(FLIGHT_OWNER));
     if owner != Some(agent.value()) || !steer_read(model, steer_ranges(), &mut r.model) {
         return c_api::note_steer(portable, c"model");
-    }
-    // the constructor draws stay each process's own
-    if let Ok(p) = usize::try_from(steer_packed_at(STEER_LOCAL)) {
-        r.model[p..p + STEER_LOCAL_LEN].fill(0);
     }
     for (slot, at) in [STEER_IDS_AT0, STEER_IDS_AT1].into_iter().enumerate() {
         let Some(id) = reader.read::<u64>(model.offset(at)) else {

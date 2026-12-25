@@ -732,6 +732,8 @@ end
 -- Send credits (native_gate_transfer.lua): in own companies a row per player of another company, an amount and Send
 -- (pressed twice: the second press within 15 s sends); in a shared company one line says the wallet is shared already.
 UI.TRANSFER_COOP = 'One shared company: money, ships and stations belong to everyone already.'
+UI.TRANSFER_MAP = 'To give a ship or a station: right-click your own on the map, then "Give to" and the player\'s name, twice.'
+UI.TRANSFER_MAP_SHIP = 'To give a ship: right-click your own on the map, then "Give to" and the player\'s name, twice.'
 function UI.transfer_rows(ftable, cols, tr)
   UI.section(ftable, cols, 'Send credits', nil, 2)
   local ok, own = pcall(tr.own)
@@ -764,6 +766,8 @@ function UI.transfer_rows(ftable, cols, tr)
     UI.button(row, 4, 2, 'Send credits', function() tr.send(p.slot) end, true,
       'Send these credits to ' .. tostring(p.name) .. "'s company. Press twice to confirm; it cannot be undone.")
   end
+  local row = ftable:addRow(false, {interactive = false})
+  UI.text(row, 2, cols - 1, tr.stations and UI.TRANSFER_MAP or UI.TRANSFER_MAP_SHIP, 'info')
 end
 function UI.save_rows(ftable, cols, info)
   local ok, status = pcall(info.save_status)

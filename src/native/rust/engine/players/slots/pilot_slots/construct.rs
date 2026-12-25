@@ -130,6 +130,14 @@ pub fn seat_player(s: *const PslotSlot) {
     c_api::record_player(s).offset(component::PARENT.offset).store_plain(c_api::record_at(s));
 }
 
+/// P_k's controlled-object vector as a walker's without a ship has it: the seat's, empty.
+pub fn hold_nothing(s: *const PslotSlot) {
+    let objects = c_api::record_player(s).offset(player::CONTROLLED_OBJECTS);
+    for i in 0..VECTOR_WORDS {
+        objects.offset(i * size_of::<Address>()).store_plain(c_api::record_vector(s, 0));
+    }
+}
+
 /// `component` is in its parent's child table, with bounded reads; false also when nothing can be read (C's
 /// pslot_listed).
 pub fn listed(component: Address) -> bool {

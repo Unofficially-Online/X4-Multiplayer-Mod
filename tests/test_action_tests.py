@@ -1720,8 +1720,9 @@ class ChainTests(unittest.TestCase):
     def test_the_own_slot_fixture_hands_a_saved_ship_to_the_company_of_a_slots_ship(self):
         lua, g = self.client()
         lua.execute('''tools.env.AddUITriggeredEvent=function(screen,control,v) calls[#calls+1]=screen..':'..control..':'..tostring(v.ship)..':'..tostring(v.like) end
-          rows=run({{20,'own_slot','00000000000a16fe',2},{21,'own_slot','00000000000a16fe',8}},25)''')
-        self.assertEqual(values(g.calls), ['X4LAN_UiReplay:OwnLike:lua00000000000a16fe:ship2', 'X4LAN_UiReplay:OwnLike:lua00000000000a16fe:ship8'])
+          rows=run({{20,'own_slot','00000000000a16fe',2},{21,'own_slot','00000000000a16fe',8},{22,'own_slot','00000000000a16fe','000000000002e020'}},25)''')
+        self.assertEqual(values(g.calls), ['X4LAN_UiReplay:OwnLike:lua00000000000a16fe:ship2', 'X4LAN_UiReplay:OwnLike:lua00000000000a16fe:ship8',
+                                           'X4LAN_UiReplay:OwnLike:lua00000000000a16fe:lua000000000002e020'])   # a saved ship as the pattern: its faction
         self.assertTrue(lua.eval('X4LAN_UI_REPLAY_CORE.CANONICAL.own_slot'))
         cue = (ROOT/'tools/dev/native_gate_ui_replay.xml').read_text(encoding='utf-8')
         self.assertIn('control="\'OwnLike\'"', cue)

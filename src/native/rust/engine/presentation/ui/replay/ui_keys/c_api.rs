@@ -30,6 +30,8 @@ x4::c_api! {
         fn pnat_base() -> Address = "(unsigned char *)pnat_base";
         fn steer_reset_ready() -> c_int = "(pnat_fn.steer_reset != NULL)";
         fn steer_reset(input: Address) = "pnat_fn.steer_reset((void *)input, 0)";
+        // X4's text mode is on (pilot_stock/c_kept_dispatch_run.h).
+        fn text_mode() -> c_int = "pstk_text_mode()";
     }
     constants {
         PNAT_INPUT = x4::data::input::global::MANAGER.rva;

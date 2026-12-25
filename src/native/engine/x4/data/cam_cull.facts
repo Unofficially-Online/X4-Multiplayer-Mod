@@ -1,0 +1,51 @@
+# Facts for perf/cam_cull (Camera Walk Stage 1, X4MP_CAM_CULL).
+# Commit 1: Station::vfunc694 (0x7ff7f0) and Zone::vfunc694 (0x842420).
+
+area cam_cull
+function station_vfunc694  0x7ff7f0  -- Station::vfunc694 distant render walk (0x73 modules)
+function zone_vfunc694  0x842420  -- Zone::vfunc694 distant render walk (7 child class scans)
+const comp_state_offset  0x68  -- Component operational state (0 = operational, 1 = wreck, 2 = construction)
+const comp_attachments_offset  0xa0  -- Component::ATTACHMENTS container pointer
+const comp_children_offset  0xa8  -- Component::CHILDREN container pointer
+const vslot_is_class  0x11e0  -- Component::IsClassOrSubClass vtable byte offset (container iterators)
+const vslot_is_class_real  0x11e8  -- Component::IsClassReal vtable byte offset (Destructible / Ship checks)
+const vslot_queue_visible  0x15a8  -- Component::vfunc693 (QueueVisible) vtable byte offset
+const vslot_queue_distant  0x15b0  -- Component::vfunc694 (QueueDistant) vtable byte offset
+const vslot_queue_culled  0x15b8  -- Component::vfunc695 (QueueCulled) vtable byte offset
+const vslot_can_have_octree  0x1bf0  -- Object::CanHaveOctree vtable byte offset (Zone Loop 7)
+
+# Commit 2: Ship::vfunc695 (0x7d4ab0), Defensible::vfunc695 (0x4d50f0), Positional::vfunc695 (0x751dc0).
+function ship_vfunc695  0x7d4ab0  -- Ship::vfunc695 culled render walk (0x6b weapons, extra=0)
+function defensible_vfunc695  0x4d50f0  -- Defensible::vfunc695 culled render walk (0x6b weapons, forwards extra)
+function positional_vfunc695  0x751dc0  -- Positional::vfunc695 tail-called by Ship/Defensible/WalkableModule
+
+# Commit 4: WalkableModule::vfunc695 (0x80e440, 0x28 docking bays).
+function walkable_vfunc695  0x80e440  -- WalkableModule::vfunc695 culled render walk (0x28 docking bays)
+
+# Commit 5: Weapon_iter_0b (0x8688b0, sole caller 0x81b99b) and Component::Cleanup (0x3d25b0).
+function weapon_iter_0b  0x8688b0  -- Weapon::vfunc695 iterator init for 0x0b beam bullets
+function component_cleanup  0x3d25b0  -- Component::Cleanup (frees +0xa0 ATTACHMENTS; ABA guard)
+
+# X4's own iterators of those walks, for =1 alone: what X4 will call, in its order. `out` is 40 bytes: the bucket
+# (0: the end), the last one, the place in the bucket at +0x10. `next` takes `out`.
+function station_iter_start  0x4d3750  -- (station, out): the first child of the walk
+function station_iter_next  0x126570  -- the next one
+function weapon_iter_start  0x5b2450  -- (out, children + 8, _, &1): the first child of the walk
+function weapon_iter_next  0x126410  -- the next one
+function dock_iter_start  0x7bfbb0  -- (out, children + 8, _, &1): the first child of the walk
+function dock_iter_next  0x324ec0  -- the next one
+function zone_iter0_start  0x865750  -- (out, children + 8, _, &1): the first child of loop 0
+function zone_iter0_next  0x7a3c80  -- the next one
+function zone_iter1_start  0x865920  -- (out, children + 8, _, &1): the first child of loop 1
+function zone_iter1_next  0x7a3da0  -- the next one
+function zone_iter2_start  0x865f80  -- (out, children + 8, _, &1): the first child of loop 2
+function zone_iter2_next  0x85a860  -- the next one
+function zone_iter3_start  0x866240  -- (out, children + 8, _, &1): the first child of loop 3
+function zone_iter3_next  0x85a980  -- the next one
+function zone_iter4_start  0x866980  -- (out, children + 8, _, &1): the first child of loop 4
+function zone_iter4_next  0x85ae00  -- the next one
+function zone_iter5_start  0x866410  -- (out, children + 8, _, &1): the first child of loop 5
+function zone_iter5_next  0x85aaa0  -- the next one
+function zone_iter6_start  0x838e70  -- (zone, out): the first child of loop 6
+function zone_iter6_next  0x7a3ec0  -- the next one
+function effect_iter_start  0x7c0590  -- (out, attachments + 8, 0): the first effect of a part

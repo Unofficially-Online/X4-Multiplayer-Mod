@@ -27,6 +27,10 @@ unsigned x4traffic_tq_objects(unsigned char *network, unsigned char **out, unsig
 static inline unsigned tq_objects(unsigned char *network, unsigned char **out, unsigned cap) {
     return x4traffic_tq_objects(network, out, cap);
 }
+void x4traffic_tp_settle(void);
+static inline void tp_settle(void) {
+    x4traffic_tp_settle();
+}
 void *x4traffic_tp_camera(void);
 static inline void *tp_camera(void) {
     return x4traffic_tp_camera();

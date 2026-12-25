@@ -195,6 +195,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rc_effect_policy_near), v
 _Static_assert(_Generic(&(rc_effect_policy_near), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rc_effect_policy_near: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rc_effect_policy_first), volatile int64_t), "c_api.rs state rc_effect_policy_first: not the C type");
 _Static_assert(_Generic(&(rc_effect_policy_first), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rc_effect_policy_first: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rc_effect_policy_gone), volatile int64_t), "c_api.rs state rc_effect_policy_gone: not the C type");
+_Static_assert(_Generic(&(rc_effect_policy_gone), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state rc_effect_policy_gone: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rc_effect_native), void *(*)(void *, void *, double, void *)), "c_api.rs state rc_effect_native: not the C type");
 _Static_assert(_Generic(&(rc_effect_native), void *(*volatile (*))(void *, void *, double, void *): 1, default: 0) == 0, "c_api.rs state rc_effect_native: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rc_get_offset_native), void (*)(void *, void *, double, void *)), "c_api.rs state rc_get_offset_native: not the C type");

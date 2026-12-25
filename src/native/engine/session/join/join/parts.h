@@ -46,6 +46,54 @@ static void join_parts_bounds_native(void *compound, uint32_t from, uint32_t num
 }
 static sorder_bounds_fn join_parts_bounds = join_parts_bounds_native; /* tests replace it */
 
+/* Which parts stand elsewhere, when `places` is not the same (25 Dec): a shape's sums by its first component, and of the
+ * shapes with many parts (a capital ship's turrets move) every part's place and turn, as far as the bound goes. */
+#define JOIN_PARTS_TOLD 600u /* our bound: parts told one by one */
+typedef struct {
+    char row[1000];
+    int n;
+} join_parts_line;
+static join_parts_line join_parts_sums, join_parts_poses_told;
+static uint64_t join_parts_tick;
+static uint32_t join_parts_told, join_parts_many = 40u; /* tests set it lower */
+static void join_parts_flush(join_parts_line *l) {
+    join_moved_write(l->row, l->n, (int)sizeof(l->row));
+    l->n = 0;
+}
+static void join_parts_say(join_parts_line *l, const char *kind, const char *text) {
+    const int size = (int)strlen(text);
+    if (l->n && l->n + size > (int)sizeof(l->row) - 4) {
+        join_parts_flush(l);
+    }
+    if (!l->n) {
+        l->n = snprintf(l->row, sizeof(l->row), "[X4LAN] NATIVE_GATE %s tick=%llu joiner=%d", kind,
+                        (unsigned long long)join_parts_tick, join_shape_joiner);
+    }
+    if (l->n > 0 && l->n + size < (int)sizeof(l->row) - 3) {
+        memcpy(l->row + l->n, text, (size_t)size + 1u);
+        l->n += size;
+    }
+}
+/* One shape, its parts in their new order. */
+static void join_parts_tell(uint32_t count, uint64_t names, uint64_t places) {
+    unsigned long long first = 0;
+    char text[120];
+    for (uint32_t i = 0; i < count && !first; i++) {
+        first = join_parts_list[i].key;
+    }
+    snprintf(text, sizeof(text), " %llx:%u:%08x:%08x", first, count, (unsigned)(names ^ names >> 32),
+             (unsigned)(places ^ places >> 32));
+    join_parts_say(&join_parts_sums, "JOIN_PARTS_SHAPE", text);
+    for (uint32_t i = 0; count >= join_parts_many && i < count && join_parts_told < JOIN_PARTS_TOLD; i++) {
+        uint32_t at[JOIN_PARTS_POSE_BYTES / 4];
+        memcpy(at, join_parts_list[i].raw + JOIN_PARTS_POSE, sizeof(at));
+        snprintf(text, sizeof(text), " %llx:%x:%08x,%08x,%08x:%08x,%08x,%08x", join_parts_list[i].key,
+                 join_parts_list[i].kind, at[0], at[1], at[2], at[3], at[4], at[5]);
+        join_parts_say(&join_parts_poses_told, "JOIN_PARTS_POSE", text);
+        ++join_parts_told;
+    }
+}
+
 /* By value, not by byte. A last bit can still swap two parts of one component that share the numbers before it. */
 static int join_parts_poses(const join_part *a, const join_part *b) {
     float x[JOIN_PARTS_POSE_BYTES / 4], y[JOIN_PARTS_POSE_BYTES / 4];
@@ -145,6 +193,7 @@ static void join_parts_one(unsigned char *compound) {
     }
     join_parts.names += names; /* a sum: the bodies stand in another order on every client */
     join_parts.places += places;
+    join_parts_tell((uint32_t)count, names, places);
     if (!moved) {
         return;
     }
@@ -158,13 +207,15 @@ static void join_parts_one(unsigned char *compound) {
 /* Crash note JOIN_PARTS: shapes=, parts=, names= and places= the same on every client (names= alone the same: a part
  * stands elsewhere, so the poses of T differ); turned= the shapes put in another order; ties=
  * parts of one owner, kind, place and turn, whose order stays each client's own: 0, or that shape is not cured;
- * over=, unread= 0. */
+ * over=, unread= 0. JOIN_PARTS_SHAPE and JOIN_PARTS_POSE say which. */
 static void join_parts_order(uint64_t tick) {
     char row[300];
     memset(&join_parts, 0, sizeof(join_parts));
     if (!join_shape_hold_on) {
         return;
     }
+    join_parts_tick = tick;
+    join_parts_told = 0;
     for (unsigned s = 0; s < 3; s++) {
         unsigned char *system = join_contact_system(s), **list = NULL;
         uint64_t slots = 0;
@@ -181,6 +232,8 @@ static void join_parts_order(uint64_t tick) {
             join_parts_one(shape);
         }
     }
+    join_parts_flush(&join_parts_sums);
+    join_parts_flush(&join_parts_poses_told);
     const int n = snprintf(row, sizeof(row),
                            "[X4LAN] NATIVE_GATE JOIN_PARTS tick=%llu joiner=%d shapes=%u parts=%u turned=%u moved=%u "
                            "ties=%u over=%u unread=%u names=%016llx places=%016llx",

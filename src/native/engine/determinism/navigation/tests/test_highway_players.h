@@ -3,7 +3,8 @@
  * the camera calls of its scene, booster and controllers answer that ship, the add / remove tests answer the
  * recorded slot ship as X4's player's, the flight model's ID test the player's ID; slots 2, 3 and 8; many
  * laps of two highway chains with no remove at the far ends (records of a highway's player hold only while it
- * rides); the sites by CAS, the tick check, another module's view. */
+ * rides); a take of a ship's controls (the ship is its player's from the start, traffic leaves the scene first);
+ * the sites by CAS, the tick check, another module's view. */
 static unsigned char tdhwp_vt[8], tdhwp_other_vt[8];
 static unsigned char *tdhwp_ships[PILOT_SLOTS + 1], *tdhwp_native;
 static unsigned char *tdhwp_slot(unsigned k) {
@@ -21,6 +22,20 @@ static uint64_t tdhwp_native_id(void *unused) {
         memcpy(&id, tdhwp_native + 8, 8);
     }
     return id;
+}
+/* X4's call for its player's ship: back into the highway, which asks whether the ship is its player's; a ship that
+ * is not joins the traffic again. */
+static unsigned tdhwp_left_scenes;
+static int tdhwp_stays; /* the ship does not come out */
+static void tdhwp_leave_scene(void *scene, void *ship) {
+    void *out = NULL, *highway = NULL;
+    tdhwp_left_scenes++;
+    memcpy(&highway, (unsigned char *)scene + X4_OFF_COMPONENT_PARENT, 8);
+    memcpy((unsigned char *)ship + X4_OFF_COMPONENT_PARENT, &highway, 8);
+    hwp_out_rule(10, NULL, &out, ship, highway);
+    if (out != ship || tdhwp_stays) {
+        memcpy((unsigned char *)ship + X4_OFF_COMPONENT_PARENT, &scene, 8);
+    }
 }
 static void test_highway_players(void) {
     static unsigned char highway[0x700], other_highway[0x700], scene[0x100], booster[0x100],
@@ -433,6 +448,66 @@ static void test_highway_players(void) {
             TDHWP_PUT(ships[2], X4_OFF_COMPONENT_PARENT, zone);
             TDHWP_PUT(ships[3], X4_OFF_COMPONENT_PARENT, zone);
         }
+        memset(hwp_records, 0, sizeof(hwp_records));
+        memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
+    }
+    /* a take of a ship's controls (pslot_seat_ship), the slot not seated yet */
+    for (unsigned j = 0; j < 3; j++) {
+        const unsigned k = slots[j];
+        const hwp_leave_fn saved_leave = hwp_fn.leave_scene;
+        unsigned char *parent = NULL;
+        void *out = NULL;
+        char row[1024];
+        hwp_installed = 1;
+        hwp_fn.leave_scene = tdhwp_leave_scene;
+        hwp_takes = hwp_freed = hwp_left = 0;
+        tdhwp_left_scenes = 0;
+        memset(hwp_records, 0, sizeof(hwp_records));
+        memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
+        /* no take: a scene that starts now makes the ship traffic (GitHub 49) */
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, highway);
+        hwp_out_rule(12, NULL, &out, ships[k], highway);
+        assert(out == ships[1] && !hwp_record_of(highway));
+        /* the take makes the scene: the ship is slot k's already, and only while the take runs */
+        assert(hwp_take_begin(k, ships[k]) && !tdhwp_left_scenes);
+        hwp_out_rule(12, NULL, &out, ships[k], highway);
+        assert(out == ships[k] && hwp_record_of(highway) == ships[k]);
+        hwp_out_rule(12, NULL, &out, npc, highway);
+        assert(out == ships[1]);
+        hwp_take_end();
+        assert(hwp_takes == 1 && !hwp_freed && !hwp_left);
+        memset(hwp_records, 0, sizeof(hwp_records));
+        hwp_out_rule(12, NULL, &out, ships[k], highway);
+        assert(out == ships[1]);
+        /* the ship is traffic already: X4's call first, and the highway takes it for its player's */
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, scene);
+        assert(hwp_take_begin(k, ships[k]) && tdhwp_left_scenes == 1);
+        memcpy(&parent, ships[k] + X4_OFF_COMPONENT_PARENT, 8);
+        assert(parent == highway && hwp_record_of(highway) == ships[k]);
+        hwp_take_end();
+        tdhwp_ships[k] = ships[k]; /* seated */
+        assert(hwp_takes == 2 && hwp_freed == 1 && !hwp_left && hwp_status(row, sizeof(row)) &&
+               strstr(row, " takes=2 freed=1 left=0 in_scene=0 "));
+        /* it stays in the scene: counted, and seen in the row for as long as it hangs there */
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, scene);
+        tdhwp_stays = 1;
+        assert(hwp_take_begin(k, ships[k]));
+        hwp_take_end();
+        tdhwp_stays = 0;
+        assert(hwp_left == 1 && hwp_status(row, sizeof(row)) &&
+               strstr(row, " takes=3 freed=2 left=1 in_scene=1 "));
+        /* no highway, and the rules off: X4 is not called, nothing is counted */
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, zone);
+        assert(hwp_take_begin(k, ships[k]));
+        hwp_take_end();
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, scene);
+        hwp_installed = 0;
+        assert(hwp_take_begin(k, ships[k]));
+        hwp_take_end();
+        assert(hwp_takes == 3 && hwp_left == 1 && tdhwp_left_scenes == 2);
+        TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, zone);
+        hwp_fn.leave_scene = saved_leave;
+        hwp_takes = hwp_freed = hwp_left = 0;
         memset(hwp_records, 0, sizeof(hwp_records));
         memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
     }

@@ -29,6 +29,7 @@
 #define NOCT_BUILDER_SIZE 0x1a0u
 #define NOCT_LOOK_RING 16384u
 #define NOCT_JOIN_WAITS 1024u
+#define NOCT_LEAVE_COUNTS 7u /* what noct_join_models counts */
 #define NOCT_JOIN_MARKS 4096u
 #define NOCT_READY 1024u /* keys finished between two joins with the players apart */
 #define NOCT_HEAD_APART (1ull << 63) /* the join's head, in the agreed count: the saver's players were apart */
@@ -256,6 +257,12 @@ static unsigned noct_join_hold_ms = 300000u;
 static uint64_t noct_join_marks[NOCT_JOIN_MARKS];
 static unsigned noct_join_nmarked;
 static uint64_t noct_join_marked_hides;
+/* What the joiner's own load asked for and the session has no record of (hot_join.h noct_join_extras); the first join
+ * takes those octrees out again behind its wait, once, and leaves in noct_join_swept what the walk did. */
+static uint64_t noct_join_extra[NOCT_JOIN_WAITS];
+static unsigned noct_join_nextra;
+static int noct_join_sweep;
+static uint64_t noct_join_swept[NOCT_LEAVE_COUNTS];
 /* noct_join_replay_until, set by session/join/join.h at the admission (no bound) and at the handover (the
  * bound); the inline builds' counters (main thread). */
 static uint64_t noct_join_replay_until;

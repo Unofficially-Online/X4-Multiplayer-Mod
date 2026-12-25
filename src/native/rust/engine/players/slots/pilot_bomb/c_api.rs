@@ -185,6 +185,7 @@ x4::c_api! {
         fn live_window_c() -> c_int = "pnat_is_live() && stats.issued >= pilot_start && stats.issued < pilot_stop";
         fn slot_object(i: c_uint) -> Address = "(unsigned char *)pilot_slots[i].object";
         fn slot_dead(i: c_uint) -> c_int = "pilot_slots[i].dead != 0";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn fire_under(component: Address, ship: Address) -> c_int = "pfire_under(component, ship)";
         fn fire_find(runtime: u64) -> Address = "(unsigned char *)pfire_find(runtime)";
         fn runtime_of(pick: u64) -> u64 = "hitn_runtime_of(pick)";

@@ -2,8 +2,10 @@
  * suit: the slot's hull is the saved suit, so it is marked out in its suit, with the ship it left as home.
  * foot: two ticks into the window the slot stands up and is put into the saved room at the saved place, as
  * the board does; at a saved post aboard another ship of its faction it sits there in the same step.
- * Turn on: always, from the save (gate.pilot_slot_start_foot / _suit before the first seat). What the save
- * named is gone: the slot keeps its seat (event nostart).
+ * Turn on: always, from the save (gate.pilot_slot_start_foot / _suit before the first seat). The saved room is
+ * gone, is aboard a ship that is no player's, or the place lies outside it: the slot is in its own ship's
+ * pilot seat, and an NPC pilot leaves the chair (event nostart, behind the reason).
+ * The same seat for a player who is stuck on foot: pstart_seat_ask.
  * History: docs/native/history/pilot_start.md */
 
 #ifndef X4MP_RUST_PILOT_START /* the C module; Rust: src/native/rust/engine */
@@ -12,6 +14,8 @@
  * pstart[k]
  *                              is pending, k >= 2, outside every scope
  *   pstart_posrot(place, out)  also the teleport tests: a saved place as X4's PosRot
+ *   pstart_seat_ask(k)         in the step on every client, outside every scope: slot k, on foot anywhere, into
+ *                              the pilot seat of its own ship; 1 taken, 0 not (pstart_seat_why)
  * The pending starts pstart[] (pilot_slots.h) come from pilot_start_lua gate.pilot_slot_start_foot / _suit,
  * at the same tick on every client, and for a joiner from its package (pilot_join_modules.h m5). */
 
@@ -22,6 +26,18 @@ static uint64_t (*pstart_reverse_test)(uint64_t saved); /* tests: in place of th
 static uint64_t pstart_runtime(uint64_t saved) {
     return !saved ? 0 : pstart_reverse_test ? pstart_reverse_test(saved) : pilot_reverse(saved);
 }
+#define PSTART_BOUNDS 661u      /* a component's vfunc: its own box (half sizes, centre at +0x10, radius +0x20) */
+#define PSTART_BOX_MARGIN 25.0f /* metres a saved place may lie outside its room's box */
+static struct {
+    int (*ship)(const unsigned char *ship);          /* tests: 1 a player's ship */
+    const float *(*box)(const unsigned char *room); /* tests: in place of the room's box */
+} pstart_test;
+static const char *pstart_seat_why = "-"; /* the last pstart_seat_ask */
+/* players/factions/faction_present, presentation/ui/menus/ui_trade: included later */
+static void *uitrade_owner(void *object);
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship);
+static int fpres_named(const unsigned char *faction, const char *id);
+static int fpres_pool_faction(const unsigned char *faction);
 
 /* ---- Helpers ---- */
 
@@ -29,6 +45,122 @@ static int pstart_drop(unsigned k) {
     memset(&pstart[k], 0, sizeof(pstart[k]));
     pdeath_event("nostart", k);
     return 1;
+}
+/* On foot at the save, but not there again: the seat it has is its place. That seat was made for somebody who
+ * stands up at once, so the ship's NPC pilot was left in the chair: it leaves now. */
+static int pstart_keep_seat(unsigned k, const char *why) {
+    memset(&pstart[k], 0, sizeof(pstart[k]));
+    pdeath_event(why, k);
+    pdeath_event("nostart", k);
+    if (!pslot_enter(k)) {
+        pdeath_why = "start_scope";
+        return 0;
+    }
+    phelm_seat(k);
+    if (!pslot_leave(k)) {
+        pdeath_why = pslot_leave_named("start_leave");
+        return 0;
+    }
+    if (!phelm_flush(k)) {
+        pdeath_why = "start_helm";
+        return 0;
+    }
+    return 1;
+}
+/* A player's ship: X4's player faction or one of the players' companies owns it. */
+static int pstart_players_ship(unsigned char *ship) {
+    if (pstart_test.ship) {
+        return pstart_test.ship(ship);
+    }
+    const unsigned char *const owner = uitrade_owner(ship);
+    return owner && (fpres_named(owner, "player") || fpres_pool_faction(owner));
+}
+/* The place lies in the room, or this X4 does not say how large the room is. */
+static int pstart_inside(unsigned char *room, const float place[5]) {
+    const float *box = NULL;
+    float b[12];
+    void **vt = NULL;
+    if (pstart_test.box) {
+        box = pstart_test.box(room);
+    } else if (!read_local(room, &vt, 8) || !vt) {
+        return 1;
+    } else {
+        __try {
+            box = ((const float *(*)(void *))vt[PSTART_BOUNDS])(room);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                     : EXCEPTION_CONTINUE_SEARCH) {
+            box = NULL;
+        }
+    }
+    if (!box || !read_local(box, b, sizeof(b)) || !(b[8] > 0.0001f)) {
+        return 1;
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        if (!(fabsf(place[i] - b[4 + i]) <= b[i] + PSTART_BOX_MARGIN)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+/* Why a player does not start at that place of that room (NULL: it does). The ship that holds the room is
+ * asked, not the station it is docked at: a stranger's ship flies off with whoever stands in it. Ship, owner
+ * and box are the world's, so every client answers the same. */
+static const char *pstart_room_term(unsigned char *room, const float place[5]) {
+    unsigned char *const ship = pfslot_ship_of(room), life = 1;
+    if (ship) {
+        if (!read_local(ship + PFBODY_LIFECYCLE, &life, 1) || life) {
+            return "shipgone";
+        }
+        if (!pstart_players_ship(ship)) {
+            return "stranger";
+        }
+    }
+    return pstart_inside(room, place) ? NULL : "outside";
+}
+
+/* ---- A player who is stuck on foot, into its own ship's seat ---- */
+
+static const char *pstart_seat_term(unsigned k) {
+    pslot_slot *const x = &pslots[k];
+    if (!pdeath_armed || !pfslot_armed || !x->seated || pstart[k].kind) {
+        return "unseated";
+    }
+    if (pilot_slots[k - 1].dead || pdeath_slots[k - 1].lost) {
+        return "dead";
+    }
+    if (pdeath_slots[k - 1].out) {
+        return "suit";
+    }
+    if (!x->walking || !pfslots[k].walking) {
+        return "seated";
+    }
+    if (!x->ship || uitrade_ship_given(k, x->ship)) {
+        return "no_ship";
+    }
+    const char *const term = pfslot_sit_term(k, x->ship);
+    if (!term) {
+        return NULL;
+    }
+    return !strcmp(term, "p1_controls") || !strcmp(term, "slot_seat") ? "taken" : "no_ship";
+}
+/* The seat changes in the foot slots' pass (pfslot_reseat), as at a click on another ship's seat. */
+static int pstart_seat_ask(unsigned k) {
+    uint64_t id = 0;
+    if (k < 2 || k > pilot_slot_count || k > PILOT_SLOTS) {
+        pstart_seat_why = "slot";
+        return 0;
+    }
+    const char *why = pstart_seat_term(k);
+    if (!why && (!read_local(pslots[k].ship + 8, &id, 8) || !id)) {
+        why = "no_ship";
+    }
+    pstart_seat_why = why ? why : "-";
+    if (!why) {
+        pfslots[k].reseat = pslots[k].ship;
+        pfslots[k].reseat_id = id;
+    }
+    pdeath_event(why ? "noseat" : "seathome", k);
+    return !why;
 }
 /* x, y, z and the forward axis' x and z as X4's PosRot: the position, then the rows right, up, forward. */
 static void pstart_posrot(const float place[5], float out[16]) {
@@ -92,7 +224,13 @@ static int pstart_pass(unsigned k, uint64_t tick) {
         !(room = pdeath_find(pdeath_map, id, 4)) || !read_local(room + 8, &at, 8) || at != id ||
         !read_local(room + PFBODY_LIFECYCLE, &life, 1) || life || !read_local(room + PFBODY_PLACED, &in, 1) ||
         !in || pfbody_up_id(room, 0x54) != id || !pnat_fn.time(&now)) {
-        return pstart_drop(k);
+        return x->walking || x->controller || !x->player ? pstart_drop(k) : pstart_keep_seat(k, "roomgone");
+    }
+    {
+        const char *const why = pstart_room_term(room, p.place);
+        if (why) {
+            return pstart_keep_seat(k, why);
+        }
     }
     memset(&pstart[k], 0, sizeof(pstart[k]));
     __attribute__((aligned(16))) float place[16];
@@ -147,6 +285,7 @@ static int pstart_pass(unsigned k, uint64_t tick) {
         pdeath_why = pslot_leave_named("start_leave");
         return 0;
     }
+    pdeath_event("stood", k);
     pdeath_event("board", k);
     return 1;
 }

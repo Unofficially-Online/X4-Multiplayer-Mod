@@ -3,7 +3,7 @@ use x4::lua::Lua;
 use x4::{Row, float, gate};
 
 use super::super::hit_claims::{MUX_MAX_BYTES, Policy};
-use super::types::{PILOTS, WIRE};
+use super::types::{PILOTS, RECEIPT_BYTES, WIRE};
 use super::{c_api, claims_apply, claims_encode, sites_install, status_write};
 
 /// Pilot fire records the trigger bit.
@@ -101,7 +101,7 @@ fn current(tick: f64) -> bool {
 /// Resolve an exact current tick and return its complete receipt.
 pub fn resolve(lua: &mut Lua) -> i32 {
     let tick = lua.number(1);
-    let mut out = [0; 4096];
+    let mut out = [0; RECEIPT_BYTES];
     let mut length = 0;
     if in_phase() && current(tick) {
         let tick = float::to_u64_c(tick);

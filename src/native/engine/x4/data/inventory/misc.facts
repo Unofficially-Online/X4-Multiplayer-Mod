@@ -2093,6 +2093,10 @@ field y  0x24c  status=verified  -- (comment only)
 class msvc_string
 const length  0x10  status=proposed  -- MSVC std::string: length +16, capacity +24, inline buffer when capacity < 16
 
+class muffle_sound_action
+function execute  0xc33430  pin=0  status=verified  -- Scripts::MuffleSoundAction::Execute
+global vtable  0x2c0a520  status=verified  -- vtable of Scripts::MuffleSoundAction
+
 class multi_action_container
 function perform  0x350d60  pin=0  status=proposed  -- perform(index) of U::MultiActionContainer (UICS_MULTI_PERFORM); hooked through the replay table
 
@@ -2297,6 +2301,10 @@ global vtable  0x2c0f7b0  status=verified  -- vtable of Scripts::RemoveHelpActio
 class remove_help_overlay_action
 function execute  0xb7c290  pin=0  status=verified  -- Scripts::RemoveHelpOverlayAction::Execute
 global vtable  0x2c0f7d8  status=verified  -- vtable of Scripts::RemoveHelpOverlayAction
+
+class remove_overlay_text_action
+function execute  0xb7ded0  pin=0  status=verified  -- Scripts::RemoveOverlayTextAction::Execute
+global vtable  0x2c0f788  status=verified  -- vtable of Scripts::RemoveOverlayTextAction
 
 class repair_mass_traffic_behavior
 site exact_reciprocal_window_89b300_site  0x89b300  status=proposed  -- rsqrtss->sqrtss + rcpss chain end in U::MT::WeldingMassTrafficBehavior::vfunc24 +0x270
@@ -2506,6 +2514,10 @@ global vtable  0x2c0f710  status=verified  -- vtable of Scripts::ShowHelpOverlay
 class show_notification_action
 function execute  0xbb9ab0  pin=0  status=verified  -- Scripts::ShowNotificationAction::Execute
 global vtable  0x2c0e0c0  status=verified  -- vtable of Scripts::ShowNotificationAction
+
+class show_overlay_text_action
+function execute  0xb7d010  pin=0  status=verified  -- Scripts::ShowOverlayTextAction::Execute
+global vtable  0x2c0f800  status=verified  -- vtable of Scripts::ShowOverlayTextAction
 
 class shuffle_list_action
 function execute  0xbe63d0  pin=0  status=verified  -- ShuffleListAction::Execute (comment)

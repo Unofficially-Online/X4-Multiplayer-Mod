@@ -275,6 +275,9 @@ class DirectDropIn(FlowCase):
         self.assertEqual((late.slot, late.late, late.mode, late.relay_host, late.files_port),
                          (2, True, 'direct', '127.0.0.1', self.port))
         self.assertEqual(joiner.backend.installed, [])
+        self.assertIs(late.over(), False)
+        master.games.clear()   # the host left: the join's wait for the relay ends by this (hotjoin.request)
+        self.assertTrue(fakes.wait_for(late.over, 15))
 
     def test_without_the_switch_the_masters_relay_as_before(self):
         master = fakes.FakeMaster()

@@ -3,13 +3,13 @@
 //! written under X4's map lock, the caller table and the open tick row under `callers_lock`).
 use x4::c::Opaque;
 use x4::sync::SrwLock;
-use x4::{AtomicI32, AtomicI64, AtomicU32, CText, Cell};
+use x4::{Address, AtomicI32, AtomicI64, AtomicU32, CText, Cell};
 
 use super::c_api;
 use super::sites::{BODY_COUNT, BODY_PINS, SITE_COUNT, SITES};
 use super::types::{
-    AssignFn, BODY_PENDING, BUCKETS, BodyPin, CALLERS, CALLERS_LATE, Caller, Counts, LocalList, REMOVE_RING,
-    ROUTE_COUNT, ROW_RING, RemoveFn, RemoveRecord, SiteRow, TickRow,
+    AssignFn, BLOCK_COUNT, BODY_PENDING, BUCKETS, BodyPin, CALLERS, CALLERS_LATE, Caller, Counts, LocalList,
+    REMOVE_RING, ROUTE_COUNT, ROW_RING, RemoveFn, RemoveRecord, SiteRow, TickRow,
 };
 
 /// The module's state.
@@ -29,6 +29,10 @@ pub struct State {
     pub again_evict: Cell<i32>,
     /// Old entries removed during the most recent cleanup.
     pub again_evicted: Cell<u32>,
+    /// The banks detached from the old map, until the local lists or X4's heap have them.
+    pub spare: [Cell<Address>; BLOCK_COUNT as usize],
+    /// How many of them were used again or freed.
+    pub spare_back: Cell<u32>,
     /// MODE_OFF, MODE_OBSERVE or MODE_SET (set by the arm).
     pub mode: Cell<i32>,
     /// 1 while Remove's entry is patched.
@@ -111,6 +115,8 @@ pub struct State {
     pub assign_native: Cell<Option<AssignFn>>,
     /// Tests only: replaces SMem::Allocate.
     pub allocate_native: Cell<Option<extern "C" fn(usize) -> Opaque>>,
+    /// Tests only: replaces X4's free.
+    pub free_native: Cell<Option<extern "C" fn(Opaque)>>,
     /// 1 while the local lists take allocations.
     pub local_on: AtomicI32,
     /// Nonzero while the probe's frame runs (written by the probe's modules).
@@ -153,6 +159,8 @@ pub struct State {
     pub ui_elements_on: Cell<i32>,
     /// Allocations the UI element rule routed.
     pub ui_element_allocs: AtomicI64,
+    /// Numbers the UI's own listeners took in the load, before the seal.
+    pub load_ui_calls: AtomicI64,
     /// UI element stacks whose object could not be read.
     pub ui_element_misses: AtomicI64,
     /// SetAttention's object on this stack (tests replace it).
@@ -206,6 +214,8 @@ pub static STATE: State = State {
     again_blocks: Cell::new(0),
     again_evict: Cell::new(0),
     again_evicted: Cell::new(0),
+    spare: [const { Cell::new(Address::NULL) }; BLOCK_COUNT as usize],
+    spare_back: Cell::new(0),
     mode: Cell::new(0),
     installed: Cell::new(0),
     restored: Cell::new(0),
@@ -247,6 +257,7 @@ pub static STATE: State = State {
     remove_native: Cell::new(None),
     assign_native: Cell::new(None),
     allocate_native: Cell::new(None),
+    free_native: Cell::new(None),
     local_on: AtomicI32::new(0),
     probe_frame: AtomicI32::new(0),
     scope_thread: AtomicU32::new(0),
@@ -268,6 +279,7 @@ pub static STATE: State = State {
     remove_tick: Cell::new(0),
     ui_elements_on: Cell::new(0),
     ui_element_allocs: AtomicI64::new(0),
+    load_ui_calls: AtomicI64::new(0),
     ui_element_misses: AtomicI64::new(0),
     setatt_object: Cell::new(Some(c_api::setatt_object_native)),
     body_pending: Cell::new([Opaque::NULL; BODY_PENDING]),

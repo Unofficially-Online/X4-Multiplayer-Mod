@@ -24,6 +24,7 @@
  *   uitrade_scope_enter(), _leave()     gate.ui_trade_scope*() around Lua-run calls, and uitrade_run
  *   uitrade_slot_faction(), uitrade_balance(), uitrade_account_ensure()  gate.ui_trade_money and _account
  *   uitrade_company_keep()              gate.ui_trade_company
+ *   uitrade_ship_given()                gate.ui_trade_given, and every module that knows a player by their ship
  *   uitrade_frame_text(), uitrade_status()  the UI_TRADE_FRAME and UI_TRADE_STATUS rows
  *   uitrade_w_*                         called by X4: the 17 hooked exports' entries
  *   uitrade_scope_open, uitrade_scope_saved  read by the faction, research and player settings modules */

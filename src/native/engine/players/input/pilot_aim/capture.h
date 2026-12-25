@@ -42,7 +42,7 @@ static double paim_drawn_ahead(unsigned slot, int own) {
 /* The slot whose ship this is, or 0. */
 static unsigned paim_slot_of_ship(const void *object) {
     for (unsigned s = 0; s < pilot_slot_count && s < PILOT_SLOTS; s++) {
-        if (object && pilot_slots[s].object == object) {
+        if (object && pilot_slots[s].object == object && !uitrade_ship_given(s + 1, object)) {
             return s + 1;
         }
     }

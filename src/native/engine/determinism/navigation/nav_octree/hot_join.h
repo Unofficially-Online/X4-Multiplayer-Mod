@@ -325,3 +325,288 @@ static void noct_join_wait(unsigned char *cache, uint64_t tick) {
     }
     noct_join_waited_ms = GetTickCount64() - start;
 }
+
+/* ---- The models' octrees a joiner can not make (Rust twin: models_leave.rs) ---- */
+
+/* X4 keeps a model's octree for good: its invalidation takes the octrees under an object's own ID out of its maps, not
+ * the one all ships of the model share, while our record of the object goes. The package names octrees by records. So
+ * a joiner never got such a one: it missed it where the session found it, asked for it and gave it a number, and from
+ * that step on the two counted differently (0.29.1 and 0.29.2's kits, 25 Dec: a late join parted within ten steps).
+ * And a joiner works a model's octree out from the lowest of the model's recorded objects, the session has it from the
+ * lowest of those that asked first.
+ * So at the boundary after T, before the package is made, every client of the session takes out of X4's maps the models'
+ * octrees that a joiner would not make alike, with the parts and the records they had. Whoever looks next misses it on
+ * every PC, in the same step, and it is asked for like a new one. An octree with a request still open stays.
+ * The joiner's own load has asked for some of the same, and what the session has thrown away may not stay there: at the
+ * admission noct_join_extras notes the records of its own the package does not name; its first join has them worked out
+ * with the others, then takes them out, and every model's octree no record names. */
+#define NOCT_LEAVE_TREES 8192u
+typedef struct {
+    uint64_t key, model, portable; /* model: the first macro and the flag, 0 for none */
+    unsigned klass;
+    int live;
+} noct_holder;
+typedef struct {
+    uint64_t model;
+    void *octree;
+} noct_model_tree;
+
+/* The map's octrees by model, under the maps' lock. 0: a node could not be read. */
+static int noct_model_trees(unsigned char *map, unsigned flag, noct_model_tree *out, unsigned *n) {
+    uint64_t count = 0;
+    unsigned char *node = NULL;
+    if (!created_read(map + X4_OFF_X4_POOLED_TREE_COUNT, &count, 8) ||
+        !created_read(map + X4_OFF_X4_POOLED_TREE_FIRST, &node, 8) || count > NOCT_LEAVE_TREES - *n) {
+        return 0;
+    }
+    for (uint64_t k = 0; k < count; k++) {
+        uint64_t root = 0;
+        void *octree = NULL;
+        unsigned char *next = NULL, *left = NULL;
+        if (!node || node == map || !created_read(node + X4_OFF_X4_TREE_NODE_KEY, &root, 8) ||
+            !created_read(node + X4_OFF_X4_TREE_NODE_VALUE, &octree, 8) ||
+            !created_read(node + X4_OFF_X4_TREE_NODE_RIGHT, &next, 8)) {
+            return 0;
+        }
+        out[(*n)++] = (noct_model_tree){.model = root | flag, .octree = octree};
+        if (next) {
+            while (created_read(next + X4_OFF_X4_TREE_NODE_LEFT, &left, 8) && left) {
+                next = left;
+            }
+            node = next;
+            continue;
+        }
+        for (unsigned depth = 0;; depth++) {
+            unsigned char *parent = NULL;
+            if (depth > 128u || !created_read(node + X4_OFF_X4_TREE_NODE_PARENT, &parent, 8) || !parent ||
+                !created_read(parent + X4_OFF_X4_TREE_NODE_LEFT, &left, 8)) {
+                return 0;
+            }
+            const int from_left = left == node;
+            node = parent;
+            if (from_left) {
+                break;
+            }
+        }
+    }
+    return 1;
+}
+/* The records with the model and the portable name of their objects. Outside the lock: X4 looks the objects up. */
+static unsigned noct_holders_read(noct_holder *h) {
+    unsigned n = 0;
+    EnterCriticalSection(&noct_lock);
+    for (unsigned i = 0; i < NOCT_RECORDS && n < NOCT_RECORDS * 3 / 4; i++) {
+        if (noct_records[i].state != NOCT_R_FREE) {
+            h[n++] = (noct_holder){.key = noct_records[i].key, .live = noct_is_live(&noct_records[i])};
+        }
+    }
+    LeaveCriticalSection(&noct_lock);
+    for (unsigned i = 0; i < n; i++) {
+        void *object = NULL;
+        noct_lookup_original(&object, h[i].key >> 1);
+        if (object) {
+            const uint64_t root = noct_model_of(object);
+            noct_object_release(object);
+            h[i].model = root ? root | (h[i].key & 1u) : 0;
+        }
+        h[i].klass = WORLD_KEY_NONE;
+        h[i].portable = world_identity_key(h[i].key >> 1, &h[i].klass);
+    }
+    return n;
+}
+/* What is to be done with the model's octree. The numbers are the places in the counts. */
+enum {
+    NOCT_LEAVE_KEPT,       /* a joiner makes it alike */
+    NOCT_LEAVE_LOST,       /* no record names it */
+    NOCT_LEAVE_OTHERS,     /* a joiner would take another object's parts */
+    NOCT_LEAVE_RECORDS,    /* a count: records forgotten with the octrees */
+    NOCT_LEAVE_HOLDERS,    /* a count: records there */
+    NOCT_LEAVE_NO_OCTREE,  /* a count: models forgotten whose octree was not there */
+    NOCT_LEAVE_OPEN        /* a request for it is open: it stays */
+};
+static int noct_model_leave(uint64_t model, const noct_holder *h, unsigned n) {
+    const noct_holder *lowest = NULL;
+    for (unsigned i = 0; i < n; i++) {
+        if (h[i].model != model) {
+            continue;
+        }
+        if (h[i].live) {
+            return NOCT_LEAVE_OPEN;
+        }
+        if (h[i].klass != WORLD_KEY_NONE &&
+            (!lowest || h[i].klass < lowest->klass ||
+             (h[i].klass == lowest->klass && h[i].portable < lowest->portable))) {
+            lowest = &h[i];
+        }
+    }
+    if (!lowest) {
+        return NOCT_LEAVE_LOST;
+    }
+    const unsigned at = noct_model_find(model);
+    return at < NOCT_MODELS && noct_origins[at].klass == lowest->klass &&
+                           noct_origins[at].portable == lowest->portable
+                   ? NOCT_LEAVE_KEPT
+                   : NOCT_LEAVE_OTHERS;
+}
+/* An octree the builder thread works out for a request that is gone comes into the maps when it is finished, on one PC
+ * before the walk and on another behind it: it is waited for, a build's time. */
+#define NOCT_STALE_MS 2000u
+static void noct_join_stale_wait(void) {
+    const ULONGLONG start = GetTickCount64();
+    for (;;) {
+        EnterCriticalSection(&noct_lock);
+        const noct_record *r = noct_held ? noct_find(noct_held_id * 2 + (noct_held_flag & 1u)) : NULL;
+        const int stale = noct_held && !noct_deferred && !(r && noct_is_live(r));
+        LeaveCriticalSection(&noct_lock);
+        if (!stale || GetTickCount64() - start >= NOCT_STALE_MS) {
+            return;
+        }
+        Sleep(1);
+    }
+}
+/* Main thread, the MoveWorker parked. counts: 0 models' octrees there, the others by NOCT_LEAVE_. The joiner takes out
+ * only what no record names: the session has the others. 0: nothing done, or the maps could not be read. */
+static int noct_join_models_with(noct_take_fn take, unsigned char *cache, int joiner,
+                                 uint64_t counts[NOCT_LEAVE_COUNTS]) {
+    memset(counts, 0, NOCT_LEAVE_COUNTS * sizeof(counts[0]));
+    if (!noct_installed || !noct_lock_ready || noct_mode != NOCT_AGREED || noct_apart || noct_old_way() ||
+        !cache) {
+        return 0;
+    }
+    noct_holder *h = calloc(NOCT_RECORDS * 3 / 4, sizeof(*h));
+    noct_model_tree *trees = calloc(NOCT_LEAVE_TREES, sizeof(*trees));
+    if (!h || !trees) {
+        free(h);
+        free(trees);
+        return 0;
+    }
+    noct_join_stale_wait();
+    const unsigned n = noct_holders_read(h);
+    unsigned there = 0;
+    CRITICAL_SECTION *maps = (CRITICAL_SECTION *)(cache + X4_OFF_NAV_OCTREE_CACHE_MAPS_LOCK);
+    EnterCriticalSection(maps);
+    const int read = noct_model_trees(cache + X4_OFF_NAV_OCTREE_CACHE_BY_ROOT, 0, trees, &there) &&
+                     noct_model_trees(cache + X4_OFF_NAV_OCTREE_CACHE_BY_ROOT_FLAG1, 1, trees, &there);
+    LeaveCriticalSection(maps);
+    counts[0] = there;
+    counts[NOCT_LEAVE_HOLDERS] = n;
+    for (unsigned t = 0; read && t < there; t++) {
+        const uint64_t model = trees[t].model;
+        EnterCriticalSection(&noct_lock);
+        const int leave = noct_model_leave(model, h, n);
+        LeaveCriticalSection(&noct_lock);
+        if (leave == NOCT_LEAVE_KEPT) {
+            continue;
+        }
+        ++counts[leave];
+        if (leave == NOCT_LEAVE_OPEN || (joiner && leave == NOCT_LEAVE_OTHERS)) {
+            continue;
+        }
+        take(cache,
+             cache + (model & 1u ? X4_OFF_NAV_OCTREE_CACHE_BY_ROOT_FLAG1 : X4_OFF_NAV_OCTREE_CACHE_BY_ROOT),
+             model & ~1ull);
+        EnterCriticalSection(&noct_lock);
+        noct_show(trees[t].octree, NOCT_NEVER); /* no key: its address may be another octree's soon */
+        noct_model_forget(model);
+        for (unsigned i = 0; i < n; i++) {
+            noct_record *r = h[i].model == model ? noct_find(h[i].key) : NULL;
+            noct_snap *e = r ? noct_snap_find(h[i].key) : NULL;
+            if (r) {
+                noct_erase(r);
+                ++counts[NOCT_LEAVE_RECORDS];
+            }
+            if (e) {
+                noct_snap_erase(e); /* its parts are taken anew with its next request */
+            }
+        }
+        LeaveCriticalSection(&noct_lock);
+    }
+    /* A model whose request went before its octree was there: this PC knows its parts, one that had worked the octree out
+     * has just forgotten them. */
+    EnterCriticalSection(&noct_lock);
+    for (unsigned i = noct_model_count; read && i-- > 0;) {
+        const uint64_t model = noct_models[i].key;
+        int has = 0;
+        for (unsigned t = 0; t < there && !has; t++) {
+            has = trees[t].model == model;
+        }
+        if (!has && noct_model_leave(model, h, n) == NOCT_LEAVE_LOST) {
+            noct_model_forget(model);
+            ++counts[NOCT_LEAVE_NO_OCTREE];
+        }
+    }
+    LeaveCriticalSection(&noct_lock);
+    free(h);
+    free(trees);
+    return read;
+}
+static int noct_join_models(uint64_t counts[NOCT_LEAVE_COUNTS]) {
+    unsigned char *cache = NULL;
+    if (!read_local(X4P(NOCT_CACHE), &cache, 8)) {
+        cache = NULL;
+    }
+    return noct_join_models_with((noct_take_fn)(void *)(X4P(NOCT_TAKE_OUT)), cache, 0, counts);
+}
+/* The joiner, after the adoption. named: the keys the session has a record of. Every record of its own load that is not
+ * among them is noted; one the session holds hidden is waited for as well. How many; first: one of them. */
+static unsigned noct_join_extras(const uint64_t *named, uint32_t n, uint64_t *first) {
+    *first = 0;
+    if (!noct_installed || !noct_lock_ready || noct_mode != NOCT_AGREED || noct_apart) {
+        return 0;
+    }
+    EnterCriticalSection(&noct_lock);
+    noct_join_nextra = 0;
+    for (unsigned i = 0; i < NOCT_RECORDS && noct_join_nextra < NOCT_JOIN_WAITS; i++) {
+        noct_record *r = &noct_records[i];
+        if (r->state == NOCT_R_FREE) {
+            continue;
+        }
+        int known = 0;
+        for (uint32_t k = 0; k < n && !known; k++) {
+            known = named[k] == r->key;
+        }
+        if (known) {
+            continue;
+        }
+        if (noct_is_live(r)) {
+            if (noct_join_nwaits < NOCT_JOIN_WAITS) {
+                noct_join_waits[noct_join_nwaits++] = r->key;
+            }
+            r->state = NOCT_R_VISIBLE;
+            r->octree = NULL;
+            --noct_live;
+        }
+        if (!*first) {
+            *first = r->key;
+        }
+        noct_join_extra[noct_join_nextra++] = r->key;
+    }
+    noct_join_hold = noct_join_nwaits > 0;
+    noct_join_wait_left = noct_join_nwaits;
+    noct_join_sweep = 1;
+    const unsigned count = noct_join_nextra;
+    LeaveCriticalSection(&noct_lock);
+    return count;
+}
+/* The joiner's first join, behind its wait: they are worked out now; their octrees, parts and records go. */
+static int noct_join_extras_out(noct_take_fn take, unsigned char *cache, uint64_t counts[NOCT_LEAVE_COUNTS]) {
+    for (unsigned i = 0; i < noct_join_nextra; i++) {
+        const uint64_t key = noct_join_extra[i];
+        EnterCriticalSection(&noct_lock);
+        noct_record *r = noct_find(key);
+        if (r) {
+            noct_erase(r);
+        }
+        noct_snap *e = noct_snap_find(key);
+        if (e) {
+            noct_snap_erase(e);
+        }
+        noct_show(NULL, key);
+        LeaveCriticalSection(&noct_lock);
+        take(cache,
+             cache + (key & 1u ? X4_OFF_NAV_OCTREE_CACHE_BY_OBJECT_FLAG1 : X4_OFF_NAV_OCTREE_CACHE_BY_OBJECT),
+             key >> 1);
+    }
+    noct_join_nextra = 0;
+    return noct_join_models_with(take, cache, 1, counts);
+}

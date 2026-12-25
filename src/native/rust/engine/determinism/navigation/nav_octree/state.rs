@@ -11,7 +11,8 @@ use x4::{Address, AtomicI32, AtomicI64, CText, Cell};
 
 use super::types::{
     Candidate, DEFAULT_DELAY, DUE_MAX, Fresh, GATE_CLIENTS_MAX, Hidden, Invalidation, Lookup, NEVER,
-    NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS, NOCT_LOOK_FRAME, NOCT_LOOK_RING,
+    NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS, NOCT_LEAVE_COUNTS,
+    NOCT_LOOK_FRAME, NOCT_LOOK_RING,
     NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, Order, PIN_BYTES, Record, Report, Shown, Snapshot,
 };
 
@@ -88,6 +89,10 @@ pub struct Tables {
     pub join_waits: Cell<[u64; NOCT_JOIN_WAITS]>,
     /// Seen by C as `noct_join_marks`: keys the session held hidden that had no octree here at the admission.
     pub join_marks: Cell<[u64; NOCT_JOIN_MARKS]>,
+    /// Seen by C as `noct_join_extra`: what the joiner's own load asked for and the session has no record of.
+    pub join_extra: Cell<[u64; NOCT_JOIN_WAITS]>,
+    /// Seen by C as `noct_join_swept`: what the joiner's first join took out behind its wait.
+    pub join_swept: Cell<[u64; NOCT_LEAVE_COUNTS]>,
 }
 
 /// The empty shown row.
@@ -144,6 +149,8 @@ pub static TABLES: Tables = Tables {
     scratch_builder: Builder(Cell::new([0; NOCT_BUILDER_SIZE])),
     join_waits: Cell::new([0; NOCT_JOIN_WAITS]),
     join_marks: Cell::new([0; NOCT_JOIN_MARKS]),
+    join_extra: Cell::new([0; NOCT_JOIN_WAITS]),
+    join_swept: Cell::new([0; NOCT_LEAVE_COUNTS]),
 };
 
 /// The install: set on the UI thread at arm and restore (the snapshot's scratch and event at arm); the stage by
@@ -386,6 +393,10 @@ pub struct HotJoin {
     pub mark_count: Cell<c_uint>,
     /// Seen by C as `noct_join_marked_hides`.
     pub marked_hides: Cell<u64>,
+    /// Seen by C as `noct_join_nextra`.
+    pub extra_count: Cell<c_uint>,
+    /// Seen by C as `noct_join_sweep`: the first join takes them out again, once.
+    pub sweep: Cell<c_int>,
     /// Seen by C as `noct_join_replay_until`: set by session/join at the admission (no bound) and the handover.
     pub replay_until: Cell<u64>,
     /// Seen by C as `noct_replay_inline`.
@@ -546,6 +557,8 @@ pub static SHARED: Shared = Shared {
         hold_ms: Cell::new(300_000),
         mark_count: Cell::new(0),
         marked_hides: Cell::new(0),
+        extra_count: Cell::new(0),
+        sweep: Cell::new(0),
         replay_until: Cell::new(0),
         replay_inline: Cell::new(0),
         replay_unbuilt: Cell::new(0),

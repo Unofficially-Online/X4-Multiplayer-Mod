@@ -21,18 +21,25 @@ static int fpres_holds(const uint8_t *faction);
 static void *fpres_company(const char *id);
 /* Each slot's company as last read from its ship (slot k at k - 1). */
 static void *uitrade_slot_company[PILOT_SLOTS];
-/* Slot k's faction: the owner of its ship now (the same on every client) while that is a player's company (X4's
+/* The slots (bit k - 1) whose company is settled: no ship they fly, gave away or were given changes it any more. */
+static volatile LONG uitrade_slot_settled;
+/* Slot k's faction: its settled company (uitrade_company_keep); before that the owner of its ship now (the same on every client) while that is a player's company (X4's
  * player faction or a pool faction x4lan_player<k>); once the ship is no longer one (sold at a yard: the yard's
  * faction owns it; captured; destroyed and gone), the company it last had, while X4 still holds that faction; the
  * owner as it is when the slot never had a company's ship (NULL without a ship). A sold ship never makes the yard's
  * faction the slot's own (the owner's report of 19 Dec: every station of the yard's faction shown as his, his money
- * the yard faction's). */
+ * the yard faction's), and one given to another player never the other's company the giver's. */
 static void *uitrade_slot_faction(unsigned slot) {
     if (slot < 1 || slot > pilot_slot_count || slot > PILOT_SLOTS) {
         return NULL;
     }
     unsigned char *ship = pilot_slots[slot - 1].runtime ? uirep_component(pilot_slots[slot - 1].runtime) : NULL;
     unsigned char *owner = ship ? uitrade_owner(ship) : NULL;
+    void *const settled = uitrade_slot_company[slot - 1];
+    if ((uitrade_slot_settled >> (slot - 1) & 1) != 0 && settled &&
+        (owner == settled || fpres_holds((const uint8_t *)settled))) {
+        return settled;
+    }
     if (owner && (fpres_named(owner, "player") || fpres_pool_faction(owner))) {
         uitrade_slot_company[slot - 1] = owner;
         return owner;
@@ -40,15 +47,38 @@ static void *uitrade_slot_faction(unsigned slot) {
     void *kept = uitrade_slot_company[slot - 1];
     return kept && fpres_holds((const uint8_t *)kept) ? kept : owner;
 }
-/* A joiner's slot keeps the company the session's PCs kept (its ship was sold before the join): 1, or 0 for a slot out of
- * range or a company X4 does not hold. The slot's own ship counts first, as ever. */
+/* The slot's company is this one from now on, whatever ship it flies or gives away (the session's plan; a joiner's slot: as
+ * on the session's PCs): 1, or 0 for a slot out of range or a company X4 does not hold. An empty ID: not settled, nothing
+ * kept (a new world). */
 static int uitrade_company_keep(unsigned slot, const char *id) {
-    void *company = slot >= 1 && slot <= pilot_slot_count && slot <= PILOT_SLOTS ? fpres_company(id) : NULL;
+    if (slot < 1 || slot > pilot_slot_count || slot > PILOT_SLOTS) {
+        return 0;
+    }
+    if (!*id) {
+        InterlockedAnd(&uitrade_slot_settled, ~(1L << (slot - 1)));
+        uitrade_slot_company[slot - 1] = NULL;
+        return 1;
+    }
+    void *company = fpres_company(id);
     if (!company) {
         return 0;
     }
     uitrade_slot_company[slot - 1] = company;
+    InterlockedOr(&uitrade_slot_settled, 1L << (slot - 1));
     return 1;
+}
+/* ship, the one the slot flew last, is another player's company's now (they gave it away, or it was taken) and they sit at
+ * no post in it: a ship like any other of its new owner's, by this slot no player's ship any more. The one rule for
+ * everything that knows a player by their ship: orders, seats, shots, notices. World state, the same on every client at a
+ * tick. 0 in one shared company, and for a ship X4's own factions have (sold: X4 refuses by its owner). */
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship) {
+    if (!ship || slot < 1 || slot > PILOT_SLOTS || !(uitrade_slot_settled >> (slot - 1) & 1)) {
+        return 0;
+    }
+    void *const settled = uitrade_slot_company[slot - 1];
+    unsigned char *const owner = settled ? uitrade_owner((void *)ship) : NULL;
+    return owner && owner != settled && (fpres_named(owner, "player") || fpres_pool_faction(owner)) &&
+           !uirep_sits_in(slot, ship);
 }
 /* A faction's balance in cents, as GetPlayerMoney reads the player's: 1, or 0 without a faction, -1 without
  * an account. The dummy account counts as none: its balance getter draws from the thread's RNG, and a read

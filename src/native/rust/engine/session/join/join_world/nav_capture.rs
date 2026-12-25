@@ -7,6 +7,7 @@ use x4::Address;
 use super::c_api::{self, Tables};
 use super::health_read::read_in_place;
 use super::records::*;
+use crate::determinism::navigation::nav_cadence::had_call;
 
 /// The probe due in the agent's probe block, a double (C's JOIN_NAV_PROBE_DUE).
 pub const NAV_PROBE_DUE: usize = 0x3e0;
@@ -44,6 +45,13 @@ fn lanes(bank: &[u8], from: usize, xyz: &mut [u32]) {
     }
 }
 
+/// The due of the probe of the ship with the key `portable` is the session's, no longer the one its load drew: the ship
+/// had its first guidance call, or nobody sets it anew (C's join_nav_probe_set).
+fn probe_was_set(portable: u64) -> bool {
+    let tables = c_api::first_call_tables();
+    !tables.probe_armed || had_call(tables.probe, portable)
+}
+
 /// A navigation controller as NAV holds it, and with `tail` its NAVT record (C's join_nav_capture). False with the
 /// refusal note naming the object.
 pub fn nav_capture(
@@ -79,8 +87,9 @@ pub fn nav_capture(
     if !probe_read {
         return c_api::note_nav_probe(portable);
     }
-    // A probe that is off keeps a due of its own process, read only when it is re-armed: not carried.
-    if r.probe_on == 0 {
+    // A probe that is off keeps a due of its own process, read only when it is re-armed: not carried. Nor is the due of a
+    // ship that was never guided yet: X4 drew it while it loaded, and the first call sets it anew (nav_cadence).
+    if r.probe_on == 0 || !probe_was_set(portable) {
         r.probe_due = 0;
     }
     for role in 0..2 {

@@ -119,7 +119,7 @@ unsigned *x4mpp_state_mpp_notice_open(void);
 #define mpp_notice_open (*x4mpp_state_mpp_notice_open())
 unsigned *x4mpp_state_mpp_notice_depth(void);
 #define mpp_notice_depth (*x4mpp_state_mpp_notice_depth())
-size_t (*x4mpp_state_mpp_notice_scripts(void))[3];
+size_t (*x4mpp_state_mpp_notice_scripts(void))[4];
 #define mpp_notice_scripts (*x4mpp_state_mpp_notice_scripts())
 size_t (*x4mpp_state_mpp_notice_not(void))[64];
 #define mpp_notice_not (*x4mpp_state_mpp_notice_not())
@@ -135,6 +135,10 @@ volatile int64_t *x4mpp_state_mpp_notice_param(void);
 #define mpp_notice_param (*x4mpp_state_mpp_notice_param())
 volatile int64_t *x4mpp_state_mpp_notice_deeds1(void);
 #define mpp_notice_deeds1 (*x4mpp_state_mpp_notice_deeds1())
+unsigned *x4mpp_state_mpp_camera_by(void);
+#define mpp_camera_by (*x4mpp_state_mpp_camera_by())
+volatile int64_t *x4mpp_state_mpp_camera_frames(void);
+#define mpp_camera_frames (*x4mpp_state_mpp_camera_frames())
 mpp_notice_rec (*x4mpp_state_mpp_notice_rows(void))[64];
 #define mpp_notice_rows (*x4mpp_state_mpp_notice_rows())
 unsigned *x4mpp_state_mpp_notice_rows_written(void);
@@ -319,6 +323,10 @@ volatile int64_t *x4mpp_state_mpp_a1_outside(void);
 #define mpp_a1_outside (*x4mpp_state_mpp_a1_outside())
 volatile int64_t *x4mpp_state_mpp_a1_moved(void);
 #define mpp_a1_moved (*x4mpp_state_mpp_a1_moved())
+volatile int64_t *x4mpp_state_mpp_course_unheard(void);
+#define mpp_course_unheard (*x4mpp_state_mpp_course_unheard())
+volatile int64_t *x4mpp_state_mpp_course_ended(void);
+#define mpp_course_ended (*x4mpp_state_mpp_course_ended())
 unsigned (*(*x4mpp_state_mpp_local_slot_test(void)))(void);
 #define mpp_local_slot_test (*x4mpp_state_mpp_local_slot_test())
 void (*(*x4mpp_state_mpp_hud_refresh_test(void)))(void);
@@ -543,6 +551,14 @@ static inline unsigned mpp_a1_enter(int md) {
 void x4mpp_mpp_a1_leave(void);
 static inline void mpp_a1_leave(void) {
     x4mpp_mpp_a1_leave();
+}
+int x4mpp_mpp_course_silent(const uint8_t *listener);
+static inline int mpp_course_silent(const uint8_t *listener) {
+    return x4mpp_mpp_course_silent(listener);
+}
+void x4mpp_mpp_course_end(unsigned slot);
+static inline void mpp_course_end(unsigned slot) {
+    x4mpp_mpp_course_end(slot);
 }
 uint64_t x4mpp_mpp_owners_hash(void);
 static inline uint64_t mpp_owners_hash(void) {

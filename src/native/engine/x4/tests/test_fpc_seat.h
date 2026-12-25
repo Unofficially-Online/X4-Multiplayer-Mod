@@ -153,10 +153,16 @@ static void test_fpc_seat_native_image(const char *path) {
  * synthetic stand-in controllers, X4's 0x9fc0e0 substituted per 'client' (its own camera),
  * the slot's view through the real replay path (pview_replay -> vpl_external_view); the stub
  * run for real on an executable page; the cutscene guard. */
+#include "x4/tests/test_keeps.h"
 static unsigned char test_fpcx_camera;
 static unsigned test_fpcx_camera_calls;
 static unsigned char test_fpcx_x4(void) {
     ++test_fpcx_camera_calls;
+    /* a function may leave anything in these */
+    __asm__ volatile("movq $-1,%%rdx\n movq %%rdx,%%r8\n movq %%rdx,%%r9\n movq %%rdx,%%r10\n movq %%rdx,%%r11\n"
+                     "pcmpeqd %%xmm0,%%xmm0\n movaps %%xmm0,%%xmm1\n movaps %%xmm0,%%xmm2\n"
+                     "movaps %%xmm0,%%xmm3\n movaps %%xmm0,%%xmm4\n movaps %%xmm0,%%xmm5\n" ::
+                             : "rdx", "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5");
     return test_fpcx_camera;
 }
 static void test_fpcx_replayed(unsigned char *fpc1, unsigned char *fpc2, unsigned char *fpc3) {
@@ -221,42 +227,33 @@ static void test_fpcx_absent(unsigned char *fpc1, unsigned char *fpc2, unsigned 
         pstk_scope_slot = 0;
     }
 }
-static void test_fpcx_stub(unsigned char *fpc2, unsigned char *fpc3) {
-    /* the stub run for real: rsi = the controller at the call, rcx is not; it returns X4's way
-     * with the answer in al */
-    {
-        unsigned char *page = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-        assert(page);
-        const unsigned size = fpcx_stub_write(page + 0x100);
-        static const unsigned char head[5] = {0x48, 0x8b, 0xce, 0xff, 0x25};
-        const void *target = (const void *)fpcx_answer;
-        assert(size == 17 && !memcmp(page + 0x100, head, 5) && !memcmp(page + 0x105, "\0\0\0\0", 4) &&
-               !memcmp(page + 0x109, &target, 8) && page[0x111] == 0xcc);
-        /* push rsi; sub rsp,0x20; mov rsi,rcx; xor ecx,ecx; mov rax,stub; call rax; add rsp,0x20; pop
-         * rsi; ret */
-        static const unsigned char w1[11] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x48,
-                                             0x8b, 0xf1, 0x31, 0xc9, 0x48};
-        static const unsigned char w2[9] = {0xff, 0xd0, 0x48, 0x83, 0xc4, 0x20, 0x5e, 0xc3, 0xcc};
-        unsigned n = 0;
-        memcpy(page, w1, 11);
-        n = 11;
-        page[n++] = 0xb8;
-        {
-            void *stub = page + 0x100;
-            memcpy(page + n, &stub, 8);
-            n += 8;
-        }
-        memcpy(page + n, w2, 9);
-        FlushInstructionCache(GetCurrentProcess(), page, 4096);
-        unsigned char (*run)(const unsigned char *) = (unsigned char (*)(const unsigned char *))(void *)page;
-        stats.issued = 6710;
-        pview_replay(2, 6710, 1, 0, 1.0f, 0);
-        pview_replay(3, 6710, 1, 1, 1.0f, 0);
-        test_fpcx_camera = 0;
-        const LONG64 look = fpcx.look;
-        assert(run(fpc2) == 1 && fpcx.slot == 2 && run(fpc3) == 0 && fpcx.slot == 3 && fpcx.look == look + 2);
-        VirtualFree(page, 0, MEM_RELEASE);
-    }
+static void test_fpcx_stub(const unsigned char *fpc2, const unsigned char *fpc3) {
+    /* the stub run for real, as at the call: it returns X4's way with the answer in al, and what X4 keeps in the
+     * registers its own function does not write is still in them */
+    unsigned char *page = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(page);
+    static const unsigned char head[5] = {0x48, 0x8b, 0xce, 0xff, 0x25};
+    const void *target = (const void *)fpcx_entry;
+    assert(fpcx_stub_write(page) == 17 && !memcmp(page, head, 5) && !memcmp(page + 5, "\0\0\0\0", 4) &&
+           !memcmp(page + 9, &target, 8) && page[17] == 0xcc);
+    FlushInstructionCache(GetCurrentProcess(), page, 4096);
+    uint64_t before[TEST_KEEPS], regs[TEST_KEEPS];
+    test_keeps_fill(before);
+    test_keeps_fill(regs);
+    stats.issued = 6710;
+    pview_replay(2, 6710, 1, 0, 1.0f, 0);
+    pview_replay(3, 6710, 1, 1, 1.0f, 0);
+    test_fpcx_camera = 0;
+    const LONG64 look = fpcx.look;
+    const unsigned calls = test_fpcx_camera_calls;
+    /* all but rcx: that one X4's function takes */
+    const size_t kept = sizeof(regs) - sizeof(*regs);
+    assert((unsigned char)test_keeps_drive(page, fpc2, regs) == 1 && fpcx.slot == 2);
+    assert(!memcmp(regs + 1, before + 1, kept));
+    assert((unsigned char)test_keeps_drive(page, fpc3, regs) == 0 && fpcx.slot == 3);
+    assert(!memcmp(regs + 1, before + 1, kept));
+    assert(fpcx.look == look + 2 && test_fpcx_camera_calls == calls + 2);
+    VirtualFree(page, 0, MEM_RELEASE);
 }
 static void test_fpcx_cut(void) {
     /* the cutscene guard: once per tick while a cutscene camera is set and a slot walks */

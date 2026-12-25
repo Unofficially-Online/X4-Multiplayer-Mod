@@ -328,3 +328,28 @@ X4's generic missions manager makes the session's offers around "the player", ou
 outside every scope and outside a slot's generation is slot 1's, so the root instances it makes (the offered generic
 missions) are claimed for slot 1 at construction, as slot k's are in its own generation. Each client's offer lists then
 hold its own player's offers. Inside slot k's scope (SlotOffers, a replayed accept) the manager's frames stay slot k's.
+
+## The live stream belongs to the player who started it (19 Dec)
+
+The owner's report of 0.27.x: player 1's live stream view showed for both players. The script CinematicCamera runs on
+every client. Its manager cue starts on a signal on the player's own entity (the map's and the interact menu's live
+stream, the camera key) or on a conversation's outcome (a station manager, a faction representative, a diplomat).
+Player 2's signal was slot 2's frame by the shared groups' rule; that rule is for slots 2..N only, so player 1's frame
+was nobody's: its banner, fades and full-screen shots ran on every client. The stream's later shots were nobody's
+frames for either player: X4 makes them from timers, or from events of what the camera watches.
+
+Now CinematicCamera is a notice script (`mpp_notice_names`) with a rule of its own, `mpp_camera_slot`:
+
+- a signal on a player's own entity is that player's frame, slot 1's too (slot k's forwarded signal stays slot k's);
+- the manager cue's frame in a conversation's event is the talker's: the open scope's slot, or slot 1 when
+  conversation_owner says the event is of slot 1's conversation;
+- every other event of the script names what the camera watches, or who attacked it. A player's ship there does not make
+  the frame that player's (the groups' rule did so for slots 2..N: a stream of player 1 that watched player 2's ship
+  changed hands). Such a frame is nobody's.
+
+The manager cue's frame also notes the streamer (`mpp_camera_by`), and a nobody's frame of the script outside every
+scope shows for the streamer, as a shown script's does (`mpp_camera_shown`): no scope, no claim. The rule that opens a
+scope never reads the note, because a client that joined during a stream has none; there the rest of that stream shows
+as before, for everybody. The other notice scripts keep their rule. Switch: native_gate_notices_per_player (on). Status:
+the MPP row's `camera=<streamer>/<frames shown for the streamer>`; each owned frame is an `MPP_NOTICE` row with the cue's
+name. Tests: src/native/engine/x4/mission_owners/test_camera.h (synthetic memory, not the game).

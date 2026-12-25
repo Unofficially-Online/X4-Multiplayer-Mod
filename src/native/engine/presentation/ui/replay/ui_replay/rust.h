@@ -404,6 +404,10 @@ int x4uirep_uirep_slot_ship_for(uint64_t runtime, unsigned slot);
 static inline int uirep_slot_ship_for(uint64_t runtime, unsigned slot) {
     return x4uirep_uirep_slot_ship_for(runtime, slot);
 }
+int x4uirep_uirep_sits_in(unsigned k, const uint8_t *object);
+static inline int uirep_sits_in(unsigned k, const uint8_t *object) {
+    return x4uirep_uirep_sits_in(k, object);
+}
 int x4uirep_uirep_ship_held_other(uint64_t runtime, unsigned slot);
 static inline int uirep_ship_held_other(uint64_t runtime, unsigned slot) {
     return x4uirep_uirep_ship_held_other(runtime, slot);

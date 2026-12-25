@@ -159,6 +159,7 @@ static int start_gate(unsigned slot, unsigned port, const char *token, unsigned 
         pgone_install(); /* X4 verified: the player-gone guard (with the note) */
     }
     installed = 1;
+    join_fmt_stand(); /* no text X4 makes of an infinite number ends it */
     if (boot && wire_clients > 1 && (!minimize_arm() || !sl_setup_arm())) {
         finish(20);
         return 20;

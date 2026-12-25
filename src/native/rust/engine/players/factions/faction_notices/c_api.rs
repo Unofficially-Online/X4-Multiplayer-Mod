@@ -198,6 +198,7 @@ x4::c_api! {
         fn cell_from_test() -> Address = "(unsigned char *)fnot_cell_test()";
         fn player_faction_cell() -> Address = "(unsigned char *)uitrade_player_faction()";
         fn slot_faction(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
+        fn ship_given(k: c_uint, ship: Address) -> c_int = "uitrade_ship_given(k, ship)";
         fn trade_owner(object: Address) -> Address = "(unsigned char *)uitrade_owner(object)";
         fn pilot_slot_count() -> c_uint = "pilot_slot_count";
         fn pilot_slot_object(i: c_uint) -> Address = "(unsigned char *)pilot_slots[i].object";

@@ -38,6 +38,7 @@ static void *tast_find(uint64_t id) {
     }
     return id && read_local(X4P(TAST_MAP), &map, 8) && map ? tast_fn.find(map, id, 4) : NULL;
 }
+static int uitrade_ship_given(unsigned slot, const unsigned char *ship); /* included later: ui_trade/factions.h */
 /* The slot 2..N whose seat's ship holds the turret (itself or up to TAST_DEPTH parents up), 0 none. */
 static unsigned tast_slot_of(unsigned char *turret) {
     unsigned char *p = NULL;
@@ -46,7 +47,7 @@ static unsigned tast_slot_of(unsigned char *turret) {
     }
     for (unsigned depth = 1; p && depth <= TAST_DEPTH; depth++) {
         for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
-            if (pslots[k].player && pslots[k].seated && pslots[k].ship == p) {
+            if (pslots[k].player && pslots[k].seated && pslots[k].ship == p && !uitrade_ship_given(k, p)) {
                 return k;
             }
         }

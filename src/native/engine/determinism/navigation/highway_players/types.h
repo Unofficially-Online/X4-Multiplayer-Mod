@@ -9,6 +9,9 @@
 #define HWP_CAMERA_CTRL 0x9f9da0u /* the camera anchor's controllable (rcx unused, rdx out) */
 #define HWP_PLAYER_SHIP X4_RVA_UNIVERSE_PLAYER_OUTERMOST_SHIP /* X4's player's ship (rdx out) */
 #define HWP_PLAYER_ID 0x9f9800u /* X4's player's controllable's runtime ID (returned) */
+/* A ship out of the scene's traffic (rcx the scene, rdx the ship). Not pinned here: the pinned blocks end before
+ * X4's calls of it; its address comes from the table of builds. */
+#define HWP_LEAVE_SCENE X4_RVA_HIGHWAY_SCENE_REMOVE_TRAFFIC
 #define HWP_PAGE 0x1000u
 #define HWP_TRAMP 32u /* bytes per trampoline */
 #define HWP_DEPTH 12u
@@ -185,6 +188,7 @@ static const struct {
         {HWP_PLAYER_ID, 0x150u, "3c5bd05017da5469bc73bfd7cd4a5e1571f0fffb8db98bb6e6d80eef958a5650"}};
 typedef void **(*hwp_out_fn)(void *, void **);
 typedef uint64_t (*hwp_id_fn)(void *);
+typedef void (*hwp_leave_fn)(void *, void *);
 
 typedef struct {
     unsigned char *highway, *ship;
@@ -195,4 +199,5 @@ typedef struct {
     hwp_out_fn camera, ship;
     hwp_id_fn id;
     const unsigned char *highway_vt;
+    hwp_leave_fn leave_scene;
 } hwp_fns;

@@ -2,7 +2,7 @@
  * X4 lets one new zone wait at a time. The pathing job that wins the lock makes it, at its own ship.
  * The gate parks that slot during the pass and grants the smallest request after the join, on the MoveWorker.
  * The region pass's cell zones come from the simulation and a record, not from the view this PC last drew.
- * On in every session: native_gate_tempzone_order = 'order' and native_gate_tempzone_record; _live is off.
+ * On in every session: native_gate_tempzone_order = 'order', _record and _near; _live is off.
  * Stop reason 144. Limits: the record needs native_gate_region_pass 'sync'; the Linux gate has no record.
  * History: docs/native/history/tempzone_order.md */
 
@@ -18,6 +18,7 @@
  *   tz_arm(mode, options)            gate.tempzone_order: UI thread, before the first admitted frame; needs
  *                                    the pathing join (options bit 1) and the world identities
  *   tz_record_arm(), tz_live_arm()   gate.tempzone_record, gate.tempzone_live: right after tz_arm('order')
+ *   tz_near_arm()                    gate.tempzone_near: likewise
  *   tz_find(sector, out, pos, create)   X4 through the thunk (x4/thunk_emit.h, slot 3024): every call of
  *                                    FUN_140785db0 while armed, on any thread
  *   tz_before_release()              path_release: MoveWorker, pathing thread idle, before the pass
@@ -43,10 +44,11 @@
  *                                 native_gate_region_pass 'sync'
  *   native_gate_tempzone_live     experiment, off: the slot's clear, the store and the choice read the
  *                                 simulation's zones (Windows only)
+ *   native_gate_tempzone_near     on: a ship thrown out of its sector asks for a zone near the middle
  * Stop reason 144 (TZ_STOP_REASON); stage= says why: unjoined, slot_changed, grant_exception, entry_changed,
  * block_changed, live_changed, record_key, record_zone_at, record_create, record_full.
  * Status: the slot (passes, blocks, open, cleared, granted, stored, found, waits, overflow, gone), the
- * requests (finds, misses, creates, other_*), live_*, record and rec_*. Rows TEMPZONE_ROW: kind grant, wait,
+ * requests (finds, misses, creates, other_*), live_*, near and near_asks, record and rec_*. Rows TEMPZONE_ROW: kind grant, wait,
  * create, other, covered, unsynced, timeout. */
 
 #include "determinism/navigation/tempzone_order/types.h"
@@ -83,6 +85,9 @@ static uint64_t tz_live_checks;
 static uint64_t tz_live_covered;
 static uint64_t tz_live_kinds;
 static uint64_t tz_live_early;
+/* native_gate_tempzone_near: set at its arm; the requests from out there (interlocked, any thread). */
+static int tz_near;
+static volatile LONG64 tz_near_asks;
 /* The record, under the spin lock tz_record_lock (tz_rec_* interlocked); tz_record: set at arm and stop. */
 static tz_record_t tz_records[TZ_RECORD_CAP];
 static volatile LONG tz_record_lock;
@@ -90,6 +95,10 @@ static int tz_record;
 static unsigned tz_rec_held, tz_rec_max;
 static volatile LONG64 tz_rec_live, tz_rec_kinds, tz_rec_dropped, tz_rec_unsynced, tz_rec_sweeps,
         tz_rec_timeout;
+/* Zones that joined their sector: given a created identity, or left without one (none recorded, or a request took it
+ * out of the record). */
+static volatile LONG64 tz_rec_named, tz_rec_nameless;
+static int created_note_zone(void *zone); /* determinism/creation/world_created.h */
 static uint64_t tz_timeout_tick; /* the last request whose park was not seen in time */
 /* The first request outside the synced pass (region thread): its image return addresses, count, tick. */
 static uint32_t tz_unsynced_stack[TZ_UNSYNCED_FRAMES];
@@ -411,6 +420,8 @@ static int tz_status(char *out, size_t capacity) {
     status_u64(&row, "live_covered", tz_live_covered);
     status_u64(&row, "live_kinds", tz_live_kinds);
     status_u64(&row, "live_early", tz_live_early);
+    status_int(&row, "near", tz_near);
+    status_i64(&row, "near_asks", tz_near_asks);
     if (!status_fits(&row)) {
         return 0;
     }
@@ -441,6 +452,8 @@ static int tz_status(char *out, size_t capacity) {
     status_u64(&row, "timeout_at", tz_timeout_tick);
     status_i64(&row, "rec_waits", waits);
     status_i64(&row, "rec_wait_max_us", wait_max_us);
+    status_i64(&row, "rec_named", tz_rec_named);
+    status_i64(&row, "rec_nameless", tz_rec_nameless);
     if (!status_fits(&row)) {
         return 0;
     }

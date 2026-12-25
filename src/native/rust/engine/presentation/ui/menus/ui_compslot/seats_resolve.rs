@@ -26,7 +26,12 @@ pub fn seat_term_at(k: u32, class: u32, component: Address, seen: i32) -> CText 
         return CText::of(c"not_walking");
     }
     if under(component, c_api::slot_ship(k)) {
-        return CText::NULL;
+        // the ship they flew last: theirs without a question (a lost one too), but not once they gave it to another player
+        return if c_api::ship_given(k, c_api::slot_ship(k)) != 0 {
+            CText::of(c"owner")
+        } else {
+            CText::NULL
+        };
     }
     let here = c_api::ship_here(k);
     if here.is_null() {
@@ -66,7 +71,8 @@ pub fn seat_note(term: CText, k: u32, component: Address) {
     c_api::guard_detail_seat(term, STATE.call.seen_position.get(), pilot[0], here[0], at[0]);
 }
 
-/// The seat is on a ship a slot 2..N has as its own: its controlled ship or its seat's (uics_other_slot_seat).
+/// The seat is on a ship a slot 2..N has as its own: its controlled ship or its seat's, not one they gave away
+/// (uics_other_slot_seat).
 pub fn other_slot_seat(component: Address) -> bool {
     let ship = if component.is_null() { Address::NULL } else { c_api::ship_of(component) };
     if ship.is_null() {
@@ -74,8 +80,9 @@ pub fn other_slot_seat(component: Address) -> bool {
     }
     let mut j = 2;
     while j <= SLOTS && j <= c_api::input_slot_count() {
-        if (c_api::input_slot_resolved(j - 1) != 0 && c_api::input_slot_object(j - 1) == ship)
-            || (c_api::slot_seated(j) != 0 && c_api::slot_ship(j) == ship)
+        if ((c_api::input_slot_resolved(j - 1) != 0 && c_api::input_slot_object(j - 1) == ship)
+            || (c_api::slot_seated(j) != 0 && c_api::slot_ship(j) == ship))
+            && c_api::ship_given(j, ship) == 0
         {
             return true;
         }

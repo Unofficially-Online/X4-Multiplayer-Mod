@@ -1,6 +1,6 @@
 //! Validation and resolution of the claims of one tick, in rank order; the reset at arming.
 use super::c_api::{self as state, Resolution, lockstep_seed};
-use super::claims_stage::{consume, place_for, was_consumed};
+use super::claims_stage::{consume, place_for, waited, was_consumed};
 use super::hits_measure::{norm1, within, world_point};
 use super::types::{
     DEFER_TICKS, DOMAIN, INCOMING, OUTGOING, Outcome, POINT_MARGIN_MM, POINT_UNIT_MM, Policy, Projectile,
@@ -179,7 +179,8 @@ pub fn claims_resolve(
     for &index in order.iter().take(n) {
         let place = place_of(index);
         let mut world_mm = [0i64; 3];
-        let mut result = validate(world, place, slots, delay.wrapping_add(lookahead), policy, &mut world_mm);
+        let slack = delay.wrapping_add(lookahead).wrapping_add(waited(&staged(place), lookahead));
+        let mut result = validate(world, place, slots, slack, policy, &mut world_mm);
         if result == Verdict::DEFERRED && !defer(place, t.wrapping_add(u64::from(defer_ticks(lookahead)))) {
             result = Verdict::REFUSED_PVP;
         }

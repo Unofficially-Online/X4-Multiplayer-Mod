@@ -417,11 +417,12 @@ static void test_head_own_ext(void) {
          "player with an empty cell PASS");
 }
 
-/* The live stream's site on a synthetic function of its shape: mov rax,rdx (the client); mov rdx,rcx (the
+/* The live stream's and the cinematic key's site on a synthetic function of their shape, their stub with the
+ * counts of one of them (skipped, kept): mov rax,rdx (the client); mov rdx,rcx (the
  * streamer); the site; mov rcx,[rcx]; mov rax,rcx; ret (the UI controller); past the zoom: mov rax,-1;
  * ret. */
 typedef void *(*test_hown_stream_fn)(void *streamer, void *client);
-static void test_head_own_stream(void) {
+static void test_hown_stream_site(volatile LONG64 *counts, const volatile LONG64 *other) {
     static unsigned char p[PILOT_SLOTS + 1][0x6dc0], client[0x3c0];
     static const unsigned char head[6] = {0x48, 0x89, 0xd0, 0x48, 0x89, 0xca};
     static const unsigned char tail[7] = {0x48, 0x8b, 0x09, 0x48, 0x89, 0xc8, 0xc3};
@@ -431,11 +432,9 @@ static void test_head_own_stream(void) {
     const float two = 2.0f, one = 1.0f;
     unsigned char *page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     unsigned char *const fn = page + 0x100, *const site = fn + sizeof(head);
-    assert(page && hown_tele_stub(HOWN_TELE_SITES - 1) == HOWN_STREAM_STUB &&
-           HOWN_STREAM_STUB >= hown_tele_stub(HOWN_TELE_SITES - 2) + HOWN_EXT_STUB_STEP &&
-           HOWN_STREAM_STUB + HOWN_STREAM_STUB_SIZE <= PVIEW_PAGE && HOWN_STREAM_RESUME_SKIP == 0x1bu);
+    assert(page);
     memcpy(client + 0x3b8, &at, sizeof(at));
-    assert(hown_stream_write(page, &hown_judge, &hown_tele.stream_skipped) == HOWN_STREAM_STUB_SIZE);
+    assert(hown_stream_write(page, &hown_judge, counts) == HOWN_STREAM_STUB_SIZE);
     memset(fn, 0xcc, 0x40);
     memcpy(fn, head, sizeof(head));
     hown_judge_site(site, (int32_t)(page - (site + 5)));
@@ -449,7 +448,7 @@ static void test_head_own_stream(void) {
         const unsigned own = test_hown_clients[c];
         for (unsigned empty = 0; own <= PILOT_SLOTS && empty < 2; empty++) {
             hown_judge.own = empty ? NULL : p[own];
-            hown_tele.stream_skipped = hown_tele.stream_kept = 0;
+            counts[0] = counts[1] = 0;
             for (unsigned s = 1; s <= PILOT_SLOTS; s++) {
                 const int runs = empty || s == own;
                 float zoom;
@@ -459,14 +458,28 @@ static void test_head_own_stream(void) {
                 assert(zoom == (runs ? two : one));
             }
             const LONG64 kept = empty ? (LONG64)PILOT_SLOTS : 1;
-            assert(hown_tele.stream_kept == kept && hown_tele.stream_skipped == (LONG64)PILOT_SLOTS - kept);
+            assert(counts[1] == kept && counts[0] == (LONG64)PILOT_SLOTS - kept && !other[0] && !other[1]);
         }
     }
     hown_judge.own = NULL;
-    hown_tele.stream_skipped = hown_tele.stream_kept = 0;
+    counts[0] = counts[1] = 0;
     VirtualFree(page, 0, MEM_RELEASE);
-    puts("head own stream: a live stream runs this client's UI controller and zoom for its own streamer only "
-         "(every streamer with an empty cell); a foreign one's zoom is set to 1, it returns past the zoom "
-         "PASS");
+}
+static void test_head_own_stream(void) {
+    /* The page: slot 114's stubs, the stream's, the key's; each site's own stub; one skip for both. */
+    assert(HOWN_TELE_SITES == 6u && hown_tele_stub(3) == HOWN_EXT_STUB + HOWN_EXT_STUB_STEP &&
+           hown_tele_sites[4] == HOWN_STREAM_SITE && hown_tele_stub(4) == HOWN_STREAM_STUB &&
+           hown_tele_sites[5] == HOWN_ACTIVATE_SITE && hown_tele_stub(5) == HOWN_ACTIVATE_STUB);
+    assert(HOWN_STREAM_STUB >= hown_tele_stub(3) + HOWN_EXT_STUB_STEP &&
+           HOWN_ACTIVATE_STUB >= HOWN_STREAM_STUB + HOWN_STREAM_STUB_SIZE &&
+           HOWN_ACTIVATE_STUB + HOWN_STREAM_STUB_SIZE <= PVIEW_PAGE && HOWN_STREAM_RESUME_SKIP == 0x1bu &&
+           HOWN_ACTIVATE_PAST - (HOWN_ACTIVATE_SITE + 5u) == HOWN_STREAM_RESUME_SKIP);
+    hown_tele.stream_skipped = hown_tele.stream_kept = 0;
+    hown_tele.activate_skipped = hown_tele.activate_kept = 0;
+    test_hown_stream_site(&hown_tele.stream_skipped, &hown_tele.activate_skipped);
+    test_hown_stream_site(&hown_tele.activate_skipped, &hown_tele.stream_skipped);
+    puts("head own stream: a live stream and the cinematic key run this client's UI controller and zoom for "
+         "its own player only (every player with an empty cell), each counted apart; a foreign one's zoom is "
+         "set to 1, it returns past the zoom PASS");
 }
 #undef TEST_HOWN_CLIENTS

@@ -116,6 +116,28 @@ static rc_fs_cell_t *rc_fs_slot(uint64_t holder, uint32_t level, const int32_t *
     }
     return NULL; /* full: no skip (counted by the caller's failure) */
 }
+/* Every cell of every store that keeps a zone (its +0x8e0), one call each: X4 took one hold on a temporary zone for
+ * each. For the late join (session/join/join_world/capture/zone_tables.h); no pass runs meanwhile. */
+static void rc_fs_kept_zones(void (*visit)(unsigned char *zone, void *ctx), void *ctx) {
+    for (unsigned s = 0; s < VIEW_MAX; s++) {
+        unsigned char *const store = rc_fs_store_of(s);
+        if (!store || (s && !rc_fs_owner[s])) {
+            continue;
+        }
+        RC_FS_LEVELS(store, level) {
+            unsigned char *const begin = *(unsigned char **)(level + 0x28);
+            unsigned char *const end = *(unsigned char **)(level + 0x30);
+            for (unsigned char *e = begin; e && e < end; e += RC_FS_ENTRY) {
+                unsigned char *const zone = *(unsigned char *volatile *)(e + 0x8e0);
+                if (zone) {
+                    visit(zone, ctx);
+                }
+            }
+        }
+    }
+}
+/* Called once at the end of the next run, on the region thread, behind every store's pass; the called clears it. */
+static void (*volatile rc_fs_ran)(void);
 /* Before a pass: every store's cells with content, the first store in order owns a cell. */
 static void rc_fs_table(void) {
     if (!rc_fs_cells) {

@@ -226,3 +226,56 @@ These three are named now and stay the joiner's own whatever they look like. The
 named. The solver's own rule for low addresses (session/join/join_world/solver.h) is not used here: it takes one number
 in eight for an address where the memory behind it exists, and a ship's place is such a number.
 NOT PLAYED when written.
+
+## 24 Dec 2026: a joiner beside a player 1 who walks
+
+MEASURED in three late joins with player 1 on foot on a station (each ended at the check of T+1; three joins with a seated
+player 1 beside them as the control): the host's FIRST_PERSON context was on, the joiner's off (`foot_on` 1 and 0, in
+the check as `|W<state>.<on>:<bank>`); the walking bank had come with b1 and was empty again; the joiner took two object
+numbers more in T+1; its walking controller stood 1e-6 m beside the host's, without the speed.
+
+READING, four causes:
+- `pfoot_on` was in no package. The joiner's first walking pass, in T+1 itself, takes X4's context over
+  (`pfoot_install`) and there begins the bank anew by `pfoot_on`. So b1 now carries it, and the joiner takes the context
+  over before it writes the bank; the first pass finds that done.
+- X4's save writes the walking controller (U::FirstPersonController) as text and leaves most of it out. b1 carries what X4's
+  own copy of one copies (`0xd66e30`), without its addresses (walk.h).
+- The walking body (`+0x270`, `+0x81`) is made in the controller's next update when there is none (`0xd7cf00`): in T+1 on
+  the joiner, long ago on the host. Its two numbers are the ones the check told. After T every playing client now ends
+  it as X4 does with the controller (`0xd7cc30`), so that every client makes it in T+1 on the same numbers.
+- The player is told of a posture (walks, stands, crouches: `+0x3a0`) when it begins and when it is over. The joiner began
+  one in T+1, the host did not. It is over on every client at T too.
+
+What the player holds on to (`+0x380`) is a counted address: with one the save waits for another step (`walker_holds`;
+wrong, see 25 Dec).
+Players 2 to 8 on foot at T are refused as before (`foot_at_T`). Rows JOIN_WALK (every playing client at T) and JOIN_HANDS
+(`foot_on=`, `feet=<carried>:<bytes that differed>`).
+NOT COMPILED and NOT PLAYED when written.
+
+## 25 Dec 2026: the floor under a walking player 1
+
+MEASURED in one late join of a new game with player 1 walking on a station: the host was asked for the save 21 times in
+780 steps and answered `walker_holds` each time; the relay gave the join up.
+
+READING: `+0x380` of the walking controller is not a thing the player holds on to. It is the component under its feet
+(`+0x388` the part of it, `+0x390` and `+0x398` the last ones by number): X4's update asks the walking body in every step
+what it stands on and sets it (`0xd7df10`). It is empty only while the player falls, so the wait had no end. While there
+is a floor the controller counts place, speeds and view from it (`+0x100` is its frame), and a package has no word for a
+component's part.
+
+The floor goes at T now, like the body it was found with: X4's own setter with none, on every playing client, as X4 does
+itself before it puts the player somewhere else (`0xd7ddf0`, `0xd81b00`). The numbers b1 carries then count from the room.
+The update of T+1 finds the floor again on every client from the same numbers. Row JOIN_WALK has `floor=<0|1>`; a floor
+that is still there behind it refuses the save by name (`walker_floor`).
+NOT PLAYED when written.
+
+## 25 Dec: a player's IDs by name, not as a range (pilot_players v2)
+
+Each step that builds a player noted the ID list's head before and after it, and the package listed every slot between
+the two. That holds while the next slot is one more. Since freed slots come back to the front of the list, a player who
+joins later than about 3,800 steps into a game can be built from any slots: the range named others, or none (READING; in
+one package the next free slot was not one more at 13,589 places). The steps now note the IDs themselves (`pjoin_took`,
+at most 32 a step), read off the front of the list before the step, as many as the head has moved. The text's ranges say
+which of the listed IDs each step took. A joiner notes the IDs it rebuilt a player with, so its own package of the next
+join says the same. Why the replay refused such IDs: join_ids.md, 25 Dec.
+NOT PLAYED when written.

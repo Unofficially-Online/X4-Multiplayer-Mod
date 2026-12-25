@@ -327,6 +327,7 @@ x4::c_api! {
         fn uitrade_slot_faction(slot: c_uint) -> *mut c_void = factions_read::slot_faction(slot).map_or(core::ptr::null_mut(), |f| f.as_c().cast());
         fn uitrade_balance(faction: *mut c_void, cents: *mut i64) -> c_int = balance_c(faction, cents);
         fn uitrade_company_keep(slot: c_uint, id: *const c_char) -> c_int = flag(factions_read::company_keep(slot, cstr(id).expect("uitrade_company_keep id")));
+        fn uitrade_ship_given(slot: c_uint, ship: *const u8) -> c_int = flag(factions_read::ship_given(slot, Address::new(ship as usize)));
         fn uitrade_account_ensure(slot: c_uint) -> c_int = account_write::account_ensure(slot);
         fn uitrade_frame_text(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::frame_text);
         fn uitrade_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
@@ -342,6 +343,7 @@ x4::c_api! {
         lua_ui_trade_money = lua_export::ui_trade_money;
         lua_ui_trade_account = lua_export::ui_trade_account;
         lua_ui_trade_company = lua_export::ui_trade_company;
+        lua_ui_trade_given = lua_export::ui_trade_given;
         lua_ui_trade_frame = lua_export::ui_trade_frame;
         lua_ui_trade_status = lua_export::ui_trade_status;
     }
@@ -356,6 +358,7 @@ x4::c_api! {
         fn company_named(faction: Address) -> c_int =
             "fpres_named(faction, \"player\") || fpres_pool_faction(faction)";
         fn faction_held(faction: Address) -> c_int = "fpres_holds(faction)";
+        fn sits_in(slot: c_uint, ship: Address) -> c_int = "uirep_sits_in(slot, ship)";
         fn company_by_id_c(id: *const c_char) -> Address = "(unsigned char *)fpres_company(id)";
         fn check_of(runtime: u64) -> u32 = "uirep_check_of(runtime)";
         fn put_ref(out: *mut u8, runtime: u64) = "uirep_put_ref(out, runtime)";

@@ -83,8 +83,9 @@ enum {
     HITN_BEAM = 2,
     HITN_PIERCE = 4,
     HITN_UNMAPPED = 8,
-    HITN_CLAIMED = 16
-}; /* CLAIMED: owner-local, never re-claimed */
+    HITN_CLAIMED = 16,
+    HITN_TOUCHED = 64
+}; /* CLAIMED: owner-local, never re-claimed; 32: hit_log.h; TOUCHED: kept.h, the same on every client */
 typedef struct {
     uint64_t shooter;
     unsigned count;
@@ -94,7 +95,10 @@ typedef struct {
     unsigned char *bullet;
     uint64_t observe;
 } hitn_candidate;
-/* Room for a burst: 6 or 7 claims leave a tick behind a firing player's own record (HIT_CLAIMS_MAX without one) and
+/* The text of a tick's hits (hitn_resolve): 41 bytes, then at most 47 for each of HIT_STAGED_MAX. Without room the tick
+ * would have no receipt and the session would stop. */
+#define HITN_RECEIPT_BYTES 8192u
+/* Room for a burst: 12 claims leave a tick behind a firing player's own record (HIT_CLAIMS_MAX without one) and
  * a claim waits HIT_WINDOW ticks, so too many end in expired=, not in dropped=. Both must stay 0; queued_max= says
  * how near a game came (docs/native/history/hit_native.md, 24 Dec). */
 #define HITN_QUEUE 256u

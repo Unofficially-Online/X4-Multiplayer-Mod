@@ -31,8 +31,10 @@ static int pstk_status(char *out, size_t capacity) {
     }
     unsigned char own[3];
     pstk_own_values(own);
-    int own_n = snprintf(out + n, capacity - (size_t)n, " own=%d/%u/%u/%u", pstk_own_options, own[0],
-                         own[1], own[2]);
+    int own_n = snprintf(out + n, capacity - (size_t)n, " own=%d/%u/%u/%u front_other=%lld/%lld key=%lld@%llu/%u/%d",
+                         pstk_own_options, own[0], own[1], own[2], (long long)pstk_front_other,
+                         (long long)pstk_front_ranges, (long long)pstk_keys_handed,
+                         (unsigned long long)pstk_key_tick, pstk_key_kind, pstk_key_id);
     if (own_n <= 0 || (size_t)own_n >= capacity - (size_t)n) {
         return 0;
     }
