@@ -779,7 +779,7 @@ class SnapshotProbeTests(unittest.TestCase):
         """Select an unused second gate at the start menu, with independent store providers."""
         self.lua.execute("""
           local first_has_stores,next_has_stores=...
-          package.config=string.char(92)
+          package.config=string.char(92);jit.os='Windows'
           X4LAN_CONFIG.native_gate_again=1
           X4LAN_CONFIG.native_gate_nav_stores='batched'
           require('ffi').C.GetGameStartName=function() return 'startmenu' end
@@ -829,7 +829,7 @@ class SnapshotProbeTests(unittest.TestCase):
                 self.setUp()
                 self.lua.execute("""
                   local key,name=...
-                  package.config=string.char(92)
+                  package.config=string.char(92);jit.os='Windows'
                   X4LAN_CONFIG[key]=true
                   package.loadlib('gate')()[name]=nil
                 """, 'native_gate_' + option, method)
@@ -5926,6 +5926,7 @@ class SnapshotProbeTests(unittest.TestCase):
                 self.lua.globals().copy_state = spent
                 self.lua.execute('X4LAN_CONFIG.native_gate_again_release=' + option)
                 self.lua.execute('''
+                  package.config=string.char(92);jit.os='Windows'
                   X4LAN_CONFIG.native_gate_again=1
                   require('ffi').C.GetGameStartName=function() return is_menu and 'startmenu' or 'game' end
                   local next_gate=package.loadlib('gate')()
@@ -5968,6 +5969,7 @@ class SnapshotProbeTests(unittest.TestCase):
         That interface has the ended round's settings: it took the next round's second and the gate refused its start.
         Now the launcher's menu word makes it load X4's interface again, once, and it takes no second any more."""
         self.lua.execute('''
+          package.config=string.char(92);jit.os='Windows'
           X4LAN_CONFIG.native_gate_again=1
           require('ffi').C.GetGameStartName=function() return 'startmenu' end
           local next_gate=package.loadlib('gate')()
