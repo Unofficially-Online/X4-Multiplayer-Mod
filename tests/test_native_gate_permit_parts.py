@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -254,8 +255,20 @@ class RelayProcessTests(unittest.TestCase):
                                     '--input-journal', str(Path(folder.name)/'inputs.jsonl'),
                                     '--adaptive', '--lookahead', '8', '--tick-hz', '30',
                                     *(('--drop-over', str(PACKET)) if lossy else ()), *extra], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        socks = {}
+        # Connected UDP sockets get ECONNREFUSED on Linux if the relay has not bound yet.
+        # Drain the log throughout the run so it cannot block the relay on a full pipe.
+        ready, lines, socks = threading.Event(), [], {}
+
+        def read_output():
+            for line in process.stdout:
+                lines.append(line)
+                if line.strip() == 'NATIVE_GATE RELAY READY':
+                    ready.set()
+
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
         try:
+            self.assertTrue(ready.wait(10), ''.join(lines)[-2000:])
             for slot in range(1, 6):
                 s = socks[slot] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 s.bind(('127.0.0.1', 0))
@@ -301,7 +314,10 @@ class RelayProcessTests(unittest.TestCase):
             return min(steps, min(step.values())), joiners             # all may be one further already
         finally:
             process.kill()
-            self.output = process.communicate()[0]
+            process.wait(timeout=5)
+            reader.join(timeout=5)
+            process.stdout.close()
+            self.output = ''.join(lines)
             for s in socks.values():
                 s.close()
 
