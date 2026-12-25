@@ -188,8 +188,9 @@ class MirrorTests(unittest.TestCase):
 
     def test_receipt_follows_the_runtime_ids_word_in_the_digest(self):
         # The join runs before rid_frame, so the receipt and the next runtime ID describe the same join.
-        at_ids = PROBE.index("data=data..'|RUNTIME_IDS_1|'")
-        at_mesh = PROBE.index("if cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async' then data=data..'|'..assert(gate.nav_mesh_frame()")
+        at_ids = PROBE.index("chunks[n]='RUNTIME_IDS_1';n=n+1;chunks[n]=rid")
+        at_mesh = PROBE.index("local nm=assert(gate.nav_mesh_frame()")
+        self.assertLess(at_mesh, PROBE.index("chunks[n]=nm;len=len+1+#nm"))
         self.assertLess(at_ids, at_mesh)
         gate = code(module(ROOT/'src/native/engine/core/gate.c'))
         self.assertLess(gate.index(code('nmesh_join(stats.completed,NMESH_JOIN_MS)')), gate.index(code('if(!rid_frame(stats.completed))')))
@@ -209,8 +210,9 @@ class MirrorTests(unittest.TestCase):
         at = PROBE.index('  save_at=function(k,t,mask)')
         save_at = PROBE[at:PROBE.index('\n  end', at)]   # the function's body, whatever else it holds before the window
         self.assertIn("if cfg.native_gate_nav_mesh=='async' then assert(gate.nav_mesh_window(t)==1", save_at)
-        self.assertIn("if cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async' then data=data..'|'..assert(gate.nav_mesh_frame()",
-                      PROBE)
+        self.assertIn("if (cfg.native_gate_nav_mesh=='sync' or cfg.native_gate_nav_mesh=='async') and not satt_local then\n"
+                      "  local nm=assert(gate.nav_mesh_frame(),'nav mesh receipt unavailable')\n"
+                      "  n=n+1;chunks[n]=nm;len=len+1+#nm", PROBE)
         self.assertIn('"NMESH_A1:%08x:%llu:%016llx"', HEADER)   # the receipt names the model: another model or mode parts at once
         self.assertIn(code('if(nmesh_mode==NMESH_ASYNC) nmesh_window_set(0,until);'), code(HEADER))   # the joiner's catch-up as in 'sync'
 
